@@ -182,7 +182,8 @@ const Highlight = struct {
     // Only repaint strips that actually show the changed segments.
     fn forSide(self: Highlight, side: usize, frame: Box, st: Style) Highlight {
         if (!installed and !fixture) return .{};
-        const slots = band_raster.stripSlots(band_raster.edges[side]);
+        const edge = if (side < 4) side else if (side < 6) 0 else 1;
+        const slots = band_raster.stripSlots(band_raster.edges[edge]);
         var result: Highlight = .{};
         inline for (.{ "active", "hovered", "pressed" }) |field| {
             if (@field(self, field)) |slot| for (slots) |shown| {
@@ -193,7 +194,7 @@ const Highlight = struct {
             const d: f32 = @floatFromInt(st.depth());
             const w: f32 = @floatFromInt(frame.width);
             const h: f32 = @floatFromInt(frame.height);
-            const distance = switch (side) {
+            const distance = switch (edge) {
                 0 => @max(0, p.y - d),
                 1 => @max(0, h - d - p.y),
                 2 => @max(0, p.x - d),
@@ -228,7 +229,7 @@ fn activeSlot(s: *const Surface) ?chrome.Slot {
 const attachment_type = c.struct_rediwm_attachment_type{ .name = "control band", .destroy = destroy };
 const Frame = struct {
     attachment: c.struct_rediwm_attachment = .{},
-    sides: [4]View = @splat(.{}),
+    sides: [8]View = @splat(.{}),
     strips: [2]View = @splat(.{}),
     strip_colors: ?StripColors = null,
     visual_only: bool = false,
@@ -238,7 +239,7 @@ const Frame = struct {
     pressed: ?chrome.Slot = null,
     hovered: ?chrome.Slot = null,
     glow: ?border_glow.Probe = null,
-    painted: [4]Highlight = @splat(.{}),
+    painted: [8]Highlight = @splat(.{}),
     map_id: u64 = 0,
     clip: c.struct_rediwm_clip = .{},
 
@@ -318,6 +319,11 @@ fn paint(v: *View, box: ui.window_chrome.Rect, st: Style, frame: Box, scale: f32
         .light = st.glow,
         .probe = highlight.glow,
     });
+    // Like the physical shell/pair rasters, sample the complete image.
+    // Clamp bilinear reconstruction at each disjoint piece's texture edge.
+    c.pixman_image_set_repeat(image, c.PIXMAN_REPEAT_PAD);
+    _ = c.pixman_image_set_filter(image, c.PIXMAN_FILTER_BILINEAR, null, 0);
+    v.physical_raster = true;
     c.replace_image(v, image);
     c.rediwm_buffer_set_source(v.buffer, .{ .width = @floatFromInt(width), .height = @floatFromInt(height) });
     c.rediwm_buffer_set_dest_size(v.buffer, box.w, box.h);
@@ -475,6 +481,10 @@ pub fn sync(s: *Surface) bool {
     const x = box.x - s.tree.*.node.x;
     const y = box.y - s.tree.*.node.y;
     for (&f.sides, band_raster.nativeRimStrips(box.width, box.height, d, radius), 0..) |*v, b, i| {
+        if (b.w <= 0 or b.h <= 0) {
+            if (v.buffer != null) c.rediwm_node_set_enabled(&v.buffer.*.node, false);
+            continue;
+        }
         if (v.buffer == null) {
             v.buffer = c.rediwm_buffer_create_bound(s.tree, null, null) orelse {
                 f.hide();
@@ -550,7 +560,9 @@ pub fn displayedFrame(s: *Surface) ?AppliedFrame {
     const f = Frame.find(s) orelse return null;
     const st = f.cached orelse return null;
     if (f.map_id != s.map_id or !s.tree.*.node.enabled) return null;
-    for (&f.sides) |*view| {
+    const radius: f32 = @floatCast(f.clip.radii[0]);
+    for (&f.sides, band_raster.nativeRimStrips(f.box.width, f.box.height, st.depth(), radius)) |*view, b| {
+        if (b.w <= 0 or b.h <= 0) continue;
         const buffer = view.buffer orelse return null;
         if (!buffer.*.node.enabled or buffer.*.image == null) return null;
     }

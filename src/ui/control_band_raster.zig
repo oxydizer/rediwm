@@ -103,12 +103,31 @@ pub fn concentricRadius(client_width: i32, client_height: i32, depth: i32, clien
     return @min(client_radius, @as(f32, @floatFromInt(@min(client_width, client_height))) / 2) + @as(f32, @floatFromInt(depth));
 }
 
-/// Use the same corner-reaching disjoint partition as Classic, with one
-/// middle row retained for native's four buffer attachments. Square rims
-/// keep their exact existing narrow strips.
-pub fn nativeRimStrips(width: i32, height: i32, depth: i32, radius: f32) [4]Rect {
-    const reach = if (radius > 0) @as(i32, @intFromFloat(@ceil(radius + 1))) else depth;
-    return partition(width, height, reach, 1);
+/// Separate the rectangular exterior from the rounded client cutout.
+/// The four straight bands end exactly at the client allocation edges;
+/// their bilinear source must never sample transparent interior texels.
+/// Only four small disjoint corner patches extend into the client box.
+pub fn nativeRimStrips(width: i32, height: i32, depth: i32, radius: f32) [8]Rect {
+    const outside = partition(width, height, depth, 1);
+    const cw = @max(0, width - 2 * depth);
+    const ch = @max(0, height - 2 * depth);
+    const reach: i32 = if (radius > 0) @max(0, @as(i32, @intFromFloat(@ceil(radius + 1))) - depth) else 0;
+    const left = @min(reach, @divTrunc(cw + 1, 2));
+    const right = @min(reach, cw - left);
+    const top = @min(reach, @divTrunc(ch + 1, 2));
+    const bottom = @min(reach, ch - top);
+    return outside ++ [4]Rect{
+        .{ .x = depth, .y = depth, .w = left, .h = top },
+        .{ .x = width - depth - right, .y = depth, .w = right, .h = top },
+        .{ .x = depth, .y = height - depth - bottom, .w = left, .h = bottom },
+        .{ .x = width - depth - right, .y = height - depth - bottom, .w = right, .h = bottom },
+    };
+}
+
+fn outsideClient(memo: Memo, box: Rect) bool {
+    const d = memo.border;
+    return box.x + box.w <= d or box.x >= memo.width - d or
+        box.y + box.h <= d or box.y >= memo.height - d;
 }
 
 /// `pixels` is `width` × `height` device pixels covering `box`.
@@ -213,6 +232,10 @@ pub fn paintNativeRim(pixels: []u32, width: usize, height: usize, memo: Memo, bo
     if (memo.border > memo.ring) paintPixels(pixels, width, height, memo, null, box) else @memset(pixels, 0);
     const outer: f32 = @floatFromInt(style.outer);
     const inner: f32 = @floatFromInt(style.inner);
+    // The scene independently snaps adjoining logical edges. A straight
+    // exterior strip has no interior pixels; cutting that strip again in
+    // its rounded texel grid creates a one-pixel transparent join.
+    const cutout = memo.radius > 0 and !outsideClient(memo, box);
     for (0..height) |dy| {
         // Match the exact Classic panel-raster sampling grid.
         const py = (@as(f32, @floatFromInt(dy)) + 0.5) / memo.scale + @as(f32, @floatFromInt(box.y));
@@ -237,7 +260,7 @@ pub fn paintNativeRim(pixels: []u32, width: usize, height: usize, memo: Memo, bo
             // Inset by depth along the very same distance field, so the
             // inner curve is concentric with the outer one. Do not paint the
             // transparent client interior even though strips span its corners.
-            if (memo.radius > 0) {
+            if (cutout) {
                 const mask = 1 - sdf.coverage((distance + @as(f32, @floatFromInt(memo.border))) * memo.scale);
                 const channels: @Vector(4, u8) = @bitCast(pixel);
                 const values: @Vector(4, f32) = @floatFromInt(channels);
@@ -426,13 +449,112 @@ test "native disjoint strips reach inside client corners without covering whole 
     const r = concentricRadius(68, 52, 6, 14);
     try t.expectEqual(@as(f32, 20), r);
     const boxes = nativeRimStrips(80, 64, 6, r);
-    try t.expect(boxes[0].contains(6.8, 6.8));
+    try t.expect(boxes[4].contains(6.8, 6.8));
+    try t.expect(!boxes[0].contains(6.8, 6.8));
     try t.expect(!boxes[0].contains(40, 40));
     var area: i32 = 0;
     for (boxes) |b| area += b.w * b.h;
     try t.expect(area < 80 * 64);
+    // Every logical point belongs to at most one piece, including tiny
+    // clamped clients and the unequal half partitions.
+    for ([_][3]i32{ .{ 80, 64, 6 }, .{ 33, 17, 6 }, .{ 35, 19, 8 } }) |dims| {
+        const pieces = nativeRimStrips(dims[0], dims[1], dims[2], concentricRadius(dims[0] - 2 * dims[2], dims[1] - 2 * dims[2], dims[2], 14));
+        for (0..@intCast(dims[1])) |y| for (0..@intCast(dims[0])) |x| {
+            var count: usize = 0;
+            for (pieces) |piece| if (piece.contains(@as(f64, @floatFromInt(x)) + 0.5, @as(f64, @floatFromInt(y)) + 0.5)) {
+                count += 1;
+            };
+            try t.expect(count <= 1);
+            if (@as(i32, @intCast(x)) < dims[2] or @as(i32, @intCast(y)) < dims[2] or @as(i32, @intCast(x)) >= dims[0] - dims[2] or @as(i32, @intCast(y)) >= dims[1] - dims[2])
+                try t.expectEqual(@as(usize, 1), count);
+        };
+    }
     const square = nativeRimStrips(80, 64, 6, 0);
     try t.expectEqual(@as(i32, 6), square[0].h);
     try t.expectEqual(@as(i32, 52), square[2].h);
     try t.expectEqual(@as(f32, 9), concentricRadius(6, 19, 6, 14));
+}
+
+test "rounded straight rim has no transparent sampling seam at fractional output phases" {
+    const t = std.testing;
+    const style: RimPaint = .{
+        .backing = 0xff303030,
+        .outer = 1,
+        .inner = 1,
+        .outer_color = .{ 1, 0, 0, 1 },
+        .inner_color = .{ 0, 0, 1, 1 },
+    };
+    const sample = struct {
+        fn at(pixels: []const u32, w: usize, h: usize, position: f32, horizontal: bool) f32 {
+            // GL_CLAMP_TO_EDGE, normalized bilinear reconstruction of
+            // a center line of the actual production ARGB raster.
+            const extent = if (horizontal) w else h;
+            const p = @min(@as(f32, @floatFromInt(extent - 1)), @max(0, position));
+            const a: usize = @intFromFloat(@floor(p));
+            const b = @min(a + 1, extent - 1);
+            const mix = p - @floor(p);
+            const first: f32 = @floatFromInt(pixels[if (horizontal) h / 2 * w + a else a * w + w / 2] >> 24);
+            const second: f32 = @floatFromInt(pixels[if (horizontal) h / 2 * w + b else b * w + w / 2] >> 24);
+            return first * (1 - mix) + second * mix;
+        }
+    }.at;
+    for ([_]i32{ 6, 11 }, [_]f32{ 14, 8 }) |depth, r| {
+        for ([_]f32{ 1, 1.25, 1.5 }) |scale| {
+            const memo: Memo = .{
+                .width = 77,
+                .height = 63,
+                .scale = scale,
+                .radius = r + @as(f32, @floatFromInt(depth)),
+                .shape = 0,
+                .ring = 2,
+                .border = depth,
+                .fill = @splat(0),
+                .hover_color = @splat(0),
+                .active_color = @splat(0),
+                .rest_relief = .flat,
+                .hover_relief = .flat,
+                .relief_depth = 0,
+                .light_angle = 0,
+                .relief_dark = @splat(0),
+                .relief_light = @splat(0),
+                .hover = null,
+                .pressed = null,
+                .active = null,
+                .disabled = null,
+                .disabled_color = @splat(0),
+            };
+            const pieces = nativeRimStrips(memo.width, memo.height, depth, memo.radius);
+            for (pieces[0..4], 0..) |box, i| {
+                const w: usize = @intFromFloat(@round(@as(f32, @floatFromInt(box.w)) * scale));
+                const h: usize = @intFromFloat(@round(@as(f32, @floatFromInt(box.h)) * scale));
+                var pixels: [160 * 120]u32 = undefined;
+                paintNativeRim(pixels[0 .. w * h], w, h, memo, box, style);
+                const horizontal = i >= 2;
+                const near = i == 0 or i == 2;
+                const span = if (horizontal) box.w else box.h;
+                const offset = if (horizontal) box.x else box.y;
+                const extent: f32 = @floatFromInt(if (horizontal) w else h);
+                const frame_extent = if (horizontal) memo.width else memo.height;
+                const client_edge = if (near) depth else frame_extent - depth;
+                for (0..4) |phase| {
+                    // output_pixels rounds endpoints independently; this
+                    // is the last actual destination pixel outside client.
+                    const origin: i32 = @intCast(phase);
+                    const first = @round(@as(f32, @floatFromInt(origin + offset)) * scale);
+                    const last = @round(@as(f32, @floatFromInt(origin + offset + span)) * scale);
+                    const edge = @round(@as(f32, @floatFromInt(origin + client_edge)) * scale);
+                    const device_pixel = edge + (if (near) @as(f32, -0.5) else 0.5);
+                    const texture_pixel = (device_pixel - first) * extent / (last - first) - 0.5;
+                    try t.expectApproxEqAbs(@as(f32, 255), sample(pixels[0 .. w * h], w, h, texture_pixel, horizontal), 0.01);
+                    // Do not force opacity: when the configured backing is
+                    // translucent, the same straight join keeps that alpha.
+                    var translucent = style;
+                    translucent.backing = 0x80402010;
+                    paintNativeRim(pixels[0 .. w * h], w, h, memo, box, translucent);
+                    try t.expectApproxEqAbs(@as(f32, 128), sample(pixels[0 .. w * h], w, h, texture_pixel, horizontal), 0.01);
+                    paintNativeRim(pixels[0 .. w * h], w, h, memo, box, style);
+                }
+            }
+        }
+    }
 }
