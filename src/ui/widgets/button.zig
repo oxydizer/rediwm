@@ -295,6 +295,7 @@ pub fn optionsOf(data: layout.ButtonData) Options {
         .size = data.size,
         .label = data.label,
         .icon = data.icon,
+        .icon_color = data.icon_color,
         .icon_scale = data.icon_scale,
         .radius = data.radius,
         .leading_icon = data.leading_icon,
