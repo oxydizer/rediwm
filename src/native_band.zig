@@ -5,7 +5,8 @@ const c = @import("native_scene");
 const root = @import("root");
 const installed = @hasDecl(root, "Host");
 const fixture = @hasDecl(root, "fixture_band");
-const chrome = if (installed) @import("ui").window_chrome else if (fixture) root.fixture_chrome else struct {
+const ui = @import("ui");
+const chrome = if (installed or fixture) ui.window_chrome else struct {
     pub const Slot = void;
 };
 const Surface = c.struct_surface;
@@ -13,9 +14,12 @@ const View = c.struct_scene_view;
 const Box = c.struct_rediwm_snap;
 const preview = @import("native_snap_preview.zig");
 const alloc = std.heap.c_allocator;
-const band_ink = if (installed) @import("ui").control_band_ink else @import("ui/control_band_ink.zig");
-const band_raster = if (installed) @import("ui").control_band_raster else @import("ui/control_band_raster.zig");
-const border_glow = if (installed) @import("ui").border_glow else @import("border_glow.zig");
+// UI owns all painter code and its transitively imported geometry and blend
+// functions. The fixture also imports that same module, not these files
+// through the native root (Zig rejects dual ownership even in a lazy branch).
+pub const band_ink = ui.control_band_ink;
+pub const band_raster = ui.control_band_raster;
+pub const border_glow = ui.border_glow;
 const Surfaces = @import("native_resource.zig").Surfaces;
 
 // Blend a premultiplied ring/tint over a premultiplied backing. The native
@@ -542,5 +546,16 @@ pub fn release(s: *Surface, x: f64, y: f64, click: bool) void {
         .bottom => c.window_minimize(s),
         .top => _ = c.window_toggle_mode(s, false),
         inline else => |edge| @import("native_window.zig").bandTile(s, @field(@import("snap_model.zig").Tile, @tagName(edge))),
+    }
+}
+
+// The renderer and Classic painter must belong to the exact same Zig
+// module. Both direct desktop roots and desktop-as-an-import build this.
+test "native band uses UI-owned painter and glow modules" {
+    comptime {
+        if (band_ink != ui.control_band_ink or
+            band_raster != ui.control_band_raster or
+            border_glow != ui.border_glow)
+            @compileError("native and Classic band painters must have one module owner");
     }
 }

@@ -18,7 +18,6 @@ export fn bandHit(server: *@import("native_scene").struct_server, x: f64, y: f64
     const target = @import("native_band.zig").hit(server, x, y) orelse return -1;
     return @backingInt(target.slot);
 }
-pub const fixture_chrome = @import("ui/window_chrome.zig");
 
 export fn bandClick(server: *@import("native_scene").struct_server, x: f64, y: f64, up_x: f64, click: bool) void {
     const band = @import("native_band.zig");
@@ -59,8 +58,8 @@ export fn fixtureHoverNeedsFrame(server: *@import("native_scene").struct_server)
     return @import("native_band.zig").hoverNeedsFrame(server);
 }
 
-pub var fixture_lighting: @import("ui/control_band_ink.zig").Lighting = .{};
-pub var fixture_glow: @import("border_glow.zig").Light = .{};
+pub var fixture_lighting: @import("ui").control_band_ink.Lighting = .{};
+pub var fixture_glow: @import("ui").border_glow.Light = .{};
 export fn fixtureSculpt(enabled: bool) void {
     fixture_lighting = if (enabled) .{ .rest = .raised, .hover = .inset, .depth = 1, .angle = 0, .dark = .{ 0, 0, 0, 0.6 }, .light = .{ 1, 1, 1, 0.15 } } else .{};
     fixture_glow = if (enabled) .{ .reach = 20, .radius = 10, .depth = 3, .color = .{ 1, 0, 0, 0.75 } } else .{};
