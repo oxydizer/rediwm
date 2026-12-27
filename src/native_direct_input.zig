@@ -561,6 +561,27 @@ fn listDevices(context: ?*anyopaque, out: [*c]c.struct_desktop_input_device, cap
     return pointers + touch_devices.list(&input.touch_settings, input.seat.server, out[pointers..capacity]);
 }
 
+// Absolute motion through the same constraint, focus, drag and repaint path
+// as the direct pointer. No device event, cursor-probe sample or relative
+// delta is fabricated. The IPC host is the private-fixture authority.
+export fn direct_input_test_warp(handle: ?*c.struct_direct_input, requested_x: f64, requested_y: f64) bool {
+    const input: *Input = @ptrCast(@alignCast(handle orelse return false));
+    const seat = input.seat;
+    const server: *Server = seat.server;
+    if (server.failed != 0 or server.capture_suspended or server.locker != null or server.publish == null or
+        server.head_count == 0 or !seat.active or !seat.inside or input.pointers == 0 or
+        !std.math.isFinite(requested_x) or !std.math.isFinite(requested_y)) return false;
+    c.touch_interrupt(&seat.touch);
+    input.motion.valid = false;
+    var x = requested_x;
+    var y = requested_y;
+    c.output_clamp(server, &x, &y);
+    const time: u32 = @truncate(@import("platform").clock.monotonicNs() / std.time.ns_per_ms);
+    c.seat_motion(seat, null, time, c.wl_fixed_from_double(x), c.wl_fixed_from_double(y));
+    @import("native_repaint_origin.zig").emit(server, .pointer_warp);
+    return server.failed == 0;
+}
+
 // The layout changed with the devices running: finish touches begun in the
 // old coordinates and keep the pointer on a display.
 export fn direct_input_relocated(handle: ?*c.struct_direct_input) void {

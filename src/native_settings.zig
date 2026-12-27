@@ -45,6 +45,7 @@ pub fn start(self: *Host) !void {
             .{ .epoch = @import("native_ipc.zig").epoch, .matches = @import("native_ipc.zig").matches, .frame_layout = @import("native_ipc.zig").frameLayout, .output_exists = @import("native_ipc.zig").outputExists }
         else
             null,
+        .test_motion = if (@import("native_options").test_input and kms and @import("native_test_motion.zig").fixture(self)) @import("native_test_motion.zig").dispatch else null,
         .locked = locked,
         .allowed = allowed,
         .query = @import("native_ipc.zig").query,

@@ -164,3 +164,29 @@ panel summary without allocating the chip and tray lists.
 The focused fixture checks a negative output origin, global start and
 chip rectangles, the live clock status item, an omitted overflow chip,
 selection of another output, settled state, and hidden-bar handling.
+
+## Private simulated-seat motion
+
+`move_cursor` and `move_cursor_relative` are available only in a
+qualification build that explicitly enables `-Dnative-test-input=true`,
+with `[ipc] automation = true`, an admitted unsandboxed same-user peer,
+an active seat and the existing simulated KMS fixture. A verified login
+can never activate this port. The configuration is checked again at each
+request. Neither the default binary nor the ordinary nested or physical
+session grants synthetic input.
+
+Classic and Clint use the same pure wire-coordinate conversion.
+The absolute request uses the named output's *logical* coordinates and
+rejects out-of-bounds or unknown outputs, matching Classic. Relative warp
+uses the current seat position, then the existing output clamp and seat
+motion path. Motion passes through normal pointer constraints, focus,
+grab and repaint dispatch. It does not produce relative-pointer deltas
+or impersonate a physical hardware sample. No key, button, text, pixel
+or new device authority is included. The real simulated Settings fixture
+uses these two requests for its first scale-selection click (the existing
+fixture still supplies the physical button), and checks the actual saved
+scale. This test needs a socket-capable runner.
+
+Button and key actions need their own held-input ownership and cancellation
+contract before porting them. Do not synthesize releases into a newly
+focused window or lock screen after the request owner has disappeared.

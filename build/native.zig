@@ -9,6 +9,7 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
     const auth = b.option(bool, "native-auth", "Enable local PAM unlock for the native desktop") orelse false;
     const options = b.addOptions();
     options.addOption(bool, "test_waits", b.option(bool, "native-test-waits", "Enable private window wait qualification with [ipc] automation") orelse false);
+    options.addOption(bool, "test_input", b.option(bool, "native-test-input", "Enable input actions only in a private simulated KMS fixture") orelse false);
     options.addOption(bool, "auth", auth);
     if (auth) support.addSessionAuth(b, module, sysconfdir);
     options.addOption(bool, "kms", kms);
@@ -22,6 +23,7 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
     const archive = b.addSystemCommand(&.{ make, "-C" });
     archive.addDirectoryArg(b.path("src/native"));
     archive.addFileInput(b.path("src/native/desktop.h"));
+    archive.addFileInput(b.path("src/native/direct_input.h"));
     // Keep the C flags in the archive cache key and emit machine code even
     // if the host package builder enables GCC link-time optimization.
     const flags = b.graph.environ_map.get("CFLAGS") orelse "";

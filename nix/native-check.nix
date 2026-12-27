@@ -194,10 +194,10 @@ stdenv.mkDerivation {
         zig-out/native-ci-ReleaseSafe/bin/rediwm-native-desktop
       # The real Settings process against the same simulated hardware. This
       # builds only that app: the others need libraries this closure lacks.
-      zig build -Dnative-desktop=pixman -Dnative-kms=true -Dnative-apps=true -Dnative-test-waits=true -Doptimize=ReleaseSafe -Dcpu=baseline \
+      zig build -Dnative-desktop=pixman -Dnative-kms=true -Dnative-apps=true -Dnative-test-waits=true -Dnative-test-input=true -Doptimize=ReleaseSafe -Dcpu=baseline \
         --prefix zig-out/native-settings-ci native-settings-app
       autoPatchelf zig-out/native-settings-ci/bin
-      REDIWM_TEST_WINDOW_WAITS=1 python3 tests/native_scene/kms.py --settings-only \
+      REDIWM_TEST_WINDOW_WAITS=1 REDIWM_TEST_MOTION_IPC=1 python3 tests/native_scene/kms.py --settings-only \
         zig-out/native-settings-ci/bin/rediwm-native-desktop
       check_linked zig-out/native-settings-ci/bin/rediwm-{native-desktop,settings}
     fi

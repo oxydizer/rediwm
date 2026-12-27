@@ -337,4 +337,5 @@ pub fn framePresented(context: ?*anyopaque, ticket: u64, head: c_uint) callconv(
 test {
     _ = @import("native_frame_receipt.zig");
     _ = @import("native_shell_state.zig");
+    _ = @import("native_test_motion.zig");
 }

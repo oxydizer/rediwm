@@ -31,6 +31,7 @@ reduced_motion = "on"
 
 
 WINDOW_WAITS = os.environ.get("REDIWM_TEST_WINDOW_WAITS") == "1"
+MOTION_IPC = os.environ.get("REDIWM_TEST_MOTION_IPC") == "1"
 
 
 def pending(ipc, request_id, predicate):
@@ -59,7 +60,7 @@ def prepare(directory, env):
     # One window fills the display above the taskbar, so a widget's place in
     # the window is its place on the screen.
     text = text.replace("[compositor]\n", '[compositor]\ndesktop_mode = "tiling"\nwindow_gap = 0\n')
-    config.write_text(text + CONFIG + ("\n[ipc]\nautomation = true\n" if WINDOW_WAITS else ""))
+    config.write_text(text + CONFIG + ("\n[ipc]\nautomation = true\n" if WINDOW_WAITS or MOTION_IPC else ""))
 
 
 def wait(predicate, description, timeout=15):
@@ -110,6 +111,7 @@ class Settings:
     def __init__(self, path, source, launch, command, env):
         self.path = path.with_name("settings." + path.name)
         self.source = source
+        self.motion_client = None
         # What Clint tells it, to see when a keymap really arrives.
         self.log = path.with_name("settings.log")
         with self.log.open("w") as log:
@@ -179,7 +181,15 @@ class Settings:
         return round(box["x"] + box["width"] * fraction), TITLEBAR + round(box["y"] + box["height"] / 2)
 
     def click(self, name, role=None, fraction=.5):
-        self.inject("p", *self.point(name, role, fraction))
+        x, y = self.point(name, role, fraction)
+        if self.motion_client is not None and name == "scale":
+            # Start well outside the scale widget. Only the IPC absolute
+            # and relative actions can bring the pointer to its target.
+            assert self.motion_client.move_cursor(4, 4, "NATIVE-1") == "Handled"
+            assert self.motion_client.move_cursor_relative(x - 4, y - 4) == "Handled"
+            self.motion_client = None
+        else:
+            self.inject("p", x, y)
         self.inject("b", LEFT, 1)
         self.inject("b", LEFT, 0)
 
@@ -836,6 +846,7 @@ def check_lock(clint, launch, env, locker):
         assert reply == {"id": "locked", "Err": "SessionLocked"}, reply
     before = clint.config.read_bytes()
     for request in ({"command": "windows"}, {"command": "focused_window"}, {"command": "get_settings_state"},
+                    {"command": "move_cursor", "params": {"x": 0, "y": 0}},
                     {"command": "settings_action", "params": {"action": {"output": {"output": "NATIVE-1", "scale": 2}}}},
                     {"command": "spawn", "params": {"argv": ["true"]}}):
         reply = clint.ipc.send_raw(json.dumps({"version": 1, "id": 4, **request}))
@@ -904,7 +915,15 @@ def check(root, env, binary, server, control, storage, source, commands, launch,
         assert window in snapshot["windows"] and snapshot["focused_window_id"] == window["id"]
         assert snapshot["session_id"] and snapshot["session_id"] == clint.ipc.get_state()["session_id"]
         assert [w["id"] for w in other.get_workspaces() if w["is_focused"]] == [window["workspace_id"]]
+    if MOTION_IPC:
+        invalid = clint.ipc.send_raw(json.dumps({"version": 1, "id": 100, "command": "move_cursor",
+            "params": {"x": -1, "y": 0, "output": "NATIVE-1"}}))
+        assert invalid == {"id": 100, "Err": "InvalidCoordinates: out of bounds"}, invalid
+        # The existing real Settings scale-change acceptance now depends
+        # on the private motion commands, not an additional fake mouse.
+        ui.motion_client = clint.ipc
     check_displays(clint, ui, displays)
+    assert ui.motion_client is None
     check_output_requests(clint, displays)
     check_save_failure(clint, displays)
     record = check_pointers(clint, ui)

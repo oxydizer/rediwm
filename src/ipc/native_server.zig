@@ -23,6 +23,8 @@ const max_backlog = 512 * 1024;
 pub const Port = struct {
     context: *anyopaque,
     observer: ?Observer = null,
+    // Dedicated simulated-input host, never enabled in a regular binary.
+    test_motion: ?*const fn (*anyopaque, std.mem.Allocator, protocol.Action) anyerror!protocol.Response = null,
     locked: *const fn (*anyopaque) bool,
     /// `[[sandbox_allow]]` grants this sandboxed caller the ipc group.
     allowed: *const fn (*anyopaque, socket.SandboxCaller) bool,
@@ -340,6 +342,11 @@ pub const Client = struct {
             .action => |action| switch (action) {
                 .wait_for => |params| return Wait.begin(self, id, params),
                 .wait_for_frame => |params| return Wait.beginFrame(self, id, params),
+                .move_cursor, .move_cursor_relative => {
+                    const move = port.test_motion orelse return error.Unsupported;
+                    if (self.sandbox != null) return error.PermissionDenied;
+                    return try move(port.context, arena, action);
+                },
                 .settings_action => |change| {
                     const done = port.action(port.context, .{ .client = self.id, .request = id }, change) catch |err| {
                         // Whoever asked may already show it as done.
@@ -946,4 +953,41 @@ test "native read IPC frame waits match a new presented ticket and exact output"
     server.framePresented(server.frameSubmitted(), "B");
     try t.expect(std.mem.indexOf(u8, client.output.items, "\"condition\":\"output_frame\"") != null);
     try t.expect(server.frame_pending == 0 and server.pending == 0);
+}
+
+test "native read IPC motion is absent by default and authorization precedes dispatch" {
+    const t = std.testing;
+    const Fixture = struct {
+        locked: bool = false,
+        calls: usize = 0,
+        fn lock(context: *anyopaque) bool {
+            return (@as(*@This(), @ptrCast(@alignCast(context)))).locked;
+        }
+        fn motion(context: *anyopaque, _: std.mem.Allocator, action: protocol.Action) !protocol.Response {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            if (action != .move_cursor and action != .move_cursor_relative) return error.Unsupported;
+            self.calls += 1;
+            return .{ .ok = .handled };
+        }
+    };
+    var fixture: Fixture = .{};
+    var server: Server = undefined;
+    server.port.context = &fixture;
+    server.port.locked = Fixture.lock;
+    server.port.test_motion = null;
+    var client: Client = .{ .id = 1, .server = &server, .source = undefined, .fd = -1, .sandbox = null };
+    const request: protocol.Request = .{ .action = .{ .move_cursor = .{ .x = 0, .y = 0 } } };
+    try t.expectError(error.Unsupported, client.answer(t.allocator, null, request));
+    server.port.test_motion = Fixture.motion;
+    client.sandbox = .{};
+    try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, request));
+    client.sandbox = null;
+    fixture.locked = true;
+    try t.expectError(error.SessionLocked, client.answer(t.allocator, null, request));
+    fixture.locked = false;
+    try t.expect(fixture.calls == 0);
+    try t.expect((try client.answer(t.allocator, null, request)).?.ok == .handled);
+    try t.expect((try client.answer(t.allocator, null, .{ .action = .{ .move_cursor_relative = .{ .dx = 2, .dy = -2 } } })).?.ok == .handled);
+    try t.expect(fixture.calls == 2);
+    try t.expectError(error.Unsupported, client.answer(t.allocator, null, .{ .action = .{ .key = .{ .keycode = 1, .pressed = true } } }));
 }
