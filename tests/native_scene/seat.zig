@@ -244,6 +244,14 @@ export fn remember_input(_: *Seat, resource: Resource, serial: u32) void {
     if (RimProbe.enabled and (number(resource) == 12 or number(resource) == 13)) RimProbe.remembered[number(resource) - 12] += 1;
     log(.remember, .{ number(resource), serial });
 }
+var selection_enter_count: usize = 0;
+var selection_enter_resource: Resource = null;
+var selection_enter_event_count: usize = 0;
+export fn remember_selection_enter(_: *Seat, resource: Resource, _: u32) void {
+    selection_enter_count += 1;
+    selection_enter_resource = resource;
+    selection_enter_event_count = trace.wire.count(.event);
+}
 export fn seat_reset_scroll(_: *Seat) void {
     log(.reset_scroll, .{});
 }
@@ -2739,4 +2747,50 @@ test "Buttons rim authorizes only inner paired resize and consumes the whole inp
     RimProbe.button(seat, 272, false);
     try expect(!seat.band_buttons and seat.grab.target == null and !surfaces[0].minimized);
     try expect(seat.cursor.shape == c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT);
+}
+
+test "only a real hover transition records a normal selection enter and retires the previous grant" {
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    defer {
+        for (12..14) |i| if (slots[i].requests != null) trace.wl_resource_destroy(&slots[i].resource);
+        under = null;
+    }
+    server.publish = retirementPublish;
+    popup = null;
+    panel = false;
+    menu = false;
+    exclusive = null;
+    modal = null;
+    fixture_locked = false;
+    inside_target = true;
+    seat.active = true;
+    seat.inside = true;
+    seat.observed = c.WL_SEAT_CAPABILITY_POINTER;
+    seat.focus = &surfaces[0];
+    seat.hover = &surfaces[0];
+    surfaces[4].root = &surfaces[0];
+    const count = selection_enter_count;
+    device(0, 0);
+    // A newly bound pointer can receive a replayed enter, never a grant.
+    try expect(selection_enter_count == count);
+    seat.selection_enter_serial = 123;
+    under = 4;
+    const events = trace.wire.count(.event);
+    c.seat_pointer_lock_released(seat);
+    try expect(seat.hover == &surfaces[4] and seat.selection_enter_serial == 0);
+    try expect(selection_enter_count == count + 1 and selection_enter_resource == &slots[12].resource);
+    try expect(selection_enter_event_count > events);
+    // Return from the client popup to the existing keyboard owner.
+    under = 0;
+    c.seat_pointer_lock_released(seat);
+    try expect(seat.hover == &surfaces[0] and selection_enter_count == count + 2);
+    // No new wire enter means no grant.
+    c.seat_pointer_lock_released(seat);
+    try expect(selection_enter_count == count + 2);
+    // Pointer leaves the client without entering another resource.
+    seat.selection_enter_serial = 456;
+    under = null;
+    c.seat_pointer_lock_released(seat);
+    try expect(seat.hover == null and seat.selection_enter_serial == 0 and selection_enter_count == count + 2);
 }

@@ -59,6 +59,7 @@ pub fn hover(seat: *Seat, target: ?*Surface) void {
     const takeover = target == null and (seat.grab.target != null or seat.transfer != null or seat.xdg_menu_opener_grab);
     if (!takeover) if (seat.server.*.cancel_test_buttons) |cancel| cancel(seat.server.*.direct_input_owner, false);
     if (seat.hover == @as([*c]Surface, target)) return;
+    seat.selection_enter_serial = 0;
     const leave = nextSerial(seat);
     const enter = nextSerial(seat);
     var leaving = Devices.init(&seat.pointers);
@@ -73,7 +74,10 @@ pub fn hover(seat: *Seat, target: ?*Surface) void {
     c.cursor_focus(&seat.cursor, target, enter);
     var entering = Devices.init(&seat.pointers);
     while (entering.next()) |resource| {
-        if (wl.owns(resource, target)) pointerEnter(seat, resource, enter);
+        if (wl.owns(resource, target)) {
+            pointerEnter(seat, resource, enter);
+            c.remember_selection_enter(seat, resource, enter);
+        }
     }
 }
 

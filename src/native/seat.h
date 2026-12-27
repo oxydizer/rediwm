@@ -73,6 +73,8 @@ struct seat {
   struct text_relay text;
   uint32_t input_serials[INPUT_HISTORY];
   unsigned input_next, input_count, primary_count;
+  /* One normal-selection grant from an actual same-owner pointer enter. */
+  uint32_t selection_enter_serial;
   bool dismiss_grab, band_buttons, scrolling;
   int32_t wheel_remainder[2];
   int32_t panel_v120;
@@ -95,6 +97,8 @@ void seat_physical_key(struct seat *, uint32_t time, uint32_t code, uint32_t sta
 void seat_reset_scroll(struct seat *);
 void seat_reset_serials(struct seat *);
 bool seat_take_serial(struct seat *, struct wl_client *, uint32_t serial, enum serial_use);
+void remember_selection_enter(struct seat *, struct wl_resource *, uint32_t serial);
+bool seat_take_selection_enter(struct seat *, struct wl_client *, uint32_t serial);
 bool idle_init(struct seat *);
 void idle_activity(struct seat *);
 void idle_sync(struct seat *);
