@@ -427,7 +427,7 @@ pub const Client = struct {
                 self.snapshot = true;
                 return response;
             },
-            .hit_test => {
+            .hit_test, .get_widget_tree => {
                 // Inspection of arbitrary screen points is private, just
                 // like the simulated input and capture observers.
                 const observer = port.observer orelse return error.Unsupported;
@@ -1379,8 +1379,9 @@ test "native read IPC private hit query denies default, sandbox, lock and stale 
             return false;
         }
         fn query(context: *anyopaque, _: std.mem.Allocator, req: protocol.Request) !protocol.Response {
-            try t.expect(req == .hit_test);
+            try t.expect(req == .hit_test or req == .get_widget_tree);
             from(context).calls += 1;
+            if (req == .get_widget_tree) return .{ .ok = .{ .widget_tree = .{ .panel = req.get_widget_tree.panel, .widgets = &.{} } } };
             return .{ .ok = .{ .hit_test = .{ .target_type = "desktop", .local_x = 0, .local_y = 0, .layout_x = 0, .layout_y = 0 } } };
         }
     };
@@ -1396,25 +1397,32 @@ test "native read IPC private hit query denies default, sandbox, lock and stale 
     var client: Client = .{ .id = 1, .server = &server, .fd = -1, .source = undefined, .sandbox = null };
     defer client.output.deinit(a);
     const request: protocol.Request = .{ .hit_test = .{ .x = 0, .y = 0 } };
+    const widgets: protocol.Request = .{ .get_widget_tree = .{ .panel = "start_menu" } };
     try t.expectError(error.Unsupported, client.answer(mem, null, request));
+    try t.expectError(error.Unsupported, client.answer(mem, null, widgets));
     server.port.observer = .{ .epoch = Fixture.readEpoch, .frame_layout = Fixture.layout, .matches = Fixture.matches };
     client.sandbox = .{};
     try t.expectError(error.PermissionDenied, client.answer(mem, null, request));
+    try t.expectError(error.PermissionDenied, client.answer(mem, null, widgets));
     client.sandbox = null;
     fixture.enabled = false;
     try t.expectError(error.AutomationDisabled, client.answer(mem, null, request));
+    try t.expectError(error.AutomationDisabled, client.answer(mem, null, widgets));
     fixture.enabled = true;
     fixture.locked = true;
     try t.expectError(error.SessionLocked, client.answer(mem, null, request));
+    try t.expectError(error.SessionLocked, client.answer(mem, null, widgets));
     fixture.locked = false;
     try t.expectEqual(@as(usize, 0), fixture.calls);
+    try client.handle(mem, "{\"version\":1,\"command\":\"get_widget_tree\",\"params\":{\"panel\":\"start_menu\"}}");
+    try t.expect(std.mem.indexOf(u8, client.output.items, "WidgetTree") != null);
     try client.handle(mem, "{\"version\":1,\"command\":\"hit_test\",\"params\":{\"x\":0,\"y\":0}}");
     try t.expect(std.mem.indexOf(u8, client.output.items, "HitTest") != null);
     fixture.generation += 1;
     try t.expectError(error.Closed, client.flush());
     try t.expectError(error.Unavailable, client.answer(mem, null, request));
     try t.expect(client.revoked);
-    try t.expectEqual(@as(usize, 1), fixture.calls);
+    try t.expectEqual(@as(usize, 2), fixture.calls);
 }
 
 test "native read IPC screenshot replies fence the captured epoch and layout" {
