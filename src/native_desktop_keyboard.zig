@@ -163,7 +163,8 @@ pub fn superTap(context: ?*anyopaque, code: u32, pressed: bool) callconv(.c) boo
         if (code > std.math.maxInt(u32) - 8) return false;
         const state = self.keys.xkb_state orelse return false;
         const sym = c.xkb_state_key_get_one_sym(state, code + 8);
-        if (sym != c.XKB_KEY_Super_L and sym != c.XKB_KEY_Super_R) return false;
+        const start_tap = @import("input/start_tap.zig");
+        if (!start_tap.superSymbol(sym)) return false;
         // Respect explicit bindings (including unsupported/no-op actions).
         const mods: config.keybinds.ModifierMask = .{
             .ctrl = self.target.ctrl,
@@ -172,8 +173,8 @@ pub fn superTap(context: ?*anyopaque, code: u32, pressed: bool) callconv(.c) boo
             .logo = c.xkb_state_mod_name_is_active(state, "Mod4", c.XKB_STATE_MODS_EFFECTIVE) > 0,
         };
         if (mods.ctrl or mods.alt or mods.shift or mods.logo) return false;
-        if (self.preferences) |*prefs| if (prefs.lookupKeybind(mods, @fromBackingInt(sym)) != null) return false;
-        return true;
+        const bound = if (self.preferences) |*prefs| prefs.lookupKeybind(mods, @fromBackingInt(sym)) != null else false;
+        return start_tap.symbolAllowed(sym, false, bound);
     }
     const was_open = self.bar.start.open;
     self.text_paste.cancel();

@@ -8,6 +8,8 @@ const grab = @import("native_seat_grab.zig");
 const switcher = @import("native_switcher.zig");
 const windows = @import("native_seat_windows.zig");
 const settled = @import("native_state_note.zig").settled;
+const start_tap = @import("input/start_tap.zig");
+const StartTap = start_tap.Lease(u8); // per-device receipt checked in direct input
 const Seat = c.struct_seat;
 const Server = c.struct_server;
 const Surface = c.struct_surface;
@@ -513,22 +515,31 @@ fn keyChanged(data: ?*anyopaque, _: Keyboard, _: u32, time: u32, code: u32, stat
 // For a nested parent the compositor receives only its aggregate key stream.
 pub export fn seat_physical_key(seat: *Seat, time: u32, code: u32, state: u32, genuine: bool) void {
     const pressed = state == c.WL_KEYBOARD_KEY_STATE_PRESSED;
-    const pending = seat.start_tap;
+    // Keep the C ABI field compact; logical ownership is the single
+    // aggregate seat after direct input verifies device identity.
+    var stored: ?StartTap = if (seat.start_tap == 0) null else .{ .owner = 0, .code = seat.start_tap - 1 };
+    const pending = StartTap.take(&stored);
     const empty_before = gesturesEmpty(seat);
-    const was_allowed = (pending != 0 or (pressed and empty_before and seat.depressed == 0 and seat.latched == 0)) and tapAllowed(seat);
+    const was_allowed = (pending != null or (pressed and empty_before and seat.depressed == 0 and seat.latched == 0)) and tapAllowed(seat);
     const previous_focus = seat.focus;
     const previous_desktop = seat.desktop_focus;
     seat.start_tap = 0;
     const transition = setGestureKey(seat, code, pressed);
-    if (genuine and transition and code < seat.gesture_keys.len * 64 and was_allowed) {
-        if (pressed and empty_before and seat.depressed == 0 and seat.latched == 0) {
-            if (focus.hostOf(seat)) |host| if (host.super_tap) |tap| {
-                if (tap(host.context, code, true)) seat.start_tap = code + 1;
-            };
-        }
+    const real = genuine and transition and code < seat.gesture_keys.len * 64;
+    const receipt: start_tap.PressReceipt = .{
+        .pressed = pressed,
+        .genuine = real,
+        .lone = empty_before,
+        .unmodified = seat.depressed == 0 and seat.latched == 0,
+        .permitted = was_allowed,
+    };
+    if (receipt.physicalAllowed()) {
+        if (focus.hostOf(seat)) |host| if (host.super_tap) |tap| {
+            if (StartTap.arm(0, code, receipt, tap(host.context, code, true))) |lease| seat.start_tap = lease.code + 1;
+        };
     }
     dispatchKey(seat, time, code, state);
-    if (!pressed and genuine and transition and code < seat.gesture_keys.len * 64 and pending == code + 1 and
+    if (StartTap.matchesRelease(pending, 0, code, pressed, real) and
         was_allowed and gesturesEmpty(seat) and tapAllowed(seat) and previous_focus == seat.focus and previous_desktop == seat.desktop_focus)
     {
         if (focus.hostOf(seat)) |host| if (host.super_tap) |tap| {
