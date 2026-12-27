@@ -33,6 +33,14 @@ pub fn dispatch(context: *anyopaque, allocator: std.mem.Allocator, action: p.Act
     _ = try @import("native_ipc.zig").epoch(host);
     const scene: *Server = @ptrCast(@alignCast(host.server));
     const seat = scene.seat orelse return error.Unavailable;
+    if (action == .focus_window) {
+        const id = action.focus_window.id;
+        return switch (c.seat_focus_window_id(seat, id)) {
+            1 => .{ .ok = .handled },
+            -1 => .{ .err = try std.fmt.allocPrint(allocator, "UnknownWindow: {d}", .{id}) },
+            else => error.Busy,
+        };
+    }
     const point: Point = switch (action) {
         .move_cursor => |args| absolute(scene, args) catch |err| return .{ .err = switch (err) {
             error.UnknownOutput => try std.fmt.allocPrint(allocator, "UnknownOutput: {s}", .{args.output.?}),

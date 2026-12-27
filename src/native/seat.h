@@ -76,6 +76,8 @@ extern const struct wl_keyboard_listener seat_keyboard_events;
 extern const struct wl_touch_listener seat_touch_events;
 void seat_capabilities(struct seat *, uint32_t flags);
 void seat_activate_window(struct seat *, struct surface *);
+/* 1 handled, 0 unavailable (active grab etc.), -1 absent mapping. */
+int seat_focus_window_id(struct seat *, uint64_t id);
 void seat_motion(void *, struct wl_pointer *, uint32_t, wl_fixed_t, wl_fixed_t);
 void seat_button(void *, struct wl_pointer *, uint32_t, uint32_t, uint32_t, uint32_t);
 void seat_reset_scroll(struct seat *);

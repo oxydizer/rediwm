@@ -296,6 +296,23 @@ export fn desktop_activate_app(server: *c.struct_server, app_id: [*c]const u8, l
     return true;
 }
 
+// Same policy as the taskbar and workspace shortcuts. The private IPC
+// adapter finds the exact mapped ID, never another window of the same app.
+pub export fn seat_focus_window_id(seat: *Seat, id: u64) c_int {
+    if (!allowed(seat) or seat.switcher.count != 0 or seat.switcher_pointer_grab or
+        seat.xdg_menu_target != 0 or seat.xdg_menu_opener_grab) return 0;
+    if (id == 0) return -1;
+    var windows = wl.Surfaces.init(&seat.server.*.surfaces);
+    while (windows.next()) |surface| {
+        if (surface.map_id != id or !presentAny(surface)) continue;
+        if (!workspace.visible(surface) and !switchTo(seat, workspace.slot(surface))) return 0;
+        retireSelection(seat);
+        seat_activate_window(seat, surface);
+        return 1;
+    }
+    return -1;
+}
+
 fn allowed(seat: *Seat) bool {
     return seat.active and seat.server.*.locker == null and seat.buttons == 0 and seat.transfer == null and seat.grab.target == null and c.popup_grab(seat.server) == null and
         (seat.focus == null or seat.focus.*.root == null or seat.focus.*.root.*.layer == null);

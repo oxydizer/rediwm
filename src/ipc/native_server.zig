@@ -388,7 +388,7 @@ pub const Client = struct {
             .action => |action| switch (action) {
                 .wait_for => |params| return Wait.begin(self, id, params),
                 .wait_for_frame => |params| return Wait.beginFrame(self, id, params),
-                .move_cursor, .move_cursor_relative => {
+                .move_cursor, .move_cursor_relative, .focus_window => {
                     const move = port.test_motion orelse return error.Unsupported;
                     if (self.sandbox != null) return error.PermissionDenied;
                     return try move(port.context, arena, action);
@@ -1081,7 +1081,7 @@ test "native read IPC motion is absent by default and authorization precedes dis
         }
         fn motion(context: *anyopaque, _: std.mem.Allocator, action: protocol.Action) !protocol.Response {
             const self: *@This() = @ptrCast(@alignCast(context));
-            if (action != .move_cursor and action != .move_cursor_relative) return error.Unsupported;
+            if (action != .move_cursor and action != .move_cursor_relative and action != .focus_window) return error.Unsupported;
             self.calls += 1;
             return .{ .ok = .handled };
         }
@@ -1098,17 +1098,22 @@ test "native read IPC motion is absent by default and authorization precedes dis
     var client: Client = .{ .id = 1, .server = &server, .source = undefined, .fd = -1, .sandbox = null };
     const request: protocol.Request = .{ .action = .{ .move_cursor = .{ .x = 0, .y = 0 } } };
     try t.expectError(error.Unsupported, client.answer(t.allocator, null, request));
+    const focus: protocol.Request = .{ .action = .{ .focus_window = .{ .id = 10 } } };
+    try t.expectError(error.Unsupported, client.answer(t.allocator, null, focus));
     server.port.test_motion = Fixture.motion;
     client.sandbox = .{};
     try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, request));
+    try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, focus));
     client.sandbox = null;
     fixture.locked = true;
     try t.expectError(error.SessionLocked, client.answer(t.allocator, null, request));
+    try t.expectError(error.SessionLocked, client.answer(t.allocator, null, focus));
     fixture.locked = false;
     try t.expect(fixture.calls == 0);
     try t.expect((try client.answer(t.allocator, null, request)).?.ok == .handled);
     try t.expect((try client.answer(t.allocator, null, .{ .action = .{ .move_cursor_relative = .{ .dx = 2, .dy = -2 } } })).?.ok == .handled);
-    try t.expect(fixture.calls == 2);
+    try t.expect((try client.answer(t.allocator, null, focus)).?.ok == .handled);
+    try t.expect(fixture.calls == 3);
     try t.expectError(error.Unsupported, client.answer(t.allocator, null, .{ .action = .{ .key = .{ .keycode = 1, .pressed = true } } }));
 }
 

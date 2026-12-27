@@ -1066,6 +1066,40 @@ test "native workspace moves owner group, restores per-workspace selection and f
     try expect(seat.selection_generation == old_epoch and seat.server.*.workspace_id == 4);
 }
 
+test "private exact-id focus follows workspace and modal policy and refuses active grabs" {
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    seat.active = true;
+    seat.desktop_focus = false;
+    seat.server.*.locker = null;
+    locks_key = false;
+    menu = false;
+    popup = null;
+    modal = null;
+    seat.buttons = 0;
+    seat.grab.target = null;
+    seat.transfer = null;
+    seat.focus = &surfaces[0];
+    seat.selected = &surfaces[0];
+    seat.server.*.workspace_enabled = true;
+    seat.server.*.workspace_id = 1;
+    surfaces[0].workspace_id = 4;
+    surfaces[0].minimized = true;
+    surfaces[1].minimized = true;
+    try expect(c.seat_focus_window_id(seat, 999999) == -1);
+    try expect(c.seat_focus_window_id(seat, surfaces[1].map_id) == 1);
+    try expect(seat.server.*.workspace_id == 4 and seat.selected == &surfaces[1]);
+    try expect(!surfaces[0].minimized and !surfaces[1].minimized);
+    modal = 1;
+    try expect(c.seat_focus_window_id(seat, surfaces[0].map_id) == 1);
+    try expect(seat.selected == &surfaces[1]);
+    seat.buttons = 1;
+    try expect(c.seat_focus_window_id(seat, surfaces[0].map_id) == 0);
+    seat.buttons = 0;
+    seat.server.*.locker = &seat.server.*.guard;
+    try expect(c.seat_focus_window_id(seat, surfaces[0].map_id) == 0);
+}
+
 test "configured numbered workspace keys consume paired presses only after physical guards" {
     const seat = try setup();
     defer c.seat_finish(seat);

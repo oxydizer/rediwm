@@ -3,12 +3,38 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import subprocess
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from ipc_client import IPCClient, spawn_compositor, stop_process
+from ipc_client import IPCClient, IPCError, spawn_compositor, stop_process
 from ipc_automation import check_empty_desktop
 from xwayland_support import wayland_display_name
 from PIL import Image
+
+
+def check_focus(tmp, ipc):
+    from desktop_zoom import build_client
+    build_client(tmp)
+    env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=wayland_display_name(tmp))
+    clients = []
+    try:
+        for name in ("focus-fixture-a", "focus-fixture-b"):
+            clients.append(subprocess.Popen([str(tmp / "client"), "--app-id", name, "--title", name], env=env))
+            assert ipc.wait_for("window_mapped", app_id=name)["condition"] == "window_mapped"
+        ids = {window["app_id"]: window["id"] for window in ipc.get_windows()}
+        for name in ("focus-fixture-a", "focus-fixture-b", "focus-fixture-a"):
+            ipc.focus_window(ids[name])
+            assert ipc.wait_for("window_focused", window_id=ids[name])["condition"] == "window_focused"
+            assert ipc.get_focused_window()["id"] == ids[name]
+        try:
+            ipc.focus_window(0)
+        except IPCError as error:
+            assert str(error) == "UnknownWindow: 0", error
+        else:
+            raise AssertionError("unknown window focus succeeded")
+    finally:
+        for client in clients:
+            stop_process(client)
 
 
 def run(outputs):
@@ -34,6 +60,8 @@ def run(outputs):
                     with Image.open(proof) as image:
                         assert image.size == (1280, 720)
                         assert image.convert("RGB").getpixel((640, 360)) == (42, 83, 129)
+                if outputs == 1:
+                    check_focus(tmp, ipc)
         except BaseException:
             print((tmp / "compositor.log").read_text(errors="replace"))
             raise
