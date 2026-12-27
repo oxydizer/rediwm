@@ -503,8 +503,9 @@ pub const Kms = struct {
         self.away = false;
     }
 
-    // Lost again while it was being set up, by a quick change of sessions:
-    // leave it, and wait for the seat.
+    // Also true if the card was lost again while it was being set up, by a
+    // quick change of sessions. Then there is no card (`fd`), and the seat
+    // will say more.
     fn openCard(self: *Kms) bool {
         if (self.openNow()) return true;
         if (!self.awaitSeat()) return false;
@@ -570,6 +571,7 @@ pub const Kms = struct {
         // Another session has the seat: its return probes with the settings of
         // that moment.
         if (!self.requested or !self.started or self.server.failed != 0) return c.OUTPUTS_UNAVAILABLE;
+        if (self.away or self.lost()) return c.OUTPUTS_UNAVAILABLE;
         self.trial = true;
         defer self.trial = false;
         if (self.fd >= 0) {
@@ -578,10 +580,10 @@ pub const Kms = struct {
             if (count < 0) return c.OUTPUTS_REFUSED;
             const wanted = paths[0..@intCast(count)];
             if (self.unchanged(wanted)) return c.OUTPUTS_UNCHANGED;
-            if (self.sameScanout(wanted)) return if (self.relayout(wanted)) c.OUTPUTS_APPLIED else c.OUTPUTS_REFUSED;
+            if (self.sameScanout(wanted)) return if (!self.relayout(wanted)) c.OUTPUTS_REFUSED else if (self.away) c.OUTPUTS_UNAVAILABLE else c.OUTPUTS_APPLIED;
             self.disableOutput();
         }
-        if (self.server.failed == 0 and self.openCard()) return c.OUTPUTS_APPLIED;
+        if (self.server.failed == 0 and self.openCard()) return if (self.fd >= 0 and !self.away) c.OUTPUTS_APPLIED else c.OUTPUTS_UNAVAILABLE;
         if (self.server.failed != 0) {
             self.fail();
         } else self.disableOutput();
@@ -847,12 +849,8 @@ fn disableSeat(session: ?*c.struct_libseat, data: ?*anyopaque) callconv(.c) void
 fn seatLate(data: ?*anyopaque) callconv(.c) c_int {
     const kms = from(data);
     if (!kms.requested) return 0;
-    if (kms.fd >= 0 and !kms.lost()) {
-        kms.away = false;
-        for (kms.active()) |*output| output.dirty = true;
-        if (!kms.submit()) kms.fail();
-        return 0;
-    }
+    // Also if the card is ours again: flips and damage of before are lost, so
+    // nothing on it can be trusted.
     kms.disableOutput();
     if (kms.server.failed != 0 or !kms.openNow()) kms.fail();
     return 0;
@@ -868,6 +866,8 @@ fn seatEvent(fd: c_int, mask: u32, data: ?*anyopaque) callconv(.c) c_int {
 fn probe(data: ?*anyopaque) callconv(.c) c_int {
     const kms = from(data);
     if (!kms.requested or kms.fd < 0) return 0;
+    // To come back looks at the displays anyway.
+    if (kms.away or kms.lost()) return 0;
     // Probe without changing the active controllers. Reacquire a fresh
     // descriptor only when the layout actually changes, so outstanding
     // events from the previous configuration cannot target the new one.
