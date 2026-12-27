@@ -19,12 +19,15 @@ const Server = @This();
 const max_clients = 32;
 const max_request = 64 * 1024;
 const max_backlog = 512 * 1024;
+pub const max_capture_inline = max_backlog - 16 * 1024;
 
 pub const Port = struct {
     context: *anyopaque,
     observer: ?Observer = null,
     // Dedicated simulated-input host, never enabled in a regular binary.
     test_motion: ?*const fn (*anyopaque, std.mem.Allocator, protocol.Action) anyerror!protocol.Response = null,
+    test_capture: ?*const fn (*anyopaque, Caller, protocol.ScreenshotParams) anyerror!void = null,
+    test_capture_close: ?*const fn (*anyopaque, u64) void = null,
     test_key: ?*const fn (*anyopaque, u64, @FieldType(protocol.Action, "key")) anyerror!protocol.Response = null,
     test_key_close: ?*const fn (*anyopaque, u64) void = null,
     locked: *const fn (*anyopaque) bool,
@@ -156,6 +159,38 @@ pub fn reply(self: *Server, caller: Caller, result: anyerror!void) void {
     client.interest();
 }
 
+/// Deliver the presented image only while the original private peer,
+/// capture epoch and layout remain valid. A slow reader is bounded by the
+/// existing output limit; an explicit destination avoids a large inline PNG.
+pub fn replyCapture(self: *Server, caller: Caller, epoch: u64, layout: u64, answer: protocol.Response) void {
+    const client = self.find(caller.client) orelse return;
+    if (client.closing or client.sandbox != null) return;
+    if (client.revoked or !client.validReply()) return client.destroy();
+    const observer = self.port.observer orelse return;
+    const current_epoch: ?u64 = observer.epoch(self.port.context) catch null;
+    const current_layout: ?u64 = if (observer.frame_layout) |read| read(self.port.context) catch null else null;
+    var response = answer;
+    if (self.port.locked(self.port.context)) {
+        response = .{ .err = "SessionLocked" };
+    } else if (current_epoch == null or current_epoch.? != epoch or current_layout == null or current_layout.? != layout) {
+        response = .{ .err = "CaptureUnavailable" };
+    } else if (answer == .ok and answer.ok == .screenshot) {
+        const image = answer.ok.screenshot;
+        const size = if (image.data) |data| data.len else 0;
+        // Base64 has no JSON escapes; paths and names fit in this reserve.
+        if (size > max_capture_inline or client.output.items.len > max_capture_inline - size) {
+            response = .{ .err = "CaptureTooLarge: use an explicit path" };
+        } else {
+            client.snapshot = true;
+            client.wait_epoch = epoch;
+            client.wait_layout = layout;
+        }
+    }
+    protocol.stringifyResponseWithId(caller.request, response, client.writer()) catch return client.destroy();
+    if (client.output.items.len > max_backlog) return client.destroy();
+    client.interest();
+}
+
 pub fn find(self: *Server, id: u64) ?*Client {
     for (self.clients.items) |client| if (client.id == id) return client;
     return null;
@@ -230,13 +265,14 @@ pub const Client = struct {
         for (self.waits) |slot| if (slot) |wait| wait.cancel();
     }
 
-    fn closeTestKeys(self: *Client) void {
+    fn closePrivateActions(self: *Client) void {
+        if (self.server.port.test_capture_close) |close| close(self.server.port.context, self.id);
         if (self.server.port.test_key_close) |close| close(self.server.port.context, self.id);
     }
 
     fn destroy(self: *Client) void {
         const server = self.server;
-        self.closeTestKeys();
+        self.closePrivateActions();
         for (server.clients.items, 0..) |item, i| if (item == self) {
             _ = server.clients.orderedRemove(i);
             break;
@@ -274,7 +310,7 @@ pub const Client = struct {
         if (mask.readable and !self.closing) try self.receive();
         if (self.closing) {
             self.cancelWaits();
-            self.closeTestKeys();
+            self.closePrivateActions();
         }
         if (mask.writable) try self.flush();
         if (self.closing and self.output.items.len == 0) return error.Closed;
@@ -356,6 +392,12 @@ pub const Client = struct {
                     const move = port.test_motion orelse return error.Unsupported;
                     if (self.sandbox != null) return error.PermissionDenied;
                     return try move(port.context, arena, action);
+                },
+                .screenshot => |args| {
+                    const capture = port.test_capture orelse return error.Unsupported;
+                    if (self.sandbox != null or port.observer == null) return error.PermissionDenied;
+                    try capture(port.context, .{ .client = self.id, .request = id }, args);
+                    return null;
                 },
                 .key => |args| {
                     const key = port.test_key orelse return error.Unsupported;
@@ -503,6 +545,8 @@ test "native read IPC desktop envelopes, access checks and queued lock" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     var server: Server = undefined;
+    server.port.test_capture = null;
+    server.port.test_capture_close = null;
     server.port.test_key_close = null;
     server.port.test_key = null;
     server.note = null;
@@ -792,6 +836,8 @@ test "native read IPC window waits own envelopes, timeout, revoke and disconnect
     const loop = try wl.EventLoop.create();
     defer loop.destroy();
     var server: Server = undefined;
+    server.port.test_capture = null;
+    server.port.test_capture_close = null;
     server.port.test_key_close = null;
     server.port.test_key = null;
     server.loop = loop;
@@ -902,6 +948,8 @@ test "native read IPC frame waits match a new presented ticket and exact output"
     const loop = try wl.EventLoop.create();
     defer loop.destroy();
     var server: Server = undefined;
+    server.port.test_capture = null;
+    server.port.test_capture_close = null;
     server.port.test_key_close = null;
     server.port.test_key = null;
     server.loop = loop;
@@ -993,6 +1041,8 @@ test "native read IPC motion is absent by default and authorization precedes dis
     };
     var fixture: Fixture = .{};
     var server: Server = undefined;
+    server.port.test_capture = null;
+    server.port.test_capture_close = null;
     server.port.test_key_close = null;
     server.port.test_key = null;
     server.port.context = &fixture;
@@ -1036,6 +1086,8 @@ test "native read IPC private key authority uses caller identity and revokes bef
     };
     var fixture: Fixture = .{};
     var server: Server = undefined;
+    server.port.test_capture = null;
+    server.port.test_capture_close = null;
     server.port.context = &fixture;
     server.port.locked = Fixture.lock;
     server.port.test_key = null;
@@ -1054,9 +1106,84 @@ test "native read IPC private key authority uses caller identity and revokes bef
     fixture.locked = false;
     try t.expect((try first.answer(t.allocator, null, press)).?.ok == .handled);
     try t.expectError(error.Busy, second.answer(t.allocator, null, press));
-    second.closeTestKeys();
+    second.closePrivateActions();
     try t.expectEqual(@as(?u64, 11), fixture.lease.owner);
-    first.closeTestKeys();
+    first.closePrivateActions();
     try t.expectEqual(@as(?u64, null), fixture.lease.owner);
     try t.expect((try second.answer(t.allocator, null, press)).?.ok == .handled);
+}
+
+test "native read IPC screenshot replies fence the captured epoch and layout" {
+    const t = std.testing;
+    const Fixture = struct {
+        locked: bool = false,
+        epoch: u64 = 1,
+        layout: u64 = 2,
+        fn from(ptr: *anyopaque) *@This() {
+            return @ptrCast(@alignCast(ptr));
+        }
+        fn lock(ptr: *anyopaque) bool {
+            return from(ptr).locked;
+        }
+        fn readEpoch(ptr: *anyopaque) !u64 {
+            return from(ptr).epoch;
+        }
+        fn readLayout(ptr: *anyopaque) !u64 {
+            return from(ptr).layout;
+        }
+        fn exists(_: *anyopaque, _: []const u8) bool {
+            return true;
+        }
+        fn matches(_: *anyopaque, _: protocol.WaitCondition) bool {
+            return false;
+        }
+    };
+    var fixture: Fixture = .{};
+    const loop = try wl.EventLoop.create();
+    defer loop.destroy();
+    var server: Server = undefined;
+    server.clients = .empty;
+    defer server.clients.deinit(a);
+    server.port.context = &fixture;
+    server.port.locked = Fixture.lock;
+    server.port.observer = .{
+        .epoch = Fixture.readEpoch,
+        .matches = Fixture.matches,
+        .frame_layout = Fixture.readLayout,
+        .output_exists = Fixture.exists,
+    };
+    var pipes: [2]c_int = undefined;
+    try t.expect(std.c.pipe2(&pipes, .{ .CLOEXEC = true, .NONBLOCK = true }) == 0);
+    defer socket.closeFd(pipes[0]);
+    defer socket.closeFd(pipes[1]);
+    var client: Client = .{ .id = 5, .server = &server, .fd = pipes[0], .sandbox = null, .source = undefined };
+    client.source = try loop.addFd(*Client, client.fd, .{ .readable = true }, Client.ready, &client);
+    defer client.source.remove();
+    defer client.output.deinit(a);
+    try server.clients.append(a, &client);
+    const caller: Caller = .{ .client = 5, .request = .{ .integer = 43 } };
+    const image: protocol.Response = .{ .ok = .{ .screenshot = .{
+        .width = 1,
+        .height = 1,
+        .output_name = "A",
+        .capture_mode = "output",
+        .frame_seq = 9,
+        .data = "AAAA",
+    } } };
+    server.replyCapture(caller, 1, 2, image);
+    try t.expect(client.snapshot and client.wait_epoch == 1 and client.wait_layout == 2);
+    try t.expect(std.mem.indexOf(u8, client.output.items, "AAAA") != null);
+    fixture.layout = 3;
+    try t.expect(!client.validReply()); // queued pixels cannot drain after topology changes
+    client.output.clearRetainingCapacity();
+    client.snapshot = false;
+    client.wait_epoch = null;
+    client.wait_layout = null;
+    server.replyCapture(caller, 1, 2, image);
+    try t.expect(std.mem.indexOf(u8, client.output.items, "CaptureUnavailable") != null);
+    try t.expect(std.mem.indexOf(u8, client.output.items, "AAAA") == null);
+    client.output.clearRetainingCapacity();
+    fixture.locked = true;
+    server.replyCapture(caller, 1, 3, image);
+    try t.expect(std.mem.indexOf(u8, client.output.items, "SessionLocked") != null);
 }

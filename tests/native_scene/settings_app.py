@@ -32,6 +32,7 @@ reduced_motion = "on"
 
 WINDOW_WAITS = os.environ.get("REDIWM_TEST_WINDOW_WAITS") == "1"
 MOTION_IPC = os.environ.get("REDIWM_TEST_MOTION_IPC") == "1"
+SCREENSHOT_IPC = os.environ.get("REDIWM_TEST_SCREENSHOT_IPC") == "1"
 
 
 def pending(ipc, request_id, predicate):
@@ -60,7 +61,7 @@ def prepare(directory, env):
     # One window fills the display above the taskbar, so a widget's place in
     # the window is its place on the screen.
     text = text.replace("[compositor]\n", '[compositor]\ndesktop_mode = "tiling"\nwindow_gap = 0\n')
-    config.write_text(text + CONFIG + ("\n[ipc]\nautomation = true\n" if WINDOW_WAITS or MOTION_IPC else ""))
+    config.write_text(text + CONFIG + ("\n[ipc]\nautomation = true\n" if WINDOW_WAITS or MOTION_IPC or SCREENSHOT_IPC else ""))
 
 
 def wait(predicate, description, timeout=15):
@@ -584,6 +585,27 @@ def check_live_look(clint, ui, displays, storage):
     clint.edit('\nxkb_layout = "de"\ncursor_size = 48', "")
 
 
+def check_private_screenshot(clint, root):
+    first_path = root / "ipc-first.png"
+    second_path = root / "ipc-second.png"
+    first = clint.ipc.screenshot(str(first_path), output="NATIVE-1")
+    second = clint.ipc.screenshot(str(second_path), output="NATIVE-1")
+    for reply, path in ((first, first_path), (second, second_path)):
+        data = path.read_bytes()
+        assert data[:8] == b"\x89PNG\r\n\x1a\n", path
+        assert struct.unpack(">II", data[16:24]) == (1280, 800), reply
+        assert reply["width"] == 1280 and reply["height"] == 800, reply
+        assert reply["output_name"] == "NATIVE-1" and reply["capture_mode"] == "output", reply
+        assert reply["frame_seq"] > 0 and reply["path"] == str(path), reply
+    assert second["frame_seq"] > first["frame_seq"], (first, second)
+    before = first_path.read_bytes()
+    for args in ({"output": "nonexistent"}, {"mode": "isolated-window"}, {"include_cursor": True},
+                 {"path": "relative.png"}, {"path": str(first_path)}):
+        reply = clint.ipc.send_raw(json.dumps({"version": 1, "id": 43, "command": "screenshot", "params": args}))
+        assert "Err" in reply, reply
+    assert first_path.read_bytes() == before, "an existing capture was overwritten"
+
+
 def check_private_keyboard(path, ui):
     def ask(peer, code, pressed):
         return peer.send_raw(json.dumps({"version": 1, "id": 42, "command": "key",
@@ -899,6 +921,7 @@ def check_lock(clint, launch, env, locker):
     before = clint.config.read_bytes()
     for request in ({"command": "windows"}, {"command": "focused_window"}, {"command": "get_settings_state"},
                     {"command": "move_cursor", "params": {"x": 0, "y": 0}},
+                    {"command": "screenshot", "params": {}},
                     {"command": "key", "params": {"keycode": KEY_ALT, "pressed": True}},
                     {"command": "settings_action", "params": {"action": {"output": {"output": "NATIVE-1", "scale": 2}}}},
                     {"command": "spawn", "params": {"argv": ["true"]}}):
@@ -973,6 +996,8 @@ def check(root, env, binary, server, control, storage, source, commands, launch,
         assert window in snapshot["windows"] and snapshot["focused_window_id"] == window["id"]
         assert snapshot["session_id"] and snapshot["session_id"] == clint.ipc.get_state()["session_id"]
         assert [w["id"] for w in other.get_workspaces() if w["is_focused"]] == [window["workspace_id"]]
+    if SCREENSHOT_IPC:
+        check_private_screenshot(clint, root)
     if MOTION_IPC:
         invalid = clint.ipc.send_raw(json.dumps({"version": 1, "id": 100, "command": "move_cursor",
             "params": {"x": -1, "y": 0, "output": "NATIVE-1"}}))

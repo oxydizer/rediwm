@@ -73,6 +73,7 @@ pub fn announceLock(context: ?*anyopaque, locked: bool) callconv(.c) void {
     if (locked) {
         self.closeBenchmark();
         self.screenshot.retire();
+        if (@import("native_options").test_capture) @import("native_test_screenshot.zig").Manager.revoke(self);
         self.recording.retire();
         self.text_paste.cancel();
         self.clipboard_writers.cancel();

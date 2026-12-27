@@ -92,6 +92,7 @@ const Shot = struct {
         self.server.desktop_capture_pending = null;
         if (self.timer) |timer| _ = c.wl_event_source_remove(timer);
         const pixels = if (deliver) self.pixels else null;
+        const presented_ticket = if (pixels != null) self.ticket else 0;
         if (!deliver) self.discard();
         const complete = self.complete.?;
         const context = self.context;
@@ -101,7 +102,7 @@ const Shot = struct {
         alloc.destroy(self);
         // Caller owns the allocation. Clear the pending slot before invoking
         // the callback so it can enqueue encoding work without retaining us.
-        if (pixels) |owned| complete(context, request, owned.ptr, width, height) else complete(context, request, null, 0, 0);
+        if (pixels) |owned| complete(context, request, presented_ticket, owned.ptr, width, height) else complete(context, request, 0, null, 0, 0);
     }
 
     fn timeout(data: ?*anyopaque) callconv(.c) c_int {

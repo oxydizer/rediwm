@@ -302,7 +302,7 @@ struct desktop_capture_request {
 // tightly packed premultiplied ARGB. Null reports cancellation or failure.
 // A rejected request never calls complete; an accepted request calls it once.
 typedef void (*desktop_capture_complete_fn)(void *context, uint64_t id,
-                                             uint32_t *pixels, uint32_t width, uint32_t height);
+                                             uint64_t presented_ticket, uint32_t *pixels, uint32_t width, uint32_t height);
 size_t desktop_capture_outputs(void *server, struct desktop_capture_output *out, size_t capacity);
 bool desktop_capture_request(void *server, const struct desktop_capture_request *request,
                              void *context, desktop_capture_complete_fn complete);

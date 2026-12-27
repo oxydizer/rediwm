@@ -205,3 +205,18 @@ a switcher or runs the shortcut release handler. A focus transition directly
 caused by an authorized key event follows ordinary seat semantics. No polling
 or presentation scheduling changes. `key_press` and text entry remain separate
 future routes.
+
+### Private fixture screenshot (first tranche)
+`-Dnative-test-capture=true` and the private wait option are both required,
+with the same managed simulated KMS seat, active automation and unsandboxed
+peer checks. The output-only `screenshot` contract accepts a named head or
+the first active head. Cursor, crop, window and isolated modes are refused
+until implemented. Uses the existing one-shot capture slot and selected
+head's actual presented ticket, never the latest unpresented framebuffer.
+The shared PNG worker handles encoding and no-replace publication of an
+explicit absolute destination. Inline data is capped by the existing IPC
+reply budget; larger captures require a path. No notifications, clipboard,
+history, or recurring timer are added. Peer disconnect cancels acquisition;
+lock, layout or epoch loss revoke replies. As with the existing screenshot
+worker, an explicit save of pixels already acquired before revocation may
+finish on disk; no new pixels are taken from a locked or revoked session.

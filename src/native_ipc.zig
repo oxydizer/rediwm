@@ -338,4 +338,5 @@ test {
     _ = @import("native_frame_receipt.zig");
     _ = @import("native_shell_state.zig");
     _ = @import("native_test_motion.zig");
+    _ = @import("native_test_screenshot.zig");
 }

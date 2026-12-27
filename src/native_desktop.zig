@@ -167,6 +167,7 @@ pub const Host = struct {
     tooltip: @import("taskbar/native_tooltip.zig") = .{},
     media: @import("media/native_service.zig") = .{},
     screenshot: @import("native_screenshot_host.zig").Manager = .{},
+    test_screenshot: @import("native_test_screenshot.zig").Manager = .{},
     recording: @import("native_recording.zig") = .{},
     capture_disk: ?*@import("config_runtime/disk_lane.zig").For(Host) = null,
     capture_save_pending: bool = false,
@@ -568,6 +569,7 @@ pub const Host = struct {
         const self = from(context);
         const app = &self.app.?;
         @import("native_config_reload.zig").stop(self);
+        if (@import("native_options").test_capture) @import("native_test_screenshot.zig").Manager.deinit(self);
         if (self.ipc) |ipc| ipc.destroy();
         self.ipc = null;
         self.properties.retire();
