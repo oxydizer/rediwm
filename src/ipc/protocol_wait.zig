@@ -304,6 +304,7 @@ pub fn windowTimeout(condition: WaitCondition, timeout_ms: u64, buf: []u8) []con
             }
             return "Timeout: focus not cleared";
         },
+        .wallpaper_presented => return "Timeout: wallpaper not presented",
         else => unreachable,
     }
 }

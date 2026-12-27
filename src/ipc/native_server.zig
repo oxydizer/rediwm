@@ -618,7 +618,11 @@ pub fn windowsChanged(self: *Server) void {
 // Reserve correlation only for a naturally submitted frame. This function
 // must never request rendering or add obligations to a backend.
 pub fn frameSubmitted(self: *Server) u64 {
-    if (self.frame_pending == 0 or self.frame_ticket == std.math.maxInt(u64)) return 0;
+    return self.observationTicket(false);
+}
+
+pub fn observationTicket(self: *Server, other_observer: bool) u64 {
+    if ((!other_observer and self.frame_pending == 0) or self.frame_ticket == std.math.maxInt(u64)) return 0;
     self.frame_ticket += 1;
     return self.frame_ticket;
 }
@@ -696,6 +700,11 @@ const Wait = struct {
         var condition = params.condition;
         const layout: ?u64 = switch (condition) {
             .window_mapped, .window_closed, .window_focused => null,
+            .wallpaper_presented => blk: {
+                const generation = observer.frame_layout orelse return error.Unsupported;
+                _ = try generation(server.port.context);
+                break :blk null;
+            },
             .output_frame => |args| blk: {
                 const generation = observer.frame_layout orelse return error.Unsupported;
                 const exists = observer.output_exists orelse return error.Unsupported;
@@ -706,6 +715,10 @@ const Wait = struct {
         };
         const start = nowMs();
         if (layout == null and observer.matches(server.port.context, condition)) {
+            if (condition == .wallpaper_presented) {
+                if (!client.validReply() or client.revoked) return error.Closed;
+                client.wait_layout = try observer.frame_layout.?(server.port.context);
+            }
             client.wait_epoch = epoch;
             return success(condition, 0);
         }
@@ -783,6 +796,10 @@ const Wait = struct {
         const now = nowMs();
         if (now >= self.deadline) return self.timeout();
         if (matched) {
+            if (self.condition == .wallpaper_presented) {
+                if (!self.client.validReply() or self.client.revoked) return error.Closed;
+                self.client.wait_layout = try port.observer.?.frame_layout.?(port.context);
+            }
             self.client.wait_epoch = self.epoch;
             return self.finish(success(self.condition, @intCast(now - self.start)));
         }
@@ -923,6 +940,7 @@ test "native read IPC frame waits match a new presented ticket and exact output"
         generation: u64 = 2,
         layout: u64 = 3,
         locked: bool = false,
+        wallpaper: bool = false,
         fn from(raw: *anyopaque) *@This() {
             return @ptrCast(@alignCast(raw));
         }
@@ -938,7 +956,8 @@ test "native read IPC frame waits match a new presented ticket and exact output"
         fn exists(_: *anyopaque, name: []const u8) bool {
             return std.mem.eql(u8, name, "A") or std.mem.eql(u8, name, "B");
         }
-        fn matches(_: *anyopaque, _: protocol.WaitCondition) bool {
+        fn matches(raw: *anyopaque, condition: protocol.WaitCondition) bool {
+            if (condition == .wallpaper_presented) return from(raw).wallpaper;
             // A scene query must never satisfy a presentation predicate.
             return true;
         }
@@ -1022,6 +1041,34 @@ test "native read IPC frame waits match a new presented ticket and exact output"
     server.framePresented(server.frameSubmitted(), "B");
     try t.expect(std.mem.indexOf(u8, client.output.items, "\"condition\":\"output_frame\"") != null);
     try t.expect(server.frame_pending == 0 and server.pending == 0);
+    client.output.clearRetainingCapacity();
+    client.wait_epoch = null;
+    client.wait_layout = null;
+
+    const wallpaper: protocol.WaitForParams = .{ .condition = .wallpaper_presented };
+    try t.expect(try Wait.begin(client, null, wallpaper) == null);
+    try t.expect(server.frame_pending == 0 and server.frameSubmitted() == 0);
+    const image_ticket = server.observationTicket(true);
+    try t.expect(image_ticket != 0);
+    server.framePresented(image_ticket, "A");
+    try t.expect(server.pending == 1 and client.output.items.len == 0);
+    fixture.wallpaper = true;
+    server.windowsChanged();
+    try loop.dispatch(0);
+    try t.expect(server.pending == 0);
+    try t.expect(std.mem.indexOf(u8, client.output.items, "\"condition\":\"wallpaper_presented\"") != null);
+    fixture.layout += 1;
+    try t.expectError(error.Closed, client.flush());
+    client.output.clearRetainingCapacity();
+    client.wait_epoch = null;
+    client.wait_layout = null;
+    fixture.wallpaper = false;
+    try t.expect(try Wait.begin(client, null, .{ .condition = .wallpaper_presented, .timeout_ms = 5 }) == null);
+    for (0..3) |_| {
+        if (server.pending == 0) break;
+        try loop.dispatch(100);
+    }
+    try t.expectEqualStrings("{\"Err\":\"Timeout: wallpaper not presented\"}\n", client.output.items);
 }
 
 test "native read IPC motion is absent by default and authorization precedes dispatch" {

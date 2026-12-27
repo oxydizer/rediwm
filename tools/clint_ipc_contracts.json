@@ -1,6 +1,6 @@
 {
   "scope": "private simulated KMS qualification stack; NOT the currently installed or default compositor",
-  "source_checkpoint": "57f7651bcd2df7c87a538fe8d6a03605ea052cda",
+  "source_checkpoint": "9ccb1e0ba2a3f2de2c67bcaacff8d3efc067dbb4 plus the native wallpaper receipt increment",
   "commands": {
     "version": "present",
     "windows": "present",
@@ -20,7 +20,7 @@
     "key": "fixture_only",
     "screenshot": "partial"
   },
-  "wait_predicates": ["window_mapped", "window_closed", "window_focused", "output_frame"],
+  "wait_predicates": ["window_mapped", "window_closed", "window_focused", "output_frame", "wallpaper_presented"],
   "screenshot_modes": ["output"],
   "screenshot_options_unsupported": ["window_id", "crop", "crop_space", "include_cursor"]
 }

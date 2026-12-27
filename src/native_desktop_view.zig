@@ -126,6 +126,8 @@ pub fn paintLayer(self: *Host, pixels: [*c]u32) bool {
     app.paint(cr, &.{ .full = true });
     c.cairo_surface_flush(surface);
     if (c.cairo_status(cr) != c.CAIRO_STATUS_SUCCESS or c.cairo_surface_status(surface) != c.CAIRO_STATUS_SUCCESS) return false;
+    if (@import("native_options").test_waits)
+        self.wallpaper_receipt.paint(if (app.wallpaper != null and !app.separate_wallpaper) app.wallpaper_revision else null);
     app.presented();
     return true;
 }

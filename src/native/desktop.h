@@ -147,6 +147,8 @@ struct desktop_host {
   // Private opt-in observation only; never an output render obligation.
   uint64_t (*frame_wait_submitted)(void *context, unsigned head);
   void (*frame_wait_presented)(void *context, uint64_t ticket, unsigned head);
+  /* Accepted synchronous rendered modeset; not a frame-wait event. */
+  void (*wallpaper_modeset)(void *context, unsigned head);
   bool (*step)(void *context, int width, int height, bool wake, int *delay);
   bool (*paint)(void *context, uint32_t *pixels);
   void (*motion)(void *context, double x, double y, bool inside);

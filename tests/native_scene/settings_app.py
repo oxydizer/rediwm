@@ -61,6 +61,11 @@ def prepare(directory, env):
     # One window fills the display above the taskbar, so a widget's place in
     # the window is its place on the screen.
     text = text.replace("[compositor]\n", '[compositor]\ndesktop_mode = "tiling"\nwindow_gap = 0\n')
+    if WINDOW_WAITS:
+        from PIL import Image
+        wallpaper = directory / "ipc-wallpaper.png"
+        Image.new("RGB", (16, 16), (42, 83, 129)).save(wallpaper)
+        text = text.replace("[compositor]\n", f'[compositor]\nwallpaper = "{wallpaper}"\n')
     config.write_text(text + CONFIG + ("\n[ipc]\nautomation = true\n" if WINDOW_WAITS or MOTION_IPC or SCREENSHOT_IPC else ""))
 
 
@@ -968,6 +973,15 @@ def check(root, env, binary, server, control, storage, source, commands, launch,
     wait(lambda: len(clint.state()["touchscreens"]) == 1, "devices")
     check_state(clint)
     check_empty_desktop(clint.ipc)
+    if WINDOW_WAITS:
+        ready = clint.ipc.wait_for("wallpaper_presented", timeout_ms=10000)
+        assert ready["condition"] == "wallpaper_presented", ready
+        if SCREENSHOT_IPC:
+            from PIL import Image
+            proof = root / "wallpaper-proof.png"
+            clint.ipc.screenshot(str(proof), output="NATIVE-1")
+            pixel = Image.open(proof).convert("RGB").getpixel((640, 400))
+            assert pixel == (42, 83, 129), pixel
     if WINDOW_WAITS:
         with IPCClient(path) as abandoned:
             pending(abandoned, "gone", {"window_mapped": {"app_id": "rediwm-settings"}})

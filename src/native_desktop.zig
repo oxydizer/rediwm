@@ -128,6 +128,7 @@ pub const Host = struct {
     /// rediwm-settings' connection to this desktop.
     ipc: ?*@import("ipc/native_server.zig") = null,
     session_locked: bool = false,
+    wallpaper_receipt: @import("native_wallpaper_receipt.zig").State = .{},
     /// Display settings on trial, not saved yet. Borrowed from the trial.
     output_trial: ?[]const config.loader.OutputConfig = null,
     /// Radios as Settings' airplane mode found them.
@@ -738,6 +739,7 @@ pub fn main(init: std.process.Init) u8 {
         .window_wait_changed = if (@import("native_options").test_waits) @import("native_settings.zig").windowWaitChanged else null,
         .frame_wait_submitted = if (@import("native_options").test_waits) @import("native_ipc.zig").frameSubmitted else null,
         .frame_wait_presented = if (@import("native_options").test_waits) @import("native_ipc.zig").framePresented else null,
+        .wallpaper_modeset = if (@import("native_options").test_waits) @import("native_ipc.zig").wallpaperModeset else null,
         .step = Host.step,
         .paint = Host.paint,
         .motion = Host.motion,

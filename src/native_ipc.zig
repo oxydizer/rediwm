@@ -263,6 +263,10 @@ pub fn epoch(context: *anyopaque) !u64 {
 pub fn matches(context: *anyopaque, condition: p.WaitCondition) bool {
     const host = Host.from(context);
     const scene: *c.struct_server = @ptrCast(@alignCast(host.server));
+    if (condition == .wallpaper_presented) {
+        const scope = wallpaperScope(host) orelse return false;
+        return host.wallpaper_receipt.ready(scope);
+    }
     if (condition == .window_focused and condition.window_focused.id == null)
         return scene.seat != null and scene.seat.*.focus == null;
     var it = @import("native_resource.zig").Surfaces.init(&scene.surfaces);
@@ -315,27 +319,54 @@ pub fn outputExists(context: *anyopaque, name: []const u8) bool {
     return false;
 }
 
+fn wallpaperScope(host: *Host) ?@import("native_wallpaper_receipt.zig").Scope {
+    const scene: *c.struct_server = @ptrCast(@alignCast(host.server));
+    const app = if (host.app) |*value| value else return null;
+    if (host.session_locked or scene.locker != null or scene.capture_suspended or scene.head_count == 0 or !scene.presentation_available or scene.failed != 0) return null;
+    if (app.wallpaper == null or app.separate_wallpaper) return null;
+    return .{ .revision = app.wallpaper_revision, .epoch = scene.capture_epoch, .layout = scene.capture_layout_revision };
+}
+
+pub fn wallpaperModeset(context: ?*anyopaque, head: c_uint) callconv(.c) void {
+    const host = Host.from(context);
+    const ipc = host.ipc orelse return;
+    if (ipc.port.observer == null) return;
+    const scene: *c.struct_server = @ptrCast(@alignCast(host.server));
+    _ = headName(scene, head) orelse return;
+    const scope = wallpaperScope(host) orelse return;
+    if (host.wallpaper_receipt.modeset(scope)) ipc.windowsChanged();
+}
+
 pub fn frameSubmitted(context: ?*anyopaque, head: c_uint) callconv(.c) u64 {
     const host = Host.from(context);
     const ipc = host.ipc orelse return 0;
-    if (ipc.frame_pending == 0) return 0;
-    _ = frameLayout(host) catch return 0;
+    if (ipc.port.observer == null) return 0;
     const scene: *c.struct_server = @ptrCast(@alignCast(host.server));
     _ = headName(scene, head) orelse return 0;
-    return ipc.frameSubmitted();
+    const scope = wallpaperScope(host);
+    const observe_wallpaper = if (scope) |value| host.wallpaper_receipt.needs(value) else false;
+    const observe_frame = ipc.frame_pending != 0 and (frameLayout(host) catch null) != null;
+    if (!observe_wallpaper and !observe_frame) return 0;
+    const ticket = ipc.observationTicket(observe_wallpaper);
+    if (observe_wallpaper) host.wallpaper_receipt.submitted(ticket, head, scope.?);
+    return ticket;
 }
 
 pub fn framePresented(context: ?*anyopaque, ticket: u64, head: c_uint) callconv(.c) void {
     const host = Host.from(context);
     const ipc = host.ipc orelse return;
-    _ = frameLayout(host) catch return;
     const scene: *c.struct_server = @ptrCast(@alignCast(host.server));
     const name = headName(scene, head) orelse return;
+    if (wallpaperScope(host)) |scope| {
+        if (host.wallpaper_receipt.present(ticket, head, scope)) ipc.windowsChanged();
+    }
+    _ = frameLayout(host) catch return;
     ipc.framePresented(ticket, name);
 }
 
 test {
     _ = @import("native_frame_receipt.zig");
+    _ = @import("native_wallpaper_receipt.zig");
     _ = @import("native_shell_state.zig");
     _ = @import("native_test_motion.zig");
     _ = @import("native_test_screenshot.zig");
