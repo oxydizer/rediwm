@@ -32,6 +32,7 @@ paint_revision: u64 = 0,
 pressed: ?Hit = null,
 press_revision: u64 = 0,
 icon_service: ?*@import("../icon_service.zig").IconService = null,
+preview_artwork_size: ?struct { id: u32, pixels: i32 } = null,
 focus: ?Hit = null,
 revision: u64 = 0,
 enabled: bool = false,
@@ -288,6 +289,19 @@ pub fn paint(self: *Popup, ptr: [*c]u32) bool {
     return self.paintAtScale(ptr, self.box.width, self.box.height, 1);
 }
 
+/// Request the display-density artwork once for a shrinking preview. The
+/// physical raster's rounded extent may vary slightly on each fold frame;
+/// the existing smooth sampler shrinks the cached source without asking
+/// the asynchronous icon worker to load more sizes.
+fn previewArtworkSize(self: *Popup, id: u32, density: f32, folding: bool) i32 {
+    if (self.preview_artwork_size) |previous| {
+        if (folding and previous.id == id) return previous.pixels;
+    }
+    const pixels: i32 = @intFromFloat(@max(1, @round(24 * density)));
+    self.preview_artwork_size = .{ .id = id, .pixels = pixels };
+    return pixels;
+}
+
 /// The fold factor belongs to logical layout, not the pixel density. Keep
 /// the same hit boxes and preview lifetime when the device raster changes.
 pub fn paintAtScale(self: *Popup, ptr: [*c]u32, width: i32, height: i32, density: f32) bool {
@@ -329,7 +343,7 @@ pub fn paintAtScale(self: *Popup, ptr: [*c]u32, width: i32, height: i32, density
             const rec = &m.history.items[index];
             var artwork: ?ui.paint.Image = if (m.preview_image) |image| .{ .pixels = image.pixels, .width = image.width, .height = image.height } else null;
             if (artwork == null and rec.app_icon.len != 0) if (self.icon_service) |service| {
-                switch (service.request(rec.app_icon, @intFromFloat(@max(1, @round(24 * scale))))) {
+                switch (service.request(rec.app_icon, self.previewArtworkSize(id, density, m.preview.phase == .folding))) {
                     .ready => |icon| artwork = .{ .pixels = icon.pixels, .width = icon.size, .height = icon.size },
                     else => {},
                 }
@@ -809,4 +823,18 @@ test "native notification center preview paints the countdown at physical densit
     try t.expect(popup.paintAtScale(center_pixels.ptr, cw, ch, 1.5));
     try clickTest(&popup, .notification_dismiss, id);
     try t.expect(m.historyIndex(id) == null);
+}
+
+test "native notification center preview artwork keeps its density cache size while folding" {
+    const t = std.testing;
+    var popup: Popup = .{};
+    try t.expectEqual(@as(i32, 30), popup.previewArtworkSize(7, 1.25, false));
+    // Even when physical edge rounding changes the apparent density of the
+    // shrinking rectangle, there is no new source-size request.
+    try t.expectEqual(@as(i32, 30), popup.previewArtworkSize(7, 1.17, true));
+    try t.expectEqual(@as(i32, 30), popup.previewArtworkSize(7, 1.4, true));
+    // A visible preview can move to a different density; a new preview
+    // starts its own request even if its first painted frame is folding.
+    try t.expectEqual(@as(i32, 36), popup.previewArtworkSize(7, 1.5, false));
+    try t.expectEqual(@as(i32, 30), popup.previewArtworkSize(8, 1.25, true));
 }
