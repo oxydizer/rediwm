@@ -55,10 +55,13 @@ pub fn Render(comptime Client: type) type {
 
             // What changed since the last commit, in surface coordinates.
             var damage = self.damage;
+            if (Client.has_header_tabs and tbh == 0 and Client.header_tabs.install(self, null)) damage = .whole;
             if (Client.has_damage) {
                 const app_damage = self.app.frameDamage();
                 if (app_damage.full) damage = .whole else for (app_damage.slice()) |rect| damage.add(.{ .x = rect.x, .y = rect.y + tbh, .w = rect.w, .h = rect.h });
             } else damage = .whole;
+            if (Client.has_header_tabs and self.app.takeHeaderDamage() and tbh > 0)
+                damage.add(.{ .x = 0, .y = 0, .w = w, .h = tbh });
             if (damage.isEmpty()) {
                 // Nothing to show, but an animation still waits for the display.
                 if (Client.has_animation and self.app.animating and self.frame_callback == null) {
@@ -71,6 +74,20 @@ pub fn Render(comptime Client: type) type {
             // A recycled buffer also missed what was drawn into the other one.
             var repaint = damage;
             repaint.merge(&buffer.stale);
+            // A checked receipt requires all header pixels, not a fragment
+            // intersecting a recycled buffer's damage. Body-only damage
+            // never repaints or replaces the receipt.
+            var paint_header = tbh > 0;
+            if (Client.has_header_tabs and tbh > 0) {
+                paint_header = repaint.covers(w, h, 0.6) or touchesHeader(&repaint, tbh);
+                if (paint_header) {
+                    const header: ui.repaint.Rect = .{ .x = 0, .y = 0, .w = w, .h = tbh };
+                    repaint.add(header);
+                    // Stale-buffer repair is not new damage: propagating it
+                    // to the other buffer would keep the header perpetually stale.
+                    if (touchesHeader(&damage, tbh)) damage.add(header);
+                }
+            }
 
             const cr = c.cairo_create(buffer.image) orelse return error.CairoFailed;
             defer c.cairo_destroy(cr);
@@ -90,7 +107,20 @@ pub fn Render(comptime Client: type) type {
             }
             c.cairo_scale(cr, sx, sy);
 
-            if (tbh > 0) self.renderTitlebar(cr, w, tbh);
+            if (paint_header) {
+                const receipt = self.renderTitlebar(cr, w, tbh);
+                if (Client.has_header_tabs and Client.header_tabs.targetsChanged(self, if (receipt) |*r| r else null))
+                    damage.add(.{ .x = 0, .y = 0, .w = w, .h = tbh });
+                if (Client.has_header_tabs and Client.header_tabs.install(self, receipt)) {
+                    // The new content inset changes PTY rows and caret
+                    // coordinates. Paint the complete new viewport in this
+                    // same committed buffer, rather than leave stale rows.
+                    _ = self.app.frameDamage();
+                    c.cairo_reset_clip(cr);
+                    damage = .whole;
+                    if (Client.has_text_input) self.text_input.sync(tbh);
+                }
+            }
 
             c.cairo_save(cr);
             c.cairo_translate(cr, 0, @floatFromInt(tbh));
@@ -103,6 +133,7 @@ pub fn Render(comptime Client: type) type {
             c.cairo_restore(cr);
 
             c.cairo_surface_flush(buffer.image);
+            if (c.cairo_status(cr) != c.CAIRO_STATUS_SUCCESS or c.cairo_surface_status(buffer.image) != c.CAIRO_STATUS_SUCCESS) return error.CairoFailed;
 
             const buffer_scale: i32 = if (self.viewport != null) 1 else self.scale;
             if (self.applied_scale != buffer_scale) {
@@ -118,10 +149,10 @@ pub fn Render(comptime Client: type) type {
             self.requestAnimationFrame();
             self.surface.commit();
             self.damage.clear();
-            self.app.dirty = false;
+            self.app.dirty = if (Client.has_header_tabs) self.app.header_dirty else false;
         }
 
-        pub fn renderTitlebar(self: *Client, cr: *c.cairo_t, w: i32, h: i32) void {
+        pub fn renderTitlebar(self: *Client, cr: *c.cairo_t, w: i32, h: i32) ?ui.tab_strip.Painted {
             // Replace, not blend: a translucent color would build up over the
             // frame this buffer still holds.
             c.cairo_set_operator(cr, c.CAIRO_OPERATOR_SOURCE);
@@ -129,14 +160,28 @@ pub fn Render(comptime Client: type) type {
             c.cairo_rectangle(cr, 0, 0, @floatFromInt(w), @floatFromInt(h));
             c.cairo_fill(cr);
             c.cairo_set_operator(cr, c.CAIRO_OPERATOR_OVER);
-            shell_ui.setSource(cr, ui_theme.global.window_fg);
-            shell_ui.drawText(cr, std.mem.span(self.app.getTitle()), 16, @as(f64, @floatFromInt(h)) / 2 + shell_ui.statusSize() / 3, shell_ui.statusSize(), true);
+            const receipt = if (Client.has_header_tabs) Client.header_tabs.paint(self, cr) else null;
+            if (receipt == null) {
+                shell_ui.setSource(cr, ui_theme.global.window_fg);
+                c.cairo_save(cr);
+                c.cairo_rectangle(cr, 0, 0, @floatFromInt(@max(0, w - h)), @floatFromInt(h));
+                c.cairo_clip(cr);
+                shell_ui.drawText(cr, std.mem.span(self.app.getTitle()), 16, @as(f64, @floatFromInt(h)) / 2 + shell_ui.statusSize() / 3, shell_ui.statusSize(), true);
+                c.cairo_restore(cr);
+            }
             self.arrangeClose();
             if (shell_ui.Layer.begin(cr, .{ .x = 0, .y = 0, .w = @floatFromInt(w), .h = @floatFromInt(h) })) |value| {
                 var layer = value;
                 ui.paint.paint(&self.close_button, &layer.renderer);
                 layer.finish();
             }
+            return receipt;
         }
     };
+}
+
+fn touchesHeader(region: *const ui.repaint.Region, height: i32) bool {
+    if (region.full) return true;
+    for (region.slice()) |rect| if (rect.y < height and rect.y + rect.h > 0) return true;
+    return false;
 }

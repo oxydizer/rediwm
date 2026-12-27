@@ -151,3 +151,97 @@ pub fn main(init: std.process.Init) !void {
         .min_height = 120,
     });
 }
+
+// The actual app-kit titlebar, Terminal tab model/actions and Cairo painter,
+// without a Wayland connection or a spawned shell.
+test "RediTerm CSD titlebar owns checked tabs and the terminal viewport" {
+    const t = std.testing;
+    const c = @import("c_gfx");
+    const ui = @import("ui");
+    const Host = @import("app_kit").window.Host(App);
+    var toggle: preferences.Toggle = .{ .file = null, .on = false };
+    var colors: preferences.Colors = .{ .file = null };
+    var tabs = [_]@import("rediterm/sessions.zig").Tab{
+        .{ .id = 21, .fixed_title = "first" },
+        .{ .id = 42, .fixed_title = "second" },
+    };
+    var app: App = .{
+        .directory = "/",
+        .io = t.io,
+        .environ = .empty,
+        .auto_copy_preference = &toggle,
+        .paste_preference = &toggle,
+        .busy_preference = &toggle,
+        .colors_preference = &colors,
+        .started = true,
+        .w = 800,
+        .h = 400,
+        .tabs = .{ .items = &tabs, .capacity = tabs.len },
+        .selected = 1,
+    };
+    var host: Host = .{ .app = &app, .options = .{ .app_id = "rediwm-terminal" }, .selections = undefined };
+    const initial = app.gridTop();
+    const header = host.titlebarHeight();
+    const surface = c.cairo_image_surface_create(c.CAIRO_FORMAT_ARGB32, 1000, 540) orelse return error.CairoFailed;
+    defer c.cairo_surface_destroy(surface);
+    const cr = c.cairo_create(surface) orelse return error.CairoFailed;
+    defer c.cairo_destroy(cr);
+    c.cairo_scale(cr, 1.25, 1.25);
+    // A fully clipped header cannot earn a receipt and lose content tabs.
+    c.cairo_save(cr);
+    c.cairo_rectangle(cr, 0, @floatFromInt(header), 800, 400);
+    c.cairo_clip(cr);
+    try t.expect(host.renderTitlebar(cr, app.w, header) == null);
+    try t.expect(!Host.header_tabs.install(&host, null));
+    try t.expectEqual(initial, app.gridTop());
+    c.cairo_restore(cr);
+
+    // Record the exact pixels without local header tabs, then require the
+    // real painter to change the header while leaving the body exposed.
+    host.fullscreen = true;
+    try t.expect(host.renderTitlebar(cr, app.w, header) == null);
+    c.cairo_surface_flush(surface);
+    const stride: usize = @intCast(c.cairo_image_surface_get_stride(surface));
+    const pixels = c.cairo_image_surface_get_data(surface)[0 .. stride * 40];
+    const fallback = try t.allocator.dupe(u8, pixels);
+    defer t.allocator.free(fallback);
+    host.fullscreen = false;
+    const receipt = host.renderTitlebar(cr, app.w, header) orelse return error.HeaderNotPainted;
+    c.cairo_surface_flush(surface);
+    try t.expect(!std.mem.eql(u8, fallback, pixels));
+    try t.expectEqual(initial, app.gridTop()); // no suppression until install
+    try t.expect(Host.header_tabs.install(&host, receipt));
+    try t.expectEqual(@as(f64, @import("rediterm/app.zig").pad), app.gridTop());
+    try t.expect(ui.decoration_policy.header_tabs_left + receipt.width + 48 <= @as(f64, @floatFromInt(app.w - header)));
+
+    // The translated actual terminal painter cannot erase header pixels.
+    const drawn = try t.allocator.dupe(u8, pixels);
+    defer t.allocator.free(drawn);
+    c.cairo_save(cr);
+    c.cairo_translate(cr, 0, @floatFromInt(header));
+    c.cairo_rectangle(cr, 0, 0, 800, 400);
+    c.cairo_clip(cr);
+    app.render(cr);
+    c.cairo_restore(cr);
+    c.cairo_surface_flush(surface);
+    try t.expectEqualSlices(u8, drawn, pixels);
+
+    const left = ui.decoration_policy.header_tabs_left;
+    const first = receipt.geometry.tab(0);
+    try t.expect(Host.header_tabs.press(&host, left + first.x + 4, first.y + first.h / 2));
+    try t.expectEqual(@as(usize, 0), app.selected);
+    const old_close = receipt.geometry.close(1);
+    try t.expect(Host.header_tabs.press(&host, left + old_close.x + old_close.w / 2, old_close.y + old_close.h / 2));
+    try t.expect(tabs[1].hangup_at == null); // stale receipt consumed, not acted on
+    const fresh = host.renderTitlebar(cr, app.w, header) orelse return error.HeaderNotPainted;
+    try t.expect(!Host.header_tabs.install(&host, fresh));
+    const close = fresh.geometry.close(1);
+    try t.expect(Host.header_tabs.press(&host, left + close.x + close.w / 2, close.y + close.h / 2));
+    try t.expect(tabs[1].hangup_at != null); // same actual close lifecycle
+    try t.expect(!Host.header_tabs.press(&host, receipt.width + left + 10, 16)); // free drag gap
+
+    app.w = 80;
+    try t.expect(host.renderTitlebar(cr, app.w, header) == null);
+    try t.expect(Host.header_tabs.install(&host, null));
+    try t.expectEqual(initial, app.gridTop());
+}

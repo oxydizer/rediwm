@@ -77,6 +77,9 @@ pub const App = struct {
     close_dialog: close_prompt.Prompt = .{},
     strip_in_titlebar: bool = false,
     strip: ui.tab_strip = .{},
+    header_strip: ui.tab_strip = .{},
+    header_width: f64 = 0,
+    header_dirty: bool = false,
     spinner_phase: u5 = 0,
     menu: menus.Menu = .{},
     auto_copy_preference: *preferences.Toggle,
@@ -217,6 +220,15 @@ pub const App = struct {
     pub const titlebarTabHandler = controls.titlebarTabHandler;
     pub const publishTitlebarTabs = controls.publishTitlebarTabs;
     pub const damageStrip = controls.damageStrip;
+    pub const headerTabList = controls.tabList;
+    pub const headerSelectedId = controls.selectedId;
+    pub const headerAction = controls.headerAction;
+
+    pub fn takeHeaderDamage(self: *App) bool {
+        const dirty = self.header_dirty;
+        self.header_dirty = false;
+        return dirty;
+    }
 
     pub fn getTitle(self: *App) [*:0]const u8 {
         return self.title orelse if (self.current()) |tab| tab.name() else "RediTerm";
@@ -266,9 +278,14 @@ pub const App = struct {
         self.dirty = true;
     }
 
-    pub fn setTitlebarTabs(self: *App, enabled: bool) void {
-        if (enabled == self.strip_in_titlebar) return;
+    pub fn setTitlebarTabs(self: *App, enabled: bool, header_width: f64) void {
+        const changed = self.strip_in_titlebar != enabled or (self.header_width == 0) != (header_width == 0);
+        self.header_width = header_width;
+        if (!changed) return;
         self.strip_in_titlebar = enabled;
+        self.cancelDrag();
+        self.strip.hover = 0;
+        self.header_strip.hover = 0;
         self.viewChanged();
     }
 

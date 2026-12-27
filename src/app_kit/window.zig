@@ -59,6 +59,10 @@
 //!   `dirty`, so animations step with the display instead of a timer.
 //!   titlebarTabHandler(*App) ui.client_tabs.Handler, setTitlebarTabs(*App, bool)
 //!   and publishTitlebarTabs(*App, *ui.client_tabs) for a client-owned tab strip;
+//!   Opt in to checked local header tabs with headerTabList, headerSelectedId,
+//!   headerAction, takeHeaderDamage, header_strip, header_dirty, and the
+//!   extended setTitlebarTabs(*App, bool, f64) and publishTitlebarTabs(*App,
+//!   *ui.client_tabs, bool) methods (the last bool is actual SSD ownership).
 //!   canTransferTab(*const App, u32) bool, initDetached(*const App) App,
 //!   transferTab(*App, *App, u32, u32) !bool, deinit(*App), and a `tab_transfer`
 //!   field of type ?TabTransfer for moving live tabs between windows. The host
@@ -167,6 +171,8 @@ pub fn Host(comptime App: type) type {
         decoration_mode: DecorationMode = .unknown,
         fullscreen: bool = false,
         tabs: ui.client_tabs = .{},
+        header_painted: if (has_header_tabs) ?ui.tab_strip.Painted else void = if (has_header_tabs) null else {},
+        chrome_primary: ui.decoration_policy.Primary = .{},
         inspection: if (has_inspection) ui.client_inspection else void = if (has_inspection) .{} else {},
         pointer_x: f64 = 0,
         pointer_y: f64 = 0,
@@ -206,6 +212,7 @@ pub fn Host(comptime App: type) type {
         pub const primary_slots = if (has_primary) clipboard.slots else 0;
         pub const has_inspection = @hasDecl(App, "inspectionSnapshot");
         pub const has_tabs = @hasDecl(App, "titlebarTabHandler");
+        pub const has_header_tabs = has_tabs and @hasDecl(App, "headerTabList");
         pub const has_text_input = @hasDecl(App, "composition");
         pub const poll_slots = if (@hasDecl(App, "poll_slots")) App.poll_slots else app_poll_slots;
         pub const has_damage = @hasDecl(App, "frameDamage");
@@ -244,7 +251,7 @@ pub fn Host(comptime App: type) type {
             self.app.dirty = true;
         }
 
-        fn invalidateTitlebar(self: *Client) void {
+        pub fn invalidateTitlebar(self: *Client) void {
             self.damage.add(.{ .x = 0, .y = 0, .w = self.app.w, .h = self.titlebarHeight() });
             self.app.dirty = true;
         }
@@ -397,8 +404,16 @@ pub fn Host(comptime App: type) type {
             return if (self.wantsCsd()) CSD_TITLEBAR_H else 0;
         }
 
+        pub fn serverTabs(self: *const Client) bool {
+            return self.decoration_mode.serverTabs(self.tabs.strip != null, !self.fullscreen);
+        }
+
         fn updateTitlebarTabs(self: *Client) void {
-            if (has_tabs) self.app.setTitlebarTabs(self.decoration_mode.serverTabs(self.tabs.strip != null, !self.fullscreen));
+            if (has_header_tabs) {
+                if (self.serverTabs()) self.app.setTitlebarTabs(true, 0);
+            } else if (has_tabs) self.app.setTitlebarTabs(self.serverTabs());
+            // A client header keeps the previous content placement until the
+            // replacement frame really paints, even across a configure.
         }
 
         fn decorationEvent(_: *zxdg.ToplevelDecorationV1, event: zxdg.ToplevelDecorationV1.Event, self: *Client) void {
@@ -462,6 +477,10 @@ pub fn Host(comptime App: type) type {
                     self.cursor.reset();
                     self.inside = false;
                     self.app.cancelDrag();
+                    if (has_header_tabs) {
+                        _ = self.chrome_primary.release();
+                        header_tabs.motion(self, null);
+                    }
                     if (@hasDecl(App, "pointerLeave")) self.app.pointerLeave();
                 },
                 .motion => |ev| {
@@ -478,6 +497,7 @@ pub fn Host(comptime App: type) type {
                 .axis => |ev| if (@hasDecl(App, "handleAxis")) {
                     if (!self.inside) return;
                     const value = ev.value.toDouble();
+                    if (has_header_tabs and header_tabs.scroll(self, self.pointer_x, self.pointer_y, if (ev.axis == .vertical_scroll) value else 0)) return;
                     if (ev.axis == .vertical_scroll) self.app.handleAxis(0, value) else self.app.handleAxis(value, 0);
                 },
                 .axis_source => |ev| if (@hasDecl(App, "handleAxisSource")) {
@@ -516,6 +536,7 @@ pub fn Host(comptime App: type) type {
                 self.arrangeClose();
                 self.chrome_input.pointerMotion(&self.close_button, @floatCast(x), @floatCast(y));
             }
+            if (has_header_tabs) header_tabs.motion(self, .{ x, y });
             self.app.handleMotion(x, y - tbh);
             self.updateCursor();
             if (tbh > 0 and y < tbh) self.invalidateTitlebar();
@@ -523,8 +544,14 @@ pub fn Host(comptime App: type) type {
 
         fn handlePointerButton(self: *Client, button: u32, pressed: bool) void {
             if (button == 0x110 and !pressed and self.chrome_input.pressed != null) {
+                if (has_header_tabs) _ = self.chrome_primary.release();
                 self.chrome_input.pointerButtonUp(&self.close_button, @floatCast(self.pointer_x), @floatCast(self.pointer_y));
                 self.invalidateTitlebar();
+                return;
+            }
+            if (has_header_tabs and button == 0x110 and !pressed and self.chrome_primary.release()) return;
+            if (has_header_tabs and button == 0x110 and pressed and !self.wantsCsd() and header_tabs.press(self, self.pointer_x, self.pointer_y)) {
+                self.chrome_primary.claim();
                 return;
             }
             if (button == 0x110 and pressed and self.wantsCsd()) {
@@ -532,10 +559,15 @@ pub fn Host(comptime App: type) type {
                 const w_f: f64 = @floatFromInt(self.app.w);
                 const h_f: f64 = @as(f64, @floatFromInt(self.app.h)) + tbh_f;
                 if (ClientCursor.edgeAt(self.pointer_x, self.pointer_y, w_f, h_f)) |edge| {
+                    if (has_header_tabs) self.chrome_primary.claim();
                     if (self.seat) |seat| self.xdg_toplevel.resize(seat, self.input_serial, edge);
                     return;
                 }
                 if (self.pointer_y < tbh_f) {
+                    if (has_header_tabs) {
+                        self.chrome_primary.claim();
+                        if (header_tabs.press(self, self.pointer_x, self.pointer_y)) return;
+                    }
                     self.handleTitlebarClick();
                     return;
                 }
@@ -557,6 +589,7 @@ pub fn Host(comptime App: type) type {
         pub const repeatDue = keyboard_group.repeatDue;
         pub const keyboardEvent = keyboard_group.keyboardEvent;
 
+        pub const header_tabs = @import("window_header_tabs.zig").HeaderTabs(Client);
         const render_group = @import("window_render.zig").Render(Client);
         pub const requestAnimationFrame = render_group.requestAnimationFrame;
         pub const frameDone = render_group.frameDone;
