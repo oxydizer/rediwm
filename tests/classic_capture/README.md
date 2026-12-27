@@ -27,7 +27,7 @@ A successful run requires all of the following.
   two screenshots. Inspection, IPC and screenshot admission stay blocked.
 * Two distinct output IDs must each complete a scene commit and report
   successful presentation of that exact commit sequence with the pattern
-  attached, then with the masked panel and after removal. The worker pool
+  attached, with an empty field, with the masked panel and after removal. The worker pool
   must drain. The fixture exits with the server fence still closed.
 * Each masked commit must have a readable scale-one ARGB8888 tile at the
   output origin. The fixture compares all 4096 pixels of the actual buffer
@@ -54,12 +54,39 @@ and checks the closed capture fence. Keep the `masked-gles-complete` and
 fixture. They cannot prove erasure of driver allocations, retirement on
 other contexts or hardware scanout.
 
-Retain all three sets of output IDs and commit sequences, the
-`CLASSIC_MASK_OK shown=2 clean=2 released=2` line, the final
+The private owner waits for both empty-field pixel checks and exact
+presents before consuming its one-use claim. A synthetic seat sequence
+uses the shared ledger. Only its four-dot view reaches the masked raster.
+The scratch keyboard callback challenges the modal with a fixed marker
+for each edge from the server's synthetic keyboard before entry, after
+entry and after loss. No event contents are translated. Closing a private
+pipe must trigger observer cancellation and wipe both fields before
+detach. Owner exclusion continues through the clean and resource checks.
+
+Retain all four sets of output IDs and commit sequences, the
+`CLASSIC_MASK_OK shown=2 clean=2 released=2` line,
+`CLASSIC_SEAT_OK empty=2 synthetic_rejected=6 revoked=true drained=true`,
+the final
 `CLASSIC_FENCE_OK blocked=true heads=2 rejected=2` line and a zero exit.
 A missing line, missing device or timeout is never a pass.
 
+## Earlier hardware receipt
+
+Petar reported exit 0 on Renoir renderD128 with the previous disposable
+GLES fixture at 778c7283dbdafe6452266c7ba3ae5fd3d67583fb, based on
+5c88699d. Output 1/2 pattern commits were 3/2, masked 4/3 and removed
+5/4. Both CPU sources were wiped on upload, distinct textures survived
+to detach, both destruction callbacks fired, and masked and clean GLES
+completion and the mask and fence markers passed. This predates the empty
+phase and seat checks.
+
 ## Limits
+
+`zig build test-secret-observer-revocation` exercises the private owner
+offline with synthetic head receipts, mock login evidence, scripted losses
+and real pipe EOF on a Wayland event loop. The mock desktop unlock remains
+a fixture assumption. No physical source is enrolled. No host focus,
+login or power events are connected. The installed relay stays null.
 
 Run `zig build test-classic-prompt-capture` separately for CPU raster and
 worker coverage without DRM. The picker and IPC must be refused during

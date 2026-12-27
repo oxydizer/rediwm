@@ -10,8 +10,39 @@ const gpa = @import("main.zig").gpa;
 
 const wlr = @import("wlroots");
 const raster = @import("secret_service/prompt_raster_fixture.zig");
-const Phase = enum { pattern, masked, removed };
+const Phase = enum { pattern, empty, masked, removed };
 var current: Phase = .pattern;
+const Owner = @import("secret_service/prompt_host_fixture.zig");
+const Synthetic = @import("input/virtual.zig").SyntheticKeyboard;
+var negative_device: ?*wlr.InputDevice = null;
+var negative_owner: ?*Owner = null;
+var refused_edges: usize = 0;
+
+// Only the disposable server’s own synthetic IPC keyboard. No key data.
+pub fn rejectFixtureKeyboard(device: *wlr.InputDevice) bool {
+    if (negative_device != device) return false;
+    const owner = negative_owner orelse {
+        fail(@src());
+        return true;
+    };
+    // Challenge the modal with a fixed marker, never the event contents.
+    if (!owner.fence.blocked or owner.permit == null or
+        owner.modal.key(owner.permit.?, .virtual_keyboard, .password, "x", 3))
+    {
+        fail(@src());
+        return true;
+    }
+    refused_edges += 1;
+    return true;
+}
+
+fn rejectPair(keyboard: *Synthetic, owner: *Owner) !void {
+    const before_count = owner.modal.password.len;
+    const before_edges = refused_edges;
+    keyboard.sendKey(1, 45, .pressed);
+    keyboard.sendKey(2, 45, .released);
+    try check(@src(), refused_edges == before_edges + 2 and owner.modal.password.len == before_count);
+}
 
 const Release = struct {
     gone: bool = false,
@@ -88,6 +119,11 @@ fn verifyBuffer(output: *Output, state: *wlr.Output.State, h: *Head) bool {
         .src_box = .{ .x = 0, .y = 0, .width = raster.side, .height = raster.side },
     };
     if (!texture.readPixels(&options)) return badBuffer(@src());
+    if (current == .empty) {
+        var empty: raster.Pixels = undefined;
+        raster.drawMask(@import("ui").sdf, &empty, "");
+        return std.mem.eql(u32, &empty, &pixels) or badBuffer(@src());
+    }
     if (!raster.matches(&pixels, current == .masked)) return badBuffer(@src());
     if (current == .removed) {
         h.clean_copy = pixels;
@@ -330,6 +366,34 @@ pub fn run(server: *Server) !void {
     tree.node.destroy();
     const backing = try server.overlay_tree.createSceneTree();
     defer backing.node.destroy();
+    var owner = try Owner.init(server.wl_server.getEventLoop(), &server.prompt_capture, .{ heads[0].id, heads[1].id });
+    defer owner.deinit();
+    const claim = try owner.arm();
+    const virtual = server.virtual_input orelse return error.NoSyntheticKeyboard;
+    try check(@src(), virtual.active_sequence == null);
+    const keyboard = virtual.keyboard;
+    negative_owner = &owner;
+    defer negative_owner = null;
+    negative_device = &keyboard.wlr_kbd.base;
+    defer negative_device = null;
+    const field = try server.overlay_tree.createSceneTree();
+    var initial = server.outputs.iterator(.forward);
+    for (&heads) |*h| {
+        const out = initial.next() orelse return error.NoOutput;
+        try check(@src(), out.id == h.id);
+        const blank = try @import("panel_buffer.zig").PanelBuffer.createUnpooled(raster.side, raster.side, 1);
+        defer blank.base.drop();
+        blank.sensitive = true;
+        raster.drawMask(@import("ui").sdf, blank.pixels, "");
+        const node = try field.createSceneBuffer(&blank.base);
+        node.node.setPosition(out.cached_box.x, out.cached_box.y);
+    }
+    try rejectPair(keyboard, &owner);
+    try phase(server, .empty);
+    for (&heads) |*h| try owner.emptyPresented(h.id);
+    const glyphs = try owner.enter(claim);
+    try rejectPair(keyboard, &owner);
+    field.node.destroy();
     const prompt = try server.overlay_tree.createSceneTree();
     var targets = server.outputs.iterator(.forward);
     for (&releases, heads) |*release, h| {
@@ -343,7 +407,7 @@ pub fn run(server: *Server) !void {
         panel.sensitive = true;
         release.source = @intFromPtr(&panel.base);
         panel.base.events.destroy.add(&release.listener);
-        raster.draw(@import("ui").sdf, panel.pixels, true);
+        raster.drawMask(@import("ui").sdf, panel.pixels, glyphs);
         const node = try prompt.createSceneBuffer(&panel.base);
         release.node = node;
         release.owner = @intFromPtr(node);
@@ -352,6 +416,9 @@ pub fn run(server: *Server) !void {
         try check(@src(), node.node.visible());
     }
     try phase(server, .masked);
+    try owner.disconnect();
+    try owner.checkWiped();
+    try rejectPair(keyboard, &owner);
     snapshot("before-detach");
     // GLES releases the source on upload. Require a wiped, released
     // source AND a live, independently owned texture on each visible node.
@@ -378,6 +445,10 @@ pub fn run(server: *Server) !void {
     snapshot("clean-gles-complete");
     try probe(server);
     for (&releases) |*release| try check(@src(), release.gone);
+    for (&heads) |*h| try owner.cleanPresented(h.id, h.seq.?);
+    try owner.drained();
+    try check(@src(), refused_edges == 6 and server.prompt_capture.blocked);
+    std.debug.print("CLASSIC_SEAT_OK empty=2 synthetic_rejected=6 revoked=true drained=true\n", .{});
     // Only these two verified, already clean tiles may reach the encoder.
     // No live server capability is reopened by the fixture.
     const encode = @import("screenshot/encode.zig").encodePng;

@@ -11,7 +11,14 @@ pub const clean: u32 = 0xff000000;
 pub fn draw(comptime sdf: type, pixels: []u32, visible: bool) void {
     std.debug.assert(pixels.len == side * side);
     if (!visible) return @memset(pixels, clean);
-    const count = std.unicode.utf8CountCodepoints(mask.text(4)) catch unreachable;
+    drawMask(sdf, pixels, mask.text(4));
+}
+
+// Only the empty field and the exact checked fixture mask are renderable.
+pub fn drawMask(comptime sdf: type, pixels: []u32, glyphs: []const u8) void {
+    std.debug.assert(pixels.len == side * side);
+    std.debug.assert(glyphs.len == 0 or std.mem.eql(u8, glyphs, mask.text(4)));
+    const count = std.unicode.utf8CountCodepoints(glyphs) catch unreachable;
     for (pixels, 0..) |*pixel, index| {
         const x = @as(f32, @floatFromInt(index % side)) + 0.5;
         const y = @as(f32, @floatFromInt(index / side)) + 0.5;

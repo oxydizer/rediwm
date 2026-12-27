@@ -122,7 +122,30 @@ const Binding = struct {
     }
 };
 
+pub fn begin(observer: *Observer, modal: *Modal, loss: Observer.Loss) !Modal.Permit {
+    const ticket = observer.observation.?.ticket;
+    var wrong = ticket;
+    wrong.challenge.publication_generation += 1;
+    if (observer.watchLoss(wrong, loss) or !observer.watchLoss(ticket, loss) or
+        observer.watchLoss(ticket, loss)) return error.WrongLossBinding;
+    const worker = @import("local_prompt.zig").Ticket{ .generation = ticket.challenge.serial, .mode = .setup };
+    if (modal.begin(.normal_desktop, worker, 3, 0) != null) return error.ObservationAuthorizedPrompt;
+    modal.event(.desktop_confirmed_unlocked);
+    const pending = modal.acquire() orelse return error.NoPrePromptRead;
+    const permit = modal.begin(.normal_desktop, worker, 3, 0) orelse return error.NoPrompt;
+    if (modal.publish(pending) or modal.acquire() != null) return error.ReadSurvivedSeal;
+    return permit;
+}
+
 pub fn exercise(observer: *Observer, modal: *Modal, permit: Modal.Permit, fault: ?Fault) !void {
+    return sequence(observer, modal, permit, fault, 1);
+}
+
+pub fn maskSequence(observer: *Observer, modal: *Modal, permit: Modal.Permit) !void {
+    return sequence(observer, modal, permit, null, 4);
+}
+
+fn sequence(observer: *Observer, modal: *Modal, permit: Modal.Permit, fault: ?Fault, count: usize) !void {
     const seat: Seat = .{ .id = 1 };
     const other: Seat = .{ .id = 2 };
     var device: Device = .{ .seat = &seat };
@@ -170,6 +193,14 @@ pub fn exercise(observer: *Observer, modal: *Modal, permit: Modal.Permit, fault:
     event.direct.time_us += 1;
     event.direct.seat_key_count = 1;
     event.direct.pressed = true;
+    for (1..count) |_| {
+        if (!binding.route(event, .password)) return error.MissingPress;
+        event.direct = .{ .device = &device, .generation = 2, .code = 45, .time_us = event.direct.time_us + 1, .pressed = false, .seat_key_count = 0 };
+        if (binding.route(event, .password)) return error.ReleaseTyped;
+        event.direct.pressed = true;
+        event.direct.seat_key_count = 1;
+        event.direct.time_us += 1;
+    }
     if (fault) |loss| {
         switch (loss) {
             .unenrolled => _ = ledger.remove(&device),
@@ -193,7 +224,13 @@ pub fn exercise(observer: *Observer, modal: *Modal, permit: Modal.Permit, fault:
         if (binding.route(event, .confirmation) or modal.phase != .retiring or
             !std.mem.allEqual(u8, modal.password.bytes, 0) or !std.mem.allEqual(u8, modal.confirmation.bytes, 0) or
             modal.acquire() != null or binding.route(event, .password)) return error.SourceSurvivedLoss;
-    } else if (!binding.route(event, .confirmation)) return error.MissingConfirmation;
+    } else {
+        if (!binding.route(event, .confirmation)) return error.MissingConfirmation;
+        event.direct.time_us += 1;
+        event.direct.pressed = false;
+        event.direct.seat_key_count = 0;
+        if (binding.route(event, .confirmation) or ledger.any()) return error.HeldAfterSequence;
+    }
 }
 
 pub const Fault = enum { replug, other_device, seat_change, virtual, unknown, tag_lost, challenge, owner, focus, unplug, unenrolled, already_held, foreign_held };

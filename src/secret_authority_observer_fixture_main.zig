@@ -252,18 +252,7 @@ fn openSynthetic(observer: *transport.Observer, modal: *Modal) !Modal.Permit {
 }
 
 fn prepareSynthetic(observer: *transport.Observer, modal: *Modal) !Modal.Permit {
-    const ticket = observer.observation.?.ticket;
-    const loss: transport.Observer.Loss = .{ .context = modal, .revoke = loseSession };
-    var wrong = ticket;
-    wrong.challenge.publication_generation += 1;
-    if (observer.watchLoss(wrong, loss) or !observer.watchLoss(ticket, loss) or
-        observer.watchLoss(ticket, loss)) return error.WrongLossBinding;
-    const worker = @import("secret_service/local_prompt.zig").Ticket{ .generation = ticket.challenge.serial, .mode = .setup };
-    if (modal.begin(.normal_desktop, worker, 3, 0) != null) return error.ObservationAuthorizedPrompt;
-    modal.event(.desktop_confirmed_unlocked);
-    const pending = modal.acquire() orelse return error.NoPrePromptRead;
-    const permit = modal.begin(.normal_desktop, worker, 3, 0) orelse return error.NoPrompt;
-    if (modal.publish(pending) or modal.acquire() != null) return error.ReadSurvivedSeal;
+    const permit = try seat_fixture.begin(observer, modal, .{ .context = modal, .revoke = loseSession });
     if (!modal.sealed(permit, 1) or modal.key(permit, .virtual_keyboard, .password, "x", 2)) return error.BadSeat;
     return permit;
 }
@@ -517,6 +506,7 @@ pub fn main(init: std.process.Init) !void {
     defer loop.destroy();
     if (mode == .offline) {
         try offlineDelay(root);
+        try @import("secret_service/prompt_host_fixture.zig").offline(loop);
         // Exercise the lease fence independently of transport availability.
         // Seed pending metadata only. No child, D-Bus query or grant.
         const supervision = @import("session/secret_service_supervision.zig");

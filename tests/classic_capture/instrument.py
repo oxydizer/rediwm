@@ -37,6 +37,11 @@ for function, hook in [("onWorkerComplete", "raw"), ("publishResult", "published
     line = f"fn {function}(res: worker.Result) void {{"
     replace("screenshot/capture.zig", line, line + f'\n    @import("../classic_fixture.zig").{hook}(res);')
 
+# Exercise the actual callback, restricted to our tagged synthetic device.
+line = "    keyboard.processKey(event.time_msec, event.keycode, event.state);"
+replace("Keyboard.zig", line,
+        '    if (keyboard.synthetic and @import("classic_fixture.zig").rejectFixtureKeyboard(keyboard.device)) return;\n' + line)
+
 # Disposable probes only. No GPU wait is introduced in the normal compositor.
 zero = "            std.crypto.secureZero(u32, buf.storage);"
 replace("panel_buffer.zig", zero, zero + '\n            @import("classic_fixture.zig").afterWipe(base, buf.storage);')
