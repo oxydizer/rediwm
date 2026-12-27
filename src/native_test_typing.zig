@@ -48,6 +48,24 @@ pub fn resolve(comptime C: type, state: anytype, symbol: u32, may_shift: bool) ?
     return null;
 }
 
+/// Classic key_press names identify a base key even inside an explicitly
+/// held Shift chord (e.g. Shift+Tab or Shift+letter). The real held Shift
+/// determines what the recipient sees; this fallback is never for type_text.
+pub fn baseNamed(comptime C: type, state: anytype, symbol: u32) ?Stroke {
+    if (symbol == 0) return null;
+    const map = C.xkb_state_get_keymap(state) orelse return null;
+    var code = @max(@as(u32, 9), C.xkb_keymap_min_keycode(map));
+    const end = @min(@as(u32, 0x307), C.xkb_keymap_max_keycode(map));
+    while (code <= end) : (code += 1) {
+        const group = C.xkb_state_key_get_layout(state, code);
+        if (group >= C.xkb_keymap_num_layouts_for_key(map, code)) continue;
+        var syms: [*c]const C.xkb_keysym_t = null;
+        if (C.xkb_keymap_key_get_syms_by_level(map, code, group, 0, &syms) == 1 and syms[0] == symbol)
+            return .{ .code = code - 8 };
+    }
+    return null;
+}
+
 pub fn textByte(comptime C: type, state: anytype, byte: u8) ?Stroke {
     // Classic uses a fixed US byte lookup; non-ASCII UTF-8 and control
     // characters cannot be represented by that interface. Refuse before
@@ -74,6 +92,8 @@ test "private named and text strokes resolve genuine XKB symbols without mutatin
     try t.expectEqual(@as(u32, 0), c.xkb_state_serialize_mods(state, c.XKB_STATE_MODS_DEPRESSED));
     _ = c.xkb_state_update_key(state, shift_code + 8, c.XKB_KEY_DOWN);
     try t.expectEqual(Stroke{ .code = 30 }, resolve(c, state, named(c, "A"), false).?);
+    try t.expectEqual(Stroke{ .code = 30 }, baseNamed(c, state, named(c, "a")).?);
+    try t.expectEqual(Stroke{ .code = 15 }, baseNamed(c, state, named(c, "Tab")).?);
     _ = c.xkb_state_update_key(state, shift_code + 8, c.XKB_KEY_UP);
     _ = c.xkb_state_update_mask(state, 0, 0, 0, 0, 0, 1);
     try t.expectEqual(Stroke{ .code = 44 }, textByte(c, state, 'y').?);

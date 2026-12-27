@@ -901,7 +901,9 @@ fn testTyping(input: *Input, caller: u64, bytes: []const u8, text_mode: bool) !v
             stroke.* = cache[byte].?;
         }
     } else {
-        strokes[0] = keys.resolve(c, state, keys.named(c, bytes), may_shift) orelse return error.UnknownKey;
+        const symbol = keys.named(c, bytes);
+        strokes[0] = keys.resolve(c, state, symbol, may_shift) orelse
+            (if (!may_shift) keys.baseNamed(c, state, symbol) else null) orelse return error.UnknownKey;
     }
     var lease = input.test_keys;
     for (strokes) |stroke| {
