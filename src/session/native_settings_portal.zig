@@ -1,5 +1,6 @@
 //! Native portal backend: the application color-scheme preference, and the
-//! file dialogs that both compositors share (`file_chooser.zig`).
+//! file dialogs that both compositors share (`file_chooser.zig`). The same
+//! connection answers "show in folder" (`file_manager_service.zig`).
 //! Independent from the notifications UI and never writes a foreign setting.
 const std = @import("std");
 const dbus = @import("dbus");
@@ -8,6 +9,7 @@ const protocol = @import("settings_portal_protocol.zig");
 const watch = @import("platform").watch;
 const config = @import("config");
 const chooser = @import("file_chooser.zig");
+const file_manager = @import("file_manager_service.zig");
 const a = std.heap.c_allocator;
 const log = std.log.scoped(.native_settings_portal);
 
@@ -17,6 +19,7 @@ pub const Service = struct {
     conn: ?*dbus.Connection = null,
     owned: bool = false,
     chooser_host: ?chooser.Host = null,
+    folder_host: ?file_manager.Host = null,
     file_chooser: ?*chooser.Manager = null,
     scheme: protocol.ColorScheme = .prefer_light,
     disk: ?*Disk = null,
@@ -29,12 +32,13 @@ pub const Service = struct {
 
     /// The caller proves supervised, managed, primary local login before
     /// opening a session bus. In particular REDIWM_FORCE_DBUS is not authority.
-    pub fn start(self: *Service, verified: bool, loop: *wl.EventLoop, io: std.Io, env: std.process.Environ, dark: bool, chooser_host: ?chooser.Host) !void {
+    pub fn start(self: *Service, verified: bool, loop: *wl.EventLoop, io: std.Io, env: std.process.Environ, dark: bool, chooser_host: ?chooser.Host, folder_host: ?file_manager.Host) !void {
         if (!verified) return;
         const address = env.getPosix("DBUS_SESSION_BUS_ADDRESS") orelse return;
         self.scheme = protocol.colorScheme(dark);
         self.env = env;
         self.chooser_host = chooser_host;
+        self.folder_host = folder_host;
         try self.opener.start(a, loop, address, false, self, opened);
         // A watch failure must not prevent serving the initial preference.
         self.startWatching(loop, io) catch |err|
@@ -70,6 +74,10 @@ pub const Service = struct {
             log.warn("file dialogs unavailable: {t}", .{err});
             break :blk null;
         };
+        if (self.folder_host) |*host| file_manager.register(conn, host) catch |err| {
+            log.warn("showing files in their folder is unavailable: {t}", .{err});
+            self.folder_host = null;
+        };
         conn.on_disconnect = .{ .owner = self, .callback = disconnected };
         _ = conn.hello(self, hello) catch return conn.close();
     }
@@ -99,6 +107,7 @@ pub const Service = struct {
             return conn.close();
         }
         self.owned = true;
+        if (self.folder_host != null) file_manager.requestName(conn, .keep);
         log.info("acquired {s}", .{protocol.bus_name});
     }
 
@@ -234,7 +243,7 @@ test "native settings portal rejects unverified sessions and deduplicates the sc
     var service: Service = .{};
     defer service.deinit();
     // The false guard must return before opening a real bus or touching I/O.
-    try service.start(false, undefined, undefined, .empty, true, null);
+    try service.start(false, undefined, undefined, .empty, true, null, null);
     try std.testing.expect(service.conn == null and service.watcher == null);
     try std.testing.expectEqual(protocol.ColorScheme.prefer_light, service.scheme);
     service.update(true);
@@ -271,7 +280,7 @@ pub fn fixtureMain(init: std.process.Init) u8 {
         .loop = loop,
         .available = Fixture.available,
         .environment = Fixture.environment,
-    }) catch return 1;
+    }, .{ .context = &fixture, .available = Fixture.available, .open = Fixture.open }) catch return 1;
     const source = loop.addFd(*Fixture, 0, .{ .readable = true }, Fixture.input, &fixture) catch return 1;
     defer source.remove();
     while (!fixture.stop) loop.dispatch(-1) catch return 1;
@@ -292,6 +301,16 @@ const Fixture = struct {
     fn environment(context: *anyopaque) !std.process.Environ.Map {
         const self: *Fixture = @ptrCast(@alignCast(context));
         return self.env.createMap(a);
+    }
+
+    /// One line for each folder: its path, then the selected items.
+    fn open(_: *anyopaque, folder: []const u8, items: []const []const u8) void {
+        var line: std.ArrayList(u8) = .empty;
+        defer line.deinit(a);
+        line.print(a, "shown {s}", .{folder}) catch return;
+        for (items) |item| line.print(a, "|{s}", .{item}) catch return;
+        line.append(a, '\n') catch return;
+        _ = std.posix.system.write(1, line.items.ptr, line.items.len);
     }
 
     fn input(fd: c_int, _: wl.EventMask, self: *Fixture) c_int {

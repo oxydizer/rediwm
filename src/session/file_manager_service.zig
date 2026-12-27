@@ -4,40 +4,57 @@
 const std = @import("std");
 const dbus = @import("dbus");
 const wire = dbus.wire;
-const Server = @import("../Server.zig");
-const launch = @import("../start_menu/launch.zig");
-const defaults = @import("../config_runtime/default_apps.zig");
-const gpa = @import("../main.zig").gpa;
+const fileUriPath = @import("../start_menu/exec.zig").fileUriPath;
+const gpa = std.heap.c_allocator;
 const log = std.log.scoped(.file_manager_service);
 
 const bus_name = "org.freedesktop.FileManager1";
 const object_path = "/org/freedesktop/FileManager1";
 const max_folders = 8;
 
-pub fn register(conn: *dbus.Connection, server: *Server) !void {
+/// What the compositor does for the service. Classic and Clint each have one.
+/// It must outlive the connection it is registered on.
+pub const Host = struct {
+    context: *anyopaque,
+    /// False while the session is locked, and always in the greeter.
+    available: *const fn (*anyopaque) bool,
+    /// Opens `folder` with `items`, absolute paths inside it, selected.
+    /// All of it is borrowed.
+    open: *const fn (*anyopaque, []const u8, []const []const u8) void,
+};
+
+pub fn register(conn: *dbus.Connection, host: *const Host) !void {
     inline for (.{ "ShowFolders", "ShowItems", "ShowItemProperties" }) |member| {
-        try conn.register(.{ .path = object_path, .interface = bus_name, .member = member, .owner = server, .callback = show });
+        try conn.register(.{ .path = object_path, .interface = bus_name, .member = member, .owner = @constCast(host), .callback = show });
     }
 }
 
-pub fn requestName(conn: *dbus.Connection) void {
-    // A restarted compositor takes the name over from the instance it replaces.
-    _ = conn.requestName(bus_name, 7, null, onRequestName) catch |err| {
+pub const Claim = enum(u32) {
+    /// A restarted compositor takes the name over from the instance it replaces.
+    replace = 7,
+    /// Leaves a name that somebody else owns alone.
+    keep = 4,
+};
+
+pub fn requestName(conn: *dbus.Connection, claim: Claim) void {
+    _ = conn.requestName(bus_name, @backingInt(claim), null, onRequestName) catch |err| {
         log.warn("RequestName {s} failed: {}", .{ bus_name, err });
     };
 }
 
 fn onRequestName(_: ?*anyopaque, _: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
-    const msg = result catch |err| {
+    var msg = result catch |err| {
         log.warn("RequestName {s} reply failed: {}", .{ bus_name, err });
         return;
     };
-    if (msg.headers.error_name) |name| log.warn("RequestName {s} refused: {s}", .{ bus_name, name });
+    if (msg.headers.error_name) |name| return log.warn("RequestName {s} refused: {s}", .{ bus_name, name });
+    const code = msg.body.uint32() catch 0;
+    if (code != 1 and code != 4) log.warn("{s} is already owned (code {d})", .{ bus_name, code });
 }
 
 fn show(owner: ?*anyopaque, conn: *dbus.Connection, msg: wire.Message) !void {
-    const server: *Server = @ptrCast(@alignCast(owner.?));
-    if (server.locker != null or server.greeter_mode) {
+    const host: *const Host = @ptrCast(@alignCast(owner.?));
+    if (!host.available(host.context)) {
         try conn.replyError(msg, "org.freedesktop.DBus.Error.AccessDenied", "File manager is unavailable");
         return;
     }
@@ -57,7 +74,7 @@ fn show(owner: ?*anyopaque, conn: *dbus.Connection, msg: wire.Message) !void {
     };
     var folders: std.ArrayList(Request) = .empty;
     while (uris.offset < uris.bytes.len) {
-        const path = launch.fileUriPath(a, try uris.string()) catch continue;
+        const path = fileUriPath(a, try uris.string()) catch continue;
         const folder = if (items) std.fs.path.dirname(path) orelse "/" else path;
         var index: ?usize = null;
         for (folders.items, 0..) |known, i| {
@@ -88,57 +105,7 @@ fn show(owner: ?*anyopaque, conn: *dbus.Connection, msg: wire.Message) !void {
             }
         }
     }
-    for (folders.items) |request| open(server, a, request.folder, request.selections.items);
+    for (folders.items) |request| host.open(host.context, request.folder, request.selections.items);
     const empty: wire.Writer = .{ .allocator = gpa };
     try conn.reply(msg, "", &empty);
-}
-
-/// Reveal the actual saved file; the built-in Files receives the file path,
-/// while other configured managers receive its parent through the existing fallback.
-pub fn revealItem(server: *Server, path: []const u8) void {
-    if (server.greeter_mode or server.locker != null or server.polkit_dialog != null) return;
-    const folder = std.fs.path.dirname(path) orelse return;
-    var arena = std.heap.ArenaAllocator.init(gpa);
-    defer arena.deinit();
-    open(server, arena.allocator(), folder, &.{path});
-}
-
-fn open(server: *Server, a: std.mem.Allocator, folder: []const u8, items: []const []const u8) void {
-    const snapshot = server.start_menu_catalog.retainSnapshot();
-    defer snapshot.release();
-    const preferred = server.config.compositor.default_file_manager;
-    const id = if (preferred.len > 0) preferred else "rediwm-files.desktop";
-    const builtin = std.mem.eql(u8, id, "rediwm-files.desktop");
-    const paths: []const []const u8 = if (builtin and items.len > 0) items else &.{folder};
-    if (defaults.find(snapshot.entries, id)) |entry| {
-        var uris: std.ArrayList([]const u8) = .empty;
-        for (paths) |path| {
-            uris.append(a, fileUri(a, path) catch return) catch return;
-        }
-        launch.launchUris(gpa, server, entry, uris.items) catch |err| {
-            log.warn("could not open {s} in {s}: {}", .{ folder, id, err });
-        };
-        return;
-    }
-    // No desktop entry: the built-in browser still accepts grouped file paths.
-    var command: std.ArrayList(u8) = .empty;
-    command.appendSlice(a, "rediwm-files") catch return;
-    const fallback: []const []const u8 = if (items.len > 0) items else &.{folder};
-    for (fallback) |path| {
-        const escaped = std.mem.replaceOwned(u8, a, path, "'", "'\\''") catch return;
-        command.print(a, " '{s}'", .{escaped}) catch return;
-    }
-    @import("../config_runtime/actions.zig").spawnProcess(server, command.items);
-}
-
-fn fileUri(a: std.mem.Allocator, path: []const u8) ![]u8 {
-    var out: std.ArrayList(u8) = .empty;
-    errdefer out.deinit(a);
-    try out.appendSlice(a, "file://");
-    for (path) |byte| {
-        if (std.ascii.isAlphanumeric(byte) or std.mem.indexOfScalar(u8, "/-._~", byte) != null) {
-            try out.append(a, byte);
-        } else try out.print(a, "%{X:0>2}", .{byte});
-    }
-    return out.toOwnedSlice(a);
 }
