@@ -31,19 +31,36 @@ fn geometry(slot: Slot, icon_y: f32, count: usize) ?Geometry {
     };
 }
 
-fn linear(component: f32) f32 {
-    return if (component <= 0.04045) component / 12.92 else std.math.pow(f32, (component + 0.055) / 1.055, 2.4);
+const white_ink: Color = .{ 1, 1, 1, 1 };
+const black_ink: Color = .{ 0, 0, 0, 1 };
+
+/// One small physical-pixel stroke at 100–150%; scale with higher densities.
+fn strokeRadius(scale: f32) usize {
+    return @intFromFloat(@max(1, @round(scale * 0.75)));
 }
 
-fn luminance(color: Color) f32 {
-    return 0.2126 * linear(color[0]) + 0.7152 * linear(color[1]) + 0.0722 * linear(color[2]);
+fn horizontalPadding(box: Geometry) f32 {
+    // Preserve the existing narrow-cell caption fit; two logical pixels
+    // still reserve one logical edge at either side. Normal cells have four.
+    return if (box.w < 24) 2 else 4;
 }
 
-fn contrastInk(background: Color) Color {
-    const l = luminance(background);
-    // Select the greater contrast. On an opaque background this always
-    // gives at least 4.58:1 without changing the selected danger token's hue.
-    return if ((l + 0.05) / 0.05 >= 1.05 / (l + 0.05)) .{ 0, 0, 0, 1 } else .{ 1, 1, 1, 1 };
+/// The source is the actual white glyph's premultiplied mask. Dilate its
+/// alpha by the stroke radius, then compose white over black, without blur
+/// or a second pass through text shaping. The result is premultiplied.
+fn outlinedPixels(glyph: []const u32, out: []u32, w: usize, h: usize, radius: usize) void {
+    for (0..h) |y| for (0..w) |x| {
+        const at = y * w + x;
+        const a = glyph[at] >> 24;
+        var black = a;
+        for (y -| radius..@min(h, y + radius + 1)) |ny| {
+            for (x -| radius..@min(w, x + radius + 1)) |nx| {
+                black = @max(black, glyph[ny * w + nx] >> 24);
+            }
+        }
+        const alpha = a + (black * (255 - a) + 127) / 255;
+        out[at] = (alpha << 24) | (a * 0x010101);
+    };
 }
 
 fn backgroundColor() Color {
@@ -53,9 +70,9 @@ fn backgroundColor() Color {
     return color;
 }
 
-fn fittedStyle(renderer: *const ui.paint.Renderer, box: Geometry, label: []const u8, ink: Color) ui.layout.TextStyle {
-    const available = @max(1, box.w - (if (box.w < 24) @as(f32, 2) else 4));
-    var style: ui.layout.TextStyle = .{ .content = label, .font_size = @min(font_size, box.h - 2), .weight = 700, .color = ink };
+fn fittedStyle(renderer: *const ui.paint.Renderer, box: Geometry, label: []const u8) ui.layout.TextStyle {
+    const available = @max(1, box.w - horizontalPadding(box));
+    var style: ui.layout.TextStyle = .{ .content = label, .font_size = @min(font_size, box.h - 2), .weight = 700, .color = white_ink };
     // In the ordinary 34pt tray slot the 12pt face fits. At the minimum
     // tray size, keep all of 99+ inside its existing item rather than clip.
     while (style.font_size > 6 and renderer.textWidth(style) > available) {
@@ -64,14 +81,61 @@ fn fittedStyle(renderer: *const ui.paint.Renderer, box: Geometry, label: []const
     return style;
 }
 
+fn drawOutlineFallback(renderer: *ui.paint.Renderer, box: Geometry, style: ui.layout.TextStyle) void {
+    // Only an allocation failure or an extreme scale takes this path.
+    var edge = style;
+    edge.color = black_ink;
+    for ([_][2]f32{ .{ -0.75, 0 }, .{ 0.75, 0 }, .{ 0, -0.75 }, .{ 0, 0.75 } }) |offset|
+        renderer.drawTextCentered(box.x + offset[0], box.y + offset[1], box.w, box.h, edge);
+    renderer.drawTextCentered(box.x, box.y, box.w, box.h, style);
+}
+
+fn drawOutlined(renderer: *ui.paint.Renderer, box: Geometry, style: ui.layout.TextStyle) void {
+    const scale = renderer.scale;
+    // Use the exact device-pixel bounds even in Classic's partial tray
+    // repaint. Paint the whole tiny glyph mask; the existing image painter
+    // clips its final composition to the real damage rectangle.
+    const left = @floor(box.x * scale);
+    const top = @floor(box.y * scale);
+    const w: i32 = @intFromFloat(@ceil((box.x + box.w) * scale) - left);
+    const h: i32 = @intFromFloat(@ceil((box.y + box.h) * scale) - top);
+    if (w <= 0 or h <= 0) return;
+    const count: usize = @as(usize, @intCast(w)) * @as(usize, @intCast(h));
+    // Normal output densities need fewer than 2,000 pixels. Use the stack
+    // and fall back to a bounded allocation only on unusually high scales.
+    var scratch: [8192 * 2]u32 = undefined;
+    const workspace = if (count <= 8192)
+        scratch[0 .. count * 2]
+    else blk: {
+        if (count > 32768) return drawOutlineFallback(renderer, box, style);
+        break :blk std.heap.page_allocator.alloc(u32, count * 2) catch return drawOutlineFallback(renderer, box, style);
+    };
+    defer if (count > 8192) std.heap.page_allocator.free(workspace);
+    const glyph = workspace[0..count];
+    const outlined = workspace[count..];
+    @memset(glyph, 0);
+    const x = left / scale;
+    const y = top / scale;
+    var mask = ui.paint.Renderer.init(glyph, w, h, scale);
+    mask.palette = renderer.palette;
+    mask.drawTextCentered(box.x - x, box.y - y, box.w, box.h, style);
+    outlinedPixels(glyph, outlined, @intCast(w), @intCast(h), strokeRadius(scale));
+    // This is a device-aligned 1:1 composite, not a scaled bitmap.
+    renderer.drawImageCover(x, y, @as(f32, @floatFromInt(w)) / scale, @as(f32, @floatFromInt(h)) / scale, box.h / 2, .{
+        .pixels = outlined,
+        .width = w,
+        .height = h,
+    });
+}
+
 pub fn paint(renderer: *ui.paint.Renderer, slot: Slot, icon_y: f32, unread: usize) void {
     const box = geometry(slot, icon_y, unread) orelse return;
     var buf: [3]u8 = undefined;
     const label = labelFor(unread, &buf);
     const background = backgroundColor();
     renderer.fillRect(box.x, box.y, box.w, box.h, .{ .color = background, .radius = box.h / 2 });
-    const style = fittedStyle(renderer, box, label, contrastInk(background));
-    renderer.drawTextCentered(box.x, box.y, box.w, box.h, style);
+    const style = fittedStyle(renderer, box, label);
+    drawOutlined(renderer, box, style);
 }
 
 test "badge plan enlarges digits and bounds count and geometry across densities" {
@@ -103,21 +167,28 @@ test "badge plan enlarges digits and bounds count and geometry across densities"
     }
 }
 
-test "badge contrast selects readable ink for both dark and light danger tokens" {
+test "badge stroke composes opaque black edge and white core without blur at fractional scales" {
     const t = std.testing;
-    try t.expectEqual(@as(Color, .{ 1, 1, 1, 1 }), contrastInk(.{ 0.6, 0.03, 0.03, 1 }));
-    try t.expectEqual(@as(Color, .{ 0, 0, 0, 1 }), contrastInk(.{ 0.9725, 0.4431, 0.4431, 1 }));
-    for ([_]Color{
-        .{ 0.9725, 0.4431, 0.4431, 1 },
-        .{ 0.6, 0.03, 0.03, 1 },
-        .{ 0.46, 0.46, 0.46, 1 },
-        .{ 0, 0, 0, 1 },
-        .{ 1, 1, 1, 1 },
-    }) |bg| {
-        const a = luminance(bg);
-        const b = luminance(contrastInk(bg));
-        try t.expect((@max(a, b) + 0.05) / (@min(a, b) + 0.05) >= 4.5);
+    const glyph = [_]u32{
+        0, 0, 0,          0,          0,
+        0, 0, 0,          0,          0,
+        0, 0, 0xffffffff, 0x80808080, 0,
+        0, 0, 0,          0,          0,
+        0, 0, 0,          0,          0,
+    };
+    var out: [glyph.len]u32 = undefined;
+    for ([_]f32{ 1, 1.25, 1.5 }) |scale| {
+        try t.expectEqual(@as(usize, 1), strokeRadius(scale));
+        outlinedPixels(&glyph, &out, 5, 5, strokeRadius(scale));
+        try t.expectEqual(@as(u32, 0xffffffff), out[12]); // white core
+        try t.expectEqual(@as(u32, 0xff808080), out[13]); // white AA over black
+        try t.expectEqual(@as(u32, 0xff000000), out[7]); // contiguous outline
+        try t.expectEqual(@as(u32, 0x80000000), out[14]); // AA outer edge
+        try t.expectEqual(@as(u32, 0), out[0]); // untouched exterior
+        for (out) |pixel| try t.expect((pixel & 0xff) <= pixel >> 24);
     }
+    try t.expectEqual(@as(usize, 2), strokeRadius(2));
+    try t.expectEqual(@as(f32, 2), horizontalPadding(geometry(.{ .x = 0, .y = 0, .w = 20, .h = 20 }, 0, 100).?));
 }
 
 test "badge raster uses larger actual glyphs at three densities and bounds 99+" {
@@ -125,7 +196,7 @@ test "badge raster uses larger actual glyphs at three densities and bounds 99+" 
     const saved = ui.theme.taskbar_override;
     defer ui.theme.taskbar_override = saved;
     var test_theme = ui.theme.global;
-    test_theme.danger = .{ 0.6, 0.03, 0.03, 1 };
+    test_theme.danger = .{ 0.9725, 0.4431, 0.4431, 1 };
     ui.theme.taskbar_override = test_theme;
     const slot: Slot = .{ .x = 4, .y = 4, .w = 34, .h = 34 };
     const icon_y: f32 = 11;
@@ -156,15 +227,22 @@ test "badge raster uses larger actual glyphs at three densities and bounds 99+" 
         bare.fillRect(current.x, current.y, current.w, current.h, .{ .color = backgroundColor(), .radius = current.h / 2 });
         paint(&renderer, slot, icon_y, 6);
         var new_ink: usize = 0;
-        for (pixels, blank) |p, b| new_ink += @intFromBool(p != b);
+        var white: usize = 0;
+        var black: usize = 0;
+        for (pixels, blank) |p, b| {
+            new_ink += @intFromBool(p != b);
+            white += @intFromBool(p == 0xffffffff and p != b);
+            black += @intFromBool(p == 0xff000000 and p != b);
+        }
         try t.expect(old_ink > 0 and new_ink > old_ink);
+        try t.expect(white > 0 and black > 0);
 
         for ([_]Slot{ slot, .{ .x = 4, .y = 4, .w = 20, .h = 20 } }) |cell| {
             @memset(pixels, 0);
             renderer = ui.paint.Renderer.init(pixels, pw, ph, scale);
             const box = geometry(cell, cell.y, 9999).?;
-            const style = fittedStyle(&renderer, box, "99+", contrastInk(backgroundColor()));
-            const padding: f32 = if (box.w < 24) 2 else 4;
+            const style = fittedStyle(&renderer, box, "99+");
+            const padding = horizontalPadding(box);
             try t.expect(renderer.textWidth(style) <= box.w - padding);
             paint(&renderer, cell, cell.y, 9999);
             const l: usize = @intCast(ui.text.devicePixels(@intFromFloat(cell.x), scale));
