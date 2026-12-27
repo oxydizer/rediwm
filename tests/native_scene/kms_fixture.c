@@ -27,6 +27,8 @@ static int card = -1, storage, managed_card = -1;
 static unsigned handles, live, registered, front[2], queued[2];
 static void *cookie[2];
 static bool dual, watch_seat, configured;
+// The login manager takes the card away before it says so, as systemd does.
+static bool revoked, taken;
 static int connected = 2;
 enum { SECOND_WIDTH = 256, SECOND_HEIGHT = 192 };
 
@@ -63,8 +65,14 @@ static void event(const char *action, unsigned value) {
   assert(send(card, text, count, MSG_NOSIGNAL) == count);
 }
 
+static int denied(const char *action) {
+  event(action, 0);
+  errno = EACCES;
+  return -1;
+}
+
 int drmIsMaster(int fd) {
-  if (fd == managed_card) return strcmp(getenv("REDIWM_TEST_KMS_CASE"), "seat-unowned") != 0;
+  if (fd == managed_card) return !revoked && strcmp(getenv("REDIWM_TEST_KMS_CASE"), "seat-unowned") != 0;
   int (*query)(int) = dlsym(RTLD_NEXT, "drmIsMaster");
   return query(fd);
 }
@@ -79,7 +87,7 @@ drmModeResPtr drmModeGetResources(int fd) {
   drmModeResPtr result = calloc(1, sizeof *result);
   bool hotplug = !strcmp(scenario, "hotplug") || !strcmp(scenario, "stacked");
   configured = !strcmp(scenario, "settings");
-  settings_app = !strcmp(scenario, "settings-app");
+  settings_app = !strncmp(scenario, "settings-", 9);
   bool pair = configured || settings_app || !strcmp(scenario, "sleep") || !strcmp(scenario, "login") || !strcmp(scenario, "poweroff") || !strcmp(scenario, "unproven") || !strcmp(scenario, "dual") || !strcmp(scenario, "lock") || hotplug;
   if (!live) dual = pair && connected == 2;
   result->count_crtcs = result->count_connectors = pair ? 2 : 1;
@@ -250,12 +258,14 @@ int gbm_bo_write(struct gbm_bo *bo, const void *data, size_t count) {
 
 int drmModeSetCursor(int fd, uint32_t crtc, uint32_t handle, uint32_t width, uint32_t height) {
   assert(fd == card && crtc == CRTC);
+  if (revoked) { cursor_set = false; errno = EACCES; return -1; }
   if (handle) assert(handle == gbm_bo_get_handle(cursor_bo).u32 && width == 64 && height == 64);
   cursor_set = handle != 0;
   return 0;
 }
 
 int drmModeMoveCursor(int fd, uint32_t crtc, int x, int y) {
+  if (revoked) { errno = EACCES; return -1; }
   assert(fd == card && crtc == CRTC && cursor_set);
   event("cursor", y * WIDTH + x);
   return 0;
@@ -307,6 +317,7 @@ static unsigned inspect(unsigned fb) {
 int drmModeSetCrtc(int fd, uint32_t crtc, uint32_t fb, uint32_t x, uint32_t y,
                    uint32_t *connectors, int count, drmModeModeInfoPtr mode) {
   unsigned index = head(crtc);
+  if (revoked) { errno = EACCES; return -1; }
   if (!fb) scanned = flipping = 0;
   assert(fd == card && !x && !y && strcmp(scenario, "active"));
   if (settings_app && fb) {
@@ -339,6 +350,7 @@ int drmModeSetCrtc(int fd, uint32_t crtc, uint32_t fb, uint32_t x, uint32_t y,
 
 int drmModePageFlip(int fd, uint32_t crtc, uint32_t fb, uint32_t flags, void *data) {
   unsigned index = head(crtc);
+  if (revoked) return denied("denied");
   assert(fd == card && flags == DRM_MODE_PAGE_FLIP_EVENT && !queued[index]);
   if (!strcmp(scenario, "bypass")) {
     flipping = fb;
@@ -370,7 +382,17 @@ int drmHandleEvent(int fd, drmEventContextPtr context) {
   return 0;
 }
 
+// The next session takes the controllers, or closing the card frees them.
+static void leave_scanout(void) {
+  scanned = flipping = 0;
+  for (unsigned i = 0; i < 2; i++) {
+    if (front[i]) event("disabled", i);
+    front[i] = queued[i] = 0;
+  }
+}
+
 int drmModeRmFB(int fd, uint32_t fb) {
+  if (revoked) leave_scanout();
   if (fb > FIRST_CLIENT_FB) {
     assert(fd == card && fb != scanned && fb != flipping);
     return 0;
@@ -435,8 +457,18 @@ int libseat_dispatch(struct libseat *seat, int timeout) {
     assert(!seat->active);
     seat->active = true;
     seat->listener->enable_seat(seat, seat->owner);
+  } else if (command == 'x') { // back, and away again before the card is open
+    assert(!seat->active);
+    seat->active = taken = true;
+    seat->listener->enable_seat(seat, seat->owner);
+  } else if (command == 'r' || command == 'R') {
+    revoked = true; // and nobody knows yet
+    taken = command == 'R'; // nor will it come back
   } else {
     assert(command == 'd' && seat->active);
+    taken = false;
+    revoked = true;
+    leave_scanout();
     seat->listener->disable_seat(seat, seat->owner);
   }
   return 1;
@@ -457,6 +489,7 @@ int libseat_open_device(struct libseat *seat, const char *path, int *fd) {
   *fd = dup(atoi(getenv("REDIWM_TEST_DRM_FD")));
   assert(*fd > 2);
   managed_card = *fd;
+  revoked = taken;
   return seat->device = *fd;
 }
 
