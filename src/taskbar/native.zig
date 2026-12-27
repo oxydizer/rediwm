@@ -421,9 +421,18 @@ pub fn menuVisible(self: *const Bar) bool {
     return !m.locked and m.preview.id != null and self.notices.visible();
 }
 
+pub fn menuPhysicalRaster(self: *const Bar) bool {
+    return switch (self.activeMenu()) {
+        .start, .notices, .emoji => true,
+        .none => self.notices.visible(),
+        else => false,
+    };
+}
+
 pub fn menuPaintPhysical(self: *Bar, pixels: [*c]u32, width: i32, height: i32, scale: f32) bool {
     return switch (self.activeMenu()) {
         .start => self.start.paintAtScale(pixels, width, height, scale),
+        .emoji => self.emoji.paintAtScale(pixels, width, height, scale),
         .notices, .none => self.notices.paintAtScale(pixels, width, height, scale),
         else => false,
     };
@@ -551,11 +560,7 @@ pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u
     result.menu_y = menu.y;
     result.menu_width = menu.width;
     result.menu_height = menu.height;
-    result.menu_physical_raster = switch (self.activeMenu()) {
-        .start, .notices => true,
-        .none => self.notices.visible(),
-        else => false,
-    };
+    result.menu_physical_raster = self.menuPhysicalRaster();
     result.repaint_detail = detail;
     return self.dirty;
 }

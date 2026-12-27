@@ -18,6 +18,9 @@ open: bool = false,
 ime_epoch: u64 = 0,
 box: Box = .{},
 factor: f32 = 1,
+// Layout still uses the 520 x 550 logical model; the output raster has
+// its own density in addition to the logical fit factor.
+raster_density: f32 = 1,
 emoji_picker: model.Picker(void) = .{},
 history: model.History = .{},
 query_cursor: usize = 0,
@@ -82,7 +85,9 @@ pub fn layout(self: *Menu, output: Box) void {
     const width: i32 = @max(1, @as(i32, @intFromFloat(@round(520 * self.factor))));
     const height: i32 = @max(1, @as(i32, @intFromFloat(@round(550 * self.factor))));
     self.box = .{ .x = output.x + @divTrunc(output.width - width, 2), .y = output.y + @divTrunc(output.height - height, 2), .width = width, .height = height };
-    if (self.rebuild or self.root == null) self.build() catch self.dismiss();
+    if (self.rebuild or self.root == null) {
+        self.build() catch self.dismiss();
+    } else if (self.root) |*root| self.remeasure(root);
 }
 
 fn owner(ctx: ?*anyopaque) *Menu {
@@ -119,6 +124,21 @@ fn find(root: *Widget, name: []const u8, id: ?usize) ?*Widget {
     return null;
 }
 
+fn measureTree(self: *Menu, root: *Widget) void {
+    ui.measure.measureAtScale(root, 520, 550, self.factor * self.raster_density);
+    ui.arrange.arrange(root, 0, 0, 520, 550);
+}
+
+/// Re-measure the retained tree rather than replacing it on a density-only
+/// change. The selected widget, scroll offset, press and IME composition
+/// belong to the same logical tree before and after painting.
+fn remeasure(self: *Menu, root: *Widget) void {
+    if (root.measured_scale == self.factor * self.raster_density) return;
+    self.measureTree(root);
+    // Do not simulate motion here: a held scrollbar or text-selection
+    // drag must not advance merely because the output density changed.
+}
+
 fn build(self: *Menu) !void {
     const offset = if (!self.reset_scroll) if (self.root) |*r| if (find(r, "emoji_grid", null)) |grid| Scroll.restingOffset(grid) else 0 else 0 else 0;
     self.dispatch.reset();
@@ -138,8 +158,7 @@ fn build(self: *Menu) !void {
     const root = &self.root.?;
     root.height = .{ .fixed = 550 };
     root.linkParents();
-    ui.measure.measureAtScale(root, 520, 550, 1);
-    ui.arrange.arrange(root, 0, 0, 520, 550);
+    self.measureTree(root);
     self.dispatch.tree = root;
     self.dispatch.focused = find(root, "search_input", null);
     if (find(root, "emoji_grid", null)) |grid| {
@@ -364,11 +383,22 @@ pub fn snapshot(self: *Menu, mem: std.mem.Allocator) ?Inspection.MenuState {
 }
 
 pub fn paint(self: *Menu, pixels: [*c]u32) bool {
+    return self.paintAtScale(pixels, self.box.width, self.box.height, 1);
+}
+
+/// Paint the logical picker directly onto the output's physical image.
+/// The fit factor is not a second output-scale transform for hit testing.
+pub fn paintAtScale(self: *Menu, pixels: [*c]u32, width: i32, height: i32, density: f32) bool {
     const root = if (self.root) |*r| r else return false;
-    if (!self.open or self.box.width <= 0 or self.box.height <= 0) return false;
-    const buf = pixels[0..@intCast(self.box.width * self.box.height)];
+    const scale = self.factor * density;
+    if (!self.open or self.box.width <= 0 or self.box.height <= 0 or pixels == null or
+        width <= 0 or height <= 0 or scale <= 0 or !std.math.isFinite(scale)) return false;
+    const count = std.math.mul(usize, @intCast(width), @intCast(height)) catch return false;
+    self.raster_density = density;
+    self.remeasure(root);
+    const buf = pixels[0..count];
     @memset(buf, 0);
-    var renderer = ui.paint.Renderer.init(buf, self.box.width, self.box.height, self.factor);
+    var renderer = ui.paint.Renderer.init(buf, width, height, scale);
     renderer.palette = @import("../start_menu/panel.zig").menuPalette();
     renderer.animate_text_caret = true;
     const previous = ui.input.active_dispatcher;
@@ -412,4 +442,110 @@ test "native emoji view shares the production grid, query, favorites and selecti
     menu.accepted(id);
     try std.testing.expectEqual(id, menu.history.recent[0]);
     try std.testing.expect(!menu.open);
+}
+
+test "native emoji view rasterizes glyph ink at physical density, retaining logical selection and IME" {
+    const t = std.testing;
+    ui.anim.setNowMs(1000);
+    defer ui.anim.setNowMs(null);
+    var bar: @import("native.zig") = .{};
+    defer bar.deinit();
+    const menu = &bar.emoji;
+    const output: Box = .{ .x = 17, .y = 25, .width = 820, .height = 640 };
+    menu.show();
+    menu.layout(output);
+    menu.key(c.XKB_KEY_g, "grinning face", false, false);
+    menu.layout(output);
+    try t.expect(bar.menuPhysicalRaster());
+    const id = menu.emoji_picker.selected;
+    try t.expectEqualStrings("😀", model.get(id).?.glyph);
+    const root = &menu.root.?;
+    const field = find(root, "search_input", null).?;
+    const cell = find(root, "emoji_cell", id).?;
+    const label = &cell.children[0];
+    const glyph = label.kind.text.content;
+    const logical = menu.box;
+    try t.expectEqual(@as(f32, 1), menu.factor);
+    try t.expect(menu.dispatch.setPreedit("x", 1));
+    const epoch = menu.ime_epoch;
+
+    const count: usize = @intCast(logical.width * logical.height);
+    const baseline = try t.allocator.alloc(u32, count);
+    defer t.allocator.free(baseline);
+    const blank = try t.allocator.alloc(u32, count);
+    defer t.allocator.free(blank);
+    try t.expect(bar.menuPaint(baseline.ptr));
+    label.kind.text.content = "";
+    label.markPaintDirty();
+    try t.expect(bar.menuPaint(blank.ptr));
+    label.kind.text.content = glyph;
+    label.markPaintDirty();
+
+    for ([_]f32{ 1.25, 1.5, 1, 1.25 }) |density| {
+        const width: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(logical.width)) * density));
+        const height: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(logical.height)) * density));
+        const size: usize = @intCast(width * height);
+        const pixels = try t.allocator.alloc(u32, size + 1);
+        defer t.allocator.free(pixels);
+        const without = try t.allocator.alloc(u32, size);
+        defer t.allocator.free(without);
+        pixels[size] = 0x12345678;
+        try t.expect(bar.menuPaintPhysical(pixels.ptr, width, height, density));
+        try t.expectEqual(@as(u32, 0x12345678), pixels[size]);
+        try t.expectEqual(logical, menu.box);
+        try t.expectEqual(density, root.measured_scale);
+        try t.expectEqual(cell, find(&menu.root.?, "emoji_cell", id).?);
+        try t.expectEqual(@as(?*Widget, field), menu.dispatch.focused);
+        try t.expectEqualStrings("x", menu.dispatch.preedit.text());
+        try t.expectEqual(epoch, menu.ime_epoch);
+
+        const x0: usize = @intFromFloat(@max(0, @floor(cell.computed_x * density)));
+        const y0: usize = @intFromFloat(@max(0, @floor(cell.computed_y * density)));
+        const x1: usize = @intFromFloat(@min(@as(f32, @floatFromInt(width)), @ceil((cell.computed_x + cell.computed_width) * density)));
+        const y1: usize = @intFromFloat(@min(@as(f32, @floatFromInt(height)), @ceil((cell.computed_y + cell.computed_height) * density)));
+        label.kind.text.content = "";
+        label.markPaintDirty();
+        try t.expect(bar.menuPaintPhysical(without.ptr, width, height, density));
+        label.kind.text.content = glyph;
+        label.markPaintDirty();
+        var ink: usize = 0;
+        var mismatch: usize = 0;
+        for (y0..y1) |y| for (x0..x1) |x| {
+            const at = y * @as(usize, @intCast(width)) + x;
+            const previous_x = @min(@as(usize, @intCast(logical.width - 1)), @as(usize, @intFromFloat((@as(f32, @floatFromInt(x)) + 0.5) / density)));
+            const previous_y = @min(@as(usize, @intCast(logical.height - 1)), @as(usize, @intFromFloat((@as(f32, @floatFromInt(y)) + 0.5) / density)));
+            const previous = previous_y * @as(usize, @intCast(logical.width)) + previous_x;
+            const now_ink = pixels[at] != without[at];
+            const old_ink = baseline[previous] != blank[previous];
+            ink += @intFromBool(now_ink);
+            mismatch += @intFromBool(now_ink != old_ink);
+        };
+        // Compare only the actual glyph's ink, not the popup or caret.
+        try t.expect(ink > 0);
+        if (density != 1) try t.expect(mismatch > 0);
+    }
+
+    // Click the visible semantic cell after the fractional paint; selection
+    // uses the logical fit factor, never the device raster's dimensions.
+    const x = @as(f64, @floatFromInt(menu.box.x)) + (cell.computed_x + cell.computed_width / 2) * menu.factor;
+    const y = @as(f64, @floatFromInt(menu.box.y)) + (cell.computed_y + cell.computed_height / 2) * menu.factor;
+    try t.expect(menu.motion(x, y, true));
+    menu.button(0x110, true);
+    menu.button(0x110, false);
+    try t.expectEqual(Choice{ .id = id, .insert = true }, menu.take().?);
+
+    // A smaller logical output shrinks the picker without losing output
+    // density: the renderer and measured tree share both factors.
+    menu.layout(.{ .width = 470, .height = 470 });
+    try t.expect(menu.factor < 1);
+    const clipped = menu.box;
+    const width: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(clipped.width)) * 1.25));
+    const height: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(clipped.height)) * 1.25));
+    const size: usize = @intCast(width * height);
+    const pixels = try t.allocator.alloc(u32, size + 1);
+    defer t.allocator.free(pixels);
+    pixels[size] = 0xabcdef01;
+    try t.expect(bar.menuPaintPhysical(pixels.ptr, width, height, 1.25));
+    try t.expectEqual(@as(u32, 0xabcdef01), pixels[size]);
+    try t.expectEqual(menu.factor * 1.25, menu.root.?.measured_scale);
 }
