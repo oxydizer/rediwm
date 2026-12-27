@@ -90,6 +90,7 @@ pub fn main(init: std.process.Init) !void {
     }
     defer @import("ui").text.deinit();
     defer @import("ui").shell_icons.deinit();
+    defer @import("icon_cache.zig").deinit();
     @import("i18n").init(init.minimal.environ, &@import("ui").text.canDraw);
 
     const options = (Options.parse(init.minimal.args.vector[1..]) catch |err| {
@@ -143,8 +144,12 @@ pub fn main(init: std.process.Init) !void {
         .font_delta = if (font_path) |file| preferences.loadFont(init.io, file) else 0,
     };
     defer app.deinit();
+    var header_icon = @import("client_header_icon.zig").Icon.init(init.io, init.minimal.environ, options.app_id);
+    defer header_icon.deinit();
     try @import("app_kit").window.run(App, &app, init, .{
         .app_id = options.app_id,
+        .header_icon_context = &header_icon,
+        .header_icon = @import("client_header_icon.zig").Icon.provide,
         .default_width = 760,
         .default_height = 460,
         .min_width = 240,
@@ -181,8 +186,12 @@ test "RediTerm CSD titlebar owns checked tabs and the terminal viewport" {
     };
     var host: Host = .{ .app = &app, .options = .{ .app_id = "rediwm-terminal" }, .selections = undefined };
     const initial = app.gridTop();
+    const saved_height = ui.theme.global.chrome_height;
+    defer ui.theme.global.chrome_height = saved_height;
+    ui.theme.global.chrome_height = 46;
     const header = host.titlebarHeight();
-    const surface = c.cairo_image_surface_create(c.CAIRO_FORMAT_ARGB32, 1000, 540) orelse return error.CairoFailed;
+    try t.expectEqual(@as(i32, 46), header);
+    const surface = c.cairo_image_surface_create(c.CAIRO_FORMAT_ARGB32, 1000, 600) orelse return error.CairoFailed;
     defer c.cairo_surface_destroy(surface);
     const cr = c.cairo_create(surface) orelse return error.CairoFailed;
     defer c.cairo_destroy(cr);

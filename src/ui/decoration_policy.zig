@@ -34,6 +34,12 @@ pub fn tabs(mode: Mode, strip_attached: bool, enabled: bool, fullscreen: bool) T
     return if (mode.wantsCsd()) .client_header else .content;
 }
 
+/// Both server and client chrome take their logical height from the same
+/// theme metric. Output scale is applied only during rasterization.
+pub fn headerHeight(mode: Mode, fullscreen: bool) i32 {
+    return if (mode.wantsCsd() and !fullscreen) (@import("window_chrome.zig").Metrics{}).titlebarHeight() else 0;
+}
+
 /// Reserve the existing close/control rectangle and an always-draggable gap.
 pub const header_tabs_left: f64 = 6.0; // keep the existing 6px CSD resize edge
 pub fn headerTabsWidth(window_width: i32, controls_left: f64) f64 {
@@ -87,4 +93,18 @@ test "client chrome owns a complete primary press pair" {
     try std.testing.expect(state.owned);
     try std.testing.expect(state.release());
     try std.testing.expect(!state.owned and !state.release());
+}
+
+test "CSD uses configured Classic logical height, never output raster scale" {
+    const t = std.testing;
+    const theme = @import("theme.zig");
+    const saved = theme.global.chrome_height;
+    defer theme.global.chrome_height = saved;
+    for ([_]i32{ 32, 46, 64 }) |height| {
+        theme.global.chrome_height = @floatFromInt(height);
+        try t.expectEqual(height, headerHeight(.unknown, false));
+        try t.expectEqual(height, headerHeight(.client_side, false));
+        try t.expectEqual(@as(i32, 0), headerHeight(.server_side, false));
+        try t.expectEqual(@as(i32, 0), headerHeight(.client_side, true));
+    }
 }

@@ -7,7 +7,6 @@ const zxdg = @import("wayland").client.zxdg;
 const c = @import("c_gfx");
 const a = std.heap.c_allocator;
 const main = @import("main.zig");
-const CSD_TITLEBAR_H = main.CSD_TITLEBAR_H;
 const Client = @import("Client.zig");
 const pointerEvent = Client.pointerEvent;
 const keyboardEvent = Client.keyboardEvent;
@@ -138,7 +137,7 @@ pub fn wantsCsd(self: *const Client) bool {
 }
 
 pub fn titlebarHeight(self: *const Client) i32 {
-    return if (self.wantsCsd()) CSD_TITLEBAR_H else 0;
+    return @import("ui").decoration_policy.headerHeight(self.decoration_mode, false);
 }
 
 pub fn decorationEvent(_: *zxdg.ToplevelDecorationV1, event: zxdg.ToplevelDecorationV1.Event, self: *Client) void {

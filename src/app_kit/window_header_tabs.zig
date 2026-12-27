@@ -24,11 +24,8 @@ pub fn HeaderTabs(comptime Client: type) type {
         pub fn paint(self: *Client, cr: *c.cairo_t) ?Strip.Painted {
             if (!wanted(self)) return null;
             var list: [Strip.max_tabs]ui.client_tabs.Tab = undefined;
-            var receipt: Strip.Painted = undefined;
-            c.cairo_save(cr);
-            defer c.cairo_restore(cr);
-            c.cairo_translate(cr, left, 0);
-            return if (self.app.header_strip.paintRecorded(cr, width(self), self.app.headerTabList(&list), self.app.headerSelectedId(), .{ .icon = .more }, &receipt)) receipt else null;
+            const leading = if (self.options.header_icon) |get| get(self.options.header_icon_context, ui.cairo.scaleOf(cr)) else ui.tab_strip.Leading{};
+            return self.app.header_strip.paintHeader(cr, width(self), self.titlebarHeight(), self.app.headerTabList(&list), self.app.headerSelectedId(), leading);
         }
 
         fn live(self: *Client) ?*const Strip.Painted {

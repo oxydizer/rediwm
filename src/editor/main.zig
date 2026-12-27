@@ -52,6 +52,7 @@ pub const Client = struct {
     cursor: ClientCursor = .{},
     tabs: ClientTabs = .{},
     header_tabs: @import("ui").tab_strip = .{},
+    header_icon: @import("../client_header_icon.zig").Icon = .{},
     header_painted: ?@import("ui").tab_strip.Painted = null,
     header_wanted: bool = false,
     /// Geometry of the last committed surface, not a pending configure.
@@ -127,6 +128,7 @@ pub const Comparing = struct { other: []const u8, label: []const u8 };
 
 pub fn run(init: std.process.Init, paths: []const [:0]const u8, instance: *@import("instance.zig").Instance, initial_token: []const u8, comparing: ?Comparing) !void {
     platform.process.ignoreBrokenPipes();
+    defer @import("../icon_cache.zig").deinit();
     const force_csd = init.minimal.environ.getPosix("REDIWM_EDITOR_FORCE_CSD") != null;
     // Follow theme and interaction preferences (dialog button order) live,
     // like app_kit windows; without file watching, load them once.

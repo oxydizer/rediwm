@@ -127,7 +127,7 @@ pub fn wantsCsd(self: *const Client) bool {
 }
 
 pub fn titlebarHeight(self: *const Client) i32 {
-    return if (self.wantsCsd() and !self.fullscreen) @intFromFloat(@round(ui_theme.global.chrome_height)) else 0;
+    return @import("ui").decoration_policy.headerHeight(self.decoration_mode, self.fullscreen);
 }
 
 pub fn decorationEvent(_: *zxdg.ToplevelDecorationV1, event: zxdg.ToplevelDecorationV1.Event, self: *Client) void {

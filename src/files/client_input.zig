@@ -5,8 +5,6 @@ const wl = @import("wayland").client.wl;
 const c = @import("c_gfx");
 const app_mod = @import("app.zig");
 const key_repeat_mod = @import("ui").key_repeat;
-const main = @import("main.zig");
-const CSD_TITLEBAR_H = main.CSD_TITLEBAR_H;
 const ClientCursor = @import("ui").client_cursor;
 const Client = @import("Client.zig");
 const tabs = @import("client_tabs.zig");
@@ -132,7 +130,7 @@ pub fn flushScroll(self: *Client) void {
 // below is forwarded to the App with the titlebar height subtracted so
 // its hardcoded content-area layout stays oblivious to decorations.
 pub fn handlePointerMotion(self: *Client, x: f64, y: f64) void {
-    const old_close_hover = self.pointer_y < CSD_TITLEBAR_H and self.pointer_x >= @as(f64, @floatFromInt(self.app.w - 32));
+    const old_close_hover = self.pointer_y < @as(f64, @floatFromInt(self.titlebarHeight())) and self.pointer_x >= @as(f64, @floatFromInt(self.app.w - self.titlebarHeight()));
     self.pointer_x = x;
     self.pointer_y = y;
     defer {
@@ -151,7 +149,7 @@ pub fn handlePointerMotion(self: *Client, x: f64, y: f64) void {
         self.app.handleMotion(-1, -1)
     else if (!self.csd_primary.owned)
         self.app.handleMotion(x, @max(0, y - tbh));
-    if (self.wantsCsd() and old_close_hover != (y < tbh and x >= @as(f64, @floatFromInt(self.app.w - 32)))) self.app.invalidate();
+    if (self.wantsCsd() and old_close_hover != (y < tbh and x >= @as(f64, @floatFromInt(self.app.w - self.titlebarHeight())))) self.app.invalidate();
     self.refreshCursor();
 }
 
@@ -196,7 +194,7 @@ pub fn handlePointerButton(self: *Client, button: u32, pressed: bool) void {
 }
 
 pub fn handleTitlebarClick(self: *Client, w_f: f64, tbh_f: f64) void {
-    const close_w: f64 = @min(tbh_f, 32);
+    const close_w: f64 = tbh_f;
     if (self.pointer_x >= w_f - close_w) {
         self.app.terminalRequestClose();
         return;

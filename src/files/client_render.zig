@@ -477,7 +477,7 @@ pub fn renderTitlebar(self: *Client, cr: *c.cairo_t, w: i32, h: i32) void {
         app_mod.drawText(cr, title, (w_f - text_width) / 2.0, h_f / 2.0 + 4, 12, true);
     }
 
-    const close_w: f64 = @min(h_f, 32);
+    const close_w: f64 = h_f;
     const hovered = self.inside and self.pointer_y < h_f and self.pointer_x >= w_f - close_w;
     if (hovered) {
         shell_ui.setSource(cr, ui_theme.global.window_close_hover);
@@ -489,10 +489,11 @@ pub fn renderTitlebar(self: *Client, cr: *c.cairo_t, w: i32, h: i32) void {
     }
     const cx = w_f - close_w / 2.0;
     const cy = h_f / 2.0;
-    c.cairo_set_line_width(cr, 1.5);
-    c.cairo_move_to(cr, cx - 5, cy - 5);
-    c.cairo_line_to(cr, cx + 5, cy + 5);
-    c.cairo_move_to(cr, cx + 5, cy - 5);
-    c.cairo_line_to(cr, cx - 5, cy + 5);
+    const arm = h_f * 5 / 32;
+    c.cairo_set_line_width(cr, h_f * 1.5 / 32);
+    c.cairo_move_to(cr, cx - arm, cy - arm);
+    c.cairo_line_to(cr, cx + arm, cy + arm);
+    c.cairo_move_to(cr, cx + arm, cy - arm);
+    c.cairo_line_to(cr, cx - arm, cy + arm);
     c.cairo_stroke(cr);
 }

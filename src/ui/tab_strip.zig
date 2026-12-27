@@ -84,6 +84,18 @@ pub fn paintRecorded(self: *Self, cr: *anyopaque, width: f64, tabs: []const Tab,
     return self.paintInternal(cr, width, tabs, selected, leading, receipt);
 }
 
+/// Paint a checked client header with the same model and painter as Classic.
+pub fn paintHeader(self: *Self, cr: *anyopaque, width: f64, header_height: i32, tabs: []const Tab, selected: u32, leading: Leading) ?Painted {
+    self.fitHeight(header_height);
+    if (header_height <= 0 or !self.fits(width, tabs, selected)) return null;
+    const context: *c.cairo_t = @ptrCast(cr);
+    c.cairo_save(context);
+    defer c.cairo_restore(context);
+    c.cairo_translate(context, @import("decoration_policy.zig").header_tabs_left, 0);
+    var receipt: Painted = undefined;
+    return if (self.paintRecorded(cr, width, tabs, selected, leading, &receipt)) receipt else null;
+}
+
 pub fn fits(self: *Self, width: f64, tabs: []const Tab, selected: u32) bool {
     if (width <= 0 or tabs.len == 0) return false;
     var storage: Storage = undefined;
@@ -303,4 +315,44 @@ test "client header receipt is not published when the Cairo clip excludes it" {
     c.cairo_clip(cr);
     var receipt: Painted = undefined;
     try t.expect(!self.paintRecorded(cr, 360, &tabs, 1, .{ .icon = .more }, &receipt));
+}
+
+test "configured client header matches Classic logical tabs and paints its own icon at 100 125 150 percent" {
+    const t = std.testing;
+    const original = theme.global;
+    defer theme.global = original;
+    const tabs = [_]Tab{ .{ .id = 2, .title = "one" }, .{ .id = 8, .title = "two" } };
+    const icon: [4]u32 = @splat(0xffff00ff);
+    const leading: Leading = .{ .image = .{ .pixels = &icon, .width = 2, .height = 2 } };
+    for ([_]i32{ 32, 46, 64 }) |configured_height| {
+        theme.global.chrome_height = @floatFromInt(configured_height);
+        const h = @import("decoration_policy.zig").headerHeight(.client_side, false);
+        try t.expectEqual(configured_height, h);
+        var expected: ?title_tabs.Geometry = null;
+        for ([_]f64{ 1, 1.25, 1.5 }) |raster_scale| {
+            const width: i32 = 600;
+            const bw: i32 = @intFromFloat(@ceil(@as(f64, @floatFromInt(width)) * raster_scale));
+            const bh: i32 = @intFromFloat(@ceil(@as(f64, @floatFromInt(h)) * raster_scale));
+            const surface = c.cairo_image_surface_create(c.CAIRO_FORMAT_ARGB32, bw, bh) orelse return error.Cairo;
+            defer c.cairo_surface_destroy(surface);
+            const cr = c.cairo_create(surface) orelse return error.Cairo;
+            defer c.cairo_destroy(cr);
+            c.cairo_scale(cr, raster_scale, raster_scale);
+            var header_strip: Self = .{};
+            const receipt = header_strip.paintHeader(cr, 560, h, &tabs, 8, leading) orelse return error.HeaderNotPainted;
+            try t.expectEqual(@as(f32, 1), header_strip.density);
+            try t.expectEqual(@as(f64, @floatFromInt(h)), receipt.height);
+            const classic = title_tabs.geometry(560, 1, .{ .tabs = &.{ .{ .id = 2, .title = "one", .active = false, .attention = false }, .{ .id = 8, .title = "two", .active = true, .attention = false } }, .controls = false, .leading = true });
+            try t.expectEqual(classic, receipt.geometry);
+            if (expected) |old| try t.expectEqual(old, receipt.geometry) else expected = receipt.geometry;
+            const menu = receipt.geometry.leading.?;
+            const x: usize = @intFromFloat(@floor((@as(f64, menu.x + menu.w / 2) + @import("decoration_policy.zig").header_tabs_left) * raster_scale));
+            const y: usize = @intFromFloat(@floor(@as(f64, menu.y + menu.h / 2) * raster_scale));
+            c.cairo_surface_flush(surface);
+            const pixels: [*]const u32 = @ptrCast(@alignCast(c.cairo_image_surface_get_data(surface)));
+            const stride: usize = @intCast(@divExact(c.cairo_image_surface_get_stride(surface), 4));
+            try t.expectEqual(@as(u32, 0xffff00ff), pixels[y * stride + x]);
+            try t.expectEqual(Action{ .select = 2 }, receipt.press(receipt.geometry.tab(0).x + 2, receipt.geometry.tab(0).y + 2));
+        }
+    }
 }
