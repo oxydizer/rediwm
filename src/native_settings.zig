@@ -46,6 +46,7 @@ pub fn start(self: *Host) !void {
         else
             null,
         .test_motion = if (@import("native_options").test_input and kms and @import("native_test_motion.zig").fixture(self)) @import("native_test_motion.zig").dispatch else null,
+        .test_input_state = if (@import("native_options").test_input and kms and @import("native_test_motion.zig").fixture(self)) @import("native_test_motion.zig").inputState else null,
         .test_capture = if (@import("native_test_screenshot.zig").enabled(self)) @import("native_test_screenshot.zig").Manager.request else null,
         .test_capture_close = if (@import("native_test_screenshot.zig").enabled(self)) @import("native_test_screenshot.zig").Manager.close else null,
         .test_key = if (@import("native_options").test_input and kms and @import("native_test_motion.zig").fixture(self)) @import("native_test_motion.zig").key else null,

@@ -871,6 +871,23 @@ export fn direct_input_test_key_close(handle: ?*c.struct_direct_input, caller: u
     input.cancelTestKeys(caller, input.seat.server.*.locker != null or input.seat.server.*.capture_suspended);
 }
 
+// A read of the exact private test lease. Never enumerate input.held,
+// seat.keys, physical touch state or another caller's synthetic chord.
+export fn direct_input_test_held(handle: ?*c.struct_direct_input, caller: u64, keys: [*c]u32, capacity: usize, button: [*c]u32) c_int {
+    const input: *Input = @ptrCast(@alignCast(handle orelse return -1));
+    const seat = input.seat;
+    const server = seat.server;
+    if (keys == null or button == null or capacity > TestLease.Codes.bit_length or
+        server.*.failed != 0 or server.*.capture_suspended or server.*.locker != null or
+        server.*.publish == null or !seat.active or input.test_dispatching or input.test_button_dispatching) return -1;
+    button.* = 0;
+    const count = input.test_keys.readHeld(caller, keys[0..capacity]) catch return -1;
+    if (input.test_button) |lease| {
+        if (lease.owner == caller and buttonScope(input, lease)) button.* = lease.code;
+    }
+    return @intCast(count);
+}
+
 // The layout changed with the devices running: finish touches begun in the
 // old coordinates and keep the pointer on a display.
 export fn direct_input_relocated(handle: ?*c.struct_direct_input) void {

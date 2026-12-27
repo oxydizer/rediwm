@@ -26,6 +26,8 @@ pub const Port = struct {
     observer: ?Observer = null,
     // Dedicated simulated-input host, never enabled in a regular binary.
     test_motion: ?*const fn (*anyopaque, u64, std.mem.Allocator, protocol.Action) anyerror!protocol.Response = null,
+    // Read only the private fixture seat and this caller's owned held leases.
+    test_input_state: ?*const fn (*anyopaque, u64, std.mem.Allocator) anyerror!protocol.Response = null,
     test_capture: ?*const fn (*anyopaque, Caller, protocol.ScreenshotParams) anyerror!void = null,
     test_capture_close: ?*const fn (*anyopaque, u64) void = null,
     test_key: ?*const fn (*anyopaque, u64, @FieldType(protocol.Action, "key")) anyerror!protocol.Response = null,
@@ -425,6 +427,22 @@ pub const Client = struct {
                 if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) return error.PermissionDenied;
                 const response = try port.query(port.context, arena, request);
                 self.snapshot = true;
+                return response;
+            },
+            .get_input_state => {
+                const read = port.test_input_state orelse return error.Unsupported;
+                const observer = port.observer orelse return error.Unsupported;
+                if (self.sandbox != null) return error.PermissionDenied;
+                const epoch = try observer.epoch(port.context);
+                const layout = try (observer.frame_layout orelse return error.Unsupported)(port.context);
+                if (!self.validReply()) {
+                    self.revoked = true;
+                    return error.Unavailable;
+                }
+                const response = try read(port.context, self.id, arena);
+                self.snapshot = true;
+                self.hit_epoch = epoch;
+                self.hit_layout = layout;
                 return response;
             },
             .hit_test => {
@@ -1595,4 +1613,67 @@ test "native read IPC Settings actions require a private adapter before dispatch
     try t.expect((try client.answer(t.allocator, null, open)).?.ok == .handled);
     try t.expect((try client.answer(t.allocator, null, close)).?.ok == .handled);
     try t.expect(fixture.open == 1 and fixture.close == 1);
+}
+
+test "native input state query requires a private observer and reports only requesting caller" {
+    const t = std.testing;
+    const Fixture = struct {
+        locked: bool = false,
+        generation: u64 = 1,
+        calls: usize = 0,
+        fn self(context: *anyopaque) *@This() {
+            return @ptrCast(@alignCast(context));
+        }
+        fn lock(context: *anyopaque) bool {
+            return self(context).locked;
+        }
+        fn epoch(context: *anyopaque) !u64 {
+            return self(context).generation;
+        }
+        fn layout(_: *anyopaque) !u64 {
+            return 91;
+        }
+        fn matches(_: *anyopaque, _: protocol.WaitCondition) bool {
+            return false;
+        }
+        fn read(context: *anyopaque, caller: u64, _: std.mem.Allocator) !protocol.Response {
+            self(context).calls += 1;
+            return .{ .ok = .{ .input_state = .{
+                .pointer_x = -10.25,
+                .pointer_y = 20.5,
+                .held_buttons = if (caller == 7) &.{0x110} else &.{},
+                .held_keys = if (caller == 7) &.{30} else &.{},
+                .cursor_mode = "passthrough",
+            } } };
+        }
+    };
+    var fixture: Fixture = .{};
+    var server: Server = undefined;
+    server.port.context = &fixture;
+    server.port.locked = Fixture.lock;
+    server.port.observer = null;
+    server.port.test_input_state = null;
+    var first: Client = .{ .id = 7, .server = &server, .fd = -1, .source = undefined, .sandbox = null };
+    var second: Client = .{ .id = 8, .server = &server, .fd = -1, .source = undefined, .sandbox = null };
+    try t.expectError(error.Unsupported, first.answer(t.allocator, null, .get_input_state));
+    server.port.test_input_state = Fixture.read;
+    try t.expectError(error.Unsupported, first.answer(t.allocator, null, .get_input_state));
+    server.port.observer = .{ .epoch = Fixture.epoch, .matches = Fixture.matches, .frame_layout = Fixture.layout };
+    first.sandbox = .{};
+    try t.expectError(error.PermissionDenied, first.answer(t.allocator, null, .get_input_state));
+    first.sandbox = null;
+    fixture.locked = true;
+    try t.expectError(error.SessionLocked, first.answer(t.allocator, null, .get_input_state));
+    fixture.locked = false;
+    try t.expectEqual(@as(usize, 0), fixture.calls);
+    const own = (try first.answer(t.allocator, null, .get_input_state)).?.ok.input_state;
+    try t.expectEqual(@as(f64, -10.25), own.pointer_x);
+    try t.expectEqualSlices(u32, &.{30}, own.held_keys);
+    try t.expectEqualSlices(u32, &.{0x110}, own.held_buttons);
+    const other = (try second.answer(t.allocator, null, .get_input_state)).?.ok.input_state;
+    try t.expect(other.held_keys.len == 0 and other.held_buttons.len == 0);
+    try t.expectEqual(@as(usize, 2), fixture.calls);
+    fixture.generation += 1;
+    try t.expectError(error.Unavailable, first.answer(t.allocator, null, .get_input_state));
+    try t.expectEqual(@as(usize, 2), fixture.calls);
 }
