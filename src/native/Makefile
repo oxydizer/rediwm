@@ -248,6 +248,15 @@ test-seat test-pointer: test-%: $(out)/seat.zig $(pointer_objects)
 	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene $(if $(seat_test_root),$(band_ui_dep)) --dep desktop_model -Mroot=$(or $(seat_test_root),../native_$*.zig) -Mnative_scene=$< $(if $(seat_test_root),$(band_ui_modules)) -femit-bin=$(out)/$*-test.o -Mdesktop_model=../desktop_model/mod.zig
 	python3 -c 'import subprocess, sys; sys.exit(subprocess.run(sys.argv[1:], stdin=subprocess.DEVNULL, close_fds=True).returncode)' zig test $(ZIG_FLAGS) -lc --dep native_scene --dep desktop_model -Mroot=../../tests/native_scene/$*.zig -Mnative_scene=$< $(out)/$*-test.o $(filter %.o,$^) $(shell pkg-config --libs wayland-client wayland-server pixman-1) -Mdesktop_model=../desktop_model/mod.zig
 
+
+# Real relative-pointer and frame events on private Wayland socketpairs.
+# No renderer, actual device, Wine process, or desktop session is involved.
+.PHONY: test-locked-relative-frame
+test-locked-relative-frame: $(out)/seat.zig $(pointer_objects)
+	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene --dep desktop_model -Mroot=../native_pointer.zig -Mnative_scene=$< -femit-bin=$(out)/locked-frame-impl.o -Mdesktop_model=../desktop_model/mod.zig
+	$(CC) $(CPPFLAGS) $(CFLAGS) -UNDEBUG -std=c11 -Wall -Wextra -Werror -I. -I$(out) ../../tests/native_scene/locked_relative_frame.c $(out)/locked-frame-impl.o $(filter %.o,$^) $(shell pkg-config --cflags --libs wayland-client wayland-server pixman-1) -pthread -o $(out)/locked-frame-test
+	python3 -c 'import subprocess, sys; sys.exit(subprocess.run(sys.argv[1:], stdin=subprocess.DEVNULL, close_fds=True, timeout=15).returncode)' $(out)/locked-frame-test
+
 # Fake syncobj and renderer calls, real descriptors. No device node is opened.
 .PHONY: test-dmabuf
 test-dmabuf: $(out)/kms.zig $(out)/linux-dmabuf.o $(out)/syncobj.o
