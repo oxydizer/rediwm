@@ -239,17 +239,7 @@ pub fn paintListFor(popup: anytype, renderer: *ui.paint.Renderer, mgr: anytype, 
     const m = mgr.?;
     for (state.projection.items(), 0..) |*deck, i| {
         const visual = state.deckGeometry(deck, i);
-        var layer = visual.peekCount();
-        while (layer > 0) {
-            layer -= 1;
-            const offset = visual.peekOffset(layer);
-            if (offset <= 0) continue;
-            const shrink = @as(f32, @floatFromInt(layer + 1)) * 6;
-            renderer.fillRect(inset + shrink, y + offset, width - 2 * (inset + shrink), visual.front_height, .{
-                .color = colors.surface_hover,
-                .radius = colors.notification_radius,
-            });
-        }
+        paintDeckEdges(renderer, visual, y, popup.listClip());
         if (recordFor(m, deck.ids[0])) |record| paintCard(popup, renderer, m, scale, record, y, visual.front_height, visual.front_height, if (deck.len > 1) deck.len else 0, state.slots[i].open, null);
         const visible = visual.visibleOlderHeight();
         if (visible > 0) {
@@ -275,6 +265,65 @@ pub fn paintListFor(popup: anytype, renderer: *ui.paint.Renderer, mgr: anytype, 
     }
 }
 
+// Keep the exact reveal geometry. Recessive rear sheets are only their
+// exposed contours, never full hover-colored plates beneath translucent cards.
+fn paintDeckEdges(renderer: *ui.paint.Renderer, visual: geometry.DeckGeometry, y: f32, list: Rect) void {
+    const colors = renderer.palette.?;
+    const previous_clip = renderer.clip;
+    defer renderer.clip = previous_clip;
+    const x0 = @max(list.x, if (previous_clip) |clip| clip.x else list.x);
+    const x1 = @min(list.x + list.w, if (previous_clip) |clip| clip.x + clip.w else list.x + list.w);
+    const y0 = @max(y + visual.front_height, list.y, if (previous_clip) |clip| clip.y else list.y);
+    const y1 = @min(list.y + list.h, if (previous_clip) |clip| clip.y + clip.h else list.y + list.h, y + visual.height());
+    if (x1 <= x0 or y1 <= y0) return;
+    renderer.clip = .{ .x = x0, .y = y0, .w = x1 - x0, .h = y1 - y0 };
+    var layer = visual.peekCount();
+    while (layer > 0) {
+        layer -= 1;
+        const offset = visual.peekOffset(layer);
+        if (offset <= 0) continue;
+        const shrink = @as(f32, @floatFromInt(layer + 1)) * 6;
+        var ink = colors.window_dim;
+        ink[3] *= if (layer == 0) @as(f32, 0.32) else 0.18;
+        renderer.fillRect(inset + shrink, y + offset, width - 2 * (inset + shrink), visual.front_height, .{
+            .color = .{ 0, 0, 0, 0 },
+            .radius = colors.notification_radius,
+            .border_width = 1,
+            .border_color = ink,
+        });
+    }
+}
+
+fn actionOptions(key: []const u8, name: []const u8, accent: [4]f32) button.Options {
+    const default = std.mem.eql(u8, key, "default");
+    const label = if (name.len != 0) name else if (default) i18n.tr("Open") else key;
+    // Only the protocol's reserved default key gets an open-origin symbol.
+    // An application-defined action named Activate is still a text button.
+    return .{
+        .variant = .ghost,
+        .size = .sm,
+        .label = label,
+        .icon = if (default) .open else null,
+        .icon_color = if (default) accent else null,
+        .icon_scale = 0.58,
+    };
+}
+
+const ActionHint = struct { box: Rect, label: []const u8 };
+
+fn paintActionHint(renderer: *ui.paint.Renderer, card: Rect, hint: ActionHint) void {
+    const colors = renderer.palette.?;
+    const tooltip = ui.widgets.tooltip;
+    const font = colors.font_size;
+    const text_w = ui.text.measureWidthF(hint.label, .manrope, font, 1) catch 100;
+    const w = @min(card.w - 12, tooltip.width(text_w));
+    const h = tooltip.height(1);
+    const x = std.math.clamp(hint.box.x + (hint.box.w - w) / 2, card.x + 6, card.x + card.w - 6 - w);
+    const y = @max(card.y, hint.box.y - h - 4);
+    // Draw only; neither tooltip box nor its ink is an additional hit.
+    tooltip.paint(renderer, .{ .x = x, .y = y, .w = w, .h = h }, &.{hint.label}, tooltip.look(colors.window_bg, colors.window_fg, colors.accent, false), font);
+}
+
 pub fn paintCard(popup: anytype, renderer: *ui.paint.Renderer, m: anytype, scale: f32, record: *const manager.NotificationRecord, y: f32, row_height: f32, hit_h: f32, count: usize, expanded: bool, artwork: ?ui.paint.Image) void {
     const colors = renderer.palette.?;
     const card: Rect = .{ .x = inset, .y = y, .w = width - inset * 2, .h = row_height };
@@ -291,6 +340,7 @@ pub fn paintCard(popup: anytype, renderer: *ui.paint.Renderer, m: anytype, scale
     ui.interaction_surface.paintGlow(renderer, card, colors.notification_radius, sample);
     if (artwork) |image| renderer.drawImageSmooth(card.x + 12, y + 10, 20, 20, 3, image) else renderer.drawIcon(card.x + 12, y + 10, 20, 20, .{ .id = .notification, .color = colors.window_dim });
     paintCardText(renderer, card, controls.text_right, record.app_name, record.summary, record.body, scale, colors.window_fg, colors.window_dim);
+    var hint: ?ActionHint = null;
     // Actions remain on the live notification after its temporary card folds.
     // Index and notification id are checked again immediately before dispatch.
     {
@@ -302,11 +352,15 @@ pub fn paintCard(popup: anytype, renderer: *ui.paint.Renderer, m: anytype, scale
                 const col: f32 = @floatFromInt(index % 2);
                 const row: f32 = @floatFromInt(index / 2);
                 const action_box: Rect = .{ .x = card.x + 40 + col * (action_w + action_gap), .y = y + card_height - 3 + row * (action_height + action_gap), .w = action_w, .h = action_height };
-                const label = if (action.label.len != 0) action.label else if (std.mem.eql(u8, action.key, "default")) i18n.tr("Open") else action.key;
+                const options = actionOptions(action.key, action.label, colors.accent);
                 const action_id = (@as(u64, record.id) << 32) | @as(u64, @intCast(index));
                 // Partially revealed buttons are painted but are not clickable.
                 const action_state = if (action_box.y + action_box.h <= y + hit_h) popup.hitGlow(action_box, .notification_action, action_id, popup.listClip()) else button.State{};
-                button.paint(renderer, action_box, .{ .variant = .ghost, .size = .sm, .label = label }, action_state);
+                button.paint(renderer, action_box, options, action_state);
+                // Keep the supplied name discoverable without an idle timer.
+                // Keyboard focus gets the same hint when no pointer is present.
+                if (options.icon != null and (action_state.pointer == .hover or (action_state.focused and popup.pointer == null)))
+                    hint = .{ .box = action_box, .label = options.label };
             }
         }
     }
@@ -322,6 +376,7 @@ pub fn paintCard(popup: anytype, renderer: *ui.paint.Renderer, m: anytype, scale
             if (countdown.paint(renderer, controls.dismiss, current) and current.running) popup.countdown_running = true;
         }
     }
+    if (hint) |value| paintActionHint(renderer, card, value);
 }
 
 // The wrap and paint use the same size and density. Mark hidden body text
@@ -429,5 +484,101 @@ test "native notification center larger shared text raster fits at three physica
         // Nothing associated with larger text enters the action row.
         const action_y: usize = @intCast(ui.text.devicePixels(@intFromFloat(metrics.card_height - 3), scale));
         try t.expect(std.mem.allEqual(u32, pixels[action_y * @as(usize, @intCast(w)) ..], 0));
+    }
+}
+
+test "reserved default uses an accent open symbol while named actions retain their text" {
+    const t = std.testing;
+    const accent: [4]f32 = .{ 0.2, 0.7, 1, 1 };
+    const def = actionOptions("default", "Activate", accent);
+    try t.expectEqual(@as(?ui.layout.IconId, .open), def.icon);
+    try t.expectEqual(@as(?[4]f32, accent), def.icon_color);
+    try t.expectEqualStrings("Activate", def.label);
+    try t.expect(actionOptions("default", "", accent).label.len != 0);
+    const explicit = actionOptions("archive", "Activate", accent);
+    try t.expect(explicit.icon == null and explicit.icon_color == null);
+    try t.expectEqualStrings("Activate", explicit.label);
+    try t.expectEqualStrings("archive", actionOptions("archive", "", accent).label);
+}
+
+test "rear stack contours retain geometry and paint far less ink than the old plates" {
+    const t = std.testing;
+    const visual: geometry.DeckGeometry = .{ .front_height = 80, .older_heights = &.{ 90, 100 }, .fraction = 0 };
+    const list: Rect = .{ .x = 0, .y = 0, .w = width, .h = 120 };
+    try t.expectEqual(@as(f32, 94), visual.height());
+    try t.expectEqual(@as(?usize, null), visual.cardAt(91));
+    for ([_]f32{ 1, 1.25, 1.5 }) |scale| {
+        const w = ui.text.devicePixels(@intFromFloat(width), scale);
+        const h = ui.text.devicePixels(120, scale);
+        const pixels = try t.allocator.alloc(u32, @intCast(w * h));
+        defer t.allocator.free(pixels);
+        var colors = ui.theme.shellPalette();
+        colors.window_dim = .{ 1, 1, 1, 1 };
+        colors.surface_hover = .{ 1, 1, 1, 1 };
+        colors.notification_radius = 10;
+        @memset(pixels, 0);
+        var renderer = ui.paint.Renderer.init(pixels, w, h, scale);
+        renderer.palette = colors;
+        const previous: Rect = .{ .x = 8, .y = 0, .w = width - 16, .h = 110 };
+        renderer.clip = previous;
+        paintDeckEdges(&renderer, visual, 0, list);
+        try t.expectEqual(previous, renderer.clip.?);
+        const first: usize = @intCast(ui.text.devicePixels(80, scale));
+        const last: usize = @intCast(ui.text.devicePixels(94, scale));
+        const stride: usize = @intCast(w);
+        try t.expect(std.mem.allEqual(u32, pixels[0 .. first * stride], 0));
+        try t.expect(std.mem.allEqual(u32, pixels[last * stride ..], 0));
+        var contour_ink: usize = 0;
+        for (pixels[first * stride .. last * stride]) |pixel| contour_ink += @intFromBool(pixel != 0);
+        try t.expect(contour_ink > 0);
+        @memset(pixels, 0);
+        renderer = ui.paint.Renderer.init(pixels, w, h, scale);
+        renderer.palette = colors;
+        renderer.clip = previous;
+        // Reference the replaced painter, at the exact same density.
+        var layer = visual.peekCount();
+        while (layer > 0) {
+            layer -= 1;
+            const shrink = @as(f32, @floatFromInt(layer + 1)) * 6;
+            renderer.fillRect(inset + shrink, visual.peekOffset(layer), width - 2 * (inset + shrink), visual.front_height, .{ .color = colors.surface_hover, .radius = colors.notification_radius });
+        }
+        var plate_ink: usize = 0;
+        for (pixels[first * stride .. last * stride]) |pixel| plate_ink += @intFromBool(pixel != 0);
+        try t.expect(contour_ink * 3 < plate_ink);
+    }
+}
+
+test "default action renders accent vector rather than its accessible text" {
+    const t = std.testing;
+    const box: Rect = .{ .x = 4, .y = 3, .w = 150, .h = action_height };
+    for ([_]f32{ 1, 1.25, 1.5 }) |scale| {
+        const w = ui.text.devicePixels(160, scale);
+        const h = ui.text.devicePixels(40, scale);
+        const first = try t.allocator.alloc(u32, @intCast(w * h));
+        defer t.allocator.free(first);
+        const second = try t.allocator.alloc(u32, @intCast(w * h));
+        defer t.allocator.free(second);
+        var colors = ui.theme.shellPalette();
+        colors.accent = .{ 1, 0, 0, 1 };
+        colors.fg = .{ 0, 1, 0, 1 };
+        @memset(first, 0);
+        @memset(second, 0);
+        var a = ui.paint.Renderer.init(first, w, h, scale);
+        var b = ui.paint.Renderer.init(second, w, h, scale);
+        a.palette = colors;
+        b.palette = colors;
+        button.paint(&a, box, actionOptions("default", "Activate", colors.accent), .{});
+        button.paint(&b, box, actionOptions("default", "Different name", colors.accent), .{});
+        try t.expect(!std.mem.allEqual(u32, first, 0));
+        // The accessible name cannot change idle icon ink.
+        try t.expectEqualSlices(u32, first, second);
+        @memset(second, 0);
+        b = ui.paint.Renderer.init(second, w, h, scale);
+        b.palette = colors;
+        button.paint(&b, box, actionOptions("archive", "Activate", colors.accent), .{});
+        try t.expect(!std.mem.eql(u32, first, second));
+        var accent_ink: usize = 0;
+        for (first) |pixel| if (pixel & 0x00ff0000 != 0 and pixel & 0x0000ffff == 0) { accent_ink += 1; };
+        try t.expect(accent_ink > 0);
     }
 }

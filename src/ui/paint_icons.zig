@@ -112,6 +112,22 @@ pub fn iconDistance(id: IconId, px: f32, py: f32, cx: f32, cy: f32, half: f32, t
             sdSegment(px, py, cx - half, cy, cx + half, cy, half_width),
             sdSegment(px, py, cx, cy - half, cx, cy + half, half_width),
         ),
+        // Bundled open.svg is preferred; this matching vector fallback
+        // remains an arrow leaving a square if the icon cache is unavailable.
+        .open => blk: {
+            const left = cx - half * 0.83;
+            const right = cx + half * 0.65;
+            const top = cy - half * 0.65;
+            const bottom = cy + half * 0.83;
+            const edge = @min(sdSegment(px, py, left, top, left, bottom, half_width),
+                sdSegment(px, py, left, bottom, right, bottom, half_width),
+                sdSegment(px, py, right, bottom, right, cy + half * 0.12, half_width),
+                sdSegment(px, py, left, top, cx - half * 0.18, top, half_width));
+            const arrow = @min(sdSegment(px, py, cx - half * 0.12, cy + half * 0.12, cx + half * 0.83, cy - half * 0.83, half_width),
+                sdSegment(px, py, cx + half * 0.15, cy - half * 0.83, cx + half * 0.83, cy - half * 0.83, half_width),
+                sdSegment(px, py, cx + half * 0.83, cy - half * 0.83, cx + half * 0.83, cy - half * 0.15, half_width));
+            break :blk @min(edge, arrow);
+        },
         .maximize => @max(sdBox(px, py, cx, cy, half, half), -sdBox(px, py, cx, cy, half - thickness, half - thickness)),
         // Speaker housing + cone + waves. Same silhouette as Taskbar.zig's
         // `volumeGlyphSd` (an independent SDF glyph set — this engine has
@@ -295,7 +311,7 @@ pub fn iconDistance(id: IconId, px: f32, py: f32, cx: f32, cy: f32, half: f32, t
             const base = @min(ring_open, arrow);
             break :blk if (id == .restart_shell) @min(base, sdCircle(px, py, cx, cy, half * 0.24)) else base;
         },
-        .git_branch, .home, .generic, .folder, .document, .terminal, .settings, .keyboard, .edit, .browser, .wifi, .ethernet, .globe, .mouse, .touchpad, .trackball, .display, .music, .headphones, .bluetooth, .battery, .notification, .eye, .eye_off, .refresh, .cut, .copy, .paste, .trash, .trash_can, .trash_can_full, .view_grid, .view_list, .sort, .filter, .zoom_in, .zoom_out, .rotate, .crop, .undo, .save, .fit, .print, .open, .usb_stick, .drive, .eject, .users, .squares, .shield, .desktop_canvas, .desktop_tiles, .desktop_scroll, .pin, .pin_off, .sticky_note, .layers, .repeat, .repeat_one => sdCircle(px, py, cx, cy, half * 0.6),
+        .git_branch, .home, .generic, .folder, .document, .terminal, .settings, .keyboard, .edit, .browser, .wifi, .ethernet, .globe, .mouse, .touchpad, .trackball, .display, .music, .headphones, .bluetooth, .battery, .notification, .eye, .eye_off, .refresh, .cut, .copy, .paste, .trash, .trash_can, .trash_can_full, .view_grid, .view_list, .sort, .filter, .zoom_in, .zoom_out, .rotate, .crop, .undo, .save, .fit, .print, .usb_stick, .drive, .eject, .users, .squares, .shield, .desktop_canvas, .desktop_tiles, .desktop_scroll, .pin, .pin_off, .sticky_note, .layers, .repeat, .repeat_one => sdCircle(px, py, cx, cy, half * 0.6),
     };
 }
 
@@ -344,4 +360,11 @@ pub fn sdBoxRot(px: f32, py: f32, cx: f32, cy: f32, half_w: f32, half_h: f32, co
     const ox = @max(qx, 0);
     const oy = @max(qy, 0);
     return @min(@max(qx, qy), 0) + @sqrt(ox * ox + oy * oy);
+}
+
+test "open fallback is a northeast arrow leaving a hollow square, not a filled dot" {
+    const t = std.testing;
+    try t.expect(iconDistance(.open, -8.3, 8.3, 0, 0, 10, 1.4) < 0);
+    try t.expect(iconDistance(.open, 8.3, -8.3, 0, 0, 10, 1.4) < 0);
+    try t.expect(iconDistance(.open, -3, 3, 0, 0, 10, 1.4) > 0);
 }
