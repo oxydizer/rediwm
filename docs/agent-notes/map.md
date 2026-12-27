@@ -95,6 +95,7 @@ reaches libtorrent only through `files/torrent/bridge.h`.
 | `rediwm-widget-factory` | `src/widget_factory_main.zig` | `widget_factory/` (every control in every state; `gallery.zig` + `pages.zig` reusable by a theme editor) |
 | `rediwm-theme-editor` | `src/theme_editor_main.zig` | `theme_editor/` (theme packs: `draft`, `material`, `items`, `panel`, `toml_view` depend only on `ui`; `packs` and `preview_session` add `config`/`platform`) |
 | `rediwm-clock` | `src/clock_main.zig` | `clock/` (app kit window, `world.zig`, `timezone.zig`, `stopwatch.zig` and the session alarm and timer owner in `alert_service.zig`) |
+| `rediwm-flow` | `src/flow_main.zig` | `flow/` with `editor.zig` and `library.zig` for views, `draft.zig`, `rules.zig`, `conditions.zig`, `watch.zig` for events, `schedule.zig` for deadlines, `actions.zig` for execution and `history.zig` for run records |
 | `rediwm-terminal` | `src/rediterm_main.zig` | RediTerm: `rediterm/` (`app.zig`, `input.zig`) in the app kit's window, on the Files terminal engine (`files/terminal/`: `engine.c`, `paint.zig`) and its `rediwm-files-terminal` helper |
 | `rediwm-share-picker` | `src/share_picker_main.zig` | `share_picker/` |
 | `rediwm-session` | `src/session_main.zig` | login supervisor (`session/supervisor.zig`, `publication.zig`) |

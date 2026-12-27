@@ -99,6 +99,65 @@ local occurrence. A forward step skips crossed alarms. A backward step
 cannot repeat an alarm already delivered that day. Snoozes keep their
 absolute deadlines and countdowns continue measuring elapsed time.
 
+## RediFlow (`rediwm-flow`)
+
+Start with **Examples** or name a new workflow. Click a trigger under
+**When**, then choose actions under **Then**. Drag an action into the
+workflow to insert it, or click it to append. Drag an existing block onto
+another to reorder it. Choose **…** and **Remove action** to delete a block.
+The numbered blocks run in order. A failure stops later actions and leaves completed actions in place.
+
+**Add condition** lets you specify a weekday, a local time range, an open
+app, or a Wi-Fi network name. Use the app picker for the exact app ID. A range like `22:00-06:00` includes the start and ends at 6 AM.
+The trigger must fire and the conditions must match. **AND** is evaluated
+before **OR**. For a weekend flow, choose Saturday **OR** Sunday. The
+**Headphone mode** example shows this setup.
+
+**Run** tries the current draft immediately, including its conditions.
+For actions needing a real file, device or headset event, choose **Enabled** and **Save**, then cause that event.
+Examples start disabled. A saved, enabled workflow can run with the editor
+closed. RediWM starts the listener again on the next desktop login. Turn off
+**Enabled** and save to stop an automatic workflow. Global shortcuts are
+registered in RediWM's shortcut settings and remain active with the editor
+closed. Occupied shortcuts are rejected.
+
+| Trigger | What to configure |
+| --- | --- |
+| Headphones connect | Optionally filter the device name. Leave Switch audio blank for the connected sink, then set volume from 0 to 100. Drop a song onto Music player to play it, or leave it empty to open the Music library in Files. Play and Pause control an open MPRIS player. |
+| Screenshot saved | The default is Screenshots inside your Pictures directory. Save as WebP adds a lossless copy next to the PNG and keeps the original. |
+| USB drive connects | Specify a filesystem UUID or label. Offer backup presents a confirmation for copying Documents through Files. Mounting an unmounted drive takes a separate click. |
+| App opens | Pick an application with **…** or enter its exact window app ID. Use Power profile and Do Not Disturb for a game. A power profile requires a supporting system service. |
+| Sunset | Enter latitude and longitude in degrees, separated by a comma. The calculation is local. Choose a theme with **…** and add Night light, which respects the desktop schedule. |
+| Keyboard shortcut | Enter a chord such as `Super+Alt+F9`. Add multiple Open app blocks for a development environment. The shortcut must include Super, Ctrl or Alt. |
+| Download finishes | Uses the XDG Downloads folder by default. Organize by type moves completed files to category subfolders. Common partial files, hidden files, and symlinks are skipped. Existing names are never replaced. |
+| Time of day | Use local 24-hour time such as `17:30`. |
+| Run manually | Choose Run or call `rediwm-flow --run "Workflow name"`. |
+
+Open app accepts either an installed desktop entry from **…** or a program
+and its arguments. Commands use RediWM's shortcut parser and run directly.
+File, USB and window events never supply command text. Enable workflows
+only from sources you trust. RediFlow uses the normal IPC socket and does
+not require synthetic input or screen capture permissions. Automatic actions
+are skipped while the session is locked.
+
+**My flows** lists your saved workflows. Use the folder button beside the
+name to assign a collection. Without a collection name, RediFlow groups
+flows by trigger under Audio, Desktop, or Files.
+
+**Run history** shows the last 100 attempts across the editor, command line,
+shortcuts, and listener. Filter by flow, status, or date, or search by name,
+file path, trigger, or error. Select a run to see where it stopped.
+**Retry** starts the currently saved flow from the beginning with the original
+event, so completed actions may run again. **Edit flow** opens the editor.
+History includes event paths and device identifiers in the private file
+`$XDG_STATE_HOME/rediwm/.flow-history.json`. Clear it in **Settings**.
+
+The editor stores up to 64 workflows of 8 conditions and 16 steps each in
+`$XDG_STATE_HOME/rediwm/flows.json`. Use `--list` to inspect the list,
+`--check` to validate it and `--status` to check the background listener.
+`--watch` runs the listener explicitly in an existing RediWM session.
+`--run NAME FILE` supplies a file to a screenshot or download workflow.
+
 ## Theme Editor (`rediwm-theme-editor`)
 
 Open **Theme Editor** from the launcher to create or edit a theme pack.

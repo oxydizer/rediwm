@@ -14,6 +14,7 @@ test {
     _ = @import("effects/resize_mesh.zig");
     _ = @import("effects/resize_follow.zig");
     _ = @import("calculator/model.zig");
+    _ = @import("flow/rules.zig");
     _ = @import("widget_factory/app.zig");
     _ = @import("widget_factory/gallery.zig");
     _ = @import("widget_factory/pages.zig");

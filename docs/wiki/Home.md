@@ -29,6 +29,7 @@ no waybar/greeter/launcher/notification daemon to wire up.
 | `rediwm-images` | image viewer |
 | `rediwm-pdf` | sandboxed PDF viewer |
 | `rediwm-player` | background audio player (MP3, FLAC, WAV), started from Files; plays through the folder, controlled from Files, the volume popup, media keys or any MPRIS client |
+| `rediwm-flow` | automation editor, run history and desktop event listener |
 | `rediwm-editor` | text editor |
 | `rediwm-desktop` | desktop icons and wallpaper |
 | `rediwm-share-picker` | screen sharing picker |

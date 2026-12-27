@@ -256,20 +256,20 @@ pub fn spawnAutostartCommand(server: *Server, cmd: []const u8) void {
     }
 }
 
-// Only a real login restores alarms. Clock checks its own state and exits
-// immediately when nothing is armed. Start the sibling through the same
-// scoped and supervised path as the other session helpers.
-fn restoreAlarms(server: *Server) void {
+// Only a real login restores background apps. Each sibling reads its
+// own state and exits immediately when nothing is armed.
+fn restoreApp(server: *Server, name: []const u8, option: []const u8) void {
     if (server.greeter_mode or server.session == null) return;
     const dir = std.process.executableDirPathAlloc(server.io, gpa) catch return;
     defer gpa.free(dir);
-    const executable = std.fs.path.join(gpa, &.{ dir, "rediwm-clock" }) catch return;
+    const executable = std.fs.path.join(gpa, &.{ dir, name }) catch return;
     defer gpa.free(executable);
-    _ = spawnTracked(server, "rediwm-clock", true, &.{ executable, "--restore-alarms" });
+    _ = spawnTracked(server, name, true, &.{ executable, option });
 }
 
 pub fn spawnAutostart(server: *Server) void {
-    restoreAlarms(server);
+    restoreApp(server, "rediwm-clock", "--restore-alarms");
+    restoreApp(server, "rediwm-flow", "--watch");
     for (server.config.autostart) |cmd| spawnAutostartCommand(server, cmd);
 }
 
