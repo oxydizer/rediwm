@@ -2612,4 +2612,27 @@ test "manual half inner edge resizes both clients and cancels safely on unmap" {
     c.seat_button(seat, null, 6, 6, 272, c.WL_POINTER_BUTTON_STATE_RELEASED);
     try expect(seat.grab.target == null and half_boxes[0].box.width == 348 and half_boxes[1].box.width == 428);
     try expect(half_boxes[1].box.x - (half_boxes[0].box.x + half_boxes[0].box.width) == 8);
+
+    // The outer frames, not the inset client rectangles, share the gap.
+    // When the right client has a 7px rim, its 300px minimum requires a
+    // 314px outer width. The left client has a different 5px rim.
+    half_boxes[0].box = left;
+    half_boxes[0].rim_depth = 5;
+    half_boxes[1].box = right;
+    half_boxes[1].rim_depth = 7;
+    resize_fixture_bounds = .{ .x = left.x + 5, .y = left.y + 5, .width = left.width - 10, .height = left.height - 10 };
+    seat.hover = &surfaces[0];
+    seat.buttons = 1;
+    seat.press_serial = 102;
+    seat.x = 395 * 256;
+    seat.press_x = seat.x;
+    seat.press_y = seat.y;
+    server.begin_grab.?(&surfaces[0], binding, 102, c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT);
+    try expect(seat.grab.peer == &surfaces[1] and std.meta.eql(seat.grab.initial, left));
+    c.seat_motion(seat, null, 7, 595 * 256, seat.y);
+    try expect(half_boxes[0].box.width == 462 and half_boxes[1].box.width == 314);
+    try expect(half_boxes[1].box.x - (half_boxes[0].box.x + half_boxes[0].box.width) == 8);
+    try expect(seat.grab.seam.side == 0); // Resistance never consumes a resize.
+    c.seat_button(seat, null, 8, 8, 272, c.WL_POINTER_BUTTON_STATE_RELEASED);
+    try expect(seat.grab.target == null and half_boxes[0].box.width == 462 and half_boxes[1].box.width == 314);
 }
