@@ -1,5 +1,5 @@
 //! Native XDG border controls. A tree attachment owns four non-overlapping
-//! strips outside the committed window geometry. Never attach to a popup.
+//! strips around the committed window geometry, with a concentric inner cutout. Never attach to a popup.
 const std = @import("std");
 const c = @import("native_scene");
 const root = @import("root");
@@ -276,9 +276,9 @@ fn destroy(raw: [*c]c.struct_rediwm_attachment) callconv(.c) void {
     alloc.destroy(@as(*Frame, @fieldParentPtr("attachment", item)));
 }
 
-fn paint(v: *View, b: Box, side: usize, st: Style, frame: Box, scale: f32, highlight: Highlight, radius: f32) bool {
-    const width: i32 = @max(1, @as(i32, @intFromFloat(@round(@as(f32, @floatFromInt(b.width)) * scale))));
-    const height: i32 = @max(1, @as(i32, @intFromFloat(@round(@as(f32, @floatFromInt(b.height)) * scale))));
+fn paint(v: *View, box: ui.window_chrome.Rect, st: Style, frame: Box, scale: f32, highlight: Highlight, radius: f32) bool {
+    const width: i32 = @max(1, @as(i32, @intFromFloat(@round(@as(f32, @floatFromInt(box.w)) * scale))));
+    const height: i32 = @max(1, @as(i32, @intFromFloat(@round(@as(f32, @floatFromInt(box.h)) * scale))));
     if (width > c.MAX_SIDE or height > c.MAX_SIDE) return false;
     const image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, width, height, null, 0) orelse return false;
     defer _ = c.pixman_image_unref(image);
@@ -286,16 +286,6 @@ fn paint(v: *View, b: Box, side: usize, st: Style, frame: Box, scale: f32, highl
     const stride: usize = @intCast(@divTrunc(c.pixman_image_get_stride(image), 4));
     if (stride != width) return false;
     const d = st.depth();
-    const box: chrome.Rect = .{
-        .x = if (side == 3) frame.width - d else 0,
-        .y = switch (side) {
-            0 => 0,
-            1 => frame.height - d,
-            else => d,
-        },
-        .w = b.width,
-        .h = b.height,
-    };
     const memo: band_raster.Memo = .{
         .width = frame.width,
         .height = frame.height,
@@ -330,7 +320,7 @@ fn paint(v: *View, b: Box, side: usize, st: Style, frame: Box, scale: f32, highl
     });
     c.replace_image(v, image);
     c.rediwm_buffer_set_source(v.buffer, .{ .width = @floatFromInt(width), .height = @floatFromInt(height) });
-    c.rediwm_buffer_set_dest_size(v.buffer, b.width, b.height);
+    c.rediwm_buffer_set_dest_size(v.buffer, box.w, box.h);
     c.rediwm_buffer_set_filter(v.buffer, c.REDIWM_FILTER_BILINEAR);
     return true;
 }
@@ -417,6 +407,19 @@ fn frameOf(view: *const View) ?*const Frame {
     return @fieldParentPtr("attachment", @as(*c.struct_rediwm_attachment, item));
 }
 
+pub fn rimHit(view: *const View, x: f64, y: f64) bool {
+    const f = frameOf(view) orelse return true;
+    const st = f.cached orelse return true;
+    for (&f.sides) |*side| {
+        if (side == view) {
+            const d = st.depth();
+            const client: Box = .{ .x = f.box.x + d, .y = f.box.y + d, .width = f.box.width - 2 * d, .height = f.box.height - 2 * d };
+            return !c.rediwm_snap_contains(client, x, y);
+        }
+    }
+    return true;
+}
+
 pub fn isFeather(view: *const View) bool {
     const f = frameOf(view) orelse return false;
     return &f.strips[1] == view;
@@ -462,7 +465,7 @@ pub fn sync(s: *Surface) bool {
     // intent. The stricter floating() predicate is for input authority.
     const ack = s.window.ack;
     const rounded = placement == null and !ack.rim.fixed and ack.state == 0 and ack.tiled_edges == 0;
-    const radius = if (rounded) @import("native_frame_clip.zig").radius(tokens.radius, box) else 0;
+    const radius = if (rounded) band_raster.concentricRadius(client.width, client.height, d, tokens.radius) else 0;
     const redraw = f.clip.radii[0] != radius or f.box.width != box.width or f.box.height != box.height or scale != f.scale or !std.meta.eql(f.cached, st);
     if (f.map_id != s.map_id or redraw) {
         f.pressed = null;
@@ -471,12 +474,7 @@ pub fn sync(s: *Surface) bool {
     }
     const x = box.x - s.tree.*.node.x;
     const y = box.y - s.tree.*.node.y;
-    for (&f.sides, [_]Box{
-        .{ .x = x, .y = y, .width = box.width, .height = d },
-        .{ .x = x, .y = y + box.height - d, .width = box.width, .height = d },
-        .{ .x = x, .y = y + d, .width = d, .height = client.height },
-        .{ .x = x + box.width - d, .y = y + d, .width = d, .height = client.height },
-    }, 0..) |*v, b, i| {
+    for (&f.sides, band_raster.nativeRimStrips(box.width, box.height, d, radius), 0..) |*v, b, i| {
         if (v.buffer == null) {
             v.buffer = c.rediwm_buffer_create_bound(s.tree, null, null) orelse {
                 f.hide();
@@ -486,13 +484,13 @@ pub fn sync(s: *Surface) bool {
         }
         const state = highlights(s, f).forSide(i, box, tokens);
         if (redraw or !std.meta.eql(f.painted[i], state)) {
-            if (!paint(v, b, i, tokens, box, scale, state, radius)) {
+            if (!paint(v, b, tokens, box, scale, state, radius)) {
                 f.hide();
                 return placement == null;
             }
             f.painted[i] = state;
         }
-        c.rediwm_node_set_position(&v.buffer.*.node, b.x, b.y);
+        c.rediwm_node_set_position(&v.buffer.*.node, x + b.x, y + b.y);
         c.rediwm_node_set_enabled(&v.buffer.*.node, true);
     }
     f.clip = @import("native_frame_clip.zig").resolve(box, radius);
@@ -590,7 +588,7 @@ pub fn hit(server: *c.struct_server, x: f64, y: f64) ?Hit {
             if (pair.plan(surface)) |plan| break :blk plan.retained.containsPoint(x, y);
             break :blk true;
         } else true;
-        const painted = retained_hit and c.rediwm_snap_contains(v.box, x, y) and (v.item.clip == null or c.rediwm_clip_distance(v.item.clip, x, y) <= 0);
+        const painted = retained_hit and rimHit(v, x, y) and c.rediwm_snap_contains(v.box, x, y) and (v.item.clip == null or c.rediwm_clip_distance(v.item.clip, x, y) <= 0);
         if (v.surface != null) {
             if (painted) return null;
             continue;
@@ -708,12 +706,12 @@ pub fn refreshHighlights(server: *c.struct_server) void {
         f.hovered = if (st.band > 0 and target != null and target.?.surface == s and target.?.resize_edges == 0) target.?.slot else null;
         f.glow = glowFor(s, f, st, target);
         const state = highlights(s, f);
-        for (&f.sides, 0..) |*v, i| {
+        const radius: f32 = @floatCast(f.clip.radii[0]);
+        for (&f.sides, band_raster.nativeRimStrips(f.box.width, f.box.height, st.depth(), radius), 0..) |*v, b, i| {
             const shown = state.forSide(i, f.box, st);
             if (std.meta.eql(f.painted[i], shown)) continue;
-            const b = Box{ .width = v.item.width, .height = v.item.height };
-            if (b.width <= 0 or b.height <= 0) continue;
-            if (paint(v, b, i, st, f.box, f.scale, shown, @floatCast(f.clip.radii[0]))) f.painted[i] = shown;
+            if (b.w <= 0 or b.h <= 0) continue;
+            if (paint(v, b, st, f.box, f.scale, shown, radius)) f.painted[i] = shown;
         }
     }
 }

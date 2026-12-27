@@ -456,3 +456,7 @@ test "planned tray feedback leaves a moving chip under its frame-start hit and d
     const slots = [_]taskbar_pointer.ChipSlot{.{ .id = 2, .x = chip.renderX(Taskbar.nowMs()), .width = chip.width }};
     try std.testing.expect(!taskbar_pointer.insertionTarget(&slots, 1, x).?.before);
 }
+
+test {
+    _ = @import("notification_badge.zig");
+}

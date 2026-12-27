@@ -907,9 +907,12 @@ test "native notification center larger text keeps the action and dismissal geom
             if (hit.focus == .notification_action and hit.id == (@as(u64, id) << 32)) action_box = hit.box;
         }
         try t.expect(card_box != null and action_box != null and dismiss_box != null);
-        try t.expectEqual(@as(f32, 136), card_box.?.h);
-        try t.expectEqual(@as(f32, 93), action_box.?.y - card_box.?.y);
-        try t.expectEqual(@as(f32, 34), action_box.?.h);
+        try t.expectEqual(@as(f32, 96), card_box.?.h);
+        try t.expectEqual(@as(f32, 48), action_box.?.y - card_box.?.y);
+        try t.expectEqual(@as(f32, 44), action_box.?.h);
+        try t.expectEqual(@as(f32, 44), action_box.?.w);
+        try t.expectEqual(dismiss_box.?.x, action_box.?.x);
+        try t.expectEqual(dismiss_box.?.y + dismiss_box.?.h, action_box.?.y);
         try t.expectEqual(@as(f32, 4), dismiss_box.?.y - card_box.?.y);
         try t.expectEqual(@as(f32, 44), dismiss_box.?.h);
     }
@@ -936,8 +939,10 @@ test "native default icon and named action retain packed hit identities and disp
     const default_hit = popup.hitAt().?;
     try pointAt(&popup, .notification_action, default_id | 1);
     const named_hit = popup.hitAt().?;
-    try t.expectEqual(default_hit.box.w, named_hit.box.w);
-    try t.expectEqual(@as(f32, 34), default_hit.box.h);
+    try t.expect(default_hit.box.w < named_hit.box.w);
+    try t.expectEqual(@as(f32, 44), default_hit.box.h);
+    try t.expectEqual(@as(f32, 34), named_hit.box.h);
+    try t.expectEqual(@as(f32, 45), named_hit.box.y - default_hit.box.y);
     try t.expectEqual(default_id, default_hit.id);
     try t.expectEqual(default_id | 1, named_hit.id);
     try t.expectEqualStrings("default", m.liveActions(id)[0].key);
@@ -1016,4 +1021,52 @@ test "native notification center closes only for queued trusted default activati
     try renderForTest(&popup, work, anchor);
     try clickTest(&popup, .notification_action, @as(u64, id) << 32);
     try std.testing.expect(!popup.open and m.last_default_activation == null and !Fixture.grant);
+}
+
+test "native temporary preview compact default is below X at all physical densities" {
+    const t = std.testing;
+    var m: Manager = .{ .allocator = t.allocator };
+    defer m.deinit();
+    const actions = [_]@import("../notifications/toast.zig").ActionPair{
+        .{ .key = "archive", .label = "Archive" },
+        .{ .key = "default", .label = "Activate" },
+        .{ .key = "reply", .label = "Reply" },
+    };
+    const id = try m.postNotification("Browser", 0, "", "Long title", "A first line and a second line of synthetic notification body text.", &actions, 1, false, false, -1, "browser", null);
+    var popup: Popup = .{ .manager = &m, .enabled = true };
+    const work: Box = .{ .width = 900, .height = 650 };
+    const anchor: Box = .{ .x = 850, .y = 650, .width = 40, .height = 40 };
+    popup.layout(work, anchor);
+    try t.expect(!popup.open and popup.visible());
+    // One named row, not two rows for three actions.
+    try t.expectEqual(@as(f32, 136), view.cardHeight(&m, id));
+    const logical = popup.box;
+    const packed_id = @as(u64, id) << 32;
+    for ([_]f32{ 1, 1.25, 1.5 }) |density| {
+        const w = ui.text.devicePixels(logical.width, density);
+        const h = ui.text.devicePixels(logical.height, density);
+        const pixels = try t.allocator.alloc(u32, @intCast(w * h));
+        defer t.allocator.free(pixels);
+        try t.expect(popup.paintAtScale(pixels.ptr, w, h, density));
+        try t.expectEqual(logical, popup.box);
+        try pointAt(&popup, .notification_dismiss, id);
+        const close = popup.hitAt().?;
+        try pointAt(&popup, .notification_action, packed_id | 1);
+        const open = popup.hitAt().?;
+        try pointAt(&popup, .notification_action, packed_id);
+        const archive = popup.hitAt().?;
+        try pointAt(&popup, .notification_action, packed_id | 2);
+        const reply = popup.hitAt().?;
+        try t.expectEqual(close.box.x, open.box.x);
+        try t.expectEqual(close.box.y + close.box.h, open.box.y);
+        try t.expectEqual(@as(f32, 44), open.box.w);
+        try t.expectEqual(@as(f32, 44), open.box.h);
+        try t.expectEqual(archive.box.y, reply.box.y);
+        try t.expect(archive.box.x + archive.box.w < reply.box.x);
+        try t.expect(open.box.y + open.box.h <= archive.box.y);
+        try t.expectEqual(@as(f32, 34), archive.box.h);
+        _ = popup.motion(0, 0, false);
+    }
+    try clickTest(&popup, .notification_action, packed_id | 1);
+    try t.expectEqual(@as(usize, 0), m.liveActions(id).len);
 }

@@ -101,40 +101,63 @@ fn width(self: *Client) f64 {
     return policy.headerTabsWidth(self.app.w, controls_left);
 }
 
+/// Opt-in finite receipts, with no titles, paths, text or key values.
+pub fn trace(self: *Client, comptime fmt: []const u8, args: anytype) void {
+    if (self.csd_trace_budget == 0) return;
+    self.csd_trace_budget -= 1;
+    std.debug.print("files-csd " ++ fmt ++ "\n", args);
+}
+
 pub fn paintLocal(self: *Client, cr: *c.cairo_t) bool {
+    const header_h = self.titlebarHeight();
+    // A body-only clipped repaint cannot retire the already painted strip.
+    if (!@import("ui").cairo.clipTouches(cr, .{ .x = 0, .y = 0, .w = @floatFromInt(self.app.w), .h = @floatFromInt(header_h) })) return false;
+    self.csd_painted = null;
     if (!local(self) or selected(self) == 0) return false;
     var list: [app_tabs.max_tabs]ClientTabs.Tab = undefined;
     const w = width(self);
-    if (w <= 0) return false;
+    const tabs = listTabs(self, &list);
+    const fits = self.csd_tabs.fits(w, tabs, selected(self));
+    if (!fits) {
+        trace(self, "paint count={d} width={d:.1} height={d} fits=0 painted=0", .{ tabs.len, w, header_h });
+        return false;
+    }
     c.cairo_save(cr);
     defer c.cairo_restore(cr);
     c.cairo_translate(cr, header_left, 0);
-    self.csd_tabs.paint(cr, w, listTabs(self, &list), selected(self), .{ .icon = .more });
+    var receipt: @import("ui").tab_strip.Painted = undefined;
+    const painted = self.csd_tabs.paintRecorded(cr, w, tabs, selected(self), .{ .icon = .more }, &receipt);
+    trace(self, "paint count={d} width={d:.1} height={d} fits=1 painted={d}", .{ tabs.len, w, header_h, @intFromBool(painted) });
+    if (!painted) return false;
+    self.csd_painted = receipt;
     return true;
 }
 
-pub fn motionLocal(self: *Client, point: ?[2]f64) void {
-    if (!local(self) or selected(self) == 0) {
-        if (self.csd_tabs.hover != 0) {
-            self.csd_tabs.hover = 0;
-            self.app.invalidate();
-        }
-        return;
-    }
+fn liveReceipt(self: *Client) ?*const @import("ui").tab_strip.Painted {
+    const receipt = if (self.csd_painted) |*r| r else return null;
+    if (!local(self) or selected(self) == 0) return null;
     var list: [app_tabs.max_tabs]ClientTabs.Tab = undefined;
-    const w = width(self);
-    const inside: ?[2]f64 = if (point) |xy| if (xy[0] >= header_left and xy[0] < header_left + w and xy[1] >= 0 and xy[1] < @as(f64, @floatFromInt(self.titlebarHeight()))) .{ xy[0] - header_left, xy[1] } else null else null;
-    if (self.csd_tabs.motion(w, listTabs(self, &list), selected(self), inside)) self.app.invalidate();
+    return if (receipt.matches(width(self), @floatFromInt(self.titlebarHeight()), listTabs(self, &list), selected(self))) receipt else null;
 }
 
-/// The resize band and window-close control have first claim. An unoccupied
-/// gap is left for the existing window move, not an app-content action.
+pub fn motionLocal(self: *Client, point: ?[2]f64) void {
+    const hover = if (liveReceipt(self)) |receipt|
+        receipt.hoverKey(if (point) |p| .{ p[0] - header_left, p[1] } else null)
+    else
+        0;
+    if (hover == self.csd_tabs.hover) return;
+    self.csd_tabs.hover = hover;
+    self.app.invalidate();
+}
+
+/// Use only the strip that was actually painted. A stale rectangle consumes
+/// the press instead of starting a window move or acting on a different tab.
 pub fn pressLocal(self: *Client, x: f64, y: f64) bool {
-    if (!local(self) or selected(self) == 0 or self.app.dialog != null) return false;
-    const w = width(self);
-    if (x < header_left or x >= header_left + w or y < 0 or y >= @as(f64, @floatFromInt(self.titlebarHeight()))) return false;
-    var list: [app_tabs.max_tabs]ClientTabs.Tab = undefined;
-    switch (self.csd_tabs.press(w, listTabs(self, &list), selected(self), x - header_left, y)) {
+    const old = if (self.csd_painted) |*receipt| receipt else return false;
+    if (x < header_left or x >= header_left + old.width or y < 0 or y >= old.height) return false;
+    const receipt = liveReceipt(self) orelse return true;
+    if (self.app.dialog != null) return true;
+    switch (receipt.press(x - header_left, y)) {
         .none => return false,
         .select => |id| select(self, id),
         .close => |id| close(self, id),
@@ -152,11 +175,20 @@ pub fn sync(self: *Client) void {
     const server = self.decoration_mode.serverTabs(self.tabs.strip != null, app.chooser == null);
     const client = local(self);
     const visible = server or client;
-    if (app.tabs_visible != visible) {
+    const changed = app.tabs_visible != visible;
+    if (changed) {
         app.tabs_visible = visible;
         app.invalidate();
     }
     if (visible) app.ensureTabs();
+    if (self.csd_trace_budget != 0 and (changed or !self.csd_trace_synced)) {
+        self.csd_trace_synced = true;
+        trace(self, "sync mode={s} decoration={d} strip={d} chooser={d} conflict={d} local={d} server={d} visible={d} count={d}", .{
+            @tagName(self.decoration_mode),    @intFromBool(self.decoration_manager != null), @intFromBool(self.tabs.strip != null),
+            @intFromBool(app.chooser != null), @intFromBool(app.conflict_host),               @intFromBool(client),
+            @intFromBool(server),              @intFromBool(visible),                         app.tabs.items.len,
+        });
+    }
     if (self.tabs.strip == null) return;
     if (!server or selected(self) == 0) {
         self.tabs.publish(&.{}, 0, false);

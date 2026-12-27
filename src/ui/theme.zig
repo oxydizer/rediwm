@@ -510,7 +510,8 @@ pub const Theme = struct {
     calendar_border: [4]f32 = .{ 1, 1, 1, 0.16 },
     osd_border: [4]f32 = .{ 1, 1, 1, 0.12 },
     screenshot_shade: [4]f32 = .{ 0, 0, 0, 0.36 },
-    screenshot_border: [4]f32 = .{ 1, 6.0 / 255.0, 23.0 / 255.0, 1 },
+    /// Unset selection outline follows the shell accent, not the app palette.
+    screenshot_border: ?[4]f32 = null,
     screenshot_fg: [4]f32 = .{ 1, 1, 1, 1 },
     screenshot_label_bg: [4]f32 = .{ 0.04, 0.05, 0.06, 0.95 },
     screenshot_label_border: [4]f32 = .{ 1, 1, 1, 0.2 },
@@ -685,11 +686,19 @@ pub const Theme = struct {
         return .{ theme.accent[0], theme.accent[1], theme.accent[2], theme.accent[3] * theme.selection_alpha };
     }
 
+    pub fn shellAccent(theme: Theme) [4]f32 {
+        return theme.shell_accent orelse theme.start_menu_selected_marker;
+    }
+
+    pub fn screenshotBorderColor(theme: Theme) [4]f32 {
+        return theme.screenshot_border orelse theme.shellAccent();
+    }
+
     /// The same resolved colors for every switcher host and style. The panel
     /// owns its backdrop, so an inherited background is opaque; explicit
     /// alpha is never changed. Use the shell's accent, not an app accent.
     pub fn switcherColors(theme: Theme) SwitcherColors {
-        const accent = theme.shell_accent orelse theme.start_menu_selected_marker;
+        const accent = theme.shellAccent();
         const bg = theme.switcher_bg orelse [4]f32{ theme.window_bg[0], theme.window_bg[1], theme.window_bg[2], 1 };
         const item = theme.switcher_item_bg orelse switcherSurface(bg, theme.surface_hover);
         return .{
@@ -727,7 +736,7 @@ pub const Theme = struct {
     }
 
     fn desktopAccent(theme: Theme, alpha: f32) [4]f32 {
-        const color = theme.shell_accent orelse theme.start_menu_selected_marker;
+        const color = theme.shellAccent();
         return .{ color[0], color[1], color[2], color[3] * alpha };
     }
 };
@@ -760,7 +769,7 @@ pub fn shellPalette() Theme {
     var result = global;
     result.fg = result.window_fg;
     result.dim = result.window_dim;
-    result.accent = result.shell_accent orelse result.start_menu_selected_marker;
+    result.accent = result.shellAccent();
     result.on_accent = result.shell_on_accent orelse result.window_fg;
     result.border_focus = result.shell_border_focus orelse result.accent;
     return result;

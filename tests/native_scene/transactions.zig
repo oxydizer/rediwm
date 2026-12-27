@@ -1260,6 +1260,99 @@ test "a new window takes the keyboard like in Classic, but not from a game" {
 
 extern fn fixtureRadius(value: f32) void;
 
+test "125 percent native rim joins the actual CSD rounded contour without covering client alpha" {
+    const Policy = struct {
+        fn frame(server: *Server) !c.struct_rediwm_snap {
+            c.tree_stack(server);
+            try expect(c.render_layout_scene(server));
+            c.cull_covered(server);
+            server.damage = c.frame_damage(server);
+            if (server.damage.width != 0) c.software_frame(server);
+            try expect(server.failed == 0);
+            return server.damage;
+        }
+        fn at(server: *Server, x: usize, y: usize) u32 {
+            const stride: usize = @intCast(@divTrunc(c.pixman_image_get_stride(server.output), 4));
+            return c.pixman_image_get_data(server.output)[y * stride + x];
+        }
+    };
+    var fixture: Fixture = .{};
+    try fixture.init();
+    defer fixture.deinit() catch unreachable;
+    const server = &fixture.server;
+    c.wl_array_init(&server.draws);
+    defer c.wl_array_release(&server.draws);
+    c.wl_array_init(&server.draw_history);
+    defer c.wl_array_release(&server.draw_history);
+    server.scene.*.buffer_damaged = c.image_changed;
+    server.scene.*.changed_data = server;
+    c.wl_list_init(&server.output_bindings);
+    server.head_count = 1;
+    server.heads[0].box = .{ .width = 100, .height = 80 };
+    server.heads[0].usable = server.heads[0].box;
+    server.heads[0].pixels = .{ .width = 125, .height = 100 };
+    server.heads[0].mode.identity = 19;
+    server.heads[0].mode.scale = 150;
+    server.logical = server.heads[0].box;
+    server.output = c.pixman_image_create_bits(c.PIXMAN_x8r8g8b8, 125, 100, null, 0).?;
+    defer _ = c.pixman_image_unref(server.output);
+    // An actual opaque scene leaf behind the window. Culling must preserve
+    // its color at every clipped pixel, not reveal black or stale pixels.
+    var back: c.struct_scene_view = .{};
+    back.buffer = c.rediwm_buffer_create_bound(&server.scene.*.tree, null, null).?;
+    back.buffer.*.node.data = &back;
+    const blue = c.pixman_image_create_bits(c.PIXMAN_x8r8g8b8, 100, 80, null, 0).?;
+    @memset(c.pixman_image_get_data(blue)[0..8000], 0xff123456);
+    c.replace_image(&back, blue);
+    _ = c.pixman_image_unref(blue);
+    c.rediwm_buffer_set_dest_size(back.buffer, 100, 80);
+    c.rediwm_node_lower_to_bottom(&back.buffer.*.node);
+
+    fixtureBand(true);
+    fixtureStyle(4, 0xff00ff00);
+    fixtureRadius(14);
+    fixtureChrome(0xff303030, 0xffff0000, 0xff0000ff, 0, 0);
+    defer {
+        fixtureRadius(0);
+        fixtureBand(false);
+        fixtureStyle(4, 0xff00ff00);
+        fixtureChrome(0, 0xffff0000, 0xff0000ff, 0, 0);
+    }
+    const surface = &fixture.surfaces[0];
+    defer c.wl_array_release(&surface.serials);
+    const im = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 40, 40, null, 0).?;
+    const pixels = c.pixman_image_get_data(im);
+    // Editor uses the configured radius when painting its own CSD.
+    for (0..40) |yy| for (0..40) |xx| {
+        const x = @as(f64, @floatFromInt(xx)) + 0.5;
+        const y = @as(f64, @floatFromInt(yy)) + 0.5;
+        const dx = @max(0, @abs(x - 20) - 6);
+        const dy = @max(0, @abs(y - 20) - 6);
+        pixels[yy * 40 + xx] = if (dx * dx + dy * dy <= 14 * 14) 0xffffffff else 0;
+    };
+    for (18..24) |yy| @memset(pixels[yy * 40 + 18 ..][0..6], 0);
+    surface.latest = im;
+    surface.attached = true;
+    surface.geometry_dirty = true;
+    surface.pending_window.geometry = .{ .width = 40, .height = 40 };
+    c.tree_commit(surface, true);
+    surface.phase = c.ACKED;
+    c.rediwm_node_set_position(&surface.tree.*.node, 20, 20);
+    server.full_repaint = true;
+    _ = try Policy.frame(server);
+    // The old four depth-only strips did not own this pixel (inside
+    // rectangular client bounds, outside the client's circular contour).
+    const wedge = Policy.at(server, 26, 26);
+    try expect(wedge != 0xff123456 and wedge != 0xffffffff);
+    try expect(Policy.at(server, 18, 18) == 0xff123456);
+    try expect(Policy.at(server, 50, 50) == 0xff123456);
+    try expect(Policy.at(server, 45, 40) == 0xffffffff);
+    var sx: c.wl_fixed_t = undefined;
+    var sy: c.wl_fixed_t = undefined;
+    try expect(c.surface_at(server, 36 * 256, 32 * 256, &sx, &sy) == surface);
+    try expect((try Policy.frame(server)).width == 0);
+}
+
 test "floating frame, client and subsurface share rounded pixel coverage, input and damage" {
     const Policy = struct {
         fn frame(server: *Server) !c.struct_rediwm_snap {

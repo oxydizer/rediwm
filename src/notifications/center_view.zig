@@ -7,6 +7,7 @@ const model = @import("center_model.zig");
 const geometry = @import("deck_geometry.zig");
 const countdown = @import("countdown.zig");
 const typography = @import("typography.zig");
+const action_layout = @import("card_actions.zig");
 const panel = @import("../transfers/popup.zig");
 const Popup = panel.Popup;
 const Rect = ui.widgets.field.Rect;
@@ -203,13 +204,9 @@ pub fn paintFooter(popup: anytype, renderer: *ui.paint.Renderer) void {
     button.paint(renderer, clear_box, .{ .variant = .ghost, .leading_icon = .trash, .label = i18n.tr("Clear all") }, popup.hitGlow(clear_box, .notifications_clear, 0, null));
 }
 
-fn actionCount(m: anytype, id: u32) usize {
-    return @min(m.liveActions(id).len, max_actions);
-}
-
 pub fn cardHeight(m: anytype, id: u32) f32 {
-    const rows = (actionCount(m, id) + 1) / 2;
-    return card_height + @as(f32, @floatFromInt(rows)) * (action_height + action_gap);
+    const plan = action_layout.Plan.init(m.liveActions(id), max_actions);
+    return card_height + @as(f32, @floatFromInt(plan.namedRows())) * (action_height + action_gap);
 }
 
 fn recordFor(m: anytype, id: u32) ?*const manager.NotificationRecord {
@@ -288,9 +285,13 @@ fn paintDeckEdges(renderer: *ui.paint.Renderer, visual: geometry.DeckGeometry, y
     }
 }
 
+pub fn defaultActionLabel(name: []const u8) []const u8 {
+    return if (name.len != 0) name else i18n.tr("Open");
+}
+
 fn actionOptions(key: []const u8, name: []const u8, accent: [4]f32) button.Options {
-    const default = std.mem.eql(u8, key, "default");
-    const label = if (name.len != 0) name else if (default) i18n.tr("Open") else key;
+    const default = action_layout.isDefault(key);
+    const label = if (default) defaultActionLabel(name) else if (name.len != 0) name else key;
     // Only the protocol's reserved default key gets an open-origin symbol.
     // An application-defined action named Activate is still a text button.
     return .{
@@ -299,21 +300,23 @@ fn actionOptions(key: []const u8, name: []const u8, accent: [4]f32) button.Optio
         .label = label,
         .icon = if (default) .open else null,
         .icon_color = if (default) accent else null,
-        .icon_scale = 0.58,
+        .icon_scale = action_layout.glyph_scale,
     };
 }
 
-const ActionHint = struct { box: Rect, label: []const u8 };
+pub const ActionHint = struct { box: Rect, label: []const u8 };
 
-fn paintActionHint(renderer: *ui.paint.Renderer, card: Rect, hint: ActionHint) void {
+pub fn paintActionHint(renderer: *ui.paint.Renderer, card: Rect, hint: ActionHint) void {
     const colors = renderer.palette.?;
     const tooltip = ui.widgets.tooltip;
     const font = colors.font_size;
     const text_w = ui.text.measureWidthF(hint.label, .manrope, font, 1) catch 100;
-    const w = @min(card.w - 12, tooltip.width(text_w));
+    // The label must not cover the close control immediately above the icon.
+    const w = @min(hint.box.x - card.x - 10, tooltip.width(text_w));
+    if (w <= 0) return;
     const h = tooltip.height(1);
-    const x = std.math.clamp(hint.box.x + (hint.box.w - w) / 2, card.x + 6, card.x + card.w - 6 - w);
-    const y = @max(card.y, hint.box.y - h - 4);
+    const x = hint.box.x - w - 4;
+    const y = std.math.clamp(hint.box.y + (hint.box.h - h) / 2, card.y, @max(card.y, card.y + card.h - h));
     // Draw only; neither tooltip box nor its ink is an additional hit.
     tooltip.paint(renderer, .{ .x = x, .y = y, .w = w, .h = h }, &.{hint.label}, tooltip.look(colors.window_bg, colors.window_fg, colors.accent, false), font);
 }
@@ -321,9 +324,17 @@ fn paintActionHint(renderer: *ui.paint.Renderer, card: Rect, hint: ActionHint) v
 pub fn paintCard(popup: anytype, renderer: *ui.paint.Renderer, m: anytype, scale: f32, record: *const manager.NotificationRecord, y: f32, row_height: f32, hit_h: f32, count: usize, expanded: bool, artwork: ?ui.paint.Image) void {
     const colors = renderer.palette.?;
     const card: Rect = .{ .x = inset, .y = y, .w = width - inset * 2, .h = row_height };
-    const controls = cardControls(card, count > 1);
-    // Partially revealed controls must not turn into body-action targets.
-    const box: Rect = .{ .x = card.x, .y = card.y, .w = if (hit_h < control_height + control_inset) controls.text_right - card.x else card.w, .h = hit_h };
+    const actions = m.liveActions(record.id);
+    const plan = action_layout.Plan.init(actions, max_actions);
+    const controls = cardControls(card, count > 1, plan.default_index != null);
+    // No partially revealed control can turn into a body-action target.
+    const body_width = if (hit_h < control_height + control_inset)
+        controls.text_right - card.x
+    else if (controls.default) |open_box|
+        if (hit_h < open_box.y + open_box.h - y) controls.body_right - card.x else card.w
+    else
+        card.w;
+    const box: Rect = .{ .x = card.x, .y = card.y, .w = body_width, .h = if (hit_h < row_height) @min(hit_h, card_height - 3) else hit_h };
     const row_state = popup.addHit(box, .notification_read, record.id);
     const color = if (row_state.pointer == .hover) colors.surface_hover else colors.notification_bg orelse colors.surface;
     renderer.fillRect(card.x, card.y, card.w, card.h, .{ .color = color, .radius = colors.notification_radius });
@@ -333,31 +344,39 @@ pub fn paintCard(popup: anytype, renderer: *ui.paint.Renderer, m: anytype, scale
     const sample = popup.addGlow(box, true, colors.notification_radius, popup.listClip());
     ui.interaction_surface.paintGlow(renderer, card, colors.notification_radius, sample);
     if (artwork) |image| renderer.drawImageSmooth(card.x + 12, y + 10, 20, 20, 3, image) else renderer.drawIcon(card.x + 12, y + 10, 20, 20, .{ .id = .notification, .color = colors.window_dim });
-    paintCardText(renderer, card, controls.text_right, record.app_name, record.summary, record.body, scale, colors.window_fg, colors.window_dim);
+    paintCardText(renderer, card, controls.text_right, controls.body_right, record.app_name, record.summary, record.body, scale, colors.window_fg, colors.window_dim);
     var hint: ?ActionHint = null;
-    // Actions remain on the live notification after its temporary card folds.
-    // Index and notification id are checked again immediately before dispatch.
-    {
-        const actions = m.liveActions(record.id);
-        if (actions.len != 0) {
-            const n = actionCount(m, record.id);
-            const action_w = (card.w - 80 - action_gap) / 2;
-            for (actions[0..n], 0..) |action, index| {
-                const col: f32 = @floatFromInt(index % 2);
-                const row: f32 = @floatFromInt(index / 2);
-                const action_box: Rect = .{ .x = card.x + 40 + col * (action_w + action_gap), .y = y + card_height - 3 + row * (action_height + action_gap), .w = action_w, .h = action_height };
-                const options = actionOptions(action.key, action.label, colors.accent);
-                const action_id = (@as(u64, record.id) << 32) | @as(u64, @intCast(index));
-                // Partially revealed buttons are painted but are not clickable.
-                const action_state = if (action_box.y + action_box.h <= y + hit_h) popup.hitGlow(action_box, .notification_action, action_id, popup.listClip()) else button.State{};
-                button.paint(renderer, action_box, options, action_state);
-                // Keep the supplied name discoverable without an idle timer.
-                // The focused action owns the hint even if the mouse is idle
-                // elsewhere in the panel; otherwise hover owns it.
-                if (options.icon != null and (action_state.focused or (action_state.pointer == .hover and popup.focus == null)))
-                    hint = .{ .box = action_box, .label = options.label };
-            }
-        }
+    // Named actions keep their usual grid; the compact default uses its
+    // original protocol index, never its position in the painted layout.
+    var named: usize = 0;
+    const action_w = (card.w - 80 - action_gap) / 2;
+    for (actions[0..plan.limit], 0..) |action, index| {
+        const action_box: Rect = if (action_layout.isDefault(action.key)) blk: {
+            if (plan.default_index != index) continue;
+            break :blk controls.default.?;
+        } else blk: {
+            const col: f32 = @floatFromInt(named % 2);
+            const row: f32 = @floatFromInt(named / 2);
+            named += 1;
+            break :blk .{ .x = card.x + 40 + col * (action_w + action_gap), .y = y + card_height - 3 + row * (action_height + action_gap), .w = action_w, .h = action_height };
+        };
+        const options = actionOptions(action.key, action.label, colors.accent);
+        const action_id = (@as(u64, record.id) << 32) | @as(u64, @intCast(index));
+        // Partially revealed buttons paint but never accept input.
+        const visual_box = if (options.icon != null) action_layout.compactVisual(action_box) else action_box;
+        const action_state = if (action_box.y + action_box.h > y + hit_h)
+            button.State{}
+        else if (options.icon != null) blk: {
+            var state = popup.addHit(action_box, .notification_action, action_id);
+            const glow = popup.addGlow(visual_box, true, 0, popup.listClip());
+            state.proximity_distance = glow.distance;
+            state.proximity_x = glow.x;
+            state.proximity_y = glow.y;
+            break :blk state;
+        } else popup.hitGlow(action_box, .notification_action, action_id, popup.listClip());
+        button.paint(renderer, visual_box, options, action_state);
+        if (options.icon != null and (action_state.focused or (action_state.pointer == .hover and popup.focus == null)))
+            hint = .{ .box = visual_box, .label = options.label };
     }
 
     if (hit_h >= control_height + control_inset) {
@@ -366,7 +385,13 @@ pub fn paintCard(popup: anytype, renderer: *ui.paint.Renderer, m: anytype, scale
             const label = std.fmt.bufPrint(&count_buf, "{d}", .{count}) catch "";
             button.paint(renderer, fold_box, .{ .variant = .ghost, .size = .sm, .alignment = .left, .trailing_icon = if (expanded) .chevron_up else .chevron_down, .label = label }, popup.hitGlow(fold_box, .deck_toggle, record.id, popup.listClip()));
         }
-        button.paint(renderer, controls.dismiss, .{ .variant = .ghost, .size = .sm, .icon = .close }, popup.hitGlow(controls.dismiss, .notification_dismiss, record.id, popup.listClip()));
+        const close_visual = action_layout.compactVisual(controls.dismiss);
+        var close_state = popup.addHit(controls.dismiss, .notification_dismiss, record.id);
+        const close_glow = popup.addGlow(close_visual, true, 0, popup.listClip());
+        close_state.proximity_distance = close_glow.distance;
+        close_state.proximity_x = close_glow.x;
+        close_state.proximity_y = close_glow.y;
+        button.paint(renderer, close_visual, .{ .variant = .ghost, .size = .sm, .icon = .close, .icon_scale = action_layout.glyph_scale }, close_state);
         if (m.countdown(record.id, popup.countdown_painted_ms)) |current| {
             if (countdown.paint(renderer, controls.dismiss, current) and current.running) popup.countdown_running = true;
         }
@@ -384,41 +409,49 @@ fn bodyLine(wrapped: *ui.measure.TextLines, line_no: usize, storage: []u8) ?[]co
         line;
 }
 
-fn paintCardText(renderer: *ui.paint.Renderer, card: Rect, text_right: f32, app: []const u8, title: []const u8, body: []const u8, scale: f32, fg: [4]f32, dim: [4]f32) void {
+fn paintCardText(renderer: *ui.paint.Renderer, card: Rect, text_right: f32, body_right: f32, app: []const u8, title: []const u8, body: []const u8, scale: f32, fg: [4]f32, dim: [4]f32) void {
     const metrics = typography.Center;
     const x = card.x + 40;
     renderer.drawText(x, card.y + metrics.metadata.y, text_right - x, metrics.metadata.height, .{ .content = app, .font_size = typography.metadata_size, .color = dim });
     renderer.drawText(x, card.y + metrics.title.y, text_right - x, metrics.title.height, .{ .content = title, .font_size = typography.title_size, .weight = 700, .color = fg });
     const body_style: ui.layout.TextStyle = .{ .content = body, .font_size = typography.body_size, .color = dim };
-    var wrapped = ui.measure.TextLines.init(body_style, card.w - 60, scale);
+    var wrapped = ui.measure.TextLines.init(body_style, body_right - x, scale);
     var overflow: [4096]u8 = undefined;
     for (0..metrics.body_lines) |line_no| {
         const line = bodyLine(&wrapped, line_no, &overflow) orelse break;
         const slot = metrics.bodyLine(line_no).?;
         var style = body_style;
         style.content = line;
-        renderer.drawText(x, card.y + slot.y, card.w - 60, slot.height, style);
+        renderer.drawText(x, card.y + slot.y, body_right - x, slot.height, style);
     }
 }
 
-const control_height: f32 = 44;
-const control_inset: f32 = 4;
+const control_height: f32 = action_layout.hit_side;
+const control_inset: f32 = action_layout.inset;
 
 const CardControls = struct {
     dismiss: Rect,
     fold: ?Rect,
+    default: ?Rect,
     text_right: f32,
+    body_right: f32,
 };
 
-fn cardControls(card: Rect, grouped: bool) CardControls {
-    const dismiss: Rect = .{ .x = card.x + card.w - control_inset - 44, .y = card.y + control_inset, .w = 44, .h = control_height };
+fn cardControls(card: Rect, grouped: bool, has_default: bool) CardControls {
+    const dismiss = action_layout.dismissBox(card);
     const fold: ?Rect = if (grouped) .{ .x = dismiss.x - control_inset - 64, .y = dismiss.y, .w = 64, .h = control_height } else null;
-    return .{ .dismiss = dismiss, .fold = fold, .text_right = (if (fold) |box| box.x else dismiss.x) - control_inset };
+    return .{
+        .dismiss = dismiss,
+        .fold = fold,
+        .default = if (has_default) action_layout.defaultBox(card) else null,
+        .text_right = (if (fold) |box| box.x else dismiss.x) - control_inset,
+        .body_right = if (has_default) dismiss.x - control_inset else card.x + card.w - 20,
+    };
 }
 
 test "notification body and grouped controls maintain logical geometry" {
     const card: Rect = .{ .x = 14, .y = 20, .w = 440, .h = 96 };
-    const grouped = cardControls(card, true);
+    const grouped = cardControls(card, true, true);
     try std.testing.expectEqual(@as(f32, 64), grouped.fold.?.w);
     try std.testing.expectEqual(@as(f32, 44), grouped.fold.?.h);
     try std.testing.expectEqual(@as(f32, 44), grouped.dismiss.w);
@@ -426,14 +459,19 @@ test "notification body and grouped controls maintain logical geometry" {
     try std.testing.expect(grouped.fold.?.x + grouped.fold.?.w < grouped.dismiss.x);
     try std.testing.expect(grouped.text_right < grouped.fold.?.x);
     try std.testing.expect(grouped.dismiss.y + grouped.dismiss.h <= card.y + 50);
-    try std.testing.expect(cardControls(card, false).fold == null);
+    try std.testing.expect(cardControls(card, false, false).fold == null);
+    const open_box = grouped.default.?;
+    try std.testing.expectEqual(grouped.dismiss.x, open_box.x);
+    try std.testing.expectEqual(grouped.dismiss.y + grouped.dismiss.h, open_box.y);
+    try std.testing.expect(grouped.body_right < open_box.x);
+    try std.testing.expect(cardControls(card, false, false).default == null);
 }
 
 test "native notification center larger shared text raster fits at three physical densities" {
     const t = std.testing;
     const metrics = typography.Center;
     const card: Rect = .{ .x = 0, .y = 0, .w = width - 2 * inset, .h = metrics.card_height };
-    const controls = cardControls(card, true);
+    const controls = cardControls(card, true, true);
     const white: [4]f32 = .{ 1, 1, 1, 1 };
     const title = "Notification update";
     const body = "The download is ready; please save your work.\n更新が完了しました。保存してください。\nA third line must not escape the card.";
@@ -449,7 +487,7 @@ test "native notification center larger shared text raster fits at three physica
         try t.expect(body_new.h <= metrics.body_line_height);
         try t.expect(ui.measure.textNaturalAtScale("Messaging", .sans, 400, typography.metadata_size, scale).h <= metrics.metadata.height);
 
-        var lines = ui.measure.TextLines.init(.{ .content = body, .font_size = typography.body_size, .color = white }, card.w - 60, scale);
+        var lines = ui.measure.TextLines.init(.{ .content = body, .font_size = typography.body_size, .color = white }, controls.body_right - card.x - 40, scale);
         var storage: [4096]u8 = undefined;
         const first = bodyLine(&lines, 0, &storage).?;
         try t.expect(!std.mem.endsWith(u8, first, typography.ellipsis));
@@ -463,7 +501,7 @@ test "native notification center larger shared text raster fits at three physica
         defer t.allocator.free(pixels);
         @memset(pixels, 0);
         var renderer = ui.paint.Renderer.init(pixels, w, h, scale);
-        paintCardText(&renderer, card, controls.text_right, "Messaging", title ++ " – a very long notification title that must ellipsize 更新", body, scale, white, white);
+        paintCardText(&renderer, card, controls.text_right, controls.body_right, "Messaging", title ++ " – a very long notification title that must ellipsize 更新", body, scale, white, white);
         for ([_]typography.Band{ metrics.metadata, metrics.title, metrics.bodyLine(0).?, metrics.bodyLine(1).? }) |slot| {
             const top: usize = @intCast(ui.text.devicePixels(@intFromFloat(slot.y), scale));
             const bottom: usize = @intCast(ui.text.devicePixels(@intFromFloat(slot.bottom()), scale));
@@ -476,6 +514,11 @@ test "native notification center larger shared text raster fits at three physica
         const title_bottom: usize = @intCast(ui.text.devicePixels(@intFromFloat(metrics.title.bottom()), scale));
         const stride: usize = @intCast(w);
         for (title_top..title_bottom) |py| try t.expect(std.mem.allEqual(u32, pixels[py * stride + control_x .. (py + 1) * stride], 0));
+        // The body may not paint underneath the compact default control.
+        const body_x: usize = @intCast(ui.text.devicePixels(@intFromFloat(controls.body_right), scale));
+        const body_top: usize = @intCast(ui.text.devicePixels(@intFromFloat(metrics.body_top), scale));
+        const body_bottom: usize = @intCast(ui.text.devicePixels(@intFromFloat(metrics.bodyLine(1).?.bottom()), scale));
+        for (body_top..body_bottom) |py| try t.expect(std.mem.allEqual(u32, pixels[py * stride + body_x .. (py + 1) * stride], 0));
         // Nothing associated with larger text enters the action row.
         const action_y: usize = @intCast(ui.text.devicePixels(@intFromFloat(metrics.card_height - 3), scale));
         try t.expect(std.mem.allEqual(u32, pixels[action_y * @as(usize, @intCast(w)) ..], 0));

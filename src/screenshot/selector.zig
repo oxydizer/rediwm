@@ -45,8 +45,8 @@ start_y: i32 = 0,
 end_x: i32 = 0,
 end_y: i32 = 0,
 dragging: bool = false,
-fn selectionRed() col.Straight {
-    return col.Straight.fromRgba(ui.theme.global.screenshot_border);
+fn selectionBorder() col.Straight {
+    return col.Straight.fromRgba(ui.theme.global.screenshotBorderColor());
 }
 fn selectionWhite() col.Straight {
     return col.Straight.fromRgba(ui.theme.global.screenshot_fg);
@@ -125,7 +125,7 @@ fn createSelection(self: *Self) !void {
         for (image.pixels, 0..) |*pixel, i| {
             const device_pos = if (horizontal) i % @as(usize, @intCast(image.width)) else i / @as(usize, @intCast(image.width));
             const logical_pos: usize = @intFromFloat(@as(f64, @floatFromInt(device_pos)) / scale);
-            pixel.* = if (logical_pos % 12 < 7) selectionRed().argb() else selectionWhite().argb();
+            pixel.* = if (logical_pos % 12 < 7) selectionBorder().argb() else selectionWhite().argb();
         }
         for (0..2) |edge| {
             self.borders[axis * 2 + edge] = try tree.createSceneBuffer(&image.base);
@@ -133,7 +133,7 @@ fn createSelection(self: *Self) !void {
         }
     }
     for (&self.corners, 0..) |*node, i| {
-        node.* = try col.createRect(tree, if (i % 2 == 0) 13 else 9, if (i % 2 == 0) 13 else 9, (if (i % 2 == 0) selectionRed() else selectionWhite()).premultiply());
+        node.* = try col.createRect(tree, if (i % 2 == 0) 13 else 9, if (i % 2 == 0) 13 else 9, (if (i % 2 == 0) selectionBorder() else selectionWhite()).premultiply());
         node.*.?.node.setEnabled(false);
     }
     self.label = try tree.createSceneBuffer(null);
@@ -678,4 +678,13 @@ pub fn report(server: *Server, title: []const u8, body: []const u8) void {
     if (server.notifications) |manager| {
         _ = manager.postNotification(i18n.tr("Screenshot"), 0, "", title, body, &.{}, 1, false, true, 3500, "", null) catch {};
     }
+}
+
+test "Classic screenshot selection strip and corner use the current shell accent or explicit override" {
+    const saved = ui.theme.global;
+    defer ui.theme.global = saved;
+    ui.theme.global = .{ .shell_accent = .{ 0, 1, 0, 1 } };
+    try std.testing.expectEqual(@as(u32, 0xff00ff00), selectionBorder().argb());
+    ui.theme.global.screenshot_border = .{ 0, 0, 1, 1 };
+    try std.testing.expectEqual(@as(u32, 0xff0000ff), selectionBorder().argb());
 }

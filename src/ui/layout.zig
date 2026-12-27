@@ -289,6 +289,7 @@ pub const ButtonData = struct {
     /// an icon-only button (the start menu footer's power button) rather
     /// than the usual text pill.
     icon: ?IconId = null,
+    icon_color: ?[4]f32 = null,
     icon_scale: f32 = 0.5,
     radius: ?f32 = null,
     selected: bool = false,
