@@ -279,3 +279,25 @@ added. The static coverage index finds 52 Python files that refer to hit_test;
 this subset does not establish that any entire suite is now unblocked.
 The real one- and two-output shared IPC launcher checks the
 background and a focused mapped client's center using live geometry.
+
+## Private external Settings launch
+
+The simulated KMS test adapter accepts `open_control_center` (optional page)
+and `close_panel` for control_center only, with the same explicit test
+input permission and active-seat checks as the earlier private input routes.
+It launches the actual installed rediwm-settings via the existing worker,
+or raises the existing mapped window and forwards an explicit page. Close
+sends the real XDG close request, not destruction or an IPC-only transition.
+The opened/closed wait observes the mapped XDG Settings/welcome identity;
+the existing window-change notifier completes pending waits and no frame is
+requested by a wait. The Python helper continues waiting for the actual
+Settings inspection socket to settle and reads the actual page from it.
+
+The tested base uses client-side AppKit decoration, so the shell state
+reports the committed Settings content box (excluding the shared 32 logical
+pixel client titlebar). The titlebar's physical pixels are not used to scale
+widget positions. When Clint negotiates server-side decoration this path
+must use the actual negotiated mode; no independent titlebar geometry may
+be introduced. The smoke fixture opens, reads, uses real widget input,
+switches pages, checks one mapping and process, and closes. Other panel
+commands are still unsupported.
