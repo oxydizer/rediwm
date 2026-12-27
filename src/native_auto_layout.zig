@@ -2,6 +2,7 @@
 //! the wlroots compositor; only membership and XDG configure transport differ.
 const std = @import("std");
 const c = @import("native_scene");
+const geometry = @import("native_model_geometry.zig");
 const layout = @import("auto_layout.zig");
 const workspace = @import("native_workspace.zig");
 const wl = @import("native_resource.zig");
@@ -255,7 +256,7 @@ pub export fn desktop_layout_sync(server: *Server) void {
         const head = &server.heads[index];
         const area = if (head.usable.width > 0) head.usable else if (index == 0 and server.work_area.width > 0) server.work_area else head.box;
         if (area.width <= 0 or area.height <= 0) continue;
-        const usable: layout.Box = .{ .x = area.x, .y = area.y, .width = area.width, .height = area.height };
+        const usable: layout.Box = geometry.toModel(area);
         var members: [max_members]layout.Member = undefined;
         var count: usize = 0;
         surfaces = wl.Surfaces.init(&server.surfaces);

@@ -1,0 +1,9 @@
+//! Backend-neutral desktop policy. This module intentionally has no imported
+//! modules or C libraries. Backends convert their own ABI types at the edge.
+pub const geometry = @import("geometry.zig");
+pub const auto_layout = @import("auto_layout.zig");
+
+test {
+    _ = geometry;
+    _ = auto_layout;
+}
