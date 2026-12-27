@@ -171,9 +171,14 @@ fn select(client: Client, device: R, r: R, serial: u32) callconv(.c) void {
     if (source) |s| {
         // GTK can repeat the same source after announcing SAVE_TARGETS.
         if (clip.source == s) return;
+        // GTK clients can reassert an already-cancelled ordinary selection.
+        // It is inert: never replace the current owner, send another cancel,
+        // or consume a new input serial. Drag and control sources stay strict.
+        if (!clip.primary and s.ordinary_selection_used) return;
         if (clip.primary and s.used) return cancel(s);
         if (s.used or s.actions_set) return c.wl_resource_post_error(r, c.WL_DATA_SOURCE_ERROR_INVALID_SOURCE, "selection source already used");
         s.used = true;
+        s.ordinary_selection_used = !clip.primary;
     }
     // Only a live primary owner may reuse its serial within a focus interval.
     const replace = clip.primary and clip.source != null and clip.source.*.resource != null and serial != 0 and serial == clip.owner_serial and c.wl_resource_get_client(clip.source.*.resource) == client;
