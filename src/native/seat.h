@@ -57,6 +57,9 @@ struct seat {
   uint32_t format, size, depressed, latched, locked, group;
   int32_t rate, delay;
   struct wl_array keys;
+  /* Physical key gestures are independent of delivered client keys. */
+  uint64_t gesture_keys[12];
+  uint32_t start_tap; /* keycode + 1, zero when cancelled */
   struct clipboard clipboard, primary;
   struct wl_list watches, inhibitors;
   bool inhibited;
@@ -80,6 +83,7 @@ void seat_capabilities(struct seat *, uint32_t flags);
 void seat_activate_window(struct seat *, struct surface *);
 void seat_motion(void *, struct wl_pointer *, uint32_t, wl_fixed_t, wl_fixed_t);
 void seat_button(void *, struct wl_pointer *, uint32_t, uint32_t, uint32_t, uint32_t);
+void seat_physical_key(struct seat *, uint32_t time, uint32_t code, uint32_t state, bool genuine);
 void seat_reset_scroll(struct seat *);
 void seat_reset_serials(struct seat *);
 bool seat_take_serial(struct seat *, struct wl_client *, uint32_t serial, enum serial_use);

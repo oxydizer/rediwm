@@ -142,6 +142,7 @@ fn fromData(data: Data) *Touch {
 fn down(data: Data, _: Parent, _: u32, time: u32, _: ?*c.struct_wl_surface, id: i32, x: i32, y: i32) callconv(.c) void {
     const touch = fromData(data);
     const server: *c.struct_server = touch.server;
+    server.seat.*.start_tap = 0;
     c.idle_activity(server.seat);
     // An unsupported touch opener must not click through a just-retired
     // XDG window menu or switcher. Ordinary taskbar touch behavior is unchanged.

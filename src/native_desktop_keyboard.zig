@@ -150,6 +150,43 @@ pub fn shortcut(context: ?*anyopaque, code: u32) callconv(.c) c_int {
     return mapping.fallback(mods, sym, auth_enabled, @import("native_options").recorder);
 }
 
+// Standalone Super matches Classic's modifier gesture, not a configured
+// chord. The seat establishes the physical press/release lease and delivers
+// the ordinary release before calling us to change keyboard ownership.
+pub fn superTap(context: ?*anyopaque, code: u32, pressed: bool) callconv(.c) bool {
+    const self = from(context);
+    if (!native.desktop_hardware_active(self.server) or self.pickerStillValid()) return false;
+    const app = if (self.app) |*value| value else return false;
+    if (self.bar.activeMenu() != .none and self.bar.activeMenu() != .start) return false;
+    if (!self.bar.visible or self.bar.work.width <= 0 or self.bar.work.height <= 0) return false;
+    if (pressed) {
+        if (code > std.math.maxInt(u32) - 8) return false;
+        const state = self.keys.xkb_state orelse return false;
+        const sym = c.xkb_state_key_get_one_sym(state, code + 8);
+        const start_tap = @import("input/start_tap.zig");
+        if (!start_tap.superSymbol(sym)) return false;
+        // Respect explicit bindings (including unsupported/no-op actions).
+        const mods: config.keybinds.ModifierMask = .{
+            .ctrl = self.target.ctrl,
+            .alt = self.target.alt,
+            .shift = self.target.shift,
+            .logo = c.xkb_state_mod_name_is_active(state, "Mod4", c.XKB_STATE_MODS_EFFECTIVE) > 0,
+        };
+        if (mods.ctrl or mods.alt or mods.shift or mods.logo) return false;
+        const bound = if (self.preferences) |*prefs| prefs.lookupKeybind(mods, @fromBackingInt(sym)) != null else false;
+        return start_tap.symbolAllowed(sym, false, bound);
+    }
+    const was_open = self.bar.start.open;
+    self.text_paste.cancel();
+    self.shell_ime.retire(&self.bar, app);
+    self.bar.dismiss();
+    if (!was_open) self.bar.start.showMode(app, .start);
+    self.bar.layoutMenu();
+    self.bar.dirty = true;
+    self.keys.reset();
+    return true;
+}
+
 pub fn launchShortcut(context: ?*anyopaque, code: u32, action: c_int) callconv(.c) bool {
     const self = from(context);
     if (!native.desktop_hardware_active(self.server) or code > std.math.maxInt(u32) - 8) return false;

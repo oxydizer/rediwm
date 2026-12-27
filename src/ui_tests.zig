@@ -53,6 +53,7 @@ test {
     _ = @import("files/reaper.zig");
     _ = @import("config").keymap;
     _ = @import("input/repeat_keys.zig");
+    _ = @import("input/start_tap.zig");
     _ = @import("keyboard/process.zig");
     _ = @import("input/wheel_debounce.zig");
     _ = @import("input/titlebar_wheel.zig");

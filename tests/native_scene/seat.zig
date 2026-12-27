@@ -2228,3 +2228,123 @@ test "launcher snapshots stable owner roots across workspaces and only activates
     try expect(!c.desktop_launcher_activate(&server, 99, app, app.len, server.windows_revision, false));
     try expect(server.workspace_id == 1 and seat.selected == &surfaces[2]);
 }
+
+test "native lone Super tap follows normal key release and cancels on intervening input" {
+    const Fixture = struct {
+        var toggles: usize = 0;
+        var launches: usize = 0;
+        var released_first: bool = false;
+        fn launch(_: ?*anyopaque, action: c_int) callconv(.c) bool {
+            if (action != c.SHORTCUT_START) return false;
+            launches += 1;
+            return true;
+        }
+        fn tap(_: ?*anyopaque, code: u32, pressed: bool) callconv(.c) bool {
+            if (code != 125 and code != 126) return false;
+            if (pressed) return shortcut == c.SHORTCUT_NONE;
+            released_first = server.seat.*.keys.size == 0;
+            toggles += 1;
+            return true;
+        }
+        fn send(seat: *Seat, code: u32, pressed: bool, genuine: bool) void {
+            c.seat_physical_key(seat, 10, code, @intFromBool(pressed), genuine);
+        }
+    };
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    var host = Host.table;
+    host.super_tap = Fixture.tap;
+    host.shell_shortcut = Fixture.launch;
+    seat.server.*.desktop_input = &host;
+    seat.active = true;
+    seat.desktop_focus = false;
+    seat.focus = &surfaces[0];
+    seat.selected = &surfaces[0];
+    seat.keymap = -1; // Fixture callback supplies the actual symbol decision.
+    seat.server.*.locker = null;
+    locks_key = false;
+    popup = null;
+    exclusive = null;
+    menu = false;
+    shortcut = c.SHORTCUT_NONE;
+    seat.observed |= c.WL_SEAT_CAPABILITY_KEYBOARD;
+    device(1, 0);
+    try expect(slots[14].requests != null);
+    Fixture.toggles = 0;
+    const before = calls.count(.remember);
+    Fixture.send(seat, 125, true, true);
+    try expect(Fixture.toggles == 0 and seat.keys.size == 4);
+    Fixture.send(seat, 125, false, true);
+    try expect(Fixture.toggles == 1 and Fixture.released_first and calls.count(.remember) == before + 2);
+    // Return to the selected client to test the other key and cancellations.
+    seat.desktop_focus = false;
+    seat.focus = &surfaces[0];
+    Fixture.send(seat, 126, true, true);
+    Fixture.send(seat, 126, false, true);
+    try expect(Fixture.toggles == 2);
+    seat.desktop_focus = false;
+    seat.focus = &surfaces[0];
+
+    // A consumed chord still cancels (it never enters delivered seat.keys).
+    Fixture.send(seat, 125, true, true);
+    shortcut = c.SHORTCUT_NOOP;
+    Fixture.send(seat, 30, true, false);
+    Fixture.send(seat, 30, false, true);
+    shortcut = c.SHORTCUT_NONE;
+    Fixture.send(seat, 125, false, true);
+    try expect(Fixture.toggles == 2);
+    // A configured Super+Space retains its press-time launcher dispatch.
+    // Releasing Super afterward must not also open anchored Start.
+    Fixture.launches = 0;
+    Fixture.send(seat, 125, true, true);
+    shortcut = c.SHORTCUT_START;
+    Fixture.send(seat, 57, true, false);
+    Fixture.send(seat, 57, false, true);
+    shortcut = c.SHORTCUT_NONE;
+    Fixture.send(seat, 125, false, true);
+    try expect(Fixture.launches == 1 and Fixture.toggles == 2);
+    // An inherited depressed modifier or suspended/failed front cannot arm.
+    seat.depressed = 1;
+    Fixture.send(seat, 125, true, true);
+    Fixture.send(seat, 125, false, true);
+    seat.depressed = 0;
+    seat.server.*.capture_suspended = true;
+    Fixture.send(seat, 125, true, true);
+    Fixture.send(seat, 125, false, true);
+    seat.server.*.capture_suspended = false;
+    seat.server.*.failed = 1;
+    Fixture.send(seat, 125, true, true);
+    Fixture.send(seat, 125, false, true);
+    seat.server.*.failed = 0;
+    try expect(Fixture.toggles == 2);
+    // A held key from a previously consumed shortcut prevents a later tap.
+    shortcut = c.SHORTCUT_NOOP;
+    Fixture.send(seat, 30, true, true);
+    shortcut = c.SHORTCUT_NONE;
+    Fixture.send(seat, 125, true, false);
+    Fixture.send(seat, 125, false, true);
+    Fixture.send(seat, 30, false, true);
+    try expect(Fixture.toggles == 2);
+    // Pointer movement, captured before any hit testing.
+    Fixture.send(seat, 125, true, true);
+    c.seat_motion(seat, null, 11, seat.x + 256, seat.y);
+    Fixture.send(seat, 125, false, true);
+    try expect(Fixture.toggles == 2);
+    seat.desktop_focus = false;
+    seat.focus = &surfaces[0];
+    // An unplug-generated release can never complete a gesture.
+    Fixture.send(seat, 125, true, true);
+    Fixture.send(seat, 125, false, false);
+    try expect(Fixture.toggles == 2);
+    // Reset on lock engagement, even if the lock disappears before release.
+    Fixture.send(seat, 125, true, true);
+    seat.server.*.reset_input.?(seat);
+    Fixture.send(seat, 125, false, true);
+    try expect(Fixture.toggles == 2);
+    // An existing popup cannot be stolen by this gesture.
+    popup = 4;
+    Fixture.send(seat, 125, true, true);
+    Fixture.send(seat, 125, false, true);
+    try expect(Fixture.toggles == 2);
+    popup = null;
+}

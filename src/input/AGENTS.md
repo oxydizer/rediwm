@@ -1,5 +1,16 @@
 # Input
 
+* **Lone Super** (start_tap.zig): the shared receipt reducer owns symbolic
+  eligibility and the one-shot owner/code lease. Classic and Clint keep
+  backend-specific physical-key receipts, focus/lock/grab admission, and
+  cancel on intervening input. Never substitute the client-delivered key
+  list for physical held keys; Clint checks distinct devices before
+  libinput collapses duplicates. A matching genuine release is delivered
+  to its ordinary recipient before opening or closing Start. Win+Space
+  remains a normal configured launcher shortcut. Tests: reducer unit tests,
+  tests/native_scene/seat.zig, Classic tests/start_menu.py, and
+  installed nested tests/native_scene/desktop.py.
+
 * **Per-device pointer settings:** `Pointer` owns its stable identity and a
   monotonic live token. Settings resolves the token on every callback; no UI
   state may retain a device pointer. `persistentId` rejects missing/ambiguous
