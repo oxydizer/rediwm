@@ -116,7 +116,7 @@ pub export fn window_unparent(surface: *Surface) void {
     if (surface.map_id == 0 and surface.owner == null) return;
     const server: *Server = surface.server;
     if (surface.map_id != 0 and surface.owner != null and server.focused_window == surface.map_id)
-        server.pending_focus = surface.owner.*.map_id;
+        @import("native_pending_focus.zig").grant(server, surface.owner.*.map_id);
     const slot = workspace.slot(surface);
     var children = wl.Surfaces.init(&server.surfaces);
     while (children.next()) |child| {
@@ -151,7 +151,7 @@ pub export fn window_place_dialog(surface: *Surface) void {
         c.rediwm_node_set_position(&surface.tree.*.node, c.rediwm_node_coordinate(x - surface.window.geometry.x), c.rediwm_node_coordinate(y - surface.window.geometry.y));
     }
     orderOwners(surface);
-    if (surface.server.*.focused_window == owner.map_id) surface.server.*.pending_focus = surface.map_id;
+    if (surface.server.*.focused_window == owner.map_id) @import("native_pending_focus.zig").grant(surface.server, surface.map_id);
 }
 
 fn setModal(_: wl.Client, resource: Resource) callconv(.c) void {

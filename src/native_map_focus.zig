@@ -2,6 +2,7 @@
 //! `window_map_focus.zig`. X11 windows count like any other. Explicit grants
 //! (activation tokens, launches from the shell) come on top of this.
 const c = @import("native_scene");
+const pending = @import("native_pending_focus.zig");
 const policy = @import("window_map_focus.zig");
 const wl = @import("native_resource.zig");
 const workspace = @import("native_workspace.zig");
@@ -61,14 +62,13 @@ pub fn apply(surface: *Surface) bool {
         .behind_game = if (front) |window| @import("native_game.zig").isGame(window) and policy.behindGame(*Surface, window, surface, Window) else false,
     };
     if (wanted.takesFocus()) {
-        server.*.pending_focus = surface.map_id;
-        server.*.map_focus = surface.map_id;
+        pending.opened(server, surface.map_id);
         server.*.desktop_selected = false;
         c.window_raise(surface);
         return true;
     }
     // A dialog may have been promised the focus of its owner.
-    if (server.*.pending_focus == surface.map_id) server.*.pending_focus = 0;
+    if (server.*.pending_focus == surface.map_id) pending.clear(server);
     if (front) |window| {
         // Behind it, out of sight too; a pinned window comes back up by its
         // own rule, and a dialog stays with its owner.

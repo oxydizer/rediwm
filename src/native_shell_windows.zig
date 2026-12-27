@@ -32,7 +32,7 @@ export fn desktop_window_appeared(server: *Server, pid: i32, app_id: [*c]const u
         if (pid > 0 and owner == pid) {
             // The user asked for it: a game in front does not hold it back.
             if (workspace.visible(surface)) {
-                server.pending_focus = surface.map_id;
+                @import("native_pending_focus.zig").grant(server, surface.map_id);
                 c.window_raise(surface);
             }
             return true;

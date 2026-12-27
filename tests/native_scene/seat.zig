@@ -1026,6 +1026,19 @@ test "a window that opens during a move or drag gets the keyboard after it" {
         seat.buttons = 0;
         server.sync_focus.?(seat);
         try expect(seat.focus == &surfaces[1] and server.pending_focus == 0);
+        try expect(server.map_focus == 0);
+        // Asked for later, the same window does not wait for a grab.
+        seat.selected = &surfaces[0];
+        server.sync_focus.?(seat);
+        seat.buttons = 1;
+        if (moving) seat.grab.target = &surfaces[0] else seat.transfer = @ptrCast(&transfer);
+        server.pending_focus = surfaces[1].map_id;
+        server.sync_focus.?(seat);
+        try expect(seat.focus == &surfaces[1] and server.pending_focus == 0);
+        seat.grab.target = null;
+        seat.transfer = null;
+        seat.buttons = 0;
+        server.sync_focus.?(seat);
         // A held button alone holds nothing back.
         seat.buttons = 1;
         server.pending_focus = surfaces[0].map_id;

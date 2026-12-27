@@ -3,6 +3,7 @@
 const std = @import("std");
 const c = @import("native_scene");
 const isWindow = @import("native_surface_role.zig").isWindow;
+const pending = @import("native_pending_focus.zig");
 const switcher = @import("native_switcher.zig");
 const windows = @import("native_seat_windows.zig");
 const workspace = @import("native_workspace.zig");
@@ -194,7 +195,7 @@ fn holding(seat: *const Seat) bool {
 // A window that asked for activation wins, then the topmost window.
 fn chooseSelection(seat: *Seat) void {
     const server: *Server = seat.server;
-    if (server.pending_focus != 0 and !(server.pending_focus == server.map_focus and holding(seat))) {
+    if (server.pending_focus != 0 and !(pending.yields(server) and holding(seat))) {
         var surfaces = wl.Surfaces.init(&server.surfaces);
         while (surfaces.next()) |surface| {
             if (surface.map_id != server.pending_focus or !mapped(surface)) continue;
@@ -202,7 +203,7 @@ fn chooseSelection(seat: *Seat) void {
             server.desktop_selected = false;
             break;
         }
-        server.pending_focus = 0;
+        pending.clear(server);
     }
     if (seat.selected == null and !server.desktop_selected) {
         var link: *c.struct_wl_list = server.stack.prev;

@@ -654,6 +654,7 @@ test "a new window takes the keyboard like in Classic, but not from a game" {
         c.tree_commit(front, true);
         try expect(server.pending_focus == front.map_id);
         server.pending_focus = 0;
+        server.map_focus = 0;
         seat.selected = front;
         seat.focus = front;
         switch (case) {
@@ -667,6 +668,7 @@ test "a new window takes the keyboard like in Classic, but not from a game" {
                 c.tree_commit(new, true);
                 c.window_raise(front);
                 server.pending_focus = 0;
+                server.map_focus = 0;
                 new.map_id = 0;
             },
             .no_focus => new.open_focus_rule = c.DESKTOP_RULE_NO_FOCUS,
@@ -695,6 +697,7 @@ test "a new window takes the keyboard like in Classic, but not from a game" {
         if (case != .reopened) c.rediwm_node_raise_to_top(&new.tree.*.node);
         _ = fixture.attach(3);
         c.tree_commit(new, true);
+        try std.testing.expectEqual(if (server.pending_focus == new.map_id) new.map_id else 0, server.map_focus);
         const waits = case == .no_focus or case == .behind_game or case == .just_opened_game or case == .other_x11_window;
         try std.testing.expectEqual(if (case == .just_opened_game) front.map_id else if (waits) @as(u64, 0) else new.map_id, server.pending_focus);
         // What waits is below, what has the keyboard is on top.
