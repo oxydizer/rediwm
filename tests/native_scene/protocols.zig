@@ -877,3 +877,24 @@ test "trusted shell activation tokens require active unlocked desktop focus" {
     server.locker = @ptrCast(@alignCast(&server));
     try expect(!c.desktop_activation_token(&server, &name, name.len) and seat.activation.next == 1);
 }
+
+test "notification activation grants one physical click token without desktop focus" {
+    var server: c.struct_server = .{};
+    c.wl_list_init(&server.popups);
+    var seat: c.struct_seat = .{ .server = &server, .active = true };
+    server.seat = &seat;
+    var name: [33]u8 = @splat(0);
+    try expect(!c.desktop_notification_activation_token(&server, &name, name.len));
+    seat.notification_dispatch = true;
+    try expect(!c.desktop_activation_token(&server, &name, name.len)); // Unchanged existing gate.
+    try expect(c.desktop_notification_activation_token(&server, &name, name.len));
+    try expect(!seat.notification_dispatch and seat.activation.next == 1);
+    try expect(!c.desktop_notification_activation_token(&server, &name, name.len));
+    seat.notification_dispatch = true;
+    seat.buttons = 1;
+    try expect(!c.desktop_notification_activation_token(&server, &name, name.len));
+    seat.buttons = 0;
+    server.locker = @ptrCast(@alignCast(&server));
+    try expect(!c.desktop_notification_activation_token(&server, &name, name.len));
+    try expect(seat.activation.next == 1);
+}

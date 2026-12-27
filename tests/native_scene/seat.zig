@@ -90,6 +90,7 @@ var locks_key = false;
 var serial_ok = true;
 var shortcut: c_int = 0;
 var panel_id: u64 = 0;
+var notification_grants: usize = 0;
 
 fn index(surface: [*c]const Surface) i64 {
     if (surface == null) return -1;
@@ -454,6 +455,7 @@ const Host = struct {
     }
     fn panelButton(_: ?*anyopaque, code: u32, pressed: bool) callconv(.c) u64 {
         log(.host_panel, .{ code, pressed });
+        if (server.seat != null and server.seat.*.notification_dispatch) notification_grants += 1;
         return if (pressed) panel_id else 0;
     }
     const table: c.struct_desktop_host = .{
@@ -2793,4 +2795,36 @@ test "only a real hover transition records a normal selection enter and retires 
     under = null;
     c.seat_pointer_lock_released(seat);
     try expect(seat.hover == null and seat.selection_enter_serial == 0 and selection_enter_count == count + 2);
+}
+
+test "physical panel completion alone holds a scoped notification action grant" {
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    seat.active = true;
+    seat.inside = true;
+    seat.keymap = 0;
+    defer seat.keymap = -1;
+    popup = null;
+    panel = true;
+    defer panel = false;
+    menu = false;
+    modal = null;
+    exclusive = null;
+    under = null;
+    panel_id = 0;
+    server.sync_focus.?(seat);
+    notification_grants = 0;
+    c.seat_button(seat, null, 0, 1, 272, 1); // private/synthetic input
+    c.seat_button(seat, null, 0, 2, 272, 0);
+    try expect(notification_grants == 0 and !seat.notification_dispatch);
+    seat.notification_hardware = true;
+    c.seat_button(seat, null, 0, 3, 272, 1);
+    try expect(notification_grants == 0 and seat.notification_press);
+    c.seat_button(seat, null, 0, 4, 272, 0);
+    try expect(notification_grants == 1 and !seat.notification_dispatch and !seat.notification_press);
+    c.seat_button(seat, null, 0, 5, 272, 1);
+    c.seat_button(seat, null, 0, 6, 273, 1);
+    c.seat_button(seat, null, 0, 7, 273, 0);
+    c.seat_button(seat, null, 0, 8, 272, 0);
+    try expect(notification_grants == 1 and !seat.notification_dispatch and !seat.notification_press);
 }

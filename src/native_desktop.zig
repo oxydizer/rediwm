@@ -347,6 +347,7 @@ pub const Host = struct {
         if (self.bar.sections.shown(.tray)) self.bar.tray.start(self.loop, self.env, self.managed_seat);
         self.notifications.context = self;
         self.notifications.changed = notificationChanged;
+        self.notifications.activation_token = notificationActivationToken;
         self.bar.notices.manager = &self.notifications;
         var external_daemon = false;
         if (self.preferences) |*prefs| {
@@ -926,4 +927,10 @@ test "native window rules reuse browser PiP policy, allow user overrides and do 
     try t.expectEqual(@as(u32, 0), windowRuleFlags(&.{}, .{ .app_id = id.app_id, .title = "Firefox" }));
     const override = [_]config.window_rules.WindowRule{.{ .app_id = &.{"org.mozilla.firefox"}, .always_on_top = false, .floating = false }};
     try t.expectEqual(@as(u32, native.DESKTOP_RULE_TILE | native.DESKTOP_RULE_NO_FOCUS), windowRuleFlags(&override, id));
+}
+
+fn notificationActivationToken(context: ?*anyopaque) ?[]const u8 {
+    const self: *Host = @ptrCast(@alignCast(context orelse return null));
+    if (!native.desktop_notification_activation_token(self.server, &self.transfer_token, self.transfer_token.len)) return null;
+    return std.mem.sliceTo(&self.transfer_token, 0);
 }

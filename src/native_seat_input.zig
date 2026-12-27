@@ -166,6 +166,13 @@ fn shellButton(seat: *Seat, code: u32, pressed: bool) bool {
         return true;
     }
     if (seat.panel_grab or (pressed and seat.buttons == 0 and seat.panel_hover)) {
+        const physical = seat.notification_hardware and !seat.touch.emulating;
+        // Only a completed physical primary panel gesture can mint a token.
+        // Any chord, non-physical event or ownership retirement cancels it.
+        if (pressed) seat.notification_press = physical and code == 0x110 and seat.buttons == 0;
+        seat.notification_dispatch = !pressed and physical and code == 0x110 and seat.buttons == 1 and seat.notification_press;
+        if (!pressed or !physical) seat.notification_press = false;
+        defer seat.notification_dispatch = false;
         count(seat, pressed);
         seat.panel_grab = seat.buttons != 0;
         const host = focus.hostOf(seat).?;
@@ -217,6 +224,7 @@ pub fn bandTarget(seat: *Seat) ?grab.band.Hit {
 pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32, code: u32, state: u32) void {
     const seat = from(data);
     const pressed = state == c.WL_POINTER_BUTTON_STATE_PRESSED;
+    if (!seat.panel_grab or !seat.notification_hardware or seat.server.*.locker != null) seat.notification_press = false;
     if (seat.cursor.local) @import("native_cursor_trace.zig").button(code, pressed, seat.cursor.revision, seat.cursor.image != null, seat.cursor.hidden, seat.cursor.x, seat.cursor.y);
     // Keep the visual hit in step with held button ownership even if this
     // dispatch had no client, grab or window action to request a frame.

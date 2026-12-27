@@ -159,6 +159,8 @@ pub fn For(comptime Manager: type) type {
             // default timeout policy instead of newly extending retention.
             // Critical urgency still bypasses expiry, as before.
             const effective_timeout = if (retained and !tracked) 5000 else expire_timeout;
+            var activation_owner: ?[]const u8 = if (mgr.action_owner_watch_ready and actions_list.items.len != 0 and wire.validUniqueName(sender)) try mgr.allocator.dupe(u8, sender) else null;
+            defer if (activation_owner) |value| mgr.allocator.free(value);
             var action_owner: ?[]const u8 = if (tracked) try mgr.allocator.dupe(u8, sender) else null;
             defer if (action_owner) |value| mgr.allocator.free(value);
             const owned_image = image_data;
@@ -178,6 +180,10 @@ pub fn For(comptime Manager: type) type {
                 owned_image,
             );
 
+            if (activation_owner) |value| if (mgr.historyIndex(id)) |i| {
+                mgr.history.items[i].activation_owner = value;
+                activation_owner = null;
+            };
             if (action_owner) |value| if (mgr.historyIndex(id)) |i| {
                 mgr.history.items[i].action_owner = value;
                 action_owner = null;
@@ -226,4 +232,15 @@ pub fn emitActionInvoked(allocator: std.mem.Allocator, connection: ?*dbus.Connec
     body.uint32(id) catch return;
     body.string(action_key) catch return;
     conn.signal("/org/freedesktop/Notifications", "org.freedesktop.Notifications", "ActionInvoked", "us", &body) catch {};
+}
+
+/// The short-lived bearer token is delivered only to the unique sender of
+/// this exact live notification, never to unrelated bus subscribers.
+pub fn emitActivationToken(allocator: std.mem.Allocator, conn: *dbus.Connection, id: u32, owner: []const u8, token: []const u8) void {
+    if (conn.closed or conn.unique_name == null or !wire.validUniqueName(owner) or token.len == 0) return;
+    var body: wire.Writer = .{ .allocator = allocator };
+    defer body.deinit();
+    body.uint32(id) catch return;
+    body.string(token) catch return;
+    conn.send(.signal, 0, conn.allocateSerial(), .{ .destination = owner, .path = "/org/freedesktop/Notifications", .interface = "org.freedesktop.Notifications", .member = "ActivationToken", .signature = "us" }, &body) catch {};
 }

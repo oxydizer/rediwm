@@ -352,6 +352,7 @@ void desktop_stop_capture(void *server);
 uint64_t desktop_newest_window(void *server);
 bool desktop_activate_app(void *server, const uint8_t *app_id, size_t length);
 bool desktop_activation_token(void *server, uint8_t *name, size_t capacity);
+bool desktop_notification_activation_token(void *server, uint8_t *name, size_t capacity);
 bool desktop_window_appeared(void *server, int32_t pid, const uint8_t *app_id, size_t length, uint64_t after);
 
 enum desktop_window_action {
