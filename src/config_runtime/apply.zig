@@ -52,6 +52,7 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
         var output_it = server.outputs.iterator(.forward);
         while (output_it.next()) |output| output.applyConfig();
         @import("../Output.zig").syncLayout(server);
+        @import("../Output.zig").keepOneOn(server);
     }
     // Adaptive sync is decided per frame (output/vrr.zig); a frame applies it.
     if (!loader.outputsAdaptiveSyncEql(old.outputs, new.outputs)) server.scheduleFrames();

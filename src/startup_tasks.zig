@@ -10,6 +10,8 @@ const Tasks = @This();
 server: ?*Server = null,
 timer: ?*wl.EventSource = null,
 input_pending: bool = false,
+/// Those connected at the start.
+displays_found: bool = false,
 step: usize = 0,
 complete: bool = false,
 failure: ?anyerror = null,
@@ -26,6 +28,8 @@ pub fn start(self: *Tasks, server: *Server) !void {
         try server.backend.start();
     }
     startup.markBackendReady();
+    self.displays_found = true;
+    @import("Output.zig").keepOneOn(server);
     if (self.input_pending) server.input.setCursorHeld(.startup, true) else startup.markInputReady();
     if (server.greeter_mode) {
         self.complete = true;

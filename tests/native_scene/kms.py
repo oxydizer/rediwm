@@ -624,6 +624,8 @@ def check_editor(display, source, launch, env, editor, root):
 def run(binary, directory, scenario, driver, editor):
     with ExitStack() as stack:
         root = directory / scenario
+        refused = scenario.startswith("refused-")
+        app = refused or scenario == "settings-app"
         root.mkdir(mode=0o700)
         (root / "Desktop").mkdir()
         control, device = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
@@ -631,7 +633,7 @@ def run(binary, directory, scenario, driver, editor):
         stack.enter_context(device)
         control.settimeout(6)
         storage = stack.enter_context(tempfile.TemporaryFile(dir=root))
-        storage.truncate(4 * (settings_app.SEGMENT if scenario == "settings-app" else SEGMENT))
+        storage.truncate(4 * (settings_app.SEGMENT if app else SEGMENT))
         child = "native-kms"
         env = dict(PATH=os.environ["PATH"], HOME=str(root), XDG_RUNTIME_DIR=str(root),
                    XDG_CONFIG_HOME=str(root / "config"), XDG_DATA_HOME=str(root / "data"),
@@ -681,6 +683,8 @@ def run(binary, directory, scenario, driver, editor):
 
         if scenario == "settings-app":
             settings_app.prepare(directory, env)
+        if refused:
+            settings_app.prepare_refused(directory, env, scenario)
 
         if scenario in ("hotplug", "stacked"):
             key = fixture_device_key(b"touch-v1:", b"Fixture touchscreen", b"fixture-touchscreen-1")
@@ -710,7 +714,7 @@ def run(binary, directory, scenario, driver, editor):
             arrow_color = 0xffdd7755
             (theme / "default").write_bytes(cursor_bytes([(32, 1, 1, 0, 0, struct.pack("<I", arrow_color))]))
             driver_env["XCURSOR_PATH"] = str(icons)
-        if rotation or scenario in ("seat", "seat-active", "seat-unowned", "input", "acceleration", "hotplug", "stacked", "capture", "sleep", "login", "poweroff", "unproven", "plane", "settings-app"):
+        if rotation or scenario in ("seat", "seat-active", "seat-unowned", "input", "acceleration", "hotplug", "stacked", "capture", "sleep", "login", "poweroff", "unproven", "plane", "settings-app") or app:
             monitor, notifications = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
             stack.enter_context(monitor)
             stack.enter_context(notifications)
@@ -747,8 +751,12 @@ def run(binary, directory, scenario, driver, editor):
         device.close()
 
         display = Scanout(control, storage, server, scenario)
-        if scenario in ("active", "seat-unowned", "allocation", "modeset"):
+        if scenario in ("active", "seat-unowned", "allocation", "modeset", "refused-all"):
             assert server.wait(timeout=6) == 1 and not server.stdout.read()
+            if scenario == "refused-all":
+                while (action := control.recv(128).decode().split()[0]) != "released":
+                    assert action in ("refused", "disabled"), action
+                return
             if scenario not in ("active", "seat-unowned"):
                 assert display.event("released") == 0
             assert not (root / child).exists()
@@ -761,6 +769,10 @@ def run(binary, directory, scenario, driver, editor):
             Observer(server).expect("ready native-kms")
         if scenario == "settings-app":
             settings_app.check(root, env, binary, server, control, storage, source, commands, launch, driver.parent / "security/fixture")
+            assert not (root / child).exists()
+            return
+        if refused:
+            settings_app.check_refused(env, binary, server, control, source, commands, monitor, launch, scenario)
             assert not (root / child).exists()
             return
         front = display.event("enabled")
@@ -957,6 +969,9 @@ if __name__ == "__main__":
                 continue
             if args.settings_only:
                 run(binary, suite, "settings-app", driver, None)
+                for scenario in ("refused-login", "refused-display", "refused-disabled", "refused-last", "refused-all"):
+                    run(binary, suite, scenario, driver, None)
+                print(f"{binary}: a refused display mode ended neither the login nor the session")
                 print(f"{binary}: rediwm-settings drove displays, pointers, workspaces and live configuration")
                 continue
             if args.input_only:

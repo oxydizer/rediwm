@@ -113,10 +113,18 @@ export fn desktop_outputs(server: *Server, out: [*c]c.struct_desktop_output_info
 }
 
 export fn desktop_outputs_apply(server: *Server) c.enum_desktop_outputs_result {
+    return applyOutputs(server, false);
+}
+
+export fn desktop_outputs_restore(server: *Server) c.enum_desktop_outputs_result {
+    return applyOutputs(server, true);
+}
+
+fn applyOutputs(server: *Server, restoring: bool) c.enum_desktop_outputs_result {
     const backend = server.backend;
     if (backend == null) return c.OUTPUTS_UNAVAILABLE;
     const apply = backend.*.apply_outputs orelse return c.OUTPUTS_UNAVAILABLE;
-    return @intCast(apply(server));
+    return @intCast(apply(server, restoring));
 }
 
 export fn desktop_repaint(server: *Server) void {

@@ -4,6 +4,7 @@ const std = @import("std");
 const Origin = @import("native_repaint_origin.zig");
 const c = @import("native_scene");
 const outputs = @import("native_kms_output.zig");
+const Refusals = @import("native_kms_refusals.zig");
 const Controller = outputs.Controller;
 const Server = c.struct_server;
 const Paths = [c.MAX_HEADS]c.struct_kms_path;
@@ -112,6 +113,9 @@ pub const Kms = struct {
     inventory: c.struct_kms_inventory = .{},
     // A change from Settings or the config file, which may be refused.
     trial: bool = false,
+    // While the first frame is shown: a refused mode is not a lost session.
+    arming: bool = false,
+    refusals: Refusals.List = .{},
 
     pub fn active(self: *Kms) []Controller {
         return self.outputs[0..self.count];
@@ -312,7 +316,7 @@ pub const Kms = struct {
             if (self.causal_enabled) self.causal.dispatch_ns = monotonicNs();
             const ok = output.submit();
             if (self.causal_enabled) self.causal = .{};
-            if (!ok) return self.awaitSeat();
+            if (!ok and !(self.arming and output.refused)) return self.awaitSeat();
         }
         return true;
     }
@@ -328,6 +332,7 @@ pub const Kms = struct {
         var paths: Paths = undefined;
         const managed = self.session != null;
         self.inventory.outputs = &self.known;
+        self.inventory.refusals = &self.refusals;
         if (managed and !self.requested) return false;
         const found = if (managed)
             c.kms_discover_managed(self.fd, self.host, &paths, &self.inventory)
@@ -348,7 +353,7 @@ pub const Kms = struct {
         }
         var monotonic: u64 = 0;
         if (c.drmGetCap(self.fd, c.DRM_CAP_TIMESTAMP_MONOTONIC, &monotonic) != 0 or monotonic == 0 or
-            (!self.started and !c.init_presentation(server, c.CLOCK_MONOTONIC))) return false;
+            (!server.presentation_available and !c.init_presentation(server, c.CLOCK_MONOTONIC))) return false;
         self.count = @intCast(found);
         var modes: [c.MAX_HEADS]c.struct_output_mode = undefined;
         for (self.active(), modes[0..self.count], paths[0..self.count], 0..) |*output, *mode, path, i| {
@@ -376,7 +381,7 @@ pub const Kms = struct {
             }
         }
         self.events = c.wl_event_loop_add_fd(c.wl_display_get_event_loop(server.display), self.fd, c.WL_EVENT_READABLE, dispatch, self);
-        if (self.events == null or (!self.started and !c.seat_init(server))) return false;
+        if (self.events == null or (server.seat == null and !c.seat_init(server))) return false;
         if (!self.started and !c.text_init_direct(server.seat orelse return false)) return false;
         server.publish = publish;
         if (self.availability_enabled) {
@@ -403,7 +408,10 @@ pub const Kms = struct {
         server.capture_suspended = false;
         if (server.clipboard_access_changed) |notify| notify(server.seat);
         server.batch_frames = false;
+        self.arming = true;
         @import("native_repaint_origin.zig").emit(server, .kms_show_first_frame);
+        self.arming = false;
+        for (self.active()) |*output| if (output.refused) return false;
         if (server.failed != 0 or !self.outputs[0].enabled) return false;
         // The first frame used synchronous modesets on all heads. Subsequent
         // coverage is confirmed by the last pending page flip instead.
@@ -514,12 +522,73 @@ pub const Kms = struct {
 
     fn openNow(self: *Kms) bool {
         if (!self.requested or self.fd >= 0) return true;
-        self.device_id = c.libseat_open_device(self.session, self.path.?, &self.fd);
-        if (self.device_id < 0) {
-            self.fd = -1;
-            return false;
+        while (true) {
+            self.device_id = c.libseat_open_device(self.session, self.path.?, &self.fd);
+            if (self.device_id < 0) {
+                self.fd = -1;
+                return false;
+            }
+            if (self.enableOutput()) {
+                self.forgetSolved();
+                return true;
+            }
+            // Someone is there to be told about a change of their own.
+            if (self.trial or self.server.failed != 0 or !self.stepDown()) return false;
+            self.disableOutput();
+            if (self.server.failed != 0) return false;
         }
-        return self.enableOutput();
+    }
+
+    // Remember which modes were refused, for the next attempt. False when that
+    // was not the reason, or no display would be left.
+    fn stepDown(self: *Kms) bool {
+        var refused = false;
+        var left = false;
+        for (self.active()) |*output| {
+            if (!output.refused) {
+                left = true;
+                continue;
+            }
+            refused = true;
+            const mode = &output.path.mode;
+            var settings: c.struct_monitor_settings = undefined;
+            self.host.monitor_settings.?(self.host.context, &mode.name, &settings);
+            const offered = for (self.known[0..self.inventory.count]) |*info| {
+                if (c.strcmp(&info.name, &mode.name) == 0) break info.modes[0..info.mode_count];
+            } else &.{};
+            const next = self.refusals.add(output.path.connector, &settings, .{ .width = mode.width, .height = mode.height, .refresh_mhz = mode.refresh_mhz }, offered);
+            std.debug.print("native KMS: {s} refused {d}x{d} at {d} mHz; {s}\n", .{
+                std.mem.sliceTo(&mode.name, 0), mode.width, mode.height, mode.refresh_mhz,
+                switch (next) {
+                    .another_mode => "trying another mode",
+                    .stays_off => "it stays off",
+                    .no_room => "too many displays refuse their modes",
+                },
+            });
+            switch (next) {
+                .another_mode => left = true,
+                .stays_off => self.leaveScanout(output),
+                // Every retry has to exclude one more mode, or it never ends.
+                .no_room => return false,
+            }
+        }
+        return refused and left;
+    }
+
+    // A display that stays off must not keep the picture of a previous session.
+    fn leaveScanout(self: *Kms, output: *Controller) void {
+        const crtc: *c.drmModeCrtc = c.drmModeGetCrtc(self.fd, output.path.crtc) orelse return;
+        defer c.drmModeFreeCrtc(crtc);
+        if (crtc.mode_valid != 0 or crtc.buffer_id != 0) output.tried = true;
+    }
+
+    // Other settings work now: what was refused before may be tried again.
+    fn forgetSolved(self: *Kms) void {
+        for (self.active()) |*output| {
+            var settings: c.struct_monitor_settings = undefined;
+            self.host.monitor_settings.?(self.host.context, &output.path.mode.name, &settings);
+            if (self.refusals.find(output.path.connector, &settings) == null) self.refusals.forget(output.path.connector);
+        }
     }
 
     fn unchanged(self: *Kms, paths: []const c.struct_kms_path) bool {
@@ -566,11 +635,19 @@ pub const Kms = struct {
         return true;
     }
 
-    fn reconfigure(self: *Kms) c.enum_desktop_outputs_result {
+    // `restoring`: the settings from before a refused change. They worked, so
+    // rather another mode than no session.
+    fn reconfigure(self: *Kms, restoring: bool) c.enum_desktop_outputs_result {
+        const result = self.change(restoring);
+        if (result == c.OUTPUTS_UNCHANGED or result == c.OUTPUTS_APPLIED) self.forgetSolved();
+        return result;
+    }
+
+    fn change(self: *Kms, restoring: bool) c.enum_desktop_outputs_result {
         // Another session has the seat: its return probes with the settings of
         // that moment.
         if (!self.requested or !self.started or self.server.failed != 0) return c.OUTPUTS_UNAVAILABLE;
-        self.trial = true;
+        self.trial = !restoring;
         defer self.trial = false;
         if (self.fd >= 0) {
             var paths: Paths = undefined;
@@ -806,8 +883,8 @@ fn listOutputs(server: [*c]Server, out: [*c]c.struct_desktop_output_info, capaci
     return count;
 }
 
-fn applyOutputs(server: [*c]Server) callconv(.c) c_int {
-    return @intCast(backend(server).reconfigure());
+fn applyOutputs(server: [*c]Server, restoring: bool) callconv(.c) c_int {
+    return @intCast(backend(server).reconfigure(restoring));
 }
 
 const broken = c.WL_EVENT_ERROR | c.WL_EVENT_HANGUP;
