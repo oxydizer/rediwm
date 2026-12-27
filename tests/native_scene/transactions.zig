@@ -637,7 +637,7 @@ test "actual snap preview scene produces exact scaled pixels, damage and transpa
 }
 
 test "a new window takes the keyboard like in Classic, but not from a game" {
-    const Case = enum { newcomer, held_key, held_button, other_grant, reopened, no_focus, behind_game, asked_in_game, own_window_of_x11_game, other_x11_window };
+    const Case = enum { newcomer, held_key, held_button, other_grant, reopened, no_focus, behind_game, asked_in_game, just_opened_game, own_window_of_x11_game, other_x11_window };
     for (std.enums.values(Case)) |case| {
         errdefer std.debug.print("{t}\n", .{case});
         var fixture: Fixture = .{};
@@ -671,6 +671,13 @@ test "a new window takes the keyboard like in Classic, but not from a game" {
             },
             .no_focus => new.open_focus_rule = c.DESKTOP_RULE_NO_FOCUS,
             .behind_game => front.fullscreen = true,
+            // Both opened before the seat looked: the game is not selected yet.
+            .just_opened_game => {
+                front.fullscreen = true;
+                server.pending_focus = front.map_id;
+                seat.selected = null;
+                seat.focus = null;
+            },
             .asked_in_game => {
                 front.fullscreen = true;
                 new.open_focus_rule = c.DESKTOP_RULE_FOCUS;
@@ -688,8 +695,8 @@ test "a new window takes the keyboard like in Classic, but not from a game" {
         if (case != .reopened) c.rediwm_node_raise_to_top(&new.tree.*.node);
         _ = fixture.attach(3);
         c.tree_commit(new, true);
-        const waits = case == .no_focus or case == .behind_game or case == .other_x11_window;
-        try std.testing.expectEqual(if (waits) @as(u64, 0) else new.map_id, server.pending_focus);
+        const waits = case == .no_focus or case == .behind_game or case == .just_opened_game or case == .other_x11_window;
+        try std.testing.expectEqual(if (case == .just_opened_game) front.map_id else if (waits) @as(u64, 0) else new.map_id, server.pending_focus);
         // What waits is below, what has the keyboard is on top.
         const list: *c.struct_wl_list = &front.tree.*.node.parent.*.children;
         var on_top: ?*Surface = null;

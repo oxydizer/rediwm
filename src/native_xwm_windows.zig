@@ -342,6 +342,7 @@ const Window = struct {
 
     // Set by the client itself; it only decides who may take a game's focus.
     fn readPid(self: *Window, manager: *Manager) void {
+        self.pid = 0;
         if (manager.atoms.pid == 0) return;
         const reply = getProperty(manager, self.id, manager.atoms.pid, c.XCB_ATOM_CARDINAL) orelse return;
         defer c.free(reply);

@@ -24,29 +24,37 @@ const Window = struct {
     }
 };
 
-/// The window the user works in, also while a menu or the lock screen has
-/// the keyboard for now.
-fn current(server: *Server) ?*Surface {
+fn find(server: *Server, id: u64) ?*Surface {
+    if (id == 0) return null;
+    var surfaces = wl.Surfaces.init(&server.surfaces);
+    while (surfaces.next()) |surface| if (surface.map_id == id) return surface;
+    return null;
+}
+
+/// The window the user works in, or is about to: the seat may not have taken
+/// up the last one yet. Also while a menu or the lock screen has the keyboard
+/// for now.
+fn current(server: *Server, new: *const Surface) ?*Surface {
     var found: ?*Surface = null;
     if (server.locker != null) {
-        var surfaces = wl.Surfaces.init(&server.surfaces);
-        while (surfaces.next()) |surface| if (surface.map_id != 0 and surface.map_id == server.locker.*.restore_id) {
-            found = surface;
-        };
-    } else if (server.seat != null) found = server.seat.*.selected;
+        found = find(server, server.locker.*.restore_id);
+    } else {
+        if (server.pending_focus != new.map_id) found = find(server, server.pending_focus);
+        if (found == null and server.seat != null) found = server.seat.*.selected;
+    }
     const window = c.window_owner(found orelse return null);
     return if (window.*.map_id != 0 and isWindow(window) and !window.*.minimized and workspace.visible(window)) window else null;
 }
 
 /// A window has just mapped. False without a desktop, where nothing here
-/// applies. `pending_focus` counts at the seat's next look at the scene, so
-/// a grab, a menu or the lock screen still goes first.
+/// applies. `pending_focus` counts at the seat's next look at the scene, and
+/// after a move, resize or drag, a menu or the lock screen.
 pub fn apply(surface: *Surface) bool {
     // The headless scene has no seat.
     if (!@hasDecl(c, "seat_init")) return false;
     const server = surface.server;
     if (server.*.desktop_input == null) return false;
-    const front = current(server);
+    const front = current(server, surface);
     const wanted = policy.Map{
         .visible = workspace.visible(surface),
         .rule_focus = @import("native_window_rules.zig").mapFocus(surface),
@@ -54,6 +62,7 @@ pub fn apply(surface: *Surface) bool {
     };
     if (wanted.takesFocus()) {
         server.*.pending_focus = surface.map_id;
+        server.*.map_focus = surface.map_id;
         server.*.desktop_selected = false;
         c.window_raise(surface);
         return true;

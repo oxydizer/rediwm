@@ -185,10 +185,16 @@ fn syncPointer(seat: *Seat, popup: ?*Surface) void {
         !seat.panel_hover and (free or seat.desktop_grab));
 }
 
+// Moving, resizing or dragging. The focus moves on once it is over: the
+// release of the last button always looks at the selection again.
+fn holding(seat: *const Seat) bool {
+    return seat.grab.target != null or seat.transfer != null;
+}
+
 // A window that asked for activation wins, then the topmost window.
 fn chooseSelection(seat: *Seat) void {
     const server: *Server = seat.server;
-    if (server.pending_focus != 0) {
+    if (server.pending_focus != 0 and !(server.pending_focus == server.map_focus and holding(seat))) {
         var surfaces = wl.Surfaces.init(&server.surfaces);
         while (surfaces.next()) |surface| {
             if (surface.map_id != server.pending_focus or !mapped(surface)) continue;

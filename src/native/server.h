@@ -91,6 +91,7 @@ struct server {
   uint64_t workspace_focus[NATIVE_WORKSPACE_COUNT];
   bool workspace_desktop[NATIVE_WORKSPACE_COUNT];
   uint64_t newest_window, windows_revision, focused_window, pending_focus;
+  uint64_t map_focus; // pending only because this window opened: a grab goes first
   uint64_t focus_sequence;
   struct rediwm_snap work_area;
   struct lock guard, *locker;
