@@ -127,3 +127,7 @@ test "classic prompt masks render while screenshot workers receive only clean pi
     try t.expectEqual(2, Fixture.delivered);
     try t.expectEqual(0, pool.outstanding);
 }
+
+test "classic prompt owner lifecycle" {
+    _ = @import("prompt_owner_tests.zig");
+}

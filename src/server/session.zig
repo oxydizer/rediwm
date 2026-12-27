@@ -15,6 +15,7 @@ const handleAudioWake = Server.handleAudioWake;
 pub fn terminate(server: *Server) void {
     if (server.shutting_down) return;
     server.shutting_down = true;
+    server.prompt_capture.lose(.end);
     @import("../storage/session_owner.zig").configure(server, false);
     log.info("terminating compositor session", .{});
     if (server.layout_autosave) |autosave| autosave.saveNow();
@@ -25,6 +26,7 @@ pub fn terminate(server: *Server) void {
 }
 
 pub fn deactivateSession(server: *Server) void {
+    server.prompt_capture.lose(.deactivate);
     if (server.power) |power| power.link.syncInhibitors();
     if (server.polkit) |agent| {
         if (server.locker != null) agent.pauseForLock() else agent.cancelAll();

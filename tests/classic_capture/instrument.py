@@ -42,8 +42,8 @@ line = "    keyboard.processKey(event.time_msec, event.keycode, event.state);"
 replace("Keyboard.zig", line,
         '    if (keyboard.synthetic and @import("classic_fixture.zig").rejectFixtureKeyboard(keyboard.device)) return;\n' + line)
 
-# Cancel before repeat, layout, seat and focus teardown can re-enter.
-line = '    const keyboard: *Keyboard = @fieldParentPtr("destroy", listener);'
+# Observe destruction only after the real cancellation path.
+line = "    keyboard.server.prompt_capture.removed(keyboard.device);"
 replace("keyboard/process.zig", line,
         line + '\n    if (keyboard.synthetic) @import("../classic_fixture.zig").fixtureKeyboardDestroyed(keyboard.device);')
 
@@ -52,14 +52,7 @@ replace("keyboard/process.zig", line,
 replace("session/power.zig", "        mgr.ensureConnected();", "        mgr.link.closing = true;")
 replace("session/lock.zig",
         '        _ = create(server, .builtin) catch |err| std.log.err("Cannot lock: {}", .{err});',
-        '        @import("../classic_fixture.zig").lifecycle(server, .lock);')
-line = "pub fn deactivateSession(server: *Server) void {"
-replace("server/session.zig", line,
-        line + '\n    @import("../classic_fixture.zig").lifecycle(server, .deactivate);')
-line = '    const self: *Self = @fieldParentPtr("keyboard_focus", listener);'
-replace("input/shortcuts_inhibit.zig", line, line + """
-    if (event.new_surface != null and event.seat == self.input.seat)
-        @import("../classic_fixture.zig").lifecycle(self.input.server, .focus);""")
+        '        return; // Stop before account lookup.')
 
 # Disposable probes only. No GPU wait is introduced in the normal compositor.
 zero = "            std.crypto.secureZero(u32, buf.storage);"

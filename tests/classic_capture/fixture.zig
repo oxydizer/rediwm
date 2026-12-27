@@ -23,13 +23,17 @@ var observed: ?Cause = null;
 
 // The same synchronous loss watcher as device loss and private pipe EOF.
 // Never authorize a new prompt on resume or a later focus change.
-pub fn lifecycle(server: *Server, cause: Cause) void {
-    const owner = negative_owner orelse return;
-    if (owner.fence != &server.prompt_capture) return;
-    if (observed != null) return;
+fn lifecycle(context: *anyopaque, reason: @import("capture/prompt_fence.zig").Cause) void {
+    const owner: *Owner = @ptrCast(@alignCast(context));
+    if (owner.fence.owner != null or owner.fence.loss != reason) return fail(@src());
     owner.observer.cancel();
     owner.checkWiped() catch return fail(@src());
-    observed = cause;
+    observed = switch (reason) {
+        .lock => .lock,
+        .deactivate => .deactivate,
+        .focus => .focus,
+        .device, .end => null,
+    };
 }
 
 const FocusPeer = struct {
@@ -95,7 +99,7 @@ pub fn fixtureKeyboardDestroyed(device: *wlr.InputDevice) void {
     if (device != bound_device) return;
     bound_device = null;
     const owner = negative_owner orelse return fail(@src());
-    owner.observer.cancel();
+    if (owner.fence.loss != .device) return fail(@src());
     owner.checkWiped() catch return fail(@src());
     removed_bound = true;
 }
@@ -471,6 +475,13 @@ pub fn run(server: *Server) !void {
         token = try Synthetic.create(server, gpa);
         bound_device = &token.?.wlr_kbd.base;
     }
+    try check(@src(), server.prompt_capture.watch(.{
+        .context = &owner,
+        .cancel = lifecycle,
+        .device = if (bound_device) |device| device else null,
+    }));
+    // Drop the borrowed pointer before owner deinit on every exit.
+    defer server.prompt_capture.lose(.end);
     const field = try server.overlay_tree.createSceneTree();
     var initial = server.outputs.iterator(.forward);
     for (&heads) |*h| {
@@ -530,7 +541,11 @@ pub fn run(server: *Server) !void {
         try check(@src(), owner.observer.status == .retired and owner.observer.generation != claim.ticket.manager_generation);
         if (owner.enter(claim)) |_| return error.ReplayAfterLoss else |err| if (err != error.Revoked) return err;
         try probe(server);
-    } else try owner.disconnect();
+    } else {
+        try owner.disconnect();
+        server.prompt_capture.lose(.end);
+    }
+    try check(@src(), server.prompt_capture.owner == null and server.prompt_capture.loss != null);
     try owner.checkWiped();
     try rejectPair(keyboard, &owner);
     snapshot("before-detach");

@@ -86,7 +86,53 @@ the final
 `CLASSIC_FENCE_OK blocked=true heads=2 rejected=2` line and a zero exit.
 A missing line, missing device or timeout is never a pass.
 
+## Compositor ownership boundary
+
+Classic now sends negative lifecycle notifications to the existing capture
+fence. Only the disposable fixture registers a borrowed cancellation target.
+The first loss after closure sticks even before registration. The fence
+forgets its target before calling out, rejects reentry and stays closed.
+The fixture releases its borrowed registration before the owner leaves scope.
+A watched device is only an identity for removal. It cannot establish trust.
+There is no installed owner, positive grant, key listener or capture reopen.
+
+Run `zig test src/prompt_owner_tests.zig -lc --test-filter "classic prompt"`
+for the locked-field wipe, reentry and lifetime regression without DRM.
+These tests also belong to `test-classic-prompt-capture`. The updated
+linked fixture still needs qualification with the ordinary host callbacks.
+
+### Remaining acceptance order
+
+1. Bind a checked supervisor publication and current login owner to the
+   exact active local seat and directly enrolled keyboard. Reject queued,
+   virtual, nested and stale generations. Require a fresh challenge after
+   any loss. Login observation alone cannot authorize input.
+2. Establish exclusive routing before focus, grabs, modifiers, repeat,
+   IME or inspection can deliver anything. Verify both output visibility
+   and teardown with in-flight captures and topology changes. Keep the
+   fence closed on missing evidence and qualify Clint independently.
+3. Qualify the private editor and worker with synthetic setup and unlock,
+   verified terminal retirement and no late success. Exercise libsecret
+   then Signal with a disposable profile and verify encrypted persistence,
+   cancellation and restart without fallback. Review activation separately.
+
 ## Earlier hardware receipts
+
+Petar reported exit 0 on AMD two-head headless GLES using
+ae02c20810e0e19b3e34d00ab78a95b7445d0b17, tree
+826d21b18d022766cb87191052913c679bd4eb31. In each process output 1/2
+commits were pattern 3/2, empty 4/3, masked 5/4 and removed 6/5. Both
+CPU sources were wiped, both exact texture destructions and clean GLES
+completion passed. Every case had the seat, mask and fence markers below.
+
+```
+CLASSIC_LIFECYCLE_OK cause=lock revoked=true replay=0 drained=true
+CLASSIC_LIFECYCLE_OK cause=deactivate revoked=true replay=0 drained=true
+CLASSIC_LIFECYCLE_OK cause=focus revoked=true replay=0 drained=true
+```
+
+These results cover the previous injected cancellation calls only.
+
 
 Petar ran the private inert keyboard removal fixture at
 61d65d1de9324e92f87f260ef62e68f6f4f4126b on AMD headless GLES.
@@ -109,7 +155,7 @@ Output 1/2 pattern, empty, masked and removed commits were 3/2, 4/3,
 Masked GLES completion, both exact texture destruction callbacks during
 detach and clean GLES completion passed. The seat, mask and fence markers
 above appeared with exit 0. The runner repeated those lines via grep.
-That run covered pipe disconnect. The three new lifecycle cases still need a linked run.
+That run covered pipe disconnect.
 
 
 Petar reported exit 0 on Renoir renderD128 with the previous disposable

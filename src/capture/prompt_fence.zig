@@ -6,6 +6,38 @@ const Fence = @This();
 blocked: bool = false,
 first_allowed_job: u64 = 1,
 next_job: u64 = 1,
+owner: ?Watch = null,
+loss: ?Cause = null,
+
+// One compositor-thread cancellation target per closed fence. No grant,
+// key handling, renewal or capture release. Device identity only revokes.
+pub const Cause = enum { lock, deactivate, focus, device, end };
+pub const Watch = struct {
+    context: *anyopaque,
+    cancel: *const fn (*anyopaque, Cause) void,
+    device: ?*const anyopaque = null,
+};
+
+pub fn watch(self: *Fence, target: Watch) bool {
+    if (!self.blocked or self.owner != null or self.loss != null) return false;
+    self.owner = target;
+    return true;
+}
+
+pub fn removed(self: *Fence, device: *const anyopaque) void {
+    const target = self.owner orelse return;
+    if (target.device == device) self.lose(.device);
+}
+
+pub fn lose(self: *Fence, cause: Cause) void {
+    // Latch even before registration. Closing admission cancels other
+    // producers synchronously and those callbacks can invalidate the host.
+    if (!self.blocked or self.loss != null) return;
+    self.loss = cause;
+    const target = self.owner orelse return;
+    self.owner = null;
+    target.cancel(target.context, cause);
+}
 
 pub fn admitScreenshot(self: *Fence) !u64 {
     if (self.blocked) return error.AuthenticationActive;
