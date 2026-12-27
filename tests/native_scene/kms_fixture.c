@@ -494,6 +494,14 @@ int libseat_close_device(struct libseat *seat, int id) {
   return 0;
 }
 
+int libseat_switch_session(struct libseat *seat, int session) {
+  assert(seat->active);
+  char text[8];
+  int count = snprintf(text, sizeof text, "vt %d", session);
+  assert(write(seat->fd, text, count) == count);
+  return 0;
+}
+
 int libseat_disable_seat(struct libseat *seat) {
   assert(!seat->device && !seat->input && seat->active);
   seat->active = false;

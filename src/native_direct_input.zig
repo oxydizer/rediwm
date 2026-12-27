@@ -54,6 +54,8 @@ const Input = struct {
     touches: i32 = 0,
     // Every keyboard, and the keys down on it whoever consumed them.
     held: HeldKeys = .{},
+    // The key that asked for a console, until it is up again.
+    console_key: ?u32 = null,
     // Only verified, live physical keyboards and touchpads appear here.
     physical: std.AutoHashMapUnmanaged(*c.struct_libinput_device, Physical) = .empty,
     collecting_probe: bool = false,
@@ -297,8 +299,27 @@ const Input = struct {
         self.sendKey(code, pressed, c.libinput_event_keyboard_get_time(event));
     }
 
+    // Before anyone else, also while locked. Nobody hears of the key.
+    fn consoleKey(self: *Input, state: *c.struct_xkb_state, code: u32, pressed: bool) bool {
+        if (!pressed) {
+            if (self.console_key != code) return false;
+            self.console_key = null;
+            return true;
+        }
+        if (self.session == null) return false;
+        var syms: [*c]const c.xkb_keysym_t = null;
+        const count = c.xkb_state_key_get_syms(state, code + 8, &syms);
+        if (count <= 0) return false;
+        const vt = @import("input/console_key.zig").wanted(syms[0..@intCast(count)]) orelse return false;
+        self.console_key = code;
+        // The seat's own message ends this session's turn, if it comes to that.
+        if (c.libseat_switch_session(self.session, vt) < 0) std.log.warn("could not switch to console {d}", .{vt});
+        return true;
+    }
+
     fn sendKey(self: *Input, code: u32, pressed: bool, time: u32) void {
         const state = self.state orelse return;
+        if (self.consoleKey(state, code, pressed)) return;
         const handlers = &c.seat_keyboard_events;
         handlers.key.?(self.seat, null, 0, time, code, @intFromBool(pressed));
         if (c.xkb_state_update_key(state, code + 8, if (pressed) c.XKB_KEY_DOWN else c.XKB_KEY_UP) == 0) return;
