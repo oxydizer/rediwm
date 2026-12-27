@@ -12,19 +12,20 @@ pub fn paint(_: ?*anyopaque, rows: [*c]const native.struct_desktop_window, count
     var renderer = ui.paint.Renderer.init(pixels, @intCast(width), @intCast(height), 1);
     const palette = ui.theme.shellPalette();
     renderer.palette = palette;
-    renderer.fillRect(0, 0, @floatFromInt(width), @floatFromInt(height), .{ .color = palette.switcher_bg, .radius = palette.switcher_radius, .border_width = 1, .border_color = palette.switcher_border });
+    const colors = palette.switcherColors();
+    renderer.fillRect(0, 0, @floatFromInt(width), @floatFromInt(height), .{ .color = colors.bg, .radius = palette.switcher_radius, .border_width = 1, .border_color = colors.border });
     const card_w = @as(f32, @floatFromInt(layout.card_width));
     const y = @as(f32, @floatFromInt(layout.card_top));
     for (rows[0..count], 0..) |row, i| {
         const x: f32 = @floatFromInt(layout.margin + i * layout.stride);
-        renderer.fillRect(x, y, card_w, 156, .{ .color = palette.switcher_item_bg, .radius = palette.switcher_item_radius, .border_width = if (row.active) 2 else 1, .border_color = if (row.active) palette.switcher_selected_border else palette.switcher_item_border });
-        renderer.drawIcon(x + 92, y + 54, 40, 40, .{ .id = .generic, .color = if (row.minimized) palette.switcher_dim else palette.switcher_fg });
-        renderer.drawText(x + 8, y + 174, card_w - 16, 24, .{ .content = if (row.title != null) std.mem.span(row.title) else "", .font_size = palette.switcher_title_size, .color = palette.switcher_fg });
-        renderer.drawText(x + 8, y + 200, card_w - 16, 20, .{ .content = if (row.app_id != null) std.mem.span(row.app_id) else "", .font_size = palette.switcher_app_size, .color = palette.switcher_dim });
+        renderer.fillRect(x, y, card_w, 156, .{ .color = colors.item_bg, .radius = palette.switcher_item_radius, .border_width = if (row.active) 2 else 1, .border_color = if (row.active) colors.selected_border else colors.item_border });
+        renderer.drawIcon(x + 92, y + 54, 40, 40, .{ .id = .generic, .color = if (row.minimized) colors.dim else colors.fg });
+        renderer.drawText(x + 8, y + 174, card_w - 16, 24, .{ .content = if (row.title != null) std.mem.span(row.title) else "", .font_size = palette.switcher_title_size, .color = colors.fg });
+        renderer.drawText(x + 8, y + 200, card_w - 16, 20, .{ .content = if (row.app_id != null) std.mem.span(row.app_id) else "", .font_size = palette.switcher_app_size, .color = colors.dim });
     }
     var buf: [40]u8 = undefined;
     const label = std.fmt.bufPrint(&buf, "{d} / {d}", .{ selected + 1, total }) catch return false;
-    renderer.drawTextCentered(0, 258, @floatFromInt(width), 20, .{ .content = label, .font_size = 12, .color = palette.switcher_dim });
+    renderer.drawTextCentered(0, 258, @floatFromInt(width), 20, .{ .content = label, .font_size = 12, .color = colors.dim });
     return true;
 }
 
