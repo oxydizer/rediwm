@@ -88,6 +88,8 @@ pub fn execute(self: *Worker, cmd: Command) !void {
                 }.less);
                 self.catalog = entries;
             }
+            // A successful empty scan also publishes a valid catalog.
+            self.catalog_published = true;
         },
         .settings => {
             const path = try std.fmt.allocPrint(a, "{s}/config.toml", .{std.fs.path.dirname(self.layout).?});
@@ -746,4 +748,32 @@ test "native shortcut launch worker shows selected files, or the folder without 
         try t.expectEqual(expected.args.len, args.items.len);
         for (expected.args, args.items) |want, got| try t.expectEqualStrings(want, got);
     }
+}
+
+
+// The native worker's readiness does not infer completion from entry count.
+test "native catalog command publishes a successful isolated empty scan" {
+    const t = std.testing;
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const mem = arena.allocator();
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try tmp.dir.realPathFileAlloc(t.io, ".", mem);
+    const home = try std.fmt.allocPrintSentinel(mem, "HOME={s}", .{dir}, 0);
+    const data = try std.fmt.allocPrintSentinel(mem, "XDG_DATA_HOME={s}", .{dir}, 0);
+    const dirs = try std.fmt.allocPrintSentinel(mem, "XDG_DATA_DIRS={s}", .{dir}, 0);
+    var worker: Worker = .{
+        .io = t.io,
+        .environ = .{ .block = .{ .slice = &.{ home.ptr, data.ptr, dirs.ptr } } },
+        .child_env = .init(mem),
+        .dir = dir,
+        .layout = dir,
+        .theme_cfg = .{ .theme_name = "", .generation = 1, .base_dirs = &.{} },
+    };
+    defer worker.child_env.deinit();
+    defer worker.catalog_arena.deinit();
+    try t.expect(!worker.catalog_published and worker.catalog.len == 0);
+    try execute(&worker, .{ .kind = .catalog, .path = "" });
+    try t.expect(worker.catalog_published and worker.catalog.len == 0);
 }

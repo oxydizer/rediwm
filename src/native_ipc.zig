@@ -28,6 +28,16 @@ pub fn query(context: *anyopaque, a: A, request: p.Request) !p.Response {
         } } };
     }
     if (request == .get_widget_tree) return @import("native_widget_tree.zig").query(self.scene, &host.bar, a, request.get_widget_tree.panel);
+    if (request == .get_theme) {
+        // A display commit may temporarily replace preferences without
+        // applying its look. Do not combine stale visual tokens with new
+        // metadata; the ordinary saved-config replay finishes that handoff.
+        if (host.config_reload.look_stale) return error.Unavailable;
+        const theme = @import("ui").theme;
+        const dark = if (host.preferences) |*prefs| prefs.compositor.dark_mode else (@import("config").loader.CompositorConfig{}).dark_mode;
+        return @import("ipc/theme_snapshot.zig").capture(a, &theme.global, theme.resolvePath(host.env), dark);
+    }
+    if (request == .get_notifications) return @import("native_notification_ipc.zig").query(host, self.scene, a);
     if (request == .hit_test) return self.hitTest(a, request.hit_test);
     if (request == .get_window_debug) return self.windowDebug(a, request.get_window_debug.id);
     if (request == .get_shell_state) {
@@ -789,6 +799,15 @@ pub fn matches(context: *anyopaque, condition: p.WaitCondition) bool {
         const scope = wallpaperScope(host) orelse return false;
         return host.wallpaper_receipt.ready(scope);
     }
+    if (condition == .catalog_published or condition == .menu_opened or condition == .menu_closed) {
+        if (!@import("native_options").test_input or !@import("native_test_motion.zig").fixture(host)) return false;
+        const app = if (host.app) |*value| value else return false;
+        if (condition == .catalog_published) return app.catalog_published;
+        const menu = @import("native_menu_wait.zig");
+        const model = menu.current(&host.bar);
+        const visible = @import("native_shell.zig").menuViewVisible(scene);
+        return if (condition == .menu_opened) menu.opened(model, host.test_menu_painted, visible) else menu.closed(model, host.test_menu_painted, visible);
+    }
     if (condition == .control_center_opened) return settingsWindow(scene) != null;
     if (condition == .control_center_closed) return settingsWindow(scene) == null;
     if (condition == .window_focused and condition.window_focused.id == null)
@@ -895,4 +914,34 @@ test {
     _ = @import("native_shell_state.zig");
     _ = @import("native_test_motion.zig");
     _ = @import("native_test_screenshot.zig");
+}
+
+test "native read IPC theme reports the current applied tokens and refuses a partial look handoff" {
+    const t = std.testing;
+    const theme = @import("ui").theme;
+    const previous = theme.global;
+    defer theme.global = previous;
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const scene = try a.create(c.struct_server);
+    scene.* = std.mem.zeroes(c.struct_server);
+    const host = try a.create(Host);
+    host.* = .{ .io = t.io, .env = .empty, .socket = "fixture", .managed_seat = false, .server = scene };
+    host.preferences = .{ .arena = .init(a), .compositor = .{ .dark_mode = true } };
+    defer host.preferences.?.deinit();
+    // The native compositor actually renders these tokens; never substitute
+    // a raw saved theme or undo the application's currently applied palette.
+    theme.global.radius_lg = 7.25;
+    theme.global.accent = .{ 0.2, 0.3, 0.4, 0.5 };
+    const result = (try query(host, a, .get_theme)).ok.theme;
+    try t.expect(result.dark_mode and result.path == null);
+    for (result.tokens.entries) |entry| {
+        if (std.mem.eql(u8, entry.name, "radius_lg")) try t.expectEqual(@as(?f32, 7.25), entry.number);
+        if (std.mem.eql(u8, entry.name, "accent")) try t.expectEqual(theme.global.accent, entry.color.?);
+    }
+    host.config_reload.look_stale = true;
+    try t.expectError(error.Unavailable, query(host, a, .get_theme));
+    scene.locker = &scene.guard;
+    try t.expectError(error.SessionLocked, query(host, a, .get_theme));
 }

@@ -237,6 +237,34 @@ def run(outputs):
                     with Image.open(proof) as image:
                         assert image.size == (1280, 720)
                         assert image.convert("RGB").getpixel((640, 360)) == (42, 83, 129)
+                # Sample the already presented scanout, not the screenshot's
+                # encoder or the next scene. The fixture is software only;
+                # report that fact rather than forge a GPU readback receipt.
+                from desktop_zoom import wait_for
+                for head in heads:
+                    def presented_sample():
+                        try:
+                            return ipc.sample_pixels(640, 360, 2, 2, output=head["name"])
+                        except IPCError as error:
+                            if str(error) != "CaptureUnavailable":
+                                raise
+                            return False
+                    result = wait_for(presented_sample, "presented synthetic front was unavailable")
+                    # The wallpaper is constant across these four pixels.
+                    assert result and result["output"] == head["name"], result
+                    assert result["x"] == 640 and result["y"] == 360
+                    assert result["width"] == 2 and result["height"] == 2
+                    assert result["pixels"] == [0xff2a5381] * 4 and not result["gpu_readback"], result
+                for args, expected in (({"x": -1, "y": 0}, "InvalidCoordinates"),
+                                       ({"x": 1279, "y": 719, "width": 2}, "InvalidCoordinates"),
+                                       ({"x": 0, "y": 0, "output": "MISSING"}, "UnknownOutput")):
+                    try:
+                        ipc.action("sample_pixels", args)
+                    except IPCError as error:
+                        assert str(error) == expected, error
+                    else:
+                        raise AssertionError(f"sample accepted {args}")
+                print("PASS: private present-only software sampling, both output names and bounded crop")
                 # The scene query does not move the pointer or repaint.
                 for head in heads:
                     hit = ipc.hit_test(640, 360, output=head["name"])
