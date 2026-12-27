@@ -41,7 +41,624 @@ fi
 log() { printf '==> %s\n' "$*" >&2; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
+# A friendly reply to the internet. Never reach install or uninstall.
+for arg in "$@"; do
+    case "$arg" in
+        --ai-slop|--ai-slop=wide|--ai-slop=ascii)
+            [ "$#" -eq 1 ] || die "--ai-slop is a standalone command"
+            wide=no
+            if [ "$arg" = --ai-slop=wide ]; then
+                wide=yes
+            elif [ "$arg" = --ai-slop ]; then
+                width=${COLUMNS:-}
+                if [ -z "$width" ] && [ -t 1 ] && command -v tput >/dev/null 2>&1; then
+                    width=$(tput cols 2>/dev/null || true)
+                fi
+                case "$width" in ''|*[!0-9]*) width=0 ;; esac
+                case "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" in
+                    *UTF-8*|*utf-8*|*UTF8*|*utf8*)
+                        if [ "$width" -ge 104 ] 2>/dev/null; then wide=yes; fi ;;
+                esac
+            fi
+            if [ "$wide" = yes ]; then
+                cat <<'REDIWM_AI_SLOP_WIDE'
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⡠⠔⠒⠚⠉⠓⠒⠒⠤⠄⣀
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⡠⠔⠊⠁⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠉⠒⠢⣀
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⠔⠁⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⢣⡀
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢠⠃⠀⠀⠀⠀⠀⠀⢀⣀⡠⠤⠤⣖⢒⣉⣉⣉⡠⠤⠄⠀⠀⠀⢣
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣠⠃⠀⠀⣀⡠⠔⣂⡩⠥⠤⠔⠊⣉⣀⠤⠔⠒⠉⠙⠒⠀⠀⠀⠀⢸⡆
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⡿⠀⠒⠙⣿⠽⠟⠐⠒⠂⠈⠉⠁⠀⠀⢀⣀⣀⣀⣀⣀⣀⠀⠀⠀⠘⡃
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣀⣀⣀⣀⣀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣷⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠉⠀⠀⠀⠀⠀⠈⠁⠀⠀⠀⡇
+⠀⠀⠀⠀⠀⠀⢀⡠⠒⠈⠉⠀⠀⠀⠀⠀⠉⠁⠒⠤⣀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢸⠀⠀⢀⡤⠔⠒⠐⠒⠦⠀⠀⠀⠀⢀⣴⢂⣀⣤⡄⠀⠀⠀⠀⠀⠀⣗
+⠀⠀⠀⢀⡤⠒⠁⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⠑⠢⢄⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⡆⠀⠁⠀⣀⣤⣴⡗⣒⣧⠀⠀⡇⠘⢏⠽⠿⠗⠃⠀⠀⠀⠀⠀⠀⢸
+⠀⠀⣰⠋⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠑⢦⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢣⠀⠀⠀⠱⠾⠿⠧⠜⢹⠀⠀⣇⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢸⠆
+⣠⠟⠁⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠑⢄⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣄⣀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠘⡄⠀⠀⠀⠀⠀⠀⠀⠀⡇⠀⠈⡆⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢸⠆
+⠃⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠳⡄⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢳⣌⠑⠒⠒⠶⣄⡀⠀⠀⠀⠀⠀⠀⢧⠀⠀⠀⠀⠀⠀⠀⡴⠁⠀⠀⠈⢦⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣾⠁
+⠀⠈⠉⠉⠉⣉⡉⠍⣉⢉⣉⠉⠒⠒⠒⠒⠢⠄⠤⠄⠤⠠⠄⠤⠀⣀⡀⠀⠀⠘⢆⠀⠀⠀⠀⠀⠀⠀⠀+-----------+⠀⠀⠀⠀⠀⠀⠀⠀⠀⡿⠀⠀⠀⠀⠉⠉⠒⠢⠤⠤⢤⣼⡇⠀⠀⠀⠀⠀⠀⠣⣀⠤⠤⠤⠏⠀⠀⠀⠀⠀⠀⠀⠀⢀⣰⠛⣆
+⠀⢀⢤⣚⠽⠛⠒⠒⠠⠤⠄⢈⡑⠢⠤⠄⠤⠤⠤⠐⠒⢒⡐⠒⠒⠤⢈⠑⠄⠀⠈⣇⠀⠀⠀⠀⠀⠀⠀|  AI SLOP  |⠀⠀⠀⠀⠀⠀⠀⠀⡸⠁⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠱⣶⡀⠀⠀⠀⠀⡠⢀⣤⣄⠀⡄⢀⠀⠀⠀⠀⠀⣠⣞⣿⣾⡧⠘⠦⠄⣀
+⠀⠴⠉⢀⡠⠄⠄⣀⠀⠀⠀⠀⠈⠁⠀⠀⠀⠒⠂⠉⠁⠀⠀⠉⠉⠒⠢⡙⠀⠀⠀⠸⡆⠀⠀⠀⠀⠀⠀+-----------+⠀⠀⠀⠀⠀⠀⠀⠐⠗⠒⠒⠒⢤⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠙⢏⠀⠀⢀⡾⠁⣼⣧⣤⣷⣅⠈⢷⡀⣦⡀⣸⣿⣿⣿⠹⣇⠀⠀⠀⠀⠉⠓
+⠀⠀⠀⠁⠀⠀⠀⠀⠙⢆⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⡠⠔⠒⠒⠦⠀⠀⠀⠀⠀⡇⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠉⠳⣀⠀⠀⠀⠀⠀⠀⠀⠀⠈⢻⡂⣾⣇⢸⣿⣿⣿⣿⣿⣿⡆⠑⠻⣏⣷⡉⣿⡻⠛⠛
+⣀⡤⡴⠶⢦⣤⣄⣄⣀⣀⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣀⣀⣀⣀⠀⠉⠀⠀⠀⠀⢻⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠙⠦⡀⠀⠀⠀⠀⠀⠀⠉⢳⣿⣿⠀⢿⣿⣿⣿⠟⡽⠁⠀⠀⠉⢠⢿⡿⠁
+⠉⠀⢠⣔⣉⣁⣀⠈⠑⠢⡈⠉⠛⢄⠁⠈⠀⢉⠝⠋⠉⣉⠭⠝⠻⠯⡉⠛⠳⠶⡒⠤⣼⣧⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠐⢄⠀⠀⠀⠀⠀⠀⠉⠙⢾⣄⠈⠓⠒⠒⠈⠀⠀⠀⢀⣿⡿⠚⠁
+⠀⠀⠀⠹⣤⣿⣿⣿⠐⠢⣜⠆⠀⡜⣠⡖⠲⣼⡄⠀⣈⣼⣿⣿⡀⢢⡌⠀⠀⠀⠘⡄⣼⣿⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠑⣄⠀⠀⠀⠀⠀⠀⠘⢿⢴⣆⣀⠀⢀⡤⡄⣠⣟⣹⠛
+⠀⠀⠀⠠⣄⠁⠉⠉⣈⠝⠁⢀⠜⣡⠋⠀⠀⠹⡷⡌⢑⠚⠟⠛⠋⠉⣀⡀⠀⠀⢠⠗⡿⠟⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⠰⢄⠀⠀⠀⠀⠀⠈⠀⠈⢛⣾⠻⡗⠟⠻⠄
+⠑⠤⣀⣀⣀⡉⡉⢉⣀⣀⣤⡮⠐⡻⠀⠀⠀⠀⢡⣈⠢⣉⡀⠂⠉⠉⢀⣀⣤⢴⡎⠀⡇⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠳⡀
+⠉⠉⠉⠉⠉⠁⠉⠉⠀⠀⠀⠀⢀⠇⠀⠀⠀⠀⠸⡆⠈⠉⠉⠉⠉⠉⠉⠀⠀⠉⠀⢠⠇⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣇
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⡼⠀⠀⠀⠀⠀⠀⢧⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢸⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢸
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠐⢇⠀⠀⠀⠀⠀⣀⠜⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣸⡇⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⢣
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣉⠉⠒⠒⠊⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⣿⡇⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⢆
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⡴⠁⡀⣄⠀⢠⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣸⣿⣷⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠘⡄
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⠜⠋⠀⢘⣙⣃⣀⡼⢇⠀⡄⠀⠀⠀⠀⠀⠀⠀⠀⣤⣿⡟⠁⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢳
+⠀⠀⠀⠀⠀⠀⠀⠀⢠⡿⠀⢀⣞⣯⣤⣤⣀⡉⠲⡝⣿⡄⠀⠀⠀⠀⠀⠀⢚⣹⣿⠇⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢸
+⠀⠀⠀⠀⠀⠀⠀⢀⣾⠃⣠⣾⣿⣿⣿⣿⣿⣿⡀⢸⡇⣿⠀⠀⡀⢠⢰⡇⢸⣿⡏⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⡇
+⢠⠶⣄⠀⠀⠀⠀⢸⡉⠐⡏⠻⣿⣿⣿⣿⣿⣿⡧⡏⠉⠉⡇⠀⢳⠾⣆⣿⣿⣿⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢃
+⡟⠀⠼⠀⢠⠀⠀⣸⡇⠄⠱⡀⠙⣿⣿⣿⣿⡿⢘⠇⠀⢰⠛⣶⢛⢲⣿⣿⣿⠋⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢸
+⡄⡀⡄⣇⢨⠇⢤⠟⠁⢸⡀⢱⠀⠈⠛⠋⠁⠀⢨⠇⠀⣸⡌⠁⢹⠾⣥⡟⠃⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢸⠄
+⢤⣇⣧⠘⡎⠰⡘⠄⢆⠛⡇⠀⠣⣀⣀⣀⣠⠤⠊⢸⣼⢄⣧⣠⣿⡄⢩⡇⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢠⡇
+⡄⢉⡷⣄⠹⣄⢳⠀⢸⠀⣩⠱⡀⢠⠀⠀⡃⡆⢀⣸⣯⡈⣿⣿⠁⠱⢸⠁⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢰⠇
+⡇⠈⠙⠀⠓⢤⠾⣇⢸⠀⡇⢸⢱⡸⠄⣴⣷⣇⠀⣏⣹⣿⡟⠉⠂⢀⣸⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢸⠂
+⡇⠀⠀⠀⠀⠀⢹⡿⣼⡘⣿⠀⣿⡀⠜⡇⣸⣿⡆⣸⡟⠛⠃⠀⠀⡼⠘⡄⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢸
+⠇⠀⠀⠀⠀⠀⡸⠉⠋⠙⠻⣄⢘⣿⡌⣰⢿⣿⠏⠛⢹⡀⠀⠀⠀⡇⠀⢳⡄⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⡇
+REDIWM_AI_SLOP_WIDE
+            else
+                cat <<'REDIWM_AI_SLOP'
+       .-""""-.                             .-""""-.
+     .'  _  _  '.                         .'  _  _  '.
+    /   /o\/o\   \                       /   /o\/o\   \
+   |    \_/\_/    |                     |    \_/\_/    |
+   |      /\      |                     |      /\      |
+   |    .----.    |                     |    .----.    |
+    \  /      \  /                       \  /      \  /
+     '.\______\/.'                         '.\______\/.'
+       '------'                             '------'
+     ___/    \_________               _________/    \___
+    /                 \__          __/                 \
+   /  /|          _______> AI SLOP <_______          |\  \
+   \_/ |_________/                         \_________| \_/
+REDIWM_AI_SLOP
+            fi
+            exit 0
+            ;;
+    esac
+done
+
 if [ "$(id -u)" -eq 0 ]; then SUDO=""; else SUDO="sudo"; fi
+
+# The curl entry point is standalone, including uninstall: no downloads,
+# dependencies, builds, cache replacement, or session restart on this path.
+uninstall=no
+for arg in "$@"; do
+    [ "$arg" != --uninstall ] || uninstall=yes
+done
+if [ "$uninstall" = yes ]; then
+    mode=confirm
+    for arg in "$@"; do
+        case "$arg" in
+            --uninstall) ;;
+            --dry-run) [ "$mode" = confirm ] || die "conflicting uninstall options"; mode=dry-run ;;
+            --yes) [ "$mode" = confirm ] || die "conflicting uninstall options"; mode=yes ;;
+            *) die "usage: install.sh --uninstall [--dry-run | --yes]" ;;
+        esac
+    done
+    command -v python3 >/dev/null 2>&1 || die "python3 is required for uninstall; no packages were installed"
+    uninstall_code=$(cat <<'REDIWM_UNINSTALL_PY'
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+
+PREFIX = "/usr/local"
+ANCHOR = PREFIX + "/bin/rediwm"
+DM_UNIT = "/usr/lib/systemd/system/rediwm-dm.service"
+DM_CONFIGS = {
+    "/etc/rediwm/dm.conf", "/etc/pam.d/rediwm-greeter",
+    "/etc/pam.d/rediwm-dm", "/etc/pam.d/rediwm-dm-autologin",
+}
+DM_FILES = DM_CONFIGS | {DM_UNIT, "/usr/lib/sysusers.d/rediwm-dm.conf",
+                         "/usr/lib/tmpfiles.d/rediwm-dm.conf"}
+CURSORS = {
+    "phinger-cursors-dark", "phinger-cursors-dark-left",
+    "phinger-cursors-light", "phinger-cursors-light-left",
+    "phinger-cursors-neumorph-dark", "phinger-cursors-neumorph-light",
+    "phinger-cursors-neumorph-light-left", "phinger-neumorph-dark-left-inverted-hybrid",
+}
+FIXED = DM_FILES | {
+    PREFIX + "/share/mime/packages/rediwm-theme.xml",
+    PREFIX + "/share/xdg-desktop-portal/rediwm-portals.conf",
+    PREFIX + "/share/xdg-desktop-portal-wlr/config",
+    "/usr/share/xdg-desktop-portal/portals/rediwm.portal",
+    "/usr/share/polkit-1/actions/org.rediwm.accounts.policy",
+    "/usr/share/polkit-1/actions/org.rediwm.firewall.policy",
+    "/usr/share/wayland-sessions/rediwm-release-safe.desktop",
+    "/usr/share/wayland-sessions/rediwm-clint-experimental.desktop",
+}
+LIMIT = 16 * 1024 * 1024
+# Official v0.4.3 and v0.4.4 use the same installer (Git blob 6c13d686).
+# The second digest is this checkout's exact root installer. A legacy
+# user-owned cache must never be able to run arbitrary shell code, even in
+# the unprivileged dry-run. Update this pin with future root installer edits.
+INSTALLERS = {
+    "4a57159ea30753856443eb10580f6f0c553af4b559f0d2b78d4d6d810deeae7d",
+    "98fbbf655c6bb3d61384e50eb7ab1be3b62da17285bb9e22cd035d0a6d6ab289",
+}
+
+
+def fail(message):
+    raise RuntimeError(message)
+
+
+def allowed(path):
+    # Never accept directory entries or path expressions from the cache.
+    # No '..', empty components, glob characters or shell metacharacters.
+    if not isinstance(path, str) or len(path) > 4096 or not path.startswith("/"):
+        return False
+    if any(p in ("", ".", "..") or not re.fullmatch(r"[A-Za-z0-9_.+@ (),=-]+", p)
+           for p in path[1:].split("/")):
+        return False
+    if path in FIXED:
+        return True
+    for pattern in (
+        r"/usr/local/bin/rediwm(?:-[a-z0-9-]+)?",
+        r"/usr/local/share/applications/rediwm-[a-z0-9-]+\.(?:desktop|list)",
+        r"/usr/local/share/icons/hicolor/(?:[0-9]+x[0-9]+|scalable)/apps/redi(?:wm)?-[a-z0-9-]+\.(?:png|svg)",
+    ):
+        if re.fullmatch(pattern, path):
+            return True
+    trees = [PREFIX + "/lib/rediwm/", PREFIX + "/share/licenses/rediwm/"]
+    trees += [PREFIX + "/share/rediwm/" + d + "/" for d in
+              ("wallpapers", "shell-integration", "themes")]
+    trees += [PREFIX + "/share/icons/" + d + "/" for d in CURSORS]
+    return (any(path.startswith(tree) for tree in trees) or
+            re.fullmatch(r"/usr/share/plymouth/themes/rediwm-[a-z0-9-]+/.+", path) is not None)
+
+
+def signature(st):
+    return (st.st_dev, st.st_ino, st.st_mode, st.st_uid, st.st_gid, st.st_size,
+            st.st_mtime_ns, st.st_ctime_ns)
+
+
+def fingerprint(path):
+    before = path.lstat()
+    if stat.S_ISLNK(before.st_mode):
+        result = ["link", os.readlink(path)]
+    elif stat.S_ISREG(before.st_mode):
+        h = hashlib.sha256()
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as f:
+            if signature(os.fstat(f.fileno())) != signature(before):
+                fail("file changed during inspection: " + str(path))
+            for part in iter(lambda: f.read(1024 * 1024), b""):
+                h.update(part)
+        result = ["file", h.hexdigest()]
+    else:
+        fail("not a regular file or link: " + str(path))
+    if signature(path.lstat()) != signature(before):
+        fail("file changed during inspection: " + str(path))
+    return result
+
+
+def trusted_path(root, relative, uid=0):
+    # All ancestors must be real, trusted directories. No symlink traversal
+    # (including merged-/usr aliases), no user-writable parent components.
+    current = root
+    parts = relative[1:].split("/")
+    for part in parts:
+        st = current.lstat()
+        if not stat.S_ISDIR(st.st_mode) or st.st_uid != uid or st.st_mode & 0o022:
+            fail("unsafe or writable directory: " + str(current))
+        current = current / part
+    return current
+
+
+def existing(root, relative, uid):
+    try:
+        path = trusted_path(root, relative, uid)
+        st = path.lstat()
+    except FileNotFoundError:
+        return None
+    if st.st_uid != uid or (not stat.S_ISLNK(st.st_mode) and st.st_mode & 0o022):
+        fail("untrusted installed file: " + relative)
+    return path
+
+
+def check_manifest(entries):
+    if not isinstance(entries, dict) or not entries or len(entries) > 50000:
+        fail("invalid staged inventory")
+    for name, record in entries.items():
+        if (not allowed(name) or not isinstance(record, list) or len(record) != 2
+                or record[0] not in ("file", "link") or not isinstance(record[1], str)
+                or (record[0] == "file" and not re.fullmatch(r"[0-9a-f]{64}", record[1]))
+                or (record[0] == "link" and not 0 < len(record[1]) <= 4096)):
+            fail("unsafe staged entry: " + str(name))
+    if ANCHOR not in entries or entries[ANCHOR][0] != "file":
+        fail("missing staged compositor")
+    return entries
+
+
+def inventory(root):
+    result = {}
+    for directory, dirs, files in os.walk(root, followlinks=False):
+        for name in list(dirs):
+            if (Path(directory) / name).is_symlink():
+                dirs.remove(name)
+                files.append(name)
+        for name in files:
+            path = Path(directory) / name
+            relative = "/" + str(path.relative_to(root))
+            result[relative] = fingerprint(path)
+    return check_manifest(result)
+
+
+def command(argv):
+    env = {"PATH": "/usr/bin:/bin", "LC_ALL": "C"}
+    return subprocess.run(argv, text=True, capture_output=True, env=env, check=False)
+
+
+def arch_db_stamp():
+    local = trusted_path(Path("/"), "/var/lib/pacman/local/placeholder").parent
+    st = local.lstat()
+    if (local.parent / "db.lck").exists() or (local.parent / "db.lck").is_symlink():
+        fail("a package transaction is running; wait and retry")
+    return signature(st)
+
+
+def owners():
+    info = {}
+    for line in Path("/etc/os-release").read_text().splitlines():
+        if "=" in line:
+            key, value = line.split("=", 1)
+            info[key] = value.strip('"')
+    families = set((info.get("ID", "") + " " + info.get("ID_LIKE", "")).split())
+    if families & {"arch", "artix", "cachyos"}:
+        # One complete read of the local package database, not thousands of
+        # separate pacman invocations for the bundled cursor aliases.
+        dbpath = command(["/usr/bin/pacman-conf", "DBPath"])
+        if dbpath.returncode != 0 or dbpath.stderr or dbpath.stdout.strip().rstrip("/") != "/var/lib/pacman":
+            fail("nonstandard pacman database path cannot safely be audited")
+        paths = set()
+        stamp = None
+        def refresh():
+            nonlocal stamp
+            before = arch_db_stamp()
+            if stamp is not None and before != stamp:
+                fail("pacman database changed; restart uninstall")
+            result = command(["/usr/bin/pacman", "-Qlq"])
+            lines = result.stdout.splitlines()
+            if result.returncode != 0 or result.stderr or not lines or any(not p.startswith("/") for p in lines):
+                fail("cannot read the package ownership database")
+            if arch_db_stamp() != before:
+                fail("pacman database changed during ownership check")
+            stamp = before
+            paths.clear()
+            paths.update(p.rstrip("/") for p in lines)
+        refresh()
+        def arch_owned(path):
+            if arch_db_stamp() != stamp:
+                fail("pacman database changed; restart uninstall")
+            return path in paths or (path.startswith("/usr/lib/") and path[4:] in paths)
+        arch_owned.refresh = refresh
+        return arch_owned
+    elif families & {"debian", "ubuntu"}:
+        probe = ["/usr/bin/dpkg-query", "-W", "-f=${binary:Package}\n"]
+        query = ["/usr/bin/dpkg-query", "-S", "--"]
+        missing = "no path found matching pattern"
+    elif families & {"fedora", "rhel", "suse", "opensuse", "opensuse-tumbleweed", "opensuse-leap"}:
+        probe = ["/usr/bin/rpm", "-qa"]
+        query = ["/usr/bin/rpm", "-qf", "--"]
+        missing = "is not owned by any package"
+    else:
+        fail("cannot safely establish package ownership on this distribution")
+    db = command(probe)
+    if db.returncode != 0 or not db.stdout.strip() or db.stderr:
+        fail("cannot read the package ownership database")
+    def owned(path):
+        paths = [path]
+        # dpkg can record /lib rather than /usr/lib on merged-/usr systems.
+        if query[0].endswith("dpkg-query") and path.startswith("/usr/lib/"):
+            paths.append(path[4:])
+        for candidate in paths:
+            reply = command(query + [candidate])
+            if reply.returncode == 0:
+                return True
+            if reply.returncode != 1 or missing not in reply.stdout + reply.stderr:
+                fail("ambiguous package ownership: " + candidate)
+        return False
+    return owned
+
+
+def inactive():
+    alias = Path("/etc/systemd/system/display-manager.service")
+    if alias.is_symlink() and Path(os.readlink(alias)).name == "rediwm-dm.service":
+        fail("rediwm-dm is selected; stop/disable it from a TTY and select your replacement display manager first")
+    if Path("/run/systemd/system").is_dir():
+        active = command(["/usr/bin/systemctl", "is-active", "rediwm-dm.service"])
+        enabled = command(["/usr/bin/systemctl", "is-enabled", "rediwm-dm.service"])
+        absent = (enabled.returncode != 0 and "No such file or directory" in enabled.stderr
+                  and not enabled.stdout.strip())
+        if (active.stdout.strip() not in ("inactive", "failed", "unknown")
+                or (enabled.stdout.strip() not in ("disabled", "static", "masked", "not-found") and not absent)):
+            fail("rediwm-dm is active, enabled or its state is unknown; stop/disable it from a TTY first")
+    running = command(["/usr/bin/pgrep", "-x", "rediwm|rediwm-dm|rediwm-native-d"])
+    if running.returncode != 1:
+        fail("close RediWM and its display manager before uninstalling; run this from a TTY or another desktop")
+
+
+def plan(root, entries, owned, uid=0):
+    check_manifest(entries)
+    anchor = None if owned(ANCHOR) else existing(root, ANCHOR, uid)
+    if anchor is None or fingerprint(anchor) != entries[ANCHOR]:
+        fail("installed /usr/local/bin/rediwm is missing, package-owned or does not match the exact cache")
+    unit = existing(root, DM_UNIT, uid) if DM_UNIT in entries and not owned(DM_UNIT) else None
+    dm_proven = unit is not None and fingerprint(unit) == entries[DM_UNIT]
+    remove, skip = {}, {}
+    for name, record in sorted(entries.items()):
+        if owned(name):
+            skip[name] = "package-owned"
+            continue
+        path = existing(root, name, uid)
+        if path is None:
+            continue
+        if name in DM_FILES and not dm_proven:
+            skip[name] = "no matching manually installed DM unit"
+            continue
+        actual = fingerprint(path)
+        if actual != record and name not in DM_CONFIGS:
+            skip[name] = "differs from cache"
+            continue
+        if name in DM_CONFIGS and actual[0] != "file":
+            skip[name] = "DM config is not a regular file"
+            continue
+        remove[name] = actual
+    return remove, skip
+
+
+def copy_leaf(src, dst):
+    st = src.lstat()
+    dst.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if stat.S_ISLNK(st.st_mode):
+        dst.symlink_to(os.readlink(src))
+        os.lchown(dst, st.st_uid, st.st_gid)
+        shutil.copystat(src, dst, follow_symlinks=False)
+    elif stat.S_ISREG(st.st_mode):
+        # O_EXCL also prevents rollback from overwriting a newly installed file.
+        # Keep newly created private config private until its metadata is copied.
+        with os.fdopen(os.open(src, os.O_RDONLY | os.O_NOFOLLOW), "rb") as f, \
+                os.fdopen(os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), "wb") as out:
+            shutil.copyfileobj(f, out)
+            out.flush()
+            os.fchown(out.fileno(), st.st_uid, st.st_gid)
+            shutil.copystat(src, dst, follow_symlinks=False)
+            os.fsync(out.fileno())
+    else:
+        fail("refusing special file: " + str(src))
+
+
+def sync_dir(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def apply(root, backup, remove, owned, uid=0, unlink=lambda path: path.unlink(), ready=lambda: None):
+    # Backup everyone before unlinking anyone. Keep the recovery tree even
+    # after interrupted removal or rollback failure.
+    backed = {}
+    removed = []
+    for name, record in remove.items():
+        src = existing(root, name, uid)
+        if src is None or owned(name) or fingerprint(src) != record:
+            fail("installation changed before backup: " + name)
+        dst = backup / name[1:]
+        copy_leaf(src, dst)
+        if fingerprint(dst) != record or fingerprint(src) != record:
+            fail("backup verification failed: " + name)
+        # Unlinking one cursor alias changes ctime on its other hardlinks.
+        # The rest of the identity and content must still match.
+        backed[name] = signature(src.lstat())[:-1]
+    with (backup / "inventory.json").open("x") as manifest:
+        manifest.write(json.dumps(remove, indent=2) + "\n")
+        manifest.flush()
+        os.fsync(manifest.fileno())
+    for directory, _, _ in os.walk(backup, topdown=False, followlinks=False):
+        sync_dir(directory)
+    sync_dir(backup.parent)
+    ready()
+    try:
+        # The anchor is last: an interrupted job retains its exact-cache
+        # identity for recovery for as long as possible.
+        for name in sorted(remove, key=lambda value: value == ANCHOR):
+            record = remove[name]
+            src = existing(root, name, uid)
+            if (src is None or owned(name) or signature(src.lstat())[:-1] != backed[name]
+                    or fingerprint(src) != record):
+                fail("installation changed before removal: " + name)
+            # Record intent first: even a signal just after unlink is reversible.
+            removed.append(name)
+            unlink(src)
+            print("Removed (backed up): " + name, flush=True)
+    except BaseException:
+        for name in reversed(removed):
+            try:
+                dst = trusted_path(root, name, uid)
+                if dst.exists() or dst.is_symlink():
+                    if signature(dst.lstat())[:-1] == backed[name] and fingerprint(dst) == remove[name]:
+                        continue  # unlink failed before touching this leaf
+                    fail("a replacement appeared at " + name)
+                copy_leaf(backup / name[1:], dst)
+                print("Restored: " + name, file=sys.stderr)
+            except Exception as error:
+                print("Restore failed: " + str(error), file=sys.stderr)
+        raise
+
+
+def read_cache():
+    requested = os.environ.get("REDIWM_UNINSTALL_CACHE")
+    base = Path.home() / ".local/share/rediwm"
+    caches = [Path(requested)] if requested else [
+        Path(os.environ.get("REDIWM_RELEASE_DIR", str(base / "release"))),
+        Path(os.environ.get("REDIWM_SRC_DIR", str(base / "src")))]
+    if os.environ.get("REDIWM_INSTALL_PREFIX", PREFIX).rstrip("/") != PREFIX:
+        fail("only the legacy /usr/local prefix is supported")
+    anchor = existing(Path("/"), ANCHOR, 0)
+    if anchor is None:
+        fail("no manual /usr/local/bin/rediwm installation")
+    actual = fingerprint(anchor)
+    choices = []
+    for repo in caches:
+        release = repo / "zig-out/release-safe"
+        if (release / "install-prefix").is_file() and (release / "bin/rediwm").is_file():
+            if ((release / "install-prefix").read_text().strip() == PREFIX
+                    and fingerprint(release / "bin/rediwm") == actual):
+                choices.append((repo.resolve(), release.resolve()))
+    if len(set(choices)) != 1:
+        fail("no unique matching cached /usr/local build; set REDIWM_UNINSTALL_CACHE to the exact cache directory")
+    repo, release = choices[0]
+    if not (repo / "scripts/install-session-root.sh").is_file() or not (release / "programs").is_file():
+        fail("exact cached installer or program inventory is missing")
+    return stage_cache(repo, release)
+
+
+def validate_cache_tree(path):
+    # The trusted staging script copies directories then normalizes modes.
+    # A symlink *directory* could redirect that chmod outside DESTDIR.
+    # Permit only relative leaf links whose resolved target remains inside
+    # this tree (cursor and library aliases); no arbitrary cache traversal.
+    root = path.resolve()
+    if root != path or not path.is_dir():
+        fail("unsafe cached directory: " + str(path))
+    for directory, dirs, files in os.walk(path, followlinks=False):
+        for name in dirs:
+            child = Path(directory) / name
+            if child.is_symlink():
+                fail("unsafe cached directory link: " + str(child))
+        for name in files:
+            child = Path(directory) / name
+            if child.is_symlink():
+                target = Path(os.readlink(child))
+                if target.is_absolute() or not child.resolve().is_relative_to(root):
+                    fail("unsafe cached file link: " + str(child))
+            elif not child.is_file():
+                fail("unsafe cached special file: " + str(child))
+
+
+def stage_cache(repo, release):
+    if os.geteuid() == 0:
+        fail("never run the cached installer as root")
+    if repo.resolve() != repo or release != repo / "zig-out/release-safe" or release.resolve() != release:
+        fail("unsafe cached build path")
+    if (repo / "scripts").is_symlink() or (repo / "scripts/install-session-root.sh").is_symlink():
+        fail("unsafe cached installer path")
+    # Hash the exact bytes we will execute, then feed those same bytes to sh.
+    # Do not check a mutable file and subsequently execute its pathname.
+    with (repo / "scripts/install-session-root.sh").open("rb") as f:
+        installer = f.read(256 * 1024 + 1)
+    if len(installer) > 256 * 1024 or hashlib.sha256(installer).hexdigest() not in INSTALLERS:
+        fail("unknown or modified cached root installer; refusing to execute it")
+    validate_cache_tree(release)
+    validate_cache_tree(repo / "data")
+    with tempfile.TemporaryDirectory(prefix="rediwm-uninstall-stage-") as temp:
+        stage = Path(temp)
+        env = {"PATH": "/usr/bin:/bin", "HOME": str(Path.home()), "LC_ALL": "C",
+               "DESTDIR": str(stage), "REDIWM_PAM_PROFILE":
+                   "arch" if Path("/etc/pam.d/system-local-login").is_file() else "debian"}
+        # The cache is the login user's data. Never execute it as root.
+        subprocess.run(["/bin/sh", "-s", "--", str(repo), str(release), "yes"],
+                       input=installer, check=True, env=env)
+        return inventory(stage)
+
+
+def report(remove, skip, entries):
+    for name, record in remove.items():
+        reason = " (modified DM config; backup retained)" if record != entries[name] else ""
+        print("Remove: " + name + reason)
+    for name, reason in skip.items():
+        print("Keep: " + name + " (" + reason + ")")
+    print(f"{len(remove)} files/links to back up and remove, {len(skip)} kept.")
+
+
+def main():
+    root = Path("/")
+    if sys.argv[1:] == ["--apply"]:
+        if os.geteuid() != 0:
+            fail("root required for the apply phase")
+        data = sys.stdin.buffer.read(LIMIT + 1)
+        if len(data) > LIMIT:
+            fail("inventory too large")
+        request = json.loads(data)
+        entries = check_manifest(request["entries"])
+        inactive()
+        owned = owners()
+        remove, skip = plan(root, entries, owned)
+        if remove != request["remove"] or skip != request["skip"]:
+            fail("installation changed since confirmation; run dry-run and confirm again")
+        parent = trusted_path(root, "/var/lib/backup-placeholder").parent
+        st = parent.lstat()
+        if not stat.S_ISDIR(st.st_mode) or st.st_uid != 0 or st.st_mode & 0o022:
+            fail("unsafe backup parent")
+        backup = Path(tempfile.mkdtemp(prefix="rediwm-uninstall-backup-", dir=parent))
+        print("Recovery copy: " + str(backup), flush=True)
+        def recheck():
+            inactive()
+            if hasattr(owned, "refresh"):
+                owned.refresh()
+        apply(root, backup, remove, owned, ready=recheck)
+        print("Removed the confirmed paths. Kept paths are unchanged. Backup: " + str(backup))
+        return
+    if os.geteuid() == 0:
+        fail("run uninstall as the login user, not sudo or root")
+    code, mode = sys.argv[1:]
+    if mode == "dry-run":
+        try:
+            inactive()
+        except RuntimeError as error:
+            print("Apply would refuse: " + str(error), file=sys.stderr)
+    else:
+        inactive()
+    owned = owners()
+    if owned(ANCHOR):
+        fail("the /usr/local compositor is package-owned; use that package manager instead")
+    entries = read_cache()
+    remove, skip = plan(root, entries, owned)
+    report(remove, skip, entries)
+    if mode == "dry-run":
+        print("Dry run: nothing removed or backed up.")
+        return
+    if mode != "yes":
+        try:
+            with open("/dev/tty", "r+") as tty:
+                tty.write("Back up and remove these exact files? Type yes: ")
+                tty.flush()
+                if tty.readline().strip() != "yes":
+                    fail("uninstall cancelled")
+        except OSError:
+            fail("confirmation requires a TTY, or explicitly pass --yes")
+    data = json.dumps({"entries": entries, "remove": remove, "skip": skip}).encode()
+    if len(data) > LIMIT:
+        fail("inventory too large")
+    subprocess.run(["/usr/bin/sudo", "--", "/usr/bin/python3", "-I", "-c", code, "--apply"],
+                   input=data, check=True)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
+        print("uninstall error: " + str(error), file=sys.stderr)
+        sys.exit(1)
+REDIWM_UNINSTALL_PY
+)
+    exec python3 -I -c "$uninstall_code" "$uninstall_code" "$mode"
+fi
+for arg in "$@"; do
+    case "$arg" in --dry-run|--yes) die "$arg requires --uninstall" ;; esac
+done
 
 # Our own flags are consumed here; everything else goes to install-session.sh.
 BUILD=no
