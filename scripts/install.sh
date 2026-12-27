@@ -41,6 +41,29 @@ fi
 log() { printf '==> %s\n' "$*" >&2; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
+# A friendly reply to the internet. Never reach install or uninstall.
+for arg in "$@"; do
+    if [ "$arg" = --ai-slop ]; then
+        [ "$#" -eq 1 ] || die "--ai-slop is a standalone command"
+        cat <<'REDIWM_AI_SLOP'
+       .-""""-.                             .-""""-.
+     .'  _  _  '.                         .'  _  _  '.
+    /   /o\/o\   \                       /   /o\/o\   \
+   |    \_/\_/    |                     |    \_/\_/    |
+   |      /\      |                     |      /\      |
+   |    .----.    |                     |    .----.    |
+    \  /      \  /                       \  /      \  /
+     '.\______\/.'                         '.\______\/.'
+       '------'                             '------'
+     ___/    \_________               _________/    \___
+    /                 \__          __/                 \
+   /  /|          _______> AI SLOP <_______          |\  \
+   \_/ |_________/                         \_________| \_/
+REDIWM_AI_SLOP
+        exit 0
+    fi
+done
+
 if [ "$(id -u)" -eq 0 ]; then SUDO=""; else SUDO="sudo"; fi
 
 # The curl entry point is standalone, including uninstall: no downloads,

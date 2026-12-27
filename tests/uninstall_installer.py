@@ -314,6 +314,25 @@ class Uninstall(unittest.TestCase):
         link.symlink_to("inside")
         un.validate_cache_tree(tree)
 
+    def test_ai_slop_is_standalone_and_side_effect_free(self):
+        # Only cat is available. Even id, sudo, network and dependency tools
+        # are absent; the Easter egg must exit before ordinary dispatch.
+        bin_dir = Path(self.temp.name) / "meme-bin"
+        bin_dir.mkdir()
+        (bin_dir / "cat").symlink_to("/bin/cat")
+        env = dict(os.environ, PATH=str(bin_dir))
+        result = subprocess.run(["/bin/sh", str(SCRIPT), "--ai-slop"],
+                                env=env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("> AI SLOP <", result.stdout)
+        self.assertEqual(result.stderr, "")
+        for flags in (["--uninstall", "--ai-slop"], ["--ai-slop", "--build"]):
+            mixed = subprocess.run(["/bin/sh", str(SCRIPT), *flags],
+                                   env=env, capture_output=True, text=True)
+            self.assertNotEqual(mixed.returncode, 0)
+            self.assertIn("standalone command", mixed.stderr)
+            self.assertNotIn("AI SLOP", mixed.stdout)
+
     def test_python_missing_refuses_before_install(self):
         bin_dir = Path(self.temp.name) / "missing-python"
         bin_dir.mkdir()
