@@ -719,6 +719,10 @@ export fn direct_input_cursor(handle: ?*c.struct_direct_input, head: *const c.st
         position.x <= -position.width or position.y <= -position.height) return .{};
     result.stamp.position = position;
     result.source = .{ .width = width, .height = height };
+    const trace = @import("native_cursor_trace.zig");
+    if (window == null and trace.active()) trace.record("image_sample", "source={s} revision={d} logical_size={d}x{d} physical_size={d}x{d} hotspot={d},{d}", .{
+        if (cursor.image != null) "client" else "fallback", result.stamp.revision, width, height, position.width, position.height, x, y,
+    });
     return result;
 }
 

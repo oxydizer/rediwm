@@ -189,12 +189,13 @@ fn selectPressed(seat: *Seat) ?*Surface {
 
 pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32, code: u32, state: u32) void {
     const seat = from(data);
+    const pressed = state == c.WL_POINTER_BUTTON_STATE_PRESSED;
+    if (seat.cursor.local) @import("native_cursor_trace.zig").button(code, pressed, seat.cursor.revision, seat.cursor.image != null, seat.cursor.hidden, seat.cursor.x, seat.cursor.y);
     c.idle_activity(seat);
     interruptTouch(seat, pointer);
     // An IME role may retire between pointer motion and the next button.
     // Drop its stale hit before accepting a new press or any held release.
     if (seat.hover != null and seat.hover.*.root != null and seat.hover.*.root.*.ime_role and !seat.hover.*.root.*.ime_visible) focus.sync(seat);
-    const pressed = state == c.WL_POINTER_BUTTON_STATE_PRESSED;
     if (pressed) windows.clearMenuSerial(seat);
     // Ownership survives Escape, unmap and lock, even if the grab no
     // longer has a target. Ending the grab may synchronously repick a
