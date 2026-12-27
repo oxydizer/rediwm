@@ -866,6 +866,82 @@ export fn direct_input_test_key(handle: ?*c.struct_direct_input, caller: u64, co
     return 0;
 }
 
+
+// One named key or a bounded ASCII text sequence. All symbol lookups and
+// lease conflicts are checked before the first event. Every transition
+// still goes through testKey, including temporary Shift and its release.
+fn testTyping(input: *Input, caller: u64, bytes: []const u8, text_mode: bool) !void {
+    const keys = @import("native_test_typing.zig");
+    const seat = input.seat;
+    const server: *Server = seat.server;
+    const state = input.state orelse return error.Unavailable;
+    if (server.failed != 0 or server.capture_suspended or server.locker != null or server.publish == null or
+        server.head_count == 0 or !seat.active or input.keyboards == 0) return error.Unavailable;
+    if (input.held.any() or input.test_dispatching or input.test_button != null or
+        (input.test_keys.owner != null and input.test_keys.owner != caller)) return error.Busy;
+    if (text_mode) {
+        if (bytes.len > keys.max_text or !std.unicode.utf8ValidateSlice(bytes)) return error.InvalidText;
+        // Text is not a shortcut. Never borrow a held chord or sticky
+        // depressed/latched modifiers from another request.
+        if (input.test_keys.owner != null or c.xkb_state_serialize_mods(state, c.XKB_STATE_MODS_DEPRESSED) != 0 or
+            c.xkb_state_serialize_mods(state, c.XKB_STATE_MODS_LATCHED) != 0) return error.Busy;
+    }
+    const map = c.xkb_state_get_keymap(state) orelse return error.Unavailable;
+    _ = c.xkb_keymap_ref(map);
+    defer c.xkb_keymap_unref(map);
+    const group = c.xkb_state_serialize_layout(state, c.XKB_STATE_LAYOUT_EFFECTIVE);
+    const may_shift = !input.test_keys.keys.isSet(keys.shift_code) and !input.test_keys.keys.isSet(54);
+    const strokes = try alloc.alloc(keys.Stroke, if (text_mode) bytes.len else 1);
+    defer alloc.free(strokes);
+    if (text_mode) {
+        var cache: [128]?keys.Stroke = @splat(null);
+        for (bytes, strokes) |byte, *stroke| {
+            if (byte >= cache.len) return error.UnsupportedCharacter;
+            if (cache[byte] == null) cache[byte] = keys.textByte(c, state, byte) orelse return error.UnsupportedCharacter;
+            stroke.* = cache[byte].?;
+        }
+    } else {
+        strokes[0] = keys.resolve(c, state, keys.named(c, bytes), may_shift) orelse return error.UnknownKey;
+    }
+    var lease = input.test_keys;
+    for (strokes) |stroke| {
+        if (stroke.shift) try lease.transition(caller, keys.shift_code, true);
+        try lease.transition(caller, stroke.code, true);
+        try lease.transition(caller, stroke.code, false);
+        if (stroke.shift) try lease.transition(caller, keys.shift_code, false);
+    }
+    const epoch = server.capture_epoch;
+    const focus = seat.focus;
+    // Once dispatch starts any failure must retire this caller's lease.
+    // Existing testKey handles lock and VT reset without forwarding releases.
+    errdefer input.cancelTestKeys(caller, server.locker != null or server.capture_suspended);
+    for (strokes) |stroke| {
+        const current = input.state orelse return error.Unavailable;
+        if (c.xkb_state_get_keymap(current) != map or c.xkb_state_serialize_layout(current, c.XKB_STATE_LAYOUT_EFFECTIVE) != group or
+            server.capture_epoch != epoch or (text_mode and seat.focus != focus)) return error.Unavailable;
+        if (stroke.shift) try input.testKey(caller, keys.shift_code, true);
+        try input.testKey(caller, stroke.code, true);
+        try input.testKey(caller, stroke.code, false);
+        if (stroke.shift) try input.testKey(caller, keys.shift_code, false);
+    }
+}
+
+export fn direct_input_test_typing(handle: ?*c.struct_direct_input, caller: u64, bytes: [*c]const u8, len: usize, text_mode: bool) c_int {
+    const input: *Input = @ptrCast(@alignCast(handle orelse return -1));
+    if (bytes == null and len != 0) return -1;
+    const value = if (len == 0) "" else bytes[0..len];
+    testTyping(input, caller, value, text_mode) catch |err| return switch (err) {
+        error.UnknownKey => -2,
+        error.Busy => -3,
+        error.KeyAlreadyHeld => -4,
+        error.KeyNotHeld => -5,
+        error.UnsupportedCharacter => -6,
+        error.InvalidText => -7,
+        else => -1,
+    };
+    return 0;
+}
+
 export fn direct_input_test_key_close(handle: ?*c.struct_direct_input, caller: u64) void {
     const input: *Input = @ptrCast(@alignCast(handle orelse return));
     input.cancelTestKeys(caller, input.seat.server.*.locker != null or input.seat.server.*.capture_suspended);

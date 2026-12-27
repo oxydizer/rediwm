@@ -33,6 +33,22 @@ pub fn dispatch(context: *anyopaque, caller: u64, allocator: std.mem.Allocator, 
     _ = try @import("native_ipc.zig").epoch(host);
     const scene: *Server = @ptrCast(@alignCast(host.server));
     const seat = scene.seat orelse return error.Unavailable;
+    if (action == .key_press or action == .type_text) {
+        if (!@import("native_options").test_input) return error.Unsupported;
+        const text_mode = action == .type_text;
+        const bytes = if (text_mode) action.type_text.text else action.key_press.key;
+        const input: *c.struct_direct_input = @ptrCast(scene.direct_input_owner orelse return error.Unavailable);
+        return switch (c.direct_input_test_typing(input, caller, bytes.ptr, bytes.len, text_mode)) {
+            0 => .{ .ok = .handled },
+            -2 => .{ .err = try std.fmt.allocPrint(allocator, "UnknownKey: {s}", .{bytes}) },
+            -3 => error.Busy,
+            -4 => error.KeyAlreadyHeld,
+            -5 => error.KeyNotHeld,
+            -6 => .{ .err = "UnsupportedCharacter" },
+            -7 => .{ .err = "InvalidRequest: invalid UTF-8 or oversized text" },
+            else => error.Unavailable,
+        };
+    }
     if (action == .close_window) {
         const id = action.close_window.id;
         const target = @import("native_window.zig").closeTarget(scene, id) catch |err| return switch (err) {

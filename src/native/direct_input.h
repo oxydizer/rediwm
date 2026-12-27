@@ -11,6 +11,7 @@ void direct_input_relocated(struct direct_input *);
 int direct_input_test_warp(struct direct_input *, uint64_t caller, double x, double y);
 // Zero = handled; negative result enumerates a refused private key transition.
 int direct_input_test_key(struct direct_input *, uint64_t caller, uint32_t code, bool pressed);
+int direct_input_test_typing(struct direct_input *, uint64_t caller, const uint8_t *bytes, size_t len, bool text_mode);
 int direct_input_test_click(struct direct_input *, uint64_t caller, uint32_t code);
 int direct_input_test_button(struct direct_input *, uint64_t caller, uint32_t code, bool pressed);
 void direct_input_test_button_close(struct direct_input *, uint64_t caller);
