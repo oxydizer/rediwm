@@ -87,10 +87,10 @@ test "outputs fields parse through the rule table" {
     try std.testing.expectEqual(.auto, cfg.outputs[1].scroll_direction);
 
     inline for (.{
-        "width = 0",        "height = -1",        "refresh_mhz = 1.5", "x = 1.5",
-        "scale = 0.9",      "scale = 3.1",        "scale = \"nan\"",   "scale = auto",
-        "transform = 45",   "transform = \"45\"", "enabled = 1",       "name = DP-1",
-        "unknown_key = 1",  "hdr = true",         "hdr = \"auto\"",    "sdr_white = 79",
+        "width = 0",        "height = -1",                     "refresh_mhz = 1.5", "x = 1.5",
+        "scale = 0.9",      "scale = 3.1",                     "scale = \"nan\"",   "scale = auto",
+        "transform = 45",   "transform = \"45\"",              "enabled = 1",       "name = DP-1",
+        "unknown_key = 1",  "hdr = true",                      "hdr = \"auto\"",    "sdr_white = 79",
         "sdr_white = 1001", "scroll_direction = \"diagonal\"",
     }) |line| {
         try std.testing.expectError(error.InvalidConfig, parse(a, "[[outputs]]\n" ++ line ++ "\n", "err"));
@@ -387,7 +387,7 @@ test "workspace preset is independent, overrides include noop, and mode preserve
     try std.testing.expectEqual(Action.toggle_emoji, cfg.lookupKeybind(emoji.modifiers, emoji.sym).?);
     try std.testing.expectEqual(Action.toggle_clipboard, cfg.lookupKeybind(v.modifiers, v.sym).?);
     try std.testing.expectEqualStrings("custom-canvas", cfg.lookupKeybind(q.modifiers, q.sym).?.spawn);
-    try std.testing.expectEqual(@as(?Action, null), cfg.lookupKeybind(two.modifiers, two.sym));
+    try std.testing.expectEqual(@as(u8, 1), cfg.lookupKeybind(two.modifiers, two.sym).?.set_depth);
 }
 
 test "emoji default follows both desktop modes and explicit noop wins" {
@@ -414,7 +414,6 @@ test "no base preserves legacy themes and embedded base layers config overrides"
     try std.testing.expectEqual(@as(f32, 14), based.theme.font_size);
     try std.testing.expect(themeEql(based.theme_defaults, based.theme_pack.?.tokens));
     try std.testing.expectEqual(based.theme_defaults.accent, based.theme.accent);
-
 }
 
 test "an installed pack's layout yields to the user's compositor settings" {
@@ -547,7 +546,6 @@ test "optional ribbon presets default off, parse and reject invalid settings" {
         "[effects.presets.a]\n[effects.presets.a]\n",
     }) |bad| try std.testing.expectError(error.InvalidConfig, parse(a, bad, "test"));
 }
-
 
 test "storage automount is opt-in independently of desktop visibility" {
     var defaults = try parse(std.testing.allocator, "", "storage_defaults");
