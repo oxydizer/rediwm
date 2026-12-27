@@ -341,7 +341,10 @@ pub const Host = struct {
         // not take ownership of the desktop-wide name.
         if (self.bar.sections.shown(.notifications)) self.notifications.connect(self.loop, self.env, external_daemon) catch |err|
             std.log.warn("native notification service unavailable: {t}", .{err});
-        if (self.preferences) |*prefs| self.battery_warning.threshold = prefs.power.low_battery_percent;
+        if (self.preferences) |*prefs| {
+            self.battery_warning.threshold = prefs.power.low_battery_percent;
+            self.battery.wanted_limit = .init(prefs.power.chargeLimit());
+        }
         self.battery.start(self.io, self.loop, self.managed_seat, .{ .context = self, .changed = batteryChanged }) catch |err|
             std.log.warn("native battery observation unavailable: {t}", .{err});
         const network_view = @import("taskbar/native_network.zig");
