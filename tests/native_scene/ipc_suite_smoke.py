@@ -80,6 +80,83 @@ def check_focus(tmp, ipc):
             stop_process(client)
 
 
+def check_close(tmp, ipc):
+    """A polite close is an offer, not a fabricated mapped-window removal."""
+    env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=wayland_display_name(tmp))
+    env.pop("REDIWM_TEST_CLOSE_MARKER", None)
+    marker = tmp / "refuse-close"
+    marker.touch()
+    clients = []
+
+    def expect_error(operation, message):
+        try:
+            operation()
+        except IPCError as error:
+            assert str(error) == message, error
+        else:
+            raise AssertionError("close unexpectedly succeeded: " + message)
+
+    def mapped_ids():
+        return {window["id"] for window in ipc.get_windows()}
+
+    try:
+        from desktop_zoom import wait_for
+        wait_for(lambda: not ipc.get_windows(), "focus fixtures still mapped")
+        assert ipc.wait_for("window_focused")["condition"] == "window_focused"
+        expect_error(ipc.close_window, "NoFocusedWindow")
+        for name, client_env in (
+            ("close-fixture-parent", dict(env, REDIWM_TEST_CLOSE_MARKER=str(marker))),
+            ("close-fixture-other", env),
+        ):
+            clients.append(subprocess.Popen([str(tmp / "client"), "--app-id", name,
+                                             "--title", name], env=client_env))
+            assert ipc.wait_for("window_mapped", app_id=name)["condition"] == "window_mapped"
+        ids = {window["app_id"]: window["id"] for window in ipc.get_windows()}
+        parent, other = ids["close-fixture-parent"], ids["close-fixture-other"]
+        ipc.focus_window(other)
+        assert ipc.wait_for("window_focused", window_id=other)["condition"] == "window_focused"
+        expect_error(lambda: ipc.close_window(0), "UnknownWindow: 0")
+
+        # A background parent's client sees the real XDG close message and
+        # chooses to open a confirmation window instead of unmapping.
+        ipc.close_window(parent)
+        assert ipc.wait_for("window_mapped", title="Confirm close")["condition"] == "window_mapped"
+        dialog = next(window for window in ipc.get_windows() if window["title"] == "Confirm close")
+        assert dialog["parent_id"] == parent, dialog
+        assert {parent, other, dialog["id"]} <= mapped_ids()
+        expect_error(lambda: ipc.wait_for("window_closed", window_id=parent, timeout_ms=250),
+                     f"Timeout: window {parent} still open after 250ms")
+        assert clients[0].poll() is None and clients[1].poll() is None
+
+        # No-ID targets actual keyboard focus (the dialog), not its owner.
+        ipc.focus_window(dialog["id"])
+        assert ipc.wait_for("window_focused", window_id=dialog["id"])["condition"] == "window_focused"
+        ipc.close_window()
+        assert ipc.wait_for("window_closed", window_id=dialog["id"])["condition"] == "window_closed"
+        assert {parent, other} <= mapped_ids()
+        expect_error(lambda: ipc.close_window(dialog["id"]), f"UnknownWindow: {dialog['id']}")
+
+        # Once the client permits the close, the normal unmap receipt
+        # arrives. A subsequent request for that ID is stale.
+        marker.unlink()
+        ipc.close_window(parent)
+        assert ipc.wait_for("window_closed", window_id=parent)["condition"] == "window_closed"
+        assert clients[0].wait(timeout=5) == 0
+        assert other in mapped_ids()
+        expect_error(lambda: ipc.close_window(parent), f"UnknownWindow: {parent}")
+        ipc.focus_window(other)
+        assert ipc.wait_for("window_focused", window_id=other)["condition"] == "window_focused"
+        ipc.close_window()
+        assert ipc.wait_for("window_closed", window_id=other)["condition"] == "window_closed"
+        assert clients[1].wait(timeout=5) == 0
+        assert ipc.wait_for("window_focused")["condition"] == "window_focused"
+        expect_error(ipc.close_window, "NoFocusedWindow")
+        print("PASS: polite XDG close, confirmation, exact/focused IDs and stale rejection")
+    finally:
+        for client in clients:
+            stop_process(client)
+
+
 def run(outputs):
     with tempfile.TemporaryDirectory(prefix="clint-ipc-") as directory:
         tmp = Path(directory)
@@ -105,6 +182,7 @@ def run(outputs):
                         assert image.convert("RGB").getpixel((640, 360)) == (42, 83, 129)
                 if outputs == 1:
                     check_focus(tmp, ipc)
+                    check_close(tmp, ipc)
         except BaseException:
             print((tmp / "compositor.log").read_text(errors="replace"))
             raise

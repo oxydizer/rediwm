@@ -205,11 +205,116 @@ fn resize(_: Client, r: R, seat: R, serial: u32, edges: u32) callconv(.c) void {
     const s = surface(r);
     if (s.server.*.begin_grab) |begin| begin(s, seat, serial, edges);
 }
+// The scene root is absent on a disabled (minimized or off-workspace)
+// window, even though its mapped client and close protocol are still live.
+// Unmapping or destroying either role retires its map ID and backing image.
+fn closeEligible(s: *const Surface) bool {
+    if (s.server == null or s.server.*.locker != null or s.map_id == 0 or s.base == null or
+        s.visual.buffer == null or s.visual.buffer.*.image == null) return false;
+    if (s.top != null) return true;
+    return xwayland and s.xwindow != null and !s.x_unmanaged and s.server.*.xwm != null;
+}
+
 export fn window_close(target: ?*Surface) void {
     const s = target orelse return;
-    if (s.root == null) return;
+    if (!closeEligible(s)) return;
     if (s.top != null) c.xdg_toplevel_send_close(s.top);
     if (xwayland and s.xwindow != null) c.xwm_close(s);
+}
+
+// Match Classic close_window: an explicit mapping receives the polite
+// protocol close, including a parent with a modal child. Without an ID,
+// use the real keyboard focus root, never a retained seat selection.
+pub fn closeTarget(server: *Server, id: ?u64) !*Surface {
+    if (server.locker != null) return error.SessionLocked;
+    if (id) |requested| {
+        if (requested != 0) {
+            var surfaces = wl.Surfaces.init(&server.surfaces);
+            while (surfaces.next()) |s| {
+                if (s.map_id == requested and closeEligible(s)) return s;
+            }
+        }
+        return error.UnknownWindow;
+    }
+    const seat: *c.struct_seat = server.seat orelse return error.NoFocusedWindow;
+    const focus: *Surface = seat.focus orelse return error.NoFocusedWindow;
+    // Do not dereference an old focus pointer between unmap and focus
+    // bookkeeping. Both the focus leaf and its root must still be live.
+    var surfaces = wl.Surfaces.init(&server.surfaces);
+    const root = while (surfaces.next()) |s| {
+        if (s == focus) break s.root;
+    } else null;
+    if (root == null) return error.NoFocusedWindow;
+    surfaces = wl.Surfaces.init(&server.surfaces);
+    while (surfaces.next()) |s| {
+        if (s == root and closeEligible(s) and c.window_visible(s)) return s;
+    }
+    return error.NoFocusedWindow;
+}
+
+test "native read IPC close target uses mapped IDs and actual focus" {
+    const t = std.testing;
+    var server: Server = .{};
+    var seat: c.struct_seat = .{};
+    server.seat = &seat;
+    c.wl_list_init(&server.surfaces);
+    var resource: c.struct_wl_resource = undefined;
+    const image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 1, 1, null, 0) orelse return error.OutOfMemory;
+    defer _ = c.pixman_image_unref(image);
+    var parent_buffer: c.struct_rediwm_buffer = .{ .image = image };
+    var dialog_buffer: c.struct_rediwm_buffer = .{ .image = image };
+    var parent: Surface = .{ .server = &server, .base = &resource, .top = &resource, .map_id = 1, .workspace_id = 1 };
+    var dialog: Surface = .{ .server = &server, .base = &resource, .top = &resource, .map_id = 2, .owner = &parent, .modal = true };
+    parent.visual.buffer = &parent_buffer;
+    dialog.visual.buffer = &dialog_buffer;
+    parent.root = &parent;
+    dialog.root = &dialog;
+    c.wl_list_insert(&server.surfaces, &parent.link);
+    c.wl_list_insert(&server.surfaces, &dialog.link);
+    seat.selected = &parent;
+    try t.expectError(error.NoFocusedWindow, closeTarget(&server, null));
+    try t.expectError(error.UnknownWindow, closeTarget(&server, 0));
+    try t.expectError(error.UnknownWindow, closeTarget(&server, 99));
+
+    // A focused child (or its popup/subsurface) is not the group owner.
+    var leaf: Surface = .{ .root = &dialog };
+    seat.focus = &leaf;
+    try t.expectError(error.NoFocusedWindow, closeTarget(&server, null));
+    c.wl_list_insert(&server.surfaces, &leaf.link);
+    try t.expectEqual(&dialog, try closeTarget(&server, null));
+    try t.expectEqual(&parent, try closeTarget(&server, 1));
+    try t.expectEqual(&dialog, try closeTarget(&server, 2));
+
+    // Disabled scene nodes still have a live close endpoint. Inactive or
+    // minimized windows cannot supply the implicit keyboard focus target.
+    server.workspace_enabled = true;
+    server.workspace_id = 2;
+    parent.root = null;
+    dialog.root = null;
+    try t.expectEqual(&parent, try closeTarget(&server, 1));
+    try t.expectError(error.NoFocusedWindow, closeTarget(&server, null));
+    server.workspace_id = 1;
+    parent.minimized = true;
+    try t.expectEqual(&parent, try closeTarget(&server, 1));
+    try t.expectError(error.NoFocusedWindow, closeTarget(&server, null));
+    parent.minimized = false;
+
+    // A role loss, missing image or retired ID must not select a stale
+    // endpoint. These are not polite-close acknowledgments.
+    dialog.top = null;
+    try t.expectError(error.UnknownWindow, closeTarget(&server, 2));
+    dialog.top = &resource;
+    dialog_buffer.image = null;
+    try t.expectError(error.UnknownWindow, closeTarget(&server, 2));
+    dialog_buffer.image = image;
+    dialog.map_id = 0;
+    try t.expectError(error.UnknownWindow, closeTarget(&server, 2));
+
+    server.locker = &server.guard;
+    try t.expectError(error.SessionLocked, closeTarget(&server, 1));
+    try t.expectError(error.SessionLocked, closeTarget(&server, null));
+    // This must not try to post to the deliberately non-live resource.
+    window_close(&parent);
 }
 fn setText(client: Client, s: *Surface, slot: *[*c]u8, text: [*c]const u8) void {
     const copy = c.strdup(text);
