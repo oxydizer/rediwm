@@ -92,6 +92,13 @@ pub const body_pad_x: f32 = 12;
 const bar_room: f32 = 6;
 const slot: f32 = 20;
 
+/// Both hosts keep four home columns at the automatic 400 px floor.
+/// The wider launcher uses a larger pitch.
+pub fn columnsFor(width: f32, launcher: bool) usize {
+    const pitch: f32 = if (launcher) 120 else 100;
+    return @intFromFloat(std.math.clamp(@floor((width - 2 * body_pad_x) / pitch), 4, 8));
+}
+
 pub fn showsList(spec: Spec) bool {
     return spec.view != .home or spec.query.len > 0;
 }

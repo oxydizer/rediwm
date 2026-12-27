@@ -9,6 +9,7 @@ replay-fixtures:
 	$(MAKE) -C ../../src/native renderer=pixman out=../../zig-out/native-scene test-transactions
 	$(MAKE) -C ../../src/native renderer=pixman out=../../zig-out/native-scene test-seat
 	$(MAKE) -C ../../src/native renderer=pixman out=../../zig-out/native-scene test-pointer
+	zig test $(ZIG_FLAGS) -lc ../../src/native_relative_trace.zig
 	$(MAKE) -C ../../src/native renderer=pixman out=../../zig-out/native-scene test-dmabuf
 	$(MAKE) -C ../../src/native renderer=pixman out=../../zig-out/native-scene test-capture
 	$(MAKE) -C ../../src/native renderer=pixman out=../../zig-out/native-scene test-shell

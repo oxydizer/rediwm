@@ -3,6 +3,7 @@
 const c = @import("native_scene");
 const wl = @import("native_resource.zig");
 const constraints = @import("native_pointer_constraints.zig");
+const trace = @import("native_relative_trace.zig");
 const std = @import("std");
 const Client = wl.Client;
 const Resource = wl.Resource;
@@ -10,13 +11,23 @@ const Seat = c.struct_seat;
 const Surface = c.struct_surface;
 const Fixed = c.wl_fixed_t;
 
-fn relativeMotion(data: ?*anyopaque, _: ?*c.struct_zwp_relative_pointer_v1, hi: u32, lo: u32, dx: Fixed, dy: Fixed, raw_x: Fixed, raw_y: Fixed) callconv(.c) void {
+fn relativeMotion(data: ?*anyopaque, parent: ?*c.struct_zwp_relative_pointer_v1, hi: u32, lo: u32, dx: Fixed, dy: Fixed, raw_x: Fixed, raw_y: Fixed) callconv(.c) void {
     const seat: *Seat = @ptrCast(@alignCast(data.?));
     c.idle_activity(seat);
-    if (!seat.inside or seat.hover == null or seat.transfer != null or seat.grab.target != null) return;
-    var receivers = wl.Resources.init(&seat.protocols.receivers);
-    while (receivers.next()) |resource| {
-        if (wl.owns(resource, seat.hover)) c.zwp_relative_pointer_v1_send_relative_motion(resource, hi, lo, dx, dy, raw_x, raw_y);
+    const observed = trace.interested(seat);
+    const eligible = seat.inside and seat.hover != null and seat.transfer == null and seat.grab.target == null;
+    var sent: u32 = 0;
+    if (eligible) {
+        var receivers = wl.Resources.init(&seat.protocols.receivers);
+        while (receivers.next()) |resource| {
+            if (!wl.owns(resource, seat.hover)) continue;
+            c.zwp_relative_pointer_v1_send_relative_motion(resource, hi, lo, dx, dy, raw_x, raw_y);
+            if (observed) sent +|= 1;
+        }
+    }
+    if (observed) {
+        const active = constraints.current(seat);
+        trace.note(trace.wireKind(seat), "origin={s} time_us={d} surface={d} scale120={d} output_scale120={d} eligible={d} locked={d} sent={d} dx256={d} dy256={d} raw_x256={d} raw_y256={d}", .{ @as([]const u8, if (parent == null) "direct" else "nested"), (@as(u64, hi) << 32) | lo, trace.surfaceId(seat.hover), trace.preferredScale(seat), trace.outputScale(seat), @intFromBool(eligible), @intFromBool(if (active) |constraint| constraint.active and constraint.locked else false), sent, dx, dy, raw_x, raw_y });
     }
 }
 
@@ -47,8 +58,10 @@ export fn pointer_sync(seat: *Seat) void {
 }
 
 fn relativeGone(resource: Resource) callconv(.c) void {
+    const seat = wl.owner(Seat, resource).?;
+    if (trace.allowed(seat)) trace.note(.constraint, "event=relative_destroy surface={d}", .{trace.surfaceId(seat.hover)});
     c.wl_list_remove(c.wl_resource_get_link(resource));
-    syncRelative(wl.owner(Seat, resource).?);
+    syncRelative(seat);
 }
 
 const relative_requests: c.struct_zwp_relative_pointer_v1_interface = .{ .destroy = wl.destroy_request };
@@ -58,6 +71,7 @@ fn getRelative(client: Client, _: Resource, id: u32, pointer: Resource) callconv
     const resource = wl.create_resource(client, id, &c.zwp_relative_pointer_v1_interface, &relative_requests, seat, relativeGone);
     if (resource == null) return;
     c.wl_list_insert(&seat.protocols.receivers, c.wl_resource_get_link(resource));
+    if (trace.allowed(seat)) trace.note(.constraint, "event=relative_bind surface={d}", .{trace.surfaceId(seat.hover)});
     syncRelative(seat);
 }
 
@@ -73,13 +87,29 @@ fn bindRelative(client: Client, data: ?*anyopaque, _: u32, id: u32) callconv(.c)
 fn warp(_: Client, _: Resource, base: Resource, pointer: Resource, sx: Fixed, sy: Fixed, serial: u32) callconv(.c) void {
     const seat = wl.owner(Seat, pointer).?;
     const surface = wl.owner(Surface, base).?;
+    const observed = trace.allowed(seat);
     if (seat.server.*.locker != null or !seat.inside or seat.hover == null or surface.root == null or
         seat.hover.*.root != surface.root or seat.transfer != null or seat.grab.target != null or
-        serial != seat.cursor.child_serial) return;
-    const point = constraints.layoutPoint(surface, sx, sy) orelse return;
-    if (constraints.current(seat)) |active| {
-        if (active.locked or !constraints.contains(&active.allowed, point[0], point[1])) return;
+        serial != seat.cursor.child_serial)
+    {
+        if (observed) trace.note(.constraint, "event=warp_rejected reason=focus_or_serial surface={d} hover={d} serial_match={d}", .{
+            trace.surfaceId(surface), trace.surfaceId(seat.hover), @intFromBool(serial == seat.cursor.child_serial),
+        });
+        return;
     }
+    const point = constraints.layoutPoint(surface, sx, sy) orelse {
+        if (observed) trace.note(.constraint, "event=warp_rejected reason=outside surface={d}", .{trace.surfaceId(surface)});
+        return;
+    };
+    if (constraints.current(seat)) |active| {
+        if (active.locked or !constraints.contains(&active.allowed, point[0], point[1])) {
+            if (observed) trace.note(.constraint, "event=warp_rejected reason=constraint surface={d} locked={d}", .{
+                trace.surfaceId(surface), @intFromBool(active.locked),
+            });
+            return;
+        }
+    }
+    if (observed) trace.note(.constraint, "event=warp_eligible surface={d} x256={d} y256={d}", .{ trace.surfaceId(surface), point[0], point[1] });
     const protocols = &seat.protocols;
     if (protocols.warp != null and seat.pointer != null) {
         c.wp_pointer_warp_v1_warp_pointer(protocols.warp, protocols.window, seat.pointer, point[0], point[1], seat.cursor.parent_serial);

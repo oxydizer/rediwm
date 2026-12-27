@@ -127,15 +127,27 @@ pub fn restore(before: *const State) Error!void {
 
 /// Clears the software block on the radio of one Bluetooth controller (`hci0`,
 /// …) and leaves every other radio alone: the write BlueZ needs before it
-/// accepts "Powered". A controller without an rfkill device is a no-op, and a
-/// platform without rfkill reports `error.Unsupported` so callers can carry on.
+/// accepts "Powered". A controller without an rfkill device is a no-op. So is one
+/// that is not blocked: writing needs a permission that only the active login
+/// has, and nothing would change. A platform without rfkill reports
+/// `error.Unsupported` so callers can carry on.
 pub fn unblock(io: std.Io, target: Target, name: []const u8) Error!void {
     if (!supported) return error.Unsupported;
     const index = (controllerRadio(io, target, name) catch |err| switch (err) {
         error.Ambiguous => return error.Ambiguous,
         else => return error.Unavailable,
     }) orelse return;
+    if (unblocked(io, target, name, index)) return;
     try send(target, changeEvent(index, false));
+}
+
+/// True only when the kernel says so; anyone may read it.
+fn unblocked(io: std.Io, target: Target, name: []const u8, index: u32) bool {
+    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    const path = std.fmt.bufPrint(&buf, "{s}/{s}/rfkill{d}/soft", .{ target.controllers, name, index }) catch return false;
+    var bytes: [8]u8 = undefined;
+    const text = std.Io.Dir.cwd().readFile(io, path, &bytes) catch return false;
+    return std.mem.eql(u8, std.mem.trim(u8, text, " \n"), "0");
 }
 
 /// The `rfkillN` index under `<controllers>/<name>`, next to which the kernel
@@ -277,6 +289,27 @@ test "unblock clears the radio of one controller" {
     const after = try tmp.dir.readFileAlloc(io, "device", a, .limited(64));
     defer a.free(after);
     try std.testing.expectEqual(written.len, after.len);
+}
+
+test "unblock needs no write for a radio that is not blocked" {
+    if (!supported) return error.SkipZigTest;
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "class/hci0/rfkill2");
+    const controllers = try tmp.dir.realPathFileAlloc(io, "class", a);
+    defer a.free(controllers);
+    // Nobody may write: opening the device fails.
+    const target: Target = .{ .device = "/nonexistent-rediwm/rfkill", .controllers = controllers };
+
+    try tmp.dir.writeFile(io, .{ .sub_path = "class/hci0/rfkill2/soft", .data = "0\n" });
+    try unblock(io, target, "hci0");
+    // Blocked, or no clear answer: the write is needed, and its failure counts.
+    for ([_][]const u8{ "1\n", "", "0\n1\n" }) |state| {
+        try tmp.dir.writeFile(io, .{ .sub_path = "class/hci0/rfkill2/soft", .data = state });
+        try std.testing.expectError(error.Unavailable, unblock(io, target, "hci0"));
+    }
 }
 
 test "unblock reports a controller directory it cannot read" {

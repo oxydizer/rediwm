@@ -5,6 +5,7 @@ const c = @import("native_scene");
 const Kms = @import("native_kms.zig").Kms;
 const Timing = @import("native_kms_timing.zig");
 const CursorLatency = @import("native_cursor_latency.zig");
+const cursor_trace = @import("native_cursor_trace.zig");
 const Fence = @import("native_kms_fence.zig");
 const dmabuf_sync = @import("platform").dmabuf_sync;
 const nowNs = @import("platform").clock.monotonicNs;
@@ -618,6 +619,10 @@ pub const Controller = struct {
         const whole: Box = .{ .width = box.width, .height = box.height };
         const buffer = &self.buffers[1 - self.front];
         const cursor = c.direct_input_cursor(kms.input, self.head(), null);
+        defer if (cursor_trace.active()) cursor_trace.record("output_submit", "head={d} result={s} image={d} revision={d} size={d}x{d} source_size={d}x{d} hardware_front={d} hardware_request={d} gpu_pending={d} flip_pending={d}", .{
+            self.index,          @tagName(outcome),    @intFromBool(cursor.image != null), cursor.stamp.revision,              cursor.stamp.position.width,    cursor.stamp.position.height,
+            cursor.source.width, cursor.source.height, @intFromBool(self.hardware_front),  @intFromBool(self.hardware_cursor), @intFromBool(self.gpu_pending), @intFromBool(self.pending),
+        });
         var damage = whole;
         if (self.enabled) {
             if (!c.sample_feedback(server, &self.feedback, self.index)) return false;
@@ -739,6 +744,12 @@ pub const Controller = struct {
         if (self.timing.availability_enabled) self.timing.last_release_ns = nowNs();
         self.gpu_front = self.gpu_pending;
         self.hardware_front = self.gpu_pending and self.hardware_cursor;
+        if (cursor_trace.active()) {
+            const stamp = self.buffers[self.front].cursor;
+            cursor_trace.record("output_flip", "head={d} revision={d} size={d}x{d} hardware_front={d} gpu_front={d}", .{
+                self.index, stamp.revision, stamp.position.width, stamp.position.height, @intFromBool(self.hardware_front), @intFromBool(self.gpu_front),
+            });
+        }
         if (has_gpu) {
             if (!hold_primary) c.kms_gpu_release(self.gpu, 1 - self.front);
             if (self.gpu_front and self.kms.primary_modifier and c.kms_gpu_primary_experiment(self.gpu) and !c.kms_gpu_primary_presented(self.gpu, self.front)) {

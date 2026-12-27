@@ -53,9 +53,13 @@ pub fn actionExpiry(urgency: u8, timeout_ms: i32, transient: bool, actions: []co
     return if (retainActions(timeout_ms, transient, actions)) null else expiry(urgency, timeout_ms, now_ms);
 }
 
+pub fn expiryDuration(timeout_ms: i32) i64 {
+    return if (timeout_ms > 0) timeout_ms else 5000;
+}
+
 pub fn expiry(urgency: u8, timeout_ms: i32, now_ms: i64) ?i64 {
     if (urgency == 2 or timeout_ms == 0) return null;
-    return now_ms + if (timeout_ms > 0) timeout_ms else 5000;
+    return now_ms + expiryDuration(timeout_ms);
 }
 
 test "native notification model shares ordered rules, critical bypass and expiry" {

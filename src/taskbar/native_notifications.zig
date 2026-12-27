@@ -3,6 +3,7 @@
 const std = @import("std");
 const ui = @import("ui");
 const view = @import("../notifications/center_view.zig");
+const countdown = @import("../notifications/countdown.zig");
 const Manager = @import("../notifications/native_manager.zig").Manager;
 const panel = @import("../transfers/popup.zig");
 const Box = @import("native.zig").Box;
@@ -14,6 +15,8 @@ const Popup = @This();
 
 manager: ?*Manager = null,
 center: view.State = .{},
+countdown_running: bool = false,
+countdown_painted_ms: i64 = 0,
 open: bool = false,
 box: Box = .{},
 factor: f32 = 1,
@@ -29,6 +32,7 @@ paint_revision: u64 = 0,
 pressed: ?Hit = null,
 press_revision: u64 = 0,
 icon_service: ?*@import("../icon_service.zig").IconService = null,
+preview_artwork_size: ?struct { id: u32, pixels: i32 } = null,
 focus: ?Hit = null,
 revision: u64 = 0,
 enabled: bool = false,
@@ -48,6 +52,7 @@ pub fn show(self: *Popup) void {
 pub fn dismiss(self: *Popup) void {
     if (!self.open) return;
     self.open = false;
+    self.countdown_running = false;
     self.pressed = null;
     self.focus = null;
     self.pointer = null;
@@ -73,6 +78,14 @@ pub fn tick(self: *Popup, delay: *c_int) bool {
     changed = changed or self.revision != m.history_revision;
     self.revision = m.history_revision;
     if (m.nextDelay(now)) |next| updateDelay(delay, next);
+    // Only a ring actually painted into the visible popup can request the
+    // existing panel clock. Hidden cards, indefinite expiry and reduced
+    // motion never sustain a redraw loop.
+    if (!self.visible() or m.locked or (!self.open and m.preview.id == null)) self.countdown_running = false;
+    if (self.countdown_running) {
+        if (!countdown.enabled() or countdown.due(now, self.countdown_painted_ms)) changed = true;
+        if (countdown.enabled()) updateDelay(delay, countdown.frame_ms);
+    }
     if (self.open) {
         if (self.focus) |f| if (view.recordHit(f.focus) and self.paint_revision != m.history_revision) {
             self.focus = null;
@@ -273,17 +286,41 @@ pub fn key(self: *Popup, sym: u32, shift: bool) bool {
 }
 
 pub fn paint(self: *Popup, ptr: [*c]u32) bool {
+    return self.paintAtScale(ptr, self.box.width, self.box.height, 1);
+}
+
+/// Request the display-density artwork once for a shrinking preview. The
+/// physical raster's rounded extent may vary slightly on each fold frame;
+/// the existing smooth sampler shrinks the cached source without asking
+/// the asynchronous icon worker to load more sizes.
+fn previewArtworkSize(self: *Popup, id: u32, density: f32, folding: bool) i32 {
+    if (self.preview_artwork_size) |previous| {
+        if (folding and previous.id == id) return previous.pixels;
+    }
+    const pixels: i32 = @intFromFloat(@max(1, @round(24 * density)));
+    self.preview_artwork_size = .{ .id = id, .pixels = pixels };
+    return pixels;
+}
+
+/// The fold factor belongs to logical layout, not the pixel density. Keep
+/// the same hit boxes and preview lifetime when the device raster changes.
+pub fn paintAtScale(self: *Popup, ptr: [*c]u32, width: i32, height: i32, density: f32) bool {
     const m = self.manager orelse return false;
-    if (!self.visible()) return false;
-    const pixels = ptr[0..@intCast(self.box.width * self.box.height)];
+    const scale = self.factor * density;
+    if (!self.visible() or ptr == null or width <= 0 or height <= 0 or scale <= 0 or !std.math.isFinite(scale)) return false;
+    const count = std.math.mul(usize, @intCast(width), @intCast(height)) catch return false;
+    const pixels = ptr[0..count];
     @memset(pixels, 0);
-    var renderer = ui.paint.Renderer.init(pixels, self.box.width, self.box.height, self.factor);
+    var renderer = ui.paint.Renderer.init(pixels, width, height, scale);
     var colors = ui.theme.shellPalette();
     // Native currently has no popup backdrop filter. Use the existing
     // popup/window token instead of a nearly transparent glass surface.
     if (!self.open and colors.notification_bg == null) colors.notification_bg = colors.popup_bg orelse colors.window_bg;
     renderer.palette = colors;
     self.hit_count = 0;
+    const was_countdown_running = self.countdown_running;
+    self.countdown_running = false;
+    self.countdown_painted_ms = ui.anim.nowMs();
     if (self.focus) |f| if (view.recordHit(f.focus) and self.paint_revision != m.history_revision) {
         self.focus = null;
     };
@@ -292,7 +329,7 @@ pub fn paint(self: *Popup, ptr: [*c]u32) bool {
         renderer.fillRect(0, 0, panel.width, self.height, .{ .color = colors.popup_bg orelse colors.window_bg, .radius = colors.popup_radius });
         view.paintHeader(self, &renderer);
         renderer.clip = self.listClip();
-        view.paintListFor(self, &renderer, self.manager, self.factor);
+        view.paintListFor(self, &renderer, self.manager, scale);
         renderer.clip = null;
         view.paintFooter(self, &renderer);
         const scrollbar = ui.widgets.scrollbar;
@@ -306,16 +343,22 @@ pub fn paint(self: *Popup, ptr: [*c]u32) bool {
             const rec = &m.history.items[index];
             var artwork: ?ui.paint.Image = if (m.preview_image) |image| .{ .pixels = image.pixels, .width = image.width, .height = image.height } else null;
             if (artwork == null and rec.app_icon.len != 0) if (self.icon_service) |service| {
-                switch (service.request(rec.app_icon, 24)) {
+                switch (service.request(rec.app_icon, self.previewArtworkSize(id, density, m.preview.phase == .folding))) {
                     .ready => |icon| artwork = .{ .pixels = icon.pixels, .width = icon.size, .height = icon.size },
                     else => {},
                 }
             };
-            view.paintCard(self, &renderer, m, self.factor, rec, 8, h, h, 0, false, artwork);
+            view.paintCard(self, &renderer, m, scale, rec, 8, h, h, 0, false, artwork);
             // Preview hits use State.run too, but never build a deck projection.
             // Bind dispatch to the revision that actually painted this card.
             self.center.revision = self.paint_revision;
         }
+    }
+    // The panel computes its delay before painting. Wake once when the
+    // first visible ring appears so the next panel step can arm its normal
+    // clock; no history mutation and no separate timer.
+    if (!was_countdown_running and self.countdown_running) {
+        if (m.changed) |callback| callback(m.context);
     }
     return true;
 }
@@ -599,4 +642,199 @@ test "shared notification X and chevron reject a cached front after a newer card
     try std.testing.expect(m.historyIndex(newest) == null);
     try std.testing.expectEqual(@as(usize, 1), m.liveActions(front).len);
     try std.testing.expectEqual(@as(usize, 1), m.liveActions(older).len);
+}
+
+test "native countdown runs only for a painted finite card and uses the panel wake" {
+    const old_enabled = ui.anim.enabled();
+    const old_reduced = ui.anim.reducedMotion();
+    defer {
+        ui.anim.setEnabled(old_enabled);
+        ui.anim.setReducedMotion(old_reduced);
+        ui.anim.setNowMs(null);
+    }
+    ui.anim.setEnabled(true);
+    ui.anim.setReducedMotion(false);
+    ui.anim.setNowMs(1000);
+    const Wake = struct {
+        fn changed(context: ?*anyopaque) void {
+            const count: *usize = @ptrCast(@alignCast(context.?));
+            count.* += 1;
+        }
+    };
+    var wakes: usize = 0;
+    var m: Manager = .{ .allocator = std.testing.allocator, .context = &wakes, .changed = Wake.changed };
+    defer m.deinit();
+    const actions = [_]@import("../notifications/toast.zig").ActionPair{.{ .key = "default", .label = "" }};
+    const finite = try m.postNotification("Browser", 0, "", "Finite", "", &actions, 1, false, false, 10000, "browser", null);
+    const indefinite = try m.postNotification("Browser", 0, "", "Retained", "", &actions, 1, false, false, -1, "browser", null);
+    try std.testing.expect(m.countdown(indefinite, 1000) == null);
+    try std.testing.expectEqual(@as(f64, 0.5), m.countdown(finite, 6000).?.fraction);
+    var popup: Popup = .{ .manager = &m, .enabled = true };
+    const work: Box = .{ .width = 900, .height = 650 };
+    const anchor: Box = .{ .x = 850, .y = 650, .width = 40, .height = 40 };
+    popup.show();
+    try renderForTest(&popup, work, anchor);
+    // The finite older row is hidden in the collapsed deck, no timer.
+    try std.testing.expect(!popup.countdown_running);
+    try clickTest(&popup, .deck_toggle, indefinite);
+    ui.anim.setNowMs(2000);
+    _ = popup.center.step(2000, popup.manager);
+    const before = wakes;
+    try renderForTest(&popup, work, anchor);
+    try std.testing.expect(popup.countdown_running);
+    try std.testing.expectEqual(before + 1, wakes);
+    try renderForTest(&popup, work, anchor);
+    try std.testing.expectEqual(before + 1, wakes);
+    ui.anim.setNowMs(2032);
+    var delay: c_int = 0;
+    try std.testing.expect(popup.tick(&delay));
+    try std.testing.expectEqual(@as(c_int, countdown.frame_ms), delay);
+    try clickTest(&popup, .deck_toggle, indefinite);
+    ui.anim.setNowMs(3000);
+    _ = popup.center.step(3000, popup.manager);
+    try renderForTest(&popup, work, anchor);
+    try std.testing.expect(!popup.countdown_running);
+    delay = 0;
+    _ = popup.tick(&delay);
+    try std.testing.expect(delay > countdown.frame_ms); // quiet expiry only
+
+    // A finite preview continues to use the true deadline when hovering
+    // extends only the presentation's hold time.
+    popup.dismiss();
+    const preview = try m.postNotification("Other", 0, "", "Timed preview", "", &actions, 1, false, false, 10000, "other", null);
+    try renderForTest(&popup, work, anchor);
+    try std.testing.expect(popup.countdown_running);
+    try pointAt(&popup, .notification_read, preview);
+    ui.anim.setNowMs(4000);
+    delay = 0;
+    _ = popup.tick(&delay);
+    try std.testing.expectEqual(@as(i64, 9000), m.preview.deadline_ms);
+    try std.testing.expectApproxEqAbs(@as(f64, 0.9), m.countdown(preview, 4000).?.fraction, 0.0001);
+    ui.anim.setReducedMotion(true);
+    try renderForTest(&popup, work, anchor);
+    try std.testing.expect(!popup.countdown_running);
+}
+
+test "native notification center preview paints the countdown at physical density without moving controls" {
+    const t = std.testing;
+    const previous_enabled = ui.anim.enabled();
+    const previous_reduced = ui.anim.reducedMotion();
+    defer {
+        ui.anim.setEnabled(previous_enabled);
+        ui.anim.setReducedMotion(previous_reduced);
+        ui.anim.setNowMs(null);
+    }
+    ui.anim.setEnabled(true);
+    ui.anim.setReducedMotion(false);
+    ui.anim.setNowMs(1000);
+    var m: Manager = .{ .allocator = t.allocator };
+    defer m.deinit();
+    const id = try m.postNotification("Browser", 0, "", "Timed preview", "Clear text", &.{}, 1, false, false, 20000, "browser", null);
+    var popup: Popup = .{ .manager = &m, .enabled = true };
+    const work: Box = .{ .width = 900, .height = 650 };
+    const anchor: Box = .{ .x = 850, .y = 650, .width = 40, .height = 40 };
+    popup.layout(work, anchor);
+    try t.expectEqual(@as(f32, 1), popup.factor);
+    const logical = popup.box;
+    var original_hits: [768]Hit = undefined;
+    const count: usize = @intCast(logical.width * logical.height);
+    const reference = try t.allocator.alloc(u32, count);
+    defer t.allocator.free(reference);
+    const reference_blank = try t.allocator.alloc(u32, count);
+    defer t.allocator.free(reference_blank);
+    try t.expect(popup.paint(reference.ptr));
+    try t.expect(popup.countdown_running);
+    const original_count = popup.hit_count;
+    @memcpy(original_hits[0..original_count], popup.hits[0..original_count]);
+    ui.anim.setReducedMotion(true);
+    try t.expect(popup.paint(reference_blank.ptr));
+    try t.expect(!popup.countdown_running);
+    ui.anim.setReducedMotion(false);
+    for ([_]f32{ 1.25, 1.5, 1 }) |density| {
+        const width: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(logical.width)) * density));
+        const height: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(logical.height)) * density));
+        const size: usize = @intCast(width * height);
+        const pixels = try t.allocator.alloc(u32, size + 1);
+        defer t.allocator.free(pixels);
+        const blank = try t.allocator.alloc(u32, size);
+        defer t.allocator.free(blank);
+        pixels[size] = 0x12345678;
+        try t.expect(popup.paintAtScale(pixels.ptr, width, height, density));
+        try t.expect(popup.countdown_running);
+        try t.expectEqual(@as(u32, 0x12345678), pixels[size]);
+        try t.expectEqual(logical, popup.box);
+        try t.expectEqual(@as(f32, 1), popup.factor);
+        try t.expectEqual(original_count, popup.hit_count);
+        for (original_hits[0..original_count], popup.hits[0..popup.hit_count]) |a, b| try t.expect(std.meta.eql(a, b));
+        ui.anim.setReducedMotion(true);
+        try t.expect(popup.paintAtScale(blank.ptr, width, height, density));
+        try t.expect(!popup.countdown_running);
+        ui.anim.setReducedMotion(false);
+        var ring_pixels: usize = 0;
+        var mismatch: usize = 0;
+        for (0..@as(usize, @intCast(height))) |y| for (0..@as(usize, @intCast(width))) |x| {
+            const at = y * @as(usize, @intCast(width)) + x;
+            const old_x = @min(@as(usize, @intCast(logical.width - 1)), @as(usize, @intFromFloat((@as(f32, @floatFromInt(x)) + 0.5) / density)));
+            const old_y = @min(@as(usize, @intCast(logical.height - 1)), @as(usize, @intFromFloat((@as(f32, @floatFromInt(y)) + 0.5) / density)));
+            const old = old_y * @as(usize, @intCast(logical.width)) + old_x;
+            const ring = pixels[at] != blank[at];
+            const old_ring = reference[old] != reference_blank[old];
+            ring_pixels += @intFromBool(ring);
+            mismatch += @intFromBool(ring != old_ring);
+        };
+        try t.expect(ring_pixels > 0);
+        if (density != 1) try t.expect(mismatch > 0);
+        try pointAt(&popup, .notification_dismiss, id);
+        try t.expect(popup.hitAt().?.focus == .notification_dismiss and popup.hitAt().?.id == id);
+        _ = popup.motion(0, 0, false);
+    }
+
+    // The same production painter receives the device raster of a partly
+    // folded preview. Density never changes the logical shrink factor and
+    // no visible controls become interactive again during retirement.
+    m.preview.beginFold(1000, false);
+    ui.anim.setNowMs(1090);
+    popup.layout(work, anchor);
+    const folding = popup.box;
+    const factor = popup.factor;
+    try t.expect(factor > 0 and factor < 1);
+    const w: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(folding.width)) * 1.25));
+    const h: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(folding.height)) * 1.25));
+    const size: usize = @intCast(w * h);
+    const folded = try t.allocator.alloc(u32, size + 1);
+    defer t.allocator.free(folded);
+    folded[size] = 0x12345678;
+    try t.expect(popup.paintAtScale(folded.ptr, w, h, 1.25));
+    try t.expectEqual(@as(u32, 0x12345678), folded[size]);
+    try t.expectEqual(folding, popup.box);
+    try t.expectEqual(factor, popup.factor);
+    _ = popup.motion(@floatFromInt(folding.x + @divTrunc(folding.width, 2)), @floatFromInt(folding.y + @divTrunc(folding.height, 2)), true);
+    try t.expect(popup.pointer == null and popup.snapshot(t.allocator) == null);
+
+    // The full center shares this painter. Hit its real dismissal control
+    // at logical coordinates after a physical-scale repaint.
+    popup.show();
+    popup.layout(work, anchor);
+    const center = popup.box;
+    const cw: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(center.width)) * 1.5));
+    const ch: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(center.height)) * 1.5));
+    const center_pixels = try t.allocator.alloc(u32, @intCast(cw * ch));
+    defer t.allocator.free(center_pixels);
+    try t.expect(popup.paintAtScale(center_pixels.ptr, cw, ch, 1.5));
+    try clickTest(&popup, .notification_dismiss, id);
+    try t.expect(m.historyIndex(id) == null);
+}
+
+test "native notification center preview artwork keeps its density cache size while folding" {
+    const t = std.testing;
+    var popup: Popup = .{};
+    try t.expectEqual(@as(i32, 30), popup.previewArtworkSize(7, 1.25, false));
+    // Even when physical edge rounding changes the apparent density of the
+    // shrinking rectangle, there is no new source-size request.
+    try t.expectEqual(@as(i32, 30), popup.previewArtworkSize(7, 1.17, true));
+    try t.expectEqual(@as(i32, 30), popup.previewArtworkSize(7, 1.4, true));
+    // A visible preview can move to a different density; a new preview
+    // starts its own request even if its first painted frame is folding.
+    try t.expectEqual(@as(i32, 36), popup.previewArtworkSize(7, 1.5, false));
+    try t.expectEqual(@as(i32, 30), popup.previewArtworkSize(8, 1.25, true));
 }

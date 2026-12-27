@@ -1,42 +1,72 @@
-//! A noninteractive, compositor-owned edge-snap preview. One constant
-//! premultiplied pixel; the scene and its ordinary damage history own sizing.
+//! Retained, input-transparent leaves. Standalone scene tools have no shell.
 const std = @import("std");
 const c = @import("native_scene");
+const root = @import("root");
 const Server = c.struct_server;
 const View = c.struct_scene_view;
 const alloc = std.heap.c_allocator;
 
-// Matches the desktop's default turquoise accent at 25 percent opacity.
-// Premultiplied ARGB: every color channel is less than alpha.
-const fill: u32 = 0x40183b35;
+fn accent() ?[4]f32 {
+    if (@hasDecl(root, "Host")) return @import("ui").theme.shellPalette().accent;
+    if (@hasDecl(root, "fixture_accent")) return root.fixture_accent;
+    return null;
+}
 
-fn create(server: *Server) ?*View {
-    const view = alloc.create(View) catch return null;
-    view.* = .{};
-    const image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 1, 1, null, 0) orelse {
-        alloc.destroy(view);
-        return null;
-    };
-    defer _ = c.pixman_image_unref(image);
-    c.pixman_image_get_data(image)[0] = fill;
-    // Software draws sample logical crop offsets; repeat the sole pixel.
-    c.pixman_image_set_repeat(image, c.PIXMAN_REPEAT_NORMAL);
-    view.buffer = c.rediwm_buffer_create_bound(&server.scene.*.tree, null, null) orelse {
-        alloc.destroy(view);
-        return null;
-    };
-    view.buffer.*.node.data = view;
-    c.rediwm_node_set_enabled(&view.buffer.*.node, false);
-    c.replace_image(view, image);
-    c.rediwm_buffer_set_source(view.buffer, .{ .width = 1, .height = 1 });
-    server.snap_preview_view = view;
-    return view;
+pub fn pixel(color: [4]f32, opacity: f32) u32 {
+    const a = std.math.clamp(color[3] * opacity, 0, 1) * 255;
+    var value: u32 = @intFromFloat(@round(a));
+    for (color[0..3]) |channel| value = value << 8 | @as(u32, @intFromFloat(@round(std.math.clamp(channel, 0, 1) * a)));
+    return value;
+}
+
+const Preview = struct {
+    views: [5]View = @splat(.{}),
+    colors: [5]?u32 = @splat(null),
+
+    fn get(server: *Server) ?*Preview {
+        const first: *View = server.snap_preview_view orelse return null;
+        return @fieldParentPtr("views", @as(*[5]View, @ptrCast(first)));
+    }
+
+    fn show(self: *Preview, server: *Server, i: usize, box: c.struct_rediwm_snap, color: u32) bool {
+        const view = &self.views[i];
+        if (box.width <= 0 or box.height <= 0) {
+            if (view.buffer != null) c.rediwm_node_set_enabled(&view.buffer.*.node, false);
+            return true;
+        }
+        if (view.buffer == null) {
+            view.buffer = c.rediwm_buffer_create_bound(&server.scene.*.tree, null, null) orelse return false;
+            view.buffer.*.node.data = view;
+        }
+        if (self.colors[i] != color) {
+            const image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 1, 1, null, 0) orelse return false;
+            defer _ = c.pixman_image_unref(image);
+            c.pixman_image_get_data(image)[0] = color;
+            c.pixman_image_set_repeat(image, c.PIXMAN_REPEAT_NORMAL);
+            c.replace_image(view, image);
+            c.rediwm_buffer_set_source(view.buffer, .{ .width = 1, .height = 1 });
+            self.colors[i] = color;
+        }
+        c.rediwm_node_set_position(&view.buffer.*.node, box.x, box.y);
+        c.rediwm_buffer_set_dest_size(view.buffer, box.width, box.height);
+        c.rediwm_node_raise_to_top(&view.buffer.*.node);
+        c.rediwm_node_set_enabled(&view.buffer.*.node, true);
+        return true;
+    }
+};
+
+pub fn owns(server: *Server, view: *View) bool {
+    const self = Preview.get(server) orelse return false;
+    for (&self.views) |*v| if (v == view) return true;
+    return false;
 }
 
 fn hide(server: *Server) void {
-    if (server.snap_preview.kind == 0) return;
     server.snap_preview = .{};
-    if (server.snap_preview_view != null) c.rediwm_node_set_enabled(&server.snap_preview_view.*.buffer.*.node, false);
+    const self = Preview.get(server) orelse return;
+    for (&self.views) |*v| if (v.buffer != null) {
+        c.rediwm_node_set_enabled(&v.buffer.*.node, false);
+    };
 }
 
 pub export fn snap_preview_sync(server: *Server) void {
@@ -45,18 +75,33 @@ pub export fn snap_preview_sync(server: *Server) void {
     var candidate: c.struct_edge_snap = .{};
     if (!target(server, &candidate) or candidate.kind == 0 or candidate.box.width <= 0 or candidate.box.height <= 0)
         return hide(server);
-    const view: *View = server.snap_preview_view orelse create(server) orelse return hide(server);
-    c.rediwm_node_set_position(&view.buffer.*.node, candidate.box.x, candidate.box.y);
-    c.rediwm_buffer_set_dest_size(view.buffer, candidate.box.width, candidate.box.height);
-    c.rediwm_node_raise_to_top(&view.buffer.*.node);
-    c.rediwm_node_set_enabled(&view.buffer.*.node, true);
+    const self = Preview.get(server) orelse blk: {
+        const p = alloc.create(Preview) catch return;
+        p.* = .{};
+        server.snap_preview_view = &p.views[0];
+        break :blk p;
+    };
+    const b = candidate.box;
+    const tint = accent();
+    if (!self.show(server, 0, b, if (tint) |rgb| pixel(rgb, 0.16) else 0x40183b35)) return hide(server);
+    const edge = if (tint) |rgb| pixel(rgb, 0.55) else 0;
+    const w = if (tint != null) @min(2, @divTrunc(b.width, 2)) else 0;
+    const h = if (tint != null) @min(2, @divTrunc(b.height, 2)) else 0;
+    for ([_]c.struct_rediwm_snap{
+        .{ .x = b.x, .y = b.y, .width = b.width, .height = h },
+        .{ .x = b.x, .y = b.y + b.height - h, .width = b.width, .height = h },
+        .{ .x = b.x, .y = b.y + h, .width = w, .height = b.height - 2 * h },
+        .{ .x = b.x + b.width - w, .y = b.y + h, .width = w, .height = b.height - 2 * h },
+    }, 1..) |side, i| if (!self.show(server, i, side, edge)) return hide(server);
     server.snap_preview = candidate;
 }
 
 pub export fn snap_preview_finish(server: *Server) void {
-    const view: *View = server.snap_preview_view orelse return;
+    const self = Preview.get(server) orelse return;
     server.snap_preview_view = null;
     server.snap_preview = .{};
-    c.rediwm_node_destroy(&view.buffer.*.node);
-    alloc.destroy(view);
+    for (&self.views) |*v| if (v.buffer != null) {
+        c.rediwm_node_destroy(&v.buffer.*.node);
+    };
+    alloc.destroy(self);
 }

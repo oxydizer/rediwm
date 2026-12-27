@@ -91,6 +91,7 @@ pub const Detail = enum(u5) {
     panel_battery_shimmer,
     panel_settings,
     panel_geometry,
+    band_visual,
 };
 
 pub fn detailBit(kind: Detail) u32 {

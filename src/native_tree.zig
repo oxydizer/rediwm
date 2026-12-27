@@ -83,7 +83,10 @@ fn collect(raw: [*c]c.struct_rediwm_buffer, x: c_int, y: c_int, data: ?*anyopaqu
 pub export fn tree_stack(server: *Server) void {
     c.wl_list_init(&server.stack);
     var surfaces = wl.Surfaces.init(&server.surfaces);
-    while (surfaces.next()) |surface| surface.root = null;
+    while (surfaces.next()) |surface| {
+        @import("native_band.zig").sync(surface);
+        surface.root = null;
+    }
     c.rediwm_node_for_each_buffer(&server.scene.*.tree.node, collect, server);
 }
 
@@ -104,7 +107,7 @@ pub export fn surface_at(server: *Server, x: Fixed, y: Fixed, sx: *Fixed, sy: *F
     var link: *c.struct_wl_list = server.stack.prev;
     while (link != &server.stack) : (link = link.prev) {
         const view: *View = @fieldParentPtr("link", link);
-        if (view.outputs == 0 or view == @as(?*View, server.osd_view) or view == @as(?*View, server.tooltip_view) or view == @as(?*View, server.snap_preview_view)) continue;
+        if (view.outputs == 0 or view == @as(?*View, server.osd_view) or view == @as(?*View, server.tooltip_view) or @import("native_snap_preview.zig").owns(server, view)) continue;
         const surface: *Surface = view.surface orelse {
             // A compositor-owned leaf blocks everything beneath it.
             if (c.rediwm_snap_contains(view.box, px, py)) return null;

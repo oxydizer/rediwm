@@ -4,6 +4,7 @@ const std = @import("std");
 const c = @import("native_scene");
 const wl = @import("native_resource.zig");
 const motions = @import("native_direct_motion.zig");
+const relative_trace = @import("native_relative_trace.zig");
 const strict_dwt = @import("input/strict_dwt.zig");
 const pointer_devices = @import("native_direct_pointer.zig");
 const touch_devices = @import("native_direct_touch.zig");
@@ -359,7 +360,11 @@ const Input = struct {
                         }
                         if (!axes[0] and !axes[1]) return;
                     },
-                    else => if (blocked) return,
+                    else => if (blocked) {
+                        if (kind == c.LIBINPUT_EVENT_POINTER_MOTION and relative_trace.interested(self.seat))
+                            relative_trace.note(relative_trace.sourceKind(self.seat), "event=strict_dwt_drop time_us={d} touchpad=1", .{c.libinput_event_pointer_get_time_usec(event)});
+                        return;
+                    },
                 }
             }
         };
@@ -383,16 +388,27 @@ const Input = struct {
         const free = seat.protocols.active == null;
         if (absolute) {
             self.motion.valid = false;
+            if (relative_trace.interested(seat))
+                relative_trace.note(.absolute_input, "event=libinput_absolute time_us={d} surface={d} constrained={d}", .{
+                    c.libinput_event_pointer_get_time_usec(event), relative_trace.surfaceId(seat.hover), @intFromBool(!free),
+                });
             x = @as(f64, @floatFromInt(layout.x)) + c.libinput_event_pointer_get_absolute_x_transformed(event, @intCast(layout.width));
             y = @as(f64, @floatFromInt(layout.y)) + c.libinput_event_pointer_get_absolute_y_transformed(event, @intCast(layout.height));
         } else {
             const host = server.desktop_input;
-            var dx = c.libinput_event_pointer_get_dx(event);
-            var dy = c.libinput_event_pointer_get_dy(event);
-            const multiplier = host.*.pointer_multiplier.?(host.*.context, dx, dy);
-            dx *= multiplier;
-            dy *= multiplier;
-            c.pointer_relative(seat, c.libinput_event_pointer_get_time_usec(event), dx, dy, c.libinput_event_pointer_get_dx_unaccelerated(event), c.libinput_event_pointer_get_dy_unaccelerated(event));
+            const sample_x = c.libinput_event_pointer_get_dx(event);
+            const sample_y = c.libinput_event_pointer_get_dy(event);
+            const multiplier = host.*.pointer_multiplier.?(host.*.context, sample_x, sample_y);
+            const dx = sample_x * multiplier;
+            const dy = sample_y * multiplier;
+            const raw_x = c.libinput_event_pointer_get_dx_unaccelerated(event);
+            const raw_y = c.libinput_event_pointer_get_dy_unaccelerated(event);
+            const usec = c.libinput_event_pointer_get_time_usec(event);
+            if (relative_trace.interested(seat)) {
+                const pad = if (device) |source| if (self.physical.getPtr(source)) |physical| physical.pad != null else false else false;
+                relative_trace.note(relative_trace.sourceKind(seat), "time_us={d} touchpad={d} surface={d} scale120={d} output_scale120={d} sample_dx={d} sample_dy={d} multiplier={d} dx={d} dy={d} raw_x={d} raw_y={d}", .{ usec, @intFromBool(pad), relative_trace.surfaceId(seat.hover), relative_trace.preferredScale(seat), relative_trace.outputScale(seat), sample_x, sample_y, multiplier, dx, dy, raw_x, raw_y });
+            }
+            c.pointer_relative(seat, usec, dx, dy, raw_x, raw_y);
             motions.direct_motion_begin(&self.motion, free, seat.x, seat.y, dx, dy, &x, &y);
         }
         c.output_clamp(server, &x, &y);
@@ -609,8 +625,7 @@ export fn direct_input_probe_poll(handle: ?*c.struct_direct_input, timeout_ms: c
     const result = c.poll(&descriptors, descriptors.len, timeout_ms);
     const broken = c.POLLERR | c.POLLHUP | c.POLLNVAL;
     if (result < 0 or descriptors[1].revents & broken != 0 or descriptors[0].revents & broken != 0) {
-        std.debug.print("clint-overlay-pointer poll failed result={d} input={d} seat={d} errno={d}\n",
-            .{ result, descriptors[0].revents, descriptors[1].revents, lastError() });
+        std.debug.print("clint-overlay-pointer poll failed result={d} input={d} seat={d} errno={d}\n", .{ result, descriptors[0].revents, descriptors[1].revents, lastError() });
         return false;
     }
     if (descriptors[1].revents & c.POLLIN != 0) {
@@ -724,13 +739,27 @@ export fn direct_input_cursor(handle: ?*c.struct_direct_input, head: *const c.st
         .height = height,
     };
     const origin = if (window) |target| c.window_bounds(target) else head.pixels;
-    if (window == null) position = c.output_pixels(head, position);
-    position.x = c.rediwm_node_coordinate(@as(i64, position.x) - origin.x);
-    position.y = c.rediwm_node_coordinate(@as(i64, position.y) - origin.y);
+    if (window == null) {
+        // The cursor is a fixed sprite, not adjacent scene rectangles.
+        // Rounding both edges would vary its physical dimensions on a
+        // fractional output and upload a new hardware cursor on movement.
+        const geometry = @import("native_cursor_geometry.zig");
+        const horizontal = geometry.axis(c.wl_fixed_to_int(seat.x), head.box.x, head.box.width, head.pixels.width, x, width);
+        const vertical = geometry.axis(c.wl_fixed_to_int(seat.y), head.box.y, head.box.height, head.pixels.height, y, height);
+        position = .{ .x = horizontal.origin, .y = vertical.origin, .width = horizontal.size, .height = vertical.size };
+    } else {
+        position.x = c.rediwm_node_coordinate(@as(i64, position.x) - origin.x);
+        position.y = c.rediwm_node_coordinate(@as(i64, position.y) - origin.y);
+    }
+    if (position.width <= 0 or position.height <= 0) return .{};
     if (position.x >= origin.width or position.y >= origin.height or
         position.x <= -position.width or position.y <= -position.height) return .{};
     result.stamp.position = position;
     result.source = .{ .width = width, .height = height };
+    const trace = @import("native_cursor_trace.zig");
+    if (window == null and trace.active()) trace.record("image_sample", "source={s} revision={d} logical_size={d}x{d} physical_size={d}x{d} hotspot={d},{d}", .{
+        if (cursor.image != null) "client" else "fallback", result.stamp.revision, width, height, position.width, position.height, x, y,
+    });
     return result;
 }
 

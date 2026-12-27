@@ -560,15 +560,7 @@ fn paintPreparedPart(bar: *Taskbar, now_ms: i64, part: Part, origin_x: i32, orig
             var icon_color: [4]f32 = .{ color.r, color.g, color.b, color.a };
             if (bar.notification_dnd) icon_color[3] *= 0.55;
             renderer.drawIcon(tray_x + hit / 2 - size / 2, y, size, size, .{ .id = .notification, .color = icon_color });
-            if (bar.notification_unread != 0) {
-                var count_buf: [8]u8 = undefined;
-                const label = std.fmt.bufPrint(&count_buf, "{d}", .{bar.notification_unread}) catch "";
-                const badge_w: f32 = if (bar.notification_unread > 9) 18 else 13;
-                const badge_x = tray_x + hit - badge_w - 2;
-                const badge_y = y - 3;
-                renderer.fillRect(badge_x, badge_y, badge_w, 12, .{ .color = ui_theme.taskbar(.danger), .radius = 6 });
-                renderer.drawTextCentered(badge_x, badge_y, badge_w, 12, .{ .content = label, .font_size = 9, .weight = 700, .color = .{ 1, 1, 1, 1 } });
-            }
+            @import("notification_badge.zig").paint(&renderer, tray_x + hit, y, bar.notification_unread);
         } else if (kind == .input_source) {
             paintSourceLabel(bar, buf, tray_x, @as(f32, @floatFromInt(@divTrunc(band_h - trayHit(), 2) - band_y)), hit, press, color, scale);
         } else {

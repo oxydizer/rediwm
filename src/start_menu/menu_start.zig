@@ -9,7 +9,6 @@ const ui = @import("ui");
 const Widget = ui.layout.Widget;
 const Toplevel = @import("../Toplevel.zig");
 const applications = @import("applications.zig");
-const placeholder_match = @import("../placeholder_match.zig");
 const panel = @import("panel.zig");
 const view = @import("menu_view.zig");
 const search = @import("search.zig");
@@ -112,10 +111,7 @@ pub fn panelPalette(menu: *StartMenu) ui.theme.Theme {
 }
 
 pub fn columnsFor(menu: *const StartMenu, width: f32) usize {
-    // 4 at the start menu's design width, 6 at the launcher's; wider menus
-    // (a theme's own width) get more.
-    const pitch: f32 = if (menu.mode == .launcher) 120 else 100;
-    return std.math.clamp(@as(usize, @intFromFloat(@floor((width - 2 * view.body_pad_x) / pitch))), 4, 8);
+    return view.columnsFor(width, menu.mode == .launcher);
 }
 
 fn callbacks(menu: *StartMenu) view.Callbacks {
@@ -181,7 +177,7 @@ pub const Windows = struct {
     fn count(self: *const Windows, desktop_id: []const u8, wm_class: ?[]const u8) u32 {
         var total: u32 = 0;
         for (self.ids) |id| {
-            if (placeholder_match.matchesAppId(id, wm_class, desktop_id)) total += 1;
+            if (applications.matchesWindowApp(id, desktop_id, wm_class)) total += 1;
         }
         return total;
     }

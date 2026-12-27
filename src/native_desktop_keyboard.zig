@@ -191,27 +191,36 @@ pub fn launchShortcut(context: ?*anyopaque, code: u32, action: c_int) callconv(.
 pub fn shellShortcut(context: ?*anyopaque, action: c_int) callconv(.c) bool {
     const self = from(context);
     if (!native.desktop_hardware_active(self.server)) return false;
-    if (self.app == null) return false;
-    self.text_paste.cancel();
+    const app = if (self.app) |*value| value else return false;
     switch (action) {
-        native.SHORTCUT_START => {
-            const was_open = self.bar.start.open;
+        native.SHORTCUT_START, native.SHORTCUT_OPEN_LAUNCHER, native.SHORTCUT_OPEN_START => {
+            // The configured key toggles only the centered launcher, while
+            // explicit IPC requests are idempotent. The taskbar still opens Start.
+            const mode: @import("taskbar/native_start.zig").Mode = if (action == native.SHORTCUT_OPEN_START) .start else .launcher;
+            const same = self.bar.start.open and self.bar.start.mode == mode;
+            if (same and action != native.SHORTCUT_START) return true;
+            if (!self.bar.visible or self.bar.work.width <= 0 or self.bar.work.height <= 0) return false;
+            self.text_paste.cancel();
+            self.shell_ime.retire(&self.bar, app);
             self.bar.dismiss();
-            if (!was_open) self.bar.start.show(&self.app.?);
+            if (!same) self.bar.start.showMode(app, mode);
         },
         native.SHORTCUT_LAYOUT_MODE => {
+            self.text_paste.cancel();
             const enabled = !native.desktop_layout_enabled(self.server);
             self.bar.dismiss();
             self.shell_ime.retire(&self.bar, &self.app.?);
             self.setNativeLayout(enabled);
         },
         native.SHORTCUT_POWER => {
+            self.text_paste.cancel();
             const was_open = self.bar.power_menu.open;
             self.bar.dismiss();
             if (!was_open) self.bar.openPower();
         },
         else => {
             if (!@import("native_shortcut.zig").isWorkspace(action)) return false;
+            self.text_paste.cancel();
             self.bar.dismiss();
             self.shell_ime.retire(&self.bar, &self.app.?);
         },
@@ -219,6 +228,9 @@ pub fn shellShortcut(context: ?*anyopaque, action: c_int) callconv(.c) bool {
     self.bar.layoutMenu();
     self.bar.dirty = true;
     self.keys.reset();
+    // Layout can also refuse a menu (for example if its tree allocation
+    // fails). An IPC opener must report that refusal, not a false success.
+    if (action == native.SHORTCUT_OPEN_LAUNCHER or action == native.SHORTCUT_OPEN_START) return self.bar.start.open;
     return true;
 }
 

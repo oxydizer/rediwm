@@ -130,6 +130,11 @@ pub fn panelPaint(context: ?*anyopaque, pixels: [*c]u32) callconv(.c) bool {
     return true;
 }
 
+pub fn panelPaintPhysical(context: ?*anyopaque, pixels: [*c]u32, width: c_int, height: c_int, scale: f32) callconv(.c) bool {
+    from(context).bar.paintAtScale(pixels, width, height, scale) catch return false;
+    return true;
+}
+
 pub fn panelMotion(context: ?*anyopaque, x: f64, y: f64, inside: bool, changed: [*c]bool) callconv(.c) bool {
     const self = from(context);
     return self.bar.motion(self.server, x, y, inside, @ptrCast(changed));

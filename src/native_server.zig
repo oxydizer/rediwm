@@ -138,6 +138,9 @@ fn serve(server: *Server, backend: ?*const Backend) void {
 pub export fn run_server(socket: [*:0]const u8, backend: ?*const Backend) c_int {
     const runtime = privateRuntime();
     const name = std.mem.span(socket);
+    const relative_trace = @import("native_relative_trace.zig");
+    relative_trace.configure();
+    defer relative_trace.report();
     if (runtime == null or !validName(name)) {
         std.debug.print("require a private XDG_RUNTIME_DIR and socket name native-NAME\n", .{});
         return 2;

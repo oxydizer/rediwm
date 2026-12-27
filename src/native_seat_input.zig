@@ -39,6 +39,7 @@ pub export fn seat_enter(data: ?*anyopaque, pointer: Pointer, parent_serial: u32
     seat.x = x;
     seat.y = y;
     focus.sync(seat);
+    @import("native_band.zig").nestedHoverChanged(seat);
 }
 
 pub export fn seat_leave(data: ?*anyopaque, pointer: Pointer, _: u32, _: Window) void {
@@ -53,6 +54,7 @@ pub export fn seat_leave(data: ?*anyopaque, pointer: Pointer, _: u32, _: Window)
     grab.end(seat, true);
     seat.press_serial = 0;
     seat.buttons = 0;
+    seat.band_buttons = false;
     seat.dismiss_grab = false;
     seat.desktop_grab = false;
     seat.panel_grab = false;
@@ -61,12 +63,17 @@ pub export fn seat_leave(data: ?*anyopaque, pointer: Pointer, _: u32, _: Window)
     focus.hover(seat, null);
     c.pointer_sync(seat);
     c.desktop_motion(seat.server, 0, 0, false);
+    @import("native_band.zig").nestedHoverChanged(seat);
 }
 
 fn sendMotion(seat: *Seat, time: u32) void {
     var pointers = Devices.init(&seat.pointers);
     while (pointers.next()) |resource| {
         if (!wl.owns(resource, seat.hover)) continue;
+        const trace = @import("native_relative_trace.zig");
+        if (trace.interested(seat)) trace.note(trace.absoluteKind(seat), "event=motion time_ms={d} surface={d} x256={d} y256={d}", .{
+            time, trace.surfaceId(seat.hover), seat.sx, seat.sy,
+        });
         c.wl_pointer_send_motion(resource, time, seat.sx, seat.sy);
         focus.sendFrame(resource);
     }
@@ -112,6 +119,7 @@ pub export fn seat_motion(data: ?*anyopaque, pointer: Pointer, time: u32, wanted
     if (seat.grab.target != null) return grab.update(seat);
     const previous = seat.hover;
     focus.sync(seat);
+    @import("native_band.zig").nestedHoverChanged(seat);
     // Xwayland can otherwise apply the previous window's relative delta
     // after the absolute enter when moving across two of its surfaces.
     if (seat.hover == null or (previous != seat.hover and !seat.hover.*.xwayland)) return;
@@ -164,29 +172,73 @@ fn shellButton(seat: *Seat, code: u32, pressed: bool) bool {
     return false;
 }
 
-// The first press selects what is under the pointer before delivery.
-fn selectPressed(seat: *Seat) void {
+// The first press selects what is under the pointer before delivery. Return
+// the managed activation target, but raise only after the original recipient
+// gets its press and serial; a scene reorder must not repick that press.
+fn selectPressed(seat: *Seat) ?*Surface {
     const server = seat.server;
     seat.desktop_grab = server.*.locker == null and server.*.desktop_input != null and seat.inside and seat.hover == null;
-    if (!seat.desktop_grab and (seat.hover == null or !focus.selectable(seat.hover.*.root))) return;
+    if (!seat.desktop_grab and (seat.hover == null or !focus.selectable(seat.hover.*.root))) return null;
     server.*.desktop_selected = seat.desktop_grab;
-    seat.selected = if (seat.hover) |surface| surface.*.root else null;
+    const clicked = seat.hover;
+    seat.selected = if (clicked) |surface| surface.*.root else null;
     focus.sync(seat);
+    if (server.*.locker != null or c.popup_grab(server) != null or seat.grab.target != null or
+        (server.*.layer_count != 0 and c.layer_keyboard(server) != null)) return null;
+    if (clicked == null or seat.hover != clicked or clicked.*.popup.parent != null) return null;
+    const root: *Surface = clicked.*.root orelse return null;
+    if (!@import("native_surface_role.zig").isWindow(root) or root.map_id == 0 or root.lock_head != null or
+        !focus.mapped(root) or !c.window_visible(root)) return null;
+    const target: *Surface = c.window_modal(root);
+    if (seat.selected != root and seat.selected != target) return null;
+    return target;
 }
 
 pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32, code: u32, state: u32) void {
     const seat = from(data);
+    const pressed = state == c.WL_POINTER_BUTTON_STATE_PRESSED;
+    if (seat.cursor.local) @import("native_cursor_trace.zig").button(code, pressed, seat.cursor.revision, seat.cursor.image != null, seat.cursor.hidden, seat.cursor.x, seat.cursor.y);
+    // Keep the visual hit in step with held button ownership even if this
+    // dispatch had no client, grab or window action to request a frame.
+    defer @import("native_band.zig").inputHoverChanged(seat);
     c.idle_activity(seat);
     interruptTouch(seat, pointer);
     // An IME role may retire between pointer motion and the next button.
     // Drop its stale hit before accepting a new press or any held release.
     if (seat.hover != null and seat.hover.*.root != null and seat.hover.*.root.*.ime_role and !seat.hover.*.root.*.ime_visible) focus.sync(seat);
-    const pressed = state == c.WL_POINTER_BUTTON_STATE_PRESSED;
     if (pressed) windows.clearMenuSerial(seat);
+    // Ownership survives Escape, unmap and lock, even if the grab no
+    // longer has a target. Ending the grab may synchronously repick a
+    // different client. Never issue a button or input serial to it.
+    if (seat.band_buttons) {
+        if (seat.grab.target != null and (pressed or code != 0x110)) grab.band.mark(seat.grab.target, null);
+        count(seat, pressed);
+        if (seat.buttons == 0) {
+            seat.band_buttons = false;
+            grab.end(seat, false);
+            focus.sync(seat);
+        }
+        return;
+    }
     if (shellButton(seat, code, pressed)) return;
+    if (comptime @hasDecl(@import("root"), "Host") or @hasDecl(@import("root"), "seat_band_fixture")) {
+        const band = grab.band;
+        if (pressed and seat.active and seat.inside and seat.buttons == 0 and seat.hover == null and seat.grab.target == null and seat.xdg_menu_target == 0 and !seat.touch.emulating) {
+            if (band.hit(seat.server, c.wl_fixed_to_double(seat.x), c.wl_fixed_to_double(seat.y))) |target| {
+                seat.band_buttons = true;
+                seat.press_serial = 0;
+                count(seat, true);
+                if (code == 0x110 and focus.mapped(target.surface) and c.window_modal(target.surface) == target.surface) {
+                    grab.beginBand(seat, target);
+                }
+                return;
+            }
+        }
+    }
     const completed_press = seat.menu_press_serial;
+    var raise: ?*Surface = null;
     if (pressed) {
-        if (seat.buttons == 0) selectPressed(seat);
+        if (seat.buttons == 0) raise = selectPressed(seat);
     } else if (seat.buttons == 0) return;
     count(seat, pressed);
     if (seat.buttons == 0) {
@@ -221,6 +273,10 @@ pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32
         c.wl_pointer_send_button(resource, event, time, code, state);
         focus.sendFrame(resource);
     }
+    if (raise) |target| {
+        c.window_raise(target);
+        windows.repaintActivation(seat);
+    }
     focus.sync(seat);
 }
 
@@ -244,6 +300,7 @@ fn keyboardIn(data: ?*anyopaque, _: Keyboard, _: u32, _: Window, held: [*c]c.str
     seat.active = true;
     if (seat.server.*.clipboard_access_changed) |notify| notify(seat);
     focus.sync(seat);
+    @import("native_band.zig").nestedHoverChanged(seat);
 }
 
 pub fn keyboardOut(data: ?*anyopaque, _: Keyboard, _: u32, _: Window) callconv(.c) void {
@@ -268,6 +325,7 @@ pub fn keyboardOut(data: ?*anyopaque, _: Keyboard, _: u32, _: Window) callconv(.
     seat.locked = 0;
     seat.group = 0;
     focus.focus(seat, null);
+    @import("native_band.zig").nestedHoverChanged(seat);
 }
 
 fn heldKeys(seat: *Seat) []u32 {
@@ -386,7 +444,14 @@ fn shellKey(seat: *Seat, host: *const c.struct_desktop_host, time: u32, code: u3
     }
     if (host.menu_open.?(host.context)) {
         if (seat.text.key_event) |route| if (route(seat, time, code, c.WL_KEYBOARD_KEY_STATE_PRESSED)) return true;
-        host.key.?(host.context, code, true);
+        {
+            // Shell-consumed keys are never appended to the client-held
+            // array. Grant only this actual callback a clean Enter lease,
+            // not a stale held client Enter or a deferred/repeated action.
+            seat.launcher_enter_dispatch = seat.keys.size == 0 and (code == 28 or code == 96);
+            defer seat.launcher_enter_dispatch = false;
+            host.key.?(host.context, code, true);
+        }
         c.desktop_changed(seat.server);
         return true;
     }

@@ -9,6 +9,8 @@ const Path = c.struct_kms_path;
 const Cursor = c.struct_direct_cursor;
 const Bo = c.struct_gbm_bo;
 const Image = c.pixman_image_t;
+const cursor_trace = @import("native_cursor_trace.zig");
+const CursorResult = enum { hidden, hide_failed, skipped_unchanged, moved, moved_unchanged, uploaded_moved, oversize, allocation_failed, upload_failed, move_failed };
 
 const Scan = struct {
     bo: ?*Bo = null,
@@ -220,7 +222,9 @@ const Gpu = struct {
     fn hideCursor(self: *Gpu) bool {
         const cursor = self.cursor orelse return true;
         if (self.cursor_diagnostics) self.cursor_hides += 1;
-        if (c.drmModeSetCursor(self.fd, self.crtc, 0, 0, 0) != 0) {
+        const hidden = c.drmModeSetCursor(self.fd, self.crtc, 0, 0, 0) == 0;
+        if (cursor_trace.active()) cursor_trace.record("gpu_hide", "head={d} success={d}", .{ self.head, @intFromBool(hidden) });
+        if (!hidden) {
             if (self.cursor_diagnostics) self.cursor_hide_failed += 1;
             return false;
         }
@@ -246,7 +250,9 @@ const Gpu = struct {
             self.stamp.position.height != box.height) return false;
         if (std.meta.eql(self.stamp, cursor.stamp)) return true;
         if (self.cursor_diagnostics) self.cursor_moves += 1;
-        if (c.drmModeMoveCursor(self.fd, self.crtc, box.x, box.y) != 0) {
+        const moved = c.drmModeMoveCursor(self.fd, self.crtc, box.x, box.y) == 0;
+        if (cursor_trace.active()) cursor_trace.record("gpu_move_only", "head={d} success={d} revision={d} width={d} height={d}", .{ self.head, @intFromBool(moved), cursor.stamp.revision, box.width, box.height });
+        if (!moved) {
             if (self.cursor_diagnostics) self.cursor_move_failed += 1;
             return false;
         }
@@ -256,18 +262,34 @@ const Gpu = struct {
 
     fn updateCursor(self: *Gpu, cursor: *const Cursor) bool {
         if (self.cursor_diagnostics) self.cursor_updates += 1;
+        const old_stamp = self.stamp;
+        const was_visible = self.cursor != null;
+        var result: CursorResult = .hidden;
+        var uploaded = false;
+        defer if (cursor_trace.active()) cursor_trace.record("gpu_update", "head={d} result={s} old_bo={d} bo={d} old_revision={d} revision={d} old_size={d}x{d} size={d}x{d} source_size={d}x{d} uploaded={d}", .{
+            self.head,                @tagName(result),          @intFromBool(was_visible),   @intFromBool(self.cursor != null), old_stamp.revision,  cursor.stamp.revision,
+            old_stamp.position.width, old_stamp.position.height, cursor.stamp.position.width, cursor.stamp.position.height,      cursor.source.width, cursor.source.height,
+            @intFromBool(uploaded),
+        });
         if (cursor.image == null) {
             if (self.cursor_diagnostics) self.cursor_invisible += 1;
-            return self.hideCursor();
+            const hidden = self.hideCursor();
+            if (!hidden) result = .hide_failed;
+            return hidden;
         }
-        if (self.cursor != null and std.meta.eql(self.stamp, cursor.stamp)) {
+        const unchanged = self.cursor != null and std.meta.eql(self.stamp, cursor.stamp);
+        if (unchanged) {
             if (self.cursor_diagnostics) self.cursor_unchanged += 1;
-            if (self.cursor_skip_unchanged) return true;
+            if (self.cursor_skip_unchanged) {
+                result = .skipped_unchanged;
+                return true;
+            }
         }
         const box = cursor.stamp.position;
         const old = &self.stamp;
         if (box.width > self.cursor_width or box.height > self.cursor_height) {
             if (self.cursor_diagnostics) self.cursor_oversize += 1;
+            result = .oversize;
             return false;
         }
         if (self.cursor == null or old.revision != cursor.stamp.revision or
@@ -275,23 +297,28 @@ const Gpu = struct {
         {
             const bo = c.gbm_bo_create(self.device, self.cursor_width, self.cursor_height, c.DRM_FORMAT_ARGB8888, c.GBM_BO_USE_CURSOR | c.GBM_BO_USE_WRITE) orelse {
                 if (self.cursor_diagnostics) self.cursor_allocation_failed += 1;
+                result = .allocation_failed;
                 return false;
             };
             if (!self.uploadCursor(cursor, bo)) {
                 if (self.cursor_diagnostics) self.cursor_upload_failed += 1;
+                result = .upload_failed;
                 c.gbm_bo_destroy(bo);
                 return false;
             }
             if (self.cursor) |previous| c.gbm_bo_destroy(previous);
             self.cursor = bo;
+            uploaded = true;
             if (self.cursor_diagnostics) self.cursor_uploads += 1;
         }
         if (self.cursor_diagnostics) self.cursor_moves += 1;
         if (c.drmModeMoveCursor(self.fd, self.crtc, box.x, box.y) != 0) {
             if (self.cursor_diagnostics) self.cursor_move_failed += 1;
+            result = .move_failed;
             return false;
         }
         self.stamp = cursor.stamp;
+        result = if (uploaded) .uploaded_moved else if (unchanged) .moved_unchanged else .moved;
         return true;
     }
 

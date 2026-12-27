@@ -4,6 +4,8 @@
 const std = @import("std");
 const ui = @import("ui");
 const c = @import("c_gfx");
+const native = @import("c_native");
+const groups = @import("native_start_windows.zig");
 const i18n = @import("i18n");
 const view = @import("../start_menu/menu_view.zig");
 const size = @import("../start_menu/size.zig");
@@ -18,9 +20,13 @@ const Start = @This();
 const a = std.heap.c_allocator;
 const icons = @import("../icon_service.zig");
 
-const Action = union(enum) { launch: usize, pin: usize, forget: usize, show: view.View, power, settings };
+pub const Mode = enum { start, launcher };
+
+const Action = union(enum) { open_app: usize, launch: usize, pin: usize, forget: usize, show: view.View, power, settings, drill_back, drill_focus: usize, drill_new };
 
 open: bool = false,
+mode: Mode = .start,
+raster_scale: f32 = 1,
 ime_epoch: u64 = 0,
 power_available: bool = false,
 power_requested: bool = false,
@@ -54,6 +60,13 @@ caret_shown: bool = true,
 launch_token: u64 = 0,
 launch_id: [512]u8 = undefined,
 launch_id_len: usize = 0,
+window_server: ?*anyopaque = null,
+window_snapshot: groups.Snapshot = .{},
+drill: ?groups.Drill = null,
+drill_picks: []const groups.Pick = &.{},
+window_counts: [][]const u8 = &.{},
+tree_generation: u64 = 0,
+painted_generation: u64 = 0,
 
 pub fn init(self: *Start, io: std.Io, env: std.process.Environ) void {
     self.io = io;
@@ -66,6 +79,7 @@ pub fn deinit(self: *Start) void {
     if (self.io) |io| self.writer.finish(io);
     self.dispatcher.reset();
     self.arena.deinit();
+    self.window_snapshot.deinit();
     self.model.deinit();
 }
 
@@ -89,12 +103,25 @@ fn rememberCatalog(self: *Start, app: *const App) void {
 }
 
 pub fn show(self: *Start, app: *App) void {
+    self.showMode(app, .start);
+}
+
+pub fn showMode(self: *Start, app: *App, mode: Mode) void {
+    self.window_snapshot.clear();
+    self.drill = null;
+    self.drill_picks = &.{};
+    self.painted_generation = 0;
+    if (self.window_server) |server| _ = self.window_snapshot.refresh(server) catch {
+        self.dismiss();
+        return;
+    };
     self.model.category = .apps; // Search only the actual app catalog.
     self.settings_requested = false;
     self.model.history = &self.history;
     self.model.setQuery("", app.catalog) catch return;
     self.rememberCatalog(app);
     if (app.catalog.len == 0) app.worker.enqueue(.{ .kind = .catalog, .path = "" });
+    self.mode = mode;
     self.view_mode = if (self.history.isEmpty()) .all else .home;
     self.ime_epoch +%= 1;
     _ = self.dispatcher.setPreedit("", 0);
@@ -119,6 +146,11 @@ pub fn dismiss(self: *Start) void {
     self.dispatcher.caret.place = null;
     self.open = false;
     self.box = .{};
+    self.drill = null;
+    self.drill_picks = &.{};
+    self.window_counts = &.{};
+    self.window_snapshot.clear();
+    self.painted_generation = 0;
     self.pointer = null;
     self.pending = null;
     self.dispatcher.reset();
@@ -136,12 +168,46 @@ pub fn sync(self: *Start, app: *App) bool {
     return true;
 }
 
+/// Called by the existing shell window-revision publication, not a timer.
+pub fn syncWindows(self: *Start, server: *anyopaque, revision: u64) bool {
+    self.window_server = server;
+    if (!self.open or self.window_snapshot.revision == revision) return false;
+    if (self.window_snapshot.refresh(server) catch {
+        self.dismiss();
+        return true;
+    }) {
+        self.rebuild = true;
+        self.ensure_selection = true;
+        return true;
+    }
+    return false;
+}
+
+/// A row must belong to the current painted tree and snapshot. A change
+/// that arrives between paint and release refreshes, not activates/spawns.
+fn actionCurrent(self: *Start, keyboard: bool) bool {
+    const server = self.window_server orelse return false;
+    if (self.window_snapshot.refresh(server) catch {
+        self.dismiss();
+        return false;
+    }) {
+        self.rebuild = true;
+        self.ensure_selection = true;
+        return false;
+    }
+    return native.desktop_launcher_action_allowed(server, keyboard) and !self.rebuild and self.painted_generation == self.tree_generation;
+}
+
 fn searching(self: *const Start) bool {
     return self.model.query.items.len != 0;
 }
 
 fn showingHome(self: *const Start) bool {
     return self.view_mode == .home and !self.searching();
+}
+
+fn pairedRows(self: *const Start) bool {
+    return self.mode == .launcher and !self.searching() and !self.showingHome();
 }
 
 fn noteActivity(self: *Start) void {
@@ -173,19 +239,37 @@ fn nextDelay(delay: *c_int, value: c_int) void {
 
 pub fn layout(self: *Start, work: Box, anchor: Box, output: Box) void {
     if (!self.open or work.width <= 0 or work.height <= 0) {
-        self.box = .{};
+        if (self.open and self.mode == .launcher) self.dismiss() else self.box = .{};
         return;
     }
-    const wanted = size.wanted(ui.theme.global, @floatFromInt(output.width), @floatFromInt(output.height));
-    const width = @min(work.width, @max(1, @as(i32, @intFromFloat(@max(320, wanted.width)))));
-    const height = @min(work.height, @max(1, @as(i32, @intFromFloat(@max(240, wanted.height)))));
-    const changed_size = self.box.width != width or self.box.height != height;
-    self.box = .{
-        .x = std.math.clamp(anchor.x, work.x, work.x + work.width - width),
-        .y = std.math.clamp(anchor.y, work.y, work.y + work.height - height),
-        .width = width,
-        .height = height,
+    const next: Box = if (self.mode == .launcher) blk: {
+        const wanted = size.launcherWanted(ui.theme.global);
+        const rect = @import("../start_menu/launcher_geometry.zig").centered(
+            .{ .x = work.x, .y = work.y, .width = work.width, .height = work.height },
+            .{ .x = output.x, .y = output.y, .width = output.width, .height = output.height },
+            wanted.width,
+            wanted.height,
+        );
+        break :blk .{ .x = rect.x, .y = rect.y, .width = rect.width, .height = rect.height };
+    } else blk: {
+        const wanted = size.wanted(ui.theme.global, @floatFromInt(output.width), @floatFromInt(output.height));
+        const width = @min(work.width, @max(1, @as(i32, @intFromFloat(@max(320, wanted.width)))));
+        const height = @min(work.height, @max(1, @as(i32, @intFromFloat(@max(240, wanted.height)))));
+        break :blk .{
+            .x = std.math.clamp(anchor.x, work.x, work.x + work.width - width),
+            .y = std.math.clamp(anchor.y, work.y, work.y + work.height - height),
+            .width = width,
+            .height = height,
+        };
     };
+    if (next.width <= 0 or next.height <= 0) {
+        self.dismiss();
+        return;
+    }
+    const width = next.width;
+    const height = next.height;
+    const changed_size = self.box.width != width or self.box.height != height;
+    self.box = next;
     if (!changed_size and !self.rebuild and self.root != null) return;
     self.buildTree() catch |err| {
         std.log.warn("build native Start view: {t}", .{err});
@@ -195,6 +279,9 @@ pub fn layout(self: *Start, work: Box, anchor: Box, output: Box) void {
 
 fn callbackOwner(ctx: ?*anyopaque) *Start {
     return @ptrCast(@alignCast(ctx.?));
+}
+fn openClick(ctx: ?*anyopaque, index: usize) void {
+    callbackOwner(ctx).pending = .{ .open_app = index };
 }
 fn launchClick(ctx: ?*anyopaque, index: usize) void {
     callbackOwner(ctx).pending = .{ .launch = index };
@@ -226,9 +313,9 @@ fn queryChanged(_: ?*anyopaque, _: usize, _: []const u8) void {
 fn callbacks(self: *Start) view.Callbacks {
     return .{
         .owner = self,
-        .open_tile = launchClick,
+        .open_tile = openClick,
         .launch_tile = launchClick,
-        .open_row = launchClick,
+        .open_row = openClick,
         .toggle_pin = pinClick,
         .forget = forgetClick,
         .show_home = homeClick,
@@ -239,8 +326,177 @@ fn callbacks(self: *Start) view.Callbacks {
     };
 }
 
-fn itemFor(self: *const Start, index: usize) view.Item {
+fn drillIndex(self: *const Start) ?usize {
+    const drill = &(self.drill orelse return null);
+    for (self.model.results, 0..) |result, index| {
+        if (result.app_entry != null and std.mem.eql(u8, result.id, drill.desktopId())) return index;
+    }
+    return null;
+}
+
+fn drillChanged(self: *Start) void {
+    // Retire a composed search edit when replacing its widget with a drill.
+    self.ime_epoch +%= 1;
+    _ = self.dispatcher.setPreedit("", 0);
+    self.rebuild = true;
+    self.reset_scroll = true;
+    self.ensure_selection = true;
+    self.hover_item = null;
+}
+
+fn endDrill(self: *Start) void {
+    if (self.drill == null) return;
+    self.drill = null;
+    self.drill_picks = &.{};
+    self.drillChanged();
+}
+
+/// Return true when any running window belongs to the result, even if its
+/// identity cannot fit the bounded drill. Never launch as a fallback.
+fn beginDrill(self: *Start, index: usize) bool {
+    const result = self.model.results[index];
+    const entry = result.app_entry orelse return false;
+    for (self.window_snapshot.rows) |row| {
+        if (!row.matches(entry)) continue;
+        self.drill = groups.Drill.init(result.id, row.id) orelse return true;
+        self.drillChanged();
+        return true;
+    }
+    return false;
+}
+
+fn openResult(self: *Start, app: *App, index: usize, keyboard: bool) void {
+    if (index >= self.model.results.len or !self.actionCurrent(keyboard)) return;
+    if (!self.beginDrill(index)) self.launch(app, index);
+}
+
+fn drillBackClick(ctx: ?*anyopaque, _: usize) void {
+    callbackOwner(ctx).pending = .drill_back;
+}
+fn drillFocusClick(ctx: ?*anyopaque, index: usize) void {
+    callbackOwner(ctx).pending = .{ .drill_focus = index };
+}
+fn drillActionClick(ctx: ?*anyopaque, index: usize) void {
+    if (index == 0) callbackOwner(ctx).pending = .drill_new;
+}
+// No unsupported controls are shown: native close/float/preview parity is
+// separate from the focus chooser, and the shared view hides those buttons.
+fn unavailableDrillControl(_: ?*anyopaque, _: usize) void {}
+
+fn drillPosition(self: *const Start) usize {
+    const drill = self.drill orelse return 0;
+    if (drill.selected == 0) return self.drill_picks.len;
+    for (self.drill_picks, 0..) |pick, index| if (pick.id == drill.selected) return index;
+    return 0;
+}
+
+fn drillSpec(self: *Start, mem: std.mem.Allocator) !?view.windows_view.Spec {
+    const index = self.drillIndex() orelse {
+        self.endDrill();
+        return null;
+    };
+    const result = self.model.results[index];
+    const entry = result.app_entry.?;
+    const count = self.window_snapshot.countFor(entry);
+    if (count == 0) {
+        self.endDrill();
+        return null;
+    }
+    const picks = try mem.alloc(groups.Pick, count);
+    const windows = try mem.alloc(view.windows_view.Window, count);
+    var used: usize = 0;
+    for (self.window_snapshot.rows) |row| {
+        if (!row.matches(entry)) continue;
+        picks[used] = .{ .id = row.id, .app_id = try mem.dupe(u8, row.app_id) };
+        var detail: [96]u8 = undefined;
+        windows[used] = .{
+            .id = row.id,
+            .title = try mem.dupe(u8, if (row.title.len != 0) row.title else result.name),
+            .detail = try mem.dupe(u8, view.windows_view.detail(&detail, row.workspace, null, row.minimized, row.active)),
+            .focused = row.active,
+            .closable = false,
+        };
+        used += 1;
+    }
+    self.drill_picks = picks;
+    const position = self.drillPosition();
+    if (position < picks.len) self.drill.?.selected = picks[position].id;
+    const actions = try mem.dupe(view.windows_view.ActionRow, &.{.{ .action = .new_window, .label = i18n.tr("Open New Window") }});
+    return .{
+        .app_index = index,
+        .app_name = result.name,
+        .windows = windows,
+        .actions = actions,
+        .selected = position,
+        .preview_columns = if (self.mode == .launcher) 2 else 1,
+        .callbacks = .{
+            .back = drillBackClick,
+            .focus = drillFocusClick,
+            .toggle_float = unavailableDrillControl,
+            .close = unavailableDrillControl,
+            .action = drillActionClick,
+        },
+    };
+}
+
+fn focusDrill(self: *Start, index: usize, keyboard: bool) void {
+    if (!self.actionCurrent(keyboard) or index >= self.drill_picks.len) return;
+    const server = self.window_server orelse return;
+    const result_index = self.drillIndex() orelse return;
+    const entry = self.model.results[result_index].app_entry orelse return;
+    const pick = self.drill_picks[index];
+    const found = for (self.window_snapshot.rows) |row| {
+        if (row.id == pick.id and std.mem.eql(u8, row.app_id, pick.app_id) and row.matches(entry)) break true;
+    } else false;
+    if (!found) return;
+    const revision = self.window_snapshot.revision orelse return;
+    // The workspace/focus path can synchronously republish the scene.
+    // Copy the exact raw identity before dismissing any UI model storage.
+    var raw: [1024]u8 = undefined;
+    if (pick.app_id.len > raw.len) return;
+    @memcpy(raw[0..pick.app_id.len], pick.app_id);
+    self.dismiss();
+    _ = native.desktop_launcher_activate(server, pick.id, &raw, pick.app_id.len, revision, keyboard);
+}
+
+fn newDrillWindow(self: *Start, app: *App, keyboard: bool) void {
+    if (!self.actionCurrent(keyboard)) return;
+    const index = self.drillIndex() orelse return;
+    self.launch(app, index);
+}
+
+fn drillKey(self: *Start, app: *App, sym: u32) bool {
+    if (self.drill == null) return false;
+    const current = self.drillPosition();
+    const last = self.drill_picks.len; // The final keyboard action is New Window.
+    switch (sym) {
+        c.XKB_KEY_Escape, c.XKB_KEY_Left => self.endDrill(),
+        c.XKB_KEY_Up, c.XKB_KEY_Down, c.XKB_KEY_Page_Up, c.XKB_KEY_Page_Down, c.XKB_KEY_Home, c.XKB_KEY_End => {
+            const next = switch (sym) {
+                c.XKB_KEY_Up => current -| 1,
+                c.XKB_KEY_Down => @min(current + 1, last),
+                c.XKB_KEY_Page_Up, c.XKB_KEY_Home => 0,
+                else => last,
+            };
+            if (next != current) {
+                self.drill.?.selected = if (next == last) 0 else self.drill_picks[next].id;
+                self.rebuild = true;
+                self.ensure_selection = true;
+            }
+        },
+        c.XKB_KEY_Return, c.XKB_KEY_KP_Enter => {
+            if (current == last) self.newDrillWindow(app, true) else self.focusDrill(current, true);
+        },
+        else => return false,
+    }
+    return true;
+}
+
+fn itemFor(self: *Start, index: usize) view.Item {
     const item = self.model.results[index];
+    const count = if (item.app_entry) |entry| self.window_snapshot.countFor(entry) else 0;
+    const label = if (count == 0) "" else std.fmt.allocPrint(self.arena.allocator(), "{d}", .{count}) catch "";
+    self.window_counts[index] = label;
     return .{
         .index = index,
         .desktop_id = item.id,
@@ -248,6 +504,7 @@ fn itemFor(self: *const Start, index: usize) view.Item {
         .detail = item.description,
         .pinned = self.history.pinned(item.id),
         .pinnable = item.app_entry != null,
+        .window_count_label = label,
     };
 }
 
@@ -256,12 +513,14 @@ fn buildTree(self: *Start) !void {
     self.dispatcher.reset();
     self.root = null;
     self.indices = &.{};
+    self.drill_picks = &.{};
+    self.window_counts = &.{};
     self.hover_item = null;
     _ = self.arena.reset(.retain_capacity);
     const mem = self.arena.allocator();
     const width: f32 = @floatFromInt(self.box.width);
     const height: f32 = @floatFromInt(self.box.height);
-    self.columns = @intFromFloat(std.math.clamp(@floor((width - 2 * view.body_pad_x) / 100), 1, 8));
+    self.columns = view.columnsFor(width, self.mode == .launcher);
     var spec: view.Spec = .{
         .width = width,
         .columns = self.columns,
@@ -271,13 +530,20 @@ fn buildTree(self: *Start) !void {
         .anchor = self.anchor_pos,
         .settings_available = self.settings_available,
         .power_available = self.power_available,
+        .tab_hint = self.mode == .launcher,
+        .two_column_rows = self.pairedRows(),
         .callbacks = self.callbacks(),
     };
     const results = self.model.results;
+    self.window_counts = try mem.alloc([]const u8, results.len);
+    @memset(self.window_counts, "");
+    spec.windows = try self.drillSpec(mem);
     const indices = try mem.alloc(usize, results.len);
-    if (self.showingHome()) {
+    if (spec.windows != null) {
+        // Drill rows have their own stable map-id selection.
+    } else if (self.showingHome()) {
         const pins = self.history.resolve(results, true, indices);
-        const recents = self.history.resolve(results, false, indices[pins..][0..@min(self.columns * 3, results.len - pins)]);
+        const recents = self.history.resolve(results, false, indices[pins..][0..@min(self.columns * @as(usize, if (self.mode == .launcher) 2 else 3), results.len - pins)]);
         self.indices = indices[0 .. pins + recents];
         const items = try mem.alloc(view.Item, self.indices.len);
         for (self.indices, items) |index, *item| item.* = self.itemFor(index);
@@ -310,13 +576,27 @@ fn buildTree(self: *Start) !void {
     root.width = .{ .fixed = width };
     root.height = .{ .fixed = height };
     root.linkParents();
-    ui.measure.measureAtScale(root, width, height, 1);
+    ui.measure.measureAtScale(root, width, height, self.raster_scale);
     ui.arrange.arrange(root, 0, 0, width, height);
     self.dispatcher.tree = root;
     self.dispatcher.focused = findNamed(root, "search_input");
     if (self.resultsWidget()) |viewport| {
         Scroll.scrollBy(viewport, old_scroll);
-        if (self.ensure_selection) if (findItem(root, self.model.selected_index)) |item| Scroll.ensureVisibleChild(viewport, item);
+        if (self.ensure_selection) {
+            if (spec.windows) |windows| {
+                if (windows.selected) |selected| {
+                    var cards: view.windows_view.CardIterator = .{ .lines = viewport.children };
+                    while (cards.next()) |card| {
+                        if (view.windows_view.cardIndex(card) != selected) continue;
+                        const parent = card.parent orelse card;
+                        Scroll.ensureVisibleChild(viewport, if (parent == viewport) card else parent);
+                        break;
+                    }
+                }
+            } else if (findItem(root, self.model.selected_index)) |item| {
+                Scroll.ensureVisibleChild(viewport, if (self.pairedRows()) item.parent orelse item else item);
+            }
+        }
     }
     if (self.pointer) |point| {
         self.dispatcher.pointerMotion(root, point[0], point[1]);
@@ -325,6 +605,7 @@ fn buildTree(self: *Start) !void {
     self.rebuild = false;
     self.reset_scroll = false;
     self.ensure_selection = false;
+    self.tree_generation +%= 1;
 }
 
 fn findNamed(root: *Widget, name: []const u8) ?*Widget {
@@ -351,6 +632,7 @@ fn syncQuery(self: *Start, app: *const App) void {
     self.cursor = input.cursor_pos;
     self.anchor_pos = input.selection_anchor;
     if (std.mem.eql(u8, self.model.query.items, input.value)) return;
+    self.endDrill();
     self.model.setQuery(input.value, app.catalog) catch {
         self.dismiss();
         return;
@@ -378,7 +660,7 @@ fn prepareIcons(self: *Start, viewport: *const Widget, node: *Widget, clear: boo
         {
             if (self.icon_service) |service| if (self.model.results[node.kind.row.id].icon) |icon| {
                 const logical = if (is_row) view.row_icon else view.tile_icon;
-                switch (service.request(icon, @intFromFloat(logical))) {
+                switch (service.request(icon, @intFromFloat(@max(1, @round(logical * self.raster_scale))))) {
                     .ready => |entry| {
                         data.pixels = entry.pixels;
                         data.width = entry.size;
@@ -395,19 +677,36 @@ fn prepareIcons(self: *Start, viewport: *const Widget, node: *Widget, clear: boo
 }
 
 pub fn paint(self: *Start, ptr: [*c]u32) bool {
+    return self.paintAtScale(ptr, self.box.width, self.box.height, 1);
+}
+
+/// The scene owns a physical-pixel image and a separate logical destination.
+/// Rebuild the measured tree once when its raster density changes, keeping
+/// the existing logical menu box, selection, scroll and pointer coordinates.
+pub fn paintAtScale(self: *Start, ptr: [*c]u32, width: i32, height: i32, scale: f32) bool {
+    if (ptr == null or width <= 0 or height <= 0 or scale <= 0 or !std.math.isFinite(scale)) return false;
+    const count = std.math.mul(usize, @intCast(width), @intCast(height)) catch return false;
+    const pixels = ptr[0..count];
+    @memset(pixels, 0);
+    if (self.raster_scale != scale) {
+        self.raster_scale = scale;
+        self.buildTree() catch {
+            self.dismiss();
+            return true;
+        };
+    }
     const root = if (self.root) |*root| root else return false;
     const viewport = self.resultsWidget();
     if (viewport) |list| self.prepareIcons(list, list, false);
     defer if (viewport) |list| self.prepareIcons(list, list, true);
-    const pixels = ptr[0..@intCast(self.box.width * self.box.height)];
-    @memset(pixels, 0);
-    var renderer = ui.paint.Renderer.init(pixels, self.box.width, self.box.height, 1);
+    var renderer = ui.paint.Renderer.init(pixels, width, height, scale);
     renderer.palette = @import("../start_menu/panel.zig").menuPalette();
     renderer.animate_text_caret = true;
     const old = ui.input.active_dispatcher;
     ui.input.active_dispatcher = &self.dispatcher;
     defer ui.input.active_dispatcher = old;
     ui.paint.paintTree(root, &renderer);
+    self.painted_generation = self.tree_generation;
     return true;
 }
 
@@ -431,6 +730,7 @@ fn updateHover(self: *Start, root: *Widget) void {
             .index = index.?,
             .pinned = self.history.pinned(result.id),
             .forgettable = self.showingHome(),
+            .window_count_label = self.window_counts[index.?],
         }, self.callbacks());
     };
 }
@@ -493,8 +793,13 @@ fn apply(self: *Start, app: *App) void {
             self.power_requested = true;
             self.dismiss();
         },
-        .launch => |index| self.launch(app, index),
+        .open_app => |index| self.openResult(app, index, false),
+        .launch => |index| if (self.actionCurrent(false)) self.launch(app, index),
+        .drill_back => self.endDrill(),
+        .drill_focus => |index| self.focusDrill(index, false),
+        .drill_new => self.newDrillWindow(app, false),
         .show => |mode| {
+            self.endDrill();
             self.view_mode = mode;
             self.rebuild = true;
             self.reset_scroll = true;
@@ -541,13 +846,29 @@ fn navigate(self: *Start, delta: isize) void {
 pub fn key(self: *Start, app: *App, sym: u32, text: []const u8, ctrl: bool, shift: bool) void {
     const root = if (self.root) |*root| root else return;
     self.noteActivity();
+    if (!ctrl and !shift and self.drill != null and self.drillKey(app, sym)) return;
+    if (self.pairedRows() and !ctrl and !shift and (sym == c.XKB_KEY_Left or sym == c.XKB_KEY_Right)) {
+        self.navigate(if (sym == c.XKB_KEY_Left) -1 else 1);
+        return;
+    }
+    const list_stride: isize = if (self.pairedRows()) 2 else 1;
     switch (sym) {
-        c.XKB_KEY_Escape => self.dismiss(),
-        c.XKB_KEY_Return, c.XKB_KEY_KP_Enter => if (std.mem.indexOfScalar(usize, self.indices, self.model.selected_index) != null) self.launch(app, self.model.selected_index),
-        c.XKB_KEY_Up => self.navigate(if (self.showingHome()) -@as(isize, @intCast(self.columns)) else -1),
-        c.XKB_KEY_Down => self.navigate(if (self.showingHome()) @as(isize, @intCast(self.columns)) else 1),
-        c.XKB_KEY_Page_Up => self.navigate(-5),
-        c.XKB_KEY_Page_Down => self.navigate(5),
+        c.XKB_KEY_Escape => if (self.mode == .launcher and self.searching()) {
+            self.model.setQuery("", app.catalog) catch {
+                self.dismiss();
+                return;
+            };
+            self.cursor = 0;
+            self.anchor_pos = null;
+            self.rebuild = true;
+            self.reset_scroll = true;
+            self.ensure_selection = true;
+        } else self.dismiss(),
+        c.XKB_KEY_Return, c.XKB_KEY_KP_Enter => if (std.mem.indexOfScalar(usize, self.indices, self.model.selected_index) != null) self.openResult(app, self.model.selected_index, true),
+        c.XKB_KEY_Up => self.navigate(if (self.showingHome()) -@as(isize, @intCast(self.columns)) else -list_stride),
+        c.XKB_KEY_Down => self.navigate(if (self.showingHome()) @as(isize, @intCast(self.columns)) else list_stride),
+        c.XKB_KEY_Page_Up => self.navigate(-5 * list_stride),
+        c.XKB_KEY_Page_Down => self.navigate(5 * list_stride),
         c.XKB_KEY_Tab, c.XKB_KEY_ISO_Left_Tab => {
             self.pending = .{ .show = if (self.view_mode == .home) .all else .home };
             self.apply(app);
@@ -604,20 +925,29 @@ pub fn insertPasted(self: *Start, app: *App, bytes: []const u8) bool {
     return true;
 }
 
+fn appendWidgetRow(self: *const Start, widget: *const Widget, viewport: *const Widget, mem: std.mem.Allocator, rows: *std.ArrayList(Inspection.MenuRow), id: []const u8) !void {
+    const x0 = @max(widget.computed_x, viewport.computed_x);
+    const y0 = @max(widget.computed_y, viewport.computed_y);
+    const x1 = @min(widget.computed_x + widget.computed_width, viewport.computed_x + viewport.computed_width);
+    const y1 = @min(widget.computed_y + widget.computed_height, viewport.computed_y + viewport.computed_height);
+    if (x1 <= x0 or y1 <= y0) return;
+    try rows.append(mem, .{
+        .id = id,
+        .rect = .{ .x = x0 + @as(f64, @floatFromInt(self.box.x)), .y = y0 + @as(f64, @floatFromInt(self.box.y)), .w = x1 - x0, .h = y1 - y0 },
+    });
+}
+
 fn appendRows(self: *const Start, root: *const Widget, viewport: *const Widget, mem: std.mem.Allocator, rows: *std.ArrayList(Inspection.MenuRow)) !void {
     const name = root.name orelse "";
     if (root.kind == .row and (std.mem.eql(u8, name, "app_row") or std.mem.eql(u8, name, "app_tile"))) {
         const index = root.kind.row.id;
         if (index >= self.model.results.len) return;
-        const x0 = @max(root.computed_x, viewport.computed_x);
-        const y0 = @max(root.computed_y, viewport.computed_y);
-        const x1 = @min(root.computed_x + root.computed_width, viewport.computed_x + viewport.computed_width);
-        const y1 = @min(root.computed_y + root.computed_height, viewport.computed_y + viewport.computed_height);
-        if (x1 <= x0 or y1 <= y0) return;
-        try rows.append(mem, .{
-            .id = try std.fmt.allocPrint(mem, "start/app/{s}", .{self.model.results[index].id}),
-            .rect = .{ .x = x0 + @as(f64, @floatFromInt(self.box.x)), .y = y0 + @as(f64, @floatFromInt(self.box.y)), .w = x1 - x0, .h = y1 - y0 },
-        });
+        try self.appendWidgetRow(root, viewport, mem, rows, try std.fmt.allocPrint(mem, "start/app/{s}", .{self.model.results[index].id}));
+        return;
+    }
+    if (view.windows_view.cardIndex(root)) |index| {
+        if (index >= self.drill_picks.len) return;
+        try self.appendWidgetRow(root, viewport, mem, rows, try std.fmt.allocPrint(mem, "start/window/{d}", .{self.drill_picks[index].id}));
         return;
     }
     for (root.children) |*child| try self.appendRows(child, viewport, mem, rows);
@@ -647,7 +977,12 @@ pub fn snapshot(self: *Start, mem: std.mem.Allocator) ?Inspection.MenuState {
     const viewport = self.resultsWidget() orelse return null;
     var rows: std.ArrayList(Inspection.MenuRow) = .empty;
     self.appendRows(viewport, viewport, mem, &rows) catch return null;
-    return .{ .kind = "start", .rows = rows.items };
+    if (self.drill != null) {
+        const root = if (self.root) |*r| r else return null;
+        if (findNamed(root, "drill_back")) |back| self.appendWidgetRow(back, root, mem, &rows, "start/drill/back") catch return null;
+        if (findNamed(root, "drill_window_action")) |action| self.appendWidgetRow(action, root, mem, &rows, "start/drill/new") catch return null;
+    }
+    return .{ .kind = if (self.mode == .launcher) "launcher" else "start", .rows = rows.items };
 }
 
 test "native Start view uses production controls, query, clipped rows and history tiles" {
@@ -665,6 +1000,7 @@ test "native Start view uses production controls, query, clipped rows and histor
     menu.show(&app);
     menu.layout(work, anchor, output);
     try std.testing.expect(menu.open and menu.root != null);
+    try std.testing.expectEqual(@as(usize, 4), menu.columns);
     const root = &menu.root.?;
     try std.testing.expectEqual(view.View.all, menu.view_mode);
     for ([_][]const u8{ "search_input", "results", "view_home", "view_all", "settings", "power" }) |name|
@@ -835,4 +1171,241 @@ test "native Start view opens the available Settings footer" {
     start.button(&app, true);
     start.button(&app, false);
     try std.testing.expect(start.settings_requested and !start.open);
+}
+
+test "native Start view launcher is centered, paired rows and separate from Start" {
+    const t = std.testing;
+    const old_width = ui.theme.global.start_menu_width;
+    const old_height = ui.theme.global.start_menu_max_height;
+    defer {
+        ui.theme.global.start_menu_width = old_width;
+        ui.theme.global.start_menu_max_height = old_height;
+    }
+    ui.theme.global.start_menu_width = 0;
+    ui.theme.global.start_menu_max_height = 0;
+    const entries = [_]@import("../start_menu/applications.zig").AppEntry{
+        .{ .id = "alpha.desktop", .desktop_file_path = "/alpha.desktop", .name = "Alpha", .exec = "alpha" },
+        .{ .id = "beta.desktop", .desktop_file_path = "/beta.desktop", .name = "Beta", .exec = "beta" },
+        .{ .id = "gamma.desktop", .desktop_file_path = "/gamma.desktop", .name = "Gamma", .exec = "gamma" },
+    };
+    var app: App = .{ .worker = undefined, .catalog = &entries };
+    defer app.deinit();
+    var menu: Start = .{};
+    defer menu.deinit();
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const mem = arena.allocator();
+    const output: Box = .{ .width = 1200, .height = 800 };
+    const work: Box = .{ .width = 1200, .height = 760 };
+    const anchor: Box = .{ .x = 12, .y = 760, .width = 40, .height = 40 };
+    menu.showMode(&app, .launcher);
+    menu.layout(work, anchor, output);
+    try t.expectEqual(Mode.launcher, menu.mode);
+    try t.expectEqual(Box{ .x = 216, .y = 130, .width = 768, .height = 540 }, menu.box);
+    try t.expectEqual(@as(usize, 6), menu.columns);
+    try t.expect(findNamed(&menu.root.?, "row_pair") != null);
+    try t.expectEqualStrings("launcher", menu.snapshot(mem).?.kind);
+    try t.expectEqualStrings("Alpha", menu.model.results[menu.model.selected_index].name);
+    menu.key(&app, c.XKB_KEY_Down, "", false, false);
+    menu.layout(work, anchor, output);
+    try t.expectEqualStrings("Gamma", menu.model.results[menu.model.selected_index].name);
+    menu.key(&app, c.XKB_KEY_Up, "", false, false);
+    menu.layout(work, anchor, output);
+    try t.expectEqualStrings("Alpha", menu.model.results[menu.model.selected_index].name);
+    menu.key(&app, c.XKB_KEY_Right, "", false, false);
+    menu.layout(work, anchor, output);
+    try t.expectEqual(@as(usize, 1), menu.model.selected_index);
+    // A search renders a single column: arrow keys step one result and
+    // Left returns to caret editing rather than changing result selection.
+    menu.key(&app, c.XKB_KEY_a, "a", false, false);
+    menu.layout(work, anchor, output);
+    try t.expectEqual(@as(usize, 3), menu.indices.len);
+    try t.expect(findNamed(&menu.root.?, "row_pair") == null);
+    try t.expectEqual(menu.indices[0], menu.model.selected_index);
+    menu.key(&app, c.XKB_KEY_Down, "", false, false);
+    menu.layout(work, anchor, output);
+    try t.expectEqual(menu.indices[1], menu.model.selected_index);
+    menu.key(&app, c.XKB_KEY_Up, "", false, false);
+    menu.layout(work, anchor, output);
+    try t.expectEqual(menu.indices[0], menu.model.selected_index);
+    menu.key(&app, c.XKB_KEY_Left, "", false, false);
+    try t.expectEqual(@as(usize, 0), menu.cursor);
+    try t.expectEqual(menu.indices[0], menu.model.selected_index);
+    menu.key(&app, c.XKB_KEY_a, "", true, false);
+    menu.key(&app, c.XKB_KEY_g, "g", false, false);
+    menu.layout(work, anchor, output);
+    try t.expectEqualStrings("g", menu.model.query.items);
+    try t.expect(findNamed(&menu.root.?, "row_pair") == null);
+    try t.expectEqualStrings("start/app/gamma.desktop", menu.snapshot(mem).?.rows[0].id);
+    menu.key(&app, c.XKB_KEY_Escape, "", false, false);
+    menu.layout(work, anchor, output);
+    try t.expect(menu.open);
+    try t.expectEqualStrings("", menu.model.query.items);
+    menu.key(&app, c.XKB_KEY_Escape, "", false, false);
+    try t.expect(!menu.open);
+    menu.show(&app);
+    menu.layout(work, anchor, output);
+    try t.expectEqual(Mode.start, menu.mode);
+    try t.expectEqual(anchor.x, menu.box.x);
+    try t.expectEqualStrings("start", menu.snapshot(mem).?.kind);
+    try t.expect(findNamed(&menu.root.?, "row_pair") == null);
+}
+
+test "native Start view paints fractional glyphs at physical density without changing logical targets" {
+    const t = std.testing;
+    ui.anim.setNowMs(1000);
+    defer ui.anim.setNowMs(null);
+    const entries = [_]@import("../start_menu/applications.zig").AppEntry{
+        .{ .id = "alpha.desktop", .desktop_file_path = "/alpha.desktop", .name = "Minimum pixels fi", .exec = "alpha" },
+    };
+    var app: App = .{ .worker = undefined, .catalog = &entries };
+    defer app.deinit();
+    var menu: Start = .{};
+    defer menu.deinit();
+    menu.show(&app);
+    menu.layout(.{ .width = 620, .height = 360 }, .{ .x = 12, .y = 360, .width = 40, .height = 40 }, .{ .width = 620, .height = 400 });
+    const logical = menu.box;
+    const count: usize = @intCast(logical.width * logical.height);
+    const baseline = try t.allocator.alloc(u32, count);
+    defer t.allocator.free(baseline);
+    const blank = try t.allocator.alloc(u32, count);
+    defer t.allocator.free(blank);
+    try t.expect(menu.paint(baseline.ptr));
+    {
+        const label = &findItem(&menu.root.?, 0).?.children[1].children[0];
+        const name = label.kind.text.content;
+        label.kind.text.content = "";
+        label.markPaintDirty();
+        try t.expect(menu.paint(blank.ptr));
+        label.kind.text.content = name;
+        label.markPaintDirty();
+    }
+    for ([_]f32{ 1.25, 1.5, 1 }) |scale| {
+        const width: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(logical.width)) * scale));
+        const height: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(logical.height)) * scale));
+        const size_pixels: usize = @intCast(width * height);
+        const physical = try t.allocator.alloc(u32, size_pixels + 1);
+        defer t.allocator.free(physical);
+        const without = try t.allocator.alloc(u32, size_pixels);
+        defer t.allocator.free(without);
+        physical[size_pixels] = 0x12345678;
+        try t.expect(menu.paintAtScale(physical.ptr, width, height, scale));
+        try t.expectEqual(@as(u32, 0x12345678), physical[size_pixels]);
+        try t.expectEqual(logical, menu.box);
+        try t.expectEqual(scale, menu.raster_scale);
+        const item = findItem(&menu.root.?, 0).?;
+        const label = &item.children[1].children[0];
+        const name = label.kind.text.content;
+        const x0: usize = @intFromFloat(@max(0, @floor(label.computed_x * scale)));
+        const y0: usize = @intFromFloat(@max(0, @floor(label.computed_y * scale)));
+        const x1: usize = @intFromFloat(@min(@as(f32, @floatFromInt(width)), @ceil((label.computed_x + label.computed_width) * scale)));
+        const y1: usize = @intFromFloat(@min(@as(f32, @floatFromInt(height)), @ceil((label.computed_y + label.computed_height) * scale)));
+        label.kind.text.content = "";
+        label.markPaintDirty();
+        try t.expect(menu.paintAtScale(without.ptr, width, height, scale));
+        label.kind.text.content = name;
+        label.markPaintDirty();
+        var ink: usize = 0;
+        var mismatch: usize = 0;
+        for (y0..y1) |y| for (x0..x1) |x| {
+            const at = y * @as(usize, @intCast(width)) + x;
+            const previous_x = @min(@as(usize, @intCast(logical.width - 1)), @as(usize, @intFromFloat((@as(f32, @floatFromInt(x)) + 0.5) / scale)));
+            const previous_y = @min(@as(usize, @intCast(logical.height - 1)), @as(usize, @intFromFloat((@as(f32, @floatFromInt(y)) + 0.5) / scale)));
+            const previous = previous_y * @as(usize, @intCast(logical.width)) + previous_x;
+            const now_ink = physical[at] != without[at];
+            const old_ink = baseline[previous] != blank[previous];
+            ink += @intFromBool(now_ink);
+            mismatch += @intFromBool(now_ink != old_ink);
+        };
+        // Comparing actual glyph ink with a text-free paint excludes the
+        // rounded background and caret. Fractional masks are not just a
+        // nearest enlargement of the original low-resolution glyphs.
+        try t.expect(ink > 0);
+        if (scale != 1) try t.expect(mismatch > 0);
+        const px = @as(f64, @floatFromInt(logical.x)) + item.computed_x + item.computed_width / 2;
+        const py = @as(f64, @floatFromInt(logical.y)) + item.computed_y + item.computed_height / 2;
+        try t.expect(menu.motion(px, py, true));
+        try t.expectEqual(@as(?usize, 0), menu.hover_item);
+        _ = menu.motion(0, 0, false);
+    }
+}
+
+test "native Start view opens running app choices instead of launching and retains stable selection" {
+    const t = std.testing;
+    const entries = [_]@import("../start_menu/applications.zig").AppEntry{
+        .{ .id = "org.example.App.desktop", .desktop_file_path = "/app.desktop", .name = "App", .exec = "example" },
+        .{ .id = "unrelated.desktop", .desktop_file_path = "/unrelated.desktop", .name = "Unrelated", .exec = "different" },
+    };
+    const rows = [_]groups.Row{
+        .{ .id = 23, .app_id = "org.example.App", .title = "Alpha", .workspace = 1, .active = true, .minimized = false },
+        .{ .id = 42, .app_id = "App", .title = "Beta", .workspace = 2, .active = false, .minimized = true },
+        .{ .id = 56, .app_id = "unrelated", .title = "Other", .workspace = 1, .active = false, .minimized = false },
+    };
+    var app: App = .{ .worker = undefined, .catalog = &entries };
+    defer app.deinit();
+    var menu: Start = .{};
+    defer menu.deinit();
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const mem = arena.allocator();
+    const output: Box = .{ .width = 1200, .height = 800 };
+    const work: Box = .{ .width = 1200, .height = 760 };
+    const anchor: Box = .{ .x = 12, .y = 760, .width = 40, .height = 40 };
+    menu.showMode(&app, .launcher);
+    menu.window_snapshot.rows = &rows;
+    menu.layout(work, anchor, output);
+    try t.expectEqualStrings("2", menu.window_counts[0]);
+    // Shared production grouping decision: a running mapping claims the
+    // app result. The actual entry point/authority has its own tests.
+    try t.expect(menu.beginDrill(0));
+    menu.layout(work, anchor, output);
+    try t.expect(menu.open and menu.drill != null);
+    try t.expectEqual(@as(usize, 2), menu.drill_picks.len);
+    try t.expectEqual(@as(u64, 23), menu.drill_picks[0].id);
+    try t.expectEqual(@as(u64, 42), menu.drill_picks[1].id);
+    try t.expect(findNamed(&menu.root.?, "window_close") == null);
+    try t.expect(findNamed(&menu.root.?, "drill_window_action") != null);
+    const inspected = menu.snapshot(mem).?;
+    try t.expect(for (inspected.rows) |row| {
+        if (std.mem.eql(u8, row.id, "start/drill/new")) break true;
+    } else false);
+    menu.key(&app, c.XKB_KEY_Down, "", false, false);
+    menu.layout(work, anchor, output);
+    try t.expectEqual(@as(u64, 42), menu.drill.?.selected);
+    // Retire Alpha while Beta is selected: identity survives its new index.
+    menu.window_snapshot.rows = rows[1..];
+    menu.rebuild = true;
+    menu.layout(work, anchor, output);
+    try t.expectEqual(@as(usize, 1), menu.drill_picks.len);
+    try t.expectEqual(@as(u64, 42), menu.drill.?.selected);
+    try t.expectEqual(@as(usize, 0), menu.drillPosition());
+    // Last window gone: return to the application list without launching.
+    menu.window_snapshot.rows = rows[2..];
+    menu.rebuild = true;
+    menu.layout(work, anchor, output);
+    try t.expect(menu.open and menu.drill == null and menu.drill_picks.len == 0);
+}
+
+test "native Start view refuses an unavailable snapshot instead of spawning an app" {
+    const t = std.testing;
+    const entries = [_]@import("../start_menu/applications.zig").AppEntry{
+        .{ .id = "org.example.App.desktop", .desktop_file_path = "/app.desktop", .name = "App", .exec = "example" },
+    };
+    var app: App = .{ .worker = undefined, .catalog = &entries };
+    defer app.deinit();
+    var menu: Start = .{};
+    defer menu.deinit();
+    // The actual linked seat front has no active seat. Begin with a
+    // previously painted empty snapshot at the same reported revision:
+    // denial must take priority over that cached zero count.
+    var front: @import("native_scene").struct_server = .{};
+    menu.showMode(&app, .start);
+    menu.layout(.{ .width = 1200, .height = 760 }, .{ .x = 12, .y = 760, .width = 40, .height = 40 }, .{ .width = 1200, .height = 800 });
+    menu.window_snapshot.revision = front.windows_revision;
+    menu.painted_generation = menu.tree_generation;
+    menu.window_server = &front;
+    menu.key(&app, c.XKB_KEY_Return, "", false, false);
+    try t.expect(!menu.open and menu.drill == null and menu.launch_token == 0);
+    // No worker is initialized, so accidentally choosing the launch path
+    // above is a failure, not a successful stubbed request.
 }

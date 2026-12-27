@@ -360,12 +360,13 @@ pub fn paintIcons(self: *Tray, renderer: *ui.paint.Renderer, service_icons: ?*ic
         const size: i32 = @min(22, box.width - 4, box.height - 4);
         if (size <= 0) continue;
         if (service_icons) |worker| if (name.len > 0) {
-            var result = worker.request(name, size);
+            const raster_size: i32 = @intFromFloat(@max(1, @round(@as(f32, @floatFromInt(size)) * renderer.scale)));
+            var result = worker.request(name, raster_size);
             if (name[0] != '/' and item.icon_theme_path.len > 0) {
                 var path: [4096]u8 = undefined;
                 for ([_][]const u8{ "", ".png", ".svg" }) |extension| {
                     const full = std.fmt.bufPrint(&path, "{s}/{s}{s}", .{ item.icon_theme_path, name, extension }) catch continue;
-                    const private = worker.request(full, size);
+                    const private = worker.request(full, raster_size);
                     if (private == .ready) {
                         result = private;
                         break;
