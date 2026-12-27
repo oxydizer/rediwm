@@ -68,3 +68,51 @@ test. On a socket-capable runner use the native Settings fixture in
 the native desktop and Settings installed together). It shares the empty
 desktop contract with Classic's `tests/ipc_automation.py`, then checks
 Settings identity, simultaneous connections, lock, disconnect and unmap.
+
+## Private window waits
+
+Only a qualification build with `-Dnative-test-waits=true` and
+`[ipc] automation = true` at startup accepts these waits. The existing
+session socket admits same-UID peers in the private runtime directory.
+Sandboxed callers cannot use the observer, even with an IPC grant.
+Turning automation off revokes pending waits. Enabling it after a
+disabled start requires a restart.
+
+The v1 `wait_for` subset uses the Classic parser, result and timeout text.
+
+* `window_mapped` includes hidden workspaces. An explicit map ID takes
+  precedence over app ID and title. Otherwise both supplied strings must
+  match exactly. These are client claims.
+* `window_closed` requires the map ID to disappear. Losing visibility alone
+  never satisfies it.
+* `window_focused` follows the seat's keyboard focus to its mapped root
+  on a visible workspace. Without an ID it requires cleared keyboard focus.
+
+A client owns at most 16 pending waits, each with one monotonic deadline
+and owned correlation ID and filters. A window or workspace change queues
+at most one idle read after dispatch. There is no frame request or periodic
+check. Timeout wins at the deadline. Disconnect removes timers. A lock,
+lost seat, suspension, changed capture epoch or missing output fails closed.
+There is no v1 workspace-change predicate. Geometry and wallpaper waits
+still require independent settlement and presentation evidence.
+
+In the 307 top-level Python files, 31 use these three literal predicates
+directly (24 mapped, 21 closed, 7 focused, overlapping). This does not
+make whole suites portable. For example, animations.py also needs catalog,
+wallpaper, input and frame support. Run `test-native-ipc-read` for the
+socket-free Wayland event-loop and linked scene tests. The release-safe
+Settings fixture in `nix/native-check.nix` enables the flag only on its
+private binary and sets `REDIWM_TEST_WINDOW_WAITS=1` for the Python driver.
+That environment variable alone cannot enable the observer.
+
+### Frame barrier boundary
+
+Classic schedules a frame and completes on its named or next output
+callback. Clint must leave idle outputs alone. On KMS, correlate a fresh
+submission on the selected head with `Controller.flipped` in
+`native_kms_output.zig`, rejecting teardown and stale output generations.
+For a nested surface, use associated parent presentation feedback and
+handle discard. `native_nested_frame.zig` can call `complete_frames` while
+publishing a buffer on an existing parent tick, before that buffer has
+been presented. A generic frame callback therefore cannot qualify.
+`wait_for_frame` and `output_frame` remain unsupported.

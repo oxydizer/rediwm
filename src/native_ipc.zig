@@ -228,10 +228,63 @@ test "native read IPC scene snapshots follow head removal and fractional scale" 
     try t.expectEqual(@as(usize, 1), wins.len);
     try t.expectEqualStrings("sample.app", wins[0].app_id.?);
     try t.expect(wins[0].workspace_id == 2 and wins[0].pid == null and !wins[0].is_focused);
+    var seat: c.struct_seat = .{};
+    scene.seat = &seat;
+    try t.expect(matches(host, .{ .window_focused = .{} }));
+    try t.expect(matches(host, .{ .window_mapped = .{ .app_id = "sample.app" } }));
+    try t.expect(!matches(host, .{ .window_mapped = .{ .title = "different" } }));
+    try t.expect(matches(host, .{ .window_mapped = .{ .id = 10, .title = "different" } }));
+    try t.expect(!matches(host, .{ .window_closed = .{ .id = 10 } }));
+    surface.root = &surface;
+    seat.focus = &surface;
+    try t.expect(!matches(host, .{ .window_focused = .{ .id = 10 } }));
     scene.workspace_id = 2;
+    try t.expect(matches(host, .{ .window_focused = .{ .id = 10 } }));
     try t.expect((try query(host, a, .focused_window)).ok.focused_window.?.id == surface.map_id);
     // Unmap can precede focus bookkeeping.
     buffer.image = null;
+    try t.expect(matches(host, .{ .window_closed = .{ .id = 10 } }));
+    try t.expect(!matches(host, .{ .window_focused = .{ .id = 10 } }));
     try t.expect((try query(host, a, .windows)).ok.windows.len == 0);
     try t.expect((try query(host, a, .focused_window)).ok.focused_window == null);
+}
+
+pub fn epoch(context: *anyopaque) !u64 {
+    const host = Host.from(context);
+    const scene: *c.struct_server = @ptrCast(@alignCast(host.server));
+    if (host.session_locked or scene.locker != null) return error.SessionLocked;
+    if (host.preferences == null or !host.preferences.?.ipc.automation) return error.AutomationDisabled;
+    if (scene.capture_suspended or scene.head_count == 0 or scene.seat == null or !scene.seat.*.active or scene.publish == null) return error.Unavailable;
+    return scene.capture_epoch;
+}
+
+pub fn matches(context: *anyopaque, condition: p.WaitCondition) bool {
+    const host = Host.from(context);
+    const scene: *c.struct_server = @ptrCast(@alignCast(host.server));
+    if (condition == .window_focused and condition.window_focused.id == null)
+        return scene.seat != null and scene.seat.*.focus == null;
+    var it = @import("native_resource.zig").Surfaces.init(&scene.surfaces);
+    while (it.next()) |s| {
+        if (!@import("native_seat_windows.zig").presentAny(s)) continue;
+        switch (condition) {
+            .window_mapped => |args| {
+                // Classic gives an explicit ID precedence over text filters.
+                if (args.id) |id| {
+                    if (s.map_id == id) return true;
+                    continue;
+                }
+                if (args.app_id) |app| if (!std.mem.eql(u8, app, if (s.app_id != null) std.mem.span(s.app_id) else "")) continue;
+                if (args.title) |title| if (!std.mem.eql(u8, title, if (s.title != null) std.mem.span(s.title) else "")) continue;
+                return true;
+            },
+            .window_closed => |args| if (args.id == s.map_id) return false,
+            .window_focused => |args| {
+                if (s.map_id != args.id or scene.seat == null) continue;
+                const focus = scene.seat.*.focus;
+                return focus != null and focus.*.root == s and workspace.visible(s) and !s.minimized;
+            },
+            else => return false,
+        }
+    }
+    return condition == .window_closed;
 }

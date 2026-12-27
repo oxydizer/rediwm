@@ -30,6 +30,23 @@ reduced_motion = "on"
 """
 
 
+WINDOW_WAITS = os.environ.get("REDIWM_TEST_WINDOW_WAITS") == "1"
+
+
+def pending(ipc, request_id, predicate):
+    request = {"version": 1, "id": request_id, "command": "wait_for",
+               "params": {"condition": predicate, "timeout_ms": 30000}}
+    ipc.sock.sendall((json.dumps(request) + "\n").encode())
+    # A correlated version reply proves registration without a sleep.
+    reply = ipc.send_raw('{"version":1,"id":"barrier","command":"version"}')
+    assert reply == {"id": "barrier", "Ok": {"Version": "0.1.0"}}, reply
+
+
+def completed(ipc, request_id, condition):
+    reply = json.loads(ipc.reader.readline())
+    assert reply["id"] == request_id and reply["Ok"]["WaitFor"]["condition"] == condition, reply
+
+
 def prepare(directory, env):
     # Settings' own socket has a longer name. In a deep build directory it
     # would not fit into a socket address (108 bytes).
@@ -42,7 +59,7 @@ def prepare(directory, env):
     # One window fills the display above the taskbar, so a widget's place in
     # the window is its place on the screen.
     text = text.replace("[compositor]\n", '[compositor]\ndesktop_mode = "tiling"\nwindow_gap = 0\n')
-    config.write_text(text + CONFIG)
+    config.write_text(text + CONFIG + ("\n[ipc]\nautomation = true\n" if WINDOW_WAITS else ""))
 
 
 def wait(predicate, description, timeout=15):
@@ -810,8 +827,13 @@ def check_nonsense(clint, server):
 
 
 def check_lock(clint, launch, env, locker):
+    if WINDOW_WAITS:
+        pending(clint.ipc, "locked", {"window_mapped": {"app_id": "never.maps"}})
     process = launch([locker, "lock"], env=env)
     clint.next_change(locked=True)
+    if WINDOW_WAITS:
+        reply = json.loads(clint.ipc.reader.readline())
+        assert reply == {"id": "locked", "Err": "SessionLocked"}, reply
     before = clint.config.read_bytes()
     for request in ({"command": "windows"}, {"command": "focused_window"}, {"command": "get_settings_state"},
                     {"command": "settings_action", "params": {"action": {"output": {"output": "NATIVE-1", "scale": 2}}}},
@@ -854,7 +876,18 @@ def check(root, env, binary, server, control, storage, source, commands, launch,
     wait(lambda: len(clint.state()["touchscreens"]) == 1, "devices")
     check_state(clint)
     check_empty_desktop(clint.ipc)
+    if WINDOW_WAITS:
+        with IPCClient(path) as abandoned:
+            pending(abandoned, "gone", {"window_mapped": {"app_id": "rediwm-settings"}})
+        pending(clint.ipc, "map", {"window_mapped": {"app_id": "rediwm-settings"}})
+        pending(clint.ipc, 42, {"window_mapped": {}})
     ui = Settings(path, source, launch, [binary.parent / "rediwm-settings", "--page", "displays"], env)
+    if WINDOW_WAITS:
+        completed(clint.ipc, "map", "window_mapped")
+        completed(clint.ipc, 42, "window_mapped")
+        reply = clint.ipc.send_raw(json.dumps({"version": 1, "id": "late", "command": "wait_for",
+             "params": {"condition": {"window_mapped": {"app_id": "never.maps"}}, "timeout_ms": 20}}))
+        assert reply == {"id": "late", "Err": "Timeout: window not mapped"}, reply
     # The same IPCClient calls as Classic, through the compositor's socket.
     assert clint.ipc.get_version() == "0.1.0"
     heads = clint.ipc.get_outputs()
@@ -863,6 +896,8 @@ def check(root, env, binary, server, control, storage, source, commands, launch,
     assert [h["is_focused"] for h in heads] == [True, False]
     window = clint.ipc.get_focused_window()
     assert window["app_id"] == "rediwm-settings" and window["pid"] == ui.process.pid, window
+    if WINDOW_WAITS:
+        assert clint.ipc.wait_for("window_focused", window_id=window["id"])["condition"] == "window_focused"
     with IPCClient(path) as other:
         assert window in other.get_windows()
         snapshot = other.get_state()
@@ -889,8 +924,12 @@ def check(root, env, binary, server, control, storage, source, commands, launch,
     check_lock(clint, launch, env, locker)
     check_idle(server, displays)
     assert ui.settled(), "Settings is still there"
+    if WINDOW_WAITS:
+        pending(clint.ipc, "close", {"window_closed": {"id": window["id"]}})
     ui.process.terminate()
     ui.process.wait(timeout=6)
+    if WINDOW_WAITS:
+        completed(clint.ipc, "close", "window_closed")
     wait(lambda: all(w["id"] != window["id"] for w in clint.ipc.get_windows()), "Settings unmap")
     assert (clint.ipc.get_focused_window() or {}).get("id") != window["id"]
     server.terminate()
