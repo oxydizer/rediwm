@@ -396,10 +396,14 @@ fn launchApp(self: *Worker, cmd: Command) !void {
     else
         null;
     if (selected) |cached| {
+        const uris: []const []const u8 = if (cmd.kind == .catalog_launch)
+            if (cmd.paths) |owned| owned.items[0..owned.len] else &.{}
+        else
+            &.{};
         const launch = @import("../start_menu/launch.zig");
         const entry = try launch.revalidate(mem, self.io, self.environ, "", cached);
         terminal_intent = terminal_intent or entry.terminal or defaults.matches(entry, .terminal);
-        if (entry.dbus_activatable and try @import("../start_menu/open_files.zig").activate(mem, self.environ, entry.id, &.{})) {
+        if (entry.dbus_activatable and try @import("../start_menu/open_files.zig").activate(mem, self.environ, entry.id, uris)) {
             if (cmd.token != 0) {
                 var launched = Launched{ .token = cmd.token, .pid = 0 };
                 launched.setApp(std.fs.path.stem(entry.id));
@@ -411,7 +415,7 @@ fn launchApp(self: *Worker, cmd: Command) !void {
             return;
         }
         if (entry.terminal) try args.appendSlice(mem, try defaults.terminalPrefix(mem, defaults.find(self.catalog, preferences.terminal), self.environ));
-        const parsed = try launch.parseExec(mem, entry.exec, &entry);
+        const parsed = try launch.parseExecUris(mem, entry.exec, &entry, uris);
         if (parsed.len == 0) return error.EmptyCommand;
         try args.appendSlice(mem, parsed);
         if (entry.path) |path| {
@@ -635,7 +639,7 @@ test "native worker defaults terminal launches to session HOME and preserves exp
     try tmp.dir.createDirPath(t.io, "explicit");
     try tmp.dir.writeFile(t.io, .{
         .sub_path = "rediwm-terminal",
-        .data = "#!/bin/sh\npwd -P > \"$TEST_CWD_REPORT\"\n",
+        .data = "#!/bin/sh\npwd -P > \"$TEST_CWD_REPORT\"\nprintf '%s' \"$1\" > \"$TEST_CWD_REPORT.argv\"\n",
         .flags = .{ .permissions = .fromMode(0o700) },
     });
     const program = try tmp.dir.realPathFileAlloc(t.io, "rediwm-terminal", mem);
@@ -680,6 +684,25 @@ test "native worker defaults terminal launches to session HOME and preserves exp
     try waitLaunchCwd(&worker, .{ .kind = .catalog_launch, .path = desktop, .value = entry.id }, tmp.dir, home);
     try tmp.dir.writeFile(t.io, .{ .sub_path = "rediwm-terminal.desktop", .data = try std.fmt.allocPrint(mem, "[Desktop Entry]\nType=Application\nName=Fixture Terminal\nExec={s}\nPath={s}\nCategories=System;TerminalEmulator;\n", .{ program, explicit }) });
     try waitLaunchCwd(&worker, .{ .kind = .catalog_launch, .path = desktop, .value = entry.id }, tmp.dir, explicit);
+
+    // The private IPC adapter queues this exact worker path. Prove URI
+    // ownership across request memory reuse and actual shared Exec expansion.
+    try tmp.dir.writeFile(t.io, .{ .sub_path = "rediwm-terminal.desktop", .data = try std.fmt.allocPrint(mem, "[Desktop Entry]\nType=Application\nName=Fixture Terminal\nExec={s} %u\nPath={s}\nCategories=System;TerminalEmulator;\n", .{ program, explicit }) });
+    var uri = "https://fixture.invalid/a%20b".*;
+    try t.expectError(error.InvalidUri, worker.launchCatalog(&entry, &.{"invalid uri"}, 0));
+    try t.expectEqual(@as(usize, 0), worker.commands.items.len);
+    try worker.launchCatalog(&entry, &.{&uri}, 0);
+    @memset(&uri, 'x');
+    try t.expectEqual(@as(usize, 1), worker.commands.items.len);
+    const queued = worker.commands.pop().?;
+    defer a.free(queued.path);
+    defer a.free(queued.value);
+    var owned = queued.paths.?;
+    defer owned.deinit();
+    defer worker.commands.deinit(a);
+    try waitLaunchCwd(&worker, queued, tmp.dir, explicit);
+    const recorded = try tmp.dir.readFileAlloc(t.io, "cwd.txt.argv", mem, .limited(4096));
+    try t.expectEqualStrings("https://fixture.invalid/a%20b", recorded);
 
     // Arbitrary shell commands and Classic worker launches retain inherited cwd.
     try waitLaunchCwd(&worker, .{ .kind = .shortcut_launch, .shortcut_kind = .shell, .path = "", .value = "pwd -P > \"$TEST_CWD_REPORT\"" }, tmp.dir, inherited);

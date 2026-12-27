@@ -33,6 +33,22 @@ pub fn dispatch(context: *anyopaque, caller: u64, allocator: std.mem.Allocator, 
     _ = try @import("native_ipc.zig").epoch(host);
     const scene: *Server = @ptrCast(@alignCast(host.server));
     const seat = scene.seat orelse return error.Unavailable;
+    if (action == .launch_app) {
+        if (!@import("native_options").test_input) return error.Unsupported;
+        const args = action.launch_app;
+        const app = if (host.app) |*desktop| desktop else return error.Unavailable;
+        const entry = @import("config_runtime/default_apps.zig").find(app.catalog, args.desktop_id) orelse
+            return .{ .err = "UnknownDesktopId" };
+        // Same real busy-cursor and worker path as Start. The returned
+        // acknowledgement means queued, not started or matched to a window.
+        try @import("desktop/watcher.zig").Worker.validateCatalogUris(args.uris);
+        const token = app.beginLaunch();
+        app.worker.launchCatalog(entry, args.uris, token) catch |err| {
+            app.endLaunch();
+            return err;
+        };
+        return .{ .ok = .handled };
+    }
     if (action == .close_window) {
         const id = action.close_window.id;
         const target = @import("native_window.zig").closeTarget(scene, id) catch |err| return switch (err) {

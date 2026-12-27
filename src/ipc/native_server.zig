@@ -497,7 +497,7 @@ pub const Client = struct {
                     if (self.sandbox != null) return error.PermissionDenied;
                     try panel(port.context, action);
                 },
-                .move_cursor, .move_cursor_relative, .focus_window, .close_window => {
+                .move_cursor, .move_cursor_relative, .focus_window, .close_window, .launch_app => {
                     const move = port.test_motion orelse return error.Unsupported;
                     if (self.sandbox != null) return error.PermissionDenied;
                     return try move(port.context, self.id, arena, action);
@@ -1248,7 +1248,7 @@ test "native read IPC motion is absent by default and authorization precedes dis
         }
         fn motion(context: *anyopaque, _: u64, _: std.mem.Allocator, action: protocol.Action) !protocol.Response {
             const self: *@This() = @ptrCast(@alignCast(context));
-            if (action != .move_cursor and action != .move_cursor_relative and action != .focus_window and action != .close_window) return error.Unsupported;
+            if (action != .move_cursor and action != .move_cursor_relative and action != .focus_window and action != .close_window and action != .launch_app) return error.Unsupported;
             self.calls += 1;
             return .{ .ok = .handled };
         }
@@ -1276,6 +1276,8 @@ test "native read IPC motion is absent by default and authorization precedes dis
     try t.expectError(error.Unsupported, client.answer(t.allocator, null, click_request));
     const button_request: protocol.Request = .{ .action = .{ .pointer_button = .{ .button = 0x110, .pressed = true } } };
     try t.expectError(error.Unsupported, client.answer(t.allocator, null, button_request));
+    const launch_app: protocol.Request = .{ .action = .{ .launch_app = .{ .desktop_id = "fixture.desktop" } } };
+    try t.expectError(error.Unsupported, client.answer(t.allocator, null, launch_app));
     server.port.test_button = Fixture.pointerButton;
     server.port.test_click = Fixture.click;
     server.port.test_motion = Fixture.motion;
@@ -1285,6 +1287,7 @@ test "native read IPC motion is absent by default and authorization precedes dis
     try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, close));
     try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, click_request));
     try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, button_request));
+    try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, launch_app));
     client.sandbox = null;
     fixture.locked = true;
     try t.expectError(error.SessionLocked, client.answer(t.allocator, null, request));
@@ -1292,15 +1295,17 @@ test "native read IPC motion is absent by default and authorization precedes dis
     try t.expectError(error.SessionLocked, client.answer(t.allocator, null, close));
     try t.expectError(error.SessionLocked, client.answer(t.allocator, null, click_request));
     try t.expectError(error.SessionLocked, client.answer(t.allocator, null, button_request));
+    try t.expectError(error.SessionLocked, client.answer(t.allocator, null, launch_app));
     fixture.locked = false;
     try t.expect(fixture.calls == 0);
+    try t.expect((try client.answer(t.allocator, null, launch_app)).?.ok == .handled);
     try t.expect((try client.answer(t.allocator, null, request)).?.ok == .handled);
     try t.expect((try client.answer(t.allocator, null, .{ .action = .{ .move_cursor_relative = .{ .dx = 2, .dy = -2 } } })).?.ok == .handled);
     try t.expect((try client.answer(t.allocator, null, focus)).?.ok == .handled);
     try t.expect((try client.answer(t.allocator, null, close)).?.ok == .handled);
     try t.expect((try client.answer(t.allocator, null, click_request)).?.ok == .handled);
     try t.expect((try client.answer(t.allocator, null, button_request)).?.ok == .handled);
-    try t.expect(fixture.calls == 6);
+    try t.expect(fixture.calls == 7);
     try t.expectError(error.Unsupported, client.answer(t.allocator, null, .{ .action = .{ .key = .{ .keycode = 1, .pressed = true } } }));
 }
 
