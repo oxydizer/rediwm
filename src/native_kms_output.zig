@@ -5,6 +5,7 @@ const c = @import("native_scene");
 const Kms = @import("native_kms.zig").Kms;
 const Timing = @import("native_kms_timing.zig");
 const CursorLatency = @import("native_cursor_latency.zig");
+const cursor_trace = @import("native_cursor_trace.zig");
 const Fence = @import("native_kms_fence.zig");
 const dmabuf_sync = @import("platform").dmabuf_sync;
 const nowNs = @import("platform").clock.monotonicNs;
@@ -87,6 +88,8 @@ pub const Controller = struct {
     enabled: bool = false,
     // A blank frame proved the mode, before the first real one.
     tried: bool = false,
+    // The driver took neither the mode nor this display's first frame.
+    refused: bool = false,
     // From the settings; the controller may not have it.
     wanted_white: f32 = 0,
     pending: bool = false,
@@ -293,12 +296,20 @@ pub const Controller = struct {
 
     fn modeset(self: *Controller, fb: u32) bool {
         const path = &self.path;
-        return c.drmModeSetCrtc(self.kms.fd, path.crtc, fb, 0, 0, &path.connector, 1, &path.timing) == 0;
+        if (c.drmModeSetCrtc(self.kms.fd, path.crtc, fb, 0, 0, &path.connector, 1, &path.timing) == 0) {
+            self.refused = false;
+            return true;
+        }
+        // Losing the card is not about the mode.
+        self.refused = switch (std.c.errno(@as(c_int, -1))) {
+            .ACCES, .PERM, .NODEV, .BADF => false,
+            else => true,
+        };
+        return false;
     }
 
-    // Asks the driver for the mode with a buffer nobody has drawn to. Refusal
-    // here still leaves room to return to the previous settings; a refusal
-    // of the first real frame ends the session.
+    // Asks the driver for the mode with a buffer nobody has drawn to, so that
+    // a change someone asked for is shown whole or not at all.
     pub fn tryMode(self: *Controller) bool {
         self.tried = self.modeset(self.buffers[0].fb);
         return self.tried;
@@ -610,6 +621,10 @@ pub const Controller = struct {
         const whole: Box = .{ .width = box.width, .height = box.height };
         const buffer = &self.buffers[1 - self.front];
         const cursor = c.direct_input_cursor(kms.input, self.head(), null);
+        defer if (cursor_trace.active()) cursor_trace.record("output_submit", "head={d} result={s} image={d} revision={d} size={d}x{d} source_size={d}x{d} hardware_front={d} hardware_request={d} gpu_pending={d} flip_pending={d}", .{
+            self.index,          @tagName(outcome),    @intFromBool(cursor.image != null), cursor.stamp.revision,              cursor.stamp.position.width,    cursor.stamp.position.height,
+            cursor.source.width, cursor.source.height, @intFromBool(self.hardware_front),  @intFromBool(self.hardware_cursor), @intFromBool(self.gpu_pending), @intFromBool(self.pending),
+        });
         var damage = whole;
         if (self.enabled) {
             if (!c.sample_feedback(server, &self.feedback, self.index)) return false;
@@ -737,6 +752,12 @@ pub const Controller = struct {
         if (self.timing.availability_enabled) self.timing.last_release_ns = nowNs();
         self.gpu_front = self.gpu_pending;
         self.hardware_front = self.gpu_pending and self.hardware_cursor;
+        if (cursor_trace.active()) {
+            const stamp = self.buffers[self.front].cursor;
+            cursor_trace.record("output_flip", "head={d} revision={d} size={d}x{d} hardware_front={d} gpu_front={d}", .{
+                self.index, stamp.revision, stamp.position.width, stamp.position.height, @intFromBool(self.hardware_front), @intFromBool(self.gpu_front),
+            });
+        }
         if (has_gpu) {
             if (!hold_primary) c.kms_gpu_release(self.gpu, 1 - self.front);
             if (self.gpu_front and self.kms.primary_modifier and c.kms_gpu_primary_experiment(self.gpu) and !c.kms_gpu_primary_presented(self.gpu, self.front)) {

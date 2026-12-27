@@ -28,6 +28,7 @@ test {
     _ = @import("theme_editor/toml_view.zig");
     _ = @import("transfers/popup_tests.zig");
     _ = @import("volume_snapshot.zig");
+    _ = @import("volume_popup.zig");
     _ = @import("control_center/search_index.zig");
     _ = @import("control_center/sections/shortcut_catalog.zig");
     _ = @import("control_center/sections/shortcut_filter.zig");
@@ -39,6 +40,7 @@ test {
     _ = @import("scroll_tiling.zig");
     _ = @import("auto_tiling.zig");
     _ = @import("window_stacking.zig");
+    _ = @import("window_map_focus.zig");
     _ = @import("toplevel/control_band.zig");
     _ = @import("app_float.zig");
     _ = @import("desktop/app.zig");
@@ -53,6 +55,7 @@ test {
     _ = @import("files/reaper.zig");
     _ = @import("config").keymap;
     _ = @import("input/repeat_keys.zig");
+    _ = @import("input/start_tap.zig");
     _ = @import("keyboard/process.zig");
     _ = @import("input/wheel_debounce.zig");
     _ = @import("input/titlebar_wheel.zig");

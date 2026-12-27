@@ -51,10 +51,15 @@ struct seat {
   struct grab grab;
   struct data_drag *transfer;
   bool consumed_escape;
+  // Scoped only to synchronous dispatch of a clean menu-owned Enter press.
+  bool launcher_enter_dispatch;
   int keymap;
   uint32_t format, size, depressed, latched, locked, group;
   int32_t rate, delay;
   struct wl_array keys;
+  /* Physical key gestures are independent of delivered client keys. */
+  uint64_t gesture_keys[12];
+  uint32_t start_tap; /* keycode + 1, zero when cancelled */
   struct clipboard clipboard, primary;
   struct wl_list watches, inhibitors;
   bool inhibited;
@@ -65,7 +70,7 @@ struct seat {
   struct text_relay text;
   uint32_t input_serials[INPUT_HISTORY];
   unsigned input_next, input_count, primary_count;
-  bool dismiss_grab, scrolling;
+  bool dismiss_grab, band_buttons, scrolling;
   int32_t wheel_remainder[2];
   int32_t panel_v120;
   uint64_t selection_id, selection_generation;
@@ -83,6 +88,7 @@ void seat_button(void *, struct wl_pointer *, uint32_t, uint32_t, uint32_t, uint
 /* An authorized fixture click is paired within one dispatch. */
 bool seat_test_click(struct seat *, uint32_t time, uint32_t code);
 void seat_cancel_test_button(struct seat *);
+void seat_physical_key(struct seat *, uint32_t time, uint32_t code, uint32_t state, bool genuine);
 void seat_reset_scroll(struct seat *);
 void seat_reset_serials(struct seat *);
 bool seat_take_serial(struct seat *, struct wl_client *, uint32_t serial, enum serial_use);

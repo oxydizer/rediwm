@@ -19,7 +19,18 @@ struct edge_snap {
   struct rediwm_snap box;
 };
 
+/* Fixed placement and its rim must become visible on the same commit. */
+struct window_rim {
+  bool fixed;
+  int outer, band, inner;
+  uint32_t colors[3];
+  uint32_t hover_color, active_color, pressed_color;
+  uint32_t rest_relief, hover_relief;
+  float relief_depth, light_angle, relief_dark[4], relief_light[4];
+  float glow_reach, glow_radius, glow_depth, glow_color[4];
+};
 struct window_configure {
+  struct window_rim rim;
   uint32_t serial, edges, state, tiled_edges, restore_drag;
   struct rediwm_snap box;
 };
@@ -38,9 +49,12 @@ struct window_state {
   struct rediwm_snap geometry;
   struct size_limits limits;
   struct window_configure ack;
+  /* Only pending_window owns this watermark, even after ack capture. */
+  int requested_depth;
 };
 
 bool init_dialogs(struct server *);
+bool init_xdg_foreign(struct server *);
 struct surface *window_owner(struct surface *);
 struct surface *window_modal(struct surface *);
 bool window_visible(struct surface *);

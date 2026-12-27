@@ -7,6 +7,7 @@ const dbus = @import("dbus");
 const wire = @import("dbus").wire;
 const activation = @import("../session/activation.zig");
 const settings_portal = @import("../session/settings_portal.zig");
+const file_manager_service = @import("../session/file_manager_service.zig");
 const Server = @import("../Server.zig");
 const Output = @import("../Output.zig");
 const game = @import("../output/game.zig");
@@ -42,6 +43,7 @@ pub const Manager = struct {
     allocator: std.mem.Allocator,
     conn: ?*dbus.Connection = null,
     file_chooser: ?*@import("../session/file_chooser.zig").Manager = null,
+    file_manager: ?file_manager_service.Host = null,
     toasts: std.ArrayList(*Toast) = .empty,
     history: std.ArrayList(NotificationRecord) = .empty,
     history_revision: u64 = 0,
@@ -112,9 +114,10 @@ pub const Manager = struct {
         try conn.register(.{ .path = bus_path, .interface = bus_interface, .member = "Notify", .owner = self, .callback = dbus_handlers.handleNotify });
         try conn.register(.{ .path = bus_path, .interface = bus_interface, .member = "CloseNotification", .owner = self, .callback = dbus_handlers.handleCloseNotification });
         try settings_portal.register(conn, self.server);
-        try @import("../session/file_manager_service.zig").register(conn, self.server);
+        self.file_manager = .{ .context = self.server, .available = appsAvailable, .open = openFolder };
+        try file_manager_service.register(conn, &self.file_manager.?);
         try @import("../session/screensaver_service.zig").register(conn, self.server);
-        self.file_chooser = try @import("../session/file_chooser.zig").Manager.create(self.server, conn);
+        self.file_chooser = try @import("../session/file_chooser.zig").Manager.create(chooserHost(self.server), conn);
         // Both services share this connection. Preserve chooser cleanup and
         // retire quiet notification actions immediately at bus EOF.
         conn.on_disconnect = .{ .owner = self, .callback = onDisconnect };
@@ -721,6 +724,35 @@ pub const Manager = struct {
     }
 };
 
+fn chooserHost(server: *Server) @import("../session/file_chooser.zig").Host {
+    return .{
+        .context = server,
+        .io = server.io,
+        .loop = server.wl_server.getEventLoop(),
+        .available = appsAvailable,
+        .environment = chooserEnvironment,
+    };
+}
+
+fn appsAvailable(context: *anyopaque) bool {
+    const server: *Server = @ptrCast(@alignCast(context));
+    return server.locker == null and !server.greeter_mode;
+}
+
+fn openFolder(context: *anyopaque, folder: []const u8, items: []const []const u8) void {
+    var arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
+    defer arena.deinit();
+    @import("../start_menu/open_folder.zig").open(@ptrCast(@alignCast(context)), arena.allocator(), folder, items);
+}
+
+fn chooserEnvironment(context: *anyopaque) !std.process.Environ.Map {
+    const server: *Server = @ptrCast(@alignCast(context));
+    var env = try server.environ.createMap(std.heap.c_allocator);
+    errdefer env.deinit();
+    try server.applyChildEnv(&env);
+    return env;
+}
+
 // --- D-Bus Service Method Handlers ---
 
 fn onHello(owner: ?*anyopaque, conn: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
@@ -744,7 +776,7 @@ fn onHello(owner: ?*anyopaque, conn: *dbus.Connection, result: dbus.Connection.F
     }
     if (mgr.file_chooser) |chooser| chooser.start();
     settings_portal.requestName(conn);
-    @import("../session/file_manager_service.zig").requestName(conn);
+    file_manager_service.requestName(conn, .replace);
     @import("../session/screensaver_service.zig").start(conn, mgr.server);
     settings_portal.startWatching(conn, mgr.server);
     _ = @import("../tray.zig").Tray.create(mgr.server, conn) catch |err| {

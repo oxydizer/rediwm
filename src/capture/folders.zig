@@ -22,7 +22,7 @@ fn changed(server: *Server) void {
 
 pub fn open(server: *Server) void {
     const path = server.capture_folders.path() orelse return;
-    @import("../session/file_manager_service.zig").revealItem(server, path);
+    @import("../start_menu/open_folder.zig").revealItem(server, path);
 }
 
 pub fn openLabel(server: *const Server) []const u8 {

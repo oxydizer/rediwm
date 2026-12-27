@@ -47,6 +47,9 @@ fn slot(resource: Resource) *Slot {
 export fn wl_resource_create(_: ?*c.struct_wl_client, _: [*c]const c.struct_wl_interface, _: c_int, id: u32) Resource {
     return if (id < slots.len) &slots[id].resource else null;
 }
+export fn wl_resource_get_client(_: Resource) ?*c.struct_wl_client {
+    return null;
+}
 export fn wl_client_post_no_memory(_: ?*c.struct_wl_client) void {}
 export fn wl_resource_set_implementation(resource: Resource, requests: ?*const anyopaque, data: ?*anyopaque, gone: c.wl_resource_destroy_func_t) void {
     const target = slot(resource);
@@ -101,6 +104,7 @@ const Fixture = struct {
         c.wl_list_init(&server.surfaces);
         c.wl_list_init(&server.transactions);
         c.wl_list_init(&server.stack);
+        c.wl_list_init(&server.popups);
         for (&self.surfaces, 1..) |*surface, id| {
             surface.server = server;
             surface.pending_scale = 1;
@@ -529,7 +533,70 @@ test "live native Wayland pinning preserves owner order, focus, geometry and loc
     try fixture.deinit();
 }
 
+// These resources are fixture slots. Inspect the actual configure queue
+// rather than handing synthetic resource pointers to libwayland.
+export fn wl_display_next_serial(_: ?*c.struct_wl_display) u32 {
+    const Serial = struct {
+        var next: u32 = 0;
+    };
+    Serial.next += 1;
+    return Serial.next;
+}
+export fn wl_resource_get_version(_: Resource) c_int {
+    return 6;
+}
+export fn wl_resource_post_event(_: Resource, _: u32, ...) void {}
+extern fn bandClick(server: *Server, x: f64, y: f64, up_x: f64, click: bool) void;
+extern fn fixtureBand(enabled: bool) void;
+extern fn bandHit(server: *Server, x: f64, y: f64) i32;
+extern fn fixtureAccent(enabled: bool) void;
+
 test "actual snap preview scene produces exact scaled pixels, damage and transparent input" {
+    try scaledWindow(.preview);
+}
+
+test "border rim covers only exterior pixels and click queues inset tile then exact floating restore" {
+    try scaledWindow(.controls);
+}
+
+extern fn fixtureStyle(width: i32, fill: u32) void;
+extern fn fixtureChrome(backing: u32, outer: u32, inner: u32, tint: u32, active: u32) void;
+extern fn fixtureHover(x: f64, y: f64, inside: bool) void;
+extern fn fixtureHoverNeedsFrame(server: *Server) bool;
+extern fn fixtureSculpt(enabled: bool) void;
+extern fn fixturePressed(server: *Server, x: f64, y: f64, pressed: bool) void;
+
+test "translucent rim retains chrome backing and actual hovered segment at 125 percent" {
+    try scaledWindow(.themed_controls);
+}
+
+test "125 percent native rim paints relief and a retained moving edge light without touching client pixels" {
+    try scaledWindow(.sculpted_controls);
+}
+
+test "125 percent fixed rims follow acquired maximized and tiled configures across reload" {
+    try scaledWindow(.maximized);
+    try scaledWindow(.tiled);
+}
+
+fn commitFixed(s: *Surface, w: i32, d: i32, delay: bool) !void {
+    try expect(s.serials.size == @sizeOf(c.struct_window_configure));
+    const entry: *c.struct_window_configure = @ptrCast(@alignCast(s.serials.data.?));
+    const b = entry.box;
+    try expect(b.x == d and b.y == d and b.width == w - 2 * d and b.height == 80 - 2 * d);
+    try expect(c.window_take_configure(s, entry.serial));
+    s.pending_window.geometry = .{ .width = b.width, .height = b.height };
+    if (s.latest) |old| _ = c.pixman_image_unref(old);
+    const img = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, b.width, b.height, null, 0).?;
+    @memset(c.pixman_image_get_data(img)[0..@intCast(b.width * b.height)], 0xffffffff);
+    s.latest = img;
+    s.attached = true;
+    s.geometry_dirty = true;
+    if (delay) held = img;
+    c.tree_commit(s, true);
+}
+
+fn scaledWindow(which: enum { preview, controls, themed_controls, sculpted_controls, maximized, tiled }) !void {
     const Box = c.struct_rediwm_snap;
     const Policy = struct {
         var wanted: bool = true;
@@ -598,6 +665,193 @@ test "actual snap preview scene produces exact scaled pixels, damage and transpa
     const at = 3 * 256;
     try expect(c.surface_at(server, at, at, &sx, &sy) == @as([*c]Surface, surface));
 
+    if (which == .maximized or which == .tiled) {
+        defer c.wl_array_release(&surface.serials);
+        defer fixtureBand(false);
+        defer fixtureStyle(4, 0xff00ff00);
+        const w: i32 = if (which == .maximized) 100 else 50;
+        const right: usize = if (which == .maximized) 124 else 62;
+        const row = 50 * stride;
+        surface.maximized = which == .maximized;
+        surface.tile = if (which == .tiled) 1 else 0;
+        c.window_configure(surface);
+        try commitFixed(surface, w, 0, false);
+        _ = try Policy.frame(server);
+        fixtureBand(true);
+        _ = try Policy.frame(server);
+        try expect(data[row] == 0xffffffff and data[row + right] == 0xffffffff);
+        try commitFixed(surface, w, 6, true);
+        _ = try Policy.frame(server);
+        try expect(surface.serials.size == 0 and data[row] == 0xffffffff);
+        // Queue another size while the first ACK is waiting for acquisition.
+        fixtureStyle(6, 0xff00ff00);
+        _ = try Policy.frame(server);
+        held = null;
+        c.tree_resume(server);
+        _ = try Policy.frame(server);
+        try expect(data[row] == 0xffff0000 and data[row + right] == 0xffff0000 and data[row + 8] == 0xffffffff);
+        try commitFixed(surface, w, 8, false);
+        _ = try Policy.frame(server);
+        try expect(data[row + 8] == 0xff00ff00 and data[row + 10] == 0xffffffff);
+        fixtureStyle(6, 0xffffff00);
+        _ = try Policy.frame(server);
+        try expect(surface.serials.size == 0 and data[row + 8] == 0xffffff00);
+        fixtureBand(false);
+        _ = try Policy.frame(server);
+        try expect(data[row] == 0xffff0000);
+        try commitFixed(surface, w, 0, false);
+        _ = try Policy.frame(server);
+        try expect(data[row] == 0xffffffff and data[row + right] == 0xffffffff);
+        if (which == .tiled) try expect(data[row + right + 1] == 0xff000000);
+        try expect((try Policy.frame(server)).width == 0 and surface.serials.size == 0);
+        return;
+    }
+    if (which == .sculpted_controls) {
+        fixtureBand(true);
+        fixtureStyle(4, 0xff808080);
+        fixtureChrome(0, 0xff505050, 0xff505050, 0, 0);
+        defer fixtureBand(false);
+        defer fixtureStyle(4, 0xff00ff00);
+        defer fixtureChrome(0, 0xffff0000, 0xff0000ff, 0, 0);
+        defer fixtureHover(0, 0, false);
+        defer fixtureSculpt(false);
+        c.rediwm_node_set_position(&surface.tree.*.node, 16, 16);
+        _ = try Policy.frame(server);
+        const row = 25 * stride;
+        const old_outer = data[row + 15];
+        const old_inner = data[row + 18];
+        const old_edge = data[row + 13];
+        try expect(old_outer == old_inner);
+        fixtureSculpt(true);
+        _ = try Policy.frame(server);
+        // Raised left edge is dark on the outside, bright on the inside.
+        try expect((data[row + 15] & 255) < (old_outer & 255));
+        try expect((data[row + 18] & 255) > (old_inner & 255));
+        const sculpted = data[row + 15];
+        const sculpted_inner = data[row + 18];
+        try expect(data[row + 20] == 0xffffffff);
+        try expect((try Policy.frame(server)).width == 0);
+        fixtureHover(12, 20, true);
+        try expect(fixtureHoverNeedsFrame(server));
+        _ = try Policy.frame(server);
+        const lit = data[row + 13];
+        try expect((lit >> 16 & 255) > (old_edge >> 16 & 255));
+        // Inside edge lies beyond the light depth: inset switches the old
+        // raised highlight to shadow, independent of the red edge light.
+        try expect((data[row + 18] & 255) < (sculpted_inner & 255));
+        try expect(data[row + 20] == 0xffffffff);
+        try expect(!fixtureHoverNeedsFrame(server));
+        try expect((try Policy.frame(server)).width == 0);
+        // Still in the same segment; the retained glow point moves.
+        fixtureHover(12, 21, true);
+        try expect(fixtureHoverNeedsFrame(server));
+        try expect((try Policy.frame(server)).width != 0);
+        try expect(!fixtureHoverNeedsFrame(server));
+        fixtureHover(12, 21.01, true);
+        try expect(!fixtureHoverNeedsFrame(server));
+        fixtureHover(0, 0, false);
+        _ = try Policy.frame(server);
+        try expect(data[row + 13] == old_edge and data[row + 15] == sculpted and data[row + 18] == sculpted_inner);
+        try expect((try Policy.frame(server)).width == 0);
+        return;
+    }
+    if (which == .themed_controls) {
+        fixtureBand(true);
+        fixtureStyle(4, 0x10101010);
+        fixtureChrome(0xcc080a0c, 0x18181818, 0, 0x66006600, 0x66000066);
+        defer fixtureBand(false);
+        defer fixtureStyle(4, 0xff00ff00);
+        defer fixtureChrome(0, 0xffff0000, 0xff0000ff, 0, 0);
+        defer fixtureHover(0, 0, false);
+        c.rediwm_node_set_position(&surface.tree.*.node, 16, 16);
+        _ = try Policy.frame(server);
+        const row = 25 * stride;
+        // 80%-opaque chrome backing with 6%-alpha decoration is visibly
+        // stronger than the old 6%-only white over black. The client stays white.
+        try std.testing.expectEqual(@as(u32, 0xff17191b), data[row + 16]);
+        try std.testing.expectEqual(@as(u32, 0xff080a0c), data[row + 19]);
+        try std.testing.expectEqual(@as(u32, 0xffffffff), data[row + 20]);
+        try expect(bandHit(server, 12, 20) == 3);
+        try expect((try Policy.frame(server)).width == 0);
+        try expect(!fixtureHoverNeedsFrame(server));
+        fixtureHover(12, 20, true);
+        try expect(fixtureHoverNeedsFrame(server));
+        try expect((try Policy.frame(server)).width != 0);
+        try expect(!fixtureHoverNeedsFrame(server));
+        const hovered = data[row + 16];
+        try expect((hovered & 0x0000ff00) > (data[row + 31] & 0x0000ff00));
+        try expect((try Policy.frame(server)).width == 0);
+        fixtureHover(12, 20.5, true); // same retained segment
+        try expect(!fixtureHoverNeedsFrame(server));
+        try expect((try Policy.frame(server)).width == 0);
+        fixturePressed(server, 12, 20, true);
+        fixtureHover(0, 0, false);
+        _ = try Policy.frame(server);
+        try std.testing.expectEqual(hovered, data[row + 16]); // pressed retains segment
+        fixturePressed(server, 12, 20, false);
+        try expect((try Policy.frame(server)).width != 0);
+        try std.testing.expectEqual(@as(u32, 0xff17191b), data[row + 16]);
+        // A cancelled/non-primary press or an inactive parent keyboard
+        // makes the pointer ineligible while held. Restoring eligibility
+        // at the same coordinates must ask for a frame once, not wait
+        // for independent pointer motion or render repeatedly.
+        fixtureHover(12, 20, true);
+        try expect(fixtureHoverNeedsFrame(server));
+        _ = try Policy.frame(server);
+        try expect(!fixtureHoverNeedsFrame(server));
+        fixtureHover(12, 20, false);
+        try expect(fixtureHoverNeedsFrame(server));
+        _ = try Policy.frame(server);
+        try expect(!fixtureHoverNeedsFrame(server));
+        fixtureHover(12, 20, true);
+        try expect(fixtureHoverNeedsFrame(server));
+        _ = try Policy.frame(server);
+        try std.testing.expectEqual(hovered, data[row + 16]);
+        try expect(!fixtureHoverNeedsFrame(server));
+        fixtureHover(0, 0, false);
+        _ = try Policy.frame(server);
+        // The active slot follows a genuinely acquired maximized configure.
+        defer c.wl_array_release(&surface.serials);
+        surface.maximized = true;
+        c.window_configure(surface);
+        try commitFixed(surface, 100, 6, false);
+        _ = try Policy.frame(server);
+        try expect((data[3 * stride + 62] & 0xff) > (data[3 * stride + 10] & 0xff));
+        try expect((try Policy.frame(server)).width == 0);
+        // A fully transparent theme still has the explicitly requested alpha.
+        fixtureChrome(0, 0x18181818, 0, 0, 0);
+        _ = try Policy.frame(server);
+        try std.testing.expectEqual(@as(u32, 0xff101010), data[3 * stride + 62]);
+        try expect((try Policy.frame(server)).width == 0);
+        return;
+    }
+    if (which == .controls) {
+        fixtureBand(true);
+        defer fixtureBand(false);
+        c.rediwm_node_set_position(&surface.tree.*.node, 16, 16);
+        _ = try Policy.frame(server);
+        try expect(data[25 * stride + 13] == 0xffff0000 and data[25 * stride + 16] == 0xff00ff00 and data[25 * stride + 19] == 0xff0000ff);
+        try expect(bandHit(server, 10, 20) == 3 and bandHit(server, 15.99, 20) == 3 and bandHit(server, 16, 20) == -1);
+        try expect(bandHit(server, 10, 10) == 0 and bandHit(server, 30, 20) == -1);
+        try expect((try Policy.frame(server)).width == 0);
+        bandClick(server, 10, 20, 10, false);
+        bandClick(server, 10, 20, 26, true);
+        try expect(surface.serials.size == 0);
+        defer c.wl_array_release(&surface.serials);
+        bandClick(server, 10, 20, 10, true);
+        try expect(surface.tile != 0 and surface.serials.size == @sizeOf(c.struct_window_configure));
+        const entries: [*]c.struct_window_configure = @ptrCast(@alignCast(surface.serials.data.?));
+        try expect(std.meta.eql(entries[0].box, @as(Box, .{ .x = 6, .y = 6, .width = 38, .height = 68 })));
+        bandClick(server, 10, 20, 10, true);
+        try expect(surface.tile == 0 and surface.serials.size == 2 * @sizeOf(c.struct_window_configure));
+        const restored_entries: [*]c.struct_window_configure = @ptrCast(@alignCast(surface.serials.data.?));
+        try expect(std.meta.eql(restored_entries[1].box, c.window_bounds(surface)));
+        surface.fullscreen = true;
+        _ = try Policy.frame(server);
+        try expect(bandHit(server, 10, 20) == -1 and data[25 * stride + 16] == 0xff000000);
+        return;
+    }
+
     server.snap_preview_target = Policy.candidate;
     const first = try Policy.frame(server);
     try expect(std.meta.eql(first, @as(Box, .{ .width = 63, .height = 50 })));
@@ -611,12 +865,22 @@ test "actual snap preview scene produces exact scaled pixels, damage and transpa
     try expect(c.surface_at(server, at, at, &sx, &sy) == @as([*c]Surface, surface));
     try expect((try Policy.frame(server)).width == 0 and server.snap_preview_view == view and view.*.buffer.*.image == pixel);
 
+    fixtureAccent(true);
+    defer fixtureAccent(false);
+    try expect((try Policy.frame(server)).width == 63);
+    try expect(data[30 * stride + 20] == 0xff290000 and data[49 * stride + 62] == 0xff9e0000);
+    try expect(c.surface_at(server, 256, 256, &sx, &sy) == @as([*c]Surface, surface));
+    try expect((try Policy.frame(server)).width == 0);
+    fixtureAccent(false);
+    _ = try Policy.frame(server);
+    const restored = view.*.buffer.*.image;
+
     // Only the old and new target areas require repair when moving to a
     // different corner, with the same 1x1 immutable backing image.
     Policy.pointer_y = 79.5;
     const second = try Policy.frame(server);
     try expect(std.meta.eql(second, @as(Box, .{ .width = 63, .height = 100 })));
-    try expect(view.*.buffer.*.image == pixel and data[3 * stride + 3] == 0xffffffff and data[70 * stride + 20] == 0xff183b35);
+    try expect(view.*.buffer.*.image == restored and data[3 * stride + 3] == 0xffffffff and data[70 * stride + 20] == 0xff183b35);
     Policy.wanted = false;
     const hidden = try Policy.frame(server);
     try expect(std.meta.eql(hidden, @as(Box, .{ .y = 50, .width = 63, .height = 50 })));
@@ -642,4 +906,85 @@ test "actual snap preview scene produces exact scaled pixels, damage and transpa
     c.tree_stack(server);
     try expect(server.snap_preview_view == null and server.snap_preview.kind == 0);
     try expect(c.surface_at(server, at, at, &sx, &sy) == @as([*c]Surface, surface));
+}
+
+test "a new window takes the keyboard like in Classic, but not from a game" {
+    const Case = enum { newcomer, held_key, held_button, other_grant, reopened, no_focus, behind_game, asked_in_game, just_opened_game, own_window_of_x11_game, other_x11_window };
+    for (std.enums.values(Case)) |case| {
+        errdefer std.debug.print("{t}\n", .{case});
+        var fixture: Fixture = .{};
+        try fixture.init();
+        const server = &fixture.server;
+        const front = &fixture.surfaces[0];
+        const new = &fixture.surfaces[3];
+        var seat: c.struct_seat = .{ .server = server, .active = true, .keymap = 0 };
+        var host: c.struct_desktop_host = .{};
+        server.desktop_input = &host;
+        server.seat = &seat;
+        defer server.seat = null;
+        _ = fixture.attach(0);
+        c.tree_commit(front, true);
+        try expect(server.pending_focus == front.map_id);
+        server.pending_focus = 0;
+        server.map_focus = 0;
+        seat.selected = front;
+        seat.focus = front;
+        switch (case) {
+            .newcomer => {},
+            // Keys and buttons that are down follow the focus, as in Classic.
+            .held_key => seat.keys.size = @sizeOf(u32),
+            .held_button => seat.buttons = 1,
+            .other_grant => server.pending_focus = front.map_id,
+            .reopened => {
+                _ = fixture.attach(3);
+                c.tree_commit(new, true);
+                c.window_raise(front);
+                server.pending_focus = 0;
+                server.map_focus = 0;
+                new.map_id = 0;
+            },
+            .no_focus => new.open_focus_rule = c.DESKTOP_RULE_NO_FOCUS,
+            .behind_game => front.fullscreen = true,
+            // Both opened before the seat looked: the game is not selected yet.
+            .just_opened_game => {
+                front.fullscreen = true;
+                server.pending_focus = front.map_id;
+                seat.selected = null;
+                seat.focus = null;
+            },
+            .asked_in_game => {
+                front.fullscreen = true;
+                new.open_focus_rule = c.DESKTOP_RULE_FOCUS;
+            },
+            .own_window_of_x11_game, .other_x11_window => {
+                front.fullscreen = true;
+                for ([_]*Surface{ front, new }) |surface| {
+                    surface.xwindow = @ptrCast(&fixture);
+                    surface.x_pid = 7;
+                }
+                if (case == .other_x11_window) new.x_pid = 8;
+            },
+        }
+        // Without a rule, the last one made is on top.
+        if (case != .reopened) c.rediwm_node_raise_to_top(&new.tree.*.node);
+        _ = fixture.attach(3);
+        c.tree_commit(new, true);
+        try std.testing.expectEqual(if (server.pending_focus == new.map_id) new.map_id else 0, server.map_focus);
+        const waits = case == .no_focus or case == .behind_game or case == .just_opened_game or case == .other_x11_window;
+        try std.testing.expectEqual(if (case == .just_opened_game) front.map_id else if (waits) @as(u64, 0) else new.map_id, server.pending_focus);
+        // What waits is below, what has the keyboard is on top.
+        const list: *c.struct_wl_list = &front.tree.*.node.parent.*.children;
+        var on_top: ?*Surface = null;
+        var link: *c.struct_wl_list = list.next;
+        while (link != list) : (link = link.next) {
+            const node: *c.struct_rediwm_node = @fieldParentPtr("link", link);
+            for ([_]*Surface{ front, new }) |surface| if (node == &surface.tree.*.node) {
+                on_top = surface;
+            };
+        }
+        try expect(on_top == if (waits) front else new);
+        for ([_]*Surface{ front, new }) |surface| surface.xwindow = null;
+        server.seat = null;
+        try fixture.deinit();
+    }
 }

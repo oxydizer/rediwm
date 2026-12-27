@@ -58,7 +58,9 @@ int main(void) {
     wl_list_insert(&s.pointers, &targets[i].link);
   }
   const struct wl_pointer_listener *listener = &seat_pointer_events;
+  s.start_tap = 126; // Pending Super tap must retire before any real wheel input.
   listener->axis_value120(&s, NULL, 0, -70);
+  assert(!s.start_tap);
   listener->axis_value120(&s, NULL, 1, 60);
   assert(!targets[1].count && targets[2].last == 60);
   listener->axis_value120(&s, NULL, 0, -55);
@@ -70,7 +72,9 @@ int main(void) {
   listener->axis_relative_direction(&s, NULL, 0, 1);
   assert(!targets[2].events[WL_POINTER_AXIS_RELATIVE_DIRECTION]);
   assert(targets[3].events[WL_POINTER_AXIS_RELATIVE_DIRECTION] == 1);
+  s.start_tap = 127;
   listener->axis(&s, NULL, 5, 0, 42);
+  assert(!s.start_tap);
   listener->axis_stop(&s, NULL, 6, 1);
   assert(s.scrolling && targets[0].count == 1);
   listener->frame(&s, NULL);

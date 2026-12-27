@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Exercise the production native Settings portal on a fresh private bus."""
+"""Exercise the production native portal backend on a fresh private bus."""
+import json
 import os
 import select
 import shutil
@@ -40,6 +41,110 @@ def write_config(path, dark):
     candidate.replace(path)
 
 
+CHOOSER = "org.freedesktop.impl.portal.FileChooser"
+PORTAL_PATH = "/org/freedesktop/portal/desktop"
+# Stands in for rediwm-files: records its request, then waits to be told what
+# the person chose. Closing the dialog from outside ends it.
+DIALOG = """#!%s
+import os, sys, time
+from pathlib import Path
+home = Path(os.environ["HOME"])
+assert sys.argv[1:] == ["--chooser-stdin"], sys.argv
+(home / "request.tmp").write_text(sys.stdin.read())
+(home / "request.tmp").rename(home / "request.json")
+(home / "dialog.pid").write_text(str(os.getpid()))
+while not (home / "answer.json").exists():
+    time.sleep(0.02)
+print((home / "answer.json").read_text(), end="")
+"""
+
+
+def ask(method, handle):
+    return subprocess.Popen(
+        ["busctl", "--user", "call", "--json=short", BACKEND, PORTAL_PATH, CHOOSER, method,
+         "osssa{sv}", handle, "org.test.App", "", "Pick a file", "1", "multiple", "b", "true"],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+
+def answer(call):
+    out, err = call.communicate(timeout=10)
+    assert call.returncode == 0, err
+    return json.loads(out)["data"]
+
+
+def dialog(home):
+    """The open dialog: its request and its process."""
+    wait_for(lambda: (home / "dialog.pid").exists(), "the dialog started")
+    pid = int((home / "dialog.pid").read_text())
+    request = json.loads((home / "request.json").read_text())
+    for name in ("dialog.pid", "request.json"):
+        (home / name).unlink()
+    return pid, request
+
+
+def gone(pid):
+    try:
+        os.kill(pid, 0)
+        return False
+    except ProcessLookupError:
+        return True
+
+
+def choose(home):
+    """What an app gets that asks for a file dialog."""
+    chosen = home / "answer.json"
+    version = busctl(BACKEND, "org.freedesktop.DBus.Properties", "Get", "ss", CHOOSER, "version").stdout.strip()
+    assert version == "v u 3", version
+    handle = PORTAL_PATH + "/request/test/%d"
+
+    call = ask("OpenFile", handle % 1)
+    pid, request = dialog(home)
+    assert request["title"] == "Pick a file" and request["multiple"] and request["mode"] == "open", request
+    chosen.write_text(json.dumps({"paths": ["/tmp/one file.txt"]}))
+    code, results = answer(call)
+    assert code == 0 and results["uris"]["data"] == ["file:///tmp/one%20file.txt"], (code, results)
+    wait_for(lambda: gone(pid), "the finished dialog was reaped")
+    chosen.unlink()
+
+    call = ask("SaveFile", handle % 2)
+    pid, request = dialog(home)
+    assert request["mode"] == "save", request
+    # The preference is answered while a dialog is open.
+    assert scheme() == "v u 2", scheme()
+    # Nobody but the app that asked may close it.
+    other = subprocess.run(["busctl", "--user", "call", BACKEND, handle % 2,
+                            "org.freedesktop.impl.portal.Request", "Close"], capture_output=True, text=True, timeout=5)
+    assert other.returncode != 0 and not gone(pid), other
+    # The app went away: so does its dialog.
+    call.kill()
+    call.communicate()
+    wait_for(lambda: gone(pid), "the dialog of an app that left was closed")
+    return handle
+
+
+MANAGER = "org.freedesktop.FileManager1"
+
+
+def show(method, *uris):
+    return subprocess.run(["busctl", "--user", "call", MANAGER, "/org/freedesktop/FileManager1", MANAGER,
+                           method, "ass", str(len(uris)), *uris, ""], capture_output=True, text=True, timeout=5)
+
+
+def shown(process):
+    assert select.select([process.stdout], [], [], 5)[0], "no folder was opened"
+    return process.stdout.readline().decode().rstrip("\n")
+
+
+def show_in_folder(primary):
+    """A browser's "show in folder": one window for each folder."""
+    assert show("ShowFolders", "file:///srv/a%20b").returncode == 0
+    assert shown(primary) == "shown /srv/a b"
+    assert show("ShowItems", "file:///srv/a/1", "file:///srv/b/2", "file:///srv/a/3").returncode == 0
+    assert [shown(primary), shown(primary)] == ["shown /srv/a|/srv/a/1|/srv/a/3", "shown /srv/b|/srv/b/2"]
+    # Not on this computer: nothing opens.
+    assert show("ShowItems", "file://elsewhere/srv/a/1").returncode == 0
+
+
 def close(process):
     if process.stdin:
         process.stdin.close()
@@ -53,6 +158,12 @@ def close(process):
 
 
 def run(exe, home):
+    tools = home / "tools"
+    tools.mkdir()
+    program = tools / "rediwm-files"
+    program.write_text(DIALOG % sys.executable)
+    program.chmod(0o755)
+    os.environ["PATH"] = f"{tools}{os.pathsep}{os.environ['PATH']}"
     assert not has_owner(), "test bus unexpectedly already has a Settings owner"
     config = home / "config.toml"
     other_config = home / "other.toml"
@@ -62,7 +173,7 @@ def run(exe, home):
            "XDG_CONFIG_HOME": str(home), "XDG_DATA_HOME": str(home),
            "REDIWM_CONFIG": str(config),
            "REDIWM_NATIVE_SETTINGS_PORTAL_PRIVATE_TEST": "1"}
-    primary = subprocess.Popen([exe], env=env, stdin=subprocess.PIPE)
+    primary = subprocess.Popen([exe], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0)
     secondary = None
     watcher = None
     try:
@@ -75,6 +186,25 @@ def run(exe, home):
         missing = busctl(BACKEND, IMPL_IFACE, "Read", "ss",
                          "org.gnome.desktop.interface", "gtk-theme", check=False)
         assert missing.returncode != 0, missing.stdout
+        handle = choose(home)
+        show_in_folder(primary)
+        # Locked: no new dialog, and what was chosen in an open one stays here.
+        call = ask("OpenFile", handle % 3)
+        pid, _ = dialog(home)
+        primary.stdin.write(b"l")
+        primary.stdin.flush()
+        time.sleep(0.2)
+        refused = ask("OpenFile", handle % 4)
+        _, error = refused.communicate(timeout=5)
+        assert refused.returncode != 0 and "unavailable" in error, error
+        refused = show("ShowFolders", "file:///srv")
+        assert refused.returncode != 0 and "denied" in refused.stderr, refused
+        assert not select.select([primary.stdout], [], [], 0.3)[0], "a folder opened behind the lock"
+        (home / "answer.json").write_text(json.dumps({"paths": ["/tmp/secret"]}))
+        assert answer(call) == [1, {}]
+        (home / "answer.json").unlink()
+        primary.stdin.write(b"u")
+        primary.stdin.flush()
         original_owner = owner()
         secondary = subprocess.Popen([exe], env={**env, "REDIWM_CONFIG": str(other_config)}, stdin=subprocess.PIPE)
         time.sleep(0.5)
@@ -91,6 +221,9 @@ def run(exe, home):
         write_config(config, False)
         wait_for(lambda: scheme() == "v u 2", "native live light preference")
         wait_for(lambda: watcher.values == [1, 2], "one light SettingChanged")
+        # The session ends with a dialog open: it must not stay behind.
+        last = ask("OpenFile", handle % 5)
+        pid, _ = dialog(home)
     finally:
         if watcher:
             watcher.close()
@@ -98,7 +231,9 @@ def run(exe, home):
             close(secondary)
         close(primary)
     wait_for(lambda: not has_owner(), "orderly native Settings release")
-    print("native-settings-portal-PASS: real private bus, nonreplacement, live transitions, ordered teardown")
+    wait_for(lambda: gone(pid), "the open dialog ended with the session")
+    last.communicate(timeout=5)
+    print("native-settings-portal-PASS: real private bus, nonreplacement, live transitions, file dialogs, show in folder, ordered teardown")
 
 
 if __name__ == "__main__":

@@ -289,6 +289,12 @@ pub fn apply(self: *Host, loaded: loader.Config, look: ?theme_settings.ThemeUpda
     self.notifications.rules = now.notification_rules;
     if (old.notifications.dnd != now.notifications.dnd) self.notifications.setDnd(now.notifications.dnd);
     self.battery_warning.threshold = now.power.low_battery_percent;
+    // The firmware keeps it, so never for a preview.
+    if (state.preview.shown == null) {
+        self.battery.setChargeLimit(now.power.chargeLimit());
+        self.power_policy.power = now.power;
+        self.power_policy.update(self);
+    }
 
     const region_changed = !loader.regionEql(old.region, now.region);
     if (region_changed) applyRegion(self);
@@ -330,7 +336,7 @@ fn applyOutputs(self: *Host, old: *loader.Config, now: *loader.Config) bool {
     log.warn("the saved display settings were refused; keeping the previous ones", .{});
     const kept = working == null;
     state.fallback = working orelse old.*;
-    if (native.desktop_outputs_apply(self.server) == native.OUTPUTS_REFUSED) {
+    if (native.desktop_outputs_restore(self.server) == native.OUTPUTS_REFUSED) {
         log.err("the previous display settings were refused too", .{});
         native.desktop_session_failed(self.server);
     }

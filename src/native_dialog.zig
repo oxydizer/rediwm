@@ -88,6 +88,7 @@ pub export fn window_set_owner(surface: *Surface, requested: ?*Surface) bool {
     while (cursor) |ancestor| : (cursor = ancestor.owner) {
         if (ancestor == surface) return false;
     }
+    surface.foreign_parent = null; // The latest request decides who may undo it.
     const owner = if (requested != null and requested.?.map_id != 0) requested else null;
     if (surface.owner == owner) return true;
     const old_workspace = workspace.slot(surface);
@@ -116,18 +117,20 @@ pub export fn window_unparent(surface: *Surface) void {
     if (surface.map_id == 0 and surface.owner == null) return;
     const server: *Server = surface.server;
     if (surface.map_id != 0 and surface.owner != null and server.focused_window == surface.map_id)
-        server.pending_focus = surface.owner.*.map_id;
+        @import("native_pending_focus.zig").grant(server, surface.owner.*.map_id);
     const slot = workspace.slot(surface);
     var children = wl.Surfaces.init(&server.surfaces);
     while (children.next()) |child| {
         if (child.owner == surface) {
             child.workspace_id = slot;
             child.owner = surface.owner;
+            child.foreign_parent = null;
             _ = rules.update(child);
         }
     }
     surface.workspace_id = slot;
     surface.owner = null;
+    surface.foreign_parent = null;
     _ = rules.update(surface);
     rules.reconcile(server);
     window_refresh(server);
@@ -151,7 +154,7 @@ pub export fn window_place_dialog(surface: *Surface) void {
         c.rediwm_node_set_position(&surface.tree.*.node, c.rediwm_node_coordinate(x - surface.window.geometry.x), c.rediwm_node_coordinate(y - surface.window.geometry.y));
     }
     orderOwners(surface);
-    if (surface.server.*.focused_window == owner.map_id) surface.server.*.pending_focus = surface.map_id;
+    if (surface.server.*.focused_window == owner.map_id) @import("native_pending_focus.zig").grant(surface.server, surface.map_id);
 }
 
 fn setModal(_: wl.Client, resource: Resource) callconv(.c) void {

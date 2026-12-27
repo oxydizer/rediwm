@@ -48,6 +48,7 @@ const NativeBrightness = backlight.For(Host, struct {
     pub fn active(host: *Host) bool {
         return allowed(host);
     }
+    pub const automatic_helper = false;
     pub fn allowHelper(host: *Host) bool {
         // Never invoke a helper on a nested or unverified session. On a
         // verified active login the existing fallback has the same bounds.
@@ -68,9 +69,20 @@ const NativeBrightness = backlight.For(Host, struct {
     pub fn allocator(_: *Host) std.mem.Allocator {
         return a;
     }
-    pub fn manual(_: *Host) void {}
-    pub fn changed(host: *Host, _: backlight.Kind, request: backlight.Request, level: ?f32) void {
+    pub fn manual(host: *Host) void {
+        host.power_policy.screen.manual();
+    }
+    pub fn changed(host: *Host, kind: backlight.Kind, request: backlight.Request, level: ?f32) void {
         @import("native_settings.zig").changed(host);
+        const device = if (kind == .keyboard) &host.keyboard_brightness else &host.brightness;
+        if (request != .query and device.active_auto) {
+            // Settings says if it failed. No notification at every login of a
+            // computer without such a light.
+            const policy = &host.power_policy;
+            if (kind == .screen) Host.notificationChanged(host);
+            return (if (kind == .keyboard) &policy.keyboard else &policy.screen).finished(device, level);
+        }
+        if (kind == .keyboard) return;
         if (level) |confirmed| {
             if (request == .steps and allowed(host)) host.osd.show(.{ .kind = .brightness, .level = confirmed }, ui.anim.nowMs());
         }
@@ -149,6 +161,7 @@ pub const Host = struct {
     guard: ?*Guard = null,
     managed_seat: bool,
     supervised_session: bool = false,
+    startup: @import("native_startup.zig") = .{},
     session_clients: native_session.Clients = .{},
     settings_portal: SettingsPortal.Service = .{},
     xserver: @import("native_xserver.zig") = .{},
@@ -164,6 +177,8 @@ pub const Host = struct {
     network_private: bool = false,
     network_last_available: bool = false,
     brightness: NativeBrightness = .{},
+    keyboard_brightness: NativeBrightness = .{ .kind = .keyboard },
+    power_policy: @import("native_power_policy.zig") = .{},
     osd: @import("taskbar/native_osd.zig") = .{},
     tooltip: @import("taskbar/native_tooltip.zig") = .{},
     media: @import("media/native_service.zig") = .{},
@@ -241,6 +256,7 @@ pub const Host = struct {
     const startX11 = session_callbacks.startX11;
     const x11Display = session_callbacks.x11Display;
     const sessionReady = session_callbacks.sessionReady;
+    const startupReached = session_callbacks.startupReached;
     const announceLock = session_callbacks.announceLock;
     const wantsInhibitor = session_callbacks.wantsInhibitor;
     const lockForSleep = session_callbacks.lockForSleep;
@@ -285,6 +301,7 @@ pub const Host = struct {
     pub const step = desktop_view.step;
     pub const paint = desktop_view.paint;
     pub const menuPaint = desktop_view.menuPaint;
+    pub const menuPaintPhysical = desktop_view.menuPaintPhysical;
     pub const paintLayer = desktop_view.paintLayer;
     pub const motion = desktop_view.motion;
     pub const button = desktop_view.button;
@@ -340,7 +357,11 @@ pub const Host = struct {
         // not take ownership of the desktop-wide name.
         if (self.bar.sections.shown(.notifications)) self.notifications.connect(self.loop, self.env, external_daemon) catch |err|
             std.log.warn("native notification service unavailable: {t}", .{err});
-        if (self.preferences) |*prefs| self.battery_warning.threshold = prefs.power.low_battery_percent;
+        if (self.preferences) |*prefs| {
+            self.battery_warning.threshold = prefs.power.low_battery_percent;
+            self.battery.wanted_limit = .init(prefs.power.chargeLimit());
+            self.power_policy.power = prefs.power;
+        }
         self.battery.start(self.io, self.loop, self.managed_seat, .{ .context = self, .changed = batteryChanged }) catch |err|
             std.log.warn("native battery observation unavailable: {t}", .{err});
         const network_view = @import("taskbar/native_network.zig");
@@ -422,9 +443,10 @@ pub const Host = struct {
             _ = self.power.?.connection() catch |err| {
                 std.log.warn("native login manager unavailable: {t}", .{err});
             };
+            self.power_policy.start(self);
         }
         // Begin before activation publication or autostart can launch a client.
-        self.settings_portal.start(self.verifiedLogin(), self.loop, self.io, self.env, if (self.preferences) |*prefs| prefs.compositor.dark_mode else false) catch |err|
+        self.settings_portal.start(self.verifiedLogin(), self.loop, self.io, self.env, if (self.preferences) |*prefs| prefs.compositor.dark_mode else false, session_callbacks.chooserHost(self), session_callbacks.folderHost(self)) catch |err|
             std.log.warn("native Settings portal unavailable: {t}", .{err});
     }
 
@@ -554,6 +576,7 @@ pub const Host = struct {
     pub const menuVisible = panel_callbacks.menuVisible;
     const menuScrim = panel_callbacks.menuScrim;
     const panelPaint = panel_callbacks.panelPaint;
+    const panelPaintPhysical = panel_callbacks.panelPaintPhysical;
     const panelMotion = panel_callbacks.panelMotion;
     const panelScroll = panel_callbacks.panelScroll;
     const panelButton = panel_callbacks.panelButton;
@@ -586,7 +609,9 @@ pub const Host = struct {
         self.settings_portal.deinit();
         if (@import("native_options").xwayland) self.xserver.deinit();
         if (self.power_actions) |*actions| actions.deinit();
+        self.power_policy.deinit();
         self.brightness.deinit(self);
+        self.keyboard_brightness.deinit(self);
         if (self.power) |*power| power.deinit();
         if (auth_enabled) self.guard.?.destroy();
         self.keys.deinit();
@@ -684,7 +709,7 @@ pub fn main(init: std.process.Init) u8 {
         std.fmt.bufPrintSentinel(&name, "native-session-{d}", .{@import("c").getpid()}, 0) catch return 1
     else
         std.mem.span(args[args.len - 1]);
-    var host = Host{ .io = init.io, .env = env, .socket = socket, .managed_seat = managed, .supervised_session = supervised };
+    var host = Host{ .startup = .init(env), .io = init.io, .env = env, .socket = socket, .managed_seat = managed, .supervised_session = supervised };
     host.xserver.launch.glamor = x11 == .gl;
     if (env.getPosix("REDIWM_NATIVE_BENCH_FD")) |value| {
         // Only a deliberately isolated supervised KMS launch may opt in.
@@ -708,6 +733,7 @@ pub fn main(init: std.process.Init) u8 {
     native_session.applyRegion(env, if (host.preferences) |*prefs| prefs else null);
     const callbacks = native.struct_desktop_host{
         .context = &host,
+        .startup = Host.startupReached,
         .clipboard_limit = kit.window.clipboard_limit,
         .clipboard_send = Host.clipboardSend,
         .clipboard_retire = Host.clipboardRetire,
@@ -755,6 +781,7 @@ pub fn main(init: std.process.Init) u8 {
         .switcher_modifiers = keyboard_input.switcherModifiers,
         .switcher_paint = @import("taskbar/native_switcher_paint.zig").paint,
         .shell_shortcut = Host.shellShortcut,
+        .super_tap = keyboard_input.superTap,
         .launch_shortcut = Host.launchShortcut,
         .ime_field = Host.imeField,
         .ime_clear = Host.imeClear,
@@ -771,6 +798,7 @@ pub fn main(init: std.process.Init) u8 {
         .panel_step = Host.panelStep,
         .panel_visibility = Host.panelVisibility,
         .panel_paint = Host.panelPaint,
+        .panel_paint_physical = Host.panelPaintPhysical,
         .show_window_menu = panel_callbacks.showWindowMenu,
         .xdg_window_menu = panel_callbacks.xdgWindowMenu,
         .dismiss_xdg_window_menu = panel_callbacks.dismissXdgWindowMenu,
@@ -780,6 +808,7 @@ pub fn main(init: std.process.Init) u8 {
         .capture_picker_head = Host.capturePickerHead,
         .menu_scrim = Host.menuScrim,
         .menu_paint = Host.menuPaint,
+        .menu_paint_physical = Host.menuPaintPhysical,
         .osd_step = Host.osdStep,
         .osd_paint = Host.osdPaint,
         .tooltip_step = Host.tooltipStep,
@@ -817,6 +846,9 @@ test {
     _ = @import("pointer_change.zig");
     _ = @import("native_held_keys.zig");
     _ = @import("input/console_key.zig");
+    _ = @import("input/start_tap.zig");
+    _ = @import("native_kms_refusals.zig");
+    _ = @import("output/last_display.zig");
     _ = @import("snap_model.zig");
     _ = @import("native_shortcut.zig");
     _ = @import("native_desktop_properties.zig");
@@ -857,6 +889,7 @@ test {
     _ = @import("taskbar/native_switcher_paint.zig");
     _ = @import("session/native_battery.zig");
     _ = @import("power_profiles.zig");
+    _ = @import("session/power_mode.zig");
     _ = @import("native_keyboard_group.zig");
     _ = @import("input_sources/native.zig");
     _ = @import("input_sources/model.zig");
@@ -880,14 +913,15 @@ fn windowRuleFlags(rules: []const config.window_rules.WindowRule, identity: conf
     const resolved = config.window_rules.resolve(rules, identity);
     var flags: u32 = if (resolved.always_on_top orelse false) native.DESKTOP_RULE_PINNED else 0;
     if (resolved.floating) |floating| flags |= if (floating) native.DESKTOP_RULE_FLOAT else native.DESKTOP_RULE_TILE;
+    if (resolved.focus) |focus| flags |= if (focus) native.DESKTOP_RULE_FOCUS else native.DESKTOP_RULE_NO_FOCUS;
     return flags;
 }
 
 test "native window rules reuse browser PiP policy, allow user overrides and do not pin the main browser" {
     const t = std.testing;
     const id: config.window_rules.WindowIdentity = .{ .app_id = "org.mozilla.firefox", .title = "Picture-in-Picture" };
-    try t.expectEqual(@as(u32, native.DESKTOP_RULE_PINNED | native.DESKTOP_RULE_FLOAT), windowRuleFlags(&.{}, id));
+    try t.expectEqual(@as(u32, native.DESKTOP_RULE_PINNED | native.DESKTOP_RULE_FLOAT | native.DESKTOP_RULE_NO_FOCUS), windowRuleFlags(&.{}, id));
     try t.expectEqual(@as(u32, 0), windowRuleFlags(&.{}, .{ .app_id = id.app_id, .title = "Firefox" }));
     const override = [_]config.window_rules.WindowRule{.{ .app_id = &.{"org.mozilla.firefox"}, .always_on_top = false, .floating = false }};
-    try t.expectEqual(@as(u32, native.DESKTOP_RULE_TILE), windowRuleFlags(&override, id));
+    try t.expectEqual(@as(u32, native.DESKTOP_RULE_TILE | native.DESKTOP_RULE_NO_FOCUS), windowRuleFlags(&override, id));
 }

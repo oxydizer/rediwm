@@ -15,6 +15,7 @@ const glass = @import("glass.zig");
 const popup_foreground = @import("popup_foreground.zig");
 const PanelBuffer = @import("panel_buffer.zig").PanelBuffer;
 const panel_present = @import("panel_present.zig");
+const surface_geometry = @import("shell_surface_geometry.zig");
 const popup_style = @import("popup_style.zig");
 const audio = @import("volume_snapshot.zig");
 const media_presentation = @import("media").presentation;
@@ -51,6 +52,11 @@ const Placement = struct {
     side: bool = false,
     logical_height: f32,
 
+    fn frame(self: Placement, buffer_width: i32, buffer_height: i32) ?surface_geometry.SurfaceFrame {
+        const raster = surface_geometry.Raster.atDensity(buffer_width, buffer_height, self.scale) orelse return null;
+        return surface_geometry.SurfaceFrame.init(raster, self.factor);
+    }
+
     fn get(output: *Output, expanded: bool, stream_count: usize) ?Placement {
         const bar = output.taskbar orelse return null;
         if (bar.fullscreen_hidden or bar.parked or output.idle_blanked or output.user_disabled) return null;
@@ -80,6 +86,30 @@ const Placement = struct {
         };
     }
 };
+
+test "classic volume frame keeps the existing pooled allocation and logical fit" {
+    const t = std.testing;
+    const geometry = @import("geometry.zig");
+    var placement: Placement = .{
+        .box = .{ .x = -33, .y = 14, .width = 289, .height = 277 },
+        .tip = 100,
+        .factor = 0.75,
+        .scale = 1,
+        .top = false,
+        .logical_height = 381,
+    };
+    for ([_]f32{ 1, 1.25, 1.5, 2 }) |density| {
+        placement.scale = density;
+        const w = geometry.devicePixels(placement.box.width, density);
+        const h = geometry.devicePixels(placement.box.height, density);
+        const surface = placement.frame(w, h).?;
+        try t.expectEqual(density * placement.factor, surface.paintScale());
+        try t.expectEqual(w, surface.raster.width);
+        try t.expectEqual(h, surface.raster.height);
+        try t.expectEqual(@as(usize, @intCast(w * h)), surface.pixelCount().?);
+        try t.expectEqual(@as(f32, 100), surface_geometry.SurfaceFrame.widgetCoordinate(75, placement.factor));
+    }
+}
 
 fn asFloat(value: i32) f32 {
     return @floatFromInt(value);
@@ -344,11 +374,12 @@ pub const Popup = struct {
         }
         const buffer = PanelBuffer.create(placement.box.width, placement.box.height, placement.scale) catch return;
         defer buffer.base.drop();
+        const frame_geometry = placement.frame(buffer.width, buffer.height) orelse return;
         var renderer: ui.paint.Renderer = .{
             .pixels = buffer.pixels,
-            .width = buffer.width,
-            .height = buffer.height,
-            .scale = scale,
+            .width = frame_geometry.raster.width,
+            .height = frame_geometry.raster.height,
+            .scale = frame_geometry.paintScale(),
             .palette = palette,
         };
         var cutouts: @import("ui").paint.ProjectionCutouts = .{};
@@ -381,7 +412,7 @@ pub const Popup = struct {
     }
 
     fn coordinate(self: *Popup, position: f64) f32 {
-        return @as(f32, @floatCast(position)) / self.placement.factor;
+        return surface_geometry.SurfaceFrame.widgetCoordinate(@floatCast(position), self.placement.factor);
     }
 
     fn closeDropdown(self: *Popup) bool {

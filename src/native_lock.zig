@@ -113,7 +113,7 @@ fn destroyLock(_: Client, r: R) callconv(.c) void {
 }
 fn release(server: *Server) void {
     server.reset_input.?(server.seat);
-    server.pending_focus = server.locker.*.restore_id;
+    @import("native_pending_focus.zig").grant(server, server.locker.*.restore_id);
     server.locker = null;
     if (server.clipboard_access_changed) |notify| notify(server.seat);
     const host = server.desktop_input;

@@ -150,6 +150,43 @@ pub fn shortcut(context: ?*anyopaque, code: u32) callconv(.c) c_int {
     return mapping.fallback(mods, sym, auth_enabled, @import("native_options").recorder);
 }
 
+// Standalone Super matches Classic's modifier gesture, not a configured
+// chord. The seat establishes the physical press/release lease and delivers
+// the ordinary release before calling us to change keyboard ownership.
+pub fn superTap(context: ?*anyopaque, code: u32, pressed: bool) callconv(.c) bool {
+    const self = from(context);
+    if (!native.desktop_hardware_active(self.server) or self.pickerStillValid()) return false;
+    const app = if (self.app) |*value| value else return false;
+    if (self.bar.activeMenu() != .none and self.bar.activeMenu() != .start) return false;
+    if (!self.bar.visible or self.bar.work.width <= 0 or self.bar.work.height <= 0) return false;
+    if (pressed) {
+        if (code > std.math.maxInt(u32) - 8) return false;
+        const state = self.keys.xkb_state orelse return false;
+        const sym = c.xkb_state_key_get_one_sym(state, code + 8);
+        const start_tap = @import("input/start_tap.zig");
+        if (!start_tap.superSymbol(sym)) return false;
+        // Respect explicit bindings (including unsupported/no-op actions).
+        const mods: config.keybinds.ModifierMask = .{
+            .ctrl = self.target.ctrl,
+            .alt = self.target.alt,
+            .shift = self.target.shift,
+            .logo = c.xkb_state_mod_name_is_active(state, "Mod4", c.XKB_STATE_MODS_EFFECTIVE) > 0,
+        };
+        if (mods.ctrl or mods.alt or mods.shift or mods.logo) return false;
+        const bound = if (self.preferences) |*prefs| prefs.lookupKeybind(mods, @fromBackingInt(sym)) != null else false;
+        return start_tap.symbolAllowed(sym, false, bound);
+    }
+    const was_open = self.bar.start.open;
+    self.text_paste.cancel();
+    self.shell_ime.retire(&self.bar, app);
+    self.bar.dismiss();
+    if (!was_open) self.bar.start.showMode(app, .start);
+    self.bar.layoutMenu();
+    self.bar.dirty = true;
+    self.keys.reset();
+    return true;
+}
+
 pub fn launchShortcut(context: ?*anyopaque, code: u32, action: c_int) callconv(.c) bool {
     const self = from(context);
     if (!native.desktop_hardware_active(self.server) or code > std.math.maxInt(u32) - 8) return false;
@@ -191,27 +228,36 @@ pub fn launchShortcut(context: ?*anyopaque, code: u32, action: c_int) callconv(.
 pub fn shellShortcut(context: ?*anyopaque, action: c_int) callconv(.c) bool {
     const self = from(context);
     if (!native.desktop_hardware_active(self.server)) return false;
-    if (self.app == null) return false;
-    self.text_paste.cancel();
+    const app = if (self.app) |*value| value else return false;
     switch (action) {
-        native.SHORTCUT_START => {
-            const was_open = self.bar.start.open;
+        native.SHORTCUT_START, native.SHORTCUT_OPEN_LAUNCHER, native.SHORTCUT_OPEN_START => {
+            // The configured key toggles only the centered launcher, while
+            // explicit IPC requests are idempotent. The taskbar still opens Start.
+            const mode: @import("taskbar/native_start.zig").Mode = if (action == native.SHORTCUT_OPEN_START) .start else .launcher;
+            const same = self.bar.start.open and self.bar.start.mode == mode;
+            if (same and action != native.SHORTCUT_START) return true;
+            if (!self.bar.visible or self.bar.work.width <= 0 or self.bar.work.height <= 0) return false;
+            self.text_paste.cancel();
+            self.shell_ime.retire(&self.bar, app);
             self.bar.dismiss();
-            if (!was_open) self.bar.start.show(&self.app.?);
+            if (!same) self.bar.start.showMode(app, mode);
         },
         native.SHORTCUT_LAYOUT_MODE => {
+            self.text_paste.cancel();
             const enabled = !native.desktop_layout_enabled(self.server);
             self.bar.dismiss();
             self.shell_ime.retire(&self.bar, &self.app.?);
             self.setNativeLayout(enabled);
         },
         native.SHORTCUT_POWER => {
+            self.text_paste.cancel();
             const was_open = self.bar.power_menu.open;
             self.bar.dismiss();
             if (!was_open) self.bar.openPower();
         },
         else => {
             if (!@import("native_shortcut.zig").isWorkspace(action)) return false;
+            self.text_paste.cancel();
             self.bar.dismiss();
             self.shell_ime.retire(&self.bar, &self.app.?);
         },
@@ -219,6 +265,9 @@ pub fn shellShortcut(context: ?*anyopaque, action: c_int) callconv(.c) bool {
     self.bar.layoutMenu();
     self.bar.dirty = true;
     self.keys.reset();
+    // Layout can also refuse a menu (for example if its tree allocation
+    // fails). An IPC opener must report that refusal, not a false success.
+    if (action == native.SHORTCUT_OPEN_LAUNCHER or action == native.SHORTCUT_OPEN_START) return self.bar.start.open;
     return true;
 }
 

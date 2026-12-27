@@ -123,21 +123,23 @@ fn windowDebug(self: Desktop, a: A, id: u64) !p.Response {
                 try colors.append(a, surfaceColor(child, false));
         }
         const seat = self.scene.seat;
-        // This base has client decoration only. The shared chrome proof must
-        // supply its actual applied rim when the stacks reconcile, rather
-        // than estimating a border from settings or uncommitted requests.
+        // The native control band is a separate applied scene attachment.
+        // Report actual painted geometry, including its entire occupied rim,
+        // rather than guessing from the current theme or pending configure.
+        const frame = @import("native_band.zig").appliedFrame(s);
+        const frame_depth = if (frame) |f| f.depth else 0;
         return .{ .ok = .{ .window_debug = .{
             .id = id,
             .title = row_data.title,
             .app_id = row_data.app_id,
             .pid = row_data.pid,
             .client_box = client_box,
-            .chrome_box = client_box,
-            .titlebar_height = 0,
-            .footer_height = 0,
-            .frame_border = 0,
+            .chrome_box = if (frame) |f| rect(f.box) else client_box,
+            .titlebar_height = frame_depth,
+            .footer_height = frame_depth,
+            .frame_border = frame_depth,
             .frame_radius = 0,
-            .decoration_mode = "client",
+            .decoration_mode = if (frame != null) "server" else "client",
             .minimized = s.minimized,
             .maximized = s.maximized,
             .fullscreen = s.fullscreen,

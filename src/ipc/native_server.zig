@@ -41,6 +41,7 @@ pub const Port = struct {
     /// Null: `reply` follows.
     action: *const fn (*anyopaque, Caller, settings.Action) anyerror!?void,
     spawn: *const fn (*anyopaque, []const []const u8) anyerror!void,
+    open_menu: *const fn (*anyopaque, bool) anyerror!void,
     /// The connection ended, and with it whatever it was previewing.
     gone: *const fn (*anyopaque, u64) void,
 };
@@ -428,6 +429,8 @@ pub const Client = struct {
                     self.server.changed();
                 },
                 .spawn => |command| try port.spawn(port.context, command.argv),
+                .open_launcher => try port.open_menu(port.context, true),
+                .open_start_menu => try port.open_menu(port.context, false),
                 else => return error.Unsupported,
             },
             else => return error.Unsupported,
@@ -451,6 +454,8 @@ test "native settings IPC answers later, refuses while locked and tells subscrib
         is_locked: bool = false,
         waiting: ?Caller = null,
         ended: u32 = 0,
+        menu: ?bool = null,
+        opens: u32 = 0,
 
         fn from(context: *anyopaque) *@This() {
             return @ptrCast(@alignCast(context));
@@ -470,6 +475,11 @@ test "native settings IPC answers later, refuses while locked and tells subscrib
             return null;
         }
         fn spawn(_: *anyopaque, _: []const []const u8) anyerror!void {}
+        fn openMenu(context: *anyopaque, launcher: bool) anyerror!void {
+            const self = from(context);
+            self.menu = launcher;
+            self.opens += 1;
+        }
         fn gone(context: *anyopaque, _: u64) void {
             from(context).ended += 1;
         }
@@ -485,6 +495,7 @@ test "native settings IPC answers later, refuses while locked and tells subscrib
         .query = TestView.query,
         .action = Desktop.action,
         .spawn = Desktop.spawn,
+        .open_menu = Desktop.openMenu,
         .gone = Desktop.gone,
     });
     defer server.destroy();
@@ -510,6 +521,16 @@ test "native settings IPC answers later, refuses while locked and tells subscrib
 
     try t.expect(std.mem.indexOf(u8, try peer.ask("{\"version\":1,\"id\":2,\"command\":\"get_settings_state\"}\n"), "\"key_repeat_rate\":31") != null);
     try t.expect(std.mem.indexOf(u8, try peer.ask("{\"version\":1,\"id\":3,\"command\":\"windows\"}\n"), "sample.app") != null);
+    const launcher = "{\"version\":1,\"id\":4,\"command\":\"open_launcher\"}\n";
+    const start_menu = "{\"version\":1,\"id\":5,\"command\":\"open_start_menu\"}\n";
+    try t.expect(std.mem.indexOf(u8, try peer.ask(launcher), "\"Ok\"") != null);
+    try t.expectEqual(@as(?bool, true), desktop.menu);
+    try t.expect(std.mem.indexOf(u8, try peer.ask(start_menu), "\"Ok\"") != null);
+    try t.expectEqual(@as(?bool, false), desktop.menu);
+    desktop.is_locked = true;
+    try t.expect(std.mem.indexOf(u8, try peer.ask(launcher), "SessionLocked") != null);
+    try t.expectEqual(@as(u32, 2), desktop.opens);
+    desktop.is_locked = false;
     // Nobody listens yet: a change costs nothing.
     server.changed();
     try t.expect(server.note == null);

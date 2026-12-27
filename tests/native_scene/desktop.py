@@ -362,17 +362,29 @@ def exercise_taskbar(ipc, identity, client):
 CALCULATOR_ROW = "start/app/rediwm-calculator.desktop"
 
 
-def exercise_start(ipc, identity, client):
+def exercise_start(ipc, identity, client, root, child):
     from ui_driver import UIDriver
     ui = UIDriver(ipc)
 
+    def menu():
+        return ui.client_snapshot(identity).get("menu")
+
     def rows():
-        menu = ui.client_snapshot(identity).get("menu")
-        return [row["id"] for row in menu["rows"]] if menu else None
+        current = menu()
+        return [row["id"] for row in current["rows"]] if current else None
+
+    def kind():
+        current = menu()
+        return current["kind"] if current else None
+
+    def toggle_launcher():
+        ipc.key(125, True)  # Left Super
+        ipc.key_down_up(57)  # Space
+        ipc.key(125, False)
 
     ui.client_click(identity, "taskbar/start")
     client.expect("blur")
-    wait_for(lambda: rows() == [CALCULATOR_ROW], "missing private Calculator result", timeout=5)
+    wait_for(lambda: rows() == [CALCULATOR_ROW] and kind() == "start", "missing anchored Start result", timeout=5)
     ipc.key_down_up(44)  # z
     wait_for(lambda: rows() == [], "query did not filter Start results")
     ipc.key_down_up(14)  # Backspace
@@ -380,10 +392,69 @@ def exercise_start(ipc, identity, client):
     ipc.key_down_up(1)  # Escape
     wait_for(lambda: rows() is None, "Escape did not dismiss Start")
     client.expect("focus 0")
-    # Launch over a focused client. The new process must receive Ctrl+Q,
-    # then focus must return to the original window without a leaked Enter.
-    ui.client_click(identity, "taskbar/start")
+    # Real parent keyboard events: a lone Super is not a chord. The
+    # focused application receives its press and release before Start
+    # takes focus. Both left and right Super toggle only on release.
+    for super_key in (125, 126):
+        ipc.key(super_key, True)
+        client.expect(f"key {super_key} 1")
+        assert kind() is None, "Super press opened Start before release"
+        ipc.key(super_key, False)
+        client.expect(f"key {super_key} 0")
+        client.expect("blur")
+        wait_for(lambda: kind() == "start" and rows() == [CALCULATOR_ROW],
+                 "lone Super did not open anchored Start", timeout=5)
+        ipc.key(super_key, True)
+        assert kind() == "start", "Super press closed Start before release"
+        ipc.key(super_key, False)
+        wait_for(lambda: kind() is None, "lone Super did not close Start")
+        client.expect("focus 0")
+    # A non-Super key in the gesture cancels the tap, while the
+    # application's ordinary input pair remains intact.
+    ipc.key(125, True)
+    ipc.key_down_up(37)  # K, unbound in both default keymaps.
+    ipc.key(125, False)
+    client.expect("key 125 1")
+    client.expect("key 37 1")
+    client.expect("key 37 0")
+    client.expect("key 125 0")
+    assert kind() is None, "Super+K incorrectly toggled Start"
+
+    # The configured shortcut opens the centered launcher, not anchored
+    # Start. Repeating it dismisses that same mode; a held Super does not
+    # turn a newly opened menu into a client keyboard event.
+    toggle_launcher()
     client.expect("blur")
+    wait_for(lambda: kind() == "launcher" and rows() == [CALCULATOR_ROW],
+             "Win+Space did not open the launcher", timeout=5)
+    toggle_launcher()
+    wait_for(lambda: kind() is None, "Win+Space did not dismiss launcher")
+    client.expect("focus 0")
+
+    from ipc_client import IPCClient
+    # Connect to the actual inner native IPC, not the outer Classic
+    # automation socket that injects keyboard and pointer events.
+    with IPCClient(root / f"rediwm-{child}.sock") as native:
+        native.action("open_launcher")
+        client.expect("blur")
+        wait_for(lambda: kind() == "launcher" and rows() == [CALCULATOR_ROW],
+                 "native IPC did not open launcher", timeout=5)
+        ipc.key_down_up(44)  # z: filter the single private application.
+        wait_for(lambda: rows() == [], "launcher query did not filter")
+        native.action("open_launcher")
+        assert kind() == "launcher" and rows() == [], "IPC re-open changed the search"
+        ipc.key_down_up(1)  # Escape clears the query before closing launcher.
+        wait_for(lambda: kind() == "launcher" and rows() == [CALCULATOR_ROW],
+                 "first Escape did not clear launcher search")
+        native.action("open_start_menu")
+        wait_for(lambda: kind() == "start" and rows() == [CALCULATOR_ROW],
+                 "native IPC did not change to anchored Start")
+        native.action("open_start_menu")
+        assert kind() == "start", "idempotent Start IPC closed menu"
+
+    # Ctrl+Q must reach the actual new process, then focus returns without
+    # leaking the triggering Enter. Test the original Start route as well
+    # as the newly added launcher route against the same private app.
     ipc.key_down_up(28)
     client.expect("focus 0")  # Enter closes the menu.
     client.expect("blur")  # The directly launched process took focus.
@@ -398,8 +469,125 @@ def exercise_start(ipc, identity, client):
     ipc.key_down_up(48)
     client.expect("key 48 1")
     client.expect("key 48 0")
-    assert not any(event.startswith(("key 28 ", "key 1 ")) for event in client.events), client.events
-    print("Native Start passed: app catalog, keyboard search, dismissal and launch focus")
+    assert not any(event.startswith(("key 28 ", "key 1 ", "key 57 ")) for event in client.events), client.events
+
+    toggle_launcher()
+    client.expect("blur")
+    wait_for(lambda: kind() == "launcher" and rows() == [CALCULATOR_ROW],
+             "launcher did not restore the private app after Start launch")
+    ipc.key_down_up(28)
+    client.expect("focus 0")
+    client.expect("blur")
+    wait_for(lambda: len(window_controls(ui, identity)) == 2,
+             "launcher did not map a second window", timeout=5)
+    control(ipc, 16)
+    wait_for(lambda: len(window_controls(ui, identity)) == 1,
+             "launcher app did not get keyboard focus", timeout=5)
+    client.expect("focus")
+    ipc.key_down_up(48)
+    client.expect("key 48 1")
+    client.expect("key 48 0")
+    assert not any(event.startswith(("key 28 ", "key 1 ", "key 57 ")) for event in client.events), client.events
+    print("Native Start and launcher passed: shortcut toggle, IPC mode, search, dismissal and actual app launch focus")
+
+
+def exercise_running_choices(ipc, identity, client, observe):
+    """The actual catalog's running-app drill must choose specific mappings."""
+    from ui_driver import UIDriver
+    ui = UIDriver(ipc)
+    initial = window_ids(ui, identity)
+    assert len(initial) == 1, initial
+
+    def mapped(title):
+        before = window_ids(ui, identity)
+        peer = observe("inset", "rediwm-calculator", title)
+        added = wait_for(lambda: window_ids(ui, identity) - before,
+                         "missing mapped app window", timeout=5)
+        chip, = added
+        return "start/window/" + chip.rsplit("/", 1)[1], peer
+
+    windows = dict((mapped("Alpha"), mapped("Beta")))
+    before = window_ids(ui, identity)
+    assert len(before) == 3, before
+
+    def menu_rows():
+        menu = ui.client_snapshot(identity).get("menu")
+        return [row["id"] for row in menu["rows"]] if menu else None
+
+    def visible_windows():
+        return [row for row in menu_rows() or [] if row.startswith("start/window/")]
+
+    def start_drill():
+        ui.client_click(identity, "taskbar/start")
+        wait_for(lambda: CALCULATOR_ROW in (menu_rows() or []),
+                 "missing running app result")
+        ui.client_click(identity, {"menu": CALCULATOR_ROW})
+        wait_for(visible_windows, "click launched a copy instead of opening choices")
+
+    start_drill()
+    first_row = wait_for(visible_windows, "no visible window card")[0]
+    assert first_row in windows, visible_windows()
+    assert window_ids(ui, identity) == before
+    ui.client_click(identity, {"menu": first_row})
+    wait_for(lambda: menu_rows() is None, "window choice did not close Start")
+    ipc.key_down_up(48)
+    windows[first_row].expect("key 48 1")
+    windows[first_row].expect("key 48 0")
+
+    # The centered launcher uses the same drill and real selection. The
+    # tiny nested output clips cards, so Down must reveal the other row.
+    ipc.key(125, True)
+    ipc.key_down_up(57)
+    ipc.key(125, False)
+    wait_for(lambda: CALCULATOR_ROW in (menu_rows() or []), "launcher did not open")
+    ipc.key_down_up(28)
+    wait_for(visible_windows, "Enter did not open running app choices")
+    assert window_ids(ui, identity) == before
+    other, = set(windows) - {first_row}
+    ipc.key_down_up(108)  # Down
+    wait_for(lambda: other in visible_windows(), "other window was not revealed")
+    ipc.key_down_up(28)
+    wait_for(lambda: menu_rows() is None, "keyboard window choice did not close launcher")
+    ipc.key_down_up(46)
+    windows[other].expect("key 46 1")
+    windows[other].expect("key 46 0")
+
+    # Hold a real pointer press on a painted choice, retire that mapping,
+    # then release over the rebuilt drill with two surviving same-app
+    # mappings. No stale focus, fallthrough launch or retargeted click.
+    gamma_row, gamma_peer = mapped("Gamma")
+    windows[gamma_row] = gamma_peer
+    start_drill()
+    retiring = wait_for(visible_windows, "no painted row to retire")[0]
+    item = ui.client_locate(identity, {"menu": retiring})
+    x, y = ui.client_point(identity, item)
+    ipc.move_cursor(x, y)
+    ipc.pointer_button(0x110, True)
+    try:
+        windows[retiring].process.terminate()
+        windows[retiring].process.wait(timeout=5)
+        wait_for(lambda: len(window_ids(ui, identity)) == 3 and
+                 visible_windows() and retiring not in visible_windows(),
+                 "retired mapping remained in the drill")
+    finally:
+        ipc.pointer_button(0x110, False)
+    del windows[retiring]
+    assert menu_rows() is not None and visible_windows(), "stale release closed chooser"
+    assert len(window_ids(ui, identity)) == 3, "stale release spawned another instance"
+    ui.client_click(identity, {"menu": "start/drill/new"})
+    wait_for(lambda: menu_rows() is None and len(window_ids(ui, identity)) == 4,
+             "explicit New Window did not map the real catalog app", timeout=5)
+    control(ipc, 16)
+    wait_for(lambda: len(window_ids(ui, identity)) == 3,
+             "new real app did not receive focus and exit", timeout=5)
+    for peer in windows.values():
+        peer.process.terminate()
+        peer.process.wait(timeout=5)
+    wait_for(lambda: window_ids(ui, identity) == initial, "fixture left stale windows")
+    ipc.key_down_up(48)
+    client.expect("key 48 1")
+    client.expect("key 48 0")
+    print("Native running-app chooser passed: two mappings, pointer/keyboard focus, stale held release and explicit launch")
 
 
 def launch_from_start(ipc, identity, row=CALCULATOR_ROW):
@@ -435,8 +623,7 @@ def exercise_clipboard(ipc, identity, root, launch, child, binary):
     owner, owner_chip = editor(source)
     control(ipc, 30)  # Select all
     control(ipc, 46)  # Copy
-    receiver, receiver_chip = editor(target)
-    ui.client_click(identity, receiver_chip)
+    receiver, _ = editor(target)  # It has the keyboard as it opens.
     control(ipc, 30)
     before = picture(ipc, identity, root)
     control(ipc, 47)  # Paste through the offered UTF-8 pipe
@@ -476,8 +663,7 @@ def exercise_activation(ipc, identity, root, launch, child, binaries):
         original = window_ids(ui, identity)
         files = launch([binaries / "rediwm-files", directory], WAYLAND_DISPLAY=child, GIO_USE_VFS="local", REDIWM_FILES_DEVICES="0", XDG_DATA_DIRS="/usr/share")
         added = wait_for(lambda: window_ids(ui, identity) - original, "Files did not map", timeout=5)
-        files_chip, = added
-        ui.client_click(identity, files_chip)
+        # Files opened with the keyboard: a click on its chip would minimize it.
         ipc.key_down_up(102)  # Home gives the sole document keyboard focus.
         ipc.key_down_up(57)  # Open the selected text document with the bundled editor.
 

@@ -31,3 +31,23 @@ pub fn fromPremultiplied(comptime Color: type) fn (u32) Color {
         }
     }.unpack;
 }
+
+/// The shared ARGB32 premultiplied blend primitive. Glyph SIMD batches and
+/// individual painter pixels use identical channel order and rounding.
+pub inline fn argbInkChannels(rgba: [4]f32) @Vector(4, f32) {
+    const little = @import("builtin").cpu.arch.endian() == .little;
+    return if (little) .{ rgba[2], rgba[1], rgba[0], 1 } else .{ 1, rgba[0], rgba[1], rgba[2] };
+}
+
+pub inline fn argbBlendChannels(comptime lanes: usize, ink: @Vector(lanes, f32), pixels: @Vector(lanes, u8), a: @Vector(lanes, f32)) @Vector(lanes, u8) {
+    const F = @Vector(lanes, f32);
+    const dst: F = @floatFromInt(pixels);
+    const unit: F = @splat(255);
+    const result = ink * a + (dst / unit) * (@as(F, @splat(1)) - a);
+    const bounded = @max(@as(F, @splat(0)), @min(result, @as(F, @splat(1))));
+    return @intFromFloat(bounded * unit + @as(F, @splat(0.5)));
+}
+
+pub inline fn blendArgb(destination: *u32, rgba: [4]f32, coverage: f32) void {
+    destination.* = @bitCast(argbBlendChannels(4, argbInkChannels(rgba), @bitCast(destination.*), @splat(rgba[3] * coverage)));
+}

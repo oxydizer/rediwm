@@ -629,6 +629,8 @@ def check_editor(display, source, launch, env, editor, root):
 def run(binary, directory, scenario, driver, editor):
     with ExitStack() as stack:
         root = directory / scenario
+        refused = scenario.startswith("refused-")
+        app = refused or scenario.startswith("settings-")
         root.mkdir(mode=0o700)
         (root / "Desktop").mkdir()
         control, device = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
@@ -636,7 +638,7 @@ def run(binary, directory, scenario, driver, editor):
         stack.enter_context(device)
         control.settimeout(6)
         storage = stack.enter_context(tempfile.TemporaryFile(dir=root))
-        storage.truncate(4 * (settings_app.SEGMENT if scenario.startswith("settings-") else SEGMENT))
+        storage.truncate(4 * (settings_app.SEGMENT if app else SEGMENT))
         child = "native-kms"
         env = dict(PATH=os.environ["PATH"], HOME=str(root), XDG_RUNTIME_DIR=str(root),
                    XDG_CONFIG_HOME=str(root / "config"), XDG_DATA_HOME=str(root / "data"),
@@ -686,6 +688,8 @@ def run(binary, directory, scenario, driver, editor):
 
         if scenario.startswith("settings-"):
             settings_app.prepare(directory, env)
+        if refused:
+            settings_app.prepare_refused(directory, env, scenario)
 
         if scenario in ("hotplug", "stacked"):
             key = fixture_device_key(b"touch-v1:", b"Fixture touchscreen", b"fixture-touchscreen-1")
@@ -703,9 +707,11 @@ def run(binary, directory, scenario, driver, editor):
         backend = ["--drm-fd", str(device.fileno())]
         driver_env = dict(env, LD_PRELOAD=str(driver), REDIWM_TEST_KMS_CASE=scenario,
                           REDIWM_TEST_SCANOUT_FD=str(storage.fileno()), REDIWM_TEST_NO_AUDIO="1")
+        if scenario == "settings-app":
+            settings_app.laptop(root, driver, driver_env)
         # Only these two lanes exercise the native login-manager and sleep
         # inhibitor protocol. Keep their real private mock service active.
-        if scenario not in ("sleep", "login", "poweroff", "unproven"):
+        if scenario not in ("sleep", "login", "poweroff", "unproven", "startup", "keylight"):
             driver_env["REDIWM_TEST_NO_LOGIN_MANAGER"] = "1"
         if rotation or scenario in ("input", "acceleration", "hotplug", "stacked", "capture", "plane"):
             from theme_packs import cursor_bytes
@@ -715,7 +721,7 @@ def run(binary, directory, scenario, driver, editor):
             arrow_color = 0xffdd7755
             (theme / "default").write_bytes(cursor_bytes([(32, 1, 1, 0, 0, struct.pack("<I", arrow_color))]))
             driver_env["XCURSOR_PATH"] = str(icons)
-        if rotation or scenario in ("seat", "seat-active", "seat-unowned", "input", "acceleration", "hotplug", "stacked", "capture", "sleep", "login", "poweroff", "unproven", "plane", "settings-app", "settings-seat"):
+        if rotation or scenario in ("seat", "seat-active", "seat-unowned", "input", "acceleration", "hotplug", "stacked", "capture", "sleep", "login", "poweroff", "unproven", "startup", "keylight", "plane", "settings-app") or app:
             monitor, notifications = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
             stack.enter_context(monitor)
             stack.enter_context(notifications)
@@ -736,7 +742,7 @@ def run(binary, directory, scenario, driver, editor):
             driver_env.update(LIBSEAT_BACKEND="fixture", REDIWM_TEST_SEAT_FD=str(broker.fileno()),
                               REDIWM_TEST_DRM_FD=str(device.fileno()))
             backend = ["--seat-card", "/dev/dri/fixture-only"]
-        if scenario in ("sleep", "login", "poweroff", "unproven"):
+        if scenario in ("sleep", "login", "poweroff", "unproven", "startup", "keylight"):
             import sleep
             lines, reports = sleep.prepare(root, launch, env, driver_env, stack, descriptors, scenario)
         if scenario.startswith("hdr"):
@@ -746,19 +752,35 @@ def run(binary, directory, scenario, driver, editor):
             node = str(args.gpu.resolve(strict=True))
             assert node.startswith("/dev/dri/renderD")
             driver_env.update(REDIWM_TEST_GPU_NODE=node, REDIWM_RENDER_DRM_DEVICE=node)
-        supervised = scenario in ("sleep", "login", "poweroff", "unproven")
+        supervised = scenario in ("sleep", "login", "poweroff", "unproven", "startup", "keylight")
         command = [binary] if supervised else [binary, *backend, child]
-        server = launch(command, env=driver_env, pass_fds=descriptors)
+        options = {}
+        if scenario == "startup":
+            driver_env.update(REDIWM_STARTUP_TIMING="1", REDIWM_LOGIN_STARTED_NS=str(time.monotonic_ns() - 500_000_000))
+            told, pipe = os.pipe()
+            stack.callback(os.close, told)
+            stack.callback(os.close, pipe)
+            descriptors.append(pipe)
+            driver_env["REDIWM_DM_READY_FD"] = str(pipe)
+            options["stderr"] = stack.enter_context((root / "session.log").open("w"))
+        server = launch(command, env=driver_env, pass_fds=descriptors, **options)
         device.close()
 
         display = Scanout(control, storage, server, scenario)
-        if scenario in ("active", "seat-unowned", "allocation", "modeset"):
+        if scenario in ("active", "seat-unowned", "allocation", "modeset", "refused-all"):
             assert server.wait(timeout=6) == 1 and not server.stdout.read()
+            if scenario == "refused-all":
+                while (action := control.recv(128).decode().split()[0]) != "released":
+                    assert action in ("refused", "disabled"), action
+                return
             if scenario not in ("active", "seat-unowned"):
                 assert display.event("released") == 0
             assert not (root / child).exists()
             return
 
+        if scenario == "startup":
+            sleep.check_startup(display, commands, reports, root / "session.log", told)
+            return
         if supervised:
             from supervised import acknowledge
             child = acknowledge(server, reports)
@@ -769,12 +791,16 @@ def run(binary, directory, scenario, driver, editor):
             assert not (root / child).exists()
             return
         if scenario == "settings-app":
-            settings_app.check(root, env, binary, server, control, storage, source, commands, launch, driver.parent / "security/fixture")
+            settings_app.check(root, env, binary, server, control, storage, source, commands, launch, driver.parent / "security/fixture", monitor)
+            assert not (root / child).exists()
+            return
+        if refused:
+            settings_app.check_refused(env, binary, server, control, source, commands, monitor, launch, scenario)
             assert not (root / child).exists()
             return
         front = display.event("enabled")
         if supervised:
-            sleep.check(display, scenario, lines, reports, source, root, commands)
+            sleep.check(display, scenario, lines, reports, source, root, commands, Path(env["REDIWM_CONFIG"]))
             assert not (root / child).exists()
             return
         if scenario in ("dual", "settings", "hotplug", "stacked", "lock"):
@@ -961,12 +987,15 @@ if __name__ == "__main__":
                 print(f"{binary}: inherited active scanout refused; managed seat without master refused; active managed takeover and pause/resume passed")
                 continue
             if args.power:
-                for scenario in ("sleep", "login", "poweroff", "unproven"):
+                for scenario in ("sleep", "login", "poweroff", "unproven", "startup", "keylight"):
                     run(binary, suite, scenario, driver, None)
                 continue
             if args.settings_only:
                 run(binary, suite, "settings-app", driver, None)
                 run(binary, suite, "settings-seat", driver, None)
+                for scenario in ("refused-login", "refused-display", "refused-disabled", "refused-last", "refused-all"):
+                    run(binary, suite, scenario, driver, None)
+                print(f"{binary}: a refused display mode ended neither the login nor the session")
                 print(f"{binary}: rediwm-settings drove displays, pointers, workspaces and live configuration")
                 continue
             if args.input_only:

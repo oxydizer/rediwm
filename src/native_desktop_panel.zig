@@ -16,6 +16,8 @@ const recordingReport = Host.recordingReport;
 pub fn panelStep(context: ?*anyopaque, width: c_int, height: c_int, revision: u64, box: [*c]native.struct_panel_box, delay: [*c]c_int) callconv(.c) bool {
     const self = from(context);
     if (self.bar.picker.open and !self.pickerStillValid()) self.bar.dismiss();
+    // The first paint after a login, a session switch or an unlock.
+    self.power_policy.update(self);
     self.updateNetworkAuthorization();
     self.updateSourceAuthorization();
     self.bar.tray.authorize(native.desktop_hardware_active(self.server));
@@ -127,6 +129,11 @@ pub fn menuScrim(context: ?*anyopaque) callconv(.c) u32 {
 
 pub fn panelPaint(context: ?*anyopaque, pixels: [*c]u32) callconv(.c) bool {
     from(context).bar.paint(pixels) catch return false;
+    return true;
+}
+
+pub fn panelPaintPhysical(context: ?*anyopaque, pixels: [*c]u32, width: c_int, height: c_int, scale: f32) callconv(.c) bool {
+    from(context).bar.paintAtScale(pixels, width, height, scale) catch return false;
     return true;
 }
 

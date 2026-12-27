@@ -29,10 +29,13 @@ export fn desktop_window_appeared(server: *Server, pid: i32, app_id: [*c]const u
         if (surface.root == null and (workspace.visible(surface) or surface.visual.buffer.*.image == null)) continue;
         var owner: c.pid_t = undefined;
         c.wl_client_get_credentials(c.wl_resource_get_client(surface.base), &owner, null, null);
-        // Only a direct child can take focus from a running client. App IDs
-        // are self-reported and only complete launch feedback.
+        // App IDs are self-reported and only complete launch feedback.
         if (pid > 0 and owner == pid) {
-            if (workspace.visible(surface)) server.pending_focus = surface.map_id;
+            // The user asked for it: a game in front does not hold it back.
+            if (workspace.visible(surface)) {
+                @import("native_pending_focus.zig").grant(server, surface.map_id);
+                c.window_raise(surface);
+            }
             return true;
         }
         if (length != 0 and surface.app_id != null and std.mem.eql(u8, std.mem.span(surface.app_id), app_id[0..length])) app_match = true;

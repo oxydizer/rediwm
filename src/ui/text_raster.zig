@@ -307,19 +307,10 @@ pub inline fn blendPixel(destination: *u32, color: Color, coverage_a: f32) void 
 }
 
 inline fn inkChannels(color: Color) @Vector(4, f32) {
-    const little = @import("builtin").cpu.arch.endian() == .little;
-    return if (little) .{ color.b, color.g, color.r, 1 } else .{ 1, color.r, color.g, color.b };
+    return @import("blend.zig").argbInkChannels(.{ color.r, color.g, color.b, color.a });
 }
 
-// Use the same premultiplied arithmetic and rounding for groups and tails.
-inline fn blendChannels(comptime lanes: usize, ink: @Vector(lanes, f32), pixels: @Vector(lanes, u8), a: @Vector(lanes, f32)) @Vector(lanes, u8) {
-    const F = @Vector(lanes, f32);
-    const dst: F = @floatFromInt(pixels);
-    const unit: F = @splat(255);
-    const result = ink * a + (dst / unit) * (@as(F, @splat(1)) - a);
-    const bounded = @max(@as(F, @splat(0)), @min(result, @as(F, @splat(1))));
-    return @intFromFloat(bounded * unit + @as(F, @splat(0.5)));
-}
+const blendChannels = @import("blend.zig").argbBlendChannels;
 
 // Rounds like @round for the [0,1] inputs this takes, without the call into
 // compiler_rt's roundf that @round compiles to on a baseline x86_64 target

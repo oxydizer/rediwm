@@ -108,6 +108,8 @@ lid_blanked: bool = false,
 /// held `idle_blanked` until a client turns it back on.
 power_off: bool = false,
 user_disabled: bool = false,
+/// On against the settings, because no other display is (last_display.zig).
+kept_on: bool = false,
 /// Set while the output is destroyed: projected surfaces close at once.
 laser_gone: bool = false,
 cached_box: wlr.Box = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
@@ -178,12 +180,48 @@ pub fn isAvailable(self: *const Output) bool {
     return self.isLogicallyEnabled() and !self.idle_blanked and self.wlr_output.enabled;
 }
 
-/// A laptop's own panel, by DRM connector type.
-pub fn isBuiltinPanel(name: []const u8) bool {
-    for ([_][]const u8{ "eDP", "LVDS", "DSI" }) |prefix| {
-        if (std.mem.startsWith(u8, name, prefix)) return true;
+const last_display = @import("output/last_display.zig");
+pub const isBuiltinPanel = last_display.isBuiltinPanel;
+
+/// The settings may leave no display on: turn one on, or give it back to them.
+/// After the outputs, the settings or the lid change.
+pub fn keepOneOn(server: *Server) void {
+    keepOneOnFirst(server);
+    keepLastOnly(server);
+}
+
+/// Only turns one on. Before others go off, so that there is always one.
+pub fn keepOneOnFirst(server: *Server) void {
+    applyLast(server, true);
+}
+
+/// Gives those back to the settings that need not be on any more.
+fn keepLastOnly(server: *Server) void {
+    applyLast(server, false);
+}
+
+fn applyLast(server: *Server, on: bool) void {
+    // More displays may still be found.
+    if (!server.startup_tasks.displays_found) return;
+    var outputs: [64]*Output = undefined;
+    var displays: [outputs.len]last_display.Display = undefined;
+    var count: usize = 0;
+    var iterator = server.outputs.iterator(.forward);
+    while (iterator.next()) |output| {
+        if (count == outputs.len) break;
+        const saved = configured(server, output.wlr_output);
+        outputs[count] = output;
+        displays[count] = .{ .name = std.mem.span(output.wlr_output.name), .on = if (saved) |config| config.enabled else true };
+        count += 1;
     }
-    return false;
+    const chosen = last_display.choose(displays[0..count], server.input.lid.closed);
+    for (outputs[0..count], 0..) |output, i| {
+        if ((chosen == i) != on or output.kept_on == on) continue;
+        output.kept_on = on;
+        if (on) log.info("{s} is off in the settings, but no other display is on", .{displays[i].name});
+        output.applyConfig();
+        syncLayout(server);
+    }
 }
 
 /// Whether a display other than the built-in panel is on.
@@ -204,6 +242,7 @@ pub fn lidHides(output: *const Output) bool {
 
 /// Re-applies the lid policy after the lid, the outputs or the setting change.
 pub fn applyLid(server: *Server) void {
+    keepOneOn(server);
     var changed = false;
     var iterator = server.outputs.iterator(.forward);
     while (iterator.next()) |output| {

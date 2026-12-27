@@ -151,6 +151,8 @@ stdenv.mkDerivation {
       else
         mode=ReleaseSafe
       fi
+      zig test -O "$mode" src/native_cursor_geometry.zig
+      zig test -lc -O "$mode" src/native_cursor_trace.zig
       zig build -Dnative-desktop=pixman -Doptimize="$mode" -Dcpu=baseline \
         test-clipboard-pipe test-dbus-auth test-native-session-launch test-native-suite test-native-strict-dwt test-native-settings-portal-bus
       # Socket-free renderer/server/X11 replays. These intentionally retain

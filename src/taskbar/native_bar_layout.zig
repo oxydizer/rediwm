@@ -110,8 +110,9 @@ pub fn arrange(self: *Bar) void {
     var widths: [items.count]f32 = @splat(0);
     const start_index = @backingInt(items.Item.start);
     const button_size = metrics.buttonSize();
-    const workspace_span: i32 = if (self.workspace_available) button_size + button_gap else 0;
-    widths[start_index] = @floatFromInt(button_size + workspace_span);
+    widths[start_index] = @floatFromInt(button_size);
+    const workspace_index = @backingInt(items.Item.desktop_mode);
+    if (self.workspace_available) widths[workspace_index] = @floatFromInt(button_size);
     const windows_index = @backingInt(items.Item.windows);
     const clock_index = @backingInt(items.Item.clock);
     widths[windows_index] = @as(f32, @floatFromInt(count)) * (if (side) @as(f32, @floatFromInt(layout.rowPitch())) else preferred) +
@@ -172,10 +173,8 @@ pub fn arrange(self: *Bar) void {
     };
     capture.place(self, buttons, arranged.x[share]);
     self.start_box = buttons.place(arranged.x[start_index]);
-    self.workspace_box = .{};
-    if (self.workspace_available and arranged.widths[start_index] >= @as(f32, @floatFromInt(button_size + workspace_span))) {
-        if (arranged.x[start_index]) |offset| self.workspace_box = buttons.at(@as(i32, @intFromFloat(@round(offset))) + workspace_span);
-    }
+    self.workspace_box = buttons.place(arranged.x[workspace_index]);
+    if (self.workspace_box.width == 0 and self.workspace_menu.open) self.workspace_menu.dismiss();
     self.transfer_box = buttons.place(arranged.x[transfer]);
     self.notice_box = buttons.place(arranged.x[notices_index]);
     self.wifi_box = buttons.place(arranged.x[wifi]);

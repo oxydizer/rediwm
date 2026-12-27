@@ -115,6 +115,11 @@ pub fn menuPaint(context: ?*anyopaque, pixels: [*c]u32) callconv(.c) bool {
     return from(context).bar.menuPaint(pixels);
 }
 
+pub fn menuPaintPhysical(context: ?*anyopaque, pixels: [*c]u32, width: c_int, height: c_int, scale: f32) callconv(.c) bool {
+    const bar = &from(context).bar;
+    return bar.menuPaintPhysical(pixels, width, height, scale);
+}
+
 pub fn paintLayer(self: *Host, pixels: [*c]u32) bool {
     const app = &self.app.?;
     const width = app.geometry.w;
@@ -129,6 +134,7 @@ pub fn paintLayer(self: *Host, pixels: [*c]u32) bool {
     if (@import("native_options").test_waits)
         self.wallpaper_receipt.paint(if (app.wallpaper != null and !app.separate_wallpaper) app.wallpaper_revision else null);
     app.presented();
+    if (app.wallpaper != null) self.startup.reached(.wallpaper);
     return true;
 }
 

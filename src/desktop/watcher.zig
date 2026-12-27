@@ -121,7 +121,7 @@ pub const VolumeCapacityResult = struct {
 };
 
 pub const Command = struct {
-    kind: enum { launch, shortcut_launch, reveal_capture, launch_intent, open_with_discover, volume_capacity, volume_eject, save, rename, folder, file, trash, empty_trash, delete, link, copy, move, drop, volume_drop, catalog, catalog_launch, settings, send, trust },
+    kind: enum { launch, shortcut_launch, show_folder, launch_intent, open_with_discover, volume_capacity, volume_eject, save, rename, folder, file, trash, empty_trash, delete, link, copy, move, drop, volume_drop, catalog, catalog_launch, settings, send, trust },
     path: []const u8,
     value: []const u8 = "",
     shortcut_kind: @import("shortcut_launch.zig").Kind = .shell,
@@ -516,7 +516,15 @@ pub const Worker = struct {
     }
 
     pub fn revealCapture(self: *Worker, path: []const u8) bool {
-        return self.enqueueOwned(.{ .kind = .reveal_capture, .path = path, .folder = true });
+        return self.showFolder(std.fs.path.dirname(path) orelse return false, &.{path});
+    }
+
+    /// Opens `folder` in the chosen file manager, with `items`, absolute
+    /// paths inside it, selected if that is Files.
+    pub fn showFolder(self: *Worker, folder: []const u8, items: []const []const u8) bool {
+        const selected = std.mem.join(a, "\x00", items) catch return false;
+        defer a.free(selected);
+        return self.enqueueOwned(.{ .kind = .show_folder, .path = folder, .value = selected, .folder = true });
     }
 
     pub fn enqueueFile(self: *Worker, path: []const u8, cell: grid.Cell) bool {

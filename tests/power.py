@@ -132,7 +132,9 @@ def call(c, sender, path, iface, method, params, invocation):
                 (root / subsystem / name).rename(root / "unplugged")
             else:
                 (root / subsystem / name / "brightness").write_text(str(actual))
-            if mode != "timeout":
+            if mode == "late":
+                GLib.timeout_add(1000, lambda: invocation.return_value(None))
+            elif mode != "timeout":
                 invocation.return_value(None)
             return False
         if mode == "delay":

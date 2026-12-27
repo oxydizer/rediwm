@@ -207,7 +207,7 @@ pub fn applyConfig(output: *Output) void {
     output.commit_refresh = .{};
     const out = output.wlr_output;
     const saved = configured(output.server, out);
-    const want_enabled = (if (saved) |config| config.enabled else true) and !lidHides(output);
+    const want_enabled = (output.kept_on or (if (saved) |config| config.enabled else true)) and !lidHides(output);
     if (!want_enabled) {
         if (!output.user_disabled) evacuateWindows(output);
         @import("../taskbar/preview.zig").invalidateTarget(output.server, output.id, null);

@@ -2,6 +2,11 @@
 .DEFAULT_GOAL := all
 renderer ?= pixman
 ZIG_FLAGS ?=
+# Standalone native roots share the real UI module just like the installed
+# desktop. Only the pure painter paths are used; no UI toolkit discovery.
+band_ui_dep := --dep ui
+band_ui_modules := --dep border_glow -Mui=../ui/mod.zig -Mborder_glow=../border_glow.zig
+band_ui_sources := ../native_band.zig ../ui/mod.zig ../ui/control_band_ink.zig ../ui/control_band_raster.zig ../ui/blend.zig ../ui/window_chrome.zig ../ui/window_shape.zig ../ui/sdf.zig ../border_glow.zig
 out := ../../zig-out/native-scene
 ifneq ($(renderer),pixman)
 out := ../../zig-out/native-$(renderer)
@@ -12,7 +17,7 @@ xdg := $(stable)/xdg-shell/xdg-shell.xml
 viewporter := $(stable)/viewporter/viewporter.xml
 libs := wayland-server pixman-1
 server := $(out)/rediwm-native-headless
-protocol_objects := $(addprefix $(out)/,xdg.o fractional-scale.o xdg-output.o color-management.o layer-shell.o xdg-dialog.o capture-source.o capture-copy.o session-lock.o security-context.o ext-foreign-list.o presentation-protocol.o fifo.o commit-timing.o viewporter.o single-pixel-buffer.o alpha-modifier.o)
+protocol_objects := $(addprefix $(out)/,xdg.o fractional-scale.o xdg-output.o color-management.o layer-shell.o xdg-dialog.o xdg-foreign-v1.o xdg-foreign-v2.o capture-source.o capture-copy.o session-lock.o security-context.o ext-foreign-list.o presentation-protocol.o fifo.o commit-timing.o viewporter.o single-pixel-buffer.o alpha-modifier.o)
 ifeq ($(xwayland),1)
 scene_flags += -DREDIWM_NATIVE_XWAYLAND=1
 libs += xcb xcb-composite xcb-xfixes
@@ -50,11 +55,11 @@ $(out)/node.o: ../node.c $(node_headers) Makefile | $(out)
 .PHONY: all
 all: $(server)
 
-scene_sources := ../switcher/linear_layout.zig ../snap_model.zig ../native_auto_layout.zig ../auto_layout.zig ../native_workspace.zig ../native_server.zig ../native_state_note.zig ../native_snap_preview.zig ../native_surface.zig ../native_render.zig ../native_render_views.zig ../native_callbacks.zig ../native_shell.zig ../native_shell_windows.zig ../native_capture.zig ../native_capture_session.zig ../native_screenshot.zig ../native_core.zig ../native_tree.zig ../native_transaction.zig ../native_subsurface.zig ../native_color.zig ../native_output_layout.zig ../native_output_membership.zig ../native_output_geometry.zig ../native_window.zig ../native_window_rules.zig ../native_popup.zig ../native_layer.zig ../native_security.zig ../native_lock.zig ../native_conversion.zig ../shaders/matrices.glsl ../native_damage.zig ../native_damage_rect.zig ../native_frame.zig ../native_dialog.zig ../native_foreign.zig ../native_headless.zig ../native_visibility.zig ../native_protocols.zig ../native_pacing.zig ../native_feedback.zig ../native_pixels.zig ../native_resource.zig ../native_viewport.zig ../native_scale.zig
+scene_sources := $(band_ui_sources) ../switcher/linear_layout.zig ../snap_model.zig ../native_auto_layout.zig ../auto_layout.zig ../native_workspace.zig ../native_server.zig ../native_relative_trace.zig ../native_state_note.zig ../native_snap_preview.zig ../native_surface.zig ../native_render.zig ../native_render_views.zig ../native_callbacks.zig ../native_shell.zig ../native_shell_raster.zig ../shell_surface_geometry.zig ../native_shell_windows.zig ../native_capture.zig ../native_capture_session.zig ../native_screenshot.zig ../native_core.zig ../native_tree.zig ../native_map_focus.zig ../native_pending_focus.zig ../native_game.zig ../window_map_focus.zig ../native_transaction.zig ../native_subsurface.zig ../native_color.zig ../native_output_layout.zig ../native_output_membership.zig ../native_output_geometry.zig ../native_window.zig ../native_window_rules.zig ../native_popup.zig ../native_layer.zig ../native_security.zig ../native_lock.zig ../native_conversion.zig ../shaders/matrices.glsl ../native_damage.zig ../native_damage_rect.zig ../native_frame.zig ../native_dialog.zig ../native_xdg_foreign.zig ../native_foreign.zig ../native_headless.zig ../native_visibility.zig ../native_protocols.zig ../native_pacing.zig ../native_feedback.zig ../native_pixels.zig ../native_resource.zig ../native_viewport.zig ../native_scale.zig
 $(server): $(scene_sources) $(if $(gpu_headers),../native_dmabuf.zig ../native_dmabuf_buffer.zig ../native_timeline.zig ../native_gles.zig ../native_gles_timing.zig ../native_gles_image.zig ../native_gles_retired.zig ../native_upload_probe.zig ../native_gles_read.zig $(wildcard ../native_vulkan*.zig)) $(out)/scene.zig ../xwayland_scale.zig ../output/auto_row.zig ../layer_layout.zig ../platform/mod.zig ../resize.zig ../platform/clock.zig ../platform/wake.zig $(common) Makefile
-	zig build-exe $(ZIG_FLAGS) --dep native_scene --dep platform -Mroot=../native_headless.zig -Mplatform=../platform/mod.zig -Mnative_scene=$(out)/scene.zig $(common) -lc $(shell pkg-config --libs $(libs)) -femit-bin=$@
+	zig build-exe $(ZIG_FLAGS) --dep native_scene --dep platform $(band_ui_dep) -Mroot=../native_headless.zig -Mplatform=../platform/mod.zig -Mnative_scene=$(out)/scene.zig $(band_ui_modules) $(common) -lc $(shell pkg-config --libs $(libs)) -femit-bin=$@
 
-scene_protocols := capture-source capture-copy color-management layer-shell security-context session-lock xdg xdg-dialog ext-foreign-list fifo commit-timing presentation-protocol viewporter single-pixel-buffer alpha-modifier fractional-scale xdg-output
+scene_protocols := capture-source capture-copy color-management layer-shell security-context session-lock xdg xdg-dialog xdg-foreign-v1 xdg-foreign-v2 ext-foreign-list fifo commit-timing presentation-protocol viewporter single-pixel-buffer alpha-modifier fractional-scale xdg-output
 scene_headers := $(foreach name,$(scene_protocols),$(out)/$(name)-server.h)
 ifeq ($(xwayland),1)
 scene_headers += $(out)/xwayland-shell-server.h
@@ -99,6 +104,8 @@ $(eval $(call protocol,xwayland-shell,$(protocols)/staging/xwayland-shell/xwayla
 $(eval $(call protocol,security-context,$(protocols)/staging/security-context/security-context-v1.xml))
 $(eval $(call protocol,ext-foreign-list,$(protocols)/staging/ext-foreign-toplevel-list/ext-foreign-toplevel-list-v1.xml))
 $(eval $(call protocol,xdg-dialog,$(protocols)/staging/xdg-dialog/xdg-dialog-v1.xml))
+$(eval $(call protocol,xdg-foreign-v1,$(protocols)/unstable/xdg-foreign/xdg-foreign-unstable-v1.xml))
+$(eval $(call protocol,xdg-foreign-v2,$(protocols)/unstable/xdg-foreign/xdg-foreign-unstable-v2.xml))
 $(eval $(call protocol,cursor-shape,$(protocols)/staging/cursor-shape/cursor-shape-v1.xml))
 $(eval $(call protocol,tablet,$(stable)/tablet/tablet-v2.xml))
 $(eval $(call protocol,presentation-protocol,$(stable)/presentation-time/presentation-time.xml))
@@ -120,7 +127,7 @@ nested_objects := $(pointer_objects) $(idle_objects) $(out)/primary-selection.o 
 nested: $(out)/rediwm-native-nested
 
 $(out)/rediwm-native-nested: ../native_nested_output.zig ../native_nested_frame.zig ../native_frame_receipt.zig ../native_nested_shm.zig ../native_nested_dma.zig ../native_seat.zig ../native_seat_focus.zig ../native_pointer.zig ../native_pointer_constraints.zig ../native_seat_grab.zig ../native_seat_input.zig ../native_seat_windows.zig ../native_switcher.zig ../native_drag.zig ../native_clipboard.zig ../clipboard_formats.zig ../capture/clipboard_grant.zig ../native_text.zig ../native_seat_protocols.zig ../native_activation.zig ../native_idle.zig ../native_cursor.zig ../native_touch.zig ../native_scroll.zig ../native_serial.zig $(out)/seat.zig ../native_nested.zig ../platform/login_io.zig $(scene_sources) ../xwayland_scale.zig ../output/auto_row.zig ../layer_layout.zig ../platform/mod.zig ../resize.zig ../platform/clock.zig ../platform/wake.zig $(nested_objects) $(common) Makefile
-	zig build-exe $(ZIG_FLAGS) --dep native_scene --dep platform -Mroot=../native_nested.zig -Mplatform=../platform/mod.zig -Mnative_scene=$(out)/seat.zig $(nested_objects) $(common) -lc $(shell pkg-config --libs $(libs) wayland-client) -femit-bin=$@
+	zig build-exe $(ZIG_FLAGS) --dep native_scene --dep platform $(band_ui_dep) -Mroot=../native_nested.zig -Mplatform=../platform/mod.zig -Mnative_scene=$(out)/seat.zig $(band_ui_modules) $(nested_objects) $(common) -lc $(shell pkg-config --libs $(libs) wayland-client) -femit-bin=$@
 
 .PHONY: archive
 archive: $(gpu_headers) $(scene_headers) $(seat_headers) $(out)/librediwm-native.a
@@ -156,18 +163,26 @@ $(out)/kms.zig: $(out)/direct.zig $(out)/linux-dmabuf-client.h $(out)/linux-dmab
 .PHONY: test-kms
 test-kms: $(out)/kms.zig
 	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../native_kms_modules.zig -Mnative_scene=$< -femit-bin=$(out)/kms-modules-test.o $(shell pkg-config --libs wayland-server pixman-1)
-	zig test $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../../tests/native_scene/kms_outputs.zig -Mnative_scene=$< $(out)/kms-modules-test.o $(shell pkg-config --libs wayland-server pixman-1)
+	zig test $(ZIG_FLAGS) -lc --dep native_scene --dep kms_refusals -Mroot=../../tests/native_scene/kms_outputs.zig --dep native_scene -Mkms_refusals=../native_kms_refusals.zig -Mnative_scene=$< $(out)/kms-modules-test.o $(shell pkg-config --libs wayland-server pixman-1)
 	zig test $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../native_kms_repair.zig -Mnative_scene=$<
 
+# The native band is analyzed both as the root and underneath a fixture
+# importing the desktop module. These are compile-only, independent of DRM.
+.PHONY: test-band-module-graph
+test-band-module-graph: $(out)/seat.zig
+	zig test $(ZIG_FLAGS) -fno-emit-bin -lc --dep native_scene $(band_ui_dep) -Mroot=../native_band.zig -Mnative_scene=$< $(band_ui_modules)
+	zig test $(ZIG_FLAGS) -fno-emit-bin -lc --dep desktop $(band_ui_dep) -Mroot=../../tests/native_scene/band_module_graph.zig --dep native_scene $(band_ui_dep) -Mdesktop=../native_band.zig -Mnative_scene=$< $(band_ui_modules)
+
 .PHONY: test-transactions
-test-transactions: $(out)/seat.zig $(out)/node.o $(foreach name,$(scene_protocols),$(out)/$(name).o)
-	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../native_transactions_test.zig -Mnative_scene=$< -femit-bin=$(out)/transactions-test.o
+test-transactions: $(out)/seat.zig $(out)/node.o $(foreach name,$(scene_protocols),$(out)/$(name).o) | test-band-module-graph
+	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene $(band_ui_dep) -Mroot=../native_transactions_test.zig -Mnative_scene=$< $(band_ui_modules) -femit-bin=$(out)/transactions-test.o
 	zig test $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../../tests/native_scene/transactions.zig -Mnative_scene=$< $(out)/transactions-test.o $(filter %.o,$^) $(shell pkg-config --libs wayland-client wayland-server pixman-1)
 
 .PHONY: test-shell test-server
 test-shell test-server: test-%: $(out)/seat.zig $(out)/node.o $(out)/xdg.o
-	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../native_$*.zig -Mnative_scene=$< -femit-bin=$(out)/$*-test.o
+	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene $(if $(filter server,$*),$(band_ui_dep)) -Mroot=../native_$*.zig -Mnative_scene=$< $(if $(filter server,$*),$(band_ui_modules)) -femit-bin=$(out)/$*-test.o
 	zig test $(ZIG_FLAGS) -lc --dep native_scene $(if $(filter shell,$*),--dep battery_decoration) -Mroot=../../tests/native_scene/$*.zig -Mnative_scene=$< $(if $(filter shell,$*),-Mbattery_decoration=../taskbar/native_battery_decoration.zig) $(out)/$*-test.o $(filter %.o,$^) $(shell pkg-config --libs wayland-server pixman-1)
+	$(if $(filter shell,$*),zig test $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../native_shell_raster.zig -Mnative_scene=$< $(out)/node.o $(shell pkg-config --libs wayland-server pixman-1),:)
 
 nested_test_protocols := $(addprefix $(out)/,$(addsuffix .o,xdg viewporter fractional-scale presentation-protocol linux-dmabuf))
 .PHONY: test-nested test-nested-gpu
@@ -226,8 +241,9 @@ test-capture: $(out)/seat.zig $(out)/ext-foreign-list.o $(out)/capture-source.o 
 # Replays use a dummy keymap descriptor. Isolate stdin and inherited FDs so
 # their recorded traces do not depend on the invoking terminal or test runner.
 .PHONY: test-seat test-pointer
+test-seat: seat_test_root := ../native_seat_test.zig
 test-seat test-pointer: test-%: $(out)/seat.zig $(pointer_objects)
-	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../native_$*.zig -Mnative_scene=$< -femit-bin=$(out)/$*-test.o
+	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene $(if $(seat_test_root),$(band_ui_dep)) -Mroot=$(or $(seat_test_root),../native_$*.zig) -Mnative_scene=$< $(if $(seat_test_root),$(band_ui_modules)) -femit-bin=$(out)/$*-test.o
 	python3 -c 'import subprocess, sys; sys.exit(subprocess.run(sys.argv[1:], stdin=subprocess.DEVNULL, close_fds=True).returncode)' zig test $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../../tests/native_scene/$*.zig -Mnative_scene=$< $(out)/$*-test.o $(filter %.o,$^) $(shell pkg-config --libs wayland-client wayland-server pixman-1)
 
 # Fake syncobj and renderer calls, real descriptors. No device node is opened.
@@ -246,5 +262,5 @@ test-serial test-scroll: test-%: $(out)/seat.zig
 
 .PHONY: test-protocols
 test-protocols: $(out)/seat.zig $(out)/tablet.o $(out)/node.o $(foreach name,$(scene_protocols) $(seat_protocols),$(out)/$(name).o)
-	zig build-obj $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../native_seat_protocols.zig -Mnative_scene=$< -femit-bin=$(out)/protocols-test.o
+	zig build-obj $(ZIG_FLAGS) -lc --dep native_scene $(band_ui_dep) -Mroot=../native_seat_protocols.zig -Mnative_scene=$< $(band_ui_modules) -femit-bin=$(out)/protocols-test.o
 	zig test $(ZIG_FLAGS) -lc --dep native_scene --dep snap_model -Mroot=../../tests/native_scene/protocols.zig -Mnative_scene=$< -Msnap_model=../snap_model.zig $(out)/protocols-test.o $(filter %.o,$^) $(shell pkg-config --libs wayland-client wayland-server pixman-1)

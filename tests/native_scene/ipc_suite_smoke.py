@@ -22,6 +22,20 @@ def check_focus(tmp, ipc):
             clients.append(subprocess.Popen([str(tmp / "client"), "--app-id", name, "--title", name], env=env))
             assert ipc.wait_for("window_mapped", app_id=name)["condition"] == "window_mapped"
         ids = {window["app_id"]: window["id"] for window in ipc.get_windows()}
+        # The integrated desktop has real server-side control-band strips.
+        # Wait for the applied frame, then verify its occupied client margin.
+        from desktop_zoom import wait_for
+        def applied_rim():
+            debug = ipc.get_window_debug(ids["focus-fixture-a"])
+            if debug["decoration_mode"] != "server":
+                return False
+            client, chrome = debug["client_box"], debug["chrome_box"]
+            depth = debug["frame_border"]
+            assert depth > 0 and debug["titlebar_height"] == depth and debug["footer_height"] == depth, debug
+            assert chrome == {"x": client["x"] - depth, "y": client["y"] - depth,
+                              "width": client["width"] + 2 * depth, "height": client["height"] + 2 * depth}, debug
+            return True
+        wait_for(applied_rim, "painted border rim absent from window diagnostics")
         for name in ("focus-fixture-a", "focus-fixture-b", "focus-fixture-a"):
             ipc.focus_window(ids[name])
             assert ipc.wait_for("window_focused", window_id=ids[name])["condition"] == "window_focused"
@@ -86,7 +100,7 @@ def run(outputs):
         wallpaper = tmp / "wallpaper.png"
         Image.new("RGB", (16, 16), (42, 83, 129)).save(wallpaper)
         process, log = spawn_compositor(tmp, outputs=str(outputs), renderer="pixman",
-                                       config_content=f'[compositor]\nxwayland = false\nwallpaper = "{wallpaper}"\n')
+                                       config_content=f'[compositor]\nxwayland = false\nwallpaper = "{wallpaper}"\nwindow_controls = "border"\nother_app_chrome = "always"\n')
         try:
             assert wayland_display_name(tmp) == "native-ipc-suite"
             with IPCClient(tmp, timeout=15) as ipc:

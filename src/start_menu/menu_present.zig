@@ -36,10 +36,7 @@ pub fn wantedSize(menu: *StartMenu) size_mod.Size {
     menu.server.output_layout.getBox(menu.wlr_output, &box);
     if (menu.mode == .emoji) return .{ .width = 520, .height = 550 };
     if (menu.mode == .clipboard) return .{ .width = 680, .height = 628 };
-    if (menu.mode == .launcher) return .{
-        .width = if (theme.global.start_menu_width > 0) theme.global.start_menu_width else 768,
-        .height = if (theme.global.start_menu_max_height > 0) theme.global.start_menu_max_height else 540,
-    };
+    if (menu.mode == .launcher) return size_mod.launcherWanted(theme.global);
     return size_mod.wanted(theme.global, @floatFromInt(box.width), @floatFromInt(box.height));
 }
 

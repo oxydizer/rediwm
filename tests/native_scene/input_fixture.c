@@ -90,7 +90,7 @@ enum libinput_event_type libinput_event_get_type(struct libinput_event *event) {
 // Settings can be checked against what the hardware reports.
 static bool settings_case(void) {
   const char *scenario = getenv("REDIWM_TEST_KMS_CASE");
-  return scenario && (!strncmp(scenario, "settings-", 9) || !strcmp(scenario, "ipc-suite"));
+  return scenario && (!strncmp(scenario, "settings-", 9) || !strncmp(scenario, "refused", 7) || !strcmp(scenario, "ipc-suite"));
 }
 enum { KEYBOARD, MOUSE, TOUCHPAD, TOUCHSCREEN };
 struct app_device {
@@ -234,12 +234,12 @@ enum libinput_config_status libinput_device_config_tap_set_multi_finger_drag_ena
 }
 #endif
 
-double libinput_device_config_accel_get_speed(struct libinput_device *device) { assert(app(device)); return app(device)->speed; }
-int libinput_device_config_scroll_get_natural_scroll_enabled(struct libinput_device *device) { assert(app(device)); return app(device)->natural; }
-int libinput_device_config_left_handed_get(struct libinput_device *device) { assert(app(device)); return app(device)->handed; }
-enum libinput_config_tap_state libinput_device_config_tap_get_enabled(struct libinput_device *device) { assert(app(device)); return app(device)->tap; }
-enum libinput_config_drag_state libinput_device_config_tap_get_drag_enabled(struct libinput_device *device) { assert(app(device)); return app(device)->drag; }
-enum libinput_config_dwt_state libinput_device_config_dwt_get_enabled(struct libinput_device *device) { assert(app(device)); return app(device)->dwt; }
+double libinput_device_config_accel_get_speed(struct libinput_device *device) { return app(device) ? app(device)->speed : 0; }
+int libinput_device_config_scroll_get_natural_scroll_enabled(struct libinput_device *device) { return app(device) ? app(device)->natural : 0; }
+int libinput_device_config_left_handed_get(struct libinput_device *device) { return app(device) ? app(device)->handed : 0; }
+enum libinput_config_tap_state libinput_device_config_tap_get_enabled(struct libinput_device *device) { return app(device) ? app(device)->tap : 0; }
+enum libinput_config_drag_state libinput_device_config_tap_get_drag_enabled(struct libinput_device *device) { return app(device) ? app(device)->drag : 0; }
+enum libinput_config_dwt_state libinput_device_config_dwt_get_enabled(struct libinput_device *device) { return app(device) ? app(device)->dwt : 0; }
 
 int libinput_device_config_accel_is_available(struct libinput_device *device) { return !app(device) || app_pointer(app(device)); }
 int libinput_device_config_left_handed_is_available(struct libinput_device *device) { return !app(device) || app_pointer(app(device)); }

@@ -45,6 +45,10 @@ pub fn x11Display(context: ?*anyopaque, number: [*c]const u8) callconv(.c) bool 
     return true;
 }
 
+pub fn startupReached(context: ?*anyopaque, step: native.enum_startup_step) callconv(.c) void {
+    from(context).startup.reached(@fromBackingInt(step));
+}
+
 pub fn sessionReady(context: ?*anyopaque) callconv(.c) bool {
     const self = from(context);
     var map = self.app.?.worker.cloneChildEnv() catch return false;
@@ -57,6 +61,7 @@ pub fn acknowledged(context: *anyopaque, result: session_activation.Readiness.Fa
     const self = from(context);
     result catch return native.desktop_session_failed(self.server);
     std.log.info("native session ready on {s}", .{self.socket});
+    self.startup.reached(.session_ready);
     self.session_clients.start(self.verifiedLogin(), if (self.preferences) |*prefs| prefs else null, self.app.?.worker, self.loop, self.env);
     if (self.benchmark_fd) |fd| {
         self.benchmark_source = self.loop.addFd(*Host, fd, .{ .readable = true }, benchmarkFd, self) catch blk: {
@@ -114,6 +119,7 @@ pub fn powerUnavailable(context: *anyopaque, err: @import("dbus").Connection.Fai
 
 pub fn powerSessionResolved(context: *anyopaque) void {
     from(context).brightness.sessionResolved();
+    from(context).keyboard_brightness.sessionResolved();
     powerChanged(context);
 }
 
@@ -181,6 +187,29 @@ pub fn localLogin(self: *const Host) bool {
 }
 
 /// The primary login: it also owns what the user's sessions share.
+/// What the shared file dialogs need from Clint.
+pub fn chooserHost(self: *Host) @import("session/file_chooser.zig").Host {
+    return .{ .context = self, .io = self.io, .loop = self.loop, .available = appsAvailable, .environment = chooserEnvironment };
+}
+
+pub fn folderHost(self: *Host) @import("session/file_manager_service.zig").Host {
+    return .{ .context = self, .available = appsAvailable, .open = openFolder };
+}
+
+fn openFolder(context: *anyopaque, folder: []const u8, items: []const []const u8) void {
+    const app = if (from(context).app) |*app| app else return;
+    if (!app.worker.showFolder(folder, items)) std.log.warn("could not open a folder", .{});
+}
+
+fn appsAvailable(context: *anyopaque) bool {
+    return !from(context).session_locked;
+}
+
+fn chooserEnvironment(context: *anyopaque) !std.process.Environ.Map {
+    const app = if (from(context).app) |*app| app else return error.Unavailable;
+    return app.worker.cloneChildEnv();
+}
+
 pub fn verifiedLogin(self: *const Host) bool {
     return self.supervised_session and self.managed_seat and session_activation.shouldPublish(session_activation.viewFromEnviron(self.env));
 }

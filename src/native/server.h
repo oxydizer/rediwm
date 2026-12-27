@@ -31,7 +31,7 @@ struct native_output {
   bool (*paint_cursor)(struct server *, unsigned head, struct surface *window, pixman_image_t *);
   // Optional. Displays that are off are only known to the backend.
   size_t (*outputs)(struct server *, struct desktop_output_info *, size_t capacity);
-  int (*apply_outputs)(struct server *);
+  int (*apply_outputs)(struct server *, bool restoring);
 };
 
 struct server {
@@ -91,6 +91,7 @@ struct server {
   uint64_t workspace_focus[NATIVE_WORKSPACE_COUNT];
   bool workspace_desktop[NATIVE_WORKSPACE_COUNT];
   uint64_t newest_window, windows_revision, focused_window, pending_focus;
+  uint64_t map_focus; // set by native_pending_focus.zig, like pending_focus
   uint64_t focus_sequence;
   struct rediwm_snap work_area;
   struct lock guard, *locker;
@@ -204,6 +205,8 @@ struct scene_view {
   // The immediate predecessor had a successful owned GLES upload. Evidence
   // only: this does not grant ownership or authorize mutating that texture.
   bool upload_predecessor;
+  /* A compositor-owned menu image has physical pixels, not logical pixels. */
+  bool physical_raster;
   struct wl_list link;
   struct surface *surface;
   struct rediwm_buffer *buffer;
@@ -226,6 +229,7 @@ struct scene_draw {
 void cull_covered(struct server *);
 unsigned pacing_head(const struct scene_view *);
 void replace_image(struct scene_view *, pixman_image_t *);
+struct rediwm_snap shell_physical_source(struct rediwm_snap clip, int logical_width, int logical_height, int physical_width, int physical_height);
 void image_changed(void *, struct rediwm_buffer *, const pixman_region32_t *);
 struct rediwm_snap full_frame(const struct server *);
 struct rediwm_snap frame_damage(struct server *);
@@ -243,6 +247,7 @@ struct surface {
   struct wl_list children, pending_link, placements;
   struct rediwm_tree *tree;
   struct surface *parent, *root, *owner;
+  void *foreign_parent; /* the xdg-foreign import that gave the owner */
   struct wl_resource *dialog;
   bool modal;
   struct popup popup;
@@ -270,6 +275,7 @@ struct surface {
   uint64_t pending_xserial, xserial;
   struct xwindow *xwindow;
   bool xwayland, x_unmanaged;
+  int32_t x_pid; /* as the X11 client says, or zero */
   int client_width, client_height;
   bool attached, constructed, blocked, cursor_role, drag_role, lock_role, committed;
   bool ime_role, ime_visible;
@@ -288,7 +294,7 @@ struct surface {
   uint64_t manual_snap_output;
   uint32_t automatic_edges, automatic_output;
   bool automatic_floating, automatic_override;
-  uint32_t window_rules;
+  uint32_t window_rules, open_focus_rule;
   bool maximized, fullscreen, minimized;
   uint32_t tile; /* 0 is floating; otherwise snap_model.Tile + 1 */
   struct output_head *fullscreen_head;

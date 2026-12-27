@@ -4,6 +4,7 @@ const std = @import("std");
 const c = @import("native_scene");
 const wl = @import("native_resource.zig");
 const motions = @import("native_direct_motion.zig");
+const relative_trace = @import("native_relative_trace.zig");
 const strict_dwt = @import("input/strict_dwt.zig");
 const pointer_devices = @import("native_direct_pointer.zig");
 const touch_devices = @import("native_direct_touch.zig");
@@ -287,11 +288,12 @@ const Input = struct {
     fn releaseKeys(self: *Input, device: ?*c.struct_libinput_device) void {
         self.cancelTestKeys(null, false);
         const time: u32 = @truncate(@import("platform").clock.monotonicNs() / std.time.ns_per_ms);
+        self.seat.start_tap = 0;
         const left = self.held.remove(device);
         // Losing the keyboard is not a choice of the window that was selected.
         if (left.findFirstSet() != null) switcher.dismiss(self.seat);
         var codes = left.iterator(.{});
-        while (codes.next()) |code| self.sendKey(@intCast(code), false, time);
+        while (codes.next()) |code| self.sendKey(@intCast(code), false, time, false);
         if (!self.held.any()) state_note.settled(self.seat.server);
     }
 
@@ -305,11 +307,15 @@ const Input = struct {
             if (physical.keyboard) |*keyboard|
                 keyboard.observe(code, pressed, c.libinput_event_keyboard_get_time_usec(event));
         };
+        // Inspect each device before the aggregate event is collapsed. A
+        // second keyboard holding the same Super invalidates the first tap.
+        const genuine = self.held.tapTransition(device, code, pressed);
         self.held.observe(device, code, pressed);
+        if (!genuine or c.libinput_event_keyboard_get_seat_key_count(event) != @intFromBool(pressed)) self.seat.start_tap = 0;
         // After the release has been delivered with the keymap of its press.
         defer if (!pressed and !self.held.any()) state_note.settled(self.seat.server);
         if (c.libinput_event_keyboard_get_seat_key_count(event) != @intFromBool(pressed)) return;
-        self.sendKey(code, pressed, c.libinput_event_keyboard_get_time(event));
+        self.sendKey(code, pressed, c.libinput_event_keyboard_get_time(event), genuine);
     }
 
     // Before anyone else, also while locked. Nobody hears of the key.
@@ -330,11 +336,17 @@ const Input = struct {
         return true;
     }
 
-    fn sendKey(self: *Input, code: u32, pressed: bool, time: u32) void {
+    fn sendKey(self: *Input, code: u32, pressed: bool, time: u32, genuine: bool) void {
         const state = self.state orelse return;
-        if (self.consoleKey(state, code, pressed)) return;
-        const handlers = &c.seat_keyboard_events;
-        handlers.key.?(self.seat, null, 0, time, code, @intFromBool(pressed));
+        // The aggregate console lease owns both press and final release.
+        // Never forward either to a client, XKB or the Start gesture. The
+        // physical held-key ledger upstream still prevents a lone-Super
+        // candidate while any consumed console key is physically down.
+        if (self.consoleKey(state, code, pressed)) {
+            self.seat.start_tap = 0;
+            return;
+        }
+        c.seat_physical_key(self.seat, time, code, @intFromBool(pressed), genuine);
         if (c.xkb_state_update_key(state, code + 8, if (pressed) c.XKB_KEY_DOWN else c.XKB_KEY_UP) == 0) return;
         self.emitModifiers();
     }
@@ -429,7 +441,11 @@ const Input = struct {
                         }
                         if (!axes[0] and !axes[1]) return;
                     },
-                    else => if (blocked) return,
+                    else => if (blocked) {
+                        if (kind == c.LIBINPUT_EVENT_POINTER_MOTION and relative_trace.interested(self.seat))
+                            relative_trace.note(relative_trace.sourceKind(self.seat), "event=strict_dwt_drop time_us={d} touchpad=1", .{c.libinput_event_pointer_get_time_usec(event)});
+                        return;
+                    },
                 }
             }
         };
@@ -453,16 +469,28 @@ const Input = struct {
         const free = seat.protocols.active == null;
         if (absolute) {
             self.motion.valid = false;
+            if (relative_trace.interested(seat))
+                relative_trace.note(.absolute_input, "event=libinput_absolute time_us={d} surface={d} constrained={d}", .{
+                    c.libinput_event_pointer_get_time_usec(event), relative_trace.surfaceId(seat.hover), @intFromBool(!free),
+                });
             x = @as(f64, @floatFromInt(layout.x)) + c.libinput_event_pointer_get_absolute_x_transformed(event, @intCast(layout.width));
             y = @as(f64, @floatFromInt(layout.y)) + c.libinput_event_pointer_get_absolute_y_transformed(event, @intCast(layout.height));
         } else {
             const host = server.desktop_input;
-            var dx = c.libinput_event_pointer_get_dx(event);
-            var dy = c.libinput_event_pointer_get_dy(event);
-            const multiplier = host.*.pointer_multiplier.?(host.*.context, dx, dy);
-            dx *= multiplier;
-            dy *= multiplier;
-            c.pointer_relative(seat, c.libinput_event_pointer_get_time_usec(event), dx, dy, c.libinput_event_pointer_get_dx_unaccelerated(event), c.libinput_event_pointer_get_dy_unaccelerated(event));
+            const sample_x = c.libinput_event_pointer_get_dx(event);
+            const sample_y = c.libinput_event_pointer_get_dy(event);
+            if (sample_x != 0 or sample_y != 0) seat.start_tap = 0;
+            const multiplier = host.*.pointer_multiplier.?(host.*.context, sample_x, sample_y);
+            const dx = sample_x * multiplier;
+            const dy = sample_y * multiplier;
+            const raw_x = c.libinput_event_pointer_get_dx_unaccelerated(event);
+            const raw_y = c.libinput_event_pointer_get_dy_unaccelerated(event);
+            const usec = c.libinput_event_pointer_get_time_usec(event);
+            if (relative_trace.interested(seat)) {
+                const pad = if (device) |source| if (self.physical.getPtr(source)) |physical| physical.pad != null else false else false;
+                relative_trace.note(relative_trace.sourceKind(seat), "time_us={d} touchpad={d} surface={d} scale120={d} output_scale120={d} sample_dx={d} sample_dy={d} multiplier={d} dx={d} dy={d} raw_x={d} raw_y={d}", .{ usec, @intFromBool(pad), relative_trace.surfaceId(seat.hover), relative_trace.preferredScale(seat), relative_trace.outputScale(seat), sample_x, sample_y, multiplier, dx, dy, raw_x, raw_y });
+            }
+            c.pointer_relative(seat, usec, dx, dy, raw_x, raw_y);
             motions.direct_motion_begin(&self.motion, free, seat.x, seat.y, dx, dy, &x, &y);
         }
         c.output_clamp(server, &x, &y);
@@ -522,6 +550,7 @@ const Input = struct {
             c.LIBINPUT_EVENT_POINTER_SCROLL_FINGER,
             c.LIBINPUT_EVENT_POINTER_SCROLL_CONTINUOUS,
             => self.pointer(c.libinput_event_get_device(event), c.libinput_event_get_pointer_event(event), kind),
+            c.LIBINPUT_EVENT_GESTURE_SWIPE_BEGIN, c.LIBINPUT_EVENT_GESTURE_PINCH_BEGIN, c.LIBINPUT_EVENT_GESTURE_HOLD_BEGIN => self.seat.start_tap = 0,
             c.LIBINPUT_EVENT_TOUCH_DOWN,
             c.LIBINPUT_EVENT_TOUCH_MOTION,
             c.LIBINPUT_EVENT_TOUCH_UP,
@@ -908,6 +937,7 @@ export fn direct_input_stop(handle: ?*c.struct_direct_input) void {
     cancelTestButton(input, null, false);
     input.cancelTestKeys(null, true);
     if (input.events) |events| _ = c.wl_event_source_remove(events);
+    input.seat.start_tap = 0;
     input.keyboards = 0;
     input.pointers = 0;
     input.touches = 0;
@@ -983,13 +1013,27 @@ export fn direct_input_cursor(handle: ?*c.struct_direct_input, head: *const c.st
         .height = height,
     };
     const origin = if (window) |target| c.window_bounds(target) else head.pixels;
-    if (window == null) position = c.output_pixels(head, position);
-    position.x = c.rediwm_node_coordinate(@as(i64, position.x) - origin.x);
-    position.y = c.rediwm_node_coordinate(@as(i64, position.y) - origin.y);
+    if (window == null) {
+        // The cursor is a fixed sprite, not adjacent scene rectangles.
+        // Rounding both edges would vary its physical dimensions on a
+        // fractional output and upload a new hardware cursor on movement.
+        const geometry = @import("native_cursor_geometry.zig");
+        const horizontal = geometry.axis(c.wl_fixed_to_int(seat.x), head.box.x, head.box.width, head.pixels.width, x, width);
+        const vertical = geometry.axis(c.wl_fixed_to_int(seat.y), head.box.y, head.box.height, head.pixels.height, y, height);
+        position = .{ .x = horizontal.origin, .y = vertical.origin, .width = horizontal.size, .height = vertical.size };
+    } else {
+        position.x = c.rediwm_node_coordinate(@as(i64, position.x) - origin.x);
+        position.y = c.rediwm_node_coordinate(@as(i64, position.y) - origin.y);
+    }
+    if (position.width <= 0 or position.height <= 0) return .{};
     if (position.x >= origin.width or position.y >= origin.height or
         position.x <= -position.width or position.y <= -position.height) return .{};
     result.stamp.position = position;
     result.source = .{ .width = width, .height = height };
+    const trace = @import("native_cursor_trace.zig");
+    if (window == null and trace.active()) trace.record("image_sample", "source={s} revision={d} logical_size={d}x{d} physical_size={d}x{d} hotspot={d},{d}", .{
+        if (cursor.image != null) "client" else "fallback", result.stamp.revision, width, height, position.width, position.height, x, y,
+    });
     return result;
 }
 

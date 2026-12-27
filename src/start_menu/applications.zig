@@ -571,6 +571,23 @@ pub fn appIdentity(raw: []const u8) []const u8 {
     return raw;
 }
 
+/// Both Start hosts group windows by this exact policy, independently of
+/// title or process identity. Normalize per-instance IDs before matching.
+pub fn matchesWindowApp(raw: []const u8, desktop_id: []const u8, startup_wm_class: ?[]const u8) bool {
+    return @import("../placeholder_match.zig").matchesAppId(appIdentity(raw), startup_wm_class, desktop_id);
+}
+
+test "running window app matching uses the shared normalized identity" {
+    const t = std.testing;
+    try t.expect(matchesWindowApp("Firefox", "org.mozilla.firefox.desktop", null));
+    try t.expect(matchesWindowApp("brave-browser", "brave-desktop.desktop", "Brave-browser"));
+    try t.expect(matchesWindowApp("org.example.App.desktop", "org.example.App.desktop", null));
+    try t.expect(matchesWindowApp("com.transmissionbt.transmission_123_456", "com.transmissionbt.transmission.desktop", null));
+    try t.expect(!matchesWindowApp("com.transmissionbt.transmission_abc_456", "com.transmissionbt.transmission.desktop", null));
+    try t.expect(!matchesWindowApp("org.example.Other", "org.example.App.desktop", null));
+    try t.expect(!matchesWindowApp("", "org.example.App.desktop", null));
+}
+
 /// The desktop entry for a window's app ID: an exact ID match first, then a
 /// unique StartupWMClass. Null when that is ambiguous.
 pub fn entryForAppId(entries: []const AppEntry, raw: []const u8) ?*const AppEntry {

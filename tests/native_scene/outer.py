@@ -24,8 +24,10 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
     config = root / "config.toml"
     config.write_text('[compositor]\nxwayland = false\nother_app_chrome = "never"\n'
                       # The host inherits Ctrl+period even with an empty bindings table.
-                      # Pass it through to the nested emoji picker.
-                      '[animations]\nenabled = false\n[keybinds]\n"Ctrl+period" = "noop"\n')
+                      # Pass it through to the nested emoji picker. Explicit lone Super
+                      # no-ops keep Classic from opening its own Start while
+                      # delivering the real nested keyboard gesture.
+                      '[animations]\nenabled = false\n[keybinds]\n"Ctrl+period" = "noop"\n"Super+space" = "noop"\n"Super_L" = "noop"\n"Super_R" = "noop"\n')
     x11_scale = sys.argv[sys.argv.index("--x11-scale") + 1] if "--x11-scale" in sys.argv else None
     if x11_scale:
         assert "--xwayland" in sys.argv
@@ -122,6 +124,13 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
         native_config.write_text(f"[compositor]\nscreenshot_save_to_disk = {str(disk).lower()}\n"
                                  '[keybinds]\n"Print" = "screenshot_output"\n"Ctrl+Shift+s" = "screenshot_region"\n"Ctrl+Shift+r" = "record_screen"\n')
         env["REDIWM_CONFIG"] = str(native_config)
+    if desktop_binary:
+        # The overlay stays above the first client without taking its focus.
+        # An ordinary second client covers what a new window does by itself.
+        nested = Path(env.setdefault("REDIWM_CONFIG", str(root / "native.toml")))
+        with nested.open("a") as settings:
+            settings.write('\n[[window_rules]]\napp_id = "native.fixture.hole"\n'
+                           'always_on_top = true\nfocus = false\n')
     command = [desktop_binary or out / app, parent, child]
     if "--supervised" in sys.argv and "--owned-xwayland" not in sys.argv:
         import supervised
@@ -750,8 +759,8 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
         print("Native startup guard passed: supervisor recovery before first frame")
         sys.exit(0)
 
-    def observe(mode):
-        observer = Observer(launch([out / "client", mode], WAYLAND_DISPLAY=child))
+    def observe(mode, *identity_args):
+        observer = Observer(launch([out / "client", mode, *identity_args], WAYLAND_DISPLAY=child))
         observer.expect("mode 320 240")
         observer.expect("output-done")
         observer.expect("output-enter")
@@ -776,8 +785,22 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
     if desktop_binary:
         import desktop
         work = desktop.exercise_taskbar(ipc, identity, client)
-        desktop.exercise_start(ipc, identity, client)
-    overlay = observe("hole")
+        desktop.exercise_start(ipc, identity, client, root, child)
+        desktop.exercise_running_choices(ipc, identity, client, observe)
+    if desktop_binary:
+        ipc.focus_window(identity)
+        ordinary = observe("inset")
+        if "focus 0" not in ordinary.events:
+            ordinary.expect("focus 0")
+        client.expect("blur")
+        ipc.key_down_up(67)  # F9, inert in the sample client.
+        ordinary.expect("key 67 1")
+        ordinary.expect("key 67 0")
+        ordinary.process.terminate()
+        ordinary.process.wait(timeout=5)
+        client.expect("focus 0")
+        print("Native normal map passed: new ordinary window received inert keyboard input without a click")
+    overlay = observe("hole-no-focus" if desktop_binary else "hole")
 
     # The first client still owns keyboard focus underneath the overlay.
     # Taking focus out of the nested window must suspend delivery, then
@@ -792,7 +815,7 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
     assert not any(line.startswith("key ") for line in client.events[before_sibling:]), client.events[before_sibling:]
     sibling.terminate()
     sibling.wait(timeout=5)
-    exercise(ipc, identity, client, overlay)
+    exercise(ipc, identity, client, overlay, lambda: observe("hole"))
     exercise_grabs(ipc, identity, observe("interactive"), root, launch, parent, child, work)
     ipc.maximize(identity)
     wait_for(lambda: ipc.get_window_debug(identity)["client_box"]["width"] > 320, "resize missing", timeout=3)

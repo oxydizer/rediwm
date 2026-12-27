@@ -43,6 +43,23 @@ static const struct { int width, height, clock, htotal, vtotal; } app_modes[2][4
 };
 static uint32_t app_width[5], app_height[5]; // by buffer handle
 
+// The "refused" scenarios begin with another session's picture on both displays.
+// Their driver refuses what a file lists as "display:width:clock" at that moment.
+static bool inherited[2];
+
+static bool refuses(unsigned connector, const drmModeModeInfo *mode) {
+  const char *path = getenv("REDIWM_TEST_REFUSED");
+  if (!path) return mode->hdisplay == 800;
+  FILE *file = fopen(path, "r");
+  assert(file);
+  unsigned display, width, clock;
+  bool found = false;
+  while (fscanf(file, "%u:%u:%u", &display, &width, &clock) == 3)
+    found |= display == connector - CONNECTOR && width == mode->hdisplay && clock == mode->clock;
+  fclose(file);
+  return found;
+}
+
 static size_t pitch_of(void) { return settings_app ? APP_PITCH : PITCH; }
 static size_t segment(void) { return settings_app ? APP_SEGMENT : SEGMENT; }
 
@@ -87,14 +104,18 @@ drmModeResPtr drmModeGetResources(int fd) {
   drmModeResPtr result = calloc(1, sizeof *result);
   bool hotplug = !strcmp(scenario, "hotplug") || !strcmp(scenario, "stacked");
   configured = !strcmp(scenario, "settings");
+  bool refused = !strncmp(scenario, "refused", 7);
+  static bool begun;
+  if (refused && !begun) inherited[0] = inherited[1] = true;
+  begun = true;
   ipc_suite = !strcmp(scenario, "ipc-suite");
-  settings_app = !strncmp(scenario, "settings-", 9) || ipc_suite;
+  settings_app = refused || !strncmp(scenario, "settings-", 9) || ipc_suite;
   if (ipc_suite) {
     const char *requested = getenv("REDIWM_TEST_IPC_OUTPUTS");
     assert(requested && (!strcmp(requested, "1") || !strcmp(requested, "2")));
     connected = atoi(requested);
   }
-  bool pair = configured || (settings_app && (!ipc_suite || connected == 2)) || !strcmp(scenario, "sleep") || !strcmp(scenario, "login") || !strcmp(scenario, "poweroff") || !strcmp(scenario, "unproven") || !strcmp(scenario, "dual") || !strcmp(scenario, "lock") || hotplug;
+  bool pair = configured || (settings_app && (!ipc_suite || connected == 2)) || !strcmp(scenario, "sleep") || !strcmp(scenario, "login") || !strcmp(scenario, "poweroff") || !strcmp(scenario, "unproven") || !strcmp(scenario, "keylight") || !strcmp(scenario, "dual") || !strcmp(scenario, "lock") || hotplug;
   if (!live) dual = pair && connected == 2;
   result->count_crtcs = result->count_connectors = pair ? 2 : 1;
   result->crtcs = malloc(2 * sizeof(uint32_t));
@@ -113,7 +134,8 @@ drmModeCrtcPtr drmModeGetCrtc(int fd, uint32_t id) {
   drmModeCrtcPtr crtc = calloc(1, sizeof *crtc);
   crtc->crtc_id = id;
   crtc->mode_valid = !strcmp(scenario, "active") || !strcmp(scenario, "seat-active");
-  if (!strcmp(scenario, "seat-active")) crtc->buffer_id = 99; /* Previous owner's buffer, never reused. */
+  if (inherited[id - CRTC]) crtc->mode_valid = 1;
+  if (!strcmp(scenario, "seat-active") || inherited[id - CRTC]) crtc->buffer_id = 99; /* Previous owner's buffer, never reused. */
   return crtc;
 }
 
@@ -135,6 +157,7 @@ drmModeConnectorPtr drmModeGetConnector(int fd, uint32_t id) {
     unsigned index = id - CONNECTOR;
     connector->mmWidth = 338;
     connector->mmHeight = 211;
+    if (inherited[1 - index]) connector->encoder_id = index + 1;
     connector->count_modes = index ? 2 : 4;
     connector->modes = calloc(connector->count_modes, sizeof(drmModeModeInfo));
     for (int i = 0; i < connector->count_modes; i++)
@@ -160,6 +183,14 @@ drmModeConnectorPtr drmModeGetConnector(int fd, uint32_t id) {
     connector->modes[1].clock = 7500;
   }
   return connector;
+}
+
+// Only the first controller can drive the second display (see below).
+drmModeEncoderPtr drmModeGetEncoder(int fd, uint32_t id) {
+  assert(fd == card && (id == 1 || id == 2));
+  drmModeEncoderPtr encoder = calloc(1, sizeof *encoder);
+  encoder->crtc_id = CRTC + 2 - id;
+  return encoder;
 }
 
 uint32_t drmModeConnectorGetPossibleCrtcs(int fd, const drmModeConnector *connector) {
@@ -340,12 +371,13 @@ int drmModeSetCrtc(int fd, uint32_t crtc, uint32_t fb, uint32_t x, uint32_t y,
     unsigned handle = fb - FIRST_FB;
     assert(count == 1 && *connectors >= CONNECTOR && *connectors <= CONNECTOR + 1 && !queued[index]);
     assert(app_width[handle] == mode->hdisplay && app_height[handle] == mode->vdisplay);
-    if (mode->hdisplay == 800) {
+    if (refuses(*connectors, mode)) {
       event("refused", index);
       errno = EINVAL;
       return -1;
     }
     front[index] = handle;
+    inherited[index] = false;
     event("enabled", index * 10 + handle);
   } else if (fb) {
     fb = inspect(fb);
@@ -356,7 +388,8 @@ int drmModeSetCrtc(int fd, uint32_t crtc, uint32_t fb, uint32_t x, uint32_t y,
     front[index] = fb - FIRST_FB;
     event("enabled", front[index]);
   } else {
-    assert(front[index] && !count && !mode);
+    assert((front[index] || inherited[index]) && !count && !mode);
+    inherited[index] = false;
     queued[index] = front[index] = 0;
     event("disabled", index);
   }
@@ -466,6 +499,11 @@ int libseat_get_fd(struct libseat *seat) {
 int libseat_dispatch(struct libseat *seat, int timeout) {
   char command = 'e';
   assert(!timeout);
+  // Another VT is in front, until the test brings this one there.
+  if (seat->initial && !strcmp(getenv("REDIWM_TEST_KMS_CASE"), "startup")) {
+    seat->initial = false;
+    return 0;
+  }
   if (!seat->initial) assert(read(seat->fd, &command, 1) == 1);
   seat->initial = false;
   if (command == 'e') {
@@ -485,6 +523,8 @@ int libseat_dispatch(struct libseat *seat, int timeout) {
     revoked = true;
     leave_scanout();
     seat->listener->disable_seat(seat, seat->owner);
+    // The other session uses both displays.
+    if (!strncmp(scenario, "refused", 7)) inherited[0] = inherited[1] = true;
   }
   return 1;
 }

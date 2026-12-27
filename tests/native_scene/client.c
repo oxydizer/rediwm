@@ -394,13 +394,14 @@ static void observe_layout(struct client *client, struct wl_surface *surface) {
 }
 
 int main(int argc, char **argv) {
-  assert(argc == 2 && getenv("WAYLAND_DISPLAY") && !getenv("WAYLAND_SOCKET"));
+  assert((argc == 2 || argc == 4) && getenv("WAYLAND_DISPLAY") && !getenv("WAYLAND_SOCKET"));
   bool overlay = !strcmp(argv[1], "overlay");
   bool interactive = !strcmp(argv[1], "interactive");
   bool capture_window = interactive && getenv("REDIWM_TEST_CAPTURE_WINDOW") != NULL;
   bool scaled = !strcmp(argv[1], "scaled");
   bool inset = scaled || interactive || !strcmp(argv[1], "inset");
-  bool hole = !strcmp(argv[1], "hole");
+  bool pinned_hole = !strcmp(argv[1], "hole-no-focus");
+  bool hole = pinned_hole || !strcmp(argv[1], "hole");
   struct client client = {.interactive = interactive, .observe = inset || hole, .geometry = !strcmp(argv[1], "geometry")};
   client.initial_fullscreen = !strcmp(argv[1], "initial-fullscreen");
   client.dual = client.initial_fullscreen || !strcmp(argv[1], "dual");
@@ -425,8 +426,8 @@ int main(int argc, char **argv) {
       .configure = size, .close = close_request, .configure_bounds = bounds, .wm_capabilities = capabilities};
   xdg_toplevel_add_listener(top, &dimensions, &client);
   xdg_surface_add_listener(role, &config, &client);
-  xdg_toplevel_set_title(top, "SHM sample");
-  xdg_toplevel_set_app_id(top, "sample");
+  xdg_toplevel_set_title(top, argc == 4 ? argv[3] : "SHM sample");
+  xdg_toplevel_set_app_id(top, argc == 4 ? argv[2] : (pinned_hole ? "native.fixture.hole" : "sample"));
   xdg_toplevel_set_min_size(top, 1, 1);
   if (client.initial_fullscreen) {
     xdg_toplevel_set_fullscreen(top, client.heads[1].output);

@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include <stddef.h>
 
-enum desktop_shortcut { SHORTCUT_NONE, SHORTCUT_NEXT, SHORTCUT_PREVIOUS, SHORTCUT_CLOSE, SHORTCUT_LOCK, SHORTCUT_EMOJI, SHORTCUT_SCREENSHOT_OUTPUT, SHORTCUT_SCREENSHOT_REGION, SHORTCUT_RECORD_SCREEN, SHORTCUT_NOOP, SHORTCUT_START, SHORTCUT_POWER, SHORTCUT_MAXIMIZE, SHORTCUT_FULLSCREEN, SHORTCUT_TILE_LEFT, SHORTCUT_TILE_RIGHT, SHORTCUT_TILE_UP, SHORTCUT_TILE_DOWN, SHORTCUT_FOCUS_LEFT, SHORTCUT_FOCUS_RIGHT, SHORTCUT_FOCUS_UP, SHORTCUT_FOCUS_DOWN, SHORTCUT_SPAWN, SHORTCUT_CUSTOM_COMMAND, SHORTCUT_MONITOR, SHORTCUT_WORKSPACE_NEXT, SHORTCUT_WORKSPACE_PREV, SHORTCUT_LAYOUT_MODE, SHORTCUT_LAYOUT_FLOAT, SHORTCUT_LAYOUT_WORKSPACE, SHORTCUT_LAYOUT_ROTATE, SHORTCUT_LAYOUT_SWAP_LEFT, SHORTCUT_LAYOUT_SWAP_RIGHT, SHORTCUT_LAYOUT_SWAP_UP, SHORTCUT_LAYOUT_SWAP_DOWN, SHORTCUT_LAYOUT_RESIZE_LEFT, SHORTCUT_LAYOUT_RESIZE_RIGHT, SHORTCUT_LAYOUT_RESIZE_UP, SHORTCUT_LAYOUT_RESIZE_DOWN, SHORTCUT_WORKSPACE_SELECT_BASE = 1000, SHORTCUT_WORKSPACE_MOVE_BASE = 1100 };
+enum desktop_shortcut { SHORTCUT_NONE, SHORTCUT_NEXT, SHORTCUT_PREVIOUS, SHORTCUT_CLOSE, SHORTCUT_LOCK, SHORTCUT_EMOJI, SHORTCUT_SCREENSHOT_OUTPUT, SHORTCUT_SCREENSHOT_REGION, SHORTCUT_RECORD_SCREEN, SHORTCUT_NOOP, SHORTCUT_START, SHORTCUT_POWER, SHORTCUT_MAXIMIZE, SHORTCUT_FULLSCREEN, SHORTCUT_TILE_LEFT, SHORTCUT_TILE_RIGHT, SHORTCUT_TILE_UP, SHORTCUT_TILE_DOWN, SHORTCUT_FOCUS_LEFT, SHORTCUT_FOCUS_RIGHT, SHORTCUT_FOCUS_UP, SHORTCUT_FOCUS_DOWN, SHORTCUT_SPAWN, SHORTCUT_CUSTOM_COMMAND, SHORTCUT_MONITOR, SHORTCUT_WORKSPACE_NEXT, SHORTCUT_WORKSPACE_PREV, SHORTCUT_LAYOUT_MODE, SHORTCUT_LAYOUT_FLOAT, SHORTCUT_LAYOUT_WORKSPACE, SHORTCUT_LAYOUT_ROTATE, SHORTCUT_LAYOUT_SWAP_LEFT, SHORTCUT_LAYOUT_SWAP_RIGHT, SHORTCUT_LAYOUT_SWAP_UP, SHORTCUT_LAYOUT_SWAP_DOWN, SHORTCUT_LAYOUT_RESIZE_LEFT, SHORTCUT_LAYOUT_RESIZE_RIGHT, SHORTCUT_LAYOUT_RESIZE_UP, SHORTCUT_LAYOUT_RESIZE_DOWN, SHORTCUT_OPEN_LAUNCHER, SHORTCUT_OPEN_START, SHORTCUT_WORKSPACE_SELECT_BASE = 1000, SHORTCUT_WORKSPACE_MOVE_BASE = 1100 };
 
 /* Trusted shell plain-text field, never a password entry. Coordinates
  * are local to the full desktop or the primary output's panel. */
@@ -21,12 +21,13 @@ struct panel_box {
   int work_x, work_y, work_width, work_height;
   bool repaint_probe; /* input: provenance enabled */
   uint32_t repaint_detail; /* opt-in panel-step provenance */
+  bool menu_physical_raster; /* opt-in Start/launcher and notifications; logical box unchanged */
 };
 
 struct osd_box { int x, y, width, height; };
 
 /* Resolved live Wayland window rules. No client-side pin request. */
-enum desktop_window_rule { DESKTOP_RULE_PINNED = 1, DESKTOP_RULE_FLOAT = 2, DESKTOP_RULE_TILE = 4 };
+enum desktop_window_rule { DESKTOP_RULE_PINNED = 1, DESKTOP_RULE_FLOAT = 2, DESKTOP_RULE_TILE = 4, DESKTOP_RULE_FOCUS = 8, DESKTOP_RULE_NO_FOCUS = 16 };
 
 struct desktop_window {
   uint64_t id;
@@ -112,8 +113,12 @@ struct desktop_window_menu_geometry { uint32_t head; int32_t x, y, width, height
 
 enum desktop_switcher_modifier { SWITCHER_ALT = 1, SWITCHER_CTRL = 2 };
 
+enum startup_step { STARTUP_SEAT_OPEN, STARTUP_SEAT_ACTIVE, STARTUP_FIRST_FRAME, STARTUP_WALLPAPER, STARTUP_SESSION_READY };
+
 struct desktop_host {
   void *context;
+  /* Optional. May come again when a session returns. */
+  void (*startup)(void *context, enum startup_step step);
   int xwayland_fd, wm_fd, ready_fd;
   void (*x11_settings)(void *context, uint32_t highest, struct x11_settings *settings);
   bool (*start_x11)(void *context, int *sockets);
@@ -167,6 +172,8 @@ struct desktop_host {
   bool (*switcher_paint)(void *context, const struct desktop_window *rows, size_t count,
                          size_t total, size_t selected, int width, int height, uint32_t *pixels);
   bool (*shell_shortcut)(void *context, int action);
+  /* On press: arm only an unbound lone Super. On release: toggle Start. */
+  bool (*super_tap)(void *context, uint32_t code, bool pressed);
   bool (*launch_shortcut)(void *context, uint32_t key, int action);
   bool (*ime_field)(void *context, struct desktop_ime_field *field);
   void (*ime_clear)(void *context, uint64_t token);
@@ -187,6 +194,8 @@ struct desktop_host {
                      struct panel_box *box, int *delay);
   void (*panel_visibility)(void *context, bool visible);
   bool (*panel_paint)(void *context, uint32_t *pixels);
+  /* Optional device-density raster; the panel work area remains logical. */
+  bool (*panel_paint_physical)(void *context, uint32_t *pixels, int width, int height, float scale);
   bool (*show_window_menu)(void *context, uint64_t id, int x, int y, const struct desktop_window_menu_geometry *);
   uint64_t (*xdg_window_menu)(void *context, uint32_t *head);
   void (*dismiss_xdg_window_menu)(void *context);
@@ -200,6 +209,8 @@ struct desktop_host {
   /* Optional premultiplied ARGB scrim behind a modal menu. */
   uint32_t (*menu_scrim)(void *context);
   bool (*menu_paint)(void *context, uint32_t *pixels);
+  /* Optional physical-density menu image. Layout and pointer coordinates remain logical. */
+  bool (*menu_paint_physical)(void *context, uint32_t *pixels, int width, int height, float scale);
   /* Optional independent noninteractive on-screen feedback. */
   bool (*osd_step)(void *context, struct osd_box *box, int *delay);
   bool (*osd_paint)(void *context, uint32_t *pixels);
@@ -219,6 +230,8 @@ int run_kms(int fd, const char *path, const char *socket, const struct desktop_h
 int run_nested(const char *parent, const char *socket, const struct desktop_host *host);
 
 bool desktop_hardware_active(void *server);
+/* Non-input IPC menu opener: refuses live input grabs, lock and absent seat. */
+bool desktop_open_start_menu(void *server, bool launcher);
 /* This session has the displays, and is not locked. Unlike the one above, it
  * is also true without a keyboard. */
 bool desktop_in_front(void *server);
@@ -234,6 +247,9 @@ bool desktop_refresh_keyboard(void *server);
 size_t desktop_outputs(void *server, struct desktop_output_info *out, size_t capacity);
 /* Reads monitor_settings and output_scale again and applies them. */
 enum desktop_outputs_result desktop_outputs_apply(void *server);
+/* The same after a refused change. A display that refuses its mode now gets
+ * another one, as at login. */
+enum desktop_outputs_result desktop_outputs_restore(void *server);
 /* Live devices for Settings. Handles are struct libinput_device, borrowed for
  * the call; `token` names the device until it goes. */
 struct desktop_input_device {
@@ -336,3 +352,24 @@ void desktop_window_action(void *server, uint64_t id, enum desktop_window_action
 
 // Window strings are borrowed for the duration of the synchronous layout pass.
 size_t desktop_windows(void *server, struct desktop_window *out, size_t capacity);
+
+/* Internal Start/launcher host only, not client IPC. All mapped owner roots
+ * across native workspaces. Strings borrow the scene for this event turn;
+ * copy before retaining. Zero workspace means numbered workspaces are off. */
+struct desktop_launcher_window {
+  uint64_t id;
+  const char *title, *app_id;
+  uint32_t workspace;
+  bool active, minimized;
+};
+/* SIZE_MAX means refused/unavailable, not an empty desktop. */
+size_t desktop_launcher_windows(void *server, struct desktop_launcher_window *out,
+                                size_t capacity, uint64_t *revision);
+/* Validate a physical menu action. A keyboard action owns exactly the
+ * synchronous Enter lease from trusted shell dispatch; a pointer action owns
+ * the released click and has no held keys. */
+bool desktop_launcher_action_allowed(void *server, bool keyboard);
+/* Focus the selected mapping, never toggle/minimize it. Validate the
+ * displayed revision, exact raw app ID and current seat before switching. */
+bool desktop_launcher_activate(void *server, uint64_t id, const uint8_t *app_id,
+                               size_t length, uint64_t revision, bool keyboard);
