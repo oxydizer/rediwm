@@ -274,7 +274,7 @@ fn paintStatus(self: *Bar, pixels: []u32, width: i32, height: i32, scale: f32) v
         if (self.hover == notice_id or self.notices.open) r.fillRect(x, y, w, h, .{ .color = palette.surface_hover, .radius = 8 });
         const icon_y = y + (h - 20) / 2;
         r.drawIcon(x + (w - 20) / 2, icon_y, 20, 20, .{ .id = .notification, .color = if (dnd) palette.window_dim else palette.window_fg });
-        @import("notification_badge.zig").paint(&r, x + w, icon_y, unread);
+        @import("notification_badge.zig").paint(&r, .{ .x = x, .y = y, .w = w, .h = h }, icon_y, unread);
     }
     if (self.battery_box.width > 0) if (self.battery.state.percent) |percent| {
         const b = self.battery_box;

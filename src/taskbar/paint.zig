@@ -560,7 +560,7 @@ fn paintPreparedPart(bar: *Taskbar, now_ms: i64, part: Part, origin_x: i32, orig
             var icon_color: [4]f32 = .{ color.r, color.g, color.b, color.a };
             if (bar.notification_dnd) icon_color[3] *= 0.55;
             renderer.drawIcon(tray_x + hit / 2 - size / 2, y, size, size, .{ .id = .notification, .color = icon_color });
-            @import("notification_badge.zig").paint(&renderer, tray_x + hit, y, bar.notification_unread);
+            @import("notification_badge.zig").paint(&renderer, .{ .x = tray_x, .y = -@as(f32, @floatFromInt(band_y)), .w = hit, .h = @floatFromInt(band_h) }, y, bar.notification_unread);
         } else if (kind == .input_source) {
             paintSourceLabel(bar, buf, tray_x, @as(f32, @floatFromInt(@divTrunc(band_h - trayHit(), 2) - band_y)), hit, press, color, scale);
         } else {
