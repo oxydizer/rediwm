@@ -188,6 +188,10 @@ export fn lock_init(_: *Server) bool {
 export fn capture_init(_: *Server) bool {
     return true;
 }
+// Newer than the recording, and only ever with the pending focus it logs.
+export fn window_raise(surface: *Surface) void {
+    std.debug.assert(surface.map_id != 0 and surface.server.*.pending_focus == surface.map_id);
+}
 export fn window_owner(surface: *Surface) *Surface {
     return if (surface.owner != null) surface.owner else surface;
 }

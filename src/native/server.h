@@ -110,7 +110,6 @@ struct server {
   uint32_t direct_keyboard_group; // confirmed locked layout across seat pauses
   struct surface *drag_icon;
   void (*sync_focus)(struct seat *);
-  bool (*map_focus_quiet)(struct seat *); /* real touch ownership remains with the seat */
   bool (*switcher_valid)(struct seat *);
   // Seat-owned IME overlay ordering, absent from headless/nested backends.
   bool (*ime_order)(struct server *);
@@ -267,6 +266,7 @@ struct surface {
   uint64_t pending_xserial, xserial;
   struct xwindow *xwindow;
   bool xwayland, x_unmanaged;
+  int32_t x_pid; /* as the X11 client says, or zero */
   int client_width, client_height;
   bool attached, constructed, blocked, cursor_role, drag_role, lock_role, committed;
   bool ime_role, ime_visible;
@@ -285,7 +285,6 @@ struct surface {
   uint32_t automatic_edges, automatic_output;
   bool automatic_floating, automatic_override;
   uint32_t window_rules, open_focus_rule;
-  bool normal_map_seen; /* wl_surface lifetime: remapping is not a new launch */
   bool maximized, fullscreen, minimized;
   uint32_t tile; /* 0 is floating; otherwise snap_model.Tile + 1 */
   struct output_head *fullscreen_head;

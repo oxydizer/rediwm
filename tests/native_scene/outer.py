@@ -26,12 +26,6 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
                       # The host inherits Ctrl+period even with an empty bindings table.
                       # Pass it through to the nested emoji picker.
                       '[animations]\nenabled = false\n[keybinds]\n"Ctrl+period" = "noop"\n')
-    # This fixture deliberately tests an overlapping no-focus surface. The
-    # normal-map policy is exercised separately by an ordinary second client.
-    if desktop_binary:
-        with config.open("a") as settings:
-            settings.write('[[window_rules]]\napp_id = "native.fixture.hole"\n'
-                           'always_on_top = true\nfocus = false\n')
     x11_scale = sys.argv[sys.argv.index("--x11-scale") + 1] if "--x11-scale" in sys.argv else None
     if x11_scale:
         assert "--xwayland" in sys.argv
@@ -128,6 +122,13 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
         native_config.write_text(f"[compositor]\nscreenshot_save_to_disk = {str(disk).lower()}\n"
                                  '[keybinds]\n"Print" = "screenshot_output"\n"Ctrl+Shift+s" = "screenshot_region"\n"Ctrl+Shift+r" = "record_screen"\n')
         env["REDIWM_CONFIG"] = str(native_config)
+    if desktop_binary:
+        # The overlay stays above the first client without taking its focus.
+        # An ordinary second client covers what a new window does by itself.
+        nested = Path(env.setdefault("REDIWM_CONFIG", str(root / "native.toml")))
+        with nested.open("a") as settings:
+            settings.write('\n[[window_rules]]\napp_id = "native.fixture.hole"\n'
+                           'always_on_top = true\nfocus = false\n')
     command = [desktop_binary or out / app, parent, child]
     if "--supervised" in sys.argv and "--owned-xwayland" not in sys.argv:
         import supervised

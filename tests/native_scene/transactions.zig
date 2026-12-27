@@ -636,45 +636,72 @@ test "actual snap preview scene produces exact scaled pixels, damage and transpa
     try expect(c.surface_at(server, at, at, &sx, &sy) == @as([*c]Surface, surface));
 }
 
-fn quiet(_: [*c]c.struct_seat) callconv(.c) bool {
-    return true;
-}
-
-test "managed normal first map selects eligible newcomer and protects existing input ownership" {
-    const Case = enum { newcomer, fullscreen, held_key, held_button, explicit_no_focus, existing_pending, remap };
+test "a new window takes the keyboard like in Classic, but not from a game" {
+    const Case = enum { newcomer, held_key, held_button, other_grant, reopened, no_focus, behind_game, asked_in_game, own_window_of_x11_game, other_x11_window };
     for (std.enums.values(Case)) |case| {
+        errdefer std.debug.print("{t}\n", .{case});
         var fixture: Fixture = .{};
         try fixture.init();
         const server = &fixture.server;
-        const surfaces = &fixture.surfaces;
+        const front = &fixture.surfaces[0];
+        const new = &fixture.surfaces[3];
         var seat: c.struct_seat = .{ .server = server, .active = true, .keymap = 0 };
         var host: c.struct_desktop_host = .{};
         server.desktop_input = &host;
         server.seat = &seat;
-        server.map_focus_quiet = quiet;
+        defer server.seat = null;
         _ = fixture.attach(0);
-        c.tree_commit(&surfaces[0], true);
-        try expect(server.pending_focus == surfaces[0].map_id);
+        c.tree_commit(front, true);
+        try expect(server.pending_focus == front.map_id);
         server.pending_focus = 0;
-        seat.selected = &surfaces[0];
-        seat.focus = &surfaces[0];
+        seat.selected = front;
+        seat.focus = front;
         switch (case) {
             .newcomer => {},
-            .fullscreen => surfaces[0].fullscreen = true,
+            // Keys and buttons that are down follow the focus, as in Classic.
             .held_key => seat.keys.size = @sizeOf(u32),
             .held_button => seat.buttons = 1,
-            .explicit_no_focus => surfaces[3].open_focus_rule = c.DESKTOP_RULE_NO_FOCUS,
-            .existing_pending => server.pending_focus = surfaces[0].map_id,
-            .remap => surfaces[3].normal_map_seen = true,
+            .other_grant => server.pending_focus = front.map_id,
+            .reopened => {
+                _ = fixture.attach(3);
+                c.tree_commit(new, true);
+                c.window_raise(front);
+                server.pending_focus = 0;
+                new.map_id = 0;
+            },
+            .no_focus => new.open_focus_rule = c.DESKTOP_RULE_NO_FOCUS,
+            .behind_game => front.fullscreen = true,
+            .asked_in_game => {
+                front.fullscreen = true;
+                new.open_focus_rule = c.DESKTOP_RULE_FOCUS;
+            },
+            .own_window_of_x11_game, .other_x11_window => {
+                front.fullscreen = true;
+                for ([_]*Surface{ front, new }) |surface| {
+                    surface.xwindow = @ptrCast(&fixture);
+                    surface.x_pid = 7;
+                }
+                if (case == .other_x11_window) new.x_pid = 8;
+            },
         }
+        // Without a rule, the last one made is on top.
+        if (case != .reopened) c.rediwm_node_raise_to_top(&new.tree.*.node);
         _ = fixture.attach(3);
-        c.tree_commit(&surfaces[3], true);
-        const expected = switch (case) {
-            .newcomer => surfaces[3].map_id,
-            .existing_pending => surfaces[0].map_id,
-            else => 0,
-        };
-        try std.testing.expectEqual(expected, server.pending_focus);
+        c.tree_commit(new, true);
+        const waits = case == .no_focus or case == .behind_game or case == .other_x11_window;
+        try std.testing.expectEqual(if (waits) @as(u64, 0) else new.map_id, server.pending_focus);
+        // What waits is below, what has the keyboard is on top.
+        const list: *c.struct_wl_list = &front.tree.*.node.parent.*.children;
+        var on_top: ?*Surface = null;
+        var link: *c.struct_wl_list = list.next;
+        while (link != list) : (link = link.next) {
+            const node: *c.struct_rediwm_node = @fieldParentPtr("link", link);
+            for ([_]*Surface{ front, new }) |surface| if (node == &surface.tree.*.node) {
+                on_top = surface;
+            };
+        }
+        try expect(on_top == if (waits) front else new);
+        for ([_]*Surface{ front, new }) |surface| surface.xwindow = null;
         server.seat = null;
         try fixture.deinit();
     }

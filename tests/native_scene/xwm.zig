@@ -52,8 +52,9 @@ export fn free(memory: ?*anyopaque) void {
 
 // The X server.
 const legacy_names = 7;
-const names = [_][]const u8{ "WL_SURFACE_SERIAL", "WM_PROTOCOLS", "WM_DELETE_WINDOW", "_NET_WM_STATE", "_NET_WM_STATE_MODAL", "WM_S0", "_NET_WM_CM_S0", "_NET_WM_STATE_FULLSCREEN", "_NET_WM_STATE_MAXIMIZED_HORZ", "_NET_WM_STATE_MAXIMIZED_VERT", "_NET_SUPPORTED", "_NET_SUPPORTING_WM_CHECK", "_NET_WM_NAME", "UTF8_STRING" };
+const names = [_][]const u8{ "WL_SURFACE_SERIAL", "WM_PROTOCOLS", "WM_DELETE_WINDOW", "_NET_WM_STATE", "_NET_WM_STATE_MODAL", "WM_S0", "_NET_WM_CM_S0", "_NET_WM_STATE_FULLSCREEN", "_NET_WM_STATE_MAXIMIZED_HORZ", "_NET_WM_STATE_MAXIMIZED_VERT", "_NET_SUPPORTED", "_NET_SUPPORTING_WM_CHECK", "_NET_WM_NAME", "UTF8_STRING", "_NET_WM_PID" };
 const fullscreen_atom = first_atom + legacy_names;
+const pid_atom = first_atom + names.len - 1;
 const horizontal_atom = fullscreen_atom + 1;
 const vertical_atom = fullscreen_atom + 2;
 const supported_atom = fullscreen_atom + 3;
@@ -201,13 +202,14 @@ export fn xcb_change_property(_: Connection, mode: u8, window: u32, property: u3
 export fn xcb_get_property(_: Connection, delete: u8, window: u32, property: u32, kind: u32, offset: u32, length: u32) c.xcb_get_property_cookie_t {
     // New, independently tested normal hints request; the old replay
     // still covers precisely its recorded XWM property traffic.
-    if (property != c.XCB_ATOM_WM_NORMAL_HINTS or mode_fixture) log(.property, .{ delete, window, property, kind, offset, length });
+    // The same goes for the process, which came later.
+    if ((property != c.XCB_ATOM_WM_NORMAL_HINTS and property != pid_atom) or mode_fixture) log(.property, .{ delete, window, property, kind, offset, length });
     asked = .{ .atom = property, .window = window };
     return .{};
 }
 const texts = [_][]const u8{ "", "Terminal", "xterm\x00XTerm\x00", "xterm\x00", "\x00Class", "\x00", "a\x00b", "no end\x00\x00" };
 export fn xcb_get_property_reply(_: Connection, _: c.xcb_get_property_cookie_t, _: ?*anyopaque) ?*c.xcb_get_property_reply_t {
-    if (asked.atom == c.XCB_ATOM_WM_NORMAL_HINTS and !mode_fixture) return null;
+    if ((asked.atom == c.XCB_ATOM_WM_NORMAL_HINTS or asked.atom == pid_atom) and !mode_fixture) return null;
     if (chance(trouble)) return null;
     var words: [4]u32 = undefined;
     var bytes: []const u8 = undefined;

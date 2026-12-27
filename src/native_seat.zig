@@ -300,11 +300,6 @@ fn resetInput(raw: [*c]Seat) callconv(.c) void {
     c.desktop_motion(seat.server, 0, 0, false);
 }
 
-fn mapFocusQuiet(seat: [*c]Seat) callconv(.c) bool {
-    if (seat == null) return false;
-    return !c.touch_active(&seat.*.touch);
-}
-
 export fn seat_init(server: *Server) bool {
     const seat = alloc.create(Seat) catch return false;
     seat.* = .{ .server = server, .keymap = -1 };
@@ -320,7 +315,6 @@ export fn seat_init(server: *Server) bool {
     server.seat = seat;
     server.reset_input = resetInput;
     server.sync_focus = input.sceneChanged;
-    server.map_focus_quiet = mapFocusQuiet;
     server.begin_grab = grab.begin;
     server.snap_preview_target = grab.previewTarget;
     server.forget_grab = grab.forget;
@@ -343,7 +337,6 @@ export fn seat_finish(finished: ?*Seat) void {
     windows.resetMenu(seat);
     seat.server.*.snap_preview_target = null;
     seat.server.*.forget_grab = null;
-    seat.server.*.map_focus_quiet = null;
     seat.grab = .{};
     seat.hover = null;
     seat.focus = null;

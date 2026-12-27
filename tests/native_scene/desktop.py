@@ -435,8 +435,7 @@ def exercise_clipboard(ipc, identity, root, launch, child, binary):
     owner, owner_chip = editor(source)
     control(ipc, 30)  # Select all
     control(ipc, 46)  # Copy
-    receiver, receiver_chip = editor(target)
-    ui.client_click(identity, receiver_chip)
+    receiver, _ = editor(target)  # It has the keyboard as it opens.
     control(ipc, 30)
     before = picture(ipc, identity, root)
     control(ipc, 47)  # Paste through the offered UTF-8 pipe
@@ -476,8 +475,7 @@ def exercise_activation(ipc, identity, root, launch, child, binaries):
         original = window_ids(ui, identity)
         files = launch([binaries / "rediwm-files", directory], WAYLAND_DISPLAY=child, GIO_USE_VFS="local", REDIWM_FILES_DEVICES="0", XDG_DATA_DIRS="/usr/share")
         added = wait_for(lambda: window_ids(ui, identity) - original, "Files did not map", timeout=5)
-        files_chip, = added
-        ui.client_click(identity, files_chip)
+        # Files opened with the keyboard: a click on its chip would minimize it.
         ipc.key_down_up(102)  # Home gives the sole document keyboard focus.
         ipc.key_down_up(57)  # Open the selected text document with the bundled editor.
 
