@@ -14,6 +14,7 @@ const Self = @This();
 const theme = @import("ui").theme;
 const circular = @import("switcher/circular.zig");
 const preview_binding = @import("switcher/preview.zig");
+const preview_geometry = @import("switcher/preview_geometry.zig");
 const cover_flow = @import("switcher/cover_flow.zig");
 const linear = @import("switcher/linear_layout.zig");
 const card_w = linear.card_width;
@@ -387,10 +388,10 @@ pub fn updatePreview(card: *Card, window: *@import("Toplevel.zig")) void {
 
 /// Size the linear card's thumbnail for content of `sw`×`sh` logical pixels.
 fn fit(card: *Card, sw: f32, sh: f32) void {
-    card.aspect = sw / sh;
-    const factor = @min(208 / sw, 140 / sh);
-    card.pw = @max(1, @as(i32, @intFromFloat(@round(sw * factor))));
-    card.ph = @max(1, @as(i32, @intFromFloat(@round(sh * factor))));
+    const fitted = preview_geometry.fit(sw, sh) orelse return;
+    card.aspect = fitted.aspect;
+    card.pw = fitted.width;
+    card.ph = fitted.height;
 }
 
 pub fn committed(self: *Self, window: *@import("Toplevel.zig")) void {

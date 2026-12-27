@@ -1,0 +1,84 @@
+//! Backend-neutral thumbnail geometry, extracted from Classic's live
+//! switcher. This module has no capture or surface ownership authority.
+const std = @import("std");
+pub const Size = struct { width: i32, height: i32 };
+pub const Rect = struct { x: i32, y: i32, width: i32, height: i32 };
+pub const Source = struct { x: f64, y: f64, width: f64, height: f64 };
+pub const Placement = struct { left: i32, top: i32, right: i32, bottom: i32, crop: Source };
+pub const Fitted = struct { width: i32, height: i32, aspect: f32 };
+
+/// Size a Classic linear preview within its existing 208x140 logical slot.
+pub fn fit(sw: f32, sh: f32) ?Fitted {
+    if (!std.math.isFinite(sw) or !std.math.isFinite(sh) or sw <= 0 or sh <= 0) return null;
+    const factor = @min(208 / sw, 140 / sh);
+    const aspect = sw / sh;
+    if (!std.math.isFinite(factor) or !std.math.isFinite(aspect)) return null;
+    return .{
+        .aspect = aspect,
+        .width = @max(1, @as(i32, @intFromFloat(@round(sw * factor)))),
+        .height = @max(1, @as(i32, @intFromFloat(@round(sh * factor)))),
+    };
+}
+
+/// Scale each clipped edge, then round it exactly once, so adjacent
+/// subsurfaces share an edge even when the thumbnail is at fractional scale.
+/// Crop in source-buffer coordinates using the actual committed viewport.
+pub fn placement(root: Size, layer: Rect, source: Source, preview: Size) ?Placement {
+    if (root.width <= 0 or root.height <= 0 or layer.width <= 0 or layer.height <= 0 or preview.width <= 0 or preview.height <= 0) return null;
+    if (!std.math.isFinite(source.x) or !std.math.isFinite(source.y) or !std.math.isFinite(source.width) or !std.math.isFinite(source.height) or source.width <= 0 or source.height <= 0) return null;
+    const fx = @as(f64, @floatFromInt(preview.width)) / @as(f64, @floatFromInt(root.width));
+    const fy = @as(f64, @floatFromInt(preview.height)) / @as(f64, @floatFromInt(root.height));
+    // Widen before addition for malicious or retired surface geometry.
+    const x1 = @max(layer.x, 0);
+    const y1 = @max(layer.y, 0);
+    const x2 = @min(@as(i64, layer.x) + layer.width, root.width);
+    const y2 = @min(@as(i64, layer.y) + layer.height, root.height);
+    if (x2 <= x1 or y2 <= y1) return null;
+    const left: i32 = @intFromFloat(@round(@as(f64, @floatFromInt(x1)) * fx));
+    const top: i32 = @intFromFloat(@round(@as(f64, @floatFromInt(y1)) * fy));
+    const right: i32 = @intFromFloat(@round(@as(f64, @floatFromInt(x2)) * fx));
+    const bottom: i32 = @intFromFloat(@round(@as(f64, @floatFromInt(y2)) * fy));
+    if (right <= left or bottom <= top) return null;
+    const w: f64 = @floatFromInt(layer.width);
+    const h: f64 = @floatFromInt(layer.height);
+    return .{ .left = left, .top = top, .right = right, .bottom = bottom, .crop = .{
+        .x = source.x + source.width * @as(f64, @floatFromInt(@as(i64, x1) - layer.x)) / w,
+        .y = source.y + source.height * @as(f64, @floatFromInt(@as(i64, y1) - layer.y)) / h,
+        .width = source.width * @as(f64, @floatFromInt(x2 - x1)) / w,
+        .height = source.height * @as(f64, @floatFromInt(y2 - y1)) / h,
+    } };
+}
+
+test "Classic linear preview fit preserves 208 by 140 bounds and aspect" {
+    const t = std.testing;
+    try t.expectEqual(Fitted{ .width = 208, .height = 117, .aspect = 1920.0 / 1080.0 }, fit(1920, 1080).?);
+    try t.expectEqual(Fitted{ .width = 79, .height = 140, .aspect = 1080.0 / 1920.0 }, fit(1080, 1920).?);
+    try t.expectEqual(Fitted{ .width = 140, .height = 140, .aspect = 1 }, fit(128, 128).?);
+    try t.expect(fit(0, 100) == null);
+    try t.expect(fit(std.math.inf(f32), 100) == null);
+}
+
+test "Classic thumbnail crops negative subsurface offset and viewport source" {
+    const t = std.testing;
+    const at = placement(.{ .width = 100, .height = 60 }, .{ .x = -20, .y = 40, .width = 80, .height = 40 }, .{ .x = 8, .y = 12, .width = 160, .height = 80 }, .{ .width = 125, .height = 75 }).?;
+    try t.expectEqual(Placement{ .left = 0, .top = 50, .right = 75, .bottom = 75, .crop = .{ .x = 48, .y = 12, .width = 120, .height = 40 } }, at);
+}
+
+test "adjacent odd size subsurfaces share fractional thumbnail edge" {
+    const t = std.testing;
+    const root: Size = .{ .width = 101, .height = 77 };
+    const a = placement(root, .{ .x = 0, .y = 0, .width = 51, .height = 77 }, .{ .x = 0, .y = 0, .width = 51, .height = 77 }, .{ .width = 125, .height = 95 }).?;
+    const b = placement(root, .{ .x = 51, .y = 0, .width = 50, .height = 77 }, .{ .x = 0, .y = 0, .width = 50, .height = 77 }, .{ .width = 125, .height = 95 }).?;
+    try t.expectEqual(a.right, b.left);
+    try t.expectEqual(@as(i32, 125), b.right);
+    try t.expectEqual(@as(i32, 95), b.bottom);
+}
+
+test "nonintersection and malformed geometry do not become preview pixels" {
+    const root: Size = .{ .width = 100, .height = 100 };
+    const src: Source = .{ .x = 0, .y = 0, .width = 30, .height = 20 };
+    const to: Size = .{ .width = 125, .height = 125 };
+    try std.testing.expect(placement(root, .{ .x = std.math.maxInt(i32), .y = 0, .width = 30, .height = 20 }, src, to) == null);
+    try std.testing.expect(placement(root, .{ .x = -60, .y = 0, .width = 30, .height = 20 }, src, to) == null);
+    try std.testing.expect(placement(root, .{ .x = 0, .y = 0, .width = 30, .height = 20 }, src, .{ .width = 0, .height = 125 }) == null);
+}
