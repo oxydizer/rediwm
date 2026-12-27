@@ -40,6 +40,15 @@ fn shape(cursor: *Cursor, value: u32) void {
     c.nested_flush(cursor.server);
 }
 
+// Called only for a real compositor-owned pointer target. Never replace
+// a client's authorized shape or image with a server-side resize cue.
+pub export fn cursor_compositor_shape(cursor: *Cursor, value: u32) void {
+    if (cursor.client != null) return;
+    if (cursor.shape == value and cursor.image == null and !cursor.hidden) return;
+    shape(cursor, value);
+    if (cursor.local) refresh(cursor);
+}
+
 pub export fn cursor_focus(cursor: *Cursor, target: ?*Surface, serial: u32) void {
     const previous_image = cursor.image != null;
     const previous_hidden = cursor.hidden;

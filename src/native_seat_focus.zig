@@ -222,6 +222,7 @@ export fn seat_pointer_lock_released(seat: *Seat) void {
     if (server.publish == null or server.locker != null) return;
     const previous = seat.hover;
     _ = syncPointer(seat, c.popup_grab(server));
+    syncResizeCursor(seat);
     // If another target was picked, reconsider its constraint. On the same
     // surface do not immediately re-arm a persistent parent lock.
     if (seat.hover != previous) c.pointer_sync(seat);
@@ -259,7 +260,34 @@ fn chooseSelection(seat: *Seat) void {
     if (seat.selected != null) seat.selected = c.window_modal(seat.selected);
 }
 
+// Re-evaluate on scene/focus changes as well as physical motion. Do not
+// hold a resize cue after target retirement, lock or a client hand-off.
+pub fn syncResizeCursor(seat: *Seat) void {
+    if (comptime !@hasDecl(@import("root"), "Host") and !@hasDecl(@import("root"), "seat_band_fixture")) return;
+    const grab = @import("native_seat_grab.zig");
+    const input = @import("native_seat_input.zig");
+    var edges: u32 = 0;
+    if (seat.active and seat.inside and seat.server.*.locker == null and seat.band_buttons and seat.grab.target != null and seat.grab.interactive) {
+        edges = seat.grab.edges;
+    } else if (input.bandTarget(seat)) |target| {
+        if (mapped(target.surface) and c.window_modal(target.surface) == target.surface and grab.acceptsBandResize(target)) edges = target.resize_edges;
+    }
+    const value: u32 = switch (edges) {
+        c.XDG_TOPLEVEL_RESIZE_EDGE_TOP => c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_N_RESIZE,
+        c.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM => c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_S_RESIZE,
+        c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT => c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_W_RESIZE,
+        c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT => c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_E_RESIZE,
+        c.XDG_TOPLEVEL_RESIZE_EDGE_TOP_LEFT => c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NW_RESIZE,
+        c.XDG_TOPLEVEL_RESIZE_EDGE_TOP_RIGHT => c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NE_RESIZE,
+        c.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM_LEFT => c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_SW_RESIZE,
+        c.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM_RIGHT => c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_SE_RESIZE,
+        else => c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT,
+    };
+    c.cursor_compositor_shape(&seat.cursor, value);
+}
+
 pub fn sync(seat: *Seat) void {
+    defer syncResizeCursor(seat);
     const server: *Server = seat.server;
     c.touch_sync(&seat.touch);
     if (server.locker != null) {

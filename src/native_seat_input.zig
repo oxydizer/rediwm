@@ -65,6 +65,7 @@ pub export fn seat_leave(data: ?*anyopaque, pointer: Pointer, _: u32, _: Window)
     seat.panel_hover = false;
     _ = c.desktop_panel_motion(seat.server, 0, 0, false);
     focus.hover(seat, null);
+    focus.syncResizeCursor(seat);
     c.pointer_sync(seat);
     c.desktop_motion(seat.server, 0, 0, false);
     @import("native_band.zig").nestedHoverChanged(seat);
@@ -199,6 +200,20 @@ fn selectPressed(seat: *Seat) ?*Surface {
     return target;
 }
 
+// One authorization path for compositor hover advertising and first press.
+// Actual pointer focus/constraints and shell ownership always win.
+pub fn bandTarget(seat: *Seat) ?grab.band.Hit {
+    if (comptime !@hasDecl(@import("root"), "Host") and !@hasDecl(@import("root"), "seat_band_fixture")) return null;
+    const server: *Server = seat.server;
+    if (!seat.active or !seat.inside or seat.buttons != 0 or seat.hover != null or seat.grab.target != null or
+        seat.touch.emulating or seat.transfer != null or seat.panel_hover or seat.panel_grab or seat.desktop_grab or
+        seat.xdg_menu_target != 0 or seat.xdg_menu_opener_grab or seat.switcher.count != 0 or seat.switcher_pointer_grab or
+        seat.dismiss_grab or seat.protocols.active != null or server.locker != null or c.popup_grab(server) != null) return null;
+    if (focus.hostOf(seat)) |host| if (host.menu_open != null and host.menu_open.?(host.context)) return null;
+    if (server.layer_count != 0 and c.layer_keyboard(server) != null) return null;
+    return grab.band.hit(server, c.wl_fixed_to_double(seat.x), c.wl_fixed_to_double(seat.y));
+}
+
 pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32, code: u32, state: u32) void {
     const seat = from(data);
     const pressed = state == c.WL_POINTER_BUTTON_STATE_PRESSED;
@@ -229,20 +244,18 @@ pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32
         return;
     }
     if (shellButton(seat, code, pressed)) return;
-    if (comptime @hasDecl(@import("root"), "Host") or @hasDecl(@import("root"), "seat_band_fixture")) {
-        const band = grab.band;
-        if (pressed and seat.active and seat.inside and seat.buttons == 0 and seat.hover == null and seat.grab.target == null and seat.xdg_menu_target == 0 and !seat.touch.emulating) {
-            if (band.hit(seat.server, c.wl_fixed_to_double(seat.x), c.wl_fixed_to_double(seat.y))) |target| {
-                seat.band_buttons = true;
-                seat.press_serial = 0;
-                count(seat, true);
-                if (code == 0x110 and focus.mapped(target.surface) and c.window_modal(target.surface) == target.surface) {
-                    grab.beginBand(seat, target);
-                }
-                return;
-            }
+    if (pressed) if (bandTarget(seat)) |target| band_press: {
+        // The invisible reach extends left-button resize only, not a
+        // right/middle-button desktop or client command area.
+        if (target.outer_reach and code != 0x110) break :band_press;
+        seat.band_buttons = true;
+        seat.press_serial = 0;
+        count(seat, true);
+        if (code == 0x110 and focus.mapped(target.surface) and c.window_modal(target.surface) == target.surface) {
+            grab.beginBand(seat, target);
         }
-    }
+        return;
+    };
     const completed_press = seat.menu_press_serial;
     var raise: ?*Surface = null;
     if (pressed) {
@@ -320,7 +333,8 @@ pub export fn seat_test_click(seat: *Seat, time: u32, code: u32) bool {
     const epoch = server.*.capture_epoch;
     seat_button(seat, null, 0, time, code, c.WL_POINTER_BUTTON_STATE_PRESSED);
     if (seat.buttons != 1 or !seat.active or !seat.inside or server.*.locker != null or server.*.capture_suspended or
-        server.*.capture_epoch != epoch or server.*.failed != 0) {
+        server.*.capture_epoch != epoch or server.*.failed != 0)
+    {
         // Lock and reset normally retire the press themselves. If the
         // synchronous dispatch revoked it otherwise, retire without
         // delivering a release to a replacement client or lock surface.

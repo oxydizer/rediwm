@@ -234,9 +234,11 @@ pub fn end(seat: *Seat, cancel: bool) void {
 }
 
 fn fixedLayout(surface: *const Surface) bool {
-    const state = surface.window.ack.state;
-    return surface.maximized or surface.fullscreen or surface.tile != 0 or surface.automatic_box.width != 0 or surface.window.ack.tiled_edges != 0 or
-        state == c.XDG_TOPLEVEL_STATE_MAXIMIZED or state == c.XDG_TOPLEVEL_STATE_FULLSCREEN;
+    if (comptime @hasDecl(@import("root"), "Host")) return !band.floating(surface) else {
+        const state = surface.window.ack.state;
+        return surface.maximized or surface.fullscreen or surface.tile != 0 or surface.automatic_box.width != 0 or surface.window.ack.tiled_edges != 0 or
+            state == c.XDG_TOPLEVEL_STATE_MAXIMIZED or state == c.XDG_TOPLEVEL_STATE_FULLSCREEN;
+    }
 }
 
 pub fn begin(raw: [*c]Surface, binding: [*c]c.struct_wl_resource, event: u32, edges: u32) callconv(.c) void {
@@ -250,6 +252,10 @@ pub fn begin(raw: [*c]Surface, binding: [*c]c.struct_wl_resource, event: u32, ed
     if (box.width < 1 or box.height < 1 or box.width > c.MAX_SIDE or box.height > c.MAX_SIDE) return;
     const pair = if (restore_mode and edges != 0) peerFor(surface, edges) orelse return else null;
     startGrab(seat, surface, box, edges, restore_mode and pair == null, true, pair);
+}
+
+pub fn acceptsBandResize(target: band.Hit) bool {
+    return target.resize_edges != 0 and (!fixedLayout(target.surface) or peerFor(target.surface, target.resize_edges) != null);
 }
 
 pub fn beginBand(seat: *Seat, target: band.Hit) void {

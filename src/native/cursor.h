@@ -20,6 +20,7 @@ struct cursor {
 
 void cursor_bind(struct cursor *cursor, struct wl_registry *registry, uint32_t name);
 void cursor_pointer(struct cursor *cursor, struct wl_pointer *pointer);
+void cursor_compositor_shape(struct cursor *cursor, uint32_t value);
 void cursor_focus(struct cursor *cursor, struct surface *target, uint32_t serial);
 void cursor_set(struct wl_client *, struct wl_resource *, uint32_t, struct wl_resource *, int32_t, int32_t);
 void cursor_finish(struct cursor *cursor);

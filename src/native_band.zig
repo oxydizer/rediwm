@@ -399,35 +399,76 @@ pub fn appliedFrame(s: *Surface) ?AppliedFrame {
     return .{ .box = f.box, .depth = st.depth() };
 }
 
-pub const Hit = struct { surface: *Surface, slot: chrome.Slot, resize_edges: u32 = 0 };
+pub const Hit = struct { surface: *Surface, slot: chrome.Slot, resize_edges: u32 = 0, outer_reach: bool = false };
+
+// The physical Border pixels stay controls. Classic's shared geometry
+// supplies only the reach outside the applied frame, in logical pixels.
+fn resizeFlags(fx: f64, fy: f64, b: Box, st: Style, outside_only: bool) u32 {
+    const edges = @import("resize.zig").detectResizeEdges(fx, fy, b.width, b.height, st.depth(), st.depth(), st.depth(), outside_only) orelse return 0;
+    return (if (edges.left) @as(u32, c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT) else 0) |
+        (if (edges.right) @as(u32, c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT) else 0) |
+        (if (edges.top) @as(u32, c.XDG_TOPLEVEL_RESIZE_EDGE_TOP) else 0) |
+        (if (edges.bottom) @as(u32, c.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM) else 0);
+}
+
+pub fn floating(s: *const Surface) bool {
+    const state = s.window.ack.state;
+    return !s.maximized and !s.fullscreen and s.tile == 0 and s.automatic_box.width == 0 and s.window.ack.tiled_edges == 0 and
+        state != c.XDG_TOPLEVEL_STATE_MAXIMIZED and state != c.XDG_TOPLEVEL_STATE_FULLSCREEN;
+}
+
 pub fn hit(server: *c.struct_server, x: f64, y: f64) ?Hit {
+    return pick(server, x, y, false) orelse pick(server, x, y, true);
+}
+
+fn pick(server: *c.struct_server, x: f64, y: f64, outer: bool) ?Hit {
     if ((!installed and !fixture) or server.locker != null or !c.output_contains(server, x, y)) return null;
     var link: *c.struct_wl_list = server.stack.prev;
     while (link != &server.stack) : (link = link.prev) {
         const v: *View = @fieldParentPtr("link", link);
-        if (v.outputs == 0 or v == @as(?*View, server.osd_view) or v == @as(?*View, server.tooltip_view) or preview.owns(server, v) or !c.rediwm_snap_contains(v.box, x, y)) continue;
-        if (v.surface != null) return null;
-        const tree = v.buffer.*.node.parent orelse return null;
-        const item: *c.struct_rediwm_attachment = c.rediwm_attachment_find(&tree.*.node.attachments, tree.*.node.data, &attachment_type) orelse return null;
+        if (v.outputs == 0 or v == @as(?*View, server.osd_view) or v == @as(?*View, server.tooltip_view) or preview.owns(server, v)) continue;
+        const painted = c.rediwm_snap_contains(v.box, x, y);
+        if (!painted and !outer) continue;
+        if (v.surface != null) {
+            if (painted) return null;
+            continue;
+        }
+        const tree = v.buffer.*.node.parent orelse {
+            if (painted) return null;
+            continue;
+        };
+        const item: *c.struct_rediwm_attachment = c.rediwm_attachment_find(&tree.*.node.attachments, tree.*.node.data, &attachment_type) orelse {
+            if (painted) return null;
+            continue;
+        };
         const f: *Frame = @fieldParentPtr("attachment", item);
         for (&f.sides) |*side| {
             if (side == v) break;
-        } else return null;
+        } else {
+            if (painted) return null;
+            continue;
+        }
         const s: *Surface = @ptrCast(@alignCast(tree.*.node.data.?));
-        if (s.root != s or s.minimized or s.map_id != f.map_id or f.cached == null or !std.meta.eql(f.cached, style(s)) or !@import("native_workspace.zig").visible(s)) return null;
+        if (s.root != s or s.minimized or s.map_id != f.map_id or f.cached == null or !std.meta.eql(f.cached, style(s)) or !@import("native_workspace.zig").visible(s)) {
+            if (painted) return null;
+            continue;
+        }
         const b = f.box;
         const fx = x - @as(f64, @floatFromInt(b.x));
         const fy = y - @as(f64, @floatFromInt(b.y));
         const st = f.cached.?;
+        if (!painted) {
+            // Do not acquire a lower client underneath invisible reach.
+            // The seat also requires an empty client hit, including input
+            // regions/subsurfaces, before either cursor or press wins.
+            if (st.band == 0 or !floating(s) or appliedFrame(s) == null) continue;
+            const flags = resizeFlags(fx, fy, b, st, true);
+            if (flags != 0) return .{ .surface = s, .slot = .center, .resize_edges = flags, .outer_reach = true };
+            continue;
+        }
         const slot = chrome.bandSlotAt(b.width, b.height, st.depth(), fx, fy) orelse return null;
         if (st.band == 0) {
-            // Buttons mode has an ordinary resize rim, never a band command.
-            // The client encompasses its own CSD titlebar and controls.
-            const edges = @import("resize.zig").detectResizeEdges(fx, fy, b.width, b.height, st.depth(), st.depth(), st.depth(), false) orelse return null;
-            const flags: u32 = (if (edges.left) @as(u32, c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT) else 0) |
-                (if (edges.right) @as(u32, c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT) else 0) |
-                (if (edges.top) @as(u32, c.XDG_TOPLEVEL_RESIZE_EDGE_TOP) else 0) |
-                (if (edges.bottom) @as(u32, c.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM) else 0);
+            const flags = resizeFlags(fx, fy, b, st, false);
             if (flags == 0) return null;
             return .{ .surface = s, .slot = slot, .resize_edges = flags };
         }
@@ -450,7 +491,7 @@ fn hoveredTarget(server: *c.struct_server) ?Hit {
         seat.transfer != null or seat.xdg_menu_target != 0 or seat.xdg_menu_opener_grab or seat.switcher.count != 0 or
         seat.switcher_pointer_grab or seat.touch.emulating or seat.protocols.active != null or c.popup_grab(server) != null) return null;
     const result = hit(server, c.wl_fixed_to_double(seat.x), c.wl_fixed_to_double(seat.y)) orelse return null;
-    if (c.window_modal(result.surface) != result.surface) return null;
+    if (c.window_modal(result.surface) != result.surface or (result.outer_reach and seat.hover != null)) return null;
     return result;
 }
 
@@ -499,7 +540,7 @@ pub fn refreshHighlights(server: *c.struct_server) void {
     while (it.next()) |s| {
         const f = Frame.find(s) orelse continue;
         const st = f.cached orelse continue;
-        f.hovered = if (st.band > 0 and target != null and target.?.surface == s) target.?.slot else null;
+        f.hovered = if (st.band > 0 and target != null and target.?.surface == s and target.?.resize_edges == 0) target.?.slot else null;
         f.glow = glowFor(s, f, st, target);
         const state = highlights(s, f);
         for (&f.sides, 0..) |*v, i| {
@@ -528,7 +569,7 @@ pub fn hoverNeedsFrame(server: *c.struct_server) bool {
     while (it.next()) |s| {
         const f = Frame.find(s) orelse continue;
         const st = f.cached orelse continue;
-        const next = if (st.band > 0 and target != null and target.?.surface == s) target.?.slot else null;
+        const next = if (st.band > 0 and target != null and target.?.surface == s and target.?.resize_edges == 0) target.?.slot else null;
         if (next != f.hovered or !std.meta.eql(glowFor(s, f, st, target), f.glow)) return true;
     }
     return false;
