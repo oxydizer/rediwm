@@ -307,7 +307,7 @@ def check_displays(clint, ui, displays):
     assert (clint.output("NATIVE-2")["x"], clint.output("NATIVE-2")["y"]) == (0, 800), clint.output("NATIVE-2")
 
 
-def check_display_switch(clint, ui):
+def check_display_switch(clint, ui, monitor):
     """Off and on in Settings, which stays on the page of that display."""
     enabled = lambda: (clint.output("NATIVE-1")["enabled"], clint.output("NATIVE-2")["enabled"])
     toggle = lambda: ui.widget("display_enabled", "toggle")
@@ -323,6 +323,21 @@ def check_display_switch(clint, ui):
     wait(lambda: ui.settled() and ui.chosen("monitor") == "NATIVE-2", "second display again")
     ui.click("display_enabled")
     wait(lambda: enabled() == (True, True) and clint.saved_output("NATIVE-2").get("enabled") is not False, "on again")
+    # Unplugged just before the click: it must not reach the one that is left.
+    point = ui.point("display_enabled")
+    monitor.sendall(b"1")
+    ui.inject("p", *point)
+    ui.inject("b", LEFT, 1)
+    ui.inject("b", LEFT, 0)
+    wait(lambda: len(clint.state()["outputs"]) == 1 and ui.settled(), "unplugged")
+    time.sleep(.3)
+    assert clint.output("NATIVE-1")["enabled"] and clint.saved_output("NATIVE-1").get("enabled") is not False
+    monitor.sendall(b"2")
+    wait(lambda: len(clint.state()["outputs"]) == 2, "plugged in again")
+    # The click may have been in time for the one it was meant for.
+    if not clint.output("NATIVE-2")["enabled"]:
+        assert clint.ask({"output": {"output": "NATIVE-2", "enabled": True}}) is None
+    wait(ui.settled, "both displays")
     ui.choose("monitor", "NATIVE-1")
     wait(lambda: ui.settled() and ui.chosen("monitor") == "NATIVE-1", "first display")
 
@@ -863,7 +878,7 @@ def check_idle(server, displays):
     raise AssertionError(f"never idle; (flips, wakeups) per 3 s: {seen}")
 
 
-def check(root, env, binary, server, control, storage, source, commands, launch, locker):
+def check(root, env, binary, server, control, storage, source, commands, launch, locker, monitor):
     displays = Displays(control)
     displays.start()
     path = Path(env["XDG_RUNTIME_DIR"]) / "rediwm-native-kms.sock"
@@ -876,7 +891,7 @@ def check(root, env, binary, server, control, storage, source, commands, launch,
     ui = Settings(path, source, launch, [binary.parent / "rediwm-settings", "--page", "displays"], env)
     check_displays(clint, ui, displays)
     check_output_requests(clint, displays)
-    check_display_switch(clint, ui)
+    check_display_switch(clint, ui, monitor)
     check_save_failure(clint, displays)
     record = check_pointers(clint, ui)
     check_pointer_requests(clint, ui, record)

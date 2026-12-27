@@ -74,10 +74,13 @@ pub fn applyPending(cc: *ControlCenter) void {
             return;
         }
         if (display_section.pendingEnabled(&cc.display)) |enabled| {
-            const output = cc.selectedDisplayOutput();
-            // Stay on its page: it may be the one that this window was on.
-            cc.selectDisplayOutput(output.name);
-            cc.applyOutputPatch(output, .{ .enabled = enabled });
+            // The one that the switch was drawn for. Unplugged meanwhile, it
+            // must not turn off another one.
+            if (cc.server.findOutput(cc.display.enabled_name)) |output| {
+                // Stay on its page: it may be the one that this window was on.
+                cc.selectDisplayOutput(output.name);
+                cc.applyOutputPatch(output, .{ .enabled = enabled });
+            }
             cc.relayout();
             cc.requestRepaint();
             return;
