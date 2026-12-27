@@ -7,6 +7,8 @@ const Fence = @import("capture/prompt_fence.zig");
 
 const Fixture = struct {
     gate: Fence = .{},
+    source: []const u32 = &sentinel,
+    side: u32 = 2,
     calls: usize = 0,
     expected_png: []const u8,
     expected_data: []const u8,
@@ -40,9 +42,9 @@ const Fixture = struct {
         errdefer a.free(output);
         const mode = try a.dupe(u8, "output");
         errdefer a.free(mode);
-        const pixels = try a.dupe(u32, &sentinel);
+        const pixels = try a.dupe(u32, self.source);
         errdefer a.free(pixels);
-        try pool.enqueue(.{ .job_id = id, .client_id = client, .width = 2, .height = 2, .output_name = output, .capture_mode = mode, .frame_seq = id, .path = null, .pixels = pixels });
+        try pool.enqueue(.{ .job_id = id, .client_id = client, .width = self.side, .height = self.side, .output_name = output, .capture_mode = mode, .frame_seq = id, .path = null, .pixels = pixels });
     }
 
     fn drain(self: *@This(), loop: *wl.EventLoop, count: usize) !void {
@@ -62,6 +64,8 @@ test "classic prompt fences real pending picker and IPC PNG deliveries" {
     const encoder = std.base64.standard.Encoder;
     const data = try t.allocator.alloc(u8, encoder.calcSize(png.len));
     defer t.allocator.free(data);
+    Fixture.delivered = 0;
+    Fixture.refused = 0;
     var fixture: Fixture = .{ .expected_png = png, .expected_data = encoder.encode(data, png) };
     const pool = try worker.WorkerPool.initWithContext(t.allocator, loop, &fixture, Fixture.complete);
     defer pool.deinit();
@@ -90,5 +94,36 @@ test "classic prompt fences real pending picker and IPC PNG deliveries" {
     try fixture.drain(loop, 6);
     try t.expectEqual(3, Fixture.delivered);
     try t.expectEqual(6, fixture.matched);
+    try t.expectEqual(0, pool.outstanding);
+}
+
+test "classic prompt masks render while screenshot workers receive only clean pixels" {
+    const raster = @import("secret_service/prompt_raster_fixture.zig");
+    var pixels: raster.Pixels = @splat(raster.clean);
+    const png = try @import("screenshot/encode.zig").encodePng(t.allocator, raster.side, raster.side, &pixels, raster.side);
+    defer t.allocator.free(png);
+    const loop = try wl.EventLoop.create();
+    defer loop.destroy();
+    Fixture.delivered = 0;
+    Fixture.refused = 0;
+    var fixture: Fixture = .{ .source = &pixels, .side = raster.side, .expected_png = png, .expected_data = "" };
+    const pool = try worker.WorkerPool.initWithContext(t.allocator, loop, &fixture, Fixture.complete);
+    defer pool.deinit();
+    try fixture.enqueue(pool, 1, null);
+    try fixture.drain(loop, 1);
+    try t.expect(fixture.gate.close());
+    raster.draw(@import("ui/sdf.zig"), &pixels, true);
+    try t.expect(raster.matches(&pixels, true));
+    try t.expectError(error.AuthenticationActive, fixture.enqueue(pool, 2, null));
+    try t.expectError(error.AuthenticationActive, fixture.enqueue(pool, 2, 7));
+    try t.expect(!raster.matches(&pixels, false));
+    raster.draw(@import("ui/sdf.zig"), &pixels, false);
+    if (!raster.matches(&pixels, false)) return error.ResidualPromptPixels;
+    // Offline only. No presentation is inferred from this CPU raster.
+    fixture.gate.blocked = false;
+    try fixture.enqueue(pool, 2, null);
+    try fixture.drain(loop, 2);
+    try t.expectEqual(2, fixture.matched);
+    try t.expectEqual(2, Fixture.delivered);
     try t.expectEqual(0, pool.outstanding);
 }
