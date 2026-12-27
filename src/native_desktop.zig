@@ -781,6 +781,7 @@ pub fn main(init: std.process.Init) u8 {
         .window_rules = Host.windowRules,
         .shortcut = Host.shortcut,
         .switcher_modifiers = keyboard_input.switcherModifiers,
+        .move_modifier = keyboard_input.moveModifier,
         .switcher_paint = @import("taskbar/native_switcher_paint.zig").paint,
         .shell_shortcut = Host.shellShortcut,
         .super_tap = keyboard_input.superTap,

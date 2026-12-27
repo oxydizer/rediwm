@@ -4,6 +4,7 @@ pub const layout = @import("layout.zig");
 pub const measure = @import("measure.zig");
 pub const arrange = @import("arrange.zig");
 pub const paint = @import("paint.zig");
+pub const decoration_policy = @import("decoration_policy.zig");
 pub const window_chrome = @import("window_chrome.zig");
 pub const control_band_ink = @import("control_band_ink.zig");
 pub const control_band_raster = @import("control_band_raster.zig");

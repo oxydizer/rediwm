@@ -891,3 +891,37 @@ test "native notification center larger text keeps the action and dismissal geom
     try clickTest(&popup, .notification_action, @as(u64, id) << 32);
     try t.expectEqual(@as(usize, 0), m.liveActions(id).len);
 }
+
+test "native default icon and named action retain packed hit identities and dispatch" {
+    const t = std.testing;
+    var m: Manager = .{ .allocator = t.allocator };
+    defer m.deinit();
+    const actions = [_]@import("../notifications/toast.zig").ActionPair{
+        .{ .key = "default", .label = "Activate" },
+        .{ .key = "archive", .label = "Archive" },
+    };
+    const id = try m.postNotification("Fixture", 0, "", "Update", "Synthetic", &actions, 1, false, false, -1, "fixture", null);
+    var popup: Popup = .{ .manager = &m, .enabled = true };
+    const work: Box = .{ .width = 900, .height = 650 };
+    const anchor: Box = .{ .x = 850, .y = 650, .width = 40, .height = 40 };
+    popup.show();
+    try renderForTest(&popup, work, anchor);
+    const default_id = @as(u64, id) << 32;
+    try pointAt(&popup, .notification_action, default_id);
+    const default_hit = popup.hitAt().?;
+    try pointAt(&popup, .notification_action, default_id | 1);
+    const named_hit = popup.hitAt().?;
+    try t.expectEqual(default_hit.box.w, named_hit.box.w);
+    try t.expectEqual(@as(f32, 34), default_hit.box.h);
+    try t.expectEqual(default_id, default_hit.id);
+    try t.expectEqual(default_id | 1, named_hit.id);
+    try t.expectEqualStrings("default", m.liveActions(id)[0].key);
+    try t.expectEqualStrings("archive", m.liveActions(id)[1].key);
+    // A keyboard activation of the symbol invokes its actual default key.
+    const before_hint = popup.hit_count;
+    popup.focus = default_hit;
+    try renderForTest(&popup, work, anchor);
+    try t.expectEqual(before_hint, popup.hit_count); // label hint is paint-only
+    try t.expect(popup.key(@import("c_gfx").XKB_KEY_Return, false));
+    try t.expectEqual(@as(usize, 0), m.liveActions(id).len);
+}

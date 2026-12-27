@@ -25,7 +25,7 @@ const a = std.heap.c_allocator;
 
 // The fallback client-side header owns the menu and window controls.
 
-const DecorationMode = enum { unknown, client_side, server_side };
+const DecorationMode = @import("ui").decoration_policy.Mode;
 
 pub const Client = struct {
     display: *wl.Display,
@@ -51,6 +51,13 @@ pub const Client = struct {
     pointer_y: f64 = 0,
     cursor: ClientCursor = .{},
     tabs: ClientTabs = .{},
+    header_tabs: @import("ui").tab_strip = .{},
+    header_painted: ?@import("ui").tab_strip.Painted = null,
+    header_wanted: bool = false,
+    /// Geometry of the last committed surface, not a pending configure.
+    painted_geometry: ?struct { w: i32, h: i32, tbh: i32, strip_in_titlebar: bool } = null,
+    header_primary: @import("ui").decoration_policy.Primary = .{},
+    content_primary: bool = false,
     inside: bool = false,
     configured: bool = false,
     maximized: bool = false,

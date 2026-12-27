@@ -467,10 +467,12 @@ pub fn renderTitlebar(self: *Client, cr: *c.cairo_t, w: i32, h: i32) void {
     c.cairo_line_to(cr, w_f, h_f - 0.5);
     c.cairo_stroke(cr);
 
-    const title = std.mem.span(self.app.getTitle());
-    shell_ui.setSource(cr, ui_theme.global.window_fg);
-    const text_width = app_mod.measureText(cr, title, 12, true);
-    app_mod.drawText(cr, title, (w_f - text_width) / 2.0, h_f / 2.0 + 4, 12, true);
+    if (!@import("client_tabs.zig").paintLocal(self, cr)) {
+        const title = std.mem.span(self.app.getTitle());
+        shell_ui.setSource(cr, ui_theme.global.window_fg);
+        const text_width = app_mod.measureText(cr, title, 12, true);
+        app_mod.drawText(cr, title, (w_f - text_width) / 2.0, h_f / 2.0 + 4, 12, true);
+    }
 
     const close_w: f64 = @min(h_f, 32);
     const hovered = self.inside and self.pointer_y < h_f and self.pointer_x >= w_f - close_w;

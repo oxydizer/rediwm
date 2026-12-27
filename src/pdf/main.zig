@@ -30,7 +30,7 @@ const a = std.heap.c_allocator;
 
 pub const CSD_TITLEBAR_H: i32 = 32;
 
-const DecorationMode = enum { unknown, client_side, server_side };
+const DecorationMode = @import("ui").decoration_policy.Mode;
 
 pub const Client = struct {
     display: *wl.Display,

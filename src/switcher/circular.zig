@@ -21,7 +21,7 @@ const i18n = @import("i18n");
 const gpa = @import("../main.zig").gpa;
 pub const layout = @import("layout.zig");
 const tau = 2 * std.math.pi;
-const page_size = 8;
+const page_size = layout.page_size;
 
 const Group = struct { first: usize, front: usize, count: usize = 0, members: std.ArrayList(usize) = .empty };
 pub const State = struct {
@@ -81,7 +81,7 @@ pub fn open(self: *Switcher, server: *Server) !void {
         // Darkness and opacity come from the window chrome, not a switcher-local
         // setting, so the disc matches whatever chrome look the user picked.
         const chrome = theme.global.window_bg;
-        renderer.fillRect(4, 4, diameter - 8, diameter - 8, .{ .color = .{ chrome[0], chrome[1], chrome[2], 1 }, .radius = diameter / 2, .border_width = 1, .border_color = theme.global.switcher_border });
+        renderer.fillRect(4, 4, diameter - 8, diameter - 8, .{ .color = .{ chrome[0], chrome[1], chrome[2], 1 }, .radius = diameter / 2, .border_width = 1, .border_color = theme.global.switcherColors().border });
         self.background = try self.makeNode(&panel.base, self.width, self.width);
     }
     var iterator = server.world.toplevels.iterator(.forward);
@@ -91,12 +91,12 @@ pub fn open(self: *Switcher, server: *Server) !void {
         const group_index = try groupFor(self, server, window.appId(), index);
         const group = &self.circle.groups.items[group_index];
         const tree = try self.tree.?.createSceneTree();
-        const fill = try col.createRect(tree, 1, 1, col.Straight.fromRgba(theme.global.switcher_item_bg).premultiply());
+        const fill = try col.createRect(tree, 1, 1, col.Straight.fromRgba(theme.global.switcherColors().item_bg).premultiply());
         const icon_image = try PanelBuffer.create(40, 40, self.scale);
         defer icon_image.base.drop();
         renderer = ui.paint.Renderer.init(icon_image.pixels, icon_image.width, icon_image.height, self.scale);
-        renderer.fillRect(0, 0, 40, 40, .{ .color = theme.global.switcher_icon_bg, .radius = theme.global.switcher_icon_radius });
-        renderer.drawIcon(5, 5, 30, 30, .{ .id = .generic, .color = theme.global.switcher_fg });
+        renderer.fillRect(0, 0, 40, 40, .{ .color = theme.global.switcherColors().icon_bg, .radius = theme.global.switcher_icon_radius });
+        renderer.drawIcon(5, 5, 30, 30, .{ .id = .generic, .color = theme.global.switcherColors().fg });
         const icon = try self.makeNode(&icon_image.base, 40, 40);
         // Only the hub presents an icon. Keep this node as the shared icon
         // loader's storage while the sector itself shows uninterrupted content.
@@ -146,13 +146,6 @@ pub fn beginClose(self: *Switcher, now: i64) void {
     self.circle.closing = true;
     self.circle.appear.retargetTo(now, 0, ui.anim.curveFor(.switcher_close));
     self.hovered = null;
-}
-
-/// 0 while the hub is still fading in (or has already faded past, on close)
-/// and windows have not started growing; 1 once they should be fully grown.
-/// The 0.15 head start is the "hub appears first" beat the cards wait out.
-fn cardGrowth(appear: f64) f64 {
-    return std.math.clamp((appear - 0.15) / 0.85, 0, 1);
 }
 
 /// The hub, its icon, the badge and the backdrop disc fade in over the first
@@ -260,36 +253,23 @@ fn stackDepth(self: *const Switcher, card: *const Switcher.Card) usize {
 /// group's stack (`depth`'s raise-to-top order in `select`), since a deeper
 /// member's sector mostly sits behind the one in front of it.
 pub fn hit(self: *Switcher, now: i64, lx: f64, ly: f64) ?usize {
-    const slots = @min(page_size, self.circle.groups.items.len - self.circle.page * page_size);
-    if (slots == 0) return null;
-    const arc = layout.span(slots);
-    const rotation: f64 = self.scroll.value(now);
-    const selected_group = self.cards.items[self.selected].group;
-    const expand: f64 = @floatCast(self.circle.expand.value(now));
-    const growth = cardGrowth(self.circle.appear.value(now));
-    var best: ?usize = null;
-    var best_depth: f64 = std.math.inf(f64);
-    for (self.cards.items, 0..) |*card, i| {
-        const depth: f64 = card.stack.value(now);
-        if (card.group / page_size != self.circle.page or depth >= 3 or depth >= best_depth) continue;
-        const angle = @as(f64, @floatFromInt(card.group % page_size)) * tau / @as(f64, @floatFromInt(slots)) - rotation;
-        const progress = if (card.group == selected_group) expand else 0;
-        const sector = layout.makeSector(self.width, angle, arc, depth, progress, growth);
-        if (inSector(sector, lx, ly)) {
-            best = i;
-            best_depth = depth;
-        }
-    }
-    return best;
+    const frame = sampleFrame(self, now, self.circle.appear.value(now)) orelse return null;
+    var best: layout.Hit = .{};
+    for (self.cards.items, 0..) |*card, i| best.consider(frame, card.group, card.stack.value(now), i, lx, ly);
+    return best.index;
 }
 
-fn inSector(sector: layout.Sector, lx: f64, ly: f64) bool {
-    const dx = lx - @as(f64, @floatFromInt(sector.x)) - sector.arc.center[0];
-    const dy = ly - @as(f64, @floatFromInt(sector.y)) - sector.arc.center[1];
-    const radius = @sqrt(dx * dx + dy * dy);
-    if (radius < sector.arc.radii[0] or radius > sector.arc.radii[1] or radius == 0) return false;
-    const dot = (dx / radius) * sector.arc.axis[0] + (dy / radius) * sector.arc.axis[1];
-    return dot >= sector.arc.half_angle[0] - 1e-9;
+fn sampleFrame(self: *const Switcher, now: i64, appear: f64) ?layout.Frame {
+    if (self.selected >= self.cards.items.len) return null;
+    return layout.Frame.init(
+        self.width,
+        self.circle.groups.items.len,
+        self.circle.page,
+        self.cards.items[self.selected].group,
+        self.scroll.value(now),
+        self.circle.expand.value(now),
+        appear,
+    );
 }
 
 pub fn tick(self: *Switcher, output: *Output, now: i64) bool {
@@ -303,14 +283,9 @@ pub fn tick(self: *Switcher, output: *Output, now: i64) bool {
     const box = output.usableBox();
     self.tree.?.node.setPosition(box.x + @divTrunc(box.width - self.width, 2), box.y + @divTrunc(box.height - self.width, 2));
     const appear: f64 = self.circle.appear.value(now);
-    const growth = cardGrowth(appear);
+    const frame = sampleFrame(self, now, appear) orelse return false;
     const fade = hubFade(appear);
     if (self.background) |background| background.setOpacity(theme.global.window_bg[3] * fade);
-    const slots = @min(page_size, self.circle.groups.items.len - self.circle.page * page_size);
-    const arc = layout.span(slots);
-    const rotation: f64 = self.scroll.value(now);
-    const selected_group = self.cards.items[self.selected].group;
-    const expand: f64 = @floatCast(self.circle.expand.value(now));
     var stack_settled = true;
     var hover_settled = true;
     for (self.cards.items, 0..) |*card, i| {
@@ -320,13 +295,11 @@ pub fn tick(self: *Switcher, output: *Output, now: i64) bool {
         hover_settled = hover_settled and card.hover.settled(now);
         const depth: f64 = card.stack.value(now);
         stack_settled = stack_settled and card.stack.settled(now);
-        const visible = card.group / page_size == self.circle.page and depth < 3;
-        card.tree.?.node.setEnabled(visible);
-        if (!visible) continue;
-        const angle = @as(f64, @floatFromInt(card.group % page_size)) * tau / @as(f64, @floatFromInt(slots)) - rotation;
-        const progress = if (card.group == selected_group) expand else 0;
-        const sector = layout.makeSector(self.width, angle, arc, depth, progress, growth);
-        placeCard(self, card, sector, depth, progress, hover);
+        const placement = frame.place(card.group, depth);
+        card.tree.?.node.setEnabled(placement != null);
+        const at = placement orelse continue;
+        const sector = at.sector;
+        placeCard(self, card, sector, at.depth, at.progress, hover);
         if (card.id == self.cards.items[self.selected].id) {
             self.refreshIcon(card);
             updateBadge(self, card, sector) catch |err| std.log.warn("circular switcher badge: {}", .{err});
@@ -351,7 +324,7 @@ fn placeCard(self: *Switcher, card: *Switcher.Card, sector: layout.Sector, depth
     // selected sector's own border makes, so both share its color.
     const intensity: f32 = if (selected) 1 else hover;
     var color: [4]f32 = undefined;
-    for (&color, theme.global.switcher_item_border, theme.global.switcher_selected_border) |*channel, base, accent| {
+    for (&color, theme.global.switcherColors().item_border, theme.global.switcherColors().selected_border) |*channel, base, accent| {
         channel.* = base + (accent - base) * intensity;
     }
     const tree = card.tree.?;
@@ -417,7 +390,7 @@ fn updateBadge(self: *Switcher, card: *Switcher.Card, sector: layout.Sector) !vo
         const image = try PanelBuffer.create(px, px, self.scale);
         defer image.base.drop();
         var renderer = ui.paint.Renderer.init(image.pixels, image.width, image.height, self.scale);
-        renderer.fillRect(0, 0, diameter, diameter, .{ .color = theme.global.switcher_selected_border, .radius = diameter / 2, .border_width = 1, .border_color = theme.global.switcher_item_bg });
+        renderer.fillRect(0, 0, diameter, diameter, .{ .color = theme.global.switcherColors().selected_border, .radius = diameter / 2, .border_width = 1, .border_color = theme.global.switcherColors().item_bg });
         var badge_buf: [8]u8 = undefined;
         const badge_text = std.fmt.bufPrint(&badge_buf, "{d}", .{group.count}) catch "";
         const font_size = 11 * 1.3 * factor;
@@ -462,24 +435,24 @@ fn paintHub(self: *Switcher, server: *Server) !void {
         const image = try PanelBuffer.create(size, size, self.scale);
         defer image.base.drop();
         var renderer = ui.paint.Renderer.init(image.pixels, image.width, image.height, self.scale);
-        renderer.fillRect(0, 0, diameter, diameter, .{ .color = theme.global.switcher_item_bg, .radius = diameter / 2, .border_width = 1, .border_color = theme.global.switcher_border });
-        centered(&renderer, diameter, diameter / 2 - 22 * factor, window.title(), theme.global.switcher_title_size * text_scale, theme.global.switcher_fg);
+        renderer.fillRect(0, 0, diameter, diameter, .{ .color = theme.global.switcherColors().item_bg, .radius = diameter / 2, .border_width = 1, .border_color = theme.global.switcherColors().border });
+        centered(&renderer, diameter, diameter / 2 - 22 * factor, window.title(), theme.global.switcher_title_size * text_scale, theme.global.switcherColors().fg);
         var workspace_buf: [128]u8 = undefined;
         const workspace = if (server.world.workspaces.active)
             i18n.fmt(&workspace_buf, i18n.tr("Workspace {n}"), .{ .n = window.workspace_id }) catch ""
         else
             i18n.tr("Window");
-        centered(&renderer, diameter, diameter / 2 + 2 * factor, workspace, theme.global.switcher_app_size * text_scale, theme.global.switcher_dim);
+        centered(&renderer, diameter, diameter / 2 + 2 * factor, workspace, theme.global.switcher_app_size * text_scale, theme.global.switcherColors().dim);
         var count_buf: [64]u8 = undefined;
         const count = std.fmt.bufPrint(&count_buf, "{d} / {d}", .{ card.member + 1, group.count }) catch "";
-        centered(&renderer, diameter, diameter / 2 + 24 * factor, count, theme.global.switcher_app_size * text_scale, theme.global.switcher_fg);
+        centered(&renderer, diameter, diameter / 2 + 24 * factor, count, theme.global.switcher_app_size * text_scale, theme.global.switcherColors().fg);
         if (self.circle.groups.items.len > page_size) {
             const pages = (self.circle.groups.items.len + page_size - 1) / page_size;
             const shown = @min(5, pages);
             const first = @min(self.circle.page -| 2, pages - shown);
             for (0..shown) |i| {
                 const dot_x = diameter / 2 + (@as(f32, @floatFromInt(i)) - @as(f32, @floatFromInt(shown - 1)) / 2) * 10 - 2;
-                renderer.fillRect(dot_x, diameter / 2 + 52 * factor, 4, 4, .{ .radius = 2, .color = if (first + i == self.circle.page) theme.global.switcher_selected_border else theme.global.switcher_dim });
+                renderer.fillRect(dot_x, diameter / 2 + 52 * factor, 4, 4, .{ .radius = 2, .color = if (first + i == self.circle.page) theme.global.switcherColors().selected_border else theme.global.switcherColors().dim });
             }
         }
         self.circle.hub.?.setBuffer(&image.base);
@@ -533,7 +506,7 @@ fn updateArrow(self: *Switcher, now: i64) void {
     const off = (@as(f32, @floatFromInt(canvas)) - arrow_size) / 2;
     renderer.drawIcon(off, off, arrow_size, arrow_size, .{
         .id = .caret_up,
-        .color = theme.global.switcher_selected_border,
+        .color = theme.global.switcherColors().selected_border,
         .rotation = self.circle.arrow_angle.value(now),
     });
     self.circle.hub_arrow.?.setBuffer(&image.base);

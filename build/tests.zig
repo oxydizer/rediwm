@@ -807,7 +807,8 @@ pub fn addZig(ctx: Context, session: Session, backend: @import("context.zig").Co
     test_step.dependOn(&run_clock_tests.step);
     b.step("test-clock", "Test world clocks, alarms, timer and stopwatch").dependOn(&run_clock_tests.step);
     const editor_tests = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("src/editor_tests.zig"), .target = target, .optimize = optimize, .link_libc = true }) });
-    inline for (.{ "pangocairo", "xkbcommon" }) |lib| editor_tests.root_module.linkSystemLibrary(lib, .{});
+    editor_tests.root_module.addImport("wayland", wayland);
+    inline for (.{ "pangocairo", "xkbcommon", "wayland-client" }) |lib| editor_tests.root_module.linkSystemLibrary(lib, .{});
     const run_editor_tests = b.addSystemCommand(&.{"env"});
     run_editor_tests.addArtifactArg(editor_tests);
     test_step.dependOn(&run_editor_tests.step);

@@ -40,7 +40,7 @@ pub const Offer = struct {
 // zxdg-decoration, e.g. GNOME/Mutter. See plan-file-manager.md section 1.
 pub const CSD_TITLEBAR_H: i32 = 32;
 
-pub const DecorationMode = enum { unknown, client_side, server_side };
+pub const DecorationMode = @import("ui").decoration_policy.Mode;
 
 pub const ClipboardSource = struct {
     client: *Client,

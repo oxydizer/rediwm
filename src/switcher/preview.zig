@@ -5,6 +5,7 @@ const std = @import("std");
 const sn = @import("../node.zig");
 const wlr = @import("wlroots");
 const gpa = @import("../main.zig").gpa;
+const geometry = @import("preview_geometry.zig");
 
 extern fn rediwm_switcher_preview_set_surface(preview: *sn.Buffer, surface: ?*wlr.Surface) bool;
 
@@ -143,26 +144,19 @@ pub const Stack = struct {
 pub const Placement = struct { left: i32, top: i32, right: i32, bottom: i32, crop: wlr.FBox };
 
 pub fn placement(stack: *const Stack, layer: Layer, pw: i32, ph: i32) ?Placement {
-    if (stack.width <= 0 or stack.height <= 0 or layer.width <= 0 or layer.height <= 0) return null;
-    const fx = @as(f64, @floatFromInt(pw)) / @as(f64, @floatFromInt(stack.width));
-    const fy = @as(f64, @floatFromInt(ph)) / @as(f64, @floatFromInt(stack.height));
-    const x1 = @max(layer.x, 0);
-    const y1 = @max(layer.y, 0);
-    const x2 = @min(layer.x + layer.width, stack.width);
-    const y2 = @min(layer.y + layer.height, stack.height);
-    const left: i32 = @intFromFloat(@round(@as(f64, @floatFromInt(x1)) * fx));
-    const top: i32 = @intFromFloat(@round(@as(f64, @floatFromInt(y1)) * fy));
-    const right: i32 = @intFromFloat(@round(@as(f64, @floatFromInt(x2)) * fx));
-    const bottom: i32 = @intFromFloat(@round(@as(f64, @floatFromInt(y2)) * fy));
-    if (right <= left or bottom <= top) return null;
-    const w: f64 = @floatFromInt(layer.width);
-    const h: f64 = @floatFromInt(layer.height);
-    return .{ .left = left, .top = top, .right = right, .bottom = bottom, .crop = .{
-        .x = layer.source.x + layer.source.width * @as(f64, @floatFromInt(x1 - layer.x)) / w,
-        .y = layer.source.y + layer.source.height * @as(f64, @floatFromInt(y1 - layer.y)) / h,
-        .width = layer.source.width * @as(f64, @floatFromInt(x2 - x1)) / w,
-        .height = layer.source.height * @as(f64, @floatFromInt(y2 - y1)) / h,
-    } };
+    const at = geometry.placement(.{ .width = stack.width, .height = stack.height }, .{
+        .x = layer.x,
+        .y = layer.y,
+        .width = layer.width,
+        .height = layer.height,
+    }, .{ .x = layer.source.x, .y = layer.source.y, .width = layer.source.width, .height = layer.source.height }, .{ .width = pw, .height = ph }) orelse return null;
+    return .{
+        .left = at.left,
+        .top = at.top,
+        .right = at.right,
+        .bottom = at.bottom,
+        .crop = .{ .x = at.crop.x, .y = at.crop.y, .width = at.crop.width, .height = at.crop.height },
+    };
 }
 
 /// What `window` shows now: its surfaces, which the nodes then follow by

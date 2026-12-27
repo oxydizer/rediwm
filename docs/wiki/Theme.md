@@ -350,6 +350,7 @@ start_button_indicator = "rgba(255,255,255,0.5)"  battery_bg = "rgba(5,10,10,0.2
 battery_full = "rgba(32,226,157,1)"  battery_low = "rgba(250,204,65,1)"
 battery_critical = "rgba(245,75,85,1)"  battery_shimmer = "rgba(110,255,200,1)"
 # Overlays and lock
+## switcher colors are optional overrides; omit a key to inherit the shell palette.
 switcher_bg = "rgba(9,10,14,1)"  switcher_border = "rgba(153,51,66,0.65)"
 switcher_item_bg = "rgba(23,26,31,1)"  switcher_item_border = "rgba(255,255,255,0.13)"
 switcher_fg = "rgba(240,242,247,1)"  switcher_dim = "rgba(153,158,168,1)"

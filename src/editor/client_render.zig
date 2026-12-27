@@ -10,6 +10,8 @@ const IconId = @import("ui").layout.IconId;
 const main_mod = @import("main.zig");
 const Client = main_mod.Client;
 const HeaderControl = Client.HeaderControl;
+const client_tabs = @import("client_tabs.zig");
+const Strip = @import("ui").tab_strip;
 
 pub fn render(self: *Client) !void {
     self.updateCursor();
@@ -17,7 +19,7 @@ pub fn render(self: *Client) !void {
     // Glow, drawer motion and gliding lines follow the display; the
     // caret moving with them must not make them run ahead of it.
     if (!self.app.dirty and self.frame_callback != null and (!self.app.caret_dirty or self.app.reflow_dirty or self.app.search_trace_dirty or self.app.drawer_dirty)) return;
-    const full = self.app.dirty or self.app.glow_dirty or self.app.reflow_dirty or self.app.search_trace_dirty or self.app.drawer_dirty;
+    var full = self.app.dirty or self.app.glow_dirty or self.app.reflow_dirty or self.app.search_trace_dirty or self.app.drawer_dirty;
 
     const tbh = self.titlebarHeight();
     const w = self.app.w;
@@ -44,7 +46,15 @@ pub fn render(self: *Client) !void {
         }
     }
 
-    if (tbh > 0) self.renderTitlebar(cr, w, tbh);
+    const next = if (tbh > 0) self.renderTitlebar(cr, w, tbh) else null;
+    const targets_changed = client_tabs.targetsChanged(self, if (next) |*receipt| receipt else null);
+    const placement_changed = client_tabs.installPainted(self, next);
+    full = full or targets_changed or placement_changed;
+    if (placement_changed) {
+        const state = self.app.caretState();
+        self.caret_state = state;
+        self.app.stepCaret(@import("ui").key_repeat.nowMs(), state.active, true, true);
+    }
 
     c.cairo_save(cr);
     c.cairo_translate(cr, 0, @floatFromInt(tbh));
@@ -52,6 +62,8 @@ pub fn render(self: *Client) !void {
     c.cairo_restore(cr);
 
     c.cairo_surface_flush(buffer.image);
+    // Never advertise painted hit geometry for a failed Cairo frame.
+    if (c.cairo_status(cr) != c.CAIRO_STATUS_SUCCESS or c.cairo_surface_status(buffer.image) != c.CAIRO_STATUS_SUCCESS) return error.CairoFailed;
 
     if (self.applied_scale != self.scale) {
         self.surface.setBufferScale(self.scale);
@@ -71,6 +83,10 @@ pub fn render(self: *Client) !void {
         self.surface.damageBuffer(rect.x * self.scale, (rect.y + tbh) * self.scale, rect.width * self.scale, rect.height * self.scale);
     }
     self.surface.commit();
+    self.painted_geometry = .{ .w = w, .h = self.app.h, .tbh = tbh, .strip_in_titlebar = self.app.strip_in_titlebar };
+    // The cursor rectangle is in surface coordinates, including the exact
+    // header offset. Publish the new body geometry in this same turn.
+    if (placement_changed) self.ime.sync(tbh);
     self.app.dirty = false;
     self.app.caret_dirty = false;
     self.app.glow_dirty = false;
@@ -85,7 +101,7 @@ fn frameDone(callback: *wl.Callback, _: wl.Callback.Event, self: *Client) void {
     self.frame_callback = null;
 }
 
-pub fn renderTitlebar(self: *Client, cr: *c.cairo_t, w: i32, h: i32) void {
+pub fn renderTitlebar(self: *Client, cr: *c.cairo_t, w: i32, h: i32) ?Strip.Painted {
     const w_f: f64 = @floatFromInt(w);
     const h_f: f64 = @floatFromInt(h);
 
@@ -99,22 +115,25 @@ pub fn renderTitlebar(self: *Client, cr: *c.cairo_t, w: i32, h: i32) void {
     c.cairo_line_to(cr, w_f, h_f - 0.5);
     c.cairo_stroke(cr);
 
-    // The menu button lives at the end of the tab strip below, not here.
-    const minimize_rect = self.headerButton(.minimize);
-    if (shell_ui.Layer.begin(cr, .{ .x = 16, .y = @floatCast((h_f - 20) / 2), .w = 20, .h = 20 })) |layer_value| {
-        var layer = layer_value;
-        layer.renderer.drawIcon(0, 0, 20, 20, .{ .id = .edit, .color = ui_theme.global.window_fg });
-        layer.finish();
+    const receipt = client_tabs.paintLocal(self, cr);
+    // Only a successfully rendered strip replaces the fallback title.
+    if (receipt == null) {
+        const minimize_rect = self.headerButton(.minimize);
+        if (shell_ui.Layer.begin(cr, .{ .x = 16, .y = @floatCast((h_f - 20) / 2), .w = 20, .h = 20 })) |layer_value| {
+            var layer = layer_value;
+            layer.renderer.drawIcon(0, 0, 20, 20, .{ .id = .edit, .color = ui_theme.global.window_fg });
+            layer.finish();
+        }
+        const title = std.mem.span(self.app.getTitle());
+        const title_size = ui_theme.global.title_size;
+        const metrics = shell_ui.fontMetrics(cr, title_size);
+        shell_ui.setSource(cr, ui_theme.global.window_fg);
+        c.cairo_save(cr);
+        c.cairo_rectangle(cr, 46, 0, @max(0, minimize_rect.x - 54), h_f);
+        c.cairo_clip(cr);
+        shell_ui.drawText(cr, title, 46, (h_f + metrics.ascent - metrics.descent) / 2, title_size, true);
+        c.cairo_restore(cr);
     }
-    const title = std.mem.span(self.app.getTitle());
-    const title_size = ui_theme.global.title_size;
-    const metrics = shell_ui.fontMetrics(cr, title_size);
-    shell_ui.setSource(cr, ui_theme.global.window_fg);
-    c.cairo_save(cr);
-    c.cairo_rectangle(cr, 46, 0, @max(0, minimize_rect.x - 54), h_f);
-    c.cairo_clip(cr);
-    shell_ui.drawText(cr, title, 46, (h_f + metrics.ascent - metrics.descent) / 2, title_size, true);
-    c.cairo_restore(cr);
 
     inline for (.{ HeaderControl.minimize, HeaderControl.maximize, HeaderControl.close }) |control| {
         const area = self.headerButton(control);
@@ -139,4 +158,5 @@ pub fn renderTitlebar(self: *Client, cr: *c.cairo_t, w: i32, h: i32) void {
             layer.finish();
         }
     }
+    return receipt;
 }

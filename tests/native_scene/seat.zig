@@ -418,6 +418,7 @@ export fn window_resize(surface: [*c]Surface, box: c.struct_rediwm_snap, edges: 
 }
 
 var revoke_click_on_press = false;
+var move_modifier = false;
 const Host = struct {
     fn blur(_: ?*anyopaque) callconv(.c) void {
         log(.host_blur, .{});
@@ -446,6 +447,9 @@ const Host = struct {
     fn guard(_: ?*anyopaque) callconv(.c) void {
         log(.host_guard, .{});
     }
+    fn moveModifier(_: ?*anyopaque) callconv(.c) bool {
+        return move_modifier;
+    }
     fn menuOpen(_: ?*anyopaque) callconv(.c) bool {
         return menu;
     }
@@ -465,6 +469,7 @@ const Host = struct {
         .repeat = repeat,
         .guard_clear = guard,
         .menu_open = menuOpen,
+        .move_modifier = moveModifier,
         .shortcut = shortcutFor,
         .panel_button = panelButton,
     };
@@ -1861,10 +1866,28 @@ test "native visual switcher freezes MRU, pairs keys and accepts only opener mod
     events.key.?(seat, null, 21, 21, 15, c.WL_KEYBOARD_KEY_STATE_PRESSED);
     events.key.?(seat, null, 22, 22, 15, c.WL_KEYBOARD_KEY_STATE_RELEASED);
     under = 1;
+    seat.x = c.wl_fixed_from_int(switcher_box.x);
+    seat.y = c.wl_fixed_from_int(switcher_box.y);
     c.seat_button(seat, null, 23, 23, 272, c.WL_POINTER_BUTTON_STATE_PRESSED);
     try expect(seat.switcher.count == 0 and seat.switcher_pointer_grab and seat.hover == null and seat.selected == &surfaces[2]);
     c.seat_button(seat, null, 24, 24, 272, c.WL_POINTER_BUTTON_STATE_RELEASED);
     try expect(!seat.switcher_pointer_grab and seat.buttons == 0 and seat.press_serial == 0 and seat.selected == &surfaces[2]);
+
+    // Click the actual painted card, not the client behind it. Both edges
+    // stay shell-owned, including the activation's synchronous repick.
+    for ([_]usize{ 0, 2 }) |target| {
+        shortcut = c.SHORTCUT_NEXT;
+        events.key.?(seat, null, 25, 25, 15, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+        events.key.?(seat, null, 26, 26, 15, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+        try expect(seat.switcher.count == 3);
+        const row = std.mem.indexOfScalar(u64, switcher_rows[0..3], surfaces[target].map_id) orelse return error.MissingPaintedCard;
+        seat.x = c.wl_fixed_from_int(switcher_box.x + 16 + @as(i32, @intCast(row)) * 244 + 20);
+        seat.y = c.wl_fixed_from_int(switcher_box.y + 28 + 20);
+        c.seat_button(seat, null, 23, 23, 272, c.WL_POINTER_BUTTON_STATE_PRESSED);
+        try expect(seat.switcher.count == 0 and seat.switcher_pointer_grab and seat.hover == null and seat.selected == &surfaces[target] and seat.press_serial == 0);
+        c.seat_button(seat, null, 24, 24, 272, c.WL_POINTER_BUTTON_STATE_RELEASED);
+        try expect(!seat.switcher_pointer_grab and seat.buttons == 0 and seat.press_serial == 0 and seat.selected == &surfaces[target]);
+    }
 
     // A remapped member must never inherit another map's captured selection.
     events.key.?(seat, null, 25, 25, 15, c.WL_KEYBOARD_KEY_STATE_PRESSED);
@@ -2793,4 +2816,75 @@ test "only a real hover transition records a normal selection enter and retires 
     under = null;
     c.seat_pointer_lock_released(seat);
     try expect(seat.hover == null and seat.selection_enter_serial == 0 and selection_enter_count == count + 2);
+}
+
+test "Super+left moves the selected floating client without exposing the press serial" {
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    seat.active = true;
+    seat.inside = true;
+    locks_key = false;
+    popup = null;
+    panel = false;
+    under = 0;
+    defer under = null;
+    menu = false;
+    exclusive = null;
+    modal = null;
+    inside_target = true;
+    move_modifier = true;
+    defer move_modifier = false;
+    seat.hover = &surfaces[0];
+    seat.x = 10 * 256;
+    seat.y = 10 * 256;
+    c.seat_button(seat, null, 1, 1, 0x110, c.WL_POINTER_BUTTON_STATE_PRESSED);
+    try expect(seat.band_buttons and seat.buttons == 1 and seat.press_serial == 0 and seat.grab.target == &surfaces[0]);
+    c.seat_motion(seat, null, 2, 30 * 256, 40 * 256);
+    try expect(seat.grab.moved);
+    try expect(trees[0].node.x == seat.grab.initial.x + 20 - surfaces[0].window.geometry.x);
+    try expect(trees[0].node.y == seat.grab.initial.y + 30 - surfaces[0].window.geometry.y);
+    c.seat_button(seat, null, 3, 3, 0x110, c.WL_POINTER_BUTTON_STATE_RELEASED);
+    try expect(!seat.band_buttons and seat.buttons == 0 and seat.grab.target == null);
+
+    seat.hover = &surfaces[0];
+    seat.inhibited = true;
+    c.seat_button(seat, null, 4, 4, 0x110, c.WL_POINTER_BUTTON_STATE_PRESSED);
+    try expect(!seat.band_buttons and seat.grab.target == null);
+    c.seat_button(seat, null, 5, 5, 0x110, c.WL_POINTER_BUTTON_STATE_RELEASED);
+    seat.inhibited = false;
+}
+
+test "client title drag requires the actual first button serial and moves its own window" {
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    seat.active = true;
+    seat.inside = true;
+    locks_key = false;
+    popup = null;
+    panel = false;
+    under = 0;
+    defer under = null;
+    menu = false;
+    exclusive = null;
+    modal = null;
+    inside_target = true;
+    seat.hover = &surfaces[0];
+    seat.x = 10 * 256;
+    seat.y = 10 * 256;
+    device(0, 0);
+    c.seat_button(seat, null, 1, 1, 0x110, c.WL_POINTER_BUTTON_STATE_PRESSED);
+    const serial = seat.press_serial;
+    try expect(serial != 0 and seat.buttons == 1);
+    server.begin_grab.?(&surfaces[1], &slots[9].resource, serial, 0);
+    try expect(seat.grab.target == null and seat.press_serial == serial);
+    server.begin_grab.?(&surfaces[0], &slots[8].resource, serial +% 1, 0);
+    try expect(seat.grab.target == null and seat.press_serial == serial);
+    server.begin_grab.?(&surfaces[0], &slots[8].resource, serial, 0);
+    try expect(seat.grab.target == &surfaces[0] and seat.press_serial == 0);
+    const initial = seat.grab.initial;
+    c.seat_motion(seat, null, 2, 30 * 256, 40 * 256);
+    try expect(trees[0].node.x == initial.x + 20 - surfaces[0].window.geometry.x);
+    try expect(trees[0].node.y == initial.y + 30 - surfaces[0].window.geometry.y);
+    c.seat_button(seat, null, 3, 3, 0x110, c.WL_POINTER_BUTTON_STATE_RELEASED);
+    try expect(seat.grab.target == null and seat.buttons == 0);
 }

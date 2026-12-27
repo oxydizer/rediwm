@@ -179,6 +179,8 @@ struct desktop_host {
   int (*shortcut)(void *context, uint32_t key);
   /* Genuine depressed Alt/Ctrl, not IME virtual echo or latched modifiers. */
   uint32_t (*switcher_modifiers)(void *context);
+  /* Actual keymap Logo modifier, for compositor-owned window moves. */
+  bool (*move_modifier)(void *context);
   /* Synchronous borrowed labels; no client image or preview capture. */
   bool (*switcher_paint)(void *context, const struct desktop_window *rows, size_t count,
                          size_t total, size_t selected, int width, int height, uint32_t *pixels);

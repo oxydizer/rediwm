@@ -135,6 +135,10 @@ pub export fn seat_motion(data: ?*anyopaque, pointer: Pointer, time: u32, wanted
 // Shell-owned presses: a drag, a popup dismissal or a panel.
 fn shellButton(seat: *Seat, code: u32, pressed: bool) bool {
     if (switcher.active(seat) or seat.switcher_pointer_grab) {
+        // Validate a new press before incrementing the held-button count:
+        // the opener lease requires no buttons. A valid card click sets
+        // the release fence itself before any activation/repick.
+        if (pressed and !seat.switcher_pointer_grab) switcher.press(seat, code);
         count(seat, pressed);
         seat.switcher_pointer_grab = seat.buttons != 0;
         switcher.dismiss(seat);
@@ -214,6 +218,29 @@ pub fn bandTarget(seat: *Seat) ?grab.band.Hit {
     return grab.band.hit(server, c.wl_fixed_to_double(seat.x), c.wl_fixed_to_double(seat.y));
 }
 
+// Classic's Super+left gesture precedes client pointer delivery. Only a
+// selectable, visible actual window under the pointer may be moved. Preserve
+// lock, popup, shell and constraints. Native currently exposes idle (not
+// keyboard-shortcuts) inhibition; conservatively use the same inhibit
+// guard as the existing native window-menu route.
+fn superMoveTarget(seat: *Seat) ?*Surface {
+    const server: *Server = seat.server;
+    if (!seat.active or !seat.inside or seat.buttons != 0 or seat.grab.target != null or
+        seat.inhibited or seat.touch.emulating or seat.transfer != null or seat.panel_hover or seat.panel_grab or seat.desktop_grab or
+        seat.xdg_menu_target != 0 or seat.xdg_menu_opener_grab or seat.switcher.count != 0 or seat.switcher_pointer_grab or
+        seat.dismiss_grab or seat.protocols.active != null or server.locker != null or c.popup_grab(server) != null) return null;
+    const host = focus.hostOf(seat) orelse return null;
+    if (host.menu_open != null and host.menu_open.?(host.context)) return null;
+    if (host.move_modifier == null or !host.move_modifier.?(host.context)) return null;
+    if (server.layer_count != 0 and c.layer_keyboard(server) != null) return null;
+    const clicked: *Surface = seat.hover orelse return null;
+    if (clicked.popup.parent != null) return null;
+    const target: *Surface = clicked.root orelse return null;
+    if (!@import("native_surface_role.zig").isWindow(target) or target.map_id == 0 or target.lock_head != null or
+        !focus.selectable(target) or !focus.mapped(target) or !c.window_visible(target) or c.window_modal(target) != target) return null;
+    return target;
+}
+
 pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32, code: u32, state: u32) void {
     const seat = from(data);
     const pressed = state == c.WL_POINTER_BUTTON_STATE_PRESSED;
@@ -256,6 +283,9 @@ pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32
         }
         return;
     };
+    if (pressed and code == 0x110) {
+        if (superMoveTarget(seat)) |target| if (grab.beginSuperMove(seat, target)) return;
+    }
     const completed_press = seat.menu_press_serial;
     var raise: ?*Surface = null;
     if (pressed) {

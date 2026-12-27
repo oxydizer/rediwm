@@ -101,6 +101,8 @@ pub const Options = struct {
     /// Paints this glyph centered instead of `label` (an icon-only button);
     /// the label stays its accessible name.
     icon: ?IconId = null,
+    /// Optional ink override for an enabled icon-only button; its label remains its name.
+    icon_color: ?[4]f32 = null,
     /// Icon size as a fraction of the button's shorter side.
     icon_scale: f32 = 0.5,
     /// A glyph before the label, centered together with it ("▭ Region").
@@ -481,7 +483,7 @@ pub fn paintContent(renderer: *Renderer, box: Rect, opts: Options, state: State)
             return;
         }
         const side = @min(box.w, box.h) * opts.icon_scale;
-        renderer.drawIcon(box.x + (box.w - side) / 2, box.y + (box.h - side) / 2, side, side, .{ .id = id, .color = foreground });
+        renderer.drawIcon(box.x + (box.w - side) / 2, box.y + (box.h - side) / 2, side, side, .{ .id = id, .color = if (disabled) foreground else opts.icon_color orelse foreground });
         return;
     }
     var scratch: [256]u8 = undefined;
