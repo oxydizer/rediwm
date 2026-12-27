@@ -8,11 +8,59 @@ const color = @import("color.zig");
 const protocol = @import("ipc/protocol.zig");
 const gpa = @import("main.zig").gpa;
 
+const wlr = @import("wlroots");
+const raster = @import("secret_service/prompt_raster_fixture.zig");
+const Phase = enum { pattern, masked, removed };
+var current: Phase = .pattern;
+
+const Release = struct {
+    gone: bool = false,
+    listener: wl.Listener(void) = .init(notify),
+
+    fn notify(listener: *wl.Listener(void)) void {
+        const self: *@This() = @fieldParentPtr("listener", listener);
+        self.gone = true;
+        listener.link.remove();
+    }
+};
+var releases: [2]Release = .{ .{}, .{} };
+
+// Trusted, transient readback only in the disposable compositor. No file,
+// IPC response or client buffer ever owns these bytes.
+fn verifyBuffer(output: *Output, state: *wlr.Output.State, h: *Head) bool {
+    if (!state.committed.buffer) return false;
+    const buffer = state.buffer orelse return false;
+    if (current == .pattern) return true;
+    const texture = wlr.Texture.fromBuffer(output.server.renderer, buffer) orelse return false;
+    defer texture.destroy();
+    var pixels: raster.Pixels = @splat(0);
+    defer std.crypto.secureZero(u32, &pixels);
+    const options: wlr.Texture.ReadPixelsOptions = .{
+        .data = &pixels,
+        .format = 0x34325241, // DRM_FORMAT_ARGB8888
+        .stride = raster.side * 4,
+        .dst_x = 0,
+        .dst_y = 0,
+        .src_box = .{ .x = 0, .y = 0, .width = raster.side, .height = raster.side },
+    };
+    if (!texture.readPixels(&options) or !raster.matches(&pixels, current == .masked)) return false;
+    if (current == .removed) {
+        h.clean_copy = pixels;
+    } else {
+        var expected: raster.Pixels = undefined;
+        defer std.crypto.secureZero(u32, &expected);
+        raster.draw(@import("ui").sdf, &expected, true);
+        if (!std.mem.eql(u32, &expected, &pixels)) return false;
+    }
+    return true;
+}
+
 const Head = struct {
     id: usize,
     seq: ?u32 = null,
     committed: bool = false,
     shown: bool = false,
+    clean_copy: ?raster.Pixels = null,
 };
 var heads: [2]Head = undefined;
 var armed = false;
@@ -34,10 +82,10 @@ fn head(output: *Output) ?*Head {
 
 // The headless backend may send present inside commit. Both the return
 // value and the exact matching event are mandatory, in either order.
-pub fn before(output: *Output, buffer: bool) void {
+pub fn before(output: *Output, state: *wlr.Output.State) void {
     const h = head(output) orelse return;
     if (h.seq == null) {
-        if (!buffer) failed = true;
+        if (!verifyBuffer(output, state, h)) failed = true;
         h.seq = output.wlr_output.commit_seq +% 1;
     }
 }
@@ -87,7 +135,8 @@ fn probe(server: *Server) !void {
     try check(server.screenshot_mgr.?.pending_jobs.items.len == 0 and !failed);
 }
 
-fn phase(server: *Server, label: []const u8) !void {
+fn phase(server: *Server, label: Phase) !void {
+    current = label;
     for (&heads) |*h| h.* = .{ .id = h.id };
     armed = true;
     defer armed = false;
@@ -105,7 +154,7 @@ fn phase(server: *Server, label: []const u8) !void {
         }
         if (complete and server.screenshot_mgr.?.worker_pool.outstanding == 0) break;
     }
-    for (heads) |h| std.debug.print("fixture {s} output={d} commit={d}\n", .{ label, h.id, h.seq.? });
+    for (&heads) |*h| std.debug.print("fixture {s} output={d} commit={d}\n", .{ @tagName(label), h.id, h.seq.? });
 }
 
 fn pair() ![2]c_int {
@@ -198,10 +247,46 @@ pub fn run(server: *Server) !void {
             try check(tile.node.visible());
         }
     }
-    try phase(server, "pattern");
+    try phase(server, .pattern);
     try check(worker_seen and rejected == 2 and !failed);
     tree.node.destroy();
-    try phase(server, "removed");
+    const backing = try server.overlay_tree.createSceneTree();
+    defer backing.node.destroy();
+    const prompt = try server.overlay_tree.createSceneTree();
+    var targets = server.outputs.iterator(.forward);
+    for (&releases, heads) |*release, h| {
+        const out = targets.next() orelse return error.NoOutput;
+        try check(out.id == h.id);
+        const box = out.cached_box;
+        const black = try color.createRect(backing, raster.side, raster.side, color.Straight.hex("#000000").premultiply());
+        black.node.setPosition(box.x, box.y);
+        const panel = try @import("panel_buffer.zig").PanelBuffer.createUnpooled(raster.side, raster.side, 1);
+        defer panel.base.drop();
+        panel.sensitive = true;
+        panel.base.events.destroy.add(&release.listener);
+        raster.draw(@import("ui").sdf, panel.pixels, true);
+        const node = try prompt.createSceneBuffer(&panel.base);
+        node.node.setPosition(box.x, box.y);
+        try check(node.node.visible());
+    }
+    try phase(server, .masked);
+    for (&releases) |*release| try check(!release.gone);
+    prompt.node.destroy();
+    try phase(server, .removed);
+    for (&releases) |*release| try check(release.gone);
+    // Only these two verified, already clean tiles may reach the encoder.
+    // No live server capability is reopened by the fixture.
+    const encode = @import("screenshot/encode.zig").encodePng;
+    const baseline: raster.Pixels = @splat(raster.clean);
+    const expected_png = try encode(gpa, raster.side, raster.side, &baseline, raster.side);
+    defer gpa.free(expected_png);
+    for (&heads) |*h| {
+        const clean_copy = if (h.clean_copy) |*pixels| pixels else return error.MissingCleanCopy;
+        const png = try encode(gpa, raster.side, raster.side, clean_copy, raster.side);
+        defer gpa.free(png);
+        try check(std.mem.eql(u8, png, expected_png));
+    }
+    std.debug.print("CLASSIC_MASK_OK shown=2 clean=2 released=2\n", .{});
     try probe(server);
     // Verify the actual stream, not just the worker callback. One wait
     // and both screenshots must return only the constant denial.

@@ -27,7 +27,7 @@ replace("main.zig", """    try server.startup_tasks.start(&server);
 replace("main.zig", "    if (!server.renderer_device_lost) server.wl_server.run();",
         '    try @import("classic_fixture.zig").run(&server);')
 replace("output/frame.zig", "            committed = output.commitFrameState(&state);",
-        """            @import("../classic_fixture.zig").before(output, state.committed.buffer);
+        """            @import("../classic_fixture.zig").before(output, &state);
             committed = output.commitFrameState(&state);
             @import("../classic_fixture.zig").after(output, committed);""")
 replace("output/frame.zig", "    trace.presented(event);",

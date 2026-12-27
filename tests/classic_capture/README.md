@@ -27,16 +27,29 @@ A successful run requires all of the following.
   two screenshots. Inspection, IPC and screenshot admission stay blocked.
 * Two distinct output IDs must each complete a scene commit and report
   successful presentation of that exact commit sequence with the pattern
-  attached, then again after its tree is destroyed. The worker pool must
-  drain. The fixture exits with the fence still closed.
+  attached, then with the masked panel and after removal. The worker pool
+  must drain. The fixture exits with the server fence still closed.
+* Each masked commit must have a readable scale-one ARGB8888 tile at the
+  output origin. The fixture compares all 4096 pixels of the actual buffer
+  about to be submitted with the opaque four-dot panel. Retirement requires
+  two matching clean presents, both sensitive panel destruction callbacks,
+  and solid black at every pixel of both replacement tiles. Only then may
+  those two clean copies reach the screenshot PNG encoder. Each PNG must
+  equal the clean reference. No display copy is saved.
 
-Retain both sets of output IDs and commit sequences, the final
+Retain all three sets of output IDs and commit sequences, the
+`CLASSIC_MASK_OK shown=2 clean=2 released=2` line, the final
 `CLASSIC_FENCE_OK blocked=true heads=2 rejected=2` line and a zero exit.
 A missing line, missing device or timeout is never a pass.
 
 ## Limits
 
-Headless presentation confirms backend events only. This does not verify
+Run `zig build test-classic-prompt-capture` separately for CPU raster and
+worker coverage without DRM. The picker and IPC must be refused during
+the mask. A test-only local fence reopens after checking every CPU pixel
+is clean. The worker PNG must match its pre-mask baseline.
+
+Headless readback checks submitted pixels and matching backend events. This does not verify
 scanout pixels, compositor overlays or GPU retirement. The pending
 screencopy has no destination buffer. The recorder has no encoder child.
 The preview is a pending hover and inspection tests new admission only.
