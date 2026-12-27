@@ -240,7 +240,18 @@ fn loseSession(context: *anyopaque) void {
 
 // Synthetic seat, sealing and output receipts. Only the bus observation,
 // locked buffers and synchronous revocation are real in this fixture.
+const seat_fixture = @import("secret_service/seat_fixture.zig");
+
 fn openSynthetic(observer: *transport.Observer, modal: *Modal) !Modal.Permit {
+    const permit = try prepareSynthetic(observer, modal);
+    try seat_fixture.exercise(observer, modal, permit, null);
+    const view = modal.view(permit, 3) orelse return error.NoMask;
+    if (!std.mem.eql(u8, view.password, "•") or !std.mem.eql(u8, view.confirmation.?, "•") or
+        observer.observation.?.input_confirmed) return error.BadMaskOrAuthority;
+    return permit;
+}
+
+fn prepareSynthetic(observer: *transport.Observer, modal: *Modal) !Modal.Permit {
     const ticket = observer.observation.?.ticket;
     const loss: transport.Observer.Loss = .{ .context = modal, .revoke = loseSession };
     var wrong = ticket;
@@ -251,12 +262,7 @@ fn openSynthetic(observer: *transport.Observer, modal: *Modal) !Modal.Permit {
     if (modal.begin(.normal_desktop, worker, 3, 0) != null) return error.ObservationAuthorizedPrompt;
     modal.event(.desktop_confirmed_unlocked);
     const permit = modal.begin(.normal_desktop, worker, 3, 0) orelse return error.NoPrompt;
-    if (!modal.sealed(permit, 1) or modal.key(permit, .virtual_keyboard, .password, "x", 2) or
-        !modal.key(permit, .physical_seat, .password, "x", 2) or
-        !modal.key(permit, .physical_seat, .confirmation, "x", 2)) return error.BadSeat;
-    const view = modal.view(permit, 3) orelse return error.NoMask;
-    if (!std.mem.eql(u8, view.password, "•") or !std.mem.eql(u8, view.confirmation.?, "•") or
-        observer.observation.?.input_confirmed) return error.BadMaskOrAuthority;
+    if (!modal.sealed(permit, 1) or modal.key(permit, .virtual_keyboard, .password, "x", 2)) return error.BadSeat;
     return permit;
 }
 
@@ -515,7 +521,8 @@ pub fn main(init: std.process.Init) !void {
         var inactive: supervision.Owned = .{ .pid = 0, .handle = null, .sender = .{ .fd = null } };
         // Repeat each pending case with checked synthetic replies and a
         // visible modal. The synthetic replies omit input confirmation.
-        for (0..10) |index| {
+        const faults = std.enums.values(seat_fixture.Fault);
+        for (0..10 + faults.len) |index| {
             const scenario = index % 5;
             const current_lease = published.verifiedLease() orelse return error.FixtureLeaseFailed;
             var watch = transport.Observer.init(allocator, loop);
@@ -532,6 +539,13 @@ pub fn main(init: std.process.Init) !void {
                 const verified = evidence.build(watch.challenge.?, current_lease, .missing_input) orelse return error.NoObservation;
                 watch.observation = verified.observation;
                 watch.status = .observed;
+                if (index >= 10) {
+                    const active = try prepareSynthetic(&watch, &modal);
+                    try seat_fixture.exercise(&watch, &modal, active, faults[index - 10]);
+                    watch.cancel();
+                    try checkLoss(&watch, &modal, active);
+                    continue;
+                }
                 break :blk try openSynthetic(&watch, &modal);
             } else null;
             var owner: supervision.Relay = .{

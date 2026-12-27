@@ -965,3 +965,38 @@ Installed sessions still have no relay. Enabling one requires independent
 trusted seat provenance, a protected renderer and private editor with
 capture exclusion, actual clean presentations and resource drain, plus
 verified worker retirement and installed client interoperability.
+
+### Private seat provenance fixture
+
+On Clint the last useful boundary is `Input.key` in
+`src/native_direct_input.zig`, before seat-wide key collapse. The
+libinput event still has device identity, state, evdev code, microsecond
+time and seat key count. Device registration owns the libinput seat and
+keyboard capability. `sendKey` also handles unplug cleanup and drops device
+identity. The listener in `native_seat_input.zig` serves nested keyboards
+too. Neither downstream path can attest direct origin.
+
+Classic must check the live backend device at `Keyboard.handleKey` before
+`processKey`. The IPC keyboard in `input/virtual.zig` emits ordinary key
+events. Synthetic devices, virtual keyboards (including input methods),
+nested backends and shell repeat must stay outside the trusted path.
+A negative virtual flag alone cannot establish hardware provenance.
+
+`zig build test-secret-observer-revocation` uses a synthetic registration
+and direct-event records with the same metadata as Clint. It runs the
+existing strict DWT device classifier against mock udev properties and
+uses its held-key tracking. The fixture exercises one printable test key
+after a synthetic seal. It binds the checked observation, challenge,
+modal permit and source generation. Replug with pointer reuse, identity
+loss and stale challenges must retire and wipe before further admission.
+The classifier is only a filter. A sysfs path cannot attest a physical
+human action. No backend listener is installed or real key read.
+
+Before enabling input, the compositor must own registration epochs,
+start with a drained queue and no held keys, exclude competing routes,
+and revoke synchronously before unplug, focus, VT, lock or lease loss.
+Verify on a disposable seat with a synthetic test pattern that only a
+new physical edge after protected presentation changes the mask, that
+virtual input and queued repeats cannot, and that cancellation leaves no
+client events, captured pixels or stale editor submissions. Confirm clean
+presentation on every affected head and resource drain before reopening.
