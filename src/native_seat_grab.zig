@@ -56,18 +56,24 @@ pub fn update(seat: *Seat) void {
     const dy = c.wl_fixed_to_double(seat.y) - c.wl_fixed_to_double(seat.press_y);
     if (grab.interactive and (dx != 0 or dy != 0)) grab.moved = true;
     if (grab.restore_mode) {
-        const x = c.wl_fixed_to_double(seat.x);
-        const y = c.wl_fixed_to_double(seat.y);
+        var x = c.wl_fixed_to_double(seat.x);
+        var y = c.wl_fixed_to_double(seat.y);
         if (!grab.restore_started) {
             if (@abs(dx) < snap.unsnap_px and @abs(dy) < snap.unsnap_px) return;
             grab.restore_started = c.window_drag_restore_start(surface, c.wl_fixed_to_double(seat.press_x), c.wl_fixed_to_double(seat.press_y), x, y);
-        } else c.window_drag_restore_update(surface, x, y);
+        } else {
+            if (grab.interactive) c.window_move_seam(surface, &grab.seam, x, y, &x, &y);
+            c.window_drag_restore_update(surface, x, y);
+        }
         return;
     }
     if (grab.edges == 0) {
+        var x = c.wl_fixed_to_double(seat.x);
+        var y = c.wl_fixed_to_double(seat.y);
+        if (grab.interactive and grab.moved) c.window_move_seam(surface, &grab.seam, x, y, &x, &y);
         var box = grab.initial;
-        box.x = offset(box.x, @intFromFloat(@round(dx)));
-        box.y = offset(box.y, @intFromFloat(@round(dy)));
+        box.x = offset(box.x, @intFromFloat(@round(x - c.wl_fixed_to_double(seat.press_x))));
+        box.y = offset(box.y, @intFromFloat(@round(y - c.wl_fixed_to_double(seat.press_y))));
         return moveTo(surface, box);
     }
     const box = resized(grab.initial, grab.edges, surface.window.limits, dx, dy);
@@ -86,7 +92,7 @@ fn candidate(seat: *Seat, result: *c.struct_edge_snap) bool {
         const current = c.window_bounds(s);
         if (current.width != grab.initial.width or current.height != grab.initial.height) return false;
     }
-    return c.window_edge_target(s, c.wl_fixed_to_double(seat.x), c.wl_fixed_to_double(seat.y), result);
+    return c.window_edge_target_move(s, c.wl_fixed_to_double(seat.x), c.wl_fixed_to_double(seat.y), &grab.seam, result);
 }
 
 pub fn previewTarget(raw: [*c]c.struct_server, result: [*c]c.struct_edge_snap) callconv(.c) bool {
@@ -115,7 +121,7 @@ pub fn end(seat: *Seat, cancel: bool) void {
     } else if (cancel) {
         return moveTo(grab.target, grab.initial);
     }
-    if (drop) _ = c.window_edge_drop(grab.target, c.wl_fixed_to_double(seat.x), c.wl_fixed_to_double(seat.y), &target, if (grab.restore_mode) null else &grab.initial);
+    if (drop) _ = c.window_edge_drop_move(grab.target, c.wl_fixed_to_double(seat.x), c.wl_fixed_to_double(seat.y), &grab.seam, &target, if (grab.restore_mode) null else &grab.initial);
     // Retire the preview even while the size configure awaits its client.
     if (visible.kind != 0) @import("native_repaint_origin.zig").emit(server, .seat_grab_move_to);
 }
@@ -140,7 +146,7 @@ pub fn begin(raw: [*c]Surface, binding: [*c]c.struct_wl_resource, event: u32, ed
 
 fn startGrab(seat: *Seat, surface: *Surface, box: Box, edges: u32, restore_mode: bool, interactive: bool) void {
     seat.press_serial = 0;
-    seat.grab = .{ .target = surface, .initial = box, .edges = edges, .restore_mode = restore_mode, .interactive = interactive };
+    seat.grab = .{ .target = surface, .initial = box, .edges = edges, .restore_mode = restore_mode, .interactive = interactive, .seam = .{ .has_previous = interactive, .previous_x = c.wl_fixed_to_double(seat.press_x), .previous_y = c.wl_fixed_to_double(seat.press_y) } };
     focus.hover(seat, null);
     c.pointer_sync(seat);
     c.window_raise(surface);
