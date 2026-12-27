@@ -83,6 +83,9 @@ pub const Preview = struct {
     phase: Phase = .idle,
     id: ?u32 = null,
     deadline_ms: i64 = 0,
+    hold_ms: u32 = 0,
+    hovered: bool = false,
+    retiring: bool = false,
     fold_started_ms: i64 = 0,
 
     pub fn show(self: *Preview, id: u32, now_ms: i64, hold_ms: u32, allowed: bool) void {
@@ -91,11 +94,40 @@ pub const Preview = struct {
             .phase = .showing,
             .id = id,
             .deadline_ms = now_ms +| @as(i64, hold_ms),
+            .hold_ms = hold_ms,
         };
     }
 
     pub fn clear(self: *Preview) void {
         self.* = .{};
+    }
+
+    /// Preview hover is a presentation lease, never a live-action lease.
+    /// Only this exact displayed record may hold it. On leave, grant one
+    /// fresh normal hold. Stationary hovering needs no deadline wake.
+    pub fn setHovered(self: *Preview, id: u32, hovered: bool, now_ms: i64) bool {
+        if (self.phase != .showing or self.retiring or self.id != id or self.hovered == hovered) return false;
+        self.hovered = hovered;
+        self.deadline_ms = now_ms +| @as(i64, self.hold_ms);
+        return true;
+    }
+
+    /// Application expiry still folds a hovered preview. Do not permit a
+    /// stale hover sample to defer retirement or recreate an action.
+    pub fn retire(self: *Preview) void {
+        if (self.phase != .showing) return;
+        self.retiring = true;
+        self.hovered = false;
+        self.deadline_ms = 0;
+    }
+
+    pub fn deadlineWake(self: *const Preview, now_ms: i64) ?i64 {
+        if (self.phase != .showing or self.hovered) return null;
+        return @max(1, self.deadline_ms -| now_ms);
+    }
+
+    pub fn nextWake(self: *const Preview, now_ms: i64) ?i64 {
+        return if (self.phase == .folding) 16 else self.deadlineWake(now_ms);
     }
 
     /// When the full center opens or the session locks, clear immediately.
@@ -107,6 +139,7 @@ pub const Preview = struct {
             return;
         }
         self.phase = .folding;
+        self.hovered = false;
         self.fold_started_ms = now_ms;
     }
 
@@ -116,7 +149,7 @@ pub const Preview = struct {
         switch (self.phase) {
             .idle => return false,
             .showing => {
-                if (now_ms < self.deadline_ms) return false;
+                if (self.hovered or (!self.retiring and now_ms < self.deadline_ms)) return false;
                 self.beginFold(now_ms, reduced_motion);
                 return true;
             },
@@ -215,4 +248,38 @@ test "new preview interrupts fold, suppressed notification stays silent, reduced
     p.show(4, 30, 10, true);
     p.clear();
     try std.testing.expectEqual(@as(?u32, null), p.id);
+}
+
+test "preview hover is edge-driven, identity-bound, and never prevents app retirement" {
+    const t = std.testing;
+    var p: Preview = .{};
+    p.show(7, 100, 5000, true);
+    // Old hosts had to rewrite the deadline at every timer tick.
+    // Simulate that old entry without calling an absent method.
+    if (comptime @hasDecl(Preview, "setHovered")) {
+        try t.expect(p.setHovered(7, true, 1000));
+    } else {
+        p.deadline_ms = 6000;
+    }
+    try t.expect(!p.advance(60000, false));
+    if (comptime @hasDecl(Preview, "setHovered")) {
+        try t.expect(p.deadlineWake(60000) == null and p.nextWake(60000) == null);
+        try t.expect(!p.setHovered(7, true, 60000));
+        try t.expect(!p.setHovered(8, false, 60000));
+        try t.expect(p.setHovered(7, false, 60001));
+        try t.expectEqual(@as(?i64, 5000), p.deadlineWake(60001));
+        try t.expect(!p.advance(65000, false));
+        try t.expect(p.advance(65001, false));
+        try t.expectEqual(@as(?i64, 16), p.nextWake(65001));
+        try t.expect(!p.setHovered(7, true, 65002));
+        p.show(8, 65002, 5000, true);
+        try t.expect(!p.setHovered(7, true, 65003));
+        try t.expect(p.setHovered(8, true, 65003));
+        p.retire();
+        try t.expect(!p.setHovered(8, true, 65004));
+        try t.expect(p.advance(65004, false));
+        try t.expectEqual(Preview.Phase.folding, p.phase);
+        p.show(9, 65005, 5000, true);
+        try t.expect(!p.hovered and !p.retiring);
+    }
 }

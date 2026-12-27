@@ -439,12 +439,23 @@ pub const Manager = struct {
         return self.findToast(id);
     }
 
+    fn hidePreview(self: *Manager, toast: *Toast) void {
+        if (self.server.input.hovered_toast == toast) self.server.input.clearToastHover();
+        toast.buffer_node.node.setEnabled(false);
+    }
+
     fn clearPreview(self: *Manager) void {
-        if (self.visiblePreview()) |toast| {
-            if (self.server.input.hovered_toast == toast) self.server.input.clearToastHover();
-            toast.buffer_node.node.setEnabled(false);
-        }
+        const toast = self.visiblePreview();
         self.preview.clear();
+        if (toast) |visible| self.hidePreview(visible);
+    }
+
+    // Physical pointer edges, not a repetition of timer callbacks, own
+    // preview hold. Reuse the existing timer to arm the leave deadline.
+    pub fn previewHoverChanged(self: *Manager, id: u32, hovered: bool, now_ms: i64) void {
+        if (!self.preview.setHovered(id, hovered, now_ms)) return;
+        if (self.timer) |timer| timer.timerUpdate(1) catch {};
+        self.server.scheduleFrames();
     }
 
     fn showPreview(self: *Manager, id: u32, now_ms: i64) void {
@@ -526,16 +537,12 @@ pub const Manager = struct {
         // Opening the full center consumes the temporary presentation only.
         if (self.preview.id != null and self.centerOpen()) self.clearPreview();
         const reduced = anim.reducedMotion() or !anim.enabled();
-        if (self.visiblePreview()) |toast| {
-            if (toast.hovered and self.preview.phase == .showing) {
-                self.preview.deadline_ms = now_ms + preview_hold_ms;
-            }
-        }
-        if (self.preview.phase == .folding and (reduced or now_ms -| self.preview.fold_started_ms >= center_model.Preview.fold_ms)) {
-            self.clearPreview();
-        } else if (self.preview.phase == .showing and now_ms >= self.preview.deadline_ms) {
-            if (reduced) self.clearPreview() else self.preview.beginFold(now_ms, false);
-        }
+        const previous_preview = self.visiblePreview();
+        if (previous_preview) |toast| _ = self.preview.setHovered(toast.id, toast.hovered, now_ms);
+        // The shared clock may clear its ID on completion. The host still
+        // owns the old painted leaf and must hide that exact leaf once.
+        if (self.preview.advance(now_ms, reduced) and self.preview.phase == .idle)
+            if (previous_preview) |toast| self.hidePreview(toast);
 
         // Check auto-expiry
         for (self.toasts.items) |toast| {
@@ -609,7 +616,7 @@ pub const Manager = struct {
 
         // Wake idle outputs for expiration and relative timestamps without continuous frames.
         var next_wake: i64 = 60000;
-        if (self.preview.phase == .showing) next_wake = @min(next_wake, @max(1, self.preview.deadline_ms - now_ms));
+        if (self.preview.deadlineWake(now_ms)) |wake| next_wake = @min(next_wake, wake);
         for (self.toasts.items) |toast| {
             if (!toast.closing) {
                 if (self.preview.id == toast.id) next_wake = @min(next_wake, 60000 - @mod(@max(0, now_ms - toast.created_at_ms), 60000));

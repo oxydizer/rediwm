@@ -462,6 +462,10 @@ pub const Toast = struct {
     pub fn setHovered(toast: *Toast, hovered: bool, now_ms: i64) void {
         if (toast.hovered == hovered) return;
         toast.hovered = hovered;
+        if (toast.manager_ptr) |owner| {
+            const mgr: *@import("manager.zig").Manager = @ptrCast(@alignCast(owner));
+            mgr.previewHoverChanged(toast.id, hovered, now_ms);
+        }
         if (toast.expire_at_ms != null) toast.dirty = true;
         if (hovered) {
             toast.paused = true;
