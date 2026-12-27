@@ -56,6 +56,8 @@ pub fn start(self: *Host) !void {
         .locked = locked,
         .allowed = allowed,
         .query = @import("native_ipc.zig").query,
+        .reload_config = reload.reloadForClient,
+        .config_loaded = reload.configLoaded,
         .state = state,
         .action = action,
         .spawn = spawn,

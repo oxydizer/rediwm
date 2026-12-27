@@ -16,6 +16,17 @@ pub fn query(context: *anyopaque, a: A, request: p.Request) !p.Response {
     const host = Host.from(context);
     const self = Desktop{ .host = host, .scene = @ptrCast(@alignCast(host.server)) };
     if (self.scene.locker != null) return error.SessionLocked;
+    if (request == .get_config_status) {
+        const state = &host.config_reload;
+        return .{ .ok = .{ .config_status = .{
+            .config_path = if (state.path.len > 0) state.path else null,
+            .generation = state.outcome.generation,
+            .theme_path = @import("ui").theme.resolvePath(host.env),
+            .keybinds_count = if (host.preferences) |*prefs| prefs.keybinds.len else 0,
+            .last_reload_result = if (state.outcome.last_error != null) "failed" else "ok",
+            .last_reload_error = state.outcome.last_error,
+        } } };
+    }
     if (request == .get_window_debug) return self.windowDebug(a, request.get_window_debug.id);
     if (request == .get_shell_state) {
         if (self.scene.head_count == 0) return .{ .err = "NoOutput" };
