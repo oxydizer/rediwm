@@ -20,8 +20,9 @@ const PanelBuffer = panel_buffer.PanelBuffer;
 const Anim = anim.Anim;
 const Widget = ui.layout.Widget;
 
-const body_size = 13;
-const max_body_lines = 4;
+const typography = @import("typography.zig");
+const body_size = typography.body_size;
+const max_body_lines = typography.toast_body_lines;
 
 pub const ActionPair = struct {
     key: []const u8,
@@ -254,14 +255,14 @@ pub const Toast = struct {
         header[0] = .{
             .kind = .{ .text = .{
                 .content = if (data.summary.len > 0) data.summary else if (data.app_name.len > 0) data.app_name else i18n.tr("Notification"),
-                .font_size = 15,
+                .font_size = typography.title_size,
                 .weight = 600,
                 .color = tokens.notification_fg orelse tokens.window_fg,
             } },
             .width = .{ .flex = 1 },
         };
         header[1] = .{
-            .kind = .{ .text = .{ .content = i18n.tr("now"), .font_size = 11, .color = tokens.notification_dim orelse tokens.window_dim } },
+            .kind = .{ .text = .{ .content = i18n.tr("now"), .font_size = typography.metadata_size, .color = tokens.notification_dim orelse tokens.window_dim } },
             .width = .{ .fixed = ageWidth() },
         };
         header[2] = .{
@@ -359,7 +360,7 @@ pub const Toast = struct {
         for ([_][]const u8{ i18n.tr("now"), i18n.tr("{count}m ago"), i18n.tr("{count}h ago") }) |format| {
             var buffer: [64]u8 = undefined;
             const text = i18n.fmt(&buffer, format, .{ .count = @as(i64, 59) }) catch continue;
-            width = @max(width, @ceil(ui.measure.textNatural(text, .sans, 400, 11).w));
+            width = @max(width, @ceil(ui.measure.textNatural(text, .sans, 400, typography.metadata_size).w));
         }
         return width;
     }
@@ -554,7 +555,7 @@ fn bodyLines(allocator: std.mem.Allocator, text: []const u8, width: f32) ![][]co
     while (list.items.len < max_body_lines) {
         const line = wrapped.next() orelse break;
         const cut = list.items.len + 1 == max_body_lines and std.mem.trim(u8, wrapped.remaining, " \n").len > 0;
-        try list.append(allocator, if (cut) try std.mem.concat(allocator, u8, &.{ line, "…" }) else line);
+        try list.append(allocator, if (cut) try std.mem.concat(allocator, u8, &.{ line, typography.ellipsis }) else line);
     }
     return list.toOwnedSlice(allocator);
 }
@@ -571,6 +572,14 @@ test "a toast body wraps with and without spaces and marks what it cuts" {
     try std.testing.expectEqual(max_body_lines, lines.len);
     try std.testing.expect(std.mem.endsWith(u8, lines[max_body_lines - 1], "…"));
     try std.testing.expectEqualStrings(chinese, (try bodyLines(arena.allocator(), chinese, 10_000))[0]);
+}
+
+test "Classic notification age width measures the same readable metadata size as paint" {
+    for ([_][]const u8{ i18n.tr("now"), i18n.tr("{count}m ago"), i18n.tr("{count}h ago") }) |format| {
+        var buffer: [64]u8 = undefined;
+        const label = try i18n.fmt(&buffer, format, .{ .count = @as(i64, 59) });
+        try std.testing.expect(Toast.ageWidth() >= @ceil(ui.measure.textNatural(label, .sans, 400, typography.metadata_size).w));
+    }
 }
 
 test "classic countdown freezes on hover and uses the actual unhover deadline policy" {

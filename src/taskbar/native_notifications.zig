@@ -838,3 +838,56 @@ test "native notification center preview artwork keeps its density cache size wh
     try t.expectEqual(@as(i32, 36), popup.previewArtworkSize(7, 1.5, false));
     try t.expectEqual(@as(i32, 30), popup.previewArtworkSize(8, 1.25, true));
 }
+
+test "native notification center larger text keeps the action and dismissal geometry across densities" {
+    const t = std.testing;
+    const a = t.allocator;
+    var m: Manager = .{ .allocator = a };
+    defer m.deinit();
+    const actions = [_]@import("../notifications/toast.zig").ActionPair{.{ .key = "default", .label = "Open" }};
+    const id = try m.postNotification("Messaging", 0, "", "A longer notification title", "Save your work before continuing.\n更新が完了しました。保存してください。\nThe third line folds.", &actions, 1, false, false, 20000, "messages", null);
+    var popup: Popup = .{ .manager = &m, .enabled = true };
+    popup.show();
+    const work: Box = .{ .width = 900, .height = 650 };
+    const anchor: Box = .{ .x = 850, .y = 650, .width = 40, .height = 40 };
+    popup.layout(work, anchor);
+    try t.expectEqual(@as(f32, 1), popup.factor);
+    const logical = popup.box;
+    var original_hits: [768]Hit = undefined;
+    var original_count: usize = 0;
+    for ([_]f32{ 1, 1.25, 1.5 }, 0..) |density, index| {
+        const w = ui.text.devicePixels(logical.width, density);
+        const h = ui.text.devicePixels(logical.height, density);
+        const pixels = try a.alloc(u32, @intCast(w * h));
+        defer a.free(pixels);
+        try t.expect(popup.paintAtScale(pixels.ptr, w, h, density));
+        try t.expectEqual(logical, popup.box);
+        if (index == 0) {
+            original_count = popup.hit_count;
+            @memcpy(original_hits[0..original_count], popup.hits[0..original_count]);
+        } else {
+            try t.expectEqual(original_count, popup.hit_count);
+            for (original_hits[0..original_count], popup.hits[0..popup.hit_count]) |expected, actual| {
+                try t.expectEqual(expected.focus, actual.focus);
+                try t.expectEqual(expected.id, actual.id);
+                try t.expectEqual(expected.box, actual.box);
+            }
+        }
+        var card_box: ?Rect = null;
+        var action_box: ?Rect = null;
+        var dismiss_box: ?Rect = null;
+        for (popup.hits[0..popup.hit_count]) |hit| {
+            if (hit.focus == .notification_read and hit.id == id) card_box = hit.box;
+            if (hit.focus == .notification_dismiss and hit.id == id) dismiss_box = hit.box;
+            if (hit.focus == .notification_action and hit.id == (@as(u64, id) << 32)) action_box = hit.box;
+        }
+        try t.expect(card_box != null and action_box != null and dismiss_box != null);
+        try t.expectEqual(@as(f32, 136), card_box.?.h);
+        try t.expectEqual(@as(f32, 93), action_box.?.y - card_box.?.y);
+        try t.expectEqual(@as(f32, 34), action_box.?.h);
+        try t.expectEqual(@as(f32, 4), dismiss_box.?.y - card_box.?.y);
+        try t.expectEqual(@as(f32, 44), dismiss_box.?.h);
+    }
+    try clickTest(&popup, .notification_action, @as(u64, id) << 32);
+    try t.expectEqual(@as(usize, 0), m.liveActions(id).len);
+}

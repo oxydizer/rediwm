@@ -6,12 +6,13 @@ const manager = @import("manager.zig");
 const model = @import("center_model.zig");
 const geometry = @import("deck_geometry.zig");
 const countdown = @import("countdown.zig");
+const typography = @import("typography.zig");
 const panel = @import("../transfers/popup.zig");
 const Popup = panel.Popup;
 const Rect = ui.widgets.field.Rect;
 const button = ui.widgets.button;
 const width = panel.width;
-const card_height: f32 = 96;
+const card_height: f32 = typography.Center.card_height;
 const action_height: f32 = 34;
 const action_gap: f32 = 6;
 const max_actions: usize = 12;
@@ -289,14 +290,7 @@ pub fn paintCard(popup: anytype, renderer: *ui.paint.Renderer, m: anytype, scale
     const sample = popup.addGlow(box, true, colors.notification_radius, popup.listClip());
     ui.interaction_surface.paintGlow(renderer, card, colors.notification_radius, sample);
     if (artwork) |image| renderer.drawImageSmooth(card.x + 12, y + 10, 20, 20, 3, image) else renderer.drawIcon(card.x + 12, y + 10, 20, 20, .{ .id = .notification, .color = colors.window_dim });
-    renderer.drawText(card.x + 40, y + 6, controls.text_right - (card.x + 40), 20, .{ .content = record.app_name, .font_size = 11, .color = colors.window_dim });
-    renderer.drawText(card.x + 40, y + 28, controls.text_right - (card.x + 40), 22, .{ .content = record.summary, .font_size = 14, .weight = 700, .color = colors.window_fg });
-    const body_style: ui.layout.TextStyle = .{ .content = record.body, .font_size = 12, .color = colors.window_dim };
-    var wrapped = ui.measure.TextLines.init(body_style, card.w - 60, scale);
-    for (0..2) |line_no| {
-        const line = wrapped.next() orelse break;
-        renderer.drawText(card.x + 40, y + 50 + @as(f32, @floatFromInt(line_no)) * 18, card.w - 60, 18, .{ .content = line, .font_size = 12, .color = colors.window_dim });
-    }
+    paintCardText(renderer, card, controls.text_right, record.app_name, record.summary, record.body, scale, colors.window_fg, colors.window_dim);
     // Actions remain on the live notification after its temporary card folds.
     // Index and notification id are checked again immediately before dispatch.
     {
@@ -330,6 +324,33 @@ pub fn paintCard(popup: anytype, renderer: *ui.paint.Renderer, m: anytype, scale
     }
 }
 
+// The wrap and paint use the same size and density. Mark hidden body text
+// on the last visible line, with no heap allocation from countdown frames.
+fn bodyLine(wrapped: *ui.measure.TextLines, line_no: usize, storage: []u8) ?[]const u8 {
+    const line = wrapped.next() orelse return null;
+    return if (line_no + 1 == typography.Center.body_lines and std.mem.trim(u8, wrapped.remaining, " \t\r\n").len > 0)
+        typography.markOverflow(line, storage)
+    else
+        line;
+}
+
+fn paintCardText(renderer: *ui.paint.Renderer, card: Rect, text_right: f32, app: []const u8, title: []const u8, body: []const u8, scale: f32, fg: [4]f32, dim: [4]f32) void {
+    const metrics = typography.Center;
+    const x = card.x + 40;
+    renderer.drawText(x, card.y + metrics.metadata.y, text_right - x, metrics.metadata.height, .{ .content = app, .font_size = typography.metadata_size, .color = dim });
+    renderer.drawText(x, card.y + metrics.title.y, text_right - x, metrics.title.height, .{ .content = title, .font_size = typography.title_size, .weight = 700, .color = fg });
+    const body_style: ui.layout.TextStyle = .{ .content = body, .font_size = typography.body_size, .color = dim };
+    var wrapped = ui.measure.TextLines.init(body_style, card.w - 60, scale);
+    var overflow: [4096]u8 = undefined;
+    for (0..metrics.body_lines) |line_no| {
+        const line = bodyLine(&wrapped, line_no, &overflow) orelse break;
+        const slot = metrics.bodyLine(line_no).?;
+        var style = body_style;
+        style.content = line;
+        renderer.drawText(x, card.y + slot.y, card.w - 60, slot.height, style);
+    }
+}
+
 const control_height: f32 = 44;
 const control_inset: f32 = 4;
 
@@ -356,4 +377,57 @@ test "notification body and grouped controls maintain logical geometry" {
     try std.testing.expect(grouped.text_right < grouped.fold.?.x);
     try std.testing.expect(grouped.dismiss.y + grouped.dismiss.h <= card.y + 50);
     try std.testing.expect(cardControls(card, false).fold == null);
+}
+
+test "native notification center larger shared text raster fits at three physical densities" {
+    const t = std.testing;
+    const metrics = typography.Center;
+    const card: Rect = .{ .x = 0, .y = 0, .w = width - 2 * inset, .h = metrics.card_height };
+    const controls = cardControls(card, true);
+    const white: [4]f32 = .{ 1, 1, 1, 1 };
+    const title = "Notification update";
+    const body = "The download is ready; please save your work.\n更新が完了しました。保存してください。\nA third line must not escape the card.";
+    for ([_]f32{ 1, 1.25, 1.5 }) |scale| {
+        // Measured glyph dimensions, not just constants. Fail if a font size
+        // is restored to the old one, or its slot is too short for descenders.
+        const newer = ui.measure.textNaturalAtScale(title, .sans, 700, typography.title_size, scale);
+        const older = ui.measure.textNaturalAtScale(title, .sans, 700, 14, scale);
+        try t.expect(newer.w > older.w);
+        try t.expect(newer.h <= metrics.title.height);
+        const body_new = ui.measure.textNaturalAtScale("Save your work", .sans, 400, typography.body_size, scale);
+        try t.expect(body_new.w > ui.measure.textNaturalAtScale("Save your work", .sans, 400, 12, scale).w);
+        try t.expect(body_new.h <= metrics.body_line_height);
+        try t.expect(ui.measure.textNaturalAtScale("Messaging", .sans, 400, typography.metadata_size, scale).h <= metrics.metadata.height);
+
+        var lines = ui.measure.TextLines.init(.{ .content = body, .font_size = typography.body_size, .color = white }, card.w - 60, scale);
+        var storage: [4096]u8 = undefined;
+        const first = bodyLine(&lines, 0, &storage).?;
+        try t.expect(!std.mem.endsWith(u8, first, typography.ellipsis));
+        const last = bodyLine(&lines, 1, &storage).?;
+        try t.expect(std.mem.endsWith(u8, last, typography.ellipsis));
+        try t.expect(std.unicode.utf8ValidateSlice(last));
+
+        const w = ui.text.devicePixels(@intFromFloat(card.w), scale);
+        const h = ui.text.devicePixels(@intFromFloat(card.h), scale);
+        const pixels = try t.allocator.alloc(u32, @intCast(w * h));
+        defer t.allocator.free(pixels);
+        @memset(pixels, 0);
+        var renderer = ui.paint.Renderer.init(pixels, w, h, scale);
+        paintCardText(&renderer, card, controls.text_right, "Messaging", title ++ " – a very long notification title that must ellipsize 更新", body, scale, white, white);
+        for ([_]typography.Band{ metrics.metadata, metrics.title, metrics.bodyLine(0).?, metrics.bodyLine(1).? }) |slot| {
+            const top: usize = @intCast(ui.text.devicePixels(@intFromFloat(slot.y), scale));
+            const bottom: usize = @intCast(ui.text.devicePixels(@intFromFloat(slot.bottom()), scale));
+            const stride: usize = @intCast(w);
+            try t.expect(!std.mem.allEqual(u32, pixels[top * stride .. bottom * stride], 0));
+        }
+        // An overlong title must not paint through the X or deck controls.
+        const control_x: usize = @intCast(ui.text.devicePixels(@intFromFloat(controls.text_right), scale));
+        const title_top: usize = @intCast(ui.text.devicePixels(@intFromFloat(metrics.title.y), scale));
+        const title_bottom: usize = @intCast(ui.text.devicePixels(@intFromFloat(metrics.title.bottom()), scale));
+        const stride: usize = @intCast(w);
+        for (title_top..title_bottom) |py| try t.expect(std.mem.allEqual(u32, pixels[py * stride + control_x .. (py + 1) * stride], 0));
+        // Nothing associated with larger text enters the action row.
+        const action_y: usize = @intCast(ui.text.devicePixels(@intFromFloat(metrics.card_height - 3), scale));
+        try t.expect(std.mem.allEqual(u32, pixels[action_y * @as(usize, @intCast(w)) ..], 0));
+    }
 }
