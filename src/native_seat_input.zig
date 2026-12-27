@@ -224,6 +224,31 @@ pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32
     focus.sync(seat);
 }
 
+// No held-button state escapes an atomic fixture click. Press and release
+// use the real seat path, including client serials, grabs and panel actions.
+pub export fn seat_test_click(seat: *Seat, time: u32, code: u32) bool {
+    const server = seat.server;
+    if (!seat.active or !seat.inside or seat.buttons != 0 or seat.grab.target != null or
+        c.touch_active(&seat.touch) or server.*.locker != null or server.*.capture_suspended or server.*.failed != 0 or
+        server.*.reset_input == null or code < 0x110 or code > 0x117) return false;
+    const epoch = server.*.capture_epoch;
+    seat_button(seat, null, 0, time, code, c.WL_POINTER_BUTTON_STATE_PRESSED);
+    if (seat.buttons != 1 or !seat.active or !seat.inside or server.*.locker != null or server.*.capture_suspended or
+        server.*.capture_epoch != epoch or server.*.failed != 0) {
+        // Lock and reset normally retire the press themselves. If the
+        // synchronous dispatch revoked it otherwise, retire without
+        // delivering a release to a replacement client or lock surface.
+        if (seat.buttons != 0) if (server.*.reset_input) |reset| reset(seat);
+        return false;
+    }
+    seat_button(seat, null, 0, time, code, c.WL_POINTER_BUTTON_STATE_RELEASED);
+    if (seat.buttons != 0) {
+        if (server.*.reset_input) |reset| reset(seat);
+        return false;
+    }
+    return server.*.failed == 0;
+}
+
 fn keymapChanged(data: ?*anyopaque, _: Keyboard, format: u32, fd: i32, size: u32) callconv(.c) void {
     const seat = from(data);
     switcher.dismiss(seat); // A new modifier map cannot accept the old lease.

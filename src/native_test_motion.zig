@@ -72,6 +72,21 @@ pub fn key(context: *anyopaque, caller: u64, args: @FieldType(p.Action, "key")) 
     };
 }
 
+pub fn click(context: *anyopaque, caller: u64, button: u32) !p.Response {
+    if (!@import("native_options").kms) return error.Unsupported;
+    const host = Host.from(context);
+    if (!fixture(host)) return error.PermissionDenied;
+    _ = try @import("native_ipc.zig").epoch(host);
+    const scene: *Server = @ptrCast(@alignCast(host.server));
+    const input: *c.struct_direct_input = @ptrCast(scene.direct_input_owner orelse return error.Unavailable);
+    return switch (c.direct_input_test_click(input, caller, button)) {
+        0 => .{ .ok = .handled },
+        -2 => error.InvalidButton,
+        -3 => error.Busy,
+        else => error.Unavailable,
+    };
+}
+
 pub fn revokeInvalid(host: *Host) void {
     if (fixture(host)) return;
     const scene: *Server = @ptrCast(@alignCast(host.server));

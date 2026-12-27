@@ -26,6 +26,23 @@ def check_focus(tmp, ipc):
             ipc.focus_window(ids[name])
             assert ipc.wait_for("window_focused", window_id=ids[name])["condition"] == "window_focused"
             assert ipc.get_focused_window()["id"] == ids[name]
+        ipc.move_cursor(1200, 650, output="NATIVE-1")
+        ipc.click()
+        assert ipc.wait_for("window_focused")["condition"] == "window_focused"
+        assert ipc.get_focused_window() is None
+        with IPCClient(tmp) as other:
+            ipc.key(56, pressed=True)
+            try:
+                try:
+                    other.click()
+                except IPCError as error:
+                    assert str(error) == "Busy", error
+                else:
+                    raise AssertionError("click accepted under another caller's chord")
+            finally:
+                ipc.key(56, pressed=False)
+        ipc.focus_window(ids["focus-fixture-a"])
+        assert ipc.wait_for("window_focused", window_id=ids["focus-fixture-a"])["condition"] == "window_focused"
         try:
             ipc.focus_window(0)
         except IPCError as error:

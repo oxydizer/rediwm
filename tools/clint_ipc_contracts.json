@@ -1,11 +1,12 @@
 {
   "scope": "private simulated KMS qualification stack; NOT the currently installed or default compositor",
-  "source_checkpoint": "32973bf3d1c3f6203a2c76e79404a42140328065 plus the private exact-id focus increment",
+  "source_checkpoint": "e9a252901093f50ccb5284e9912963f52be896cc plus the atomic private click increment",
   "commands": {
     "version": "present",
     "windows": "present",
     "focused_window": "present",
     "focus_window": "partial",
+    "click": "fixture_only",
     "get_window_debug": "partial",
     "outputs": "present",
     "workspaces": "present",

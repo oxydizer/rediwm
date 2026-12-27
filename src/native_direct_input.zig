@@ -650,6 +650,32 @@ fn testSeatCancel(context: ?*anyopaque, reset: bool) callconv(.c) void {
     input.cancelTestKeys(null, reset);
 }
 
+// Only the private IPC authority can reach this on a simulated direct seat.
+// A different caller's held chord or a physical key/button cannot be mixed
+// into the paired click.
+export fn direct_input_test_click(handle: ?*c.struct_direct_input, caller: u64, code: u32) c_int {
+    const input: *Input = @ptrCast(@alignCast(handle orelse return -1));
+    const seat = input.seat;
+    const server: *Server = seat.server;
+    if (code < 0x110 or code > 0x117) return -2;
+    if (server.failed != 0 or server.capture_suspended or server.locker != null or server.publish == null or
+        server.head_count == 0 or !seat.active or !seat.inside or input.pointers == 0) return -1;
+    if (input.held.any() or input.test_dispatching or seat.buttons != 0 or seat.grab.target != null or
+        (input.test_keys.owner != null and input.test_keys.owner != caller) or c.touch_active(&seat.touch)) return -3;
+    const time: u32 = @truncate(@import("platform").clock.monotonicNs() / std.time.ns_per_ms);
+    input.test_dispatching = true;
+    defer {
+        input.test_dispatching = false;
+        if (input.test_reset_pending) {
+            input.test_reset_pending = false;
+            input.cancelTestKeys(null, true);
+            server.cancel_test_keys = null;
+            input.emitModifiers();
+        }
+    }
+    return if (c.seat_test_click(seat, time, code) and !input.test_reset_pending) 0 else -1;
+}
+
 export fn direct_input_test_key(handle: ?*c.struct_direct_input, caller: u64, code: u32, pressed: bool) c_int {
     const input: *Input = @ptrCast(@alignCast(handle orelse return -1));
     input.testKey(caller, code, pressed) catch |err| return switch (err) {

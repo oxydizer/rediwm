@@ -80,6 +80,8 @@ void seat_activate_window(struct seat *, struct surface *);
 int seat_focus_window_id(struct seat *, uint64_t id);
 void seat_motion(void *, struct wl_pointer *, uint32_t, wl_fixed_t, wl_fixed_t);
 void seat_button(void *, struct wl_pointer *, uint32_t, uint32_t, uint32_t, uint32_t);
+/* An authorized fixture click is paired within one dispatch. */
+bool seat_test_click(struct seat *, uint32_t time, uint32_t code);
 void seat_reset_scroll(struct seat *);
 void seat_reset_serials(struct seat *);
 bool seat_take_serial(struct seat *, struct wl_client *, uint32_t serial, enum serial_use);

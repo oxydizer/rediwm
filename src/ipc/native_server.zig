@@ -30,6 +30,7 @@ pub const Port = struct {
     test_capture_close: ?*const fn (*anyopaque, u64) void = null,
     test_key: ?*const fn (*anyopaque, u64, @FieldType(protocol.Action, "key")) anyerror!protocol.Response = null,
     test_key_close: ?*const fn (*anyopaque, u64) void = null,
+    test_click: ?*const fn (*anyopaque, u64, u32) anyerror!protocol.Response = null,
     locked: *const fn (*anyopaque) bool,
     /// `[[sandbox_allow]]` grants this sandboxed caller the ipc group.
     allowed: *const fn (*anyopaque, socket.SandboxCaller) bool,
@@ -399,6 +400,11 @@ pub const Client = struct {
                     try capture(port.context, .{ .client = self.id, .request = id }, args);
                     return null;
                 },
+                .click => |args| {
+                    const click = port.test_click orelse return error.Unsupported;
+                    if (self.sandbox != null) return error.PermissionDenied;
+                    return try click(port.context, self.id, args.button);
+                },
                 .key => |args| {
                     const key = port.test_key orelse return error.Unsupported;
                     if (self.sandbox != null) return error.PermissionDenied;
@@ -549,6 +555,7 @@ test "native read IPC desktop envelopes, access checks and queued lock" {
     server.port.test_capture_close = null;
     server.port.test_key_close = null;
     server.port.test_key = null;
+    server.port.test_click = null;
     server.note = null;
     var locked = false;
     server.port.context = &locked;
@@ -857,6 +864,7 @@ test "native read IPC window waits own envelopes, timeout, revoke and disconnect
     server.port.test_capture_close = null;
     server.port.test_key_close = null;
     server.port.test_key = null;
+    server.port.test_click = null;
     server.loop = loop;
     server.clients = .empty;
     defer server.clients.deinit(a);
@@ -971,6 +979,7 @@ test "native read IPC frame waits match a new presented ticket and exact output"
     server.port.test_capture_close = null;
     server.port.test_key_close = null;
     server.port.test_key = null;
+    server.port.test_click = null;
     server.loop = loop;
     server.clients = .empty;
     defer server.clients.deinit(a);
@@ -1079,6 +1088,12 @@ test "native read IPC motion is absent by default and authorization precedes dis
         fn lock(context: *anyopaque) bool {
             return (@as(*@This(), @ptrCast(@alignCast(context)))).locked;
         }
+        fn click(context: *anyopaque, caller: u64, button: u32) !protocol.Response {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            if (caller != 1 or button != 0x110) return error.InvalidButton;
+            self.calls += 1;
+            return .{ .ok = .handled };
+        }
         fn motion(context: *anyopaque, _: std.mem.Allocator, action: protocol.Action) !protocol.Response {
             const self: *@This() = @ptrCast(@alignCast(context));
             if (action != .move_cursor and action != .move_cursor_relative and action != .focus_window) return error.Unsupported;
@@ -1092,6 +1107,7 @@ test "native read IPC motion is absent by default and authorization precedes dis
     server.port.test_capture_close = null;
     server.port.test_key_close = null;
     server.port.test_key = null;
+    server.port.test_click = null;
     server.port.context = &fixture;
     server.port.locked = Fixture.lock;
     server.port.test_motion = null;
@@ -1100,20 +1116,26 @@ test "native read IPC motion is absent by default and authorization precedes dis
     try t.expectError(error.Unsupported, client.answer(t.allocator, null, request));
     const focus: protocol.Request = .{ .action = .{ .focus_window = .{ .id = 10 } } };
     try t.expectError(error.Unsupported, client.answer(t.allocator, null, focus));
+    const click_request: protocol.Request = .{ .action = .{ .click = .{} } };
+    try t.expectError(error.Unsupported, client.answer(t.allocator, null, click_request));
+    server.port.test_click = Fixture.click;
     server.port.test_motion = Fixture.motion;
     client.sandbox = .{};
     try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, request));
     try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, focus));
+    try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, click_request));
     client.sandbox = null;
     fixture.locked = true;
     try t.expectError(error.SessionLocked, client.answer(t.allocator, null, request));
     try t.expectError(error.SessionLocked, client.answer(t.allocator, null, focus));
+    try t.expectError(error.SessionLocked, client.answer(t.allocator, null, click_request));
     fixture.locked = false;
     try t.expect(fixture.calls == 0);
     try t.expect((try client.answer(t.allocator, null, request)).?.ok == .handled);
     try t.expect((try client.answer(t.allocator, null, .{ .action = .{ .move_cursor_relative = .{ .dx = 2, .dy = -2 } } })).?.ok == .handled);
     try t.expect((try client.answer(t.allocator, null, focus)).?.ok == .handled);
-    try t.expect(fixture.calls == 3);
+    try t.expect((try client.answer(t.allocator, null, click_request)).?.ok == .handled);
+    try t.expect(fixture.calls == 4);
     try t.expectError(error.Unsupported, client.answer(t.allocator, null, .{ .action = .{ .key = .{ .keycode = 1, .pressed = true } } }));
 }
 
@@ -1143,6 +1165,7 @@ test "native read IPC private key authority uses caller identity and revokes bef
     server.port.context = &fixture;
     server.port.locked = Fixture.lock;
     server.port.test_key = null;
+    server.port.test_click = null;
     server.port.test_key_close = null;
     var first: Client = .{ .id = 11, .server = &server, .source = undefined, .fd = -1, .sandbox = null };
     var second: Client = .{ .id = 12, .server = &server, .source = undefined, .fd = -1, .sandbox = null };
