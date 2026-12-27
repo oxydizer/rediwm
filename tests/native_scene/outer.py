@@ -26,6 +26,12 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
                       # The host inherits Ctrl+period even with an empty bindings table.
                       # Pass it through to the nested emoji picker.
                       '[animations]\nenabled = false\n[keybinds]\n"Ctrl+period" = "noop"\n')
+    # This fixture deliberately tests an overlapping no-focus surface. The
+    # normal-map policy is exercised separately by an ordinary second client.
+    if desktop_binary:
+        with config.open("a") as settings:
+            settings.write('[[window_rules]]\napp_id = "native.fixture.hole"\n'
+                           'always_on_top = true\nfocus = false\n')
     x11_scale = sys.argv[sys.argv.index("--x11-scale") + 1] if "--x11-scale" in sys.argv else None
     if x11_scale:
         assert "--xwayland" in sys.argv
@@ -777,7 +783,20 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
         import desktop
         work = desktop.exercise_taskbar(ipc, identity, client)
         desktop.exercise_start(ipc, identity, client)
-    overlay = observe("hole")
+    if desktop_binary:
+        ipc.focus_window(identity)
+        ordinary = observe("inset")
+        if "focus 0" not in ordinary.events:
+            ordinary.expect("focus 0")
+        client.expect("blur")
+        ipc.key_down_up(67)  # F9, inert in the sample client.
+        ordinary.expect("key 67 1")
+        ordinary.expect("key 67 0")
+        ordinary.process.terminate()
+        ordinary.process.wait(timeout=5)
+        client.expect("focus 0")
+        print("Native normal map passed: new ordinary window received inert keyboard input without a click")
+    overlay = observe("hole-no-focus" if desktop_binary else "hole")
 
     # The first client still owns keyboard focus underneath the overlay.
     # Taking focus out of the nested window must suspend delivery, then

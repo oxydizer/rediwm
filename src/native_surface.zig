@@ -41,6 +41,7 @@ fn resetRole(surface: *Surface) void {
     surface.automatic_floating = false;
     surface.automatic_override = false;
     surface.window_rules = 0;
+    surface.open_focus_rule = 0;
     surface.fullscreen = false;
     surface.minimized = false;
     if (surface.map_id != 0) c.desktop_windows_changed(surface.server);
@@ -153,7 +154,10 @@ fn commit(client: Client, resource: Resource) callconv(.c) void {
     const dirty = surface.attached or surface.geometry_dirty;
     if (surface.attached) {
         if (!commitBuffer(client, surface)) return;
-    } else if ((surface.top != null or surface.popup.parent != null) and surface.phase == c.INITIAL) c.window_configure(surface);
+    } else if ((surface.top != null or surface.popup.parent != null) and surface.phase == c.INITIAL) {
+        if (surface.top != null) @import("native_window_rules.zig").captureMapFocus(surface);
+        c.window_configure(surface);
+    }
     c.tree_commit(surface, dirty);
     clearPending(surface);
 }

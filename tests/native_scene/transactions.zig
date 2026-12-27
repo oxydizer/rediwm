@@ -47,6 +47,9 @@ fn slot(resource: Resource) *Slot {
 export fn wl_resource_create(_: ?*c.struct_wl_client, _: [*c]const c.struct_wl_interface, _: c_int, id: u32) Resource {
     return if (id < slots.len) &slots[id].resource else null;
 }
+export fn wl_resource_get_client(_: Resource) ?*c.struct_wl_client {
+    return null;
+}
 export fn wl_client_post_no_memory(_: ?*c.struct_wl_client) void {}
 export fn wl_resource_set_implementation(resource: Resource, requests: ?*const anyopaque, data: ?*anyopaque, gone: c.wl_resource_destroy_func_t) void {
     const target = slot(resource);
@@ -101,6 +104,7 @@ const Fixture = struct {
         c.wl_list_init(&server.surfaces);
         c.wl_list_init(&server.transactions);
         c.wl_list_init(&server.stack);
+        c.wl_list_init(&server.popups);
         for (&self.surfaces, 1..) |*surface, id| {
             surface.server = server;
             surface.pending_scale = 1;
@@ -630,4 +634,48 @@ test "actual snap preview scene produces exact scaled pixels, damage and transpa
     c.tree_stack(server);
     try expect(server.snap_preview_view == null and server.snap_preview.kind == 0);
     try expect(c.surface_at(server, at, at, &sx, &sy) == @as([*c]Surface, surface));
+}
+
+fn quiet(_: [*c]c.struct_seat) callconv(.c) bool {
+    return true;
+}
+
+test "managed normal first map selects eligible newcomer and protects existing input ownership" {
+    const Case = enum { newcomer, fullscreen, held_key, held_button, explicit_no_focus, existing_pending, remap };
+    for (std.enums.values(Case)) |case| {
+        var fixture: Fixture = .{};
+        try fixture.init();
+        const server = &fixture.server;
+        const surfaces = &fixture.surfaces;
+        var seat: c.struct_seat = .{ .server = server, .active = true, .keymap = 0 };
+        var host: c.struct_desktop_host = .{};
+        server.desktop_input = &host;
+        server.seat = &seat;
+        server.map_focus_quiet = quiet;
+        _ = fixture.attach(0);
+        c.tree_commit(&surfaces[0], true);
+        try expect(server.pending_focus == surfaces[0].map_id);
+        server.pending_focus = 0;
+        seat.selected = &surfaces[0];
+        seat.focus = &surfaces[0];
+        switch (case) {
+            .newcomer => {},
+            .fullscreen => surfaces[0].fullscreen = true,
+            .held_key => seat.keys.size = @sizeOf(u32),
+            .held_button => seat.buttons = 1,
+            .explicit_no_focus => surfaces[3].open_focus_rule = c.DESKTOP_RULE_NO_FOCUS,
+            .existing_pending => server.pending_focus = surfaces[0].map_id,
+            .remap => surfaces[3].normal_map_seen = true,
+        }
+        _ = fixture.attach(3);
+        c.tree_commit(&surfaces[3], true);
+        const expected = switch (case) {
+            .newcomer => surfaces[3].map_id,
+            .existing_pending => surfaces[0].map_id,
+            else => 0,
+        };
+        try std.testing.expectEqual(expected, server.pending_focus);
+        server.seat = null;
+        try fixture.deinit();
+    }
 }

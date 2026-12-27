@@ -136,11 +136,15 @@ pub export fn map_content(surface: *Surface) void {
         if (@hasDecl(c, "xwm_mapped")) {
             if (surface.xwindow != null) c.xwm_mapped(surface);
         }
+        const prior_pending = server.pending_focus;
         if (surface.owner != null) c.window_place_dialog(surface);
         _ = rules.update(surface);
+        const first = !surface.normal_map_seen;
+        surface.normal_map_seen = true;
+        const managed_map = @import("native_map_focus.zig").apply(surface, first, prior_pending);
         rules.reconcile(server);
         c.desktop_windows_changed(server);
-        if (workspace.visible(surface)) server.desktop_selected = false;
+        if (!managed_map and workspace.visible(surface)) server.desktop_selected = false;
     }
     if (surface.x_unmanaged and surface.workspace_id == 0) surface.workspace_id = if (surface.owner != null) workspace.slot(surface.owner) else workspace.active(server);
     if (!workspace.visible(surface)) enabled = false;
