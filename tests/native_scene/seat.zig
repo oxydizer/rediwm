@@ -1129,6 +1129,14 @@ test "atomic private click pairs the real seat path and retires a revoked press"
     revoke_click_on_press = true;
     try expect(!c.seat_test_click(seat, 101, 0x110));
     try expect(calls.count(.host_button) == prior + 1 and seat.buttons == 0 and !seat.desktop_grab);
+    revoke_click_on_press = false;
+    prior = calls.count(.host_button);
+    c.seat_button(seat, null, 0, 102, 0x110, c.WL_POINTER_BUTTON_STATE_PRESSED);
+    try expect(seat.buttons == 1 and seat.desktop_grab);
+    c.seat_cancel_test_button(seat);
+    try expect(seat.buttons == 0 and !seat.desktop_grab and seat.press_serial == 0);
+    try expect(calls.count(.host_button) == prior + 1); // never activate on a cancelled release
+    try expect(c.seat_test_click(seat, 103, 0x110));
 }
 
 test "configured numbered workspace keys consume paired presses only after physical guards" {
@@ -1277,7 +1285,17 @@ test "manual restore move consumes valid serial, holds through click slop and di
     try expect(seat.grab.target == null);
     server.begin_grab.?(&surfaces[0], binding, 99, c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT);
     try expect(seat.grab.target == null);
+    const LeaseFixture = struct {
+        var cancellations: usize = 0;
+        fn cancel(_: ?*anyopaque, _: bool) callconv(.c) void {
+            cancellations += 1;
+        }
+    };
+    LeaseFixture.cancellations = 0;
+    server.cancel_test_buttons = LeaseFixture.cancel;
     server.begin_grab.?(&surfaces[0], binding, 99, 0);
+    try expect(LeaseFixture.cancellations == 0);
+    server.cancel_test_buttons = null;
     try expect(seat.grab.target == &surfaces[0] and seat.grab.restore_mode and seat.press_serial == 0);
     c.seat_motion(seat, null, 1, 21 * 256, 10 * 256);
     try expect(restore_starts == 0);

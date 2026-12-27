@@ -1,12 +1,13 @@
 {
   "scope": "private simulated KMS qualification stack; NOT the currently installed or default compositor",
-  "source_checkpoint": "b7574780fdf8a1bff2c45d5abdc288727b7a0de9 plus the applied geometry predicate increment",
+  "source_checkpoint": "fb8f4f05bdb2dc6528bad6a93e46e15655f35936 plus the private held-pointer increment",
   "commands": {
     "version": "present",
     "windows": "present",
     "focused_window": "present",
     "focus_window": "partial",
     "click": "fixture_only",
+    "pointer_button": "partial",
     "get_window_debug": "partial",
     "outputs": "present",
     "workspaces": "present",

@@ -48,6 +48,12 @@ pub fn pointerEnter(seat: *Seat, resource: Resource, event: u32) void {
 
 pub fn hover(seat: *Seat, target: ?*Surface) void {
     if (seat.hover == @as([*c]Surface, target)) return;
+    // The actual XDG move/resize, DnD and window-menu handlers consume
+    // the press serial before intentionally retiring pointer hover. They
+    // are not owner loss; the private button lease checks their origin.
+    const takeover = target == null and (seat.grab.target != null or seat.transfer != null or seat.xdg_menu_opener_grab);
+    if (!takeover) if (seat.server.*.cancel_test_buttons) |cancel| cancel(seat.server.*.direct_input_owner, false);
+    if (seat.hover == @as([*c]Surface, target)) return;
     const leave = nextSerial(seat);
     const enter = nextSerial(seat);
     var leaving = Devices.init(&seat.pointers);
@@ -92,6 +98,8 @@ fn desktopFocus(seat: *Seat, target: ?*Surface) void {
 }
 
 pub fn focus(seat: *Seat, target: ?*Surface) void {
+    if (seat.focus != @as([*c]Surface, target)) if (seat.server.*.cancel_test_buttons) |cancel|
+        cancel(seat.server.*.direct_input_owner, false);
     if (seat.focus != @as([*c]Surface, target)) if (seat.server.*.cancel_test_keys) |cancel|
         cancel(seat.server.*.direct_input_owner, false);
     desktopFocus(seat, target);

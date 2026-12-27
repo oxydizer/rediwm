@@ -25,12 +25,14 @@ pub const Port = struct {
     context: *anyopaque,
     observer: ?Observer = null,
     // Dedicated simulated-input host, never enabled in a regular binary.
-    test_motion: ?*const fn (*anyopaque, std.mem.Allocator, protocol.Action) anyerror!protocol.Response = null,
+    test_motion: ?*const fn (*anyopaque, u64, std.mem.Allocator, protocol.Action) anyerror!protocol.Response = null,
     test_capture: ?*const fn (*anyopaque, Caller, protocol.ScreenshotParams) anyerror!void = null,
     test_capture_close: ?*const fn (*anyopaque, u64) void = null,
     test_key: ?*const fn (*anyopaque, u64, @FieldType(protocol.Action, "key")) anyerror!protocol.Response = null,
     test_key_close: ?*const fn (*anyopaque, u64) void = null,
     test_click: ?*const fn (*anyopaque, u64, u32) anyerror!protocol.Response = null,
+    test_button: ?*const fn (*anyopaque, u64, @FieldType(protocol.Action, "pointer_button")) anyerror!protocol.Response = null,
+    test_button_close: ?*const fn (*anyopaque, u64) void = null,
     locked: *const fn (*anyopaque) bool,
     /// `[[sandbox_allow]]` grants this sandboxed caller the ipc group.
     allowed: *const fn (*anyopaque, socket.SandboxCaller) bool,
@@ -268,6 +270,7 @@ pub const Client = struct {
 
     fn closePrivateActions(self: *Client) void {
         if (self.server.port.test_capture_close) |close| close(self.server.port.context, self.id);
+        if (self.server.port.test_button_close) |close| close(self.server.port.context, self.id);
         if (self.server.port.test_key_close) |close| close(self.server.port.context, self.id);
     }
 
@@ -392,13 +395,18 @@ pub const Client = struct {
                 .move_cursor, .move_cursor_relative, .focus_window => {
                     const move = port.test_motion orelse return error.Unsupported;
                     if (self.sandbox != null) return error.PermissionDenied;
-                    return try move(port.context, arena, action);
+                    return try move(port.context, self.id, arena, action);
                 },
                 .screenshot => |args| {
                     const capture = port.test_capture orelse return error.Unsupported;
                     if (self.sandbox != null or port.observer == null) return error.PermissionDenied;
                     try capture(port.context, .{ .client = self.id, .request = id }, args);
                     return null;
+                },
+                .pointer_button => |args| {
+                    const button = port.test_button orelse return error.Unsupported;
+                    if (self.sandbox != null) return error.PermissionDenied;
+                    return try button(port.context, self.id, args);
                 },
                 .click => |args| {
                     const click = port.test_click orelse return error.Unsupported;
@@ -554,8 +562,10 @@ test "native read IPC desktop envelopes, access checks and queued lock" {
     server.port.test_capture = null;
     server.port.test_capture_close = null;
     server.port.test_key_close = null;
+    server.port.test_button_close = null;
     server.port.test_key = null;
     server.port.test_click = null;
+    server.port.test_button = null;
     server.note = null;
     var locked = false;
     server.port.context = &locked;
@@ -863,8 +873,10 @@ test "native read IPC window waits own envelopes, timeout, revoke and disconnect
     server.port.test_capture = null;
     server.port.test_capture_close = null;
     server.port.test_key_close = null;
+    server.port.test_button_close = null;
     server.port.test_key = null;
     server.port.test_click = null;
+    server.port.test_button = null;
     server.loop = loop;
     server.clients = .empty;
     defer server.clients.deinit(a);
@@ -978,8 +990,10 @@ test "native read IPC frame waits match a new presented ticket and exact output"
     server.port.test_capture = null;
     server.port.test_capture_close = null;
     server.port.test_key_close = null;
+    server.port.test_button_close = null;
     server.port.test_key = null;
     server.port.test_click = null;
+    server.port.test_button = null;
     server.loop = loop;
     server.clients = .empty;
     defer server.clients.deinit(a);
@@ -1088,13 +1102,19 @@ test "native read IPC motion is absent by default and authorization precedes dis
         fn lock(context: *anyopaque) bool {
             return (@as(*@This(), @ptrCast(@alignCast(context)))).locked;
         }
+        fn pointerButton(context: *anyopaque, caller: u64, args: @FieldType(protocol.Action, "pointer_button")) !protocol.Response {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            if (caller != 1 or args.button != 0x110) return error.InvalidButton;
+            self.calls += 1;
+            return .{ .ok = .handled };
+        }
         fn click(context: *anyopaque, caller: u64, button: u32) !protocol.Response {
             const self: *@This() = @ptrCast(@alignCast(context));
             if (caller != 1 or button != 0x110) return error.InvalidButton;
             self.calls += 1;
             return .{ .ok = .handled };
         }
-        fn motion(context: *anyopaque, _: std.mem.Allocator, action: protocol.Action) !protocol.Response {
+        fn motion(context: *anyopaque, _: u64, _: std.mem.Allocator, action: protocol.Action) !protocol.Response {
             const self: *@This() = @ptrCast(@alignCast(context));
             if (action != .move_cursor and action != .move_cursor_relative and action != .focus_window) return error.Unsupported;
             self.calls += 1;
@@ -1106,8 +1126,10 @@ test "native read IPC motion is absent by default and authorization precedes dis
     server.port.test_capture = null;
     server.port.test_capture_close = null;
     server.port.test_key_close = null;
+    server.port.test_button_close = null;
     server.port.test_key = null;
     server.port.test_click = null;
+    server.port.test_button = null;
     server.port.context = &fixture;
     server.port.locked = Fixture.lock;
     server.port.test_motion = null;
@@ -1118,24 +1140,30 @@ test "native read IPC motion is absent by default and authorization precedes dis
     try t.expectError(error.Unsupported, client.answer(t.allocator, null, focus));
     const click_request: protocol.Request = .{ .action = .{ .click = .{} } };
     try t.expectError(error.Unsupported, client.answer(t.allocator, null, click_request));
+    const button_request: protocol.Request = .{ .action = .{ .pointer_button = .{ .button = 0x110, .pressed = true } } };
+    try t.expectError(error.Unsupported, client.answer(t.allocator, null, button_request));
+    server.port.test_button = Fixture.pointerButton;
     server.port.test_click = Fixture.click;
     server.port.test_motion = Fixture.motion;
     client.sandbox = .{};
     try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, request));
     try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, focus));
     try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, click_request));
+    try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, button_request));
     client.sandbox = null;
     fixture.locked = true;
     try t.expectError(error.SessionLocked, client.answer(t.allocator, null, request));
     try t.expectError(error.SessionLocked, client.answer(t.allocator, null, focus));
     try t.expectError(error.SessionLocked, client.answer(t.allocator, null, click_request));
+    try t.expectError(error.SessionLocked, client.answer(t.allocator, null, button_request));
     fixture.locked = false;
     try t.expect(fixture.calls == 0);
     try t.expect((try client.answer(t.allocator, null, request)).?.ok == .handled);
     try t.expect((try client.answer(t.allocator, null, .{ .action = .{ .move_cursor_relative = .{ .dx = 2, .dy = -2 } } })).?.ok == .handled);
     try t.expect((try client.answer(t.allocator, null, focus)).?.ok == .handled);
     try t.expect((try client.answer(t.allocator, null, click_request)).?.ok == .handled);
-    try t.expect(fixture.calls == 4);
+    try t.expect((try client.answer(t.allocator, null, button_request)).?.ok == .handled);
+    try t.expect(fixture.calls == 5);
     try t.expectError(error.Unsupported, client.answer(t.allocator, null, .{ .action = .{ .key = .{ .keycode = 1, .pressed = true } } }));
 }
 
@@ -1166,7 +1194,9 @@ test "native read IPC private key authority uses caller identity and revokes bef
     server.port.locked = Fixture.lock;
     server.port.test_key = null;
     server.port.test_click = null;
+    server.port.test_button = null;
     server.port.test_key_close = null;
+    server.port.test_button_close = null;
     var first: Client = .{ .id = 11, .server = &server, .source = undefined, .fd = -1, .sandbox = null };
     var second: Client = .{ .id = 12, .server = &server, .source = undefined, .fd = -1, .sandbox = null };
     const press: protocol.Request = .{ .action = .{ .key = .{ .keycode = 56, .pressed = true } } };

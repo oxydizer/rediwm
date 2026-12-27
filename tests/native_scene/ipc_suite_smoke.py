@@ -41,6 +41,32 @@ def check_focus(tmp, ipc):
                     raise AssertionError("click accepted under another caller's chord")
             finally:
                 ipc.key(56, pressed=False)
+        with IPCClient(tmp) as other:
+            ipc.pointer_button(0x110, True)
+            try:
+                for operation in (lambda: other.pointer_button(0x110, False),
+                                  lambda: other.move_cursor(100, 100)):
+                    try:
+                        operation()
+                    except IPCError as error:
+                        assert str(error) == "Busy", error
+                    else:
+                        raise AssertionError("foreign input took a held pointer")
+                ipc.move_cursor(1100, 650, output="NATIVE-1")
+            finally:
+                ipc.pointer_button(0x110, False)
+            with IPCClient(tmp) as abandoned:
+                abandoned.pointer_button(0x110, True)
+            # Closing a client must retire its button before another click.
+            from desktop_zoom import wait_for
+            def reacquire():
+                try:
+                    other.click()
+                    return True
+                except IPCError as error:
+                    assert str(error) == "Busy", error
+                    return False
+            wait_for(reacquire, "abandoned pointer was not retired")
         ipc.focus_window(ids["focus-fixture-a"])
         assert ipc.wait_for("window_focused", window_id=ids["focus-fixture-a"])["condition"] == "window_focused"
         try:

@@ -26,7 +26,7 @@ fn absolute(server: *const Server, args: @FieldType(p.Action, "move_cursor")) !P
     return geometry.absolute(head.box, args.x, args.y);
 }
 
-pub fn dispatch(context: *anyopaque, allocator: std.mem.Allocator, action: p.Action) !p.Response {
+pub fn dispatch(context: *anyopaque, caller: u64, allocator: std.mem.Allocator, action: p.Action) !p.Response {
     if (!@import("native_options").kms) return error.Unsupported;
     const host = Host.from(context);
     if (!fixture(host)) return error.PermissionDenied;
@@ -51,8 +51,11 @@ pub fn dispatch(context: *anyopaque, allocator: std.mem.Allocator, action: p.Act
         else => return error.Unsupported,
     };
     const input: *c.struct_direct_input = @ptrCast(scene.direct_input_owner orelse return error.Unavailable);
-    if (!c.direct_input_test_warp(input, point.x, point.y)) return error.Unavailable;
-    return .{ .ok = .handled };
+    return switch (c.direct_input_test_warp(input, caller, point.x, point.y)) {
+        0 => .{ .ok = .handled },
+        -3 => error.Busy,
+        else => error.Unavailable,
+    };
 }
 
 pub fn key(context: *anyopaque, caller: u64, args: @FieldType(p.Action, "key")) !p.Response {
@@ -72,14 +75,14 @@ pub fn key(context: *anyopaque, caller: u64, args: @FieldType(p.Action, "key")) 
     };
 }
 
-pub fn click(context: *anyopaque, caller: u64, button: u32) !p.Response {
+pub fn click(context: *anyopaque, caller: u64, code: u32) !p.Response {
     if (!@import("native_options").kms) return error.Unsupported;
     const host = Host.from(context);
     if (!fixture(host)) return error.PermissionDenied;
     _ = try @import("native_ipc.zig").epoch(host);
     const scene: *Server = @ptrCast(@alignCast(host.server));
     const input: *c.struct_direct_input = @ptrCast(scene.direct_input_owner orelse return error.Unavailable);
-    return switch (c.direct_input_test_click(input, caller, button)) {
+    return switch (c.direct_input_test_click(input, caller, code)) {
         0 => .{ .ok = .handled },
         -2 => error.InvalidButton,
         -3 => error.Busy,
@@ -87,9 +90,35 @@ pub fn click(context: *anyopaque, caller: u64, button: u32) !p.Response {
     };
 }
 
+pub fn button(context: *anyopaque, caller: u64, args: @FieldType(p.Action, "pointer_button")) !p.Response {
+    if (!@import("native_options").kms) return error.Unsupported;
+    const host = Host.from(context);
+    if (!fixture(host)) return error.PermissionDenied;
+    _ = try @import("native_ipc.zig").epoch(host);
+    const scene: *Server = @ptrCast(@alignCast(host.server));
+    const input: *c.struct_direct_input = @ptrCast(scene.direct_input_owner orelse return error.Unavailable);
+    return switch (c.direct_input_test_button(input, caller, args.button, args.pressed)) {
+        0 => .{ .ok = .handled },
+        -2 => error.InvalidButton,
+        -3 => error.Busy,
+        -4 => error.ButtonAlreadyHeld,
+        -5 => error.ButtonNotHeld,
+        else => error.Unavailable,
+    };
+}
+
+pub fn buttonClose(context: *anyopaque, caller: u64) void {
+    if (!@import("native_options").kms) return;
+    const host = Host.from(context);
+    const scene: *Server = @ptrCast(@alignCast(host.server));
+    const input: *c.struct_direct_input = @ptrCast(scene.direct_input_owner orelse return);
+    c.direct_input_test_button_close(input, caller);
+}
+
 pub fn revokeInvalid(host: *Host) void {
     if (fixture(host)) return;
     const scene: *Server = @ptrCast(@alignCast(host.server));
+    if (scene.cancel_test_buttons) |cancel| cancel(scene.direct_input_owner, false);
     if (scene.cancel_test_keys) |cancel| cancel(scene.direct_input_owner, false);
 }
 
@@ -103,6 +132,7 @@ pub fn keyClose(context: *anyopaque, caller: u64) void {
 
 test {
     _ = @import("native_test_key_lease.zig");
+    _ = @import("native_test_button_lease.zig");
 }
 
 test "native read IPC private motion resolves output-local coordinates without narrowing" {

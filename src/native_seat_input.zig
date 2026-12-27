@@ -224,6 +224,28 @@ pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32
     focus.sync(seat);
 }
 
+// Forced retirement is not a normal release. In particular do not activate a
+// panel button, commit a snap/drop, or deliver a release to a replacement
+// pointer client. The pointer leave retires the old client's implicit grab.
+pub export fn seat_cancel_test_button(seat: *Seat) void {
+    if (seat.buttons != 1) return;
+    seat.buttons = 0;
+    seat.press_serial = 0;
+    windows.resetMenu(seat);
+    switcher.dismiss(seat);
+    seat.switcher_pointer_grab = false;
+    seat.dismiss_grab = false;
+    seat.desktop_grab = false;
+    seat.panel_grab = false;
+    seat.panel_hover = false;
+    c.drag_cancel(seat);
+    grab.end(seat, true);
+    focus.hover(seat, null);
+    _ = c.desktop_panel_motion(seat.server, 0, 0, false);
+    c.desktop_motion(seat.server, 0, 0, false);
+    settled(seat.server);
+}
+
 // No held-button state escapes an atomic fixture click. Press and release
 // use the real seat path, including client serials, grabs and panel actions.
 pub export fn seat_test_click(seat: *Seat, time: u32, code: u32) bool {
