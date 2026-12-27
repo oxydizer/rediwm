@@ -21,7 +21,7 @@ pub export fn seat_activate_window(seat: *Seat, surface: *Surface) void {
     @import("native_repaint_origin.zig").emit(seat.server, .seat_windows_seat_activate_window);
 }
 
-fn presentAny(surface: *Surface) bool {
+pub fn presentAny(surface: *Surface) bool {
     return surface.map_id != 0 and isWindow(surface) and surface.base != null and surface.visual.buffer.*.image != null;
 }
 

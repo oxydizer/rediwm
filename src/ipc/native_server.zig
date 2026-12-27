@@ -1,5 +1,5 @@
 //! The IPC socket of the native desktop: IPC v1 as `server.zig` speaks it, for
-//! the requests rediwm-settings makes. Every other command is refused by name,
+//! Settings and read-only desktop snapshots. Every other command is refused by name,
 //! so a client knows it asked the wrong compositor and does not wait.
 //!
 //! The socket guards, envelope, types and serializer are the shared ones.
@@ -25,6 +25,7 @@ pub const Port = struct {
     locked: *const fn (*anyopaque) bool,
     /// `[[sandbox_allow]]` grants this sandboxed caller the ipc group.
     allowed: *const fn (*anyopaque, socket.SandboxCaller) bool,
+    query: *const fn (*anyopaque, std.mem.Allocator, protocol.Request) anyerror!protocol.Response,
     state: *const fn (*anyopaque, std.mem.Allocator) anyerror!settings.State,
     /// Null: `reply` follows.
     action: *const fn (*anyopaque, Caller, settings.Action) anyerror!?void,
@@ -55,6 +56,7 @@ source: *wl.EventSource,
 clients: std.ArrayList(*Client) = .empty,
 next_client: u64 = 1,
 seq: u64 = 1,
+session_id: [32]u8,
 note: ?*wl.EventSource = null,
 
 pub fn create(loop: *wl.EventLoop, env: std.process.Environ, display: []const u8, port: Port) !*Server {
@@ -72,7 +74,9 @@ pub fn create(loop: *wl.EventLoop, env: std.process.Environ, display: []const u8
     }
     const self = try a.create(Server);
     errdefer a.destroy(self);
-    self.* = .{ .port = port, .loop = loop, .fd = fd, .path = path, .source = undefined };
+    var nonce: [16]u8 = undefined;
+    try platform.login_io.random(&nonce);
+    self.* = .{ .session_id = std.fmt.bytesToHex(nonce, .lower), .port = port, .loop = loop, .fd = fd, .path = path, .source = undefined };
     self.source = try loop.addFd(*Server, fd, .{ .readable = true }, accept, self);
     return self;
 }
@@ -102,6 +106,13 @@ fn removeStale(path: []const u8) void {
 
 /// Something Settings shows changed, or the session locked or unlocked.
 pub fn changed(self: *Server) void {
+    // Even a complete lock/unlock between writable notifications revokes
+    // the remainder of a queued snapshot. Never splice a truncated JSON line.
+    if (self.port.locked(self.port.context)) {
+        for (self.clients.items) |client| {
+            if (client.snapshot) client.revoked = true;
+        }
+    }
     if (self.note != null) return;
     for (self.clients.items) |client| {
         if (client.subscribed) break;
@@ -186,6 +197,8 @@ pub const Client = struct {
     input: std.ArrayList(u8) = .empty,
     output: std.ArrayList(u8) = .empty,
     subscribed: bool = false,
+    snapshot: bool = false,
+    revoked: bool = false,
     closing: bool = false,
 
     fn destroy(self: *Client) void {
@@ -231,12 +244,15 @@ pub const Client = struct {
 
     fn flush(self: *Client) !void {
         if (self.output.items.len == 0) return;
+        // A slow peer must not drain queued window metadata after locking.
+        if (self.revoked or (self.snapshot and self.server.port.locked(self.server.port.context))) return error.Closed;
         const sent = c.send(self.fd, self.output.items.ptr, self.output.items.len, std.posix.MSG.NOSIGNAL);
         if (sent < 0) return switch (std.posix.errno(sent)) {
             .AGAIN, .INTR => {},
             else => error.Closed,
         };
         self.output.replaceRangeAssumeCapacity(0, @intCast(sent), &.{});
+        if (self.output.items.len == 0) self.snapshot = false;
     }
 
     fn receive(self: *Client) !void {
@@ -277,6 +293,12 @@ pub const Client = struct {
         const port = &self.server.port;
         if (port.locked(port.context)) return error.SessionLocked;
         switch (request) {
+            .version, .windows, .focused_window, .outputs, .workspaces, .get_state => {
+                if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) return error.PermissionDenied;
+                const response = try port.query(port.context, arena, request);
+                self.snapshot = true;
+                return response;
+            },
             .get_settings_state => return .{ .ok = .{ .settings_state = try port.state(port.context, arena) } },
             .event_stream_filtered => |filter| {
                 const events = filter.events orelse return error.Unsupported;
@@ -349,6 +371,7 @@ test "native settings IPC answers later, refuses while locked and tells subscrib
         .locked = Desktop.locked,
         .allowed = Desktop.allowed,
         .state = Desktop.state,
+        .query = TestView.query,
         .action = Desktop.action,
         .spawn = Desktop.spawn,
         .gone = Desktop.gone,
@@ -375,7 +398,7 @@ test "native settings IPC answers later, refuses while locked and tells subscrib
     try t.expectEqual(@as(c_int, 0), std.c.connect(peer.fd, @ptrCast(&addr), @sizeOf(std.posix.sockaddr.un)));
 
     try t.expect(std.mem.indexOf(u8, try peer.ask("{\"version\":1,\"id\":2,\"command\":\"get_settings_state\"}\n"), "\"key_repeat_rate\":31") != null);
-    try t.expect(std.mem.indexOf(u8, try peer.ask("{\"version\":1,\"id\":3,\"command\":\"windows\"}\n"), "Unsupported") != null);
+    try t.expect(std.mem.indexOf(u8, try peer.ask("{\"version\":1,\"id\":3,\"command\":\"windows\"}\n"), "sample.app") != null);
     // Nobody listens yet: a change costs nothing.
     server.changed();
     try t.expect(server.note == null);
@@ -399,4 +422,67 @@ test "native settings IPC answers later, refuses while locked and tells subscrib
     for (0..4) |_| try loop.dispatch(0);
     try t.expectEqual(@as(u32, 1), desktop.ended);
     server.reply(desktop.waiting.?, {});
+}
+
+const TestView = struct {
+    const sample: protocol.WindowData = .{ .id = 42, .app_id = "sample.app", .title = "Sample", .is_focused = true, .is_minimized = false, .is_maximized = false, .x = -10, .y = 0, .width = 20, .height = 15 };
+
+    fn query(_: *anyopaque, arena: std.mem.Allocator, request: protocol.Request) anyerror!protocol.Response {
+        return @import("desktop_queries.zig").answer(TestView{}, arena, request);
+    }
+    pub fn windows(_: TestView, _: std.mem.Allocator) ![]const protocol.WindowData {
+        return &.{sample};
+    }
+    pub fn focused(_: TestView) !?protocol.WindowData {
+        return sample;
+    }
+    pub fn outputs(_: TestView, _: std.mem.Allocator) ![]const protocol.OutputData {
+        return &.{};
+    }
+    pub fn workspaces(_: TestView, _: std.mem.Allocator) ![]const protocol.WorkspaceData {
+        return &.{.{ .id = 1, .is_visible = false }};
+    }
+};
+
+test "native read IPC desktop envelopes, access checks and queued lock" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var server: Server = undefined;
+    server.note = null;
+    var locked = false;
+    server.port.context = &locked;
+    server.port.locked = struct {
+        fn check(ptr: *anyopaque) bool {
+            return @as(*bool, @ptrCast(ptr)).*;
+        }
+    }.check;
+    server.port.allowed = struct {
+        fn check(_: *anyopaque, _: socket.SandboxCaller) bool {
+            return false;
+        }
+    }.check;
+    server.port.query = TestView.query;
+    var client: Client = .{ .id = 1, .server = &server, .fd = -1, .source = undefined, .sandbox = null };
+    defer client.output.deinit(a);
+    const request = "{\"version\":1,\"id\":3,\"command\":\"windows\"}";
+    try client.handle(arena.allocator(), "{\"version\":1,\"id\":\"a\",\"command\":\"outputs\"}");
+    try std.testing.expectEqualStrings("{\"id\":\"a\",\"Ok\":{\"Outputs\":[]}}\n", client.output.items);
+    client.output.clearRetainingCapacity();
+    try std.testing.expectError(error.Unsupported, client.answer(arena.allocator(), null, .event_stream));
+    client.sandbox = .{};
+    try client.handle(arena.allocator(), request);
+    try std.testing.expectEqualStrings("{\"id\":3,\"Err\":\"PermissionDenied\"}\n", client.output.items);
+    client.sandbox = null;
+    try client.handle(arena.allocator(), request);
+    try std.testing.expect(std.mem.indexOf(u8, client.output.items, "sample.app") != null);
+    locked = true;
+    try std.testing.expectError(error.Closed, client.flush());
+    try std.testing.expectError(error.SessionLocked, client.answer(arena.allocator(), null, .focused_window));
+    var peers = [_]*Client{&client};
+    server.clients = .empty;
+    server.clients.items = &peers;
+    server.clients.capacity = peers.len;
+    server.changed();
+    locked = false;
+    try std.testing.expectError(error.Closed, client.flush());
 }

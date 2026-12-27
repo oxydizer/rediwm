@@ -43,6 +43,7 @@ pub fn start(self: *Host) !void {
         .context = self,
         .locked = locked,
         .allowed = allowed,
+        .query = @import("native_ipc.zig").query,
         .state = state,
         .action = action,
         .spawn = spawn,
@@ -174,7 +175,7 @@ pub fn nameOf(info: *const native.struct_desktop_output_info) []const u8 {
     return std.mem.sliceTo(&info.name, 0);
 }
 
-fn outputs(self: *Host, a: A) ![]const settings.Output {
+pub fn outputs(self: *Host, a: A) ![]const settings.Output {
     const found = try list(self, a);
     const result = try a.alloc(settings.Output, found.len);
     for (found, result) |*info, *output| {

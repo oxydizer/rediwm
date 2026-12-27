@@ -12,6 +12,7 @@ import tomllib
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from ipc_client import IPCClient
+from ipc_automation import check_empty_desktop
 from touch_mapping import TouchPeer
 
 SEGMENT = 8 << 20  # one scanout slot, as in kms_fixture.c
@@ -782,7 +783,7 @@ def check_nonsense(clint, server):
     for action in actions:
         clint.ask(action)
     assert clint.ask({"cursor_theme": {"xcursor": "default", "hyprcursor": "a-theme"}}) == "Unsupported"
-    for command in ("windows", "outputs", "quit", "reload_config", "get_shell_state"):
+    for command in ("get_scene_tree", "quit", "reload_config", "get_shell_state", "get_input_state"):
         reply = clint.ipc.send_raw(json.dumps({"version": 1, "id": 3, "command": command}))
         assert "Err" in reply, (command, reply)
     for data in (b"\n", b"{}\n", b"[]\n", b"\xff\xfe\n", b"{\"version\":2}\n", b"x" * 70000):
@@ -812,7 +813,7 @@ def check_lock(clint, launch, env, locker):
     process = launch([locker, "lock"], env=env)
     clint.next_change(locked=True)
     before = clint.config.read_bytes()
-    for request in ({"command": "get_settings_state"},
+    for request in ({"command": "windows"}, {"command": "focused_window"}, {"command": "get_settings_state"},
                     {"command": "settings_action", "params": {"action": {"output": {"output": "NATIVE-1", "scale": 2}}}},
                     {"command": "spawn", "params": {"argv": ["true"]}}):
         reply = clint.ipc.send_raw(json.dumps({"version": 1, "id": 4, **request}))
@@ -852,7 +853,22 @@ def check(root, env, binary, server, control, storage, source, commands, launch,
     clint = Clint(path, Path(env["REDIWM_CONFIG"]))
     wait(lambda: len(clint.state()["touchscreens"]) == 1, "devices")
     check_state(clint)
+    check_empty_desktop(clint.ipc)
     ui = Settings(path, source, launch, [binary.parent / "rediwm-settings", "--page", "displays"], env)
+    # The same IPCClient calls as Classic, through the compositor's socket.
+    assert clint.ipc.get_version() == "0.1.0"
+    heads = clint.ipc.get_outputs()
+    assert [(h["name"], h["x"], h["logical_width"]) for h in heads] == [
+        ("NATIVE-1", 0, 1280), ("NATIVE-2", 1280, 1024)]
+    assert [h["is_focused"] for h in heads] == [True, False]
+    window = clint.ipc.get_focused_window()
+    assert window["app_id"] == "rediwm-settings" and window["pid"] == ui.process.pid, window
+    with IPCClient(path) as other:
+        assert window in other.get_windows()
+        snapshot = other.get_state()
+        assert window in snapshot["windows"] and snapshot["focused_window_id"] == window["id"]
+        assert snapshot["session_id"] and snapshot["session_id"] == clint.ipc.get_state()["session_id"]
+        assert [w["id"] for w in other.get_workspaces() if w["is_focused"]] == [window["workspace_id"]]
     check_displays(clint, ui, displays)
     check_output_requests(clint, displays)
     check_save_failure(clint, displays)
@@ -873,6 +889,10 @@ def check(root, env, binary, server, control, storage, source, commands, launch,
     check_lock(clint, launch, env, locker)
     check_idle(server, displays)
     assert ui.settled(), "Settings is still there"
+    ui.process.terminate()
+    ui.process.wait(timeout=6)
+    wait(lambda: all(w["id"] != window["id"] for w in clint.ipc.get_windows()), "Settings unmap")
+    assert (clint.ipc.get_focused_window() or {}).get("id") != window["id"]
     server.terminate()
     assert server.wait(timeout=6) == 0
     assert not path.exists(), "the socket outlived its compositor"
