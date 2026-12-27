@@ -7,6 +7,9 @@
 An independent Wayland desktop for Linux and FreeBSD.<br>
 Built in Zig and C, with its own shell, toolkit, and apps.
 
+[![AUR](https://img.shields.io/aur/version/rediwm?label=AUR&logo=archlinux&logoColor=white&color=1793D1)](https://aur.archlinux.org/packages/rediwm)
+[![AUR Git](https://img.shields.io/aur/version/rediwm-git?label=AUR%20git&logo=archlinux&logoColor=white&color=1793D1)](https://aur.archlinux.org/packages/rediwm-git)
+
 **[Try it in your browser](https://rediwm.redios.org/)** · **[Install RediWM](#installation)** · [Releases](https://github.com/oxydizer/rediwm/releases)
 
 </div>
@@ -15,11 +18,7 @@ Built in Zig and C, with its own shell, toolkit, and apps.
 
 **Watch RediWM 0.4 in motion.**
 
-
-
 https://github.com/user-attachments/assets/c178aa61-dca9-4b3a-85f0-e080396f6baf
-
-
 
 <a name="whats-new"></a>
 <a name="features"></a>
@@ -78,7 +77,76 @@ Change colors, lighting, and relief in **Theme Editor**. Its preview session ope
 
 ## Get RediWM
 
-**Arch, Artix, CachyOS and other Arch derivatives · Debian · Ubuntu · Fedora**
+### Arch Linux, CachyOS, Artix and other Arch-based distributions
+
+RediWM is available from the [Arch User Repository (AUR)](https://aur.archlinux.org/packages/rediwm).
+
+Install the stable release with **paru**:
+
+```sh
+paru -S rediwm
+```
+
+Or with **yay**:
+
+```sh
+yay -S rediwm
+```
+
+| Package | Description |
+| :--- | :--- |
+| [rediwm](https://aur.archlinux.org/packages/rediwm) | Latest packaged stable release. Recommended for daily use. |
+| [rediwm-git](https://aur.archlinux.org/packages/rediwm-git) | Latest development build from the master branch. |
+
+<details>
+<summary><b>Install the latest development build</b></summary>
+
+Get the latest features and fixes directly from the master branch with `rediwm-git`.
+
+```sh
+paru -S rediwm-git
+```
+
+Or with yay:
+
+```sh
+yay -S rediwm-git
+```
+
+Development builds may be less stable. Choose either `rediwm` or `rediwm-git`.
+
+</details>
+
+<details>
+<summary><b>Install without an AUR helper</b></summary>
+
+Make sure `git` and `base-devel` are installed.
+
+```sh
+sudo pacman -S --needed git base-devel
+```
+
+Clone the AUR package and review the PKGBUILD:
+
+```sh
+git clone https://aur.archlinux.org/rediwm.git
+cd rediwm
+less PKGBUILD
+```
+
+Build and install the package:
+
+```sh
+makepkg -si
+```
+
+For the development build, replace `rediwm` with `rediwm-git` in the clone URL and directory name.
+
+</details>
+
+### Prebuilt Linux installer
+
+**Debian · Ubuntu · Fedora · Arch Linux and derivatives**
 
 Install a prebuilt release using the project installer:
 
@@ -97,27 +165,15 @@ curl -fsSL https://rediwm.redios.org/install.sh | sh -s -- --dm
 
 </details>
 
-<details>
-<summary><b>Arch Linux · Build a native package</b></summary>
-
-A community-contributed [PKGBUILD](packaging/arch/PKGBUILD) is available directly from the repository, without requiring the AUR. From a checkout of RediWM:
-
-```sh
-cd packaging/arch
-makepkg -si
-```
-
-See [installation and packaging](docs/installation.md) for details.
-
-</details>
+### Other distributions and platforms
 
 <details>
 <summary><b>openSUSE Tumbleweed · Build from source</b></summary>
 
-Tumbleweed uses a source build with the system wlroots 0.20 package. There is no prebuilt openSUSE archive. To install v0.4.4 on a fresh checkout, run the installer from that release with `--build`.
+Tumbleweed uses a source build with the system wlroots 0.20 package. There is no prebuilt openSUSE archive. To install v0.4.3 on a fresh checkout, run the installer from that release with `--build`.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/oxydizer/rediwm/v0.4.4/scripts/install.sh | REDIWM_REF=v0.4.4 sh -s -- --build
+curl -fsSL https://raw.githubusercontent.com/oxydizer/rediwm/v0.4.3/scripts/install.sh | REDIWM_REF=v0.4.3 sh -s -- --build
 ```
 
 The installer uses Zypper for build dependencies, including FFmpeg and libva. Leave `REDIWM_PRIVATE_WLROOTS` disabled on openSUSE. If you already have a RediWM source checkout, the installer reuses it; update that checkout first.
