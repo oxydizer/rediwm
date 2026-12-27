@@ -1,6 +1,7 @@
 // Interactive move and resize. Native client-side decorations are already
 // part of the logical client box, so there are no frame insets.
 const std = @import("std");
+const presentation = @import("native_pair_presentation.zig");
 const c = @import("native_scene");
 const resize = @import("resize.zig");
 const snap = @import("snap_model.zig");
@@ -88,8 +89,24 @@ fn finishPair(seat: *Seat, cancel: bool, disappearing: ?*Surface) void {
     seat.grab = .{};
     if (!grab.pair_sent) return;
     defer @import("native_state_note.zig").windows(seat.server);
-    if (grab.target != disappearing) _ = c.window_half_resize(grab.target, &grab.half, if (cancel) grab.initial else grab.half.box, false);
-    if (grab.peer != disappearing) _ = c.window_half_resize(grab.peer, &grab.peer_half, if (cancel) grab.peer_initial else grab.peer_half.box, false);
+    var final = true;
+    if (grab.target != disappearing) {
+        const serial = grab.target.*.debug_configure_serial;
+        if (!c.window_half_resize(grab.target, &grab.half, if (cancel) grab.initial else grab.half.box, false)) final = false;
+        if (comptime @hasDecl(@import("root"), "Host")) if (grab.target.*.debug_configure_serial == serial) {
+            final = false;
+        };
+    } else final = false;
+    if (grab.peer != disappearing) {
+        const serial = grab.peer.*.debug_configure_serial;
+        if (!c.window_half_resize(grab.peer, &grab.peer_half, if (cancel) grab.peer_initial else grab.peer_half.box, false)) final = false;
+        if (comptime @hasDecl(@import("root"), "Host")) if (grab.peer.*.debug_configure_serial == serial) {
+            final = false;
+        };
+    } else final = false;
+    if (comptime @hasDecl(@import("root"), "Host")) {
+        if (cancel or !final) presentation.clear(seat.server, false) else presentation.settle(seat.server);
+    }
 }
 
 pub fn validatePair(seat: *Seat) bool {
@@ -138,12 +155,28 @@ fn updatePair(seat: *Seat, dx: f64) void {
     const active = resizedHalf(grab.initial, grab.edges, sizes.active.width + 2 * grab.half.rim_depth);
     const peer = resizedHalf(grab.peer_initial, peer_edge, sizes.peer.width + 2 * grab.peer_half.rim_depth);
     if (std.meta.eql(active, grab.half.box) and std.meta.eql(peer, grab.peer_half.box)) return;
+    const a_serial = grab.target.*.debug_configure_serial;
+    const b_serial = grab.peer.*.debug_configure_serial;
     if (!c.window_half_resize(grab.target, &grab.half, active, true)) return finishPair(seat, true, null);
     grab.pair_sent = true;
     grab.half.box = active;
     if (!c.window_half_resize(grab.peer, &grab.peer_half, peer, true)) return finishPair(seat, true, null);
     grab.peer_half.box = peer;
     grab.requested = active;
+    if (comptime @hasDecl(@import("root"), "Host")) {
+        if (grab.target.*.debug_configure_serial == a_serial or grab.peer.*.debug_configure_serial == b_serial) {
+            presentation.clear(seat.server, true);
+            grab.pair_visual_refused = true;
+        } else if (!grab.pair_visual_refused) {
+            if (!presentation.publish(seat.server, grab.target, grab.half, grab.peer, grab.peer_half)) {
+                grab.pair_visual_refused = true;
+            } else if (!seat.cursor.local) {
+                // A nested pointer has no direct-input repaint tail. This
+                // changed two-box intent needs the normal coalesced render.
+                @import("native_repaint_origin.zig").emit(seat.server, .seat_grab_move_to);
+            }
+        }
+    }
 }
 
 pub fn update(seat: *Seat) void {

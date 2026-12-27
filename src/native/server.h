@@ -83,6 +83,7 @@ struct server {
   struct scene_view *tooltip_view; // noninteractive, never a pointer target
   struct scene_view *snap_preview_view;
   struct edge_snap snap_preview;
+  struct pair_presentation pair_presentation;
   bool (*snap_preview_target)(struct server *, struct edge_snap *);
   const struct desktop_host *desktop_input;
   bool desktop_selected;

@@ -217,6 +217,11 @@ pub fn bandTarget(seat: *Seat) ?grab.band.Hit {
 pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32, code: u32, state: u32) void {
     const seat = from(data);
     const pressed = state == c.WL_POINTER_BUTTON_STATE_PRESSED;
+    const pair = @import("native_pair_presentation.zig");
+    const had_presentation = pair.active(seat.server);
+    defer if (comptime @hasDecl(@import("root"), "Host")) {
+        if (had_presentation and !pair.active(seat.server)) @import("native_repaint_origin.zig").emit(seat.server, .seat_grab_move_to);
+    };
     if (seat.cursor.local) @import("native_cursor_trace.zig").button(code, pressed, seat.cursor.revision, seat.cursor.image != null, seat.cursor.hidden, seat.cursor.x, seat.cursor.y);
     // Keep the visual hit in step with held button ownership even if this
     // dispatch had no client, grab or window action to request a frame.
@@ -244,6 +249,20 @@ pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32
         return;
     }
     if (shellButton(seat, code, pressed)) return;
+    if (comptime @hasDecl(@import("root"), "Host")) {
+        if (pressed and seat.active and seat.inside and seat.buttons == 0 and seat.hover == null and seat.grab.target == null and !seat.touch.emulating) {
+            var sx: c.wl_fixed_t = 0;
+            var sy: c.wl_fixed_t = 0;
+            if (c.scene_view_at(seat.server, seat.x, seat.y, &sx, &sy)) |view| {
+                if (@import("native_band.zig").stagedNonClient(view)) {
+                    seat.band_buttons = true;
+                    seat.press_serial = 0;
+                    count(seat, true);
+                    return;
+                }
+            }
+        }
+    }
     if (pressed) if (bandTarget(seat)) |target| band_press: {
         // The invisible reach extends left-button resize only, not a
         // right/middle-button desktop or client command area.
@@ -444,8 +463,13 @@ fn escape(seat: *Seat, pressed: bool) bool {
     if (seat.grab.target == null and seat.transfer == null and !seat.consumed_escape) return false;
     seat.consumed_escape = pressed;
     if (pressed) {
+        const pair = @import("native_pair_presentation.zig");
+        const had_presentation = pair.active(seat.server);
         c.drag_cancel(seat);
         grab.end(seat, true);
+        if (comptime @hasDecl(@import("root"), "Host")) if (had_presentation and !pair.active(seat.server)) {
+            @import("native_repaint_origin.zig").emit(seat.server, .seat_grab_move_to);
+        };
     }
     return true;
 }

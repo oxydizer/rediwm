@@ -21,6 +21,8 @@ pub const band_ink = ui.control_band_ink;
 pub const band_raster = ui.control_band_raster;
 pub const border_glow = ui.border_glow;
 const Surfaces = @import("native_resource.zig").Surfaces;
+const pair = @import("native_pair_presentation.zig");
+const pair_model = @import("desktop_model").paired_presentation;
 
 const Style = struct {
     outer: i32,
@@ -227,6 +229,9 @@ const attachment_type = c.struct_rediwm_attachment_type{ .name = "control band",
 const Frame = struct {
     attachment: c.struct_rediwm_attachment = .{},
     sides: [4]View = @splat(.{}),
+    strips: [2]View = @splat(.{}),
+    strip_colors: ?StripColors = null,
+    visual_only: bool = false,
     cached: ?Style = null,
     box: Box = .{},
     scale: f32 = 1,
@@ -254,10 +259,15 @@ const Frame = struct {
         f.glow = null;
         f.cached = null;
         f.clip = .{};
+        f.visual_only = false;
+        f.hideStrips();
         f.painted = @splat(.{});
         for (&f.sides) |*v| if (v.buffer != null) {
             c.rediwm_node_set_enabled(&v.buffer.*.node, false);
         };
+    }
+    fn hideStrips(f: *Frame) void {
+        for (&f.strips) |*v| if (v.buffer != null) c.rediwm_node_set_enabled(&v.buffer.*.node, false);
     }
 };
 fn destroy(raw: [*c]c.struct_rediwm_attachment) callconv(.c) void {
@@ -338,31 +348,120 @@ fn frameScale(server: *const c.struct_server, box: Box, previous: f32) f32 {
     return @max(1, @min(scale, @as(f32, @floatFromInt(c.MAX_SIDE)) / @as(f32, @floatFromInt(@max(box.width, box.height)))));
 }
 
-pub fn sync(s: *Surface) void {
-    if ((!installed and !fixture) or s.tree == null) return;
+const StripColors = struct { body: [4]f32, seam: [4]f32, edge: pair_model.Edge };
+
+fn stripColors(edge: pair_model.Edge) StripColors {
+    if (fixture) return .{ .body = .{ 0.12, 0.18, 0.24, 1 }, .seam = .{ 0.6, 0.7, 0.8, 1 }, .edge = edge };
+    if (!installed) return .{ .body = @splat(0), .seam = @splat(0), .edge = edge };
+    const t = ui.theme.global;
+    const fill = t.window_band_fill orelse t.window_fg;
+    const amount = std.math.clamp(if (t.window_band_fill != null) fill[3] else 0.17, 0, 1);
+    var seam_color = t.window_bg;
+    for (0..3) |i| seam_color[i] += (fill[i] - seam_color[i]) * amount;
+    seam_color[3] = 1;
+    return .{ .body = t.window_bg, .seam = seam_color, .edge = edge };
+}
+
+fn syncStrips(s: *Surface, f: *Frame, placement: ?pair.Plan) bool {
+    const plan = placement orelse {
+        f.hideStrips();
+        return true;
+    };
+    const strips = plan.fill orelse {
+        f.hideStrips();
+        return true;
+    };
+    const colors = stripColors(strips.edge);
+    const refresh = !std.meta.eql(f.strip_colors, @as(?StripColors, colors));
+    for (&f.strips, [_]@import("desktop_model").geometry.Rect{ strips.gap, strips.feather }, 0..) |*v, b, index| {
+        if (v.buffer == null) {
+            v.buffer = c.rediwm_buffer_create_bound(s.tree, null, null) orelse return false;
+            v.buffer.*.node.data = v;
+            v.physical_raster = true;
+        }
+        if (refresh or v.buffer.*.image == null) {
+            const image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 128, 1, null, 0) orelse return false;
+            defer _ = c.pixman_image_unref(image);
+            for (c.pixman_image_get_data(image)[0..128], 0..) |*pixel, i| {
+                const sample = if (colors.edge.leading()) 127 - i else i;
+                const t: f32 = @as(f32, @floatFromInt(sample)) / 127;
+                var color = colors.body;
+                if (index == 0) {
+                    for (0..3) |channel| color[channel] += (colors.seam[channel] - color[channel]) * t;
+                    color[3] = 1;
+                } else color[3] = t;
+                pixel.* = preview.pixel(color, 1);
+            }
+            c.pixman_image_set_repeat(image, c.PIXMAN_REPEAT_PAD);
+            _ = c.pixman_image_set_filter(image, c.PIXMAN_FILTER_BILINEAR, null, 0);
+            c.replace_image(v, image);
+            c.rediwm_buffer_set_source(v.buffer, .{ .width = 128, .height = 1 });
+            c.rediwm_buffer_set_filter(v.buffer, c.REDIWM_FILTER_BILINEAR);
+        }
+        const x = std.math.cast(i32, @as(i64, plan.client.x) + b.x - s.tree.*.node.x) orelse return false;
+        const y = std.math.cast(i32, @as(i64, plan.client.y) + b.y - s.tree.*.node.y) orelse return false;
+        c.rediwm_node_set_position(&v.buffer.*.node, x, y);
+        c.rediwm_buffer_set_dest_size(v.buffer, b.width, b.height);
+        c.rediwm_node_set_enabled(&v.buffer.*.node, true);
+    }
+    f.strip_colors = colors;
+    return true;
+}
+
+// The feather lies over real old pixels; only the missing gap blocks input.
+fn frameOf(view: *const View) ?*const Frame {
+    if (!installed and !fixture) return null;
+    if (view.surface != null or view.buffer == null) return null;
+    const tree = view.buffer.*.node.parent orelse return null;
+    const item = c.rediwm_attachment_find(&tree.*.node.attachments, tree.*.node.data, &attachment_type) orelse return null;
+    return @fieldParentPtr("attachment", @as(*c.struct_rediwm_attachment, item));
+}
+
+pub fn isFeather(view: *const View) bool {
+    const f = frameOf(view) orelse return false;
+    return &f.strips[1] == view;
+}
+
+// During release settlement a visual-only rim/missing strip is inert.
+// It must not leak the press to an unseen desktop icon or client below.
+pub fn stagedNonClient(view: *const View) bool {
+    const f = frameOf(view) orelse return false;
+    if (&f.strips[0] == view) return true;
+    if (!f.visual_only) return false;
+    for (&f.sides) |*side| if (side == view) return true;
+    return false;
+}
+
+pub fn sync(s: *Surface) bool {
+    if ((!installed and !fixture) or s.tree == null) return true;
+    const placement = pair.plan(s);
     const prior = Frame.find(s);
     const st = if (s.visual.buffer.*.image != null and !s.minimized and s.tree.*.node.enabled and !c.window_fullscreen(s) and @import("native_workspace.zig").visible(s)) committed(s) else null;
     const tokens = st orelse {
         if (prior) |f| f.hide();
-        return;
+        return placement == null;
     };
-    const client = c.window_bounds(s);
+    const actual = c.window_bounds(s);
+    const client = if (placement) |p| p.client else actual;
     const d = tokens.depth();
     if (client.width < 1 or client.height < 1 or client.width > c.MAX_SIDE - 2 * d or client.height > c.MAX_SIDE - 2 * d) {
         if (prior) |f| f.hide();
-        return;
+        return placement == null;
     }
-    const f = prior orelse Frame.create(s) orelse return;
+    const f = prior orelse Frame.create(s) orelse return placement == null;
     // Reject geometry whose outer edge or local offset is not representable.
     for ([_]i64{ client.x, client.y, @as(i64, client.x) - s.tree.*.node.x, @as(i64, client.y) - s.tree.*.node.y }) |axis| {
-        if (axis < std.math.minInt(i32) + d or axis > std.math.maxInt(i32) - @max(client.width, client.height) - d) return f.hide();
+        if (axis < std.math.minInt(i32) + d or axis > std.math.maxInt(i32) - @max(client.width, client.height) - d) {
+            f.hide();
+            return placement == null;
+        }
     }
     const box: Box = .{ .x = client.x - d, .y = client.y - d, .width = client.width + 2 * d, .height = client.height + 2 * d };
     const scale = frameScale(s.server, box, f.scale);
     // Appearance follows acquired placement, not a pending resize/drop
     // intent. The stricter floating() predicate is for input authority.
     const ack = s.window.ack;
-    const rounded = !ack.rim.fixed and ack.state == 0 and ack.tiled_edges == 0;
+    const rounded = placement == null and !ack.rim.fixed and ack.state == 0 and ack.tiled_edges == 0;
     const radius = if (rounded) @import("native_frame_clip.zig").radius(tokens.radius, box) else 0;
     const redraw = f.clip.radii[0] != radius or f.box.width != box.width or f.box.height != box.height or scale != f.scale or !std.meta.eql(f.cached, st);
     if (f.map_id != s.map_id or redraw) {
@@ -379,12 +478,18 @@ pub fn sync(s: *Surface) void {
         .{ .x = x + box.width - d, .y = y + d, .width = d, .height = client.height },
     }, 0..) |*v, b, i| {
         if (v.buffer == null) {
-            v.buffer = c.rediwm_buffer_create_bound(s.tree, null, null) orelse return f.hide();
+            v.buffer = c.rediwm_buffer_create_bound(s.tree, null, null) orelse {
+                f.hide();
+                return placement == null;
+            };
             v.buffer.*.node.data = v;
         }
         const state = highlights(s, f).forSide(i, box, tokens);
         if (redraw or !std.meta.eql(f.painted[i], state)) {
-            if (!paint(v, b, i, tokens, box, scale, state, radius)) return f.hide();
+            if (!paint(v, b, i, tokens, box, scale, state, radius)) {
+                f.hide();
+                return placement == null;
+            }
             f.painted[i] = state;
         }
         c.rediwm_node_set_position(&v.buffer.*.node, b.x, b.y);
@@ -395,6 +500,12 @@ pub fn sync(s: *Surface) void {
     f.box = box;
     f.scale = scale;
     f.cached = st;
+    f.visual_only = !std.meta.eql(client, actual);
+    if (!syncStrips(s, f, placement)) {
+        f.hide();
+        return false;
+    }
+    return true;
 }
 
 // During stack collection, root assignment is not yet guaranteed for the
@@ -430,6 +541,13 @@ pub fn rimClip(view: *View) ?*const c.struct_rediwm_clip {
 // This does not call sync/committed (which may configure a window).
 pub const AppliedFrame = struct { box: Box, depth: i32 };
 pub fn appliedFrame(s: *Surface) ?AppliedFrame {
+    if (!installed and !fixture) return null;
+    const f = Frame.find(s) orelse return null;
+    if (f.visual_only) return null;
+    return displayedFrame(s);
+}
+
+pub fn displayedFrame(s: *Surface) ?AppliedFrame {
     if ((!installed and !fixture) or s.xwayland or s.root != s or s.minimized or s.tree == null) return null;
     const f = Frame.find(s) orelse return null;
     const st = f.cached orelse return null;
@@ -468,8 +586,13 @@ fn pick(server: *c.struct_server, x: f64, y: f64, outer: bool) ?Hit {
     var link: *c.struct_wl_list = server.stack.prev;
     while (link != &server.stack) : (link = link.prev) {
         const v: *View = @fieldParentPtr("link", link);
-        if (v.outputs == 0 or v == @as(?*View, server.osd_view) or v == @as(?*View, server.tooltip_view) or preview.owns(server, v)) continue;
-        const painted = c.rediwm_snap_contains(v.box, x, y) and (v.item.clip == null or c.rediwm_clip_distance(v.item.clip, x, y) <= 0);
+        if (v.outputs == 0 or v == @as(?*View, server.osd_view) or v == @as(?*View, server.tooltip_view) or preview.owns(server, v) or (pair.active(server) and isFeather(v))) continue;
+        if (!@import("native_frame_clip.zig").supported(v.item.clip)) continue;
+        const retained_hit = if (v.surface) |surface| blk: {
+            if (pair.plan(surface)) |plan| break :blk plan.retained.containsPoint(x, y);
+            break :blk true;
+        } else true;
+        const painted = retained_hit and c.rediwm_snap_contains(v.box, x, y) and (v.item.clip == null or c.rediwm_clip_distance(v.item.clip, x, y) <= 0);
         if (!painted and !outer) continue;
         if (v.surface != null) {
             if (painted) return null;
@@ -491,6 +614,10 @@ fn pick(server: *c.struct_server, x: f64, y: f64, outer: bool) ?Hit {
             continue;
         }
         const s: *Surface = @ptrCast(@alignCast(tree.*.node.data.?));
+        if (f.visual_only) {
+            if (painted) return null;
+            continue;
+        }
         if (s.root != s or s.minimized or s.map_id != f.map_id or f.cached == null or !std.meta.eql(f.cached, style(s)) or !@import("native_workspace.zig").visible(s)) {
             if (painted) return null;
             continue;
