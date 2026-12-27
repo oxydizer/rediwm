@@ -76,8 +76,25 @@ fn logical(width: f64) i32 {
 
 /// Paints the band and its tabs at the top of `cr`, `width` logical pixels wide.
 pub fn paint(self: *Self, cr: *anyopaque, width: f64, tabs: []const Tab, selected: u32, leading: Leading) void {
+    _ = self.paintInternal(cr, width, tabs, selected, leading, null);
+}
+
+/// The caller publishes the receipt only with the same committed window buffer.
+pub fn paintRecorded(self: *Self, cr: *anyopaque, width: f64, tabs: []const Tab, selected: u32, leading: Leading, receipt: *Painted) bool {
+    return self.paintInternal(cr, width, tabs, selected, leading, receipt);
+}
+
+pub fn fits(self: *Self, width: f64, tabs: []const Tab, selected: u32) bool {
+    if (width <= 0 or tabs.len == 0) return false;
+    var storage: Storage = undefined;
+    const bar = self.strip(width, tabs, selected, &storage);
+    const layout = title_tabs.geometry(logical(width), self.density, bar);
+    return layout.count != 0 and layout.height <= self.bandHeight();
+}
+
+fn paintInternal(self: *Self, cr: *anyopaque, width: f64, tabs: []const Tab, selected: u32, leading: Leading, receipt: ?*Painted) bool {
     const band: Rect = .{ .x = 0, .y = 0, .w = @floatCast(width), .h = @floatCast(self.bandHeight()) };
-    if (!cairo.clipTouches(cr, band)) return;
+    if (!cairo.clipTouches(cr, band)) return false;
     cairo.setSource(cr, theme.global.window_bg);
     const context: *c.cairo_t = @ptrCast(cr);
     c.cairo_rectangle(context, 0, 0, band.w, band.h);
@@ -85,10 +102,65 @@ pub fn paint(self: *Self, cr: *anyopaque, width: f64, tabs: []const Tab, selecte
     var storage: Storage = undefined;
     var bar = self.strip(width, tabs, selected, &storage);
     bar.spinner_phase = ring.frame(@import("anim.zig").nowMs());
-    var layer = cairo.Layer.begin(cr, band) orelse return;
-    defer layer.finish();
+    var layer = cairo.Layer.begin(cr, band) orelse return false;
     title_tabs.paint(&layer.renderer, logical(width), self.density, bar, leading);
+    if (!layer.finishChecked()) return false;
+    if (receipt) |out| out.* = Painted.capture(width, self.bandHeight(), bar, title_tabs.geometry(logical(width), self.density, bar));
+    return true;
 }
+
+pub const Painted = struct {
+    width: f64,
+    height: f64,
+    geometry: title_tabs.Geometry,
+    selected: u32,
+    count: usize,
+    // Stable IDs only: never retain borrowed tab titles or document pointers.
+    tabs: Storage,
+
+    fn capture(width: f64, height_: f64, bar: title_tabs.Strip, geometry: title_tabs.Geometry) Painted {
+        var result: Painted = .{ .width = width, .height = height_, .geometry = geometry, .selected = 0, .count = bar.tabs.len, .tabs = @splat(.{ .id = 0, .title = "", .active = false, .attention = false }) };
+        for (bar.tabs, 0..) |tab, i| {
+            result.tabs[i] = .{ .id = tab.id, .title = "", .active = tab.active, .attention = false };
+            if (tab.active) result.selected = @intCast(tab.id);
+        }
+        return result;
+    }
+
+    pub fn matches(self: *const Painted, width: f64, height_: f64, live: []const Tab, selected: u32) bool {
+        if (self.width != width or self.height != height_ or self.selected != selected or self.count != live.len) return false;
+        for (live, self.tabs[0..self.count]) |tab, painted| if (tab.id != painted.id) return false;
+        return true;
+    }
+
+    pub fn sameTargets(self: *const Painted, other: *const Painted) bool {
+        if (self.width != other.width or self.height != other.height or self.selected != other.selected or self.count != other.count or !std.meta.eql(self.geometry, other.geometry)) return false;
+        for (self.tabs[0..self.count], other.tabs[0..other.count]) |a, b| if (a.id != b.id) return false;
+        return true;
+    }
+
+    fn target(self: *const Painted, x: f64, y: f64) title_tabs.Hit {
+        if (x < 0 or x >= self.width or y < 0 or y >= self.height) return .none;
+        return title_tabs.hitGeometry(self.geometry, self.tabs[0..self.count], x, y);
+    }
+
+    pub fn hoverKey(self: *const Painted, point: ?[2]f64) u64 {
+        return if (point) |at| title_tabs.key(self.target(at[0], at[1])) else 0;
+    }
+
+    pub fn press(self: *const Painted, x: f64, y: f64) Action {
+        return actionFor(self.target(x, y), .{ .tabs = self.tabs[0..self.count] }, self.geometry);
+    }
+
+    pub fn scroll(self: *const Painted, dy: f64) Action {
+        if (dy == 0) return .none;
+        return step(.{ .tabs = self.tabs[0..self.count] }, dy > 0);
+    }
+
+    pub fn leadingX(self: *const Painted) ?f64 {
+        return if (self.geometry.leading) |box| box.x else null;
+    }
+};
 
 /// Follows the pointer (`x`, `y` relative to the strip; null once it left);
 /// true when the hover changed and the strip needs painting.
@@ -105,7 +177,11 @@ pub fn motion(self: *Self, width: f64, tabs: []const Tab, selected: u32, point: 
 pub fn press(self: *Self, width: f64, tabs: []const Tab, selected: u32, x: f64, y: f64) Action {
     var storage: Storage = undefined;
     const bar = self.strip(width, tabs, selected, &storage);
-    return switch (title_tabs.hit(logical(width), self.density, bar, x, y)) {
+    return actionFor(title_tabs.hit(logical(width), self.density, bar, x, y), bar, title_tabs.geometry(logical(width), self.density, bar));
+}
+
+fn actionFor(hit: title_tabs.Hit, bar: title_tabs.Strip, geometry: title_tabs.Geometry) Action {
+    return switch (hit) {
         .none => .none,
         .tab => |id| .{ .select = @intCast(id) },
         .close => |id| .{ .close = @intCast(id) },
@@ -113,7 +189,7 @@ pub fn press(self: *Self, width: f64, tabs: []const Tab, selected: u32, x: f64, 
         .previous => step(bar, false),
         .next => step(bar, true),
         .leading => blk: {
-            const leading = title_tabs.geometry(logical(width), self.density, bar).leading.?;
+            const leading = geometry.leading.?;
             break :blk .{ .leading = .{ .x = leading.x, .y = leading.y, .w = leading.w, .h = leading.h } };
         },
     };
@@ -184,4 +260,30 @@ test "local strip fits a 32 pixel titlebar and maps the exact painted hit target
     try t.expect(!self.motion(width, &tabs, 7, .{ hit_x, hit_y }));
     try t.expect(self.motion(width, &tabs, 7, null));
     try t.expectEqual(Action.none, self.press(width, &tabs, 7, width + 30, 16));
+}
+
+test "painted header receipt follows stable painted tab ids and rejects changed model" {
+    const t = std.testing;
+    var self: Self = .{};
+    self.fitHeight(55);
+    const tabs = [_]Tab{ .{ .id = 3, .title = "one" }, .{ .id = 7, .title = "two" } };
+    var storage: Storage = undefined;
+    const bar = self.strip(380, &tabs, 7, &storage);
+    const g = title_tabs.geometry(380, self.density, bar);
+    const receipt = Painted.capture(380, self.bandHeight(), bar, g);
+    try t.expect(self.fits(380, &tabs, 7));
+    try t.expect(!self.fits(25, &tabs, 7));
+    try t.expect(receipt.matches(380, 55, &tabs, 7));
+    try t.expect(receipt.sameTargets(&receipt));
+    try t.expect(!receipt.matches(381, 55, &tabs, 7));
+    try t.expect(!receipt.matches(380, 55, &tabs, 3));
+    try t.expect(!receipt.matches(380, 55, &.{ tabs[1], tabs[0] }, 7));
+    const close = g.close(1);
+    const x = close.x + close.w / 2;
+    const y = close.y + close.h / 2;
+    try t.expectEqual(Action{ .close = 7 }, receipt.press(x, y));
+    try t.expectEqual(title_tabs.key(.{ .close = 7 }), receipt.hoverKey(.{ x, y }));
+    try t.expectEqual(Action{ .select = 3 }, receipt.scroll(-1));
+    try t.expectEqual(Action.none, receipt.press(380, y));
+    try t.expectEqual(@as(?f64, g.leading.?.x), receipt.leadingX());
 }

@@ -87,6 +87,9 @@ pub fn seatEvent(seat: *wl.Seat, event: wl.Seat.Event, self: *Client) void {
             }
             if (!ev.capabilities.pointer) {
                 self.cursor.clearPointer();
+                self.header_primary = .{};
+                self.content_primary = false;
+                @import("client_tabs.zig").motionLocal(self, null);
                 if (self.pointer) |pointer| pointer.release();
                 self.pointer = null;
                 self.app.cancelDrag();
