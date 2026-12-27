@@ -61,6 +61,45 @@ saves and in-memory serialization still run on the compositor thread.
   RediWM reports the policy and leaves it unchanged. Only the diagnostic
   code was cross-compiled here. Native FreeBSD verification remains open.
 
+## Ananicy-cpp compatibility (Classic, issue #815)
+
+Ananicy-cpp can move real-time tasks to the root cgroup when its
+`cgroup_realtime_workaround` option is enabled. That can remove the
+compositor from the session that logind uses for power actions.
+The [CachyOS rule configuration](https://github.com/CachyOS/ananicy-rules/blob/master/ananicy.conf)
+describes this risk, including problems with polkit.
+
+Classic now makes a startup-only, asynchronous systemd `GetUnit` query
+for `ananicy-cpp.service`, then reads `ActiveState` if the unit is loaded.
+Neither request loads or starts a service. Each has a one-second timeout.
+An active, transitioning or otherwise unverified loaded unit suppresses
+both RTKit and direct RR, but keeps the existing negative-nice fallback.
+An absent or inactive unit leaves the ordinary scheduling order intact.
+The startup log gives the reason for an RR suppression.
+
+This is deliberately conservative. The [upstream configuration](https://gitlab.com/ananicy-cpp/ananicy-cpp/)
+can use a default path or `ANANICY_CPP_CONF`. Versions and distributions
+can differ (including `/etc/ananicy.d/ananicy-cpp.conf` and
+`/etc/ananicy.d/ananicy.conf`). The current file does not prove what the
+daemon loaded when it started. An active daemon therefore suppresses RR
+even if an administrator has disabled its workaround. RediWM never alters
+the daemon configuration, re-parents processes, or bypasses logind/polkit.
+
+For an older RediWM build, a system administrator can verify the actual
+Ananicy-cpp configuration path and change
+`cgroup_realtime_workaround = false`, then restart Ananicy-cpp and start
+a fresh desktop login. A process already moved from its session is not
+repaired by the config edit. The new automatic check still chooses
+conventional scheduling while the service is active.
+
+For a manually started daemon, a different unit name, an unavailable
+system bus, or a daemon started after login, the startup query cannot
+establish its activity. Set `REDIWM_DISABLE_REALTIME=1` in the compositor
+process environment before starting a fresh session to suppress both RR
+paths explicitly. This does not suppress the nice fallback. The check
+does not monitor service changes after startup and introduces no polling.
+Clint does not currently use this Classic scheduling-elevation path.
+
 ## Linux observations
 
 Private headless GLES2 sessions on Linux 7.3.6-zen, scale 1, Mesa iris.
