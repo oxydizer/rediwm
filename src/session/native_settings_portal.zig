@@ -254,6 +254,19 @@ test "native settings portal rejects unverified sessions and deduplicates the sc
     try std.testing.expectEqual(protocol.ColorScheme.prefer_light, service.scheme);
 }
 
+test "native settings portal keeps no folder callback after a failed registration" {
+    const t = std.testing;
+    var conn: dbus.Connection = .{ .allocator = t.allocator, .fd = -1 };
+    defer conn.handlers.deinit(t.allocator);
+    var other: Service = .{};
+    // The second of the three methods is taken.
+    try conn.register(.{ .path = file_manager.object_path, .interface = file_manager.bus_name, .member = "ShowItems", .owner = &other, .callback = Service.read });
+    const host: file_manager.Host = .{ .context = &other, .available = undefined, .open = undefined };
+    try t.expectError(error.DuplicateHandler, file_manager.register(&conn, &host));
+    try t.expectEqual(@as(usize, 1), conn.handlers.items.len);
+    try t.expect(conn.handlers.items[0].owner == @as(?*anyopaque, &other));
+}
+
 // Test-only entry point; no production CLI or bypass of the Host login gate.
 // The noninstalled harness creates a fresh D-Bus daemon and isolated config.
 pub fn fixtureMain(init: std.process.Init) u8 {

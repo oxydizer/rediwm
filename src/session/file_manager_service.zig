@@ -8,8 +8,8 @@ const fileUriPath = @import("../start_menu/exec.zig").fileUriPath;
 const gpa = std.heap.c_allocator;
 const log = std.log.scoped(.file_manager_service);
 
-const bus_name = "org.freedesktop.FileManager1";
-const object_path = "/org/freedesktop/FileManager1";
+pub const bus_name = "org.freedesktop.FileManager1";
+pub const object_path = "/org/freedesktop/FileManager1";
 const max_folders = 8;
 
 /// What the compositor does for the service. Classic and Clint each have one.
@@ -23,9 +23,12 @@ pub const Host = struct {
     open: *const fn (*anyopaque, []const u8, []const []const u8) void,
 };
 
+/// All or nothing: after an error, `host` may go.
 pub fn register(conn: *dbus.Connection, host: *const Host) !void {
+    const owner: *Host = @constCast(host);
+    errdefer conn.unregisterMethodsByOwner(owner);
     inline for (.{ "ShowFolders", "ShowItems", "ShowItemProperties" }) |member| {
-        try conn.register(.{ .path = object_path, .interface = bus_name, .member = member, .owner = @constCast(host), .callback = show });
+        try conn.register(.{ .path = object_path, .interface = bus_name, .member = member, .owner = owner, .callback = show });
     }
 }
 
