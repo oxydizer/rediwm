@@ -82,11 +82,8 @@ const Handle = struct {
 
     /// Enter or leave, for each time this client has bound the output.
     fn sendOutput(self: *Handle, head: *const Head, entered: bool) void {
-        const bindings = &self.server.output_bindings;
-        var link = bindings.next;
-        while (link != bindings) : (link = link.*.next) {
-            const output = c.wl_resource_from_link(link);
-            if (wl.owner(Head, output) != @as(?*Head, @constCast(head)) or c.wl_resource_get_client(output) != self.client()) continue;
+        var outputs = wl.Outputs.init(self.server, self.client(), head);
+        while (outputs.next()) |output| {
             if (entered)
                 c.zwlr_foreign_toplevel_handle_v1_send_output_enter(self.resource, output)
             else
@@ -183,10 +180,7 @@ fn announce(server: *Server, manager: *Manager) void {
     }
 }
 
-/// Sends what differs, whenever the shell looks at the windows. Nothing about
-/// windows leaves while the session is locked.
-fn sync(server: [*c]Server) callconv(.c) void {
-    if (server.*.locker != null) return;
+pub fn sync(server: *Server) void {
     var managers = wl.Iterator(Manager, "link").init(&lists.managers);
     while (managers.next()) |manager| announce(server, manager);
     var handles = wl.Iterator(Handle, "link").init(&lists.handles);
@@ -203,7 +197,7 @@ fn sync(server: [*c]Server) callconv(.c) void {
 }
 
 /// A client may bind an output after it learned of the windows on it.
-fn outputBound(head: [*c]Head, output: Resource) callconv(.c) void {
+pub fn outputBound(head: *Head, output: Resource) void {
     var handles = wl.Iterator(Handle, "link").init(&lists.handles);
     while (handles.next()) |handle| {
         if (handle.outputs & bit(head) == 0 or handle.client() != c.wl_resource_get_client(output)) continue;
@@ -212,8 +206,7 @@ fn outputBound(head: [*c]Head, output: Resource) callconv(.c) void {
     }
 }
 
-/// No longer counted in `heads`, where the next display may get its place.
-fn outputGone(head: [*c]Head) callconv(.c) void {
+pub fn outputGone(head: *Head) void {
     var handles = wl.Iterator(Handle, "link").init(&lists.handles);
     while (handles.next()) |handle| {
         if (handle.outputs & bit(head) == 0) continue;
@@ -222,8 +215,6 @@ fn outputGone(head: [*c]Head) callconv(.c) void {
         handle.done();
     }
 }
-
-const hooks: c.struct_dock_hooks = .{ .sync = sync, .output_bound = outputBound, .output_gone = outputGone };
 
 fn handleGone(resource: Resource) callconv(.c) void {
     const handle = wl.owner(Handle, resource) orelse return;
@@ -316,8 +307,8 @@ fn bind(client: Client, data: ?*anyopaque, version: u32, id: u32) callconv(.c) v
     if (manager.resource == null) return alloc.destroy(manager);
     c.wl_list_insert(&lists.managers, &manager.link);
     // Without docks, nothing here runs.
-    server.docks = &hooks;
-    sync(server);
+    server.docks = &@import("native_docks.zig").hooks;
+    if (server.locker == null) sync(server);
 }
 
 pub export fn foreign_manager_init(server: *Server) bool {

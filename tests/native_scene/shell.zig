@@ -182,6 +182,9 @@ export fn security_finish(_: *Server) void {
 export fn foreign_manager_init(_: *Server) bool {
     return true;
 }
+export fn workspace_manager_init(_: *Server) bool {
+    return true;
+}
 export fn foreign_init(_: *Server) bool {
     return true;
 }
