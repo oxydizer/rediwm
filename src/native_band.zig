@@ -578,10 +578,8 @@ pub fn floating(s: *const Surface) bool {
 }
 
 pub fn hit(server: *c.struct_server, x: f64, y: f64) ?Hit {
-    return pick(server, x, y, false) orelse pick(server, x, y, true);
-}
-
-fn pick(server: *c.struct_server, x: f64, y: f64, outer: bool) ?Hit {
+    // Test the painted band and its invisible floating reach in scene
+    // order. The top frame owns its reach before a lower client is seen.
     if ((!installed and !fixture) or server.locker != null or !c.output_contains(server, x, y)) return null;
     var link: *c.struct_wl_list = server.stack.prev;
     while (link != &server.stack) : (link = link.prev) {
@@ -593,7 +591,6 @@ fn pick(server: *c.struct_server, x: f64, y: f64, outer: bool) ?Hit {
             break :blk true;
         } else true;
         const painted = retained_hit and c.rediwm_snap_contains(v.box, x, y) and (v.item.clip == null or c.rediwm_clip_distance(v.item.clip, x, y) <= 0);
-        if (!painted and !outer) continue;
         if (v.surface != null) {
             if (painted) return null;
             continue;
@@ -627,9 +624,8 @@ fn pick(server: *c.struct_server, x: f64, y: f64, outer: bool) ?Hit {
         const fy = y - @as(f64, @floatFromInt(b.y));
         const st = f.cached.?;
         if (!painted) {
-            // Do not acquire a lower client underneath invisible reach.
-            // The seat also requires an empty client hit, including input
-            // regions/subsurfaces, before either cursor or press wins.
+            // Higher painted leaves have already blocked this scan. The
+            // invisible reach belongs to this frame, not a global margin.
             if (st.band == 0 or !floating(s) or appliedFrame(s) == null) continue;
             const flags = resizeFlags(fx, fy, b, st, true);
             if (flags != 0) return .{ .surface = s, .slot = .center, .resize_edges = flags, .outer_reach = true };

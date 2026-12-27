@@ -105,8 +105,17 @@ test "a managed seat keeps the shape of the focused client until focus or an ima
     try expect(!cursor.hidden and cursor.shape == text);
     c.cursor_focus(cursor, null, 43);
     try expect(cursor.shape == arrow);
+    // Entering compositor-owned reach uses the same focus retirement.
+    // The lower client cannot overwrite the resize cue with a stale serial.
+    c.cursor_compositor_shape(cursor, c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_E_RESIZE);
+    requests.set_shape.?(client, resource, 42, text);
+    c.cursor_set(client, h.entries[1].handle(), 42, null, 0, 0);
+    try expect(cursor.shape == c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_E_RESIZE and !cursor.hidden and cursor.image == null);
+    c.cursor_focus(cursor, &target, 44);
     requests.set_shape.?(client, resource, 42, text);
     try expect(cursor.shape == arrow);
+    requests.set_shape.?(client, resource, 44, text);
+    try expect(cursor.shape == text);
     requests.destroy.?(client, resource);
 }
 
