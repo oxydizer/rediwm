@@ -332,6 +332,18 @@ export fn window_edge_drop(_: *Surface, _: f64, _: f64, expected: *const c.struc
     return true;
 }
 
+var seam_effective_x: ?f64 = null;
+export fn window_move_seam(_: *Surface, _: *c.struct_move_seam_state, x: f64, y: f64, effective_x: *f64, effective_y: *f64) void {
+    effective_x.* = seam_effective_x orelse x;
+    effective_y.* = y;
+}
+export fn window_edge_target_move(s: *Surface, x: f64, y: f64, _: *const c.struct_move_seam_state, result: *c.struct_edge_snap) bool {
+    return window_edge_target(s, x, y, result);
+}
+export fn window_edge_drop_move(s: *Surface, x: f64, y: f64, _: *const c.struct_move_seam_state, expected: *const c.struct_edge_snap, origin: [*c]const c.struct_rediwm_snap) bool {
+    return window_edge_drop(s, x, y, expected, origin);
+}
+
 export fn window_drag_restore_can(_: [*c]Surface) bool {
     return restore_allowed;
 }
@@ -1288,7 +1300,14 @@ test "only a real moved grab can preview and a matching shown target drops on re
     try expect(edge_drops == 0);
     Hook.press(seat, binding, 202);
     const initial = seat.grab.initial;
+    const press_x = c.wl_fixed_to_double(seat.press_x);
+    seam_effective_x = 94;
+    defer seam_effective_x = null;
     c.seat_motion(seat, null, 11, 100 * 256, 100 * 256);
+    try expect(seat.x == 100 * 256);
+    const geometry = surfaces[0].window.geometry;
+    try expect(surfaces[0].tree.*.node.x == initial.x + @as(i32, @intFromFloat(@round(94 - press_x))) - geometry.x);
+    seam_effective_x = null;
     try expect(server.snap_preview_target.?(&server, &result));
     server.snap_preview = result;
     const prior = calls.count(.repaint);

@@ -47,8 +47,8 @@ fn target(input: *Input, moved: *Toplevel) ?Toplevel.DropTarget {
 
 /// The move grab moved `moved`: keep the marker on the strip under the
 /// pointer, and fade `moved` while there is one.
-pub fn update(input: *Input, moved: *Toplevel) void {
-    const found = target(input, moved);
+pub fn update(input: *Input, moved: *Toplevel, allow: bool) void {
+    const found = if (allow) target(input, moved) else null;
     if (input.tab_drop_target) |previous| {
         if (found == null or found.?.toplevel != previous) {
             previous.setTabDrop(null);

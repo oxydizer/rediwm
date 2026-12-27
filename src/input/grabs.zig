@@ -11,6 +11,7 @@ const geometry = @import("../geometry.zig");
 const glass = @import("../glass.zig");
 const resize = @import("../resize.zig");
 const snap = @import("../snap.zig");
+const seam = @import("../move_seam.zig");
 const tiler = @import("../auto_tiling.zig");
 const panorama = @import("../world/panorama.zig");
 const TitlePress = Input.TitlePress;
@@ -39,6 +40,7 @@ pub fn startMoveFrom(input: *Input, toplevel: *Toplevel, x: f64, y: f64, keep_y_
         .unsnap_from = if (snapped) .{ .x = x, .y = y } else null,
         .origin = if (toplevel.layout() == .floating) toplevel.rememberGeometry() else null,
         .keep_y_fraction = keep_y_fraction,
+        .seam = .{ .previous = .{ .x = x, .y = y } },
     };
     // Cursor is in layout space; convert to world space to compute the grab
     // offset relative to the window origin (which lives in world space).
@@ -72,8 +74,14 @@ pub fn endMove(input: *Input, apply_snap: bool) void {
     @import("../effects/window_move.zig").stop(input.server);
     // The release frame refreshes a held titlebar blur (see heldGlass).
     input.server.scheduleFrames();
-    const target = input.move_snap.target;
-    const output = input.move_snap.output;
+    const seam_armed = input.move_snap.seam.lease != null;
+    // A cached seam preview may predate output removal/reconfiguration.
+    const live = if (seam_armed and apply_snap) if (input.grabbed_toplevel) |top| snapTargetAt(input, top) else null else null;
+    const seam_shown = if (input.move_snap.preview.tree) |tree| tree.node.enabled else false;
+    const seam_valid = !seam_armed or (seam_shown and live != null and live.?.output == input.move_snap.output and
+        std.meta.eql(@as(?snap.Target, live.?.target), input.move_snap.target));
+    const target = if (seam_valid) input.move_snap.target else null;
+    const output = if (seam_valid) input.move_snap.output else null;
     const origin = input.move_snap.origin;
     input.move_snap.preview.hide();
     input.move_snap = .{ .preview = input.move_snap.preview };
@@ -86,11 +94,11 @@ pub fn endMove(input: *Input, apply_snap: bool) void {
     input.grabbed_toplevel = null;
     // Released over another window's strip: it joined that tab group, which
     // places it.
-    if (@import("window_drop.zig").finish(input, toplevel, apply_snap)) {
+    if (@import("window_drop.zig").finish(input, toplevel, apply_snap and !seam_armed)) {
         input.server.undo.drop();
         return;
     }
-    const transferred = apply_snap and panorama.drop(toplevel, .{ .x = input.grab_x, .y = input.grab_y });
+    const transferred = apply_snap and !seam_armed and panorama.drop(toplevel, .{ .x = input.grab_x, .y = input.grab_y });
     if (apply_snap and !transferred and input.server.world.workspaces.active and
         !(panorama.membership(toplevel) != .none and panorama.overMat(input.server, input.cursor.x, input.cursor.y)))
     {
@@ -176,9 +184,46 @@ pub fn updateSnapTarget(input: *Input, toplevel: *Toplevel) void {
     }
 }
 
+fn seamOutput(server: *Server, x: f64, y: f64) ?seam.Output {
+    const out = Output.atLayout(server, x, y) orelse return null;
+    var box: wlr.Box = undefined;
+    server.output_layout.getBox(out.wlr_output, &box);
+    const usable = out.usableBox();
+    if (!wlr.Box.containsPoint(&box, x, y)) return null;
+    return .{ .id = out.id, .revision = server.config_generation, .density = @bitCast(out.wlr_output.scale), .box = .{ .x = box.x, .y = box.y, .width = box.width, .height = box.height }, .usable = .{ .x = usable.x, .y = usable.y, .width = usable.width, .height = usable.height } };
+}
+
+fn seamAllowed(input: *Input, top: *Toplevel) bool {
+    return panorama.membership(top) == .none and input.server.config.compositor.snap_to_edges and
+        !top.isFullscreen() and top.parentWindow() == null;
+}
+
+pub fn clearMoveSeam(input: *Input) void {
+    if (input.move_snap.seam.lease != null) {
+        input.move_snap.preview.hide();
+        input.move_snap.target = null;
+        input.move_snap.output = null;
+    }
+    input.move_snap.seam = .{};
+}
+
+pub fn moveSeamPoint(input: *Input, top: *Toplevel) seam.Point {
+    const raw: seam.Point = .{ .x = input.cursor.x, .y = input.cursor.y };
+    if (input.server.outputs.length() < 2 or !seamAllowed(input, top)) {
+        input.move_snap.seam = .{ .previous = raw };
+        return raw;
+    }
+    const held = input.move_snap.seam.update(raw, input.server, seamOutput) orelse return raw;
+    return held.point;
+}
+
 pub fn snapTargetAt(input: *Input, toplevel: *Toplevel) ?struct { target: snap.Target, output: *Output } {
-    if (panorama.membership(toplevel) != .none) return null;
-    if (!input.server.config.compositor.snap_to_edges or toplevel.isFullscreen() or toplevel.parentWindow() != null) return null;
+    if (!seamAllowed(input, toplevel)) return null;
+    if (input.move_snap.seam.lease) |lease| {
+        const held = seam.resolve(lease, .{ .x = input.cursor.x, .y = input.cursor.y }, input.server, seamOutput) orelse return null;
+        const output = Output.atLayout(input.server, held.point.x, held.point.y) orelse return null;
+        return .{ .target = held.target, .output = output };
+    }
     const x = input.cursor.x;
     const y = input.cursor.y;
     const output = Output.atLayout(input.server, x, y) orelse return null;
