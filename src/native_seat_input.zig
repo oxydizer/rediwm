@@ -68,6 +68,10 @@ fn sendMotion(seat: *Seat, time: u32) void {
     var pointers = Devices.init(&seat.pointers);
     while (pointers.next()) |resource| {
         if (!wl.owns(resource, seat.hover)) continue;
+        const trace = @import("native_relative_trace.zig");
+        if (trace.interested(seat)) trace.note(trace.absoluteKind(seat), "event=motion time_ms={d} surface={d} x256={d} y256={d}", .{
+            time, trace.surfaceId(seat.hover), seat.sx, seat.sy,
+        });
         c.wl_pointer_send_motion(resource, time, seat.sx, seat.sy);
         focus.sendFrame(resource);
     }

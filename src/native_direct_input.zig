@@ -4,6 +4,7 @@ const std = @import("std");
 const c = @import("native_scene");
 const wl = @import("native_resource.zig");
 const motions = @import("native_direct_motion.zig");
+const relative_trace = @import("native_relative_trace.zig");
 const strict_dwt = @import("input/strict_dwt.zig");
 const pointer_devices = @import("native_direct_pointer.zig");
 const touch_devices = @import("native_direct_touch.zig");
@@ -338,7 +339,11 @@ const Input = struct {
                         }
                         if (!axes[0] and !axes[1]) return;
                     },
-                    else => if (blocked) return,
+                    else => if (blocked) {
+                        if (kind == c.LIBINPUT_EVENT_POINTER_MOTION and relative_trace.interested(self.seat))
+                            relative_trace.note(relative_trace.sourceKind(self.seat), "event=strict_dwt_drop time_us={d} touchpad=1", .{c.libinput_event_pointer_get_time_usec(event)});
+                        return;
+                    },
                 }
             }
         };
@@ -362,16 +367,27 @@ const Input = struct {
         const free = seat.protocols.active == null;
         if (absolute) {
             self.motion.valid = false;
+            if (relative_trace.interested(seat))
+                relative_trace.note(.absolute_input, "event=libinput_absolute time_us={d} surface={d} constrained={d}", .{
+                    c.libinput_event_pointer_get_time_usec(event), relative_trace.surfaceId(seat.hover), @intFromBool(!free),
+                });
             x = @as(f64, @floatFromInt(layout.x)) + c.libinput_event_pointer_get_absolute_x_transformed(event, @intCast(layout.width));
             y = @as(f64, @floatFromInt(layout.y)) + c.libinput_event_pointer_get_absolute_y_transformed(event, @intCast(layout.height));
         } else {
             const host = server.desktop_input;
-            var dx = c.libinput_event_pointer_get_dx(event);
-            var dy = c.libinput_event_pointer_get_dy(event);
-            const multiplier = host.*.pointer_multiplier.?(host.*.context, dx, dy);
-            dx *= multiplier;
-            dy *= multiplier;
-            c.pointer_relative(seat, c.libinput_event_pointer_get_time_usec(event), dx, dy, c.libinput_event_pointer_get_dx_unaccelerated(event), c.libinput_event_pointer_get_dy_unaccelerated(event));
+            const sample_x = c.libinput_event_pointer_get_dx(event);
+            const sample_y = c.libinput_event_pointer_get_dy(event);
+            const multiplier = host.*.pointer_multiplier.?(host.*.context, sample_x, sample_y);
+            const dx = sample_x * multiplier;
+            const dy = sample_y * multiplier;
+            const raw_x = c.libinput_event_pointer_get_dx_unaccelerated(event);
+            const raw_y = c.libinput_event_pointer_get_dy_unaccelerated(event);
+            const usec = c.libinput_event_pointer_get_time_usec(event);
+            if (relative_trace.interested(seat)) {
+                const pad = if (device) |source| if (self.physical.getPtr(source)) |physical| physical.pad != null else false else false;
+                relative_trace.note(relative_trace.sourceKind(seat), "time_us={d} touchpad={d} surface={d} scale120={d} output_scale120={d} sample_dx={d} sample_dy={d} multiplier={d} dx={d} dy={d} raw_x={d} raw_y={d}", .{ usec, @intFromBool(pad), relative_trace.surfaceId(seat.hover), relative_trace.preferredScale(seat), relative_trace.outputScale(seat), sample_x, sample_y, multiplier, dx, dy, raw_x, raw_y });
+            }
+            c.pointer_relative(seat, usec, dx, dy, raw_x, raw_y);
             motions.direct_motion_begin(&self.motion, free, seat.x, seat.y, dx, dy, &x, &y);
         }
         c.output_clamp(server, &x, &y);

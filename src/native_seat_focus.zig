@@ -7,6 +7,7 @@ const switcher = @import("native_switcher.zig");
 const windows = @import("native_seat_windows.zig");
 const workspace = @import("native_workspace.zig");
 const wl = @import("native_resource.zig");
+const trace = @import("native_relative_trace.zig");
 const Seat = c.struct_seat;
 const Server = c.struct_server;
 const Surface = c.struct_surface;
@@ -42,6 +43,9 @@ pub fn grabRoot(seat: *Seat) ?*Surface {
 }
 
 pub fn pointerEnter(seat: *Seat, resource: Resource, event: u32) void {
+    if (trace.interested(seat)) trace.note(.focus, "event=enter serial={d} surface={d} x256={d} y256={d}", .{
+        event, trace.surfaceId(seat.hover), seat.sx, seat.sy,
+    });
     c.wl_pointer_send_enter(resource, event, seat.hover.*.base, seat.sx, seat.sy);
     sendFrame(resource);
 }
@@ -53,6 +57,7 @@ pub fn hover(seat: *Seat, target: ?*Surface) void {
     var leaving = Devices.init(&seat.pointers);
     while (leaving.next()) |resource| {
         if (!wl.owns(resource, seat.hover)) continue;
+        if (trace.interested(seat)) trace.note(.focus, "event=leave serial={d} surface={d}", .{ leave, trace.surfaceId(seat.hover) });
         c.wl_pointer_send_leave(resource, leave, seat.hover.*.base);
         sendFrame(resource);
     }
