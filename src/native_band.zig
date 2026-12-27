@@ -13,11 +13,18 @@ const View = c.struct_scene_view;
 const Box = c.struct_rediwm_snap;
 const preview = @import("native_snap_preview.zig");
 const alloc = std.heap.c_allocator;
-const paint_util = if (installed) @import("ui").paint else @import("ui/paint.zig");
 const Surfaces = @import("native_resource.zig").Surfaces;
 
+// Blend a premultiplied ring/tint over a premultiplied backing. The native
+// protocol fixture and the installed desktop use identical integer rounding
+// without importing the UI module's source files into the fixture root.
 fn over(dst: u32, src: u32) u32 {
-    return paint_util.blendConstOver(dst, src, 255 - (src >> 24));
+    const inv = 255 - (src >> 24);
+    const rb = (dst & 0x00FF00FF) * inv + 0x00800080;
+    const ag = ((dst >> 8) & 0x00FF00FF) * inv + 0x00800080;
+    const rb_done = ((rb + ((rb >> 8) & 0x00FF00FF)) >> 8) & 0x00FF00FF;
+    const ag_done = (ag + ((ag >> 8) & 0x00FF00FF)) & 0xFF00FF00;
+    return src +% (rb_done | ag_done);
 }
 const Style = struct {
     outer: i32,
