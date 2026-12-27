@@ -316,11 +316,24 @@ fn remember(seat: *Seat) void {
     server.*.workspace_desktop[index] = server.*.desktop_selected;
 }
 
+/// For docks and window switchers from outside, which ask while they still
+/// have the keyboard or a button is down on them. A drag goes first.
+pub fn showWindow(raw: [*c]Seat, surface: [*c]Surface) callconv(.c) void {
+    const seat: *Seat = raw;
+    if (seat.server.*.locker != null or seat.transfer != null or seat.grab.target != null) return;
+    if (!workspace.visible(surface)) enter(seat, workspace.slot(surface));
+    seat_activate_window(seat, surface);
+}
+
 fn switchTo(seat: *Seat, id: u32) bool {
     if (!allowed(seat) or id == 0 or id > workspace.count) return false;
     const server = seat.server;
-    const previous = workspace.active(server);
-    if (server.*.workspace_enabled and previous == id) return true;
+    if (!server.*.workspace_enabled or workspace.active(server) != id) enter(seat, id);
+    return true;
+}
+
+fn enter(seat: *Seat, id: u32) void {
+    const server = seat.server;
     remember(seat);
     server.*.workspace_enabled = true;
     server.*.workspace_id = id;
@@ -342,7 +355,6 @@ fn switchTo(seat: *Seat, id: u32) bool {
     server.*.full_repaint = true;
     @import("native_repaint_origin.zig").emit(server, .seat_windows_switch_to);
     @import("native_state_note.zig").changed(server);
-    return true;
 }
 
 fn moveTo(seat: *Seat, id: u32) bool {
