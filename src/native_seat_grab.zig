@@ -151,8 +151,18 @@ pub fn beginBand(seat: *Seat, target: band.Hit) void {
     seat.desktop_grab = false;
     seat.server.*.desktop_selected = false;
     seat.selected = s;
-    startGrab(seat, s, c.window_bounds(s), 0, fixedLayout(s), true);
-    band.mark(s, target.slot);
+    if (target.resize_edges != 0) {
+        // This ordinary frame rim cannot perform a tile/minimize command.
+        if (fixedLayout(s)) {
+            c.window_raise(s);
+            focus.sync(seat);
+            return;
+        }
+        startGrab(seat, s, c.window_bounds(s), target.resize_edges, false, true);
+    } else {
+        startGrab(seat, s, c.window_bounds(s), 0, fixedLayout(s), true);
+        band.mark(s, target.slot);
+    }
     focus.sync(seat);
 }
 

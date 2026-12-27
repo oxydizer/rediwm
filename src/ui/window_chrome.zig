@@ -68,6 +68,29 @@ pub fn controlInk(position: f32, opacity: f32, kind: ControlKind) [4]f32 {
 }
 
 // Charcoal header with evenly spaced, unboxed window controls.
+/// Both compositor hosts reserve the same logical ring depths. App
+/// dialogs use frameBorder() because they never have a control band.
+pub const RimWidths = struct {
+    outer: i32,
+    inner: i32,
+    band: i32,
+
+    pub fn depth(self: RimWidths) i32 {
+        return self.outer + self.inner + self.band;
+    }
+    pub fn ring(self: RimWidths) i32 {
+        return self.outer + self.inner;
+    }
+};
+
+pub fn controlBandWidth(enabled: bool) i32 {
+    return if (enabled) @intFromFloat(@round(std.math.clamp(theme.global.window_band_width, 4, 12))) else 0;
+}
+
+pub fn rimWidths(border_controls: bool) RimWidths {
+    return .{ .outer = outerBorder(), .inner = innerBorder(), .band = controlBandWidth(border_controls) };
+}
+
 pub fn frameBorder() i32 {
     return outerBorder() + innerBorder();
 }

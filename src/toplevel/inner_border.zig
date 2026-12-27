@@ -118,7 +118,7 @@ fn paint(buffer: *PanelBuffer, memo: Memo, polygon: ?ui.window_shape.Resolved, b
         while (dx < stride) : (dx += 1) {
             const px = (@as(f32, @floatFromInt(dx)) + 0.5) / memo.scale + @as(f32, @floatFromInt(box.x));
             const distance: f32 = if (polygon) |shape| @floatCast(ui.window_shape.sdPolygon(shape, px, py)) else ui.sdf.sdRoundedBox(px, py, 0, 0, @floatFromInt(memo.width), @floatFromInt(memo.height), memo.radius);
-            const band_distance = (@abs(distance + outer + inner / 2) - inner / 2) * memo.scale;
+            const band_distance = ui.control_band_raster.innerRingDistance(distance, outer, inner, memo.scale);
             const run = @min(ui.window_shape.saturatedRun(band_distance), stride - dx - 1);
             const coverage = ui.sdf.coverage(band_distance);
             if (coverage > 0) {
