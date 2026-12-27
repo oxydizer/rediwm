@@ -16,6 +16,17 @@ pub fn query(context: *anyopaque, a: A, request: p.Request) !p.Response {
     const host = Host.from(context);
     const self = Desktop{ .host = host, .scene = @ptrCast(@alignCast(host.server)) };
     if (self.scene.locker != null) return error.SessionLocked;
+    if (request == .get_window_debug) return self.windowDebug(a, request.get_window_debug.id);
+    if (request == .get_shell_state) {
+        if (self.scene.head_count == 0) return .{ .err = "NoOutput" };
+        const primary_name = headName(self.scene, 0).?;
+        const selected = if (request.get_shell_state.output) |name| blk: {
+            if (!outputExists(host, name)) return .{ .err = try std.fmt.allocPrint(a, "UnknownOutput: {s}", .{name}) };
+            break :blk std.mem.eql(u8, name, primary_name);
+        } else true;
+        const primary_head = self.scene.heads[0].box;
+        return .{ .ok = .{ .shell_state = try @import("native_shell_state.zig").detail(&host.bar, .{ .name = primary_name, .x = primary_head.x, .y = primary_head.y }, selected, a) } };
+    }
     if (request == .get_state) {
         const ipc = host.ipc orelse return error.Unsupported;
         const rows = try self.windows(a);
@@ -33,7 +44,7 @@ pub fn query(context: *anyopaque, a: A, request: p.Request) !p.Response {
                     .workspaces = try self.workspaces(a),
                     // Clint has fixed stacking views and no pannable camera.
                     .camera = .{ .x = 0, .y = 0, .max_x = 0, .max_y = 0 },
-                    .shell = shell(host),
+                    .shell = self.shellSnapshot(),
                 },
             },
         };
@@ -66,6 +77,85 @@ fn row(self: Desktop, s: *c.struct_surface) ?p.WindowData {
         .width = box.width,
         .height = box.height,
     };
+}
+
+fn rect(box: c.struct_rediwm_snap) p.RectData {
+    return .{ .x = box.x, .y = box.y, .width = box.width, .height = box.height };
+}
+
+fn surfaceColor(surface: *const c.struct_surface, root: bool) p.WindowDebugResult.SurfaceColor {
+    const image = surface.visual.buffer.*.image;
+    const color = surface.color;
+    return .{
+        .root = root,
+        .buffer_width = if (image != null) c.pixman_image_get_width(image) else 0,
+        .buffer_height = if (image != null) c.pixman_image_get_height(image) else 0,
+        .transfer = if (!color.tagged) null else switch (color.transfer) {
+            c.TRANSFER_SRGB => "srgb",
+            c.TRANSFER_PQ => "st2084_pq",
+            c.TRANSFER_LINEAR => "ext_linear",
+            c.TRANSFER_GAMMA22 => "gamma22",
+            else => null,
+        },
+        .primaries = if (!color.tagged) null else if (color.wide) "bt2020" else "srgb",
+    };
+}
+
+fn windowDebug(self: Desktop, a: A, id: u64) !p.Response {
+    var it = @import("native_resource.zig").Surfaces.init(&self.scene.surfaces);
+    while (it.next()) |s| {
+        if (s.map_id != id) continue;
+        const row_data = self.row(s) orelse break;
+        const node = s.visual.buffer;
+        const image = node.*.image orelse break;
+        const client_box = rect(c.window_bounds(s));
+        const crop = node.*.src_box;
+        var names: std.ArrayList([]const u8) = .empty;
+        for (0..self.scene.head_count) |i| {
+            if (s.visual.outputs & (@as(u32, 1) << @intCast(i)) != 0)
+                try names.append(a, headName(self.scene, @intCast(i)).?);
+        }
+        var colors: std.ArrayList(p.WindowDebugResult.SurfaceColor) = .empty;
+        try colors.append(a, surfaceColor(s, true));
+        var child_it = @import("native_resource.zig").Surfaces.init(&self.scene.surfaces);
+        while (child_it.next()) |child| {
+            if (child != s and child.root == s and child.subsurface != null and child.visual.buffer != null and child.visual.buffer.*.image != null)
+                try colors.append(a, surfaceColor(child, false));
+        }
+        const seat = self.scene.seat;
+        // This base has client decoration only. The shared chrome proof must
+        // supply its actual applied rim when the stacks reconcile, rather
+        // than estimating a border from settings or uncommitted requests.
+        return .{ .ok = .{ .window_debug = .{
+            .id = id,
+            .title = row_data.title,
+            .app_id = row_data.app_id,
+            .pid = row_data.pid,
+            .client_box = client_box,
+            .chrome_box = client_box,
+            .titlebar_height = 0,
+            .footer_height = 0,
+            .frame_border = 0,
+            .frame_radius = 0,
+            .decoration_mode = "client",
+            .minimized = s.minimized,
+            .maximized = s.maximized,
+            .fullscreen = s.fullscreen,
+            .is_resizing = seat != null and seat.*.grab.target == s and seat.*.grab.edges != 0,
+            .zoom_percent = 100,
+            .source_box = .{ .x = crop.x, .y = crop.y, .width = crop.width, .height = crop.height },
+            .buffer_width = c.pixman_image_get_width(image),
+            .buffer_height = c.pixman_image_get_height(image),
+            .buffer_scale = @floatFromInt(s.committed_buffer_scale),
+            .buffer_transform = @tagName(std.enums.fromInt(@import("config").output_transform.Transform, node.*.transform) orelse return error.InvalidTransform),
+            .configure_serial = s.debug_configure_serial,
+            .ack_serial = s.debug_applied_ack_serial,
+            .outputs = names.items,
+            .edge_sample = "none",
+            .surface_colors = colors.items,
+        } } };
+    }
+    return .{ .err = try std.fmt.allocPrint(a, "UnknownWindow: {d}", .{id}) };
 }
 
 pub fn windows(self: Desktop, a: A) ![]const p.WindowData {
@@ -150,26 +240,11 @@ pub fn workspaces(self: Desktop, a: A) ![]const p.WorkspaceData {
     return result[0..n];
 }
 
-fn panel(box: @import("taskbar/native.zig").Box) p.PanelStateData {
-    return .{ .state = "open", .box = .{ .x = box.x, .y = box.y, .width = box.width, .height = box.height } };
+fn shellSnapshot(self: Desktop) p.ShellStateData {
+    if (self.scene.head_count == 0) return .{};
+    const head = self.scene.heads[0].box;
+    return @import("native_shell_state.zig").summary(&self.host.bar, .{ .name = headName(self.scene, 0).?, .x = head.x, .y = head.y }, true);
 }
-
-fn shell(host: *Host) p.ShellStateData {
-    const bar = &host.bar;
-    var result: p.ShellStateData = .{ .taskbar_count = @intFromBool(bar.box.width > 0 and bar.box.height > 0) };
-    if (bar.power_menu.open) result.power_menu = panel(bar.power_menu.box);
-    if (bar.start.open) {
-        const model = &bar.start.model;
-        var start = panel(bar.start.box);
-        start.category = @tagName(model.category);
-        start.selected_index = @intCast(model.selected_index);
-        start.result_count = model.results.len;
-        // Do not export text typed into the launcher.
-        result.start_menu = start;
-    }
-    return result;
-}
-
 test "native read IPC scene snapshots follow head removal and fractional scale" {
     const t = std.testing;
     var arena = std.heap.ArenaAllocator.init(t.allocator);
@@ -178,6 +253,7 @@ test "native read IPC scene snapshots follow head removal and fractional scale" 
     const scene = try a.create(c.struct_server);
     scene.* = std.mem.zeroes(c.struct_server);
     c.wl_list_init(&scene.surfaces);
+    c.wl_list_init(&scene.transactions);
     const host = try a.create(Host);
     host.* = .{ .io = t.io, .env = .empty, .socket = "fixture", .managed_seat = false, .server = scene };
     scene.head_count = 1;
@@ -193,7 +269,14 @@ test "native read IPC scene snapshots follow head removal and fractional scale" 
     try t.expectEqualStrings("TEST", items[0].name);
     try t.expect(items[0].is_focused and items[0].x == -1200 and items[0].scale == 1.25);
     try t.expect(items[0].buffer_width == 1500 and items[0].logical_width == 1200);
+    host.bar.visible = true;
+    host.bar.box = .{ .x = 10, .y = 680, .width = 800, .height = 40 };
+    const detail = (try query(host, a, .{ .get_shell_state = .{} })).ok.shell_state;
+    try t.expect(detail.taskbars.len == 1 and detail.taskbars[0].box.x == -1190);
+    try t.expectEqualStrings("TEST", detail.taskbars[0].output);
+    try t.expectEqualStrings("UnknownOutput: missing", (try query(host, a, .{ .get_shell_state = .{ .output = "missing" } })).err);
     scene.head_count = 0;
+    try t.expectEqualStrings("NoOutput", (try query(host, a, .{ .get_shell_state = .{} })).err);
     try t.expect((try query(host, a, .outputs)).ok.outputs.len == 0);
     try t.expect((try query(host, a, .focused_window)).ok.focused_window == null);
     const slots = (try query(host, a, .workspaces)).ok.workspaces;
@@ -220,9 +303,51 @@ test "native read IPC scene snapshots follow head removal and fractional scale" 
     };
     surface.visual.buffer = &buffer;
     surface.window.geometry = .{ .width = 8, .height = 8 };
+    tree.node.x = -12;
+    buffer.src_box = .{ .x = 2, .y = 1, .width = 4, .height = 6 };
+    buffer.dst_width = 8;
+    buffer.dst_height = 8;
+    buffer.transform = c.WL_OUTPUT_TRANSFORM_90;
+    surface.committed_buffer_scale = 2;
+    surface.pending_scale = 3;
+    surface.pending_transform = c.WL_OUTPUT_TRANSFORM_180;
+    surface.debug_configure_serial = 99;
+    surface.debug_applied_ack_serial = 98;
+    surface.pending_window.ack.serial = 99;
+    surface.color = .{ .tagged = true, .transfer = c.TRANSFER_PQ, .wide = true };
     scene.workspace_enabled = true;
     c.wl_list_insert(&scene.surfaces, &surface.link);
     scene.focused_window = surface.map_id;
+    const debug = (try query(host, a, .{ .get_window_debug = .{ .id = 10 } })).ok.window_debug;
+    try t.expect(debug.client_box.x == -12 and debug.chrome_box.width == 8);
+    try t.expect(debug.buffer_width == 8 and debug.buffer_height == 8 and debug.buffer_scale == 2);
+    try t.expect(debug.source_box.x == 2 and debug.source_box.height == 6);
+    try t.expectEqualStrings("90", debug.buffer_transform);
+    try t.expect(debug.configure_serial == 99 and debug.ack_serial == 98 and debug.outputs.len == 0);
+    try t.expectEqualStrings("st2084_pq", debug.surface_colors[0].transfer.?);
+    try t.expectEqualStrings("bt2020", debug.surface_colors[0].primaries.?);
+    try t.expectEqualStrings("UnknownWindow: 404", (try query(host, a, .{ .get_window_debug = .{ .id = 404 } })).err);
+    surface.xwayland = false;
+    surface.top = &resource;
+    const settled: p.WaitCondition = .{ .window_geometry_settled = .{ .id = 10 } };
+    try t.expect(!matches(host, settled)); // pending configure/ACK
+    surface.pending_window.ack = .{};
+    surface.debug_applied_ack_serial = 99;
+    try t.expect(matches(host, settled));
+    var update: c.struct_update = .{ .owner = &surface, .image = image, .width = 6, .height = 8 };
+    update.window.geometry = surface.window.geometry;
+    c.wl_list_insert(&scene.transactions, &update.queue);
+    try t.expect(!matches(host, settled)); // actual queued size change
+    update.width = buffer.dst_width;
+    update.height = buffer.dst_height;
+    try t.expect(matches(host, settled)); // unchanged-size content queue
+    c.wl_list_remove(&update.queue);
+    surface.drag_restore.pending = true;
+    try t.expect(!matches(host, settled));
+    surface.drag_restore.pending = false;
+    surface.xwayland = true;
+    surface.top = null;
+
     try t.expect((try query(host, a, .focused_window)).ok.focused_window == null);
     const wins = (try query(host, a, .windows)).ok.windows;
     try t.expectEqual(@as(usize, 1), wins.len);
@@ -243,6 +368,7 @@ test "native read IPC scene snapshots follow head removal and fractional scale" 
     try t.expect((try query(host, a, .focused_window)).ok.focused_window.?.id == surface.map_id);
     // Unmap can precede focus bookkeeping.
     buffer.image = null;
+    try t.expectEqualStrings("UnknownWindow: 10", (try query(host, a, .{ .get_window_debug = .{ .id = 10 } })).err);
     try t.expect(matches(host, .{ .window_closed = .{ .id = 10 } }));
     try t.expect(!matches(host, .{ .window_focused = .{ .id = 10 } }));
     try t.expect((try query(host, a, .windows)).ok.windows.len == 0);
@@ -258,9 +384,24 @@ pub fn epoch(context: *anyopaque) !u64 {
     return scene.capture_epoch;
 }
 
+fn geometrySettled(scene: *const c.struct_server, s: *c.struct_surface) bool {
+    if (scene.seat != null and scene.seat.*.grab.target == s) return false;
+    if (s.drag_restore.pending or s.drag_restore.held or c.tree_geometry_pending(s)) return false;
+    if (s.xwayland) {
+        if (@hasDecl(c, "xwm_geometry_settled")) return c.xwm_geometry_settled(s);
+        return false;
+    }
+    if (s.top == null or s.serials.size != 0 or s.pending_window.ack.serial != 0) return false;
+    return s.debug_configure_serial != 0 and s.debug_applied_ack_serial == s.debug_configure_serial;
+}
+
 pub fn matches(context: *anyopaque, condition: p.WaitCondition) bool {
     const host = Host.from(context);
     const scene: *c.struct_server = @ptrCast(@alignCast(host.server));
+    if (condition == .wallpaper_presented) {
+        const scope = wallpaperScope(host) orelse return false;
+        return host.wallpaper_receipt.ready(scope);
+    }
     if (condition == .window_focused and condition.window_focused.id == null)
         return scene.seat != null and scene.seat.*.focus == null;
     var it = @import("native_resource.zig").Surfaces.init(&scene.surfaces);
@@ -278,6 +419,7 @@ pub fn matches(context: *anyopaque, condition: p.WaitCondition) bool {
                 return true;
             },
             .window_closed => |args| if (args.id == s.map_id) return false,
+            .window_geometry_settled => |args| if (args.id == s.map_id) return geometrySettled(scene, s),
             .window_focused => |args| {
                 if (s.map_id != args.id or scene.seat == null) continue;
                 const focus = scene.seat.*.focus;
@@ -313,25 +455,55 @@ pub fn outputExists(context: *anyopaque, name: []const u8) bool {
     return false;
 }
 
+fn wallpaperScope(host: *Host) ?@import("native_wallpaper_receipt.zig").Scope {
+    const scene: *c.struct_server = @ptrCast(@alignCast(host.server));
+    const app = if (host.app) |*value| value else return null;
+    if (host.session_locked or scene.locker != null or scene.capture_suspended or scene.head_count == 0 or !scene.presentation_available or scene.failed != 0) return null;
+    if (app.wallpaper == null or app.separate_wallpaper) return null;
+    return .{ .revision = app.wallpaper_revision, .epoch = scene.capture_epoch, .layout = scene.capture_layout_revision };
+}
+
+pub fn wallpaperModeset(context: ?*anyopaque, head: c_uint) callconv(.c) void {
+    const host = Host.from(context);
+    const ipc = host.ipc orelse return;
+    if (ipc.port.observer == null) return;
+    const scene: *c.struct_server = @ptrCast(@alignCast(host.server));
+    _ = headName(scene, head) orelse return;
+    const scope = wallpaperScope(host) orelse return;
+    if (host.wallpaper_receipt.modeset(scope)) ipc.windowsChanged();
+}
+
 pub fn frameSubmitted(context: ?*anyopaque, head: c_uint) callconv(.c) u64 {
     const host = Host.from(context);
     const ipc = host.ipc orelse return 0;
-    if (ipc.frame_pending == 0) return 0;
-    _ = frameLayout(host) catch return 0;
+    if (ipc.port.observer == null) return 0;
     const scene: *c.struct_server = @ptrCast(@alignCast(host.server));
     _ = headName(scene, head) orelse return 0;
-    return ipc.frameSubmitted();
+    const scope = wallpaperScope(host);
+    const observe_wallpaper = if (scope) |value| host.wallpaper_receipt.needs(value) else false;
+    const observe_frame = ipc.frame_pending != 0 and (frameLayout(host) catch null) != null;
+    if (!observe_wallpaper and !observe_frame) return 0;
+    const ticket = ipc.observationTicket(observe_wallpaper);
+    if (observe_wallpaper) host.wallpaper_receipt.submitted(ticket, head, scope.?);
+    return ticket;
 }
 
 pub fn framePresented(context: ?*anyopaque, ticket: u64, head: c_uint) callconv(.c) void {
     const host = Host.from(context);
     const ipc = host.ipc orelse return;
-    _ = frameLayout(host) catch return;
     const scene: *c.struct_server = @ptrCast(@alignCast(host.server));
     const name = headName(scene, head) orelse return;
+    if (wallpaperScope(host)) |scope| {
+        if (host.wallpaper_receipt.present(ticket, head, scope)) ipc.windowsChanged();
+    }
+    _ = frameLayout(host) catch return;
     ipc.framePresented(ticket, name);
 }
 
 test {
     _ = @import("native_frame_receipt.zig");
+    _ = @import("native_wallpaper_receipt.zig");
+    _ = @import("native_shell_state.zig");
+    _ = @import("native_test_motion.zig");
+    _ = @import("native_test_screenshot.zig");
 }

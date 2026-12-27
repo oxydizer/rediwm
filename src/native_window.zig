@@ -51,6 +51,7 @@ fn configure(s: *Surface, box: Box, edges: u32, state: u32, tiled_edges: u32, re
         c.xdg_toplevel_send_configure(s.top, box.width, box.height, &states);
     }
     c.xdg_surface_send_configure(s.role, entry.serial);
+    s.debug_configure_serial = entry.serial;
     if (s.phase == c.INITIAL) s.phase = c.CONFIGURED;
 }
 fn activationConfigure(s: *Surface) void {
@@ -126,6 +127,7 @@ export fn window_apply(s: *Surface, update: *c.struct_update) void {
     s.window = update.window;
     if (update.image == null) return;
     const ack = update.window.ack;
+    if (ack.serial != 0) s.debug_applied_ack_serial = ack.serial;
     const dx = @as(i64, s.window.geometry.x) - previous.x;
     const dy = @as(i64, s.window.geometry.y) - previous.y;
     if (dx != 0 or dy != 0) {

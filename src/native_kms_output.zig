@@ -669,6 +669,11 @@ pub const Controller = struct {
             self.front = 1 - self.front;
             self.enabled = true;
             outcome = .modeset;
+            // Only the successfully rendered modeset, never tryMode's
+            // provisional empty buffer. Do not resolve async frame waits.
+            if (server.desktop_input) |host| {
+                if (host.*.wallpaper_modeset) |observe| observe(host.*.context, self.index);
+            }
             return true;
         }
         c.submit_frames(server, self.index);

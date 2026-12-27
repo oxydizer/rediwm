@@ -147,3 +147,115 @@ Settings fixture now includes an idle timeout with no submitted flip, then
 a real KMS page-flip receipt caused by closing the Settings client. That
 new integration check awaits CI. Physical KMS and real nested
 Wayland-socket tests remain separate qualification.
+
+## Native shell details
+
+`get_shell_state` reads Clint's existing taskbar geometry; no layout or
+paint is requested. The returned rectangles use global logical coordinates
+(the primary output origin plus the painted bar and control positions).
+An empty or hidden bar has no taskbar entry; an overflowed or hidden chip
+has no entry. A configured status item can have a null box when there is no
+live control; an unimplemented desktop-mode control is not advertised.
+
+Clint currently owns one bar on head zero. Selecting a secondary output
+still returns the primary taskbar but no primary-only Start, Power, or
+embedded Settings panel, as Classic's output filter does. An unknown
+output reports the named error. The regular external Settings application
+is a normal window, not the legacy embedded control-center panel. The
+Start search string remains private. No absent polkit panel, urgency state,
+or desktop-mode feature is fabricated. Aggregate get_state shares the
+panel summary without allocating the chip and tray lists.
+
+The focused fixture checks a negative output origin, global start and
+chip rectangles, the live clock status item, an omitted overflow chip,
+selection of another output, settled state, and hidden-bar handling.
+
+## Private simulated-seat motion
+
+`move_cursor` and `move_cursor_relative` are available only in a
+qualification build that explicitly enables `-Dnative-test-input=true`,
+with `[ipc] automation = true`, an admitted unsandboxed same-user peer,
+an active seat and the existing simulated KMS fixture. A verified login
+can never activate this port. The configuration is checked again at each
+request. Neither the default binary nor the ordinary nested or physical
+session grants synthetic input.
+
+Classic and Clint use the same pure wire-coordinate conversion.
+The absolute request uses the named output's *logical* coordinates and
+rejects out-of-bounds or unknown outputs, matching Classic. Relative warp
+uses the current seat position, then the existing output clamp and seat
+motion path. Motion passes through normal pointer constraints, focus,
+grab and repaint dispatch. It does not produce relative-pointer deltas
+or impersonate a physical hardware sample. No key, button, text, pixel
+or new device authority is included. The real simulated Settings fixture
+uses these two requests for its first scale-selection click (the existing
+fixture still supplies the physical button), and checks the actual saved
+scale. This test needs a socket-capable runner.
+
+Button actions still need held-input ownership and cancellation. Do not
+synthesize releases into a newly focused window or lock screen after the
+request owner has disappeared.
+
+### Private fixture keyboard
+The `key` route uses the same direct-seat key handler and XKB state as the
+simulated keyboard. It is available only with the private input build option,
+the managed simulated KMS fixture, active unlocked automation and an
+unsandboxed peer. No production input authority is added. A single connection
+owns a chord; a second cannot press or release its keys. Duplicate and unmatched
+transitions are errors. Keymap updates wait for all the private keys, including
+consumed shortcuts. Real fixture keyboard events cancel the private chord
+before handling the real event. External focus transitions, layout relocation,
+lock/reset, device removal and disconnect retire it. Cancellation never accepts
+a switcher or runs the shortcut release handler. A focus transition directly
+caused by an authorized key event follows ordinary seat semantics. No polling
+or presentation scheduling changes. `key_press` and text entry remain separate
+future routes.
+
+### Private fixture screenshot (first tranche)
+`-Dnative-test-capture=true` and the private wait option are both required,
+with the same managed simulated KMS seat, active automation and unsandboxed
+peer checks. The output-only `screenshot` contract accepts a named head or
+the first active head. Cursor, crop, window and isolated modes are refused
+until implemented. Uses the existing one-shot capture slot and selected
+head's actual presented ticket, never the latest unpresented framebuffer.
+The shared PNG worker handles encoding and no-replace publication of an
+explicit absolute destination. Inline data is capped by the existing IPC
+reply budget; larger captures require a path. No notifications, clipboard,
+history, or recurring timer are added. Peer disconnect cancels acquisition;
+lock, layout or epoch loss revoke replies. As with the existing screenshot
+worker, an explicit save of pixels already acquired before revocation may
+finish on disk; no new pixels are taken from a locked or revoked session.
+
+### Running existing Python integration tests against Clint
+
+The first shared launcher uses the real native desktop with the noninstalled
+DRM, libseat and libinput fixture. It never opens a physical display or input
+device. The original Classic launcher remains the default.
+
+```sh
+REDIWM_TEST_BACKEND=clint REDIWM_TEST_RENDERER=pixman \
+  REDIWM_TEST_CLINT_BINARY="$PWD/zig-out/native-settings-ci/bin/rediwm-native-desktop" \
+  python3 tests/native_scene/ipc_suite_smoke.py
+```
+
+Build the private native fixture with `-Dnative-kms=true`,
+`-Dnative-test-waits=true`, `-Dnative-test-input=true` and
+`-Dnative-test-capture=true`. The smoke test uses the existing
+`spawn_compositor`, IPC client and socket discovery helpers and checks
+one and two 1280x720 outputs, an actual accepted wallpaper scanout and
+captured pixels. It does not assert feature parity for unrelated tests.
+
+Use these same environment variables with a Classic integration script that
+uses the common launcher. Tests that launch their own compositor or require
+different display geometry, renderer or protocol semantics still need an
+explicit adapter. Output names are the real names (`NATIVE-1` and
+`NATIVE-2`), not Classic aliases. Only Pixman is enabled in this adapter;
+GLES2 and Vulkan requests fail explicitly. The default session bus points
+to an unavailable private endpoint, unless a test supplies its own bus.
+The launcher preserves the Classic test-only automation override in the
+isolated config; it does not add synthetic input to installed builds.
+
+`tools/ipc_coverage.py --matrix` is a static prioritization report. A
+candidate without known missing literal IPC calls is **not** an
+end-to-end pass. The shared test must actually run on Clint and satisfy
+its behavioral assertions.
