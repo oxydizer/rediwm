@@ -5,45 +5,15 @@ const std = @import("std");
 const c = @import("native_scene");
 const Box = c.struct_rediwm_snap;
 
-pub const Raster = struct {
-    width: i32,
-    height: i32,
-    scale: f32,
-
-    pub fn forMenu(logical: Box, physical: Box) ?Raster {
-        if (logical.width <= 0 or logical.height <= 0 or physical.width <= 0 or physical.height <= 0) return null;
-        const sx = @as(f32, @floatFromInt(physical.width)) / @as(f32, @floatFromInt(logical.width));
-        const sy = @as(f32, @floatFromInt(physical.height)) / @as(f32, @floatFromInt(logical.height));
-        return .{ .width = physical.width, .height = physical.height, .scale = @min(sx, sy) };
-    }
-
-    /// A one-pixel rounding difference on a strip's short axis must not
-    /// stretch or shrink the entire row of logical controls along its length.
-    pub fn forPanel(logical: Box, physical: Box) ?Raster {
-        var raster = forMenu(logical, physical) orelse return null;
-        raster.scale = if (logical.width >= logical.height)
-            @as(f32, @floatFromInt(physical.width)) / @as(f32, @floatFromInt(logical.width))
-        else
-            @as(f32, @floatFromInt(physical.height)) / @as(f32, @floatFromInt(logical.height));
-        return raster;
-    }
-};
-
-fn edge(value: i64, logical: i32, physical: i32) i32 {
-    const bounded = std.math.clamp(value, 0, @as(i64, logical));
-    return @intFromFloat(@round(@as(f64, @floatFromInt(bounded)) * @as(f64, @floatFromInt(physical)) / @as(f64, @floatFromInt(logical))));
-}
+const geometry = @import("shell_surface_geometry.zig");
+pub const Raster = geometry.Raster;
 
 /// The start menu source is always the whole physical image. Map the
 /// existing logical clip to physical image pixels without touching other
 /// compositor views or the client surface matrix path.
 pub export fn shell_physical_source(clip: Box, logical_width: i32, logical_height: i32, physical_width: i32, physical_height: i32) Box {
-    if (logical_width <= 0 or logical_height <= 0 or physical_width <= 0 or physical_height <= 0) return .{};
-    const x = edge(clip.x, logical_width, physical_width);
-    const y = edge(clip.y, logical_height, physical_height);
-    const right = edge(@as(i64, clip.x) + clip.width, logical_width, physical_width);
-    const bottom = edge(@as(i64, clip.y) + clip.height, logical_height, physical_height);
-    return .{ .x = x, .y = y, .width = @max(0, right - x), .height = @max(0, bottom - y) };
+    const source = geometry.physicalSource(.{ .x = clip.x, .y = clip.y, .width = clip.width, .height = clip.height }, logical_width, logical_height, physical_width, physical_height);
+    return .{ .x = source.x, .y = source.y, .width = source.width, .height = source.height };
 }
 
 /// Shared production Pixman path for the marked view. A full physical menu
@@ -115,5 +85,5 @@ test "physical panel uses long-axis density despite short-axis rounding" {
     try t.expectEqual(Raster{ .width = 1500, .height = 46, .scale = 1.25 }, horizontal);
     const vertical = Raster.forPanel(.{ .width = 37, .height = 1200 }, .{ .width = 46, .height = 1500 }).?;
     try t.expectEqual(Raster{ .width = 46, .height = 1500, .scale = 1.25 }, vertical);
-    try t.expect(Raster.forPanel(.{}, .{}) == null);
+    try t.expect(Raster.forPanel(Box{}, Box{}) == null);
 }
