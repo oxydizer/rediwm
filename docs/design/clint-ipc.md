@@ -220,3 +220,37 @@ history, or recurring timer are added. Peer disconnect cancels acquisition;
 lock, layout or epoch loss revoke replies. As with the existing screenshot
 worker, an explicit save of pixels already acquired before revocation may
 finish on disk; no new pixels are taken from a locked or revoked session.
+
+### Running existing Python integration tests against Clint
+
+The first shared launcher uses the real native desktop with the noninstalled
+DRM, libseat and libinput fixture. It never opens a physical display or input
+device. The original Classic launcher remains the default.
+
+```sh
+REDIWM_TEST_BACKEND=clint REDIWM_TEST_RENDERER=pixman \
+  REDIWM_TEST_CLINT_BINARY="$PWD/zig-out/native-settings-ci/bin/rediwm-native-desktop" \
+  python3 tests/native_scene/ipc_suite_smoke.py
+```
+
+Build the private native fixture with `-Dnative-kms=true`,
+`-Dnative-test-waits=true`, `-Dnative-test-input=true` and
+`-Dnative-test-capture=true`. The smoke test uses the existing
+`spawn_compositor`, IPC client and socket discovery helpers and checks
+one and two 1280x720 outputs, an actual accepted wallpaper scanout and
+captured pixels. It does not assert feature parity for unrelated tests.
+
+Use these same environment variables with a Classic integration script that
+uses the common launcher. Tests that launch their own compositor or require
+different display geometry, renderer or protocol semantics still need an
+explicit adapter. Output names are the real names (`NATIVE-1` and
+`NATIVE-2`), not Classic aliases. Only Pixman is enabled in this adapter;
+GLES2 and Vulkan requests fail explicitly. The default session bus points
+to an unavailable private endpoint, unless a test supplies its own bus.
+The launcher preserves the Classic test-only automation override in the
+isolated config; it does not add synthetic input to installed builds.
+
+`tools/ipc_coverage.py --matrix` is a static prioritization report. A
+candidate without known missing literal IPC calls is **not** an
+end-to-end pass. The shared test must actually run on Clint and satisfy
+its behavioral assertions.

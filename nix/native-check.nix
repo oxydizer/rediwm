@@ -199,6 +199,9 @@ stdenv.mkDerivation {
       autoPatchelf zig-out/native-settings-ci/bin
       REDIWM_TEST_WINDOW_WAITS=1 REDIWM_TEST_MOTION_IPC=1 REDIWM_TEST_SCREENSHOT_IPC=1 python3 tests/native_scene/kms.py --settings-only \
         zig-out/native-settings-ci/bin/rediwm-native-desktop
+      REDIWM_TEST_BACKEND=clint REDIWM_TEST_RENDERER=pixman \
+        REDIWM_TEST_CLINT_BINARY="$PWD/zig-out/native-settings-ci/bin/rediwm-native-desktop" \
+        python3 tests/native_scene/ipc_suite_smoke.py
       check_linked zig-out/native-settings-ci/bin/rediwm-{native-desktop,settings}
     fi
 
