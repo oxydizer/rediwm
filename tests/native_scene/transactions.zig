@@ -47,6 +47,9 @@ fn slot(resource: Resource) *Slot {
 export fn wl_resource_create(_: ?*c.struct_wl_client, _: [*c]const c.struct_wl_interface, _: c_int, id: u32) Resource {
     return if (id < slots.len) &slots[id].resource else null;
 }
+export fn wl_resource_get_client(_: Resource) ?*c.struct_wl_client {
+    return null;
+}
 export fn wl_client_post_no_memory(_: ?*c.struct_wl_client) void {}
 export fn wl_resource_set_implementation(resource: Resource, requests: ?*const anyopaque, data: ?*anyopaque, gone: c.wl_resource_destroy_func_t) void {
     const target = slot(resource);
@@ -101,6 +104,7 @@ const Fixture = struct {
         c.wl_list_init(&server.surfaces);
         c.wl_list_init(&server.transactions);
         c.wl_list_init(&server.stack);
+        c.wl_list_init(&server.popups);
         for (&self.surfaces, 1..) |*surface, id| {
             surface.server = server;
             surface.pending_scale = 1;
@@ -890,4 +894,85 @@ fn scaledWindow(which: enum { preview, controls, themed_controls, sculpted_contr
     c.tree_stack(server);
     try expect(server.snap_preview_view == null and server.snap_preview.kind == 0);
     try expect(c.surface_at(server, at, at, &sx, &sy) == @as([*c]Surface, surface));
+}
+
+test "a new window takes the keyboard like in Classic, but not from a game" {
+    const Case = enum { newcomer, held_key, held_button, other_grant, reopened, no_focus, behind_game, asked_in_game, just_opened_game, own_window_of_x11_game, other_x11_window };
+    for (std.enums.values(Case)) |case| {
+        errdefer std.debug.print("{t}\n", .{case});
+        var fixture: Fixture = .{};
+        try fixture.init();
+        const server = &fixture.server;
+        const front = &fixture.surfaces[0];
+        const new = &fixture.surfaces[3];
+        var seat: c.struct_seat = .{ .server = server, .active = true, .keymap = 0 };
+        var host: c.struct_desktop_host = .{};
+        server.desktop_input = &host;
+        server.seat = &seat;
+        defer server.seat = null;
+        _ = fixture.attach(0);
+        c.tree_commit(front, true);
+        try expect(server.pending_focus == front.map_id);
+        server.pending_focus = 0;
+        server.map_focus = 0;
+        seat.selected = front;
+        seat.focus = front;
+        switch (case) {
+            .newcomer => {},
+            // Keys and buttons that are down follow the focus, as in Classic.
+            .held_key => seat.keys.size = @sizeOf(u32),
+            .held_button => seat.buttons = 1,
+            .other_grant => server.pending_focus = front.map_id,
+            .reopened => {
+                _ = fixture.attach(3);
+                c.tree_commit(new, true);
+                c.window_raise(front);
+                server.pending_focus = 0;
+                server.map_focus = 0;
+                new.map_id = 0;
+            },
+            .no_focus => new.open_focus_rule = c.DESKTOP_RULE_NO_FOCUS,
+            .behind_game => front.fullscreen = true,
+            // Both opened before the seat looked: the game is not selected yet.
+            .just_opened_game => {
+                front.fullscreen = true;
+                server.pending_focus = front.map_id;
+                seat.selected = null;
+                seat.focus = null;
+            },
+            .asked_in_game => {
+                front.fullscreen = true;
+                new.open_focus_rule = c.DESKTOP_RULE_FOCUS;
+            },
+            .own_window_of_x11_game, .other_x11_window => {
+                front.fullscreen = true;
+                for ([_]*Surface{ front, new }) |surface| {
+                    surface.xwindow = @ptrCast(&fixture);
+                    surface.x_pid = 7;
+                }
+                if (case == .other_x11_window) new.x_pid = 8;
+            },
+        }
+        // Without a rule, the last one made is on top.
+        if (case != .reopened) c.rediwm_node_raise_to_top(&new.tree.*.node);
+        _ = fixture.attach(3);
+        c.tree_commit(new, true);
+        try std.testing.expectEqual(if (server.pending_focus == new.map_id) new.map_id else 0, server.map_focus);
+        const waits = case == .no_focus or case == .behind_game or case == .just_opened_game or case == .other_x11_window;
+        try std.testing.expectEqual(if (case == .just_opened_game) front.map_id else if (waits) @as(u64, 0) else new.map_id, server.pending_focus);
+        // What waits is below, what has the keyboard is on top.
+        const list: *c.struct_wl_list = &front.tree.*.node.parent.*.children;
+        var on_top: ?*Surface = null;
+        var link: *c.struct_wl_list = list.next;
+        while (link != list) : (link = link.next) {
+            const node: *c.struct_rediwm_node = @fieldParentPtr("link", link);
+            for ([_]*Surface{ front, new }) |surface| if (node == &surface.tree.*.node) {
+                on_top = surface;
+            };
+        }
+        try expect(on_top == if (waits) front else new);
+        for ([_]*Surface{ front, new }) |surface| surface.xwindow = null;
+        server.seat = null;
+        try fixture.deinit();
+    }
 }

@@ -193,7 +193,13 @@ pub fn handleMapped(toplevel: *Toplevel) void {
     // Rules are asked again for focus only: a PiP window may be named after
     // its first commit, when open-time rules were fixed.
     const rule_focus = window_rules.mapFocus(toplevel.open_rules.focus, toplevel.server.config.window_rules, toplevel.currentIdentity());
-    const want_focus = restore_focus and (if (inherited_placeholder != null) ph_had_focus else (rule_focus orelse !mapsBehindGame(toplevel))) and @import("../workspaces.zig").visible(toplevel);
+    const want_focus = (@import("../window_map_focus.zig").Map{
+        .visible = @import("../workspaces.zig").visible(toplevel),
+        .restore_focus = restore_focus,
+        .placeholder_focus = if (inherited_placeholder != null) ph_had_focus else null,
+        .rule_focus = rule_focus,
+        .behind_game = inherited_placeholder == null and rule_focus == null and mapsBehindGame(toplevel),
+    }).takesFocus();
     if (want_focus) {
         toplevel.needs_attention = false;
         toplevel.server.world.toplevels.prepend(toplevel);
@@ -296,28 +302,16 @@ fn joinTornTab(toplevel: *Toplevel, wanted: @import("../TitlebarTabs.zig").Join)
     TabGroup.bringToFront(toplevel);
 }
 
-/// A game in front keeps the keyboard when another program's window maps, as
-/// under KWin, Mutter and sway; the newcomer waits behind it, asking for
-/// attention. Wine makes whichever of its windows gets our keyboard enter the
-/// Win32 foreground, and a D3D game that loses that while fullscreen
-/// minimizes itself: explorer's tray window or a launcher showing up would
-/// throw the game off the screen. The game's own windows still take focus:
-/// Wine sets no xdg parent, so a game's message box is known only by its
-/// process.
 fn mapsBehindGame(toplevel: *Toplevel) bool {
     const front = @import("../output/game.zig").inFront(toplevel.server) orelse return false;
-    if (front == toplevel) return false;
-    if (toplevel.clientPid()) |pid| if (front.clientPid()) |front_pid| {
-        if (pid > 0 and pid == front_pid) return false;
-    };
-    var owner = toplevel.owner();
-    var depth: usize = 0;
-    while (owner) |candidate| : (depth += 1) {
-        if (candidate == front) return false;
-        if (depth == 32) break;
-        owner = candidate.owner();
-    }
-    return true;
+    return @import("../window_map_focus.zig").behindGame(*Toplevel, front, toplevel, struct {
+        pub fn pid(window: *Toplevel) ?i32 {
+            return window.clientPid();
+        }
+        pub fn owner(window: *Toplevel) ?*Toplevel {
+            return window.owner();
+        }
+    });
 }
 
 pub fn handleUnmapped(toplevel: *Toplevel) void {

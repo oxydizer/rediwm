@@ -905,14 +905,15 @@ fn windowRuleFlags(rules: []const config.window_rules.WindowRule, identity: conf
     const resolved = config.window_rules.resolve(rules, identity);
     var flags: u32 = if (resolved.always_on_top orelse false) native.DESKTOP_RULE_PINNED else 0;
     if (resolved.floating) |floating| flags |= if (floating) native.DESKTOP_RULE_FLOAT else native.DESKTOP_RULE_TILE;
+    if (resolved.focus) |focus| flags |= if (focus) native.DESKTOP_RULE_FOCUS else native.DESKTOP_RULE_NO_FOCUS;
     return flags;
 }
 
 test "native window rules reuse browser PiP policy, allow user overrides and do not pin the main browser" {
     const t = std.testing;
     const id: config.window_rules.WindowIdentity = .{ .app_id = "org.mozilla.firefox", .title = "Picture-in-Picture" };
-    try t.expectEqual(@as(u32, native.DESKTOP_RULE_PINNED | native.DESKTOP_RULE_FLOAT), windowRuleFlags(&.{}, id));
+    try t.expectEqual(@as(u32, native.DESKTOP_RULE_PINNED | native.DESKTOP_RULE_FLOAT | native.DESKTOP_RULE_NO_FOCUS), windowRuleFlags(&.{}, id));
     try t.expectEqual(@as(u32, 0), windowRuleFlags(&.{}, .{ .app_id = id.app_id, .title = "Firefox" }));
     const override = [_]config.window_rules.WindowRule{.{ .app_id = &.{"org.mozilla.firefox"}, .always_on_top = false, .floating = false }};
-    try t.expectEqual(@as(u32, native.DESKTOP_RULE_TILE), windowRuleFlags(&override, id));
+    try t.expectEqual(@as(u32, native.DESKTOP_RULE_TILE | native.DESKTOP_RULE_NO_FOCUS), windowRuleFlags(&override, id));
 }

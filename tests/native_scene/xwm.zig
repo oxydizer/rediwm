@@ -52,8 +52,9 @@ export fn free(memory: ?*anyopaque) void {
 
 // The X server.
 const legacy_names = 7;
-const names = [_][]const u8{ "WL_SURFACE_SERIAL", "WM_PROTOCOLS", "WM_DELETE_WINDOW", "_NET_WM_STATE", "_NET_WM_STATE_MODAL", "WM_S0", "_NET_WM_CM_S0", "_NET_WM_STATE_FULLSCREEN", "_NET_WM_STATE_MAXIMIZED_HORZ", "_NET_WM_STATE_MAXIMIZED_VERT", "_NET_SUPPORTED", "_NET_SUPPORTING_WM_CHECK", "_NET_WM_NAME", "UTF8_STRING" };
+const names = [_][]const u8{ "WL_SURFACE_SERIAL", "WM_PROTOCOLS", "WM_DELETE_WINDOW", "_NET_WM_STATE", "_NET_WM_STATE_MODAL", "WM_S0", "_NET_WM_CM_S0", "_NET_WM_STATE_FULLSCREEN", "_NET_WM_STATE_MAXIMIZED_HORZ", "_NET_WM_STATE_MAXIMIZED_VERT", "_NET_SUPPORTED", "_NET_SUPPORTING_WM_CHECK", "_NET_WM_NAME", "UTF8_STRING", "_NET_WM_PID" };
 const fullscreen_atom = first_atom + legacy_names;
+const pid_atom = first_atom + names.len - 1;
 const horizontal_atom = fullscreen_atom + 1;
 const vertical_atom = fullscreen_atom + 2;
 const supported_atom = fullscreen_atom + 3;
@@ -73,6 +74,7 @@ var fixture_support_count: usize = 0;
 var fixture_check_count: usize = 0;
 var fixture_named = false;
 var fixture_normal_hints: ?[18]u32 = null;
+var fixture_pid: ?u32 = null;
 const first_atom = 100;
 const serial_atom = first_atom;
 const state_atom = first_atom + 3;
@@ -201,21 +203,22 @@ export fn xcb_change_property(_: Connection, mode: u8, window: u32, property: u3
 export fn xcb_get_property(_: Connection, delete: u8, window: u32, property: u32, kind: u32, offset: u32, length: u32) c.xcb_get_property_cookie_t {
     // New, independently tested normal hints request; the old replay
     // still covers precisely its recorded XWM property traffic.
-    if (property != c.XCB_ATOM_WM_NORMAL_HINTS or mode_fixture) log(.property, .{ delete, window, property, kind, offset, length });
+    // The same goes for the process, which came later.
+    if ((property != c.XCB_ATOM_WM_NORMAL_HINTS and property != pid_atom) or mode_fixture) log(.property, .{ delete, window, property, kind, offset, length });
     asked = .{ .atom = property, .window = window };
     return .{};
 }
 const texts = [_][]const u8{ "", "Terminal", "xterm\x00XTerm\x00", "xterm\x00", "\x00Class", "\x00", "a\x00b", "no end\x00\x00" };
 export fn xcb_get_property_reply(_: Connection, _: c.xcb_get_property_cookie_t, _: ?*anyopaque) ?*c.xcb_get_property_reply_t {
-    if (asked.atom == c.XCB_ATOM_WM_NORMAL_HINTS and !mode_fixture) return null;
+    if ((asked.atom == c.XCB_ATOM_WM_NORMAL_HINTS or asked.atom == pid_atom) and !mode_fixture) return null;
     if (chance(trouble)) return null;
     var words: [4]u32 = undefined;
     var bytes: []const u8 = undefined;
     var kind: u32 = c.XCB_ATOM_STRING;
     var format: u8 = 8;
     if (mode_fixture) {
-        bytes = if (asked.atom == state_atom) std.mem.sliceAsBytes(mode_values[0..mode_count]) else if (asked.atom == c.XCB_ATOM_WM_NORMAL_HINTS and fixture_normal_hints != null) std.mem.sliceAsBytes(&fixture_normal_hints.?) else "";
-        kind = if (asked.atom == state_atom) c.XCB_ATOM_ATOM else if (asked.atom == c.XCB_ATOM_WM_NORMAL_HINTS and fixture_normal_hints != null) c.XCB_ATOM_WM_SIZE_HINTS else c.XCB_NONE;
+        bytes = if (asked.atom == state_atom) std.mem.sliceAsBytes(mode_values[0..mode_count]) else if (asked.atom == c.XCB_ATOM_WM_NORMAL_HINTS and fixture_normal_hints != null) std.mem.sliceAsBytes(&fixture_normal_hints.?) else if (asked.atom == pid_atom and fixture_pid != null) std.mem.asBytes(&fixture_pid.?) else "";
+        kind = if (asked.atom == state_atom) c.XCB_ATOM_ATOM else if (asked.atom == c.XCB_ATOM_WM_NORMAL_HINTS and fixture_normal_hints != null) c.XCB_ATOM_WM_SIZE_HINTS else if (asked.atom == pid_atom and fixture_pid != null) c.XCB_ATOM_CARDINAL else c.XCB_NONE;
         format = if (kind == c.XCB_NONE) 0 else 32;
     } else if (asked.atom == state_atom) {
         for (&words) |*value| value.* = if (chance(3)) modal_atom else 300 + below(4);
@@ -669,6 +672,8 @@ test "native XWM advertises and applies real EWMH cover geometry only after X an
     fixture_check_count = 0;
     fixture_named = false;
     fixture_normal_hints = null;
+    fixture_pid = 77;
+    defer fixture_pid = null;
     mode_count = 1;
     mode_values[0] = 300; // unrelated state must survive all requests
     const before = allocations;
@@ -711,6 +716,7 @@ test "native XWM advertises and applies real EWMH cover geometry only after X an
     try expect(fixture_named);
     trace.bindGlobal(&c.xwayland_shell_v1_interface, server.xwayland, server, 1, shell_slot);
     push(c.xcb_create_notify_event_t{ .response_type = c.XCB_CREATE_NOTIFY, .window = 1, .x = 75, .y = 90, .width = 300, .height = 240 });
+    push(c.xcb_map_request_event_t{ .response_type = c.XCB_MAP_REQUEST, .window = 1 });
     push(c.xcb_map_notify_event_t{ .response_type = c.XCB_MAP_NOTIFY, .window = 1 });
     push(c.xcb_client_message_event_t{ .response_type = c.XCB_CLIENT_MESSAGE, .format = 32, .window = 1, .type = serial_atom, .data = .{ .data32 = .{ 1, 0, 0, 0, 0 } } });
     World.fire(false);
@@ -725,6 +731,7 @@ test "native XWM advertises and applies real EWMH cover geometry only after X an
     surface.client_height = 240;
     state.commit(0);
     try expect(surface.xwindow != null);
+    try t.expectEqual(@as(i32, 77), surface.x_pid);
     try t.expectEqual(@as(i32, 50), surface.tree.*.node.x);
     try t.expectEqual(@as(i32, 60), surface.tree.*.node.y);
 
@@ -850,6 +857,25 @@ test "native XWM advertises and applies real EWMH cover geometry only after X an
     try t.expectEqual(@as(u32, 320), fixture_config.height);
     notifyGeometry(fixture_sequence, false);
     commitGeometry(surface);
+
+    // Mapped again without its process: the old one no longer counts.
+    push(c.xcb_unmap_notify_event_t{ .response_type = c.XCB_UNMAP_NOTIFY, .window = 1 });
+    World.fire(false);
+    try expect(surface.xwindow == null);
+    fixture_pid = null;
+    push(c.xcb_map_request_event_t{ .response_type = c.XCB_MAP_REQUEST, .window = 1 });
+    push(c.xcb_map_notify_event_t{ .response_type = c.XCB_MAP_NOTIFY, .window = 1 });
+    push(c.xcb_client_message_event_t{ .response_type = c.XCB_CLIENT_MESSAGE, .format = 32, .window = 1, .type = serial_atom, .data = .{ .data32 = .{ 2, 0, 0, 0, 0 } } });
+    World.fire(false);
+    state.createSurface(1);
+    const again = &state.surfaces[1];
+    slots[role_slot + 1].as(c.struct_xwayland_surface_v1_interface).set_serial.?(server.xwayland, again.xrole, 2, 0);
+    again.visual.buffer = &buffer;
+    state.commit(1);
+    try expect(again.xwindow != null);
+    try t.expectEqual(@as(i32, 0), again.x_pid);
+    state.destroySurface(1);
+
     state.destroySurface(0);
     // Window and manager allocations remain until the normal cleanup.
     try expect(allocations >= before);

@@ -400,7 +400,8 @@ int main(int argc, char **argv) {
   bool capture_window = interactive && getenv("REDIWM_TEST_CAPTURE_WINDOW") != NULL;
   bool scaled = !strcmp(argv[1], "scaled");
   bool inset = scaled || interactive || !strcmp(argv[1], "inset");
-  bool hole = !strcmp(argv[1], "hole");
+  bool pinned_hole = !strcmp(argv[1], "hole-no-focus");
+  bool hole = pinned_hole || !strcmp(argv[1], "hole");
   struct client client = {.interactive = interactive, .observe = inset || hole, .geometry = !strcmp(argv[1], "geometry")};
   client.initial_fullscreen = !strcmp(argv[1], "initial-fullscreen");
   client.dual = client.initial_fullscreen || !strcmp(argv[1], "dual");
@@ -426,7 +427,7 @@ int main(int argc, char **argv) {
   xdg_toplevel_add_listener(top, &dimensions, &client);
   xdg_surface_add_listener(role, &config, &client);
   xdg_toplevel_set_title(top, argc == 4 ? argv[3] : "SHM sample");
-  xdg_toplevel_set_app_id(top, argc == 4 ? argv[2] : "sample");
+  xdg_toplevel_set_app_id(top, argc == 4 ? argv[2] : (pinned_hole ? "native.fixture.hole" : "sample"));
   xdg_toplevel_set_min_size(top, 1, 1);
   if (client.initial_fullscreen) {
     xdg_toplevel_set_fullscreen(top, client.heads[1].output);

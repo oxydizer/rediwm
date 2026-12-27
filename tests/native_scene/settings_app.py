@@ -12,6 +12,7 @@ import time
 import tomllib
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from desktop_zoom import build_client
 from ipc_client import IPCClient
 from touch_mapping import TouchPeer
 
@@ -19,7 +20,7 @@ SEGMENT = 8 << 20  # one scanout slot, as in kms_fixture.c
 PITCH = 1280 * 4 + 64
 KEYBOARD, MOUSE, TOUCHPAD, TOUCHSCREEN = range(4)
 LEFT = 0x110
-KEY_DOWN, KEY_UP, KEY_ENTER, KEY_BACKSPACE = 108, 103, 28, 14
+KEY_ESCAPE, KEY_DOWN, KEY_UP, KEY_ENTER, KEY_BACKSPACE = 1, 108, 103, 28, 14
 KEY_1, KEY_2, KEY_SUPER, KEY_ALT, KEY_TAB = 2, 3, 125, 56, 15
 LIMIT = "charge_control_end_threshold"
 TITLEBAR = 32  # app_kit's, above the content that the widget tree describes
@@ -680,6 +681,76 @@ def check_held_keys(clint, ui, commands):
     wait(lambda: clint.saved()["input"]["key_repeat_rate"] == clint.state()["key_repeat_rate"], "file as before")
 
 
+class Window:
+    """A client that prints the keys and buttons it gets."""
+
+    def __init__(self, binary, launch, env, log, app_id, fullscreen=False):
+        self.log = log
+        with log.open("w") as out:
+            self.process = launch([binary, "--app-id", app_id], stderr=out, env=dict(
+                env, WAYLAND_DEBUG="client", REDIWM_TEST_COMMANDS="1", REDIWM_TEST_NO_CHILD="1",
+                **({"REDIWM_TEST_INITIAL_STATE": "fullscreen"} if fullscreen else {})))
+        # Its content has been on the display's path, seen or not.
+        wait(lambda: self.got(".release()") or self.got(".done("), f"{app_id} drew")
+        time.sleep(.3)
+
+    def got(self, event):
+        return sum(event in line and "->" not in line for line in self.log.read_text(errors="replace").splitlines())
+
+    def close(self):
+        self.process.terminate()
+        self.process.wait(timeout=5)
+
+
+def check_new_windows(clint, ui, launch, env, directory):
+    """A new window takes the keyboard, but not from a game, nor against a rule."""
+    windows = []
+    built = directory / "new-windows"
+    built.mkdir()
+    build_client(built)
+    binary = built / "client"
+
+    def opened(name, fullscreen=False):
+        windows.append(Window(binary, launch, env, directory / f"{name}.log", f"test.{name}", fullscreen))
+        return windows[-1]
+
+    def typed():
+        """The windows that got a key."""
+        before = [window.got(".key(") for window in windows]
+        ui.key(KEY_ESCAPE)
+        time.sleep(.3)
+        return [window for window, count in zip(windows, before) if window.got(".key(") > count]
+
+    base = clint.config.read_text()
+    first = opened("first")
+    assert typed() == [first], "a new window did not get the keyboard"
+    game = opened("game", fullscreen=True)
+    assert typed() == [game], "a game that opens by itself did not get the keyboard"
+    # Another program's window waits behind it, out of sight and out of reach.
+    launcher = opened("launcher")
+    assert typed() == [game], "a launcher took the keyboard from the game"
+    clicks = game.got(".button("), launcher.got(".button(")
+    ui.inject("p", 640, 400)
+    ui.inject("b", LEFT, 1)
+    ui.inject("b", LEFT, 0)
+    wait(lambda: game.got(".button(") > clicks[0], "the game is still in front")
+    assert launcher.got(".button(") == clicks[1]
+    game.close()
+    windows.remove(game)
+    rate = clint.state()["key_repeat_rate"] + 1
+    line = next(line for line in base.splitlines() if line.startswith("key_repeat_rate"))
+    clint.write(base.replace(line, f"key_repeat_rate = {rate}") + '\n[[window_rules]]\napp_id = "test.quiet"\nfocus = false\n')
+    wait(lambda: clint.state()["key_repeat_rate"] == rate, "file applied")
+    before = typed()
+    opened("quiet")
+    assert typed() == before != [], "a window took the keyboard against its rule"
+    for window in windows:
+        window.close()
+    clint.write(base)
+    ui.fills(1280)
+    wait(ui.takes_input, "Settings has the keyboard back")
+
+
 def check_held_touch(clint, ui, runtime):
     """Assigning a touchscreen to another display ends the contacts it holds."""
     base = clint.config.read_text()
@@ -988,6 +1059,7 @@ def check(root, env, binary, server, control, storage, source, commands, launch,
     check_held_keys(clint, ui, commands)
     check_lost_keyboard(clint, ui, path.parent)
     check_held_touch(clint, ui, path.parent)
+    check_new_windows(clint, ui, launch, env, root)
     check_nonsense(clint, server)
     check_lock(clint, launch, env, locker)
     check_idle(server, displays)

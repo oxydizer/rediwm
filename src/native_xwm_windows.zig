@@ -18,6 +18,7 @@ const Window = struct {
     node: std.DoublyLinkedList.Node = .{},
     id: Id,
     transient_for: Id = 0,
+    pid: i32 = 0,
     modal: bool = false,
     mapped: bool = false,
     override_redirect: bool = false,
@@ -97,6 +98,7 @@ const Window = struct {
         surface.x_unmanaged = self.override_redirect;
         if (surface.x_unmanaged) _ = self.updateOwner(manager);
         surface.modal = self.modal;
+        surface.x_pid = self.pid;
         self.publishNames();
         self.publishHints(manager);
         self.place(surface);
@@ -338,6 +340,17 @@ const Window = struct {
         self.applyModal(manager, wanted);
     }
 
+    // Set by the client itself; it only decides who may take a game's focus.
+    fn readPid(self: *Window, manager: *Manager) void {
+        self.pid = 0;
+        if (manager.atoms.pid == 0) return;
+        const reply = getProperty(manager, self.id, manager.atoms.pid, c.XCB_ATOM_CARDINAL) orelse return;
+        defer c.free(reply);
+        if (reply.format != 32 or c.xcb_get_property_value_length(reply) != @sizeOf(u32)) return;
+        const value: [*]const u8 = @ptrCast(c.xcb_get_property_value(reply).?);
+        self.pid = std.math.cast(i32, std.mem.bytesToValue(u32, value[0..@sizeOf(u32)])) orelse 0;
+    }
+
     // Only read properties on the X dispatch path. Waiting for a reply may
     // queue further events, which that same dispatch loop will drain.
     fn readProperty(self: *Window, manager: *Manager, atom: Atom) void {
@@ -437,6 +450,7 @@ fn created(manager: *Manager, event: *const c.xcb_create_notify_event_t) void {
 
 fn mapRequested(manager: *Manager, window: *Window) void {
     for ([_]Atom{ manager.atoms.net_state, c.XCB_ATOM_WM_TRANSIENT_FOR, c.XCB_ATOM_WM_NAME, c.XCB_ATOM_WM_CLASS }) |atom| window.readProperty(manager, atom);
+    window.readPid(manager);
     window.readHints(manager);
     _ = c.xcb_map_window(manager.connection, window.id);
 }

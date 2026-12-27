@@ -124,6 +124,13 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
         native_config.write_text(f"[compositor]\nscreenshot_save_to_disk = {str(disk).lower()}\n"
                                  '[keybinds]\n"Print" = "screenshot_output"\n"Ctrl+Shift+s" = "screenshot_region"\n"Ctrl+Shift+r" = "record_screen"\n')
         env["REDIWM_CONFIG"] = str(native_config)
+    if desktop_binary:
+        # The overlay stays above the first client without taking its focus.
+        # An ordinary second client covers what a new window does by itself.
+        nested = Path(env.setdefault("REDIWM_CONFIG", str(root / "native.toml")))
+        with nested.open("a") as settings:
+            settings.write('\n[[window_rules]]\napp_id = "native.fixture.hole"\n'
+                           'always_on_top = true\nfocus = false\n')
     command = [desktop_binary or out / app, parent, child]
     if "--supervised" in sys.argv and "--owned-xwayland" not in sys.argv:
         import supervised
@@ -780,7 +787,20 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
         work = desktop.exercise_taskbar(ipc, identity, client)
         desktop.exercise_start(ipc, identity, client, root, child)
         desktop.exercise_running_choices(ipc, identity, client, observe)
-    overlay = observe("hole")
+    if desktop_binary:
+        ipc.focus_window(identity)
+        ordinary = observe("inset")
+        if "focus 0" not in ordinary.events:
+            ordinary.expect("focus 0")
+        client.expect("blur")
+        ipc.key_down_up(67)  # F9, inert in the sample client.
+        ordinary.expect("key 67 1")
+        ordinary.expect("key 67 0")
+        ordinary.process.terminate()
+        ordinary.process.wait(timeout=5)
+        client.expect("focus 0")
+        print("Native normal map passed: new ordinary window received inert keyboard input without a click")
+    overlay = observe("hole-no-focus" if desktop_binary else "hole")
 
     # The first client still owns keyboard focus underneath the overlay.
     # Taking focus out of the nested window must suspend delivery, then

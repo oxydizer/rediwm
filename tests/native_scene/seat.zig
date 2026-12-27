@@ -1040,6 +1040,63 @@ test "private logical move grab retains compositor cursor until release" {
     try expect(seat.hover == &surfaces[0]);
 }
 
+test "a window that opens during a move or drag gets the keyboard after it" {
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    seat.active = true;
+    seat.inside = true;
+    popup = null;
+    panel = false;
+    menu = false;
+    exclusive = null;
+    modal = null;
+    under = 0;
+    defer under = null;
+    inside_target = true;
+    server.seat = seat;
+    seat.keymap = 0;
+    defer seat.keymap = -1;
+    var transfer: u8 = 0;
+    for ([_]bool{ true, false }) |moving| {
+        seat.selected = &surfaces[0];
+        server.sync_focus.?(seat);
+        try expect(seat.focus == &surfaces[0]);
+        seat.buttons = 1;
+        if (moving) seat.grab.target = &surfaces[0] else seat.transfer = @ptrCast(&transfer);
+        const press = seat.press_serial;
+        server.pending_focus = surfaces[1].map_id;
+        server.map_focus = surfaces[1].map_id;
+        server.sync_focus.?(seat);
+        try expect(seat.focus == &surfaces[0] and seat.selected == &surfaces[0] and seat.press_serial == press);
+        try expect(server.pending_focus == surfaces[1].map_id and (seat.grab.target == &surfaces[0]) == moving);
+        seat.grab.target = null;
+        seat.transfer = null;
+        seat.buttons = 0;
+        server.sync_focus.?(seat);
+        try expect(seat.focus == &surfaces[1] and server.pending_focus == 0);
+        try expect(server.map_focus == 0);
+        // Asked for later, the same window does not wait for a grab.
+        seat.selected = &surfaces[0];
+        server.sync_focus.?(seat);
+        seat.buttons = 1;
+        if (moving) seat.grab.target = &surfaces[0] else seat.transfer = @ptrCast(&transfer);
+        server.pending_focus = surfaces[1].map_id;
+        server.sync_focus.?(seat);
+        try expect(seat.focus == &surfaces[1] and server.pending_focus == 0);
+        seat.grab.target = null;
+        seat.transfer = null;
+        seat.buttons = 0;
+        server.sync_focus.?(seat);
+        // A held button alone holds nothing back.
+        seat.buttons = 1;
+        server.pending_focus = surfaces[0].map_id;
+        server.map_focus = surfaces[0].map_id;
+        server.sync_focus.?(seat);
+        try expect(seat.focus == &surfaces[0]);
+        seat.buttons = 0;
+    }
+}
+
 test "shell IME candidate wins pointer hit over the open panel and retirement restores panel hit" {
     const seat = try setup();
     defer c.seat_finish(seat);

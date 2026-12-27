@@ -3,6 +3,7 @@
 const std = @import("std");
 const c = @import("native_scene");
 const isWindow = @import("native_surface_role.zig").isWindow;
+const pending = @import("native_pending_focus.zig");
 const switcher = @import("native_switcher.zig");
 const windows = @import("native_seat_windows.zig");
 const workspace = @import("native_workspace.zig");
@@ -215,10 +216,16 @@ export fn seat_pointer_lock_released(seat: *Seat) void {
     if (seat.hover != previous) c.pointer_sync(seat);
 }
 
+// Moving, resizing or dragging. The focus moves on once it is over: the
+// release of the last button always looks at the selection again.
+fn holding(seat: *const Seat) bool {
+    return seat.grab.target != null or seat.transfer != null;
+}
+
 // A window that asked for activation wins, then the topmost window.
 fn chooseSelection(seat: *Seat) void {
     const server: *Server = seat.server;
-    if (server.pending_focus != 0) {
+    if (server.pending_focus != 0 and !(pending.yields(server) and holding(seat))) {
         var surfaces = wl.Surfaces.init(&server.surfaces);
         while (surfaces.next()) |surface| {
             if (surface.map_id != server.pending_focus or !mapped(surface)) continue;
@@ -226,7 +233,7 @@ fn chooseSelection(seat: *Seat) void {
             server.desktop_selected = false;
             break;
         }
-        server.pending_focus = 0;
+        pending.clear(server);
     }
     if (seat.selected == null and !server.desktop_selected) {
         var link: *c.struct_wl_list = server.stack.prev;
