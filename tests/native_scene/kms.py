@@ -464,6 +464,26 @@ class Scanout:
         inject("w", 5, 60)
         client.expect("discrete 0 1")
         client.expect("axis 0 5")
+        for kind, name, update in ((0, "swipe", "swiped 7 -3"), (1, "pinch", "pinched 7 -3 1.5 -2"), (2, "hold", None)):
+            for cancelled in (0, 1):
+                inject("G", kind, 3)
+                client.expect(f"{name} 3")
+                if update:
+                    inject("g", 7, -3)
+                    client.expect(update)
+                inject("e", cancelled)
+                client.expect(f"{name}-end {cancelled}")
+        # The pointer leaves in mid-gesture: the rest is not the window's.
+        inject("G", 0, 3)
+        client.expect("swipe 3")
+        inject("m", 100, 100)
+        client.expect("swipe-end 1")
+        client.expect("leave")
+        inject("g", 7, -3)
+        inject("e")
+        inject("m", -100, -100)
+        client.expect("enter 1 1")
+        assert client.events.count("swiped 7 -3") == 2 and client.events.count("swipe-end 0") == 1, client.events
         inject("k", 42, 1)
         client.expect("mods 1")
         self.settle(front)

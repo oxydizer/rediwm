@@ -54,6 +54,7 @@ const Input = struct {
     touches: i32 = 0,
     // Every keyboard, and the keys down on it whoever consumed them.
     held: HeldKeys = .{},
+    gesturing: ?*c.struct_libinput_device = null,
     // Only verified, live physical keyboards and touchpads appear here.
     physical: std.AutoHashMapUnmanaged(*c.struct_libinput_device, Physical) = .empty,
     collecting_probe: bool = false,
@@ -239,7 +240,13 @@ const Input = struct {
         if (device) |physical_device| {
             if (added) {
                 if (!self.addPhysical(physical_device)) return false;
-            } else self.removePhysical(physical_device);
+            } else {
+                self.removePhysical(physical_device);
+                if (self.gesturing == physical_device) {
+                    self.gesturing = null;
+                    c.gesture_end(self.seat, c.frame_time_ms(), true);
+                }
+            }
         }
         const delta: i32 = if (added) 1 else -1;
         if (c.libinput_device_has_capability(device, c.LIBINPUT_DEVICE_CAP_KEYBOARD) != 0) {
@@ -417,6 +424,41 @@ const Input = struct {
         } else handlers.motion.?(target, null, time, id, x, y);
     }
 
+    fn gesture(self: *Input, device: ?*c.struct_libinput_device, event: ?*c.struct_libinput_event_gesture, kind: EventType) void {
+        const seat = self.seat;
+        const time = c.libinput_event_gesture_get_time(event);
+        const begins: c.enum_seat_gesture = switch (kind) {
+            c.LIBINPUT_EVENT_GESTURE_SWIPE_BEGIN => c.GESTURE_SWIPE,
+            c.LIBINPUT_EVENT_GESTURE_PINCH_BEGIN => c.GESTURE_PINCH,
+            c.LIBINPUT_EVENT_GESTURE_HOLD_BEGIN => c.GESTURE_HOLD,
+            else => {
+                // The latest device to begin one has the seat's only gesture.
+                if (device == null or self.gesturing != device) return;
+                switch (kind) {
+                    c.LIBINPUT_EVENT_GESTURE_SWIPE_UPDATE, c.LIBINPUT_EVENT_GESTURE_PINCH_UPDATE => {
+                        const pinch = kind == c.LIBINPUT_EVENT_GESTURE_PINCH_UPDATE;
+                        const scale = if (pinch) c.libinput_event_gesture_get_scale(event) else 1;
+                        const rotation = if (pinch) c.libinput_event_gesture_get_angle_delta(event) else 0;
+                        c.gesture_update(seat, time, c.wl_fixed_from_double(c.libinput_event_gesture_get_dx(event)), c.wl_fixed_from_double(c.libinput_event_gesture_get_dy(event)), c.wl_fixed_from_double(scale), c.wl_fixed_from_double(rotation));
+                    },
+                    else => {
+                        self.gesturing = null;
+                        c.gesture_end(seat, time, c.libinput_event_gesture_get_cancelled(event) != 0);
+                    },
+                }
+                return;
+            },
+        };
+        // Typing holds off a new gesture as it does the pointer.
+        if (device) |source| if (self.physical.getPtr(source)) |physical| {
+            if (physical.pad != null and pointer_devices.strictEnabled(&self.pointer_settings, source) and
+                self.typing(physical.seat, c.libinput_event_gesture_get_time_usec(event))) return;
+        };
+        c.touch_interrupt(&seat.touch);
+        self.gesturing = device;
+        c.gesture_begin(seat, begins, time, @intCast(c.libinput_event_gesture_get_finger_count(event)));
+    }
+
     fn handle(self: *Input, event: ?*c.struct_libinput_event) bool {
         const kind = c.libinput_event_get_type(event);
         switch (kind) {
@@ -435,6 +477,15 @@ const Input = struct {
             c.LIBINPUT_EVENT_TOUCH_FRAME,
             c.LIBINPUT_EVENT_TOUCH_CANCEL,
             => self.touch(c.libinput_event_get_device(event), c.libinput_event_get_touch_event(event), kind),
+            c.LIBINPUT_EVENT_GESTURE_SWIPE_BEGIN,
+            c.LIBINPUT_EVENT_GESTURE_SWIPE_UPDATE,
+            c.LIBINPUT_EVENT_GESTURE_SWIPE_END,
+            c.LIBINPUT_EVENT_GESTURE_PINCH_BEGIN,
+            c.LIBINPUT_EVENT_GESTURE_PINCH_UPDATE,
+            c.LIBINPUT_EVENT_GESTURE_PINCH_END,
+            c.LIBINPUT_EVENT_GESTURE_HOLD_BEGIN,
+            c.LIBINPUT_EVENT_GESTURE_HOLD_END,
+            => self.gesture(c.libinput_event_get_device(event), c.libinput_event_get_gesture_event(event), kind),
             else => {},
         }
         return true;
@@ -460,6 +511,7 @@ const Input = struct {
         self.context = c.libinput_udev_create_context(&interface, self, udev);
         _ = c.udev_unref(udev);
         if (self.context == null or c.libinput_udev_assign_seat(self.context, c.libseat_seat_name(self.session)) != 0) return false;
+        if (!self.seat.protocols.local and !c.gestures_init(self.seat)) return false;
         if (!c.pointer_local_init(self.seat)) return false;
         self.seat.cursor.local = true;
         const server: *Server = self.seat.server;

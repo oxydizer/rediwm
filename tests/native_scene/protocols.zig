@@ -348,6 +348,9 @@ export fn wl_resource_from_link(link: [*c]List) R {
 export fn wl_resource_add_destroy_listener(_: R, listener: [*c]c.struct_wl_listener) void {
     c.wl_list_insert(&notifications, &listener.*.link);
 }
+export fn frame_time_ms() u32 {
+    return @intCast(now / 1_000_000);
+}
 export fn wl_resource_get_client(r: R) Client {
     return r.*.client;
 }
@@ -836,6 +839,7 @@ test {
     _ = @import("popup.zig");
     _ = @import("window.zig");
     _ = @import("output_geometry.zig");
+    _ = @import("gestures.zig");
     _ = @import("output_membership.zig");
     _ = @import("output_layout.zig");
 }

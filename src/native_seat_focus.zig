@@ -48,6 +48,7 @@ pub fn pointerEnter(seat: *Seat, resource: Resource, event: u32) void {
 
 pub fn hover(seat: *Seat, target: ?*Surface) void {
     if (seat.hover == @as([*c]Surface, target)) return;
+    c.gestures_leave(seat, target);
     const leave = nextSerial(seat);
     const enter = nextSerial(seat);
     var leaving = Devices.init(&seat.pointers);

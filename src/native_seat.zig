@@ -307,6 +307,7 @@ export fn seat_init(server: *Server) bool {
     seat.touch.server = server;
     c.wl_list_init(&seat.touch.devices);
     c.wl_list_init(&seat.protocols.receivers);
+    c.wl_list_init(&seat.gestures);
     c.wl_list_init(&seat.text.inputs);
     c.wl_array_init(&seat.keys);
     c.wl_list_init(&seat.bindings);

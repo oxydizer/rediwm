@@ -16,6 +16,8 @@ struct window_observer {
   struct wp_viewport *viewport;
   bool commit, maximized;
 };
+/* Set before the seat has a pointer to print its gestures too. */
+extern struct zwp_pointer_gestures_v1 *observed_gestures;
 void observe_input(struct wl_registry *registry, uint32_t global, uint32_t version, struct window_observer *window);
 struct test_output {
   struct wl_output *output;

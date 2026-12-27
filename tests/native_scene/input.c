@@ -10,6 +10,7 @@
 #include "input.h"
 #include "xdg-client.h"
 #include "cursor-shape-client.h"
+#include "pointer-gestures-client.h"
 
 static void cursor_frame(void *data, struct wl_callback *callback, uint32_t time) {
   wl_callback_destroy(callback);
@@ -157,6 +158,47 @@ static void repeat(void *data, struct wl_keyboard *keyboard, int32_t rate, int32
   assert(rate >= 0 && delay >= 0);
   puts("repeat");
 }
+static void swipe_begin(void *data, struct zwp_pointer_gesture_swipe_v1 *swipe, uint32_t serial, uint32_t time,
+                        struct wl_surface *surface, uint32_t fingers) {
+  assert(serial && surface);
+  printf("swipe %u\n", fingers);
+}
+static void swipe_update(void *data, struct zwp_pointer_gesture_swipe_v1 *swipe, uint32_t time, wl_fixed_t dx, wl_fixed_t dy) {
+  printf("swiped %d %d\n", wl_fixed_to_int(dx), wl_fixed_to_int(dy));
+}
+static void swipe_end(void *data, struct zwp_pointer_gesture_swipe_v1 *swipe, uint32_t serial, uint32_t time, int32_t cancelled) {
+  printf("swipe-end %d\n", cancelled);
+}
+static void pinch_begin(void *data, struct zwp_pointer_gesture_pinch_v1 *pinch, uint32_t serial, uint32_t time,
+                        struct wl_surface *surface, uint32_t fingers) {
+  assert(serial && surface);
+  printf("pinch %u\n", fingers);
+}
+static void pinch_update(void *data, struct zwp_pointer_gesture_pinch_v1 *pinch, uint32_t time, wl_fixed_t dx, wl_fixed_t dy,
+                         wl_fixed_t scale, wl_fixed_t rotation) {
+  printf("pinched %d %d %.1f %d\n", wl_fixed_to_int(dx), wl_fixed_to_int(dy), wl_fixed_to_double(scale), wl_fixed_to_int(rotation));
+}
+static void pinch_end(void *data, struct zwp_pointer_gesture_pinch_v1 *pinch, uint32_t serial, uint32_t time, int32_t cancelled) {
+  printf("pinch-end %d\n", cancelled);
+}
+static void hold_begin(void *data, struct zwp_pointer_gesture_hold_v1 *hold, uint32_t serial, uint32_t time,
+                       struct wl_surface *surface, uint32_t fingers) {
+  assert(serial && surface);
+  printf("hold %u\n", fingers);
+}
+static void hold_end(void *data, struct zwp_pointer_gesture_hold_v1 *hold, uint32_t serial, uint32_t time, int32_t cancelled) {
+  printf("hold-end %d\n", cancelled);
+}
+struct zwp_pointer_gestures_v1 *observed_gestures;
+static void observe_gestures(struct wl_pointer *pointer) {
+  struct zwp_pointer_gestures_v1 *gestures = observed_gestures;
+  static const struct zwp_pointer_gesture_swipe_v1_listener swipe = {swipe_begin, swipe_update, swipe_end};
+  static const struct zwp_pointer_gesture_pinch_v1_listener pinch = {pinch_begin, pinch_update, pinch_end};
+  static const struct zwp_pointer_gesture_hold_v1_listener hold = {hold_begin, hold_end};
+  zwp_pointer_gesture_swipe_v1_add_listener(zwp_pointer_gestures_v1_get_swipe_gesture(gestures, pointer), &swipe, NULL);
+  zwp_pointer_gesture_pinch_v1_add_listener(zwp_pointer_gestures_v1_get_pinch_gesture(gestures, pointer), &pinch, NULL);
+  zwp_pointer_gesture_hold_v1_add_listener(zwp_pointer_gestures_v1_get_hold_gesture(gestures, pointer), &hold, NULL);
+}
 static void capabilities(void *data, struct wl_seat *seat, uint32_t flags) {
   static const struct wl_pointer_listener pointer = {
     .enter = enter, .leave = leave, .motion = motion, .button = button, .axis = axis, .axis_source = axis_source,
@@ -164,8 +206,11 @@ static void capabilities(void *data, struct wl_seat *seat, uint32_t flags) {
   static const struct wl_keyboard_listener keyboard = {
     .keymap = keymap, .enter = focus, .leave = blur, .key = key,
     .modifiers = modifiers, .repeat_info = repeat};
-  if (flags & WL_SEAT_CAPABILITY_POINTER)
-    wl_pointer_add_listener(wl_seat_get_pointer(seat), &pointer, data);
+  if (flags & WL_SEAT_CAPABILITY_POINTER) {
+    struct wl_pointer *device = wl_seat_get_pointer(seat);
+    wl_pointer_add_listener(device, &pointer, data);
+    if (observed_gestures) observe_gestures(device);
+  }
   if (flags & WL_SEAT_CAPABILITY_KEYBOARD)
     wl_keyboard_add_listener(wl_seat_get_keyboard(seat), &keyboard, NULL);
 }

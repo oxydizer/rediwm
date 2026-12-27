@@ -8,6 +8,7 @@
 #include "xdg-client.h"
 #include "input.h"
 #include "cursor-shape-client.h"
+#include "pointer-gestures-client.h"
 #include "tree.h"
 #include "viewporter-client.h"
 #include "fractional-scale-client.h"
@@ -44,6 +45,8 @@ static void global(void *data, struct wl_registry *registry, uint32_t name,
     client->devices = wl_registry_bind(registry, name, &wl_data_device_manager_interface, 3);
   if (client->interactive && !strcmp(interface, "wp_cursor_shape_manager_v1"))
     client->window.shapes = wl_registry_bind(registry, name, &wp_cursor_shape_manager_v1_interface, 1);
+  if (client->observe && !strcmp(interface, "zwp_pointer_gestures_v1"))
+    observed_gestures = wl_registry_bind(registry, name, &zwp_pointer_gestures_v1_interface, 3);
   if (client->observe && !client->layout && !strcmp(interface, "wl_output"))
     client->output = observe_output(registry, name, version, NULL);
   if (client->layout && !strcmp(interface, "wp_fractional_scale_manager_v1"))
