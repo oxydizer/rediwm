@@ -37,6 +37,23 @@ A successful run requires all of the following.
   those two clean copies reach the screenshot PNG encoder. Each PNG must
   equal the clean reference. No display copy is saved.
 
+On GLES the node drops its CPU buffer lock when the upload succeeds.
+The destroy notification runs inside `base.finish()`, before the sensitive
+storage is cleared. The disposable build checks the entire allocation
+immediately after the wipe and before free. It holds no extra producer
+reference. After both masked presents each live node must instead own a
+distinct texture on the expected renderer, with no retained CPU buffer or
+shared upload reference.
+
+The fixture waits for submitted GL work with `glFinish` in the scene
+renderer’s checked EGL context before detaching. It then requires both
+node destruction signals and matching returns from `wlr_texture_destroy`
+during that detach. After both clean replacement presents it waits again
+and checks the closed capture fence. Keep the `masked-gles-complete` and
+`clean-gles-complete` diagnostics. These waits apply only in this isolated
+fixture. They cannot prove erasure of driver allocations, retirement on
+other contexts or hardware scanout.
+
 Retain all three sets of output IDs and commit sequences, the
 `CLASSIC_MASK_OK shown=2 clean=2 released=2` line, the final
 `CLASSIC_FENCE_OK blocked=true heads=2 rejected=2` line and a zero exit.

@@ -37,6 +37,40 @@ for function, hook in [("onWorkerComplete", "raw"), ("publishResult", "published
     line = f"fn {function}(res: worker.Result) void {{"
     replace("screenshot/capture.zig", line, line + f'\n    @import("../classic_fixture.zig").{hook}(res);')
 
+# Disposable probes only. No GPU wait is introduced in the normal compositor.
+zero = "            std.crypto.secureZero(u32, buf.storage);"
+replace("panel_buffer.zig", zero, zero + '\n            @import("classic_fixture.zig").afterWipe(base, buf.storage);')
+replace("node_wlr.c", "  else wlr_texture_destroy(b->texture);", """  else {
+    extern void classic_fixture_destroyed(uintptr_t, uintptr_t);
+    const uintptr_t id = (uintptr_t)b->texture;
+    wlr_texture_destroy(b->texture);
+    if (id) classic_fixture_destroyed((uintptr_t)b, id);
+  }""")
+anchor = "bool scene_pass_enter(struct rediwm_scene_renderer *r, struct gl_state *s) {"
+replace("scene_pass.c", anchor, """bool classic_fixture_finish_pass(struct rediwm_scene_renderer *r, struct wlr_renderer *expected) {
+    if (!r || r->vk || r->active || r->renderer != expected || r->egl.context == EGL_NO_CONTEXT)
+        return false;
+    struct gl_state state;
+    if (!scene_pass_enter(r, &state)) return false;
+    bool ok = eglGetCurrentContext() == r->egl.context &&
+        eglGetCurrentDisplay() == r->egl.display && glGetError() == GL_NO_ERROR;
+    if (ok) {
+        glFinish();
+        ok = glGetError() == GL_NO_ERROR;
+    }
+    scene_pass_leave(r, &state);
+    return ok;
+}
+
+""" + anchor)
+anchor = "struct wlr_texture *rediwm_output_buffer_texture(struct rediwm_output_renderer *r, struct rediwm_buffer *b) {"
+replace("scene_output_draw.c", anchor, """bool classic_fixture_finish(struct rediwm_output_renderer *out, struct wlr_renderer *expected) {
+    extern bool classic_fixture_finish_pass(struct rediwm_scene_renderer *, struct wlr_renderer *);
+    return out && expected && out->wlr_renderer == expected && classic_fixture_finish_pass(out->pass, expected);
+}
+
+""" + anchor)
+
 fixture = root / "src/classic_fixture.zig"
 if fixture.exists():
     raise SystemExit("fixture already installed")

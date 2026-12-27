@@ -15,7 +15,21 @@ var current: Phase = .pattern;
 
 const Release = struct {
     gone: bool = false,
+    source: usize = 0,
+    wiped: bool = false,
+    node: ?*@import("node.zig").Buffer = null,
+    texture: usize = 0,
+    owner: usize = 0,
+    destroyed: bool = false,
+    node_destroy: wl.Listener(void) = .init(nodeGone),
     listener: wl.Listener(void) = .init(notify),
+
+    fn nodeGone(listener: *wl.Listener(void)) void {
+        const self: *@This() = @fieldParentPtr("node_destroy", listener);
+        self.node = null;
+        listener.link.remove();
+        if (!detaching) fail(@src());
+    }
 
     fn notify(listener: *wl.Listener(void)) void {
         const self: *@This() = @fieldParentPtr("listener", listener);
@@ -25,6 +39,35 @@ const Release = struct {
     }
 };
 var releases: [2]Release = .{ .{}, .{} };
+
+var detaching = false;
+
+// The buffer destroy signal precedes the sensitive-storage wipe.
+pub fn afterWipe(base: *wlr.Buffer, storage: []const u32) void {
+    for (&releases) |*r| {
+        if (r.source != @intFromPtr(base) or r.wiped) continue;
+        if (!r.gone or storage.len != raster.side * raster.side or !std.mem.allEqual(u32, storage, 0))
+            return fail(@src());
+        r.wiped = true;
+        snapshot("source-wiped");
+        return;
+    }
+}
+
+// Only the direct GLES ownership path is eligible. The callback runs
+// after wlr_texture_destroy, with identities saved before destruction.
+export fn classic_fixture_destroyed(node: usize, texture: usize) void {
+    if (!detaching) return;
+    for (&releases) |*r| {
+        if (r.texture == 0 or r.texture != texture) continue;
+        if (node != r.owner or r.destroyed) return fail(@src());
+        r.destroyed = true;
+        snapshot("texture-destroy");
+        return;
+    }
+}
+
+extern fn classic_fixture_finish(renderer: *anyopaque, expected: *wlr.Renderer) bool;
 
 // Trusted, transient readback only in the disposable compositor. No file,
 // IPC response or client buffer ever owns these bytes.
@@ -79,6 +122,9 @@ var rejected: usize = 0;
 fn snapshot(label: []const u8) void {
     std.debug.print("fixture {s} phase={s} armed={} detached={} gone={},{} worker={} rejected={d} failed={}\n", .{
         label, @tagName(current), armed, detached, releases[0].gone, releases[1].gone, worker_seen, rejected, failed,
+    });
+    std.debug.print("fixture wiped={},{} detaching={} texture_gone={},{}\n", .{
+        releases[0].wiped, releases[1].wiped, detaching, releases[0].destroyed, releases[1].destroyed,
     });
     if (armed) for (&heads) |*h| {
         std.debug.print("fixture head={d} seq={?d} committed={} shown={} clean={}\n", .{
@@ -295,19 +341,42 @@ pub fn run(server: *Server) !void {
         const panel = try @import("panel_buffer.zig").PanelBuffer.createUnpooled(raster.side, raster.side, 1);
         defer panel.base.drop();
         panel.sensitive = true;
+        release.source = @intFromPtr(&panel.base);
         panel.base.events.destroy.add(&release.listener);
         raster.draw(@import("ui").sdf, panel.pixels, true);
         const node = try prompt.createSceneBuffer(&panel.base);
+        release.node = node;
+        release.owner = @intFromPtr(node);
+        node.node.events.destroy.add(&release.node_destroy);
         node.node.setPosition(box.x, box.y);
         try check(@src(), node.node.visible());
     }
     try phase(server, .masked);
     snapshot("before-detach");
-    for (&releases) |*release| try check(@src(), !release.gone);
+    // GLES releases the source on upload. Require a wiped, released
+    // source AND a live, independently owned texture on each visible node.
+    for (&releases) |*release| {
+        try check(@src(), release.gone and release.wiped and release.node != null);
+        const node = release.node.?;
+        try check(@src(), node.node.visible() and node.buffer == null and !node.own_buffer);
+        try check(@src(), node.texture != null and node.uploaded == null);
+        const texture = node.texture.?;
+        try check(@src(), texture.renderer == server.renderer and texture.width == raster.side and texture.height == raster.side);
+        release.texture = @intFromPtr(texture);
+    }
+    try check(@src(), releases[0].texture != releases[1].texture);
+    try check(@src(), classic_fixture_finish(server.output_renderer, server.renderer));
+    snapshot("masked-gles-complete");
+    detaching = true;
     prompt.node.destroy();
+    detaching = false;
     detached = true;
     snapshot("after-detach");
+    for (&releases) |*release| try check(@src(), release.node == null and release.destroyed);
     try phase(server, .removed);
+    try check(@src(), classic_fixture_finish(server.output_renderer, server.renderer));
+    snapshot("clean-gles-complete");
+    try probe(server);
     for (&releases) |*release| try check(@src(), release.gone);
     // Only these two verified, already clean tiles may reach the encoder.
     // No live server capability is reopened by the fixture.
