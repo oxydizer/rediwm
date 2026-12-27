@@ -112,8 +112,12 @@ struct desktop_window_menu_geometry { uint32_t head; int32_t x, y, width, height
 
 enum desktop_switcher_modifier { SWITCHER_ALT = 1, SWITCHER_CTRL = 2 };
 
+enum startup_step { STARTUP_SEAT_OPEN, STARTUP_SEAT_ACTIVE, STARTUP_FIRST_FRAME, STARTUP_WALLPAPER, STARTUP_SESSION_READY };
+
 struct desktop_host {
   void *context;
+  /* Optional. May come again when a session returns. */
+  void (*startup)(void *context, enum startup_step step);
   int xwayland_fd, wm_fd, ready_fd;
   void (*x11_settings)(void *context, uint32_t highest, struct x11_settings *settings);
   bool (*start_x11)(void *context, int *sockets);

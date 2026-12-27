@@ -452,6 +452,7 @@ pub const Kms = struct {
                 @import("native_repaint_origin.zig").emit(server, .kms_show_first_frame_2);
             }
             self.started = true;
+            self.reached(c.STARTUP_FIRST_FRAME);
             c.ready(server);
             return true;
         }
@@ -509,6 +510,10 @@ pub const Kms = struct {
         _ = c.close(self.fd);
         self.fd = -1;
         self.away = false;
+    }
+
+    fn reached(self: *const Kms, step: c.enum_startup_step) void {
+        if (self.host.startup) |tell| tell(self.host.context, step);
     }
 
     // Lost again while it was being set up, by a quick change of sessions:
@@ -902,7 +907,9 @@ fn dispatch(fd: c_int, mask: u32, data: ?*anyopaque) callconv(.c) c_int {
 const listener: c.struct_libseat_seat_listener = .{ .enable_seat = enableSeat, .disable_seat = disableSeat };
 
 fn enableSeat(_: ?*c.struct_libseat, data: ?*anyopaque) callconv(.c) void {
-    from(data).requested = true;
+    const kms = from(data);
+    kms.requested = true;
+    kms.reached(c.STARTUP_SEAT_ACTIVE);
 }
 
 fn disableSeat(session: ?*c.struct_libseat, data: ?*anyopaque) callconv(.c) void {
@@ -971,7 +978,11 @@ fn start(server: [*c]Server) callconv(.c) bool {
     const fd = c.libseat_get_fd(kms.session);
     if (fd < 0) return false;
     kms.seat_events = c.wl_event_loop_add_fd(c.wl_display_get_event_loop(server.*.display), fd, c.WL_EVENT_READABLE, seatEvent, kms);
-    return kms.seat_events != null and kms.watchConnectors() and c.libseat_dispatch(kms.session, 0) >= 0 and
+    if (kms.seat_events == null or !kms.watchConnectors()) return false;
+    // The VT is in graphics mode, and the event of the seat will be heard, so
+    // the VT can come to the front. The seat may become active only after that.
+    kms.reached(c.STARTUP_SEAT_OPEN);
+    return c.libseat_dispatch(kms.session, 0) >= 0 and
         server.*.failed == 0 and kms.openCard();
 }
 

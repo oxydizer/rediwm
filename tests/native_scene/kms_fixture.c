@@ -474,6 +474,11 @@ int libseat_get_fd(struct libseat *seat) {
 int libseat_dispatch(struct libseat *seat, int timeout) {
   char command = 'e';
   assert(!timeout);
+  // Another VT is in front, until the test brings this one there.
+  if (seat->initial && !strcmp(getenv("REDIWM_TEST_KMS_CASE"), "startup")) {
+    seat->initial = false;
+    return 0;
+  }
   if (!seat->initial) assert(read(seat->fd, &command, 1) == 1);
   seat->initial = false;
   if (command == 'e') {
