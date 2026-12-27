@@ -940,3 +940,28 @@ The poll loop checks the current verified lease before accepting completion,
 and teardown checks again after waiting. Loss or replacement stays disqualifying
 even if a later sample matches. The original cutoff is a poll-loop deadline.
 Scheduling and unrelated loop work can still delay actual FD closure.
+
+### Private observer loss and modal retirement
+
+The noninstalled observer fixture can bind one synchronous loss callback
+to a complete observation's exact challenge and manager generation. The
+observer retires its state and consumes the callback before notification,
+including when the supervisor cancels the watch before transport teardown.
+The caller keeps the modal at a stable address and detaches before freeing
+it. The callback only invalidates local state. It must never dispatch the
+bus or restart the observer.
+
+Run `zig build test-secret-observer-revocation` for the supervisor paths
+with synthetic checked replies. Lock, suspend, publication replacement,
+generation drift and lease replacement must wipe both locked fields before
+another input or timer. The fixture rejects stale input and keeps capture
+closed through a discarded replacement and resource drain. The private
+bus cases in `zig build test-secret-authority-observer` additionally
+exercise login signals, owner loss and disconnect.
+
+The fixture supplies synthetic seat events, sealing and two output receipts.
+Observation alone cannot open the modal and input confirmation stays false.
+Installed sessions still have no relay. Enabling one requires independent
+trusted seat provenance, a protected renderer and private editor with
+capture exclusion, actual clean presentations and resource drain, plus
+verified worker retirement and installed client interoperability.

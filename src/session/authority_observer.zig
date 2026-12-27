@@ -61,6 +61,23 @@ pub const Observer = struct {
     // Optional, externally owned, and restricted to the mock service.
     delay: ?*@import("secret_delay.zig").Delay = null,
 
+    // Borrowed until invalidation or explicit detachment. The callback
+    // must only revoke local state, never dispatch or restart this observer.
+    loss: ?Loss = null,
+    pub const Loss = struct {
+        context: *anyopaque,
+        revoke: *const fn (*anyopaque) void,
+    };
+
+    pub fn watchLoss(self: *Observer, ticket: grant.Ticket, loss: Loss) bool {
+        const obs = if (self.observation) |*value| value else return false;
+        if (self.status != .observed or self.loss != null or !obs.stateComplete() or
+            self.generation != ticket.manager_generation or obs.ticket.manager_generation != self.generation or
+            !obs.ticket.challenge.eql(ticket.challenge)) return false;
+        self.loss = loss;
+        return true;
+    }
+
     pub fn init(allocator: std.mem.Allocator, loop: *wl.EventLoop) Observer {
         return .{ .allocator = allocator, .loop = loop };
     }
@@ -150,6 +167,11 @@ pub const Observer = struct {
         }
         if (self.observation) |*obs| obs.retire();
         self.pending = null;
+        // Consume before notification, including on cancel and replacement.
+        if (self.loss) |loss| {
+            self.loss = null;
+            loss.revoke(loss.context);
+        }
     }
 
     fn disconnected(owner: ?*anyopaque) void {
