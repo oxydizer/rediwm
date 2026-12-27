@@ -617,7 +617,7 @@ def run(binary, directory, scenario, driver, editor):
         stack.enter_context(device)
         control.settimeout(6)
         storage = stack.enter_context(tempfile.TemporaryFile(dir=root))
-        storage.truncate(4 * (settings_app.SEGMENT if scenario == "settings-app" else SEGMENT))
+        storage.truncate(4 * (settings_app.SEGMENT if scenario.startswith("settings-") else SEGMENT))
         child = "native-kms"
         env = dict(PATH=os.environ["PATH"], HOME=str(root), XDG_RUNTIME_DIR=str(root),
                    XDG_CONFIG_HOME=str(root / "config"), XDG_DATA_HOME=str(root / "data"),
@@ -665,7 +665,7 @@ def run(binary, directory, scenario, driver, editor):
             with Path(env["REDIWM_CONFIG"]).open("a") as settings:
                 settings.write('[[outputs]]\nname = "NATIVE-2"\nscale = 1.6\n')
 
-        if scenario == "settings-app":
+        if scenario.startswith("settings-"):
             settings_app.prepare(directory, env)
 
         if scenario in ("hotplug", "stacked"):
@@ -696,7 +696,7 @@ def run(binary, directory, scenario, driver, editor):
             arrow_color = 0xffdd7755
             (theme / "default").write_bytes(cursor_bytes([(32, 1, 1, 0, 0, struct.pack("<I", arrow_color))]))
             driver_env["XCURSOR_PATH"] = str(icons)
-        if rotation or scenario in ("seat", "seat-active", "seat-unowned", "input", "acceleration", "hotplug", "stacked", "capture", "sleep", "login", "poweroff", "unproven", "plane", "settings-app"):
+        if rotation or scenario in ("seat", "seat-active", "seat-unowned", "input", "acceleration", "hotplug", "stacked", "capture", "sleep", "login", "poweroff", "unproven", "plane", "settings-app", "settings-seat"):
             monitor, notifications = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
             stack.enter_context(monitor)
             stack.enter_context(notifications)
@@ -745,6 +745,10 @@ def run(binary, directory, scenario, driver, editor):
             child = acknowledge(server, reports)
         else:
             Observer(server).expect("ready native-kms")
+        if scenario == "settings-seat":
+            settings_app.check_seat(env, server, control, source, commands, monitor)
+            assert not (root / child).exists()
+            return
         if scenario == "settings-app":
             settings_app.check(root, env, binary, server, control, storage, source, commands, launch, driver.parent / "security/fixture")
             assert not (root / child).exists()
@@ -943,6 +947,7 @@ if __name__ == "__main__":
                 continue
             if args.settings_only:
                 run(binary, suite, "settings-app", driver, None)
+                run(binary, suite, "settings-seat", driver, None)
                 print(f"{binary}: rediwm-settings drove displays, pointers, workspaces and live configuration")
                 continue
             if args.input_only:

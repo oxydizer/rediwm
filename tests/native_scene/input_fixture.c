@@ -90,7 +90,7 @@ enum libinput_event_type libinput_event_get_type(struct libinput_event *event) {
 // Settings can be checked against what the hardware reports.
 static bool settings_case(void) {
   const char *scenario = getenv("REDIWM_TEST_KMS_CASE");
-  return scenario && !strcmp(scenario, "settings-app");
+  return scenario && !strncmp(scenario, "settings-", 9);
 }
 enum { KEYBOARD, MOUSE, TOUCHPAD, TOUCHSCREEN };
 struct app_device {
