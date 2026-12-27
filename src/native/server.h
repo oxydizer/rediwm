@@ -57,9 +57,11 @@ struct server {
   /* As last reported; kept while the input devices are closed. Unknown without
      a lid switch. */
   enum lid_state { LID_UNKNOWN, LID_OPEN, LID_CLOSED } lid;
-  /* Closed already when its switch appeared: at login, or on return from
-     another session. The user did not just close it. */
-  bool lid_arrived_closed;
+  /* Counts the times someone was seen to close the lid. A lid found closed
+     does not count: at login, after the displays were off, or on return from
+     another session. Whoever acts on a closed lid must wait for this to
+     change; the state alone does not say that it just happened. */
+  uint64_t lid_closings;
   bool displays_dark;
   /* As soon as no frame is on its way. */
   bool displays_darkening;

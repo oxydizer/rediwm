@@ -493,11 +493,16 @@ def check_lid(display, reports, source, commands, log):
     # before, so nothing new is noted.
     wake()
     assert events(.2) == [] and len(noted()) == 3, noted()
+    # Found closed, but then opened and closed so fast that both come together:
+    # someone closed it, and only that is noted.
+    send("q", 0, LID)
+    time.sleep(.1)
+    assert noted()[3:] == ["closed"], noted()
     # Opened while the display is on: the full time from here.
-    time.sleep(.4)
+    time.sleep(.3)
     lid(0)
     began = time.monotonic()
-    assert events(1.4) == ["disabled"] and time.monotonic() - began > .9 and noted()[3:] == ["opened"]
+    assert events(1.4) == ["disabled"] and time.monotonic() - began > .9 and noted()[4:] == ["opened"]
     wake()
 
     def away(*changes):
@@ -511,28 +516,31 @@ def check_lid(display, reports, source, commands, log):
     # Closed while another session is in front: found so on the way back. Still
     # closed the next time, and opened the time after.
     away(("l", 1, LID))
-    assert noted()[4:] == ["was closed already"]
+    assert noted()[5:] == ["was closed already"]
     away()
-    assert len(noted()) == 5
+    assert len(noted()) == 6
     away(("l", 0, LID))
-    assert noted()[5:] == ["opened"]
+    assert noted()[6:] == ["opened"]
     # The user closes it just as another switch appears.
     send("r", TABLET, 0)
     lid(1)
     send("a", TABLET, 1)
     time.sleep(.1)
-    assert noted()[6:] == ["closed"]
+    assert noted()[7:] == ["closed"]
     # Of two lids, one closed is enough, and only the last one opens.
+    # With the other one closed, to move this one closes nothing.
     send("a", OTHER, 1)
     lid(0)
+    lid(1)
+    lid(0)
     time.sleep(.1)
-    assert len(noted()) == 7
+    assert len(noted()) == 8, noted()
     # A lid switch that goes away opens nothing, and does not wake.
     assert events(1.4) == ["disabled"]
     send("r", OTHER, 0)
-    assert events(.3) == [] and noted()[7:] == ["the closed switch is gone"], noted()
+    assert events(.3) == [] and noted()[8:] == ["the closed switch is gone"], noted()
     send("r", LID, 0)
-    assert events(.3) == [] and noted()[8:] == ["no lid any more"], noted()
+    assert events(.3) == [] and noted()[9:] == ["no lid any more"], noted()
     assert not select.select([reports], [], [], 0)[0], "a lock or an end was reported"
     display.server.terminate()
     assert display.server.wait(timeout=6) == 0

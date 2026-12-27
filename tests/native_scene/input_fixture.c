@@ -16,6 +16,7 @@ struct libinput {
   bool ready;
   struct libinput_event next;
   unsigned announce; // plugged devices this context has yet to report
+  bool shut; // the second half of 'q'
 };
 
 static bool lid_case(void) {
@@ -83,6 +84,10 @@ int libinput_dispatch(struct libinput *input) {
   ssize_t size = recv(input->fd, &input->next, sizeof input->next, MSG_DONTWAIT);
   if (size < 0) return 0;
   assert(size == sizeof input->next);
+  if (lid_case() && input->next.type == 'q') { // a lid opened and closed again before anyone looked
+    input->shut = true;
+    input->next = (struct libinput_event){.type = 'l', .second = input->next.second};
+  }
   if (lid_case()) lid_note(&input->next);
   if (settings_case() && input->next.type == 'a') plugged |= 1u << input->next.first;
   if (settings_case() && input->next.type == 'r') plugged &= ~(1u << input->next.first);
@@ -105,6 +110,12 @@ struct libinput_event *libinput_get_event(struct libinput *input) {
   // A switch that is on when its device appears is reported right after it.
   if (!input->ready && lid_case() && input->next.type == 'a' && lid_on[input->next.first]) {
     input->next = (struct libinput_event){.type = 'l', .first = 1, .second = input->next.first};
+    input->ready = true;
+  }
+  if (!input->ready && input->shut) {
+    input->shut = false;
+    input->next.first = 1;
+    lid_note(&input->next);
     input->ready = true;
   }
   if (!input->ready && input->announce) libinput_dispatch(input);

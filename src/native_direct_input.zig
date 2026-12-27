@@ -454,12 +454,19 @@ const Input = struct {
 
     /// One lid switch. libinput reports a closed one together with the device,
     /// and says nothing about an open one.
-    const Lid = struct { closed: bool = false, appeared: bool = true };
+    const Lid = struct {
+        closed: bool = false,
+        appeared: bool = true,
+        // Seen to close since the last look, by a switch we knew as open.
+        shut: bool = false,
+    };
 
     fn toggle(self: *Input, device: ?*c.struct_libinput_device, event: ?*c.struct_libinput_event_switch) void {
         if (c.libinput_event_switch_get_switch(event) != c.LIBINPUT_SWITCH_LID) return;
         const lid = self.lids.getPtr(device orelse return) orelse return;
-        lid.closed = c.libinput_event_switch_get_switch_state(event) == c.LIBINPUT_SWITCH_STATE_ON;
+        const closed = c.libinput_event_switch_get_switch_state(event) == c.LIBINPUT_SWITCH_STATE_ON;
+        lid.shut = closed and (lid.shut or (!lid.closed and !lid.appeared));
+        lid.closed = closed;
         self.lid_changed = true;
     }
 
@@ -474,21 +481,26 @@ const Input = struct {
         const server: *Server = self.seat.server;
         const before = server.lid;
         var now: @TypeOf(before) = if (self.lids.count() == 0) c.LID_UNKNOWN else c.LID_OPEN;
-        var by_user = false;
+        // One that was closed before this look keeps the whole closed.
+        var shut = false;
+        var kept = false;
         var lids = self.lids.valueIterator();
         while (lids.next()) |lid| {
             if (lid.closed) {
                 now = c.LID_CLOSED;
-                by_user = by_user or !lid.appeared;
+                if (lid.shut) shut = true else kept = true;
             }
             lid.appeared = false;
+            lid.shut = false;
         }
-        if (now == before) return;
+        const closing = shut and !kept;
+        if (closing) server.lid_closings += 1;
+        // Opened and closed again at once is a closing, too.
+        if (now == before and !closing) return;
         server.lid = now;
-        server.lid_arrived_closed = now == c.LID_CLOSED and !by_user;
         const log = std.log.scoped(.lid);
         switch (now) {
-            c.LID_CLOSED => log.info("{s}", .{if (by_user) "closed" else "was closed already"}),
+            c.LID_CLOSED => log.info("{s}", .{if (closing) "closed" else "was closed already"}),
             c.LID_OPEN => if (lost) {
                 log.info("the closed switch is gone", .{});
             } else if (before == c.LID_CLOSED) {
