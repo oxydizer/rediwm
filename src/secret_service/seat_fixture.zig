@@ -53,6 +53,8 @@ const Ingress = union(enum) {
     synthetic_release,
 };
 
+const Held = @import("../native_held_keys.zig").For(*const Device);
+
 const Binding = struct {
     source: Registration,
     ticket: grant.Ticket,
@@ -61,6 +63,7 @@ const Binding = struct {
     permit: Modal.Permit,
     last_us: u64,
     held: devices.Keyboard = .{},
+    ledger: *Held,
 
     fn current(self: *const Binding) bool {
         const obs = if (self.observer.observation) |*value| value else return false;
@@ -98,6 +101,20 @@ const Binding = struct {
         if (key.time_us <= self.last_us or !devices.typingKey(key.code)) return false;
         self.last_us = key.time_us;
         const down = self.held.held.isSet(key.code);
+        // Consult Clint's seat-wide ledger before its observe step. A
+        // prompt-local tracker starts empty and cannot attest enrollment,
+        // preexisting holds or another keyboard's simultaneous press.
+        // Only isolated synthetic presses are in scope for this fixture.
+        const prior = self.ledger.down(key.device, key.code) orelse {
+            self.retire();
+            return false;
+        };
+        const edge = self.ledger.tapTransition(key.device, key.code, key.pressed);
+        self.ledger.observe(key.device, key.code, key.pressed);
+        if (prior != down or (key.pressed and !down and !edge)) {
+            self.retire();
+            return false;
+        }
         self.held.observe(key.code, key.pressed, key.time_us);
         if (!key.pressed or down or key.seat_key_count != 1) return false;
         // Fixed synthetic scalar only. No host keymap or input bytes.
@@ -110,7 +127,12 @@ pub fn exercise(observer: *Observer, modal: *Modal, permit: Modal.Permit, fault:
     const other: Seat = .{ .id = 2 };
     var device: Device = .{ .seat = &seat };
     const foreign: Device = .{ .seat = &seat };
+    var ledger: Held = .{};
+    defer ledger.deinit(std.heap.page_allocator);
+    try ledger.add(std.heap.page_allocator, &device);
+    try ledger.add(std.heap.page_allocator, &foreign);
     var binding: Binding = .{
+        .ledger = &ledger,
         .source = .{ .seat = &seat, .device = &device, .generation = 2 },
         .ticket = observer.observation.?.ticket,
         .observer = observer,
@@ -150,6 +172,9 @@ pub fn exercise(observer: *Observer, modal: *Modal, permit: Modal.Permit, fault:
     event.direct.pressed = true;
     if (fault) |loss| {
         switch (loss) {
+            .unenrolled => _ = ledger.remove(&device),
+            .already_held => ledger.observe(&device, event.direct.code, true),
+            .foreign_held => ledger.observe(&foreign, event.direct.code, true),
             .replug => event.direct.generation -= 1,
             .other_device => event.direct.device = &foreign,
             .seat_change => device.seat = &other,
@@ -171,4 +196,4 @@ pub fn exercise(observer: *Observer, modal: *Modal, permit: Modal.Permit, fault:
     } else if (!binding.route(event, .confirmation)) return error.MissingConfirmation;
 }
 
-pub const Fault = enum { replug, other_device, seat_change, virtual, unknown, tag_lost, challenge, owner, focus, unplug };
+pub const Fault = enum { replug, other_device, seat_change, virtual, unknown, tag_lost, challenge, owner, focus, unplug, unenrolled, already_held, foreign_held };
