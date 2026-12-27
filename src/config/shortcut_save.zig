@@ -316,13 +316,27 @@ fn writeBinding(a: std.mem.Allocator, writer: *std.Io.Writer, bind: keys.Keybind
     try writer.print("\"{s}\" = \"{s}\"\n", .{ key, keys.describeAction(bind.action, action_buf) });
 }
 
+/// Preserve existing inherited aliases when adding a custom chord would
+/// otherwise look like a legacy remap. Also preserve effective bindings
+/// represented only by slot metadata when creating the first override table.
+fn writePreservedInherited(a: std.mem.Allocator, writer: *std.Io.Writer, binds: []const keys.Keybind, changes: []const keys.Keybind, defaults: []const keys.Keybind, old: ?*const loader.Config) !void {
+    for (binds) |bind| {
+        if (!bind.inherited or find(changes, bind) != null) continue;
+        const affected = for (changes) |change| {
+            if (keys.actionEql(bind.action, change.action) and find(defaults, change) == null) break true;
+        } else false;
+        const metadata_only = if (old) |cfg| cfg.storedShortcutSlots(bind.action) != null else false;
+        if (affected or metadata_only) try writeBinding(a, writer, bind);
+    }
+}
+
 /// Apply only the changed chords. Keep the spelling and comments on other
 /// lines, including on explicit disable overrides.
 fn patchBindings(a: std.mem.Allocator, original: []const u8, binds: []const keys.Keybind, changes: []const keys.Keybind, mode: loader.DesktopMode) ![]u8 {
     const section = if (mode.tiled()) "[keybinds.workspace]" else "[keybinds]";
     const trim = std.mem.trim;
     const stripComment = @import("ui").theme.stripComment;
-    var defaults = try loader.parse(a, "[keybinds]\n", "shortcut-defaults");
+    var defaults = try factoryConfig(a, mode);
     defer defaults.deinit();
     defaults.compositor.desktop_mode = mode;
 
@@ -338,6 +352,7 @@ fn patchBindings(a: std.mem.Allocator, original: []const u8, binds: []const keys
             if (in_section and !found_section) {
                 found_section = true;
                 try out.writer.print("{s}\n", .{line});
+                try writePreservedInherited(a, &out.writer, binds, changes, defaults.activeKeybinds(), null);
                 for (changes) |change| {
                     if (change.action != .noop or find(defaults.activeKeybinds(), change) != null) try writeBinding(a, &out.writer, change);
                 }
@@ -364,8 +379,12 @@ fn patchBindings(a: std.mem.Allocator, original: []const u8, binds: []const keys
     if (!found_section) {
         if (original.len > 0 and original[original.len - 1] != '\n') try out.writer.writeByte('\n');
         try out.writer.print("\n{s}\n", .{section});
-        // Creating a Canvas replacement table would otherwise discard every
-        // implicit binding beyond the loader's fallback subset.
+        var old = try loader.parse(a, original, "shortcut-edit");
+        defer old.deinit();
+        old.compositor.desktop_mode = mode;
+        try writePreservedInherited(a, &out.writer, binds, changes, defaults.activeKeybinds(), &old);
+        // Keep non-factory explicit bindings when creating a stacking
+        // override table. Factory chords inherit unless explicitly disabled.
         if (!mode.tiled()) for (binds) |bind| {
             if (find(changes, bind) == null and find(defaults.activeKeybinds(), bind) == null) try writeBinding(a, &out.writer, bind);
         };
@@ -1611,11 +1630,9 @@ test "unassign and reassign Close Window from implicit defaults in each mode" {
         var parsed = try loader.parse(a, removed, "test");
         defer parsed.deinit();
         parsed.compositor.desktop_mode = mode;
-        if (mode.tiled()) {
-            try std.testing.expectEqual(keys.Action.noop, parsed.lookupKeybind(bind.modifiers, bind.sym).?);
-        } else {
-            try std.testing.expectEqual(@as(?keys.Action, null), parsed.lookupKeybind(bind.modifiers, bind.sym));
-        }
+        // Factory defaults now inherit in either family, and both persist
+        // deliberate removal as an explicit noop tombstone.
+        try std.testing.expectEqual(keys.Action.noop, parsed.lookupKeybind(bind.modifiers, bind.sym).?);
         const key = try keys.parseKeybind("Super+F12");
         const added = try patchMode(a, removed, parsed.activeKeybinds(), null, .{ .sym = key.sym, .modifiers = key.modifiers, .action = .close_window }, mode);
         defer a.free(added);
@@ -1705,5 +1722,90 @@ test "global reset frees built-in chords and protects custom shortcuts" {
     for ([_]keys.Action{ legacy.action, managed.action }) |custom| {
         current[0].action = custom;
         try std.testing.expectError(error.ShortcutConflict, resetChanges(a, &current, &defaults, null));
+    }
+}
+
+test "default inheritance persists Alt F4 removal and restores on factory reset" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const original = "[keybinds]\n\"Super+q\" = \"close_window\"\n[keybinds.workspace]\n\"Super+c\" = \"close_window\"\n";
+    const alt = try keys.parseKeybind("Alt+F4");
+    for ([_]loader.DesktopMode{ .classic, .canvas, .tiling, .scrolling }) |mode| {
+        var cfg = try loader.parse(a, original, "test");
+        defer cfg.deinit();
+        cfg.compositor.desktop_mode = mode;
+        try std.testing.expectEqual(keys.Action.close_window, cfg.lookupKeybind(alt.modifiers, alt.sym).?);
+        const removed = try patchSlot(a, original, &cfg, .close_window, .alternate, null);
+        defer a.free(removed);
+        var parsed = try loader.parse(a, removed, "test");
+        defer parsed.deinit();
+        parsed.compositor.desktop_mode = mode;
+        try std.testing.expectEqual(keys.Action.noop, parsed.lookupKeybind(alt.modifiers, alt.sym).?);
+        try std.testing.expect(parsed.storedShortcutSlots(.close_window).?.alternate == null);
+        var defaults = try factoryConfig(a, mode);
+        defer defaults.deinit();
+        const changes = try resetChanges(a, parsed.activeKeybinds(), defaults.activeKeybinds(), .close_window);
+        const reset_mapping = try patchBindings(a, removed, parsed.activeKeybinds(), changes, mode);
+        defer a.free(reset_mapping);
+        const reset = try slots.patch(a, reset_mapping, .close_window, null, mode.tiled());
+        defer a.free(reset);
+        var after = try loader.parse(a, reset, "test");
+        defer after.deinit();
+        after.compositor.desktop_mode = mode;
+        try std.testing.expectEqual(keys.Action.close_window, after.lookupKeybind(alt.modifiers, alt.sym).?);
+        try std.testing.expect(after.storedShortcutSlots(.close_window) == null);
+    }
+}
+
+test "default inheritance preserves other actual aliases when a shortcut is remapped" {
+    const a = std.testing.allocator;
+    const alt = try keys.parseKeybind("Alt+F4");
+    const replacement = try keys.parseKeybind("Super+F12");
+    for ([_]loader.DesktopMode{ .classic, .canvas, .tiling, .scrolling }) |mode| {
+        for ([_][]const u8{ "", "[keybinds]\n\"Super+q\" = \"close_window\"\n[keybinds.workspace]\n\"Super+c\" = \"close_window\"\n" }) |original| {
+            var cfg = try loader.parse(a, original, "test");
+            defer cfg.deinit();
+            cfg.compositor.desktop_mode = mode;
+            const primary = try keys.parseKeybind(if (mode.tiled()) "Super+c" else "Super+q");
+            const index = for (cfg.activeKeybinds(), 0..) |bind, i| {
+                if (keys.pack(bind.modifiers, bind.sym) == keys.pack(primary.modifiers, primary.sym)) break i;
+            } else return error.TestExpectedEqual;
+            const edited = try patchMode(a, original, cfg.activeKeybinds(), index, .{
+                .modifiers = replacement.modifiers,
+                .sym = replacement.sym,
+                .action = .close_window,
+            }, mode);
+            defer a.free(edited);
+            var parsed = try loader.parse(a, edited, "test");
+            defer parsed.deinit();
+            parsed.compositor.desktop_mode = mode;
+            try std.testing.expectEqual(keys.Action.noop, parsed.lookupKeybind(primary.modifiers, primary.sym).?);
+            try std.testing.expectEqual(keys.Action.close_window, parsed.lookupKeybind(alt.modifiers, alt.sym).?);
+            try std.testing.expectEqual(keys.Action.close_window, parsed.lookupKeybind(replacement.modifiers, replacement.sym).?);
+        }
+    }
+}
+
+test "default inheritance keeps metadata-only alias when editing unrelated shortcut" {
+    const a = std.testing.allocator;
+    const original = "[shortcut_slots]\n\"close_window\" = [\"\", \"Super+q\"]\n[shortcut_slots.workspace]\n\"close_window\" = [\"\", \"Super+c\"]\n";
+    const alt = try keys.parseKeybind("Alt+F4");
+    const replacement = try keys.parseKeybind("Super+F12");
+    for ([_]loader.DesktopMode{ .classic, .canvas, .tiling, .scrolling }) |mode| {
+        var cfg = try loader.parse(a, original, "test");
+        defer cfg.deinit();
+        cfg.compositor.desktop_mode = mode;
+        const edited = try patchSlot(a, original, &cfg, .toggle_fullscreen, .primary, .{
+            .modifiers = replacement.modifiers,
+            .sym = replacement.sym,
+            .action = .toggle_fullscreen,
+        });
+        defer a.free(edited);
+        var parsed = try loader.parse(a, edited, "test");
+        defer parsed.deinit();
+        parsed.compositor.desktop_mode = mode;
+        try std.testing.expectEqual(keys.Action.close_window, parsed.lookupKeybind(alt.modifiers, alt.sym).?);
+        try std.testing.expectEqual(keys.Action.toggle_fullscreen, parsed.lookupKeybind(replacement.modifiers, replacement.sym).?);
     }
 }

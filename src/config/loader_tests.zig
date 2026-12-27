@@ -397,7 +397,6 @@ test {
     _ = @import("loader_sections_tests.zig");
 }
 
-
 test "taskbar material migration persists missing keys and preserves explicit choices" {
     const a = std.testing.allocator;
     const io = std.testing.io;
@@ -465,4 +464,60 @@ test "taskbar migration failure preserves original and uses static legacy fallba
     const saved = try tmp.dir.readFileAlloc(io, "config.toml", a, .limited(4096));
     defer a.free(saved);
     try std.testing.expectEqualStrings(original, saved);
+}
+
+test "default inheritance follows each factory in every desktop mode" {
+    const a = std.testing.allocator;
+    const loader = @import("loader.zig");
+    const alt_f4 = try keybinds.parseKeybind("Alt+F4");
+    for ([_]loader.DesktopMode{ .classic, .canvas, .tiling, .scrolling }) |mode| {
+        var cfg = try parse(a, "[keybinds]\n\"Super+q\" = \"close_window\"\n[keybinds.workspace]\n\"Super+c\" = \"close_window\"\n", "mem");
+        defer cfg.deinit();
+        var factory = try parse(a, "", "factory");
+        defer factory.deinit();
+        cfg.compositor.desktop_mode = mode;
+        factory.compositor.desktop_mode = mode;
+        try std.testing.expectEqual(@as(?Action, .close_window), cfg.lookupKeybind(alt_f4.modifiers, alt_f4.sym));
+        for (factory.activeKeybinds()) |bind| {
+            const actual = cfg.lookupKeybind(bind.modifiers, bind.sym) orelse return error.TestExpectedEqual;
+            try std.testing.expect(keybinds.actionEql(bind.action, actual));
+        }
+    }
+}
+
+test "default inheritance preserves override noop and deliberate slot state" {
+    const a = std.testing.allocator;
+    const loader = @import("loader.zig");
+    const alt = try keybinds.parseKeybind("Alt+F4");
+    const q = try keybinds.parseKeybind("Super+q");
+    const c = try keybinds.parseKeybind("Super+c");
+    const f = try keybinds.parseKeybind("Super+f");
+    const custom = try keybinds.parseKeybind("Super+F12");
+    var cfg = try parse(a, "[shortcut_commands]\ndemo = \"printf hello\"\n" ++
+        "[keybinds]\n\"Super+q\" = \"close_window\"\n\"Alt+F4\" = \"custom_command demo\"\n" ++
+        "[keybinds.workspace]\n\"Super+c\" = \"close_window\"\n\"Alt+F4\" = \"noop\"\n", "mem");
+    defer cfg.deinit();
+    var cleared = try parse(a, "[keybinds]\n\"Super+q\" = \"close_window\"\n[shortcut_slots]\n\"close_window\" = [\"Super+q\", \"\"]\n" ++
+        "[keybinds.workspace]\n\"Super+c\" = \"close_window\"\n[shortcut_slots.workspace]\n\"close_window\" = [\"Super+c\", \"\"]\n", "mem");
+    defer cleared.deinit();
+    var remap = try parse(a, "[keybinds]\n\"Super+F12\" = \"close_window\"\n" ++
+        "[keybinds.workspace]\n\"Super+F12\" = \"close_window\"\n", "mem");
+    defer remap.deinit();
+    for ([_]loader.DesktopMode{ .classic, .canvas, .tiling, .scrolling }) |mode| {
+        cfg.compositor.desktop_mode = mode;
+        cleared.compositor.desktop_mode = mode;
+        remap.compositor.desktop_mode = mode;
+        const actual = cfg.lookupKeybind(alt.modifiers, alt.sym).?;
+        if (mode.tiled()) {
+            try std.testing.expectEqual(Action.noop, actual);
+            try std.testing.expectEqual(Action.close_window, cfg.lookupKeybind(c.modifiers, c.sym).?);
+        } else {
+            try std.testing.expectEqualStrings("demo", actual.custom_command);
+            try std.testing.expectEqual(Action.close_window, cfg.lookupKeybind(q.modifiers, q.sym).?);
+        }
+        try std.testing.expect(cleared.lookupKeybind(alt.modifiers, alt.sym) == null);
+        try std.testing.expect(remap.lookupKeybind(alt.modifiers, alt.sym) == null);
+        try std.testing.expectEqual(Action.close_window, remap.lookupKeybind(custom.modifiers, custom.sym).?);
+        try std.testing.expect(cfg.lookupKeybind(f.modifiers, f.sym) != null);
+    }
 }
