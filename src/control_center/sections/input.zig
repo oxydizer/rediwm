@@ -40,7 +40,7 @@ pub const Section = struct {
     speed_group_children: [2]Widget = undefined,
     speed_header_children: [2]Widget = undefined,
     speed_label_children: [2]Widget = undefined,
-    bool_rows: [bool_keys.len + choice_keys.len]Widget = undefined,
+    bool_rows: [bool_keys.len + choice_keys.len + 1]Widget = undefined,
     bool_row_children: [bool_keys.len][2]Widget = undefined,
     bool_label_children: [bool_keys.len][2]Widget = undefined,
     choice_row_children: [choice_keys.len][2]Widget = undefined,
@@ -793,21 +793,10 @@ pub fn build(out: *Section, server: *Server) void {
     var row_count: usize = 0;
     const pointer = buildSelector(out, &row_count);
     buildSpeed(out, pointer, &row_count);
-    out.bool_rows = .{
-        buildToggle(out, pointer, 0, "natural_scroll", i18n.tr("Natural scroll")),
-        buildToggle(out, pointer, 1, "left_handed", i18n.tr("Left-handed mode")),
-        buildToggle(out, pointer, 2, "tap_to_click", i18n.tr("Tap to click")),
-        buildToggle(out, pointer, 3, "tap_drag", i18n.tr("Tap and drag")),
-        buildToggle(out, pointer, 4, "disable_while_typing", i18n.tr("Disable while typing")),
-        buildToggle(out, pointer, 5, "click_lock", i18n.tr("Click Lock")),
-        buildDeviceChoice(out, pointer, 0, "tap_button_map", i18n.tr("Tap button mapping"), .{ i18n.tr("Left, right, middle"), i18n.tr("Left, middle, right"), i18n.tr("Left, right, none") }, .{ .lrm, .lmr, .lrn }),
-        buildDeviceChoice(out, pointer, 1, "tap_drag_fingers", i18n.tr("Tap and drag fingers"), .{ i18n.tr("1 finger"), i18n.tr("1 or 2 fingers"), i18n.tr("1, 2, or 3 fingers") }, .{ .single, .single_two, .single_two_three }),
-    };
-    layout.appendRow(&out.row_storage, &row_count, .{ .kind = .container, .direction = .column, .gap = 10, .children = &out.bool_rows });
     const strict = server.state.strict_disable_while_typing;
     out.strict_dwt_label_children = .{
         fgLabel(i18n.tr("Strict disable while typing")),
-        dimLabel(if (strict != null) i18n.tr("All physical touchpads on this seat; 500 ms after typing") else i18n.tr("Available only in the native physical session")),
+        panel.description(if (strict != null) i18n.tr("Independent. All physical touchpads; 500 ms after typing.") else i18n.tr("Available only in the native physical session")),
     };
     out.strict_dwt_row_children = .{
         .{ .kind = .container, .direction = .column, .gap = 4, .children = &out.strict_dwt_label_children },
@@ -818,7 +807,18 @@ pub fn build(out: *Section, server: *Server) void {
             .on_change = &onStrictDwtChanged,
         } } },
     };
-    layout.appendRow(&out.row_storage, &row_count, row(&out.strict_dwt_row_children));
+    out.bool_rows = .{
+        buildToggle(out, pointer, 0, "natural_scroll", i18n.tr("Natural scroll")),
+        buildToggle(out, pointer, 1, "left_handed", i18n.tr("Left-handed mode")),
+        buildToggle(out, pointer, 2, "tap_to_click", i18n.tr("Tap to click")),
+        buildToggle(out, pointer, 3, "tap_drag", i18n.tr("Tap and drag")),
+        buildToggle(out, pointer, 4, "disable_while_typing", i18n.tr("Disable while typing")),
+        row(&out.strict_dwt_row_children),
+        buildToggle(out, pointer, 5, "click_lock", i18n.tr("Click Lock")),
+        buildDeviceChoice(out, pointer, 0, "tap_button_map", i18n.tr("Tap button mapping"), .{ i18n.tr("Left, right, middle"), i18n.tr("Left, middle, right"), i18n.tr("Left, right, none") }, .{ .lrm, .lmr, .lrn }),
+        buildDeviceChoice(out, pointer, 1, "tap_drag_fingers", i18n.tr("Tap and drag fingers"), .{ i18n.tr("1 finger"), i18n.tr("1 or 2 fingers"), i18n.tr("1, 2, or 3 fingers") }, .{ .single, .single_two, .single_two_three }),
+    };
+    layout.appendRow(&out.row_storage, &row_count, .{ .kind = .container, .direction = .column, .gap = 10, .children = &out.bool_rows });
     out.titlebar_scroll_row_children = .{
         fgLabel(i18n.tr("Scroll on titlebar to manage windows")),
         .{
