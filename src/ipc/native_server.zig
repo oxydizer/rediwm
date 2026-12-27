@@ -421,13 +421,13 @@ pub const Client = struct {
         const port = &self.server.port;
         if (port.locked(port.context)) return error.SessionLocked;
         switch (request) {
-            .version, .windows, .focused_window, .outputs, .workspaces, .get_state, .get_shell_state, .get_window_debug, .get_config_status => {
+            .version, .windows, .focused_window, .outputs, .workspaces, .get_state, .get_shell_state, .get_config_status => {
                 if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) return error.PermissionDenied;
                 const response = try port.query(port.context, arena, request);
                 self.snapshot = true;
                 return response;
             },
-            .hit_test => {
+            .hit_test, .get_window_debug => {
                 // Inspection of arbitrary screen points is private, just
                 // like the simulated input and capture observers.
                 const observer = port.observer orelse return error.Unsupported;
@@ -1397,12 +1397,16 @@ test "native read IPC private hit query denies default, sandbox, lock and stale 
     defer client.output.deinit(a);
     const request: protocol.Request = .{ .hit_test = .{ .x = 0, .y = 0 } };
     try t.expectError(error.Unsupported, client.answer(mem, null, request));
+    const debug: protocol.Request = .{ .get_window_debug = .{ .id = 1 } };
+    try t.expectError(error.Unsupported, client.answer(mem, null, debug));
     server.port.observer = .{ .epoch = Fixture.readEpoch, .frame_layout = Fixture.layout, .matches = Fixture.matches };
     client.sandbox = .{};
     try t.expectError(error.PermissionDenied, client.answer(mem, null, request));
+    try t.expectError(error.PermissionDenied, client.answer(mem, null, debug));
     client.sandbox = null;
     fixture.enabled = false;
     try t.expectError(error.AutomationDisabled, client.answer(mem, null, request));
+    try t.expectError(error.AutomationDisabled, client.answer(mem, null, debug));
     fixture.enabled = true;
     fixture.locked = true;
     try t.expectError(error.SessionLocked, client.answer(mem, null, request));

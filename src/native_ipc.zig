@@ -764,6 +764,7 @@ pub fn epoch(context: *anyopaque) !u64 {
     const scene: *c.struct_server = @ptrCast(@alignCast(host.server));
     if (host.session_locked or scene.locker != null) return error.SessionLocked;
     if (host.preferences == null or !host.preferences.?.ipc.automation) return error.AutomationDisabled;
+    if (!@import("native_test_motion.zig").fixture(host)) return error.PermissionDenied;
     if (scene.capture_suspended or scene.head_count == 0 or scene.seat == null or !scene.seat.*.active or scene.publish == null) return error.Unavailable;
     return scene.capture_epoch;
 }

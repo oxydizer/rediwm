@@ -384,6 +384,7 @@ pub const Kms = struct {
         if (self.events == null or (server.seat == null and !c.seat_init(server))) return false;
         if (!self.started and !c.text_init_direct(server.seat orelse return false)) return false;
         server.publish = publish;
+        server.test_fixture_card = verifiedFixtureCard(self);
         if (self.availability_enabled) {
             server.causal_repaint = causalRepaint;
             server.causal_transaction = causalTransaction;
@@ -466,6 +467,7 @@ pub const Kms = struct {
         if (self.fd < 0) return;
         const server = self.server;
         server.capture_suspended = true;
+        server.test_fixture_card = false;
         if (server.clipboard_access_changed) |notify| notify(server.seat);
         server.idle_probe = null;
         server.move_probe = null;
@@ -689,6 +691,52 @@ pub const Kms = struct {
         return node != null and c.strcmp(node, self.path.?) == 0 and value != null and c.strcmp(value, "1") == 0;
     }
 };
+
+// The actual managed card descriptor, never an environment string alone.
+// All existing KMS test scenarios use a private AF_UNIX SOCK_SEQPACKET
+// socketpair. Real DRM cards are character devices, not connected sockets.
+fn fixtureSocket(fd: c_int) bool {
+    if (fd < 0) return false;
+    var kind: c_int = 0;
+    var len: c.socklen_t = @sizeOf(c_int);
+    if (c.getsockopt(fd, c.SOL_SOCKET, c.SO_TYPE, &kind, &len) != 0 or len != @sizeOf(c_int) or kind != c.SOCK_SEQPACKET) return false;
+    var address: c.struct_sockaddr_storage = std.mem.zeroes(c.struct_sockaddr_storage);
+    len = @sizeOf(c.struct_sockaddr_storage);
+    if (c.getsockname(fd, @ptrCast(&address), &len) != 0 or address.ss_family != c.AF_UNIX) return false;
+    len = @sizeOf(c.struct_sockaddr_storage);
+    return c.getpeername(fd, @ptrCast(&address), &len) == 0 and address.ss_family == c.AF_UNIX;
+}
+
+fn verifiedFixtureCard(kms: *const Kms) bool {
+    if (kms.session == null or kms.fd < 0) return false;
+    const backend_name = std.c.getenv("LIBSEAT_BACKEND") orelse return false;
+    const scenario = std.c.getenv("REDIWM_TEST_KMS_CASE") orelse return false;
+    if (!std.mem.eql(u8, std.mem.span(backend_name), "fixture") or std.mem.span(scenario).len == 0 or std.c.getenv("REDIWM_TEST_SEAT_FD") == null) return false;
+    return fixtureSocket(kms.fd);
+}
+
+test "private fixture receipt rejects ordinary descriptors and stream sockets" {
+    const t = std.testing;
+    var packet: [2]c_int = undefined;
+    try t.expect(c.socketpair(c.AF_UNIX, c.SOCK_SEQPACKET, 0, &packet) == 0);
+    defer _ = c.close(packet[0]);
+    defer _ = c.close(packet[1]);
+    try t.expect(fixtureSocket(packet[0]));
+    var stream: [2]c_int = undefined;
+    try t.expect(c.socketpair(c.AF_UNIX, c.SOCK_STREAM, 0, &stream) == 0);
+    defer _ = c.close(stream[0]);
+    defer _ = c.close(stream[1]);
+    try t.expect(!fixtureSocket(stream[0]));
+    const unconnected = c.socket(c.AF_UNIX, c.SOCK_SEQPACKET, 0);
+    try t.expect(unconnected >= 0);
+    defer _ = c.close(unconnected);
+    try t.expect(!fixtureSocket(unconnected));
+    const ordinary = c.open("/dev/null", c.O_RDONLY);
+    try t.expect(ordinary >= 0);
+    defer _ = c.close(ordinary);
+    try t.expect(!fixtureSocket(ordinary));
+    try t.expect(!fixtureSocket(-1));
+}
 
 fn cursorMotionProbe(server: [*c]Server, event_ns: u64, dispatch_ns: u64) callconv(.c) void {
     const kms = backend(server);

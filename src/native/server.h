@@ -66,6 +66,9 @@ struct server {
   bool (*capture_gpu_valid)(struct server *, unsigned, struct wl_resource *, int, int);
   bool (*capture_gpu_copy)(struct server *, unsigned, struct wl_resource *, struct gpu_image *,
                            pixman_image_t *, struct rediwm_snap, int, int);
+  /* A managed simulated KMS card verified from its actual Unix socket FD.
+   * Never set for a real DRM character device or inherited card. */
+  bool test_fixture_card;
   uint64_t capture_layout_revision;
   void *desktop_capture_pending;
   pixman_image_t *output;

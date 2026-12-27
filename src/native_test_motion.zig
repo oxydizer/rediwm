@@ -10,9 +10,10 @@ const geometry = @import("ipc/motion_geometry.zig");
 const Point = geometry.Point;
 
 pub fn fixture(host: *Host) bool {
-    return host.managed_seat and !host.verifiedLogin() and
-        host.preferences != null and host.preferences.?.ipc.automation and
-        launch_policy.simulatedKmsFixture(host.env);
+    if (!host.managed_seat or host.verifiedLogin() or host.preferences == null or
+        !host.preferences.?.ipc.automation or !launch_policy.simulatedKmsFixture(host.env)) return false;
+    const scene: *const Server = @ptrCast(@alignCast(host.server));
+    return scene.test_fixture_card;
 }
 
 fn absolute(server: *const Server, args: @FieldType(p.Action, "move_cursor")) !Point {
