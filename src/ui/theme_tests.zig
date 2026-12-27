@@ -602,3 +602,37 @@ test "switcher explicit overrides survive theme parsing" {
     try std.testing.expectEqual(inherited.start_menu_selected_marker, inherited.switcherColors().selected_border);
     try std.testing.expectEqual(@as(?[4]f32, null), inherited.switcher_selected_border);
 }
+
+test "screenshot selection follows the shell accent unless explicitly overridden" {
+    const a = std.testing.allocator;
+    var theme_value = try parse(a, "[theme]\nstart_menu_selected_marker = \"#11CC44\"\naccent = \"#FFFF00\"\n");
+    try std.testing.expectEqual(@as(?[4]f32, null), theme_value.screenshot_border);
+    try std.testing.expectEqual(theme_value.start_menu_selected_marker, theme_value.screenshotBorderColor());
+    try applyKey(a, &theme_value, "shell_accent", "\"#2266DD\"");
+    try std.testing.expectEqual(theme_value.shell_accent.?, theme_value.screenshotBorderColor());
+    // No concrete legacy default or resolved accent is written on save.
+    var bytes: std.ArrayList(u8) = .empty;
+    defer bytes.deinit(a);
+    try writeInto(a, &bytes, theme_value);
+    try std.testing.expect(std.mem.indexOf(u8, bytes.items, "screenshot_border") == null);
+    const inherited = try parse(a, bytes.items);
+    try std.testing.expectEqual(theme_value.screenshotBorderColor(), inherited.screenshotBorderColor());
+
+    // Even the old red remains valid when a theme deliberately pins it.
+    try applyKey(a, &theme_value, "screenshot_border", "\"#FF0617\"");
+    const explicit = theme_value;
+    try std.testing.expectEqual(try parseColor("#FF0617"), explicit.screenshotBorderColor());
+    bytes.clearRetainingCapacity();
+    try writeInto(a, &bytes, explicit);
+    const restored = try parse(a, bytes.items);
+    try std.testing.expectEqual(explicit.screenshotBorderColor(), restored.screenshotBorderColor());
+    try applyKey(a, &theme_value, "screenshot_border", "\"inherit\"");
+    try std.testing.expectEqual(theme_value.shell_accent.?, theme_value.screenshotBorderColor());
+    bytes.clearRetainingCapacity();
+    try theme.writeOverrides(a, &bytes, theme_value, explicit, "custom");
+    try std.testing.expect(std.mem.indexOf(u8, bytes.items, "screenshot_border = \"inherit\"") != null);
+    var overlaid = explicit;
+    try theme.overlay(a, &overlaid, bytes.items);
+    try std.testing.expectEqual(@as(?[4]f32, null), overlaid.screenshot_border);
+    try std.testing.expectEqual(theme_value.screenshotBorderColor(), overlaid.screenshotBorderColor());
+}

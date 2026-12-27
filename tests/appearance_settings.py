@@ -546,12 +546,14 @@ def test_appearance_settings():
                     assert all(abs(a - b) < 0.001 for a, b in zip(tokens[name], expected)), (name, tokens[name])
                 for name, alpha in {
                     "start_menu_selected_marker": 1, "switcher_border": 0.65,
-                    "switcher_selected_border": 1, "screenshot_border": 1,
+                    "switcher_selected_border": 1,
                     "desktop_selected": 0.12, "desktop_selection": 0.15,
                     "desktop_selection_border": 1, "desktop_drop_border": 0.8,
                 }.items():
                     assert all(abs(a - b) < 0.001 for a, b in zip(
                         tokens[name], [14 / 255, 165 / 255, 160 / 255, alpha])), (name, tokens[name])
+                # An unset screenshot border follows the shell accent in both pickers.
+                assert tokens["screenshot_border"] is None
                 assert abs(tokens["selection_alpha"] - 0.22) < 0.001
                 ui.open_disclosure("window_chrome")
                 assert abs(ui.scroll_into_view("chrome_opacity")["value"] - 0.75) < 0.01
