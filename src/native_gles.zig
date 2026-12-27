@@ -103,7 +103,7 @@ pub const Graphics = struct {
     }
 
     // Draw one view into the current target.
-    fn paint(self: *Graphics, draw: *const Draw) bool {
+    fn paint(self: *Graphics, draw: *const Draw, normal_scene: bool) bool {
         const view: *const c.struct_scene_view = draw.view;
         var color: [4]f32 = undefined;
         const convert = c.color_uniforms(view, &color, self.hdr_white);
@@ -145,6 +145,12 @@ pub const Graphics = struct {
             self.uploads.?.proof_failed += @intFromBool(texture.partial_proof_failed);
         }
         const corners = mapping.map(draw, inverted) orelse return false;
+        // Texture storage can be shared with the retained uploader, private
+        // overlay or exact-copy path. Change the filter only for a genuinely
+        // resampled normal client draw, then restore the existing invariant.
+        const linear = normal_scene and corners.linear_client;
+        if (linear) images.clientFilter(true);
+        defer if (linear) images.clientFilter(false);
         c.uniform_4fv(program, program.loc.coords, 2, &corners.uv);
         c.uniform_4fv(program, program.loc.dst, 1, &corners.dst);
         c.uniform_1f(program, program.loc.use_shape, if (frame_clip.active(shape)) 1 else 0);
@@ -191,7 +197,7 @@ pub const Graphics = struct {
                 local.target.y -= output.pixels.y;
                 local.frame_clip = frame_clip.translate(draw.frame_clip, output.pixels.x, output.pixels.y);
             }
-            if (c.draw_intersects(&local, area) and !self.paint(&local)) return false;
+            if (c.draw_intersects(&local, area) and !self.paint(&local, true)) return false;
         }
         return true;
     }
@@ -560,7 +566,7 @@ fn windowOverlay(server: *Server, window: *c.struct_surface, destination: ?*c.st
             .frame_clip = frame_clip.translate(frame_clip.logical(view.item.clip), box.x, box.y),
         };
         if (!c.draw_intersects(&draw, area)) continue;
-        if (!self.paint(&draw)) {
+        if (!self.paint(&draw, false)) {
             self.endPass();
             c.glFinish();
             return false;
@@ -653,7 +659,7 @@ export fn gles_overlay_background_area(server: *Server, window: *c.struct_surfac
             .source = .{ .width = @floatFromInt(rect.width), .height = @floatFromInt(rect.height), .dest_width = rect.width, .dest_height = rect.height },
             .frame_clip = frame_clip.translate(frame_clip.logical(view.item.clip), head.box.x, head.box.y),
         };
-        if (!self.paint(&draw)) {
+        if (!self.paint(&draw, false)) {
             self.endPass();
             c.glFinish();
             return false;

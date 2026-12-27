@@ -87,7 +87,16 @@ comptime {
     for (.{ "glEnableVertexAttribArray", "glUseProgram", "glCompileShader", "glLinkProgram" }) |name| void1(name, I);
     for (.{ "glBlendFunc", "glAttachShader", "glDetachShader" }) |name| void2(name, I, I);
     void2("glUniform1i", I, I);
-    void3("glTexParameteri", I, I, I);
+}
+var filter_probe = false;
+var linear_filters: u32 = 0;
+var last_filter_min: I = 0;
+var last_filter_mag: I = 0;
+export fn glTexParameteri(target: I, pname: I, value: I) void {
+    call("glTexParameteri", .{ target, pname, value });
+    if (!filter_probe or target != c.GL_TEXTURE_2D) return;
+    if (pname == c.GL_TEXTURE_MIN_FILTER) last_filter_min = value else if (pname == c.GL_TEXTURE_MAG_FILTER) last_filter_mag = value else return;
+    if (value == c.GL_LINEAR) linear_filters += 1;
 }
 // Opt-in assertion of the actual shaped shader inputs, not fake pixels.
 var shape_probe = false;
@@ -1262,4 +1271,58 @@ test "flat annular sector reaches native GLES POLY uniforms" {
     draw.frame_clip = .{};
     try expect(c.gles_frame(&server));
     try std.testing.expectEqual(@as(f32, 0), shape_use);
+}
+
+test "resampled client GLES draw scopes bilinear and restores exact copy filter" {
+    trace.reset();
+    prng = .init(955);
+    trouble = 1_000_000_000;
+    missing = 0;
+    pending_error = 0;
+    next_name = 1;
+    strict_bgra = false;
+    extensions = all_extensions;
+    gl_extensions = "GL_EXT_read_format_bgra";
+    gl_version = "OpenGL ES 3.2 fixture";
+    node_path = "/dev/null";
+    _ = unsetenv("REDIWM_RENDER_DRM_DEVICE");
+    var server: Server = .{};
+    server.graphics = c.gles_start(&server) orelse return error.NoGraphics;
+    defer c.gles_finish(server.graphics);
+    filter_probe = true;
+    defer filter_probe = false;
+    linear_filters = 0;
+    last_filter_min = 0;
+    last_filter_mag = 0;
+    server.output = c.pixman_image_create_bits(c.PIXMAN_x8r8g8b8, 160, 16, null, 0).?;
+    defer _ = c.pixman_image_unref(server.output);
+    var buffer: c.struct_rediwm_buffer = .{ .image = c.pixman_image_create_bits(c.PIXMAN_x8r8g8b8, 126, 10, null, 0) };
+    defer _ = c.pixman_image_unref(buffer.image);
+    var surface: c.struct_surface = .{};
+    var view: c.struct_scene_view = .{ .buffer = &buffer, .surface = &surface };
+    view.item.width = 101;
+    view.item.height = 8;
+    view.item.content.src_box = .{ .width = 126, .height = 10 };
+    view.item.content.opacity = 1;
+    view.item.content.filter_mode = c.REDIWM_FILTER_BILINEAR;
+    var draw: c.struct_scene_draw = .{
+        .view = &view,
+        .target = .{ .x = 1, .width = 127, .height = 10 },
+        .source = .{ .width = 101, .height = 8, .dest_width = 101, .dest_height = 8 },
+    };
+    server.draws = .{ .data = &draw, .size = @sizeOf(c.struct_scene_draw), .alloc = @sizeOf(c.struct_scene_draw) };
+    server.damage = .{ .width = 160, .height = 16 };
+    try expect(c.gles_frame(&server));
+    try std.testing.expectEqual(@as(u32, 2), linear_filters);
+    try std.testing.expectEqual(@as(I, c.GL_NEAREST), last_filter_min);
+    try std.testing.expectEqual(@as(I, c.GL_NEAREST), last_filter_mag);
+    // The same client/texture, now one-to-one, gets no new linear calls.
+    draw.target.width = 126;
+    try expect(c.gles_frame(&server));
+    try std.testing.expectEqual(@as(u32, 2), linear_filters);
+    // Shell artwork and other compositor-owned buffers are still nearest.
+    draw.target.width = 127;
+    view.surface = null;
+    try expect(c.gles_frame(&server));
+    try std.testing.expectEqual(@as(u32, 2), linear_filters);
 }
