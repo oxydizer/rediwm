@@ -1,0 +1,26 @@
+{
+  "scope": "private simulated KMS qualification stack; NOT the currently installed or default compositor",
+  "source_checkpoint": "57f7651bcd2df7c87a538fe8d6a03605ea052cda",
+  "commands": {
+    "version": "present",
+    "windows": "present",
+    "focused_window": "present",
+    "outputs": "present",
+    "workspaces": "present",
+    "get_state": "partial",
+    "get_shell_state": "partial",
+    "get_settings_state": "present",
+    "settings_action": "partial",
+    "event_stream_filtered": "partial",
+    "spawn": "present",
+    "wait_for": "partial",
+    "wait_for_frame": "fixture_only",
+    "move_cursor": "fixture_only",
+    "move_cursor_relative": "fixture_only",
+    "key": "fixture_only",
+    "screenshot": "partial"
+  },
+  "wait_predicates": ["window_mapped", "window_closed", "window_focused", "output_frame"],
+  "screenshot_modes": ["output"],
+  "screenshot_options_unsupported": ["window_id", "crop", "crop_space", "include_cursor"]
+}
