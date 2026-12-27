@@ -375,6 +375,18 @@ export fn window_edge_drop(_: *Surface, _: f64, _: f64, expected: *const c.struc
     return true;
 }
 
+var seam_effective_x: ?f64 = null;
+export fn window_move_seam(_: *Surface, _: *c.struct_move_seam_state, x: f64, y: f64, effective_x: *f64, effective_y: *f64) void {
+    effective_x.* = seam_effective_x orelse x;
+    effective_y.* = y;
+}
+export fn window_edge_target_move(s: *Surface, x: f64, y: f64, _: *const c.struct_move_seam_state, result: *c.struct_edge_snap) bool {
+    return window_edge_target(s, x, y, result);
+}
+export fn window_edge_drop_move(s: *Surface, x: f64, y: f64, _: *const c.struct_move_seam_state, expected: *const c.struct_edge_snap, origin: [*c]const c.struct_rediwm_snap) bool {
+    return window_edge_drop(s, x, y, expected, origin);
+}
+
 export fn window_drag_restore_can(_: [*c]Surface) bool {
     return restore_allowed;
 }
@@ -1476,7 +1488,14 @@ test "only a real moved grab can preview and a matching shown target drops on re
     try expect(edge_drops == 0);
     Hook.press(seat, binding, 202);
     const initial = seat.grab.initial;
+    const press_x = c.wl_fixed_to_double(seat.press_x);
+    seam_effective_x = 94;
+    defer seam_effective_x = null;
     c.seat_motion(seat, null, 11, 100 * 256, 100 * 256);
+    try expect(seat.x == 100 * 256);
+    const geometry = surfaces[0].window.geometry;
+    try expect(surfaces[0].tree.*.node.x == initial.x + @as(i32, @intFromFloat(@round(94 - press_x))) - geometry.x);
+    seam_effective_x = null;
     try expect(server.snap_preview_target.?(&server, &result));
     server.snap_preview = result;
     const prior = calls.count(.repaint);
@@ -2487,4 +2506,133 @@ test "native lone Super tap follows normal key release and cancels on intervenin
     Fixture.send(seat, 125, false, true);
     try expect(Fixture.toggles == 2);
     popup = null;
+}
+
+var pair_fixture: bool = false;
+var half_boxes: [3]c.struct_half_placement = @splat(.{});
+var half_writes: usize = 0;
+
+export fn window_half_target(surface: *Surface, half: *c.struct_half_placement, _: bool) bool {
+    if (!pair_fixture or surface.tile == 0 or surface.tile > 2 or surface.maximized or surface.minimized) return false;
+    const id: usize = @intCast(index(surface));
+    if (id >= half_boxes.len or half_boxes[id].output_id == 0) return false;
+    half.* = half_boxes[id];
+    return true;
+}
+
+export fn window_half_resize(surface: *Surface, expected: *const c.struct_half_placement, box: c.struct_rediwm_snap, _: bool) bool {
+    const id: usize = @intCast(index(surface));
+    if (!pair_fixture or id >= half_boxes.len or !std.meta.eql(expected.*, half_boxes[id])) return false;
+    half_boxes[id].box = box;
+    half_writes += 1;
+    return true;
+}
+
+test "manual half inner edge resizes both clients and cancels safely on unmap" {
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    seat.active = true;
+    seat.inside = true;
+    locks_key = false;
+    popup = null;
+    panel = false;
+    under = 0;
+    defer under = null;
+    menu = false;
+    exclusive = null;
+    modal = null;
+    inside_target = true;
+    pair_fixture = true;
+    defer pair_fixture = false;
+    const left = c.struct_rediwm_snap{ .x = 8, .y = 8, .width = 388, .height = 560 };
+    const right = c.struct_rediwm_snap{ .x = 404, .y = 8, .width = 388, .height = 560 };
+    half_boxes = .{
+        .{ .base = left, .box = left, .tile = 1, .workspace = 1, .output_id = 17 },
+        .{ .base = right, .box = right, .tile = 2, .workspace = 1, .output_id = 17 },
+        .{},
+    };
+    half_writes = 0;
+    surfaces[0].tile = 1;
+    surfaces[1].tile = 2;
+    surfaces[1].owner = null;
+    surfaces[0].window.limits = .{ .min_width = 200, .max_width = 600 };
+    surfaces[1].window.limits = .{ .min_width = 300 };
+    resize_fixture_bounds = left;
+    defer resize_fixture_bounds = null;
+    seat.hover = &surfaces[0];
+    seat.buttons = 1;
+    seat.press_serial = 99;
+    seat.x = 395 * 256;
+    seat.y = 200 * 256;
+    seat.press_x = seat.x;
+    seat.press_y = seat.y;
+    const binding = &slots[8].resource;
+    server.begin_grab.?(&surfaces[0], binding, 99, c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT);
+    try expect(seat.grab.target == null);
+    server.begin_grab.?(&surfaces[0], binding, 99, c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT);
+    try expect(seat.grab.target == &surfaces[0] and seat.grab.peer == &surfaces[1]);
+    c.seat_motion(seat, null, 1, 595 * 256, 230 * 256);
+    try expect(half_boxes[0].box.width == 476 and half_boxes[1].box.width == 300 and half_boxes[1].box.x == 492 and half_boxes[0].box.height == 560);
+    c.seat_keyboard_events.key.?(seat, null, 2, 2, 1, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    try expect(seat.grab.target == null and std.meta.eql(half_boxes[0].box, left) and std.meta.eql(half_boxes[1].box, right));
+    c.seat_keyboard_events.key.?(seat, null, 3, 3, 1, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+
+    // Mirror the drag from the right edge of the pair; the disappearing
+    // peer is never configured after resetRole's lifetime callback.
+    resize_fixture_bounds = right;
+    seat.hover = &surfaces[1];
+    seat.buttons = 1;
+    seat.press_serial = 100;
+    seat.x = 405 * 256;
+    seat.press_x = seat.x;
+    seat.press_y = seat.y;
+    server.begin_grab.?(&surfaces[1], &slots[9].resource, 100, c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT);
+    try expect(seat.grab.target == &surfaces[1] and seat.grab.peer == &surfaces[0]);
+    c.seat_motion(seat, null, 4, 305 * 256, seat.y);
+    try expect(half_boxes[0].box.width == 288 and half_boxes[1].box.width == 488 and half_boxes[1].box.x == 304);
+    const before = half_writes;
+    server.forget_grab.?(seat, &surfaces[0]);
+    try expect(seat.grab.target == null and half_writes == before + 1 and std.meta.eql(half_boxes[1].box, right));
+
+    half_boxes[0].box = left;
+    resize_fixture_bounds = left;
+    seat.hover = &surfaces[0];
+    seat.press_serial = 101;
+    seat.press_x = seat.x;
+    seat.press_y = seat.y;
+    // Multiple matching peers must not pick an arbitrary window.
+    surfaces[2].tile = 2;
+    half_boxes[2] = half_boxes[1];
+    server.begin_grab.?(&surfaces[0], binding, 101, c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT);
+    try expect(seat.grab.target == null);
+    half_boxes[2].output_id = 18; // Different connector is never a peer.
+    server.begin_grab.?(&surfaces[0], binding, 101, c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT);
+    try expect(seat.grab.peer == &surfaces[1]);
+    c.seat_motion(seat, null, 5, seat.x - 40 * 256, seat.y);
+    c.seat_button(seat, null, 6, 6, 272, c.WL_POINTER_BUTTON_STATE_RELEASED);
+    try expect(seat.grab.target == null and half_boxes[0].box.width == 348 and half_boxes[1].box.width == 428);
+    try expect(half_boxes[1].box.x - (half_boxes[0].box.x + half_boxes[0].box.width) == 8);
+
+    // The outer frames, not the inset client rectangles, share the gap.
+    // When the right client has a 7px rim, its 300px minimum requires a
+    // 314px outer width. The left client has a different 5px rim.
+    half_boxes[0].box = left;
+    half_boxes[0].rim_depth = 5;
+    half_boxes[1].box = right;
+    half_boxes[1].rim_depth = 7;
+    resize_fixture_bounds = .{ .x = left.x + 5, .y = left.y + 5, .width = left.width - 10, .height = left.height - 10 };
+    seat.hover = &surfaces[0];
+    seat.buttons = 1;
+    seat.press_serial = 102;
+    seat.x = 395 * 256;
+    seat.press_x = seat.x;
+    seat.press_y = seat.y;
+    server.begin_grab.?(&surfaces[0], binding, 102, c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT);
+    try expect(seat.grab.peer == &surfaces[1] and std.meta.eql(seat.grab.initial, left));
+    c.seat_motion(seat, null, 7, 595 * 256, seat.y);
+    try expect(half_boxes[0].box.width == 462 and half_boxes[1].box.width == 314);
+    try expect(half_boxes[1].box.x - (half_boxes[0].box.x + half_boxes[0].box.width) == 8);
+    try expect(seat.grab.seam.side == 0); // Resistance never consumes a resize.
+    c.seat_button(seat, null, 8, 8, 272, c.WL_POINTER_BUTTON_STATE_RELEASED);
+    try expect(seat.grab.target == null and half_boxes[0].box.width == 462 and half_boxes[1].box.width == 314);
 }

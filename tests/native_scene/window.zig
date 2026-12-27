@@ -584,6 +584,93 @@ test "manual tile restore cancel supersedes stale acknowledgments and returns to
     try expect(s.window.ack.state == c.XDG_TOPLEVEL_STATE_MAXIMIZED and tree.node.x == 0 and tree.node.y == 0);
 }
 
+test "move seam holds origin snap through resistance and validates topology at actual drop" {
+    const Policy = struct {
+        var enabled = true;
+        fn snap(_: ?*anyopaque) callconv(.c) bool {
+            return enabled;
+        }
+        fn gap(_: ?*anyopaque) callconv(.c) u32 {
+            return 8;
+        }
+    };
+    var host: c.struct_desktop_host = .{ .snap_to_edges = Policy.snap, .window_gap = Policy.gap };
+    var server: c.struct_server = .{ .head_count = 2, .desktop_input = &host };
+    c.wl_list_init(&server.surfaces);
+    c.wl_list_init(&server.popups);
+    server.heads[0].box = .{ .x = -800, .width = 800, .height = 600 };
+    server.heads[0].usable = .{ .x = -800, .width = 800, .height = 552 };
+    server.heads[0].mode.identity = 11;
+    server.heads[1].index = 1;
+    server.heads[1].box = .{ .width = 640, .height = 480 };
+    server.heads[1].usable = .{ .y = 20, .width = 640, .height = 420 };
+    server.heads[1].mode.identity = 12;
+    var tree: c.struct_rediwm_tree = .{};
+    tree.node.x = -500;
+    tree.node.y = 40;
+    const image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 1, 1, null, 0).?;
+    defer _ = c.pixman_image_unref(image);
+    var buffer: c.struct_rediwm_buffer = .{ .image = image };
+    const role = h.entries[1].handle();
+    var s: c.struct_surface = .{
+        .server = &server,
+        .tree = &tree,
+        .base = role,
+        .role = role,
+        .top = h.entries[2].handle(),
+        .map_id = 1,
+        .phase = c.ACKED,
+    };
+    s.root = &s;
+    s.visual.buffer = &buffer;
+    s.visual.primary = 0; // most of the floating window is still on head 0
+    s.window.geometry = .{ .width = 900, .height = 400 };
+    c.wl_list_insert(&server.surfaces, &s.link);
+    defer c.wl_array_release(&s.serials);
+    const before = c.window_bounds(&s);
+    var lease: c.struct_move_seam_state = .{};
+    var x: f64 = undefined;
+    var y: f64 = undefined;
+    var preview: c.struct_edge_snap = .{};
+    c.window_move_seam(&s, &lease, -30, 250, &x, &y);
+    try expect(lease.side == 0 and x == -30);
+    // A crossing beyond the strip remains free.
+    c.window_move_seam(&s, &lease, 20, 250, &x, &y);
+    try expect(lease.side == 0 and x == 20 and !c.window_edge_target_move(&s, 20, 250, &lease, &preview));
+    // A fast device may skip the 2px origin zone yet cross inside the strip.
+    lease = .{};
+    c.window_move_seam(&s, &lease, -30, 250, &x, &y);
+    c.window_move_seam(&s, &lease, 3, 250, &x, &y);
+    try expect(lease.side != 0 and x == -1.0 / 256.0);
+    // Reapproach from the origin and hold across the internal seam.
+    lease = .{};
+    c.window_move_seam(&s, &lease, -30, 250, &x, &y);
+    c.window_move_seam(&s, &lease, -1, 250, &x, &y);
+    try expect(lease.side != 0 and x == -1);
+    try expect(c.window_edge_target_move(&s, -1, 250, &lease, &preview));
+    try expect(preview.output_id == 11 and preview.kind == 3 and preview.box.x == -396);
+    const first = preview;
+    c.window_move_seam(&s, &lease, 5, 250, &x, &y);
+    try expect(x == -1.0 / 256.0 and y == 250);
+    try expect(c.window_edge_target_move(&s, 5, 250, &lease, &preview) and std.meta.eql(first, preview));
+    server.capture_layout_revision += 1;
+    try expect(!c.window_edge_drop_move(&s, 5, 250, &lease, &preview, &before));
+    try expect(s.tile == 0 and s.serials.size == 0);
+    server.capture_layout_revision -= 1;
+    // Continuing beyond the strip resumes the actual pointer coordinate.
+    c.window_move_seam(&s, &lease, 13, 250, &x, &y);
+    try expect(lease.side == 0 and x == 13 and !c.window_edge_target_move(&s, 13, 250, &lease, &preview));
+    // Fresh valid preview, release while the hardware point is on neighbor.
+    lease = .{};
+    c.window_move_seam(&s, &lease, -30, 250, &x, &y);
+    c.window_move_seam(&s, &lease, -1, 250, &x, &y);
+    c.window_move_seam(&s, &lease, 7, 250, &x, &y);
+    try expect(c.window_edge_target_move(&s, 7, 250, &lease, &preview));
+    try expect(c.window_edge_drop_move(&s, 7, 250, &lease, &preview, &before));
+    try expect(s.tile == 2 and s.manual_snap_output == 11 and std.meta.eql(s.restore, before));
+    try expect(entries(&s).len == 1 and std.meta.eql(entries(&s)[0].box, preview.box));
+}
+
 test "edge drop pins the pointer output across delayed configure and preserves floating restore" {
     const Policy = struct {
         var enabled = true;
@@ -834,4 +921,92 @@ test "native XDG show_window_menu passes requesting client, seat and exact surfa
     Recorder.received = false;
     c.window_requests.show_window_menu.?(null, h.entries[1].handle(), h.entries[2].handle(), 1234, -7, 12);
     try expect(!Recorder.received);
+}
+
+test "paired half intent retains tiled flags, outer anchors, restore and settled reconfiguration" {
+    const Host = struct {
+        fn gap(_: ?*anyopaque) callconv(.c) u32 {
+            return 8;
+        }
+    };
+    var host: c.struct_desktop_host = .{ .window_gap = Host.gap };
+    var server: c.struct_server = .{ .head_count = 1, .desktop_input = &host };
+    c.wl_list_init(&server.surfaces);
+    c.wl_list_init(&server.popups);
+    server.heads[0].mode.identity = 17;
+    server.heads[0].box = .{ .width = 800, .height = 600 };
+    const image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 1, 1, null, 0).?;
+    defer _ = c.pixman_image_unref(image);
+    var trees: [2]c.struct_rediwm_tree = @splat(.{});
+    var buffers: [2]c.struct_rediwm_buffer = @splat(.{ .image = image });
+    var windows: [2]c.struct_surface = @splat(.{});
+    var halves: [2]c.struct_half_placement = @splat(.{});
+    for (&windows, &trees, &buffers, 0..) |*s, *tree, *buffer, i| {
+        s.* = .{
+            .server = &server,
+            .tree = tree,
+            .base = h.entries[1 + 2 * i].handle(),
+            .role = h.entries[1 + 2 * i].handle(),
+            .top = h.entries[2 + 2 * i].handle(),
+            .map_id = i + 1,
+            .phase = c.ACKED,
+            .tile = @intCast(i + 1),
+            .restore = .{ .x = 40, .y = 50, .width = 300, .height = 220 },
+        };
+        s.root = s;
+        s.visual.buffer = buffer;
+        c.wl_list_insert(&server.surfaces, &s.link);
+        c.window_configure(s);
+        try expect(c.window_take_configure(s, entries(s)[0].serial));
+        var update: c.struct_update = .{ .window = s.pending_window, .image = image };
+        update.window.geometry = .{ .width = update.window.ack.box.width, .height = update.window.ack.box.height };
+        c.window_apply(s, &update);
+        s.pending_window.ack = .{};
+        try expect(c.window_half_target(s, &halves[i], true));
+    }
+    defer for (&windows) |*s| c.wl_array_release(&s.serials);
+    var left = halves[0].box;
+    var right = halves[1].box;
+    left.width += 70;
+    right.x += 70;
+    right.width -= 70;
+    h.entries[4].version = c.XDG_TOPLEVEL_STATE_TILED_LEFT_SINCE_VERSION;
+    h.watch_toplevel = windows[1].top;
+    defer {
+        h.watch_toplevel = null;
+        h.entries[4] = .{};
+    }
+    try expect(c.window_half_resize(&windows[0], &halves[0], left, true));
+    try expect(c.window_half_resize(&windows[1], &halves[1], right, true));
+    try expect(entries(&windows[0])[0].tiled_edges != 0 and entries(&windows[1])[0].tiled_edges != 0);
+    try expect(entries(&windows[0])[0].state == c.XDG_TOPLEVEL_STATE_RESIZING);
+    try expect(std.mem.indexOfScalar(u32, h.toplevel_states[0..h.toplevel_state_count], c.XDG_TOPLEVEL_STATE_RESIZING) != null);
+    try expect(std.mem.indexOfScalar(u32, h.toplevel_states[0..h.toplevel_state_count], c.XDG_TOPLEVEL_STATE_TILED_RIGHT) != null);
+    // Preserve old pixels and origin until the respective client's commit.
+    try expect(std.meta.eql(c.window_bounds(&windows[1]), halves[1].box));
+    var desired: [2]c.struct_rediwm_snap = .{ left, right };
+    for (&windows, &halves, &desired) |*s, *half, *box| {
+        half.box = box.*;
+        try expect(c.window_half_resize(s, half, box.*, false));
+        try expect(c.window_take_configure(s, entries(s)[1].serial));
+        var update: c.struct_update = .{ .window = s.pending_window, .image = image };
+        update.window.geometry = .{ .width = box.width, .height = box.height };
+        c.window_apply(s, &update);
+        s.pending_window.ack = .{};
+        try expect(std.meta.eql(c.window_bounds(s), box.*));
+        try expect(c.window_half_target(s, half, true));
+        update.window.ack = .{}; // A normal redraw after the acknowledged resize.
+        c.window_apply(s, &update);
+        try expect(c.window_half_target(s, half, true));
+        c.window_configure(s);
+        try expect(std.meta.eql(entries(s)[0].box, box.*) and s.restore.width == 300);
+    }
+    try expect(right.x - (left.x + left.width) == 8);
+    // Output geometry changing invalidates the old grab's placement token.
+    // A one-pixel change can leave one default half unchanged. The whole
+    // output-area fingerprint must still retire BOTH custom intentions.
+    server.heads[0].box.width += 1;
+    try expect(!c.window_half_resize(&windows[0], &halves[0], left, false));
+    c.window_configure(&windows[0]);
+    try expect(windows[0].manual_half.output_id == 0);
 }

@@ -29,6 +29,21 @@ struct window_rim {
   float relief_depth, light_angle, relief_dark[4], relief_light[4];
   float glow_reach, glow_radius, glow_depth, glow_color[4];
 };
+
+/* Geometry snapshots for a move-only logical seam lease. Pointer coordinates
+ * remain untouched. side 0 means unarmed. */
+struct move_seam_output {
+  uint64_t id, revision;
+  uint32_t density;
+  struct rediwm_snap box, usable;
+};
+struct move_seam_state {
+  struct move_seam_output origin, neighbor;
+  double previous_x, previous_y;
+  uint32_t side;
+  bool has_previous;
+};
+
 struct window_configure {
   struct window_rim rim;
   uint32_t serial, edges, state, tiled_edges, restore_drag;
@@ -43,6 +58,15 @@ struct window_restore_drag {
   uint64_t output_id, original_snap_output;
   struct rediwm_snap original_restore, initial;
   double fraction_x, offset_y, pointer_x, pointer_y;
+};
+
+/* Manual half intent is scoped to its exact connector, usable area,
+ * configured gap and workspace. */
+struct half_placement {
+  struct rediwm_snap area, base, box;
+  uint64_t output_id;
+  uint32_t tile, workspace, gap;
+  int32_t rim_depth; /* box and base are outer geometry; configure is client geometry */
 };
 
 struct window_state {
@@ -80,8 +104,13 @@ void window_geometry(struct wl_client *client, struct wl_resource *resource,
 void window_apply(struct surface *surface, struct update *update);
 struct rediwm_snap window_bounds(struct surface *surface);
 void window_resize(struct surface *surface, struct rediwm_snap box, uint32_t edges, bool active);
+bool window_half_target(struct surface *, struct half_placement *, bool settled);
+bool window_half_resize(struct surface *, const struct half_placement *, struct rediwm_snap, bool active);
 bool window_edge_target(struct surface *, double x, double y, struct edge_snap *);
 bool window_edge_drop(struct surface *, double x, double y, const struct edge_snap *, const struct rediwm_snap *floating_origin);
+void window_move_seam(struct surface *, struct move_seam_state *, double, double, double *, double *);
+bool window_edge_target_move(struct surface *, double, double, const struct move_seam_state *, struct edge_snap *);
+bool window_edge_drop_move(struct surface *, double, double, const struct move_seam_state *, const struct edge_snap *, const struct rediwm_snap *);
 bool window_drag_restore_can(struct surface *);
 bool window_drag_restore_start(struct surface *, double press_x, double press_y, double x, double y);
 void window_drag_restore_update(struct surface *, double x, double y);

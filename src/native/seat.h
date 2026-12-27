@@ -11,10 +11,13 @@
 enum { INPUT_HISTORY = 32 };
 enum serial_use { INPUT_ACTION, PRIMARY_SELECTION };
 struct grab {
-  struct surface *target;
+  struct surface *target, *peer;
   struct rediwm_snap initial, requested;
+  struct half_placement half, peer_half;
+  struct rediwm_snap peer_initial;
   uint32_t edges;
-  bool restore_mode, restore_started, interactive, moved;
+  bool restore_mode, restore_started, interactive, moved, pair_sent;
+  struct move_seam_state seam;
 };
 
 enum { NATIVE_SWITCHER_MAX_WINDOWS = 128 };
