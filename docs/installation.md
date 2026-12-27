@@ -63,16 +63,18 @@ and provides `rediwm`.
 
 ## Uninstall a manual curl installation
 
-Run the **current** installer as your usual login user from another desktop
-or a text console. Close RediWM first. If you enabled `rediwm-dm`, stop
-and disable it from a text console and select your replacement display
-manager before continuing. The uninstaller does not change that selection.
-
-Review the exact plan without sudo:
+Run the **current** installer as your usual login user. Review the exact
+plan without sudo, even while RediWM is running:
 
 ```sh
 curl -fsSL https://rediwm.redios.org/install.sh | sh -s -- --uninstall --dry-run
 ```
+
+Before applying the plan, close RediWM and use another desktop or a text
+console. If you enabled `rediwm-dm`, stop and disable it from a text
+console and select your replacement display manager. The uninstaller
+does not change that selection. The dry run warns if apply would refuse
+because RediWM or its display manager is active or enabled.
 
 Then run `--uninstall` without `--dry-run` to confirm on the terminal.
 Use `--uninstall --yes` only if you have reviewed the plan and intend to

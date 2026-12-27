@@ -533,7 +533,13 @@ def main():
     if os.geteuid() == 0:
         fail("run uninstall as the login user, not sudo or root")
     code, mode = sys.argv[1:]
-    inactive()
+    if mode == "dry-run":
+        try:
+            inactive()
+        except RuntimeError as error:
+            print("Apply would refuse: " + str(error), file=sys.stderr)
+    else:
+        inactive()
     owned = owners()
     if owned(ANCHOR):
         fail("the /usr/local compositor is package-owned; use that package manager instead")

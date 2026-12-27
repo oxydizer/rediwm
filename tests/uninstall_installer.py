@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Uninstall tests: no writes outside temporary roots, no sudo or network."""
 import importlib.util
+import contextlib
+import io
 import os
 from pathlib import Path
 import re
@@ -181,6 +183,30 @@ class Uninstall(unittest.TestCase):
                  subprocess.CompletedProcess([], 0, stdout="enabled\n", stderr="")]):
             with self.assertRaisesRegex(RuntimeError, "stop/disable"):
                 un.inactive()
+
+    def test_active_desktop_dry_run_reports_without_applying(self):
+        # Execute the production Python entry point with the real plan and
+        # report functions, backed by temporary files and mocked discovery.
+        plan = un.plan
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with mock.patch.object(un.os, "geteuid", return_value=1000), \
+             mock.patch.object(un, "plan", side_effect=lambda root, entries, owned: plan(self.root, entries, owned, UID)), \
+             mock.patch.object(un, "owners", return_value=lambda _: False), \
+             mock.patch.object(un, "read_cache", return_value=self.entries), \
+             mock.patch.object(un, "inactive", side_effect=RuntimeError("rediwm-dm is active")), \
+             mock.patch.object(un.subprocess, "run", side_effect=AssertionError("must not invoke sudo")), \
+             mock.patch.object(un, "apply", side_effect=AssertionError("must not apply")), \
+             mock.patch.object(un.sys, "argv", ["-c", "code", "dry-run"]), \
+             contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            un.main()
+            un.sys.argv[-1] = "yes"
+            with self.assertRaisesRegex(RuntimeError, "active"):
+                un.main()
+        self.assertIn("Remove: " + un.ANCHOR, stdout.getvalue())
+        self.assertIn("Dry run: nothing removed or backed up.", stdout.getvalue())
+        self.assertIn("Apply would refuse: rediwm-dm is active", stderr.getvalue())
+        self.assertTrue(self.anchor.exists())
+        self.assertFalse(list(self.backup.iterdir()))
 
     def test_real_cached_installer_staging(self):
         if UID == 0:
