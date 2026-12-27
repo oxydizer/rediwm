@@ -53,9 +53,12 @@ pub fn start(self: *Host) !void {
         .test_click = if (@import("native_options").test_input and kms and @import("native_test_motion.zig").fixture(self)) @import("native_test_motion.zig").click else null,
         .test_button = if (@import("native_options").test_input and kms and @import("native_test_motion.zig").fixture(self)) @import("native_test_motion.zig").button else null,
         .test_button_close = if (@import("native_options").test_input and kms and @import("native_test_motion.zig").fixture(self)) @import("native_test_motion.zig").buttonClose else null,
+        .test_settings_panel = if (@import("native_options").test_input and kms and @import("native_test_motion.zig").fixture(self) and installed()) @import("native_ipc.zig").settingsPanel else null,
         .locked = locked,
         .allowed = allowed,
         .query = @import("native_ipc.zig").query,
+        .reload_config = reload.reloadForClient,
+        .config_loaded = reload.configLoaded,
         .state = state,
         .action = action,
         .spawn = spawn,
@@ -111,13 +114,26 @@ fn allowed(context: *anyopaque, caller: SandboxCaller) bool {
 /// The Settings app at `page`. It keeps one window and raises it itself.
 pub fn open(context: *anyopaque, page: @import("taskbar/native_settings.zig").Page) void {
     const self = from(context);
-    const app = if (self.app) |*value| value else return;
-    if (locked(self)) return;
+    if (self.app == null or locked(self)) return;
     // An open window is raised here and only gets the page: no new one will
     // appear to end the launch feedback.
     const id = "rediwm-settings";
-    const token = if (native.desktop_activate_app(self.server, id, id.len)) 0 else app.beginLaunch();
-    if (!app.worker.launchShortcut(.settings, @tagName(page), token) and token != 0) app.endLaunch();
+    const raised = native.desktop_activate_app(self.server, id, id.len);
+    requestExternal(self, std.meta.stringToEnum(settings.Page, @tagName(page)).?, raised) catch {};
+}
+
+/// Shared external launch (the worker resolves the installed executable).
+/// A null page keeps the page in an already open instance. The worker copies
+/// the command before the incoming IPC arena is retired.
+pub fn requestExternal(self: *Host, page: ?settings.Page, raised: bool) !void {
+    const app = if (self.app) |*value| value else return error.Unavailable;
+    if (locked(self)) return error.SessionLocked;
+    if (raised and page == null) return;
+    const token = if (raised) 0 else app.beginLaunch();
+    if (!app.worker.launchShortcut(.settings, if (page) |value| @tagName(value) else "", token)) {
+        if (token != 0) app.endLaunch();
+        return error.Unavailable;
+    }
 }
 
 /// Installed beside this binary, as every other app of the shell.

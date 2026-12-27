@@ -485,6 +485,16 @@ export fn desktop_panel_motion(server: *Server, x: f64, y: f64, inside: bool) bo
     return hit;
 }
 
+// Classify only the actual retained scene leaf. This does not ask the
+// shell to update layout, set hover, or schedule a repaint.
+export fn desktop_scene_hit_kind(server: *const Server, view: *const View) c.enum_desktop_scene_hit_kind {
+    const shell = of(server) orelse return c.DESKTOP_HIT_OTHER;
+    if (view == &shell.view) return c.DESKTOP_HIT_BACKGROUND;
+    if (view == &shell.panel) return c.DESKTOP_HIT_PANEL;
+    if (view == &shell.menu) return c.DESKTOP_HIT_MENU;
+    return c.DESKTOP_HIT_OTHER;
+}
+
 // Select a visible window beneath the trusted picker, not beneath unrelated
 // panels, layers or windows. Return only a stable map token and logical bounds.
 export fn desktop_capture_window_at(server: *Server, head: u32, revision: u64, x: c_int, y: c_int, out: *c.struct_desktop_capture_window) bool {

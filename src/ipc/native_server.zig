@@ -33,6 +33,11 @@ pub const Port = struct {
     test_click: ?*const fn (*anyopaque, u64, u32) anyerror!protocol.Response = null,
     test_button: ?*const fn (*anyopaque, u64, @FieldType(protocol.Action, "pointer_button")) anyerror!protocol.Response = null,
     test_button_close: ?*const fn (*anyopaque, u64) void = null,
+    reload_config: ?*const fn (*anyopaque, Caller) anyerror!void = null,
+    config_loaded: ?*const fn (*anyopaque, u64) protocol.ConfigLoadedEvent = null,
+    // The Settings window uses the real desktop launch/close path. Only a
+    // private simulated test host installs this action adapter.
+    test_settings_panel: ?*const fn (*anyopaque, protocol.Action) anyerror!void = null,
     locked: *const fn (*anyopaque) bool,
     /// `[[sandbox_allow]]` grants this sandboxed caller the ipc group.
     allowed: *const fn (*anyopaque, socket.SandboxCaller) bool,
@@ -154,6 +159,34 @@ fn tell(self: *Server) void {
     }
 }
 
+/// The config lane reports its result after applying or rejecting the read.
+pub fn configLoaded(self: *Server) void {
+    const read = self.port.config_loaded orelse return;
+    self.seq += 1;
+    if (self.port.locked(self.port.context)) return;
+    const event: protocol.Event = .{ .config_loaded = read(self.port.context, self.seq) };
+    var i = self.clients.items.len;
+    while (i > 0) {
+        i -= 1;
+        const client = self.clients.items[i];
+        if (!client.config_subscribed or client.closing) continue;
+        if (client.sandbox) |peer| if (!self.port.allowed(self.port.context, peer)) {
+            client.destroy();
+            continue;
+        };
+        protocol.stringifyEvent(event, client.writer()) catch {
+            client.destroy();
+            continue;
+        };
+        if (client.output.items.len > max_backlog) {
+            client.destroy();
+            continue;
+        }
+        client.snapshot = true;
+        client.interest();
+    }
+}
+
 /// The answer to an action that returned null.
 pub fn reply(self: *Server, caller: Caller, result: anyerror!void) void {
     const client = self.find(caller.client) orelse return;
@@ -246,16 +279,25 @@ pub const Client = struct {
     input: std.ArrayList(u8) = .empty,
     output: std.ArrayList(u8) = .empty,
     subscribed: bool = false,
+    config_subscribed: bool = false,
     snapshot: bool = false,
     revoked: bool = false,
     closing: bool = false,
     waits: [16]?*Wait = @splat(null),
     wait_epoch: ?u64 = null,
     wait_layout: ?u64 = null,
+    hit_epoch: ?u64 = null,
+    hit_layout: ?u64 = null,
 
     fn validReply(self: *Client) bool {
-        const expected = self.wait_epoch orelse return true;
         const port = &self.server.port;
+        if (self.hit_epoch) |hit_epoch| {
+            const observer = port.observer orelse return false;
+            const layout = observer.frame_layout orelse return false;
+            if (port.locked(port.context) or (observer.epoch(port.context) catch return false) != hit_epoch or
+                (layout(port.context) catch return false) != self.hit_layout.?) return false;
+        }
+        const expected = self.wait_epoch orelse return true;
         const observer = port.observer orelse return false;
         if (port.locked(port.context) or (observer.epoch(port.context) catch return false) != expected) return false;
         if (self.wait_layout) |layout| {
@@ -336,6 +378,8 @@ pub const Client = struct {
             self.snapshot = false;
             self.wait_epoch = null;
             self.wait_layout = null;
+            self.hit_epoch = null;
+            self.hit_layout = null;
         }
     }
 
@@ -377,23 +421,83 @@ pub const Client = struct {
         const port = &self.server.port;
         if (port.locked(port.context)) return error.SessionLocked;
         switch (request) {
-            .version, .windows, .focused_window, .outputs, .workspaces, .get_state, .get_shell_state, .get_window_debug => {
+            .version, .windows, .focused_window, .outputs, .workspaces, .get_state, .get_shell_state, .get_window_debug, .get_config_status => {
                 if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) return error.PermissionDenied;
                 const response = try port.query(port.context, arena, request);
                 self.snapshot = true;
+                return response;
+            },
+            .hit_test => {
+                // Inspection of arbitrary screen points is private, just
+                // like the simulated input and capture observers.
+                const observer = port.observer orelse return error.Unsupported;
+                if (self.sandbox != null) return error.PermissionDenied;
+                const epoch = try observer.epoch(port.context);
+                const layout = try (observer.frame_layout orelse return error.Unsupported)(port.context);
+                if (!self.validReply()) {
+                    self.revoked = true;
+                    return error.Unavailable;
+                }
+                const response = try port.query(port.context, arena, request);
+                self.snapshot = true;
+                self.hit_epoch = epoch;
+                self.hit_layout = layout;
                 return response;
             },
             .get_settings_state => return .{ .ok = .{ .settings_state = try port.state(port.context, arena) } },
             .event_stream_filtered => |filter| {
                 const events = filter.events orelse return error.Unsupported;
                 if (events.len == 0) return error.Unsupported;
-                for (events) |name| if (!std.mem.eql(u8, name, "settings_changed")) return error.Unsupported;
-                self.subscribed = true;
+                if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) return error.PermissionDenied;
+                var settings_events = false;
+                var config_events = false;
+                for (events) |name| {
+                    if (std.mem.eql(u8, name, "settings_changed")) settings_events = true else if (std.mem.eql(u8, name, "config_loaded")) config_events = true else return error.Unsupported;
+                }
+                // Classic streams which ask for config_loaded start with
+                // a snapshot and the current config outcome, in that order.
+                // Retain the existing Settings-only transport unchanged.
+                if (config_events) {
+                    const read = port.config_loaded orelse return error.Unsupported;
+                    const response = try port.query(port.context, arena, .get_state);
+                    if (response != .ok or response.ok != .state) return error.Unavailable;
+                    const state = response.ok.state;
+                    // Serialize the initial bundle before queueing it, so an
+                    // allocation failure cannot splice a partial snapshot
+                    // between the request acknowledgement and an error.
+                    var bundle: std.ArrayList(u8) = .empty;
+                    const bundle_writer: protocol.BufferWriter = .{ .list = &bundle, .allocator = arena };
+                    try protocol.stringifyResponseWithId(id, .{ .ok = .handled }, bundle_writer);
+                    try protocol.stringifyEvent(.{ .state_snapshot = .{
+                        .seq = state.seq,
+                        .session_id = state.session_id,
+                        .windows = state.windows,
+                        .outputs = state.outputs,
+                        .workspaces = state.workspaces,
+                        .focused_window_id = state.focused_window_id,
+                        .camera = state.camera,
+                        .shell = state.shell,
+                    } }, bundle_writer);
+                    try protocol.stringifyEvent(.{ .config_loaded = read(port.context, self.server.seq) }, bundle_writer);
+                    if (bundle.items.len > max_backlog -| self.output.items.len) return error.SlowReader;
+                    try self.output.appendSlice(a, bundle.items);
+                    self.snapshot = true;
+                }
+                self.subscribed = settings_events;
+                self.config_subscribed = config_events;
+                if (config_events) return null;
             },
             .action => |action| switch (action) {
                 .wait_for => |params| return Wait.begin(self, id, params),
                 .wait_for_frame => |params| return Wait.beginFrame(self, id, params),
-                .move_cursor, .move_cursor_relative, .focus_window => {
+                .open_control_center, .close_panel => {
+                    // Only the external Settings window is implemented here.
+                    if (action == .close_panel and !std.mem.eql(u8, action.close_panel.panel, "control_center")) return error.Unsupported;
+                    const panel = port.test_settings_panel orelse return error.Unsupported;
+                    if (self.sandbox != null) return error.PermissionDenied;
+                    try panel(port.context, action);
+                },
+                .move_cursor, .move_cursor_relative, .focus_window, .close_window => {
                     const move = port.test_motion orelse return error.Unsupported;
                     if (self.sandbox != null) return error.PermissionDenied;
                     return try move(port.context, self.id, arena, action);
@@ -418,6 +522,12 @@ pub const Client = struct {
                     const key = port.test_key orelse return error.Unsupported;
                     if (self.sandbox != null) return error.PermissionDenied;
                     return try key(port.context, self.id, args);
+                },
+                .reload_config => {
+                    if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) return error.PermissionDenied;
+                    const reload = port.reload_config orelse return error.Unsupported;
+                    try reload(port.context, .{ .client = self.id, .request = id });
+                    return null;
                 },
                 .settings_action => |change| {
                     const done = port.action(port.context, .{ .client = self.id, .request = id }, change) catch |err| {
@@ -738,6 +848,7 @@ const Wait = struct {
         var condition = params.condition;
         const layout: ?u64 = switch (condition) {
             .window_mapped, .window_closed, .window_focused, .window_geometry_settled => null,
+            .control_center_opened, .control_center_closed => if (server.port.test_settings_panel != null) null else return error.Unsupported,
             .wallpaper_presented => blk: {
                 const generation = observer.frame_layout orelse return error.Unsupported;
                 _ = try generation(server.port.context);
@@ -1137,7 +1248,7 @@ test "native read IPC motion is absent by default and authorization precedes dis
         }
         fn motion(context: *anyopaque, _: u64, _: std.mem.Allocator, action: protocol.Action) !protocol.Response {
             const self: *@This() = @ptrCast(@alignCast(context));
-            if (action != .move_cursor and action != .move_cursor_relative and action != .focus_window) return error.Unsupported;
+            if (action != .move_cursor and action != .move_cursor_relative and action != .focus_window and action != .close_window) return error.Unsupported;
             self.calls += 1;
             return .{ .ok = .handled };
         }
@@ -1159,6 +1270,8 @@ test "native read IPC motion is absent by default and authorization precedes dis
     try t.expectError(error.Unsupported, client.answer(t.allocator, null, request));
     const focus: protocol.Request = .{ .action = .{ .focus_window = .{ .id = 10 } } };
     try t.expectError(error.Unsupported, client.answer(t.allocator, null, focus));
+    const close: protocol.Request = .{ .action = .{ .close_window = .{ .id = 10 } } };
+    try t.expectError(error.Unsupported, client.answer(t.allocator, null, close));
     const click_request: protocol.Request = .{ .action = .{ .click = .{} } };
     try t.expectError(error.Unsupported, client.answer(t.allocator, null, click_request));
     const button_request: protocol.Request = .{ .action = .{ .pointer_button = .{ .button = 0x110, .pressed = true } } };
@@ -1169,12 +1282,14 @@ test "native read IPC motion is absent by default and authorization precedes dis
     client.sandbox = .{};
     try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, request));
     try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, focus));
+    try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, close));
     try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, click_request));
     try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, button_request));
     client.sandbox = null;
     fixture.locked = true;
     try t.expectError(error.SessionLocked, client.answer(t.allocator, null, request));
     try t.expectError(error.SessionLocked, client.answer(t.allocator, null, focus));
+    try t.expectError(error.SessionLocked, client.answer(t.allocator, null, close));
     try t.expectError(error.SessionLocked, client.answer(t.allocator, null, click_request));
     try t.expectError(error.SessionLocked, client.answer(t.allocator, null, button_request));
     fixture.locked = false;
@@ -1182,9 +1297,10 @@ test "native read IPC motion is absent by default and authorization precedes dis
     try t.expect((try client.answer(t.allocator, null, request)).?.ok == .handled);
     try t.expect((try client.answer(t.allocator, null, .{ .action = .{ .move_cursor_relative = .{ .dx = 2, .dy = -2 } } })).?.ok == .handled);
     try t.expect((try client.answer(t.allocator, null, focus)).?.ok == .handled);
+    try t.expect((try client.answer(t.allocator, null, close)).?.ok == .handled);
     try t.expect((try client.answer(t.allocator, null, click_request)).?.ok == .handled);
     try t.expect((try client.answer(t.allocator, null, button_request)).?.ok == .handled);
-    try t.expect(fixture.calls == 5);
+    try t.expect(fixture.calls == 6);
     try t.expectError(error.Unsupported, client.answer(t.allocator, null, .{ .action = .{ .key = .{ .keycode = 1, .pressed = true } } }));
 }
 
@@ -1237,6 +1353,68 @@ test "native read IPC private key authority uses caller identity and revokes bef
     first.closePrivateActions();
     try t.expectEqual(@as(?u64, null), fixture.lease.owner);
     try t.expect((try second.answer(t.allocator, null, press)).?.ok == .handled);
+}
+
+test "native read IPC private hit query denies default, sandbox, lock and stale queued layout" {
+    const t = std.testing;
+    const Fixture = struct {
+        locked: bool = false,
+        enabled: bool = true,
+        generation: u64 = 1,
+        calls: usize = 0,
+        fn from(context: *anyopaque) *@This() {
+            return @ptrCast(@alignCast(context));
+        }
+        fn lock(context: *anyopaque) bool {
+            return from(context).locked;
+        }
+        fn readEpoch(context: *anyopaque) !u64 {
+            if (!from(context).enabled) return error.AutomationDisabled;
+            return 1;
+        }
+        fn layout(context: *anyopaque) !u64 {
+            return from(context).generation;
+        }
+        fn matches(_: *anyopaque, _: protocol.WaitCondition) bool {
+            return false;
+        }
+        fn query(context: *anyopaque, _: std.mem.Allocator, req: protocol.Request) !protocol.Response {
+            try t.expect(req == .hit_test);
+            from(context).calls += 1;
+            return .{ .ok = .{ .hit_test = .{ .target_type = "desktop", .local_x = 0, .local_y = 0, .layout_x = 0, .layout_y = 0 } } };
+        }
+    };
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const mem = arena.allocator();
+    var fixture: Fixture = .{};
+    var server: Server = undefined;
+    server.port.context = &fixture;
+    server.port.locked = Fixture.lock;
+    server.port.query = Fixture.query;
+    server.port.observer = null;
+    var client: Client = .{ .id = 1, .server = &server, .fd = -1, .source = undefined, .sandbox = null };
+    defer client.output.deinit(a);
+    const request: protocol.Request = .{ .hit_test = .{ .x = 0, .y = 0 } };
+    try t.expectError(error.Unsupported, client.answer(mem, null, request));
+    server.port.observer = .{ .epoch = Fixture.readEpoch, .frame_layout = Fixture.layout, .matches = Fixture.matches };
+    client.sandbox = .{};
+    try t.expectError(error.PermissionDenied, client.answer(mem, null, request));
+    client.sandbox = null;
+    fixture.enabled = false;
+    try t.expectError(error.AutomationDisabled, client.answer(mem, null, request));
+    fixture.enabled = true;
+    fixture.locked = true;
+    try t.expectError(error.SessionLocked, client.answer(mem, null, request));
+    fixture.locked = false;
+    try t.expectEqual(@as(usize, 0), fixture.calls);
+    try client.handle(mem, "{\"version\":1,\"command\":\"hit_test\",\"params\":{\"x\":0,\"y\":0}}");
+    try t.expect(std.mem.indexOf(u8, client.output.items, "HitTest") != null);
+    fixture.generation += 1;
+    try t.expectError(error.Closed, client.flush());
+    try t.expectError(error.Unavailable, client.answer(mem, null, request));
+    try t.expect(client.revoked);
+    try t.expectEqual(@as(usize, 1), fixture.calls);
 }
 
 test "native read IPC screenshot replies fence the captured epoch and layout" {
@@ -1312,4 +1490,109 @@ test "native read IPC screenshot replies fence the captured epoch and layout" {
     fixture.locked = true;
     server.replyCapture(caller, 1, 3, image);
     try t.expect(std.mem.indexOf(u8, client.output.items, "SessionLocked") != null);
+}
+
+test "native read IPC reload config is asynchronous and uses the caller" {
+    const t = std.testing;
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const Fixture = struct {
+        locked: bool = false,
+        caller: ?Caller = null,
+        fn from(context: *anyopaque) *@This() {
+            return @ptrCast(@alignCast(context));
+        }
+        fn lockedFn(context: *anyopaque) bool {
+            return from(context).locked;
+        }
+        fn allowed(_: *anyopaque, _: socket.SandboxCaller) bool {
+            return false;
+        }
+        fn reload(context: *anyopaque, caller: Caller) !void {
+            from(context).caller = caller;
+        }
+    };
+    var fixture: Fixture = .{};
+    var server: Server = undefined;
+    server.port = .{
+        .context = &fixture,
+        .locked = Fixture.lockedFn,
+        .allowed = Fixture.allowed,
+        .query = undefined,
+        .state = undefined,
+        .action = undefined,
+        .spawn = undefined,
+        .open_menu = undefined,
+        .gone = undefined,
+        .reload_config = Fixture.reload,
+    };
+    var client: Client = .{ .id = 12, .fd = -1, .source = undefined, .sandbox = null, .server = &server };
+    defer client.output.deinit(a);
+    const command = "{\"version\":1,\"id\":\"reload\",\"command\":\"reload_config\"}";
+    try client.handle(arena.allocator(), command);
+    try t.expectEqual(@as(usize, 0), client.output.items.len);
+    try t.expectEqual(@as(u64, 12), fixture.caller.?.client);
+    try t.expectEqualStrings("reload", fixture.caller.?.request.?.string);
+    fixture.caller = null;
+    fixture.locked = true;
+    try client.handle(arena.allocator(), command);
+    try t.expectEqualStrings("{\"id\":\"reload\",\"Err\":\"SessionLocked\"}\n", client.output.items);
+    try t.expect(fixture.caller == null);
+    fixture.locked = false;
+    client.sandbox = .{};
+    client.output.clearRetainingCapacity();
+    try client.handle(arena.allocator(), command);
+    try t.expectEqualStrings("{\"id\":\"reload\",\"Err\":\"PermissionDenied\"}\n", client.output.items);
+    try t.expect(fixture.caller == null);
+}
+
+test "native read IPC Settings actions require a private adapter before dispatch" {
+    const t = std.testing;
+    const Fixture = struct {
+        locked: bool = false,
+        open: usize = 0,
+        close: usize = 0,
+
+        fn lock(context: *anyopaque) bool {
+            return (@as(*@This(), @ptrCast(@alignCast(context)))).locked;
+        }
+        fn panel(context: *anyopaque, action: protocol.Action) !void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            switch (action) {
+                .open_control_center => |args| {
+                    try t.expectEqual(@as(?protocol.SettingsPage, .input), args.page);
+                    self.open += 1;
+                },
+                .close_panel => |args| {
+                    try t.expectEqualStrings("control_center", args.panel);
+                    self.close += 1;
+                },
+                else => return error.Unsupported,
+            }
+        }
+    };
+    var fixture: Fixture = .{};
+    var server: Server = undefined;
+    server.port.context = &fixture;
+    server.port.locked = Fixture.lock;
+    server.port.test_settings_panel = null;
+    var client: Client = .{ .id = 1, .server = &server, .source = undefined, .fd = -1, .sandbox = null };
+    const open: protocol.Request = .{ .action = .{ .open_control_center = .{ .page = .input } } };
+    const close: protocol.Request = .{ .action = .{ .close_panel = .{ .panel = "control_center" } } };
+    try t.expectError(error.Unsupported, client.answer(t.allocator, null, open));
+    try t.expectError(error.Unsupported, client.answer(t.allocator, null, close));
+    server.port.test_settings_panel = Fixture.panel;
+    client.sandbox = .{};
+    try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, open));
+    try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, close));
+    client.sandbox = null;
+    fixture.locked = true;
+    try t.expectError(error.SessionLocked, client.answer(t.allocator, null, open));
+    try t.expectError(error.SessionLocked, client.answer(t.allocator, null, close));
+    fixture.locked = false;
+    try t.expectError(error.Unsupported, client.answer(t.allocator, null, .{ .action = .{ .close_panel = .{ .panel = "start_menu" } } }));
+    try t.expect(fixture.open == 0 and fixture.close == 0);
+    try t.expect((try client.answer(t.allocator, null, open)).?.ok == .handled);
+    try t.expect((try client.answer(t.allocator, null, close)).?.ok == .handled);
+    try t.expect(fixture.open == 1 and fixture.close == 1);
 }

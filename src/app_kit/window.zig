@@ -110,7 +110,7 @@ const a = std.heap.c_allocator;
 // A window with no server-side decorations must draw its own titlebar so it
 // stays usable (movable, closable) on compositors that don't implement
 // zxdg-decoration, e.g. GNOME/Mutter.
-const CSD_TITLEBAR_H: i32 = 32;
+pub const CSD_TITLEBAR_H: i32 = 32;
 
 const DecorationMode = enum { unknown, client_side, server_side };
 

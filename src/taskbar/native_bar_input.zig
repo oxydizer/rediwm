@@ -18,6 +18,38 @@ const source_id = Bar.source_id;
 const transfer_id = Bar.transfer_id;
 const workspace_id = Bar.workspace_id;
 
+/// Pure lookup using the same retained layout as pointer motion.
+pub fn targetAt(self: *const Bar, x: f64, y: f64) u64 {
+    return if (self.box.contains(x, y)) targetInside(self, x, y) else 0;
+}
+
+fn targetInside(self: *const Bar, x: f64, y: f64) u64 {
+    const local_x = x - @as(f64, @floatFromInt(self.box.x));
+    const local_y = y - @as(f64, @floatFromInt(self.box.y));
+    var id: u64 = 0;
+    for (self.chips.items) |chip| {
+        if (chip.box.contains(local_x, local_y)) {
+            id = chip.id;
+            break;
+        }
+    }
+    if (self.start_box.width > 0 and start_button.hitTest(local_x, local_y - @as(f64, @floatFromInt(self.start_box.y)), self.start_box.height, self.start_box.x, self.start_box.width)) id = start_id;
+    if (self.capture_box.contains(local_x, local_y)) id = capture_id;
+    if (self.capture_folder_box.contains(local_x, local_y)) id = capture_folder_id;
+    if (self.capture_dismiss_box.contains(local_x, local_y)) id = capture_dismiss_id;
+    if (self.notice_box.contains(local_x, local_y)) id = notice_id;
+    if (self.transfer_box.contains(local_x, local_y)) id = transfer_id;
+    if (self.workspace_box.contains(local_x, local_y)) id = workspace_id;
+    if (self.power_box.contains(local_x, local_y)) id = power_id;
+    if (self.clock_box.contains(local_x, local_y)) id = clock_id;
+    if (self.volume_box.contains(local_x, local_y)) id = volume_id;
+    if (self.battery_box.contains(local_x, local_y)) id = battery_id;
+    if (self.wifi_box.contains(local_x, local_y)) id = wifi_id;
+    if (self.wired_box.contains(local_x, local_y)) id = wired_id;
+    if (self.source_box.contains(local_x, local_y)) id = source_id;
+    return id;
+}
+
 pub fn motion(self: *Bar, server: *anyopaque, x: f64, y: f64, inside: bool, changed: *bool) bool {
     const menu = self.activeMenu();
     if (menu == .window_menu and self.window_menu.xdg) {
@@ -32,29 +64,7 @@ pub fn motion(self: *Bar, server: *anyopaque, x: f64, y: f64, inside: bool, chan
         return inside;
     }
     const hit = inside and self.box.contains(x, y);
-    const local_x = x - @as(f64, @floatFromInt(self.box.x));
-    const local_y = y - @as(f64, @floatFromInt(self.box.y));
-    var id: u64 = 0;
-    if (hit) for (self.chips.items) |chip| {
-        if (chip.box.contains(local_x, local_y)) {
-            id = chip.id;
-            break;
-        }
-    };
-    if (hit and self.start_box.width > 0 and start_button.hitTest(local_x, local_y - @as(f64, @floatFromInt(self.start_box.y)), self.start_box.height, self.start_box.x, self.start_box.width)) id = start_id;
-    if (hit and self.capture_box.contains(local_x, local_y)) id = capture_id;
-    if (hit and self.capture_folder_box.contains(local_x, local_y)) id = capture_folder_id;
-    if (hit and self.capture_dismiss_box.contains(local_x, local_y)) id = capture_dismiss_id;
-    if (hit and self.notice_box.contains(local_x, local_y)) id = notice_id;
-    if (hit and self.transfer_box.contains(local_x, local_y)) id = transfer_id;
-    if (hit and self.workspace_box.contains(local_x, local_y)) id = workspace_id;
-    if (hit and self.power_box.contains(local_x, local_y)) id = power_id;
-    if (hit and self.clock_box.contains(local_x, local_y)) id = clock_id;
-    if (hit and self.volume_box.contains(local_x, local_y)) id = volume_id;
-    if (hit and self.battery_box.contains(local_x, local_y)) id = battery_id;
-    if (hit and self.wifi_box.contains(local_x, local_y)) id = wifi_id;
-    if (hit and self.wired_box.contains(local_x, local_y)) id = wired_id;
-    if (hit and self.source_box.contains(local_x, local_y)) id = source_id;
+    const id = if (hit) targetInside(self, x, y) else 0;
     const tray_changed = self.tray.motion(x, y, self.box, inside and (menu == .none or menu == .tray));
     const notices_changed = self.notices.motion(x, y, inside and menu.allowsNotices());
     const menu_changed = switch (menu) {
