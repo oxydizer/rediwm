@@ -12,8 +12,9 @@
 //! Every real-time path needs the runtime limit and the `SIGXCPU` guard
 //! first (`platform.scheduling`); without them it is skipped. RTKit applies
 //! `SCHED_RESET_ON_FORK` itself and keeps its own limits and canary watchdog.
-//! Failure is never fatal and nothing is configurable. One startup line
-//! reports the effective policy, priority, nice, mechanism and the fallback
+//! Failure is never fatal. A startup compatibility check or explicit opt-out
+//! can suppress both real-time paths without suppressing the nice fallback.
+//! One startup line reports the effective policy, priority, nice, mechanism and the fallback
 //! reasons; a guard demotion is reported once.
 //!
 //! The requests run on the compositor thread from the event loop, so the
@@ -35,6 +36,10 @@ pub const rtkit_service = "org.freedesktop.RealtimeKit1";
 const rtkit_path = "/org/freedesktop/RealtimeKit1";
 const properties = "org.freedesktop.DBus.Properties";
 const call_timeout_ms = 5000;
+const compatibility_timeout_ms = 1000;
+const systemd_service = "org.freedesktop.systemd1";
+const systemd_path = "/org/freedesktop/systemd1";
+const ananicy_unit = "ananicy-cpp.service";
 
 pub const Mechanism = enum { none, rtkit, direct };
 
@@ -42,6 +47,9 @@ pub const Reason = enum {
     unsupported_platform,
     greeter,
     runtime_guard_unavailable,
+    ananicy_realtime_conflict,
+    ananicy_status_unknown,
+    realtime_disabled,
     rtkit_unreachable,
     rtkit_limits_unusable,
     rtkit_priority_above_maximum,
@@ -59,6 +67,9 @@ pub const Reason = enum {
             .unsupported_platform => "not supported on this platform",
             .greeter => "greeter",
             .runtime_guard_unavailable => "real-time guard unavailable",
+            .ananicy_realtime_conflict => "ananicy-cpp not stopped; effective cgroup realtime workaround not known safe (RR requests suppressed)",
+            .ananicy_status_unknown => "cannot establish ananicy-cpp unit inactive (RR requests suppressed)",
+            .realtime_disabled => "REDIWM_DISABLE_REALTIME=1 (RR requests suppressed)",
             .rtkit_unreachable => "RTKit unreachable",
             .rtkit_limits_unusable => "RTKit limits unusable",
             .rtkit_priority_above_maximum => "minimum SCHED_RR priority above RTKit maximum",
@@ -128,6 +139,7 @@ pub const Action = union(enum) {
 pub const Sequencer = struct {
     ops: Ops = .{},
     guard: bool = false,
+    allow_realtime: bool = true,
     rtkit: ?Limits = null,
     mechanism: Mechanism = .none,
     /// An unanswered real-time request may still be applied: the runtime
@@ -143,6 +155,13 @@ pub const Sequencer = struct {
         }
     }
 
+    /// Startup policy must be known before either real-time request.
+    pub fn suppressRealtime(self: *Sequencer, reason: Reason) void {
+        if (!self.allow_realtime) return;
+        self.allow_realtime = false;
+        self.note(reason);
+    }
+
     pub fn fallbacks(self: *const Sequencer) []const Reason {
         return self.reasons[0..self.reason_count];
     }
@@ -155,6 +174,7 @@ pub const Sequencer = struct {
 
     pub fn rtkitLimits(self: *Sequencer, limits: Limits) Action {
         self.rtkit = limits;
+        if (!self.allow_realtime) return self.highPriority();
         if (!self.guard) {
             self.note(.runtime_guard_unavailable);
             return self.highPriority();
@@ -211,6 +231,7 @@ pub const Sequencer = struct {
     }
 
     fn direct(self: *Sequencer) Action {
+        if (!self.allow_realtime) return self.highPriority();
         if (!self.guard) {
             if (std.mem.indexOfScalar(Reason, self.fallbacks(), .runtime_guard_unavailable) == null)
                 self.note(.runtime_guard_unavailable);
@@ -335,6 +356,9 @@ pub const Elevation = struct {
             self.finish();
             return self;
         }
+        if (environ.getPosix("REDIWM_DISABLE_REALTIME")) |value| {
+            if (std.mem.eql(u8, value, "1")) self.sequencer.suppressRealtime(.realtime_disabled);
+        }
         // Before any request. A guard kept by an in-place restart is reused.
         if (sched.installRuntimeGuard()) |fd| {
             self.guard_fd = fd;
@@ -425,6 +449,66 @@ pub const Elevation = struct {
         if (self.closing or self.finished) return;
         const reply = result catch return self.run(self.sequencer.rtkitUnavailable(.rtkit_unreachable));
         if (reply.kind != .method_return) return self.run(self.sequencer.rtkitUnavailable(.rtkit_unreachable));
+        if (!self.sequencer.allow_realtime) return self.readRtkitLimits(conn);
+        // GetUnit does not load or start an absent unit. Never ask the
+        // third-party daemon to act, and never use a disk config as evidence
+        // of the daemon's *running* configuration (it can have been edited
+        // or selected through ANANICY_CPP_CONF).
+        var body: wire.Writer = .{ .allocator = self.allocator };
+        defer body.deinit();
+        body.string(ananicy_unit) catch return self.compatibilityUnknown(conn);
+        _ = conn.callWithFlags(systemd_service, systemd_path, systemd_service ++ ".Manager", "GetUnit", "s", &body, self, onAnanicyUnit, compatibility_timeout_ms, wire.flag_no_auto_start) catch
+            return self.compatibilityUnknown(conn);
+    }
+
+    fn compatibilityUnknown(self: *Elevation, conn: *dbus.Connection) void {
+        self.sequencer.suppressRealtime(.ananicy_status_unknown);
+        self.readRtkitLimits(conn);
+    }
+
+    fn onAnanicyUnit(owner: ?*anyopaque, conn: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
+        const self: *Elevation = @ptrCast(@alignCast(owner.?));
+        if (self.closing or self.finished) return;
+        const reply = result catch return self.compatibilityUnknown(conn);
+        if (reply.kind == .error_reply) {
+            if (reply.headers.error_name) |name| {
+                if (std.mem.eql(u8, name, systemd_service ++ ".NoSuchUnit") or
+                    std.mem.eql(u8, name, "org.freedesktop.DBus.Error.ServiceUnknown") or
+                    std.mem.eql(u8, name, "org.freedesktop.DBus.Error.NameHasNoOwner"))
+                    return self.readRtkitLimits(conn);
+            }
+            return self.compatibilityUnknown(conn);
+        }
+        if (reply.kind != .method_return or !std.mem.eql(u8, reply.headers.signature, "o"))
+            return self.compatibilityUnknown(conn);
+        var reader = reply.body;
+        const path = reader.objectPath() catch return self.compatibilityUnknown(conn);
+        var body: wire.Writer = .{ .allocator = self.allocator };
+        defer body.deinit();
+        body.string(systemd_service ++ ".Unit") catch return self.compatibilityUnknown(conn);
+        body.string("ActiveState") catch return self.compatibilityUnknown(conn);
+        _ = conn.callWithFlags(systemd_service, path, properties, "Get", "ss", &body, self, onAnanicyState, compatibility_timeout_ms, wire.flag_no_auto_start) catch
+            return self.compatibilityUnknown(conn);
+    }
+
+    fn onAnanicyState(owner: ?*anyopaque, conn: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
+        const self: *Elevation = @ptrCast(@alignCast(owner.?));
+        if (self.closing or self.finished) return;
+        const reply = result catch return self.compatibilityUnknown(conn);
+        if (reply.kind != .method_return or !std.mem.eql(u8, reply.headers.signature, "v"))
+            return self.compatibilityUnknown(conn);
+        var body = reply.body;
+        const sig = body.variant() catch return self.compatibilityUnknown(conn);
+        if (!std.mem.eql(u8, sig, "s")) return self.compatibilityUnknown(conn);
+        const state = body.string() catch return self.compatibilityUnknown(conn);
+        // Everything except a proven stopped/failed unit is potentially
+        // running: this includes activation and shutdown transitions.
+        if (!std.mem.eql(u8, state, "inactive") and !std.mem.eql(u8, state, "failed"))
+            self.sequencer.suppressRealtime(.ananicy_realtime_conflict);
+        self.readRtkitLimits(conn);
+    }
+
+    fn readRtkitLimits(self: *Elevation, conn: *dbus.Connection) void {
         // Properties.Get one at a time is what every RTKit version answers
         // (Mutter's fallback for daemons without GetAll).
         for ([_][]const u8{ "RTTimeUSecMax", "MaxRealtimePriority", "MinNiceLevel" }) |name| {
