@@ -1522,6 +1522,7 @@ test "native read IPC reload config is asynchronous and uses the caller" {
         .state = undefined,
         .action = undefined,
         .spawn = undefined,
+        .open_menu = undefined,
         .gone = undefined,
         .reload_config = Fixture.reload,
     };
