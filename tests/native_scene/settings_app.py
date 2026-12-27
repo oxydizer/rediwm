@@ -1175,6 +1175,8 @@ def check_nonsense(clint, server):
 
 
 def check_lock(clint, launch, env, locker):
+    settings_id = next(window["id"] for window in clint.ipc.get_windows()
+                       if window["app_id"] == "rediwm-settings")
     if MOTION_IPC:
         clint.ipc.key(KEY_ALT, True)
     if WINDOW_WAITS:
@@ -1189,6 +1191,8 @@ def check_lock(clint, launch, env, locker):
                     {"command": "get_shell_state"}, {"command": "get_config_status"}, {"command": "reload_config"},
                     {"command": "open_control_center", "params": {"page": "input"}},
                     {"command": "close_panel", "params": {"panel": "control_center"}},
+                    {"command": "close_window", "params": {"id": settings_id}},
+                    {"command": "close_window"},
                     {"command": "move_cursor", "params": {"x": 0, "y": 0}},
                     {"command": "screenshot", "params": {}},
                     {"command": "key", "params": {"keycode": KEY_ALT, "pressed": True}},
@@ -1201,6 +1205,7 @@ def check_lock(clint, launch, env, locker):
     process.stdin.flush()
     clint.next_change()
     assert clint.output("NATIVE-1")["scale"] == 1
+    assert settings_id in {window["id"] for window in clint.ipc.get_windows()}, "close under lock removed Settings"
     if MOTION_IPC:
         stale = clint.ipc.send_raw(json.dumps({"version": 1, "id": 42, "command": "key",
             "params": {"keycode": KEY_ALT, "pressed": False}}))

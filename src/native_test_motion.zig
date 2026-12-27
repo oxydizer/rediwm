@@ -33,6 +33,17 @@ pub fn dispatch(context: *anyopaque, caller: u64, allocator: std.mem.Allocator, 
     _ = try @import("native_ipc.zig").epoch(host);
     const scene: *Server = @ptrCast(@alignCast(host.server));
     const seat = scene.seat orelse return error.Unavailable;
+    if (action == .close_window) {
+        const id = action.close_window.id;
+        const target = @import("native_window.zig").closeTarget(scene, id) catch |err| return switch (err) {
+            error.UnknownWindow => .{ .err = try std.fmt.allocPrint(allocator, "UnknownWindow: {d}", .{id.?}) },
+            else => err,
+        };
+        // A close request is not an unmap: the client may ask for
+        // confirmation, ignore the request, or terminate later.
+        c.window_close(target);
+        return .{ .ok = .handled };
+    }
     if (action == .focus_window) {
         const id = action.focus_window.id;
         return switch (c.seat_focus_window_id(seat, id)) {
