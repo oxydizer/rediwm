@@ -83,3 +83,56 @@ test "radial previews fit the full top edge and crop only below it" {
     // bottom is transparent rather than a repeated final row or vertical stretch.
     try testing.expect(layout.previewHeight(front, 10) < depth);
 }
+
+test "circular frame shares the exact sector written by Classic at page and rotation boundaries" {
+    const t = std.testing;
+    const tau = 2 * std.math.pi;
+    // Compare the actual previous placement formula at ordinary, fractional
+    // and wrapped sample angles with the new shared frame authority.
+    for ([_]f64{ 0, 0.33, 0.99, 1 }) |appear| {
+        for ([_]f64{ -0.02, 0, 0.31, tau - 0.02 }) |rotation| {
+            for ([_]f64{ 0, 0.5, 1.75, 2.99 }) |depth| {
+                const frame = layout.Frame.init(640, 19, 1, 9, rotation, 0.7, appear);
+                for (8..16) |group| {
+                    const expected = layout.makeSector(640, @as(f64, @floatFromInt(group % 8)) * tau / 8 - rotation, layout.span(8), depth, if (group == 9) 0.7 else 0, std.math.clamp((appear - 0.15) / 0.85, 0, 1));
+                    try t.expectEqual(expected, frame.place(group, depth).?.sector);
+                }
+                try t.expect(frame.place(7, depth) == null);
+                try t.expect(frame.place(16, depth) == null);
+                try t.expect(frame.place(9, 3) == null);
+            }
+        }
+    }
+    const last = layout.Frame.init(640, 19, 2, 18, 0, 1, 1);
+    try t.expectEqual(@as(usize, 3), last.slots);
+    try t.expect(last.place(19, 0) == null);
+    try t.expect(layout.Frame.init(640, 19, std.math.maxInt(usize), 18, 0, 1, 1).place(18, 0) == null);
+}
+
+test "circular paint hit preserves the frontmost visible sector and rejects hidden stack/page" {
+    const t = std.testing;
+    const frame = layout.Frame.init(640, 10, 1, 8, 0, 1, 1);
+    const front = frame.place(8, 0).?.sector;
+    const behind = frame.place(8, 1).?.sector;
+    const center_x = @as(f64, @floatFromInt(front.x)) + front.arc.center[0];
+    const center_y = @as(f64, @floatFromInt(front.y)) + front.arc.center[1];
+    const shared_radius = (behind.arc.radii[0] + front.arc.radii[1]) / 2;
+    const x = center_x + front.arc.axis[0] * shared_radius;
+    const y = center_y + front.arc.axis[1] * shared_radius;
+    try t.expect(layout.contains(front, x, y));
+    try t.expect(layout.contains(behind, x, y));
+    var hit: layout.Hit = .{};
+    hit.consider(frame, 8, 1, 12, x, y);
+    hit.consider(frame, 8, 0, 8, x, y);
+    hit.consider(frame, 8, 0, 99, x, y); // tie preserves first MRU card
+    hit.consider(frame, 0, 0, 77, x, y); // not on the current page
+    hit.consider(frame, 8, 3, 66, x, y); // hidden fourth card
+    try t.expectEqual(@as(?usize, 8), hit.index);
+
+    // The hub and the gutter belong to neither card.
+    try t.expect(!layout.contains(front, center_x, center_y));
+    var miss: layout.Hit = .{};
+    miss.consider(frame, 8, 0, 8, center_x, center_y);
+    miss.consider(frame, 9, 0, 9, center_x, center_y);
+    try t.expectEqual(@as(?usize, null), miss.index);
+}
