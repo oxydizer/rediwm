@@ -39,7 +39,7 @@ pub fn active(shape: Shape) bool {
 // source warp on every renderer; never silently paint the bounding rectangle.
 pub fn supported(clip: [*c]const c.struct_rediwm_clip) bool {
     if (clip == null or clip.*.sector.radii[1] == 0) return true;
-    return c.rediwm_sector_valid(&clip.*.sector) and clip.*.poly_count == 0 and
+    return c.rediwm_sector_validate(&clip.*.sector) and clip.*.poly_count == 0 and
         clip.*.sector_texture_height == 0 and clip.*.border == 0 and clip.*.glow_radius == 0;
 }
 
