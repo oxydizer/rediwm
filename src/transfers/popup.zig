@@ -32,6 +32,7 @@ const Client = @import("client.zig").Client;
 const rows = @import("popup_rows.zig");
 const glyphs = @import("glyphs.zig");
 const center_view = @import("../notifications/center_view.zig");
+const countdown = @import("../notifications/countdown.zig");
 pub const Mode = enum { transfers, notifications };
 
 const contract = @import("panel_contract.zig");
@@ -61,6 +62,8 @@ pub const Popup = struct {
     output: *Output,
     mode: Mode = .transfers,
     center: center_view.State = .{},
+    countdown_running: bool = false,
+    countdown_painted_ms: i64 = 0,
     buffer_node: *sn.Buffer,
     node_data: scene.SceneData = undefined,
     glass_effect: ?*glass.Effect = null,
@@ -169,13 +172,16 @@ pub const Popup = struct {
 
     pub fn tick(self: *Popup, now: i64) bool {
         const deck_changed = if (self.mode == .notifications) self.center.step(now, self.output.server.notifications) else false;
-        if (deck_changed or self.hover_paint.pending or self.foreground.active != popup_foreground.Surface.wanted(self.output.server)) self.refresh();
+        const ring_due = self.mode == .notifications and self.countdown_running and self.output.server.locker == null and
+            (!countdown.enabled() or countdown.due(now, self.countdown_painted_ms));
+        if (deck_changed or ring_due or self.hover_paint.pending or self.foreground.active != popup_foreground.Surface.wanted(self.output.server)) self.refresh();
         _ = self.slide.sampleChanged(now, anim.quantum_alpha);
         popup_style.configureGlass(&self.glass_effect, self.output.server.glass_engine, self.buffer_node, self.factor, popup_style.surfaceFor(self.output.server, self.projector.on()));
         // The trigger can move after opening (taskbar relayout): the beam follows.
         if (self.trigger()) |trigger_box| self.projector.retrigger(trigger_box);
         const moving = self.place(now);
-        return moving or (self.mode == .notifications and self.center.animating());
+        const ring_running = self.mode == .notifications and self.countdown_running and countdown.enabled() and self.output.server.locker == null;
+        return moving or ring_running or (self.mode == .notifications and self.center.animating());
     }
 
     /// The model changed: drop state that names jobs that are gone.
@@ -423,6 +429,7 @@ pub const Popup = struct {
         self.hover = null;
         self.focus = null;
         self.focus_id = 0;
+        self.countdown_running = false;
         self.center.revision = previous_revision;
     }
 
@@ -484,6 +491,8 @@ pub const Popup = struct {
         if (frame) |*ink| ink.bind(&renderer);
         self.hit_count = 0;
         self.glow_count = 0;
+        self.countdown_running = false;
+        self.countdown_painted_ms = anim.nowMs();
         if (model) |m| {
             self.paintHeader(&renderer, m.summary());
             if (has_live) rows.paintTotal(&renderer, m);

@@ -55,11 +55,14 @@ pub const Content = struct {
     }
 };
 
+const countdown_mod = @import("countdown.zig");
+
 const Tree = struct {
     arena: std.heap.ArenaAllocator,
     root: Widget,
     age: *Widget,
     icon: *Widget,
+    close: *Widget,
 };
 
 pub const Toast = struct {
@@ -75,6 +78,7 @@ pub const Toast = struct {
     expire_at_ms: ?i64,
     paused: bool = false,
     hovered: bool = false,
+    hover_pause_ms: ?i64 = null,
 
     icon_entry: ?icon_service_mod.Entry = null,
     icon_pending: bool = false,
@@ -93,6 +97,9 @@ pub const Toast = struct {
     age_minute: i64 = -1,
     age_widget: ?*Widget = null,
     icon_widget: *Widget = undefined,
+    close_widget: ?*Widget = null,
+    countdown_painted: bool = false,
+    countdown_painted_ms: i64 = 0,
     height: f32 = 0,
 
     closing: bool = false,
@@ -190,6 +197,7 @@ pub const Toast = struct {
         toast.expire_timeout_ms = expire_timeout_ms;
         toast.created_at_ms = now_ms;
         toast.expire_at_ms = @import("policy.zig").actionExpiry(urgency, expire_timeout_ms, transient, content.actions, now_ms);
+        toast.hover_pause_ms = if (toast.paused) now_ms else null;
     }
 
     pub const expiry = @import("policy.zig").expiry;
@@ -219,6 +227,7 @@ pub const Toast = struct {
         toast.age_widget = next.age;
         toast.age_minute = -1;
         toast.icon_widget = next.icon;
+        toast.close_widget = next.close;
         toast.dirty = true;
     }
 
@@ -341,7 +350,7 @@ pub const Toast = struct {
             .width = .{ .fixed = width },
             .children = root_children,
         };
-        return .{ .arena = arena, .root = root, .age = &header[1], .icon = &tile_children[0] };
+        return .{ .arena = arena, .root = root, .age = &header[1], .icon = &tile_children[0], .close = &header[2] };
     }
 
     /// Room for the longest age, so a passing minute does not move the header.
@@ -388,7 +397,20 @@ pub const Toast = struct {
         return std.math.clamp(toast.slide.value(now_ms), 0, 1);
     }
 
-    pub fn paintContent(toast: *Toast, scale: f32, allocator: std.mem.Allocator) void {
+    pub fn countdown(toast: *const Toast, now_ms: i64) ?countdown_mod.Sample {
+        if (toast.closing) return null;
+        return countdown_mod.sample(toast.expire_at_ms, @import("policy.zig").expiryDuration(toast.expire_timeout_ms), now_ms, if (toast.paused) (toast.hover_pause_ms orelse now_ms) else null);
+    }
+
+    pub fn updateCountdown(toast: *Toast, now_ms: i64) bool {
+        const current = toast.countdown(now_ms);
+        const eligible = countdown_mod.enabled() and current != null;
+        const running = eligible and current.?.running;
+        if (eligible != toast.countdown_painted or (running and countdown_mod.due(now_ms, toast.countdown_painted_ms))) toast.dirty = true;
+        return running;
+    }
+
+    pub fn paintContent(toast: *Toast, scale: f32, allocator: std.mem.Allocator, now_ms: i64) void {
         const pw: i32 = @intFromFloat(@round(toast.width));
         const ph: i32 = @intFromFloat(@round(toast.height));
         if (pw <= 0 or ph <= 0) return;
@@ -402,6 +424,11 @@ pub const Toast = struct {
         palette.window_dim = palette.notification_dim orelse palette.window_dim;
         renderer.palette = palette;
         toast.background.paint(allocator, &toast.root, &renderer);
+        toast.countdown_painted = false;
+        toast.countdown_painted_ms = now_ms;
+        if (toast.close_widget) |box| if (toast.countdown(now_ms)) |current| {
+            toast.countdown_painted = countdown_mod.paint(&renderer, .{ .x = box.computed_x, .y = box.computed_y, .w = box.computed_width, .h = box.computed_height }, current);
+        };
 
         toast.buffer_node.setBuffer(&buf.base);
         toast.buffer_node.setDestSize(pw, ph);
@@ -433,10 +460,13 @@ pub const Toast = struct {
     pub fn setHovered(toast: *Toast, hovered: bool, now_ms: i64) void {
         if (toast.hovered == hovered) return;
         toast.hovered = hovered;
+        if (toast.expire_at_ms != null) toast.dirty = true;
         if (hovered) {
             toast.paused = true;
+            toast.hover_pause_ms = now_ms;
         } else {
             toast.paused = false;
+            toast.hover_pause_ms = null;
             // Reset expire timeout when unhovering
             if (toast.expire_timeout_ms > 0 and toast.urgency != 2) {
                 toast.expire_at_ms = now_ms + toast.expire_timeout_ms;
@@ -541,4 +571,35 @@ test "a toast body wraps with and without spaces and marks what it cuts" {
     try std.testing.expectEqual(max_body_lines, lines.len);
     try std.testing.expect(std.mem.endsWith(u8, lines[max_body_lines - 1], "…"));
     try std.testing.expectEqualStrings(chinese, (try bodyLines(arena.allocator(), chinese, 10_000))[0]);
+}
+
+test "classic countdown freezes on hover and uses the actual unhover deadline policy" {
+    var toast: Toast = undefined;
+    toast.closing = false;
+    toast.hovered = false;
+    toast.paused = false;
+    toast.hover_pause_ms = null;
+    toast.dirty = false;
+    toast.urgency = 1;
+    toast.expire_timeout_ms = 4000;
+    toast.expire_at_ms = 5000;
+    try std.testing.expectEqual(@as(f64, 0.5), toast.countdown(3000).?.fraction);
+    toast.setHovered(true, 3000);
+    const frozen = toast.countdown(9000).?;
+    try std.testing.expectEqual(@as(f64, 0.5), frozen.fraction);
+    try std.testing.expect(!frozen.running);
+    toast.setHovered(false, 9000);
+    try std.testing.expectEqual(@as(?i64, 13000), toast.expire_at_ms);
+    try std.testing.expectEqual(@as(f64, 1), toast.countdown(9000).?.fraction);
+    // A default finite timeout is not reset on unhover, matching the
+    // pre-existing lifetime policy rather than inventing a new deadline.
+    toast.expire_timeout_ms = -1;
+    toast.expire_at_ms = 14000;
+    toast.setHovered(true, 11000);
+    try std.testing.expectApproxEqAbs(@as(f64, 0.6), toast.countdown(15000).?.fraction, 0.0001);
+    toast.setHovered(false, 15000);
+    try std.testing.expectEqual(@as(?i64, 14000), toast.expire_at_ms);
+    try std.testing.expect(toast.countdown(15000) == null);
+    toast.expire_at_ms = null;
+    try std.testing.expect(toast.countdown(15000) == null);
 }
