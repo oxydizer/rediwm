@@ -38,15 +38,23 @@ pub fn login(self: anytype, arena: std.mem.Allocator, _: types.Context) ![]const
         break :blk try value_reader.boolean();
     };
     const desktop = try sessionString(self, arena, path, .desktop);
-    const desktop_ok = std.ascii.eqlIgnoreCase(desktop, "rediwm") or std.ascii.eqlIgnoreCase(desktop, "rediwm-release-safe");
     if (uid != std.posix.system.getuid() or
         !std.mem.eql(u8, try sessionString(self, arena, path, .kind), "wayland") or
         !std.mem.eql(u8, try sessionString(self, arena, path, .class), "user") or
-        !desktop_ok or remote)
+        !ourDesktop(desktop) or remote)
     {
         return error.NotLocalWaylandLogin;
     }
     return sessionString(self, arena, path, .id);
+}
+
+/// The login entries RediWM is installed with. A display manager registers the
+/// session under the file name of the entry.
+fn ourDesktop(name: []const u8) bool {
+    for ([_][]const u8{ "rediwm", "rediwm-release-safe", "rediwm-clint-experimental" }) |ours| {
+        if (std.ascii.eqlIgnoreCase(name, ours)) return true;
+    }
+    return false;
 }
 
 /// Another live graphical login of this uid shares the user bus.
