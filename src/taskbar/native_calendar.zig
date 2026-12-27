@@ -4,6 +4,7 @@ const c = @import("c");
 const gfx = @import("c_gfx");
 const ui = @import("ui");
 const view = @import("../calendar_view.zig");
+const surface_geometry = @import("../shell_surface_geometry.zig");
 const controls = @import("../calendar_controls.zig");
 const WorldClocks = @import("../calendar_world_clocks.zig");
 const Position = @import("config").types.TaskbarPosition;
@@ -79,9 +80,10 @@ pub fn layout(self: *Popup, work: Box, anchor: Box, position: Position) void {
     const room_w: f32 = @floatFromInt(@max(1, work.width - 24));
     const room_h: f32 = @floatFromInt(@max(1, work.height - 24));
     self.geometry = view.Geometry.measure(self.year, self.month, self.prefs, self.world_clocks.len, room_h, 0);
-    self.factor = @min(1, @min(room_w / 368, room_h / self.geometry.body_height));
-    const w: i32 = @max(1, @as(i32, @intFromFloat(@round(368 * self.factor))));
-    const h: i32 = @max(1, @as(i32, @intFromFloat(@round(self.geometry.body_height * self.factor))));
+    const fit = surface_geometry.LogicalFit.measure(room_w, room_h, 368, self.geometry.body_height);
+    self.factor = fit.factor;
+    const w = @max(1, fit.width);
+    const h = @max(1, fit.height);
     const ax = anchor.x + @divTrunc(anchor.width, 2);
     const ay = anchor.y + @divTrunc(anchor.height, 2);
     const x = switch (position) {
@@ -144,9 +146,13 @@ pub fn paint(self: *Popup, ptr: [*c]u32) bool {
     if (!self.open or self.box.width <= 0 or self.box.height <= 0) return false;
     const locale = view.timeLocale(std.heap.c_allocator, self.prefs.formats) orelse return false;
     defer c.freelocale(locale);
-    const pixels = ptr[0..@intCast(self.box.width * self.box.height)];
+    // This host still paints the logical raster. A physical menu route is
+    // a separate change; do not silently alter its current density here.
+    const raster = surface_geometry.Raster.atDensity(self.box.width, self.box.height, 1) orelse return false;
+    const frame = surface_geometry.SurfaceFrame.init(raster, self.factor) orelse return false;
+    const pixels = ptr[0 .. frame.pixelCount() orelse return false];
     @memset(pixels, 0);
-    var renderer = ui.paint.Renderer.init(pixels, self.box.width, self.box.height, self.factor);
+    var renderer = ui.paint.Renderer.init(pixels, raster.width, raster.height, frame.paintScale());
     var tokens = ui.theme.shellPalette();
     renderer.palette = tokens;
     const fill = tokens.popup_bg orelse [4]f32{ tokens.window_bg[0], tokens.window_bg[1], tokens.window_bg[2], tokens.calendar_opacity };

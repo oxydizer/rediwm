@@ -23,6 +23,7 @@ const Taskbar = @import("Taskbar.zig");
 const slide_distance: f32 = 20;
 const WorldClocks = @import("calendar_world_clocks.zig");
 const view = @import("calendar_view.zig");
+const surface_geometry = @import("shell_surface_geometry.zig");
 const localNow = view.localNow;
 const timeLocale = view.timeLocale;
 pub const daysInMonth = view.daysInMonth;
@@ -187,9 +188,10 @@ pub const Calendar = struct {
         const geometry = view.Geometry.measure(self.year, self.month, prefs, self.world_clocks.len, @floatFromInt(available_h), tail);
         const body_height = geometry.body_height;
         const full_height = body_height + tail;
-        self.factor = @min(1, @min(@as(f32, @floatFromInt(@max(1, box.width - 24))) / 368, @as(f32, @floatFromInt(available_h)) / full_height));
-        const width: i32 = @intFromFloat(@round(368 * self.factor));
-        const height: i32 = @intFromFloat(@round(full_height * self.factor));
+        const fit = surface_geometry.LogicalFit.measure(@floatFromInt(@max(1, box.width - 24)), @floatFromInt(available_h), 368, full_height);
+        self.factor = fit.factor;
+        const width = fit.width;
+        const height = fit.height;
         // Centered over the clock wherever the taskbar puts it, kept on the
         // output; the pointer aims at the clock. Without one (hidden clock, no
         // taskbar) it keeps to the right edge.
@@ -206,7 +208,9 @@ pub const Calendar = struct {
         const scale = self.output.wlr_output.scale;
         const buf = PanelBuffer.create(@max(1, width), @max(1, height), scale) catch return;
         defer buf.base.drop();
-        var renderer: paint.Renderer = .{ .pixels = buf.pixels, .width = buf.width, .height = buf.height, .scale = scale * self.factor };
+        const raster = surface_geometry.Raster.atDensity(buf.width, buf.height, scale) orelse return;
+        const surface_frame = surface_geometry.SurfaceFrame.init(raster, self.factor) orelse return;
+        var renderer: paint.Renderer = .{ .pixels = buf.pixels, .width = raster.width, .height = raster.height, .scale = surface_frame.paintScale() };
         var cutouts: @import("ui").paint.ProjectionCutouts = .{};
         if (self.projector.on()) renderer.projection_cutouts = &cutouts;
         var tokens = theme.shellPalette();
