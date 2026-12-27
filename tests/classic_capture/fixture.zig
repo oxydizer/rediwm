@@ -18,6 +18,69 @@ var negative_device: ?*wlr.InputDevice = null;
 var negative_owner: ?*Owner = null;
 var refused_edges: usize = 0;
 
+pub const Cause = enum { lock, deactivate, focus };
+var observed: ?Cause = null;
+
+// The same synchronous loss watcher as device loss and private pipe EOF.
+// Never authorize a new prompt on resume or a later focus change.
+pub fn lifecycle(server: *Server, cause: Cause) void {
+    const owner = negative_owner orelse return;
+    if (owner.fence != &server.prompt_capture) return;
+    if (observed != null) return;
+    owner.observer.cancel();
+    owner.checkWiped() catch return fail(@src());
+    observed = cause;
+}
+
+const FocusPeer = struct {
+    listener: wl.Listener(*wlr.Surface) = .init(created),
+    surface: ?*wlr.Surface = null,
+
+    fn created(listener: *wl.Listener(*wlr.Surface), surface: *wlr.Surface) void {
+        const self: *FocusPeer = @fieldParentPtr("listener", listener);
+        if (self.surface != null) return fail(@src());
+        self.surface = surface;
+    }
+
+    fn takeFocus(server: *Server, owner: *Owner) !void {
+        const sockets = try pair();
+        defer _ = c.close(sockets[1]);
+        const client = wl.Client.create(server.wl_server, sockets[0]) orelse return error.NoClient;
+        var peer: FocusPeer = .{};
+        server.compositor.events.new_surface.add(&peer.listener);
+        defer peer.listener.link.remove();
+        try send(sockets[1], &.{ 1, (12 << 16) | 1, 2 });
+        try bind(sockets[1], client, server.compositor.global, "wl_compositor", 3);
+        try send(sockets[1], &.{ 3, 12 << 16, 4 }); // create_surface, no buffer or role
+        try server.wl_server.getEventLoop().dispatch(0);
+        const surface = peer.surface orelse return error.NoSurface;
+        const seat = server.input.seat;
+        try check(@src(), seat.keyboard_state.focused_surface == null and observed == null and
+            owner.modal.phase == .visible and owner.modal.password.len == 4);
+        seat.keyboardEnter(surface, &.{}, null);
+        try check(@src(), seat.keyboard_state.focused_surface == surface and observed == .focus);
+        try owner.checkWiped();
+        seat.keyboardClearFocus();
+    }
+};
+
+fn exerciseLoss(server: *Server, owner: *Owner, cause: Cause) !void {
+    const power = server.power orelse return error.NoPowerManager;
+    const link = &power.link;
+    try check(@src(), link.closing and link.conn == null and server.session == null and
+        observed == null and owner.modal.phase == .visible and owner.modal.password.len == 4);
+    switch (cause) {
+        .lock => try check(@src(), !link.lock(link.context) and server.locker == null),
+        .deactivate => {
+            const sleep = link.sleep orelse return error.NoSleepCallback;
+            sleep(link.context, true);
+        },
+        .focus => try FocusPeer.takeFocus(server, owner),
+    }
+    try check(@src(), observed == cause and link.conn == null and owner.observer.loss == null);
+    try owner.checkWiped();
+}
+
 // A lifetime token only. This device never sends keys or grants authority.
 var bound_device: ?*wlr.InputDevice = null;
 var unrelated_device: ?*wlr.InputDevice = null;
@@ -395,7 +458,10 @@ pub fn run(server: *Server) !void {
     defer negative_owner = null;
     negative_device = &keyboard.wlr_kbd.base;
     defer negative_device = null;
+    const requested = server.environ.getPosix("REDIWM_PRIVATE_LIFECYCLE");
+    const cause: ?Cause = if (requested) |name| std.meta.stringToEnum(Cause, name) orelse return error.UnknownLoss else null;
     const seat_loss = server.environ.getPosix("REDIWM_PRIVATE_SEAT_LOSS") != null;
+    if (seat_loss and cause != null) return error.MixedCases;
     var token: ?*Synthetic = null;
     defer {
         bound_device = null;
@@ -459,6 +525,11 @@ pub fn run(server: *Server) !void {
             owner.observer.status == .retired and owner.observer.generation != claim.ticket.manager_generation);
         if (owner.enter(claim)) |_| return error.ReplayAfterRemoval else |err| if (err != error.Revoked) return err;
         try probe(server);
+    } else if (cause) |expected| {
+        try exerciseLoss(server, &owner, expected);
+        try check(@src(), owner.observer.status == .retired and owner.observer.generation != claim.ticket.manager_generation);
+        if (owner.enter(claim)) |_| return error.ReplayAfterLoss else |err| if (err != error.Revoked) return err;
+        try probe(server);
     } else try owner.disconnect();
     try owner.checkWiped();
     try rejectPair(keyboard, &owner);
@@ -494,6 +565,7 @@ pub fn run(server: *Server) !void {
     negative_device = null;
     try check(@src(), bound_device == null and unrelated_device == null and !failed);
     try check(@src(), refused_edges == 6 and server.prompt_capture.blocked);
+    if (cause) |expected| std.debug.print("CLASSIC_LIFECYCLE_OK cause={s} revoked=true replay=0 drained=true\n", .{@tagName(expected)});
     if (seat_loss) std.debug.print("CLASSIC_DEVICE_LOSS_OK unrelated=1 revoked=1 replay=0 drained=true\n", .{});
     std.debug.print("CLASSIC_SEAT_OK empty=2 synthetic_rejected=6 revoked=true drained=true\n", .{});
     // Only these two verified, already clean tiles may reach the encoder.

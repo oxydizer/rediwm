@@ -47,6 +47,20 @@ line = '    const keyboard: *Keyboard = @fieldParentPtr("destroy", listener);'
 replace("keyboard/process.zig", line,
         line + '\n    if (keyboard.synthetic) @import("../classic_fixture.zig").fixtureKeyboardDestroyed(keyboard.device);')
 
+# Only the isolated compositor. Retain the real lock request callback
+# and stop at the boundary before account lookup or PAM.
+replace("session/power.zig", "        mgr.ensureConnected();", "        mgr.link.closing = true;")
+replace("session/lock.zig",
+        '        _ = create(server, .builtin) catch |err| std.log.err("Cannot lock: {}", .{err});',
+        '        @import("../classic_fixture.zig").lifecycle(server, .lock);')
+line = "pub fn deactivateSession(server: *Server) void {"
+replace("server/session.zig", line,
+        line + '\n    @import("../classic_fixture.zig").lifecycle(server, .deactivate);')
+line = '    const self: *Self = @fieldParentPtr("keyboard_focus", listener);'
+replace("input/shortcuts_inhibit.zig", line, line + """
+    if (event.new_surface != null and event.seat == self.input.seat)
+        @import("../classic_fixture.zig").lifecycle(self.input.server, .focus);""")
+
 # Disposable probes only. No GPU wait is introduced in the normal compositor.
 zero = "            std.crypto.secureZero(u32, buf.storage);"
 replace("panel_buffer.zig", zero, zero + '\n            @import("classic_fixture.zig").afterWipe(base, buf.storage);')

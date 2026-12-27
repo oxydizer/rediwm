@@ -61,24 +61,46 @@ The scratch keyboard callback challenges the modal with a fixed marker
 for each edge from the server's synthetic keyboard before entry, after
 entry and after loss. No event contents are translated.
 
-The runner creates a separate inert synthetic keyboard as a lifetime
-token before the empty field. It never types or authorizes input. While the
-mask is visible, destroying another keyboard must leave the modal intact.
-Destroying the token must cancel the observer at the start of Classic's
-keyboard destruction handler, wipe both fields before returning and deny
-replay without dispatching the event loop. The earlier pipe EOF path remains
-available in the disposable binary without REDIWM_PRIVATE_SEAT_LOSS.
-Owner exclusion continues through the clean and resource checks.
+One build runs three fresh processes. Every case must wipe the modal and
+retire its observer synchronously, refuse a replay, retain capture exclusion,
+and finish the two clean presents and resource drain.
+
+* `lock` calls the real power link lock callback. The scratch copy stops
+  inside Lock.start before account lookup. It cannot claim lock coverage.
+* `deactivate` calls the real sleep-start callback into deactivateSession,
+  also used on VT loss. No login manager or real power event is involved.
+* `focus` creates a roleless, bufferless surface over a private socketpair.
+  Creation must leave the prompt visible. Keyboard focus entering that
+  surface must revoke through the existing shortcut inhibitor listener.
+  This exercises loss notification only. A production focus barrier would
+  also have to prevent delivery before the listener observes the change.
+
+The scratch manager skips its bus connection. The older device and pipe
+paths remain in the binary. No external keyboard is enrolled.
 
 Retain all four sets of output IDs and commit sequences, the
 `CLASSIC_MASK_OK shown=2 clean=2 released=2` line,
-`CLASSIC_DEVICE_LOSS_OK unrelated=1 revoked=1 replay=0 drained=true`,
+`CLASSIC_LIFECYCLE_OK cause=<case> revoked=true replay=0 drained=true`,
 `CLASSIC_SEAT_OK empty=2 synthetic_rejected=6 revoked=true drained=true`,
 the final
 `CLASSIC_FENCE_OK blocked=true heads=2 rejected=2` line and a zero exit.
 A missing line, missing device or timeout is never a pass.
 
 ## Earlier hardware receipts
+
+Petar ran the private inert keyboard removal fixture at
+61d65d1de9324e92f87f260ef62e68f6f4f4126b on AMD headless GLES.
+Output 1/2 commits were pattern 3/2, empty 4/3, masked 5/4 and removed 6/5.
+Both CPU sources were wiped, both exact texture destructions and both GLES
+completion checks passed. The runner repeated all four markers and exited 0.
+
+```
+CLASSIC_DEVICE_LOSS_OK unrelated=1 revoked=1 replay=0 drained=true
+CLASSIC_SEAT_OK empty=2 synthetic_rejected=6 revoked=true drained=true
+CLASSIC_MASK_OK shown=2 clean=2 released=2
+CLASSIC_FENCE_OK blocked=true heads=2 rejected=2
+```
+
 
 Petar ran the private synthetic seat fixture at
 0b105f203e2701ab21c795c9b5fda2287785e8ef on AMD headless GLES.
@@ -87,7 +109,7 @@ Output 1/2 pattern, empty, masked and removed commits were 3/2, 4/3,
 Masked GLES completion, both exact texture destruction callbacks during
 detach and clean GLES completion passed. The seat, mask and fence markers
 above appeared with exit 0. The runner repeated those lines via grep.
-That run covered pipe disconnect. Device removal is a separate pending gate.
+That run covered pipe disconnect. The three new lifecycle cases still need a linked run.
 
 
 Petar reported exit 0 on Renoir renderD128 with the previous disposable
