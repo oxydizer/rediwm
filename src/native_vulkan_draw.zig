@@ -3,6 +3,7 @@
 const std = @import("std");
 const c = @import("native_scene");
 const mapping = @import("native_texture_mapping.zig");
+const frame_clip = @import("native_frame_clip.zig");
 const vulkan = @import("native_vulkan.zig");
 const memory = @import("native_vulkan_memory.zig");
 const dma = @import("native_vulkan_dma.zig");
@@ -143,6 +144,13 @@ const Frame = struct {
         const corners = mapping.map(item, inverted) orelse return error.Vulkan;
         params.coords = @bitCast(corners.uv);
         params.dst = corners.dst;
+        const shape = item.frame_clip;
+        if (shape.radius > 0) {
+            params.use_shape = 1;
+            params.origin = .{ @floatFromInt(shape.box.x), @floatFromInt(shape.box.y) };
+            params.size = .{ @floatFromInt(shape.box.width), @floatFromInt(shape.box.height) };
+            params.radii = @splat(shape.radius);
+        }
         const view_handle = if (imported) |texture| Imported.from(texture.image).?.picture.view else slot.texture.view;
         store(gpu, uniforms, &params);
         try bindSets(gpu, &slot.sets, view_handle, uniforms, @sizeOf(Shaped));
@@ -154,6 +162,7 @@ const Frame = struct {
                 var local = item.*;
                 local.target.x -= self.box.x;
                 local.target.y -= self.box.y;
+                local.frame_clip = frame_clip.translate(item.frame_clip, self.box.x, self.box.y);
                 try self.bindDraw(gpu, slot, &local, self.uniforms_at + i * self.stride);
             } else {
                 // An insertion can move an unrelated snapshot into this slot.

@@ -26,6 +26,10 @@ export fn bandClick(server: *@import("native_scene").struct_server, x: f64, y: f
     band.release(target.surface, up_x, y, click);
 }
 
+pub var fixture_radius: f32 = 0;
+export fn fixtureRadius(value: f32) void {
+    fixture_radius = value;
+}
 pub var fixture_width: i32 = 4;
 var fixture_narrow: ?*@import("native_scene").struct_surface = null;
 pub fn fixtureWidth(s: *@import("native_scene").struct_surface) i32 {

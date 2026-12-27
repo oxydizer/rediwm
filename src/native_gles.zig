@@ -5,6 +5,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const c = @import("native_scene");
 const mapping = @import("native_texture_mapping.zig");
+const frame_clip = @import("native_frame_clip.zig");
 const timing = @import("native_gles_timing.zig");
 const upload_probe = @import("native_upload_probe.zig");
 const retired = @import("native_gles_retired.zig");
@@ -139,6 +140,13 @@ pub const Graphics = struct {
         const corners = mapping.map(draw, inverted) orelse return false;
         c.uniform_4fv(program, program.loc.coords, 2, &corners.uv);
         c.uniform_4fv(program, program.loc.dst, 1, &corners.dst);
+        const shape = draw.frame_clip;
+        c.uniform_1f(program, program.loc.use_shape, if (shape.radius > 0) 1 else 0);
+        if (shape.radius > 0) {
+            c.uniform_2f(program, program.loc.origin, float(shape.box.x), float(shape.box.y));
+            c.uniform_2f(program, program.loc.size, float(shape.box.width), float(shape.box.height));
+            c.uniform_4f(program, program.loc.radii, shape.radius, shape.radius, shape.radius, shape.radius);
+        }
         c.uniform_1f(program, program.loc.alpha, view.item.content.opacity);
         c.uniform_1f(program, program.loc.@"opaque", if (c.pixman_image_get_format(image) == c.PIXMAN_x8r8g8b8) 1 else 0);
         self.recordRead(image);
@@ -167,6 +175,7 @@ pub const Graphics = struct {
                 if (draw.head != output.index) continue;
                 local.target.x -= output.pixels.x;
                 local.target.y -= output.pixels.y;
+                local.frame_clip = frame_clip.translate(draw.frame_clip, output.pixels.x, output.pixels.y);
             }
             if (c.draw_intersects(&local, area) and !self.paint(&local)) return false;
         }
@@ -430,6 +439,7 @@ fn captureQuad(self: *Graphics, name: c.GLuint, box: Box, solid: bool) void {
     c.uniform_4fv(program, program.loc.coords, 2, &uv);
     c.uniform_4fv(program, program.loc.dst, 1, &dst);
     c.uniform_1f(program, program.loc.alpha, 1);
+    c.uniform_1f(program, program.loc.use_shape, 0);
     c.uniform_1f(program, program.loc.@"opaque", if (solid) 1 else 0);
     c.glDrawArrays(c.GL_TRIANGLE_STRIP, 0, 4);
 }
@@ -527,6 +537,7 @@ fn windowOverlay(server: *Server, window: *c.struct_surface, destination: ?*c.st
             .view = view,
             .target = .{ .x = @intCast(dx), .y = @intCast(dy), .width = rect.width, .height = rect.height },
             .source = .{ .width = @floatFromInt(rect.width), .height = @floatFromInt(rect.height), .dest_width = rect.width, .dest_height = rect.height },
+            .frame_clip = frame_clip.translate(frame_clip.logical(view.item.clip), box.x, box.y),
         };
         if (!c.draw_intersects(&draw, area)) continue;
         if (!self.paint(&draw)) {
@@ -615,6 +626,7 @@ export fn gles_overlay_background_area(server: *Server, window: *c.struct_surfac
             .view = view,
             .target = .{ .x = @intCast(dx), .y = @intCast(dy), .width = rect.width, .height = rect.height },
             .source = .{ .width = @floatFromInt(rect.width), .height = @floatFromInt(rect.height), .dest_width = rect.width, .dest_height = rect.height },
+            .frame_clip = frame_clip.translate(frame_clip.logical(view.item.clip), head.box.x, head.box.y),
         };
         if (!self.paint(&draw)) {
             self.endPass();

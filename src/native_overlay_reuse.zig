@@ -5,6 +5,7 @@ const c = @import("native_scene");
 const Box = c.struct_rediwm_snap;
 const View = c.struct_scene_view;
 const Surface = c.struct_surface;
+const frame_clip = @import("native_frame_clip.zig");
 
 pub fn inGroup(view: *const View, window: *Surface) bool {
     var owner = view.surface;
@@ -18,6 +19,7 @@ const Leaf = struct {
     serial: u64,
     equal_predecessor: u64,
     rect: Box,
+    shape: c.struct_native_frame_clip = .{},
     width: i32,
     height: i32,
     image_width: i32,
@@ -30,7 +32,7 @@ const Leaf = struct {
     fn same(old: *const Leaf, next: *const Leaf) bool {
         return old.serial != 0 and next.serial != 0 and
             (old.serial == next.serial or old.serial == next.equal_predecessor) and
-            old.group == next.group and std.meta.eql(old.rect, next.rect) and
+            old.group == next.group and std.meta.eql(old.rect, next.rect) and std.meta.eql(old.shape, next.shape) and
             old.width == next.width and old.height == next.height and
             old.image_width == next.image_width and old.image_height == next.image_height and
             old.format == next.format and old.color.transfer == next.color.transfer and
@@ -136,6 +138,7 @@ pub const Snapshot = struct {
                 // immediate predecessor, and only for owned CPU pixels.
                 .equal_predecessor = if (view.changed_pixels.width == 0) view.compared_serial else 0,
                 .rect = .{ .x = @intCast(dx), .y = @intCast(dy), .width = view.box.width, .height = view.box.height },
+                .shape = frame_clip.translate(frame_clip.logical(view.item.clip), origin.x, origin.y),
                 .width = view.item.width,
                 .height = view.item.height,
                 .image_width = c.pixman_image_get_width(image),

@@ -10,6 +10,7 @@ const Box = c.struct_rediwm_snap;
 const Image = c.pixman_image_t;
 const Views = wl.Iterator(View, "link");
 const views_render = @import("native_render_views.zig");
+const frame_clip = @import("native_frame_clip.zig");
 comptime {
     _ = views_render;
 }
@@ -53,7 +54,7 @@ export fn compose_window(window: *c.struct_surface, target: ?*Image, box: Box) b
         const height = view.box.height;
         if (x >= box.width or y >= box.height or x <= -@as(i64, width) or y <= -@as(i64, height)) continue;
         const source: Box = .{ .width = width, .height = height };
-        if (!views_render.composite(view, target, source, .{ .x = @intCast(x), .y = @intCast(y), .width = width, .height = height })) return false;
+        if (!views_render.composite(view, target, source, .{ .x = @intCast(x), .y = @intCast(y), .width = width, .height = height }, frame_clip.translate(frame_clip.logical(view.item.clip), box.x, box.y))) return false;
     }
     return true;
 }

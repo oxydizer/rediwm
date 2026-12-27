@@ -8,6 +8,7 @@ const View = c.struct_scene_view;
 const Draw = c.struct_scene_draw;
 const Box = c.struct_rediwm_snap;
 const Image = c.pixman_image_t;
+const frame_clip = @import("native_frame_clip.zig");
 const Views = wl.Iterator(View, "link");
 
 // One draw for each output that a view touches, cropped to that output.
@@ -42,20 +43,27 @@ fn layoutView(server: *Server, view: *View) bool {
             .head = @intCast(i),
             .source = source,
             .target = c.output_pixels(head, .{ .x = x, .y = y, .width = source.dest_width, .height = source.dest_height }),
+            .frame_clip = frame_clip.physical(view.item.clip, head),
         };
     }
     return true;
 }
 
-pub fn composite(view: *View, target: ?*Image, source: Box, destination: Box) bool {
+pub fn composite(view: *View, target: ?*Image, source: Box, destination: Box, shape: frame_clip.Shape) bool {
     if (@hasDecl(c, "gpu_materialize")) {
         if (!c.gpu_materialize(view.buffer.*.image)) return false;
     }
     const image = c.color_software(view) orelse return false;
     const matrix = if (view.surface != null) &view.surface.*.source_matrix else null;
+    var mask = view.mask;
+    const generated = !frame_clip.filled(shape, destination);
+    if (generated) mask = frame_clip.newMask(shape, destination, view.item.content.opacity) orelse return false;
+    defer if (generated) {
+        _ = c.pixman_image_unref(mask);
+    };
     if (view.physical_raster)
-        return @import("native_shell_raster.zig").blit(image, view.mask, target, source, destination, view.item.width, view.item.height);
-    return c.output_blit(image, view.mask, target, matrix, source, destination);
+        return @import("native_shell_raster.zig").blit(image, mask, target, source, destination, view.item.width, view.item.height);
+    return c.output_blit(image, mask, target, matrix, source, destination);
 }
 
 fn clear(image: ?*Image, area: Box) void {
@@ -90,7 +98,7 @@ pub export fn software_frame(server: *Server) void {
         if (!c.draw_intersects(draw, area)) continue;
         const layout = &draw.source;
         const source: Box = .{ .x = @trunc(layout.x), .y = @trunc(layout.y), .width = layout.dest_width, .height = layout.dest_height };
-        if (composite(draw.view, output, source, draw.target)) continue;
+        if (composite(draw.view, output, source, draw.target, draw.frame_clip)) continue;
         std.debug.print("native software composition failed\n", .{});
         return c.desktop_session_failed(server);
     }

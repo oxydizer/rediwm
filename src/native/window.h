@@ -28,6 +28,7 @@ struct window_rim {
   uint32_t rest_relief, hover_relief;
   float relief_depth, light_angle, relief_dark[4], relief_light[4];
   float glow_reach, glow_radius, glow_depth, glow_color[4];
+  float radius;
 };
 
 /* Geometry snapshots for a move-only logical seam lease. Pointer coordinates

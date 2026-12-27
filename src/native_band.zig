@@ -26,6 +26,7 @@ const Style = struct {
     outer: i32,
     band: i32,
     inner: i32,
+    radius: f32 = 0,
     backing: u32,
     outer_color: [4]f32,
     inner_color: [4]f32,
@@ -45,6 +46,7 @@ fn style(s: *Surface) ?Style {
         .outer = 1,
         .band = root.fixtureWidth(s),
         .inner = 1,
+        .radius = if (@hasDecl(root, "fixture_radius")) root.fixture_radius else 0,
         .backing = root.fixture_backing,
         .outer_color = band_ink.straight(root.fixture_ink[0]),
         .inner_color = band_ink.straight(root.fixture_ink[2]),
@@ -78,6 +80,7 @@ fn style(s: *Surface) ?Style {
         .outer = widths.outer,
         .inner = widths.inner,
         .band = widths.band,
+        .radius = chrome.frameRadius(),
         .backing = backing,
         .outer_color = theme.window_border,
         .inner_color = theme.window_inner_border,
@@ -109,6 +112,7 @@ pub fn snapshot(s: *Surface) Rim {
         .outer = st.outer,
         .inner = st.inner,
         .band = st.band,
+        .radius = st.radius,
         .backing = st.backing,
         .outer_color = st.outer_color,
         .inner_color = st.inner_color,
@@ -147,6 +151,7 @@ fn committed(s: *Surface) ?Style {
         .outer = r.outer,
         .inner = r.inner,
         .band = r.band,
+        .radius = r.radius,
         .backing = r.backing,
         .outer_color = r.outer_color,
         .inner_color = r.inner_color,
@@ -230,6 +235,7 @@ const Frame = struct {
     glow: ?border_glow.Probe = null,
     painted: [4]Highlight = @splat(.{}),
     map_id: u64 = 0,
+    clip: c.struct_rediwm_clip = .{},
 
     fn find(s: *Surface) ?*Frame {
         if (s.tree == null) return null;
@@ -247,6 +253,7 @@ const Frame = struct {
         f.hovered = null;
         f.glow = null;
         f.cached = null;
+        f.clip = .{};
         f.painted = @splat(.{});
         for (&f.sides) |*v| if (v.buffer != null) {
             c.rediwm_node_set_enabled(&v.buffer.*.node, false);
@@ -259,7 +266,7 @@ fn destroy(raw: [*c]c.struct_rediwm_attachment) callconv(.c) void {
     alloc.destroy(@as(*Frame, @fieldParentPtr("attachment", item)));
 }
 
-fn paint(v: *View, b: Box, side: usize, st: Style, frame: Box, scale: f32, highlight: Highlight) bool {
+fn paint(v: *View, b: Box, side: usize, st: Style, frame: Box, scale: f32, highlight: Highlight, radius: f32) bool {
     const width: i32 = @max(1, @as(i32, @intFromFloat(@round(@as(f32, @floatFromInt(b.width)) * scale))));
     const height: i32 = @max(1, @as(i32, @intFromFloat(@round(@as(f32, @floatFromInt(b.height)) * scale))));
     if (width > c.MAX_SIDE or height > c.MAX_SIDE) return false;
@@ -283,7 +290,7 @@ fn paint(v: *View, b: Box, side: usize, st: Style, frame: Box, scale: f32, highl
         .width = frame.width,
         .height = frame.height,
         .scale = scale,
-        .radius = 0,
+        .radius = radius,
         .shape = 0,
         .ring = st.outer + st.inner,
         .border = d,
@@ -352,7 +359,8 @@ pub fn sync(s: *Surface) void {
     }
     const box: Box = .{ .x = client.x - d, .y = client.y - d, .width = client.width + 2 * d, .height = client.height + 2 * d };
     const scale = frameScale(s.server, box, f.scale);
-    const redraw = f.box.width != box.width or f.box.height != box.height or scale != f.scale or !std.meta.eql(f.cached, st);
+    const radius = if (floating(s)) @import("native_frame_clip.zig").radius(tokens.radius, box) else 0;
+    const redraw = f.clip.radii[0] != radius or f.box.width != box.width or f.box.height != box.height or scale != f.scale or !std.meta.eql(f.cached, st);
     if (f.map_id != s.map_id or redraw) {
         f.pressed = null;
         f.hovered = null;
@@ -372,16 +380,46 @@ pub fn sync(s: *Surface) void {
         }
         const state = highlights(s, f).forSide(i, box, tokens);
         if (redraw or !std.meta.eql(f.painted[i], state)) {
-            if (!paint(v, b, i, tokens, box, scale, state)) return f.hide();
+            if (!paint(v, b, i, tokens, box, scale, state, radius)) return f.hide();
             f.painted[i] = state;
         }
         c.rediwm_node_set_position(&v.buffer.*.node, b.x, b.y);
         c.rediwm_node_set_enabled(&v.buffer.*.node, true);
     }
+    f.clip = @import("native_frame_clip.zig").resolve(box, radius);
     f.map_id = s.map_id;
     f.box = box;
     f.scale = scale;
     f.cached = st;
+}
+
+// During stack collection, root assignment is not yet guaranteed for the
+// parent (a below-parent subsurface may be visited first). Only the actual
+// applied frame attachment may supply a clip, and no popup inherits it.
+pub fn groupClip(owner: *Surface, view: *View) ?*const c.struct_rediwm_clip {
+    if ((!installed and !fixture) or owner.xwayland or owner.minimized or owner.tree == null) return null;
+    const f = Frame.find(owner) orelse return null;
+    if (f.cached == null or f.map_id != owner.map_id or f.clip.radii[0] <= 0 or !owner.tree.*.node.enabled) return null;
+    if (view.surface) |surface| {
+        var root_surface = surface;
+        while (root_surface.*.parent != null) root_surface = root_surface.*.parent;
+        if (root_surface != owner) return null;
+    } else {
+        for (&f.sides) |*side| {
+            if (side == view) break;
+        } else return null;
+    }
+    return &f.clip;
+}
+
+pub fn rimClip(view: *View) ?*const c.struct_rediwm_clip {
+    if ((!installed and !fixture) or view.buffer == null or view.surface != null) return null;
+    const tree = view.buffer.*.node.parent orelse return null;
+    const item: *c.struct_rediwm_attachment = c.rediwm_attachment_find(&tree.*.node.attachments, tree.*.node.data, &attachment_type) orelse return null;
+    const owner: *Surface = @ptrCast(@alignCast(tree.*.node.data.?));
+    const f: *Frame = @fieldParentPtr("attachment", item);
+    if (f.clip.radii[0] <= 0) return null;
+    return groupClip(owner, view);
 }
 
 // Read the applied scene attachment, never a new config or pending ACK.
@@ -427,7 +465,7 @@ fn pick(server: *c.struct_server, x: f64, y: f64, outer: bool) ?Hit {
     while (link != &server.stack) : (link = link.prev) {
         const v: *View = @fieldParentPtr("link", link);
         if (v.outputs == 0 or v == @as(?*View, server.osd_view) or v == @as(?*View, server.tooltip_view) or preview.owns(server, v)) continue;
-        const painted = c.rediwm_snap_contains(v.box, x, y);
+        const painted = c.rediwm_snap_contains(v.box, x, y) and (v.item.clip == null or c.rediwm_clip_distance(v.item.clip, x, y) <= 0);
         if (!painted and !outer) continue;
         if (v.surface != null) {
             if (painted) return null;
@@ -548,7 +586,7 @@ pub fn refreshHighlights(server: *c.struct_server) void {
             if (std.meta.eql(f.painted[i], shown)) continue;
             const b = Box{ .width = v.item.width, .height = v.item.height };
             if (b.width <= 0 or b.height <= 0) continue;
-            if (paint(v, b, i, st, f.box, f.scale, shown)) f.painted[i] = shown;
+            if (paint(v, b, i, st, f.box, f.scale, shown, @floatCast(f.clip.radii[0]))) f.painted[i] = shown;
         }
     }
 }

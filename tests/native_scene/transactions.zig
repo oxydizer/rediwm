@@ -1186,3 +1186,104 @@ test "a new window takes the keyboard like in Classic, but not from a game" {
         try fixture.deinit();
     }
 }
+
+extern fn fixtureRadius(value: f32) void;
+
+test "floating frame, client and subsurface share rounded pixel coverage, input and damage" {
+    const Policy = struct {
+        fn frame(server: *Server) !c.struct_rediwm_snap {
+            c.tree_stack(server);
+            try expect(c.render_layout_scene(server));
+            c.cull_covered(server);
+            server.damage = c.frame_damage(server);
+            if (server.damage.width != 0) c.software_frame(server);
+            try expect(server.failed == 0);
+            return server.damage;
+        }
+        fn at(server: *Server, x: usize, y: usize) u32 {
+            const stride: usize = @intCast(@divTrunc(c.pixman_image_get_stride(server.output), 4));
+            return c.pixman_image_get_data(server.output)[y * stride + x];
+        }
+    };
+    var fixture: Fixture = .{};
+    try fixture.init();
+    defer fixture.deinit() catch unreachable;
+    const server = &fixture.server;
+    c.wl_array_init(&server.draws);
+    defer c.wl_array_release(&server.draws);
+    c.wl_array_init(&server.draw_history);
+    defer c.wl_array_release(&server.draw_history);
+    server.scene.*.buffer_damaged = c.image_changed;
+    server.scene.*.changed_data = server;
+    c.wl_list_init(&server.output_bindings);
+    server.head_count = 1;
+    server.heads[0].box = .{ .width = 100, .height = 80 };
+    server.heads[0].usable = server.heads[0].box;
+    server.heads[0].pixels = .{ .width = 125, .height = 100 };
+    server.heads[0].mode.identity = 19;
+    server.heads[0].mode.scale = 150;
+    server.logical = server.heads[0].box;
+    server.output = c.pixman_image_create_bits(c.PIXMAN_x8r8g8b8, 125, 100, null, 0).?;
+    defer _ = c.pixman_image_unref(server.output);
+    // An actual opaque scene leaf behind the window. Culling must preserve
+    // its color at every clipped pixel, not reveal black or stale pixels.
+    var back: c.struct_scene_view = .{};
+    back.buffer = c.rediwm_buffer_create_bound(&server.scene.*.tree, null, null).?;
+    back.buffer.*.node.data = &back;
+    const blue = c.pixman_image_create_bits(c.PIXMAN_x8r8g8b8, 100, 80, null, 0).?;
+    @memset(c.pixman_image_get_data(blue)[0..8000], 0xff123456);
+    c.replace_image(&back, blue);
+    _ = c.pixman_image_unref(blue);
+    c.rediwm_buffer_set_dest_size(back.buffer, 100, 80);
+    c.rediwm_node_lower_to_bottom(&back.buffer.*.node);
+
+    fixtureBand(true);
+    fixtureStyle(0, 0xff00ff00);
+    fixtureRadius(10);
+    defer {
+        fixtureRadius(0);
+        fixtureBand(false);
+        fixtureStyle(4, 0xff00ff00);
+    }
+    const surface = &fixture.surfaces[0];
+    const im = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 40, 40, null, 0).?;
+    const pixels = c.pixman_image_get_data(im);
+    @memset(pixels[0..1600], 0xffffffff);
+    // A genuine client alpha hole well inside the shape stays transparent;
+    // no synthesized wallpaper-coloured or opaque chrome patch.
+    for (18..26) |y| @memset(pixels[y * 40 + 18 ..][0..8], 0);
+    surface.latest = im;
+    surface.attached = true;
+    surface.geometry_dirty = true;
+    surface.pending_window.geometry = .{ .width = 40, .height = 40 };
+    c.tree_commit(surface, true);
+    surface.phase = c.ACKED;
+    c.rediwm_node_set_position(&surface.tree.*.node, 20, 20);
+    // A real attached subsurface shares the parent's clip.
+    const child = fixture.child(1, 0);
+    child.set_position.?(null, &slots[5].resource, 0, 0);
+    const child_image = fixture.attach(1);
+    @memset(c.pixman_image_get_data(child_image)[0..64], 0xffff0000);
+    c.tree_commit(&fixture.surfaces[1], true);
+    c.tree_commit(surface, true);
+    server.full_repaint = true;
+    _ = try Policy.frame(server);
+    try expect(Policy.at(server, 23, 23) == 0xff123456); // outside rounded rim
+    try expect(Policy.at(server, 25, 25) == 0xff123456); // outside rounded client + child
+    try expect(Policy.at(server, 33, 33) == 0xffff0000); // inside: child preserved
+    try expect(Policy.at(server, 45, 40) == 0xffffffff); // inside: client preserved
+    try expect(Policy.at(server, 51, 51) == 0xff123456); // genuine alpha stays transparent
+    var sx: c.wl_fixed_t = undefined;
+    var sy: c.wl_fixed_t = undefined;
+    try expect(c.scene_view_at(server, 20 * 256, 20 * 256, &sx, &sy) == &back);
+    try expect(c.surface_at(server, 27 * 256, 27 * 256, &sx, &sy) == &fixture.surfaces[1]);
+    try expect((try Policy.frame(server)).width == 0);
+    // Radius-only theme change (without buffer replacement) must damage the
+    // old contour and clear both paint and hit restrictions immediately.
+    fixtureRadius(0);
+    try expect((try Policy.frame(server)).width > 0);
+    try expect(Policy.at(server, 23, 23) != 0xff123456);
+    try expect(Policy.at(server, 25, 25) == 0xffff0000);
+    try expect(c.surface_at(server, 20 * 256, 20 * 256, &sx, &sy) == &fixture.surfaces[1]);
+    try expect((try Policy.frame(server)).width == 0);
+}

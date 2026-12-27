@@ -62,6 +62,7 @@ fn collect(raw: [*c]c.struct_rediwm_buffer, x: c_int, y: c_int, data: ?*anyopaqu
     const buffer: *c.struct_rediwm_buffer = raw;
     const view = viewOf(buffer);
     const locked = server.locker != null;
+    view.item.clip = null;
     if (view.surface) |surface| {
         var root: *c.struct_rediwm_tree = buffer.node.parent;
         while (root.node.parent != &server.scene.*.tree) root = root.node.parent;
@@ -69,7 +70,9 @@ fn collect(raw: [*c]c.struct_rediwm_buffer, x: c_int, y: c_int, data: ?*anyopaqu
         if (locked and (owner == null or owner.?.lock_head == null)) return;
         if (!locked and owner != null and (owner.?.lock_role or !workspace.visible(owner.?))) return;
         surface.*.root = owner;
+        if (owner) |root_surface| view.item.clip = @import("native_band.zig").groupClip(root_surface, view);
     } else if (locked and view != @as(?*View, server.guard_view)) return;
+    if (!locked and view.surface == null) view.item.clip = @import("native_band.zig").rimClip(view);
     const item = &view.item;
     item.kind = if (view.surface != null) c.REDIWM_ITEM_SURFACE else c.REDIWM_ITEM_BUFFER;
     item.enabled = true;
@@ -86,6 +89,7 @@ pub export fn tree_stack(server: *Server) void {
     while (surfaces.next()) |surface| {
         @import("native_band.zig").sync(surface);
         surface.root = null;
+        surface.visual.item.clip = null;
     }
     c.rediwm_node_for_each_buffer(&server.scene.*.tree.node, collect, server);
 }
@@ -113,7 +117,7 @@ pub export fn scene_view_at(server: *Server, x: Fixed, y: Fixed, sx: *Fixed, sy:
         if (view.outputs == 0 or view == @as(?*View, server.osd_view) or view == @as(?*View, server.tooltip_view) or @import("native_snap_preview.zig").owns(server, view)) continue;
         const surface: *Surface = view.surface orelse {
             // A compositor-owned leaf blocks everything beneath it.
-            if (c.rediwm_snap_contains(view.box, px, py)) return view;
+            if (c.rediwm_snap_contains(view.box, px, py) and (view.item.clip == null or c.rediwm_clip_distance(view.item.clip, px, py) <= 0)) return view;
             continue;
         };
         if (server.drag_icon != null and surface.root == server.drag_icon) continue;

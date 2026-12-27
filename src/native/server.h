@@ -217,6 +217,13 @@ struct scene_view {
   unsigned primary;
 };
 
+/* Output-pixel projection of the shared rounded frame clip. Zero radius
+ * is the ordinary rectangular draw; no mask allocation or shape shader. */
+struct native_frame_clip {
+  struct rediwm_snap box;
+  float radius;
+};
+
 // A scene leaf contributes one clipped draw per intersected physical
 // output. Input, popup geometry and the scene itself stay logical.
 struct scene_draw {
@@ -224,6 +231,7 @@ struct scene_draw {
   unsigned head;
   struct surface_layout source;
   struct rediwm_snap target;
+  struct native_frame_clip frame_clip;
 };
 
 void cull_covered(struct server *);

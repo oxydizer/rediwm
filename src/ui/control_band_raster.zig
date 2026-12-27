@@ -183,9 +183,9 @@ pub const RimPaint = struct {
 };
 
 /// Use Classic's actual band raster as a transparent overlay on native's
-/// retained rim. The four strips belong outside the CSD client, so only the
-/// rectangular outline is used. A rounded clip over the whole client
-/// requires a separate scene feature; this does not paint across it.
+/// retained rim. The four strips belong outside the client. Their ink follows
+/// the shared frame outline; the scene applies the single outer coverage to
+/// every leaf. Do not paint opaque backing across client content.
 pub fn paintNativeRim(pixels: []u32, width: usize, height: usize, memo: Memo, box: Rect, style: RimPaint) void {
     if (memo.border > memo.ring) paintPixels(pixels, width, height, memo, null, box) else @memset(pixels, 0);
     const outer: f32 = @floatFromInt(style.outer);
@@ -195,7 +195,7 @@ pub fn paintNativeRim(pixels: []u32, width: usize, height: usize, memo: Memo, bo
         const py = (@as(f32, @floatFromInt(dy)) + 0.5) / memo.scale + @as(f32, @floatFromInt(box.y));
         for (0..width) |dx| {
             const px = (@as(f32, @floatFromInt(dx)) + 0.5) / memo.scale + @as(f32, @floatFromInt(box.x));
-            const distance = sdf.sdRoundedBox(px, py, 0, 0, @floatFromInt(memo.width), @floatFromInt(memo.height), 0);
+            const distance = sdf.sdRoundedBox(px, py, 0, 0, @floatFromInt(memo.width), @floatFromInt(memo.height), memo.radius);
             var pixel = style.backing;
             // Classic shape shader: the outer ring lies on top of the fill.
             const outer_coverage = if (outer > 0) 1 - sdf.coverage((distance + outer) * memo.scale) else 0;
