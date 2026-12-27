@@ -278,9 +278,12 @@ pub fn build(b: *std.Build) void {
             const helper_tests = b.step("test-native-settings-helpers", "Test the key and firewall helpers that Settings runs");
             @import("build/keys.zig").add(ctx, helper_tests, &.{native_app.settings.root_module});
             @import("build/firewall.zig").add(ctx, helper_tests, &.{native_app.settings.root_module});
-            const settings_only = b.step("native-settings-app", "Install only the native desktop and rediwm-settings, for tests/native_scene/kms.py --settings-only");
+            const settings_only = b.step("native-settings-app", "Install the native desktop, Settings and required image decoder for the simulated KMS test");
             settings_only.dependOn(&b.addInstallArtifact(native_desktop, .{}).step);
             settings_only.dependOn(&b.addInstallArtifact(native_app.settings, .{}).step);
+            // Linux wallpapers use the isolated decoder beside the executable.
+            // This narrow prefix must include it, just like the full install.
+            if (image_worker_step) |step| settings_only.dependOn(step);
             player_build.add(ctx);
             data.wallpapers(b);
             installThemes(b);

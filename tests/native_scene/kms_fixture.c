@@ -34,7 +34,7 @@ enum { SECOND_WIDTH = 256, SECOND_HEIGHT = 192 };
 
 // "settings-app" runs the real Settings window, which needs room, several
 // modes to choose from and one the driver refuses. Its scanout slots are larger.
-static bool settings_app;
+static bool settings_app, ipc_suite;
 enum { APP_PITCH = 1280 * 4 + 64, APP_SEGMENT = 8 << 20 };
 static const struct { int width, height, clock, htotal, vtotal; } app_modes[2][4] = {
   // Refresh rate = clock * 1000 / (htotal * vtotal): 60, 75, 60 and 60 Hz.
@@ -87,8 +87,14 @@ drmModeResPtr drmModeGetResources(int fd) {
   drmModeResPtr result = calloc(1, sizeof *result);
   bool hotplug = !strcmp(scenario, "hotplug") || !strcmp(scenario, "stacked");
   configured = !strcmp(scenario, "settings");
-  settings_app = !strncmp(scenario, "settings-", 9);
-  bool pair = configured || settings_app || !strcmp(scenario, "sleep") || !strcmp(scenario, "login") || !strcmp(scenario, "poweroff") || !strcmp(scenario, "unproven") || !strcmp(scenario, "dual") || !strcmp(scenario, "lock") || hotplug;
+  ipc_suite = !strcmp(scenario, "ipc-suite");
+  settings_app = !strncmp(scenario, "settings-", 9) || ipc_suite;
+  if (ipc_suite) {
+    const char *requested = getenv("REDIWM_TEST_IPC_OUTPUTS");
+    assert(requested && (!strcmp(requested, "1") || !strcmp(requested, "2")));
+    connected = atoi(requested);
+  }
+  bool pair = configured || (settings_app && (!ipc_suite || connected == 2)) || !strcmp(scenario, "sleep") || !strcmp(scenario, "login") || !strcmp(scenario, "poweroff") || !strcmp(scenario, "unproven") || !strcmp(scenario, "dual") || !strcmp(scenario, "lock") || hotplug;
   if (!live) dual = pair && connected == 2;
   result->count_crtcs = result->count_connectors = pair ? 2 : 1;
   result->crtcs = malloc(2 * sizeof(uint32_t));
@@ -116,6 +122,15 @@ drmModeConnectorPtr drmModeGetConnector(int fd, uint32_t id) {
   drmModeConnectorPtr connector = calloc(1, sizeof *connector);
   connector->connector_id = id;
   connector->connection = configured || id - CONNECTOR < (unsigned)connected ? DRM_MODE_CONNECTED : DRM_MODE_DISCONNECTED;
+  if (ipc_suite) {
+    connector->mmWidth = 300;
+    connector->mmHeight = 169;
+    connector->count_modes = 1;
+    connector->modes = calloc(1, sizeof(drmModeModeInfo));
+    connector->modes[0] = (drmModeModeInfo){.hdisplay = 1280, .vdisplay = 720,
+      .clock = 74250, .htotal = 1650, .vtotal = 750, .type = DRM_MODE_TYPE_PREFERRED};
+    return connector;
+  }
   if (settings_app) {
     unsigned index = id - CONNECTOR;
     connector->mmWidth = 338;

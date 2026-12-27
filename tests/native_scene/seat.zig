@@ -351,12 +351,14 @@ export fn window_resize(surface: [*c]Surface, box: c.struct_rediwm_snap, edges: 
     log(.window_resize, .{ index(surface), box.x, box.y, box.width, box.height, edges, active });
 }
 
+var revoke_click_on_press = false;
 const Host = struct {
     fn blur(_: ?*anyopaque) callconv(.c) void {
         log(.host_blur, .{});
     }
     fn button(_: ?*anyopaque, code: u32, pressed: bool) callconv(.c) void {
         log(.host_button, .{ code, pressed });
+        if (pressed and revoke_click_on_press) server.capture_epoch += 1;
     }
     fn key(_: ?*anyopaque, code: u32, pressed: bool) callconv(.c) void {
         log(.host_key, .{ code, pressed });
@@ -1066,6 +1068,77 @@ test "native workspace moves owner group, restores per-workspace selection and f
     try expect(seat.selection_generation == old_epoch and seat.server.*.workspace_id == 4);
 }
 
+test "private exact-id focus follows workspace and modal policy and refuses active grabs" {
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    seat.active = true;
+    seat.desktop_focus = false;
+    seat.server.*.locker = null;
+    locks_key = false;
+    menu = false;
+    popup = null;
+    modal = null;
+    seat.buttons = 0;
+    seat.grab.target = null;
+    seat.transfer = null;
+    seat.focus = &surfaces[0];
+    seat.selected = &surfaces[0];
+    seat.server.*.workspace_enabled = true;
+    seat.server.*.workspace_id = 1;
+    surfaces[0].workspace_id = 4;
+    surfaces[0].minimized = true;
+    surfaces[1].minimized = true;
+    try expect(c.seat_focus_window_id(seat, 999999) == -1);
+    try expect(c.seat_focus_window_id(seat, surfaces[1].map_id) == 1);
+    try expect(seat.server.*.workspace_id == 4 and seat.selected == &surfaces[1]);
+    try expect(!surfaces[0].minimized and !surfaces[1].minimized);
+    modal = 1;
+    try expect(c.seat_focus_window_id(seat, surfaces[0].map_id) == 1);
+    try expect(seat.selected == &surfaces[1]);
+    seat.buttons = 1;
+    try expect(c.seat_focus_window_id(seat, surfaces[0].map_id) == 0);
+    seat.buttons = 0;
+    seat.server.*.locker = &seat.server.*.guard;
+    try expect(c.seat_focus_window_id(seat, surfaces[0].map_id) == 0);
+}
+
+test "atomic private click pairs the real seat path and retires a revoked press" {
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    defer revoke_click_on_press = false;
+    seat.active = true;
+    seat.inside = true;
+    seat.desktop_focus = false;
+    seat.server.*.locker = null;
+    locks_key = false;
+    menu = false;
+    popup = null;
+    modal = null;
+    under = null;
+    seat.buttons = 0;
+    seat.grab.target = null;
+    seat.transfer = null;
+    var prior = calls.count(.host_button);
+    try expect(c.seat_test_click(seat, 100, 0x110));
+    try expect(calls.count(.host_button) == prior + 2 and seat.buttons == 0 and !seat.desktop_grab);
+    try expect(!c.seat_test_click(seat, 100, 1));
+    seat.buttons = 1;
+    try expect(!c.seat_test_click(seat, 100, 0x110));
+    seat.buttons = 0;
+    prior = calls.count(.host_button);
+    revoke_click_on_press = true;
+    try expect(!c.seat_test_click(seat, 101, 0x110));
+    try expect(calls.count(.host_button) == prior + 1 and seat.buttons == 0 and !seat.desktop_grab);
+    revoke_click_on_press = false;
+    prior = calls.count(.host_button);
+    c.seat_button(seat, null, 0, 102, 0x110, c.WL_POINTER_BUTTON_STATE_PRESSED);
+    try expect(seat.buttons == 1 and seat.desktop_grab);
+    c.seat_cancel_test_button(seat);
+    try expect(seat.buttons == 0 and !seat.desktop_grab and seat.press_serial == 0);
+    try expect(calls.count(.host_button) == prior + 1); // never activate on a cancelled release
+    try expect(c.seat_test_click(seat, 103, 0x110));
+}
+
 test "configured numbered workspace keys consume paired presses only after physical guards" {
     const seat = try setup();
     defer c.seat_finish(seat);
@@ -1212,7 +1285,17 @@ test "manual restore move consumes valid serial, holds through click slop and di
     try expect(seat.grab.target == null);
     server.begin_grab.?(&surfaces[0], binding, 99, c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT);
     try expect(seat.grab.target == null);
+    const LeaseFixture = struct {
+        var cancellations: usize = 0;
+        fn cancel(_: ?*anyopaque, _: bool) callconv(.c) void {
+            cancellations += 1;
+        }
+    };
+    LeaseFixture.cancellations = 0;
+    server.cancel_test_buttons = LeaseFixture.cancel;
     server.begin_grab.?(&surfaces[0], binding, 99, 0);
+    try expect(LeaseFixture.cancellations == 0);
+    server.cancel_test_buttons = null;
     try expect(seat.grab.target == &surfaces[0] and seat.grab.restore_mode and seat.press_serial == 0);
     c.seat_motion(seat, null, 1, 21 * 256, 10 * 256);
     try expect(restore_starts == 0);

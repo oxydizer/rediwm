@@ -33,24 +33,29 @@ def session(config, env, check):
         assert "panic:" not in (tmp / "compositor.log").read_text()
 
 
+def check_empty_desktop(client):
+    # Only canonical v1 requests reach dispatch; malformed lines don't poison
+    # the connection, and integer/string correlation IDs survive round trips.
+    for old in ('"Windows"', '{"Windows":{}}', '{"Action":"Click"}',
+                '{"query":"windows"}', '{"request":"Windows"}',
+                '{"version":0,"command":"windows"}',
+                '{"version":1,"command":"Windows"}',
+                '{"version":1,"command":"state"}'):
+        assert "Err" in client.send_raw(old), old
+    for request_id in (0, "v1-check"):
+        reply = client.send_raw(json.dumps({"version": 1, "id": request_id,
+                                            "command": "windows"}))
+        assert reply == {"id": request_id, "Ok": {"Windows": []}}, reply
+    assert client.get_focused_window() is None
+
+
 def default_off(tmp, _process):
     with IPCClient(tmp, timeout=15) as client:
         client.wait_for("wallpaper_presented", timeout_ms=10000)
         sock = Path(client.sock.getpeername())
         assert sock.parent == tmp, sock
         assert stat.S_IMODE(sock.stat().st_mode) == 0o600, oct(sock.stat().st_mode)
-        # Only canonical v1 requests reach dispatch; malformed lines don't poison
-        # the connection, and integer/string correlation IDs survive round trips.
-        for old in ('"Windows"', '{"Windows":{}}', '{"Action":"Click"}',
-                    '{"query":"windows"}', '{"request":"Windows"}',
-                    '{"version":0,"command":"windows"}',
-                    '{"version":1,"command":"Windows"}',
-                    '{"version":1,"command":"state"}'):
-            assert "Err" in client.send_raw(old), old
-        for request_id in (0, "v1-check"):
-            reply = client.send_raw(json.dumps({"version": 1, "id": request_id,
-                                                "command": "windows"}))
-            assert reply == {"id": request_id, "Ok": {"Windows": []}}, reply
+        check_empty_desktop(client)
         assert client.describe()["protocol_version"] == "1"
         # Queries and window management stay available.
         client.get_windows()

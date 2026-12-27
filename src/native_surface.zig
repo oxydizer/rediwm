@@ -29,6 +29,8 @@ fn resetRole(surface: *Surface) void {
     surface.phase = c.INITIAL;
     surface.pending_window = .{};
     surface.window = .{};
+    surface.debug_configure_serial = 0;
+    surface.debug_applied_ack_serial = 0;
     surface.restore = .{};
     surface.drag_restore = .{};
     surface.manual_snap_output = 0;
@@ -284,6 +286,7 @@ fn createSurface(client: Client, resource: Resource, id: u32) callconv(.c) void 
         .opacity = std.math.maxInt(u32),
         .pending_opacity = std.math.maxInt(u32),
         .pending_scale = 1,
+        .committed_buffer_scale = 1,
         .server = wl.owner(Server, resource).?,
     };
     if (!c.tree_init(surface)) {

@@ -75,8 +75,10 @@ const Submission = extern struct {
     lock_epoch: u64,
     capture_ticket: u64,
     barrier_serial: u64,
+    receipt: @import("native_frame_receipt.zig").Ticket = .{},
 
     fn finish(self: *Submission) void {
+        if (self.receipt.id != 0) from(self.server).frame_receipts -= 1;
         c.discard_samples(&self.feedback, from(self.server).dirty);
         if (self.parent) |parent| c.wp_presentation_feedback_destroy(parent);
         c.wl_list_remove(&self.link);
@@ -97,6 +99,10 @@ fn syncOutput(_: ?*anyopaque, _: Feedback, _: ?*c.struct_wl_output) callconv(.c)
 fn parentPresented(data: ?*anyopaque, _: Feedback, seconds_hi: u32, seconds_lo: u32, ns: u32, refresh: u32, seq_hi: u32, seq_lo: u32, flags: u32) callconv(.c) void {
     const submission: *Submission = @ptrCast(@alignCast(data.?));
     const server = submission.server;
+    if (submission.receipt.id != 0) {
+        submission.receipt.presented(server);
+        return submission.finish();
+    }
     c.capture_presented(server, submission.capture_ticket, seconds_hi, seconds_lo, ns);
     c.lock_presented(server, submission.lock_epoch);
     c.pacing_latched(server, 0, submission.barrier_serial);
@@ -108,6 +114,7 @@ fn parentPresented(data: ?*anyopaque, _: Feedback, seconds_hi: u32, seconds_lo: 
 fn parentDiscarded(data: ?*anyopaque, _: Feedback) callconv(.c) void {
     const submission: *Submission = @ptrCast(@alignCast(data.?));
     const server = submission.server;
+    if (submission.receipt.id != 0) return submission.finish();
     c.capture_discarded(server, submission.capture_ticket);
     const retry = submission.lock_epoch != 0 and submission.lock_epoch == c.lock_ticket(server);
     submission.finish();
@@ -155,8 +162,26 @@ fn needsSubmission(server: *Server) bool {
     return c.lock_ticket(server) != 0 or c.capture_requested(server, 0) or pendingFeedback(server) or c.pacing_ticket(server, 0) != 0;
 }
 
+// Observe an actual commit, not its earlier GPU attachment or parent
+// frame callback. Failure to allocate observer feedback is not a compositor
+// failure. Bound outstanding objects even if a parent stops replying.
+fn observeCommit(server: *Server) void {
+    const nested = from(server);
+    if (nested.presentation == null or nested.frame_receipts >= 16) return;
+    const receipt = @import("native_frame_receipt.zig").Ticket.submit(server, 0);
+    if (receipt.id == 0) return;
+    const submission = alloc.create(Submission) catch return;
+    submission.* = .{ .server = server, .capture_ticket = 0, .barrier_serial = 0, .lock_epoch = 0, .receipt = receipt };
+    c.wl_list_init(&submission.feedback);
+    c.wl_list_insert(&nested.batches, &submission.link);
+    nested.frame_receipts += 1;
+    submission.parent = c.wp_presentation_feedback(nested.presentation, nested.surface);
+    if (submission.parent == null or c.wp_presentation_feedback_add_listener(submission.parent, &submission_events, submission) < 0) submission.finish();
+}
+
 fn publishBuffer(server: *Server) void {
     const nested = from(server);
+    observeCommit(server);
     c.wl_surface_commit(nested.surface);
     // A deferred render used this parent tick already. Waiting for another
     // one before waking the client would halve its animation rate.

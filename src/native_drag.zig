@@ -92,6 +92,10 @@ const Drag = struct {
 fn current(seat: *Seat) ?*Drag {
     return @ptrCast(@alignCast(seat.transfer));
 }
+export fn drag_test_origin(seat: *Seat) ?*Surface {
+    const drag = current(seat) orelse return null;
+    return drag.origin;
+}
 export fn drag_cancel(seat: *Seat) void {
     const drag = current(seat) orelse return;
     drag.leave();

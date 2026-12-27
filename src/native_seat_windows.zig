@@ -21,7 +21,7 @@ pub export fn seat_activate_window(seat: *Seat, surface: *Surface) void {
     @import("native_repaint_origin.zig").emit(seat.server, .seat_windows_seat_activate_window);
 }
 
-fn presentAny(surface: *Surface) bool {
+pub fn presentAny(surface: *Surface) bool {
     return surface.map_id != 0 and isWindow(surface) and surface.base != null and surface.visual.buffer.*.image != null;
 }
 
@@ -294,6 +294,23 @@ export fn desktop_activate_app(server: *c.struct_server, app_id: [*c]const u8, l
     if (!workspace.visible(target) and !switchTo(seat, workspace.slot(target))) return false;
     seat_activate_window(seat, lastActive(seat, target));
     return true;
+}
+
+// Same policy as the taskbar and workspace shortcuts. The private IPC
+// adapter finds the exact mapped ID, never another window of the same app.
+pub export fn seat_focus_window_id(seat: *Seat, id: u64) c_int {
+    if (!allowed(seat) or seat.switcher.count != 0 or seat.switcher_pointer_grab or
+        seat.xdg_menu_target != 0 or seat.xdg_menu_opener_grab) return 0;
+    if (id == 0) return -1;
+    var windows = wl.Surfaces.init(&seat.server.*.surfaces);
+    while (windows.next()) |surface| {
+        if (surface.map_id != id or !presentAny(surface)) continue;
+        if (!workspace.visible(surface) and !switchTo(seat, workspace.slot(surface))) return 0;
+        retireSelection(seat);
+        seat_activate_window(seat, surface);
+        return 1;
+    }
+    return -1;
 }
 
 fn allowed(seat: *Seat) bool {

@@ -128,6 +128,7 @@ pub const Host = struct {
     /// rediwm-settings' connection to this desktop.
     ipc: ?*@import("ipc/native_server.zig") = null,
     session_locked: bool = false,
+    wallpaper_receipt: @import("native_wallpaper_receipt.zig").State = .{},
     /// Display settings on trial, not saved yet. Borrowed from the trial.
     output_trial: ?[]const config.loader.OutputConfig = null,
     /// Radios as Settings' airplane mode found them.
@@ -167,6 +168,7 @@ pub const Host = struct {
     tooltip: @import("taskbar/native_tooltip.zig") = .{},
     media: @import("media/native_service.zig") = .{},
     screenshot: @import("native_screenshot_host.zig").Manager = .{},
+    test_screenshot: @import("native_test_screenshot.zig").Manager = .{},
     recording: @import("native_recording.zig") = .{},
     capture_disk: ?*@import("config_runtime/disk_lane.zig").For(Host) = null,
     capture_save_pending: bool = false,
@@ -568,6 +570,7 @@ pub const Host = struct {
         const self = from(context);
         const app = &self.app.?;
         @import("native_config_reload.zig").stop(self);
+        if (@import("native_options").test_capture) @import("native_test_screenshot.zig").Manager.deinit(self);
         if (self.ipc) |ipc| ipc.destroy();
         self.ipc = null;
         self.properties.retire();
@@ -733,6 +736,10 @@ pub fn main(init: std.process.Init) u8 {
         .touch_info = if (kms) Host.touchInfo else null,
         .touch_output = if (kms) Host.touchOutput else null,
         .state_changed = @import("native_settings.zig").stateChanged,
+        .window_wait_changed = if (@import("native_options").test_waits) @import("native_settings.zig").windowWaitChanged else null,
+        .frame_wait_submitted = if (@import("native_options").test_waits) @import("native_ipc.zig").frameSubmitted else null,
+        .frame_wait_presented = if (@import("native_options").test_waits) @import("native_ipc.zig").framePresented else null,
+        .wallpaper_modeset = if (@import("native_options").test_waits) @import("native_ipc.zig").wallpaperModeset else null,
         .step = Host.step,
         .paint = Host.paint,
         .motion = Host.motion,
@@ -804,6 +811,7 @@ pub export fn native_hdr_limits(data: [*]const u8, len: usize, limits: *native.s
 
 test {
     _ = @import("ipc/native_server.zig");
+    _ = @import("native_ipc.zig");
     _ = @import("native_output_change.zig");
     _ = @import("native_config_reload.zig");
     _ = @import("pointer_change.zig");

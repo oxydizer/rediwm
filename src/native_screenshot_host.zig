@@ -165,7 +165,7 @@ pub const Manager = struct {
         return std.mem.sliceTo(&output.name, 0);
     }
 
-    fn queue(self: *Manager, pending: Pending, pixels: []u32, width: u32, height: u32) !void {
+    fn queue(self: *Manager, pending: Pending, ticket: u64, pixels: []u32, width: u32, height: u32) !void {
         const pool = self.pool orelse return error.CaptureUnavailable;
         const output_name = try a.dupe(u8, name(&pending.output));
         errdefer a.free(output_name);
@@ -177,14 +177,14 @@ pub const Manager = struct {
             .height = height,
             .output_name = output_name,
             .capture_mode = mode,
-            .frame_seq = pending.id,
+            .frame_seq = ticket,
             .path = null,
             .pixels = pixels,
             .destination_request = pending.destination,
         });
     }
 
-    fn captureComplete(raw: ?*anyopaque, id: u64, pixels: [*c]u32, width: u32, height: u32) callconv(.c) void {
+    fn captureComplete(raw: ?*anyopaque, id: u64, ticket: u64, pixels: [*c]u32, width: u32, height: u32) callconv(.c) void {
         const self: *Manager = @ptrCast(@alignCast(raw.?));
         const image = if (pixels != null) pixels[0 .. @as(usize, width) * height] else null;
         var owns = true;
@@ -197,7 +197,7 @@ pub const Manager = struct {
             return;
         }
         const owned = image orelse return self.failed("");
-        self.queue(pending, owned, width, height) catch |err| return self.failed(@errorName(err));
+        self.queue(pending, ticket, owned, width, height) catch |err| return self.failed(@errorName(err));
         owns = false;
         self.pending.?.encoding = true;
     }

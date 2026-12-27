@@ -7,6 +7,14 @@ struct direct_input *direct_input_start(struct server *, struct libseat *);
 void direct_input_stop(struct direct_input *);
 // The layout moved under the pointer without restarting the devices.
 void direct_input_relocated(struct direct_input *);
+// Called only by the opt-in private simulated-seat IPC host.
+int direct_input_test_warp(struct direct_input *, uint64_t caller, double x, double y);
+// Zero = handled; negative result enumerates a refused private key transition.
+int direct_input_test_key(struct direct_input *, uint64_t caller, uint32_t code, bool pressed);
+int direct_input_test_click(struct direct_input *, uint64_t caller, uint32_t code);
+int direct_input_test_button(struct direct_input *, uint64_t caller, uint32_t code, bool pressed);
+void direct_input_test_button_close(struct direct_input *, uint64_t caller);
+void direct_input_test_key_close(struct direct_input *, uint64_t caller);
 // Startup-only controlled overlay probe: dispatch the existing input context
 // while the normal event loop is not yet running. Seat disable aborts the probe.
 bool direct_input_probe_poll(struct direct_input *, int timeout_ms, uint64_t *event_ns, uint64_t *count);
