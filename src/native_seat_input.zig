@@ -39,6 +39,7 @@ pub export fn seat_enter(data: ?*anyopaque, pointer: Pointer, parent_serial: u32
     seat.x = x;
     seat.y = y;
     focus.sync(seat);
+    @import("native_band.zig").nestedHoverChanged(seat);
 }
 
 pub export fn seat_leave(data: ?*anyopaque, pointer: Pointer, _: u32, _: Window) void {
@@ -62,6 +63,7 @@ pub export fn seat_leave(data: ?*anyopaque, pointer: Pointer, _: u32, _: Window)
     focus.hover(seat, null);
     c.pointer_sync(seat);
     c.desktop_motion(seat.server, 0, 0, false);
+    @import("native_band.zig").nestedHoverChanged(seat);
 }
 
 fn sendMotion(seat: *Seat, time: u32) void {
@@ -113,6 +115,7 @@ pub export fn seat_motion(data: ?*anyopaque, pointer: Pointer, time: u32, wanted
     if (seat.grab.target != null) return grab.update(seat);
     const previous = seat.hover;
     focus.sync(seat);
+    @import("native_band.zig").nestedHoverChanged(seat);
     // Xwayland can otherwise apply the previous window's relative delta
     // after the absolute enter when moving across two of its surfaces.
     if (seat.hover == null or (previous != seat.hover and !seat.hover.*.xwayland)) return;

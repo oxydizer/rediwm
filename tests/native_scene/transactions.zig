@@ -544,6 +544,13 @@ test "border rim covers only exterior pixels and click queues inset tile then ex
 }
 
 extern fn fixtureStyle(width: i32, fill: u32) void;
+extern fn fixtureChrome(backing: u32, outer: u32, inner: u32, tint: u32, active: u32) void;
+extern fn fixtureHover(x: f64, y: f64, inside: bool) void;
+extern fn fixturePressed(server: *Server, x: f64, y: f64, pressed: bool) void;
+
+test "translucent rim retains chrome backing and actual hovered segment at 125 percent" {
+    try scaledWindow(.themed_controls);
+}
 
 test "125 percent fixed rims follow acquired maximized and tiled configures across reload" {
     try scaledWindow(.maximized);
@@ -567,7 +574,7 @@ fn commitFixed(s: *Surface, w: i32, d: i32, delay: bool) !void {
     c.tree_commit(s, true);
 }
 
-fn scaledWindow(which: enum { preview, controls, maximized, tiled }) !void {
+fn scaledWindow(which: enum { preview, controls, themed_controls, maximized, tiled }) !void {
     const Box = c.struct_rediwm_snap;
     const Policy = struct {
         var wanted: bool = true;
@@ -675,6 +682,53 @@ fn scaledWindow(which: enum { preview, controls, maximized, tiled }) !void {
         try expect(data[row] == 0xffffffff and data[row + right] == 0xffffffff);
         if (which == .tiled) try expect(data[row + right + 1] == 0xff000000);
         try expect((try Policy.frame(server)).width == 0 and surface.serials.size == 0);
+        return;
+    }
+    if (which == .themed_controls) {
+        fixtureBand(true);
+        fixtureStyle(4, 0x10101010);
+        fixtureChrome(0xcc080a0c, 0x18181818, 0, 0x66006600, 0x66000066);
+        defer fixtureBand(false);
+        defer fixtureStyle(4, 0xff00ff00);
+        defer fixtureChrome(0, 0xffff0000, 0xff0000ff, 0, 0);
+        defer fixtureHover(0, 0, false);
+        c.rediwm_node_set_position(&surface.tree.*.node, 16, 16);
+        _ = try Policy.frame(server);
+        const row = 25 * stride;
+        // 80%-opaque chrome backing with 6%-alpha decoration is visibly
+        // stronger than the old 6%-only white over black. The client stays white.
+        try std.testing.expectEqual(@as(u32, 0xff17191b), data[row + 16]);
+        try std.testing.expectEqual(@as(u32, 0xff080a0c), data[row + 19]);
+        try std.testing.expectEqual(@as(u32, 0xffffffff), data[row + 20]);
+        try expect(bandHit(server, 12, 20) == 3);
+        try expect((try Policy.frame(server)).width == 0);
+        fixtureHover(12, 20, true);
+        try expect((try Policy.frame(server)).width != 0);
+        const hovered = data[row + 16];
+        try expect((hovered & 0x0000ff00) > (data[row + 31] & 0x0000ff00));
+        try expect((try Policy.frame(server)).width == 0);
+        fixtureHover(12, 20.5, true); // same retained segment
+        try expect((try Policy.frame(server)).width == 0);
+        fixturePressed(server, 12, 20, true);
+        fixtureHover(0, 0, false);
+        _ = try Policy.frame(server);
+        try std.testing.expectEqual(hovered, data[row + 16]); // pressed retains segment
+        fixturePressed(server, 12, 20, false);
+        try expect((try Policy.frame(server)).width != 0);
+        try std.testing.expectEqual(@as(u32, 0xff17191b), data[row + 16]);
+        // The active slot follows a genuinely acquired maximized configure.
+        defer c.wl_array_release(&surface.serials);
+        surface.maximized = true;
+        c.window_configure(surface);
+        try commitFixed(surface, 100, 6, false);
+        _ = try Policy.frame(server);
+        try expect((data[3 * stride + 62] & 0xff) > (data[3 * stride + 10] & 0xff));
+        try expect((try Policy.frame(server)).width == 0);
+        // A fully transparent theme still has the explicitly requested alpha.
+        fixtureChrome(0, 0x18181818, 0, 0, 0);
+        _ = try Policy.frame(server);
+        try std.testing.expectEqual(@as(u32, 0xff101010), data[3 * stride + 62]);
+        try expect((try Policy.frame(server)).width == 0);
         return;
     }
     if (which == .controls) {
