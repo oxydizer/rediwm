@@ -204,17 +204,17 @@ pub const Controller = struct {
             self.timing.report(self.index, self.path.connector, nowNs());
             self.timing.started_ns = 0;
         }
-        if (has_gpu and self.kms.overlay_live and !self.live.stop(self.kms.fd)) server.failed = 1;
+        if (has_gpu and self.kms.overlay_live and !self.live.stop(self.kms.fd)) self.kms.refused();
         c.complete_frames(server, self.index, false);
         c.discard_samples(&self.feedback, false);
         if (has_gpu and self.hdr != null) {
             if (self.enabled) {
-                if (!c.kms_hdr_restore(self.hdr, 0, null)) server.failed = 1;
+                if (!c.kms_hdr_restore(self.hdr, 0, null)) self.kms.refused();
                 c.color_output_hdr(self.head(), 0, 0);
-            } else if (self.tried and c.drmModeSetCrtc(self.kms.fd, self.path.crtc, 0, 0, 0, null, 0, null) != 0) server.failed = 1;
+            } else if (self.tried and c.drmModeSetCrtc(self.kms.fd, self.path.crtc, 0, 0, 0, null, 0, null) != 0) self.kms.refused();
             return self.dropHdr();
         }
-        if ((self.enabled or self.tried) and c.drmModeSetCrtc(self.kms.fd, self.path.crtc, 0, 0, 0, null, 0, null) != 0) server.failed = 1;
+        if ((self.enabled or self.tried) and c.drmModeSetCrtc(self.kms.fd, self.path.crtc, 0, 0, 0, null, 0, null) != 0) self.kms.refused();
     }
 
     pub fn release(self: *Controller) void {
@@ -477,7 +477,7 @@ pub const Controller = struct {
         // is in this primary image, so there can be no one-frame cursor gap.
         if (!self.live.demote(kms.fd, self.path.crtc, c.kms_gpu_frame(self.gpu, slot, cursor), self, if (kms.timing_enabled) &self.timing else null)) {
             std.debug.print("clint-live-overlay FAIL atomic demotion errno={d}\n", .{std.c._errno().*});
-            server.failed = 1;
+            kms.refused();
             return false;
         }
         self.hardware_cursor = false;
@@ -496,7 +496,7 @@ pub const Controller = struct {
         const slot = 1 - self.front;
         const hardware = self.hdr == null and self.updateHardwareCursor(cursor);
         if (!hardware and !c.kms_cursor_hide(self.gpu)) {
-            server.failed = 1;
+            kms.refused();
             return false;
         }
         self.hardware_cursor = hardware;
@@ -766,7 +766,7 @@ pub const Controller = struct {
                 self.live.retireCapacity(self.gpu);
                 // Drop the old legacy cursor only after the atomic detach
                 // is presented; the primary already shows the correct cursor.
-                if (!c.kms_cursor_hide(self.gpu)) c.desktop_session_failed(server);
+                if (!c.kms_cursor_hide(self.gpu) and !self.kms.lost()) c.desktop_session_failed(server);
             }
         }
         // Extend the kernel's wrapping 32-bit counter.

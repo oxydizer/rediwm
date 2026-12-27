@@ -467,6 +467,13 @@ class Scanout:
         inject("k", 42, 1)
         client.expect("mods 1")
         self.settle(front)
+        # Another session has the card already, and Clint finds out by a frame
+        # that is refused, before it is told.
+        commands.sendall(b"r")
+        inject("m", 3, 3)
+        assert self.event("denied") == 0
+        inject("m", 3, 3)
+        assert not select.select([self.control], [], [], .15)[0], "tried again"
         commands.sendall(b"d")
         assert self.event("disabled") == self.event("released") == 0
         assert commands.recv(32) == b"paused"
