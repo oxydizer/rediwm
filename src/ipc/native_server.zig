@@ -515,14 +515,23 @@ pub const Client = struct {
                 },
                 .wait_for => |params| return Wait.begin(self, id, params),
                 .wait_for_frame => |params| return Wait.beginFrame(self, id, params),
-                .open_control_center, .close_panel => {
-                    // Only the external Settings window is implemented here.
-                    if (action == .close_panel and !std.mem.eql(u8, action.close_panel.panel, "control_center")) return error.Unsupported;
+                .open_appearance, .open_control_center => {
                     const panel = port.test_settings_panel orelse return error.Unsupported;
                     if (self.sandbox != null) return error.PermissionDenied;
                     try panel(port.context, action);
                 },
-                .move_cursor, .move_cursor_relative, .focus_window, .close_window, .key_press, .type_text, .launch_app, .move_window_to, .set_window_size, .scroll, .minimize_window, .restore_window, .maximize_window, .fullscreen_window, .switch_workspace, .move_to_workspace, .set_workspace_layout, .tiling_action => {
+                .close_panel => |args| {
+                    if (std.mem.eql(u8, args.panel, "control_center")) {
+                        const panel = port.test_settings_panel orelse return error.Unsupported;
+                        if (self.sandbox != null) return error.PermissionDenied;
+                        try panel(port.context, action);
+                    } else if (std.mem.eql(u8, args.panel, "start_menu") or std.mem.eql(u8, args.panel, "power_menu")) {
+                        const panel = port.test_motion orelse return error.Unsupported;
+                        if (self.sandbox != null) return error.PermissionDenied;
+                        return try panel(port.context, self.id, arena, action);
+                    } else return error.Unsupported;
+                },
+                .move_cursor, .move_cursor_relative, .focus_window, .close_window, .key_press, .type_text, .launch_app, .move_window_to, .set_window_size, .scroll, .minimize_window, .restore_window, .maximize_window, .fullscreen_window, .switch_workspace, .move_to_workspace, .set_workspace_layout, .tiling_action, .set_desktop_mode, .set_window_gap, .open_power_menu => {
                     const move = port.test_motion orelse return error.Unsupported;
                     if (self.sandbox != null) return error.PermissionDenied;
                     return try move(port.context, self.id, arena, action);
@@ -804,6 +813,8 @@ pub const Observer = struct {
     // Optional because window waits need no presentation-capable backend.
     frame_layout: ?*const fn (*anyopaque) anyerror!u64 = null,
     output_exists: ?*const fn (*anyopaque, []const u8) bool = null,
+    launch_token: ?*const fn (*anyopaque, u64, ?[]const u8) anyerror!u64 = null,
+    launch_started: ?*const fn (*anyopaque, u64, u64) anyerror!bool = null,
 };
 
 pub fn windowsChanged(self: *Server) void {
@@ -886,6 +897,7 @@ const Wait = struct {
     layout: ?u64 = null,
     after_ticket: u64 = 0,
     frame_reply: bool = false,
+    launch_token: ?u64 = null,
 
     fn success(condition: protocol.WaitCondition, elapsed: u64) protocol.Response {
         return .{ .ok = .{ .wait_for = .{ .condition = @tagName(condition), .elapsed_ms = elapsed } } };
@@ -905,10 +917,17 @@ const Wait = struct {
         if (client.sandbox != null) return error.PermissionDenied;
         const epoch = try observer.epoch(server.port.context);
         var condition = params.condition;
+        var launch_token: ?u64 = null;
         const layout: ?u64 = switch (condition) {
             .window_mapped, .window_closed, .window_focused, .window_geometry_settled => null,
             .control_center_opened, .control_center_closed => if (server.port.test_settings_panel != null) null else return error.Unsupported,
-            .catalog_published, .menu_opened, .menu_closed => if (server.port.test_motion != null) null else return error.Unsupported,
+            .catalog_published, .menu_opened, .menu_closed, .power_menu_opened, .power_menu_closed => if (server.port.test_motion != null) null else return error.Unsupported,
+            .launch_started => |args| blk: {
+                if (server.port.test_motion == null or observer.launch_started == null) return error.Unsupported;
+                const token = observer.launch_token orelse return error.Unsupported;
+                launch_token = try token(server.port.context, client.id, args.desktop_id);
+                break :blk null;
+            },
             .wallpaper_presented => blk: {
                 const generation = observer.frame_layout orelse return error.Unsupported;
                 _ = try generation(server.port.context);
@@ -923,7 +942,11 @@ const Wait = struct {
             else => return error.Unsupported,
         };
         const start = nowMs();
-        if (layout == null and observer.matches(server.port.context, condition)) {
+        const ready = if (launch_token) |token|
+            try observer.launch_started.?(server.port.context, client.id, token)
+        else
+            layout == null and observer.matches(server.port.context, condition);
+        if (ready) {
             if (condition == .wallpaper_presented) {
                 if (!client.validReply() or client.revoked) return error.Closed;
                 client.wait_layout = try observer.frame_layout.?(server.port.context);
@@ -944,6 +967,9 @@ const Wait = struct {
             if (args.app_id) |app| args.app_id = try alloc.dupe(u8, app);
             if (args.title) |title| args.title = try alloc.dupe(u8, title);
         }
+        if (condition == .launch_started) {
+            if (condition.launch_started.desktop_id) |name| condition.launch_started.desktop_id = try alloc.dupe(u8, name);
+        }
         if (condition == .output_frame) {
             if (condition.output_frame.output) |name| condition.output_frame.output = try alloc.dupe(u8, name);
         }
@@ -953,7 +979,7 @@ const Wait = struct {
         errdefer timer.remove();
         const deadline = start + @as(i64, @intCast(params.timeout_ms));
         try timer.timerUpdate(@intCast(@max(1, deadline - nowMs())));
-        wait.* = .{ .client = client, .slot = slot, .epoch = epoch, .start = start, .deadline = deadline, .condition = condition, .id = owned, .arena = arena, .timer = timer, .layout = layout, .after_ticket = if (layout != null) server.frame_ticket else 0, .frame_reply = frame_reply };
+        wait.* = .{ .client = client, .slot = slot, .epoch = epoch, .start = start, .deadline = deadline, .condition = condition, .id = owned, .arena = arena, .timer = timer, .layout = layout, .after_ticket = if (layout != null) server.frame_ticket else 0, .frame_reply = frame_reply, .launch_token = launch_token };
         client.waits[slot] = wait;
         server.pending += 1;
         if (layout != null) server.frame_pending += 1;
@@ -985,9 +1011,20 @@ const Wait = struct {
     }
 
     fn timeout(self: *Wait) !void {
+        if (self.launch_token != null) return self.finish(.{ .err = "Timeout: launch not started" });
         if (self.layout != null) return self.finish(.{ .err = if (self.frame_reply) "Timeout: frame presentation not received" else "Timeout: output frame not received" });
         var buf: [256]u8 = undefined;
-        const diagnostic = @import("protocol_wait.zig").windowTimeout(self.condition, @intCast(self.deadline - self.start), &buf);
+        const diagnostic = switch (self.condition) {
+            .menu_opened => "Timeout: start menu not open",
+            .menu_closed => "Timeout: start menu not closed",
+            .power_menu_opened => "Timeout: power menu not open",
+            .power_menu_closed => "Timeout: power menu not closed",
+            .catalog_published => "Timeout: catalog not published",
+            .wallpaper_presented => "Timeout: wallpaper not presented",
+            .control_center_opened => "Timeout: control center not open",
+            .control_center_closed => "Timeout: control center not closed",
+            else => @import("protocol_wait.zig").windowTimeout(self.condition, @intCast(self.deadline - self.start), &buf),
+        };
         return self.finish(.{ .err = diagnostic });
     }
 
@@ -1001,7 +1038,11 @@ const Wait = struct {
         if (self.failure) |err| return self.finish(.{ .err = @errorName(err) });
         self.authorized() catch |err| return self.finish(.{ .err = @errorName(err) });
         const port = &self.client.server.port;
-        const matched = self.layout == null and port.observer.?.matches(port.context, self.condition);
+        const matched = if (self.launch_token) |token|
+            (port.observer.?.launch_started orelse return self.finish(.{ .err = "Unsupported" }))(port.context, self.client.id, token) catch |err|
+                return self.finish(.{ .err = @errorName(err) })
+        else
+            self.layout == null and port.observer.?.matches(port.context, self.condition);
         const now = nowMs();
         if (now >= self.deadline) return self.timeout();
         if (matched) {
@@ -1040,8 +1081,19 @@ test "native read IPC window and readiness waits own envelopes, timeout, revoke 
         mapped: bool = false,
         catalog: bool = false,
         menu: bool = false,
+        power: bool = false,
         fn motion(_: *anyopaque, _: u64, _: std.mem.Allocator, _: protocol.Action) !protocol.Response {
             return error.Unsupported;
+        }
+        launched: bool = false,
+        fn launchToken(ptr: *anyopaque, caller: u64, id: ?[]const u8) !u64 {
+            _ = ptr;
+            if (caller != 9 or !std.mem.eql(u8, id orelse "", "sample.desktop")) return error.NoLaunch;
+            return 10;
+        }
+        fn launchStarted(ptr: *anyopaque, caller: u64, token: u64) !bool {
+            if (caller != 9 or token != 10) return error.Unavailable;
+            return from(ptr).launched;
         }
         locked: bool = false,
         generation: u64 = 1,
@@ -1062,6 +1114,8 @@ test "native read IPC window and readiness waits own envelopes, timeout, revoke 
                 .catalog_published => self.catalog,
                 .menu_opened => self.menu,
                 .menu_closed => !self.menu,
+                .power_menu_opened => self.power,
+                .power_menu_closed => !self.power,
                 .window_mapped => self.mapped and std.mem.eql(u8, condition.window_mapped.app_id.?, "sample.app"),
                 else => false,
             };
@@ -1113,11 +1167,16 @@ test "native read IPC window and readiness waits own envelopes, timeout, revoke 
     const catalog: protocol.WaitForParams = .{ .condition = .catalog_published };
     const opened: protocol.WaitForParams = .{ .condition = .menu_opened };
     const closed: protocol.WaitForParams = .{ .condition = .menu_closed };
+    const power_opened: protocol.WaitForParams = .{ .condition = .power_menu_opened };
+    const power_closed: protocol.WaitForParams = .{ .condition = .power_menu_closed };
     try t.expectError(error.Unsupported, Wait.begin(client, null, catalog));
     try t.expectError(error.Unsupported, Wait.begin(client, null, opened));
+    try t.expectError(error.Unsupported, Wait.begin(client, null, power_opened));
+    try t.expectError(error.Unsupported, Wait.begin(client, null, power_closed));
     server.port.test_motion = Fixture.motion;
     client.sandbox = .{};
     try t.expectError(error.PermissionDenied, Wait.begin(client, null, catalog));
+    try t.expectError(error.PermissionDenied, Wait.begin(client, null, power_opened));
     client.sandbox = null;
     try t.expect((try Wait.begin(client, null, closed)).?.ok.wait_for.elapsed_ms == 0);
     try t.expect(try Wait.begin(client, null, catalog) == null);
@@ -1142,6 +1201,48 @@ test "native read IPC window and readiness waits own envelopes, timeout, revoke 
     try loop.dispatch(0);
     try t.expect(server.pending == 0);
     try t.expect(std.mem.indexOf(u8, client.output.items, "menu_closed") != null);
+    client.output.clearRetainingCapacity();
+    const launch: protocol.WaitForParams = .{ .condition = .{ .launch_started = .{ .desktop_id = "sample.desktop" } } };
+    try t.expectError(error.Unsupported, Wait.begin(client, null, launch));
+    server.port.test_motion = Fixture.motion;
+    server.port.observer.?.launch_token = Fixture.launchToken;
+    server.port.observer.?.launch_started = Fixture.launchStarted;
+    client.sandbox = .{};
+    try t.expectError(error.PermissionDenied, Wait.begin(client, null, launch));
+    client.sandbox = null;
+    try t.expectError(error.NoLaunch, Wait.begin(client, null, .{ .condition = .{ .launch_started = .{ .desktop_id = "other.desktop" } } }));
+    try t.expectError(error.Unsupported, Wait.begin(client, null, .{ .condition = .{ .launch_matched = .{ .desktop_id = "sample.desktop" } } }));
+    try t.expect(try Wait.begin(client, null, launch) == null);
+    server.windowsChanged();
+    try loop.dispatch(0);
+    try t.expect(server.pending == 1 and client.output.items.len == 0);
+    fixture.launched = true;
+    server.windowsChanged();
+    try loop.dispatch(0);
+    try t.expect(server.pending == 0);
+    try t.expect(std.mem.indexOf(u8, client.output.items, "launch_started") != null);
+    client.output.clearRetainingCapacity();
+    try t.expect((try Wait.begin(client, null, power_closed)).?.ok.wait_for.elapsed_ms == 0);
+    try t.expect(try Wait.begin(client, null, power_opened) == null);
+    fixture.power = true;
+    server.windowsChanged();
+    try loop.dispatch(0);
+    try t.expect(server.pending == 0);
+    try t.expect(std.mem.indexOf(u8, client.output.items, "power_menu_opened") != null);
+    client.output.clearRetainingCapacity();
+    try t.expect(try Wait.begin(client, null, power_closed) == null);
+    fixture.power = false;
+    server.windowsChanged();
+    try loop.dispatch(0);
+    try t.expect(server.pending == 0);
+    try t.expect(std.mem.indexOf(u8, client.output.items, "power_menu_closed") != null);
+    client.output.clearRetainingCapacity();
+    // Expiry of an unmatched menu must reply, not enter the window-only
+    // timeout formatter's unreachable branch.
+    try t.expect(try Wait.begin(client, null, power_opened) == null);
+    try client.waits[0].?.timeout();
+    try t.expect(server.pending == 0);
+    try t.expect(std.mem.indexOf(u8, client.output.items, "Timeout: power menu not open") != null);
     client.output.clearRetainingCapacity();
     server.windowsChanged();
     try t.expect(server.wait_note == null);
@@ -1701,13 +1802,30 @@ test "native read IPC Settings actions require a private adapter before dispatch
         locked: bool = false,
         open: usize = 0,
         close: usize = 0,
+        appearance: usize = 0,
+        power: usize = 0,
+        shell_close: usize = 0,
 
         fn lock(context: *anyopaque) bool {
             return (@as(*@This(), @ptrCast(@alignCast(context)))).locked;
         }
+        fn shell(context: *anyopaque, caller: u64, _: std.mem.Allocator, action: protocol.Action) !protocol.Response {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            try t.expectEqual(@as(u64, 1), caller);
+            switch (action) {
+                .open_power_menu => self.power += 1,
+                .close_panel => |args| {
+                    try t.expect(std.mem.eql(u8, args.panel, "start_menu") or std.mem.eql(u8, args.panel, "power_menu"));
+                    self.shell_close += 1;
+                },
+                else => return error.Unsupported,
+            }
+            return .{ .ok = .handled };
+        }
         fn panel(context: *anyopaque, action: protocol.Action) !void {
             const self: *@This() = @ptrCast(@alignCast(context));
             switch (action) {
+                .open_appearance => self.appearance += 1,
                 .open_control_center => |args| {
                     try t.expectEqual(@as(?protocol.SettingsPage, .input), args.page);
                     self.open += 1;
@@ -1725,25 +1843,41 @@ test "native read IPC Settings actions require a private adapter before dispatch
     server.port.context = &fixture;
     server.port.locked = Fixture.lock;
     server.port.test_settings_panel = null;
+    server.port.test_motion = null;
     var client: Client = .{ .id = 1, .server = &server, .source = undefined, .fd = -1, .sandbox = null };
     const open: protocol.Request = .{ .action = .{ .open_control_center = .{ .page = .input } } };
     const close: protocol.Request = .{ .action = .{ .close_panel = .{ .panel = "control_center" } } };
+    const appearance: protocol.Request = .{ .action = .open_appearance };
+    const power: protocol.Request = .{ .action = .open_power_menu };
+    const close_start: protocol.Request = .{ .action = .{ .close_panel = .{ .panel = "start_menu" } } };
+    const close_power: protocol.Request = .{ .action = .{ .close_panel = .{ .panel = "power_menu" } } };
+    for ([_]protocol.Request{ appearance, power, close_start, close_power }) |request|
+        try t.expectError(error.Unsupported, client.answer(t.allocator, null, request));
     try t.expectError(error.Unsupported, client.answer(t.allocator, null, open));
     try t.expectError(error.Unsupported, client.answer(t.allocator, null, close));
     server.port.test_settings_panel = Fixture.panel;
+    server.port.test_motion = Fixture.shell;
     client.sandbox = .{};
     try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, open));
     try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, close));
+    for ([_]protocol.Request{ appearance, power, close_start, close_power }) |request|
+        try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, request));
     client.sandbox = null;
     fixture.locked = true;
     try t.expectError(error.SessionLocked, client.answer(t.allocator, null, open));
     try t.expectError(error.SessionLocked, client.answer(t.allocator, null, close));
+    for ([_]protocol.Request{ appearance, power, close_start, close_power }) |request|
+        try t.expectError(error.SessionLocked, client.answer(t.allocator, null, request));
     fixture.locked = false;
-    try t.expectError(error.Unsupported, client.answer(t.allocator, null, .{ .action = .{ .close_panel = .{ .panel = "start_menu" } } }));
+    try t.expectError(error.Unsupported, client.answer(t.allocator, null, .{ .action = .{ .close_panel = .{ .panel = "unknown" } } }));
     try t.expect(fixture.open == 0 and fixture.close == 0);
     try t.expect((try client.answer(t.allocator, null, open)).?.ok == .handled);
     try t.expect((try client.answer(t.allocator, null, close)).?.ok == .handled);
     try t.expect(fixture.open == 1 and fixture.close == 1);
+    try t.expect(fixture.appearance == 0 and fixture.power == 0 and fixture.shell_close == 0);
+    for ([_]protocol.Request{ appearance, power, close_start, close_power }) |request|
+        try t.expect((try client.answer(t.allocator, null, request)).?.ok == .handled);
+    try t.expect(fixture.appearance == 1 and fixture.power == 1 and fixture.shell_close == 2);
 }
 
 test "native input state query requires a private observer and reports only requesting caller" {
@@ -1936,7 +2070,7 @@ test "private window and workspace actions are gated before native WM dispatch" 
         }
         fn motion(raw: *anyopaque, _: u64, _: std.mem.Allocator, action: protocol.Action) !protocol.Response {
             switch (action) {
-                .minimize_window, .restore_window, .maximize_window, .fullscreen_window, .switch_workspace, .move_to_workspace, .set_workspace_layout, .tiling_action => {},
+                .minimize_window, .restore_window, .maximize_window, .fullscreen_window, .switch_workspace, .move_to_workspace, .set_workspace_layout, .tiling_action, .set_desktop_mode, .set_window_gap => {},
                 else => return error.Unsupported,
             }
             (@as(*@This(), @ptrCast(@alignCast(raw)))).calls += 1;
@@ -1958,6 +2092,8 @@ test "private window and workspace actions are gated before native WM dispatch" 
         .{ .action = .{ .move_to_workspace = .{ .id = 1, .workspace = 2 } } },
         .{ .action = .{ .set_workspace_layout = .{ .workspace = 2, .layout = .floating } } },
         .{ .action = .{ .tiling_action = .{ .id = 1, .action = .toggle_floating } } },
+        .{ .action = .{ .set_desktop_mode = .{ .mode = .tiling, .persist = false } } },
+        .{ .action = .{ .set_window_gap = .{ .gap = 12, .persist = false } } },
     };
     for (requests) |request| try t.expectError(error.Unsupported, client.answer(t.allocator, null, request));
     server.port.test_motion = Fixture.motion;

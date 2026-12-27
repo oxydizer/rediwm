@@ -476,6 +476,7 @@ fn launchApp(self: *Worker, cmd: Command) !void {
             return error.VolumeGone;
     }
     var child = try @import("launch_directory.zig").spawn(self.io, self.native_terminal_home, terminal_intent and args.items.len == 1, self.environ.getPosix("HOME"), .{ .argv = themed, .cwd = cwd, .environ_map = &self.child_env });
+    if (cmd.fixture_launch and child.id == null) return error.SpawnFailed;
     var launched = Launched{ .token = cmd.token, .pid = child.id orelse 0 };
     launched.setApp(if (cmd.kind == .shortcut_launch)
         if (selected) |entry| std.fs.path.stem(entry.id) else std.fs.path.basename(args.items[0])
@@ -610,9 +611,9 @@ test "native shortcut launch worker owns command and tracks real child in sessio
 
 fn waitLaunchCwd(worker: *Worker, cmd: Command, dir: std.Io.Dir, expected: []const u8) !void {
     const t = std.testing;
-    // Keep the actual worker launch/child tracking path. The fake terminal
-    // writes only to the disposable report; no Wayland client or shell login.
-    try execute(worker, cmd);
+    // Keep the actual worker launch/child tracking and completion path.
+    // The fake terminal writes only to the disposable report.
+    try worker.executeCommand(cmd);
     var children: [8]Launched = undefined;
     const started = worker.takeStarted(&children);
     try t.expectEqual(@as(usize, 1), started.len);
@@ -693,7 +694,7 @@ test "native worker defaults terminal launches to session HOME and preserves exp
     var uri = "https://fixture.invalid/a%20b".*;
     try t.expectError(error.InvalidUri, worker.launchCatalog(&entry, &.{"invalid uri"}, 0));
     try t.expectEqual(@as(usize, 0), worker.commands.items.len);
-    try worker.launchCatalog(&entry, &.{&uri}, 0);
+    try worker.launchCatalog(&entry, &.{&uri}, 77);
     @memset(&uri, 'x');
     try t.expectEqual(@as(usize, 1), worker.commands.items.len);
     const queued = worker.commands.pop().?;
@@ -705,6 +706,32 @@ test "native worker defaults terminal launches to session HOME and preserves exp
     try waitLaunchCwd(&worker, queued, tmp.dir, explicit);
     const recorded = try tmp.dir.readFileAlloc(t.io, "cwd.txt.argv", mem, .limited(4096));
     try t.expectEqualStrings("https://fixture.invalid/a%20b", recorded);
+    // Failure is a distinct terminal receipt; the successful one survives
+    // a later failure instead of being overwritten by the busy cursor.
+    var missing = entry;
+    missing.id = "missing.desktop";
+    try worker.launchCatalog(&missing, &.{}, 78);
+    const rejected = worker.commands.pop().?;
+    defer a.free(rejected.path);
+    defer a.free(rejected.value);
+    var rejected_uris = rejected.paths.?;
+    defer rejected_uris.deinit();
+    try t.expectError(error.EntryNoLongerAvailable, worker.executeCommand(rejected));
+    try worker.launchCatalog(&entry, &.{}, 79);
+    const cancelled = worker.commands.pop().?;
+    defer a.free(cancelled.path);
+    defer a.free(cancelled.value);
+    var cancelled_uris = cancelled.paths.?;
+    defer cancelled_uris.deinit();
+    worker.cancelFixtureLaunch(79);
+    try t.expectError(error.Cancelled, worker.executeCommand(cancelled));
+    var receipt_buf: [8]watcher_mod.FixtureLaunch = undefined;
+    const receipts = worker.takeFixtureLaunches(&receipt_buf);
+    try t.expectEqual(@as(usize, 3), receipts.len);
+    try t.expectEqualDeep(watcher_mod.FixtureLaunch{ .token = 77, .accepted = true }, receipts[0]);
+    try t.expectEqualDeep(watcher_mod.FixtureLaunch{ .token = 78, .accepted = false }, receipts[1]);
+    try t.expectEqualDeep(watcher_mod.FixtureLaunch{ .token = 79, .accepted = false }, receipts[2]);
+    try t.expectEqual(@as(usize, 0), worker.fixture_launch_outstanding);
 
     // Arbitrary shell commands and Classic worker launches retain inherited cwd.
     try waitLaunchCwd(&worker, .{ .kind = .shortcut_launch, .shortcut_kind = .shell, .path = "", .value = "pwd -P > \"$TEST_CWD_REPORT\"" }, tmp.dir, inherited);

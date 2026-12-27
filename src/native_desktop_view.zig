@@ -75,6 +75,17 @@ pub fn step(context: ?*anyopaque, width: c_int, height: c_int, wake: bool, delay
     if (wake) {
         watcher.Worker.drain(app.worker.wake_main);
         desktop_host.takeChildren(app.worker, self, self.loop);
+        if (@import("native_options").test_input) {
+            var receipts: [8]watcher.FixtureLaunch = undefined;
+            const completed = app.worker.takeFixtureLaunches(&receipts);
+            if (completed.len != 0) {
+                if (@import("native_ipc.zig").launchEpoch(self)) |current| {
+                    self.fixture_launches.cancelStale(app.worker, current);
+                    for (completed) |receipt| _ = self.fixture_launches.complete(current, receipt.token, receipt.accepted);
+                } else |_| self.fixture_launches.cancelStale(app.worker, null);
+                if (self.ipc) |ipc| ipc.windowsChanged();
+            }
+        }
         if (self.file_paste_pending and app.worker.drop_done.load(.acquire))
             self.file_paste_pending = false;
     }

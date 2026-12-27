@@ -11,6 +11,8 @@ const Inspection = ui.client_inspection;
 const Menu = @This();
 
 open: bool = false,
+// A new presentation is never identified by reusing the same rectangle.
+presentation_epoch: u64 = 0,
 allow_lock: bool = false,
 service: ?*Power = null,
 box: Box = .{},
@@ -30,6 +32,7 @@ available: [view.tiles.len]bool = @splat(false),
 next_uptime: i64 = 0,
 
 pub fn show(self: *Menu) void {
+    self.presentation_epoch +%= 1;
     self.open = true;
     self.pending = null;
     self.pointer = null;
@@ -269,4 +272,20 @@ test "native power menu fits small outputs and pointer cannot activate a disable
     menu.button(true);
     menu.button(false);
     try std.testing.expect(menu.take().? == .quit);
+}
+
+test "native power menu reopening at matching geometry gets a new presentation epoch" {
+    const t = std.testing;
+    var menu: Menu = .{};
+    const output = Box{ .width = 800, .height = 600 };
+    menu.show();
+    menu.layout(output);
+    const prior_epoch = menu.presentation_epoch;
+    const prior_box = menu.box;
+    menu.dismiss();
+    menu.show();
+    menu.layout(output);
+    try t.expectEqual(prior_box, menu.box);
+    try t.expect(menu.presentation_epoch != prior_epoch);
+    menu.dismiss();
 }

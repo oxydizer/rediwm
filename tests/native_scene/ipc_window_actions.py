@@ -123,6 +123,10 @@ def check_workspaces(ipc, ids):
     assert workspace(2)["is_focused"] and not workspace(1)["is_focused"]
     ipc.action("switch_workspace", {"workspace": 1})
     assert ipc.wait_for("window_focused", window_id=b)["condition"] == "window_focused"
+    # The mapped hidden window is a real ID, but native minimize needs a
+    # visible scene root. Refuse rather than pretend that it was minimized.
+    expect_error(lambda: ipc.action("minimize_window", {"id": a}), "WindowUnavailable")
+    assert not row(ipc, a)["is_minimized"]
     # Explicit ID may refer to a hidden window; preserve the exact mapping.
     ipc.action("move_to_workspace", {"id": a, "workspace": 1})
     assert ipc.wait_for("window_focused", window_id=a)["condition"] == "window_focused"
@@ -137,6 +141,63 @@ def check_workspaces(ipc, ids):
     expect_error(lambda: ipc.action("set_workspace_layout", {"workspace": 1, "layout": "scrolling"}), "Unsupported")
     assert all(row(ipc, wid)["workspace_id"] == 1 for wid in ids)
     print("PASS: actual split/floating, exact nonfocused/hidden transfer, destination focus and unsupported scrolling refusal")
+
+
+def check_temporary_layout(ipc, ids, tmp):
+    config_path = tmp / "rediwm-config.toml"
+    original = config_path.read_bytes()
+
+    def state():
+        return ipc.request(raw_cmd={"version": 1, "command": "get_settings_state"})
+
+    def slot():
+        return next(workspace for workspace in ipc.get_workspaces() if workspace["id"] == 1)
+
+    def separated_gap():
+        a, b = (ipc.get_window_debug(wid)["chrome_box"] for wid in ids)
+        x = max(a["x"], b["x"]) - min(a["x"] + a["width"], b["x"] + b["width"])
+        y = max(a["y"], b["y"]) - min(a["y"] + a["height"], b["y"] + b["height"])
+        return max(x, y)
+
+    def set_live(command, args):
+        # A real saved reload may be finishing when this private session starts.
+        # Retry only its explicit pre-mutation Busy refusal.
+        def apply():
+            try:
+                ipc.action(command, args)
+                return True
+            except IPCError as error:
+                if str(error) == "Busy":
+                    return False
+                raise
+        wait_for(apply, f"temporary {command} did not become idle")
+
+    for mode in ("canvas", "scrolling"):
+        expect_error(lambda: ipc.action("set_desktop_mode", {"mode": mode, "persist": False}), "Unsupported")
+    expect_error(lambda: ipc.action("set_desktop_mode", {"mode": "tiling"}), "Unsupported")
+    expect_error(lambda: ipc.action("set_window_gap", {"gap": 24}), "Unsupported")
+    assert config_path.read_bytes() == original
+
+    set_live("set_desktop_mode", {"mode": "tiling", "persist": False})
+    wait_for(lambda: all(row(ipc, wid)["placement"] == "automatic" for wid in ids), "live native split entered")
+    for wid in ids:
+        settled(ipc, wid)
+    assert state()["temporary_mode"] == "tiling"
+    set_live("set_window_gap", {"gap": 24, "persist": False})
+    wait_for(lambda: separated_gap() == 24, "actual applied split gap is 24 logical pixels")
+    for wid in ids:
+        settled(ipc, wid)
+    assert slot()["window_gap"] == 24
+    set_live("set_window_gap", {"gap": 0, "persist": False})
+    wait_for(lambda: separated_gap() == 0, "actual applied split gap is zero")
+    assert slot()["window_gap"] == 0
+    set_live("set_desktop_mode", {"mode": "classic", "persist": False})
+    wait_for(lambda: all(row(ipc, wid)["placement"] == "floating" for wid in ids), "live native stacking restored")
+    for wid in ids:
+        settled(ipc, wid)
+    assert state().get("temporary_mode") is None
+    assert config_path.read_bytes() == original
+    print("PASS: temporary classic/tiling and logical gap change, real applied geometry, saved file untouched")
 
 
 def run(mode):
@@ -165,6 +226,7 @@ def run(mode):
                     ids.append(next(win["id"] for win in ipc.get_windows() if win["app_id"] == name))
                 if mode == "classic":
                     check_modes(ipc, ids, clients, logs)
+                    check_temporary_layout(ipc, ids, tmp)
                 else:
                     check_workspaces(ipc, ids)
         except BaseException:

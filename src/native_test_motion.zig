@@ -35,17 +35,74 @@ fn absolute(server: *const Server, args: @FieldType(p.Action, "move_cursor")) !P
     return geometry.absolute(head.box, args.x, args.y);
 }
 
+// Native's actual live layout setter and gap preference. There is no
+// compositor-side ordered persistent config writer for these commands yet.
+fn temporaryLayout(host: *Host, scene: *Server, action: p.Action) !void {
+    switch (action) {
+        .set_desktop_mode => |args| if (args.persist or args.mode == .canvas or args.mode == .scrolling) return error.Unsupported,
+        .set_window_gap => |args| {
+            if (args.persist) return error.Unsupported;
+            if (args.gap > 512) return error.InvalidGap;
+        },
+        else => return error.Unsupported,
+    }
+    try @import("native_seat_windows.zig").ipcMutationAllowed(scene);
+    const reload = &host.config_reload;
+    // A saved read or Settings-owned preview must not be overwritten by
+    // synthetic test state. No queued file write or persistence is implied.
+    if (reload.inflight or reload.dirty or reload.owed or reload.preview.client != null or reload.preview.shown != null) return error.Busy;
+    const prefs = if (host.preferences) |*value| value else return error.Unavailable;
+    switch (action) {
+        .set_desktop_mode => |args| {
+            const enabled = switch (args.mode) {
+                .classic => false,
+                .tiling => true,
+                .canvas, .scrolling => return error.Unsupported,
+            };
+            const previous = scene.automatic_layout;
+            const previous_mode = prefs.compositor.desktop_mode;
+            // The same real native policy used by Settings and the
+            // workspace menu. Numbered native workspaces stay numbered.
+            host.setNativeLayout(enabled);
+            if (previous != enabled or (enabled and scene.automatic_layout_state == null)) c.desktop_repaint(scene);
+            // The real scene pass allocates the split state. If it cannot
+            // start, restore the effective mode rather than report success.
+            if (scene.failed != 0 or (enabled and scene.automatic_layout_state == null)) {
+                host.setNativeLayout(previous);
+                if (host.preferences) |*current| current.compositor.desktop_mode = previous_mode;
+                if (scene.failed == 0 and previous != enabled) c.desktop_repaint(scene);
+                return error.Unavailable;
+            }
+            if (previous != enabled or previous_mode != args.mode)
+                @import("native_settings.zig").changed(host);
+        },
+        .set_window_gap => |args| {
+            const previous = prefs.compositor.window_gap;
+            const before = prefs.compositor.windowGap();
+            if (previous != null and previous.? == args.gap) return;
+            prefs.compositor.window_gap = args.gap;
+            if (before != args.gap) c.desktop_repaint(scene);
+            if (scene.failed != 0) {
+                if (host.preferences) |*current| current.compositor.window_gap = previous;
+                return error.Unavailable;
+            }
+            @import("native_settings.zig").changed(host);
+        },
+        else => return error.Unsupported,
+    }
+}
+
 pub fn dispatch(context: *anyopaque, caller: u64, allocator: std.mem.Allocator, action: p.Action) !p.Response {
     if (!@import("native_options").kms) return error.Unsupported;
     const host = Host.from(context);
     if (!fixture(host)) return error.PermissionDenied;
-    _ = try @import("native_ipc.zig").epoch(host);
+    const epoch = try @import("native_ipc.zig").epoch(host);
     const scene: *Server = @ptrCast(@alignCast(host.server));
     const seat = scene.seat orelse return error.Unavailable;
     switch (action) {
         .key_press, .type_text, .launch_app, .move_window_to, .set_window_size, .scroll,
         .minimize_window, .restore_window, .maximize_window, .fullscreen_window,
-        .switch_workspace, .move_to_workspace, .set_workspace_layout, .tiling_action =>
+        .switch_workspace, .move_to_workspace, .set_workspace_layout, .tiling_action, .set_desktop_mode, .set_window_gap, .open_power_menu, .close_panel =>
             if (!isolatedFixture(host)) return error.PermissionDenied,
         else => {},
     }
@@ -74,11 +131,24 @@ pub fn dispatch(context: *anyopaque, caller: u64, allocator: std.mem.Allocator, 
         // Same real busy-cursor and worker path as Start. The returned
         // acknowledgement means queued, not started or matched to a window.
         try @import("desktop/watcher.zig").Worker.validateCatalogUris(args.uris);
+        host.fixture_launches.cancelStale(app.worker, epoch);
+        try host.fixture_launches.admit(caller, epoch, entry.id);
         const token = app.beginLaunch();
+        try host.fixture_launches.begin(caller, epoch, entry.id, token);
         app.worker.launchCatalog(entry, args.uris, token) catch |err| {
+            host.fixture_launches.close(caller);
             app.endLaunch();
             return err;
         };
+        if (host.ipc) |ipc| ipc.windowsChanged();
+        return .{ .ok = .handled };
+    }
+    if (action == .set_desktop_mode or action == .set_window_gap) {
+        try temporaryLayout(host, scene, action);
+        return .{ .ok = .handled };
+    }
+    if (action == .open_power_menu or action == .close_panel) {
+        try @import("native_ipc.zig").shellPanel(context, action);
         return .{ .ok = .handled };
     }
     if (action == .close_window) {
@@ -101,6 +171,7 @@ pub fn dispatch(context: *anyopaque, caller: u64, allocator: std.mem.Allocator, 
         };
     }
     if (action == .move_window_to) {
+        try @import("native_seat_windows.zig").ipcMutationAllowed(scene);
         const args = action.move_window_to;
         @import("native_window.zig").ipcMove(scene, args.id, args.x, args.y, args.output) catch |err| return switch (err) {
             error.UnknownWindow => .{ .err = try std.fmt.allocPrint(allocator, "UnknownWindow: {d}", .{args.id}) },
@@ -110,6 +181,7 @@ pub fn dispatch(context: *anyopaque, caller: u64, allocator: std.mem.Allocator, 
         return .{ .ok = .handled };
     }
     if (action == .set_window_size) {
+        try @import("native_seat_windows.zig").ipcMutationAllowed(scene);
         const args = action.set_window_size;
         try @import("native_window.zig").ipcResize(scene, args.id, args.width, args.height);
         return .{ .ok = .handled };

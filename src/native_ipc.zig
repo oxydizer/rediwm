@@ -502,6 +502,10 @@ pub fn settingsPanel(context: *anyopaque, action: p.Action) !void {
     if (!@import("native_options").kms or !@import("native_options").test_input) return error.Unsupported;
     const host = Host.from(context);
     if (!@import("native_test_motion.zig").fixture(host)) return error.PermissionDenied;
+    if (action == .open_appearance) {
+        if (!@import("native_test_motion.zig").isolatedFixture(host)) return error.PermissionDenied;
+        return settingsPanel(context, .{ .open_control_center = .{ .page = .appearance } });
+    }
     _ = try epoch(host);
     const scene: *c.struct_server = @ptrCast(@alignCast(host.server));
     const seat = scene.seat orelse return error.Unavailable;
@@ -531,6 +535,53 @@ pub fn settingsPanel(context: *anyopaque, action: p.Action) !void {
         else => return error.Unsupported,
     }
 }
+/// Private shell menu actions use the ordinary seat ownership guard and
+/// actual model/keyboard path. Opening the power menu never selects an action.
+pub fn shellPanel(context: *anyopaque, action: p.Action) !void {
+    if (!@import("native_options").kms or !@import("native_options").test_input) return error.Unsupported;
+    const host = Host.from(context);
+    if (!@import("native_test_motion.zig").isolatedFixture(host)) return error.PermissionDenied;
+    _ = try epoch(host);
+    const scene: *c.struct_server = @ptrCast(@alignCast(host.server));
+    const seat = @import("native_seat.zig").shellMenuSeat(scene) orelse return error.Busy;
+    if (scene.cancel_test_keys != null or scene.cancel_test_buttons != null) return error.Busy;
+    const app = if (host.app) |*value| value else return error.Unavailable;
+    switch (action) {
+        .open_power_menu => {
+            if (!host.bar.visible or host.bar.work.width <= 0 or host.bar.work.height <= 0) return error.Unavailable;
+            if (host.bar.power_menu.open) return;
+            host.shell_ime.retire(&host.bar, app);
+            // Reuse the actual shortcut's menu opening path, never an
+            // action inside the menu. Unlike a shortcut, repeated open is
+            // idempotent (checked above).
+            _ = @import("native_desktop_keyboard.zig").shellShortcut(context, c.SHORTCUT_POWER);
+            @import("native_seat_focus.zig").sync(seat);
+            c.desktop_changed(scene);
+            if (!host.bar.power_menu.open or host.bar.power_menu.box.width <= 0 or host.bar.power_menu.box.height <= 0)
+                return error.Unavailable;
+        },
+        .close_panel => |args| {
+            const active = host.bar.activeMenu();
+            const open = if (std.mem.eql(u8, args.panel, "start_menu"))
+                active == .start or active == .emoji
+            else if (std.mem.eql(u8, args.panel, "power_menu"))
+                active == .power_menu
+            else
+                return error.Unsupported;
+            if (!open) return;
+            host.text_paste.cancel();
+            host.shell_ime.retire(&host.bar, app);
+            host.bar.dismiss();
+            host.bar.layoutMenu();
+            host.bar.dirty = true;
+            host.keys.reset();
+            @import("native_seat_focus.zig").sync(seat);
+            c.desktop_changed(scene);
+        },
+        else => return error.Unsupported,
+    }
+}
+
 test "native read IPC scene snapshots follow head removal and fractional scale" {
     const t = std.testing;
     var arena = std.heap.ArenaAllocator.init(t.allocator);
@@ -848,6 +899,23 @@ fn geometrySettled(scene: *const c.struct_server, s: *c.struct_surface) bool {
     return s.debug_configure_serial != 0 and s.debug_applied_ack_serial == s.debug_configure_serial;
 }
 
+pub fn launchEpoch(host: *Host) !u64 {
+    if (!@import("native_test_motion.zig").isolatedFixture(host)) return error.PermissionDenied;
+    return try epoch(host);
+}
+
+pub fn launchToken(context: *anyopaque, caller: u64, id: ?[]const u8) !u64 {
+    const host = Host.from(context);
+    const current = try launchEpoch(host);
+    return host.fixture_launches.lookupToken(caller, current, id);
+}
+
+pub fn launchStarted(context: *anyopaque, caller: u64, token: u64) !bool {
+    const host = Host.from(context);
+    const current = try launchEpoch(host);
+    return host.fixture_launches.started(caller, current, token);
+}
+
 pub fn matches(context: *anyopaque, condition: p.WaitCondition) bool {
     const host = Host.from(context);
     const scene: *c.struct_server = @ptrCast(@alignCast(host.server));
@@ -863,6 +931,17 @@ pub fn matches(context: *anyopaque, condition: p.WaitCondition) bool {
         const model = menu.current(&host.bar);
         const visible = @import("native_shell.zig").menuViewVisible(scene);
         return if (condition == .menu_opened) menu.opened(model, host.test_menu_painted, visible) else menu.closed(model, host.test_menu_painted, visible);
+    }
+    if (condition == .power_menu_opened or condition == .power_menu_closed) {
+        if (!@import("native_test_motion.zig").isolatedFixture(host)) return false;
+        const menu = @import("native_menu_wait.zig");
+        const model = menu.current(&host.bar);
+        const shell = @import("native_shell.zig");
+        if (condition == .power_menu_closed)
+            return menu.powerClosed(model, host.test_menu_painted, shell.menuViewVisible(scene));
+        if (host.bar.dirty or scene.head_count == 0) return false;
+        const box = shell.menuViewBox(scene) orelse return false;
+        return appliedBox(box, scene.heads[0].box, host.bar.power_menu.box) and menu.powerOpened(model, host.test_menu_painted, true);
     }
     if (condition == .control_center_opened) return settingsWindow(scene) != null;
     if (condition == .control_center_closed) return settingsWindow(scene) == null;
