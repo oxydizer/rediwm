@@ -35,6 +35,9 @@ fn lastError() c_int {
     return std.c._errno().*;
 }
 
+// KEY_CNT of the kernel.
+const key_count = 0x300;
+
 const Input = struct {
     seat: *Seat,
     session: ?*c.struct_libseat,
@@ -54,8 +57,8 @@ const Input = struct {
     touches: i32 = 0,
     // Every keyboard, and the keys down on it whoever consumed them.
     held: HeldKeys = .{},
-    // The key that asked for a console, until it is up again.
-    console_key: ?u32 = null,
+    // Keys that asked for a console, until each is up again.
+    console_keys: std.StaticBitSet(key_count) = .empty,
     // Only verified, live physical keyboards and touchpads appear here.
     physical: std.AutoHashMapUnmanaged(*c.struct_libinput_device, Physical) = .empty,
     collecting_probe: bool = false,
@@ -302,16 +305,16 @@ const Input = struct {
     // Before anyone else, also while locked. Nobody hears of the key.
     fn consoleKey(self: *Input, state: *c.struct_xkb_state, code: u32, pressed: bool) bool {
         if (!pressed) {
-            if (self.console_key != code) return false;
-            self.console_key = null;
+            if (code >= key_count or !self.console_keys.isSet(code)) return false;
+            self.console_keys.unset(code);
             return true;
         }
-        if (self.session == null) return false;
+        if (self.session == null or code >= key_count) return false;
         var syms: [*c]const c.xkb_keysym_t = null;
         const count = c.xkb_state_key_get_syms(state, code + 8, &syms);
         if (count <= 0) return false;
         const vt = @import("input/console_key.zig").wanted(syms[0..@intCast(count)]) orelse return false;
-        self.console_key = code;
+        self.console_keys.set(code);
         // The seat's own message ends this session's turn, if it comes to that.
         if (c.libseat_switch_session(self.session, vt) < 0) std.log.warn("could not switch to console {d}", .{vt});
         return true;
