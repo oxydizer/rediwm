@@ -37,6 +37,10 @@ fn appliedPreview(host: *Host, scene: *c.struct_server) !?u32 {
 pub fn query(host: *Host, scene: *c.struct_server, a: std.mem.Allocator) !p.Response {
     if (!options.kms or !options.test_waits or !options.test_input) return error.Unsupported;
     if (!@import("native_test_motion.zig").fixture(host)) return error.PermissionDenied;
+    // The accepted-front observer is installed only after KMS verifies the
+    // actual ipc-suite card FD is an AF_UNIX SEQPACKET, and cleared on loss.
+    // Reuse that backend receipt, not environment hints alone.
+    if (scene.test_sample_presented == null) return error.PermissionDenied;
     if (host.session_locked or scene.locker != null or scene.guard_view != null) return error.SessionLocked;
     if (!host.notifications.fixture_inspection_bus) return error.PermissionDenied;
     if (!host.notifications.owned_name_once) return error.NotificationsUnavailable;

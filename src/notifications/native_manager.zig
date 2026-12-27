@@ -90,12 +90,15 @@ pub const Manager = struct {
         _ = try conn.hello(self, onHello);
         self.conn = conn;
         self.fixture_inspection_bus = fixture_inspection_bus;
+        self.owned_name_once = false;
         conn.on_disconnect = .{ .owner = self, .callback = onDisconnect };
     }
 
     fn onDisconnect(owner: ?*anyopaque) void {
         const self: *Manager = @ptrCast(@alignCast(owner orelse return));
         self.action_owner_watch_ready = false;
+        self.fixture_inspection_bus = false;
+        self.owned_name_once = false;
         self.retireActionOwner(null);
     }
 
