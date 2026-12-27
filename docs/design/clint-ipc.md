@@ -41,9 +41,11 @@ inspection or automation command is granted.
 
 ## Remaining contracts
 
-Of 125 command specs, six are covered above. Existing get_settings_state,
-settings_action, spawn and event_stream filtered to settings_changed retain
-their previous scope. Before the private wait additions below, the remaining 115 were unsupported. In particular:
+Of 125 canonical public command names, six are covered above. Current
+next also implements get_settings_state, settings_action, spawn, open_launcher
+and open_start_menu. The event stream remains restricted to the internal
+settings_changed filter. Before the private wait additions below, 114
+canonical names were unsupported. In particular:
 
 * Classic event_stream can send a StateSnapshot followed by filtered events.
   Reuse needs ordered map, unmap, focus and output notifications with
@@ -140,5 +142,8 @@ The socket-free IPC regression matches two overlapping waits and rejects
 unknown outputs, stale tickets, wrong outputs, layout changes and
 discard/timeout. The actual nested model test proves that parent ticks
 and discarded or replaced submissions cannot complete an observer; the
-existing disabled-observer replay retains its original hash. Physical
-KMS and real nested Wayland-socket tests remain separate qualification.
+existing disabled-observer replay retains its original hash. The private
+Settings fixture now includes an idle timeout with no submitted flip, then
+a real KMS page-flip receipt caused by closing the Settings client. That
+new integration check awaits CI. Physical KMS and real nested
+Wayland-socket tests remain separate qualification.

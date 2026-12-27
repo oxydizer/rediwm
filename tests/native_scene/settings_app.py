@@ -1034,11 +1034,31 @@ def check(root, env, binary, server, control, storage, source, commands, launch,
     check_idle(server, displays)
     assert ui.settled(), "Settings is still there"
     if WINDOW_WAITS:
-        pending(clint.ipc, "close", {"window_closed": {"id": window["id"]}})
-    ui.process.terminate()
-    ui.process.wait(timeout=6)
-    if WINDOW_WAITS:
-        completed(clint.ipc, "close", "window_closed")
+        # The actual simulated KMS controller must not manufacture a page
+        # flip to satisfy an idle IPC observer. Then arrange real damage by
+        # closing Settings while an independently correlated wait is pending.
+        flips = displays.count("queued", "enabled")
+        with IPCClient(path) as frame:
+            reply = frame.send_raw(json.dumps({"version": 1, "id": "idle",
+                "command": "wait_for_frame", "params": {"timeout_ms": 100}}))
+            assert reply == {"id": "idle", "Err": "Timeout: frame presentation not received"}, reply
+            assert displays.count("queued", "enabled") == flips, "idle frame wait scheduled a flip"
+            frame.sock.sendall((json.dumps({"version": 1, "id": "present",
+                "command": "wait_for_frame", "params": {"timeout_ms": 10000}}) + "\n").encode())
+            reply = frame.send_raw('{"version":1,"id":"frame-barrier","command":"version"}')
+            assert reply == {"id": "frame-barrier", "Ok": {"Version": "0.1.0"}}, reply
+            pending(clint.ipc, "close", {"window_closed": {"id": window["id"]}})
+            ui.process.terminate()
+            ui.process.wait(timeout=6)
+            completed(clint.ipc, "close", "window_closed")
+            receipt = json.loads(frame.reader.readline())
+            assert receipt["id"] == "present", receipt
+            presentation = receipt["Ok"]["WaitForFrame"]
+            assert presentation["output"] in ("NATIVE-1", "NATIVE-2"), receipt
+            assert presentation["frame_seq"] > 0 and displays.count("queued", "enabled") > flips, receipt
+    else:
+        ui.process.terminate()
+        ui.process.wait(timeout=6)
     wait(lambda: all(w["id"] != window["id"] for w in clint.ipc.get_windows()), "Settings unmap")
     assert (clint.ipc.get_focused_window() or {}).get("id") != window["id"]
     server.terminate()
