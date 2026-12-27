@@ -15,6 +15,7 @@ const glass = @import("glass.zig");
 const popup_foreground = @import("popup_foreground.zig");
 const PanelBuffer = @import("panel_buffer.zig").PanelBuffer;
 const panel_present = @import("panel_present.zig");
+const surface_geometry = @import("shell_surface_geometry.zig");
 const popup_style = @import("popup_style.zig");
 const audio = @import("volume_snapshot.zig");
 const media_presentation = @import("media").presentation;
@@ -344,11 +345,13 @@ pub const Popup = struct {
         }
         const buffer = PanelBuffer.create(placement.box.width, placement.box.height, placement.scale) catch return;
         defer buffer.base.drop();
+        const raster = surface_geometry.Raster.atDensity(buffer.width, buffer.height, placement.scale) orelse return;
+        const frame_geometry = surface_geometry.SurfaceFrame.init(raster, placement.factor) orelse return;
         var renderer: ui.paint.Renderer = .{
             .pixels = buffer.pixels,
-            .width = buffer.width,
-            .height = buffer.height,
-            .scale = scale,
+            .width = frame_geometry.raster.width,
+            .height = frame_geometry.raster.height,
+            .scale = frame_geometry.paintScale(),
             .palette = palette,
         };
         var cutouts: @import("ui").paint.ProjectionCutouts = .{};
@@ -381,7 +384,7 @@ pub const Popup = struct {
     }
 
     fn coordinate(self: *Popup, position: f64) f32 {
-        return @as(f32, @floatCast(position)) / self.placement.factor;
+        return surface_geometry.SurfaceFrame.widgetCoordinate(@floatCast(position), self.placement.factor);
     }
 
     fn closeDropdown(self: *Popup) bool {

@@ -7,6 +7,7 @@ const Service = @import("../audio/native_service.zig");
 const audio = @import("../volume_snapshot.zig");
 const Manager = @import("../audio/pipewire.zig").AudioManager;
 const view = @import("../volume_view.zig");
+const surface = @import("../shell_surface_geometry.zig");
 const icons = @import("../icon_service.zig");
 const Box = @import("native.zig").Box;
 const Position = @import("config").types.TaskbarPosition;
@@ -78,6 +79,7 @@ snapshot: audio.Snapshot = .{},
 dispatcher: ui.input.Dispatcher = .{},
 box: Box = .{},
 factor: f32 = 1,
+raster_density: f32 = 1,
 height: f32 = 0,
 pointer: ?[2]f32 = null,
 pointer_down: bool = false,
@@ -100,6 +102,7 @@ pub fn dismiss(self: *Popup) void {
     self.tree = null;
     self.open = false;
     self.box = .{};
+    self.raster_density = 1;
     self.pointer = null;
     self.pointer_down = false;
     self.snapshot = .{};
@@ -171,7 +174,9 @@ pub fn tick(self: *Popup, delay: *c_int) bool {
         delay.* = if (delay.* <= 0) 16 else @min(delay.*, 16);
         changed = true;
     }
-    changed = changed or self.media_dirty;
+    // A density change during an active gesture retained the displayed
+    // logical control geometry. Consume it once that gesture has ended.
+    changed = changed or self.media_dirty or (self.layout_dirty and !self.active());
     self.media_dirty = false;
     return changed;
 }
@@ -207,8 +212,8 @@ pub fn layout(self: *Popup, work: Box, anchor: Box, position: Position) void {
         self.media_progress_refresh = true;
         self.layout_dirty = true;
     }
-    if (self.layout_dirty) {
-        ui.measure.measureAtScale(&tree.root, view.width, self.height, self.factor);
+    if (self.layout_dirty and !self.active()) {
+        ui.measure.measureAtScale(&tree.root, view.width, self.height, self.factor * self.raster_density);
         ui.arrange.arrange(&tree.root, 0, 0, view.width, self.height);
         self.layout_dirty = false;
     }
@@ -218,13 +223,13 @@ pub fn motion(self: *Popup, x: f64, y: f64, inside: bool) bool {
     const tree = self.tree orelse return false;
     const revision = ui.layout.paint_revision;
     self.pointer = if (inside and self.box.contains(x, y))
-        .{ @as(f32, @floatCast(x - @as(f64, @floatFromInt(self.box.x)))) / self.factor, @as(f32, @floatCast(y - @as(f64, @floatFromInt(self.box.y)))) / self.factor }
+        .{ surface.SurfaceFrame.widgetCoordinate(@floatCast(x - @as(f64, @floatFromInt(self.box.x))), self.factor), surface.SurfaceFrame.widgetCoordinate(@floatCast(y - @as(f64, @floatFromInt(self.box.y))), self.factor) }
     else
         null;
     if (self.pointer) |p| {
         self.dispatcher.pointerMotion(&tree.root, p[0], p[1]);
     } else if (self.pointer_down and inside) {
-        self.dispatcher.pointerMotion(&tree.root, @as(f32, @floatCast(x - @as(f64, @floatFromInt(self.box.x)))) / self.factor, @as(f32, @floatCast(y - @as(f64, @floatFromInt(self.box.y)))) / self.factor);
+        self.dispatcher.pointerMotion(&tree.root, surface.SurfaceFrame.widgetCoordinate(@floatCast(x - @as(f64, @floatFromInt(self.box.x))), self.factor), surface.SurfaceFrame.widgetCoordinate(@floatCast(y - @as(f64, @floatFromInt(self.box.y))), self.factor));
     } else self.dispatcher.pointerLeave(&tree.root);
     // A stationary held button is not new damage. Focus synchronization
     // replays the same pointer position after painting; only report changes.
@@ -343,11 +348,29 @@ pub fn scroll(self: *Popup, delta: f64, discrete: i32, shift: bool) bool {
 }
 
 pub fn paint(self: *Popup, ptr: [*c]u32) bool {
+    return self.paintAtScale(ptr, self.box.width, self.box.height, 1);
+}
+
+pub fn paintAtScale(self: *Popup, ptr: [*c]u32, width: i32, height: i32, density: f32) bool {
     const tree = self.tree orelse return false;
-    if (self.box.width <= 0 or self.box.height <= 0) return false;
-    const pixels = ptr[0..@intCast(self.box.width * self.box.height)];
+    if (ptr == null or self.box.width <= 0 or self.box.height <= 0) return false;
+    const raster = surface.Raster.atDensity(width, height, density) orelse return false;
+    const frame = surface.SurfaceFrame.init(raster, self.factor) orelse return false;
+    const pixels = ptr[0..(frame.pixelCount() orelse return false)];
+    if (self.raster_density != density) {
+        // Like Classic, keep the logical control geometry during an
+        // active slider/dropdown gesture. The new raster still paints at
+        // physical density; re-measure once the gesture ends.
+        self.raster_density = density;
+        self.layout_dirty = true;
+    }
+    if (self.layout_dirty and !self.active()) {
+        ui.measure.measureAtScale(&tree.root, view.width, self.height, frame.paintScale());
+        ui.arrange.arrange(&tree.root, 0, 0, view.width, self.height);
+        self.layout_dirty = false;
+    }
     @memset(pixels, 0);
-    var renderer = ui.paint.Renderer.init(pixels, self.box.width, self.box.height, self.factor);
+    var renderer = ui.paint.Renderer.init(pixels, width, height, frame.paintScale());
     const palette = ui.theme.shellPalette();
     renderer.palette = palette;
     renderer.fillRect(0, 0, view.width, self.height, .{ .color = palette.popup_bg orelse palette.window_bg, .radius = palette.radius, .border_width = 1, .border_color = palette.border });
@@ -618,4 +641,62 @@ test "native volume view media owns player choices and retires stale seeks" {
     popup.layout(work, anchor, .bottom);
     try std.testing.expect(popup.media_view.player == null);
     try std.testing.expectEqual(view.logicalHeight(0, false, false), popup.height);
+}
+
+test "native volume view physical dispatcher uses same logical mixer controls" {
+    const t = std.testing;
+    const Bar = @import("native.zig");
+    var service: Service = .{};
+    service.snapshot.connected = true;
+    service.snapshot.generation = 1;
+    service.snapshot.sink_count = 1;
+    service.snapshot.sinks[0] = .{ .index = 1, .key = .{}, .description = .{}, .volume = 0.45, .muted = false, .is_default = true };
+    var bar: Bar = .{};
+    defer bar.deinit();
+    const popup = &bar.volume;
+    popup.service = &service;
+    popup.show();
+    const work = Box{ .x = -30, .y = 10, .width = 500, .height = 300 };
+    const anchor = Box{ .x = 400, .y = 310, .width = 36, .height = 40 };
+    popup.layout(work, anchor, .bottom);
+    const logical = popup.box;
+    const factor = popup.factor;
+    try t.expect(factor < 1);
+    try t.expectEqual(Bar.Menu.volume, bar.activeMenu());
+    try t.expect(bar.menuPhysicalRaster());
+    for ([_]f32{ 1, 1.25, 1.5, 2, 1 }, 0..) |density, index| {
+        const width: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(logical.width)) * density));
+        const height: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(logical.height)) * density));
+        const size: usize = @intCast(width * height);
+        const pixels = try t.allocator.alloc(u32, size + 1);
+        defer t.allocator.free(pixels);
+        pixels[size] = 0x12345678;
+        try t.expect(bar.menuPaintPhysical(pixels.ptr, width, height, density));
+        try t.expectEqual(@as(u32, 0x12345678), pixels[size]);
+        try t.expectEqual(logical, popup.box);
+        try t.expectEqual(factor, popup.factor);
+        try t.expectEqual(density, popup.raster_density);
+        try t.expectEqual(index != 0, popup.pointer_down);
+        try t.expectEqual(index != 0, popup.layout_dirty);
+        if (index != 0) {
+            popup.button(false);
+            var delay: c_int = 0;
+            try t.expect(popup.tick(&delay));
+            popup.layout(work, anchor, .bottom);
+            try t.expect(!popup.layout_dirty);
+        }
+        var nonzero: usize = 0;
+        for (pixels[0..size]) |pixel| nonzero += @intFromBool(pixel != 0);
+        try t.expect(nonzero > size / 2);
+        const slider = &popup.tree.?.level_rows[0][1];
+        const x = @as(f64, @floatFromInt(logical.x)) + (slider.computed_x + slider.computed_width / 2) * factor;
+        const y = @as(f64, @floatFromInt(logical.y)) + (slider.computed_y + slider.computed_height / 2) * factor;
+        _ = popup.motion(x, y, true);
+        try t.expectEqual(slider, ui.input.hitTest(&popup.tree.?.root, popup.pointer.?[0], popup.pointer.?[1]).?);
+        popup.button(true);
+        try t.expect(popup.pointer_down);
+        // The next density publication retains this active gesture and
+        // defers re-measure until the physical button release.
+    }
+    popup.button(false);
 }
