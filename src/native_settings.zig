@@ -55,6 +55,10 @@ pub fn start(self: *Host) !void {
         .test_click = if (@import("native_options").test_input and kms and @import("native_test_motion.zig").fixture(self)) @import("native_test_motion.zig").click else null,
         .test_button = if (@import("native_options").test_input and kms and @import("native_test_motion.zig").fixture(self)) @import("native_test_motion.zig").button else null,
         .test_button_close = if (@import("native_options").test_input and kms and @import("native_test_motion.zig").fixture(self)) @import("native_test_motion.zig").buttonClose else null,
+        .test_drag = if (@import("native_options").test_input and kms and @import("native_test_motion.zig").fixture(self))
+            .{ .prepare = @import("native_test_motion.zig").dragPrepare, .step = @import("native_test_motion.zig").dragStep, .cancel = @import("native_test_motion.zig").buttonClose }
+        else
+            null,
         .test_settings_panel = if (@import("native_options").test_input and kms and @import("native_test_motion.zig").fixture(self) and installed()) @import("native_ipc.zig").settingsPanel else null,
         .locked = locked,
         .allowed = allowed,

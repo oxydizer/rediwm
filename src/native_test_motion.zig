@@ -404,6 +404,66 @@ pub fn button(context: *anyopaque, caller: u64, args: @FieldType(p.Action, "poin
     };
 }
 
+/// Validate both endpoint coordinates in the selected output before any
+/// synthetic event. The same private fixture/epoch guards are rechecked by
+/// each subsequent step; a lost button lease is never fabricated again.
+pub fn dragPrepare(context: *anyopaque, _: u64, args: @FieldType(p.Action, "drag")) !@import("ipc/native_drag_sequence.zig").Plan {
+    if (!@import("native_options").kms or !@import("native_options").test_input) return error.Unsupported;
+    const host = Host.from(context);
+    if (!isolatedFixture(host)) return error.PermissionDenied;
+    const current = try @import("native_ipc.zig").epoch(host);
+    const scene: *Server = @ptrCast(@alignCast(host.server));
+    if (scene.direct_input_owner == null or scene.seat == null) return error.Unavailable;
+    if (scene.cancel_test_buttons != null or scene.seat.*.buttons != 0 or scene.seat.*.grab.target != null) return error.Busy;
+    if (args.button < 0x110 or args.button > 0x117) return error.InvalidButton;
+    return .{
+        .start = try absolute(scene, .{ .x = args.from_x, .y = args.from_y, .output = args.output }),
+        .end = try absolute(scene, .{ .x = args.to_x, .y = args.to_y, .output = args.output }),
+        .button = args.button,
+        .epoch = current,
+        .layout = scene.capture_layout_revision,
+    };
+}
+
+pub fn dragStep(context: *anyopaque, caller: u64, plan: @import("ipc/native_drag_sequence.zig").Plan, step: u8) !void {
+    if (!@import("native_options").kms or !@import("native_options").test_input) return error.Unsupported;
+    const host = Host.from(context);
+    if (!isolatedFixture(host)) return error.PermissionDenied;
+    if (try @import("native_ipc.zig").epoch(host) != plan.epoch) return error.Unavailable;
+    const scene: *Server = @ptrCast(@alignCast(host.server));
+    if (scene.capture_layout_revision != plan.layout) return error.Unavailable;
+    const input: *c.struct_direct_input = @ptrCast(scene.direct_input_owner orelse return error.Unavailable);
+    const sequence = @import("ipc/native_drag_sequence.zig");
+    if (step > sequence.release) return error.InvalidRequest;
+    if (step == 0) {
+        // Warp and acquire in one dispatch. No other IPC caller can steal
+        // the initial location before the press begins its real lease.
+        if (scene.cancel_test_buttons != null) return error.Busy;
+        if (c.direct_input_test_warp(input, caller, plan.start.x, plan.start.y) != 0) return error.Unavailable;
+        return switch (c.direct_input_test_button(input, caller, plan.button, true)) {
+            0 => {},
+            -3, -4 => error.Busy,
+            else => error.Unavailable,
+        };
+    }
+    // Physical input, lock, focus/grab retirement or another reset may
+    // end the exact lease. Stop instead of moving with a released button.
+    if (scene.cancel_test_buttons == null) return error.Unavailable;
+    if (step == sequence.release) {
+        return switch (c.direct_input_test_button(input, caller, plan.button, false)) {
+            0 => {},
+            -3 => error.Busy,
+            else => error.Unavailable,
+        };
+    }
+    const point = plan.point(step);
+    return switch (c.direct_input_test_warp(input, caller, point.x, point.y)) {
+        0 => {},
+        -3 => error.Busy,
+        else => error.Unavailable,
+    };
+}
+
 pub fn buttonClose(context: *anyopaque, caller: u64) void {
     if (!@import("native_options").kms) return;
     const host = Host.from(context);

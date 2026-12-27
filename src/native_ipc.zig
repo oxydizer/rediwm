@@ -502,10 +502,8 @@ pub fn settingsPanel(context: *anyopaque, action: p.Action) !void {
     if (!@import("native_options").kms or !@import("native_options").test_input) return error.Unsupported;
     const host = Host.from(context);
     if (!@import("native_test_motion.zig").fixture(host)) return error.PermissionDenied;
-    if (action == .open_appearance) {
-        if (!@import("native_test_motion.zig").isolatedFixture(host)) return error.PermissionDenied;
-        return settingsPanel(context, .{ .open_control_center = .{ .page = .appearance } });
-    }
+    if (action == .open_appearance and !@import("native_test_motion.zig").isolatedFixture(host)) return error.PermissionDenied;
+    const normalized: p.Action = if (action == .open_appearance) .{ .open_control_center = .{ .page = .appearance } } else action;
     _ = try epoch(host);
     const scene: *c.struct_server = @ptrCast(@alignCast(host.server));
     const seat = scene.seat orelse return error.Unavailable;
@@ -514,7 +512,7 @@ pub fn settingsPanel(context: *anyopaque, action: p.Action) !void {
         seat.*.xdg_menu_target != 0 or seat.*.xdg_menu_opener_grab or
         (seat.*.focus != null and seat.*.focus.*.root != null and seat.*.focus.*.root.*.layer != null)) return error.Busy;
     const existing = settingsWindow(scene);
-    switch (action) {
+    switch (normalized) {
         .open_control_center => |args| {
             if (!settings.installed() or host.app == null) return error.Unavailable;
             if (existing) |top| {

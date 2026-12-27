@@ -21,6 +21,13 @@ const max_request = 64 * 1024;
 const max_backlog = 512 * 1024;
 pub const max_capture_inline = max_backlog - 16 * 1024;
 
+const drag_sequence = @import("native_drag_sequence.zig");
+pub const DragPort = struct {
+    prepare: *const fn (*anyopaque, u64, @FieldType(protocol.Action, "drag")) anyerror!drag_sequence.Plan,
+    step: *const fn (*anyopaque, u64, drag_sequence.Plan, u8) anyerror!void,
+    cancel: *const fn (*anyopaque, u64) void,
+};
+
 pub const Port = struct {
     context: *anyopaque,
     observer: ?Observer = null,
@@ -36,6 +43,7 @@ pub const Port = struct {
     test_click: ?*const fn (*anyopaque, u64, u32) anyerror!protocol.Response = null,
     test_button: ?*const fn (*anyopaque, u64, @FieldType(protocol.Action, "pointer_button")) anyerror!protocol.Response = null,
     test_button_close: ?*const fn (*anyopaque, u64) void = null,
+    test_drag: ?DragPort = null,
     reload_config: ?*const fn (*anyopaque, Caller) anyerror!void = null,
     config_loaded: ?*const fn (*anyopaque, u64) protocol.ConfigLoadedEvent = null,
     // The Settings window uses the real desktop launch/close path. Only a
@@ -287,6 +295,7 @@ pub const Client = struct {
     revoked: bool = false,
     closing: bool = false,
     waits: [16]?*Wait = @splat(null),
+    drag: ?*Drag = null,
     wait_epoch: ?u64 = null,
     wait_layout: ?u64 = null,
     hit_epoch: ?u64 = null,
@@ -315,6 +324,7 @@ pub const Client = struct {
     }
 
     fn closePrivateActions(self: *Client) void {
+        if (self.drag) |drag| drag.cancel();
         if (self.server.port.test_capture_close) |close| close(self.server.port.context, self.id);
         if (self.server.port.test_button_close) |close| close(self.server.port.context, self.id);
         if (self.server.port.test_key_close) |close| close(self.server.port.context, self.id);
@@ -423,6 +433,9 @@ pub const Client = struct {
     fn answer(self: *Client, arena: std.mem.Allocator, id: ?protocol.RequestId, request: protocol.Request) !?protocol.Response {
         const port = &self.server.port;
         if (port.locked(port.context)) return error.SessionLocked;
+        // One sequence owns this connection's synthetic actions until its
+        // reply. Other private callers still face the actual seat lease.
+        if (self.drag != null and request == .action) return error.Busy;
         switch (request) {
             .version, .windows, .focused_window, .outputs, .workspaces, .get_state, .get_shell_state, .get_window_debug, .get_config_status, .get_theme, .get_runtime_info, .get_layer_surfaces => {
                 if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) return error.PermissionDenied;
@@ -557,6 +570,7 @@ pub const Client = struct {
                     try capture(port.context, .{ .client = self.id, .request = id }, args);
                     return null;
                 },
+                .drag => |args| return Drag.begin(self, id, args),
                 .pointer_button => |args| {
                     const button = port.test_button orelse return error.Unsupported;
                     if (self.sandbox != null) return error.PermissionDenied;
@@ -882,6 +896,87 @@ fn evaluate(self: *Server) void {
         }
     }
 }
+
+const Drag = struct {
+    client: *Client,
+    plan: drag_sequence.Plan,
+    port: DragPort,
+    caller: Caller,
+    timer: *wl.EventSource,
+    arena: std.heap.ArenaAllocator,
+    next: u8 = 1,
+
+    fn begin(client: *Client, id: ?protocol.RequestId, args: @FieldType(protocol.Action, "drag")) !?protocol.Response {
+        const port = client.server.port.test_drag orelse return error.Unsupported;
+        if (client.sandbox != null) return error.PermissionDenied;
+        if (client.drag != null) return error.Busy;
+        const context = client.server.port.context;
+        const plan = try port.prepare(context, client.id, args);
+        var arena = std.heap.ArenaAllocator.init(a);
+        errdefer arena.deinit();
+        const caller = try (Caller{ .client = client.id, .request = id }).own(arena.allocator());
+        const drag = try a.create(Drag);
+        errdefer a.destroy(drag);
+        const timer = try client.server.loop.addTimer(*Drag, advance, drag);
+        errdefer timer.remove();
+        drag.* = .{ .client = client, .plan = plan, .port = port, .caller = caller, .timer = timer, .arena = arena };
+        // Preflight excluded any pre-existing button lease for this caller.
+        errdefer port.cancel(context, client.id);
+        try port.step(context, client.id, plan, 0);
+        try timer.timerUpdate(drag_sequence.interval_ms);
+        client.drag = drag;
+        return null;
+    }
+
+    fn detach(self: *Drag, failed: bool) void {
+        self.client.drag = null;
+        self.timer.remove();
+        if (failed) self.port.cancel(self.client.server.port.context, self.caller.client);
+    }
+
+    fn free(self: *Drag) void {
+        self.arena.deinit();
+        a.destroy(self);
+    }
+
+    fn cancel(self: *Drag) void {
+        self.detach(true);
+        self.free();
+    }
+
+    fn finish(self: *Drag, result: anyerror!void) void {
+        const failed = if (result) |_| false else |_| true;
+        const server = self.client.server;
+        self.detach(failed);
+        // Reply can retire the client on write failure; the drag has already
+        // detached and owns its request ID until this call returns.
+        server.reply(self.caller, result);
+        self.free();
+    }
+
+    fn advance(self: *Drag) c_int {
+        const server = self.client.server;
+        if (self.client.closing or self.client.revoked) {
+            self.cancel();
+            return 0;
+        }
+        if (server.port.locked(server.port.context)) {
+            self.finish(error.SessionLocked);
+            return 0;
+        }
+        self.port.step(server.port.context, self.caller.client, self.plan, self.next) catch |err| {
+            self.finish(err);
+            return 0;
+        };
+        if (self.next == drag_sequence.release) {
+            self.finish({});
+            return 0;
+        }
+        self.next += 1;
+        self.timer.timerUpdate(drag_sequence.interval_ms) catch |err| self.finish(err);
+        return 0;
+    }
+};
 
 const Wait = struct {
     client: *Client,
@@ -2156,4 +2251,113 @@ test "native read IPC audio state uses shared reply and fences queued metadata" 
     try t.expectError(error.SessionLocked, client.answer(arena.allocator(), null, request));
     try t.expectError(error.Closed, client.flush());
     try t.expectEqual(@as(usize, 2), fixture.calls);
+}
+
+
+test "native private drag runs separated event-loop steps and retires its owner on lock" {
+    const t = std.testing;
+    const Fixture = struct {
+        locked: bool = false,
+        held: bool = false,
+        count: usize = 0,
+        cancels: usize = 0,
+        ended: bool = false,
+        fn from(raw: *anyopaque) *@This() {
+            return @ptrCast(@alignCast(raw));
+        }
+        fn lock(raw: *anyopaque) bool {
+            return from(raw).locked;
+        }
+        fn prepare(raw: *anyopaque, caller: u64, args: @FieldType(protocol.Action, "drag")) !drag_sequence.Plan {
+            if (caller != 7 or from(raw).held) return error.Busy;
+            if (args.from_x < 0) return error.InvalidCoordinates;
+            return .{ .start = .{ .x = 0, .y = 0 }, .end = .{ .x = 25, .y = 13 }, .button = args.button, .epoch = 1, .layout = 1 };
+        }
+        fn step(raw: *anyopaque, caller: u64, plan: drag_sequence.Plan, index: u8) !void {
+            const self = from(raw);
+            try t.expectEqual(@as(u64, 7), caller);
+            try t.expectEqual(@as(u32, 0x110), plan.button);
+            if (index == 0) {
+                try t.expect(!self.held);
+                self.held = true;
+                self.count = 0;
+            }
+            try t.expect(self.held);
+            try t.expectEqual(self.count, @as(usize, index));
+            self.count += 1;
+            if (index == drag_sequence.release) self.held = false;
+        }
+        fn cancel(raw: *anyopaque, caller: u64) void {
+            const self = from(raw);
+            if (caller == 7) {
+                self.held = false;
+                self.cancels += 1;
+            }
+        }
+        fn gone(raw: *anyopaque, _: u64) void {
+            from(raw).ended = true;
+        }
+    };
+    var fixture: Fixture = .{};
+    const loop = try wl.EventLoop.create();
+    defer loop.destroy();
+    var server: Server = undefined;
+    server.loop = loop;
+    server.clients = .empty;
+    defer server.clients.deinit(a);
+    server.pending = 0;
+    server.frame_pending = 0;
+    server.port.context = &fixture;
+    server.port.locked = Fixture.lock;
+    server.port.gone = Fixture.gone;
+    server.port.test_drag = null;
+    server.port.test_capture_close = null;
+    server.port.test_button_close = null;
+    server.port.test_key_close = null;
+    var pipes: [2]c_int = undefined;
+    try t.expect(std.c.pipe2(&pipes, .{ .CLOEXEC = true, .NONBLOCK = true }) == 0);
+    defer socket.closeFd(pipes[1]);
+    const client = try a.create(Client);
+    client.* = .{ .id = 7, .server = &server, .fd = pipes[0], .sandbox = null, .source = undefined };
+    client.source = try loop.addFd(*Client, client.fd, .{ .readable = true }, Client.ready, client);
+    try server.clients.append(a, client);
+    defer if (!fixture.ended) client.destroy();
+
+    const request: protocol.Request = .{ .action = .{ .drag = .{ .from_x = 0, .from_y = 0, .to_x = 25, .to_y = 13 } } };
+    try t.expectError(error.Unsupported, client.answer(t.allocator, null, request));
+    server.port.test_drag = .{ .prepare = Fixture.prepare, .step = Fixture.step, .cancel = Fixture.cancel };
+    client.sandbox = .{};
+    try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, request));
+    client.sandbox = null;
+    fixture.locked = true;
+    try t.expectError(error.SessionLocked, client.answer(t.allocator, null, request));
+    fixture.locked = false;
+    var invalid = request;
+    invalid.action.drag.from_x = -1;
+    try t.expectError(error.InvalidCoordinates, client.answer(t.allocator, null, invalid));
+    try t.expect(fixture.count == 0 and !fixture.held);
+    try t.expect(try client.answer(t.allocator, .{ .integer = 8 }, request) == null);
+    try t.expect(fixture.count == 1 and fixture.held and client.output.items.len == 0);
+    try t.expectError(error.Busy, client.answer(t.allocator, null, request));
+    // Each actual Wayland event-loop timeout advances at most one move.
+    for (0..20) |_| {
+        if (client.drag == null) break;
+        const previous = fixture.count;
+        try loop.dispatch(100);
+        try t.expect(fixture.count <= previous + 1);
+    }
+    try t.expect(client.drag == null and fixture.count == 12 and !fixture.held and fixture.cancels == 0);
+    try t.expect(std.mem.indexOf(u8, client.output.items, "\"id\":8") != null);
+    client.output.clearRetainingCapacity();
+    try t.expect(try client.answer(t.allocator, null, request) == null);
+    fixture.locked = true;
+    try loop.dispatch(100);
+    try t.expect(client.drag == null and !fixture.held and fixture.cancels == 1);
+    try t.expect(std.mem.indexOf(u8, client.output.items, "SessionLocked") != null);
+    fixture.locked = false;
+    client.output.clearRetainingCapacity();
+    try t.expect(try client.answer(t.allocator, null, request) == null);
+    client.destroy();
+    try t.expect(fixture.ended and !fixture.held and fixture.cancels == 2);
+    try loop.dispatch(0);
 }
