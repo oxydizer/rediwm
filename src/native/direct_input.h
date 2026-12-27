@@ -15,6 +15,8 @@ int direct_input_test_click(struct direct_input *, uint64_t caller, uint32_t cod
 int direct_input_test_button(struct direct_input *, uint64_t caller, uint32_t code, bool pressed);
 void direct_input_test_button_close(struct direct_input *, uint64_t caller);
 void direct_input_test_key_close(struct direct_input *, uint64_t caller);
+int direct_input_test_scroll(struct direct_input *, uint64_t caller, double dx, double dy, bool finger);
+void direct_input_test_scroll_close(struct direct_input *, uint64_t caller);
 // Startup-only controlled overlay probe: dispatch the existing input context
 // while the normal event loop is not yet running. Seat disable aborts the probe.
 bool direct_input_probe_poll(struct direct_input *, int timeout_ms, uint64_t *event_ns, uint64_t *count);

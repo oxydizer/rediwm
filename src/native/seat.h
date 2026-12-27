@@ -97,6 +97,8 @@ bool seat_test_click(struct seat *, uint32_t time, uint32_t code);
 void seat_cancel_test_button(struct seat *);
 void seat_physical_key(struct seat *, uint32_t time, uint32_t code, uint32_t state, bool genuine);
 void seat_reset_scroll(struct seat *);
+/* Private fixture axis frame; caller owns authorization and gesture lifetime. */
+void seat_test_scroll(struct seat *, uint32_t time, wl_fixed_t dx, wl_fixed_t dy, bool finger, bool stop);
 void seat_reset_serials(struct seat *);
 bool seat_take_serial(struct seat *, struct wl_client *, uint32_t serial, enum serial_use);
 void remember_selection_enter(struct seat *, struct wl_resource *, uint32_t serial);

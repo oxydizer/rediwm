@@ -12,6 +12,7 @@ const state_note = @import("native_state_note.zig");
 const note = state_note.changed;
 const TestLease = @import("native_test_key_lease.zig").Lease;
 const ButtonLease = @import("native_test_button_lease.zig").Lease;
+const ScrollLease = @import("native_test_scroll_lease.zig").Lease;
 const HeldKeys = @import("native_held_keys.zig").For(?*c.struct_libinput_device);
 const keyboard_group = @import("native_keyboard_group.zig");
 const switcher = @import("native_switcher.zig");
@@ -65,6 +66,7 @@ const Input = struct {
     console_keys: std.StaticBitSet(key_count) = .empty,
     test_keys: TestLease = .{},
     test_button: ?ButtonLease = null,
+    test_scroll: ?ScrollLease = null,
     test_button_dispatching: bool = false,
     test_button_reset_pending: bool = false,
     test_dispatching: bool = false,
@@ -387,6 +389,10 @@ const Input = struct {
         if (server.failed != 0 or server.capture_suspended or server.locker != null or server.publish == null or
             server.head_count == 0 or !seat.active or self.keyboards == 0) return error.Unavailable;
         if (self.held.any() or self.test_dispatching or (self.test_button != null and self.test_button.?.owner != caller)) return error.Busy;
+        if (self.test_scroll) |lease| {
+            if (lease.owner != caller) return error.Busy;
+            cancelTestScroll(self, caller, false);
+        }
         try self.test_keys.transition(caller, code, pressed);
         server.cancel_test_keys = testSeatCancel;
         const time: u32 = @truncate(@import("platform").clock.monotonicNs() / std.time.ns_per_ms);
@@ -543,6 +549,7 @@ const Input = struct {
     fn handle(self: *Input, event: ?*c.struct_libinput_event) bool {
         // A real device event takes precedence over a private button hold.
         if (self.test_button != null) cancelTestButton(self, null, false);
+        if (self.test_scroll != null) cancelTestScroll(self, null, false);
         const kind = c.libinput_event_get_type(event);
         switch (kind) {
             c.LIBINPUT_EVENT_DEVICE_ADDED, c.LIBINPUT_EVENT_DEVICE_REMOVED => return self.changeDevice(c.libinput_event_get_device(event), kind == c.LIBINPUT_EVENT_DEVICE_ADDED),
@@ -695,6 +702,10 @@ fn listDevices(context: ?*anyopaque, out: [*c]c.struct_desktop_input_device, cap
 export fn direct_input_test_warp(handle: ?*c.struct_direct_input, caller: u64, requested_x: f64, requested_y: f64) c_int {
     const input: *Input = @ptrCast(@alignCast(handle orelse return -1));
     if (input.test_button) |lease| if (lease.owner != caller) return -3;
+    if (input.test_scroll) |lease| {
+        if (lease.owner != caller) return -3;
+        cancelTestScroll(input, caller, false);
+    }
     const seat = input.seat;
     const server: *Server = seat.server;
     if (server.failed != 0 or server.capture_suspended or server.locker != null or server.publish == null or
@@ -767,6 +778,10 @@ fn holdButton(input: *Input, caller: u64, code: u32, pressed: bool) !void {
     const server: *Server = seat.server;
     if (server.failed != 0 or server.capture_suspended or server.locker != null or server.publish == null or
         server.head_count == 0 or !seat.active or !seat.inside or input.pointers == 0) return error.Unavailable;
+    if (input.test_scroll) |lease| {
+        if (lease.owner != caller) return error.Busy;
+        cancelTestScroll(input, caller, false);
+    }
     if (input.held.any() or input.test_dispatching or input.test_button_dispatching or
         (input.test_keys.owner != null and input.test_keys.owner != caller) or c.touch_active(&seat.touch)) return error.Busy;
     if (pressed) {
@@ -838,6 +853,10 @@ export fn direct_input_test_click(handle: ?*c.struct_direct_input, caller: u64, 
     if (code < 0x110 or code > 0x117) return -2;
     if (server.failed != 0 or server.capture_suspended or server.locker != null or server.publish == null or
         server.head_count == 0 or !seat.active or !seat.inside or input.pointers == 0) return -1;
+    if (input.test_scroll) |lease| {
+        if (lease.owner != caller) return -3;
+        cancelTestScroll(input, caller, false);
+    }
     if (input.held.any() or input.test_dispatching or input.test_button != null or seat.buttons != 0 or seat.grab.target != null or
         (input.test_keys.owner != null and input.test_keys.owner != caller) or c.touch_active(&seat.touch)) return -3;
     const time: u32 = @truncate(@import("platform").clock.monotonicNs() / std.time.ns_per_ms);
@@ -852,6 +871,89 @@ export fn direct_input_test_click(handle: ?*c.struct_direct_input, caller: u64, 
         }
     }
     return if (c.seat_test_click(seat, time, code) and !input.test_reset_pending) 0 else -1;
+}
+
+fn scrollScope(input: *Input) @import("native_test_scroll_lease.zig").Scope {
+    const seat = input.seat;
+    const server: *Server = seat.server;
+    return .{
+        .epoch = server.capture_epoch,
+        .layout = server.capture_layout_revision,
+        .target = @intFromPtr(seat.hover),
+        .mapping = if (seat.hover != null) seat.hover.*.map_id else 0,
+        .panel = seat.panel_hover,
+    };
+}
+
+fn scrollAvailable(input: *Input) bool {
+    const seat = input.seat;
+    const server: *Server = seat.server;
+    return server.failed == 0 and !server.capture_suspended and server.locker == null and server.publish != null and
+        server.head_count != 0 and seat.active and seat.inside and input.pointers != 0;
+}
+
+fn cancelTestScroll(input: *Input, caller: ?u64, reset: bool) void {
+    const lease = input.test_scroll orelse return;
+    if (caller != null and caller.? != lease.owner) return;
+    input.test_scroll = null;
+    input.seat.server.*.cancel_test_scroll = null;
+    if (reset or !scrollAvailable(input) or !lease.matches(scrollScope(input))) return;
+    const time: u32 = @truncate(@import("platform").clock.monotonicNs() / std.time.ns_per_ms);
+    c.seat_test_scroll(input.seat, time, 0, 0, true, true);
+}
+
+fn cancelScrollCallback(context: ?*anyopaque, reset: bool) callconv(.c) void {
+    const input: *Input = @ptrCast(@alignCast(context orelse return));
+    cancelTestScroll(input, null, reset);
+}
+
+export fn direct_input_test_scroll_close(handle: ?*c.struct_direct_input, caller: u64) void {
+    const input: *Input = @ptrCast(@alignCast(handle orelse return));
+    cancelTestScroll(input, caller, false);
+}
+
+export fn direct_input_test_scroll(handle: ?*c.struct_direct_input, caller: u64, dx: f64, dy: f64, finger: bool) c_int {
+    const input: *Input = @ptrCast(@alignCast(handle orelse return -1));
+    const seat = input.seat;
+    const server: *Server = seat.server;
+    const wire = @import("native_test_scroll_lease.zig");
+    if (!wire.validDelta(dx) or !wire.validDelta(dy)) return -2;
+    if (!scrollAvailable(input)) {
+        cancelTestScroll(input, null, true);
+        return -1;
+    }
+    if (input.held.any() or input.test_dispatching or input.test_button_dispatching or input.test_button != null or seat.buttons != 0 or
+        seat.grab.target != null or seat.transfer != null or c.touch_active(&seat.touch) or
+        (input.test_keys.owner != null and input.test_keys.owner != caller)) return -3;
+    const ending = finger and dx == 0 and dy == 0;
+    // An old caller must not send a stop to a new client after revocation.
+    if (ending and input.test_scroll == null) return -1;
+    if (input.test_scroll) |lease| {
+        if (lease.owner != caller) return -3;
+        if (!lease.matches(scrollScope(input))) {
+            cancelTestScroll(input, caller, true);
+            return -1;
+        }
+        if (!finger) cancelTestScroll(input, caller, false);
+    }
+    const fixed_x = c.wl_fixed_from_double(dx);
+    const fixed_y = c.wl_fixed_from_double(dy);
+    if (!ending and fixed_x == 0 and fixed_y == 0) return 0;
+    const scope = scrollScope(input);
+    if (finger and !ending) {
+        input.test_scroll = .{ .owner = caller, .scope = scope };
+        server.cancel_test_scroll = cancelScrollCallback;
+    } else if (ending) {
+        input.test_scroll = null;
+        server.cancel_test_scroll = null;
+    }
+    const time: u32 = @truncate(@import("platform").clock.monotonicNs() / std.time.ns_per_ms);
+    c.seat_test_scroll(seat, time, fixed_x, fixed_y, finger, ending);
+    if (!scrollAvailable(input) or !std.meta.eql(scope, scrollScope(input))) {
+        cancelTestScroll(input, caller, true);
+        return -1;
+    }
+    return 0;
 }
 
 export fn direct_input_test_key(handle: ?*c.struct_direct_input, caller: u64, code: u32, pressed: bool) c_int {
@@ -877,6 +979,7 @@ export fn direct_input_relocated(handle: ?*c.struct_direct_input) void {
     const input: *Input = @ptrCast(@alignCast(handle orelse return));
     const seat = input.seat;
     cancelTestButton(input, null, false);
+    cancelTestScroll(input, null, false);
     input.cancelTestKeys(null, false);
     if (input.touches != 0) input.cancelTouch();
     if (input.pointers == 0 and input.touches == 0) return;
@@ -938,9 +1041,11 @@ export fn direct_input_stop(handle: ?*c.struct_direct_input) void {
         input.seat.server.*.refresh_keyboard = null;
         input.seat.server.*.cancel_test_keys = null;
         input.seat.server.*.cancel_test_buttons = null;
+        input.seat.server.*.cancel_test_scroll = null;
         input.seat.server.*.input_devices = null;
     }
     cancelTestButton(input, null, false);
+    cancelTestScroll(input, null, true);
     input.cancelTestKeys(null, true);
     if (input.events) |events| _ = c.wl_event_source_remove(events);
     input.seat.start_tap = 0;

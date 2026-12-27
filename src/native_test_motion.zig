@@ -52,6 +52,16 @@ pub fn dispatch(context: *anyopaque, caller: u64, allocator: std.mem.Allocator, 
             else => error.Busy,
         };
     }
+    if (action == .scroll) {
+        const args = action.scroll;
+        const input: *c.struct_direct_input = @ptrCast(scene.direct_input_owner orelse return error.Unavailable);
+        return switch (c.direct_input_test_scroll(input, caller, args.dx, args.dy, args.finger)) {
+            0 => .{ .ok = .handled },
+            -2 => error.InvalidDelta,
+            -3 => error.Busy,
+            else => error.Unavailable,
+        };
+    }
     const point: Point = switch (action) {
         .move_cursor => |args| absolute(scene, args) catch |err| return .{ .err = switch (err) {
             error.UnknownOutput => try std.fmt.allocPrint(allocator, "UnknownOutput: {s}", .{args.output.?}),
@@ -131,6 +141,7 @@ pub fn revokeInvalid(host: *Host) void {
     const scene: *Server = @ptrCast(@alignCast(host.server));
     if (scene.cancel_test_buttons) |cancel| cancel(scene.direct_input_owner, false);
     if (scene.cancel_test_keys) |cancel| cancel(scene.direct_input_owner, false);
+    if (scene.cancel_test_scroll) |cancel| cancel(scene.direct_input_owner, false);
 }
 
 pub fn keyClose(context: *anyopaque, caller: u64) void {
@@ -139,11 +150,13 @@ pub fn keyClose(context: *anyopaque, caller: u64) void {
     const scene: *Server = @ptrCast(@alignCast(host.server));
     const input: *c.struct_direct_input = @ptrCast(scene.direct_input_owner orelse return);
     c.direct_input_test_key_close(input, caller);
+    c.direct_input_test_scroll_close(input, caller);
 }
 
 test {
     _ = @import("native_test_key_lease.zig");
     _ = @import("native_test_button_lease.zig");
+    _ = @import("native_test_scroll_lease.zig");
 }
 
 test "native read IPC private motion resolves output-local coordinates without narrowing" {

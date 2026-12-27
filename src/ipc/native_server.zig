@@ -497,7 +497,7 @@ pub const Client = struct {
                     if (self.sandbox != null) return error.PermissionDenied;
                     try panel(port.context, action);
                 },
-                .move_cursor, .move_cursor_relative, .focus_window, .close_window => {
+                .move_cursor, .move_cursor_relative, .focus_window, .close_window, .scroll => {
                     const move = port.test_motion orelse return error.Unsupported;
                     if (self.sandbox != null) return error.PermissionDenied;
                     return try move(port.context, self.id, arena, action);
@@ -1248,7 +1248,8 @@ test "native read IPC motion is absent by default and authorization precedes dis
         }
         fn motion(context: *anyopaque, _: u64, _: std.mem.Allocator, action: protocol.Action) !protocol.Response {
             const self: *@This() = @ptrCast(@alignCast(context));
-            if (action != .move_cursor and action != .move_cursor_relative and action != .focus_window and action != .close_window) return error.Unsupported;
+            if (action != .move_cursor and action != .move_cursor_relative and action != .focus_window and action != .close_window and action != .scroll) return error.Unsupported;
+            if (action == .scroll and (action.scroll.dx != 3.25 or action.scroll.dy != -5.5 or !action.scroll.finger)) return error.InvalidDelta;
             self.calls += 1;
             return .{ .ok = .handled };
         }
@@ -1269,6 +1270,8 @@ test "native read IPC motion is absent by default and authorization precedes dis
     const request: protocol.Request = .{ .action = .{ .move_cursor = .{ .x = 0, .y = 0 } } };
     try t.expectError(error.Unsupported, client.answer(t.allocator, null, request));
     const focus: protocol.Request = .{ .action = .{ .focus_window = .{ .id = 10 } } };
+    const scroll_request: protocol.Request = .{ .action = .{ .scroll = .{ .dx = 3.25, .dy = -5.5, .finger = true } } };
+    try t.expectError(error.Unsupported, client.answer(t.allocator, null, scroll_request));
     try t.expectError(error.Unsupported, client.answer(t.allocator, null, focus));
     const close: protocol.Request = .{ .action = .{ .close_window = .{ .id = 10 } } };
     try t.expectError(error.Unsupported, client.answer(t.allocator, null, close));
@@ -1282,6 +1285,7 @@ test "native read IPC motion is absent by default and authorization precedes dis
     client.sandbox = .{};
     try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, request));
     try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, focus));
+    try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, scroll_request));
     try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, close));
     try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, click_request));
     try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, button_request));
@@ -1289,6 +1293,7 @@ test "native read IPC motion is absent by default and authorization precedes dis
     fixture.locked = true;
     try t.expectError(error.SessionLocked, client.answer(t.allocator, null, request));
     try t.expectError(error.SessionLocked, client.answer(t.allocator, null, focus));
+    try t.expectError(error.SessionLocked, client.answer(t.allocator, null, scroll_request));
     try t.expectError(error.SessionLocked, client.answer(t.allocator, null, close));
     try t.expectError(error.SessionLocked, client.answer(t.allocator, null, click_request));
     try t.expectError(error.SessionLocked, client.answer(t.allocator, null, button_request));
@@ -1297,10 +1302,11 @@ test "native read IPC motion is absent by default and authorization precedes dis
     try t.expect((try client.answer(t.allocator, null, request)).?.ok == .handled);
     try t.expect((try client.answer(t.allocator, null, .{ .action = .{ .move_cursor_relative = .{ .dx = 2, .dy = -2 } } })).?.ok == .handled);
     try t.expect((try client.answer(t.allocator, null, focus)).?.ok == .handled);
+    try t.expect((try client.answer(t.allocator, null, scroll_request)).?.ok == .handled);
     try t.expect((try client.answer(t.allocator, null, close)).?.ok == .handled);
     try t.expect((try client.answer(t.allocator, null, click_request)).?.ok == .handled);
     try t.expect((try client.answer(t.allocator, null, button_request)).?.ok == .handled);
-    try t.expect(fixture.calls == 6);
+    try t.expect(fixture.calls == 7);
     try t.expectError(error.Unsupported, client.answer(t.allocator, null, .{ .action = .{ .key = .{ .keycode = 1, .pressed = true } } }));
 }
 
