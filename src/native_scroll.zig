@@ -69,6 +69,7 @@ fn menuHost(s: *Seat) ?*const c.struct_desktop_host {
 
 fn axis(data: Data, parent: Pointer, time: u32, id: u32, value: i32) callconv(.c) void {
     const s = seat(data);
+    if (value != 0) s.start_tap = 0;
     c.idle_activity(s);
     if (menuHost(s)) |host| {
         if (id == c.WL_POINTER_AXIS_VERTICAL_SCROLL) {
@@ -107,6 +108,7 @@ fn direction(data: Data, _: Pointer, id: u32, relative: u32) callconv(.c) void {
 
 fn value120(data: Data, _: Pointer, id: u32, value: i32) callconv(.c) void {
     const s = seat(data);
+    if (value != 0) s.start_tap = 0;
     if (menuHost(s) != null) {
         if (id == c.WL_POINTER_AXIS_VERTICAL_SCROLL) s.panel_v120 +|= value;
         return;

@@ -32,6 +32,7 @@ fn count(seat: *Seat, pressed: bool) void {
 
 pub export fn seat_enter(data: ?*anyopaque, pointer: Pointer, parent_serial: u32, _: Window, x: c.wl_fixed_t, y: c.wl_fixed_t) void {
     const seat = from(data);
+    seat.start_tap = 0;
     interruptTouch(seat, pointer);
     seat.cursor.parent_serial = parent_serial;
     seat.cursor.inside = true;
@@ -43,6 +44,7 @@ pub export fn seat_enter(data: ?*anyopaque, pointer: Pointer, parent_serial: u32
 
 pub export fn seat_leave(data: ?*anyopaque, pointer: Pointer, _: u32, _: Window) void {
     const seat = from(data);
+    seat.start_tap = 0;
     interruptTouch(seat, pointer);
     seat.cursor.inside = false;
     switcher.dismiss(seat);
@@ -97,6 +99,7 @@ pub export fn seat_motion(data: ?*anyopaque, pointer: Pointer, time: u32, wanted
     const seat = from(data);
     c.idle_activity(seat);
     interruptTouch(seat, pointer);
+    if (wanted_x != seat.x or wanted_y != seat.y) seat.start_tap = 0;
     var x = wanted_x;
     var y = wanted_y;
     if (!c.pointer_constrain(seat, &x, &y)) return;
@@ -195,7 +198,10 @@ pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32
     // Drop its stale hit before accepting a new press or any held release.
     if (seat.hover != null and seat.hover.*.root != null and seat.hover.*.root.*.ime_role and !seat.hover.*.root.*.ime_visible) focus.sync(seat);
     const pressed = state == c.WL_POINTER_BUTTON_STATE_PRESSED;
-    if (pressed) windows.clearMenuSerial(seat);
+    if (pressed) {
+        seat.start_tap = 0;
+        windows.clearMenuSerial(seat);
+    }
     // Ownership survives Escape, unmap and lock, even if the grab no
     // longer has a target. Ending the grab may synchronously repick a
     // different client. Never issue a button or input serial to it.
@@ -271,6 +277,7 @@ pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32
 
 fn keymapChanged(data: ?*anyopaque, _: Keyboard, format: u32, fd: i32, size: u32) callconv(.c) void {
     const seat = from(data);
+    seat.start_tap = 0;
     switcher.dismiss(seat); // A new modifier map cannot accept the old lease.
     if (seat.keymap >= 0) _ = std.c.close(seat.keymap);
     seat.keymap = fd;
@@ -285,7 +292,10 @@ fn keymapChanged(data: ?*anyopaque, _: Keyboard, format: u32, fd: i32, size: u32
 
 fn keyboardIn(data: ?*anyopaque, _: Keyboard, _: u32, _: Window, held: [*c]c.struct_wl_array) callconv(.c) void {
     const seat = from(data);
+    seat.start_tap = 0;
+    seat.gesture_keys = @splat(0);
     if (c.wl_array_copy(&seat.keys, held) < 0) return;
+    for (heldKeys(seat)) |code| _ = setGestureKey(seat, code, true);
     seat.active = true;
     if (seat.server.*.clipboard_access_changed) |notify| notify(seat);
     focus.sync(seat);
@@ -293,6 +303,8 @@ fn keyboardIn(data: ?*anyopaque, _: Keyboard, _: u32, _: Window, held: [*c]c.str
 
 pub fn keyboardOut(data: ?*anyopaque, _: Keyboard, _: u32, _: Window) callconv(.c) void {
     const seat = from(data);
+    seat.start_tap = 0;
+    seat.gesture_keys = @splat(0);
     seat.active = false;
     if (seat.server.*.clipboard_access_changed) |notify| notify(seat);
     switcher.dismiss(seat);
@@ -468,8 +480,67 @@ fn shellKey(seat: *Seat, host: *const c.struct_desktop_host, time: u32, code: u3
     return true;
 }
 
+fn tapAllowed(seat: *Seat) bool {
+    const server = seat.server;
+    return seat.active and server.*.locker == null and seat.buttons == 0 and
+        seat.grab.target == null and seat.transfer == null and !seat.panel_grab and !seat.desktop_grab and !seat.dismiss_grab and
+        seat.xdg_menu_target == 0 and !seat.xdg_menu_opener_grab and !switcher.active(seat) and !seat.switcher_pointer_grab and
+        !c.touch_active(&seat.touch) and c.popup_grab(server) == null and
+        (seat.focus == null or seat.focus.*.root.*.layer == null) and
+        (server.*.layer_count == 0 or c.layer_keyboard(server) == null);
+}
+
+fn setGestureKey(seat: *Seat, code: u32, pressed: bool) bool {
+    if (code >= seat.gesture_keys.len * 64) return false;
+    const mask = @as(u64, 1) << @as(u6, @truncate(code));
+    const word = &seat.gesture_keys[code / 64];
+    const changed = (word.* & mask != 0) != pressed;
+    if (pressed) word.* |= mask else word.* &= ~mask;
+    return changed;
+}
+
+fn gesturesEmpty(seat: *const Seat) bool {
+    for (seat.gesture_keys) |word| if (word != 0) return false;
+    return true;
+}
+
 fn keyChanged(data: ?*anyopaque, _: Keyboard, _: u32, time: u32, code: u32, state: u32) callconv(.c) void {
-    const seat = from(data);
+    seat_physical_key(from(data), time, code, state, true);
+}
+
+// For direct input, the caller additionally validates identity and all
+// physical keyboards before libinput's seat-wide duplicate collapse.
+// For a nested parent the compositor receives only its aggregate key stream.
+pub export fn seat_physical_key(seat: *Seat, time: u32, code: u32, state: u32, genuine: bool) void {
+    const pressed = state == c.WL_KEYBOARD_KEY_STATE_PRESSED;
+    const pending = seat.start_tap;
+    const empty_before = gesturesEmpty(seat);
+    const was_allowed = (pending != 0 or (pressed and empty_before and seat.depressed == 0 and seat.latched == 0)) and tapAllowed(seat);
+    const previous_focus = seat.focus;
+    const previous_desktop = seat.desktop_focus;
+    seat.start_tap = 0;
+    const transition = setGestureKey(seat, code, pressed);
+    if (genuine and transition and code < seat.gesture_keys.len * 64 and was_allowed) {
+        if (pressed and empty_before and seat.depressed == 0 and seat.latched == 0) {
+            if (focus.hostOf(seat)) |host| if (host.super_tap) |tap| {
+                if (tap(host.context, code, true)) seat.start_tap = code + 1;
+            };
+        }
+    }
+    dispatchKey(seat, time, code, state);
+    if (!pressed and genuine and transition and code < seat.gesture_keys.len * 64 and pending == code + 1 and
+        was_allowed and gesturesEmpty(seat) and tapAllowed(seat) and previous_focus == seat.focus and previous_desktop == seat.desktop_focus)
+    {
+        if (focus.hostOf(seat)) |host| if (host.super_tap) |tap| {
+            if (tap(host.context, code, false)) {
+                focus.sync(seat);
+                c.desktop_changed(seat.server);
+            }
+        };
+    }
+}
+
+fn dispatchKey(seat: *Seat, time: u32, code: u32, state: u32) void {
     c.idle_activity(seat);
     if (!seat.active) return;
     const pressed = state == c.WL_KEYBOARD_KEY_STATE_PRESSED;
@@ -568,6 +639,7 @@ fn keyChanged(data: ?*anyopaque, _: Keyboard, _: u32, time: u32, code: u32, stat
 
 fn modifiersChanged(data: ?*anyopaque, _: Keyboard, _: u32, depressed: u32, latched: u32, locked: u32, group: u32) callconv(.c) void {
     const seat = from(data);
+    if (latched != seat.latched or locked != seat.locked or group != seat.group) seat.start_tap = 0;
     seat.depressed = depressed;
     seat.latched = latched;
     seat.locked = locked;

@@ -307,6 +307,7 @@ fn bind(client: Client, data: ?*anyopaque, version: u32, id: u32) callconv(.c) v
 // The session lock starts from a clean seat; nothing held may reach it.
 fn resetInput(raw: [*c]Seat) callconv(.c) void {
     const seat: *Seat = raw;
+    seat.start_tap = 0;
     switcher.reset(seat);
     windows.resetMenu(seat);
     seat.touch.emulating = false;
