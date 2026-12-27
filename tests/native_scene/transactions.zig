@@ -255,7 +255,13 @@ test "a delayed commit blocks only its own window tree and keeps commit order" {
     const child = fixture.child(1, 0);
     child.set_desync.?(null, surfaces[1].subsurface);
     held = fixture.attach(0);
+    surfaces[0].pending_scale = 2;
+    surfaces[0].pending_window.ack.serial = 77;
+    surfaces[0].pending_color = .{ .transfer = c.TRANSFER_PQ, .wide = true, .tagged = true };
     c.tree_commit(&surfaces[0], true);
+    // New pending state is not the delayed commit's live state.
+    surfaces[0].pending_scale = 1;
+    surfaces[0].pending_color = .{};
     const child_image = fixture.attach(1);
     c.tree_commit(&surfaces[1], true);
     const other = fixture.attach(3);
@@ -264,6 +270,8 @@ test "a delayed commit blocks only its own window tree and keeps commit order" {
     held = null;
     c.tree_resume(&fixture.server);
     try expect(fixture.shown(0) != null and fixture.shown(1) == child_image and repaints == 3);
+    try expect(surfaces[0].committed_buffer_scale == 2 and surfaces[0].debug_applied_ack_serial == 77);
+    try expect(surfaces[0].color.tagged and surfaces[0].color.transfer == c.TRANSFER_PQ);
 
     // A child captured by a synchronized parent can delay the parent too.
     child.set_sync.?(null, surfaces[1].subsurface);
@@ -279,6 +287,8 @@ test "a delayed commit blocks only its own window tree and keeps commit order" {
     fixture.server.failed = 0;
     c.tree_resume(&fixture.server);
     try expect(fixture.shown(0) == parent_image);
+    try expect(surfaces[0].committed_buffer_scale == 1 and surfaces[0].debug_applied_ack_serial == 77);
+    try expect(!surfaces[0].color.tagged);
 
     // Cancelling removes the surface's queued commits and their images.
     held = fixture.attach(3);

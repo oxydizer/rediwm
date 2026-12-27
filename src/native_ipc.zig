@@ -16,6 +16,7 @@ pub fn query(context: *anyopaque, a: A, request: p.Request) !p.Response {
     const host = Host.from(context);
     const self = Desktop{ .host = host, .scene = @ptrCast(@alignCast(host.server)) };
     if (self.scene.locker != null) return error.SessionLocked;
+    if (request == .get_window_debug) return self.windowDebug(a, request.get_window_debug.id);
     if (request == .get_shell_state) {
         if (self.scene.head_count == 0) return .{ .err = "NoOutput" };
         const primary_name = headName(self.scene, 0).?;
@@ -76,6 +77,85 @@ fn row(self: Desktop, s: *c.struct_surface) ?p.WindowData {
         .width = box.width,
         .height = box.height,
     };
+}
+
+fn rect(box: c.struct_rediwm_snap) p.RectData {
+    return .{ .x = box.x, .y = box.y, .width = box.width, .height = box.height };
+}
+
+fn surfaceColor(surface: *const c.struct_surface, root: bool) p.WindowDebugResult.SurfaceColor {
+    const image = surface.visual.buffer.*.image;
+    const color = surface.color;
+    return .{
+        .root = root,
+        .buffer_width = if (image != null) c.pixman_image_get_width(image) else 0,
+        .buffer_height = if (image != null) c.pixman_image_get_height(image) else 0,
+        .transfer = if (!color.tagged) null else switch (color.transfer) {
+            c.TRANSFER_SRGB => "srgb",
+            c.TRANSFER_PQ => "st2084_pq",
+            c.TRANSFER_LINEAR => "ext_linear",
+            c.TRANSFER_GAMMA22 => "gamma22",
+            else => null,
+        },
+        .primaries = if (!color.tagged) null else if (color.wide) "bt2020" else "srgb",
+    };
+}
+
+fn windowDebug(self: Desktop, a: A, id: u64) !p.Response {
+    var it = @import("native_resource.zig").Surfaces.init(&self.scene.surfaces);
+    while (it.next()) |s| {
+        if (s.map_id != id) continue;
+        const row_data = self.row(s) orelse break;
+        const node = s.visual.buffer;
+        const image = node.*.image orelse break;
+        const client_box = rect(c.window_bounds(s));
+        const crop = node.*.src_box;
+        var names: std.ArrayList([]const u8) = .empty;
+        for (0..self.scene.head_count) |i| {
+            if (s.visual.outputs & (@as(u32, 1) << @intCast(i)) != 0)
+                try names.append(a, headName(self.scene, @intCast(i)).?);
+        }
+        var colors: std.ArrayList(p.WindowDebugResult.SurfaceColor) = .empty;
+        try colors.append(a, surfaceColor(s, true));
+        var child_it = @import("native_resource.zig").Surfaces.init(&self.scene.surfaces);
+        while (child_it.next()) |child| {
+            if (child != s and child.root == s and child.subsurface != null and child.visual.buffer != null and child.visual.buffer.*.image != null)
+                try colors.append(a, surfaceColor(child, false));
+        }
+        const seat = self.scene.seat;
+        // This base has client decoration only. The shared chrome proof must
+        // supply its actual applied rim when the stacks reconcile, rather
+        // than estimating a border from settings or uncommitted requests.
+        return .{ .ok = .{ .window_debug = .{
+            .id = id,
+            .title = row_data.title,
+            .app_id = row_data.app_id,
+            .pid = row_data.pid,
+            .client_box = client_box,
+            .chrome_box = client_box,
+            .titlebar_height = 0,
+            .footer_height = 0,
+            .frame_border = 0,
+            .frame_radius = 0,
+            .decoration_mode = "client",
+            .minimized = s.minimized,
+            .maximized = s.maximized,
+            .fullscreen = s.fullscreen,
+            .is_resizing = seat != null and seat.*.grab.target == s and seat.*.grab.edges != 0,
+            .zoom_percent = 100,
+            .source_box = .{ .x = crop.x, .y = crop.y, .width = crop.width, .height = crop.height },
+            .buffer_width = c.pixman_image_get_width(image),
+            .buffer_height = c.pixman_image_get_height(image),
+            .buffer_scale = @floatFromInt(s.committed_buffer_scale),
+            .buffer_transform = @tagName(std.enums.fromInt(@import("config").output_transform.Transform, node.*.transform) orelse return error.InvalidTransform),
+            .configure_serial = s.debug_configure_serial,
+            .ack_serial = s.debug_applied_ack_serial,
+            .outputs = names.items,
+            .edge_sample = "none",
+            .surface_colors = colors.items,
+        } } };
+    }
+    return .{ .err = try std.fmt.allocPrint(a, "UnknownWindow: {d}", .{id}) };
 }
 
 pub fn windows(self: Desktop, a: A) ![]const p.WindowData {
@@ -222,9 +302,28 @@ test "native read IPC scene snapshots follow head removal and fractional scale" 
     };
     surface.visual.buffer = &buffer;
     surface.window.geometry = .{ .width = 8, .height = 8 };
+    tree.node.x = -12;
+    buffer.src_box = .{ .x = 2, .y = 1, .width = 4, .height = 6 };
+    buffer.transform = c.WL_OUTPUT_TRANSFORM_90;
+    surface.committed_buffer_scale = 2;
+    surface.pending_scale = 3;
+    surface.pending_transform = c.WL_OUTPUT_TRANSFORM_180;
+    surface.debug_configure_serial = 99;
+    surface.debug_applied_ack_serial = 98;
+    surface.pending_window.ack.serial = 99;
+    surface.color = .{ .tagged = true, .transfer = c.TRANSFER_PQ, .wide = true };
     scene.workspace_enabled = true;
     c.wl_list_insert(&scene.surfaces, &surface.link);
     scene.focused_window = surface.map_id;
+    const debug = (try query(host, a, .{ .get_window_debug = .{ .id = 10 } })).ok.window_debug;
+    try t.expect(debug.client_box.x == -12 and debug.chrome_box.width == 8);
+    try t.expect(debug.buffer_width == 8 and debug.buffer_height == 8 and debug.buffer_scale == 2);
+    try t.expect(debug.source_box.x == 2 and debug.source_box.height == 6);
+    try t.expectEqualStrings("90", debug.buffer_transform);
+    try t.expect(debug.configure_serial == 99 and debug.ack_serial == 98 and debug.outputs.len == 0);
+    try t.expectEqualStrings("st2084_pq", debug.surface_colors[0].transfer.?);
+    try t.expectEqualStrings("bt2020", debug.surface_colors[0].primaries.?);
+    try t.expectEqualStrings("UnknownWindow: 404", (try query(host, a, .{ .get_window_debug = .{ .id = 404 } })).err);
     try t.expect((try query(host, a, .focused_window)).ok.focused_window == null);
     const wins = (try query(host, a, .windows)).ok.windows;
     try t.expectEqual(@as(usize, 1), wins.len);
@@ -245,6 +344,7 @@ test "native read IPC scene snapshots follow head removal and fractional scale" 
     try t.expect((try query(host, a, .focused_window)).ok.focused_window.?.id == surface.map_id);
     // Unmap can precede focus bookkeeping.
     buffer.image = null;
+    try t.expectEqualStrings("UnknownWindow: 10", (try query(host, a, .{ .get_window_debug = .{ .id = 10 } })).err);
     try t.expect(matches(host, .{ .window_closed = .{ .id = 10 } }));
     try t.expect(!matches(host, .{ .window_focused = .{ .id = 10 } }));
     try t.expect((try query(host, a, .windows)).ok.windows.len == 0);

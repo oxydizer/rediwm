@@ -191,6 +191,7 @@ struct update {
   pixman_region32_t input;
   int width, height;
   int client_width, client_height;
+  int32_t buffer_scale;
   uint32_t opacity;
   bool limited, dirty;
 };
@@ -280,6 +281,7 @@ struct surface {
   enum { INITIAL, CONFIGURED, ACKED } phase;
   struct wl_array serials;
   struct window_state pending_window, window;
+  uint32_t debug_configure_serial, debug_applied_ack_serial;
   struct rediwm_snap restore, automatic_box;
   struct window_restore_drag drag_restore;
   uint64_t manual_snap_output;
@@ -291,7 +293,7 @@ struct surface {
   struct output_head *fullscreen_head;
   int32_t dx, dy;
   pixman_image_t *latest;
-  int32_t pending_scale, pending_transform;
+  int32_t pending_scale, pending_transform, committed_buffer_scale;
   struct wl_resource *viewport, *alpha_modifier;
   uint32_t opacity, pending_opacity;
   struct surface_layout view;

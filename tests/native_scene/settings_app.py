@@ -1003,6 +1003,15 @@ def check(root, env, binary, server, control, storage, source, commands, launch,
     window = clint.ipc.get_focused_window()
     assert window["app_id"] == "rediwm-settings" and window["pid"] == ui.process.pid, window
     if WINDOW_WAITS:
+        debug = clint.ipc.get_window_debug(window["id"])
+        assert debug["id"] == window["id"] and debug["pid"] == ui.process.pid, debug
+        assert debug["client_box"] == {key: window[key] for key in ("x", "y", "width", "height")}, debug
+        assert debug["buffer_width"] > 0 and debug["buffer_height"] > 0 and debug["buffer_scale"] >= 1, debug
+        assert debug["configure_serial"] > 0 and debug["ack_serial"] > 0, debug
+        assert debug["source_box"]["width"] > 0 and debug["source_box"]["height"] > 0, debug
+        assert debug["surface_colors"][0]["root"], debug
+        assert "NATIVE-1" in debug["outputs"], debug
+    if WINDOW_WAITS:
         assert clint.ipc.wait_for("window_focused", window_id=window["id"])["condition"] == "window_focused"
     with IPCClient(path) as other:
         assert window in other.get_windows()

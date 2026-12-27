@@ -1,10 +1,11 @@
 {
   "scope": "private simulated KMS qualification stack; NOT the currently installed or default compositor",
-  "source_checkpoint": "9ccb1e0ba2a3f2de2c67bcaacff8d3efc067dbb4 plus the native wallpaper receipt increment",
+  "source_checkpoint": "3357b580f8ab25e5a77f9ff9e6c68c9d44200969 plus the native applied-window diagnostics increment",
   "commands": {
     "version": "present",
     "windows": "present",
     "focused_window": "present",
+    "get_window_debug": "partial",
     "outputs": "present",
     "workspaces": "present",
     "get_state": "partial",

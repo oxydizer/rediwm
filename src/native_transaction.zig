@@ -133,6 +133,7 @@ fn applyOffset(surface: *Surface, update: *const Update) void {
 fn applyContent(surface: *Surface, update: *Update) bool {
     var dirty = false;
     if (update.attached and surface.subsurface == null) applyOffset(surface, update);
+    surface.committed_buffer_scale = update.buffer_scale;
     surface.client_width = update.client_width;
     surface.client_height = update.client_height;
     c.replace_image(&surface.visual, update.image);
@@ -323,6 +324,7 @@ fn capture(surface: *Surface, dirty: bool) ?*Update {
     update.attached = surface.attached;
     update.dx = surface.dx;
     update.dy = surface.dy;
+    update.buffer_scale = surface.pending_scale;
     update.opacity = surface.pending_opacity;
     update.limited = surface.pending_limited;
     update.dirty = dirty or surface.children_dirty or update.window.ack.box.width != 0;
