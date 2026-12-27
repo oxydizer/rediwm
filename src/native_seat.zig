@@ -291,7 +291,7 @@ fn resetInput(raw: [*c]Seat) callconv(.c) void {
     seat.keys.size = 0;
     seat.activation = .{};
     seat.selected = null;
-    seat.server.*.pending_focus = 0;
+    @import("native_pending_focus.zig").clear(seat.server);
     focus.hover(seat, null);
     focus.focus(seat, null);
     c.drag_cancel(seat);

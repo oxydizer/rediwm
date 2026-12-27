@@ -302,7 +302,7 @@ fn allowed(seat: *Seat) bool {
 }
 
 fn retireSelection(seat: *Seat) void {
-    seat.server.*.pending_focus = 0;
+    @import("native_pending_focus.zig").clear(seat.server);
     seat.selection_generation +%= 1;
     seat.activation = .{};
     c.seat_reset_serials(seat);

@@ -138,9 +138,10 @@ pub export fn map_content(surface: *Surface) void {
         }
         if (surface.owner != null) c.window_place_dialog(surface);
         _ = rules.update(surface);
+        const chosen = @import("native_map_focus.zig").apply(surface);
         rules.reconcile(server);
         c.desktop_windows_changed(server);
-        if (workspace.visible(surface)) server.desktop_selected = false;
+        if (!chosen and workspace.visible(surface)) server.desktop_selected = false;
     }
     if (surface.x_unmanaged and surface.workspace_id == 0) surface.workspace_id = if (surface.owner != null) workspace.slot(surface.owner) else workspace.active(server);
     if (!workspace.visible(surface)) enabled = false;

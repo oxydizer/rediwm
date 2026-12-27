@@ -91,6 +91,7 @@ struct server {
   uint64_t workspace_focus[NATIVE_WORKSPACE_COUNT];
   bool workspace_desktop[NATIVE_WORKSPACE_COUNT];
   uint64_t newest_window, windows_revision, focused_window, pending_focus;
+  uint64_t map_focus; // set by native_pending_focus.zig, like pending_focus
   uint64_t focus_sequence;
   struct rediwm_snap work_area;
   struct lock guard, *locker;
@@ -266,6 +267,7 @@ struct surface {
   uint64_t pending_xserial, xserial;
   struct xwindow *xwindow;
   bool xwayland, x_unmanaged;
+  int32_t x_pid; /* as the X11 client says, or zero */
   int client_width, client_height;
   bool attached, constructed, blocked, cursor_role, drag_role, lock_role, committed;
   bool ime_role, ime_visible;
@@ -283,7 +285,7 @@ struct surface {
   uint64_t manual_snap_output;
   uint32_t automatic_edges, automatic_output;
   bool automatic_floating, automatic_override;
-  uint32_t window_rules;
+  uint32_t window_rules, open_focus_rule;
   bool maximized, fullscreen, minimized;
   uint32_t tile; /* 0 is floating; otherwise snap_model.Tile + 1 */
   struct output_head *fullscreen_head;

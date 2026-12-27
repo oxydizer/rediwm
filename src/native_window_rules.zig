@@ -8,15 +8,32 @@ const Surface = c.struct_surface;
 const Server = c.struct_server;
 const Node = c.struct_rediwm_node;
 
-pub fn update(surface: *Surface) bool {
+const focus_mask = c.DESKTOP_RULE_FOCUS | c.DESKTOP_RULE_NO_FOCUS;
+
+pub fn captureMapFocus(surface: *Surface) void {
+    surface.open_focus_rule = resolveFlags(surface) & focus_mask;
+}
+
+pub fn mapFocus(surface: *const Surface) ?bool {
+    const rule = if (surface.open_focus_rule != 0) surface.open_focus_rule else surface.window_rules & focus_mask;
+    if (rule & c.DESKTOP_RULE_NO_FOCUS != 0) return false;
+    if (rule & c.DESKTOP_RULE_FOCUS != 0) return true;
+    return null;
+}
+
+fn resolveFlags(surface: *const Surface) u32 {
     const host = surface.server.*.desktop_input;
-    const flags = if (surface.top != null and host != null)
+    return if (surface.top != null and host != null)
         if (host.*.window_rules) |resolve|
             resolve(host.*.context, surface.app_id, surface.title, surface.owner != null)
         else
             0
     else
         0;
+}
+
+pub fn update(surface: *Surface) bool {
+    const flags = resolveFlags(surface);
     if (surface.window_rules == flags) return false;
     surface.window_rules = flags;
     return true;
