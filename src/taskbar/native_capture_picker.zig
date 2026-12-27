@@ -253,7 +253,7 @@ fn outline(renderer: *ui.paint.Renderer, bounds: Capture.Region, width: i32, hei
     renderer.fillRect(0, f(bottom), f(width), f(height - bottom), .{ .color = shade });
     renderer.fillRect(0, f(y), f(x), f(bottom - y), .{ .color = shade });
     renderer.fillRect(f(right), f(y), f(width - right), f(bottom - y), .{ .color = shade });
-    renderer.fillRect(f(x), f(y), f(right - x), f(bottom - y), .{ .color = .{ 0, 0, 0, 0 }, .border_width = 2, .border_color = ui.theme.global.screenshot_border });
+    renderer.fillRect(f(x), f(y), f(right - x), f(bottom - y), .{ .color = .{ 0, 0, 0, 0 }, .border_width = 2, .border_color = ui.theme.global.screenshotBorderColor() });
 }
 
 fn state(self: *const Picker, item: Toolbar.Control) ui.widgets.button.State {
@@ -459,4 +459,21 @@ test "native recording picker uses the shared video mode and disables screenshot
     picker.showMode(.{ .width = 800, .height = 600 }, true, false, .recording);
     try std.testing.expectEqual(Toolbar.Mode.screenshot, picker.mode);
     try std.testing.expectEqual(@as(i32, 0), picker.toolbar.modes[1].width);
+}
+
+test "native screenshot outline paints shell accent and explicit override while preserving selection geometry" {
+    const t = std.testing;
+    const saved = ui.theme.global;
+    defer ui.theme.global = saved;
+    ui.theme.global = .{ .shell_accent = .{ 0, 1, 0, 1 } };
+    var pixels: [64 * 64]u32 = undefined;
+    for ([_]u32{ 0xff00ff00, 0xff0000ff }, 0..) |expected, i| {
+        if (i == 1) ui.theme.global.screenshot_border = .{ 0, 0, 1, 1 };
+        @memset(&pixels, 0);
+        var r = ui.paint.Renderer.init(&pixels, 64, 64, 1);
+        outline(&r, .{ .x = 10, .y = 10, .width = 20, .height = 20 }, 64, 64);
+        try t.expectEqual(expected, pixels[10 * 64 + 20]);
+        try t.expectEqual(@as(u32, 0), pixels[20 * 64 + 20]);
+        try t.expect(pixels[0] != 0);
+    }
 }
