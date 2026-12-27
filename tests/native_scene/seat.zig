@@ -1,6 +1,8 @@
 // Replays one long pseudo-random session through the seat. Every protocol
 // event, collaborator call and the resulting seat state feed a trace hash.
-// The expected hash was recorded from the original seat.c at 49a3a2cd.
+// The original seat.c trace at 49a3a2cd was 12530981220707638625.
+// Intentional pointer activation now raises/repaints after the first press
+// delivery; the dedicated tests below fence that behavioral change.
 const std = @import("std");
 const c = @import("native_scene");
 const trace = @import("trace.zig");
@@ -10,7 +12,7 @@ const Seat = c.struct_seat;
 const Server = c.struct_server;
 const Resource = trace.Resource;
 const Fixed = c.wl_fixed_t;
-const recorded: u64 = 12530981220707638625;
+const recorded: u64 = 15470512699667004836;
 
 const Call = enum {
     repaint,
@@ -307,8 +309,28 @@ export fn window_minimize(surface: [*c]Surface) void {
     log(.window_minimize, .{index(surface)});
     surface.*.minimized = true;
 }
+var raise_probe = false;
+var raised: i64 = -1;
+var wire_buttons: usize = 0;
+var last_button_slot: usize = 0;
+var buttons_before_raise: usize = 0;
+var serial_before_raise: u32 = 0;
+var redirect_after_raise: ?usize = null;
+fn observeButtonWire(slot: usize, opcode: u32) usize {
+    if ((slot == 12 or slot == 13) and opcode == c.WL_POINTER_BUTTON) {
+        wire_buttons += 1;
+        last_button_slot = slot;
+    }
+    return 0;
+}
 export fn window_raise(surface: [*c]Surface) void {
     log(.window_raise, .{index(surface)});
+    if (raise_probe) {
+        raised = index(surface);
+        buttons_before_raise = wire_buttons;
+        serial_before_raise = @as(*Seat, server.seat).press_serial;
+        if (redirect_after_raise) |next| under = next;
+    }
 }
 export fn window_refresh(_: *Server) void {
     log(.window_refresh, .{});
@@ -1775,4 +1797,105 @@ test "native visual switcher freezes MRU, pairs keys and accepts only opener mod
     shortcut = c.SHORTCUT_NONE;
     under = 0;
     Fixture.mods = 0;
+}
+
+test "physical first press raises the managed modal target only after the original pointer delivery" {
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    seat.active = true;
+    seat.keymap = std.c.dup(0);
+    try expect(seat.keymap >= 0);
+    seat.inside = true;
+    popup = null;
+    panel = false;
+    under = 0;
+    defer under = null;
+    menu = false;
+    exclusive = null;
+    modal = 1;
+    defer modal = null;
+    inside_target = true;
+    seat.touch.emulating = false;
+    trace.listener(c.struct_wl_seat_listener, 1).capabilities.?(seat, trace.proxy(c.struct_wl_seat, 1), c.WL_SEAT_CAPABILITY_POINTER);
+    device(0, 0);
+    device(0, 1);
+    try expect(slots[12].requests != null and slots[13].requests != null);
+    seat.selected = &surfaces[0];
+    server.sync_focus.?(seat);
+    try expect(seat.hover == &surfaces[0] and seat.selected == &surfaces[1]);
+    const old_hook = trace.event_arguments;
+    trace.event_arguments = observeButtonWire;
+    defer trace.event_arguments = old_hook;
+    raise_probe = true;
+    defer raise_probe = false;
+    redirect_after_raise = 1; // A changed scene hit must not steal the held press.
+    defer redirect_after_raise = null;
+    raised = -1;
+    wire_buttons = 0;
+    const raises = calls.count(.window_raise);
+    const paints = calls.count(.repaint);
+    c.seat_button(seat, null, 5, 5, 272, c.WL_POINTER_BUTTON_STATE_PRESSED);
+    try expect(raised == 1 and calls.count(.window_raise) == raises + 1);
+    try expect(calls.count(.repaint) == paints + 1);
+    try expect(buttons_before_raise == 1 and serial_before_raise == seat.press_serial and seat.press_serial != 0);
+    try expect(last_button_slot == 12 and seat.hover == &surfaces[0] and seat.buttons == 1);
+    c.seat_button(seat, null, 6, 6, 273, c.WL_POINTER_BUTTON_STATE_PRESSED);
+    try expect(calls.count(.window_raise) == raises + 1 and wire_buttons == 2 and last_button_slot == 12);
+    c.seat_button(seat, null, 7, 7, 273, c.WL_POINTER_BUTTON_STATE_RELEASED);
+    c.seat_button(seat, null, 8, 8, 272, c.WL_POINTER_BUTTON_STATE_RELEASED);
+    try expect(wire_buttons == 4 and last_button_slot == 12 and seat.buttons == 0);
+    try expect(calls.count(.window_raise) == raises + 1 and seat.hover == &surfaces[1]);
+}
+
+test "first press leaves popup layer lock and unmanaged selection ordering alone" {
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    seat.active = true;
+    seat.keymap = std.c.dup(0);
+    try expect(seat.keymap >= 0);
+    seat.inside = true;
+    panel = false;
+    menu = false;
+    exclusive = null;
+    popup = null;
+    modal = null;
+    inside_target = true;
+    defer {
+        under = null;
+        popup = null;
+        exclusive = null;
+    }
+    const raises = calls.count(.window_raise);
+    for (0..4) |mode| {
+        server.locker = null;
+        server.layer_count = 0;
+        popup = null;
+        exclusive = null;
+        surfaces[5].x_unmanaged = false;
+        switch (mode) {
+            0 => {
+                popup = 4;
+                under = 4;
+                surfaces[4].root = &surfaces[0];
+            },
+            1 => {
+                server.layer_count = 1;
+                exclusive = 3;
+                under = 0;
+            },
+            2 => {
+                server.locker = &server.guard;
+                under = 2;
+            },
+            3 => {
+                surfaces[5].x_unmanaged = true;
+                under = 5;
+            },
+            else => unreachable,
+        }
+        server.sync_focus.?(seat);
+        c.seat_button(seat, null, 10, 10, 272, c.WL_POINTER_BUTTON_STATE_PRESSED);
+        c.seat_button(seat, null, 11, 11, 272, c.WL_POINTER_BUTTON_STATE_RELEASED);
+        try expect(calls.count(.window_raise) == raises);
+    }
 }

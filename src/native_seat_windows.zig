@@ -18,6 +18,12 @@ pub export fn seat_activate_window(seat: *Seat, surface: *Surface) void {
     c.window_raise(target);
     seat.server.*.desktop_selected = false;
     seat.selected = target;
+    repaintActivation(seat);
+}
+
+// Pointer and taskbar activation share this existing repaint origin. The
+// caller has already established selection and, for a press, delivered input.
+pub fn repaintActivation(seat: *Seat) void {
     @import("native_repaint_origin.zig").emit(seat.server, .seat_windows_seat_activate_window);
 }
 
