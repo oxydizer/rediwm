@@ -427,7 +427,7 @@ pub const Client = struct {
                 self.snapshot = true;
                 return response;
             },
-            .hit_test => {
+            .hit_test, .list_panels => {
                 // Inspection of arbitrary screen points is private, just
                 // like the simulated input and capture observers.
                 const observer = port.observer orelse return error.Unsupported;
