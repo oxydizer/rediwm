@@ -295,7 +295,10 @@ pub fn render(self: *Client) !void {
     if (tbh > 0) self.renderTitlebar(cr, w, tbh);
 
     c.cairo_save(cr);
-    c.cairo_translate(cr, 0, @floatFromInt(tbh));
+    // App.render paints its background with cairo_paint, which fills the
+    // current clip irrespective of the translation. Keep it inside the
+    // application body: otherwise every full repaint erases the CSD header.
+    @import("client_paint_boundary.zig").beginBody(cr, w, self.app.h, tbh);
     // FIXME(progress-only rendering): Cairo clipping limits pixel writes, but
     // App.render() still traverses the full UI (including layout, visible-item
     // iteration, text measurement and sidebar rendering) for a tiny progress

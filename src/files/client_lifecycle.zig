@@ -87,6 +87,7 @@ pub fn create(
         .locale = @import("ui").compose.localeFromEnviron(setup.environ),
         .worker = worker,
         .io_handle = io_handle,
+        .csd_trace_budget = if (setup.environ.getPosix("REDIWM_FILES_CSD_TRACE")) |value| if (std.mem.eql(u8, value, "1")) 24 else 0 else 0,
     };
     self.ime = .{ .app = &self.app };
     self.app.reaper = setup.reaper;

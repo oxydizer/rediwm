@@ -138,10 +138,31 @@ def run():
             action('focus_window', {'id': win['id']})
             time.sleep(0.15)
 
+            # A pointer click alone can succeed even when cairo_paint() has
+            # erased every visible control. Inspect actual client pixels
+            # after the full frame and after a second tab is created.
+            request({"version": 1, "command": "move_cursor", "params": {"x": win["x"] + 20, "y": win["y"] + 80}})
+
+            def header_sample(x, width):
+                return action("sample_pixels", {"x": win["x"] + x, "y": win["y"] + 8,
+                                                 "width": width, "height": 16})["SamplePixels"]["pixels"]
+
+            # The central 16x16 of the actual close glyph must be inked,
+            # not a uniform body-background fill. Tabs likewise contain ink.
+            wait_for(lambda: len(set(header_sample(win["width"] - 24, 16))) > 1,
+                     "CSD close glyph is invisible")
+            first_tabs = wait_for(lambda: (pixels if len(set(pixels := header_sample(32, 400))) > 1 else None),
+                                  "CSD tab strip is invisible")
+            action("key", {"keycode": 29, "pressed": True})
+            action("key", {"keycode": 20, "pressed": True})
+            action("key", {"keycode": 20, "pressed": False})
+            action("key", {"keycode": 29, "pressed": False})
+            wait_for(lambda: header_sample(32, 400) != first_tabs, "Ctrl+T did not paint a second Files tab")
+
             # Drag the titlebar body (clear of the close button) and confirm
             # the window actually moves: proves the CSD titlebar forwards
             # xdg_toplevel.move() to the compositor on press.
-            drag_from_x = win['x'] + 100
+            drag_from_x = win['x'] + win['width'] - 55
             drag_from_y = win['y'] + 16
             request({"version": 1, "command": 'drag', "params": {
                 'from_x': drag_from_x, 'from_y': drag_from_y,
@@ -157,6 +178,10 @@ def run():
             win = wait_for(moved, 'CSD titlebar drag did not move the window')
             print(f"Verified CSD titlebar drag moves the window (now at {win['x']},{win['y']}).")
 
+            action("key", {"keycode": 29, "pressed": True})
+            action("key", {"keycode": 17, "pressed": True})
+            action("key", {"keycode": 17, "pressed": False})
+            action("key", {"keycode": 29, "pressed": False})
             # Click the client's close button with no compositor offset.
             close_x = win['x'] + win['width'] - 17
             close_y = win['y'] + 16

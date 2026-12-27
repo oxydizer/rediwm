@@ -227,7 +227,11 @@ pub fn deliverKey(self: *Client, key: u32) void {
             return;
         }
     } else self.compose.reset();
-    self.app.handleKey(sym, buf[0..@intCast(std.math.clamp(length, 0, 63))]);
+    if (self.csd_trace_budget != 0 and self.app.ctrl and (sym == c.XKB_KEY_t or sym == c.XKB_KEY_T)) {
+        const before = self.app.tabs.items.len;
+        self.app.handleKey(sym, buf[0..@intCast(std.math.clamp(length, 0, 63))]);
+        tabs.trace(self, "ctrl-t visible={d} before={d} after={d}", .{ @intFromBool(self.app.tabs_visible), before, self.app.tabs.items.len });
+    } else self.app.handleKey(sym, buf[0..@intCast(std.math.clamp(length, 0, 63))]);
 }
 
 pub fn appRepeats(self: *Client, key: u32) bool {

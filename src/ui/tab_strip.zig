@@ -287,3 +287,20 @@ test "painted header receipt follows stable painted tab ids and rejects changed 
     try t.expectEqual(Action.none, receipt.press(380, y));
     try t.expectEqual(@as(?f64, g.leading.?.x), receipt.leadingX());
 }
+
+test "client header receipt is not published when the Cairo clip excludes it" {
+    const t = std.testing;
+    var self: Self = .{};
+    self.fitHeight(32);
+    const tabs = [_]Tab{.{ .id = 1, .title = "one" }};
+    try t.expect(!self.fits(10, &tabs, 1));
+    try t.expect(self.fits(360, &tabs, 1));
+    const surface = c.cairo_image_surface_create(c.CAIRO_FORMAT_ARGB32, 360, 100) orelse return error.Cairo;
+    defer c.cairo_surface_destroy(surface);
+    const cr = c.cairo_create(surface) orelse return error.Cairo;
+    defer c.cairo_destroy(cr);
+    c.cairo_rectangle(cr, 0, 32, 360, 68);
+    c.cairo_clip(cr);
+    var receipt: Painted = undefined;
+    try t.expect(!self.paintRecorded(cr, 360, &tabs, 1, .{ .icon = .more }, &receipt));
+}
