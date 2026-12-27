@@ -78,6 +78,15 @@ struct input_settings {
   int width, height, hotspot_x, hotspot_y;
 };
 
+/* One theme image, valid until the next input_settings. `density` is output
+   pixels for each of its pixels, so every scale shows the same size. */
+enum { CURSOR_SCALE_UNIT = 120 };
+struct cursor_picture {
+  const uint32_t *pixels;
+  int width, height, hotspot_x, hotspot_y;
+  double density;
+};
+
 // Fixed-size, owned key with room for pointer-v1: and a SHA-256 hex digest.
 // An empty key deliberately inherits the global defaults.
 enum { NATIVE_POINTER_ID_CAPACITY = 80, NATIVE_OUTPUT_NAME_CAPACITY = 48 };
@@ -141,6 +150,8 @@ struct desktop_host {
   void (*monitor_settings)(void *context, const char *name, struct monitor_settings *settings);
   uint32_t (*output_scale)(void *context, const char *name, int width, int height, int width_mm, int height_mm);
   bool (*input_settings)(void *context, struct input_settings *settings);
+  /* A cursor-shape-v1 shape for an output scale, in 120ths. Optional. */
+  bool (*cursor_shape)(void *context, uint32_t shape, uint32_t scale, struct cursor_picture *result);
   void (*pointer_info)(void *context, void *device, struct pointer_info *info);
   void (*pointer_settings)(void *context, const char *id, bool touchpad, struct pointer_settings *settings);
   double (*pointer_multiplier)(void *context, double dx, double dy);

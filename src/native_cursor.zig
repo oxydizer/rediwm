@@ -33,6 +33,7 @@ fn detach(cursor: *Cursor) void {
 
 fn shape(cursor: *Cursor, value: u32) void {
     detach(cursor);
+    cursor.shape = value;
     cursor.hidden = false;
     if (!cursor.inside or cursor.device == null or cursor.server.*.publish == null) return;
     c.wp_cursor_shape_device_v1_set_shape(cursor.device, cursor.parent_serial, value);
@@ -127,12 +128,13 @@ fn setShape(client: Client, resource: Resource, serial: u32, value: u32) callcon
     if (!authorized(cursor, client, serial)) return;
     if (value < default_shape or value > c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_ZOOM_OUT)
         return c.wl_resource_post_error(resource, c.WP_CURSOR_SHAPE_DEVICE_V1_ERROR_INVALID_SHAPE, "invalid shape");
+    const same = cursor.shape == value and cursor.image == null and !cursor.hidden;
     const previous_image = cursor.image != null;
     const previous_hidden = cursor.hidden;
     shape(cursor, value);
     if (cursor.local and trace.active()) trace.record("shape_request", "shape={d}", .{value});
     traceState(cursor, "set_shape", previous_image, previous_hidden);
-    if (cursor.local) @import("native_repaint_origin.zig").emit(cursor.server, .cursor_set_shape);
+    if (cursor.local and !same) @import("native_repaint_origin.zig").emit(cursor.server, .cursor_set_shape);
 }
 
 const device_requests: c.struct_wp_cursor_shape_device_v1_interface = .{ .destroy = wl.destroy_request, .set_shape = setShape };
@@ -150,6 +152,16 @@ fn bind(client: Client, data: ?*anyopaque, _: u32, id: u32) callconv(.c) void {
     _ = wl.create_resource(client, id, &c.wp_cursor_shape_manager_v1_interface, &manager_requests, data, null);
 }
 
+fn expose(cursor: *Cursor) bool {
+    return c.wl_global_create(cursor.server.*.display, &c.wp_cursor_shape_manager_v1_interface, 1, cursor, bind) != null;
+}
+
+/// Once for a managed seat, which draws the shape itself (`direct_input_cursor`).
+pub export fn cursor_local_init(cursor: *Cursor) bool {
+    cursor.shape = default_shape;
+    return expose(cursor);
+}
+
 pub export fn cursor_pointer(cursor: *Cursor, pointer: ?*c.struct_wl_pointer) void {
     if (cursor.device != null) c.wp_cursor_shape_device_v1_destroy(cursor.device);
     cursor.pointer = pointer;
@@ -160,7 +172,7 @@ pub export fn cursor_bind(cursor: *Cursor, registry: ?*c.struct_wl_registry, nam
     if (cursor.manager != null) return;
     cursor.manager = @ptrCast(c.wl_registry_bind(registry, name, &c.wp_cursor_shape_manager_v1_interface, 1) orelse return);
     cursor_pointer(cursor, cursor.pointer);
-    if (c.wl_global_create(cursor.server.*.display, &c.wp_cursor_shape_manager_v1_interface, 1, cursor, bind) == null) {
+    if (!expose(cursor)) {
         cursor.server.*.failed = 1;
         c.wl_display_terminate(cursor.server.*.display);
     }

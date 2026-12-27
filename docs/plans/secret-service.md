@@ -940,3 +940,63 @@ The poll loop checks the current verified lease before accepting completion,
 and teardown checks again after waiting. Loss or replacement stays disqualifying
 even if a later sample matches. The original cutoff is a poll-loop deadline.
 Scheduling and unrelated loop work can still delay actual FD closure.
+
+### Private observer loss and modal retirement
+
+The noninstalled observer fixture can bind one synchronous loss callback
+to a complete observation's exact challenge and manager generation. The
+observer retires its state and consumes the callback before notification,
+including when the supervisor cancels the watch before transport teardown.
+The caller keeps the modal at a stable address and detaches before freeing
+it. The callback only invalidates local state. It must never dispatch the
+bus or restart the observer.
+
+Run `zig build test-secret-observer-revocation` for the supervisor paths
+with synthetic checked replies. Lock, suspend, publication replacement,
+generation drift and lease replacement must wipe both locked fields before
+another input or timer. The fixture rejects stale input and keeps capture
+closed through a discarded replacement and resource drain. The private
+bus cases in `zig build test-secret-authority-observer` additionally
+exercise login signals, owner loss and disconnect.
+
+The fixture supplies synthetic seat events, sealing and two output receipts.
+Observation alone cannot open the modal and input confirmation stays false.
+Installed sessions still have no relay. Enabling one requires independent
+trusted seat provenance, a protected renderer and private editor with
+capture exclusion, actual clean presentations and resource drain, plus
+verified worker retirement and installed client interoperability.
+
+### Private seat provenance fixture
+
+On Clint the last useful boundary is `Input.key` in
+`src/native_direct_input.zig`, before seat-wide key collapse. The
+libinput event still has device identity, state, evdev code, microsecond
+time and seat key count. Device registration owns the libinput seat and
+keyboard capability. `sendKey` also handles unplug cleanup and drops device
+identity. The listener in `native_seat_input.zig` serves nested keyboards
+too. Neither downstream path can attest direct origin.
+
+Classic must check the live backend device at `Keyboard.handleKey` before
+`processKey`. The IPC keyboard in `input/virtual.zig` emits ordinary key
+events. Synthetic devices, virtual keyboards (including input methods),
+nested backends and shell repeat must stay outside the trusted path.
+A negative virtual flag alone cannot establish hardware provenance.
+
+`zig build test-secret-observer-revocation` uses a synthetic registration
+and direct-event records with the same metadata as Clint. It runs the
+existing strict DWT device classifier against mock udev properties and
+uses its held-key tracking. The fixture exercises one printable test key
+after a synthetic seal. It binds the checked observation, challenge,
+modal permit and source generation. Replug with pointer reuse, identity
+loss and stale challenges must retire and wipe before further admission.
+The classifier is only a filter. A sysfs path cannot attest a physical
+human action. No backend listener is installed or real key read.
+
+Before enabling input, the compositor must own registration epochs,
+start with a drained queue and no held keys, exclude competing routes,
+and revoke synchronously before unplug, focus, VT, lock or lease loss.
+Verify on a disposable seat with a synthetic test pattern that only a
+new physical edge after protected presentation changes the mask, that
+virtual input and queued repeats cannot, and that cancellation leaves no
+client events, captured pixels or stale editor submissions. Confirm clean
+presentation on every affected head and resource drain before reopening.
