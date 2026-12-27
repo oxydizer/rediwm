@@ -80,16 +80,35 @@ pub fn strips(memo: Memo, polygon: ?window_shape.Resolved) [4]Rect {
         }
     }
     const depth: i32 = @intFromFloat(@ceil(reach + @as(f64, @floatFromInt(memo.border)) + 1));
-    const sy = @min(depth, @divTrunc(memo.height + 1, 2));
-    const sx = @min(depth, @divTrunc(memo.width + 1, 2));
-    const bottom = @min(depth, memo.height - sy);
-    const right = @min(depth, memo.width - sx);
+    return partition(memo.width, memo.height, depth, 0);
+}
+
+fn partition(width: i32, height: i32, depth: i32, middle: i32) [4]Rect {
+    const sy = @min(depth, @divTrunc(height + 1 - middle, 2));
+    const sx = @min(depth, @divTrunc(width + 1, 2));
+    const bottom = @min(depth, height - sy - middle);
+    const right = @min(depth, width - sx);
     return .{
-        .{ .x = 0, .y = 0, .w = memo.width, .h = sy },
-        .{ .x = 0, .y = memo.height - bottom, .w = memo.width, .h = bottom },
-        .{ .x = 0, .y = sy, .w = sx, .h = memo.height - sy - bottom },
-        .{ .x = memo.width - right, .y = sy, .w = right, .h = memo.height - sy - bottom },
+        .{ .x = 0, .y = 0, .w = width, .h = sy },
+        .{ .x = 0, .y = height - bottom, .w = width, .h = bottom },
+        .{ .x = 0, .y = sy, .w = sx, .h = height - sy - bottom },
+        .{ .x = width - right, .y = sy, .w = right, .h = height - sy - bottom },
     };
+}
+
+/// Client radius is configured in client coordinates. The added rim has
+/// the same curve centers, not the same radius around a larger box.
+pub fn concentricRadius(client_width: i32, client_height: i32, depth: i32, client_radius: f32) f32 {
+    if (client_radius <= 0) return 0;
+    return @min(client_radius, @as(f32, @floatFromInt(@min(client_width, client_height))) / 2) + @as(f32, @floatFromInt(depth));
+}
+
+/// Use the same corner-reaching disjoint partition as Classic, with one
+/// middle row retained for native's four buffer attachments. Square rims
+/// keep their exact existing narrow strips.
+pub fn nativeRimStrips(width: i32, height: i32, depth: i32, radius: f32) [4]Rect {
+    const reach = if (radius > 0) @as(i32, @intFromFloat(@ceil(radius + 1))) else depth;
+    return partition(width, height, reach, 1);
 }
 
 /// `pixels` is `width` × `height` device pixels covering `box`.
@@ -132,7 +151,11 @@ pub fn paintPixels(pixels: []u32, width: usize, height: usize, memo: Memo, polyg
             const depth = -distance;
             const coverage = sdf.coverage((@abs(depth - middle) - half) * scale);
             if (coverage <= 0) continue;
-            const slot = chrome.bandSlotAt(memo.width, memo.height, memo.border, px, py) orelse continue;
+            const slot = chrome.bandSlotAt(memo.width, memo.height, memo.border, px, py) orelse
+                if (polygon == null and memo.radius > 0)
+                    chrome.bandSlotAt(memo.width, memo.height, memo.border + @as(i32, @intFromFloat(@ceil(memo.radius))), px, py) orelse continue
+                else
+                    continue;
             const pixel = &pixels[dy * width + dx];
             const state: band_ink.State = .{
                 .disabled = memo.disabled == slot,
@@ -183,7 +206,7 @@ pub const RimPaint = struct {
 };
 
 /// Use Classic's actual band raster as a transparent overlay on native's
-/// retained rim. The four strips belong outside the client. Their ink follows
+/// retained rim. Corner-reaching strips own the annulus, not the client interior. Their ink follows
 /// the shared frame outline; the scene applies the single outer coverage to
 /// every leaf. Do not paint opaque backing across client content.
 pub fn paintNativeRim(pixels: []u32, width: usize, height: usize, memo: Memo, box: Rect, style: RimPaint) void {
@@ -211,7 +234,15 @@ pub fn paintNativeRim(pixels: []u32, width: usize, height: usize, memo: Memo, bo
                 const coverage = style.light.coverage(probe_point, px, py, -distance, outer);
                 if (coverage > 0) band_ink.blend(&pixel, style.light.color, coverage);
             }
-            out.* = pixel;
+            // Inset by depth along the very same distance field, so the
+            // inner curve is concentric with the outer one. Do not paint the
+            // transparent client interior even though strips span its corners.
+            if (memo.radius > 0) {
+                const mask = 1 - sdf.coverage((distance + @as(f32, @floatFromInt(memo.border))) * memo.scale);
+                const channels: @Vector(4, u8) = @bitCast(pixel);
+                const values: @Vector(4, f32) = @floatFromInt(channels);
+                out.* = @bitCast(@as(@Vector(4, u8), @intFromFloat(@round(values * @as(@Vector(4, f32), @splat(mask))))));
+            } else out.* = pixel;
         }
     }
 }
@@ -338,4 +369,70 @@ test "native rectangular border uses Classic overlay and inner ring, including B
         paintNativeRim(native, width, height, memo, box, lit);
         try t.expect((native[height / 2 * width] & 255) > (native[0] & 255));
     }
+}
+
+test "rounded rim at 125 percent leaves no corner wedge and never paints client interior" {
+    const t = std.testing;
+    const style: RimPaint = .{
+        .backing = 0xff303030,
+        .outer = 1,
+        .inner = 1,
+        .outer_color = .{ 1, 0, 0, 1 },
+        .inner_color = .{ 0, 0, 1, 1 },
+    };
+    const scale: f32 = 1.25;
+    for ([_]i32{ 6, 11 }, [_]f32{ 14, 8 }) |depth, inner_radius| {
+        const memo: Memo = .{
+            .width = 80,
+            .height = 64,
+            .scale = scale,
+            .radius = inner_radius + @as(f32, @floatFromInt(depth)),
+            .shape = 0,
+            .ring = 2,
+            .border = depth,
+            .fill = .{ 0.2, 0.8, 0.3, 0.8 },
+            .hover_color = @splat(0),
+            .active_color = @splat(0),
+            .rest_relief = .flat,
+            .hover_relief = .flat,
+            .relief_depth = 0,
+            .light_angle = 0,
+            .relief_dark = @splat(0),
+            .relief_light = @splat(0),
+            .hover = null,
+            .pressed = null,
+            .active = null,
+            .disabled = null,
+            .disabled_color = @splat(0),
+        };
+        const box: Rect = .{ .x = 0, .y = 0, .w = 80, .h = 32 };
+        var pixels: [100 * 40]u32 = undefined;
+        paintNativeRim(&pixels, 100, 40, memo, box, style);
+        // Within the rectangular client but outside its rounded contour;
+        // old shallow native strips never supplied this wedge pixel.
+        const near: usize = @intFromFloat(@floor((@as(f32, @floatFromInt(depth)) + 0.8) * scale));
+        const p: f32 = (@as(f32, @floatFromInt(near)) + 0.5) / scale;
+        const distance = sdf.sdRoundedBox(p, p, 0, 0, 80, 64, memo.radius);
+        try t.expect(distance < -0.5 / scale and distance + @as(f32, @floatFromInt(depth)) > 0.5 / scale);
+        try t.expectEqual(@as(u32, 255), pixels[near * 100 + near] >> 24);
+        // Deep inside client, even though included by the corner-reaching
+        // raster, a genuine alpha hole must remain transparent.
+        try t.expectEqual(@as(u32, 0), pixels[25 * 100 + 50]);
+    }
+}
+
+test "native disjoint strips reach inside client corners without covering whole interior" {
+    const t = std.testing;
+    const r = concentricRadius(68, 52, 6, 14);
+    try t.expectEqual(@as(f32, 20), r);
+    const boxes = nativeRimStrips(80, 64, 6, r);
+    try t.expect(boxes[0].contains(6.8, 6.8));
+    try t.expect(!boxes[0].contains(40, 40));
+    var area: i32 = 0;
+    for (boxes) |b| area += b.w * b.h;
+    try t.expect(area < 80 * 64);
+    const square = nativeRimStrips(80, 64, 6, 0);
+    try t.expectEqual(@as(i32, 6), square[0].h);
+    try t.expectEqual(@as(i32, 52), square[2].h);
+    try t.expectEqual(@as(f32, 9), concentricRadius(6, 19, 6, 14));
 }

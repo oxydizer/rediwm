@@ -141,7 +141,7 @@ pub export fn scene_view_at(server: *Server, x: Fixed, y: Fixed, sx: *Fixed, sy:
         if (!@import("native_frame_clip.zig").supported(view.item.clip)) continue;
         const surface: *Surface = view.surface orelse {
             // A compositor-owned leaf blocks everything beneath it.
-            if (c.rediwm_snap_contains(view.box, px, py) and (view.item.clip == null or c.rediwm_clip_distance(view.item.clip, px, py) <= 0)) return view;
+            if (band.rimHit(view, px, py) and c.rediwm_snap_contains(view.box, px, py) and (view.item.clip == null or c.rediwm_clip_distance(view.item.clip, px, py) <= 0)) return view;
             continue;
         };
         if (server.drag_icon != null and surface.root == server.drag_icon) continue;
