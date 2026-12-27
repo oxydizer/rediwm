@@ -557,6 +557,7 @@ test "actual snap preview scene produces exact scaled pixels, damage and transpa
 
 test "border rim covers only exterior pixels and click queues inset tile then exact floating restore" {
     try scaledWindow(.controls);
+    try scaledWindow(.reach);
 }
 
 extern fn fixtureStyle(width: i32, fill: u32) void;
@@ -718,7 +719,7 @@ test "acquired Buttons rim stays painted until the next border configure is acqu
     try scaledWindow(.buttons);
 }
 
-fn scaledWindow(which: enum { preview, controls, themed_controls, sculpted_controls, maximized, tiled, buttons }) !void {
+fn scaledWindow(which: enum { preview, controls, themed_controls, sculpted_controls, maximized, tiled, buttons, reach }) !void {
     const Box = c.struct_rediwm_snap;
     const Policy = struct {
         var wanted: bool = true;
@@ -760,7 +761,7 @@ fn scaledWindow(which: enum { preview, controls, themed_controls, sculpted_contr
     server.heads[0].usable = server.heads[0].box;
     server.heads[0].pixels = .{ .width = 125, .height = 100 };
     server.heads[0].mode.identity = 19;
-    if (which == .buttons or which == .controls or which == .themed_controls or which == .sculpted_controls) server.heads[0].mode.scale = 150;
+    if (which == .buttons or which == .controls or which == .themed_controls or which == .sculpted_controls or which == .reach) server.heads[0].mode.scale = 150;
     server.logical = server.heads[0].box;
     server.output = c.pixman_image_create_bits(c.PIXMAN_x8r8g8b8, 125, 100, null, 0).?;
     defer _ = c.pixman_image_unref(server.output);
@@ -788,6 +789,40 @@ fn scaledWindow(which: enum { preview, controls, themed_controls, sculpted_contr
     const at = 3 * 256;
     try expect(c.surface_at(server, at, at, &sx, &sy) == @as([*c]Surface, surface));
 
+    if (which == .reach) {
+        fixtureBand(true);
+        fixtureStyle(4, 0xff00ff00);
+        defer fixtureBand(false);
+        c.rediwm_node_set_position(&surface.tree.*.node, 32, 32);
+        _ = try Policy.frame(server);
+        if (surface.latest) |old| _ = c.pixman_image_unref(old);
+        surface.latest = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 40, 40, null, 0).?;
+        surface.pending_window.geometry = .{ .width = 40, .height = 40 };
+        surface.attached = true;
+        surface.geometry_dirty = true;
+        c.tree_commit(surface, true);
+        _ = try Policy.frame(server);
+        // Actual rendered frame: x/y 26..78, all four painted rims.
+        // Fractional physical coordinate 25.6 logical is outside the rim.
+        try expect(fixtureResizeEdges(server, 25.6, 52) == c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT);
+        try expect(fixtureResizeEdges(server, 16, 52) == c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT);
+        try expect(fixtureResizeEdges(server, 15.75, 52) == 0);
+        try expect(fixtureResizeEdges(server, 25.6, 25.6) == c.XDG_TOPLEVEL_RESIZE_EDGE_TOP_LEFT);
+        try expect(bandHit(server, 26.4, 52) >= 0 and fixtureResizeEdges(server, 26.4, 52) == 0);
+        try expect(bandHit(server, 36, 52) == -1);
+        // No reach across another actual client or when the target is fixed.
+        const cover = &fixture.surfaces[3];
+        _ = fixture.attach(3);
+        c.tree_commit(cover, true);
+        c.rediwm_node_set_position(&cover.tree.*.node, 21, 49);
+        _ = try Policy.frame(server);
+        try expect(fixtureResizeEdges(server, 25.6, 52) == 0);
+        c.rediwm_node_set_enabled(&cover.tree.*.node, false);
+        _ = try Policy.frame(server);
+        surface.tile = 1;
+        try expect(fixtureResizeEdges(server, 25.6, 52) == 0);
+        return;
+    }
     if (which == .buttons) {
         fixtureBand(true);
         fixtureStyle(0, 0xff00ff00);
@@ -992,7 +1027,10 @@ fn scaledWindow(which: enum { preview, controls, themed_controls, sculpted_contr
         try expect(data[row + 18] == 0xff00ff00);
         try expect(data[row + 20] == 0xffffffff);
         try expect(bandHit(server, 10, 20) == 3 and bandHit(server, 15.99, 20) == 3 and bandHit(server, 16, 20) == -1);
-        try expect(bandHit(server, 10, 10) == 0 and bandHit(server, 30, 20) == -1);
+        try expect(bandHit(server, 10, 10) == 0);
+        // The first coordinate just beyond the painted right edge now owns
+        // a resize reach, not a band command.
+        try expect(fixtureResizeEdges(server, 30, 20) != 0);
         try expect((try Policy.frame(server)).width == 0);
         bandClick(server, 10, 20, 10, false);
         bandClick(server, 10, 20, 26, true);

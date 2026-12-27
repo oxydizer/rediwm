@@ -185,6 +185,9 @@ export fn text_finish(_: *Seat) void {
 export fn cursor_focus(_: *c.struct_cursor, surface: [*c]Surface, serial: u32) void {
     log(.cursor_focus, .{ index(surface), serial });
 }
+export fn cursor_compositor_shape(cursor: *c.struct_cursor, value: u32) void {
+    if (cursor.client == null) cursor.shape = value;
+}
 export fn cursor_pointer(_: *c.struct_cursor, pointer: ?*c.struct_wl_pointer) void {
     log(.cursor_pointer, .{pointer != null});
 }
@@ -2717,11 +2720,23 @@ test "Buttons rim authorizes only inner paired resize and consumes the whole inp
     try std.testing.expectEqualDeep([2]usize{ 0, 0 }, RimProbe.remembered);
     try expect(seat.menu_release_serial == 0);
 
+    // An invalid fixed edge is not advertised by the compositor.
+    RimProbe.resize_edges = c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT;
+    server.sync_focus.?(seat);
+    try expect(seat.cursor.shape == c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT);
+    RimProbe.resize_edges = c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT;
+    server.sync_focus.?(seat);
+    try expect(seat.cursor.shape == c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_E_RESIZE);
     // Ordinary floating Buttons resize still follows the normal grab,
     // without manufacturing a pair or invoking a band command.
     surfaces[0].tile = 0;
+    server.sync_focus.?(seat);
+    try expect(seat.cursor.shape == c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_E_RESIZE);
     RimProbe.button(seat, 272, true);
     try expect(seat.band_buttons and seat.grab.target == &surfaces[0] and seat.grab.peer == null and seat.grab.edges == c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT);
+    try expect(seat.cursor.shape == c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_E_RESIZE);
+    RimProbe.enabled = false;
     RimProbe.button(seat, 272, false);
     try expect(!seat.band_buttons and seat.grab.target == null and !surfaces[0].minimized);
+    try expect(seat.cursor.shape == c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT);
 }
