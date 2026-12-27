@@ -383,11 +383,12 @@ fn drillActionClick(ctx: ?*anyopaque, index: usize) void {
 // separate from the focus chooser, and the shared view hides those buttons.
 fn unavailableDrillControl(_: ?*anyopaque, _: usize) void {}
 
+const drill_model = @import("../start_menu/drill_model.zig");
+const native_drill_actions = [_]drill_model.Action{.new_window};
+
 fn drillPosition(self: *const Start) usize {
     const drill = self.drill orelse return 0;
-    if (drill.selected == 0) return self.drill_picks.len;
-    for (self.drill_picks, 0..) |pick, index| if (pick.id == drill.selected) return index;
-    return 0;
+    return drill.position(self.drill_picks, &native_drill_actions);
 }
 
 fn drillSpec(self: *Start, mem: std.mem.Allocator) !?view.windows_view.Spec {
@@ -419,8 +420,7 @@ fn drillSpec(self: *Start, mem: std.mem.Allocator) !?view.windows_view.Spec {
         used += 1;
     }
     self.drill_picks = picks;
-    const position = self.drillPosition();
-    if (position < picks.len) self.drill.?.selected = picks[position].id;
+    const position = self.drill.?.reconcile(picks, &native_drill_actions);
     const actions = try mem.dupe(view.windows_view.ActionRow, &.{.{ .action = .new_window, .label = i18n.tr("Open New Window") }});
     return .{
         .app_index = index,
@@ -472,19 +472,19 @@ fn drillKey(self: *Start, app: *App, sym: u32) bool {
     switch (sym) {
         c.XKB_KEY_Escape, c.XKB_KEY_Left => self.endDrill(),
         c.XKB_KEY_Up, c.XKB_KEY_Down, c.XKB_KEY_Page_Up, c.XKB_KEY_Page_Down, c.XKB_KEY_Home, c.XKB_KEY_End => {
-            const next = switch (sym) {
-                c.XKB_KEY_Up => current -| 1,
-                c.XKB_KEY_Down => @min(current + 1, last),
-                c.XKB_KEY_Page_Up, c.XKB_KEY_Home => 0,
-                else => last,
+            const direction: drill_model.Direction = switch (sym) {
+                c.XKB_KEY_Up => .previous,
+                c.XKB_KEY_Down => .next,
+                c.XKB_KEY_Page_Up, c.XKB_KEY_Home => .first,
+                else => .last,
             };
-            if (next != current) {
-                self.drill.?.selected = if (next == last) 0 else self.drill_picks[next].id;
+            if (self.drill.?.navigate(direction, self.drill_picks, &native_drill_actions)) {
                 self.rebuild = true;
                 self.ensure_selection = true;
             }
         },
         c.XKB_KEY_Return, c.XKB_KEY_KP_Enter => {
+            if (self.drill_picks.len == 0) return true;
             if (current == last) self.newDrillWindow(app, true) else self.focusDrill(current, true);
         },
         else => return false,
@@ -1371,13 +1371,13 @@ test "native Start view opens running app choices instead of launching and retai
     } else false);
     menu.key(&app, c.XKB_KEY_Down, "", false, false);
     menu.layout(work, anchor, output);
-    try t.expectEqual(@as(u64, 42), menu.drill.?.selected);
+    try t.expectEqual(drill_model.Selection{ .window = 42 }, menu.drill.?.selected);
     // Retire Alpha while Beta is selected: identity survives its new index.
     menu.window_snapshot.rows = rows[1..];
     menu.rebuild = true;
     menu.layout(work, anchor, output);
     try t.expectEqual(@as(usize, 1), menu.drill_picks.len);
-    try t.expectEqual(@as(u64, 42), menu.drill.?.selected);
+    try t.expectEqual(drill_model.Selection{ .window = 42 }, menu.drill.?.selected);
     try t.expectEqual(@as(usize, 0), menu.drillPosition());
     // Last window gone: return to the application list without launching.
     menu.window_snapshot.rows = rows[2..];
