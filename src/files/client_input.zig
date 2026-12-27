@@ -9,6 +9,7 @@ const main = @import("main.zig");
 const CSD_TITLEBAR_H = main.CSD_TITLEBAR_H;
 const ClientCursor = @import("ui").client_cursor;
 const Client = @import("Client.zig");
+const tabs = @import("client_tabs.zig");
 
 pub fn pointerEvent(_: *wl.Pointer, event: wl.Pointer.Event, self: *Client) void {
     switch (event) {
@@ -26,6 +27,8 @@ pub fn pointerEvent(_: *wl.Pointer, event: wl.Pointer.Event, self: *Client) void
             self.cursor.reset();
             self.inside = false;
             self.left_button_held = false;
+            self.csd_primary = .{};
+            tabs.motionLocal(self, null);
             self.cancelPendingArchiveDrag();
             self.finger_navigation.reset();
             self.app.filename.interruptClicks();
@@ -140,7 +143,14 @@ pub fn handlePointerMotion(self: *Client, x: f64, y: f64) void {
     }
 
     const tbh: f64 = @floatFromInt(self.titlebarHeight());
-    self.app.handleMotion(x, @max(0, y - tbh));
+    const over_local_header = tabs.local(self) and y >= 0 and y < tbh;
+    tabs.motionLocal(self, if (over_local_header and !self.left_button_held) .{ x, y } else null);
+    // Do not hover hidden content under the client titlebar. A content drag
+    // keeps its old path if it entered the header with the button held.
+    if (over_local_header and (!self.left_button_held or self.csd_primary.owned))
+        self.app.handleMotion(-1, -1)
+    else if (!self.csd_primary.owned)
+        self.app.handleMotion(x, @max(0, y - tbh));
     if (self.wantsCsd() and old_close_hover != (y < tbh and x >= @as(f64, @floatFromInt(self.app.w - 32)))) self.app.invalidate();
     self.refreshCursor();
 }
@@ -164,16 +174,19 @@ pub fn refreshCursor(self: *Client) void {
 
 pub fn handlePointerButton(self: *Client, button: u32, pressed: bool) void {
     defer self.refreshCursor();
+    if (button == 0x110 and !pressed and self.csd_primary.release()) return;
     if (button == 0x110 and pressed and self.wantsCsd()) {
         const tbh_f: f64 = @floatFromInt(self.titlebarHeight());
         const w_f: f64 = @floatFromInt(self.app.w);
         const h_f: f64 = @as(f64, @floatFromInt(self.app.h)) + tbh_f;
         if (ClientCursor.edgeAt(self.pointer_x, self.pointer_y, w_f, h_f)) |edge| {
+            self.csd_primary.claim();
             @import("app_chooser_completion.zig").dismiss(&self.app);
             if (self.seat) |seat| self.xdg_toplevel.resize(seat, self.input_serial, edge);
             return;
         }
         if (self.pointer_y < tbh_f) {
+            self.csd_primary.claim();
             @import("app_chooser_completion.zig").dismiss(&self.app);
             self.handleTitlebarClick(w_f, tbh_f);
             return;
@@ -188,6 +201,7 @@ pub fn handleTitlebarClick(self: *Client, w_f: f64, tbh_f: f64) void {
         self.app.terminalRequestClose();
         return;
     }
+    if (tabs.pressLocal(self, self.pointer_x, self.pointer_y)) return;
     if (self.seat) |seat| self.xdg_toplevel.move(seat, self.input_serial);
 }
 

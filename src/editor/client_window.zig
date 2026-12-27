@@ -120,7 +120,7 @@ pub fn xdgSurfaceEvent(xdg_surf: *xdg.Surface, event: xdg.Surface.Event, self: *
 // mode and that mode isn't server_side. Per the xdg-decoration spec, a
 // mode that hasn't been negotiated yet is assumed to be client_side.
 pub fn wantsCsd(self: *const Client) bool {
-    return self.decoration_mode != .server_side;
+    return self.decoration_mode.wantsCsd();
 }
 
 pub fn titlebarHeight(self: *const Client) i32 {
@@ -130,11 +130,7 @@ pub fn titlebarHeight(self: *const Client) i32 {
 pub fn decorationEvent(_: *zxdg.ToplevelDecorationV1, event: zxdg.ToplevelDecorationV1.Event, self: *Client) void {
     switch (event) {
         .configure => |ev| {
-            self.decoration_mode = switch (ev.mode) {
-                .server_side => .server_side,
-                .client_side => .client_side,
-                else => .client_side,
-            };
+            self.decoration_mode = @import("ui").decoration_policy.Mode.negotiated(ev.mode);
             self.app.has_titlebar = self.titlebarHeight() > 0;
             self.app.dirty = true;
         },

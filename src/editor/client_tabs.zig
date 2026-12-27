@@ -95,8 +95,7 @@ fn syncAlwaysOnTop(self: *Client) void {
 pub fn sync(self: *Client) void {
     const app = &self.app;
     syncAlwaysOnTop(self);
-    const want = self.tabs.strip != null and self.decoration_mode == .server_side and
-        !self.fullscreen and app.tabs.items.len > 0 and app.tabs.items.len <= max_tabs;
+    const want = self.decoration_mode.serverTabs(self.tabs.strip != null, !self.fullscreen and app.tabs.items.len > 0 and app.tabs.items.len <= max_tabs);
     if (app.strip_in_titlebar != want) {
         app.strip_in_titlebar = want;
         app.dirty = true;

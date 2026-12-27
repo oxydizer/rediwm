@@ -25,7 +25,7 @@ const a = std.heap.c_allocator;
 
 // The fallback client-side header owns the menu and window controls.
 
-const DecorationMode = enum { unknown, client_side, server_side };
+const DecorationMode = @import("ui").decoration_policy.Mode;
 
 pub const Client = struct {
     display: *wl.Display,

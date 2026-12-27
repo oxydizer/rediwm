@@ -112,7 +112,7 @@ const a = std.heap.c_allocator;
 // zxdg-decoration, e.g. GNOME/Mutter.
 pub const CSD_TITLEBAR_H: i32 = 32;
 
-const DecorationMode = enum { unknown, client_side, server_side };
+const DecorationMode = @import("ui").decoration_policy.Mode;
 
 pub const Options = struct {
     /// xdg app id; also names the desktop entry the shell matches.
@@ -390,7 +390,7 @@ pub fn Host(comptime App: type) type {
         // mode and that mode isn't server_side. Per the xdg-decoration spec, a
         // mode that hasn't been negotiated yet is assumed to be client_side.
         fn wantsCsd(self: *const Client) bool {
-            return self.decoration_mode != .server_side;
+            return self.decoration_mode.wantsCsd();
         }
 
         pub fn titlebarHeight(self: *const Client) i32 {
@@ -398,17 +398,13 @@ pub fn Host(comptime App: type) type {
         }
 
         fn updateTitlebarTabs(self: *Client) void {
-            if (has_tabs) self.app.setTitlebarTabs(self.tabs.strip != null and !self.wantsCsd() and !self.fullscreen);
+            if (has_tabs) self.app.setTitlebarTabs(self.decoration_mode.serverTabs(self.tabs.strip != null, !self.fullscreen));
         }
 
         fn decorationEvent(_: *zxdg.ToplevelDecorationV1, event: zxdg.ToplevelDecorationV1.Event, self: *Client) void {
             switch (event) {
                 .configure => |ev| {
-                    self.decoration_mode = switch (ev.mode) {
-                        .server_side => .server_side,
-                        .client_side => .client_side,
-                        else => .client_side,
-                    };
+                    self.decoration_mode = @import("ui").decoration_policy.Mode.negotiated(ev.mode);
                     self.updateTitlebarTabs();
                     self.invalidate();
                 },
