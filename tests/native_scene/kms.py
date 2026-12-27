@@ -470,10 +470,15 @@ class Scanout:
             client.expect(f"key {code} 1")
         inject("k", 61, 1)
         assert commands.recv(32) == b"vt 3"
-        for code in (61, 56, 29):
+        # The switch does not come, and F4 goes down before F3 is up. Each is
+        # asked for once, and neither is heard of, in whatever order they end.
+        inject("k", 62, 1)
+        assert commands.recv(32) == b"vt 4"
+        for code in (61, 62, 56, 29):
             inject("k", code, 0)
         client.expect("key 29 0")
-        assert not any(event.startswith("key 61") for event in client.events), client.events
+        assert not any(event.startswith(("key 61", "key 62")) for event in client.events), client.events
+        assert not select.select([commands], [], [], .1)[0]
         # Without them it is an ordinary key.
         for pressed in (1, 0):
             inject("k", 61, pressed)
