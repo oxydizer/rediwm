@@ -19,3 +19,4 @@ env -i PATH="$fixture_path" HOME="$scratch/home" XDG_RUNTIME_DIR="$scratch/run" 
     REDIWM_SCALE=1 REDIWM_FILES_DEVICES=0 \
     timeout --kill-after=5s 60s "$fixture_bin" 2>&1 | tee "$scratch/log"
 grep -Fx 'CLASSIC_FENCE_OK blocked=true heads=2 rejected=2' "$scratch/log"
+grep -Fx 'CLASSIC_MASK_OK shown=2 clean=2 released=2' "$scratch/log"
