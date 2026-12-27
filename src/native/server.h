@@ -67,6 +67,11 @@ struct server {
   bool (*capture_gpu_valid)(struct server *, unsigned, struct wl_resource *, int, int);
   bool (*capture_gpu_copy)(struct server *, unsigned, struct wl_resource *, struct gpu_image *,
                            pixman_image_t *, struct rediwm_snap, int, int);
+  /* Private simulated KMS only: read an already presented software front.
+   * No render, flip, capture request, client buffer or real DRM access. */
+  bool (*test_sample_presented)(struct server *, unsigned head, int x, int y,
+                                uint32_t width, uint32_t height, uint32_t *pixels,
+                                size_t capacity, uint64_t epoch, uint64_t layout);
   uint64_t capture_layout_revision;
   void *desktop_capture_pending;
   pixman_image_t *output;

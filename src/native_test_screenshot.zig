@@ -17,6 +17,51 @@ pub fn enabled(host: *Host) bool {
         @import("native_test_motion.zig").fixture(host);
 }
 
+/// Sample already-presented synthetic software scanout. No screenshot
+/// request, encoder, disk access, renderer call or frame scheduling.
+pub fn sample(context: *anyopaque, allocator: std.mem.Allocator, args: p.SamplePixelsParams) !p.Response {
+    const host = Host.from(context);
+    if (!enabled(host)) return error.PermissionDenied;
+    const ipc = @import("native_ipc.zig");
+    const epoch = try ipc.epoch(host);
+    const layout = try ipc.frameLayout(host);
+    const c = @import("native_scene");
+    const scene: *c.struct_server = @ptrCast(@alignCast(host.server));
+    const read = scene.test_sample_presented orelse return error.Unsupported;
+    if (host.recording.status() != .idle or host.bar.picker.open or host.test_screenshot.pending != null or
+        scene.guard_view != null or scene.desktop_capture_pending != null or c.desktop_capturing(scene))
+        return error.CaptureUnavailable;
+    if (args.x < 0 or args.y < 0 or args.width == 0 or args.height == 0 or args.width > 1024 or args.height > 1024 or
+        @as(usize, args.width) * args.height > 32768) return error.InvalidCoordinates;
+    var outputs: [16]Target.Output = undefined;
+    const count = host.screenshot.outputs(&outputs);
+    if (count == 0) return error.NoOutput;
+    const output = if (args.output) |name| blk: {
+        for (outputs[0..count]) |candidate| {
+            if (std.mem.eql(u8, name, std.mem.sliceTo(&candidate.name, 0))) break :blk candidate;
+        }
+        return error.UnknownOutput;
+    } else outputs[0];
+    if (output.layout_revision != layout) return error.CaptureUnavailable;
+    if (@as(i64, args.x) + args.width > output.pixel_width or @as(i64, args.y) + args.height > output.pixel_height)
+        return error.InvalidCoordinates;
+    const pixels = try allocator.alloc(u32, @as(usize, args.width) * args.height);
+    errdefer allocator.free(pixels);
+    if (!read(scene, output.head, args.x, args.y, args.width, args.height, pixels.ptr, pixels.len, epoch, layout))
+        return error.CaptureUnavailable;
+    // The backend accepts SDR software scanout only. Raw and converted
+    // requests both name those same displayed RGB bytes, never HDR/PQ.
+    return .{ .ok = .{ .sample_pixels = .{
+        .output = try allocator.dupe(u8, std.mem.sliceTo(&output.name, 0)),
+        .x = args.x,
+        .y = args.y,
+        .width = args.width,
+        .height = args.height,
+        .pixels = pixels,
+        .gpu_readback = false,
+    } } };
+}
+
 fn validate(args: p.ScreenshotParams) !void {
     // First tranche: real full output only. Do not pass an isolated-window,
     // cursor or cropped request off as a successful full-output shot.

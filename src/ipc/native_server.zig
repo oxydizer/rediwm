@@ -27,6 +27,7 @@ pub const Port = struct {
     // Dedicated simulated-input host, never enabled in a regular binary.
     test_motion: ?*const fn (*anyopaque, u64, std.mem.Allocator, protocol.Action) anyerror!protocol.Response = null,
     test_capture: ?*const fn (*anyopaque, Caller, protocol.ScreenshotParams) anyerror!void = null,
+    test_sample: ?*const fn (*anyopaque, std.mem.Allocator, protocol.SamplePixelsParams) anyerror!protocol.Response = null,
     test_capture_close: ?*const fn (*anyopaque, u64) void = null,
     test_key: ?*const fn (*anyopaque, u64, @FieldType(protocol.Action, "key")) anyerror!protocol.Response = null,
     test_key_close: ?*const fn (*anyopaque, u64) void = null,
@@ -502,6 +503,21 @@ pub const Client = struct {
                     if (self.sandbox != null) return error.PermissionDenied;
                     return try move(port.context, self.id, arena, action);
                 },
+                .sample_pixels => |args| {
+                    const sample = port.test_sample orelse return error.Unsupported;
+                    if (self.sandbox != null) return error.PermissionDenied;
+                    const observer = port.observer orelse return error.PermissionDenied;
+                    const epoch = try observer.epoch(port.context);
+                    const layout = try (observer.frame_layout orelse return error.Unsupported)(port.context);
+                    if (self.revoked or !self.validReply()) return error.Unavailable;
+                    const response = try sample(port.context, arena, args);
+                    if (response == .ok) {
+                        self.snapshot = true;
+                        self.hit_epoch = epoch;
+                        self.hit_layout = layout;
+                    }
+                    return response;
+                },
                 .screenshot => |args| {
                     const capture = port.test_capture orelse return error.Unsupported;
                     if (self.sandbox != null or port.observer == null) return error.PermissionDenied;
@@ -691,6 +707,7 @@ test "native read IPC desktop envelopes, access checks and queued lock" {
     defer arena.deinit();
     var server: Server = undefined;
     server.port.test_capture = null;
+    server.port.test_sample = null;
     server.port.test_capture_close = null;
     server.port.test_key_close = null;
     server.port.test_button_close = null;
@@ -1003,6 +1020,7 @@ test "native read IPC window waits own envelopes, timeout, revoke and disconnect
     defer loop.destroy();
     var server: Server = undefined;
     server.port.test_capture = null;
+    server.port.test_sample = null;
     server.port.test_capture_close = null;
     server.port.test_key_close = null;
     server.port.test_button_close = null;
@@ -1120,6 +1138,7 @@ test "native read IPC frame waits match a new presented ticket and exact output"
     defer loop.destroy();
     var server: Server = undefined;
     server.port.test_capture = null;
+    server.port.test_sample = null;
     server.port.test_capture_close = null;
     server.port.test_key_close = null;
     server.port.test_button_close = null;
@@ -1256,6 +1275,7 @@ test "native read IPC motion is absent by default and authorization precedes dis
     var fixture: Fixture = .{};
     var server: Server = undefined;
     server.port.test_capture = null;
+    server.port.test_sample = null;
     server.port.test_capture_close = null;
     server.port.test_key_close = null;
     server.port.test_button_close = null;
@@ -1326,6 +1346,7 @@ test "native read IPC private key authority uses caller identity and revokes bef
     var fixture: Fixture = .{};
     var server: Server = undefined;
     server.port.test_capture = null;
+    server.port.test_sample = null;
     server.port.test_capture_close = null;
     server.port.context = &fixture;
     server.port.locked = Fixture.lock;
@@ -1595,4 +1616,62 @@ test "native read IPC Settings actions require a private adapter before dispatch
     try t.expect((try client.answer(t.allocator, null, open)).?.ok == .handled);
     try t.expect((try client.answer(t.allocator, null, close)).?.ok == .handled);
     try t.expect(fixture.open == 1 and fixture.close == 1);
+}
+
+test "native pixel sampling is absent by default and private replies are epoch scoped" {
+    const t = std.testing;
+    const Fixture = struct {
+        locked: bool = false,
+        generation: u64 = 1,
+        calls: usize = 0,
+        fn from(raw: *anyopaque) *@This() {
+            return @ptrCast(@alignCast(raw));
+        }
+        fn lock(raw: *anyopaque) bool {
+            return from(raw).locked;
+        }
+        fn epoch(raw: *anyopaque) !u64 {
+            return from(raw).generation;
+        }
+        fn layout(_: *anyopaque) !u64 {
+            return 2;
+        }
+        fn matches(_: *anyopaque, _: protocol.WaitCondition) bool {
+            return false;
+        }
+        fn sample(raw: *anyopaque, _: std.mem.Allocator, args: protocol.SamplePixelsParams) !protocol.Response {
+            from(raw).calls += 1;
+            return .{ .ok = .{ .sample_pixels = .{
+                .output = "NATIVE-1", .x = args.x, .y = args.y, .width = 1, .height = 1,
+                .pixels = &.{0xff123456}, .gpu_readback = false,
+            } } };
+        }
+    };
+    var fixture: Fixture = .{};
+    var server: Server = undefined;
+    server.port.context = &fixture;
+    server.port.locked = Fixture.lock;
+    server.port.observer = null;
+    server.port.test_sample = null;
+    var client: Client = .{ .id = 1, .server = &server, .source = undefined, .fd = -1, .sandbox = null };
+    const request: protocol.Request = .{ .action = .{ .sample_pixels = .{ .x = 1, .y = 2 } } };
+    try t.expectError(error.Unsupported, client.answer(t.allocator, null, request));
+    server.port.test_sample = Fixture.sample;
+    try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, request));
+    server.port.observer = .{ .epoch = Fixture.epoch, .frame_layout = Fixture.layout, .matches = Fixture.matches };
+    client.sandbox = .{};
+    try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, request));
+    client.sandbox = null;
+    fixture.locked = true;
+    try t.expectError(error.SessionLocked, client.answer(t.allocator, null, request));
+    fixture.locked = false;
+    try t.expectEqual(@as(usize, 0), fixture.calls);
+    const response = (try client.answer(t.allocator, null, request)).?;
+    try t.expectEqual(@as(u32, 0xff123456), response.ok.sample_pixels.pixels[0]);
+    try t.expect(!response.ok.sample_pixels.gpu_readback);
+    try t.expect(client.validReply());
+    fixture.generation += 1;
+    try t.expect(!client.validReply());
+    try t.expectError(error.Unavailable, client.answer(t.allocator, null, request));
+    try t.expectEqual(@as(usize, 1), fixture.calls);
 }

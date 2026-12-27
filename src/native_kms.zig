@@ -384,6 +384,7 @@ pub const Kms = struct {
         if (self.events == null or (server.seat == null and !c.seat_init(server))) return false;
         if (!self.started and !c.text_init_direct(server.seat orelse return false)) return false;
         server.publish = publish;
+        server.test_sample_presented = if (sampleFixture(self)) samplePresented else null;
         if (self.availability_enabled) {
             server.causal_repaint = causalRepaint;
             server.causal_transaction = causalTransaction;
@@ -467,6 +468,7 @@ pub const Kms = struct {
         if (self.fd < 0) return;
         const server = self.server;
         server.capture_suspended = true;
+        server.test_sample_presented = null;
         if (server.clipboard_access_changed) |notify| notify(server.seat);
         server.idle_probe = null;
         server.move_probe = null;
@@ -694,6 +696,32 @@ pub const Kms = struct {
         return node != null and c.strcmp(node, self.path.?) == 0 and value != null and c.strcmp(value, "1") == 0;
     }
 };
+
+// Real DRM devices are character devices, never AF_UNIX SEQPACKET
+// sockets. Verify the actual managed backend FD, not just a test variable.
+// The ipc-suite interposer duplicates its private socketpair as the card.
+fn sampleFixture(kms: *const Kms) bool {
+    if (kms.session == null or kms.fd < 0) return false;
+    const backend_name = std.c.getenv("LIBSEAT_BACKEND") orelse return false;
+    const scenario = std.c.getenv("REDIWM_TEST_KMS_CASE") orelse return false;
+    if (!std.mem.eql(u8, std.mem.span(backend_name), "fixture") or !std.mem.eql(u8, std.mem.span(scenario), "ipc-suite")) return false;
+    var kind: c_int = 0;
+    var len: c.socklen_t = @sizeOf(c_int);
+    if (c.getsockopt(kms.fd, c.SOL_SOCKET, c.SO_TYPE, &kind, &len) != 0 or len != @sizeOf(c_int) or kind != c.SOCK_SEQPACKET) return false;
+    var address: c.struct_sockaddr_storage = std.mem.zeroes(c.struct_sockaddr_storage);
+    len = @sizeOf(c.struct_sockaddr_storage);
+    return c.getsockname(kms.fd, @ptrCast(&address), &len) == 0 and address.ss_family == c.AF_UNIX;
+}
+
+fn samplePresented(raw: [*c]Server, head: c_uint, x: c_int, y: c_int, width: u32, height: u32, pixels: [*c]u32, capacity: usize, epoch: u64, layout: u64) callconv(.c) bool {
+    const server: *Server = raw;
+    const kms = backend(raw);
+    if (!sampleFixture(kms) or !kms.started or kms.away or kms.lost() or server.failed != 0 or server.locker != null or
+        server.guard_view != null or server.capture_suspended or !server.presentation_available or c.desktop_capturing(server) or
+        server.desktop_capture_pending != null or epoch != server.capture_epoch or layout != server.capture_layout_revision or
+        head >= server.head_count or head >= kms.count or pixels == null or capacity != @as(usize, width) * height or capacity > 32768) return false;
+    return kms.outputs[head].samplePresented(x, y, width, height, pixels[0..capacity], epoch, layout);
+}
 
 fn cursorMotionProbe(server: [*c]Server, event_ns: u64, dispatch_ns: u64) callconv(.c) void {
     const kms = backend(server);
