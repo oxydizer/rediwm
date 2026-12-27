@@ -150,13 +150,17 @@ const Input = struct {
         return one != null and two != null and c.strcmp(one, two) == 0;
     }
 
+    fn anyPointer(self: *const Input) bool {
+        return self.pointers != 0 or (self.events != null and self.seat.server.*.virtual_pointers != 0);
+    }
+
     fn capabilities(self: *Input) bool {
         const seat = self.seat;
         const server: *Server = seat.server;
         const old = seat.capabilities;
         var flags: u32 = 0;
         if (self.keyboards != 0) flags |= c.WL_SEAT_CAPABILITY_KEYBOARD;
-        if (self.pointers != 0 or self.touches != 0) flags |= c.WL_SEAT_CAPABILITY_POINTER;
+        if (self.anyPointer() or self.touches != 0) flags |= c.WL_SEAT_CAPABILITY_POINTER;
         if (self.touches != 0) flags |= c.WL_SEAT_CAPABILITY_TOUCH;
         if (flags == old) return true;
         const lost = old & ~flags;
@@ -464,7 +468,7 @@ const Input = struct {
         self.seat.cursor.local = true;
         const server: *Server = self.seat.server;
         self.events = c.wl_event_loop_add_fd(c.wl_display_get_event_loop(server.display), c.libinput_get_fd(self.context), c.WL_EVENT_READABLE, dispatch, self);
-        return self.events != null and self.process();
+        return self.events != null and self.capabilities() and self.process();
     }
 };
 
@@ -546,6 +550,11 @@ fn refreshPointerSettings(context: ?*anyopaque) callconv(.c) void {
     if (touch_devices.refresh(&input.touch_settings)) input.cancelTouch();
 }
 
+fn pointersChanged(context: ?*anyopaque) callconv(.c) void {
+    const input: *Input = @ptrCast(@alignCast(context orelse return));
+    _ = input.capabilities();
+}
+
 fn refreshKeyboard(context: ?*anyopaque) callconv(.c) bool {
     const input: *Input = @ptrCast(@alignCast(context orelse return false));
     if (input.held.any()) {
@@ -567,7 +576,7 @@ export fn direct_input_relocated(handle: ?*c.struct_direct_input) void {
     const input: *Input = @ptrCast(@alignCast(handle orelse return));
     const seat = input.seat;
     if (input.touches != 0) input.cancelTouch();
-    if (input.pointers == 0 and input.touches == 0) return;
+    if (!input.anyPointer() and input.touches == 0) return;
     input.motion.valid = false;
     var x = c.wl_fixed_to_double(seat.x);
     var y = c.wl_fixed_to_double(seat.y);
@@ -625,9 +634,11 @@ export fn direct_input_stop(handle: ?*c.struct_direct_input) void {
         input.seat.server.*.change_keyboard_group = null;
         input.seat.server.*.refresh_pointer_settings = null;
         input.seat.server.*.refresh_keyboard = null;
+        input.seat.server.*.pointers_changed = null;
         input.seat.server.*.input_devices = null;
     }
     if (input.events) |events| _ = c.wl_event_source_remove(events);
+    input.events = null;
     input.keyboards = 0;
     input.pointers = 0;
     input.touches = 0;
@@ -659,6 +670,7 @@ export fn direct_input_start(server: *Server, session: ?*c.struct_libseat) ?*c.s
         server.change_keyboard_group = setKeyboardGroup;
         server.refresh_pointer_settings = refreshPointerSettings;
         server.refresh_keyboard = refreshKeyboard;
+        server.pointers_changed = pointersChanged;
         server.input_devices = listDevices;
         return @ptrCast(input);
     }
@@ -668,7 +680,7 @@ export fn direct_input_start(server: *Server, session: ?*c.struct_libseat) ?*c.s
 
 export fn direct_input_cursor(handle: ?*c.struct_direct_input, head: *const c.struct_output_head, window: ?*c.struct_surface) Cursor {
     const input: *const Input = @ptrCast(@alignCast(handle orelse return .{}));
-    if (input.pointers == 0) return .{};
+    if (!input.anyPointer()) return .{};
     const seat = input.seat;
     const cursor = &seat.cursor;
     if (!cursor.inside or cursor.hidden) return .{};

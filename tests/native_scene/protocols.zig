@@ -549,6 +549,11 @@ test "locked sessions hide new mappings and reuse never revives a closed handle"
 const Surface = c.struct_surface;
 export fn map_content(_: *Surface) void {}
 export fn desktop_windows_changed(_: *c.struct_server) void {}
+export fn frame_time_ms() u32 {
+    return 0;
+}
+export fn pointer_relative(_: *c.struct_seat, _: u64, _: f64, _: f64, _: f64, _: f64) void {}
+export const seat_pointer_events: c.struct_wl_pointer_listener = .{};
 export fn desktop_changed(_: *c.struct_server) void {}
 export fn repaint(_: *c.struct_server) void {}
 
