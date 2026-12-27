@@ -137,7 +137,7 @@ fn hitTest(self: Desktop, a: A, args: @FieldType(p.Request, "hit_test")) !p.Resp
     const view: *c.struct_scene_view = c.scene_view_at(scene, c.wl_fixed_from_double(lx), c.wl_fixed_from_double(ly), &sx, &sy) orelse return .{ .ok = .{ .hit_test = result } };
     const bar = &self.host.bar;
     if (view.surface) |surface| {
-        const root: *c.struct_surface = surface.root orelse return error.Unavailable;
+        const root: *c.struct_surface = surface.*.root orelse return error.Unavailable;
         if (root.lock_role or root.lock_head != null) return error.SessionLocked;
         // Panel input consumes the full desktop during a modal shell menu;
         // do not report the client below it as an interactive hit. The
