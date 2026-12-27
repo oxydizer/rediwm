@@ -31,6 +31,8 @@ pub const Manager = struct {
     context: ?*anyopaque = null,
     changed: ?*const fn (?*anyopaque) void = null,
     activation_token: ?*const fn (?*anyopaque) ?[]const u8 = null,
+    // Synchronous receipt for the one center click that queued both signals.
+    last_default_activation: ?u32 = null,
 
     const History = history_mod.Operations(Manager);
     pub const reserveHistory = History.reserveHistory;
@@ -184,16 +186,19 @@ pub const Manager = struct {
     }
 
     pub fn invokeAction(self: *Manager, id: u32, key: []const u8) void {
+        self.last_default_activation = null;
         if (self.locked) return;
         const index = self.historyIndex(id) orelse return;
         const live = self.history.items[index].quiet orelse return;
         for (self.liveActions(id)) |action| if (std.mem.eql(u8, action.key, key)) {
+            var token_queued = false;
             if (self.history.items[index].activation_owner) |owner| if (self.conn) |conn| {
                 if (!conn.closed and conn.unique_name != null) if (self.activation_token) |issue| {
-                    if (issue(self.context)) |token| handlers.emitActivationToken(self.allocator, conn, id, owner, token);
+                    if (issue(self.context)) |token| token_queued = handlers.emitActivationToken(self.allocator, conn, id, owner, token);
                 };
             };
-            handlers.emitActionInvoked(self.allocator, self.conn, id, key);
+            const action_queued = handlers.emitActionInvoked(self.allocator, self.conn, id, key);
+            if (token_queued and action_queued and std.mem.eql(u8, key, "default")) self.last_default_activation = id;
             if (!live.resident) self.closeNotification(id, 2);
             return;
         };

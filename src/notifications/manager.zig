@@ -382,7 +382,7 @@ pub const Manager = struct {
                 if (self.historyIndex(id)) |i| if (self.history.items[i].activation_owner) |owner| if (self.conn) |conn| {
                     if (!conn.closed and conn.unique_name != null and self.server.polkit_dialog == null) if (self.server.activation.createToken()) |token| {
                         token.data = @ptrCast(&self.server.activation);
-                        dbus_handlers.emitActivationToken(self.allocator, conn, id, owner, std.mem.span(token.name()));
+                        _ = dbus_handlers.emitActivationToken(self.allocator, conn, id, owner, std.mem.span(token.name()));
                     };
                 };
             }
@@ -675,7 +675,7 @@ pub const Manager = struct {
     }
 
     fn emitActionInvoked(self: *Manager, id: u32, action_key: []const u8) void {
-        dbus_handlers.emitActionInvoked(self.allocator, self.conn, id, action_key);
+        _ = dbus_handlers.emitActionInvoked(self.allocator, self.conn, id, action_key);
     }
 
     fn broadcastShown(self: *Manager, id: u32, app_name: []const u8, summary: []const u8, urgency: u8) void {

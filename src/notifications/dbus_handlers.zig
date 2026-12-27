@@ -225,22 +225,24 @@ pub fn emitNotificationClosed(allocator: std.mem.Allocator, connection: ?*dbus.C
     conn.signal("/org/freedesktop/Notifications", "org.freedesktop.Notifications", "NotificationClosed", "uu", &body) catch {};
 }
 
-pub fn emitActionInvoked(allocator: std.mem.Allocator, connection: ?*dbus.Connection, id: u32, action_key: []const u8) void {
-    const conn = connection orelse return;
+pub fn emitActionInvoked(allocator: std.mem.Allocator, connection: ?*dbus.Connection, id: u32, action_key: []const u8) bool {
+    const conn = connection orelse return false;
     var body: wire.Writer = .{ .allocator = allocator };
     defer body.deinit();
-    body.uint32(id) catch return;
-    body.string(action_key) catch return;
-    conn.signal("/org/freedesktop/Notifications", "org.freedesktop.Notifications", "ActionInvoked", "us", &body) catch {};
+    body.uint32(id) catch return false;
+    body.string(action_key) catch return false;
+    conn.signal("/org/freedesktop/Notifications", "org.freedesktop.Notifications", "ActionInvoked", "us", &body) catch return false;
+    return true;
 }
 
 /// The short-lived bearer token is delivered only to the unique sender of
 /// this exact live notification, never to unrelated bus subscribers.
-pub fn emitActivationToken(allocator: std.mem.Allocator, conn: *dbus.Connection, id: u32, owner: []const u8, token: []const u8) void {
-    if (conn.closed or conn.unique_name == null or !wire.validUniqueName(owner) or token.len == 0) return;
+pub fn emitActivationToken(allocator: std.mem.Allocator, conn: *dbus.Connection, id: u32, owner: []const u8, token: []const u8) bool {
+    if (conn.closed or conn.unique_name == null or !wire.validUniqueName(owner) or token.len == 0) return false;
     var body: wire.Writer = .{ .allocator = allocator };
     defer body.deinit();
-    body.uint32(id) catch return;
-    body.string(token) catch return;
-    conn.send(.signal, 0, conn.allocateSerial(), .{ .destination = owner, .path = "/org/freedesktop/Notifications", .interface = "org.freedesktop.Notifications", .member = "ActivationToken", .signature = "us" }, &body) catch {};
+    body.uint32(id) catch return false;
+    body.string(token) catch return false;
+    conn.send(.signal, 0, conn.allocateSerial(), .{ .destination = owner, .path = "/org/freedesktop/Notifications", .interface = "org.freedesktop.Notifications", .member = "ActivationToken", .signature = "us" }, &body) catch return false;
+    return true;
 }
