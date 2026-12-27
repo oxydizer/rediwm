@@ -48,7 +48,8 @@ pub export fn tree_init(surface: *Surface) bool {
     tree.node.data = surface;
     buffer.node.data = &surface.visual;
     buffer.point_accepts_input = acceptsInput;
-    c.rediwm_buffer_set_filter(buffer, c.REDIWM_FILTER_NEAREST);
+    // Match Classic's client policy; the draw mapper keeps exact 1:1 texels.
+    c.rediwm_buffer_set_filter(buffer, c.REDIWM_FILTER_BILINEAR);
     inline for (.{
         "color_feedback", "committed_frames", "submitted_frames", "pending_feedback",
         "feedback",       "children",         "placements",
