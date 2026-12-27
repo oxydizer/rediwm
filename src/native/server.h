@@ -105,6 +105,8 @@ struct server {
   bool (*change_keyboard_group)(void *, uint32_t);
   void (*refresh_pointer_settings)(void *);
   bool (*refresh_keyboard)(void *);
+  // Installed only while private simulated input owns a keyboard chord.
+  void (*cancel_test_keys)(void *, bool reset);
   size_t (*input_devices)(void *, struct desktop_input_device *, size_t capacity);
   bool settings_waiting; // for held keys or buttons, to change what they mean
   uint32_t direct_keyboard_group; // confirmed locked layout across seat pauses

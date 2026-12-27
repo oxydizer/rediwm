@@ -25,6 +25,8 @@ pub const Port = struct {
     observer: ?Observer = null,
     // Dedicated simulated-input host, never enabled in a regular binary.
     test_motion: ?*const fn (*anyopaque, std.mem.Allocator, protocol.Action) anyerror!protocol.Response = null,
+    test_key: ?*const fn (*anyopaque, u64, @FieldType(protocol.Action, "key")) anyerror!protocol.Response = null,
+    test_key_close: ?*const fn (*anyopaque, u64) void = null,
     locked: *const fn (*anyopaque) bool,
     /// `[[sandbox_allow]]` grants this sandboxed caller the ipc group.
     allowed: *const fn (*anyopaque, socket.SandboxCaller) bool,
@@ -228,8 +230,13 @@ pub const Client = struct {
         for (self.waits) |slot| if (slot) |wait| wait.cancel();
     }
 
+    fn closeTestKeys(self: *Client) void {
+        if (self.server.port.test_key_close) |close| close(self.server.port.context, self.id);
+    }
+
     fn destroy(self: *Client) void {
         const server = self.server;
+        self.closeTestKeys();
         for (server.clients.items, 0..) |item, i| if (item == self) {
             _ = server.clients.orderedRemove(i);
             break;
@@ -265,7 +272,10 @@ pub const Client = struct {
     fn dispatch(self: *Client, mask: wl.EventMask) !void {
         if (mask.@"error" or mask.hangup) self.closing = true;
         if (mask.readable and !self.closing) try self.receive();
-        if (self.closing) self.cancelWaits();
+        if (self.closing) {
+            self.cancelWaits();
+            self.closeTestKeys();
+        }
         if (mask.writable) try self.flush();
         if (self.closing and self.output.items.len == 0) return error.Closed;
         if (self.output.items.len > max_backlog) return error.SlowReader;
@@ -346,6 +356,11 @@ pub const Client = struct {
                     const move = port.test_motion orelse return error.Unsupported;
                     if (self.sandbox != null) return error.PermissionDenied;
                     return try move(port.context, arena, action);
+                },
+                .key => |args| {
+                    const key = port.test_key orelse return error.Unsupported;
+                    if (self.sandbox != null) return error.PermissionDenied;
+                    return try key(port.context, self.id, args);
                 },
                 .settings_action => |change| {
                     const done = port.action(port.context, .{ .client = self.id, .request = id }, change) catch |err| {
@@ -488,6 +503,8 @@ test "native read IPC desktop envelopes, access checks and queued lock" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     var server: Server = undefined;
+    server.port.test_key_close = null;
+    server.port.test_key = null;
     server.note = null;
     var locked = false;
     server.port.context = &locked;
@@ -775,6 +792,8 @@ test "native read IPC window waits own envelopes, timeout, revoke and disconnect
     const loop = try wl.EventLoop.create();
     defer loop.destroy();
     var server: Server = undefined;
+    server.port.test_key_close = null;
+    server.port.test_key = null;
     server.loop = loop;
     server.clients = .empty;
     defer server.clients.deinit(a);
@@ -883,6 +902,8 @@ test "native read IPC frame waits match a new presented ticket and exact output"
     const loop = try wl.EventLoop.create();
     defer loop.destroy();
     var server: Server = undefined;
+    server.port.test_key_close = null;
+    server.port.test_key = null;
     server.loop = loop;
     server.clients = .empty;
     defer server.clients.deinit(a);
@@ -972,6 +993,8 @@ test "native read IPC motion is absent by default and authorization precedes dis
     };
     var fixture: Fixture = .{};
     var server: Server = undefined;
+    server.port.test_key_close = null;
+    server.port.test_key = null;
     server.port.context = &fixture;
     server.port.locked = Fixture.lock;
     server.port.test_motion = null;
@@ -990,4 +1013,50 @@ test "native read IPC motion is absent by default and authorization precedes dis
     try t.expect((try client.answer(t.allocator, null, .{ .action = .{ .move_cursor_relative = .{ .dx = 2, .dy = -2 } } })).?.ok == .handled);
     try t.expect(fixture.calls == 2);
     try t.expectError(error.Unsupported, client.answer(t.allocator, null, .{ .action = .{ .key = .{ .keycode = 1, .pressed = true } } }));
+}
+
+test "native read IPC private key authority uses caller identity and revokes before destruction" {
+    const t = std.testing;
+    const Fixture = struct {
+        lease: @import("../native_test_key_lease.zig").Lease = .{},
+        locked: bool = false,
+        fn from(ptr: *anyopaque) *@This() {
+            return @ptrCast(@alignCast(ptr));
+        }
+        fn lock(ptr: *anyopaque) bool {
+            return from(ptr).locked;
+        }
+        fn key(ptr: *anyopaque, client: u64, args: @FieldType(protocol.Action, "key")) !protocol.Response {
+            try from(ptr).lease.transition(client, args.keycode, args.pressed);
+            return .{ .ok = .handled };
+        }
+        fn close(ptr: *anyopaque, client: u64) void {
+            _ = from(ptr).lease.cancel(client);
+        }
+    };
+    var fixture: Fixture = .{};
+    var server: Server = undefined;
+    server.port.context = &fixture;
+    server.port.locked = Fixture.lock;
+    server.port.test_key = null;
+    server.port.test_key_close = null;
+    var first: Client = .{ .id = 11, .server = &server, .source = undefined, .fd = -1, .sandbox = null };
+    var second: Client = .{ .id = 12, .server = &server, .source = undefined, .fd = -1, .sandbox = null };
+    const press: protocol.Request = .{ .action = .{ .key = .{ .keycode = 56, .pressed = true } } };
+    try t.expectError(error.Unsupported, first.answer(t.allocator, null, press));
+    server.port.test_key = Fixture.key;
+    server.port.test_key_close = Fixture.close;
+    first.sandbox = .{};
+    try t.expectError(error.PermissionDenied, first.answer(t.allocator, null, press));
+    first.sandbox = null;
+    fixture.locked = true;
+    try t.expectError(error.SessionLocked, first.answer(t.allocator, null, press));
+    fixture.locked = false;
+    try t.expect((try first.answer(t.allocator, null, press)).?.ok == .handled);
+    try t.expectError(error.Busy, second.answer(t.allocator, null, press));
+    second.closeTestKeys();
+    try t.expectEqual(@as(?u64, 11), fixture.lease.owner);
+    first.closeTestKeys();
+    try t.expectEqual(@as(?u64, null), fixture.lease.owner);
+    try t.expect((try second.answer(t.allocator, null, press)).?.ok == .handled);
 }

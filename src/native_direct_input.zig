@@ -9,6 +9,7 @@ const pointer_devices = @import("native_direct_pointer.zig");
 const touch_devices = @import("native_direct_touch.zig");
 const state_note = @import("native_state_note.zig");
 const note = state_note.changed;
+const TestLease = @import("native_test_key_lease.zig").Lease;
 const HeldKeys = @import("native_held_keys.zig").For(?*c.struct_libinput_device);
 const keyboard_group = @import("native_keyboard_group.zig");
 const switcher = @import("native_switcher.zig");
@@ -54,6 +55,9 @@ const Input = struct {
     touches: i32 = 0,
     // Every keyboard, and the keys down on it whoever consumed them.
     held: HeldKeys = .{},
+    test_keys: TestLease = .{},
+    test_dispatching: bool = false,
+    test_reset_pending: bool = false,
     // Only verified, live physical keyboards and touchpads appear here.
     physical: std.AutoHashMapUnmanaged(*c.struct_libinput_device, Physical) = .empty,
     collecting_probe: bool = false,
@@ -272,6 +276,7 @@ const Input = struct {
     // libinput normally releases keys before it removes their keyboard. Finish
     // what it did not, so that no key stays down for the seat or a client.
     fn releaseKeys(self: *Input, device: ?*c.struct_libinput_device) void {
+        self.cancelTestKeys(null, false);
         const time: u32 = @truncate(@import("platform").clock.monotonicNs() / std.time.ns_per_ms);
         const left = self.held.remove(device);
         // Losing the keyboard is not a choice of the window that was selected.
@@ -282,6 +287,7 @@ const Input = struct {
     }
 
     fn key(self: *Input, device: ?*c.struct_libinput_device, event: ?*c.struct_libinput_event_keyboard) void {
+        self.cancelTestKeys(null, false);
         const pressed = c.libinput_event_keyboard_get_key_state(event) == c.LIBINPUT_KEY_STATE_PRESSED;
         const code = c.libinput_event_keyboard_get_key(event);
         // Observe real physical key transitions before libinput's seat-wide
@@ -303,6 +309,63 @@ const Input = struct {
         handlers.key.?(self.seat, null, 0, time, code, @intFromBool(pressed));
         if (c.xkb_state_update_key(state, code + 8, if (pressed) c.XKB_KEY_DOWN else c.XKB_KEY_UP) == 0) return;
         self.emitModifiers();
+    }
+
+    fn cancelTestKeys(self: *Input, caller: ?u64, reset: bool) void {
+        if (self.test_dispatching) {
+            // A key can itself lock the session. Finish retiring it after
+            // the current handler returns; normal focus changes caused by
+            // an explicitly injected shortcut retain ordinary seat semantics.
+            if (reset) self.test_reset_pending = true;
+            return;
+        }
+        const held = self.test_keys.cancel(caller);
+        if (held.findFirstSet() == null) return;
+        self.seat.server.*.cancel_test_keys = null;
+        switcher.dismiss(self.seat);
+        const windows = @import("native_seat_windows.zig");
+        windows.dismissXdgMenu(self.seat);
+        self.seat.switcher_keys = @splat(0);
+        self.seat.xdg_menu_keys = @splat(0);
+        self.seat.consumed_escape = false;
+        const time: u32 = @truncate(@import("platform").clock.monotonicNs() / std.time.ns_per_ms);
+        var codes = held.iterator(.{});
+        while (codes.next()) |code| {
+            @import("native_seat_input.zig").cancelTestKey(self.seat, time, @intCast(code), !reset);
+            if (self.state) |state| _ = c.xkb_state_update_key(state, @as(u32, @intCast(code)) + 8, c.XKB_KEY_UP);
+        }
+        self.emitModifiers();
+        if (!self.held.any()) state_note.settled(self.seat.server);
+    }
+
+    fn testKey(self: *Input, caller: u64, code: u32, pressed: bool) !void {
+        const seat = self.seat;
+        const server: *Server = seat.server;
+        const state = self.state orelse return error.Unavailable;
+        if (server.failed != 0 or server.capture_suspended or server.locker != null or server.publish == null or
+            server.head_count == 0 or !seat.active or self.keyboards == 0) return error.Unavailable;
+        if (self.held.any() or self.test_dispatching) return error.Busy;
+        try self.test_keys.transition(caller, code, pressed);
+        server.cancel_test_keys = testSeatCancel;
+        const time: u32 = @truncate(@import("platform").clock.monotonicNs() / std.time.ns_per_ms);
+        self.test_dispatching = true;
+        c.seat_keyboard_events.key.?(seat, null, 0, time, code, @intFromBool(pressed));
+        _ = c.xkb_state_update_key(state, code + 8, if (pressed) c.XKB_KEY_DOWN else c.XKB_KEY_UP);
+        // The modifier release can complete an intentionally opened
+        // switcher. Keep the dispatch fence until that focus change ends.
+        if (!self.test_reset_pending) self.emitModifiers();
+        self.test_dispatching = false;
+        if (self.test_reset_pending) {
+            self.test_reset_pending = false;
+            self.cancelTestKeys(null, true);
+            server.cancel_test_keys = null;
+            self.emitModifiers();
+            return error.Unavailable;
+        }
+        if (self.test_keys.owner == null) {
+            server.cancel_test_keys = null;
+            state_note.settled(server);
+        }
     }
 
     fn emitModifiers(self: *Input) void {
@@ -548,7 +611,7 @@ fn refreshPointerSettings(context: ?*anyopaque) callconv(.c) void {
 
 fn refreshKeyboard(context: ?*anyopaque) callconv(.c) bool {
     const input: *Input = @ptrCast(@alignCast(context orelse return false));
-    if (input.held.any()) {
+    if (input.held.any() or input.test_keys.owner != null or input.test_dispatching) {
         input.seat.server.*.settings_waiting = true;
         return false;
     }
@@ -582,11 +645,34 @@ export fn direct_input_test_warp(handle: ?*c.struct_direct_input, requested_x: f
     return server.failed == 0;
 }
 
+fn testSeatCancel(context: ?*anyopaque, reset: bool) callconv(.c) void {
+    const input: *Input = @ptrCast(@alignCast(context orelse return));
+    input.cancelTestKeys(null, reset);
+}
+
+export fn direct_input_test_key(handle: ?*c.struct_direct_input, caller: u64, code: u32, pressed: bool) c_int {
+    const input: *Input = @ptrCast(@alignCast(handle orelse return -1));
+    input.testKey(caller, code, pressed) catch |err| return switch (err) {
+        error.InvalidKey => -2,
+        error.Busy => -3,
+        error.KeyAlreadyHeld => -4,
+        error.KeyNotHeld => -5,
+        else => -1,
+    };
+    return 0;
+}
+
+export fn direct_input_test_key_close(handle: ?*c.struct_direct_input, caller: u64) void {
+    const input: *Input = @ptrCast(@alignCast(handle orelse return));
+    input.cancelTestKeys(caller, input.seat.server.*.locker != null or input.seat.server.*.capture_suspended);
+}
+
 // The layout changed with the devices running: finish touches begun in the
 // old coordinates and keep the pointer on a display.
 export fn direct_input_relocated(handle: ?*c.struct_direct_input) void {
     const input: *Input = @ptrCast(@alignCast(handle orelse return));
     const seat = input.seat;
+    input.cancelTestKeys(null, false);
     if (input.touches != 0) input.cancelTouch();
     if (input.pointers == 0 and input.touches == 0) return;
     input.motion.valid = false;
@@ -609,8 +695,7 @@ export fn direct_input_probe_poll(handle: ?*c.struct_direct_input, timeout_ms: c
     const result = c.poll(&descriptors, descriptors.len, timeout_ms);
     const broken = c.POLLERR | c.POLLHUP | c.POLLNVAL;
     if (result < 0 or descriptors[1].revents & broken != 0 or descriptors[0].revents & broken != 0) {
-        std.debug.print("clint-overlay-pointer poll failed result={d} input={d} seat={d} errno={d}\n",
-            .{ result, descriptors[0].revents, descriptors[1].revents, lastError() });
+        std.debug.print("clint-overlay-pointer poll failed result={d} input={d} seat={d} errno={d}\n", .{ result, descriptors[0].revents, descriptors[1].revents, lastError() });
         return false;
     }
     if (descriptors[1].revents & c.POLLIN != 0) {
@@ -646,8 +731,10 @@ export fn direct_input_stop(handle: ?*c.struct_direct_input) void {
         input.seat.server.*.change_keyboard_group = null;
         input.seat.server.*.refresh_pointer_settings = null;
         input.seat.server.*.refresh_keyboard = null;
+        input.seat.server.*.cancel_test_keys = null;
         input.seat.server.*.input_devices = null;
     }
+    input.cancelTestKeys(null, true);
     if (input.events) |events| _ = c.wl_event_source_remove(events);
     input.keyboards = 0;
     input.pointers = 0;

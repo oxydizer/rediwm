@@ -92,6 +92,8 @@ fn desktopFocus(seat: *Seat, target: ?*Surface) void {
 }
 
 pub fn focus(seat: *Seat, target: ?*Surface) void {
+    if (seat.focus != @as([*c]Surface, target)) if (seat.server.*.cancel_test_keys) |cancel|
+        cancel(seat.server.*.direct_input_owner, false);
     desktopFocus(seat, target);
     if (seat.focus != @as([*c]Surface, target)) {
         _ = switcher.cancel(seat);

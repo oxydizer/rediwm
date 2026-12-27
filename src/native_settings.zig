@@ -46,6 +46,8 @@ pub fn start(self: *Host) !void {
         else
             null,
         .test_motion = if (@import("native_options").test_input and kms and @import("native_test_motion.zig").fixture(self)) @import("native_test_motion.zig").dispatch else null,
+        .test_key = if (@import("native_options").test_input and kms and @import("native_test_motion.zig").fixture(self)) @import("native_test_motion.zig").key else null,
+        .test_key_close = if (@import("native_options").test_input and kms and @import("native_test_motion.zig").fixture(self)) @import("native_test_motion.zig").keyClose else null,
         .locked = locked,
         .allowed = allowed,
         .query = @import("native_ipc.zig").query,
@@ -58,6 +60,7 @@ pub fn start(self: *Host) !void {
 
 /// Something Settings shows changed. Cheap: nothing without a subscriber.
 pub fn changed(self: *Host) void {
+    if (@import("native_options").test_input and kms and self.ipc != null) @import("native_test_motion.zig").revokeInvalid(self);
     if (self.ipc) |ipc| ipc.changed();
 }
 

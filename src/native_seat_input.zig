@@ -287,6 +287,25 @@ fn release(seat: *Seat, code: u32) bool {
     return true;
 }
 
+// Forced private lease retirement: never run the shortcut, switcher, menu
+// or lock key handlers. A client only receives releases for keys it knew
+// through its press or keyboard.enter. The IME owns its own held-key list.
+pub fn cancelTestKey(seat: *Seat, time: u32, code: u32, route: bool) void {
+    const recorded = release(seat, code);
+    if (!route or !seat.active or seat.server.*.locker != null) return;
+    if (seat.text.key_event) |key_event| if (key_event(seat, time, code, c.WL_KEYBOARD_KEY_STATE_RELEASED)) return;
+    if (seat.desktop_focus) {
+        if (focus.hostOf(seat)) |host| host.key.?(host.context, code, false);
+        return;
+    }
+    if (!recorded) return;
+    const event = focus.nextSerial(seat);
+    var keyboards = Devices.init(&seat.keyboards);
+    while (keyboards.next()) |resource| {
+        if (wl.owns(resource, seat.focus)) c.wl_keyboard_send_key(resource, event, time, code, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    }
+}
+
 // Escape cancels a grab or drag. Its release is swallowed with it.
 fn escape(seat: *Seat, pressed: bool) bool {
     if (seat.grab.target == null and seat.transfer == null and !seat.consumed_escape) return false;

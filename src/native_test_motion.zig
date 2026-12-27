@@ -47,6 +47,41 @@ pub fn dispatch(context: *anyopaque, allocator: std.mem.Allocator, action: p.Act
     return .{ .ok = .handled };
 }
 
+pub fn key(context: *anyopaque, caller: u64, args: @FieldType(p.Action, "key")) !p.Response {
+    if (!@import("native_options").kms) return error.Unsupported;
+    const host = Host.from(context);
+    if (!fixture(host)) return error.PermissionDenied;
+    _ = try @import("native_ipc.zig").epoch(host);
+    const scene: *Server = @ptrCast(@alignCast(host.server));
+    const input: *c.struct_direct_input = @ptrCast(scene.direct_input_owner orelse return error.Unavailable);
+    return switch (c.direct_input_test_key(input, caller, args.keycode, args.pressed)) {
+        0 => .{ .ok = .handled },
+        -2 => error.InvalidKey,
+        -3 => error.Busy,
+        -4 => error.KeyAlreadyHeld,
+        -5 => error.KeyNotHeld,
+        else => error.Unavailable,
+    };
+}
+
+pub fn revokeInvalid(host: *Host) void {
+    if (fixture(host)) return;
+    const scene: *Server = @ptrCast(@alignCast(host.server));
+    if (scene.cancel_test_keys) |cancel| cancel(scene.direct_input_owner, false);
+}
+
+pub fn keyClose(context: *anyopaque, caller: u64) void {
+    if (!@import("native_options").kms) return;
+    const host = Host.from(context);
+    const scene: *Server = @ptrCast(@alignCast(host.server));
+    const input: *c.struct_direct_input = @ptrCast(scene.direct_input_owner orelse return);
+    c.direct_input_test_key_close(input, caller);
+}
+
+test {
+    _ = @import("native_test_key_lease.zig");
+}
+
 test "native read IPC private motion resolves output-local coordinates without narrowing" {
     const t = std.testing;
     var scene: Server = .{};

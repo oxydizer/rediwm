@@ -187,6 +187,21 @@ uses these two requests for its first scale-selection click (the existing
 fixture still supplies the physical button), and checks the actual saved
 scale. This test needs a socket-capable runner.
 
-Button and key actions need their own held-input ownership and cancellation
-contract before porting them. Do not synthesize releases into a newly
-focused window or lock screen after the request owner has disappeared.
+Button actions still need held-input ownership and cancellation. Do not
+synthesize releases into a newly focused window or lock screen after the
+request owner has disappeared.
+
+### Private fixture keyboard
+The `key` route uses the same direct-seat key handler and XKB state as the
+simulated keyboard. It is available only with the private input build option,
+the managed simulated KMS fixture, active unlocked automation and an
+unsandboxed peer. No production input authority is added. A single connection
+owns a chord; a second cannot press or release its keys. Duplicate and unmatched
+transitions are errors. Keymap updates wait for all the private keys, including
+consumed shortcuts. Real fixture keyboard events cancel the private chord
+before handling the real event. External focus transitions, layout relocation,
+lock/reset, device removal and disconnect retire it. Cancellation never accepts
+a switcher or runs the shortcut release handler. A focus transition directly
+caused by an authorized key event follows ordinary seat semantics. No polling
+or presentation scheduling changes. `key_press` and text entry remain separate
+future routes.

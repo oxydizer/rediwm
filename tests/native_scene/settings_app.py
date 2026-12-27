@@ -112,6 +112,7 @@ class Settings:
         self.path = path.with_name("settings." + path.name)
         self.source = source
         self.motion_client = None
+        self.key_client = None
         # What Clint tells it, to see when a keymap really arrives.
         self.log = path.with_name("settings.log")
         with self.log.open("w") as log:
@@ -194,6 +195,11 @@ class Settings:
         self.inject("b", LEFT, 0)
 
     def key(self, code):
+        # Confirming a mode can asynchronously replace focus/layout before
+        # the separate release arrives. Leave that fixture event atomic.
+        if self.key_client is not None and code != KEY_ENTER:
+            self.key_client.key_down_up(code)
+            return
         self.inject("k", code, 1)
         self.inject("k", code, 0)
 
@@ -578,6 +584,39 @@ def check_live_look(clint, ui, displays, storage):
     clint.edit('\nxkb_layout = "de"\ncursor_size = 48', "")
 
 
+def check_private_keyboard(path, ui):
+    def ask(peer, code, pressed):
+        return peer.send_raw(json.dumps({"version": 1, "id": 42, "command": "key",
+            "params": {"keycode": code, "pressed": pressed}}))
+
+    with IPCClient(path) as observer:
+        with IPCClient(path) as owner:
+            assert ask(owner, KEY_ALT, True) == {"id": 42, "Ok": "Handled"}
+            assert ask(owner, KEY_ALT, True) == {"id": 42, "Err": "KeyAlreadyHeld"}
+            assert ask(observer, KEY_ALT, False) == {"id": 42, "Err": "Busy"}
+            assert ask(observer, 768, True) == {"id": 42, "Err": "InvalidKey"}
+        # The owner disconnected while Alt was held. A new lease must become
+        # available without accepting a switcher or sending a foreign release.
+        def acquire():
+            reply = ask(observer, KEY_ALT, True)
+            if reply == {"id": 42, "Err": "Busy"}:
+                return False
+            assert reply == {"id": 42, "Ok": "Handled"}, reply
+            return True
+        wait(acquire, "private keyboard owner retired")
+        assert ask(observer, KEY_ALT, False) == {"id": 42, "Ok": "Handled"}
+        assert ask(observer, KEY_ALT, False) == {"id": 42, "Err": "KeyNotHeld"}
+        # A real fixture keyboard event wins over the private lease. The
+        # other peer can take a lease only after the real key is released.
+        with IPCClient(path) as owner:
+            assert ask(owner, KEY_ALT, True) == {"id": 42, "Ok": "Handled"}
+            ui.inject("k", KEY_ALT, 1)
+            ui.inject("k", KEY_ALT, 0)
+            wait(acquire, "physical input retired the private chord")
+            assert ask(observer, KEY_ALT, False) == {"id": 42, "Ok": "Handled"}
+            assert ask(owner, KEY_ALT, False) == {"id": 42, "Err": "KeyNotHeld"}
+
+
 def check_held_keys(clint, ui, commands):
     """A new keymap waits for the last key to come up, whoever consumed it."""
     base = clint.config.read_text()
@@ -632,6 +671,17 @@ def check_held_keys(clint, ui, commands):
     wait(lambda: ui.keymaps() > before, "new keymap after the return")
     wait(lambda: len(clint.state()["pointers"]) == 2, "devices after the return")
     back()
+    if MOTION_IPC:
+        # Exercise the same genuine compositor shortcut and the consumed-key
+        # keymap fence with IPC, not synthetic state in the query response.
+        clint.ipc.key(KEY_SUPER, True)
+        clint.ipc.key(KEY_2, True)
+        clint.ipc.key(KEY_SUPER, False)
+        wait(lambda: clint.state()["active_workspace"] == 2, "IPC shortcut routed")
+        before = layout("gb")
+        clint.ipc.key(KEY_2, False)
+        wait(lambda: ui.keymaps() > before, "keymap after IPC release")
+        back()
     clint.write(base)
     wait(lambda: clint.saved()["input"]["key_repeat_rate"] == clint.state()["key_repeat_rate"], "file as before")
 
@@ -837,6 +887,8 @@ def check_nonsense(clint, server):
 
 
 def check_lock(clint, launch, env, locker):
+    if MOTION_IPC:
+        clint.ipc.key(KEY_ALT, True)
     if WINDOW_WAITS:
         pending(clint.ipc, "locked", {"window_mapped": {"app_id": "never.maps"}})
     process = launch([locker, "lock"], env=env)
@@ -847,6 +899,7 @@ def check_lock(clint, launch, env, locker):
     before = clint.config.read_bytes()
     for request in ({"command": "windows"}, {"command": "focused_window"}, {"command": "get_settings_state"},
                     {"command": "move_cursor", "params": {"x": 0, "y": 0}},
+                    {"command": "key", "params": {"keycode": KEY_ALT, "pressed": True}},
                     {"command": "settings_action", "params": {"action": {"output": {"output": "NATIVE-1", "scale": 2}}}},
                     {"command": "spawn", "params": {"argv": ["true"]}}):
         reply = clint.ipc.send_raw(json.dumps({"version": 1, "id": 4, **request}))
@@ -856,6 +909,11 @@ def check_lock(clint, launch, env, locker):
     process.stdin.flush()
     clint.next_change()
     assert clint.output("NATIVE-1")["scale"] == 1
+    if MOTION_IPC:
+        stale = clint.ipc.send_raw(json.dumps({"version": 1, "id": 42, "command": "key",
+            "params": {"keycode": KEY_ALT, "pressed": False}}))
+        assert stale == {"id": 42, "Err": "KeyNotHeld"}, stale
+        clint.ipc.key_down_up(KEY_ALT)
 
 
 def switches(process):
@@ -922,8 +980,13 @@ def check(root, env, binary, server, control, storage, source, commands, launch,
         # The existing real Settings scale-change acceptance now depends
         # on the private motion commands, not an additional fake mouse.
         ui.motion_client = clint.ipc
+    if MOTION_IPC:
+        ui.key_client = clint.ipc
     check_displays(clint, ui, displays)
+    ui.key_client = None
     assert ui.motion_client is None
+    if MOTION_IPC:
+        check_private_keyboard(path, ui)
     check_output_requests(clint, displays)
     check_save_failure(clint, displays)
     record = check_pointers(clint, ui)
