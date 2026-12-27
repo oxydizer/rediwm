@@ -267,10 +267,12 @@ test "a delayed commit blocks only its own window tree and keeps commit order" {
     const other = fixture.attach(3);
     c.tree_commit(&surfaces[3], true);
     try expect(fixture.shown(0) == null and fixture.shown(1) == null and fixture.shown(3) == other);
+    try expect(c.tree_geometry_pending(&surfaces[0]));
     held = null;
     c.tree_resume(&fixture.server);
     try expect(fixture.shown(0) != null and fixture.shown(1) == child_image and repaints == 3);
     try expect(surfaces[0].committed_buffer_scale == 2 and surfaces[0].debug_applied_ack_serial == 77);
+    try expect(!c.tree_geometry_pending(&surfaces[0]));
     try expect(surfaces[0].color.tagged and surfaces[0].color.transfer == c.TRANSFER_PQ);
 
     // A child captured by a synchronized parent can delay the parent too.

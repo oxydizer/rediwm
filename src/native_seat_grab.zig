@@ -108,6 +108,7 @@ pub fn end(seat: *Seat, cancel: bool) void {
     const drop = !cancel and visible.kind != 0 and candidate(seat, &target) and std.meta.eql(visible, target);
     seat.grab = .{};
     if (grab.target == null) return;
+    defer @import("native_state_note.zig").windows(server);
     if (grab.restore_mode) {
         if (grab.restore_started) c.window_drag_restore_end(grab.target, cancel);
     } else if (grab.edges != 0) {

@@ -304,6 +304,7 @@ pub fn windowTimeout(condition: WaitCondition, timeout_ms: u64, buf: []u8) []con
             }
             return "Timeout: focus not cleared";
         },
+        .window_geometry_settled => |args| return std.fmt.bufPrint(buf, "Timeout: window {d} geometry not settled after {d}ms", .{ args.id, timeout_ms }) catch "Timeout",
         .wallpaper_presented => return "Timeout: wallpaper not presented",
         else => unreachable,
     }

@@ -1011,6 +1011,7 @@ def check(root, env, binary, server, control, storage, source, commands, launch,
         assert debug["source_box"]["width"] > 0 and debug["source_box"]["height"] > 0, debug
         assert debug["surface_colors"][0]["root"], debug
         assert "NATIVE-1" in debug["outputs"], debug
+        assert clint.ipc.wait_for("window_geometry_settled", window_id=window["id"])["condition"] == "window_geometry_settled"
     if WINDOW_WAITS:
         assert clint.ipc.wait_for("window_focused", window_id=window["id"])["condition"] == "window_focused"
     with IPCClient(path) as other:

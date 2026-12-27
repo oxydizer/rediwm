@@ -253,6 +253,7 @@ test "native read IPC scene snapshots follow head removal and fractional scale" 
     const scene = try a.create(c.struct_server);
     scene.* = std.mem.zeroes(c.struct_server);
     c.wl_list_init(&scene.surfaces);
+    c.wl_list_init(&scene.transactions);
     const host = try a.create(Host);
     host.* = .{ .io = t.io, .env = .empty, .socket = "fixture", .managed_seat = false, .server = scene };
     scene.head_count = 1;
@@ -304,6 +305,8 @@ test "native read IPC scene snapshots follow head removal and fractional scale" 
     surface.window.geometry = .{ .width = 8, .height = 8 };
     tree.node.x = -12;
     buffer.src_box = .{ .x = 2, .y = 1, .width = 4, .height = 6 };
+    buffer.dst_width = 8;
+    buffer.dst_height = 8;
     buffer.transform = c.WL_OUTPUT_TRANSFORM_90;
     surface.committed_buffer_scale = 2;
     surface.pending_scale = 3;
@@ -324,6 +327,27 @@ test "native read IPC scene snapshots follow head removal and fractional scale" 
     try t.expectEqualStrings("st2084_pq", debug.surface_colors[0].transfer.?);
     try t.expectEqualStrings("bt2020", debug.surface_colors[0].primaries.?);
     try t.expectEqualStrings("UnknownWindow: 404", (try query(host, a, .{ .get_window_debug = .{ .id = 404 } })).err);
+    surface.xwayland = false;
+    surface.top = &resource;
+    const settled: p.WaitCondition = .{ .window_geometry_settled = .{ .id = 10 } };
+    try t.expect(!matches(host, settled)); // pending configure/ACK
+    surface.pending_window.ack = .{};
+    surface.debug_applied_ack_serial = 99;
+    try t.expect(matches(host, settled));
+    var update: c.struct_update = .{ .owner = &surface, .image = image, .width = 6, .height = 8 };
+    update.window.geometry = surface.window.geometry;
+    c.wl_list_insert(&scene.transactions, &update.queue);
+    try t.expect(!matches(host, settled)); // actual queued size change
+    update.width = buffer.dst_width;
+    update.height = buffer.dst_height;
+    try t.expect(matches(host, settled)); // unchanged-size content queue
+    c.wl_list_remove(&update.queue);
+    surface.drag_restore.pending = true;
+    try t.expect(!matches(host, settled));
+    surface.drag_restore.pending = false;
+    surface.xwayland = true;
+    surface.top = null;
+
     try t.expect((try query(host, a, .focused_window)).ok.focused_window == null);
     const wins = (try query(host, a, .windows)).ok.windows;
     try t.expectEqual(@as(usize, 1), wins.len);
@@ -360,6 +384,17 @@ pub fn epoch(context: *anyopaque) !u64 {
     return scene.capture_epoch;
 }
 
+fn geometrySettled(scene: *const c.struct_server, s: *c.struct_surface) bool {
+    if (scene.seat != null and scene.seat.*.grab.target == s) return false;
+    if (s.drag_restore.pending or s.drag_restore.held or c.tree_geometry_pending(s)) return false;
+    if (s.xwayland) {
+        if (@hasDecl(c, "xwm_geometry_settled")) return c.xwm_geometry_settled(s);
+        return false;
+    }
+    if (s.top == null or s.serials.size != 0 or s.pending_window.ack.serial != 0) return false;
+    return s.debug_configure_serial != 0 and s.debug_applied_ack_serial == s.debug_configure_serial;
+}
+
 pub fn matches(context: *anyopaque, condition: p.WaitCondition) bool {
     const host = Host.from(context);
     const scene: *c.struct_server = @ptrCast(@alignCast(host.server));
@@ -384,6 +419,7 @@ pub fn matches(context: *anyopaque, condition: p.WaitCondition) bool {
                 return true;
             },
             .window_closed => |args| if (args.id == s.map_id) return false,
+            .window_geometry_settled => |args| if (args.id == s.map_id) return geometrySettled(scene, s),
             .window_focused => |args| {
                 if (s.map_id != args.id or scene.seat == null) continue;
                 const focus = scene.seat.*.focus;

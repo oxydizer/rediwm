@@ -1,6 +1,6 @@
 {
   "scope": "private simulated KMS qualification stack; NOT the currently installed or default compositor",
-  "source_checkpoint": "e9a252901093f50ccb5284e9912963f52be896cc plus the atomic private click increment",
+  "source_checkpoint": "b7574780fdf8a1bff2c45d5abdc288727b7a0de9 plus the applied geometry predicate increment",
   "commands": {
     "version": "present",
     "windows": "present",
@@ -23,7 +23,7 @@
     "key": "fixture_only",
     "screenshot": "partial"
   },
-  "wait_predicates": ["window_mapped", "window_closed", "window_focused", "output_frame", "wallpaper_presented"],
+  "wait_predicates": ["window_mapped", "window_closed", "window_focused", "output_frame", "wallpaper_presented", "window_geometry_settled"],
   "screenshot_modes": ["output"],
   "screenshot_options_unsupported": ["window_id", "crop", "crop_space", "include_cursor"]
 }

@@ -258,12 +258,30 @@ fn rootOf(surface: *Surface) *Surface {
     return root;
 }
 
+// Observe only queued changes that can alter the applied window geometry.
+// A delayed video frame of unchanged size must not keep the window unsettled.
+pub export fn tree_geometry_pending(surface: *Surface) bool {
+    const buffer = surface.visual.buffer;
+    if (buffer == null) return true;
+    var updates = Updates.init(&surface.server.*.transactions);
+    while (updates.next()) |update| {
+        if (update.owner != surface) continue;
+        if (update.image == null or update.window.ack.serial != 0 or
+            !std.meta.eql(update.window.geometry, surface.window.geometry) or
+            update.width != buffer.*.dst_width or update.height != buffer.*.dst_height or
+            (update.attached and (update.dx != 0 or update.dy != 0))) return true;
+    }
+    return false;
+}
+
 // Preserve commit order within each window tree without letting a delayed
 // acquire point stall clients in other trees.
 pub export fn tree_resume(server: *Server) void {
     if (server.publish == null or server.failed != 0 or c.wl_list_empty(&server.transactions) != 0) return;
     const now = c.frame_time_ns();
     var deadline: u64 = 0;
+    var applied = false;
+    defer if (applied) @import("native_state_note.zig").windows(server);
     var surfaces = wl.Surfaces.init(&server.surfaces);
     while (surfaces.next()) |surface| surface.blocked = false;
     var updates = Updates.init(&server.transactions);
@@ -280,6 +298,7 @@ pub export fn tree_resume(server: *Server) void {
         const observe = if (server.batch_frames) server.causal_transaction else null;
         const ready_ns = if (observe != null) c.frame_time_ns() else 0;
         const dirty = apply(update.owner, update);
+        applied = true;
         if (dirty) if (observe) |record| record(server, ready_ns);
         present(server, dirty);
     }
