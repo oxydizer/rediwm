@@ -215,6 +215,7 @@ fn apply(surface: *Surface, update: *Update) bool {
     if (c.color_apply(surface, update)) dirty = true;
     if (surface.opacity != update.opacity) dirty = true;
     c.apply_opacity(surface, update.opacity);
+    surface.hints = update.hints;
     if (dirty) if (surface.cursor_commit) |commit| {
         commit(surface, if (update.attached) update.dx else 0, if (update.attached) update.dy else 0);
     };
@@ -324,6 +325,7 @@ fn capture(surface: *Surface, dirty: bool) ?*Update {
     update.dx = surface.dx;
     update.dy = surface.dy;
     update.opacity = surface.pending_opacity;
+    update.hints = surface.pending_hints;
     update.limited = surface.pending_limited;
     update.dirty = dirty or surface.children_dirty or update.window.ack.box.width != 0;
     surface.children_dirty = false;

@@ -152,6 +152,7 @@ struct desktop_host {
   void (*repeat)(void *context, int rate, int delay);
   uint32_t (*window_gap)(void *context);
   bool (*snap_to_edges)(void *context);
+  bool (*allow_tearing)(void *context); /* in games; optional */
   bool (*float_app)(void *context, const char *app_id);
   uint32_t (*window_rules)(void *context, const char *app_id, const char *title, bool dialog);
   int (*shortcut)(void *context, uint32_t key);

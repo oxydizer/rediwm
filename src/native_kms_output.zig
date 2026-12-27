@@ -6,6 +6,7 @@ const Kms = @import("native_kms.zig").Kms;
 const Timing = @import("native_kms_timing.zig");
 const CursorLatency = @import("native_cursor_latency.zig");
 const Fence = @import("native_kms_fence.zig");
+const Backoff = @import("output/tearing_policy.zig").Backoff;
 const dmabuf_sync = @import("platform").dmabuf_sync;
 const nowNs = @import("platform").clock.monotonicNs;
 const Server = c.struct_server;
@@ -101,6 +102,10 @@ pub const Controller = struct {
     move_latency: @import("native_kms_move_latency.zig").Trace = .{},
     move_queue_ns: u64 = 0,
     probe_fences: [2]?c_int = @splat(null),
+    // Drivers may refuse to tear with some buffers, or always.
+    tearing: Backoff = .{},
+    // The queued frame does not wait for the refresh.
+    torn: bool = false,
 
     fn head(self: *Controller) *c.struct_output_head {
         return &self.kms.server.heads[self.index];
@@ -302,7 +307,45 @@ pub const Controller = struct {
         return self.tried;
     }
 
+    // The window with the keyboard, if it fills this display.
+    fn game(self: *Controller) ?*c.struct_surface {
+        const server = self.kms.server;
+        const seat = server.seat;
+        if (server.locker != null or seat == null) return null;
+        const window = c.window_owner(seat.*.focus orelse return null);
+        if (!c.window_fullscreen(window) or window.*.minimized) return null;
+        const area = c.output_area(window, true);
+        const box = self.head().box;
+        return if (area.x == box.x and area.y == box.y) window else null;
+    }
+
+    // As in the classic session (`output/tearing.zig`): the setting, the game
+    // and the driver all have to agree.
+    fn mayTear(self: *Controller) bool {
+        if (!self.kms.async_flips or self.tearing.gaveUp()) return false;
+        const window = self.game() orelse return false;
+        if (!window.hints.tearing) return false;
+        const host = self.kms.host;
+        const allowed = host.allow_tearing orelse return false;
+        return allowed(host.context) and (self.tearing.paused_until_ns == 0 or !self.tearing.paused(nowNs()));
+    }
+
+    // A refusal costs this frame nothing but the call: it waits as usual.
+    fn tear(self: *Controller, fb: u32) bool {
+        if (!self.mayTear()) return false;
+        if (c.drmModePageFlip(self.kms.fd, self.path.crtc, fb, c.DRM_MODE_PAGE_FLIP_EVENT | c.DRM_MODE_PAGE_FLIP_ASYNC, self) == 0) {
+            self.tearing.succeeded();
+            return true;
+        }
+        const known = self.tearing.ever_paused;
+        if (self.tearing.failed(nowNs()) != null and !known)
+            std.debug.print("native KMS: {s} refuses frames that do not wait for the refresh; {s}\n", .{ std.mem.sliceTo(&self.path.mode.name, 0), if (self.tearing.gaveUp()) "not tried again" else "trying again later" });
+        return false;
+    }
+
     fn pageFlip(self: *Controller, fb: u32) bool {
+        self.torn = self.tear(fb);
+        if (self.torn) return true;
         // Extra ioctl is opt-in and read-only. Never change the actual flip
         // request or wait for a vblank when measuring the next sequence.
         const sample: ?Timing.SequenceSample = if (self.timing.target_enabled) probe: {
@@ -772,11 +815,14 @@ pub const Controller = struct {
         // Extend the kernel's wrapping 32-bit counter.
         self.sequence += sequence -% @as(u32, @truncate(self.sequence));
         const kernel_ns = @as(u64, seconds) * std.time.ns_per_s + ns;
-        if (self.kms.timing_enabled) self.timing.presented(self.sequence, kernel_ns, callback_ns);
-        if (self.kms.move_probe_enabled) self.move_latency.presented(kernel_ns, callback_ns);
+        // Without a refresh there is no deadline to measure against.
+        const torn = self.torn;
+        self.torn = false;
+        if (self.kms.timing_enabled) if (torn) self.timing.torn() else self.timing.presented(self.sequence, kernel_ns, callback_ns);
+        if (self.kms.move_probe_enabled and !torn) self.move_latency.presented(kernel_ns, callback_ns);
         const rate = self.path.mode.refresh_mhz;
         const interval: u32 = if (rate > 0) @truncate(1_000_000_000_000 / @as(u64, @intCast(rate))) else 0;
-        const kind: c_int = c.WP_PRESENTATION_FEEDBACK_KIND_VSYNC | if (self.bypass) c.WP_PRESENTATION_FEEDBACK_KIND_ZERO_COPY else 0;
+        const kind: c_int = (if (torn) 0 else c.WP_PRESENTATION_FEEDBACK_KIND_VSYNC) | if (self.bypass) c.WP_PRESENTATION_FEEDBACK_KIND_ZERO_COPY else 0;
         c.presented(server, &self.feedback, 0, seconds, ns, interval, @intCast(self.sequence >> 32), sequence, @intCast(kind));
         c.capture_presented(server, self.capture_ticket, 0, seconds, ns);
         self.confirmCoverage();

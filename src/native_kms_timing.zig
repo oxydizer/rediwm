@@ -504,6 +504,15 @@ pub const Trace = struct {
         }
     }
 
+    /// The frame did not wait for a refresh. It says nothing about deadlines,
+    /// and neither does the gap to the next frame that does.
+    pub fn torn(self: *Trace) void {
+        if (self.pending != null) self.completed +|= 1;
+        self.pending = null;
+        self.previous = null;
+        self.adaptive_ready_ns = 0;
+    }
+
     pub fn stop(self: *Trace) void {
         self.abandon();
     }

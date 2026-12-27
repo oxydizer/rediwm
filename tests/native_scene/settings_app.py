@@ -73,7 +73,7 @@ class Displays(threading.Thread):
             if not message:
                 return
             action, value = message.split()
-            if action == "queued":
+            if action in ("queued", "torn"):
                 self.sequence += 1
                 seconds, ns = divmod(time.monotonic_ns(), 1_000_000_000)
                 try:
@@ -515,7 +515,7 @@ def check_outside_changes(clint, ui, displays):
 
 def taskbar_color(clint, displays, storage):
     """A pixel of the first display's empty taskbar end, as scanned out."""
-    slot = next(value for action, value in reversed(displays.events) if action in ("queued", "enabled") and value > 10) % 10
+    slot = next(value for action, value in reversed(displays.events) if action in ("queued", "torn", "enabled") and value > 10) % 10
     offset = (slot - 1) * SEGMENT + 790 * PITCH + 1275 * 4
     return struct.unpack("<I", os.pread(storage.fileno(), 4, offset))[0] & 0xffffff
 
@@ -829,14 +829,64 @@ def switches(process):
     return int(next(line.split()[1] for line in status.splitlines() if line.startswith("voluntary_ctxt_switches")))
 
 
+def check_tearing(clint, ui, launch, env, client, displays):
+    """Frames that do not wait: only for the game, by its wish and the user's."""
+    lines = []
+
+    def read(stream):
+        for line in stream:
+            lines.append(line.split())
+
+    game = launch([client, "game"], env=env)
+    reader = threading.Thread(target=read, args=(game.stdout,), daemon=True)
+    reader.start()
+    wait(lambda: lines, "the game's first frame")
+    # A window that opens by itself does not take the keyboard from Settings.
+    ui.inject("p", 640, 400)
+    ui.inject("b", LEFT, 1)
+    ui.inject("b", LEFT, 0)
+
+    def frame(command="frame"):
+        """True if it waited for the refresh, by the driver and by the client."""
+        shown, torn = len(lines), displays.count("torn")
+        game.stdin.write(command + "\n")
+        game.stdin.flush()
+        wait(lambda: len(lines) > shown, command)
+        waited = lines[-1][2] == "1"
+        assert waited == (displays.count("torn") == torn), (command, lines[-1])
+        return waited
+
+    base = clint.config.read_text()
+    assert frame("async"), "tearing is off unless the user wants it"
+    changed = threading.Thread(target=clint.next_change, daemon=True)
+    changed.start()
+    clint.edit("[compositor]\n", "[compositor]\nallow_tearing = true\n")
+    changed.join(15)
+    assert not changed.is_alive()
+    # The driver refuses every third one, which then waits like any other.
+    results = [frame() for _ in range(9)]
+    assert results.count(True) == 3, results
+    assert frame("vsync") and all(frame() for _ in range(3)), "the game wants no tearing"
+    frame("async")
+    results = [frame() for _ in range(6)]
+    assert results.count(True) == 2, results
+    frame("window")
+    wait(lambda: all(frame() for _ in range(3)), "a window does not tear")
+    game.stdin.write("exit\n")
+    game.stdin.flush()
+    assert game.wait(timeout=5) == 0
+    clint.write(base)
+    ui.fills(1280)
+
+
 def check_idle(server, displays):
     """With Settings open and subscribed, nothing wakes Clint or flips a page
     once the last change has settled. Any timer left behind fails this."""
     seen = []
     for _ in range(8):
-        flips, woken = displays.count("queued", "enabled"), switches(server)
+        flips, woken = displays.count("queued", "torn", "enabled"), switches(server)
         time.sleep(3)
-        seen.append((displays.count("queued", "enabled") - flips, switches(server) - woken))
+        seen.append((displays.count("queued", "torn", "enabled") - flips, switches(server) - woken))
         if seen[-1] == (0, 0):
             return
     raise AssertionError(f"never idle; (flips, wakeups) per 3 s: {seen}")
@@ -870,6 +920,7 @@ def check(root, env, binary, server, control, storage, source, commands, launch,
     check_lost_keyboard(clint, ui, path.parent)
     check_held_touch(clint, ui, path.parent)
     check_nonsense(clint, server)
+    check_tearing(clint, ui, launch, env, locker, displays)
     check_lock(clint, launch, env, locker)
     check_idle(server, displays)
     assert ui.settled(), "Settings is still there"

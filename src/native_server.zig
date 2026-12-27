@@ -100,7 +100,7 @@ fn initProtocols(server: *Server, headless: bool) bool {
     return c.wl_display_init_shm(server.display) == 0 and
         (!headless or c.init_presentation(server, c.CLOCK_MONOTONIC)) and
         c.scale_init(server) and c.color_init(server) and c.layer_init(server) and c.init_dialogs(server) and
-        c.init_viewporter(server) and c.init_subcompositor(server) and c.init_pixels(server) and
+        c.init_viewporter(server) and c.init_subcompositor(server) and c.init_pixels(server) and c.init_hints(server) and
         c.output_layout(server, &initial, 1) and surfaces.init(server) and
         c.wl_display_add_socket(server.display, server.socket) == 0;
 }
