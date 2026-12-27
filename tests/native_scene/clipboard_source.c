@@ -18,7 +18,13 @@ static const unsigned char html[] = "<img src='synthetic.png'>";
 static const unsigned char uri[] = "file:///synthetic.png\r\n";
 static struct {const char *mime;const unsigned char*data;size_t len;} payloads[]={
  {"image/png",png,sizeof png},{"text/html",html,sizeof html-1},{"text/uri-list",uri,sizeof uri-1}};
-static unsigned sends,cancels;
+static unsigned sends,cancels,text_cancels;
+/* Weak only for linking the identical regression fixture against the old
+ * implementation; the old server still emits the exact pointer enter. */
+extern void remember_selection_enter(struct seat*,struct wl_resource*,uint32_t) __attribute__((weak));
+static struct wl_resource* pointer_resources[2];
+static unsigned pointer_count;
+static uint32_t fixture_enter_serial=5116;
 static atomic_bool stop=false;
 static struct wl_display *display;
 static struct seat seat;
@@ -28,15 +34,32 @@ void drag_source_gone(struct data_source*s){(void)s;}
 void drag_device_gone(struct clipboard*c,struct wl_resource*r){(void)c;(void)r;}
 void start_drag(struct wl_client*c,struct wl_resource*d,struct wl_resource*s,struct wl_resource*o,struct wl_resource*i,uint32_t serial){(void)c;(void)d;(void)s;(void)o;(void)i;(void)serial;assert(0);}
 static bool publish(struct server*s){(void)s;return true;}
-static void bindseat(struct wl_client*c,void*data,uint32_t v,uint32_t id){struct wl_resource*r=wl_resource_create(c,&wl_seat_interface,v,id);assert(r);wl_resource_set_implementation(r,NULL,data,NULL);}
-static void create_surface(struct wl_client*c,struct wl_resource*r,uint32_t id){(void)r;focus.base=wl_resource_create(c,&wl_surface_interface,1,id);assert(focus.base);wl_resource_set_implementation(focus.base,NULL,NULL,NULL);seat.focus=&focus;clipboard_focus(&seat,c);remember_input(&seat,focus.base,42);}
-static const struct wl_compositor_interface compositor_requests={.create_surface=create_surface};
+static void get_pointer(struct wl_client*c,struct wl_resource*r,uint32_t id){
+ (void)r;assert(pointer_count<2);struct wl_resource*p=wl_resource_create(c,&wl_pointer_interface,1,id);assert(p);wl_resource_set_implementation(p,NULL,NULL,NULL);pointer_resources[pointer_count++]=p;
+}
+static const struct wl_seat_interface seat_requests={.get_pointer=get_pointer};
+static void bindseat(struct wl_client*c,void*data,uint32_t v,uint32_t id){struct wl_resource*r=wl_resource_create(c,&wl_seat_interface,v,id);assert(r);wl_resource_set_implementation(r,&seat_requests,data,NULL);}
+static void create_surface(struct wl_client*c,struct wl_resource*r,uint32_t id){(void)r;focus.base=wl_resource_create(c,&wl_surface_interface,1,id);assert(focus.base);wl_resource_set_implementation(focus.base,NULL,NULL,NULL);focus.root=&focus;seat.focus=&focus;seat.hover=&focus;clipboard_focus(&seat,c);remember_input(&seat,focus.base,42);}
+static void create_region(struct wl_client*c,struct wl_resource*r,uint32_t id){
+ (void)r;struct wl_resource*region=wl_resource_create(c,&wl_region_interface,1,id);assert(region);
+ assert(pointer_count==2&&c==wl_resource_get_client(focus.base));
+ for(unsigned i=0;i<pointer_count;i++){
+  wl_pointer_send_enter(pointer_resources[i],fixture_enter_serial,focus.base,0,0);
+  if(remember_selection_enter)remember_selection_enter(&seat,pointer_resources[i],fixture_enter_serial);
+ }
+ assert(!seat_take_serial(&seat,c,fixture_enter_serial,INPUT_ACTION));
+ assert(!seat_take_serial(&seat,c,fixture_enter_serial,PRIMARY_SELECTION));
+ fixture_enter_serial++;
+}
+static const struct wl_compositor_interface compositor_requests={.create_surface=create_surface,.create_region=create_region};
 static void bindcompositor(struct wl_client*c,void*d,uint32_t v,uint32_t id){(void)d;struct wl_resource*r=wl_resource_create(c,&wl_compositor_interface,v,id);assert(r);wl_resource_set_implementation(r,&compositor_requests,NULL,NULL);}
 static void *serve(void*a){(void)a;struct wl_event_loop*l=wl_display_get_event_loop(display);while(!atomic_load(&stop)){assert(wl_event_loop_dispatch(l,10)>=0);wl_display_flush_clients(display);}return NULL;}
-struct peer{struct wl_display*d;struct wl_registry*r;struct wl_compositor*compositor;struct wl_seat*seat;struct wl_data_device_manager*m;struct ext_data_control_manager_v1*cm;struct wl_data_device*dev;struct wl_data_offer*sel;struct ext_data_control_device_v1*cd;struct ext_data_control_offer_v1*cs;unsigned types,ctypes;};
+struct peer{struct wl_display*d;struct wl_registry*r;struct wl_compositor*compositor;struct wl_seat*seat;struct wl_data_device_manager*m;struct ext_data_control_manager_v1*cm;struct wl_data_device*dev;struct wl_data_offer*sel;struct ext_data_control_device_v1*cd;struct ext_data_control_offer_v1*cs;unsigned types,ctypes,enters;uint32_t last_enter;};
 static void globals(void*d,struct wl_registry*r,uint32_t n,const char*i,uint32_t v){(void)v;struct peer*p=d;if(!strcmp(i,wl_compositor_interface.name))p->compositor=wl_registry_bind(r,n,&wl_compositor_interface,1);if(!strcmp(i,wl_seat_interface.name))p->seat=wl_registry_bind(r,n,&wl_seat_interface,1);if(!strcmp(i,wl_data_device_manager_interface.name))p->m=wl_registry_bind(r,n,&wl_data_device_manager_interface,3);if(!strcmp(i,ext_data_control_manager_v1_interface.name))p->cm=wl_registry_bind(r,n,&ext_data_control_manager_v1_interface,1);}
 static void removed(void*d,struct wl_registry*r,uint32_t n){(void)d;(void)r;(void)n;}
 static const struct wl_registry_listener reg={globals,removed};
+static void entered(void*d,struct wl_pointer*p,uint32_t serial,struct wl_surface*s,wl_fixed_t x,wl_fixed_t y){(void)p;(void)s;(void)x;(void)y;struct peer*peer=d;peer->enters++;peer->last_enter=serial;}
+static const struct wl_pointer_listener pointer_events={.enter=entered};
 static void syncpeer(struct peer*p){assert(wl_display_roundtrip(p->d)>=0);}
 static void count_wl(void*d,struct wl_data_offer*o,const char*m){(void)o;struct peer*p=d;for(size_t i=0;i<3;i++)if(!strcmp(m,payloads[i].mime))p->types++;}
 static void noop_actions(void*d,struct wl_data_offer*o,uint32_t x){(void)d;(void)o;(void)x;}
@@ -58,6 +81,9 @@ static const struct wl_data_source_listener wl_source={.target=target,.send=sent
 static void replacement_send(void*d,struct ext_data_control_source_v1*s,const char*m,int32_t fd){(void)d;(void)s;assert(!strcmp(m,"image/png"));assert(write(fd,png,sizeof png)==sizeof png);close(fd);}
 static void replacement_cancel(void*d,struct ext_data_control_source_v1*s){(void)d;(void)s;assert(0);}
 static const struct ext_data_control_source_v1_listener ctrl_source={replacement_send,replacement_cancel};
+static void text_send(void*d,struct ext_data_control_source_v1*s,const char*m,int32_t fd){(void)d;(void)s;assert(!strcmp(m,"text/plain"));assert(write(fd,"previous",8)==8);close(fd);}
+static void text_cancel(void*d,struct ext_data_control_source_v1*s){(void)d;(void)s;text_cancels++;}
+static const struct ext_data_control_source_v1_listener ctrl_text={text_send,text_cancel};
 static void connectpeer(struct peer*p,int fd){p->d=wl_display_connect_to_fd(fd);assert(p->d);p->r=wl_display_get_registry(p->d);assert(wl_registry_add_listener(p->r,&reg,p)==0);syncpeer(p);assert(p->compositor&&p->m&&p->seat&&p->cm);}
 static void receive(struct peer*a,struct peer*b,struct ext_data_control_offer_v1*ctrl,struct wl_data_offer*wl,const char*m,const unsigned char*want,size_t len){int fd[2];assert(pipe(fd)==0);if(ctrl)ext_data_control_offer_v1_receive(ctrl,m,fd[1]);else wl_data_offer_receive(wl,m,fd[1]);close(fd[1]);syncpeer(b);syncpeer(a);unsigned char buf[128];struct pollfd p={.fd=fd[0],.events=POLLIN};assert(poll(&p,1,1000)>0);ssize_t n=read(fd[0],buf,sizeof buf);assert(n==(ssize_t)len);if(len)assert(!memcmp(buf,want,len));assert(read(fd[0],buf,sizeof buf)==0);close(fd[0]);}
 int main(void){
@@ -86,6 +112,31 @@ int main(void){
  receive(&y,&x,NULL,x.sel,"image/png",png,sizeof png);
  wl_data_source_destroy(s);syncpeer(&x);syncpeer(&y);assert(y.cs==retained);
  ext_data_control_source_v1_destroy(other);syncpeer(&y);syncpeer(&x);assert(!y.cs&&!x.sel);
+ // Reproduce the menu-dismissal case: a fresh pointer enter on the existing
+ // focused client, not a button or keyboard action, follows CVB-like text.
+ struct ext_data_control_source_v1*text_src=ext_data_control_manager_v1_create_data_source(y.cm);ext_data_control_source_v1_add_listener(text_src,&ctrl_text,NULL);
+ ext_data_control_source_v1_offer(text_src,"text/plain");ext_data_control_source_v1_offer(text_src,"application/x-cvb-owned-synthetic");ext_data_control_device_v1_set_selection(y.cd,text_src);
+ syncpeer(&y);syncpeer(&x);assert(x.sel&&y.cs);receive(&y,&x,NULL,x.sel,"text/plain",(const unsigned char*)"previous",8);
+ struct wl_pointer*p1=wl_seat_get_pointer(x.seat),*p2=wl_seat_get_pointer(x.seat);assert(wl_pointer_add_listener(p1,&pointer_events,&x)==0&&wl_pointer_add_listener(p2,&pointer_events,&x)==0);
+ assert(wl_compositor_create_region(x.compositor));syncpeer(&x);assert(x.enters==2&&x.last_enter==5116);
+ y.dev=wl_data_device_manager_get_data_device(y.m,y.seat);wl_data_device_add_listener(y.dev,&wl_device,&y);
+ struct wl_data_source*foreign=wl_data_device_manager_create_data_source(y.m);wl_data_source_add_listener(foreign,&wl_source,NULL);wl_data_source_offer(foreign,"image/png");
+ wl_data_device_set_selection(y.dev,foreign,x.last_enter);syncpeer(&y);assert(cancels==2&&text_cancels==0);
+ struct wl_data_source*image=wl_data_device_manager_create_data_source(x.m);wl_data_source_add_listener(image,&wl_source,NULL);
+ for(size_t i=0;i<3;i++)wl_data_source_offer(image,payloads[i].mime);
+ struct ext_data_control_offer_v1*text_offer=y.cs;
+ wl_data_device_set_selection(x.dev,image,x.last_enter);wl_data_device_set_selection(x.dev,image,x.last_enter);syncpeer(&x);syncpeer(&y);
+ if(text_cancels!=1||y.cs==text_offer||!x.sel){fprintf(stderr,"RED real focused pointer enter serial=%u rejected, previous text retained\n",x.last_enter);return 3;}
+ for(size_t i=0;i<3;i++)receive(&x,&y,y.cs,NULL,payloads[i].mime,payloads[i].data,payloads[i].len);
+ struct ext_data_control_offer_v1*image_offer=y.cs;
+ struct wl_data_source*replay=wl_data_device_manager_create_data_source(x.m);wl_data_source_add_listener(replay,&wl_source,NULL);wl_data_source_offer(replay,"image/png");wl_data_device_set_selection(x.dev,replay,x.last_enter);syncpeer(&x);syncpeer(&y);assert(cancels==3&&y.cs==image_offer);
+ // A genuine new enter is invalidated by subsequent data-control replacement.
+ assert(wl_compositor_create_region(x.compositor));syncpeer(&x);assert(x.enters==4&&x.last_enter==5117);
+ struct ext_data_control_source_v1*text2=ext_data_control_manager_v1_create_data_source(y.cm);ext_data_control_source_v1_add_listener(text2,&ctrl_text,NULL);ext_data_control_source_v1_offer(text2,"text/plain");ext_data_control_device_v1_set_selection(y.cd,text2);syncpeer(&y);syncpeer(&x);assert(cancels==4);
+ struct wl_data_source*stale=wl_data_device_manager_create_data_source(x.m);wl_data_source_add_listener(stale,&wl_source,NULL);wl_data_source_offer(stale,"image/png");wl_data_device_set_selection(x.dev,stale,x.last_enter);syncpeer(&x);syncpeer(&y);assert(cancels==5);
+ receive(&y,&x,NULL,x.sel,"text/plain",(const unsigned char*)"previous",8);
+ puts("PASS focused pointer-enter serial permits exact normal image; foreign, replay and control-replaced grant rejected; no input-action or primary privilege");
+ wl_data_source_destroy(image);wl_data_source_destroy(replay);wl_data_source_destroy(stale);wl_data_source_destroy(foreign);ext_data_control_source_v1_destroy(text_src);ext_data_control_source_v1_destroy(text2);syncpeer(&x);syncpeer(&y);
  atomic_store(&stop,true);pthread_join(th,NULL);wl_display_disconnect(y.d);wl_display_disconnect(x.d);wl_display_destroy_clients(display);wl_display_destroy(display);
  puts("PASS exact synthetic PNG+HTML+URI normal/control data, same-source live, replacement, retired reassert no disconnect/selection change, stale EOF");return 0;
 }
