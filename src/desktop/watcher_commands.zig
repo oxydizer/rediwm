@@ -118,7 +118,7 @@ pub fn execute(self: *Worker, cmd: Command) !void {
             try std.Io.Dir.cwd().writeFile(self.io, .{ .sub_path = temp, .data = data });
             try std.Io.Dir.renameAbsolute(temp, self.layout, self.io);
         },
-        .launch, .shortcut_launch, .catalog_launch, .reveal_capture => try launchApp(self, cmd),
+        .launch, .shortcut_launch, .catalog_launch, .show_folder => try launchApp(self, cmd),
         .folder => {
             if (cmd.file_cell) |cell| {
                 const path = try a.dupeSentinel(u8, cmd.path, 0);
@@ -348,6 +348,13 @@ fn drop(self: *Worker, cmd: Command) !void {
     }
 }
 
+/// What Files is told to show: the selected items, or the folder itself.
+fn appendShown(mem: std.mem.Allocator, args: *std.ArrayList([]const u8), cmd: Command) !void {
+    if (cmd.value.len == 0) return args.append(mem, cmd.path);
+    var items = std.mem.splitScalar(u8, cmd.value, 0);
+    while (items.next()) |item| try args.append(mem, item);
+}
+
 fn launchApp(self: *Worker, cmd: Command) !void {
     if (cmd.prepare_trash) std.Io.Dir.cwd().createDirPath(self.io, cmd.path) catch {};
     var arena = std.heap.ArenaAllocator.init(a);
@@ -426,18 +433,14 @@ fn launchApp(self: *Worker, cmd: Command) !void {
         } else {
             try args.appendSlice(mem, try shortcuts.commandArgs(mem, cmd.shortcut_kind, cmd.value, &self.child_env));
         }
-    } else if (cmd.kind == .reveal_capture) {
-        // The native Files app accepts an absolute file path and selects it
-        // in its parent. Other configured managers get the parent directory.
-        const parent = std.fs.path.dirname(cmd.path) orelse return error.InvalidPath;
+    } else if (cmd.kind == .show_folder) {
+        // The native Files app accepts absolute file paths and selects them
+        // in their parent. Other configured managers get the folder.
         if (preferences.file_manager.len != 0 and !std.mem.eql(u8, preferences.file_manager, "rediwm-files.desktop")) {
-            if (defaults.find(entries, preferences.file_manager)) |entry| {
-                var folder_command = cmd;
-                folder_command.path = parent;
-                return self.launchAssociated(folder_command, mem, entry);
-            }
+            if (defaults.find(entries, preferences.file_manager)) |entry| return self.launchAssociated(cmd, mem, entry);
         }
-        try args.appendSlice(mem, &.{ platform.exe.siblingOrName(&sibling, "rediwm-files"), cmd.path });
+        try args.append(mem, platform.exe.siblingOrName(&sibling, "rediwm-files"));
+        try appendShown(mem, &args, cmd);
     } else if (cmd.volume != null) {
         try args.appendSlice(mem, &.{ platform.exe.siblingOrName(&sibling, "rediwm-files"), cmd.path });
     } else if (bundled) |program| {
@@ -682,4 +685,42 @@ test "native worker defaults terminal launches to session HOME and preserves exp
     try waitLaunchCwd(&worker, .{ .kind = .shortcut_launch, .shortcut_kind = .shell, .path = "", .value = "pwd -P > \"$TEST_CWD_REPORT\"" }, tmp.dir, inherited);
     worker.native_terminal_home = false;
     try waitLaunchCwd(&worker, .{ .kind = .shortcut_launch, .shortcut_kind = .argv, .path = program, .value = program }, tmp.dir, inherited);
+}
+
+test "native shortcut launch worker shows selected files, or the folder without a selection" {
+    const t = std.testing;
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const mem = arena.allocator();
+    var worker: Worker = undefined;
+    worker.commands = .empty;
+    worker.wake_worker = -1;
+    try t.expectEqual(@as(c_int, 0), c.pthread_mutex_init(&worker.mutex, null));
+    defer _ = c.pthread_mutex_destroy(&worker.mutex);
+    defer {
+        for (worker.commands.items) |cmd| {
+            a.free(cmd.path);
+            a.free(cmd.value);
+        }
+        worker.commands.deinit(a);
+    }
+    try t.expect(worker.showFolder("/srv/a b", &.{ "/srv/a b/one", "/srv/a b/two" }));
+    try t.expect(worker.showFolder("/srv", &.{}));
+    try t.expect(worker.revealCapture("/srv/shot.png"));
+    try t.expect(!worker.revealCapture("/"));
+    const found = worker.commands.items;
+    try t.expectEqual(@as(usize, 3), found.len);
+    const Expected = struct { folder: []const u8, args: []const []const u8 };
+    for (found, [_]Expected{
+        .{ .folder = "/srv/a b", .args = &.{ "/srv/a b/one", "/srv/a b/two" } },
+        .{ .folder = "/srv", .args = &.{"/srv"} },
+        .{ .folder = "/srv", .args = &.{"/srv/shot.png"} },
+    }) |cmd, expected| {
+        try t.expect(cmd.kind == .show_folder and cmd.folder);
+        try t.expectEqualStrings(expected.folder, cmd.path);
+        var args: std.ArrayList([]const u8) = .empty;
+        try appendShown(mem, &args, cmd);
+        try t.expectEqual(expected.args.len, args.items.len);
+        for (expected.args, args.items) |want, got| try t.expectEqualStrings(want, got);
+    }
 }

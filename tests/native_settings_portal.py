@@ -122,6 +122,29 @@ def choose(home):
     return handle
 
 
+MANAGER = "org.freedesktop.FileManager1"
+
+
+def show(method, *uris):
+    return subprocess.run(["busctl", "--user", "call", MANAGER, "/org/freedesktop/FileManager1", MANAGER,
+                           method, "ass", str(len(uris)), *uris, ""], capture_output=True, text=True, timeout=5)
+
+
+def shown(process):
+    assert select.select([process.stdout], [], [], 5)[0], "no folder was opened"
+    return process.stdout.readline().decode().rstrip("\n")
+
+
+def show_in_folder(primary):
+    """A browser's "show in folder": one window for each folder."""
+    assert show("ShowFolders", "file:///srv/a%20b").returncode == 0
+    assert shown(primary) == "shown /srv/a b"
+    assert show("ShowItems", "file:///srv/a/1", "file:///srv/b/2", "file:///srv/a/3").returncode == 0
+    assert [shown(primary), shown(primary)] == ["shown /srv/a|/srv/a/1|/srv/a/3", "shown /srv/b|/srv/b/2"]
+    # Not on this computer: nothing opens.
+    assert show("ShowItems", "file://elsewhere/srv/a/1").returncode == 0
+
+
 def close(process):
     if process.stdin:
         process.stdin.close()
@@ -150,7 +173,7 @@ def run(exe, home):
            "XDG_CONFIG_HOME": str(home), "XDG_DATA_HOME": str(home),
            "REDIWM_CONFIG": str(config),
            "REDIWM_NATIVE_SETTINGS_PORTAL_PRIVATE_TEST": "1"}
-    primary = subprocess.Popen([exe], env=env, stdin=subprocess.PIPE)
+    primary = subprocess.Popen([exe], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0)
     secondary = None
     watcher = None
     try:
@@ -164,6 +187,7 @@ def run(exe, home):
                          "org.gnome.desktop.interface", "gtk-theme", check=False)
         assert missing.returncode != 0, missing.stdout
         handle = choose(home)
+        show_in_folder(primary)
         # Locked: no new dialog, and what was chosen in an open one stays here.
         call = ask("OpenFile", handle % 3)
         pid, _ = dialog(home)
@@ -173,6 +197,9 @@ def run(exe, home):
         refused = ask("OpenFile", handle % 4)
         _, error = refused.communicate(timeout=5)
         assert refused.returncode != 0 and "unavailable" in error, error
+        refused = show("ShowFolders", "file:///srv")
+        assert refused.returncode != 0 and "denied" in refused.stderr, refused
+        assert not select.select([primary.stdout], [], [], 0.3)[0], "a folder opened behind the lock"
         (home / "answer.json").write_text(json.dumps({"paths": ["/tmp/secret"]}))
         assert answer(call) == [1, {}]
         (home / "answer.json").unlink()
@@ -206,7 +233,7 @@ def run(exe, home):
     wait_for(lambda: not has_owner(), "orderly native Settings release")
     wait_for(lambda: gone(pid), "the open dialog ended with the session")
     last.communicate(timeout=5)
-    print("native-settings-portal-PASS: real private bus, nonreplacement, live transitions, file dialogs, ordered teardown")
+    print("native-settings-portal-PASS: real private bus, nonreplacement, live transitions, file dialogs, show in folder, ordered teardown")
 
 
 if __name__ == "__main__":
