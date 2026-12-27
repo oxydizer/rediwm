@@ -193,7 +193,13 @@ pub fn handleMapped(toplevel: *Toplevel) void {
     // Rules are asked again for focus only: a PiP window may be named after
     // its first commit, when open-time rules were fixed.
     const rule_focus = window_rules.mapFocus(toplevel.open_rules.focus, toplevel.server.config.window_rules, toplevel.currentIdentity());
-    const want_focus = restore_focus and (if (inherited_placeholder != null) ph_had_focus else (rule_focus orelse !mapsBehindGame(toplevel))) and @import("../workspaces.zig").visible(toplevel);
+    const want_focus = (@import("../window_map_focus.zig").Map{
+        .visible = @import("../workspaces.zig").visible(toplevel),
+        .restore_focus = restore_focus,
+        .placeholder_focus = if (inherited_placeholder != null) ph_had_focus else null,
+        .rule_focus = rule_focus,
+        .behind_game = inherited_placeholder == null and rule_focus == null and mapsBehindGame(toplevel),
+    }).takesFocus();
     if (want_focus) {
         toplevel.needs_attention = false;
         toplevel.server.world.toplevels.prepend(toplevel);

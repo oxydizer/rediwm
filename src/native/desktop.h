@@ -26,7 +26,7 @@ struct panel_box {
 struct osd_box { int x, y, width, height; };
 
 /* Resolved live Wayland window rules. No client-side pin request. */
-enum desktop_window_rule { DESKTOP_RULE_PINNED = 1, DESKTOP_RULE_FLOAT = 2, DESKTOP_RULE_TILE = 4 };
+enum desktop_window_rule { DESKTOP_RULE_PINNED = 1, DESKTOP_RULE_FLOAT = 2, DESKTOP_RULE_TILE = 4, DESKTOP_RULE_FOCUS = 8, DESKTOP_RULE_NO_FOCUS = 16 };
 
 struct desktop_window {
   uint64_t id;
