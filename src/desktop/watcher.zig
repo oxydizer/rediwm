@@ -48,6 +48,7 @@ pub const Snapshot = struct {
     volume_revision: u64 = 0,
     wallpaper: ?@import("wallpaper.zig").Image = null,
     catalog: []const applications.AppEntry = &.{},
+    catalog_published: bool = false,
     /// `bottom_exclusion` from the desktop config; null defers to the host.
     bottom: ?i32 = null,
     icon_only: bool = false,
@@ -242,6 +243,7 @@ pub const Worker = struct {
     drop_success: std.atomic.Value(bool) = .init(false),
     catalog_arena: std.heap.ArenaAllocator = .init(a),
     catalog: []const applications.AppEntry = &.{},
+    catalog_published: bool = false,
     icon_size: std.atomic.Value(i32) = .init(56),
     trash_monitor: ?*trash_watch.Monitor = null,
     volume_revision: std.atomic.Value(u64) = .init(0),
@@ -511,6 +513,10 @@ pub const Worker = struct {
         _ = self.enqueueOwned(cmd);
     }
 
+    pub fn requestCatalog(self: *Worker) bool {
+        return self.enqueueOwned(.{ .kind = .catalog, .path = "" });
+    }
+
     pub fn launchShortcut(self: *Worker, kind: @import("shortcut_launch.zig").Kind, command: []const u8, token: u64) bool {
         return self.enqueueOwned(.{ .kind = .shortcut_launch, .shortcut_kind = kind, .path = command, .value = command, .token = token });
     }
@@ -628,6 +634,7 @@ pub const Worker = struct {
         snap.* = .{ .arena = std.heap.ArenaAllocator.init(a), .items = &.{}, .theme_generation = self.theme_cfg.generation, .trash_state = self.trashState(), .volume_revision = self.volume_storage.revision };
         errdefer snap.destroy();
         snap.catalog = self.catalog;
+        snap.catalog_published = self.catalog_published;
         // Icon lookup and decoding belong to the worker, never the paint path.
         snap.new_folder_icon = icons.get(self.theme_cfg, self.io, "folder", self.icon_size.load(.acquire));
         snap.new_file_icon = icons.get(self.theme_cfg, self.io, "text-x-generic", self.icon_size.load(.acquire));

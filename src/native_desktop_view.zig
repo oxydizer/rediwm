@@ -85,7 +85,10 @@ pub fn step(context: ?*anyopaque, width: c_int, height: c_int, wake: bool, delay
         app.resize(width, height);
     }
     const revision = app.wallpaper_revision;
+    const catalog_published = app.catalog_published;
     app.sync();
+    if (@import("native_options").test_waits and catalog_published != app.catalog_published)
+        if (self.ipc) |ipc| ipc.windowsChanged();
     const catalog_changed = self.bar.updateCatalog(app.catalog);
     if (revision != app.wallpaper_revision) app.invalidate();
     const active = app.tick();
@@ -112,12 +115,17 @@ pub fn paint(context: ?*anyopaque, pixels: [*c]u32) callconv(.c) bool {
 }
 
 pub fn menuPaint(context: ?*anyopaque, pixels: [*c]u32) callconv(.c) bool {
-    return from(context).bar.menuPaint(pixels);
+    const self = from(context);
+    const painted = self.bar.menuPaint(pixels);
+    if (painted and @import("native_options").test_waits) self.test_menu_painted = @import("native_menu_wait.zig").current(&self.bar);
+    return painted;
 }
 
 pub fn menuPaintPhysical(context: ?*anyopaque, pixels: [*c]u32, width: c_int, height: c_int, scale: f32) callconv(.c) bool {
-    const bar = &from(context).bar;
-    return bar.menuPaintPhysical(pixels, width, height, scale);
+    const self = from(context);
+    const painted = self.bar.menuPaintPhysical(pixels, width, height, scale);
+    if (painted and @import("native_options").test_waits) self.test_menu_painted = @import("native_menu_wait.zig").current(&self.bar);
+    return painted;
 }
 
 pub fn paintLayer(self: *Host, pixels: [*c]u32) bool {
@@ -134,6 +142,12 @@ pub fn paintLayer(self: *Host, pixels: [*c]u32) bool {
     if (@import("native_options").test_waits)
         self.wallpaper_receipt.paint(if (app.wallpaper != null and !app.separate_wallpaper) app.wallpaper_revision else null);
     app.presented();
+    // Start's usual lazy catalog path remains unchanged for normal sessions.
+    // Private readiness fixtures need a scan before opening Start, so submit
+    // the same worker command once, after the first actual desktop paint.
+    if (@import("native_options").test_waits and @import("native_options").test_input and
+        !self.test_catalog_requested and !app.catalog_published and @import("native_test_motion.zig").fixture(self))
+        self.test_catalog_requested = app.worker.requestCatalog();
     if (app.wallpaper != null) self.startup.reached(.wallpaper);
     return true;
 }

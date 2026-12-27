@@ -179,6 +179,9 @@ const Shell = struct {
             if (osd_dirty) self.repaint_detail |= Origin.detailBit(.osd);
             if (tooltip_dirty) self.repaint_detail |= Origin.detailBit(.tooltip);
         }
+        // Only the existing private wait observer sees real menu paint/retire.
+        // This queues observation work, not another paint or frame.
+        if (menu_dirty) @import("native_state_note.zig").windows(server);
         return dirty or panel_dirty or menu_dirty or osd_dirty or tooltip_dirty;
     }
 
@@ -289,7 +292,9 @@ const Shell = struct {
         show(nodeOf(&self.panel), visible);
         self.orderScrim(visible);
         const menu_visible = if (self.host.menu_visible) |present| present(self.host.context) else self.host.menu_open.?(self.host.context);
+        const previous_menu = nodeOf(&self.menu).enabled;
         show(nodeOf(&self.menu), !self.menu_retired and self.server.locker == null and (visible or self.capturePickerOpen() or self.xdgMenuHead() != null) and menu_visible);
+        if (previous_menu != nodeOf(&self.menu).enabled) @import("native_state_note.zig").windows(self.server);
         if (self.server.locker != null) self.osd_visible = false;
         if (self.osd.buffer != null) show(nodeOf(&self.osd), self.osd_visible and self.server.locker == null);
         if (self.tooltip.buffer != null) show(nodeOf(&self.tooltip), self.tooltip_visible and self.server.locker == null and self.host.tooltip_visible.?(self.host.context));
@@ -323,6 +328,14 @@ const Shell = struct {
         server.desktop = null;
     }
 };
+
+/// Inspection only: a model open flag without a live enabled menu node
+/// cannot satisfy a menu wait. No presentation or repaint is requested.
+pub fn menuViewVisible(server: *const Server) bool {
+    const shell = of(server) orelse return false;
+    if (shell.menu.buffer == null or shell.menu_retired or server.locker != null) return false;
+    return nodeOf(&shell.menu).enabled;
+}
 
 fn of(server: *const Server) ?*Shell {
     return @ptrCast(@alignCast(server.desktop));

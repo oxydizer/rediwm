@@ -849,6 +849,7 @@ const Wait = struct {
         const layout: ?u64 = switch (condition) {
             .window_mapped, .window_closed, .window_focused, .window_geometry_settled => null,
             .control_center_opened, .control_center_closed => if (server.port.test_settings_panel != null) null else return error.Unsupported,
+            .catalog_published, .menu_opened, .menu_closed => if (server.port.test_motion != null) null else return error.Unsupported,
             .wallpaper_presented => blk: {
                 const generation = observer.frame_layout orelse return error.Unsupported;
                 _ = try generation(server.port.context);
@@ -974,10 +975,15 @@ const Wait = struct {
     }
 };
 
-test "native read IPC window waits own envelopes, timeout, revoke and disconnect" {
+test "native read IPC window and readiness waits own envelopes, timeout, revoke and disconnect" {
     const t = std.testing;
     const Fixture = struct {
         mapped: bool = false,
+        catalog: bool = false,
+        menu: bool = false,
+        fn motion(_: *anyopaque, _: u64, _: std.mem.Allocator, _: protocol.Action) !protocol.Response {
+            return error.Unsupported;
+        }
         locked: bool = false,
         generation: u64 = 1,
         ended: bool = false,
@@ -992,7 +998,14 @@ test "native read IPC window waits own envelopes, timeout, revoke and disconnect
             return from(ptr).generation;
         }
         fn matches(ptr: *anyopaque, condition: protocol.WaitCondition) bool {
-            return from(ptr).mapped and std.mem.eql(u8, condition.window_mapped.app_id.?, "sample.app");
+            const self = from(ptr);
+            return switch (condition) {
+                .catalog_published => self.catalog,
+                .menu_opened => self.menu,
+                .menu_closed => !self.menu,
+                .window_mapped => self.mapped and std.mem.eql(u8, condition.window_mapped.app_id.?, "sample.app"),
+                else => false,
+            };
         }
         fn gone(ptr: *anyopaque, _: u64) void {
             from(ptr).ended = true;
@@ -1021,6 +1034,7 @@ test "native read IPC window waits own envelopes, timeout, revoke and disconnect
     server.port.locked = Fixture.lock;
     server.port.gone = Fixture.gone;
     server.port.observer = null;
+    server.port.test_motion = null;
     var pipes: [2]c_int = undefined;
     try t.expect(std.c.pipe2(&pipes, .{ .CLOEXEC = true, .NONBLOCK = true }) == 0);
     defer socket.closeFd(pipes[1]);
@@ -1036,6 +1050,39 @@ test "native read IPC window waits own envelopes, timeout, revoke and disconnect
     try t.expectError(error.PermissionDenied, Wait.begin(client, null, params));
     client.sandbox = null;
     try t.expectError(error.Unsupported, Wait.begin(client, null, .{ .condition = .{ .output_frame = .{} } }));
+    const catalog: protocol.WaitForParams = .{ .condition = .catalog_published };
+    const opened: protocol.WaitForParams = .{ .condition = .menu_opened };
+    const closed: protocol.WaitForParams = .{ .condition = .menu_closed };
+    try t.expectError(error.Unsupported, Wait.begin(client, null, catalog));
+    try t.expectError(error.Unsupported, Wait.begin(client, null, opened));
+    server.port.test_motion = Fixture.motion;
+    client.sandbox = .{};
+    try t.expectError(error.PermissionDenied, Wait.begin(client, null, catalog));
+    client.sandbox = null;
+    try t.expect((try Wait.begin(client, null, closed)).?.ok.wait_for.elapsed_ms == 0);
+    try t.expect(try Wait.begin(client, null, catalog) == null);
+    try t.expect(try Wait.begin(client, null, opened) == null);
+    server.windowsChanged();
+    try loop.dispatch(0);
+    try t.expect(server.pending == 2 and client.output.items.len == 0);
+    fixture.catalog = true;
+    server.windowsChanged();
+    try loop.dispatch(0);
+    try t.expect(server.pending == 1);
+    try t.expect(std.mem.indexOf(u8, client.output.items, "catalog_published") != null);
+    fixture.menu = true;
+    server.windowsChanged();
+    try loop.dispatch(0);
+    try t.expect(server.pending == 0);
+    try t.expect(std.mem.indexOf(u8, client.output.items, "menu_opened") != null);
+    client.output.clearRetainingCapacity();
+    try t.expect(try Wait.begin(client, null, closed) == null);
+    fixture.menu = false;
+    server.windowsChanged();
+    try loop.dispatch(0);
+    try t.expect(server.pending == 0);
+    try t.expect(std.mem.indexOf(u8, client.output.items, "menu_closed") != null);
+    client.output.clearRetainingCapacity();
     server.windowsChanged();
     try t.expect(server.wait_note == null);
     {

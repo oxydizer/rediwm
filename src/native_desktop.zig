@@ -141,6 +141,8 @@ pub const Host = struct {
     ipc: ?*@import("ipc/native_server.zig") = null,
     session_locked: bool = false,
     wallpaper_receipt: @import("native_wallpaper_receipt.zig").State = .{},
+    test_catalog_requested: bool = false,
+    test_menu_painted: @import("native_menu_wait.zig").Painted = .{},
     /// Display settings on trial, not saved yet. Borrowed from the trial.
     output_trial: ?[]const config.loader.OutputConfig = null,
     /// Radios as Settings' airplane mode found them.
@@ -842,6 +844,7 @@ pub export fn native_hdr_limits(data: [*]const u8, len: usize, limits: *native.s
 test {
     _ = @import("ipc/native_server.zig");
     _ = @import("native_ipc.zig");
+    _ = @import("native_menu_wait.zig");
     _ = @import("native_output_change.zig");
     _ = @import("native_config_reload.zig");
     _ = @import("pointer_change.zig");

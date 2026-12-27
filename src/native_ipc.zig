@@ -788,6 +788,15 @@ pub fn matches(context: *anyopaque, condition: p.WaitCondition) bool {
         const scope = wallpaperScope(host) orelse return false;
         return host.wallpaper_receipt.ready(scope);
     }
+    if (condition == .catalog_published or condition == .menu_opened or condition == .menu_closed) {
+        if (!@import("native_options").test_input or !@import("native_test_motion.zig").fixture(host)) return false;
+        const app = if (host.app) |*value| value else return false;
+        if (condition == .catalog_published) return app.catalog_published;
+        const menu = @import("native_menu_wait.zig");
+        const model = menu.current(&host.bar);
+        const visible = @import("native_shell.zig").menuViewVisible(scene);
+        return if (condition == .menu_opened) menu.opened(model, host.test_menu_painted, visible) else menu.closed(model, host.test_menu_painted, visible);
+    }
     if (condition == .control_center_opened) return settingsWindow(scene) != null;
     if (condition == .control_center_closed) return settingsWindow(scene) == null;
     if (condition == .window_focused and condition.window_focused.id == null)
