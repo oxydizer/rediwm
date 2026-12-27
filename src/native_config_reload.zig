@@ -15,6 +15,9 @@ const session = @import("native_session.zig");
 const live = @import("native_settings.zig");
 const Worker = @import("desktop/watcher.zig").Worker;
 const Host = @import("native_desktop.zig").Host;
+const Ipc = @import("ipc/native_server.zig");
+const protocol = @import("ipc/protocol.zig");
+const contract = @import("native_reload_contract.zig");
 const loader = config.loader;
 const a = std.heap.c_allocator;
 const log = std.log.scoped(.config);
@@ -28,8 +31,10 @@ pub const State = struct {
     waiting: bool = false,
     inflight: bool = false,
     dirty: bool = false,
+    outcome: contract.Outcome = .{},
+
     /// Unsaved text that is shown, or being read.
-    preview: Preview = .{},
+    preview: contract.Preview = .{},
     /// Preferences were applied without their theme (`apply`).
     look_stale: bool = false,
     /// Reading the saved file could not be queued. The next finished read asks
@@ -42,45 +47,6 @@ pub const State = struct {
     fallback: ?loader.Config = null,
     /// Cursor pixels the input code may still draw.
     retired_cursors: std.ArrayList(ui.xcursor.Theme) = .empty,
-};
-
-/// Whose preview counts. A session lasts until its client ends it or leaves,
-/// another client starts one, or the file is read again. Reading happens on
-/// the worker in order, so steps of one session arrive in order; a step of an
-/// earlier session is dropped.
-const Preview = struct {
-    client: ?u64 = null,
-    ticket: u64 = 0,
-    /// The session whose text is on the screen. It stays there until another
-    /// text or the file replaces it, also after its session ended.
-    shown: ?u64 = null,
-
-    /// The ticket for `client`'s next step. It counts from `begin` on.
-    fn next(self: Preview, client: u64) u64 {
-        return if (self.client == client) self.ticket else self.ticket + 1;
-    }
-
-    fn begin(self: *Preview, client: u64) void {
-        self.ticket = self.next(client);
-        self.client = client;
-    }
-
-    fn end(self: *Preview, client: u64) bool {
-        if (self.client != client) return false;
-        self.client = null;
-        return true;
-    }
-
-    fn shows(self: Preview, ticket: u64) bool {
-        return self.client != null and self.ticket == ticket;
-    }
-
-    /// The current session's text cannot be read. True: an earlier session's
-    /// is still shown, and nobody is left to take it down.
-    fn failed(self: Preview) bool {
-        const shown = self.shown orelse return false;
-        return shown != self.ticket;
-    }
 };
 
 pub fn start(self: *Host) !void {
@@ -148,8 +114,9 @@ pub fn request(self: *Host, purpose: enum { saved, theme }) void {
         state.dirty = true;
         return;
     }
-    submit(self, null, null, purpose == .theme) catch |err| {
+    submit(self, null, null, purpose == .theme, null) catch |err| {
         state.owed = true;
+        finished(self, err);
         return log.warn("could not reload the config: {t}", .{err});
     };
     state.owed = false;
@@ -159,7 +126,7 @@ pub fn request(self: *Host, purpose: enum { saved, theme }) void {
 /// Shows config text nobody saved. Any real save replaces it.
 pub fn preview(self: *Host, client: u64, text: []const u8) !void {
     const state = &self.config_reload.preview;
-    try submit(self, text, state.next(client), false);
+    try submit(self, text, state.next(client), false, null);
     // Only now: a refused step must not take over what another client shows.
     state.begin(client);
 }
@@ -169,7 +136,25 @@ pub fn endPreview(self: *Host, client: u64) void {
     if (self.config_reload.preview.end(client)) request(self, .saved);
 }
 
-fn submit(self: *Host, text: ?[]const u8, ticket: ?u64, theme_changed: bool) !void {
+/// Every explicit request owns its own completion; unlike file-watch
+/// notifications it cannot be coalesced into another request.
+pub fn reloadForClient(context: *anyopaque, caller: Ipc.Caller) !void {
+    const self = Host.from(context);
+    if (self.config_reload.path.len == 0) return error.NoConfigPath;
+    try submit(self, null, null, false, caller);
+}
+
+pub fn configLoaded(context: *anyopaque, seq: u64) protocol.ConfigLoadedEvent {
+    const state = Host.from(context).config_reload.outcome;
+    return .{ .seq = seq, .generation = state.generation, .failed = state.last_error != null, .error_name = state.last_error };
+}
+
+fn finished(self: *Host, result: anyerror!void) void {
+    self.config_reload.outcome.loaded(result);
+    if (self.ipc) |ipc| ipc.configLoaded();
+}
+
+fn submit(self: *Host, text: ?[]const u8, ticket: ?u64, theme_changed: bool, reply: ?Ipc.Caller) !void {
     try self.ensureCaptureDisk();
     var arena = std.heap.ArenaAllocator.init(a);
     errdefer arena.deinit();
@@ -181,6 +166,8 @@ fn submit(self: *Host, text: ?[]const u8, ticket: ?u64, theme_changed: bool) !vo
         .env = self.env,
         .preview = ticket,
         .theme_changed = theme_changed,
+        .reply = if (reply) |caller| try caller.own(mem) else null,
+        .preview_revision = self.config_reload.preview.revision,
     });
 }
 
@@ -192,6 +179,8 @@ const Load = struct {
     preview: ?u64,
     env: std.process.Environ,
     theme_changed: bool,
+    reply: ?Ipc.Caller = null,
+    preview_revision: u64 = 0,
     result: anyerror!loader.Config = error.NotFinished,
     look: ?theme_settings.ThemeUpdate = null,
 
@@ -208,9 +197,13 @@ const Load = struct {
         const state = &host.config_reload;
         // Its place in the queue is free now.
         defer if (state.owed) request(host, .saved);
+        // Classic reports a completed read (including a failed parse) as
+        // Handled; the config_loaded event and status carry its outcome.
+        defer if (self.reply) |caller| if (host.ipc) |ipc| ipc.reply(caller, {});
+        if (self.reply != null and host.session_locked) return;
         if (self.preview) |ticket| {
             if (!state.preview.shows(ticket)) return;
-        } else if (!self.theme_changed) {
+        } else if (!self.theme_changed and self.reply == null) {
             state.inflight = false;
             if (state.dirty) {
                 state.dirty = false;
@@ -222,13 +215,17 @@ const Load = struct {
                 log.warn("ending a preview that cannot be read: {t}", .{err});
                 return request(host, .saved);
             }
+            if (self.preview == null) finished(host, err);
             return log.warn("keeping the previous config: {t}", .{err});
         };
         self.result = error.Transferred;
-        state.preview.shown = self.preview;
+        if (self.reply != null) {
+            state.preview.replaceSaved(self.preview_revision);
+        } else state.preview.shown = self.preview;
         const look = self.look;
         self.look = null;
         apply(host, loaded, look, self.theme_changed);
+        if (self.preview == null) finished(host, {});
     }
 
     pub fn deinit(self: *Load) void {
@@ -430,50 +427,6 @@ fn updateChildEnv(self: *Host) !void {
     app.worker.updateChildEnv(next);
 }
 
-test "native config preview drops steps of a session that ended" {
-    const t = std.testing;
-    var preview_state: Preview = .{};
-    // A leaves while its text is still being read, and B has started since.
-    const first = started(&preview_state, 1);
-    try t.expect(preview_state.shows(first) and preview_state.end(1));
-    try t.expect(!preview_state.shows(first));
-    const second = started(&preview_state, 2);
-    try t.expect(!preview_state.shows(first) and preview_state.shows(second));
-    try t.expect(!preview_state.end(1) and preview_state.shows(second));
-    // One drag is one session: a slow machine still shows its steps.
-    try t.expectEqual(second, started(&preview_state, 2));
-    // B replaced without ending, then the file was read again.
-    const third = started(&preview_state, 3);
-    try t.expect(!preview_state.shows(second) and preview_state.shows(third));
-    preview_state.client = null;
-    try t.expect(!preview_state.shows(third));
-    try t.expect(started(&preview_state, 3) != third and !preview_state.shows(third));
-}
-
-test "native config preview keeps the owner of what is shown" {
-    const t = std.testing;
-    var state: Preview = .{};
-    const first = started(&state, 1);
-    state.shown = first;
-    // B's step could not be queued: A still ends its own preview.
-    try t.expect(state.next(2) != first and state.shows(first));
-    // One unreadable step of A's own drag leaves the last good one, and A.
-    try t.expect(!state.failed() and state.end(1));
-    // B took over but cannot be read: A's text has to go.
-    state.shown = started(&state, 1);
-    _ = started(&state, 2);
-    try t.expect(state.failed() and !state.end(1));
-    // The same with a session between them that never got to the screen.
-    _ = started(&state, 3);
-    try t.expect(state.failed());
-    // Nothing shown, nothing to take down.
-    state.shown = null;
-    try t.expect(!state.failed());
-}
-
-fn started(state: *Preview, client: u64) u64 {
-    const ticket = state.next(client);
-    state.begin(client);
-    std.debug.assert(state.ticket == ticket);
-    return ticket;
+test {
+    _ = contract;
 }

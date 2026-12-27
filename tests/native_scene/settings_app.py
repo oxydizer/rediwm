@@ -881,13 +881,78 @@ def check_preview(clint):
     assert clint.config.read_text() == before
 
 
+
+def check_explicit_reload(clint, runtime):
+    """The public command waits for the real config worker, not a queued read."""
+    saved = clint.config.read_text()
+    rate = clint.state()["key_repeat_rate"]
+    line = f"key_repeat_rate = {rate}"
+    assert saved.count(line) == 1
+
+    def command(peer, request_id, name):
+        peer.sock.sendall((json.dumps({"version": 1, "id": request_id, "command": name}) + "\n").encode())
+
+    def read_event(events, accepts):
+        while True:
+            event = json.loads(events.reader.readline())["ConfigLoaded"]
+            if accepts(event):
+                return event
+
+    with IPCClient(clint.path) as events, IPCClient(clint.path) as owner, IPCClient(clint.path) as request:
+        status = request.get_config()
+        assert status["config_path"] == str(clint.config)
+        assert events.request(raw_cmd={"version": 1, "command": "event_stream",
+                                       "params": {"events": ["config_loaded"]}}) == "Handled"
+        assert "StateSnapshot" in json.loads(events.reader.readline())
+        initial = json.loads(events.reader.readline())["ConfigLoaded"]
+        assert initial["generation"] >= status["generation"] and not initial["failed"], initial
+
+        # No disk save induces a watcher event here. Only the explicit reload
+        # can replace this preview with the real settings.
+        assert clint.ask({"preview": saved.replace(line, "key_repeat_rate = 77")}, owner) is None
+        wait(lambda: clint.state()["key_repeat_rate"] == 77, "manual reload preview")
+        with (runtime / "rediwm-config.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            try:
+                command(request, "reload-config", "reload_config")
+                command(request, "responsive", "version")
+                reply = json.loads(request.reader.readline())
+                assert reply["id"] == "responsive" and "Ok" in reply, reply
+                assert clint.state()["key_repeat_rate"] == 77, "reload overtook disk read"
+            finally:
+                fcntl.flock(lock, fcntl.LOCK_UN)
+        reply = json.loads(request.reader.readline())
+        assert reply == {"id": "reload-config", "Ok": "Handled"}, reply
+        assert clint.state()["key_repeat_rate"] == rate
+        loaded = read_event(events, lambda e: e["generation"] > initial["generation"] and not e["failed"])
+        applied = request.get_config()
+        assert applied["generation"] >= loaded["generation"] and applied["last_reload_result"] == "ok", applied
+
+        clint.write(saved + "\n[[outputs]]\nscale = = 3\n")
+        failed = read_event(events, lambda e: e["failed"])
+        assert failed["generation"] >= loaded["generation"], failed
+        assert clint.state()["key_repeat_rate"] == rate
+        assert request.reload_config() == "Handled"
+        failed_again = json.loads(events.reader.readline())["ConfigLoaded"]
+        assert failed_again["seq"] > failed["seq"] and failed_again["failed"], failed_again
+        assert failed_again["generation"] == failed["generation"]
+        bad = request.get_config()
+        assert bad["last_reload_result"] == "failed" and bad["last_reload_error"] == failed_again["error_name"]
+        clint.write(saved)
+        assert request.reload_config() == "Handled"
+        recovered = request.get_config()
+        assert recovered["last_reload_result"] == "ok" and recovered.get("last_reload_error") is None
+        assert recovered["generation"] > failed_again["generation"]
+        assert clint.state()["key_repeat_rate"] == rate
+    print("PASS: explicit config reload waits for disk completion, restores preview, reports failure and recovers")
+
 def check_nonsense(clint, server):
     actions = [{kind: value} for kind in ("brightness", "bass", "treble", "balance") for value in (-1e30, 0, 1e30, "nan", None)]
     actions += [{"cursor_theme": {"xcursor": "../../etc", "hyprcursor": "x" * 5000}}, {"no_such_action": {}}, {}, None, 5, []]
     for action in actions:
         clint.ask(action)
     assert clint.ask({"cursor_theme": {"xcursor": "default", "hyprcursor": "a-theme"}}) == "Unsupported"
-    for command in ("get_scene_tree", "quit", "reload_config", "get_input_state"):
+    for command in ("get_scene_tree", "quit", "get_input_state"):
         reply = clint.ipc.send_raw(json.dumps({"version": 1, "id": 3, "command": command}))
         assert "Err" in reply, (command, reply)
     # Shell state is now a real read-only query, even outside the private
@@ -933,7 +998,7 @@ def check_lock(clint, launch, env, locker):
         assert reply == {"id": "locked", "Err": "SessionLocked"}, reply
     before = clint.config.read_bytes()
     for request in ({"command": "windows"}, {"command": "focused_window"}, {"command": "get_settings_state"},
-                    {"command": "get_shell_state"},
+                    {"command": "get_shell_state"}, {"command": "get_config_status"}, {"command": "reload_config"},
                     {"command": "move_cursor", "params": {"x": 0, "y": 0}},
                     {"command": "screenshot", "params": {}},
                     {"command": "key", "params": {"keycode": KEY_ALT, "pressed": True}},
@@ -1054,6 +1119,7 @@ def check(root, env, binary, server, control, storage, source, commands, launch,
     check_live_look(clint, ui, displays, storage)
     check_spawn(clint, root)
     check_preview(clint)
+    check_explicit_reload(clint, Path(env["XDG_RUNTIME_DIR"]))
     check_preview_theme(clint, displays, storage)
     check_preview_race(clint, path.parent)
     check_preview_owner(clint, path.parent)
