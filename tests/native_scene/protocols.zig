@@ -26,6 +26,8 @@ pub var globals: usize = 0;
 pub var errors: usize = 0;
 pub var last_error: u32 = 0;
 pub var watch_toplevel: R = null;
+pub var watch_gesture: R = null;
+pub var gesture_cancelled: bool = false;
 pub var toplevel_states: [6]u32 = @splat(0);
 pub var toplevel_state_count: usize = 0;
 var accesses: usize = 0;
@@ -348,6 +350,9 @@ export fn wl_resource_from_link(link: [*c]List) R {
 export fn wl_resource_add_destroy_listener(_: R, listener: [*c]c.struct_wl_listener) void {
     c.wl_list_insert(&notifications, &listener.*.link);
 }
+export fn frame_time_ms() u32 {
+    return @intCast(now / 1_000_000);
+}
 export fn wl_resource_get_client(r: R) Client {
     return r.*.client;
 }
@@ -363,6 +368,13 @@ export fn wl_resource_post_event(r: R, opcode: u32, ...) void {
         @memcpy(toplevel_states[0..toplevel_state_count], values[0..toplevel_state_count]);
     }
     if (r == entries[3].handle()) events[opcode] += 1;
+    if (watch_gesture != null and watch_gesture == r and opcode == c.ZWP_POINTER_GESTURE_SWIPE_V1_END) {
+        var args = @cVaStart();
+        defer @cVaEnd(&args);
+        _ = @cVaArg(&args, u32);
+        _ = @cVaArg(&args, u32);
+        gesture_cancelled = @cVaArg(&args, i32) != 0;
+    }
     if (r == entries[6].handle()) {
         late_events += 1;
         if (opcode < method_events.len) method_events[opcode] += 1;
@@ -836,6 +848,7 @@ test {
     _ = @import("popup.zig");
     _ = @import("window.zig");
     _ = @import("output_geometry.zig");
+    _ = @import("gestures.zig");
     _ = @import("output_membership.zig");
     _ = @import("output_layout.zig");
 }

@@ -71,6 +71,7 @@ struct libinput_event *libinput_get_event(struct libinput *input) {
   return &input->next;
 }
 
+static int gesture;
 enum libinput_event_type libinput_event_get_type(struct libinput_event *event) {
   switch (event->type) {
     case 'a': return LIBINPUT_EVENT_DEVICE_ADDED;
@@ -82,6 +83,10 @@ enum libinput_event_type libinput_event_get_type(struct libinput_event *event) {
     case 'u': return LIBINPUT_EVENT_TOUCH_UP;
     case 'b': return LIBINPUT_EVENT_POINTER_BUTTON;
     case 'w': return LIBINPUT_EVENT_POINTER_SCROLL_WHEEL;
+    // Begin: kind and fingers. Update: distances. End: cancelled.
+    case 'G': gesture = event->first; return (int[]){LIBINPUT_EVENT_GESTURE_SWIPE_BEGIN, LIBINPUT_EVENT_GESTURE_PINCH_BEGIN, LIBINPUT_EVENT_GESTURE_HOLD_BEGIN}[gesture];
+    case 'g': assert(gesture < 2); return gesture ? LIBINPUT_EVENT_GESTURE_PINCH_UPDATE : LIBINPUT_EVENT_GESTURE_SWIPE_UPDATE;
+    case 'e': return (int[]){LIBINPUT_EVENT_GESTURE_SWIPE_END, LIBINPUT_EVENT_GESTURE_PINCH_END, LIBINPUT_EVENT_GESTURE_HOLD_END}[gesture];
     default: abort();
   }
 }
@@ -365,6 +370,18 @@ double libinput_event_pointer_get_absolute_x_transformed(struct libinput_event_p
 double libinput_event_pointer_get_absolute_y_transformed(struct libinput_event_pointer *event, uint32_t height) {
   return absolute_coordinate(EVENT(second), height);
 }
+
+struct libinput_event_gesture *libinput_event_get_gesture_event(struct libinput_event *event) {
+  return (struct libinput_event_gesture *)event;
+}
+uint32_t libinput_event_gesture_get_time(struct libinput_event_gesture *event) { assert(event); return 104; }
+uint64_t libinput_event_gesture_get_time_usec(struct libinput_event_gesture *event) { assert(event); return 104000; }
+int libinput_event_gesture_get_finger_count(struct libinput_event_gesture *event) { return EVENT(second); }
+int libinput_event_gesture_get_cancelled(struct libinput_event_gesture *event) { return EVENT(first); }
+double libinput_event_gesture_get_dx(struct libinput_event_gesture *event) { return EVENT(first); }
+double libinput_event_gesture_get_dy(struct libinput_event_gesture *event) { return EVENT(second); }
+double libinput_event_gesture_get_scale(struct libinput_event_gesture *event) { assert(event && gesture == 1); return 1.5; }
+double libinput_event_gesture_get_angle_delta(struct libinput_event_gesture *event) { assert(event && gesture == 1); return -2; }
 
 struct libinput_event_touch *libinput_event_get_touch_event(struct libinput_event *event) {
   return (struct libinput_event_touch *)event;
