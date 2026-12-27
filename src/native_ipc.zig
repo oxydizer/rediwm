@@ -781,6 +781,23 @@ fn geometrySettled(scene: *const c.struct_server, s: *c.struct_surface) bool {
     return s.debug_configure_serial != 0 and s.debug_applied_ack_serial == s.debug_configure_serial;
 }
 
+pub fn launchEpoch(host: *Host) !u64 {
+    if (!@import("native_options").test_input or !@import("native_test_motion.zig").fixture(host)) return error.PermissionDenied;
+    return try epoch(host);
+}
+
+pub fn launchToken(context: *anyopaque, caller: u64, id: ?[]const u8) !u64 {
+    const host = Host.from(context);
+    const current = try launchEpoch(host);
+    return host.fixture_launches.lookupToken(caller, current, id);
+}
+
+pub fn launchStarted(context: *anyopaque, caller: u64, token: u64) !bool {
+    const host = Host.from(context);
+    const current = try launchEpoch(host);
+    return host.fixture_launches.started(caller, current, token);
+}
+
 pub fn matches(context: *anyopaque, condition: p.WaitCondition) bool {
     const host = Host.from(context);
     const scene: *c.struct_server = @ptrCast(@alignCast(host.server));

@@ -745,6 +745,8 @@ pub const Observer = struct {
     // Optional because window waits need no presentation-capable backend.
     frame_layout: ?*const fn (*anyopaque) anyerror!u64 = null,
     output_exists: ?*const fn (*anyopaque, []const u8) bool = null,
+    launch_token: ?*const fn (*anyopaque, u64, ?[]const u8) anyerror!u64 = null,
+    launch_started: ?*const fn (*anyopaque, u64, u64) anyerror!bool = null,
 };
 
 pub fn windowsChanged(self: *Server) void {
@@ -827,6 +829,7 @@ const Wait = struct {
     layout: ?u64 = null,
     after_ticket: u64 = 0,
     frame_reply: bool = false,
+    launch_token: ?u64 = null,
 
     fn success(condition: protocol.WaitCondition, elapsed: u64) protocol.Response {
         return .{ .ok = .{ .wait_for = .{ .condition = @tagName(condition), .elapsed_ms = elapsed } } };
@@ -846,9 +849,16 @@ const Wait = struct {
         if (client.sandbox != null) return error.PermissionDenied;
         const epoch = try observer.epoch(server.port.context);
         var condition = params.condition;
+        var launch_token: ?u64 = null;
         const layout: ?u64 = switch (condition) {
             .window_mapped, .window_closed, .window_focused, .window_geometry_settled => null,
             .control_center_opened, .control_center_closed => if (server.port.test_settings_panel != null) null else return error.Unsupported,
+            .launch_started => |args| blk: {
+                if (server.port.test_motion == null or observer.launch_started == null) return error.Unsupported;
+                const token = observer.launch_token orelse return error.Unsupported;
+                launch_token = try token(server.port.context, client.id, args.desktop_id);
+                break :blk null;
+            },
             .wallpaper_presented => blk: {
                 const generation = observer.frame_layout orelse return error.Unsupported;
                 _ = try generation(server.port.context);
@@ -863,7 +873,11 @@ const Wait = struct {
             else => return error.Unsupported,
         };
         const start = nowMs();
-        if (layout == null and observer.matches(server.port.context, condition)) {
+        const ready = if (launch_token) |token|
+            try observer.launch_started.?(server.port.context, client.id, token)
+        else
+            layout == null and observer.matches(server.port.context, condition);
+        if (ready) {
             if (condition == .wallpaper_presented) {
                 if (!client.validReply() or client.revoked) return error.Closed;
                 client.wait_layout = try observer.frame_layout.?(server.port.context);
@@ -884,6 +898,9 @@ const Wait = struct {
             if (args.app_id) |app| args.app_id = try alloc.dupe(u8, app);
             if (args.title) |title| args.title = try alloc.dupe(u8, title);
         }
+        if (condition == .launch_started) {
+            if (condition.launch_started.desktop_id) |name| condition.launch_started.desktop_id = try alloc.dupe(u8, name);
+        }
         if (condition == .output_frame) {
             if (condition.output_frame.output) |name| condition.output_frame.output = try alloc.dupe(u8, name);
         }
@@ -893,7 +910,7 @@ const Wait = struct {
         errdefer timer.remove();
         const deadline = start + @as(i64, @intCast(params.timeout_ms));
         try timer.timerUpdate(@intCast(@max(1, deadline - nowMs())));
-        wait.* = .{ .client = client, .slot = slot, .epoch = epoch, .start = start, .deadline = deadline, .condition = condition, .id = owned, .arena = arena, .timer = timer, .layout = layout, .after_ticket = if (layout != null) server.frame_ticket else 0, .frame_reply = frame_reply };
+        wait.* = .{ .client = client, .slot = slot, .epoch = epoch, .start = start, .deadline = deadline, .condition = condition, .id = owned, .arena = arena, .timer = timer, .layout = layout, .after_ticket = if (layout != null) server.frame_ticket else 0, .frame_reply = frame_reply, .launch_token = launch_token };
         client.waits[slot] = wait;
         server.pending += 1;
         if (layout != null) server.frame_pending += 1;
@@ -925,6 +942,7 @@ const Wait = struct {
     }
 
     fn timeout(self: *Wait) !void {
+        if (self.launch_token != null) return self.finish(.{ .err = "Timeout: launch not started" });
         if (self.layout != null) return self.finish(.{ .err = if (self.frame_reply) "Timeout: frame presentation not received" else "Timeout: output frame not received" });
         var buf: [256]u8 = undefined;
         const diagnostic = @import("protocol_wait.zig").windowTimeout(self.condition, @intCast(self.deadline - self.start), &buf);
@@ -941,7 +959,11 @@ const Wait = struct {
         if (self.failure) |err| return self.finish(.{ .err = @errorName(err) });
         self.authorized() catch |err| return self.finish(.{ .err = @errorName(err) });
         const port = &self.client.server.port;
-        const matched = self.layout == null and port.observer.?.matches(port.context, self.condition);
+        const matched = if (self.launch_token) |token|
+            (port.observer.?.launch_started orelse return self.finish(.{ .err = "Unsupported" }))(port.context, self.client.id, token) catch |err|
+                return self.finish(.{ .err = @errorName(err) })
+        else
+            self.layout == null and port.observer.?.matches(port.context, self.condition);
         const now = nowMs();
         if (now >= self.deadline) return self.timeout();
         if (matched) {
@@ -978,6 +1000,19 @@ test "native read IPC window waits own envelopes, timeout, revoke and disconnect
     const t = std.testing;
     const Fixture = struct {
         mapped: bool = false,
+        launched: bool = false,
+        fn motion(_: *anyopaque, _: u64, _: std.mem.Allocator, _: protocol.Action) !protocol.Response {
+            return error.Unsupported;
+        }
+        fn launchToken(ptr: *anyopaque, caller: u64, id: ?[]const u8) !u64 {
+            _ = ptr;
+            if (caller != 9 or !std.mem.eql(u8, id orelse "", "sample.desktop")) return error.NoLaunch;
+            return 10;
+        }
+        fn launchStarted(ptr: *anyopaque, caller: u64, token: u64) !bool {
+            if (caller != 9 or token != 10) return error.Unavailable;
+            return from(ptr).launched;
+        }
         locked: bool = false,
         generation: u64 = 1,
         ended: bool = false,
@@ -1021,6 +1056,7 @@ test "native read IPC window waits own envelopes, timeout, revoke and disconnect
     server.port.locked = Fixture.lock;
     server.port.gone = Fixture.gone;
     server.port.observer = null;
+    server.port.test_motion = null;
     var pipes: [2]c_int = undefined;
     try t.expect(std.c.pipe2(&pipes, .{ .CLOEXEC = true, .NONBLOCK = true }) == 0);
     defer socket.closeFd(pipes[1]);
@@ -1036,6 +1072,26 @@ test "native read IPC window waits own envelopes, timeout, revoke and disconnect
     try t.expectError(error.PermissionDenied, Wait.begin(client, null, params));
     client.sandbox = null;
     try t.expectError(error.Unsupported, Wait.begin(client, null, .{ .condition = .{ .output_frame = .{} } }));
+    const launch: protocol.WaitForParams = .{ .condition = .{ .launch_started = .{ .desktop_id = "sample.desktop" } } };
+    try t.expectError(error.Unsupported, Wait.begin(client, null, launch));
+    server.port.test_motion = Fixture.motion;
+    server.port.observer.?.launch_token = Fixture.launchToken;
+    server.port.observer.?.launch_started = Fixture.launchStarted;
+    client.sandbox = .{};
+    try t.expectError(error.PermissionDenied, Wait.begin(client, null, launch));
+    client.sandbox = null;
+    try t.expectError(error.NoLaunch, Wait.begin(client, null, .{ .condition = .{ .launch_started = .{ .desktop_id = "other.desktop" } } }));
+    try t.expectError(error.Unsupported, Wait.begin(client, null, .{ .condition = .{ .launch_matched = .{ .desktop_id = "sample.desktop" } } }));
+    try t.expect(try Wait.begin(client, null, launch) == null);
+    server.windowsChanged();
+    try loop.dispatch(0);
+    try t.expect(server.pending == 1 and client.output.items.len == 0);
+    fixture.launched = true;
+    server.windowsChanged();
+    try loop.dispatch(0);
+    try t.expect(server.pending == 0);
+    try t.expect(std.mem.indexOf(u8, client.output.items, "launch_started") != null);
+    client.output.clearRetainingCapacity();
     server.windowsChanged();
     try t.expect(server.wait_note == null);
     {

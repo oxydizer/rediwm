@@ -30,7 +30,7 @@ pub fn dispatch(context: *anyopaque, caller: u64, allocator: std.mem.Allocator, 
     if (!@import("native_options").kms) return error.Unsupported;
     const host = Host.from(context);
     if (!fixture(host)) return error.PermissionDenied;
-    _ = try @import("native_ipc.zig").epoch(host);
+    const epoch = try @import("native_ipc.zig").epoch(host);
     const scene: *Server = @ptrCast(@alignCast(host.server));
     const seat = scene.seat orelse return error.Unavailable;
     if (action == .launch_app) {
@@ -42,11 +42,16 @@ pub fn dispatch(context: *anyopaque, caller: u64, allocator: std.mem.Allocator, 
         // Same real busy-cursor and worker path as Start. The returned
         // acknowledgement means queued, not started or matched to a window.
         try @import("desktop/watcher.zig").Worker.validateCatalogUris(args.uris);
+        host.fixture_launches.cancelStale(app.worker, epoch);
+        try host.fixture_launches.admit(caller, epoch, entry.id);
         const token = app.beginLaunch();
+        try host.fixture_launches.begin(caller, epoch, entry.id, token);
         app.worker.launchCatalog(entry, args.uris, token) catch |err| {
+            host.fixture_launches.close(caller);
             app.endLaunch();
             return err;
         };
+        if (host.ipc) |ipc| ipc.windowsChanged();
         return .{ .ok = .handled };
     }
     if (action == .close_window) {

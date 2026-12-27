@@ -42,7 +42,7 @@ pub fn start(self: *Host) !void {
     self.ipc = try Ipc.create(self.loop, self.env, self.socket, .{
         .context = self,
         .observer = if (@import("native_options").test_waits and self.preferences != null and self.preferences.?.ipc.automation)
-            .{ .epoch = @import("native_ipc.zig").epoch, .matches = @import("native_ipc.zig").matches, .frame_layout = @import("native_ipc.zig").frameLayout, .output_exists = @import("native_ipc.zig").outputExists }
+            .{ .epoch = @import("native_ipc.zig").epoch, .matches = @import("native_ipc.zig").matches, .frame_layout = @import("native_ipc.zig").frameLayout,  .output_exists = @import("native_ipc.zig").outputExists, .launch_token = if (@import("native_options").test_input and kms and @import("native_test_motion.zig").fixture(self)) @import("native_ipc.zig").launchToken else null, .launch_started = if (@import("native_options").test_input and kms and @import("native_test_motion.zig").fixture(self)) @import("native_ipc.zig").launchStarted else null }
         else
             null,
         .test_motion = if (@import("native_options").test_input and kms and @import("native_test_motion.zig").fixture(self)) @import("native_test_motion.zig").dispatch else null,
@@ -99,7 +99,12 @@ pub fn stateChanged(context: ?*anyopaque) callconv(.c) void {
 }
 
 pub fn windowWaitChanged(context: ?*anyopaque) callconv(.c) void {
-    if (from(context).ipc) |ipc| ipc.windowsChanged();
+    const self = from(context);
+    if (@import("native_options").test_input) {
+        const current: ?u64 = if (@import("native_ipc.zig").launchEpoch(self)) |value| value else |_| null;
+        if (self.app) |*app| self.fixture_launches.cancelStale(app.worker, current) else self.fixture_launches = .{};
+    }
+    if (self.ipc) |ipc| ipc.windowsChanged();
 }
 
 fn locked(context: *anyopaque) bool {
@@ -161,7 +166,11 @@ fn openMenu(context: *anyopaque, launcher: bool) !void {
 }
 
 fn gone(context: *anyopaque, client: u64) void {
-    reload.endPreview(from(context), client);
+    const self = from(context);
+    if (@import("native_options").test_input) {
+        if (self.app) |*app| self.fixture_launches.cancelCaller(app.worker, client) else self.fixture_launches.close(client);
+    }
+    reload.endPreview(self, client);
 }
 
 // ----- state -----
