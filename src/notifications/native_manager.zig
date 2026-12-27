@@ -30,6 +30,9 @@ pub const Manager = struct {
     conn: ?*dbus.Connection = null,
     context: ?*anyopaque = null,
     changed: ?*const fn (?*anyopaque) void = null,
+    activation_token: ?*const fn (?*anyopaque) ?[]const u8 = null,
+    // Synchronous receipt for the one center click that queued both signals.
+    last_default_activation: ?u32 = null,
 
     const History = history_mod.Operations(Manager);
     pub const reserveHistory = History.reserveHistory;
@@ -183,11 +186,19 @@ pub const Manager = struct {
     }
 
     pub fn invokeAction(self: *Manager, id: u32, key: []const u8) void {
+        self.last_default_activation = null;
         if (self.locked) return;
         const index = self.historyIndex(id) orelse return;
         const live = self.history.items[index].quiet orelse return;
         for (self.liveActions(id)) |action| if (std.mem.eql(u8, action.key, key)) {
-            handlers.emitActionInvoked(self.allocator, self.conn, id, key);
+            var token_queued = false;
+            if (self.history.items[index].activation_owner) |owner| if (self.conn) |conn| {
+                if (!conn.closed and conn.unique_name != null) if (self.activation_token) |issue| {
+                    if (issue(self.context)) |token| token_queued = handlers.emitActivationToken(self.allocator, conn, id, owner, token);
+                };
+            };
+            const action_queued = handlers.emitActionInvoked(self.allocator, self.conn, id, key);
+            if (token_queued and action_queued and std.mem.eql(u8, key, "default")) self.last_default_activation = id;
             if (!live.resident) self.closeNotification(id, 2);
             return;
         };
@@ -372,4 +383,84 @@ test "native bus disconnect immediately retires tracked quiet actions without ti
     try std.testing.expectEqual(@as(usize, 0), m.liveActions(id).len);
     Manager.onDisconnect(&m);
     try std.testing.expectEqual(revision + 1, m.history_revision);
+}
+
+test "native notification model sends a private token before the exact ordinary action" {
+    const t = std.testing;
+    const Fixture = struct {
+        var granted = false;
+        var calls: usize = 0;
+        fn issue(_: ?*anyopaque) ?[]const u8 {
+            if (!granted) return null;
+            granted = false;
+            calls += 1;
+            return "inert-test-token";
+        }
+        fn next(conn: *dbus.Connection, offset: *usize) !wire.Message {
+            const rest = conn.write_buf.items[offset.*..];
+            const len = (try wire.frameLength(rest)) orelse return error.IncompleteFrame;
+            offset.* += len;
+            return wire.decode(rest[0..len]);
+        }
+    };
+    anim.setNowMs(100);
+    defer anim.setNowMs(null);
+    var conn: dbus.Connection = .{ .allocator = t.allocator, .fd = -1, .unique_name = ":1.7" };
+    defer conn.write_buf.deinit(t.allocator);
+    var m: Manager = .{ .allocator = t.allocator, .conn = &conn, .action_owner_watch_ready = true, .activation_token = Fixture.issue };
+    defer {
+        m.conn = null;
+        m.deinit();
+    }
+    var body: wire.Writer = .{ .allocator = t.allocator };
+    defer body.deinit();
+    try body.string("Fixture");
+    try body.uint32(0);
+    for ([_][]const u8{ "", "Inert", "" }) |value| try body.string(value);
+    const actions = try body.beginArray(4);
+    try body.string("default");
+    try body.string("Activate");
+    try body.endArray(actions);
+    const hints = try body.beginArray(8);
+    try body.endArray(hints);
+    try body.int(i32, 20000); // Finite action, not the retained default policy.
+    var req = try wire.encode(t.allocator, .method_call, 0, 77, .{ .sender = ":1.18", .path = "/org/freedesktop/Notifications", .interface = "org.freedesktop.Notifications", .member = "Notify", .signature = "susssasa{sv}i" }, &body);
+    defer req.deinit();
+    try handlers.For(Manager).handleNotify(&m, &conn, try wire.decode(req.bytes.items));
+    const id = m.history.items[0].id;
+    try t.expectEqualStrings(":1.18", m.history.items[0].activation_owner.?);
+    try t.expect(m.history.items[0].action_owner == null);
+    m.history.items[0].quiet.?.resident = true;
+    var offset: usize = 0;
+    _ = try Fixture.next(&conn, &offset); // Notify reply.
+    Fixture.calls = 0;
+    Fixture.granted = false;
+    m.invokeAction(id, "default"); // Existing IPC/untrusted path, no grant.
+    var event = try Fixture.next(&conn, &offset);
+    try t.expectEqualStrings("ActionInvoked", event.headers.member.?);
+    try t.expect(event.headers.destination == null);
+    Fixture.granted = true;
+    m.invokeAction(id, "unknown"); // Invalid hit cannot consume the grant.
+    try t.expect(Fixture.granted and offset == conn.write_buf.items.len);
+    m.invokeAction(id, "default");
+    event = try Fixture.next(&conn, &offset);
+    try t.expectEqualStrings("ActivationToken", event.headers.member.?);
+    try t.expectEqualStrings(":1.18", event.headers.destination.?);
+    try t.expectEqualStrings("us", event.headers.signature.?);
+    try t.expectEqual(id, try event.body.uint32());
+    try t.expectEqualStrings("inert-test-token", try event.body.string());
+    try event.body.done();
+    event = try Fixture.next(&conn, &offset);
+    try t.expectEqualStrings("ActionInvoked", event.headers.member.?);
+    try t.expectEqual(id, try event.body.uint32());
+    try t.expectEqualStrings("default", try event.body.string());
+    try t.expectEqual(@as(usize, 1), Fixture.calls);
+    try t.expectEqual(offset, conn.write_buf.items.len);
+    m.retireActionOwner(":1.18");
+    Fixture.granted = true;
+    m.invokeAction(id, "default");
+    event = try Fixture.next(&conn, &offset);
+    try t.expectEqualStrings("ActionInvoked", event.headers.member.?);
+    try t.expect(Fixture.granted and offset == conn.write_buf.items.len);
+    Fixture.granted = false;
 }

@@ -56,6 +56,8 @@ struct seat {
   bool consumed_escape;
   // Scoped only to synchronous dispatch of a clean menu-owned Enter press.
   bool launcher_enter_dispatch;
+  /* Physical left panel press and one synchronous action receipt. */
+  bool notification_press, notification_dispatch, notification_hardware;
   int keymap;
   uint32_t format, size, depressed, latched, locked, group;
   int32_t rate, delay;

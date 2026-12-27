@@ -459,6 +459,8 @@ const Input = struct {
         const absolute = switch (kind) {
             c.LIBINPUT_EVENT_POINTER_BUTTON => {
                 const pressed = c.libinput_event_pointer_get_button_state(event) == c.LIBINPUT_BUTTON_STATE_PRESSED;
+                seat.notification_hardware = true;
+                defer seat.notification_hardware = false;
                 return c.seat_button(seat, null, 0, time, c.libinput_event_pointer_get_button(event), @intFromBool(pressed));
             },
             c.LIBINPUT_EVENT_POINTER_MOTION => false,

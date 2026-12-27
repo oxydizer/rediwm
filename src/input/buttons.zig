@@ -414,7 +414,7 @@ pub fn processClientButton(
     if (state == .released) {
         if (input.hovered_toast) |toast| {
             const local = scene_data.toNodeLocal(&toast.buffer_node.node, input.cursor.x, input.cursor.y);
-            toast.pointerButtonUp(local.x, local.y);
+            toast.pointerButtonUp(local.x, local.y, button == btn_left and device != null and device.?.isLibinput());
         }
         // A drag onto the dock ends here; the menu must not see it as a click.
         if (!input.dock_drag.release(input, button)) if (input.open_start_menu) |menu| {
@@ -474,7 +474,7 @@ pub fn processClientButton(
             .transfers_popup => {},
             .taskbar => |res| {
                 const own_anchor = switch (res.bar.hitTest(res.sx, res.sy)) {
-                    .tray => |i| i == @intFromEnum(popup.anchorKind()),
+                    .tray => |i| i == @backingInt(popup.anchorKind()),
                     else => false,
                 };
                 if (!own_anchor) popup.output.closeTransfers();
@@ -578,7 +578,7 @@ pub fn processClientButton(
         },
         .mini_map, .volume_popup => return,
         .toast => |res| {
-            res.toast.pointerButtonDown(res.sx, res.sy);
+            res.toast.pointerButtonDown(res.sx, res.sy, button == btn_left and device != null and device.?.isLibinput());
             return;
         },
         .dock => |res| {
@@ -649,7 +649,14 @@ pub fn processClientButton(
             return;
         },
         .transfers_popup => |res| {
-            if (button == btn_left) res.popup.press(res.sx, res.sy);
+            if (button == btn_left) {
+                const mgr = input.server.notifications;
+                if (mgr) |m| m.activation_click = device != null and device.?.isLibinput();
+                defer if (mgr) |m| {
+                    m.activation_click = false;
+                };
+                res.popup.press(res.sx, res.sy);
+            }
             return;
         },
         .battery_popup => |res| {
