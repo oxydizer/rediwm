@@ -365,6 +365,11 @@ def check_pointers(clint, ui):
     # Strict DWT is a global native policy, not a selected-device libinput
     # property. Exercise the real standalone Settings row and saved reload.
     assert clint.state()["strict_disable_while_typing"] is False
+    # The global strict policy must sit immediately below normal DWT,
+    # above the unrelated click-lock and tap-mapping controls.
+    wait(ui.settled, "pointer rows settled")
+    toggles = {w["name"]: w["box"]["y"] for w in ui.tree()["widgets"] if w["role"] == "toggle"}
+    assert toggles["disable_while_typing"] < toggles["strict_disable_while_typing"] < toggles["click_lock"], toggles
     records = clint.saved().get("input_device", [])
     for enabled in (True, False):
         ui.click("strict_disable_while_typing")
