@@ -510,12 +510,18 @@ fn ipcSeat(server: *c.struct_server) !*Seat {
     return seat;
 }
 
+pub fn ipcMutationAllowed(server: *c.struct_server) !void {
+    _ = try ipcSeat(server);
+}
+
 fn ipcWindow(server: *c.struct_server, id: u64) !*Surface {
     if (id == 0) return error.UnknownWindow;
     var windows = wl.Surfaces.init(&server.surfaces);
     while (windows.next()) |surface| {
         if (surface.map_id != id or surface.visual.buffer == null or !presentAny(surface) or
-            surface.root == null or surface.tree == null or surface.x_unmanaged) continue;
+            surface.tree == null or surface.x_unmanaged or (surface.top == null and server.xwm == null)) continue;
+        // Disabled/minimized/off-workspace mappings retain their ID, tree
+        // and image even while the applied scene root is absent.
         return surface;
     }
     return error.UnknownWindow;
@@ -526,7 +532,7 @@ pub fn ipcWindowAction(server: *c.struct_server, id: u64, action: IpcWindowActio
     const target = try ipcWindow(server, id);
     switch (action) {
         .minimize => if (!target.minimized) {
-            if (server.desktop_input == null) return error.WindowUnavailable;
+            if (server.desktop_input == null or target.root == null or !workspace.visible(target)) return error.WindowUnavailable;
             c.window_minimize(target);
         },
         .maximize => if (!target.maximized) {

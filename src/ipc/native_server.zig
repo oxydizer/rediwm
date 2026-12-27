@@ -497,7 +497,7 @@ pub const Client = struct {
                     if (self.sandbox != null) return error.PermissionDenied;
                     try panel(port.context, action);
                 },
-                .move_cursor, .move_cursor_relative, .focus_window, .close_window, .minimize_window, .restore_window, .maximize_window, .fullscreen_window, .switch_workspace, .move_to_workspace, .set_workspace_layout, .tiling_action => {
+                .move_cursor, .move_cursor_relative, .focus_window, .close_window, .minimize_window, .restore_window, .maximize_window, .fullscreen_window, .switch_workspace, .move_to_workspace, .set_workspace_layout, .tiling_action, .set_desktop_mode, .set_window_gap => {
                     const move = port.test_motion orelse return error.Unsupported;
                     if (self.sandbox != null) return error.PermissionDenied;
                     return try move(port.context, self.id, arena, action);
@@ -1607,7 +1607,7 @@ test "private window and workspace actions are gated before native WM dispatch" 
         }
         fn motion(raw: *anyopaque, _: u64, _: std.mem.Allocator, action: protocol.Action) !protocol.Response {
             switch (action) {
-                .minimize_window, .restore_window, .maximize_window, .fullscreen_window, .switch_workspace, .move_to_workspace, .set_workspace_layout, .tiling_action => {},
+                .minimize_window, .restore_window, .maximize_window, .fullscreen_window, .switch_workspace, .move_to_workspace, .set_workspace_layout, .tiling_action, .set_desktop_mode, .set_window_gap => {},
                 else => return error.Unsupported,
             }
             (@as(*@This(), @ptrCast(@alignCast(raw)))).calls += 1;
@@ -1629,6 +1629,8 @@ test "private window and workspace actions are gated before native WM dispatch" 
         .{ .action = .{ .move_to_workspace = .{ .id = 1, .workspace = 2 } } },
         .{ .action = .{ .set_workspace_layout = .{ .workspace = 2, .layout = .floating } } },
         .{ .action = .{ .tiling_action = .{ .id = 1, .action = .toggle_floating } } },
+        .{ .action = .{ .set_desktop_mode = .{ .mode = .tiling, .persist = false } } },
+        .{ .action = .{ .set_window_gap = .{ .gap = 12, .persist = false } } },
     };
     for (requests) |request| try t.expectError(error.Unsupported, client.answer(t.allocator, null, request));
     server.port.test_motion = Fixture.motion;
