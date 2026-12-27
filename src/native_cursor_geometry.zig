@@ -22,12 +22,19 @@ fn bounded(value: f64) i32 {
 /// resulting rectangle against the output; keep negative origins intact.
 pub fn axis(pointer: i32, output_origin: i32, logical_span: i32, pixel_span: i32, hotspot: i32, extent: i32) Axis {
     if (logical_span <= 0 or pixel_span <= 0 or extent <= 0) return .{ .origin = 0, .size = 0 };
-    const scale = number(pixel_span) / number(logical_span);
-    const anchor = @round((number(pointer) - number(output_origin)) * scale);
-    const offset = @round(number(hotspot) * scale);
+    return axisAtDensity(pointer, output_origin, logical_span, pixel_span, hotspot, extent, number(pixel_span) / number(logical_span));
+}
+
+/// Theme images may already be authored at a different density than the
+/// output. Keep the same pointer anchor but scale the sprite in its own grid.
+pub fn axisAtDensity(pointer: i32, output_origin: i32, logical_span: i32, pixel_span: i32, hotspot: i32, extent: i32, image_density: f64) Axis {
+    if (logical_span <= 0 or pixel_span <= 0 or extent <= 0 or !std.math.isFinite(image_density) or image_density <= 0) return .{ .origin = 0, .size = 0 };
+    const output_scale = number(pixel_span) / number(logical_span);
+    const anchor = @round((number(pointer) - number(output_origin)) * output_scale);
+    const offset = @round(number(hotspot) * image_density);
     return .{
         .origin = bounded(anchor - offset),
-        .size = @max(1, bounded(@round(number(extent) * scale))),
+        .size = @max(1, bounded(@round(number(extent) * image_density))),
     };
 }
 
@@ -69,4 +76,14 @@ test "clipping and actual odd output size ratios retain a fixed sprite" {
     try std.testing.expect(right.origin < 1920 and right.origin + right.size > 1920);
     try std.testing.expectEqual(left.size, right.size);
     try std.testing.expectEqual(@as(i32, 0), axis(0, 0, 0, 500, 7, 31).size);
+}
+
+test "theme density independent of output density retains the same cursor anchor" {
+    for (0..433) |step| {
+        const pointer: i32 = @as(i32, @intCast(step)) - 216;
+        const rendered = axisAtDensity(pointer, -200, 400, 500, 14, 64, 0.625);
+        const existing = axis(pointer, -200, 400, 500, 7, 32);
+        try std.testing.expectEqual(existing, rendered);
+    }
+    try std.testing.expectEqual(@as(i32, 0), axisAtDensity(1, 0, 100, 125, 14, 64, 0).size);
 }

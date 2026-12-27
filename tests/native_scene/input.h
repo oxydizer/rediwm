@@ -16,6 +16,9 @@ struct window_observer {
   struct wp_viewport *viewport;
   bool commit, maximized;
 };
+/* Set before the pointer enters. Button 0x118 then asks for the text shape,
+   0x119 with an old serial for the pointer shape. */
+extern struct wp_cursor_shape_manager_v1 *observed_shapes;
 void observe_input(struct wl_registry *registry, uint32_t global, uint32_t version, struct window_observer *window);
 struct test_output {
   struct wl_output *output;
