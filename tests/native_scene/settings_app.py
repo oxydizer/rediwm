@@ -887,9 +887,17 @@ def check_nonsense(clint, server):
     for action in actions:
         clint.ask(action)
     assert clint.ask({"cursor_theme": {"xcursor": "default", "hyprcursor": "a-theme"}}) == "Unsupported"
-    for command in ("get_scene_tree", "quit", "reload_config", "get_shell_state", "get_input_state"):
+    for command in ("get_scene_tree", "quit", "reload_config", "get_input_state"):
         reply = clint.ipc.send_raw(json.dumps({"version": 1, "id": 3, "command": command}))
         assert "Err" in reply, (command, reply)
+    # Shell state is now a real read-only query, even outside the private
+    # simulated-input capability. Check the actual visible taskbar instead
+    # of treating the implemented command as unsupported.
+    reply = clint.ipc.send_raw(json.dumps({"version": 1, "id": 3, "command": "get_shell_state"}))
+    assert reply["id"] == 3 and "ShellState" in reply["Ok"], reply
+    bars = reply["Ok"]["ShellState"]["taskbars"]
+    assert any(bar["output"] == "NATIVE-1" and bar["box"]["width"] > 0 and
+               bar["box"]["height"] > 0 for bar in bars), bars
     for data in (b"\n", b"{}\n", b"[]\n", b"\xff\xfe\n", b"{\"version\":2}\n", b"x" * 70000):
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
             sock.connect(str(clint.path))
@@ -925,6 +933,7 @@ def check_lock(clint, launch, env, locker):
         assert reply == {"id": "locked", "Err": "SessionLocked"}, reply
     before = clint.config.read_bytes()
     for request in ({"command": "windows"}, {"command": "focused_window"}, {"command": "get_settings_state"},
+                    {"command": "get_shell_state"},
                     {"command": "move_cursor", "params": {"x": 0, "y": 0}},
                     {"command": "screenshot", "params": {}},
                     {"command": "key", "params": {"keycode": KEY_ALT, "pressed": True}},
