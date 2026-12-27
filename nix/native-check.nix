@@ -197,12 +197,15 @@ stdenv.mkDerivation {
       zig build -Dnative-desktop=pixman -Dnative-kms=true -Dnative-apps=true -Dnative-test-waits=true -Dnative-test-input=true -Dnative-test-capture=true -Doptimize=ReleaseSafe -Dcpu=baseline \
         --prefix zig-out/native-settings-ci native-settings-app
       autoPatchelf zig-out/native-settings-ci/bin
+      # The wallpaper waits need the real sibling image worker; fail here
+      # rather than spending the timeout on an image that cannot be decoded.
+      test -x zig-out/native-settings-ci/bin/rediwm-image-decode
+      check_linked zig-out/native-settings-ci/bin/rediwm-{native-desktop,settings,image-decode}
       REDIWM_TEST_WINDOW_WAITS=1 REDIWM_TEST_MOTION_IPC=1 REDIWM_TEST_SCREENSHOT_IPC=1 python3 tests/native_scene/kms.py --settings-only \
         zig-out/native-settings-ci/bin/rediwm-native-desktop
       REDIWM_TEST_BACKEND=clint REDIWM_TEST_RENDERER=pixman \
         REDIWM_TEST_CLINT_BINARY="$PWD/zig-out/native-settings-ci/bin/rediwm-native-desktop" \
         python3 tests/native_scene/ipc_suite_smoke.py
-      check_linked zig-out/native-settings-ci/bin/rediwm-{native-desktop,settings}
     fi
 
     if [ "$lane" = gles ] || [ "$lane" = vulkan ]; then
