@@ -16,6 +16,9 @@
 #include "ext-foreign-list-server.h"
 #include "xdg-server.h"
 #include "xdg-dialog-server.h"
+#include "xdg-foreign-v1-server.h"
+#include "xdg-foreign-v2-server.h"
+#include <sys/random.h>
 #ifdef REDIWM_NATIVE_GPU
 #include <drm_fourcc.h>
 #include <gbm.h>
