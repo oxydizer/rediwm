@@ -358,20 +358,33 @@ fn repaintBand(server: *c.struct_server) void {
     origin.emitDetail(server, .unknown, origin.detailBit(.band_visual));
 }
 
-// Real KMS motion already enters the normal scene repaint path. Nested
-// motion does not necessarily redraw, so request a frame only on a changed
-// band segment there. Reentrant focus refreshes see the updated memo.
-pub fn nestedHoverChanged(seat: *c.struct_seat) void {
-    if (!installed or seat.cursor.local) return;
-    const server: *c.struct_server = seat.server;
+// Compare the final pointer state with the retained highlight. This works
+// even when a button release or keyboard focus transition produces no motion.
+pub fn hoverNeedsFrame(server: *c.struct_server) bool {
+    if ((!installed and !fixture) or server.publish == null or server.failed != 0 or server.scene == null) return false;
     const target = hoveredTarget(server);
     var it = Surfaces.init(&server.surfaces);
     while (it.next()) |s| {
         const f = Frame.find(s) orelse continue;
         if (f.cached == null) continue;
         const next = if (target != null and target.?.surface == s) target.?.slot else null;
-        if (next != f.hovered) return repaintBand(server);
+        if (next != f.hovered) return true;
     }
+    return false;
+}
+
+pub fn inputHoverChanged(seat: *c.struct_seat) void {
+    if (!installed) return;
+    const server: *c.struct_server = seat.server;
+    if (hoverNeedsFrame(server)) repaintBand(server);
+}
+
+// Real KMS motion and capability changes already request a normal repaint.
+// Nested motion/keyboard focus may not. A final button dispatch in either
+// backend also calls inputHoverChanged after all ownership bookkeeping.
+pub fn nestedHoverChanged(seat: *c.struct_seat) void {
+    if (!installed or seat.cursor.local) return;
+    inputHoverChanged(seat);
 }
 
 pub fn mark(s: *Surface, slot: ?chrome.Slot) void {

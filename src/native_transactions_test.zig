@@ -54,3 +54,7 @@ export fn fixturePressed(server: *@import("native_scene").struct_server, x: f64,
     const target = band.hit(server, x, y) orelse return;
     band.mark(target.surface, if (pressed) target.slot else null);
 }
+
+export fn fixtureHoverNeedsFrame(server: *@import("native_scene").struct_server) bool {
+    return @import("native_band.zig").hoverNeedsFrame(server);
+}

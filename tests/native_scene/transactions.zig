@@ -546,6 +546,7 @@ test "border rim covers only exterior pixels and click queues inset tile then ex
 extern fn fixtureStyle(width: i32, fill: u32) void;
 extern fn fixtureChrome(backing: u32, outer: u32, inner: u32, tint: u32, active: u32) void;
 extern fn fixtureHover(x: f64, y: f64, inside: bool) void;
+extern fn fixtureHoverNeedsFrame(server: *Server) bool;
 extern fn fixturePressed(server: *Server, x: f64, y: f64, pressed: bool) void;
 
 test "translucent rim retains chrome backing and actual hovered segment at 125 percent" {
@@ -702,12 +703,16 @@ fn scaledWindow(which: enum { preview, controls, themed_controls, maximized, til
         try std.testing.expectEqual(@as(u32, 0xffffffff), data[row + 20]);
         try expect(bandHit(server, 12, 20) == 3);
         try expect((try Policy.frame(server)).width == 0);
+        try expect(!fixtureHoverNeedsFrame(server));
         fixtureHover(12, 20, true);
+        try expect(fixtureHoverNeedsFrame(server));
         try expect((try Policy.frame(server)).width != 0);
+        try expect(!fixtureHoverNeedsFrame(server));
         const hovered = data[row + 16];
         try expect((hovered & 0x0000ff00) > (data[row + 31] & 0x0000ff00));
         try expect((try Policy.frame(server)).width == 0);
         fixtureHover(12, 20.5, true); // same retained segment
+        try expect(!fixtureHoverNeedsFrame(server));
         try expect((try Policy.frame(server)).width == 0);
         fixturePressed(server, 12, 20, true);
         fixtureHover(0, 0, false);
@@ -716,6 +721,25 @@ fn scaledWindow(which: enum { preview, controls, themed_controls, maximized, til
         fixturePressed(server, 12, 20, false);
         try expect((try Policy.frame(server)).width != 0);
         try std.testing.expectEqual(@as(u32, 0xff17191b), data[row + 16]);
+        // A cancelled/non-primary press or an inactive parent keyboard
+        // makes the pointer ineligible while held. Restoring eligibility
+        // at the same coordinates must ask for a frame once, not wait
+        // for independent pointer motion or render repeatedly.
+        fixtureHover(12, 20, true);
+        try expect(fixtureHoverNeedsFrame(server));
+        _ = try Policy.frame(server);
+        try expect(!fixtureHoverNeedsFrame(server));
+        fixtureHover(12, 20, false);
+        try expect(fixtureHoverNeedsFrame(server));
+        _ = try Policy.frame(server);
+        try expect(!fixtureHoverNeedsFrame(server));
+        fixtureHover(12, 20, true);
+        try expect(fixtureHoverNeedsFrame(server));
+        _ = try Policy.frame(server);
+        try std.testing.expectEqual(hovered, data[row + 16]);
+        try expect(!fixtureHoverNeedsFrame(server));
+        fixtureHover(0, 0, false);
+        _ = try Policy.frame(server);
         // The active slot follows a genuinely acquired maximized configure.
         defer c.wl_array_release(&surface.serials);
         surface.maximized = true;

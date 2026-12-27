@@ -192,6 +192,9 @@ fn selectPressed(seat: *Seat) ?*Surface {
 
 pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32, code: u32, state: u32) void {
     const seat = from(data);
+    // Keep the visual hit in step with held button ownership even if this
+    // dispatch had no client, grab or window action to request a frame.
+    defer @import("native_band.zig").inputHoverChanged(seat);
     c.idle_activity(seat);
     interruptTouch(seat, pointer);
     // An IME role may retire between pointer motion and the next button.
@@ -292,6 +295,7 @@ fn keyboardIn(data: ?*anyopaque, _: Keyboard, _: u32, _: Window, held: [*c]c.str
     seat.active = true;
     if (seat.server.*.clipboard_access_changed) |notify| notify(seat);
     focus.sync(seat);
+    @import("native_band.zig").nestedHoverChanged(seat);
 }
 
 pub fn keyboardOut(data: ?*anyopaque, _: Keyboard, _: u32, _: Window) callconv(.c) void {
@@ -316,6 +320,7 @@ pub fn keyboardOut(data: ?*anyopaque, _: Keyboard, _: u32, _: Window) callconv(.
     seat.locked = 0;
     seat.group = 0;
     focus.focus(seat, null);
+    @import("native_band.zig").nestedHoverChanged(seat);
 }
 
 fn heldKeys(seat: *Seat) []u32 {
