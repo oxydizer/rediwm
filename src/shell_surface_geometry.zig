@@ -4,6 +4,25 @@
 const std = @import("std");
 pub const Box = struct { x: i32 = 0, y: i32 = 0, width: i32 = 0, height: i32 = 0 };
 
+/// Fit an existing logical surface without changing the widget geometry.
+/// Hosts supply their own available room (including any reserved taskbar
+/// or tail) and retain their own placement and minimum buffer extent.
+/// The caller supplies finite positive room and content extents.
+pub const LogicalFit = struct {
+    width: i32,
+    height: i32,
+    factor: f32,
+
+    pub fn measure(available_width: f32, available_height: f32, width: f32, height: f32) LogicalFit {
+        const factor = @min(1, @min(available_width / width, available_height / height));
+        return .{
+            .width = @intFromFloat(@round(width * factor)),
+            .height = @intFromFloat(@round(height * factor)),
+            .factor = factor,
+        };
+    }
+};
+
 pub const Raster = struct {
     width: i32,
     height: i32,
@@ -103,4 +122,52 @@ test "physical edge crops tile odd extent and strip density uses long axis" {
     try t.expect(Raster.atDensity(0, 1, 1) == null);
     try t.expect(Raster.atDensity(1, 1, std.math.inf(f32)) == null);
     try t.expect(SurfaceFrame.init(strip, 0) == null);
+}
+
+test "calendar logical fit preserves both host extents and density independently" {
+    const t = std.testing;
+    // The Classic host includes a chevron on horizontal bars. Clint hosts
+    // only the body. Neither host's placement or density is part of fit.
+    for ([_]f32{ 1, 176, 344, 800, 1536 }) |room_w| {
+        for ([_]f32{ 1, 156, 480, 960 }) |room_h| {
+            for ([_]f32{ 394, 432, 484, 507, 600 }) |body| {
+                for ([_]f32{ 0, 16 }) |tail| {
+                    const height = body + tail;
+                    // Previous host formulas, kept independently in this
+                    // receipt so changes in the extracted math fail here.
+                    const old_factor = @min(1, @min(room_w / 368, room_h / height));
+                    const old_w: i32 = @intFromFloat(@round(368 * old_factor));
+                    const old_h: i32 = @intFromFloat(@round(height * old_factor));
+                    const fit = LogicalFit.measure(room_w, room_h, 368, height);
+                    try t.expectEqual(LogicalFit{ .width = old_w, .height = old_h, .factor = old_factor }, fit);
+                    const logical = Box{ .x = -721, .y = 37, .width = @max(1, fit.width), .height = @max(1, fit.height) };
+                    const controls = @import("calendar_controls.zig");
+                    for (controls.controls) |control| {
+                        const rect = control.rect();
+                        const sx: f64 = @as(f64, @floatFromInt(logical.x)) + @as(f64, rect.x + rect.w / 2) * old_factor;
+                        const sy: f64 = @as(f64, @floatFromInt(logical.y)) + @as(f64, rect.y + rect.h / 2) * old_factor;
+                        const lx = sx - @as(f64, @floatFromInt(logical.x));
+                        const ly = sy - @as(f64, @floatFromInt(logical.y));
+                        try t.expectEqual(controls.at(lx / old_factor, ly / old_factor), controls.at(lx / fit.factor, ly / fit.factor));
+                        const old_native = controls.at(@as(f32, @floatCast(lx)) / old_factor, @as(f32, @floatCast(ly)) / old_factor);
+                        try t.expectEqual(old_native, controls.at(@as(f32, @floatCast(lx)) / fit.factor, @as(f32, @floatCast(ly)) / fit.factor));
+                        try t.expectEqual(@as(?controls.Control, control), old_native);
+                    }
+                    for ([_]f32{ 1, 1.25, 1.5, 2 }) |density| {
+                        const w: i32 = @max(1, @as(i32, @intFromFloat(@round(@as(f32, @floatFromInt(logical.width)) * density))));
+                        const h: i32 = @max(1, @as(i32, @intFromFloat(@round(@as(f32, @floatFromInt(logical.height)) * density))));
+                        const frame = SurfaceFrame.init(Raster.atDensity(w, h, density).?, fit.factor).?;
+                        try t.expectEqual(density * old_factor, frame.paintScale());
+                        try t.expectEqual(@as(usize, @intCast(w * h)), frame.pixelCount().?);
+                        const divider = @divTrunc(logical.width, 2);
+                        const a = physicalSource(.{ .width = divider, .height = logical.height }, logical.width, logical.height, w, h);
+                        const b = physicalSource(.{ .x = divider, .width = logical.width - divider, .height = logical.height }, logical.width, logical.height, w, h);
+                        try t.expectEqual(a.width, b.x);
+                        try t.expectEqual(w, b.x + b.width);
+                        try t.expectEqual(h, b.height);
+                    }
+                }
+            }
+        }
+    }
 }
