@@ -497,7 +497,7 @@ pub const Client = struct {
                     if (self.sandbox != null) return error.PermissionDenied;
                     try panel(port.context, action);
                 },
-                .move_cursor, .move_cursor_relative, .focus_window, .close_window => {
+                .move_cursor, .move_cursor_relative, .focus_window, .close_window, .minimize_window, .restore_window, .maximize_window, .fullscreen_window, .switch_workspace, .move_to_workspace, .set_workspace_layout, .tiling_action => {
                     const move = port.test_motion orelse return error.Unsupported;
                     if (self.sandbox != null) return error.PermissionDenied;
                     return try move(port.context, self.id, arena, action);
@@ -1595,4 +1595,50 @@ test "native read IPC Settings actions require a private adapter before dispatch
     try t.expect((try client.answer(t.allocator, null, open)).?.ok == .handled);
     try t.expect((try client.answer(t.allocator, null, close)).?.ok == .handled);
     try t.expect(fixture.open == 1 and fixture.close == 1);
+}
+
+test "private window and workspace actions are gated before native WM dispatch" {
+    const t = std.testing;
+    const Fixture = struct {
+        locked: bool = false,
+        calls: usize = 0,
+        fn lock(raw: *anyopaque) bool {
+            return (@as(*@This(), @ptrCast(@alignCast(raw)))).locked;
+        }
+        fn motion(raw: *anyopaque, _: u64, _: std.mem.Allocator, action: protocol.Action) !protocol.Response {
+            switch (action) {
+                .minimize_window, .restore_window, .maximize_window, .fullscreen_window, .switch_workspace, .move_to_workspace, .set_workspace_layout, .tiling_action => {},
+                else => return error.Unsupported,
+            }
+            (@as(*@This(), @ptrCast(@alignCast(raw)))).calls += 1;
+            return .{ .ok = .handled };
+        }
+    };
+    var fixture: Fixture = .{};
+    var server: Server = undefined;
+    server.port.context = &fixture;
+    server.port.locked = Fixture.lock;
+    server.port.test_motion = null;
+    var client: Client = .{ .id = 1, .server = &server, .source = undefined, .fd = -1, .sandbox = null };
+    const requests = [_]protocol.Request{
+        .{ .action = .{ .minimize_window = .{ .id = 1 } } },
+        .{ .action = .{ .restore_window = .{ .id = 1 } } },
+        .{ .action = .{ .maximize_window = .{ .id = 1 } } },
+        .{ .action = .{ .fullscreen_window = .{ .id = 1 } } },
+        .{ .action = .{ .switch_workspace = .{ .workspace = 2 } } },
+        .{ .action = .{ .move_to_workspace = .{ .id = 1, .workspace = 2 } } },
+        .{ .action = .{ .set_workspace_layout = .{ .workspace = 2, .layout = .floating } } },
+        .{ .action = .{ .tiling_action = .{ .id = 1, .action = .toggle_floating } } },
+    };
+    for (requests) |request| try t.expectError(error.Unsupported, client.answer(t.allocator, null, request));
+    server.port.test_motion = Fixture.motion;
+    client.sandbox = .{};
+    for (requests) |request| try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, request));
+    client.sandbox = null;
+    fixture.locked = true;
+    for (requests) |request| try t.expectError(error.SessionLocked, client.answer(t.allocator, null, request));
+    fixture.locked = false;
+    try t.expectEqual(@as(usize, 0), fixture.calls);
+    for (requests) |request| try t.expect((try client.answer(t.allocator, null, request)).?.ok == .handled);
+    try t.expectEqual(@as(usize, requests.len), fixture.calls);
 }

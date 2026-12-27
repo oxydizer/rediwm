@@ -52,6 +52,49 @@ pub fn dispatch(context: *anyopaque, caller: u64, allocator: std.mem.Allocator, 
             else => error.Busy,
         };
     }
+    const windows = @import("native_seat_windows.zig");
+    switch (action) {
+        .minimize_window => |args| try windows.ipcWindowAction(scene, args.id, .minimize),
+        .restore_window => |args| try windows.ipcWindowAction(scene, args.id, .restore),
+        .maximize_window => |args| try windows.ipcWindowAction(scene, args.id, .maximize),
+        .fullscreen_window => |args| {
+            // Classic currently treats output as advisory and toggles the
+            // target on its present output. Retain that command contract.
+            try windows.ipcWindowAction(scene, args.id, .fullscreen);
+        },
+        .switch_workspace => |args| try windows.ipcSwitchWorkspace(scene, args.workspace),
+        .move_to_workspace => |args| try windows.ipcMoveWorkspace(scene, args.id, args.workspace),
+        .set_workspace_layout => |args| {
+            const split = if (args.layout) |layout| switch (layout) {
+                .split => true,
+                .floating => false,
+                .scrolling => return error.Unsupported,
+            } else true;
+            try windows.ipcSetWorkspaceLayout(scene, args.workspace, split);
+        },
+        .tiling_action => |args| {
+            const code: c_int = switch (args.action) {
+                .toggle_floating => c.SHORTCUT_LAYOUT_FLOAT,
+                .toggle_workspace_tiling => c.SHORTCUT_LAYOUT_WORKSPACE,
+                .toggle_split => c.SHORTCUT_LAYOUT_ROTATE,
+                .swap_left => c.SHORTCUT_LAYOUT_SWAP_LEFT,
+                .swap_right => c.SHORTCUT_LAYOUT_SWAP_RIGHT,
+                .swap_up => c.SHORTCUT_LAYOUT_SWAP_UP,
+                .swap_down => c.SHORTCUT_LAYOUT_SWAP_DOWN,
+                .resize_split_left => c.SHORTCUT_LAYOUT_RESIZE_LEFT,
+                .resize_split_right => c.SHORTCUT_LAYOUT_RESIZE_RIGHT,
+                .resize_split_up => c.SHORTCUT_LAYOUT_RESIZE_UP,
+                .resize_split_down => c.SHORTCUT_LAYOUT_RESIZE_DOWN,
+                .consume_left, .consume_right, .cycle_column_width, .always_float_app, .always_tile_app, .forget_app_floating => return error.Unsupported,
+            };
+            try windows.ipcTiling(scene, args.id, code);
+        },
+        else => {},
+    }
+    switch (action) {
+        .minimize_window, .restore_window, .maximize_window, .fullscreen_window, .switch_workspace, .move_to_workspace, .set_workspace_layout, .tiling_action => return .{ .ok = .handled },
+        else => {},
+    }
     const point: Point = switch (action) {
         .move_cursor => |args| absolute(scene, args) catch |err| return .{ .err = switch (err) {
             error.UnknownOutput => try std.fmt.allocPrint(allocator, "UnknownOutput: {s}", .{args.output.?}),
