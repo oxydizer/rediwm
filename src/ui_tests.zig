@@ -28,6 +28,7 @@ test {
     _ = @import("theme_editor/toml_view.zig");
     _ = @import("transfers/popup_tests.zig");
     _ = @import("volume_snapshot.zig");
+    _ = @import("volume_popup.zig");
     _ = @import("control_center/search_index.zig");
     _ = @import("control_center/sections/shortcut_catalog.zig");
     _ = @import("control_center/sections/shortcut_filter.zig");
