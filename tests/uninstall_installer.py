@@ -320,13 +320,32 @@ class Uninstall(unittest.TestCase):
         bin_dir = Path(self.temp.name) / "meme-bin"
         bin_dir.mkdir()
         (bin_dir / "cat").symlink_to("/bin/cat")
-        env = dict(os.environ, PATH=str(bin_dir))
+        env = dict(os.environ, PATH=str(bin_dir), COLUMNS="80", LC_ALL="C")
         result = subprocess.run(["/bin/sh", str(SCRIPT), "--ai-slop"],
                                 env=env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("> AI SLOP <", result.stdout)
         self.assertEqual(result.stderr, "")
-        for flags in (["--uninstall", "--ai-slop"], ["--ai-slop", "--build"]):
+        def invoke(flag, width, locale):
+            return subprocess.run(["/bin/sh", str(SCRIPT), flag],
+                                  env=dict(env, COLUMNS=str(width), LC_ALL=locale),
+                                  capture_output=True, encoding="utf-8")
+        wide = invoke("--ai-slop", 104, "C.UTF-8")
+        self.assertEqual(wide.returncode, 0, wide.stderr)
+        self.assertIn("|  AI SLOP  |", wide.stdout)
+        self.assertIn(chr(0x2800), wide.stdout)
+        self.assertLessEqual(max(map(len, wide.stdout.splitlines())), 104)
+        for flag, width, locale in (("--ai-slop", 80, "C.UTF-8"),
+                                    ("--ai-slop", 200, "C"),
+                                    ("--ai-slop=ascii", 200, "C.UTF-8")):
+            compact = invoke(flag, width, locale)
+            self.assertEqual(compact.returncode, 0, compact.stderr)
+            self.assertIn("> AI SLOP <", compact.stdout)
+            self.assertTrue(compact.stdout.isascii())
+        forced = invoke("--ai-slop=wide", 20, "C")
+        self.assertEqual(forced.stdout, wide.stdout)
+        for flags in (["--uninstall", "--ai-slop"], ["--ai-slop", "--build"],
+                      ["--ai-slop=wide", "--uninstall"]):
             mixed = subprocess.run(["/bin/sh", str(SCRIPT), *flags],
                                    env=env, capture_output=True, text=True)
             self.assertNotEqual(mixed.returncode, 0)
