@@ -261,7 +261,9 @@ fn prepareSynthetic(observer: *transport.Observer, modal: *Modal) !Modal.Permit 
     const worker = @import("secret_service/local_prompt.zig").Ticket{ .generation = ticket.challenge.serial, .mode = .setup };
     if (modal.begin(.normal_desktop, worker, 3, 0) != null) return error.ObservationAuthorizedPrompt;
     modal.event(.desktop_confirmed_unlocked);
+    const pending = modal.acquire() orelse return error.NoPrePromptRead;
     const permit = modal.begin(.normal_desktop, worker, 3, 0) orelse return error.NoPrompt;
+    if (modal.publish(pending) or modal.acquire() != null) return error.ReadSurvivedSeal;
     if (!modal.sealed(permit, 1) or modal.key(permit, .virtual_keyboard, .password, "x", 2)) return error.BadSeat;
     return permit;
 }
