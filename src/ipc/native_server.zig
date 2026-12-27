@@ -61,6 +61,8 @@ session_id: [32]u8,
 note: ?*wl.EventSource = null,
 wait_note: ?*wl.EventSource = null,
 pending: usize = 0,
+frame_pending: usize = 0,
+frame_ticket: u64 = 0,
 
 pub fn create(loop: *wl.EventLoop, env: std.process.Environ, display: []const u8, port: Port) !*Server {
     const runtime = env.getPosix("XDG_RUNTIME_DIR") orelse return error.NoRuntimeDir;
@@ -206,12 +208,18 @@ pub const Client = struct {
     closing: bool = false,
     waits: [16]?*Wait = @splat(null),
     wait_epoch: ?u64 = null,
+    wait_layout: ?u64 = null,
 
     fn validReply(self: *Client) bool {
         const expected = self.wait_epoch orelse return true;
         const port = &self.server.port;
         const observer = port.observer orelse return false;
-        return !port.locked(port.context) and (observer.epoch(port.context) catch return false) == expected;
+        if (port.locked(port.context) or (observer.epoch(port.context) catch return false) != expected) return false;
+        if (self.wait_layout) |layout| {
+            const current = observer.frame_layout orelse return false;
+            if ((current(port.context) catch return false) != layout) return false;
+        }
+        return true;
     }
 
     fn cancelWaits(self: *Client) void {
@@ -274,6 +282,7 @@ pub const Client = struct {
         if (self.output.items.len == 0) {
             self.snapshot = false;
             self.wait_epoch = null;
+            self.wait_layout = null;
         }
     }
 
@@ -330,6 +339,7 @@ pub const Client = struct {
             },
             .action => |action| switch (action) {
                 .wait_for => |params| return Wait.begin(self, id, params),
+                .wait_for_frame => |params| return Wait.beginFrame(self, id, params),
                 .settings_action => |change| {
                     const done = port.action(port.context, .{ .client = self.id, .request = id }, change) catch |err| {
                         // Whoever asked may already show it as done.
@@ -516,6 +526,9 @@ const nowMs = platform.clock.monotonicMs;
 pub const Observer = struct {
     epoch: *const fn (*anyopaque) anyerror!u64,
     matches: *const fn (*anyopaque, protocol.WaitCondition) bool,
+    // Optional because window waits need no presentation-capable backend.
+    frame_layout: ?*const fn (*anyopaque) anyerror!u64 = null,
+    output_exists: ?*const fn (*anyopaque, []const u8) bool = null,
 };
 
 pub fn windowsChanged(self: *Server) void {
@@ -532,6 +545,36 @@ pub fn windowsChanged(self: *Server) void {
     }
     if (self.pending == 0) return;
     if (self.wait_note == null) self.wait_note = self.loop.addIdle(*Server, evaluate, self) catch null;
+}
+
+// Reserve correlation only for a naturally submitted frame. This function
+// must never request rendering or add obligations to a backend.
+pub fn frameSubmitted(self: *Server) u64 {
+    if (self.frame_pending == 0 or self.frame_ticket == std.math.maxInt(u64)) return 0;
+    self.frame_ticket += 1;
+    return self.frame_ticket;
+}
+
+// Backends call this only for actual, matching presentation receipts.
+pub fn framePresented(self: *Server, ticket: u64, name: []const u8) void {
+    if (ticket == 0 or self.frame_pending == 0) return;
+    self.seq +%= 1;
+    var i = self.clients.items.len;
+    while (i > 0) {
+        i -= 1;
+        const client = self.clients.items[i];
+        for (client.waits) |slot| {
+            const wait = slot orelse continue;
+            if (wait.layout == null or ticket <= wait.after_ticket) continue;
+            if (wait.condition.output_frame.output) |requested| {
+                if (!std.mem.eql(u8, requested, name)) continue;
+            }
+            wait.present(name, self.seq) catch {
+                client.destroy();
+                break;
+            };
+        }
+    }
 }
 
 fn evaluate(self: *Server) void {
@@ -561,23 +604,40 @@ const Wait = struct {
     timer: *wl.EventSource,
     arena: std.heap.ArenaAllocator,
     failure: ?anyerror = null,
+    layout: ?u64 = null,
+    after_ticket: u64 = 0,
+    frame_reply: bool = false,
 
     fn success(condition: protocol.WaitCondition, elapsed: u64) protocol.Response {
         return .{ .ok = .{ .wait_for = .{ .condition = @tagName(condition), .elapsed_ms = elapsed } } };
     }
 
     fn begin(client: *Client, id: ?protocol.RequestId, params: protocol.WaitForParams) !?protocol.Response {
+        return register(client, id, params, false);
+    }
+
+    fn beginFrame(client: *Client, id: ?protocol.RequestId, params: protocol.WaitForFrameParams) !?protocol.Response {
+        return register(client, id, .{ .condition = .{ .output_frame = .{ .output = params.output } }, .timeout_ms = params.timeout_ms }, true);
+    }
+
+    fn register(client: *Client, id: ?protocol.RequestId, params: protocol.WaitForParams, frame_reply: bool) !?protocol.Response {
         const server = client.server;
         const observer = server.port.observer orelse return error.Unsupported;
         if (client.sandbox != null) return error.PermissionDenied;
         const epoch = try observer.epoch(server.port.context);
         var condition = params.condition;
-        switch (condition) {
-            .window_mapped, .window_closed, .window_focused => {},
+        const layout: ?u64 = switch (condition) {
+            .window_mapped, .window_closed, .window_focused => null,
+            .output_frame => |args| blk: {
+                const generation = observer.frame_layout orelse return error.Unsupported;
+                const exists = observer.output_exists orelse return error.Unsupported;
+                if (args.output) |name| if (!exists(server.port.context, name)) return error.UnknownOutput;
+                break :blk try generation(server.port.context);
+            },
             else => return error.Unsupported,
-        }
+        };
         const start = nowMs();
-        if (observer.matches(server.port.context, condition)) {
+        if (layout == null and observer.matches(server.port.context, condition)) {
             client.wait_epoch = epoch;
             return success(condition, 0);
         }
@@ -594,15 +654,19 @@ const Wait = struct {
             if (args.app_id) |app| args.app_id = try alloc.dupe(u8, app);
             if (args.title) |title| args.title = try alloc.dupe(u8, title);
         }
+        if (condition == .output_frame) {
+            if (condition.output_frame.output) |name| condition.output_frame.output = try alloc.dupe(u8, name);
+        }
         const wait = try a.create(Wait);
         errdefer a.destroy(wait);
         const timer = try server.loop.addTimer(*Wait, expired, wait);
         errdefer timer.remove();
         const deadline = start + @as(i64, @intCast(params.timeout_ms));
         try timer.timerUpdate(@intCast(@max(1, deadline - nowMs())));
-        wait.* = .{ .client = client, .slot = slot, .epoch = epoch, .start = start, .deadline = deadline, .condition = condition, .id = owned, .arena = arena, .timer = timer };
+        wait.* = .{ .client = client, .slot = slot, .epoch = epoch, .start = start, .deadline = deadline, .condition = condition, .id = owned, .arena = arena, .timer = timer, .layout = layout, .after_ticket = if (layout != null) server.frame_ticket else 0, .frame_reply = frame_reply };
         client.waits[slot] = wait;
         server.pending += 1;
+        if (layout != null) server.frame_pending += 1;
         return null;
     }
 
@@ -611,6 +675,30 @@ const Wait = struct {
         if (port.locked(port.context)) return error.SessionLocked;
         const observer = port.observer orelse return error.Unsupported;
         if (try observer.epoch(port.context) != self.epoch) return error.Unavailable;
+        if (self.layout) |layout| {
+            const generation = observer.frame_layout orelse return error.Unsupported;
+            if (try generation(port.context) != layout) return error.Unavailable;
+        }
+    }
+
+    fn present(self: *Wait, name: []const u8, seq: u64) !void {
+        if (self.failure) |err| return self.finish(.{ .err = @errorName(err) });
+        self.authorized() catch |err| return self.finish(.{ .err = @errorName(err) });
+        const now = nowMs();
+        if (now >= self.deadline) return self.timeout();
+        // Do not overwrite the fence on an older queued response.
+        if (!self.client.validReply() or self.client.revoked) return error.Closed;
+        self.client.wait_epoch = self.epoch;
+        self.client.wait_layout = self.layout;
+        const elapsed: u64 = @intCast(now - self.start);
+        return self.finish(if (self.frame_reply) .{ .ok = .{ .wait_for_frame = .{ .output = name, .frame_seq = seq, .elapsed_ms = elapsed } } } else success(self.condition, elapsed));
+    }
+
+    fn timeout(self: *Wait) !void {
+        if (self.layout != null) return self.finish(.{ .err = if (self.frame_reply) "Timeout: frame presentation not received" else "Timeout: output frame not received" });
+        var buf: [256]u8 = undefined;
+        const diagnostic = @import("protocol_wait.zig").windowTimeout(self.condition, @intCast(self.deadline - self.start), &buf);
+        return self.finish(.{ .err = diagnostic });
     }
 
     fn expired(self: *Wait) c_int {
@@ -623,13 +711,9 @@ const Wait = struct {
         if (self.failure) |err| return self.finish(.{ .err = @errorName(err) });
         self.authorized() catch |err| return self.finish(.{ .err = @errorName(err) });
         const port = &self.client.server.port;
-        const matched = port.observer.?.matches(port.context, self.condition);
+        const matched = self.layout == null and port.observer.?.matches(port.context, self.condition);
         const now = nowMs();
-        if (now >= self.deadline) {
-            var buf: [256]u8 = undefined;
-            const diagnostic = @import("protocol_wait.zig").windowTimeout(self.condition, @intCast(self.deadline - self.start), &buf);
-            return self.finish(.{ .err = diagnostic });
-        }
+        if (now >= self.deadline) return self.timeout();
         if (matched) {
             self.client.wait_epoch = self.epoch;
             return self.finish(success(self.condition, @intCast(now - self.start)));
@@ -649,6 +733,7 @@ const Wait = struct {
     fn cancel(self: *Wait) void {
         self.client.waits[self.slot] = null;
         self.client.server.pending -= 1;
+        if (self.layout != null) self.client.server.frame_pending -= 1;
         self.timer.remove();
         self.arena.deinit();
         a.destroy(self);
@@ -687,6 +772,9 @@ test "native read IPC window waits own envelopes, timeout, revoke and disconnect
     server.clients = .empty;
     defer server.clients.deinit(a);
     server.pending = 0;
+    server.frame_pending = 0;
+    server.frame_ticket = 0;
+    server.seq = 1;
     server.wait_note = null;
     server.port.context = &fixture;
     server.port.locked = Fixture.lock;
@@ -755,4 +843,107 @@ test "native read IPC window waits own envelopes, timeout, revoke and disconnect
     client.destroy();
     try loop.dispatch(0);
     try t.expect(fixture.ended and server.pending == 0 and server.clients.items.len == 0 and server.wait_note == null);
+}
+
+test "native read IPC frame waits match a new presented ticket and exact output" {
+    const t = std.testing;
+    const Fixture = struct {
+        generation: u64 = 2,
+        layout: u64 = 3,
+        locked: bool = false,
+        fn from(raw: *anyopaque) *@This() {
+            return @ptrCast(@alignCast(raw));
+        }
+        fn lock(raw: *anyopaque) bool {
+            return from(raw).locked;
+        }
+        fn epoch(raw: *anyopaque) !u64 {
+            return from(raw).generation;
+        }
+        fn layoutEpoch(raw: *anyopaque) !u64 {
+            return from(raw).layout;
+        }
+        fn exists(_: *anyopaque, name: []const u8) bool {
+            return std.mem.eql(u8, name, "A") or std.mem.eql(u8, name, "B");
+        }
+        fn matches(_: *anyopaque, _: protocol.WaitCondition) bool {
+            // A scene query must never satisfy a presentation predicate.
+            return true;
+        }
+        fn gone(_: *anyopaque, _: u64) void {}
+    };
+    var fixture: Fixture = .{};
+    const loop = try wl.EventLoop.create();
+    defer loop.destroy();
+    var server: Server = undefined;
+    server.loop = loop;
+    server.clients = .empty;
+    defer server.clients.deinit(a);
+    server.pending = 0;
+    server.frame_pending = 0;
+    server.frame_ticket = 0;
+    server.seq = 1;
+    server.wait_note = null;
+    server.port.context = &fixture;
+    server.port.locked = Fixture.lock;
+    server.port.gone = Fixture.gone;
+    server.port.observer = .{ .epoch = Fixture.epoch, .matches = Fixture.matches, .frame_layout = Fixture.layoutEpoch, .output_exists = Fixture.exists };
+    var pipes: [2]c_int = undefined;
+    try t.expect(std.c.pipe2(&pipes, .{ .CLOEXEC = true, .NONBLOCK = true }) == 0);
+    defer socket.closeFd(pipes[1]);
+    const client = try a.create(Client);
+    client.* = .{ .server = &server, .id = 5, .fd = pipes[0], .sandbox = null, .source = undefined };
+    client.source = try loop.addFd(*Client, client.fd, .{ .readable = true }, Client.ready, client);
+    try server.clients.append(a, client);
+    defer client.destroy();
+
+    try t.expect(server.frameSubmitted() == 0);
+    client.sandbox = .{};
+    try t.expectError(error.PermissionDenied, Wait.beginFrame(client, null, .{}));
+    client.sandbox = null;
+    try t.expectError(error.UnknownOutput, Wait.beginFrame(client, null, .{ .output = "absent" }));
+    try t.expect(try Wait.beginFrame(client, .{ .integer = 1 }, .{ .output = "A" }) == null);
+    const old = server.frameSubmitted();
+    try t.expect(old != 0);
+    try t.expect(try Wait.beginFrame(client, .{ .integer = 2 }, .{ .output = "A" }) == null);
+    server.windowsChanged();
+    try loop.dispatch(0);
+    try t.expect(client.output.items.len == 0 and server.frame_pending == 2);
+    server.framePresented(old, "B");
+    try t.expect(client.output.items.len == 0);
+    server.framePresented(old, "A"); // the newer wait must not see an old submission
+    try t.expect(server.frame_pending == 1);
+    try t.expect(std.mem.indexOf(u8, client.output.items, "\"id\":1") != null);
+    try t.expect(std.mem.indexOf(u8, client.output.items, "\"id\":2") == null);
+    const fresh = server.frameSubmitted();
+    try t.expect(fresh > old);
+    server.framePresented(fresh, "A");
+    try t.expect(server.frame_pending == 0);
+    try t.expect(std.mem.indexOf(u8, client.output.items, "\"id\":2") != null);
+    try t.expect(std.mem.count(u8, client.output.items, "\"WaitForFrame\"") == 2);
+
+    // A queued successful reply must not leak after a layout replacement.
+    fixture.layout += 1;
+    try t.expectError(error.Closed, client.flush());
+    client.output.clearRetainingCapacity();
+    client.wait_epoch = null;
+    client.wait_layout = null;
+    try t.expect(try Wait.begin(client, null, .{ .condition = .{ .output_frame = .{} } }) == null);
+    const stale = server.frameSubmitted();
+    fixture.layout += 1;
+    server.framePresented(stale, "A");
+    try t.expectEqualStrings("{\"Err\":\"Unavailable\"}\n", client.output.items);
+    client.output.clearRetainingCapacity();
+    try t.expect(try Wait.beginFrame(client, null, .{ .timeout_ms = 5 }) == null);
+    _ = server.frameSubmitted(); // a discarded submission has no presented receipt
+    for (0..3) |_| {
+        if (server.pending == 0) break;
+        try loop.dispatch(100);
+    }
+    try t.expectEqualStrings("{\"Err\":\"Timeout: frame presentation not received\"}\n", client.output.items);
+    client.output.clearRetainingCapacity();
+    try t.expect(try Wait.begin(client, null, .{ .condition = .{ .output_frame = .{} } }) == null);
+    server.framePresented(server.frameSubmitted(), "B");
+    try t.expect(std.mem.indexOf(u8, client.output.items, "\"condition\":\"output_frame\"") != null);
+    try t.expect(server.frame_pending == 0 and server.pending == 0);
 }

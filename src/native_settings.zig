@@ -42,7 +42,7 @@ pub fn start(self: *Host) !void {
     self.ipc = try Ipc.create(self.loop, self.env, self.socket, .{
         .context = self,
         .observer = if (@import("native_options").test_waits and self.preferences != null and self.preferences.?.ipc.automation)
-            .{ .epoch = @import("native_ipc.zig").epoch, .matches = @import("native_ipc.zig").matches }
+            .{ .epoch = @import("native_ipc.zig").epoch, .matches = @import("native_ipc.zig").matches, .frame_layout = @import("native_ipc.zig").frameLayout, .output_exists = @import("native_ipc.zig").outputExists }
         else
             null,
         .locked = locked,

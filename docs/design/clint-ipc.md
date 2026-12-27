@@ -43,7 +43,7 @@ inspection or automation command is granted.
 
 Of 125 command specs, six are covered above. Existing get_settings_state,
 settings_action, spawn and event_stream filtered to settings_changed retain
-their previous scope. The remaining 115 are unsupported. In particular:
+their previous scope. Before the private wait additions below, the remaining 115 were unsupported. In particular:
 
 * Classic event_stream can send a StateSnapshot followed by filtered events.
   Reuse needs ordered map, unmap, focus and output notifications with
@@ -105,14 +105,40 @@ Settings fixture in `nix/native-check.nix` enables the flag only on its
 private binary and sets `REDIWM_TEST_WINDOW_WAITS=1` for the Python driver.
 That environment variable alone cannot enable the observer.
 
-### Frame barrier boundary
+### Private presentation barriers
 
-Classic schedules a frame and completes on its named or next output
-callback. Clint must leave idle outputs alone. On KMS, correlate a fresh
-submission on the selected head with `Controller.flipped` in
-`native_kms_output.zig`, rejecting teardown and stale output generations.
-For a nested surface, use associated parent presentation feedback and
-handle discard. `native_nested_frame.zig` can call `complete_frames` while
-publishing a buffer on an existing parent tick, before that buffer has
-been presented. A generic frame callback therefore cannot qualify.
-`wait_for_frame` and `output_frame` remain unsupported.
+The same private qualification option implements `wait_for_frame` and
+`wait_for(output_frame)`. Both now wait for actual presentation of a
+transaction submitted after the request, on the named or any active
+output. They share the same peer limit, timeout, permission and
+revocation rules as the window waits. Unknown names fail immediately.
+A layout replacement invalidates pending frame waits and queued replies.
+The result uses the existing v1 envelope, including the output name,
+monotonic elapsed milliseconds and a session sequence for `wait_for_frame`.
+
+* KMS: a ticket is attached only to an accepted asynchronous page-flip
+  submission. The matching controller flip consumes it; modesets,
+  retained frames, cursor-only updates and abandoned submissions do not
+  qualify. Check layout revision, connector identity and capture epoch
+  before reporting presentation.
+* Nested: request a separate `wp_presentation_feedback` at the actual
+  buffer commit, including GPU-ready commits, not before attaching a
+  potentially cancelled GPU buffer. Ignore parent frame ticks and
+  discarded feedback. At most 16 observer-only feedback objects may
+  be outstanding. Missing presentation protocol support fails closed.
+  Observer allocation failure does not fail rendering.
+
+Unlike Classic's wait, Clint does not request an extra frame. Tests
+must arrange an actual state-changing workload while the wait is pending.
+An idle desktop times out; a callback without presentation is not a
+successful receipt. No periodic polling, wake or frame obligations are
+added to either backend. The default binary has no observer callbacks;
+a qualification-enabled binary still needs startup/runtime automation
+and an unsandboxed peer.
+
+The socket-free IPC regression matches two overlapping waits and rejects
+unknown outputs, stale tickets, wrong outputs, layout changes and
+discard/timeout. The actual nested model test proves that parent ticks
+and discarded or replaced submissions cannot complete an observer; the
+existing disabled-observer replay retains its original hash. Physical
+KMS and real nested Wayland-socket tests remain separate qualification.

@@ -734,6 +734,8 @@ pub fn main(init: std.process.Init) u8 {
         .touch_output = if (kms) Host.touchOutput else null,
         .state_changed = @import("native_settings.zig").stateChanged,
         .window_wait_changed = if (@import("native_options").test_waits) @import("native_settings.zig").windowWaitChanged else null,
+        .frame_wait_submitted = if (@import("native_options").test_waits) @import("native_ipc.zig").frameSubmitted else null,
+        .frame_wait_presented = if (@import("native_options").test_waits) @import("native_ipc.zig").framePresented else null,
         .step = Host.step,
         .paint = Host.paint,
         .motion = Host.motion,

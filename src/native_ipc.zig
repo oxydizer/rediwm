@@ -288,3 +288,50 @@ pub fn matches(context: *anyopaque, condition: p.WaitCondition) bool {
     }
     return condition == .window_closed;
 }
+
+// Frame waits are observational: a parent that cannot report actual
+// presentation must fail closed, not manufacture a frame on demand.
+pub fn frameLayout(context: *anyopaque) !u64 {
+    _ = try epoch(context);
+    const host = Host.from(context);
+    const scene: *c.struct_server = @ptrCast(@alignCast(host.server));
+    if (!scene.presentation_available) return error.Unsupported;
+    return scene.capture_layout_revision;
+}
+
+fn headName(scene: *const c.struct_server, head: c_uint) ?[]const u8 {
+    if (head >= scene.head_count) return null;
+    return std.mem.sliceTo(&scene.heads[head].mode.name, 0);
+}
+
+pub fn outputExists(context: *anyopaque, name: []const u8) bool {
+    const host = Host.from(context);
+    const scene: *c.struct_server = @ptrCast(@alignCast(host.server));
+    for (0..scene.head_count) |head| {
+        if (std.mem.eql(u8, name, headName(scene, @intCast(head)).?)) return true;
+    }
+    return false;
+}
+
+pub fn frameSubmitted(context: ?*anyopaque, head: c_uint) callconv(.c) u64 {
+    const host = Host.from(context);
+    const ipc = host.ipc orelse return 0;
+    if (ipc.frame_pending == 0) return 0;
+    _ = frameLayout(host) catch return 0;
+    const scene: *c.struct_server = @ptrCast(@alignCast(host.server));
+    _ = headName(scene, head) orelse return 0;
+    return ipc.frameSubmitted();
+}
+
+pub fn framePresented(context: ?*anyopaque, ticket: u64, head: c_uint) callconv(.c) void {
+    const host = Host.from(context);
+    const ipc = host.ipc orelse return;
+    _ = frameLayout(host) catch return;
+    const scene: *c.struct_server = @ptrCast(@alignCast(host.server));
+    const name = headName(scene, head) orelse return;
+    ipc.framePresented(ticket, name);
+}
+
+test {
+    _ = @import("native_frame_receipt.zig");
+}

@@ -21,6 +21,7 @@ pub const Nested = struct {
     server: *Server = undefined,
     seat: *Seat = undefined,
     batches: c.struct_wl_list = .{},
+    frame_receipts: usize = 0,
     display: ?*c.struct_wl_display = null,
     source: ?*c.struct_wl_event_source = null,
     registry: ?*c.struct_wl_registry = null,

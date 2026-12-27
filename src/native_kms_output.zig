@@ -97,6 +97,7 @@ pub const Controller = struct {
     covered_epoch: u64 = 0,
     capture_ticket: u64 = 0,
     barrier_serial: u64 = 0,
+    frame_receipt: @import("native_frame_receipt.zig").Ticket = .{},
     timing: Timing.Trace = .{},
     move_latency: @import("native_kms_move_latency.zig").Trace = .{},
     move_queue_ns: u64 = 0,
@@ -205,6 +206,7 @@ pub const Controller = struct {
             self.timing.started_ns = 0;
         }
         if (has_gpu and self.kms.overlay_live and !self.live.stop(self.kms.fd)) server.failed = 1;
+        self.frame_receipt = .{};
         c.complete_frames(server, self.index, false);
         c.discard_samples(&self.feedback, false);
         if (has_gpu and self.hdr != null) {
@@ -668,6 +670,7 @@ pub const Controller = struct {
         }
         self.lock_epoch = c.lock_ticket(server);
         self.barrier_serial = c.pacing_ticket(server, self.index);
+        self.frame_receipt = @import("native_frame_receipt.zig").Ticket.submit(server, self.index);
         self.pending = true;
         if (kms.move_probe_enabled) self.move_latency.accepted(self.gpu_pending and !self.bypass and damage.width != 0, self.move_queue_ns);
         outcome = if (self.bypass) .bypass else if (self.gpu_pending) .gpu else .software;
@@ -782,6 +785,8 @@ pub const Controller = struct {
         self.confirmCoverage();
         c.pacing_latched(server, self.index, self.barrier_serial);
         c.complete_frames(server, self.index, true);
+        self.frame_receipt.presented(server);
+        self.frame_receipt = .{};
         if (self.timing.availability_enabled) self.timing.last_callback_done_ns = nowNs();
     }
 
