@@ -65,7 +65,7 @@ stdenv.mkDerivation {
     cargo
     rustc
     rustPlatform.cargoSetupHook
-    (python3.withPackages (ps: [ ps.pillow ]))
+    (python3.withPackages (ps: [ ps.pillow ps.pygobject3 ]))
     pkg-config
     wayland-scanner
     ffmpeg
@@ -187,6 +187,10 @@ stdenv.mkDerivation {
       python3 tests/native_scene/kms.py --input-only \
         zig-out/native-ci-ReleaseSafe/bin/rediwm-native-desktop
       python3 tests/native_scene/kms.py --rotations-only \
+        zig-out/native-ci-ReleaseSafe/bin/rediwm-native-desktop
+      # The login manager, on a private bus with a fake peer. The path of this
+      # Clint holds only fake power tools; the fixture fails without them.
+      GI_TYPELIB_PATH="${glib.out}/lib/girepository-1.0" python3 tests/native_scene/kms.py --power \
         zig-out/native-ci-ReleaseSafe/bin/rediwm-native-desktop
       # The real Settings process against the same simulated hardware. This
       # builds only that app: the others need libraries this closure lacks.

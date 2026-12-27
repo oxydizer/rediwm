@@ -15,8 +15,10 @@ pub const Manager = struct {
     context: *anyopaque,
     report_failure: *const fn (*anyopaque, []const u8, []const u8) void,
     changed: *const fn (*anyopaque) void,
-    /// Set only by a primary, seat-managed native login. Nested and
-    /// inherited-DRM-fd qualification sessions cannot ask to power off.
+    /// Set only by a seat-managed login that the supervisor verified with the
+    /// login manager. Nested and inherited-DRM-fd qualification sessions cannot
+    /// ask to power off. It need not be the primary login, which is about
+    /// services of the user that only one session can have.
     managed_login: bool,
     introspect_done: bool = false,
     has_with_flags: bool = false,
@@ -140,9 +142,14 @@ test "native power actions refuse nested, unknown, locked or unverified power re
     mgr.can_poweroff = .yes;
     try std.testing.expect(!mgr.canRequest(.poweroff));
     link.signal_sender = ":1.8";
-    link.session_path = @constCast("/session");
     mgr.capability_generation = 0;
+    // The login manager does not know this session, or not any more.
+    try std.testing.expect(!mgr.canRequest(.poweroff));
+    link.session_path = @constCast("/session");
     try std.testing.expect(mgr.canRequest(.poweroff));
+    mgr.managed_login = false;
+    try std.testing.expect(!mgr.canRequest(.poweroff));
+    mgr.managed_login = true;
     try std.testing.expect(!mgr.canRequest(.reboot));
     link.locked = true;
     try std.testing.expect(!mgr.canRequest(.poweroff));

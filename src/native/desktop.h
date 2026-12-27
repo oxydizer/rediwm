@@ -213,6 +213,9 @@ int run_kms(int fd, const char *path, const char *socket, const struct desktop_h
 int run_nested(const char *parent, const char *socket, const struct desktop_host *host);
 
 bool desktop_hardware_active(void *server);
+/* This session has the displays, and is not locked. Unlike the one above, it
+ * is also true without a keyboard. */
+bool desktop_in_front(void *server);
 bool desktop_keyboard_group_available(void *server);
 bool desktop_set_keyboard_group(void *server, uint32_t group);
 bool desktop_pointer_settings_available(void *server);

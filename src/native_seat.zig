@@ -23,6 +23,10 @@ fn from(data: ?*anyopaque) *Seat {
 
 // Only the seat-aware compositor has the complete seat layout. The
 // stand-alone headless scene deliberately has an opaque seat declaration.
+export fn desktop_in_front(server: *Server) bool {
+    return !server.capture_suspended and server.locker == null and server.failed == 0;
+}
+
 export fn desktop_hardware_active(server: *Server) bool {
     const seat: *Seat = server.seat orelse return false;
     return seat.active and server.locker == null;

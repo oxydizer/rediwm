@@ -285,7 +285,9 @@ pub fn runPowerSelection(self: *Host) void {
                 .@"suspend" => .@"suspend",
                 else => unreachable,
             };
-            if (!power.request(kind)) self.notifyPowerUnavailable();
+            // Clicks and keys both end here. Input is revoked while another
+            // session is in front; do not depend on that alone.
+            if (!native.desktop_in_front(self.server) or !power.request(kind)) self.notifyPowerUnavailable();
         } else self.notifyPowerUnavailable(),
         else => {},
     }
