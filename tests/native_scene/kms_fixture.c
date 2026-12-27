@@ -28,7 +28,7 @@ static unsigned handles, live, registered, front[2], queued[2];
 static void *cookie[2];
 static bool dual, watch_seat, configured;
 // The login manager takes the card away before it says so, as systemd does.
-static bool revoked;
+static bool revoked, taken;
 static int connected = 2;
 enum { SECOND_WIDTH = 256, SECOND_HEIGHT = 192 };
 
@@ -108,7 +108,7 @@ drmModeResPtr drmModeGetResources(int fd) {
   static bool begun;
   if (refused && !begun) inherited[0] = inherited[1] = true;
   begun = true;
-  settings_app = refused || !strcmp(scenario, "settings-app");
+  settings_app = refused || !strncmp(scenario, "settings-", 9);
   bool pair = configured || settings_app || !strcmp(scenario, "sleep") || !strcmp(scenario, "login") || !strcmp(scenario, "poweroff") || !strcmp(scenario, "unproven") || !strcmp(scenario, "dual") || !strcmp(scenario, "lock") || hotplug;
   if (!live) dual = pair && connected == 2;
   result->count_crtcs = result->count_connectors = pair ? 2 : 1;
@@ -415,7 +415,17 @@ int drmHandleEvent(int fd, drmEventContextPtr context) {
   return 0;
 }
 
+// The next session takes the controllers, or closing the card frees them.
+static void leave_scanout(void) {
+  scanned = flipping = 0;
+  for (unsigned i = 0; i < 2; i++) {
+    if (front[i]) event("disabled", i);
+    front[i] = queued[i] = 0;
+  }
+}
+
 int drmModeRmFB(int fd, uint32_t fb) {
+  if (revoked) leave_scanout();
   if (fb > FIRST_CLIENT_FB) {
     assert(fd == card && fb != scanned && fb != flipping);
     return 0;
@@ -485,17 +495,18 @@ int libseat_dispatch(struct libseat *seat, int timeout) {
     assert(!seat->active);
     seat->active = true;
     seat->listener->enable_seat(seat, seat->owner);
-  } else if (command == 'r') {
+  } else if (command == 'x') { // back, and away again before the card is open
+    assert(!seat->active);
+    seat->active = taken = true;
+    seat->listener->enable_seat(seat, seat->owner);
+  } else if (command == 'r' || command == 'R') {
     revoked = true; // and nobody knows yet
+    taken = command == 'R'; // nor will it come back
   } else {
     assert(command == 'd' && seat->active);
+    taken = false;
     revoked = true;
-    // The next session takes the controllers, or closing the card frees them.
-    scanned = flipping = 0;
-    for (unsigned i = 0; i < 2; i++) {
-      if (front[i]) event("disabled", i);
-      front[i] = queued[i] = 0;
-    }
+    leave_scanout();
     seat->listener->disable_seat(seat, seat->owner);
     // The other session uses both displays.
     if (!strncmp(scenario, "refused", 7)) inherited[0] = inherited[1] = true;
@@ -518,7 +529,7 @@ int libseat_open_device(struct libseat *seat, const char *path, int *fd) {
   *fd = dup(atoi(getenv("REDIWM_TEST_DRM_FD")));
   assert(*fd > 2);
   managed_card = *fd;
-  revoked = false;
+  revoked = taken;
   return seat->device = *fd;
 }
 

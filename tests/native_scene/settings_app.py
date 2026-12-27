@@ -1048,3 +1048,81 @@ def check_refused(env, binary, server, control, source, commands, monitor, launc
     server.terminate()
     assert server.wait(timeout=6) == 0
     assert displays.events[-1] == ("released", 0), displays.events[-4:]
+
+
+def check_seat(env, server, control, source, commands, monitor):
+    """The card goes to another session before Clint is told, or without a word."""
+    displays = Displays(control)
+    displays.start()
+    path = Path(env["XDG_RUNTIME_DIR"]) / "rediwm-native-kms.sock"
+    wait(path.exists, "Clint's socket")
+    clint = Clint(path, Path(env["REDIWM_CONFIG"]))
+    def plug():
+        for device in (KEYBOARD, MOUSE):
+            source.sendall(struct.pack("=iii", ord("a"), device, 0))
+        wait(lambda: clint.state()["pointers"], "devices")
+
+    plug()
+    rate = lambda: clint.output("NATIVE-1")["refresh_mhz"]
+    faster = {"output": {"output": "NATIVE-1", "width": 1280, "height": 800, "refresh_mhz": 75000}}
+
+    def draw():
+        """A frame that the card refuses: Clint finds out by itself."""
+        before = displays.count("denied")
+        for x in (300, 340):
+            source.sendall(struct.pack("=iii", ord("p"), x, 300))
+        wait(lambda: displays.count("denied") > before, "a refused frame")
+
+    def told():
+        commands.sendall(b"d")
+        assert commands.recv(32) == b"paused"
+
+    def back(count=2):
+        lit = displays.count("enabled")
+        commands.sendall(b"e")
+        wait(lambda: displays.count("enabled") >= lit + count and len(clint.state()["outputs"]) == count, "back")
+
+    wait(lambda: rate() == 60000, "first frame")
+    # Before a frame was refused, and after: nothing is applied or saved.
+    saved = clint.config.read_bytes()
+    for notice in (lambda: time.sleep(.1), draw):
+        commands.sendall(b"r")
+        notice()
+        for change in (faster, {"output": {"output": "NATIVE-1", "scale": 1.25}}):
+            reply = clint.ask(change)
+            assert reply == "OutputUnavailable", (change, reply)
+        assert clint.config.read_bytes() == saved
+        # A display is unplugged meanwhile. That can wait, too.
+        monitor.sendall(b"1")
+        time.sleep(.3)
+        assert server.poll() is None and len(clint.state()["outputs"]) == 2
+        told()
+        back(1)
+        monitor.sendall(b"2")
+        wait(lambda: len(clint.state()["outputs"]) == 2, "both displays")
+        assert rate() == 60000 and clint.config.read_bytes() == saved
+    # Back, but away again before the card is open, twice.
+    told()
+    for _ in range(2):
+        lit = displays.count("enabled")
+        commands.sendall(b"x")
+        time.sleep(.2)
+        assert server.poll() is None and displays.count("enabled") == lit
+        assert clint.ask(faster) == "Unavailable"
+        told()
+    back()
+    # Nobody says why it is gone. Clint opens the card afresh, all of it.
+    commands.sendall(b"r")
+    draw()
+    lit = displays.count("enabled")
+    time.sleep(2)
+    assert displays.count("enabled") == lit, "too early"
+    wait(lambda: displays.count("enabled") == lit + 2, "the card taken back")
+    frames = displays.count("queued")
+    source.sendall(struct.pack("=iii", ord("p"), 500, 300))
+    wait(lambda: displays.count("queued") > frames, "frames again")
+    assert clint.ask(faster) is None and rate() == 75000
+    # Nor does it come back: the session ends instead of staying dark.
+    commands.sendall(b"R")
+    draw()
+    assert server.wait(timeout=8) == 1

@@ -625,7 +625,7 @@ def run(binary, directory, scenario, driver, editor):
     with ExitStack() as stack:
         root = directory / scenario
         refused = scenario.startswith("refused-")
-        app = refused or scenario == "settings-app"
+        app = refused or scenario.startswith("settings-")
         root.mkdir(mode=0o700)
         (root / "Desktop").mkdir()
         control, device = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
@@ -681,7 +681,7 @@ def run(binary, directory, scenario, driver, editor):
             with Path(env["REDIWM_CONFIG"]).open("a") as settings:
                 settings.write('[[outputs]]\nname = "NATIVE-2"\nscale = 1.6\n')
 
-        if scenario == "settings-app":
+        if scenario.startswith("settings-"):
             settings_app.prepare(directory, env)
         if refused:
             settings_app.prepare_refused(directory, env, scenario)
@@ -779,6 +779,10 @@ def run(binary, directory, scenario, driver, editor):
             child = acknowledge(server, reports)
         else:
             Observer(server).expect("ready native-kms")
+        if scenario == "settings-seat":
+            settings_app.check_seat(env, server, control, source, commands, monitor)
+            assert not (root / child).exists()
+            return
         if scenario == "settings-app":
             settings_app.check(root, env, binary, server, control, storage, source, commands, launch, driver.parent / "security/fixture")
             assert not (root / child).exists()
@@ -981,6 +985,7 @@ if __name__ == "__main__":
                 continue
             if args.settings_only:
                 run(binary, suite, "settings-app", driver, None)
+                run(binary, suite, "settings-seat", driver, None)
                 for scenario in ("refused-login", "refused-display", "refused-disabled", "refused-last", "refused-all"):
                     run(binary, suite, scenario, driver, None)
                 print(f"{binary}: a refused display mode ended neither the login nor the session")
