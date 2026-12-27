@@ -796,7 +796,7 @@ pub fn build(out: *Section, server: *Server) void {
     const strict = server.state.strict_disable_while_typing;
     out.strict_dwt_label_children = .{
         fgLabel(i18n.tr("Strict disable while typing")),
-        panel.description(if (strict != null) i18n.tr("Works independently of Disable while typing. All physical touchpads on this seat; 500 ms after typing.") else i18n.tr("Available only in the native physical session")),
+        panel.description(if (strict != null) i18n.tr("Independent. All physical touchpads; 500 ms after typing.") else i18n.tr("Available only in the native physical session")),
     };
     out.strict_dwt_row_children = .{
         .{ .kind = .container, .direction = .column, .gap = 4, .children = &out.strict_dwt_label_children },
