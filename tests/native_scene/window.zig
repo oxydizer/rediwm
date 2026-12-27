@@ -788,3 +788,91 @@ test "native XDG show_window_menu passes requesting client, seat and exact surfa
     c.window_requests.show_window_menu.?(null, h.entries[1].handle(), h.entries[2].handle(), 1234, -7, 12);
     try expect(!Recorder.received);
 }
+
+test "paired half intent retains tiled flags, outer anchors, restore and settled reconfiguration" {
+    const Host = struct {
+        fn gap(_: ?*anyopaque) callconv(.c) u32 {
+            return 8;
+        }
+    };
+    var host: c.struct_desktop_host = .{ .window_gap = Host.gap };
+    var server: c.struct_server = .{ .head_count = 1, .desktop_input = &host };
+    c.wl_list_init(&server.surfaces);
+    c.wl_list_init(&server.popups);
+    server.heads[0].mode.identity = 17;
+    server.heads[0].box = .{ .width = 800, .height = 600 };
+    const image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 1, 1, null, 0).?;
+    defer _ = c.pixman_image_unref(image);
+    var trees: [2]c.struct_rediwm_tree = @splat(.{});
+    var buffers: [2]c.struct_rediwm_buffer = @splat(.{ .image = image });
+    var windows: [2]c.struct_surface = @splat(.{});
+    var halves: [2]c.struct_half_placement = @splat(.{});
+    for (&windows, &trees, &buffers, 0..) |*s, *tree, *buffer, i| {
+        s.* = .{
+            .server = &server,
+            .tree = tree,
+            .base = h.entries[1 + 2 * i].handle(),
+            .role = h.entries[1 + 2 * i].handle(),
+            .top = h.entries[2 + 2 * i].handle(),
+            .map_id = i + 1,
+            .phase = c.ACKED,
+            .tile = @intCast(i + 1),
+            .restore = .{ .x = 40, .y = 50, .width = 300, .height = 220 },
+        };
+        s.root = s;
+        s.visual.buffer = buffer;
+        c.wl_list_insert(&server.surfaces, &s.link);
+        c.window_configure(s);
+        try expect(c.window_take_configure(s, entries(s)[0].serial));
+        var update: c.struct_update = .{ .window = s.pending_window, .image = image };
+        update.window.geometry = .{ .width = update.window.ack.box.width, .height = update.window.ack.box.height };
+        c.window_apply(s, &update);
+        s.pending_window.ack = .{};
+        try expect(c.window_half_target(s, &halves[i], true));
+    }
+    defer for (&windows) |*s| c.wl_array_release(&s.serials);
+    var left = halves[0].box;
+    var right = halves[1].box;
+    left.width += 70;
+    right.x += 70;
+    right.width -= 70;
+    h.entries[4].version = c.XDG_TOPLEVEL_STATE_TILED_LEFT_SINCE_VERSION;
+    h.watch_toplevel = windows[1].top;
+    defer {
+        h.watch_toplevel = null;
+        h.entries[4] = .{};
+    }
+    try expect(c.window_half_resize(&windows[0], &halves[0], left, true));
+    try expect(c.window_half_resize(&windows[1], &halves[1], right, true));
+    try expect(entries(&windows[0])[0].tiled_edges != 0 and entries(&windows[1])[0].tiled_edges != 0);
+    try expect(entries(&windows[0])[0].state == c.XDG_TOPLEVEL_STATE_RESIZING);
+    try expect(std.mem.indexOfScalar(u32, h.toplevel_states[0..h.toplevel_state_count], c.XDG_TOPLEVEL_STATE_RESIZING) != null);
+    try expect(std.mem.indexOfScalar(u32, h.toplevel_states[0..h.toplevel_state_count], c.XDG_TOPLEVEL_STATE_TILED_RIGHT) != null);
+    // Preserve old pixels and origin until the respective client's commit.
+    try expect(std.meta.eql(c.window_bounds(&windows[1]), halves[1].box));
+    var desired: [2]c.struct_rediwm_snap = .{ left, right };
+    for (&windows, &halves, &desired) |*s, *half, *box| {
+        half.box = box.*;
+        try expect(c.window_half_resize(s, half, box.*, false));
+        try expect(c.window_take_configure(s, entries(s)[1].serial));
+        var update: c.struct_update = .{ .window = s.pending_window, .image = image };
+        update.window.geometry = .{ .width = box.width, .height = box.height };
+        c.window_apply(s, &update);
+        s.pending_window.ack = .{};
+        try expect(std.meta.eql(c.window_bounds(s), box.*));
+        try expect(c.window_half_target(s, half, true));
+        update.window.ack = .{}; // A normal redraw after the acknowledged resize.
+        c.window_apply(s, &update);
+        try expect(c.window_half_target(s, half, true));
+        c.window_configure(s);
+        try expect(std.meta.eql(entries(s)[0].box, box.*) and s.restore.width == 300);
+    }
+    try expect(right.x - (left.x + left.width) == 8);
+    // Output geometry changing invalidates the old grab's placement token.
+    // A one-pixel change can leave one default half unchanged. The whole
+    // output-area fingerprint must still retire BOTH custom intentions.
+    server.heads[0].box.width += 1;
+    try expect(!c.window_half_resize(&windows[0], &halves[0], left, false));
+    c.window_configure(&windows[0]);
+    try expect(windows[0].manual_half.output_id == 0);
+}
