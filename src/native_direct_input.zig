@@ -612,8 +612,7 @@ export fn direct_input_probe_poll(handle: ?*c.struct_direct_input, timeout_ms: c
     const result = c.poll(&descriptors, descriptors.len, timeout_ms);
     const broken = c.POLLERR | c.POLLHUP | c.POLLNVAL;
     if (result < 0 or descriptors[1].revents & broken != 0 or descriptors[0].revents & broken != 0) {
-        std.debug.print("clint-overlay-pointer poll failed result={d} input={d} seat={d} errno={d}\n",
-            .{ result, descriptors[0].revents, descriptors[1].revents, lastError() });
+        std.debug.print("clint-overlay-pointer poll failed result={d} input={d} seat={d} errno={d}\n", .{ result, descriptors[0].revents, descriptors[1].revents, lastError() });
         return false;
     }
     if (descriptors[1].revents & c.POLLIN != 0) {
@@ -727,9 +726,19 @@ export fn direct_input_cursor(handle: ?*c.struct_direct_input, head: *const c.st
         .height = height,
     };
     const origin = if (window) |target| c.window_bounds(target) else head.pixels;
-    if (window == null) position = c.output_pixels(head, position);
-    position.x = c.rediwm_node_coordinate(@as(i64, position.x) - origin.x);
-    position.y = c.rediwm_node_coordinate(@as(i64, position.y) - origin.y);
+    if (window == null) {
+        // The cursor is a fixed sprite, not adjacent scene rectangles.
+        // Rounding both edges would vary its physical dimensions on a
+        // fractional output and upload a new hardware cursor on movement.
+        const geometry = @import("native_cursor_geometry.zig");
+        const horizontal = geometry.axis(c.wl_fixed_to_int(seat.x), head.box.x, head.box.width, head.pixels.width, x, width);
+        const vertical = geometry.axis(c.wl_fixed_to_int(seat.y), head.box.y, head.box.height, head.pixels.height, y, height);
+        position = .{ .x = horizontal.origin, .y = vertical.origin, .width = horizontal.size, .height = vertical.size };
+    } else {
+        position.x = c.rediwm_node_coordinate(@as(i64, position.x) - origin.x);
+        position.y = c.rediwm_node_coordinate(@as(i64, position.y) - origin.y);
+    }
+    if (position.width <= 0 or position.height <= 0) return .{};
     if (position.x >= origin.width or position.y >= origin.height or
         position.x <= -position.width or position.y <= -position.height) return .{};
     result.stamp.position = position;
