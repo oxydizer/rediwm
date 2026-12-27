@@ -478,7 +478,7 @@ pub const Client = struct {
                         .camera = state.camera,
                         .shell = state.shell,
                     } }, bundle_writer);
-                    try protocol.stringifyEvent(.{ .config_loaded = read(port.context, self.server.seq) }, writer);
+                    try protocol.stringifyEvent(.{ .config_loaded = read(port.context, self.server.seq) }, bundle_writer);
                     if (bundle.items.len > max_backlog -| self.output.items.len) return error.SlowReader;
                     try self.output.appendSlice(a, bundle.items);
                     self.snapshot = true;
