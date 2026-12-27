@@ -422,7 +422,7 @@ pub const Host = struct {
             };
         }
         // Begin before activation publication or autostart can launch a client.
-        self.settings_portal.start(self.verifiedLogin(), self.loop, self.io, self.env, if (self.preferences) |*prefs| prefs.compositor.dark_mode else false) catch |err|
+        self.settings_portal.start(self.verifiedLogin(), self.loop, self.io, self.env, if (self.preferences) |*prefs| prefs.compositor.dark_mode else false, session_callbacks.chooserHost(self)) catch |err|
             std.log.warn("native Settings portal unavailable: {t}", .{err});
     }
 
