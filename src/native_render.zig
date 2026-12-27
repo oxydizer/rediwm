@@ -48,6 +48,7 @@ export fn compose_window(window: *c.struct_surface, target: ?*Image, box: Box) b
     var views = Views.init(&window.server.*.stack);
     while (views.next()) |view| {
         if (!belongsTo(view, window)) continue;
+        if (view.item.clip != null and view.item.clip.*.sector.radii[1] != 0) return false;
         const x = @as(i64, view.box.x) - box.x;
         const y = @as(i64, view.box.y) - box.y;
         const width = view.box.width;

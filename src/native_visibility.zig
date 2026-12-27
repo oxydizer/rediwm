@@ -64,7 +64,8 @@ pub export fn cull_covered(server: *c.struct_server) void {
         // If region allocation fails, draw every remaining lower layer.
         if (valid and covers(draw.view)) {
             const shape = draw.frame_clip;
-            if (shape.radius == 0) {
+            if (frame_clip.sector(shape)) continue; // never treat an annular wedge as opaque
+            if (!frame_clip.active(shape)) {
                 valid = c.pixman_region32_union_rect(&covered, &covered, box.x, box.y, @intCast(box.width), @intCast(box.height)) != 0;
             } else {
                 const clip = frame_clip.resolve(shape.box, shape.radius);

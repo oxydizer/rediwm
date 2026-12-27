@@ -1311,3 +1311,98 @@ test "floating frame, client and subsurface share rounded pixel coverage, input 
     _ = try Policy.frame(server);
     try expect(surface.visual.item.clip == null and fixture.surfaces[1].visual.item.clip == null);
 }
+
+test "flat shared sector clips upright packed scene pixels, hit and retained damage" {
+    const Policy = struct {
+        fn frame(server: *Server) !c.struct_rediwm_snap {
+            c.tree_stack(server);
+            try expect(c.render_layout_scene(server));
+            c.cull_covered(server);
+            server.damage = c.frame_damage(server);
+            if (server.damage.width != 0) c.software_frame(server);
+            try expect(server.failed == 0);
+            return server.damage;
+        }
+        fn at(server: *Server, x: usize, y: usize) u32 {
+            const stride: usize = @intCast(@divTrunc(c.pixman_image_get_stride(server.output), 4));
+            return c.pixman_image_get_data(server.output)[y * stride + x];
+        }
+    };
+    var fixture: Fixture = .{};
+    try fixture.init();
+    defer fixture.deinit() catch unreachable;
+    const server = &fixture.server;
+    c.wl_array_init(&server.draws);
+    defer c.wl_array_release(&server.draws);
+    c.wl_array_init(&server.draw_history);
+    defer c.wl_array_release(&server.draw_history);
+    server.scene.*.buffer_damaged = c.image_changed;
+    server.scene.*.changed_data = server;
+    c.wl_list_init(&server.output_bindings);
+    server.head_count = 1;
+    server.heads[0].box = .{ .x = -20, .y = 10, .width = 80, .height = 80 };
+    server.heads[0].usable = server.heads[0].box;
+    server.heads[0].pixels = .{ .x = 7, .width = 100, .height = 100 };
+    server.heads[0].mode.identity = 9;
+    server.heads[0].mode.scale = 150;
+    // In native composition the upright packed head already uses rotated mode spans.
+    server.heads[0].mode.transform = c.WL_OUTPUT_TRANSFORM_90;
+    server.logical = server.heads[0].box;
+    server.output = c.pixman_image_create_bits(c.PIXMAN_x8r8g8b8, 107, 100, null, 0).?;
+    defer _ = c.pixman_image_unref(server.output);
+
+    var back: c.struct_scene_view = .{};
+    back.buffer = c.rediwm_buffer_create_bound(&server.scene.*.tree, null, null).?;
+    back.buffer.*.node.data = &back;
+    const blue = c.pixman_image_create_bits(c.PIXMAN_x8r8g8b8, 80, 80, null, 0).?;
+    @memset(c.pixman_image_get_data(blue)[0..6400], 0xff123456);
+    c.replace_image(&back, blue);
+    _ = c.pixman_image_unref(blue);
+    c.rediwm_buffer_set_dest_size(back.buffer, 80, 80);
+    c.rediwm_node_set_position(&back.buffer.*.node, -20, 10);
+    c.rediwm_node_lower_to_bottom(&back.buffer.*.node);
+
+    var front: c.struct_scene_view = .{};
+    front.buffer = c.rediwm_buffer_create_bound(&server.scene.*.tree, null, null).?;
+    front.buffer.*.node.data = &front;
+    const red = c.pixman_image_create_bits(c.PIXMAN_x8r8g8b8, 60, 60, null, 0).?;
+    @memset(c.pixman_image_get_data(red)[0..3600], 0xffee2200);
+    c.replace_image(&front, red);
+    _ = c.pixman_image_unref(red);
+    c.rediwm_buffer_set_dest_size(front.buffer, 60, 60);
+    c.rediwm_node_set_position(&front.buffer.*.node, -10, 20);
+    var spec: c.struct_rediwm_clip_spec = .{ .width = 60, .height = 60, .sector = .{
+        .center = .{ 30, 30 },
+        .radii = .{ 10, 25 },
+        .axis = .{ 0, -1 },
+        .half_angle = .{ 0.8, 0.6 },
+    } };
+    var clip = c.rediwm_clip_resolve(.{ .scale = 1 }, -10, 20, &spec);
+    front.shell_clip = &clip;
+    defer front.shell_clip = null;
+    server.full_repaint = true;
+    _ = try Policy.frame(server);
+    // At 125% upright packed coordinates center=(57,50), ring above.
+    try expect(Policy.at(server, 57, 27) == 0xffee2200);
+    try expect(Policy.at(server, 57, 50) == 0xff123456); // hub hole
+    try expect(Policy.at(server, 57, 73) == 0xff123456); // wrong side
+    var sx: c.wl_fixed_t = undefined;
+    var sy: c.wl_fixed_t = undefined;
+    try expect(c.scene_view_at(server, 20 * 256, 31 * 256, &sx, &sy) == &front);
+    try expect(c.scene_view_at(server, 20 * 256, 50 * 256, &sx, &sy) == &back);
+    try expect((try Policy.frame(server)).width == 0);
+    // Same image and box, new axis: old and new coverage must be damaged.
+    spec.sector.axis = .{ 0, 1 };
+    clip = c.rediwm_clip_resolve(.{ .scale = 1 }, -10, 20, &spec);
+    try expect((try Policy.frame(server)).width > 0);
+    try expect(Policy.at(server, 57, 27) == 0xff123456);
+    try expect(Policy.at(server, 57, 73) == 0xffee2200);
+    try expect((try Policy.frame(server)).width == 0);
+    // A radial image is not a flat sector. Until all renderers can warp it,
+    // neither its bounding rectangle nor its former hit may survive.
+    spec.sector_texture_height = 60;
+    clip = c.rediwm_clip_resolve(.{ .scale = 1 }, -10, 20, &spec);
+    try expect((try Policy.frame(server)).width > 0);
+    try expect(Policy.at(server, 57, 73) == 0xff123456);
+    try expect(c.scene_view_at(server, 20 * 256, 68 * 256, &sx, &sy) == &back);
+}

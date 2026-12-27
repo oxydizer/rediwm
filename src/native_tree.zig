@@ -72,7 +72,7 @@ fn collect(raw: [*c]c.struct_rediwm_buffer, x: c_int, y: c_int, data: ?*anyopaqu
         surface.*.root = owner;
         if (owner) |root_surface| view.item.clip = @import("native_band.zig").groupClip(root_surface, view);
     } else if (locked and view != @as(?*View, server.guard_view)) return;
-    if (!locked and view.surface == null) view.item.clip = @import("native_band.zig").rimClip(view);
+    if (!locked and view.surface == null) view.item.clip = if (view.shell_clip != null) view.shell_clip else @import("native_band.zig").rimClip(view);
     const item = &view.item;
     item.kind = if (view.surface != null) c.REDIWM_ITEM_SURFACE else c.REDIWM_ITEM_BUFFER;
     item.enabled = true;
@@ -115,6 +115,7 @@ pub export fn scene_view_at(server: *Server, x: Fixed, y: Fixed, sx: *Fixed, sy:
     while (link != &server.stack) : (link = link.prev) {
         const view: *View = @fieldParentPtr("link", link);
         if (view.outputs == 0 or view == @as(?*View, server.osd_view) or view == @as(?*View, server.tooltip_view) or @import("native_snap_preview.zig").owns(server, view)) continue;
+        if (!@import("native_frame_clip.zig").supported(view.item.clip)) continue;
         const surface: *Surface = view.surface orelse {
             // A compositor-owned leaf blocks everything beneath it.
             if (c.rediwm_snap_contains(view.box, px, py) and (view.item.clip == null or c.rediwm_clip_distance(view.item.clip, px, py) <= 0)) return view;

@@ -95,20 +95,28 @@ var shape_use: f32 = 0;
 var shape_origin: [2]f32 = .{ 0, 0 };
 var shape_size: [2]f32 = .{ 0, 0 };
 var shape_radii: [4]f32 = @splat(0);
+var shape_npoly: f32 = 0;
+var shape_poly: [8]f32 = @splat(0);
+var shape_sector_map: [2]f32 = @splat(0);
 const shape_location = struct {
     const use: I = 9101;
     const origin: I = 9102;
     const size: I = 9103;
     const radii: I = 9104;
+    const npoly: I = 9105;
+    const poly: I = 9106;
+    const sector_map: I = 9107;
 };
 export fn glUniform1f(location: I, value: F) void {
     call("glUniform1f", .{ location, value });
     if (shape_probe and location == shape_location.use) shape_use = value;
+    if (shape_probe and location == shape_location.npoly) shape_npoly = value;
 }
 export fn glUniform2f(location: I, x: F, y: F) void {
     call("glUniform2f", .{ location, x, y });
     if (shape_probe and location == shape_location.origin) shape_origin = .{ x, y };
     if (shape_probe and location == shape_location.size) shape_size = .{ x, y };
+    if (shape_probe and location == shape_location.sector_map) shape_sector_map = .{ x, y };
 }
 // A small exact RGBA model only for the opt-in copy test. Legacy replay
 // continues to mix the same calls and arguments as before.
@@ -203,6 +211,11 @@ export fn glTexSubImage2D(target: I, level: I, x: I, y: I, width: I, height: I, 
             @memcpy(model_textures[model_bound][dst..][0..row_width], pixels[row * row_width ..][0..row_width]);
         }
     }
+}
+export fn glUniform2fv(location: I, count: I, values: [*]const F) void {
+    log(.uniform, .{ location, count });
+    for (values[0..@intCast(2 * count)]) |value| trace.mix("value", .{value});
+    if (shape_probe and location == shape_location.poly and count == 4) shape_poly = values[0..8].*;
 }
 export fn glUniform4fv(location: I, count: I, values: [*]const F) void {
     log(.uniform, .{ location, count });
@@ -326,6 +339,9 @@ export fn glGetUniformLocation(program: u32, name: [*:0]const u8) I {
         if (std.mem.eql(u8, text, "origin")) return shape_location.origin;
         if (std.mem.eql(u8, text, "size")) return shape_location.size;
         if (std.mem.eql(u8, text, "radii")) return shape_location.radii;
+        if (std.mem.eql(u8, text, "npoly")) return shape_location.npoly;
+        if (std.mem.eql(u8, text, "poly[0]")) return shape_location.poly;
+        if (std.mem.eql(u8, text, "sector_map")) return shape_location.sector_map;
     }
     return if (text.len % 5 == 4) -1 else @intCast(std.hash.Crc32.hash(text) % 5000);
 }
@@ -1192,4 +1208,58 @@ test "retired names require final reference and signaled fence, use exact dirty 
     server.graphics = null;
     try std.testing.expectEqual(@as(i32, 0), alive.getPtr(.sync).*);
     try std.testing.expectEqual(@as(i32, 0), alive.getPtr(.texture).*);
+}
+
+test "flat annular sector reaches native GLES POLY uniforms" {
+    trace.reset();
+    shape_probe = true;
+    defer shape_probe = false;
+    shape_npoly = 0;
+    shape_poly = @splat(0);
+    shape_sector_map = @splat(-1);
+    prng = .init(955);
+    trouble = 1_000_000_000;
+    missing = 0;
+    pending_error = 0;
+    next_name = 1;
+    strict_bgra = false;
+    extensions = all_extensions;
+    gl_extensions = "GL_EXT_read_format_bgra";
+    gl_version = "OpenGL ES 3.2 fixture";
+    node_path = "/dev/null";
+    _ = unsetenv("REDIWM_RENDER_DRM_DEVICE");
+    var server: Server = .{};
+    server.graphics = c.gles_start(&server) orelse return error.NoGraphics;
+    defer c.gles_finish(server.graphics);
+    server.output = c.pixman_image_create_bits(c.PIXMAN_x8r8g8b8, 48, 48, null, 0).?;
+    defer _ = c.pixman_image_unref(server.output);
+    const box: Box = .{ .x = 4, .y = 5, .width = 40, .height = 40 };
+    var buffer: c.struct_rediwm_buffer = .{ .image = c.pixman_image_create_bits(c.PIXMAN_x8r8g8b8, 40, 40, null, 0) };
+    defer _ = c.pixman_image_unref(buffer.image);
+    var view: c.struct_scene_view = .{ .buffer = &buffer, .box = box };
+    view.item.width = 40;
+    view.item.height = 40;
+    view.item.content.src_box = .{ .width = 40, .height = 40 };
+    view.item.content.opacity = 1;
+    var draw: c.struct_scene_draw = .{
+        .view = &view,
+        .target = box,
+        .source = .{ .width = 40, .height = 40, .dest_width = 40, .dest_height = 40 },
+        .frame_clip = .{ .box = box, .sector = .{
+            .center = .{ 20, 20 },
+            .radii = .{ 6, 17 },
+            .axis = .{ 0, -1 },
+            .half_angle = .{ 0.8, 0.6 },
+        } },
+    };
+    server.draws = .{ .data = &draw, .size = @sizeOf(c.struct_scene_draw), .alloc = @sizeOf(c.struct_scene_draw) };
+    server.damage = .{ .width = 48, .height = 48 };
+    try expect(c.gles_frame(&server));
+    try std.testing.expectEqual(@as(f32, -1), shape_npoly);
+    try std.testing.expectEqualDeep([8]f32{ 20, 20, 6, 17, 0, -1, 0.8, 0.6 }, shape_poly);
+    try std.testing.expectEqualDeep([2]f32{ 0, 1 }, shape_sector_map);
+    try std.testing.expectEqualDeep([2]f32{ 4, 5 }, shape_origin);
+    draw.frame_clip = .{};
+    try expect(c.gles_frame(&server));
+    try std.testing.expectEqual(@as(f32, 0), shape_use);
 }

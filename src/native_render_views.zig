@@ -15,7 +15,7 @@ const Views = wl.Iterator(View, "link");
 fn layoutView(server: *Server, view: *View) bool {
     view.visible_outputs = 0;
     c.output_membership(view, c.output_intersections(server, view));
-    if (view.item.content.opacity == 0) return true;
+    if (view.item.content.opacity == 0 or !frame_clip.supported(view.item.clip)) return true;
     const box = view.box;
     for (server.heads[0..server.head_count], 0..) |*head, i| {
         if (view.outputs & @as(u32, 1) << @intCast(i) == 0) continue;

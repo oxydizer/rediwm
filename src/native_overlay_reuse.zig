@@ -124,6 +124,8 @@ pub const Snapshot = struct {
             link = node.next;
             const view: *View = @fieldParentPtr("link", node);
             if (view.item.content.opacity == 0 or view.box.width <= 0 or view.box.height <= 0) continue;
+            // No promotion or retained background reuse for sector clips yet.
+            if (view.item.clip != null and view.item.clip.*.sector.radii[1] != 0) return;
             const group = inGroup(view, window);
             const origin = if (group) rect else head.box;
             const dx = @as(i64, view.box.x) - origin.x;

@@ -1,5 +1,6 @@
 #pragma once
 #include "../surface_layout.h"
+#include "../scene_sector_device.h"
 #include "popup.h"
 #include "output.h"
 #include "layer.h"
@@ -211,17 +212,22 @@ struct scene_view {
   struct surface *surface;
   struct rediwm_buffer *buffer;
   struct rediwm_item item;
+  /* Optional clip owned by a compositor leaf's presenter; never a client
+   * request. The owner retains it through collection/render and clears it
+   * before destruction. It is ignored while the session is locked. */
+  const struct rediwm_clip *shell_clip;
   struct rediwm_snap box;
   pixman_image_t *mask;
   uint32_t outputs, visible_outputs;
   unsigned primary;
 };
 
-/* Output-pixel projection of the shared rounded frame clip. Zero radius
- * is the ordinary rectangular draw; no mask allocation or shape shader. */
+/* Output-pixel projection of the shared frame clip. A positive sector
+ * outer radius selects analytic annular coverage instead of rounded corners. */
 struct native_frame_clip {
   struct rediwm_snap box;
   float radius;
+  struct rediwm_pass_sector sector;
 };
 
 // A scene leaf contributes one clipped draw per intersected physical
