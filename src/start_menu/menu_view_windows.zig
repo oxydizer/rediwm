@@ -18,6 +18,8 @@ pub const Window = struct {
     focused: bool = false,
     /// Null when the window cannot switch between floating and tiled here.
     floating: ?bool = null,
+    /// A host may provide focus choices before it supports row close.
+    closable: bool = true,
 };
 
 pub const Action = enum { new_window, move_here, toggle_split, close_all };
@@ -259,9 +261,11 @@ fn windowCard(a: Allocator, owner: ?*anyopaque, spec: Spec, window: Window, inde
         toggle.automation_id = try std.fmt.allocPrint(a, "drill_window_{d}_float", .{window.id});
         try controls.append(a, toggle);
     }
-    var close = iconButton("window_close", .close, i18n.tr("Close window"), owner, index, spec.callbacks.close);
-    close.automation_id = try std.fmt.allocPrint(a, "drill_window_{d}_close", .{window.id});
-    try controls.append(a, close);
+    if (window.closable) {
+        var close = iconButton("window_close", .close, i18n.tr("Close window"), owner, index, spec.callbacks.close);
+        close.automation_id = try std.fmt.allocPrint(a, "drill_window_{d}_close", .{window.id});
+        try controls.append(a, close);
+    }
     for (controls.items[1..]) |*control| control.kind.button.variant = .secondary;
     return .{
         .name = "drill_window",

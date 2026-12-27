@@ -302,8 +302,12 @@ def exercise_constraints(peer, x, y, move, position=None):
             peer.expect(event)
 
     def nudge(dx, dy):
+        start = len(peer.events)
+        expected = f"relative {dx:.3f} {dy:.3f} {dx:.3f} {dy:.3f}"
         move(dx, dy)
-        peer.expect(f"relative {dx:.3f} {dy:.3f} {dx:.3f} {dy:.3f}")
+        peer.expect(expected)
+        command("sync")
+        assert [line for line in peer.events[start:] if line.startswith("relative ")] == [expected]
 
     command("relative")
     nudge(7, -3)
@@ -313,8 +317,7 @@ def exercise_constraints(peer, x, y, move, position=None):
     command("lock persistent", "locked")
     start = len(peer.events)
     nudge(40, 25)
-    command("sync")
-    assert not any(line.startswith("motion ") for line in peer.events[start:])
+    assert not any(line.startswith(("motion ", "enter ", "leave", "unlocked")) for line in peer.events[start:])
     if position:
         assert position() == (x, y), position()
     command(f"hint {x + 1} {y + 1}")

@@ -53,6 +53,8 @@ pub fn composite(view: *View, target: ?*Image, source: Box, destination: Box) bo
     }
     const image = c.color_software(view) orelse return false;
     const matrix = if (view.surface != null) &view.surface.*.source_matrix else null;
+    if (view.physical_raster)
+        return @import("native_shell_raster.zig").blit(image, view.mask, target, source, destination, view.item.width, view.item.height);
     return c.output_blit(image, view.mask, target, matrix, source, destination);
 }
 

@@ -151,7 +151,11 @@ fn lockedEvent(data: ?*anyopaque, _: ?*c.struct_zwp_locked_pointer_v1) callconv(
     from(data).activated();
 }
 fn unlockedEvent(data: ?*anyopaque, _: ?*c.struct_zwp_locked_pointer_v1) callconv(.c) void {
-    from(data).deactivate(true);
+    const self = from(data);
+    const seat = self.seat;
+    const held = self.active and self.locked and current(seat) == self;
+    self.deactivate(true);
+    if (held and seat.server.*.publish != null) c.seat_pointer_lock_released(seat);
 }
 fn confinedEvent(data: ?*anyopaque, _: ?*c.struct_zwp_confined_pointer_v1) callconv(.c) void {
     from(data).activated();
@@ -177,10 +181,17 @@ pub fn layoutPoint(surface: *Surface, sx: Fixed, sy: Fixed) ?[2]Fixed {
     return if (c.surface_local(surface, point[0], point[1], false, &local[0], &local[1])) point else null;
 }
 
-fn wantedBy(seat: *Seat) ?*Constraint {
+fn wantedBy(seat: *const Seat) ?*Constraint {
     if (seat.server.*.locker != null or !seat.inside or !seat.active or seat.hover == null or seat.focus == null or
         seat.hover.*.root != seat.focus.*.root or seat.grab.target != null or seat.transfer != null or seat.touch.emulating) return null;
     return @ptrCast(@alignCast(seat.hover.*.constraint));
+}
+
+// A confirmed lock owns the stationary pointer even when another surface
+// covers its anchor. Actual input/focus loss still invalidates eligibility.
+export fn pointer_holds_focus(seat: *const Seat) bool {
+    const constraint = current(seat) orelse return false;
+    return constraint.active and constraint.locked and constraint.surface != null and wantedBy(seat) == constraint;
 }
 
 pub fn sync(seat: *Seat) void {
@@ -219,6 +230,7 @@ fn hintPoint(self: *Constraint) ?[2]Fixed {
 fn gone(resource: Resource) callconv(.c) void {
     const self = wl.owner(Constraint, resource).?;
     const seat = self.seat;
+    const held = self.active and self.locked and current(seat) == self;
     const hint = hintPoint(self);
     if (hint) |point| if (self.lock) |lock| {
         c.zwp_locked_pointer_v1_set_cursor_position_hint(lock, point[0], point[1]);
@@ -228,10 +240,18 @@ fn gone(resource: Resource) callconv(.c) void {
     self.detach();
     c.pixman_region32_fini(&self.allowed);
     alloc.destroy(self);
-    if (hint) |point| if (seat.protocols.local) {
-        c.seat_motion(seat, null, 0, point[0], point[1]);
-        @import("native_repaint_origin.zig").emit(seat.server, .pointer_constraints_gone);
-    };
+    if (hint) |point| {
+        if (seat.protocols.local) {
+            c.seat_motion(seat, null, 0, point[0], point[1]);
+            @import("native_repaint_origin.zig").emit(seat.server, .pointer_constraints_gone);
+            return;
+        }
+    }
+    if (held and seat.server.*.publish != null) {
+        // A parent cursor hint may not produce an absolute motion report.
+        // Repick after retirement before another relative sample is sent.
+        c.seat_pointer_lock_released(seat);
+    }
 }
 
 fn surfaceGone(listener: [*c]c.struct_wl_listener, _: ?*anyopaque) callconv(.c) void {

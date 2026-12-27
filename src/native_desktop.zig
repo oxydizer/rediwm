@@ -284,6 +284,7 @@ pub const Host = struct {
     pub const step = desktop_view.step;
     pub const paint = desktop_view.paint;
     pub const menuPaint = desktop_view.menuPaint;
+    pub const menuPaintPhysical = desktop_view.menuPaintPhysical;
     pub const paintLayer = desktop_view.paintLayer;
     pub const motion = desktop_view.motion;
     pub const button = desktop_view.button;
@@ -775,6 +776,7 @@ pub fn main(init: std.process.Init) u8 {
         .capture_picker_head = Host.capturePickerHead,
         .menu_scrim = Host.menuScrim,
         .menu_paint = Host.menuPaint,
+        .menu_paint_physical = Host.menuPaintPhysical,
         .osd_step = Host.osdStep,
         .osd_paint = Host.osdPaint,
         .tooltip_step = Host.tooltipStep,

@@ -17,6 +17,8 @@ struct pointer_protocols {
 void pointer_bind(struct seat *, struct wl_registry *, uint32_t, const char *);
 bool pointer_local_init(struct seat *);
 void pointer_sync(struct seat *);
+bool pointer_holds_focus(const struct seat *);
+void seat_pointer_lock_released(struct seat *);
 void pointer_finish(struct seat *);
 void pointer_relative(struct seat *, uint64_t time, double dx, double dy, double raw_x, double raw_y);
 bool pointer_constrain(struct seat *, wl_fixed_t *x, wl_fixed_t *y);

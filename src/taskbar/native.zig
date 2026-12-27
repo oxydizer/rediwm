@@ -502,6 +502,10 @@ pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u
         if (origin_probe) detail |= Origin.detailBit(.panel_windows);
         self.dirty = true;
     }
+    if (self.start.syncWindows(server, revision)) {
+        self.dirty = true;
+        if (origin_probe) detail |= Origin.detailBit(.panel_start);
+    }
     if (self.start.tick(delay)) {
         self.dirty = true;
         if (origin_probe) detail |= Origin.detailBit(.panel_start);
@@ -543,6 +547,7 @@ pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u
     result.menu_y = menu.y;
     result.menu_width = menu.width;
     result.menu_height = menu.height;
+    result.menu_physical_raster = self.activeMenu() == .start;
     result.repaint_detail = detail;
     return self.dirty;
 }

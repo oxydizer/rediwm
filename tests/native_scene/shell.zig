@@ -155,8 +155,14 @@ export fn layer_arrange(_: *Server, force: bool) void {
     log(.arrange, .{ server.work_area.x, server.work_area.width, force });
 }
 var switcher_pixel: u32 = 0;
+var physical_pixels: ?*u32 = null;
+var physical_view: ?*c.struct_scene_view = null;
 export fn replace_image(view: *c.struct_scene_view, image: ?*c.pixman_image_t) void {
     log(.image, .{ c.pixman_image_get_width(image), c.pixman_image_get_height(image), view.buffer.*.node.x });
+    if (physical_pixels) |pixels| if (@intFromPtr(pixels) == @intFromPtr(c.pixman_image_get_data(image))) {
+        physical_view = view;
+        physical_pixels = null;
+    };
     if (c.pixman_image_get_width(image) == 256 and c.pixman_image_get_height(image) == 284) switcher_pixel = c.pixman_image_get_data(image)[0];
 }
 export fn repaint(s: *Server) void {
@@ -209,6 +215,19 @@ export fn window_bounds(surface: *Surface) Box {
 }
 export fn window_fullscreen(_: *const Surface) bool {
     return fullscreen;
+}
+// The isolated shell adapter normally links no output backend. Match its
+// shared-edge geometry contract here; the physical raster test separately
+// links the real output_pixels/output_blit implementation.
+export fn output_pixels(head: *const c.struct_output_head, logical: Box) Box {
+    const dx = @as(f64, @floatFromInt(head.pixels.width)) / @as(f64, @floatFromInt(head.box.width));
+    const dy = @as(f64, @floatFromInt(head.pixels.height)) / @as(f64, @floatFromInt(head.box.height));
+    const x = @as(f64, @floatFromInt(logical.x - head.box.x));
+    const y = @as(f64, @floatFromInt(logical.y - head.box.y));
+    var box = c.rediwm_edges_snap(.{ .x1 = x * dx, .y1 = y * dy, .x2 = (x + @as(f64, @floatFromInt(logical.width))) * dx, .y2 = (y + @as(f64, @floatFromInt(logical.height))) * dy });
+    box.x += head.pixels.x;
+    box.y += head.pixels.y;
+    return box;
 }
 export fn output_area(_: *Surface, whole: bool) Box {
     std.debug.assert(whole);
@@ -853,4 +872,93 @@ test "native switcher scene follows secondary origin above fullscreen and retire
     c.desktop_order(&server);
     try expect(!node.enabled and Fixture.paint_count == 1);
     fullscreen = false;
+}
+
+test "physical Start raster tracks output scale without moving logical geometry or starting idle paint" {
+    const Probe = struct {
+        var paints: usize = 0;
+        var width: i32 = 0;
+        var height: i32 = 0;
+        var scale: f32 = 0;
+        var px: f64 = 0;
+        var py: f64 = 0;
+        var inside = false;
+        fn paint(_: ?*anyopaque, pixels: [*c]u32, w: c_int, h: c_int, density: f32) callconv(.c) bool {
+            paints += 1;
+            width = w;
+            height = h;
+            scale = density;
+            physical_pixels = @ptrCast(pixels);
+            return true;
+        }
+        fn motion(_: ?*anyopaque, x: f64, y: f64, on_output: bool, changed: [*c]bool) callconv(.c) bool {
+            px = x;
+            py = y;
+            inside = on_output;
+            changed.* = false;
+            return on_output;
+        }
+    };
+    var host = App.host;
+    host.menu_paint_physical = Probe.paint;
+    host.panel_motion = Probe.motion;
+    paint_fails = false;
+    bar_dirty = true;
+    dirty = false;
+    menu_open = true;
+    fullscreen = false;
+    other_output = false;
+    delays = .{ 60_000, 60_000 };
+    panel = .{ .width = 32, .height = 6, .menu_x = 3, .menu_y = 2, .menu_width = 17, .menu_height = 13, .work_width = 32, .work_height = 18, .menu_physical_raster = true };
+    try setupWithHost(&host);
+    defer c.rediwm_node_destroy(&server.scene.*.tree.node);
+    defer c.desktop_finish(&server);
+    defer {
+        physical_pixels = null;
+        physical_view = null;
+        menu_open = false;
+        fullscreen = false;
+        panel.menu_physical_raster = false;
+    }
+    server.heads[0].box.x = -40;
+    server.heads[0].box.y = 10;
+    // Scale-only changes can occur even if the logical menu dimensions and
+    // the retained taskbar do not change. The shell repaints only the menu.
+    bar_dirty = false;
+    const original = Box{ .x = -37, .y = 12, .width = 17, .height = 13 };
+    const initial = Probe.paints;
+    const panel_paints = calls.count(.panel_paint);
+    for ([_]i32{ 32, 40, 48 }) |pixels| {
+        server.heads[0].pixels = .{ .x = 80, .y = 0, .width = pixels, .height = @divTrunc(pixels * 3, 4) };
+        const before = Probe.paints;
+        _ = timer.?(sources[0].data);
+        try expect(Probe.paints == before + 1);
+        const menu = physical_view orelse return error.TestUnexpectedResult;
+        const buffer: *c.struct_rediwm_buffer = menu.buffer;
+        const expected = output_pixels(&server.heads[0], original);
+        try expect(Probe.width == expected.width and Probe.height == expected.height);
+        try expect(Probe.scale == @min(@as(f32, @floatFromInt(expected.width)) / 17, @as(f32, @floatFromInt(expected.height)) / 13));
+        try expect(menu.physical_raster and buffer.node.x == original.x and buffer.node.y == original.y);
+        try expect(buffer.dst_width == original.width and buffer.dst_height == original.height);
+        try expect(buffer.src_box.width == @as(f64, @floatFromInt(expected.width)) and buffer.src_box.height == @as(f64, @floatFromInt(expected.height)));
+        try expect(calls.count(.panel_paint) == panel_paints);
+        c.desktop_order(&server);
+        try expect(buffer.node.enabled);
+        try expect(c.desktop_panel_motion(&server, -35, 15, true));
+        try expect(Probe.inside and Probe.px == 5 and Probe.py == 5);
+        _ = timer.?(sources[0].data);
+        try expect(Probe.paints == before + 1 and calls.count(.panel_paint) == panel_paints and last_timer_delay == 60_000);
+    }
+    try expect(Probe.paints == initial + 3);
+    const menu = physical_view.?;
+    fullscreen = true;
+    c.desktop_order(&server);
+    try expect(!menu.buffer.*.node.enabled);
+    // No dense raster leaks into ordinary menu painting.
+    fullscreen = false;
+    panel.menu_physical_raster = false;
+    const before = Probe.paints;
+    _ = timer.?(sources[0].data);
+    try expect(Probe.paints == before and !menu.physical_raster);
+    try expect(menu.buffer.*.dst_width == 17 and menu.buffer.*.src_box.width == 17);
 }

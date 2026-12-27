@@ -201,6 +201,8 @@ struct scene_view {
   // The immediate predecessor had a successful owned GLES upload. Evidence
   // only: this does not grant ownership or authorize mutating that texture.
   bool upload_predecessor;
+  /* A compositor-owned menu image has physical pixels, not logical pixels. */
+  bool physical_raster;
   struct wl_list link;
   struct surface *surface;
   struct rediwm_buffer *buffer;
@@ -223,6 +225,7 @@ struct scene_draw {
 void cull_covered(struct server *);
 unsigned pacing_head(const struct scene_view *);
 void replace_image(struct scene_view *, pixman_image_t *);
+struct rediwm_snap shell_physical_source(struct rediwm_snap clip, int logical_width, int logical_height, int physical_width, int physical_height);
 void image_changed(void *, struct rediwm_buffer *, const pixman_region32_t *);
 struct rediwm_snap full_frame(const struct server *);
 struct rediwm_snap frame_damage(struct server *);

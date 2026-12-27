@@ -81,6 +81,10 @@ var modal: ?usize = null;
 var inside_target = true;
 var constrained = false;
 var menu = false;
+var launcher_probe = false;
+var launcher_key_allowed = false;
+var launcher_pointer_allowed = false;
+var launcher_probe_count: usize = 0;
 var panel = false;
 var locks_key = false;
 var serial_ok = true;
@@ -150,8 +154,17 @@ export fn idle_activity(_: *Seat) void {
 export fn idle_sync(_: *Seat) void {
     log(.idle_sync, .{});
 }
-export fn pointer_sync(_: *Seat) void {
+// The focused regression models the real pointer module's current lock.
+var fixture_locked = false;
+export fn pointer_holds_focus(seat: *const Seat) bool {
+    return fixture_locked and seat.active and seat.inside and seat.hover == &surfaces[0] and seat.focus == &surfaces[0] and seat.grab.target == null and seat.transfer == null;
+}
+export fn pointer_sync(seat: *Seat) void {
     log(.pointer_sync, .{});
+    if (fixture_locked and !pointer_holds_focus(seat)) {
+        fixture_locked = false;
+        seat.protocols.active = null;
+    }
 }
 export fn pointer_finish(_: *Seat) void {
     log(.pointer_finish, .{});
@@ -382,6 +395,11 @@ const Host = struct {
     }
     fn key(_: ?*anyopaque, code: u32, pressed: bool) callconv(.c) void {
         log(.host_key, .{ code, pressed });
+        if (launcher_probe and pressed) {
+            launcher_probe_count += 1;
+            launcher_key_allowed = c.desktop_launcher_action_allowed(&server, true);
+            launcher_pointer_allowed = c.desktop_launcher_action_allowed(&server, false);
+        }
     }
     fn keymap(_: ?*anyopaque, fd: c_int, size: u32) callconv(.c) void {
         log(.host_keymap, .{ fd, size });
@@ -1898,4 +1916,274 @@ test "first press leaves popup layer lock and unmanaged selection ordering alone
         c.seat_button(seat, null, 11, 11, 272, c.WL_POINTER_BUTTON_STATE_RELEASED);
         try expect(calls.count(.window_raise) == raises);
     }
+}
+
+test "locked pointer retains focus through scene occlusion until keyboard focus genuinely changes" {
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    defer {
+        fixture_locked = false;
+        under = null;
+    }
+    popup = null;
+    panel = false;
+    menu = false;
+    exclusive = null;
+    modal = null;
+    inside_target = true;
+    seat.active = true;
+    seat.inside = true;
+    seat.keymap = std.c.dup(0);
+    try expect(seat.keymap >= 0);
+    surfaces[1].owner = null;
+    seat.selected = &surfaces[0];
+    seat.focus = &surfaces[0];
+    seat.hover = &surfaces[0];
+    seat.x = c.wl_fixed_from_int(30);
+    seat.y = c.wl_fixed_from_int(40);
+    seat.sx = c.wl_fixed_from_int(10);
+    seat.sy = c.wl_fixed_from_int(20);
+    seat.protocols.active = @ptrCast(&opaque_slot);
+    fixture_locked = true;
+    under = 1;
+    // An unrelated scene change places another window beneath the stationary
+    // locked cursor. Neither pointer focus nor client-local coordinates move.
+    const serials = trace.wire.count(.serial);
+    const events = trace.wire.count(.event);
+    server.sync_focus.?(seat);
+    try expect(fixture_locked and seat.hover == &surfaces[0] and seat.focus == &surfaces[0]);
+    try expect(seat.sx == c.wl_fixed_from_int(10) and seat.sy == c.wl_fixed_from_int(20));
+    try expect(trace.wire.count(.serial) == serials and trace.wire.count(.event) == events);
+    // A genuine selection change releases the lock and repicks in this same
+    // sync; the old game must not retain a stale pointer on the next event.
+    server.pending_focus = surfaces[1].map_id;
+    server.sync_focus.?(seat);
+    try expect(!fixture_locked and seat.protocols.active == null);
+    try expect(seat.focus == &surfaces[1] and seat.hover == &surfaces[1]);
+}
+
+fn retirementPublish(_: [*c]Server) callconv(.c) bool {
+    return true;
+}
+
+test "unhinted lock retirement repicks the occluding client without synthetic motion or repeated sync" {
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    defer {
+        for (12..14) |i| if (slots[i].requests != null) trace.wl_resource_destroy(&slots[i].resource);
+        under = null;
+    }
+    server.publish = retirementPublish;
+    popup = null;
+    panel = false;
+    menu = false;
+    exclusive = null;
+    modal = null;
+    inside_target = true;
+    fixture_locked = false;
+    seat.active = true;
+    seat.inside = true;
+    seat.observed = c.WL_SEAT_CAPABILITY_POINTER;
+    seat.focus = &surfaces[0];
+    seat.hover = &surfaces[0];
+    seat.x = c.wl_fixed_from_int(30);
+    seat.y = c.wl_fixed_from_int(40);
+    seat.protocols.active = null;
+    device(0, 0);
+    device(0, 1);
+    under = 1;
+    const events = trace.wire.count(.event);
+    const serials = trace.wire.count(.serial);
+    const syncs = calls.count(.pointer_sync);
+    c.seat_pointer_lock_released(seat);
+    try expect(seat.hover == &surfaces[1] and seat.focus == &surfaces[0]);
+    // v3 leave, v9 enter + frame, no synthetic motion.
+    try expect(trace.wire.count(.event) == events + 3 and trace.wire.count(.serial) == serials + 2);
+    try expect(calls.count(.pointer_sync) == syncs + 1);
+    c.seat_pointer_lock_released(seat);
+    try expect(trace.wire.count(.event) == events + 3 and trace.wire.count(.serial) == serials + 2);
+    try expect(calls.count(.pointer_sync) == syncs + 1);
+}
+
+test "launcher snapshots stable owner roots across workspaces and only activates a live chosen identity" {
+    const t = std.testing;
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    defer {
+        popup = null;
+        exclusive = null;
+        modal = null;
+        under = null;
+        direct_touch_active = false;
+        seat.keymap = -1;
+    }
+    popup = null;
+    exclusive = null;
+    modal = null;
+    under = null;
+    panel = false;
+    menu = false;
+    direct_touch_active = false;
+    seat.active = true;
+    seat.desktop_focus = true;
+    seat.keymap = 0;
+    server.workspace_enabled = true;
+    server.workspace_id = 1;
+    server.windows_revision = 7;
+
+    const app = "org.example.App";
+    const other = "org.example.Other";
+    surfaces[0].app_id = @constCast(app);
+    surfaces[0].title = @constCast("Alpha");
+    surfaces[0].workspace_id = 1;
+    surfaces[0].minimized = true;
+    surfaces[1].owner = null;
+    surfaces[1].app_id = @constCast(app);
+    surfaces[1].title = @constCast("Beta");
+    surfaces[1].workspace_id = 2;
+    surfaces[2].lock_head = null;
+    surfaces[2].app_id = @constCast(other);
+    surfaces[2].title = @constCast("Other");
+    surfaces[2].workspace_id = 1;
+    // The synthetic fixture has otherwise window-like role metadata on
+    // its X11 popup; it must never appear as a launcher choice.
+    surfaces[5].app_id = @constCast(app);
+    seat.selected = &surfaces[2];
+
+    var revision: u64 = 0;
+    var rows: [4]c.struct_desktop_launcher_window = undefined;
+    try t.expectEqual(@as(usize, 3), c.desktop_launcher_windows(&server, null, 0, &revision));
+    try t.expectEqual(@as(u64, 7), revision);
+    try t.expectEqual(@as(usize, 3), c.desktop_launcher_windows(&server, &rows, 1, &revision));
+    try t.expectEqual(@as(usize, 3), c.desktop_launcher_windows(&server, &rows, rows.len, &revision));
+    try t.expectEqual(surfaces[0].map_id, rows[0].id);
+    try t.expectEqual(surfaces[1].map_id, rows[1].id);
+    try t.expectEqual(surfaces[2].map_id, rows[2].id);
+    try t.expectEqualStrings("Alpha", std.mem.span(rows[0].title));
+    try t.expectEqualStrings(app, std.mem.span(rows[1].app_id));
+    try expect(rows[0].minimized and rows[0].workspace == 1 and !rows[0].active);
+    try expect(rows[1].workspace == 2 and !rows[1].active and rows[2].active);
+
+    const first = rows[0].id;
+    const second = rows[1].id;
+    const different = rows[2].id;
+    // Invalid or lost authority cannot focus, restore, raise or switch.
+    const raises = calls.count(.window_raise);
+    try expect(!c.desktop_launcher_activate(&server, second, app, app.len, revision - 1, false));
+    try expect(!c.desktop_launcher_activate(&server, different, app, app.len, revision, false));
+    try expect(!c.desktop_launcher_activate(&server, surfaces[5].map_id, app, app.len, revision, false));
+    seat.grab.target = &surfaces[0];
+    try expect(!c.desktop_launcher_activate(&server, second, app, app.len, revision, false));
+    seat.grab.target = null;
+    seat.buttons = 1;
+    try expect(!c.desktop_launcher_activate(&server, second, app, app.len, revision, false));
+    seat.buttons = 0;
+    direct_touch_active = true;
+    try expect(!c.desktop_launcher_activate(&server, second, app, app.len, revision, false));
+    direct_touch_active = false;
+    popup = 4;
+    try expect(!c.desktop_launcher_activate(&server, second, app, app.len, revision, false));
+    popup = null;
+    server.layer_count = 1;
+    exclusive = 3;
+    try expect(!c.desktop_launcher_activate(&server, second, app, app.len, revision, false));
+    exclusive = null;
+    server.layer_count = 0;
+    server.locker = &server.guard;
+    try expect(!c.desktop_launcher_activate(&server, second, app, app.len, revision, false));
+    try t.expectEqual(std.math.maxInt(usize), c.desktop_launcher_windows(&server, null, 0, &revision));
+    server.locker = null;
+    seat.active = false;
+    try expect(!c.desktop_launcher_activate(&server, second, app, app.len, revision, false));
+    try t.expectEqual(std.math.maxInt(usize), c.desktop_launcher_windows(&server, null, 0, &revision));
+    seat.active = true;
+    seat.keymap = -1;
+    try t.expectEqual(std.math.maxInt(usize), c.desktop_launcher_windows(&server, null, 0, &revision));
+    try expect(!c.desktop_launcher_activate(&server, second, app, app.len, revision, false));
+    seat.keymap = 0;
+    server.capture_suspended = true;
+    try t.expectEqual(std.math.maxInt(usize), c.desktop_launcher_windows(&server, null, 0, &revision));
+    try expect(!c.desktop_launcher_activate(&server, second, app, app.len, revision, false));
+    server.capture_suspended = false;
+    server.failed = 1;
+    try t.expectEqual(std.math.maxInt(usize), c.desktop_launcher_windows(&server, null, 0, &revision));
+    try expect(!c.desktop_launcher_activate(&server, second, app, app.len, revision, false));
+    server.failed = 0;
+    seat.desktop_focus = false;
+    try expect(!c.desktop_launcher_action_allowed(&server, false));
+    seat.desktop_focus = true;
+    try expect(c.desktop_launcher_action_allowed(&server, false));
+    try expect(!c.desktop_launcher_action_allowed(&server, true));
+    const saved_shortcut = shortcut;
+    defer {
+        launcher_probe = false;
+        menu = false;
+        shortcut = saved_shortcut;
+    }
+    shortcut = c.SHORTCUT_NONE;
+    menu = true;
+    launcher_probe = true;
+    launcher_probe_count = 0;
+    const key = c.seat_keyboard_events.key.?;
+    // Actual shellKey consumes Enter before its client-held array update,
+    // but the synchronous host callback has the bounded authorization.
+    key(seat, null, 0, 7, 28, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    try expect(launcher_probe_count == 1 and launcher_key_allowed and !launcher_pointer_allowed);
+    try expect(seat.keys.size == 0 and !seat.launcher_enter_dispatch);
+    try expect(!c.desktop_launcher_action_allowed(&server, true));
+    key(seat, null, 0, 8, 28, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    key(seat, null, 0, 9, 96, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    try expect(launcher_probe_count == 2 and launcher_key_allowed and !seat.launcher_enter_dispatch);
+    key(seat, null, 0, 10, 96, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    const held: *u32 = @ptrCast(@alignCast(c.wl_array_add(&seat.keys, @sizeOf(u32)) orelse return error.OutOfMemory));
+    held.* = 30;
+    try expect(!c.desktop_launcher_action_allowed(&server, false));
+    try expect(!c.desktop_launcher_action_allowed(&server, true));
+    key(seat, null, 0, 11, 28, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    try expect(launcher_probe_count == 3 and !launcher_key_allowed and !launcher_pointer_allowed);
+    held.* = 28; // An old client-held Enter must not grant the menu a lease.
+    try expect(!c.desktop_launcher_action_allowed(&server, true));
+    key(seat, null, 0, 12, 28, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    try expect(launcher_probe_count == 4 and !launcher_key_allowed and !launcher_pointer_allowed);
+    seat.keys.size = 0;
+    launcher_probe = false;
+    menu = false;
+    // A genuinely empty eligible desktop is a successful zero, never the
+    // denial sentinel, even with the same revision.
+    surfaces[0].app_id = null;
+    surfaces[1].app_id = null;
+    surfaces[2].app_id = null;
+    try t.expectEqual(@as(usize, 0), c.desktop_launcher_windows(&server, null, 0, &revision));
+    surfaces[0].app_id = @constCast(app);
+    surfaces[1].app_id = @constCast(app);
+    surfaces[2].app_id = @constCast(other);
+    try expect(server.workspace_id == 1 and surfaces[0].minimized and seat.selected == &surfaces[2]);
+    try t.expectEqual(raises, calls.count(.window_raise));
+
+    // Choose the second window: switch to its real workspace, not to the
+    // newest or first matching app, and never use taskbar toggle/minimize.
+    try expect(c.desktop_launcher_activate(&server, second, app, app.len, revision, false));
+    try expect(server.workspace_id == 2 and seat.selected == &surfaces[1] and !surfaces[1].minimized);
+    try expect(c.desktop_launcher_activate(&server, second, app, app.len, server.windows_revision, false));
+    try expect(!surfaces[1].minimized);
+    try expect(c.desktop_launcher_activate(&server, first, app, app.len, server.windows_revision, false));
+    try expect(server.workspace_id == 1 and seat.selected == &surfaces[0] and !surfaces[0].minimized);
+
+    // A modal child is never a competing root choice; selecting its owner
+    // delegates to the normal modal authority.
+    surfaces[2].owner = &surfaces[0];
+    modal = 2;
+    server.windows_revision += 1;
+    try t.expectEqual(@as(usize, 2), c.desktop_launcher_windows(&server, &rows, rows.len, &revision));
+    try expect(c.desktop_launcher_activate(&server, first, app, app.len, revision, false));
+    try expect(seat.selected == &surfaces[2]);
+
+    // A remapped window of the same app cannot inherit an old selection.
+    surfaces[1].map_id = 99;
+    server.windows_revision += 1;
+    try expect(!c.desktop_launcher_activate(&server, second, app, app.len, server.windows_revision, false));
+    try expect(!c.desktop_launcher_activate(&server, 99, app, app.len, revision, false));
+    surfaces[1].app_id = @constCast(other);
+    try expect(!c.desktop_launcher_activate(&server, 99, app, app.len, server.windows_revision, false));
+    try expect(server.workspace_id == 1 and seat.selected == &surfaces[2]);
 }
