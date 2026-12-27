@@ -9,7 +9,7 @@ pub const seat_band_fixture = struct {
     const Surface = c.struct_surface;
     extern fn bottom_control() ?*Surface;
     const Slot = enum { bottom };
-    pub const Hit = struct { surface: *Surface, slot: Slot = .bottom };
+    pub const Hit = struct { surface: *Surface, slot: Slot = .bottom, resize_edges: u32 = 0 };
     var owner: ?*Surface = null;
 
     pub fn hit(_: *c.struct_server, _: f64, _: f64) ?Hit {

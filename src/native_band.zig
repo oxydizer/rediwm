@@ -22,25 +22,16 @@ pub const band_raster = ui.control_band_raster;
 pub const border_glow = ui.border_glow;
 const Surfaces = @import("native_resource.zig").Surfaces;
 
-// Blend a premultiplied ring/tint over a premultiplied backing. The native
-// protocol fixture and the installed desktop use identical integer rounding
-// without importing the UI module's source files into the fixture root.
-fn over(dst: u32, src: u32) u32 {
-    const inv = 255 - (src >> 24);
-    const rb = (dst & 0x00FF00FF) * inv + 0x00800080;
-    const ag = ((dst >> 8) & 0x00FF00FF) * inv + 0x00800080;
-    const rb_done = ((rb + ((rb >> 8) & 0x00FF00FF)) >> 8) & 0x00FF00FF;
-    const ag_done = (ag + ((ag >> 8) & 0x00FF00FF)) & 0xFF00FF00;
-    return src +% (rb_done | ag_done);
-}
 const Style = struct {
     outer: i32,
     band: i32,
     inner: i32,
-    colors: [3]u32,
-    hover_color: u32 = 0,
-    active_color: u32 = 0,
-    pressed_color: u32 = 0,
+    backing: u32,
+    outer_color: [4]f32,
+    inner_color: [4]f32,
+    fill: [4]f32,
+    hover_color: [4]f32 = @splat(0),
+    active_color: [4]f32 = @splat(0),
     lighting: band_ink.Lighting = .{},
     glow: border_glow.Light = .{},
     fn depth(self: Style) i32 {
@@ -54,10 +45,12 @@ fn style(s: *Surface) ?Style {
         .outer = 1,
         .band = root.fixture_width,
         .inner = 1,
-        .colors = .{ over(root.fixture_backing, root.fixture_ink[0]), over(root.fixture_backing, root.fixture_fill), over(root.fixture_backing, root.fixture_ink[2]) },
-        .hover_color = root.fixture_hover_tint,
-        .active_color = root.fixture_active_tint,
-        .pressed_color = root.fixture_hover_tint,
+        .backing = root.fixture_backing,
+        .outer_color = band_ink.straight(root.fixture_ink[0]),
+        .inner_color = band_ink.straight(root.fixture_ink[2]),
+        .fill = band_ink.straight(root.fixture_fill),
+        .hover_color = band_ink.straight(root.fixture_hover_tint),
+        .active_color = band_ink.straight(root.fixture_active_tint),
         .lighting = root.fixture_lighting,
         .glow = root.fixture_glow,
     };
@@ -65,7 +58,7 @@ fn style(s: *Surface) ?Style {
     const host = s.server.*.desktop_input orelse return null;
     const prefs = if (root.Host.from(host.*.context orelse return null).preferences) |*prefs| prefs else return null;
     const cfg = &prefs.compositor;
-    if (cfg.window_controls != .border or (!cfg.workspace_window_chrome and s.server.*.automatic_layout)) return null;
+    if (!cfg.workspace_window_chrome and s.server.*.automatic_layout) return null;
     const id: []const u8 = if (s.app_id == null) "" else std.mem.span(s.app_id);
     const rules = @import("config").window_rules.resolve(prefs.window_rules, .{
         .app_id = id,
@@ -80,17 +73,17 @@ fn style(s: *Surface) ?Style {
     // fill, not directly over the wallpaper. Keep the configured alpha:
     // a deliberately transparent window_bg must remain transparent.
     const backing = preview.pixel(theme.window_bg, 1);
-    const fill = preview.pixel(theme.window_band_fill orelse theme.window_fg, if (theme.window_band_fill == null) 0.06 else 1);
-    const hover = theme.window_band_hover orelse theme.accent;
-    const hover_strength: f32 = if (theme.window_band_hover == null) 0.4 else 1;
+    const widths = chrome.rimWidths(cfg.window_controls == .border);
     return .{
-        .outer = chrome.outerBorder(),
-        .inner = chrome.innerBorder(),
-        .band = @intFromFloat(@round(std.math.clamp(theme.window_band_width, 4, 12))),
-        .colors = .{ over(backing, preview.pixel(theme.window_border, 1)), over(backing, fill), over(backing, preview.pixel(theme.window_inner_border, 1)) },
-        .hover_color = preview.pixel(hover, hover_strength),
-        .active_color = preview.pixel(theme.accent, theme.window_band_active_alpha),
-        .pressed_color = preview.pixel(hover, hover_strength * 1.5),
+        .outer = widths.outer,
+        .inner = widths.inner,
+        .band = widths.band,
+        .backing = backing,
+        .outer_color = theme.window_border,
+        .inner_color = theme.window_inner_border,
+        .fill = theme.window_band_fill orelse band_ink.withAlpha(theme.window_fg, 0.06),
+        .hover_color = theme.window_band_hover orelse band_ink.withAlpha(theme.accent, 0.4),
+        .active_color = band_ink.withAlpha(theme.accent, std.math.clamp(theme.window_band_active_alpha, 0, 1)),
         .lighting = .{
             .rest = band_ink.reliefFor(theme.window_band_relief),
             .hover = band_ink.reliefFor(theme.window_band_hover_relief),
@@ -116,10 +109,12 @@ pub fn snapshot(s: *Surface) Rim {
         .outer = st.outer,
         .inner = st.inner,
         .band = st.band,
-        .colors = st.colors,
+        .backing = st.backing,
+        .outer_color = st.outer_color,
+        .inner_color = st.inner_color,
+        .fill = st.fill,
         .hover_color = st.hover_color,
         .active_color = st.active_color,
-        .pressed_color = st.pressed_color,
         .rest_relief = @backingInt(st.lighting.rest),
         .hover_relief = @backingInt(st.lighting.hover),
         .relief_depth = st.lighting.depth,
@@ -147,15 +142,17 @@ fn committed(s: *Surface) ?Style {
         c.window_configure(s);
     const r = s.window.ack.rim;
     if (!r.fixed or depth(r) == d) return live;
-    if (r.band == 0) return null;
+    if (depth(r) == 0) return null;
     return .{
         .outer = r.outer,
         .inner = r.inner,
         .band = r.band,
-        .colors = r.colors,
+        .backing = r.backing,
+        .outer_color = r.outer_color,
+        .inner_color = r.inner_color,
+        .fill = r.fill,
         .hover_color = r.hover_color,
         .active_color = r.active_color,
-        .pressed_color = r.pressed_color,
         .lighting = .{ .rest = @fromBackingInt(@intCast(r.rest_relief)), .hover = @fromBackingInt(@intCast(r.hover_relief)), .depth = r.relief_depth, .angle = r.light_angle, .dark = r.relief_dark, .light = r.relief_light },
         .glow = .{ .reach = r.glow_reach, .radius = r.glow_radius, .depth = r.glow_depth, .color = r.glow_color },
     };
@@ -227,6 +224,7 @@ const Frame = struct {
     sides: [4]View = @splat(.{}),
     cached: ?Style = null,
     box: Box = .{},
+    scale: f32 = 1,
     pressed: ?chrome.Slot = null,
     hovered: ?chrome.Slot = null,
     glow: ?border_glow.Probe = null,
@@ -261,76 +259,76 @@ fn destroy(raw: [*c]c.struct_rediwm_attachment) callconv(.c) void {
     alloc.destroy(@as(*Frame, @fieldParentPtr("attachment", item)));
 }
 
-fn paint(v: *View, b: Box, side: usize, st: Style, frame: Box, highlight: Highlight) bool {
-    const image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, b.width, b.height, null, 0) orelse return false;
+fn paint(v: *View, b: Box, side: usize, st: Style, frame: Box, scale: f32, highlight: Highlight) bool {
+    const width: i32 = @max(1, @as(i32, @intFromFloat(@round(@as(f32, @floatFromInt(b.width)) * scale))));
+    const height: i32 = @max(1, @as(i32, @intFromFloat(@round(@as(f32, @floatFromInt(b.height)) * scale))));
+    if (width > c.MAX_SIDE or height > c.MAX_SIDE) return false;
+    const image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, width, height, null, 0) orelse return false;
     defer _ = c.pixman_image_unref(image);
     const data = c.pixman_image_get_data(image);
     const stride: usize = @intCast(@divTrunc(c.pixman_image_get_stride(image), 4));
+    if (stride != width) return false;
     const d = st.depth();
-    const ink: band_ink.Ink = .{
-        .fill = @splat(0),
-        .active = band_ink.straight(st.active_color),
-        .hover = band_ink.straight(st.hover_color),
-        .pressed = band_ink.straight(st.pressed_color),
-        .disabled = @splat(0),
-    };
-    const bevel = st.lighting.prepare();
-    const show_segments = highlight.active != null or highlight.hovered != null or highlight.pressed != null;
-    const sculpted = bevel.mode(.{}) != .flat or bevel.mode(.{ .hovered = true }) != .flat;
-    for (0..@intCast(b.height)) |y| for (0..@intCast(b.width)) |x| {
-        const i: i32 = @intCast(x);
-        const j: i32 = @intCast(y);
-        const distance = switch (side) {
-            0 => @min(i, b.width - 1 - i, j),
-            1 => @min(i, b.width - 1 - i, b.height - 1 - j),
-            2 => i,
-            else => b.width - 1 - i,
-        };
-        const ring: usize = if (distance < st.outer) 0 else if (distance < st.outer + st.band) 1 else 2;
-        var color = st.colors[ring];
-        const fx = i + if (side == 3) frame.width - d else @as(i32, 0);
-        const fy = j + switch (side) {
-            0 => @as(i32, 0),
+    const box: chrome.Rect = .{
+        .x = if (side == 3) frame.width - d else 0,
+        .y = switch (side) {
+            0 => 0,
             1 => frame.height - d,
             else => d,
-        };
-        if (ring == 1 and (show_segments or sculpted)) {
-            if (chrome.bandSlotAt(frame.width, frame.height, d, @as(f64, @floatFromInt(fx)) + 0.5, @as(f64, @floatFromInt(fy)) + 0.5)) |slot| {
-                const state: band_ink.State = .{ .active = highlight.active == slot, .hovered = highlight.hovered == slot, .pressed = highlight.pressed == slot };
-                if (show_segments) ink.paint(&color, 1, state, false);
-                if (bevel.mode(state) != .flat) {
-                    // The native frame is still rectangular; use that actual
-                    // visible outline rather than claiming a rounded hit mask.
-                    const left = fx;
-                    const right = frame.width - 1 - fx;
-                    const top = fy;
-                    const bottom = frame.height - 1 - fy;
-                    var nx: f32 = if (left == distance) -1 else if (right == distance) 1 else 0;
-                    var ny: f32 = if (top == distance) -1 else if (bottom == distance) 1 else 0;
-                    const length = @sqrt(nx * nx + ny * ny);
-                    if (length > 0) {
-                        nx /= length;
-                        ny /= length;
-                        const midpoint = @as(f32, @floatFromInt(st.band)) / 2;
-                        const across = (@as(f32, @floatFromInt(distance - st.outer)) + 0.5 - midpoint) / midpoint;
-                        bevel.paint(&color, state, across, nx, ny, 1);
-                    }
-                }
-            }
-        }
-        if (highlight.glow) |p| {
-            const px: f32 = @as(f32, @floatFromInt(fx)) + 0.5;
-            const py: f32 = @as(f32, @floatFromInt(fy)) + 0.5;
-            const inward: f32 = @as(f32, @floatFromInt(distance)) + 0.5;
-            const coverage = st.glow.coverage(p, px, py, inward, @floatFromInt(st.outer));
-            if (coverage > 0) band_ink.blend(&color, st.glow.color, coverage);
-        }
-        data[y * stride + x] = color;
+        },
+        .w = b.width,
+        .h = b.height,
     };
+    const memo: band_raster.Memo = .{
+        .width = frame.width,
+        .height = frame.height,
+        .scale = scale,
+        .radius = 0,
+        .shape = 0,
+        .ring = st.outer + st.inner,
+        .border = d,
+        .fill = st.fill,
+        .hover_color = st.hover_color,
+        .active_color = st.active_color,
+        .rest_relief = st.lighting.rest,
+        .hover_relief = st.lighting.hover,
+        .relief_depth = st.lighting.depth,
+        .light_angle = st.lighting.angle,
+        .relief_dark = st.lighting.dark,
+        .relief_light = st.lighting.light,
+        .hover = highlight.hovered,
+        .pressed = highlight.pressed,
+        .active = highlight.active,
+        .disabled = null,
+        .disabled_color = @splat(0),
+    };
+    band_raster.paintNativeRim(data[0 .. stride * @as(usize, @intCast(height))], stride, @intCast(height), memo, box, .{
+        .backing = st.backing,
+        .outer = st.outer,
+        .inner = st.inner,
+        .outer_color = st.outer_color,
+        .inner_color = st.inner_color,
+        .light = st.glow,
+        .probe = highlight.glow,
+    });
     c.replace_image(v, image);
-    c.rediwm_buffer_set_source(v.buffer, .{ .width = @floatFromInt(b.width), .height = @floatFromInt(b.height) });
+    c.rediwm_buffer_set_source(v.buffer, .{ .width = @floatFromInt(width), .height = @floatFromInt(height) });
     c.rediwm_buffer_set_dest_size(v.buffer, b.width, b.height);
+    c.rediwm_buffer_set_filter(v.buffer, c.REDIWM_FILTER_BILINEAR);
     return true;
+}
+
+fn frameScale(server: *const c.struct_server, box: Box, previous: f32) f32 {
+    var scale: f32 = 0;
+    for (server.heads[0..server.head_count]) |head| {
+        const h = head.box;
+        if (@as(i64, box.x) + box.width <= h.x or @as(i64, h.x) + h.width <= box.x or
+            @as(i64, box.y) + box.height <= h.y or @as(i64, h.y) + h.height <= box.y) continue;
+        scale = @max(scale, @as(f32, @floatFromInt(head.mode.scale)) / c.SCALE_UNIT);
+    }
+    if (scale == 0) scale = previous;
+    // Retain logical geometry and cap pathological raster allocation.
+    return @max(1, @min(scale, @as(f32, @floatFromInt(c.MAX_SIDE)) / @as(f32, @floatFromInt(@max(box.width, box.height)))));
 }
 
 pub fn sync(s: *Surface) void {
@@ -353,7 +351,8 @@ pub fn sync(s: *Surface) void {
         if (axis < std.math.minInt(i32) + d or axis > std.math.maxInt(i32) - @max(client.width, client.height) - d) return f.hide();
     }
     const box: Box = .{ .x = client.x - d, .y = client.y - d, .width = client.width + 2 * d, .height = client.height + 2 * d };
-    const redraw = f.box.width != box.width or f.box.height != box.height or !std.meta.eql(f.cached, st);
+    const scale = frameScale(s.server, box, f.scale);
+    const redraw = f.box.width != box.width or f.box.height != box.height or scale != f.scale or !std.meta.eql(f.cached, st);
     if (f.map_id != s.map_id or redraw) {
         f.pressed = null;
         f.hovered = null;
@@ -373,7 +372,7 @@ pub fn sync(s: *Surface) void {
         }
         const state = highlights(s, f).forSide(i, box, tokens);
         if (redraw or !std.meta.eql(f.painted[i], state)) {
-            if (!paint(v, b, i, tokens, box, state)) return f.hide();
+            if (!paint(v, b, i, tokens, box, scale, state)) return f.hide();
             f.painted[i] = state;
         }
         c.rediwm_node_set_position(&v.buffer.*.node, b.x, b.y);
@@ -381,6 +380,7 @@ pub fn sync(s: *Surface) void {
     }
     f.map_id = s.map_id;
     f.box = box;
+    f.scale = scale;
     f.cached = st;
 }
 
@@ -399,7 +399,7 @@ pub fn appliedFrame(s: *Surface) ?AppliedFrame {
     return .{ .box = f.box, .depth = st.depth() };
 }
 
-pub const Hit = struct { surface: *Surface, slot: chrome.Slot };
+pub const Hit = struct { surface: *Surface, slot: chrome.Slot, resize_edges: u32 = 0 };
 pub fn hit(server: *c.struct_server, x: f64, y: f64) ?Hit {
     if ((!installed and !fixture) or server.locker != null or !c.output_contains(server, x, y)) return null;
     var link: *c.struct_wl_list = server.stack.prev;
@@ -416,7 +416,21 @@ pub fn hit(server: *c.struct_server, x: f64, y: f64) ?Hit {
         const s: *Surface = @ptrCast(@alignCast(tree.*.node.data.?));
         if (s.root != s or s.minimized or s.map_id != f.map_id or f.cached == null or !std.meta.eql(f.cached, style(s)) or !@import("native_workspace.zig").visible(s)) return null;
         const b = f.box;
-        const slot = chrome.bandSlotAt(b.width, b.height, f.cached.?.depth(), x - @as(f64, @floatFromInt(b.x)), y - @as(f64, @floatFromInt(b.y))) orelse return null;
+        const fx = x - @as(f64, @floatFromInt(b.x));
+        const fy = y - @as(f64, @floatFromInt(b.y));
+        const st = f.cached.?;
+        const slot = chrome.bandSlotAt(b.width, b.height, st.depth(), fx, fy) orelse return null;
+        if (st.band == 0) {
+            // Buttons mode has an ordinary resize rim, never a band command.
+            // The client encompasses its own CSD titlebar and controls.
+            const edges = @import("resize.zig").detectResizeEdges(fx, fy, b.width, b.height, st.depth(), st.depth(), st.depth(), false) orelse return null;
+            const flags: u32 = (if (edges.left) @as(u32, c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT) else 0) |
+                (if (edges.right) @as(u32, c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT) else 0) |
+                (if (edges.top) @as(u32, c.XDG_TOPLEVEL_RESIZE_EDGE_TOP) else 0) |
+                (if (edges.bottom) @as(u32, c.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM) else 0);
+            if (flags == 0) return null;
+            return .{ .surface = s, .slot = slot, .resize_edges = flags };
+        }
         return .{ .surface = s, .slot = slot };
     }
     return null;
@@ -485,7 +499,7 @@ pub fn refreshHighlights(server: *c.struct_server) void {
     while (it.next()) |s| {
         const f = Frame.find(s) orelse continue;
         const st = f.cached orelse continue;
-        f.hovered = if (target != null and target.?.surface == s) target.?.slot else null;
+        f.hovered = if (st.band > 0 and target != null and target.?.surface == s) target.?.slot else null;
         f.glow = glowFor(s, f, st, target);
         const state = highlights(s, f);
         for (&f.sides, 0..) |*v, i| {
@@ -493,7 +507,7 @@ pub fn refreshHighlights(server: *c.struct_server) void {
             if (std.meta.eql(f.painted[i], shown)) continue;
             const b = Box{ .width = v.item.width, .height = v.item.height };
             if (b.width <= 0 or b.height <= 0) continue;
-            if (paint(v, b, i, st, f.box, shown)) f.painted[i] = shown;
+            if (paint(v, b, i, st, f.box, f.scale, shown)) f.painted[i] = shown;
         }
     }
 }
@@ -514,7 +528,7 @@ pub fn hoverNeedsFrame(server: *c.struct_server) bool {
     while (it.next()) |s| {
         const f = Frame.find(s) orelse continue;
         const st = f.cached orelse continue;
-        const next = if (target != null and target.?.surface == s) target.?.slot else null;
+        const next = if (st.band > 0 and target != null and target.?.surface == s) target.?.slot else null;
         if (next != f.hovered or !std.meta.eql(glowFor(s, f, st, target), f.glow)) return true;
     }
     return false;
@@ -536,6 +550,7 @@ pub fn nestedHoverChanged(seat: *c.struct_seat) void {
 
 pub fn mark(s: *Surface, slot: ?chrome.Slot) void {
     if ((installed or fixture) and s.tree != null) if (Frame.find(s)) |f| {
+        if (slot != null and (f.cached == null or f.cached.?.band == 0)) return;
         if (f.pressed == slot) return;
         f.pressed = slot;
         if (installed) repaintBand(s.server);
@@ -555,7 +570,7 @@ pub fn release(s: *Surface, x: f64, y: f64, click: bool) void {
     };
     if (!click or c.window_modal(s) != s) return;
     const current = hit(s.server, x, y) orelse return;
-    if (current.surface != s or current.slot != slot) return;
+    if (current.surface != s or current.slot != slot or current.resize_edges != 0) return;
     switch (slot) {
         .center => return,
         .bottom => c.window_minimize(s),

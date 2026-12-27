@@ -156,6 +156,66 @@ pub fn paintPixels(pixels: []u32, width: usize, height: usize, memo: Memo, polyg
     }
 }
 
+/// Same ring distance as Classic's separate inner-border overlay.
+pub inline fn innerRingDistance(distance: f32, outer: f32, inner: f32, scale: f32) f32 {
+    return (@abs(distance + outer + inner / 2) - inner / 2) * scale;
+}
+
+/// Composite two ARGB32 premultiplied pixels with integer rounding.
+fn over(dst: u32, src: u32) u32 {
+    const inv = 255 - (src >> 24);
+    const rb = (dst & 0x00FF00FF) * inv + 0x00800080;
+    const ag = ((dst >> 8) & 0x00FF00FF) * inv + 0x00800080;
+    const rb_done = ((rb + ((rb >> 8) & 0x00FF00FF)) >> 8) & 0x00FF00FF;
+    const ag_done = (ag + ((ag >> 8) & 0x00FF00FF)) & 0xFF00FF00;
+    return src +% (rb_done | ag_done);
+}
+
+const glow = @import("border_glow");
+pub const RimPaint = struct {
+    backing: u32,
+    outer: i32,
+    inner: i32,
+    outer_color: [4]f32,
+    inner_color: [4]f32,
+    light: glow.Light = .{},
+    probe: ?glow.Probe = null,
+};
+
+/// Use Classic's actual band raster as a transparent overlay on native's
+/// retained rim. The four strips belong outside the CSD client, so only the
+/// rectangular outline is used. A rounded clip over the whole client
+/// requires a separate scene feature; this does not paint across it.
+pub fn paintNativeRim(pixels: []u32, width: usize, height: usize, memo: Memo, box: Rect, style: RimPaint) void {
+    if (memo.border > memo.ring) paintPixels(pixels, width, height, memo, null, box) else @memset(pixels, 0);
+    const outer: f32 = @floatFromInt(style.outer);
+    const inner: f32 = @floatFromInt(style.inner);
+    for (0..height) |dy| {
+        // Match the exact Classic panel-raster sampling grid.
+        const py = (@as(f32, @floatFromInt(dy)) + 0.5) / memo.scale + @as(f32, @floatFromInt(box.y));
+        for (0..width) |dx| {
+            const px = (@as(f32, @floatFromInt(dx)) + 0.5) / memo.scale + @as(f32, @floatFromInt(box.x));
+            const distance = sdf.sdRoundedBox(px, py, 0, 0, @floatFromInt(memo.width), @floatFromInt(memo.height), 0);
+            var pixel = style.backing;
+            // Classic shape shader: the outer ring lies on top of the fill.
+            const outer_coverage = if (outer > 0) 1 - sdf.coverage((distance + outer) * memo.scale) else 0;
+            if (outer_coverage > 0) band_ink.blend(&pixel, style.outer_color, outer_coverage);
+            if (inner > 0) {
+                const coverage = sdf.coverage(innerRingDistance(distance, outer, inner, memo.scale));
+                if (coverage > 0) band_ink.blend(&pixel, style.inner_color, coverage);
+            }
+            const out = &pixels[dy * width + dx];
+            // Classic paints the band into its own transparent buffer.
+            pixel = over(pixel, out.*);
+            if (style.probe) |probe_point| {
+                const coverage = style.light.coverage(probe_point, px, py, -distance, outer);
+                if (coverage > 0) band_ink.blend(&pixel, style.light.color, coverage);
+            }
+            out.* = pixel;
+        }
+    }
+}
+
 test "Classic band raster paints directional raised and inset edges" {
     const w = 64;
     const h = 32;
@@ -195,4 +255,87 @@ test "Classic band raster paints directional raised and inset edges" {
     memo.hover = .left;
     paintPixels(&pixels, w, h, memo, null, box);
     try std.testing.expect((pixels[(h / 2) * w + 3] & 255) > (baseline & 255));
+}
+
+test "native rectangular border uses Classic overlay and inner ring, including Buttons and 125 percent" {
+    const t = std.testing;
+    const allocator = t.allocator;
+    const style: RimPaint = .{
+        .backing = 0xff303030,
+        .outer = 1,
+        .inner = 2,
+        .outer_color = .{ 1, 0, 0, 1 },
+        .inner_color = .{ 0, 0, 1, 1 },
+    };
+    var memo: Memo = .{
+        .width = 64,
+        .height = 40,
+        .scale = 1,
+        .radius = 0,
+        .shape = 0,
+        .ring = 3,
+        .border = 11,
+        .fill = .{ 0.2, 0.8, 0.3, 0.8 },
+        .hover_color = .{ 0.8, 0.8, 0.5, 0.4 },
+        .active_color = .{ 0.4, 0.2, 0.7, 0.7 },
+        .rest_relief = .raised,
+        .hover_relief = .inset,
+        .relief_depth = 1,
+        .light_angle = 0,
+        .relief_dark = .{ 0, 0, 0, 0.6 },
+        .relief_light = .{ 1, 1, 1, 0.15 },
+        .hover = null,
+        .pressed = null,
+        .active = null,
+        .disabled = null,
+        .disabled_color = @splat(0),
+    };
+    const box: Rect = .{ .x = 0, .y = 12, .w = 11, .h = 12 };
+    for ([_]f32{ 1, 1.25 }) |scale| {
+        memo.scale = scale;
+        const width: usize = @intFromFloat(@round(@as(f32, @floatFromInt(box.w)) * scale));
+        const height: usize = @intFromFloat(@round(@as(f32, @floatFromInt(box.h)) * scale));
+        const native = try allocator.alloc(u32, width * height);
+        defer allocator.free(native);
+        const classic = try allocator.alloc(u32, width * height);
+        defer allocator.free(classic);
+        for ([_]?Slot{ null, .left }) |hover| {
+            memo.hover = hover;
+            paintPixels(classic, width, height, memo, null, box);
+            paintNativeRim(native, width, height, memo, box, style);
+            // Compare the entire band region against Classic's actual raster.
+            var compared: usize = 0;
+            for (0..height) |y| for (0..width) |x| {
+                const inward = (@as(f32, @floatFromInt(x)) + 0.5) / scale;
+                if (inward > 4 and inward < 10) {
+                    try t.expectEqual(over(style.backing, classic[y * width + x]), native[y * width + x]);
+                    compared += 1;
+                }
+            };
+            try t.expect(compared > 0);
+            // Old native painted the band immediately after outer; the
+            // Classic inner ring must be blue here before the band begins.
+            const row = height / 2 * width;
+            const inner_sample: usize = @intFromFloat(@floor(2 * scale));
+            try t.expectEqual(@as(u32, 0xff0000ff), native[row + inner_sample]);
+            try t.expectEqual(@as(u32, 0xffff0000), native[row]);
+        }
+        // Buttons keeps both ordinary rings without painting a control band.
+        memo.border = memo.ring;
+        const buttons_box: Rect = .{ .x = 0, .y = box.y, .w = memo.ring, .h = box.h };
+        const btn_width: usize = @intFromFloat(@round(@as(f32, @floatFromInt(buttons_box.w)) * scale));
+        var button_pixels: [256]u32 = undefined;
+        const sample = button_pixels[0 .. btn_width * height];
+        paintNativeRim(sample, btn_width, height, memo, buttons_box, style);
+        try t.expectEqual(@as(u32, 0xffff0000), sample[height / 2 * btn_width]);
+        try t.expectEqual(@as(u32, 0xff0000ff), sample[height / 2 * btn_width + @as(usize, @intFromFloat(@floor(2 * scale)))]);
+        memo.border = 11;
+
+        // The same radial edge falloff works at both densities.
+        var lit = style;
+        lit.light = .{ .reach = 20, .radius = 10, .depth = 3, .color = .{ 1, 1, 1, 0.75 } };
+        lit.probe = .{ .near = 1, .x = 0, .y = 18 };
+        paintNativeRim(native, width, height, memo, box, lit);
+        try t.expect((native[height / 2 * width] & 255) > (native[0] & 255));
+    }
 }

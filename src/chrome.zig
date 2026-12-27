@@ -23,14 +23,13 @@ pub var border_controls: bool = false;
 
 /// The band's width in logical px, or 0 without border controls.
 pub fn controlBand() i32 {
-    if (!border_controls) return 0;
-    return @intFromFloat(@round(std.math.clamp(theme.global.window_band_width, 4, 12)));
+    return window_chrome.controlBandWidth(border_controls);
 }
 
 /// The compositor's frame border: the ring, the inner border and the control
 /// band. App dialogs share `window_chrome.frameBorder`, which has no band.
 pub fn frameBorder() i32 {
-    return window_chrome.frameBorder() + controlBand();
+    return window_chrome.rimWidths(border_controls).depth();
 }
 pub const outerBorder = window_chrome.outerBorder;
 pub const innerBorder = window_chrome.innerBorder;
