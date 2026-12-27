@@ -926,7 +926,7 @@ if __name__ == "__main__":
                 continue
             if args.settings_only:
                 run(binary, suite, "settings-app", driver, None)
-                for scenario in ("refused-login", "refused-display", "refused-disabled", "refused-all"):
+                for scenario in ("refused-login", "refused-display", "refused-disabled", "refused-last", "refused-all"):
                     run(binary, suite, scenario, driver, None)
                 print(f"{binary}: a refused display mode ended neither the login nor the session")
                 print(f"{binary}: rediwm-settings drove displays, pointers, workspaces and live configuration")

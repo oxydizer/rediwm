@@ -256,10 +256,18 @@ test "managed takeover clears only a display known to stay off" {
     // Switched off, but the one that is on cannot be routed: nothing changes.
     connectors = &.{ .{ .possible = 4 }, .{ .enabled = false, .lit = crtc_base } };
     try expect(c.kms_discover_managed(3, &host, &paths, &inventory) == -1 and live == 0 and switched_off == null);
-    // Nor when no display is on, by the settings or by what is plugged in.
-    connectors = &.{ .{ .enabled = false, .lit = crtc_base }, .{ .enabled = false } };
-    try expect(c.kms_discover_managed(3, &host, &paths, &inventory) == -1 and live == 0 and switched_off == null);
+    // The settings leave no display on: one goes on anyway, and only the
+    // controller of the other one is switched off.
     connectors = &.{ .{ .enabled = false, .lit = crtc_base }, .{ .connected = false } };
+    try expect(c.kms_discover_managed(3, &host, &paths, &inventory) == 1 and live == 0 and switched_off == null);
+    try expect(paths[0].connector == 100 and paths[0].crtc == crtc_base and inventory.count == 1);
+    busy_fb = crtc_base + 1;
+    connectors = &.{ .{ .enabled = false, .lit = crtc_base }, .{ .enabled = false, .possible = 2, .lit = crtc_base + 1 } };
+    try expect(c.kms_discover_managed(3, &host, &paths, &inventory) == 1 and live == 0 and switched_off == crtc_base + 1);
+    try expect(paths[0].connector == 100 and paths[0].crtc == crtc_base and inventory.count == 2);
+    switched_off = null;
+    // Not one that cannot be routed, and then nothing changes.
+    connectors = &.{.{ .enabled = false, .possible = 4, .lit = crtc_base }};
     try expect(c.kms_discover_managed(3, &host, &paths, &inventory) == -1 and live == 0 and switched_off == null);
 }
 

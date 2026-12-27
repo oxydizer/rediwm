@@ -808,6 +808,7 @@ test {
     _ = @import("pointer_change.zig");
     _ = @import("native_held_keys.zig");
     _ = @import("native_kms_refusals.zig");
+    _ = @import("output/last_display.zig");
     _ = @import("snap_model.zig");
     _ = @import("native_shortcut.zig");
     _ = @import("native_desktop_properties.zig");

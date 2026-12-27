@@ -905,13 +905,14 @@ def prepare_refused(directory, env, scenario):
     env["REDIWM_TEST_REFUSED"] = str(directory / f"{scenario}.modes")
     second = [(1, 1024, 57600), (1, 640, 28800)]
     first = [(0, 1280, 72000), (0, 1280, 90000), (0, 1024, 57600), (0, 800, 36000)]
-    Refusals(env).set(*{"refused-login": first[3:], "refused-display": second, "refused-all": first + second, "refused-disabled": []}[scenario])
+    Refusals(env).set(*{"refused-login": first[3:], "refused-display": second, "refused-all": first + second, "refused-disabled": [], "refused-last": []}[scenario])
     if scenario == "refused-login":
         config = Path(env["REDIWM_CONFIG"])
         config.write_text(config.read_text() + REFUSED)
-    if scenario == "refused-disabled":
+    if scenario in ("refused-disabled", "refused-last"):
         config = Path(env["REDIWM_CONFIG"])
-        config.write_text(config.read_text() + '[[outputs]]\nname = "NATIVE-2"\nenabled = false\n')
+        off = "NATIVE-2" if scenario == "refused-disabled" else "NATIVE-1"
+        config.write_text(config.read_text() + f'[[outputs]]\nname = "{off}"\nenabled = false\n')
 
 
 def check_refused(env, binary, server, control, source, commands, monitor, launch, scenario):
@@ -989,6 +990,16 @@ def check_refused(env, binary, server, control, source, commands, monitor, launc
         assert clint.config.read_bytes() == before
         assert clint.ask({"output": {"output": "NATIVE-2", "enabled": True}}) is None
         assert mode("NATIVE-2") == (True, 1024, 768, 60000)
+    elif scenario == "refused-last":
+        # The first one is off in the settings, as beside a monitor. It goes on
+        # when the other one is unplugged, and off again when that is back.
+        for _ in range(2):
+            assert not mode()[0] and mode("NATIVE-2") == (True, 1024, 768, 60000)
+            monitor.sendall(b"1")
+            wait(lambda: len(clint.state()["outputs"]) == 1 and mode() == (True, 1280, 800, 60000), "the last display")
+            monitor.sendall(b"2")
+            wait(lambda: len(clint.state()["outputs"]) == 2 and not mode()[0], "back to the settings")
+        assert clint.config.read_bytes() == before and refused() == 0
     else:
         # The second display takes nothing: it stays off, without the picture
         # of the session before, and the first one works.

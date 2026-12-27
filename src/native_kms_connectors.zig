@@ -7,6 +7,7 @@ const Host = c.struct_desktop_host;
 const Mode = c.drmModeModeInfo;
 const Settings = c.struct_monitor_settings;
 const Refusals = @import("native_kms_refusals.zig");
+const last_display = @import("output/last_display.zig");
 const max_crtcs = @bitSizeOf(u32);
 
 const Routing = struct {
@@ -120,33 +121,47 @@ fn record(fd: c_int, inventory: ?*c.struct_kms_inventory, connector: *const c.dr
     known.count += 1;
 }
 
+const Off = enum {
+    no,
+    in_settings,
+    refused,
+    /// In: turn it on, whatever the settings say.
+    ignored,
+};
+
+fn connectorName(connector: *const c.drmModeConnector, index: usize) [48]u8 {
+    var mode = std.mem.zeroes(@TypeOf(@as(Path, undefined).mode));
+    const kind = c.drmModeGetConnectorTypeName(connector.connector_type);
+    if (kind != null and connector.connector_type_id != 0)
+        _ = c.snprintf(&mode.name, mode.name.len, "%s-%u", kind, connector.connector_type_id);
+    c.output_name(&mode, @intCast(index));
+    return mode.name;
+}
+
 // Null when nothing is shown on the connector: it is disconnected, or `off`,
 // which is a connected display that is switched off in the settings or refused
 // all its modes.
-fn describe(fd: c_int, connector: *const c.drmModeConnector, index: usize, host: *const Host, primary: *bool, off: *bool, inventory: ?*c.struct_kms_inventory) Error!?Path {
+fn describe(fd: c_int, connector: *const c.drmModeConnector, index: usize, host: *const Host, primary: *bool, off: *Off, inventory: ?*c.struct_kms_inventory) Error!?Path {
     if (connector.connection != c.DRM_MODE_CONNECTED) {
         if (refusalsOf(inventory)) |list| list.forget(connector.connector_id);
         return null;
     }
     var path: Path = .{ .connector = connector.connector_id };
     const mode = &path.mode;
+    mode.name = connectorName(connector, index);
     mode.identity = connector.connector_id;
     mode.physical_width = @intCast(connector.mmWidth);
     mode.physical_height = @intCast(connector.mmHeight);
-    const kind = c.drmModeGetConnectorTypeName(connector.connector_type);
-    if (kind != null and connector.connector_type_id != 0)
-        _ = c.snprintf(&mode.name, mode.name.len, "%s-%u", kind, connector.connector_type_id);
-    c.output_name(mode, @intCast(index));
-    record(fd, inventory, connector, &mode.name);
+    if (off.* != .ignored) record(fd, inventory, connector, &mode.name);
     var settings: Settings = undefined;
     host.monitor_settings.?(host.context, &mode.name, &settings);
-    if (!settings.enabled) {
-        off.* = true;
+    if (!settings.enabled and off.* != .ignored) {
+        off.* = .in_settings;
         return null;
     }
     const refused = if (refusalsOf(inventory)) |list| list.find(connector.connector_id, &settings) else null;
     if (refused) |known| if (known.off) {
-        off.* = true;
+        off.* = .refused;
         return null;
     };
     mode.transform = settings.transform;
@@ -200,16 +215,22 @@ fn discover(fd: c_int, policy: DiscoveryPolicy, host: *const Host, paths: *[c.MA
     var possible: [c.MAX_HEADS]u32 = @splat(0);
     var count: usize = 0;
     var primary: ?usize = null;
+    var spare: [c.MAX_HEADS]struct { index: usize, name: [48]u8 } = undefined;
+    var spare_count: usize = 0;
     for (connector_ids, 0..) |id, i| {
         const connector: *c.drmModeConnector = c.drmModeGetConnector(fd, id) orelse return error.Unavailable;
         defer c.drmModeFreeConnector(connector);
         var first = false;
-        var off = false;
+        var off: Off = .no;
         const described = try describe(fd, connector, i, host, &first, &off, inventory);
         if (policy == .managed_takeover) {
             if (drivenBy(fd, connector, crtcs)) |lit| {
-                if (off) for_off |= lit else for_others |= lit;
+                if (off != .no) for_off |= lit else for_others |= lit;
             } else for_others = available;
+        }
+        if (off == .in_settings and spare_count < spare.len) {
+            spare[spare_count] = .{ .index = i, .name = connectorName(connector, i) };
+            spare_count += 1;
         }
         const path = described orelse continue;
         if (count == c.MAX_HEADS) return error.Unavailable;
@@ -217,6 +238,25 @@ fn discover(fd: c_int, policy: DiscoveryPolicy, host: *const Host, paths: *[c.MA
         paths[count] = path;
         possible[count] = c.drmModeConnectorGetPossibleCrtcs(fd, connector) & available;
         count += 1;
+    }
+    // The settings leave no picture at all.
+    if (count == 0) {
+        var displays: [c.MAX_HEADS]last_display.Display = undefined;
+        for (displays[0..spare_count], spare[0..spare_count]) |*display, *known| display.* = .{ .name = std.mem.sliceTo(&known.name, 0), .on = false };
+        if (last_display.choose(displays[0..spare_count], false)) |chosen| {
+            const i = spare[chosen].index;
+            const connector: *c.drmModeConnector = c.drmModeGetConnector(fd, connector_ids[i]) orelse return error.Unavailable;
+            defer c.drmModeFreeConnector(connector);
+            var off: Off = .ignored;
+            var first = false;
+            if (try describe(fd, connector, i, host, &first, &off, inventory)) |path| {
+                paths[0] = path;
+                possible[0] = c.drmModeConnectorGetPossibleCrtcs(fd, connector) & available;
+                count = 1;
+                // Lit for this one, so it is no longer in the way.
+                if (policy == .managed_takeover) for_others |= drivenBy(fd, connector, crtcs) orelse available;
+            }
+        }
     }
     // The greeter or another session can light a display that stays off here.
     // That one is known, so it does not stand in the way of the others. Without
