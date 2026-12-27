@@ -16,6 +16,16 @@ pub fn query(context: *anyopaque, a: A, request: p.Request) !p.Response {
     const host = Host.from(context);
     const self = Desktop{ .host = host, .scene = @ptrCast(@alignCast(host.server)) };
     if (self.scene.locker != null) return error.SessionLocked;
+    if (request == .get_shell_state) {
+        if (self.scene.head_count == 0) return .{ .err = "NoOutput" };
+        const primary_name = headName(self.scene, 0).?;
+        const selected = if (request.get_shell_state.output) |name| blk: {
+            if (!outputExists(host, name)) return .{ .err = try std.fmt.allocPrint(a, "UnknownOutput: {s}", .{name}) };
+            break :blk std.mem.eql(u8, name, primary_name);
+        } else true;
+        const primary_head = self.scene.heads[0].box;
+        return .{ .ok = .{ .shell_state = try @import("native_shell_state.zig").detail(&host.bar, .{ .name = primary_name, .x = primary_head.x, .y = primary_head.y }, selected, a) } };
+    }
     if (request == .get_state) {
         const ipc = host.ipc orelse return error.Unsupported;
         const rows = try self.windows(a);
@@ -33,7 +43,7 @@ pub fn query(context: *anyopaque, a: A, request: p.Request) !p.Response {
                     .workspaces = try self.workspaces(a),
                     // Clint has fixed stacking views and no pannable camera.
                     .camera = .{ .x = 0, .y = 0, .max_x = 0, .max_y = 0 },
-                    .shell = shell(host),
+                    .shell = self.shellSnapshot(),
                 },
             },
         };
@@ -150,26 +160,11 @@ pub fn workspaces(self: Desktop, a: A) ![]const p.WorkspaceData {
     return result[0..n];
 }
 
-fn panel(box: @import("taskbar/native.zig").Box) p.PanelStateData {
-    return .{ .state = "open", .box = .{ .x = box.x, .y = box.y, .width = box.width, .height = box.height } };
+fn shellSnapshot(self: Desktop) p.ShellStateData {
+    if (self.scene.head_count == 0) return .{};
+    const head = self.scene.heads[0].box;
+    return @import("native_shell_state.zig").summary(&self.host.bar, .{ .name = headName(self.scene, 0).?, .x = head.x, .y = head.y }, true);
 }
-
-fn shell(host: *Host) p.ShellStateData {
-    const bar = &host.bar;
-    var result: p.ShellStateData = .{ .taskbar_count = @intFromBool(bar.box.width > 0 and bar.box.height > 0) };
-    if (bar.power_menu.open) result.power_menu = panel(bar.power_menu.box);
-    if (bar.start.open) {
-        const model = &bar.start.model;
-        var start = panel(bar.start.box);
-        start.category = @tagName(model.category);
-        start.selected_index = @intCast(model.selected_index);
-        start.result_count = model.results.len;
-        // Do not export text typed into the launcher.
-        result.start_menu = start;
-    }
-    return result;
-}
-
 test "native read IPC scene snapshots follow head removal and fractional scale" {
     const t = std.testing;
     var arena = std.heap.ArenaAllocator.init(t.allocator);
@@ -193,7 +188,14 @@ test "native read IPC scene snapshots follow head removal and fractional scale" 
     try t.expectEqualStrings("TEST", items[0].name);
     try t.expect(items[0].is_focused and items[0].x == -1200 and items[0].scale == 1.25);
     try t.expect(items[0].buffer_width == 1500 and items[0].logical_width == 1200);
+    host.bar.visible = true;
+    host.bar.box = .{ .x = 10, .y = 680, .width = 800, .height = 40 };
+    const detail = (try query(host, a, .{ .get_shell_state = .{} })).ok.shell_state;
+    try t.expect(detail.taskbars.len == 1 and detail.taskbars[0].box.x == -1190);
+    try t.expectEqualStrings("TEST", detail.taskbars[0].output);
+    try t.expectEqualStrings("UnknownOutput: missing", (try query(host, a, .{ .get_shell_state = .{ .output = "missing" } })).err);
     scene.head_count = 0;
+    try t.expectEqualStrings("NoOutput", (try query(host, a, .{ .get_shell_state = .{} })).err);
     try t.expect((try query(host, a, .outputs)).ok.outputs.len == 0);
     try t.expect((try query(host, a, .focused_window)).ok.focused_window == null);
     const slots = (try query(host, a, .workspaces)).ok.workspaces;
@@ -334,4 +336,5 @@ pub fn framePresented(context: ?*anyopaque, ticket: u64, head: c_uint) callconv(
 
 test {
     _ = @import("native_frame_receipt.zig");
+    _ = @import("native_shell_state.zig");
 }

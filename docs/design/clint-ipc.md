@@ -142,3 +142,25 @@ discard/timeout. The actual nested model test proves that parent ticks
 and discarded or replaced submissions cannot complete an observer; the
 existing disabled-observer replay retains its original hash. Physical
 KMS and real nested Wayland-socket tests remain separate qualification.
+
+## Native shell details
+
+`get_shell_state` reads Clint's existing taskbar geometry; no layout or
+paint is requested. The returned rectangles use global logical coordinates
+(the primary output origin plus the painted bar and control positions).
+An empty or hidden bar has no taskbar entry; an overflowed or hidden chip
+has no entry. A configured status item can have a null box when there is no
+live control; an unimplemented desktop-mode control is not advertised.
+
+Clint currently owns one bar on head zero. Selecting a secondary output
+still returns the primary taskbar but no primary-only Start, Power, or
+embedded Settings panel, as Classic's output filter does. An unknown
+output reports the named error. The regular external Settings application
+is a normal window, not the legacy embedded control-center panel. The
+Start search string remains private. No absent polkit panel, urgency state,
+or desktop-mode feature is fabricated. Aggregate get_state shares the
+panel summary without allocating the chip and tray lists.
+
+The focused fixture checks a negative output origin, global start and
+chip rectangles, the live clock status item, an omitted overflow chip,
+selection of another output, settled state, and hidden-bar handling.
