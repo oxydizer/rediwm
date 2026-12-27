@@ -1,6 +1,7 @@
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
+#include <stddef.h>
 #include "../scene_graph.h"
 
 struct surface;
@@ -23,6 +24,9 @@ struct layer_state {
 struct layer {
   struct wl_resource *role;
   struct output_head *head;
+  // Client-supplied namespace owned for the lifetime of this layer role.
+  char *namespace_name;
+  size_t namespace_len;
   struct layer_state current, pending;
   uint32_t initial_level;
   struct rediwm_snap configured;
