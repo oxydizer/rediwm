@@ -24,6 +24,10 @@ other setups, including direct starts without a verified login session. On Arch
 and CachyOS, install the fallback with `sudo pacman -S --needed brightnessctl`.
 It also supplies brightness controls for older releases such as v0.4.1.
 
+Bluetooth settings need BlueZ, which is also optional. On Arch Linux and CachyOS:
+`sudo pacman -S --needed bluez`, then `sudo systemctl enable --now bluetooth`.
+Settings → Bluetooth follows the service when it starts or stops.
+
 Optional: `foot`, `xdg-open`, `git` (for Files repo
 status), `paplay` (event sounds). For screen sharing you want
 `xdg-desktop-portal`, `xdg-desktop-portal-wlr` and `xdg-desktop-portal-gtk`;

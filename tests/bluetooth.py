@@ -204,7 +204,7 @@ def run(scale):
                 assert find('bluetooth_scan')['visible'] and not find('bluetooth_scan')['clipped']
                 capture('bluetooth-narrow')
                 ipc.action('set_window_size',{'id':window['id'],'width':1120,'height':580});ui.wait_settled('control_center')
-                fake.terminate();fake.wait(timeout=5);wait_label('Bluetooth service is unavailable')
+                fake.terminate();fake.wait(timeout=5);wait_label('The Bluetooth service is not running')
                 fake=start_fake();wait_label('WH-1000XM5')
                 choose('WH-1000XM5');capture('bluetooth-restarted')
                 click('bluetooth_scan');wait_for(lambda:state()['scanning'],'discovery restarted')

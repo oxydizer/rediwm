@@ -47,6 +47,8 @@ pub const Manager = struct {
     fetching: bool = false,
     again: bool = false,
     available: bool = false,
+    /// The system bus says that nobody provides BlueZ. It can still come.
+    missing: bool = false,
     adapters: [16]Adapter = @splat(.{}),
     adapter_count: usize = 0,
     devices: [256]Device = @splat(.{}),
@@ -109,6 +111,7 @@ pub const Manager = struct {
         manager.scan_path = .{};
         manager.owner = .{};
         manager.available = false;
+        manager.missing = false;
         manager.agent_ready = false;
         manager.adapter_count = 0;
         manager.count = 0;
@@ -142,7 +145,11 @@ pub const Manager = struct {
     fn gotOwner(owner: ?*anyopaque, _: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
         const manager: *Manager = @ptrCast(@alignCast(owner.?));
         var msg = result catch return;
-        if (manager.closing or manager.owner.len != 0 or msg.kind != .method_return) return;
+        if (manager.closing or manager.owner.len != 0) return;
+        if (msg.kind != .method_return) {
+            manager.missing = eq(u8, msg.headers.error_name orelse "", "org.freedesktop.DBus.Error.NameHasNoOwner");
+            return manager.notify();
+        }
         manager.owner.set(msg.body.string() catch return);
         manager.serviceReady();
     }
@@ -154,7 +161,9 @@ pub const Manager = struct {
         const next = try body.string();
         manager.reset();
         manager.owner.set(next);
-        if (next.len > 0) manager.serviceReady();
+        if (next.len > 0) return manager.serviceReady();
+        manager.missing = true;
+        manager.notify();
     }
     fn serviceReady(manager: *Manager) void {
         manager.fetch();
