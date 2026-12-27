@@ -804,6 +804,7 @@ pub const Observer = struct {
     // Optional because window waits need no presentation-capable backend.
     frame_layout: ?*const fn (*anyopaque) anyerror!u64 = null,
     output_exists: ?*const fn (*anyopaque, []const u8) bool = null,
+    widget_wait: ?*const fn (*anyopaque, protocol.WaitCondition) anyerror!bool = null,
 };
 
 pub fn windowsChanged(self: *Server) void {
@@ -886,6 +887,7 @@ const Wait = struct {
     layout: ?u64 = null,
     after_ticket: u64 = 0,
     frame_reply: bool = false,
+    widget_layout: ?u64 = null,
 
     fn success(condition: protocol.WaitCondition, elapsed: u64) protocol.Response {
         return .{ .ok = .{ .wait_for = .{ .condition = @tagName(condition), .elapsed_ms = elapsed } } };
@@ -905,10 +907,22 @@ const Wait = struct {
         if (client.sandbox != null) return error.PermissionDenied;
         const epoch = try observer.epoch(server.port.context);
         var condition = params.condition;
+        var widget_layout: ?u64 = null;
         const layout: ?u64 = switch (condition) {
             .window_mapped, .window_closed, .window_focused, .window_geometry_settled => null,
             .control_center_opened, .control_center_closed => if (server.port.test_settings_panel != null) null else return error.Unsupported,
             .catalog_published, .menu_opened, .menu_closed => if (server.port.test_motion != null) null else return error.Unsupported,
+            .widget_present, .widget_absent, .widget_state, .panel_settled => blk: {
+                if (server.port.test_motion == null or observer.widget_wait == null) return error.Unsupported;
+                // One outstanding retained-tree predicate per connection.
+                // Consume only the normal wait deadline, no polling timer.
+                for (client.waits) |pending| if (pending) |existing| {
+                    if (existing.widget_layout != null) return error.Busy;
+                };
+                const generation = observer.frame_layout orelse return error.Unsupported;
+                widget_layout = try generation(server.port.context);
+                break :blk null;
+            },
             .wallpaper_presented => blk: {
                 const generation = observer.frame_layout orelse return error.Unsupported;
                 _ = try generation(server.port.context);
@@ -923,7 +937,15 @@ const Wait = struct {
             else => return error.Unsupported,
         };
         const start = nowMs();
-        if (layout == null and observer.matches(server.port.context, condition)) {
+        const ready = if (widget_layout != null)
+            try observer.widget_wait.?(server.port.context, condition)
+        else
+            layout == null and observer.matches(server.port.context, condition);
+        if (ready) {
+            if (widget_layout) |scope| {
+                if (!client.validReply() or client.revoked) return error.Closed;
+                client.wait_layout = scope;
+            }
             if (condition == .wallpaper_presented) {
                 if (!client.validReply() or client.revoked) return error.Closed;
                 client.wait_layout = try observer.frame_layout.?(server.port.context);
@@ -944,6 +966,17 @@ const Wait = struct {
             if (args.app_id) |app| args.app_id = try alloc.dupe(u8, app);
             if (args.title) |title| args.title = try alloc.dupe(u8, title);
         }
+        switch (condition) {
+            .widget_present => |*args| args.path = try alloc.dupe(u8, args.path),
+            .widget_absent => |*args| args.path = try alloc.dupe(u8, args.path),
+            .widget_state => |*args| {
+                args.path = try alloc.dupe(u8, args.path);
+                args.field = try alloc.dupe(u8, args.field);
+                if (args.equals == .string) args.equals.string = try alloc.dupe(u8, args.equals.string);
+            },
+            .panel_settled => |*args| args.panel = try alloc.dupe(u8, args.panel),
+            else => {},
+        }
         if (condition == .output_frame) {
             if (condition.output_frame.output) |name| condition.output_frame.output = try alloc.dupe(u8, name);
         }
@@ -953,7 +986,7 @@ const Wait = struct {
         errdefer timer.remove();
         const deadline = start + @as(i64, @intCast(params.timeout_ms));
         try timer.timerUpdate(@intCast(@max(1, deadline - nowMs())));
-        wait.* = .{ .client = client, .slot = slot, .epoch = epoch, .start = start, .deadline = deadline, .condition = condition, .id = owned, .arena = arena, .timer = timer, .layout = layout, .after_ticket = if (layout != null) server.frame_ticket else 0, .frame_reply = frame_reply };
+        wait.* = .{ .client = client, .slot = slot, .epoch = epoch, .start = start, .deadline = deadline, .condition = condition, .id = owned, .arena = arena, .timer = timer, .layout = layout, .after_ticket = if (layout != null) server.frame_ticket else 0, .frame_reply = frame_reply, .widget_layout = widget_layout };
         client.waits[slot] = wait;
         server.pending += 1;
         if (layout != null) server.frame_pending += 1;
@@ -965,7 +998,8 @@ const Wait = struct {
         if (port.locked(port.context)) return error.SessionLocked;
         const observer = port.observer orelse return error.Unsupported;
         if (try observer.epoch(port.context) != self.epoch) return error.Unavailable;
-        if (self.layout) |layout| {
+        const layout_scope = if (self.layout != null) self.layout else self.widget_layout;
+        if (layout_scope) |layout| {
             const generation = observer.frame_layout orelse return error.Unsupported;
             if (try generation(port.context) != layout) return error.Unavailable;
         }
@@ -1001,10 +1035,17 @@ const Wait = struct {
         if (self.failure) |err| return self.finish(.{ .err = @errorName(err) });
         self.authorized() catch |err| return self.finish(.{ .err = @errorName(err) });
         const port = &self.client.server.port;
-        const matched = self.layout == null and port.observer.?.matches(port.context, self.condition);
+        const matched = if (self.widget_layout != null)
+            (port.observer.?.widget_wait orelse return self.finish(.{ .err = "Unsupported" }))(port.context, self.condition) catch |err| return self.finish(.{ .err = @errorName(err) })
+        else
+            self.layout == null and port.observer.?.matches(port.context, self.condition);
         const now = nowMs();
         if (now >= self.deadline) return self.timeout();
         if (matched) {
+            if (self.widget_layout) |scope| {
+                if (!self.client.validReply() or self.client.revoked) return error.Closed;
+                self.client.wait_layout = scope;
+            }
             if (self.condition == .wallpaper_presented) {
                 if (!self.client.validReply() or self.client.revoked) return error.Closed;
                 self.client.wait_layout = try port.observer.?.frame_layout.?(port.context);
@@ -2020,4 +2061,99 @@ test "native read IPC audio state uses shared reply and fences queued metadata" 
     try t.expectError(error.SessionLocked, client.answer(arena.allocator(), null, request));
     try t.expectError(error.Closed, client.flush());
     try t.expectEqual(@as(usize, 2), fixture.calls);
+}
+
+
+// No client tree or actual renderer: this fixture verifies the live IPC
+// wait storage, event-loop readiness and layout/owner fences. The real
+// retained query and comparator have independent tests.
+test "private widget wait owns its request and does not fake readiness" {
+    const t = std.testing;
+    const Fixture = struct {
+        ready: bool = false,
+        layout: u64 = 1,
+        ended: bool = false,
+        fn from(raw: *anyopaque) *@This() {
+            return @ptrCast(@alignCast(raw));
+        }
+        fn lock(_: *anyopaque) bool {
+            return false;
+        }
+        fn epoch(_: *anyopaque) !u64 {
+            return 3;
+        }
+        fn generation(raw: *anyopaque) !u64 {
+            return from(raw).layout;
+        }
+        fn matches(_: *anyopaque, _: protocol.WaitCondition) bool {
+            return false;
+        }
+        fn motion(_: *anyopaque, _: u64, _: std.mem.Allocator, _: protocol.Action) !protocol.Response {
+            return error.Unsupported;
+        }
+        fn widget(raw: *anyopaque, condition: protocol.WaitCondition) !bool {
+            if (condition != .widget_state) return error.Unsupported;
+            const args = condition.widget_state;
+            if (!std.mem.eql(u8, args.path, "start_menu/item")) return error.Unsupported;
+            try t.expectEqualStrings("label", args.field);
+            try t.expectEqualStrings("ready", args.equals.string);
+            return from(raw).ready;
+        }
+        fn gone(raw: *anyopaque, _: u64) void {
+            from(raw).ended = true;
+        }
+    };
+    var fixture: Fixture = .{};
+    const loop = try wl.EventLoop.create();
+    defer loop.destroy();
+    var server: Server = undefined;
+    server.loop = loop;
+    server.clients = .empty;
+    defer server.clients.deinit(a);
+    server.pending = 0;
+    server.frame_pending = 0;
+    server.wait_note = null;
+    server.port.context = &fixture;
+    server.port.locked = Fixture.lock;
+    server.port.gone = Fixture.gone;
+    server.port.test_motion = null;
+    server.port.test_capture_close = null;
+    server.port.test_button_close = null;
+    server.port.test_key_close = null;
+    server.port.observer = .{ .epoch = Fixture.epoch, .frame_layout = Fixture.generation, .matches = Fixture.matches, .widget_wait = Fixture.widget };
+    var pipes: [2]c_int = undefined;
+    try t.expect(std.c.pipe2(&pipes, .{ .CLOEXEC = true, .NONBLOCK = true }) == 0);
+    defer socket.closeFd(pipes[1]);
+    const client = try a.create(Client);
+    client.* = .{ .server = &server, .id = 7, .fd = pipes[0], .sandbox = null, .source = undefined };
+    client.source = try loop.addFd(*Client, client.fd, .{ .readable = true }, Client.ready, client);
+    try server.clients.append(a, client);
+    defer if (!fixture.ended) client.destroy();
+
+    var path = "start_menu/item".*;
+    var field = "label".*;
+    var equals = "ready".*;
+    const params: protocol.WaitForParams = .{ .condition = .{ .widget_state = .{ .path = &path, .field = &field, .equals = .{ .string = &equals } } } };
+    try t.expectError(error.Unsupported, Wait.begin(client, null, params));
+    server.port.test_motion = Fixture.motion;
+    client.sandbox = .{};
+    try t.expectError(error.PermissionDenied, Wait.begin(client, null, params));
+    client.sandbox = null;
+    try t.expectError(error.Unsupported, Wait.begin(client, null, .{ .condition = .{ .widget_present = .{ .path = "window/5" } } }));
+    try t.expect(try Wait.begin(client, .{ .integer = 9 }, params) == null);
+    try t.expectError(error.Busy, Wait.begin(client, null, params));
+    @memset(&path, 'x');
+    @memset(&field, 'x');
+    @memset(&equals, 'x');
+    server.windowsChanged();
+    try loop.dispatch(0);
+    try t.expect(server.pending == 1 and client.output.items.len == 0);
+    fixture.ready = true;
+    server.windowsChanged();
+    try loop.dispatch(0);
+    try t.expect(server.pending == 0);
+    try t.expect(std.mem.indexOf(u8, client.output.items, "widget_state") != null);
+    // A changed output layout revokes even an already queued response.
+    fixture.layout += 1;
+    try t.expect(!client.validReply());
 }

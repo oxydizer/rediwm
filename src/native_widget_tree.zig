@@ -145,20 +145,36 @@ fn taskbar(bar: *const Bar, bounds: c.struct_rediwm_snap, nodes: *Nodes, a: A) !
     }
 }
 
-pub fn query(scene: *c.struct_server, bar: *Bar, a: A, panel: []const u8) !p.Response {
+const Ready = union(enum) {
+    taskbar: c.struct_rediwm_snap,
+    menu: struct { view: Retained, bounds: c.struct_rediwm_snap },
+};
+
+fn ready(scene: *c.struct_server, bar: *Bar, panel: []const u8) !Ready {
     if (scene.locker != null) return error.SessionLocked;
     if (scene.head_count == 0) return error.NoOutput;
-    var nodes: Nodes = .empty;
     if (std.mem.eql(u8, panel, "taskbar")) {
         if (!bar.visible) return error.PanelNotOpen;
         if (bar.dirty) return error.Busy;
-        const bounds = applied(scene, bar.box, c.DESKTOP_HIT_PANEL) orelse return error.Busy;
-        try taskbar(bar, bounds, &nodes, a);
-    } else {
-        const view = try resolve(bar, panel);
-        if (bar.dirty or !bar.menuVisible()) return error.Busy;
-        const bounds = applied(scene, view.box, c.DESKTOP_HIT_MENU) orelse return error.Busy;
-        try walk(view, bounds, &nodes, a, panel);
+        return .{ .taskbar = applied(scene, bar.box, c.DESKTOP_HIT_PANEL) orelse return error.Busy };
+    }
+    const view = try resolve(bar, panel);
+    if (bar.dirty or !bar.menuVisible()) return error.Busy;
+    const bounds = applied(scene, view.box, c.DESKTOP_HIT_MENU) orelse return error.Busy;
+    return .{ .menu = .{ .view = view, .bounds = bounds } };
+}
+
+/// Same paint/revision/scene validity as the actual retained query, but no
+/// widget enumeration or text measurement for a panel-settled predicate.
+pub fn settled(scene: *c.struct_server, bar: *Bar, panel: []const u8) !void {
+    _ = try ready(scene, bar, panel);
+}
+
+pub fn query(scene: *c.struct_server, bar: *Bar, a: A, panel: []const u8) !p.Response {
+    var nodes: Nodes = .empty;
+    switch (try ready(scene, bar, panel)) {
+        .taskbar => |bounds| try taskbar(bar, bounds, &nodes, a),
+        .menu => |menu| try walk(menu.view, menu.bounds, &nodes, a, panel),
     }
     return .{ .ok = .{ .widget_tree = .{ .panel = panel, .widgets = nodes.items } } };
 }

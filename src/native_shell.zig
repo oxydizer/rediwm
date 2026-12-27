@@ -181,7 +181,7 @@ const Shell = struct {
         }
         // Only the existing private wait observer sees real menu paint/retire.
         // This queues observation work, not another paint or frame.
-        if (menu_dirty) @import("native_state_note.zig").windows(server);
+        if (panel_dirty or menu_dirty) @import("native_state_note.zig").windows(server);
         return dirty or panel_dirty or menu_dirty or osd_dirty or tooltip_dirty;
     }
 
@@ -289,7 +289,9 @@ const Shell = struct {
         const covered = self.panelCovered();
         const visible = self.panel_visible and self.server.locker == null and !covered;
         self.host.panel_visibility.?(self.host.context, visible);
+        const previous_panel = nodeOf(&self.panel).enabled;
         show(nodeOf(&self.panel), visible);
+        if (previous_panel != nodeOf(&self.panel).enabled) @import("native_state_note.zig").windows(self.server);
         self.orderScrim(visible);
         const menu_visible = if (self.host.menu_visible) |present| present(self.host.context) else self.host.menu_open.?(self.host.context);
         const previous_menu = nodeOf(&self.menu).enabled;
@@ -331,6 +333,12 @@ const Shell = struct {
 
 /// Inspection only: a model open flag without a live enabled menu node
 /// cannot satisfy a menu wait. No presentation or repaint is requested.
+pub fn panelViewVisible(server: *const Server) bool {
+    const shell = of(server) orelse return false;
+    if (shell.panel.buffer == null or server.locker != null) return false;
+    return nodeOf(&shell.panel).enabled;
+}
+
 pub fn menuViewVisible(server: *const Server) bool {
     const shell = of(server) orelse return false;
     if (shell.menu.buffer == null or shell.menu_retired or server.locker != null) return false;
