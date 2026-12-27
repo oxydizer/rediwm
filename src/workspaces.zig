@@ -661,14 +661,9 @@ fn fit(top: *Top, output: *Output) void {
 }
 
 pub fn classicWindowReachable(top: *const Top, output: *Output) bool {
-    const usable = output.usableBox();
-    // Leave a grab area available even on windows that straddle two outputs.
-    const x: i64 = top.x;
-    const y: i64 = top.y;
-    const strip = @min(top.chrome_height, @max(top.titlebarHeight(), 24));
-    const overlap_x = @min(x + top.chrome_width, @as(i64, usable.x) + usable.width) - @max(x, usable.x);
-    const overlap_y = @min(y + strip, @as(i64, usable.y) + usable.height) - @max(y, usable.y);
-    return overlap_x >= @min(32, top.chrome_width) and overlap_y >= @min(12, strip);
+    return @import("window_placement_geometry.zig").reachable(.{
+        .x = top.x, .y = top.y, .width = top.chrome_width, .height = top.chrome_height,
+    }, top.titlebarHeight(), output.usableBox());
 }
 
 pub fn keepClassicWindowVisible(top: *Top) void {

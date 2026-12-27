@@ -858,3 +858,49 @@ test "trusted shell activation tokens require active unlocked desktop focus" {
     server.locker = @ptrCast(@alignCast(&server));
     try expect(!c.desktop_activation_token(&server, &name, name.len) and seat.activation.next == 1);
 }
+
+test "private floating placement shares output offsets and preserves owner transients" {
+    const t = std.testing;
+    var server: c.struct_server = .{ .head_count = 2 };
+    server.heads[0].index = 0;
+    server.heads[0].box = .{ .x = -800, .width = 800, .height = 600 };
+    server.heads[0].usable = server.heads[0].box;
+    server.heads[1].index = 1;
+    server.heads[1].box = .{ .x = 0, .y = -100, .width = 600, .height = 500 };
+    server.heads[1].usable = server.heads[1].box;
+    c.wl_list_init(&server.surfaces);
+    const scene = c.rediwm_scene_create(null, null);
+    defer c.rediwm_scene_destroy(scene);
+    var buffer: c.struct_rediwm_buffer = .{ .image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 1, 1, null, 0).? };
+    defer _ = c.pixman_image_unref(buffer.image);
+    var wins: [2]c.struct_surface = @splat(.{});
+    for (&wins, 0..) |*win, i| {
+        win.server = &server;
+        win.root = win;
+        win.top = entries[i + 1].handle();
+        win.base = win.top;
+        win.map_id = i + 1;
+        win.tree = c.rediwm_tree_create(&scene.*.tree);
+        win.visual.buffer = &buffer;
+        win.window.geometry = .{ .width = 100, .height = 80 };
+        c.wl_list_insert(server.surfaces.prev, &win.link);
+    }
+    wins[1].owner = &wins[0];
+    c.rediwm_node_set_position(&wins[0].tree.*.node, -700, 20);
+    c.rediwm_node_set_position(&wins[1].tree.*.node, -680, 30);
+    try t.expectEqual(@as(c_int, 0), c.window_test_move(&wins[0], 0, 0, 1));
+    try expect(wins[0].tree.*.node.x == 100 and wins[0].tree.*.node.y == -80);
+    try expect(wins[1].tree.*.node.x == 120 and wins[1].tree.*.node.y == -70);
+    wins[0].pending_window.ack.box.width = 100;
+    try t.expectEqual(@as(c_int, -2), c.window_test_move(&wins[0], 200, 40, -1));
+    try expect(wins[0].tree.*.node.x == 100);
+    wins[0].pending_window.ack = .{};
+    wins[0].fullscreen = true;
+    try t.expectEqual(@as(c_int, -1), c.window_test_move(&wins[0], 200, 40, -1));
+    wins[0].fullscreen = false;
+    try t.expectEqual(@as(c_int, 0), c.window_test_move(&wins[0], 200, 40, -1));
+    try expect(wins[0].tree.*.node.x == 200 and wins[0].tree.*.node.y == 40);
+    wins[0].visual.primary = 1; // actual output membership in the live scene
+    try t.expectEqual(@as(c_int, 0), c.window_test_move(&wins[0], 5000, 5000, -1));
+    try expect(wins[0].tree.*.node.x == 500 and wins[0].tree.*.node.y == 320);
+}

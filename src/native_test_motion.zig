@@ -33,6 +33,27 @@ pub fn dispatch(context: *anyopaque, caller: u64, allocator: std.mem.Allocator, 
     _ = try @import("native_ipc.zig").epoch(host);
     const scene: *Server = @ptrCast(@alignCast(host.server));
     const seat = scene.seat orelse return error.Unavailable;
+    if (action == .move_window_to) {
+        const args = action.move_window_to;
+        var iter = @import("native_resource.zig").Surfaces.init(&scene.surfaces);
+        const surface = while (iter.next()) |candidate| {
+            if (candidate.map_id == args.id and @import("native_seat_windows.zig").presentAny(candidate)) break candidate;
+        } else return .{ .err = try std.fmt.allocPrint(allocator, "UnknownWindow: {d}", .{args.id}) };
+        const target: i32 = if (args.output) |name| blk: {
+            for (try @import("native_settings.zig").list(host, allocator)) |*info| {
+                if (!std.mem.eql(u8, name, @import("native_settings.zig").nameOf(info))) continue;
+                if (!info.enabled) return error.OutputUnavailable;
+                break :blk @intCast(info.head);
+            }
+            return .{ .err = try std.fmt.allocPrint(allocator, "UnknownOutput: {s}", .{name}) };
+        } else -1;
+        return switch (c.window_test_move(surface, args.x, args.y, target)) {
+            0 => .{ .ok = .handled },
+            -1 => error.UnsupportedLayout,
+            -2 => error.Busy,
+            else => error.WindowUnavailable,
+        };
+    }
     if (action == .focus_window) {
         const id = action.focus_window.id;
         return switch (c.seat_focus_window_id(seat, id)) {

@@ -48,15 +48,14 @@ pub fn moveFromUsableToOutput(toplevel: *Toplevel, source_box: wlr.Box, output: 
     const target = output.usableBox();
     if (target.width <= 0 or target.height <= 0) return false;
     const layout_position = toplevel.server.world.toLayout(@floatFromInt(toplevel.x), @floatFromInt(toplevel.y));
-    const offset_x = @as(i32, @intFromFloat(@round(layout_position.x))) - source_box.x;
-    const offset_y = @as(i32, @intFromFloat(@round(layout_position.y))) - source_box.y;
-    const frame_w: i32 = @intFromFloat(@round(@as(f64, @floatFromInt(toplevel.chrome_width)) * toplevel.zoom()));
-    const frame_h: i32 = @intFromFloat(@round(@as(f64, @floatFromInt(toplevel.chrome_height)) * toplevel.zoom()));
-    const max_x = @max(target.x, target.x + target.width - @max(frame_w, 1));
-    const max_y = @max(target.y, target.y + target.height - @max(frame_h, 1));
-    const target_layout_x = std.math.clamp(target.x + offset_x, target.x, max_x);
-    const target_layout_y = std.math.clamp(target.y + offset_y, target.y, max_y);
-    const world_position = toplevel.server.world.toWorld(@floatFromInt(target_layout_x), @floatFromInt(target_layout_y));
+    const frame = .{
+        .x = @as(i32, @intFromFloat(@round(layout_position.x))),
+        .y = @as(i32, @intFromFloat(@round(layout_position.y))),
+        .width = @as(i32, @intFromFloat(@round(@as(f64, @floatFromInt(toplevel.chrome_width)) * toplevel.zoom()))),
+        .height = @as(i32, @intFromFloat(@round(@as(f64, @floatFromInt(toplevel.chrome_height)) * toplevel.zoom()))),
+    };
+    const position = @import("../window_placement_geometry.zig").transfer(frame, source_box, target) orelse return false;
+    const world_position = toplevel.server.world.toWorld(@floatFromInt(position.x), @floatFromInt(position.y));
     toplevel.setPosition(
         @intFromFloat(@round(world_position.x)),
         @intFromFloat(@round(world_position.y)),

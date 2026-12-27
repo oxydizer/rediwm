@@ -392,7 +392,7 @@ pub const Client = struct {
             .action => |action| switch (action) {
                 .wait_for => |params| return Wait.begin(self, id, params),
                 .wait_for_frame => |params| return Wait.beginFrame(self, id, params),
-                .move_cursor, .move_cursor_relative, .focus_window => {
+                .move_cursor, .move_cursor_relative, .focus_window, .move_window_to => {
                     const move = port.test_motion orelse return error.Unsupported;
                     if (self.sandbox != null) return error.PermissionDenied;
                     return try move(port.context, self.id, arena, action);
@@ -1116,7 +1116,7 @@ test "native read IPC motion is absent by default and authorization precedes dis
         }
         fn motion(context: *anyopaque, _: u64, _: std.mem.Allocator, action: protocol.Action) !protocol.Response {
             const self: *@This() = @ptrCast(@alignCast(context));
-            if (action != .move_cursor and action != .move_cursor_relative and action != .focus_window) return error.Unsupported;
+            if (action != .move_cursor and action != .move_cursor_relative and action != .focus_window and action != .move_window_to) return error.Unsupported;
             self.calls += 1;
             return .{ .ok = .handled };
         }
@@ -1163,7 +1163,8 @@ test "native read IPC motion is absent by default and authorization precedes dis
     try t.expect((try client.answer(t.allocator, null, focus)).?.ok == .handled);
     try t.expect((try client.answer(t.allocator, null, click_request)).?.ok == .handled);
     try t.expect((try client.answer(t.allocator, null, button_request)).?.ok == .handled);
-    try t.expect(fixture.calls == 5);
+    try t.expect((try client.answer(t.allocator, null, .{ .action = .{ .move_window_to = .{ .id = 2, .x = 10, .y = 20 } } })).?.ok == .handled);
+    try t.expect(fixture.calls == 6);
     try t.expectError(error.Unsupported, client.answer(t.allocator, null, .{ .action = .{ .key = .{ .keycode = 1, .pressed = true } } }));
 }
 

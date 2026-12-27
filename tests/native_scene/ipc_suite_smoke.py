@@ -69,6 +69,10 @@ def check_focus(tmp, ipc):
             wait_for(reacquire, "abandoned pointer was not retired")
         ipc.focus_window(ids["focus-fixture-a"])
         assert ipc.wait_for("window_focused", window_id=ids["focus-fixture-a"])["condition"] == "window_focused"
+        ipc.action("move_window_to", {"id": ids["focus-fixture-a"], "x": 64, "y": 64})
+        assert ipc.wait_for("window_geometry_settled", window_id=ids["focus-fixture-a"])["condition"] == "window_geometry_settled"
+        box = ipc.get_window_debug(ids["focus-fixture-a"])["client_box"]
+        assert (box["x"], box["y"]) == (64, 64), box
         try:
             ipc.focus_window(0)
         except IPCError as error:

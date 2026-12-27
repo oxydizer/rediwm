@@ -64,6 +64,8 @@ void window_ack(struct wl_client *client, struct wl_resource *resource, uint32_t
 void window_geometry(struct wl_client *client, struct wl_resource *resource,
                      int32_t x, int32_t y, int32_t width, int32_t height);
 void window_apply(struct surface *surface, struct update *update);
+/* Private fixture placement: target < 0 is explicit global coordinates. */
+int window_test_move(struct surface *, int32_t x, int32_t y, int32_t target);
 struct rediwm_snap window_bounds(struct surface *surface);
 void window_resize(struct surface *surface, struct rediwm_snap box, uint32_t edges, bool active);
 bool window_edge_target(struct surface *, double x, double y, struct edge_snap *);

@@ -116,6 +116,76 @@ fn shift(s: *Surface, dx: i64, dy: i64) void {
     const node = &s.tree.*.node;
     c.rediwm_node_set_position(node, c.rediwm_node_coordinate(node.x + dx), c.rediwm_node_coordinate(node.y + dy));
 }
+// Explicit fixture placement uses the same geometry as Classic's normal
+// floating move. Layout-specific and XWM placement stay explicitly
+// unsupported until their real mode/configure transactions are connected.
+fn canMoveFree(s: *Surface) bool {
+    return s.top != null and !s.xwayland and !s.minimized and !s.maximized and !s.fullscreen and s.tile == 0 and
+        s.automatic_box.width == 0 and !s.server.*.automatic_layout and s.window.ack.state == 0 and
+        !s.drag_restore.held and !s.drag_restore.pending;
+}
+
+fn pendingPlacement(s: *Surface) bool {
+    if (s.pending_window.ack.box.width != 0) return true;
+    for (queue(s)) |entry| if (entry.box.width != 0) return true;
+    return false;
+}
+
+pub export fn window_test_move(s: *Surface, x: i32, y: i32, target: i32) c_int {
+    const server: *Server = s.server;
+    if (server.locker != null or server.capture_suspended or server.failed != 0 or server.head_count == 0 or
+        s.map_id == 0 or s.visual.buffer == null or s.visual.buffer.*.image == null) return -3;
+    if (!canMoveFree(s) or (target >= 0 and server.workspace_enabled)) return -1;
+    if (pendingPlacement(s) or (server.seat != null and (server.seat.*.grab.target != null or server.seat.*.buttons != 0))) return -2;
+    const placement = @import("window_placement_geometry.zig");
+    const geo = @import("native_output_geometry.zig");
+    const old = window_bounds(s);
+    if (old.width <= 0 or old.height <= 0) return -3;
+    const source = c.output_area(s, false);
+    var next = old;
+    if (target >= 0) {
+        if (@as(u32, @intCast(target)) >= server.head_count) return -3;
+        const usable = geo.usableArea(server, &server.heads[@intCast(target)]);
+        const point = placement.transfer(old, source, usable) orelse return -3;
+        next.x = point.x;
+        next.y = point.y;
+        // Do not partially relocate an owner group if a floating transient
+        // requires an unsupported or still-pending placement transaction.
+        var children = wl.Surfaces.init(&server.surfaces);
+        while (children.next()) |child| {
+            if (child.owner != s or child.map_id == 0 or child.maximized or child.fullscreen) continue;
+            if (!canMoveFree(child)) return -1;
+            if (pendingPlacement(child)) return -2;
+        }
+    } else {
+        next.x = x;
+        next.y = y;
+        var reachable = false;
+        for (server.heads[0..server.head_count]) |*head| {
+            if (placement.reachable(next, 0, geo.usableArea(server, head))) {
+                reachable = true;
+                break;
+            }
+        }
+        if (!reachable) {
+            const point = placement.transfer(next, source, source) orelse return -3;
+            next.x = point.x;
+            next.y = point.y;
+        }
+    }
+    const dx = @as(i64, next.x) - old.x;
+    const dy = @as(i64, next.y) - old.y;
+    shift(s, dx, dy);
+    if (target >= 0) {
+        var children = wl.Surfaces.init(&server.surfaces);
+        while (children.next()) |child| {
+            if (child.owner == s and child.map_id != 0 and !child.maximized and !child.fullscreen) shift(child, dx, dy);
+        }
+    }
+    @import("native_repaint_origin.zig").emit(server, .seat_grab_move_to);
+    return 0;
+}
+
 export fn window_apply(s: *Surface, update: *c.struct_update) void {
     const previous = s.window.geometry;
     if (update.window.ack.serial == 0) {

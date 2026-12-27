@@ -1,6 +1,6 @@
 {
   "scope": "private simulated KMS qualification stack; NOT the currently installed or default compositor",
-  "source_checkpoint": "fb8f4f05bdb2dc6528bad6a93e46e15655f35936 plus the private held-pointer increment",
+  "source_checkpoint": "0f8592ac1823d283f10cf1c569967936c17e8bf2 plus the shared free-floating placement increment",
   "commands": {
     "version": "present",
     "windows": "present",
@@ -8,6 +8,7 @@
     "focus_window": "partial",
     "click": "fixture_only",
     "pointer_button": "partial",
+    "move_window_to": "partial",
     "get_window_debug": "partial",
     "outputs": "present",
     "workspaces": "present",
