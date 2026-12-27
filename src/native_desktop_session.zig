@@ -15,6 +15,7 @@ pub fn x11Settings(context: ?*anyopaque, highest: u32, result: [*c]native.struct
     const self = from(context);
     const prefs = if (self.preferences) |*value| value else null;
     const scale = @import("xwayland_scale.zig");
+    self.xserver.native_scaling = if (prefs) |loaded| loaded.compositor.xwayland_native_scaling else false;
     const factor: ?f64 = if (prefs) |loaded| blk: {
         const cfg = &loaded.compositor;
         if (!cfg.xwayland_native_scaling and cfg.xwayland_scale == 0) break :blk null;

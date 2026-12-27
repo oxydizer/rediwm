@@ -495,3 +495,132 @@ export fn desktop_workspace_state(server: *c.struct_server, state: *c.struct_des
     }
     state.existing |= state.occupied;
 }
+
+// Private fixture IPC adapter. Match the real WM policy without routing an
+// exact requested ID through the selected window or a fabricated shortcut.
+pub const IpcWindowAction = enum { minimize, restore, maximize, fullscreen };
+
+fn ipcSeat(server: *c.struct_server) !*Seat {
+    if (server.locker != null) return error.SessionLocked;
+    const seat: *Seat = server.seat orelse return error.Unavailable;
+    if (!allowed(seat) or server.guard_view != null or server.capture_suspended or server.failed != 0 or
+        seat.panel_grab or seat.desktop_grab or seat.dismiss_grab or seat.switcher.count != 0 or seat.switcher_pointer_grab or
+        seat.xdg_menu_target != 0 or seat.xdg_menu_opener_grab or seat.keys.size != 0 or c.touch_active(&seat.touch) or
+        (server.layer_count != 0 and c.layer_keyboard(server) != null)) return error.Busy;
+    return seat;
+}
+
+fn ipcWindow(server: *c.struct_server, id: u64) !*Surface {
+    if (id == 0) return error.UnknownWindow;
+    var windows = wl.Surfaces.init(&server.surfaces);
+    while (windows.next()) |surface| {
+        if (surface.map_id != id or surface.visual.buffer == null or !presentAny(surface) or
+            surface.root == null or surface.tree == null or surface.x_unmanaged) continue;
+        return surface;
+    }
+    return error.UnknownWindow;
+}
+
+pub fn ipcWindowAction(server: *c.struct_server, id: u64, action: IpcWindowAction) !void {
+    const seat = try ipcSeat(server);
+    const target = try ipcWindow(server, id);
+    switch (action) {
+        .minimize => if (!target.minimized) {
+            if (server.desktop_input == null) return error.WindowUnavailable;
+            c.window_minimize(target);
+        },
+        .maximize => if (!target.maximized) {
+            // Classic maximize is a setter, not a toggle.
+            if (!c.window_toggle_mode(target, false)) return error.WindowUnavailable;
+        },
+        .fullscreen => {
+            if (!c.window_toggle_mode(target, true)) return error.WindowUnavailable;
+        },
+        .restore => {
+            // Classic prioritizes minimized, then maximized, then fullscreen.
+            if (target.minimized) {
+                if (c.seat_focus_window_id(seat, id) != 1) return error.WindowUnavailable;
+            } else if (target.maximized) {
+                if (!c.window_toggle_mode(target, false)) return error.WindowUnavailable;
+            } else if (target.fullscreen) {
+                if (!c.window_toggle_mode(target, true)) return error.WindowUnavailable;
+            }
+        },
+    }
+}
+
+fn ipcWorkspace(server: *c.struct_server, id: u32) !*Seat {
+    if (id == 0 or id > workspace.count) return error.InvalidRequest;
+    if (!server.workspace_enabled and !server.automatic_layout) return error.WorkspaceModeRequired;
+    return ipcSeat(server);
+}
+
+pub fn ipcSwitchWorkspace(server: *c.struct_server, id: u32) !void {
+    const seat = try ipcWorkspace(server, id);
+    if (!switchTo(seat, id)) return error.Unavailable;
+}
+
+pub fn ipcMoveWorkspace(server: *c.struct_server, target_id: u64, destination: u32) !void {
+    const seat = try ipcWorkspace(server, destination);
+    const target = try ipcWindow(server, target_id);
+    const root: *Surface = @constCast(workspace.owner(target));
+    const source = workspace.slot(root);
+    if (source == destination) return;
+    // Move the exact owner group, not whichever window happens to be
+    // selected. All owned dialogs inherit the owner's slot.
+    const previous = workspace.active(server);
+    server.workspace_enabled = true;
+    server.workspace_id = previous;
+    server.workspace_existing |= workspace.bit(source) | workspace.bit(destination) | workspace.bit(previous);
+    const remembered = server.workspace_focus[source - 1];
+    if (remembered != 0) {
+        if (ipcWindow(server, remembered)) |member| {
+            if (workspace.owner(member) == root) server.workspace_focus[source - 1] = 0;
+        } else |_| server.workspace_focus[source - 1] = 0;
+    }
+    root.workspace_id = destination;
+    server.workspace_focus[destination - 1] = target_id;
+    server.workspace_desktop[destination - 1] = false;
+    // Unlike the keyboard move shortcut, Classic IPC selects the
+    // destination and focuses the requested target after the transfer.
+    // switchTo retains the real focus history and revalidates the scene.
+    if (!switchTo(seat, destination)) return error.Unavailable;
+    const live = try ipcWindow(server, target_id);
+    if (!workspace.visible(live)) return error.WindowUnavailable;
+    retireSelection(seat);
+    seat_activate_window(seat, live);
+    @import("native_state_note.zig").changed(server);
+}
+
+pub fn ipcSetWorkspaceLayout(server: *c.struct_server, id: u32, split: bool) !void {
+    _ = try ipcWorkspace(server, id);
+    if (!server.automatic_layout) return error.Unsupported;
+    if (!c.desktop_layout_workspace_set(server, id, split)) return error.Unavailable;
+    if (server.workspace_existing & workspace.bit(id) == 0) {
+        server.workspace_existing |= workspace.bit(id);
+        @import("native_state_note.zig").changed(server);
+    }
+}
+
+pub fn ipcTiling(server: *c.struct_server, id: ?u64, code: c_int) !void {
+    _ = try ipcWorkspace(server, workspace.active(server));
+    if (!server.automatic_layout) return error.Unsupported;
+    const target: ?*Surface = if (id) |requested| try ipcWindow(server, requested) else blk: {
+        const focused = @import("native_window.zig").closeTarget(server, null) catch |err| {
+            if (err == error.NoFocusedWindow) break :blk null;
+            return err;
+        };
+        break :blk focused;
+    };
+    if (target) |surface| if (!workspace.visible(surface)) return error.WindowNotVisible;
+    if (code == c.SHORTCUT_LAYOUT_WORKSPACE) {
+        if (!c.desktop_layout_workspace_toggle(server)) return error.Unavailable;
+        return;
+    }
+    const surface = target orelse return error.NoFocusedWindow;
+    const accepted = if (code == c.SHORTCUT_LAYOUT_FLOAT)
+        c.window_toggle_floating(surface)
+    else
+        c.window_layout_action(surface, code);
+    if (!accepted) return error.WindowUnavailable;
+}

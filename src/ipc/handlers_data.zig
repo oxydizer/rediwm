@@ -73,39 +73,7 @@ pub fn startupStats() protocol.StartupStats {
     };
 }
 
-pub fn makeAudioStateData(mgr: anytype, allocator: std.mem.Allocator) !protocol.AudioStateData {
-    mgr.lock();
-    defer mgr.unlock();
-
-    var master_volume: f32 = 0;
-    var master_muted = false;
-    var default_sink: []const u8 = "";
-    for (mgr.sinks.items) |sink| {
-        if (!sink.is_default) continue;
-        master_volume = sink.volume;
-        master_muted = sink.muted;
-        default_sink = try allocator.dupe(u8, sink.description);
-    }
-
-    var streams = std.ArrayList(protocol.SinkInputData).empty;
-    for (mgr.sink_inputs.items) |sink_input| {
-        try streams.append(allocator, .{
-            .index = sink_input.index,
-            .name = try allocator.dupe(u8, sink_input.name),
-            .app_id = try allocator.dupe(u8, sink_input.app_id),
-            .pid = sink_input.pid,
-            .volume = sink_input.volume,
-            .muted = sink_input.muted,
-        });
-    }
-
-    return .{
-        .master_volume = master_volume,
-        .master_muted = master_muted,
-        .default_sink = default_sink,
-        .streams = try streams.toOwnedSlice(allocator),
-    };
-}
+pub const makeAudioStateData = @import("audio_state.zig").makeAudioStateData;
 
 pub fn makeWindowData(server: *Server, toplevel: *Toplevel) protocol.WindowData {
     const is_focused = findFocusedToplevel(server) == toplevel;

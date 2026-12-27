@@ -16,6 +16,10 @@ pub fn query(context: *anyopaque, a: A, request: p.Request) !p.Response {
     const host = Host.from(context);
     const self = Desktop{ .host = host, .scene = @ptrCast(@alignCast(host.server)) };
     if (self.scene.locker != null) return error.SessionLocked;
+    if (request == .action and request.action == .get_audio_state) {
+        const manager = host.audio.manager orelse return error.Unsupported;
+        return .{ .ok = .{ .audio_state = try @import("ipc/audio_state.zig").makeAudioStateData(manager, a) } };
+    }
     if (request == .get_config_status) {
         const state = &host.config_reload;
         return .{ .ok = .{ .config_status = .{
@@ -38,6 +42,9 @@ pub fn query(context: *anyopaque, a: A, request: p.Request) !p.Response {
         return @import("ipc/theme_snapshot.zig").capture(a, &theme.global, theme.resolvePath(host.env), dark);
     }
     if (request == .get_notifications) return @import("native_notification_ipc.zig").query(host, self.scene, a);
+    if (request == .get_runtime_info) return self.runtimeInfo();
+    if (request == .get_layer_surfaces) return self.layerSurfaces(a);
+    if (request == .list_panels) return @import("native_list_panels.zig").query(host, self.scene, a);
     if (request == .hit_test) return self.hitTest(a, request.hit_test);
     if (request == .get_window_debug) return self.windowDebug(a, request.get_window_debug.id);
     if (request == .get_shell_state) {
@@ -75,6 +82,52 @@ pub fn query(context: *anyopaque, a: A, request: p.Request) !p.Response {
         };
     }
     return @import("ipc/desktop_queries.zig").answer(self, a, request);
+}
+
+fn layerSurfaces(self: Desktop, a: A) !p.Response {
+    var rows: std.ArrayList(p.LayerSurfaceData) = .empty;
+    var it = @import("native_resource.zig").Surfaces.init(&self.scene.surfaces);
+    while (it.next()) |surface| {
+        if (surface.layer == null or surface.tree == null) continue;
+        const layer: *c.struct_layer = surface.layer;
+        const tree: *c.struct_rediwm_tree = surface.tree;
+        // The initial level is part of the role request. After its first
+        // commit, never expose pending state as applied geometry or policy.
+        const state = layer.current;
+        const level = if (state.initialized) state.level else layer.initial_level;
+        const name: []const u8 = switch (level) {
+            c.ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND => "background",
+            c.ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM => "bottom",
+            c.ZWLR_LAYER_SHELL_V1_LAYER_TOP => "top",
+            c.ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY => "overlay",
+            else => return error.InvalidLayerState,
+        };
+        const live_head: ?*c.struct_output_head = for (self.scene.heads[0..self.scene.head_count]) |*head| {
+            if (layer.head == @as([*c]c.struct_output_head, head)) break head;
+        } else null;
+        const output: []const u8 = if (live_head) |head| std.mem.sliceTo(&head.mode.name, 0) else "none";
+        const buffer = surface.visual.buffer;
+        const has_image = buffer != null and buffer.*.image != null;
+        var width: i32 = 0;
+        var height: i32 = 0;
+        if (has_image) c.rediwm_buffer_size(buffer, &width, &height);
+        const namespace: []const u8 = if (layer.namespace_len == 0) "" else if (layer.namespace_name != null)
+            layer.namespace_name[0..layer.namespace_len]
+        else
+            return error.InvalidLayerState;
+        try rows.append(a, .{
+            .namespace = namespace,
+            .output = output,
+            .layer = name,
+            .exclusive_zone = state.request.zone,
+            .keyboard_interactive = state.keyboard != c.ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE,
+            .mapped = has_image and state.initialized and live_head != null and tree.node.enabled,
+            // Configured box is a proposal; only the actual scene position
+            // and committed buffer's logical destination describe content.
+            .box = .{ .x = tree.node.x, .y = tree.node.y, .width = width, .height = height },
+        });
+    }
+    return .{ .ok = .{ .layer_surfaces = .{ .surfaces = rows.items } } };
 }
 
 fn row(self: Desktop, s: *c.struct_surface) ?p.WindowData {
@@ -849,6 +902,54 @@ pub fn frameLayout(context: *anyopaque) !u64 {
     return scene.capture_layout_revision;
 }
 
+// The renderer build choice and actual initialized graphics context are
+// independent from the saved setting (Clint uses a build-selected renderer).
+fn runtimeRenderer(compiled: []const u8, ready: bool) struct { active: []const u8, fallback: bool } {
+    if (std.mem.eql(u8, compiled, "pixman")) return .{ .active = "pixman", .fallback = false };
+    return if (ready) .{ .active = compiled, .fallback = false } else .{ .active = "pixman", .fallback = true };
+}
+
+fn runtimeInfo(self: Desktop) !p.Response {
+    const ipc = self.host.ipc orelse return error.Unsupported;
+    const scene = self.scene;
+    // Match the actual renderer selection in native_render.zig.
+    const compiled: []const u8 = if (@hasDecl(c, "gles_start")) "gles2" else if (@hasDecl(c, "vulkan_start")) "vulkan" else "pixman";
+    const actual = runtimeRenderer(compiled, scene.graphics != null);
+    const nested = scene.backend != null and scene.backend.*.single_nested_output;
+    const enabled = scene.xwayland != null and scene.xwm != null and !scene.awaiting_x11;
+    const prefs = if (self.host.preferences) |*value| value else null;
+    return .{ .ok = .{ .runtime_info = .{
+        .wlroots_version = "none",
+        .backend = if (scene.backend == null) "headless" else if (nested) "wayland" else "drm",
+        .renderer = actual.active,
+        .renderer_fallback = actual.fallback,
+        .renderer_setting = if (prefs) |value| @tagName(value.compositor.renderer) else "auto",
+        .outputs_count = scene.head_count,
+        .audio_available = self.host.audio.manager != null,
+        .session_id = &ipc.session_id,
+        .xwayland_enabled = enabled,
+        // Never report the parent session's DISPLAY or Xauthority.
+        .xwayland_display = if (enabled) self.host.xserver.displayName() else null,
+        .xwayland_native_scaling = enabled and self.host.xserver.native_scaling,
+        .xwayland_scale = if (enabled) scene.x11_scale else 1,
+        .current_desktop = @import("child_env.zig").desktop_name,
+        .nested = nested,
+    } } };
+}
+
+test "runtime renderer distinguishes actual graphics readiness from saved settings" {
+    const t = std.testing;
+    const gpu = runtimeRenderer("vulkan", true);
+    try t.expectEqualStrings("vulkan", gpu.active);
+    try t.expect(!gpu.fallback);
+    const failed = runtimeRenderer("gles2", false);
+    try t.expectEqualStrings("pixman", failed.active);
+    try t.expect(failed.fallback);
+    const software = runtimeRenderer("pixman", false);
+    try t.expectEqualStrings("pixman", software.active);
+    try t.expect(!software.fallback);
+}
+
 fn headName(scene: *const c.struct_server, head: c_uint) ?[]const u8 {
     if (head >= scene.head_count) return null;
     return std.mem.sliceTo(&scene.heads[head].mode.name, 0);
@@ -944,4 +1045,69 @@ test "native read IPC theme reports the current applied tokens and refuses a par
     try t.expectError(error.Unavailable, query(host, a, .get_theme));
     scene.locker = &scene.guard;
     try t.expectError(error.SessionLocked, query(host, a, .get_theme));
+}
+
+test "native read IPC layers report committed logical bounds, namespace and lifecycle" {
+    const t = std.testing;
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const scene = try a.create(c.struct_server);
+    scene.* = std.mem.zeroes(c.struct_server);
+    c.wl_list_init(&scene.surfaces);
+    scene.head_count = 1;
+    @memcpy(scene.heads[0].mode.name[0..5], "eDP-1");
+    const host = try a.create(Host);
+    host.* = .{ .io = t.io, .env = .empty, .socket = "fixture", .managed_seat = false, .server = scene };
+    var namespace = "test-layer".*;
+    var layer: c.struct_layer = .{
+        .head = &scene.heads[0],
+        .namespace_name = &namespace,
+        .namespace_len = namespace.len,
+        .initial_level = c.ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM,
+        .pending = .{
+            .level = c.ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY,
+            .keyboard = c.ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE,
+            .request = .{ .zone = 99 },
+        },
+        .configured = .{ .x = 50, .y = 60, .width = 999, .height = 999 },
+    };
+    var tree: c.struct_rediwm_tree = .{};
+    tree.node.x = -10;
+    tree.node.y = 20;
+    var buffer: c.struct_rediwm_buffer = .{ .dst_width = 60, .dst_height = 40 };
+    var surface: c.struct_surface = .{ .server = scene, .tree = &tree, .layer = &layer };
+    surface.visual.buffer = &buffer;
+    c.wl_list_insert(&scene.surfaces, &surface.link);
+    var rows = (try query(host, a, .get_layer_surfaces)).ok.layer_surfaces.surfaces;
+    try t.expectEqual(@as(usize, 1), rows.len);
+    try t.expectEqualStrings("test-layer", rows[0].namespace);
+    try t.expectEqualStrings("bottom", rows[0].layer);
+    try t.expect(!rows[0].mapped and rows[0].box.width == 0 and rows[0].exclusive_zone == 0);
+    try t.expect(!rows[0].keyboard_interactive);
+
+    // A committed scaled buffer, with a different still-pending request.
+    const image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 120, 80, null, 0) orelse return error.OutOfMemory;
+    defer _ = c.pixman_image_unref(image);
+    buffer.image = image;
+    tree.node.enabled = true;
+    layer.current = .{ .initialized = true, .level = c.ZWLR_LAYER_SHELL_V1_LAYER_TOP, .request = .{ .zone = 40 } };
+    rows = (try query(host, a, .get_layer_surfaces)).ok.layer_surfaces.surfaces;
+    try t.expectEqualStrings("top", rows[0].layer);
+    try t.expectEqualStrings("eDP-1", rows[0].output);
+    try t.expect(rows[0].mapped and !rows[0].keyboard_interactive and rows[0].exclusive_zone == 40);
+    try t.expectEqual(@as(i32, -10), rows[0].box.x);
+    try t.expectEqual(@as(i32, 20), rows[0].box.y);
+    try t.expectEqual(@as(i32, 60), rows[0].box.width);
+    try t.expectEqual(@as(i32, 40), rows[0].box.height);
+    layer.head = null;
+    tree.node.enabled = false;
+    rows = (try query(host, a, .get_layer_surfaces)).ok.layer_surfaces.surfaces;
+    try t.expectEqualStrings("none", rows[0].output);
+    try t.expect(!rows[0].mapped);
+    scene.locker = &scene.guard;
+    try t.expectError(error.SessionLocked, query(host, a, .get_layer_surfaces));
+    scene.locker = null;
+    c.wl_list_remove(&surface.link);
+    try t.expectEqual(@as(usize, 0), (try query(host, a, .get_layer_surfaces)).ok.layer_surfaces.surfaces.len);
 }
