@@ -16,6 +16,10 @@ pub fn query(context: *anyopaque, a: A, request: p.Request) !p.Response {
     const host = Host.from(context);
     const self = Desktop{ .host = host, .scene = @ptrCast(@alignCast(host.server)) };
     if (self.scene.locker != null) return error.SessionLocked;
+    if (request == .action and request.action == .get_audio_state) {
+        const manager = host.audio.manager orelse return error.Unsupported;
+        return .{ .ok = .{ .audio_state = try @import("ipc/audio_state.zig").makeAudioStateData(manager, a) } };
+    }
     if (request == .get_config_status) {
         const state = &host.config_reload;
         return .{ .ok = .{ .config_status = .{

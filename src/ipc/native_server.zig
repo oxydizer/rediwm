@@ -488,6 +488,12 @@ pub const Client = struct {
                 if (config_events) return null;
             },
             .action => |action| switch (action) {
+                .get_audio_state => {
+                    if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) return error.PermissionDenied;
+                    const response = try port.query(port.context, arena, request);
+                    self.snapshot = true;
+                    return response;
+                },
                 .wait_for => |params| return Wait.begin(self, id, params),
                 .wait_for_frame => |params| return Wait.beginFrame(self, id, params),
                 .open_control_center, .close_panel => {
@@ -1595,4 +1601,54 @@ test "native read IPC Settings actions require a private adapter before dispatch
     try t.expect((try client.answer(t.allocator, null, open)).?.ok == .handled);
     try t.expect((try client.answer(t.allocator, null, close)).?.ok == .handled);
     try t.expect(fixture.open == 1 and fixture.close == 1);
+}
+
+test "native read IPC audio state uses shared reply and fences queued metadata" {
+    const t = std.testing;
+    const Fixture = struct {
+        locked: bool = false,
+        available: bool = false,
+        calls: usize = 0,
+        fn lock(context: *anyopaque) bool {
+            return (@as(*@This(), @ptrCast(@alignCast(context)))).locked;
+        }
+        fn allowed(_: *anyopaque, _: socket.SandboxCaller) bool {
+            return false;
+        }
+        fn query(context: *anyopaque, _: std.mem.Allocator, request: protocol.Request) !protocol.Response {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            try t.expect(request == .action and request.action == .get_audio_state);
+            self.calls += 1;
+            if (!self.available) return error.Unsupported;
+            return .{ .ok = .{ .audio_state = .{
+                .master_volume = 0.5,
+                .master_muted = true,
+                .default_sink = "fixture",
+                .streams = &.{},
+            } } };
+        }
+    };
+    var fixture: Fixture = .{};
+    var server: Server = undefined;
+    server.port.context = &fixture;
+    server.port.locked = Fixture.lock;
+    server.port.allowed = Fixture.allowed;
+    server.port.query = Fixture.query;
+    var client: Client = .{ .id = 1, .server = &server, .source = undefined, .fd = -1, .sandbox = null };
+    defer client.output.deinit(a);
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const request: protocol.Request = .{ .action = .get_audio_state };
+    try t.expectError(error.Unsupported, client.answer(arena.allocator(), null, request));
+    fixture.available = true;
+    try client.handle(arena.allocator(), "{\"version\":1,\"id\":5,\"command\":\"get_audio_state\"}");
+    try t.expectEqualStrings("{\"id\":5,\"Ok\":{\"AudioState\":{\"master_volume\":0.5,\"master_muted\":true,\"default_sink\":\"fixture\",\"streams\":[]}}}\n", client.output.items);
+    try t.expect(client.snapshot);
+    client.sandbox = .{};
+    try t.expectError(error.PermissionDenied, client.answer(arena.allocator(), null, request));
+    client.sandbox = null;
+    fixture.locked = true;
+    try t.expectError(error.SessionLocked, client.answer(arena.allocator(), null, request));
+    try t.expectError(error.Closed, client.flush());
+    try t.expectEqual(@as(usize, 2), fixture.calls);
 }
