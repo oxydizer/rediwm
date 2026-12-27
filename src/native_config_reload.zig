@@ -327,7 +327,7 @@ fn applyOutputs(self: *Host, old: *loader.Config, now: *loader.Config) bool {
     log.warn("the saved display settings were refused; keeping the previous ones", .{});
     const kept = working == null;
     state.fallback = working orelse old.*;
-    if (native.desktop_outputs_apply(self.server) == native.OUTPUTS_REFUSED) {
+    if (native.desktop_outputs_restore(self.server) == native.OUTPUTS_REFUSED) {
         log.err("the previous display settings were refused too", .{});
         native.desktop_session_failed(self.server);
     }
@@ -389,10 +389,7 @@ fn applyInput(self: *Host, old: *const loader.Config, now: *const loader.Config)
     const before = session.cursorSelection(self.env, old);
     const after = session.cursorSelection(self.env, now);
     const cursor_changed = before.size != after.size or !textEql(before.name, after.name);
-    if (cursor_changed) if (self.cursor_theme) |theme| {
-        self.config_reload.retired_cursors.append(a, theme) catch return;
-        self.cursor_theme = null;
-    };
+    if (cursor_changed) @import("native_cursor_theme.zig").retire(self, &self.config_reload.retired_cursors) catch return;
     if (cursor_changed or old.input.key_repeat_rate != now.input.key_repeat_rate or old.input.key_repeat_delay != now.input.key_repeat_delay or
         !config.keymap.namesEqual(old.input, now.input) or !textEql(old.input.xkb_labels, now.input.xkb_labels))
         self.keyboard_refresh_pending = true;

@@ -73,6 +73,7 @@ const source_entries = [_]SourceEntry{
     .{ .page = .input, .title = i18n.msg("Keyboard repeat delay"), .target = "repeat_delay", .keywords = i18n.msg("typing keys") },
     .{ .page = .input, .title = i18n.msg("Keyboard repeat rate"), .target = "repeat_rate", .keywords = i18n.msg("typing keys speed") },
     .{ .page = .displays, .title = i18n.msg("Monitor"), .target = "monitor", .keywords = i18n.msg("screen output") },
+    .{ .page = .displays, .title = i18n.msg("Use this display"), .target = "display_enabled", .keywords = i18n.msg("turn off screen disable monitor external laptop") },
     .{ .page = .displays, .title = i18n.msg("Display arrangement"), .target = "@Arrangement", .heading = i18n.msg("Arrangement"), .keywords = i18n.msg("screen position monitors main display") },
     .{ .page = .displays, .title = i18n.msg("Resolution"), .target = "resolution", .keywords = i18n.msg("screen size pixels") },
     .{ .page = .displays, .title = i18n.msg("Refresh rate"), .target = "refresh_rate", .keywords = i18n.msg("screen frequency hz") },

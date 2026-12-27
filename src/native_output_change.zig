@@ -168,6 +168,15 @@ const Task = struct {
                         return error.OutputUnavailable;
                     },
                 }
+                // Refused before, at login for example: another mode is shown
+                // for it, and that is not what was asked for.
+                // On the stack: with the trial applied, nothing may fail
+                // between here and `restore`.
+                var shown: [max_outputs]Info = undefined;
+                if (!inEffect(shown[0..native.desktop_outputs(host.server, &shown, shown.len)], wanted)) {
+                    restore(host);
+                    return error.RejectedMode;
+                }
                 var following = self.*;
                 following.phase = .publish;
                 host.capture_disk.?.submitExclusive(change.lease, Task, following) catch |err| {
@@ -195,6 +204,16 @@ const Task = struct {
     }
 };
 
+fn inEffect(outputs: []const Info, patch: Patch) bool {
+    for (outputs) |*info| {
+        if (!std.mem.eql(u8, live.nameOf(info), patch.output)) continue;
+        if (patch.enabled == true and !info.enabled) return false;
+        const width = patch.width orelse return true;
+        return !info.enabled or (info.width == width and info.height == patch.height.? and info.refresh_mhz == patch.refresh_mhz.?);
+    }
+    return false;
+}
+
 fn samePatch(first: Patch, second: Patch) bool {
     var other = second;
     other.output = first.output;
@@ -204,7 +223,7 @@ fn samePatch(first: Patch, second: Patch) bool {
 /// Back to the saved settings, which were in effect a moment ago.
 fn restore(self: *Host) void {
     self.output_trial = null;
-    if (native.desktop_outputs_apply(self.server) != native.OUTPUTS_REFUSED) return;
+    if (native.desktop_outputs_restore(self.server) != native.OUTPUTS_REFUSED) return;
     log.err("the previous display settings were refused too", .{});
     native.desktop_session_failed(self.server);
 }

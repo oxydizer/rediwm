@@ -182,10 +182,19 @@ pub fn localLogin(self: *const Host) bool {
 /// The primary login: it also owns what the user's sessions share.
 /// What the shared file dialogs need from Clint.
 pub fn chooserHost(self: *Host) @import("session/file_chooser.zig").Host {
-    return .{ .context = self, .io = self.io, .loop = self.loop, .available = chooserAvailable, .environment = chooserEnvironment };
+    return .{ .context = self, .io = self.io, .loop = self.loop, .available = appsAvailable, .environment = chooserEnvironment };
 }
 
-fn chooserAvailable(context: *anyopaque) bool {
+pub fn folderHost(self: *Host) @import("session/file_manager_service.zig").Host {
+    return .{ .context = self, .available = appsAvailable, .open = openFolder };
+}
+
+fn openFolder(context: *anyopaque, folder: []const u8, items: []const []const u8) void {
+    const app = if (from(context).app) |*app| app else return;
+    if (!app.worker.showFolder(folder, items)) std.log.warn("could not open a folder", .{});
+}
+
+fn appsAvailable(context: *anyopaque) bool {
     return !from(context).session_locked;
 }
 

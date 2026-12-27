@@ -5,7 +5,7 @@ const c = @import("native_scene");
 const expect = std.testing.expect;
 const alloc = std.testing.allocator;
 
-const Connector = struct { possible: u32 = 1, connected: bool = true, enabled: bool = true, primary: bool = false, kind: u32 = c.DRM_MODE_CONNECTOR_DisplayPort };
+const Connector = struct { possible: u32 = 1, connected: bool = true, enabled: bool = true, primary: bool = false, kind: u32 = c.DRM_MODE_CONNECTOR_DisplayPort, lit: ?u32 = null };
 var connectors: []const Connector = &.{};
 var modes: []const c.drmModeModeInfo = &.{};
 var crtcs: usize = 2;
@@ -15,6 +15,8 @@ var master: bool = false;
 var missing_connector: ?u32 = null;
 var wanted: c.struct_monitor_settings = .{};
 var live: usize = 0;
+var switched_off: ?u32 = null;
+var missing_encoder: ?u32 = null;
 const crtc_base = 40;
 
 fn give(comptime T: type, value: T) *T {
@@ -31,7 +33,7 @@ fn take(comptime T: type, value: ?*T) void {
 var ids: [c.MAX_HEADS + 1]u32 = undefined;
 var crtc_ids: [c.MAX_HEADS + 1]u32 = undefined;
 export fn drmModeGetResources(_: c_int) ?*c.drmModeRes {
-    for (&ids, 0..) |*id, i| id.* = @intCast(i);
+    for (&ids, 0..) |*id, i| id.* = @intCast(100 + i);
     for (&crtc_ids, 0..) |*id, i| id.* = @intCast(crtc_base + i);
     return give(c.drmModeRes, .{ .count_crtcs = @intCast(crtcs), .crtcs = &crtc_ids, .count_connectors = @intCast(connectors.len), .connectors = &ids });
 }
@@ -49,18 +51,32 @@ export fn drmModeFreeCrtc(value: ?*c.drmModeCrtc) void {
     take(c.drmModeCrtc, value);
 }
 export fn drmModeGetConnector(_: c_int, id: u32) ?*c.drmModeConnector {
-    if (missing_connector == id) return null;
-    const item = connectors[id];
+    const index = id - 100;
+    if (missing_connector == index) return null;
+    const item = connectors[index];
     return give(c.drmModeConnector, .{
-        .connector_id = id + 100,
+        .connector_id = id,
+        .encoder_id = if (item.lit != null) id else 0,
         .connector_type = item.kind,
-        .connector_type_id = id + 1,
+        .connector_type_id = index + 1,
         .connection = if (item.connected) c.DRM_MODE_CONNECTED else c.DRM_MODE_DISCONNECTED,
         .mmWidth = 600,
         .mmHeight = 340,
         .count_modes = @intCast(modes.len),
         .modes = @constCast(modes.ptr),
     });
+}
+export fn drmModeGetEncoder(_: c_int, id: u32) ?*c.drmModeEncoder {
+    if (missing_encoder == id - 100) return null;
+    return give(c.drmModeEncoder, .{ .encoder_id = id, .crtc_id = connectors[id - 100].lit.? });
+}
+export fn drmModeFreeEncoder(value: ?*c.drmModeEncoder) void {
+    take(c.drmModeEncoder, value);
+}
+export fn drmModeSetCrtc(_: c_int, crtc: u32, fb: u32, _: u32, _: u32, _: ?*u32, count: c_int, _: ?*c.drmModeModeInfo) c_int {
+    std.debug.assert(fb == 0 and count == 0);
+    switched_off = crtc;
+    return 0;
 }
 export fn drmModeFreeConnector(value: ?*c.drmModeConnector) void {
     take(c.drmModeConnector, value);
@@ -175,6 +191,95 @@ test "managed takeover requires master and covers existing scanout" {
     try expect(c.kms_discover_managed(3, &host, &paths, null) == -1 and live == 0);
     connectors = &.{ .{ .possible = 3 }, .{ .possible = 1 } };
     try expect(c.kms_discover_managed(3, &host, &paths, null) == 2 and live == 0);
+}
+
+test "managed takeover clears only a display known to stay off" {
+    const Refusals = @import("kms_refusals");
+    var paths: [c.MAX_HEADS]c.struct_kms_path = undefined;
+    var known: [c.MAX_HEADS]c.struct_desktop_output_info = undefined;
+    var list: Refusals.List = .{};
+    var inventory: c.struct_kms_inventory = .{ .outputs = &known, .refusals = &list };
+    defer {
+        busy = null;
+        busy_fb = null;
+        master = false;
+        switched_off = null;
+        missing_encoder = null;
+        wanted = .{};
+    }
+    crtcs = 2;
+    wanted = .{ .enabled = true };
+    modes = &.{mode(640, 480, 120_000, 0, 0)};
+    master = true;
+    busy = crtc_base;
+    busy_fb = crtc_base + 1;
+    // Another session lit both. The second display refused its only mode here.
+    connectors = &.{ .{ .possible = 3, .lit = crtc_base + 1 }, .{ .possible = 1, .lit = crtc_base } };
+    try expect(list.add(101, &wanted, .{ .width = 640, .height = 480, .refresh_mhz = 60_000 }, &.{}) == .stays_off);
+    try expect(c.kms_discover_managed(3, &host, &paths, &inventory) == 1 and live == 0);
+    // The good one keeps its own controller.
+    try expect(paths[0].connector == 100 and paths[0].crtc == crtc_base + 1 and switched_off == crtc_base);
+    switched_off = null;
+    // Probing changes nothing.
+    try expect(c.kms_discover(3, false, &host, &paths, &inventory) == 1 and switched_off == null);
+    // Shared with a display that refused nothing, or lit for none that is known.
+    connectors = &.{ .{ .possible = 2, .lit = crtc_base + 1 }, .{ .possible = 1, .lit = crtc_base }, .{ .connected = false, .lit = crtc_base } };
+    try expect(c.kms_discover_managed(3, &host, &paths, &inventory) == -1 and live == 0 and switched_off == null);
+    connectors = &.{ .{ .possible = 2, .lit = crtc_base + 1 }, .{ .possible = 1 } };
+    try expect(c.kms_discover_managed(3, &host, &paths, &inventory) == -1 and live == 0 and switched_off == null);
+    // The driver does not say what lights a third one: it could be the same.
+    connectors = &.{ .{ .possible = 2, .lit = crtc_base + 1 }, .{ .possible = 1, .lit = crtc_base }, .{ .connected = false, .lit = crtc_base } };
+    missing_encoder = 2;
+    try expect(c.kms_discover_managed(3, &host, &paths, &inventory) == -1 and live == 0 and switched_off == null);
+    // Nor what lights the refused one: the controller can be anyone's.
+    connectors = &.{ .{ .possible = 2, .lit = crtc_base + 1 }, .{ .possible = 1, .lit = crtc_base } };
+    missing_encoder = 1;
+    try expect(c.kms_discover_managed(3, &host, &paths, &inventory) == -1 and live == 0 and switched_off == null);
+    missing_encoder = null;
+    connectors = &.{ .{ .possible = 2, .lit = crtc_base + 1 }, .{ .possible = 1, .lit = crtc_base }, .{ .connected = false, .lit = 999 } };
+    try expect(c.kms_discover_managed(3, &host, &paths, &inventory) == -1 and live == 0 and switched_off == null);
+    // An encoder without a controller lights nothing.
+    connectors = &.{ .{ .possible = 2, .lit = crtc_base + 1 }, .{ .possible = 1, .lit = crtc_base }, .{ .connected = false, .lit = 0 } };
+    try expect(c.kms_discover_managed(3, &host, &paths, &inventory) == 1 and switched_off == crtc_base);
+    switched_off = null;
+
+    // The same for one that is switched off in the settings, without a record.
+    list = .{};
+    connectors = &.{ .{ .possible = 3, .lit = crtc_base + 1 }, .{ .enabled = false, .lit = crtc_base } };
+    try expect(c.kms_discover_managed(3, &host, &paths, &inventory) == 1 and live == 0);
+    try expect(paths[0].connector == 100 and paths[0].crtc == crtc_base + 1 and switched_off == crtc_base);
+    switched_off = null;
+    // It shows the picture of one that is on, and that one keeps it.
+    connectors = &.{ .{ .possible = 3, .lit = crtc_base }, .{ .enabled = false, .lit = crtc_base } };
+    busy_fb = null;
+    try expect(c.kms_discover_managed(3, &host, &paths, &inventory) == 1 and paths[0].crtc == crtc_base and switched_off == null);
+    // Switched off, but the one that is on cannot be routed: nothing changes.
+    connectors = &.{ .{ .possible = 4 }, .{ .enabled = false, .lit = crtc_base } };
+    try expect(c.kms_discover_managed(3, &host, &paths, &inventory) == -1 and live == 0 and switched_off == null);
+    // The settings leave no display on: one goes on anyway, and only the
+    // controller of the other one is switched off.
+    connectors = &.{ .{ .enabled = false, .lit = crtc_base }, .{ .connected = false } };
+    try expect(c.kms_discover_managed(3, &host, &paths, &inventory) == 1 and live == 0 and switched_off == null);
+    try expect(paths[0].connector == 100 and paths[0].crtc == crtc_base and inventory.count == 1);
+    busy_fb = crtc_base + 1;
+    connectors = &.{ .{ .enabled = false, .lit = crtc_base }, .{ .enabled = false, .possible = 2, .lit = crtc_base + 1 } };
+    try expect(c.kms_discover_managed(3, &host, &paths, &inventory) == 1 and live == 0 and switched_off == crtc_base + 1);
+    try expect(paths[0].connector == 100 and paths[0].crtc == crtc_base and inventory.count == 2);
+    switched_off = null;
+    // The first choice cannot be routed, or its controller is not there: the
+    // other one goes on.
+    busy_fb = null;
+    for ([_]u32{ 4, 0 }) |possible| {
+        connectors = &.{ .{ .enabled = false, .possible = possible }, .{ .enabled = false, .possible = 3, .lit = crtc_base } };
+        try expect(c.kms_discover_managed(3, &host, &paths, &inventory) == 1 and live == 0 and switched_off == null);
+        try expect(paths[0].connector == 101 and paths[0].crtc == crtc_base and inventory.count == 2);
+    }
+    // A controller that is lit for something unknown still stops all of it.
+    connectors = &.{ .{ .enabled = false, .possible = 4 }, .{ .enabled = false, .possible = 2 } };
+    try expect(c.kms_discover_managed(3, &host, &paths, &inventory) == -1 and live == 0 and switched_off == null);
+    // Not one that cannot be routed, and then nothing changes.
+    connectors = &.{.{ .enabled = false, .possible = 4, .lit = crtc_base }};
+    try expect(c.kms_discover_managed(3, &host, &paths, &inventory) == -1 and live == 0 and switched_off == null);
 }
 
 test "mode selection prefers an exact request, then the fastest match, then the preferred timing" {

@@ -63,6 +63,53 @@ test "only the current focus may assign a cursor and commit offsets follow its i
     try expect(!cursor.hidden);
 }
 
+test "a managed seat keeps the shape of the focused client until focus or an image replaces it" {
+    h.globals = 0;
+    h.errors = 0;
+    c.wl_list_init(&h.notifications);
+    var server: c.struct_server = .{};
+    var seat: c.struct_seat = .{ .server = &server };
+    server.seat = &seat;
+    const cursor = &seat.cursor;
+    cursor.* = .{ .server = &server, .local = true, .inside = true };
+    const arrow = c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT;
+    const text = c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_TEXT;
+    try expect(c.cursor_local_init(cursor) and h.globals == 1 and cursor.shape == arrow);
+    const client: ?*c.struct_wl_client = @ptrCast(&server);
+    const other: ?*c.struct_wl_client = @ptrCast(&seat);
+    h.entries[2].resource.client = client;
+    h.entries[1].data = &seat;
+    var target: c.struct_surface = .{ .base = h.entries[2].handle() };
+    var image: c.struct_surface = .{ .base = h.entries[4].handle(), .server = &server };
+    h.entries[4].data = &image;
+    h.bindings[0].?(client, cursor, 1, 0);
+    h.entries[0].requests(c.struct_wp_cursor_shape_manager_v1_interface).get_pointer.?(client, h.entries[0].handle(), 3, h.entries[1].handle());
+    const requests = h.entries[3].requests(c.struct_wp_cursor_shape_device_v1_interface);
+    const resource = h.entries[3].handle();
+    c.cursor_focus(cursor, &target, 42);
+    requests.set_shape.?(client, resource, 41, text);
+    requests.set_shape.?(other, resource, 42, text);
+    try expect(cursor.shape == arrow and h.errors == 0);
+    requests.set_shape.?(client, resource, 42, 99);
+    try expect(cursor.shape == arrow and h.errors == 1);
+    requests.set_shape.?(client, resource, 42, text);
+    try expect(cursor.shape == text);
+    // An image replaces the shape. Without it the arrow is back, not the text.
+    c.cursor_set(client, h.entries[1].handle(), 42, image.base, 0, 0);
+    try expect(cursor.image == &image);
+    cursor.destroyed.notify.?(&cursor.destroyed, null);
+    try expect(cursor.image == null and cursor.shape == arrow);
+    // A hidden cursor shows again, and losing the focus takes the shape away.
+    c.cursor_set(client, h.entries[1].handle(), 42, null, 0, 0);
+    requests.set_shape.?(client, resource, 42, text);
+    try expect(!cursor.hidden and cursor.shape == text);
+    c.cursor_focus(cursor, null, 43);
+    try expect(cursor.shape == arrow);
+    requests.set_shape.?(client, resource, 42, text);
+    try expect(cursor.shape == arrow);
+    requests.destroy.?(client, resource);
+}
+
 test "shape uses parent serial and becomes inert when pointer is destroyed" {
     h.globals = 0;
     h.errors = 0;

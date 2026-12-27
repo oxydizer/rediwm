@@ -31,7 +31,7 @@ struct native_output {
   bool (*paint_cursor)(struct server *, unsigned head, struct surface *window, pixman_image_t *);
   // Optional. Displays that are off are only known to the backend.
   size_t (*outputs)(struct server *, struct desktop_output_info *, size_t capacity);
-  int (*apply_outputs)(struct server *);
+  int (*apply_outputs)(struct server *, bool restoring);
 };
 
 struct server {

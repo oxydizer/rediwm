@@ -42,8 +42,8 @@ static void global(void *data, struct wl_registry *registry, uint32_t name,
     client->compositor = wl_registry_bind(registry, name, &wl_compositor_interface, client->geometry ? 4 : 1);
   if (client->interactive && !strcmp(interface, "wl_data_device_manager"))
     client->devices = wl_registry_bind(registry, name, &wl_data_device_manager_interface, 3);
-  if (client->interactive && !strcmp(interface, "wp_cursor_shape_manager_v1"))
-    client->window.shapes = wl_registry_bind(registry, name, &wp_cursor_shape_manager_v1_interface, 1);
+  if (client->observe && !strcmp(interface, "wp_cursor_shape_manager_v1"))
+    client->window.shapes = observed_shapes = wl_registry_bind(registry, name, &wp_cursor_shape_manager_v1_interface, 1);
   if (client->observe && !client->layout && !strcmp(interface, "wl_output"))
     client->output = observe_output(registry, name, version, NULL);
   if (client->layout && !strcmp(interface, "wp_fractional_scale_manager_v1"))
