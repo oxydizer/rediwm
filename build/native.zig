@@ -126,7 +126,13 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
         if (renderer == .gles) inline for (.{ "egl", "glesv2" }) |lib| scene.linkSystemLibrary(lib, .{});
         if (renderer == .vulkan) scene.linkSystemLibrary("vulkan", .{});
     }
-    module.addImport("native_scene", b.createModule(.{ .root_source_file = scene.getOutput() }));
+    const native_scene = b.createModule(.{ .root_source_file = scene.getOutput() });
+    module.addImport("native_scene", native_scene);
+    const geometry_abi = b.createModule(.{ .root_source_file = b.path("src/native_model_geometry.zig"), .target = target, .optimize = module.optimize.? });
+    geometry_abi.addImport("native_scene", native_scene);
+    geometry_abi.addImport("desktop_model", ctx.desktop_model);
+    const geometry_abi_run = b.addRunArtifact(b.addTest(.{ .root_module = geometry_abi }));
+    b.step("test-desktop-model-native", "Test neutral geometry conversions against native C ABI").dependOn(&geometry_abi_run.step);
     module.addImport("c_native", support.cHeader(b, module.resolved_target.?, module.optimize.?, b.path("src/native/desktop.h"), &.{}));
     // Linux foreign wallpapers decode in the separately installed sandboxed image worker.
     // The native screenshot worker still encodes compositor-owned pixels with libpng.
@@ -141,7 +147,7 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
     support.addBassDsp(b, target);
     support.addVolumes(b, module, ctx.dbus_mod, ctx.wayland, ctx.platform_mod);
     inline for (.{ "wayland-server", "wayland-client", "pixman-1", "cairo", "freetype2", "harfbuzz", "fontconfig", "xkbcommon", "m" }) |lib| module.linkSystemLibrary(lib, .{});
-    addDesktopTests(b, module);
+    addDesktopTests(b, module, ctx.desktop_model, &geometry_abi_run.step);
     const strict_dwt_tests = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("src/input/strict_dwt.zig"), .target = target, .optimize = module.optimize.? }) });
     b.step("test-native-strict-dwt", "Test strict physical touchpad event filtering and sequence lifetimes").dependOn(&b.addRunArtifact(strict_dwt_tests).step);
     addSettingsPortalTest(b, module, use_llvm);
@@ -162,7 +168,7 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
 
 /// Focused steps build just their own selection. The CI suite compiles the
 /// union once, so overlapping filters run the same test only once.
-fn addDesktopTests(b: *std.Build, module: *std.Build.Module) void {
+fn addDesktopTests(b: *std.Build, module: *std.Build.Module, desktop_model: *std.Build.Module, geometry_abi: *std.Build.Step) void {
     const Group = struct {
         name: []const u8,
         description: []const u8,
@@ -220,7 +226,10 @@ fn addDesktopTests(b: *std.Build, module: *std.Build.Module) void {
         filters.appendSlice(b.allocator, group.filters) catch @panic("OOM");
     }
     const suite = b.addTest(.{ .root_module = module, .filters = filters.items });
-    b.step("test-native-suite", "Run the native desktop unit tests together").dependOn(&b.addRunArtifact(suite).step);
+    const native_suite = b.step("test-native-suite", "Run the native desktop unit tests together");
+    native_suite.dependOn(&b.addRunArtifact(suite).step);
+    native_suite.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = desktop_model })).step);
+    native_suite.dependOn(geometry_abi);
 }
 
 fn addSettingsPortalTest(b: *std.Build, module: *std.Build.Module, use_llvm: bool) void {

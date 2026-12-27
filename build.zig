@@ -88,6 +88,9 @@ pub fn build(b: *std.Build) void {
     const xkbcommon = b.createModule(.{ .root_source_file = b.path("src/wlr/xkbcommon.zig") });
     const pixman = b.createModule(.{ .root_source_file = b.path("src/wlr/pixman.zig") });
     // Module roots enforce one-way dependencies: shared code cannot import Server.
+    const desktop_model = b.createModule(.{ .root_source_file = b.path("src/desktop_model/mod.zig"), .target = target, .optimize = optimize });
+    const model_test = b.addRunArtifact(b.addTest(.{ .root_module = desktop_model }));
+    b.step("test-desktop-model", "Test backend-independent desktop geometry and layout").dependOn(&model_test.step);
     const memory_mod = b.createModule(.{ .root_source_file = b.path("src/memory/allocator.zig"), .target = target, .optimize = optimize });
     // The OS-specific parts (children, file watching, own path): std only.
     const platform_mod = b.createModule(.{ .root_source_file = b.path("src/platform/mod.zig"), .target = target, .optimize = optimize });
@@ -233,6 +236,7 @@ pub fn build(b: *std.Build) void {
         .config_mod = config_mod,
         .c = c_headers,
         .memory_mod = memory_mod,
+        .desktop_model = desktop_model,
         .trace_mod = trace_mod,
         .key_file_mod = key_file_mod,
     };
@@ -327,6 +331,7 @@ pub fn build(b: *std.Build) void {
         .link_libc = true,
     });
     wlr_facade.addImport("wayland", wayland);
+    wlr_facade.addImport("desktop_model", desktop_model);
     wlr_facade.addImport("pixman", pixman);
     wlr_facade.addImport("xkbcommon", xkbcommon);
     wlr_facade.linkSystemLibrary("wlroots-0.20", .{});
@@ -344,7 +349,15 @@ pub fn build(b: *std.Build) void {
         const header = run.addOutputFileArg(name ++ "-protocol.h");
         wlr_c.addIncludePath(header.dirname());
     }
-    wlr_facade.addImport("wlr_c", b.createModule(.{ .root_source_file = wlr_c.getOutput() }));
+    const wlr_c_mod = b.createModule(.{ .root_source_file = wlr_c.getOutput() });
+    wlr_facade.addImport("wlr_c", wlr_c_mod);
+
+    const geometry_compare = b.createModule(.{ .root_source_file = b.path("src/wlr/geometry_tests.zig"), .target = target, .optimize = optimize, .link_libc = true });
+    geometry_compare.addImport("wlr_c", wlr_c_mod);
+    geometry_compare.addImport("desktop_model", desktop_model);
+    geometry_compare.linkSystemLibrary("wlroots-0.20", .{});
+    const geometry_compare_run = b.addRunArtifact(b.addTest(.{ .root_module = geometry_compare }));
+    b.step("test-desktop-model-classic", "Compare neutral geometry against actual wlroots ABI and operations").dependOn(&geometry_compare_run.step);
 
     const wlroots = wlr_facade;
 
@@ -581,6 +594,8 @@ pub fn build(b: *std.Build) void {
     const run_key_file_tests = b.addRunArtifact(b.addTest(.{ .root_module = key_file_mod }));
     b.step("test-key-file", "Test INI, desktop entries and MIME associations").dependOn(&run_key_file_tests.step);
     zig_tests.test_step.dependOn(&run_key_file_tests.step);
+    zig_tests.test_step.dependOn(&model_test.step);
+    zig_tests.test_step.dependOn(&geometry_compare_run.step);
     zig_tests.test_step.dependOn(&run_media_tests.step);
     video_build.addTests(ctx, zig_tests.test_step, video.executable);
     @import("build/keys.zig").add(ctx, zig_tests.test_step, &.{ settings.root_module, zig_tests.ui_tests_module });
