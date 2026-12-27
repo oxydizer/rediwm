@@ -20,6 +20,7 @@ const Release = struct {
     fn notify(listener: *wl.Listener(void)) void {
         const self: *@This() = @fieldParentPtr("listener", listener);
         self.gone = true;
+        snapshot("buffer-destroy");
         listener.link.remove();
     }
 };
@@ -28,10 +29,10 @@ var releases: [2]Release = .{ .{}, .{} };
 // Trusted, transient readback only in the disposable compositor. No file,
 // IPC response or client buffer ever owns these bytes.
 fn verifyBuffer(output: *Output, state: *wlr.Output.State, h: *Head) bool {
-    if (!state.committed.buffer) return false;
-    const buffer = state.buffer orelse return false;
+    if (!state.committed.buffer) return badBuffer(@src());
+    const buffer = state.buffer orelse return badBuffer(@src());
     if (current == .pattern) return true;
-    const texture = wlr.Texture.fromBuffer(output.server.renderer, buffer) orelse return false;
+    const texture = wlr.Texture.fromBuffer(output.server.renderer, buffer) orelse return badBuffer(@src());
     defer texture.destroy();
     var pixels: raster.Pixels = @splat(0);
     defer std.crypto.secureZero(u32, &pixels);
@@ -43,16 +44,22 @@ fn verifyBuffer(output: *Output, state: *wlr.Output.State, h: *Head) bool {
         .dst_y = 0,
         .src_box = .{ .x = 0, .y = 0, .width = raster.side, .height = raster.side },
     };
-    if (!texture.readPixels(&options) or !raster.matches(&pixels, current == .masked)) return false;
+    if (!texture.readPixels(&options)) return badBuffer(@src());
+    if (!raster.matches(&pixels, current == .masked)) return badBuffer(@src());
     if (current == .removed) {
         h.clean_copy = pixels;
     } else {
         var expected: raster.Pixels = undefined;
         defer std.crypto.secureZero(u32, &expected);
         raster.draw(@import("ui").sdf, &expected, true);
-        if (!std.mem.eql(u32, &expected, &pixels)) return false;
+        if (!std.mem.eql(u32, &expected, &pixels)) return badBuffer(@src());
     }
     return true;
+}
+
+fn badBuffer(comptime source: std.builtin.SourceLocation) bool {
+    fail(source);
+    return false;
 }
 
 const Head = struct {
@@ -69,14 +76,38 @@ var worker_id: u64 = 0;
 var worker_seen = false;
 var rejected: usize = 0;
 
-fn check(ok: bool) !void {
-    if (!ok) return error.FixtureInvariantFailed;
+fn snapshot(label: []const u8) void {
+    std.debug.print("fixture {s} phase={s} armed={} detached={} gone={},{} worker={} rejected={d} failed={}\n", .{
+        label, @tagName(current), armed, detached, releases[0].gone, releases[1].gone, worker_seen, rejected, failed,
+    });
+    if (armed) for (&heads) |*h| {
+        std.debug.print("fixture head={d} seq={?d} committed={} shown={} clean={}\n", .{
+            h.id, h.seq, h.committed, h.shown, h.clean_copy != null,
+        });
+    };
+}
+
+var detached = false;
+
+fn fail(comptime source: std.builtin.SourceLocation) void {
+    if (!failed) {
+        std.debug.print("fixture failure {s}:{d} {s}\n", .{ source.file, source.line, source.fn_name });
+        snapshot("first-failure");
+    }
+    failed = true;
+}
+
+fn check(comptime source: std.builtin.SourceLocation, ok: bool) !void {
+    if (!ok) {
+        fail(source);
+        return error.FixtureInvariantFailed;
+    }
 }
 
 fn head(output: *Output) ?*Head {
     if (!armed) return null;
     for (&heads) |*h| if (h.id == output.id) return h;
-    failed = true;
+    fail(@src());
     return null;
 }
 
@@ -85,7 +116,7 @@ fn head(output: *Output) ?*Head {
 pub fn before(output: *Output, state: *wlr.Output.State) void {
     const h = head(output) orelse return;
     if (h.seq == null) {
-        if (!verifyBuffer(output, state, h)) failed = true;
+        if (!verifyBuffer(output, state, h)) fail(@src());
         h.seq = output.wlr_output.commit_seq +% 1;
     }
 }
@@ -93,20 +124,20 @@ pub fn before(output: *Output, state: *wlr.Output.State) void {
 pub fn after(output: *Output, success: bool) void {
     const h = head(output) orelse return;
     if (h.committed) return;
-    if (!success or h.seq != output.wlr_output.commit_seq) failed = true;
+    if (!success or h.seq != output.wlr_output.commit_seq) fail(@src());
     h.committed = true;
 }
 
 pub fn present(output: *Output, seq: u32, success: bool) void {
     const h = head(output) orelse return;
     if (h.seq != seq) return;
-    if (!success) failed = true;
+    if (!success) fail(@src());
     h.shown = success;
 }
 
 pub fn raw(result: @import("screenshot/worker.zig").Result) void {
     if (worker_id != 0 and result.job_id == worker_id) {
-        if (result.data == null or result.err_msg != null or worker_seen) failed = true;
+        if (result.data == null or result.err_msg != null or worker_seen) fail(@src());
         worker_seen = true;
     }
 }
@@ -114,25 +145,25 @@ pub fn raw(result: @import("screenshot/worker.zig").Result) void {
 pub fn published(result: @import("screenshot/worker.zig").Result) void {
     if (worker_id == 0) return;
     if (result.data != null or result.png != null or result.path != null or
-        !std.mem.eql(u8, result.err_msg orelse "", "AuthenticationActive")) failed = true;
+        !std.mem.eql(u8, result.err_msg orelse "", "AuthenticationActive")) fail(@src());
     rejected += 1;
 }
 
 fn denied(response: protocol.Response) !void {
-    try check(response == .err and std.mem.eql(u8, response.err, "AuthenticationActive"));
+    try check(@src(), response == .err and std.mem.eql(u8, response.err, "AuthenticationActive"));
 }
 
 fn probe(server: *Server) !void {
-    try check(server.prompt_capture.blocked and server.locker == null and server.polkit_dialog == null);
+    try check(@src(), server.prompt_capture.blocked and server.locker == null and server.polkit_dialog == null);
     try denied(try server.screenshot_mgr.?.queueRequest(.{}, gpa, 1, null, false));
     try denied(try @import("ipc/handlers.zig").handleRequest(server, null, .get_state, gpa, null));
     try denied(server.shell.client_inspection.submit(null, null, 1, 0, 1, 100));
     @import("capture/recording.zig").toggle(server);
     try server.screenshot_selector.open(server);
-    try check(server.screenshot_selector.tree == null and server.recording.client == null and server.recording.child == null);
-    try check(server.taskbar_preview == null and server.preview_hover.pending == null);
-    try check(server.capture_mgr.?.activeCount() == 0 and server.shell.client_inspection.pending.items.len == 0);
-    try check(server.screenshot_mgr.?.pending_jobs.items.len == 0 and !failed);
+    try check(@src(), server.screenshot_selector.tree == null and server.recording.client == null and server.recording.child == null);
+    try check(@src(), server.taskbar_preview == null and server.preview_hover.pending == null);
+    try check(@src(), server.capture_mgr.?.activeCount() == 0 and server.shell.client_inspection.pending.items.len == 0);
+    try check(@src(), server.screenshot_mgr.?.pending_jobs.items.len == 0 and !failed);
 }
 
 fn phase(server: *Server, label: Phase) !void {
@@ -140,16 +171,17 @@ fn phase(server: *Server, label: Phase) !void {
     for (&heads) |*h| h.* = .{ .id = h.id };
     armed = true;
     defer armed = false;
+    snapshot("begin");
     server.scheduleFrames();
     while (true) {
         try server.wl_server.getEventLoop().dispatch(-1);
         try probe(server);
-        try check(server.outputs.length() == heads.len);
+        try check(@src(), server.outputs.length() == heads.len);
         var it = server.outputs.iterator(.forward);
         var complete = true;
         while (it.next()) |output| {
             const h = head(output) orelse return error.TopologyChanged;
-            try check(output.isAvailable());
+            try check(@src(), output.isAvailable());
             complete = complete and h.shown and h.committed;
         }
         if (complete and server.screenshot_mgr.?.worker_pool.outstanding == 0) break;
@@ -174,7 +206,7 @@ fn bind(fd: c_int, client: *wl.Client, global: *wl.Global, comptime interface: [
     message[0] = 2; // wl_registry.bind
     message[1] = @sizeOf(@TypeOf(message)) << 16;
     message[2] = global.getName(client);
-    try check(message[2] != 0);
+    try check(@src(), message[2] != 0);
     message[3] = interface.len + 1;
     @memcpy(std.mem.sliceAsBytes(message[4..][0..n])[0..interface.len], interface);
     message[4 + n] = 1;
@@ -192,12 +224,12 @@ fn pendingFrame(server: *Server, output: *Output) !c_int {
     try bind(sockets[1], client, server.capture_mgr.?.screencopy.global, "zwlr_screencopy_manager_v1", 4);
     try send(sockets[1], &.{ 4, 20 << 16, 5, 0, 3 }); // capture_output
     try server.wl_server.getEventLoop().dispatch(0);
-    try check(!server.capture_mgr.?.screencopy.frames.empty());
+    try check(@src(), !server.capture_mgr.?.screencopy.frames.empty());
     return sockets[1];
 }
 
 pub fn run(server: *Server) !void {
-    try check(server.session == null and server.outputs.length() == 2 and !server.prompt_capture.blocked);
+    try check(@src(), server.session == null and server.outputs.length() == 2 and !server.prompt_capture.blocked);
     const output = server.getDefaultOutput() orelse return error.NoOutput;
     const ipc = server.ipc orelse return error.NoIpc;
     const mgr = server.screenshot_mgr orelse return error.NoScreenshots;
@@ -212,9 +244,9 @@ pub fn run(server: *Server) !void {
     const endpoint = wl.Client.create(server.wl_server, recorder[0]) orelse return error.NoRecorder;
     server.recording.client = endpoint;
     endpoint.addDestroyListener(&server.recording.client_destroy);
-    try check(server.preview_hover.enter(.{ .output_id = output.id, .window_id = 1 }, 0, false) == .wait);
-    try check((try ipc.wait_mgr.registerFrame(client.id, null, null, 10000)) == .ok);
-    try check((try mgr.queueRequest(.{}, gpa, client.id, null, false)) == .ok);
+    try check(@src(), server.preview_hover.enter(.{ .output_id = output.id, .window_id = 1 }, 0, false) == .wait);
+    try check(@src(), (try ipc.wait_mgr.registerFrame(client.id, null, null, 10000)) == .ok);
+    try check(@src(), (try mgr.queueRequest(.{}, gpa, client.id, null, false)) == .ok);
     worker_id = try server.prompt_capture.admitScreenshot();
     const a = mgr.allocator;
     try mgr.worker_pool.enqueue(.{
@@ -228,9 +260,9 @@ pub fn run(server: *Server) !void {
         .path = null,
         .pixels = try a.dupe(u32, &.{ 0xffab13ef, 0xff033dc9, 0xff033dc9, 0xffab13ef }),
     });
-    try check(mgr.pending_jobs.items.len == 1 and mgr.worker_pool.outstanding == 1);
-    try check(server.inhibitPromptCapture() and !server.inhibitPromptCapture());
-    try check(ipc.wait_mgr.clientCount(client.id) == 0 and rejected == 1);
+    try check(@src(), mgr.pending_jobs.items.len == 1 and mgr.worker_pool.outstanding == 1);
+    try check(@src(), server.inhibitPromptCapture() and !server.inhibitPromptCapture());
+    try check(@src(), ipc.wait_mgr.clientCount(client.id) == 0 and rejected == 1);
     try probe(server);
 
     const tree = try server.overlay_tree.createSceneTree();
@@ -239,16 +271,16 @@ pub fn run(server: *Server) !void {
         const out = outputs.next() orelse return error.NoOutput;
         h.* = .{ .id = out.id };
         const box = out.cached_box;
-        try check(box.width >= 64 and box.height >= 64);
+        try check(@src(), box.width >= 64 and box.height >= 64);
         for (0..4) |i| {
-            const ink = if (i == 0 or i == 3) color.Straight.hex("#ab13ef") else color.Straight.hex("#033dc9");
+            const ink = if (i == 0 or i == 3) (comptime color.Straight.hex("#ab13ef")) else (comptime color.Straight.hex("#033dc9"));
             const tile = try color.createRect(tree, 32, 32, ink.premultiply());
             tile.node.setPosition(box.x + @as(i32, @intCast(i % 2)) * 32, box.y + @as(i32, @intCast(i / 2)) * 32);
-            try check(tile.node.visible());
+            try check(@src(), tile.node.visible());
         }
     }
     try phase(server, .pattern);
-    try check(worker_seen and rejected == 2 and !failed);
+    try check(@src(), worker_seen and rejected == 2 and !failed);
     tree.node.destroy();
     const backing = try server.overlay_tree.createSceneTree();
     defer backing.node.destroy();
@@ -256,9 +288,9 @@ pub fn run(server: *Server) !void {
     var targets = server.outputs.iterator(.forward);
     for (&releases, heads) |*release, h| {
         const out = targets.next() orelse return error.NoOutput;
-        try check(out.id == h.id);
+        try check(@src(), out.id == h.id);
         const box = out.cached_box;
-        const black = try color.createRect(backing, raster.side, raster.side, color.Straight.hex("#000000").premultiply());
+        const black = try color.createRect(backing, raster.side, raster.side, (comptime color.Straight.hex("#000000")).premultiply());
         black.node.setPosition(box.x, box.y);
         const panel = try @import("panel_buffer.zig").PanelBuffer.createUnpooled(raster.side, raster.side, 1);
         defer panel.base.drop();
@@ -267,13 +299,16 @@ pub fn run(server: *Server) !void {
         raster.draw(@import("ui").sdf, panel.pixels, true);
         const node = try prompt.createSceneBuffer(&panel.base);
         node.node.setPosition(box.x, box.y);
-        try check(node.node.visible());
+        try check(@src(), node.node.visible());
     }
     try phase(server, .masked);
-    for (&releases) |*release| try check(!release.gone);
+    snapshot("before-detach");
+    for (&releases) |*release| try check(@src(), !release.gone);
     prompt.node.destroy();
+    detached = true;
+    snapshot("after-detach");
     try phase(server, .removed);
-    for (&releases) |*release| try check(release.gone);
+    for (&releases) |*release| try check(@src(), release.gone);
     // Only these two verified, already clean tiles may reach the encoder.
     // No live server capability is reopened by the fixture.
     const encode = @import("screenshot/encode.zig").encodePng;
@@ -284,7 +319,7 @@ pub fn run(server: *Server) !void {
         const clean_copy = if (h.clean_copy) |*pixels| pixels else return error.MissingCleanCopy;
         const png = try encode(gpa, raster.side, raster.side, clean_copy, raster.side);
         defer gpa.free(png);
-        try check(std.mem.eql(u8, png, expected_png));
+        try check(@src(), std.mem.eql(u8, png, expected_png));
     }
     std.debug.print("CLASSIC_MASK_OK shown=2 clean=2 released=2\n", .{});
     try probe(server);
@@ -299,7 +334,7 @@ pub fn run(server: *Server) !void {
         if (count <= 0) return error.MissingReply;
         received += @intCast(count);
     }
-    try check(received == 3 * expected.len);
-    for (0..3) |i| try check(std.mem.eql(u8, response[i * expected.len ..][0..expected.len], expected));
+    try check(@src(), received == 3 * expected.len);
+    for (0..3) |i| try check(@src(), std.mem.eql(u8, response[i * expected.len ..][0..expected.len], expected));
     std.debug.print("CLASSIC_FENCE_OK blocked=true heads=2 rejected=2\n", .{});
 }
