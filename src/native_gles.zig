@@ -145,7 +145,8 @@ pub const Graphics = struct {
         if (shape.radius > 0) {
             c.uniform_2f(program, program.loc.origin, float(shape.box.x), float(shape.box.y));
             c.uniform_2f(program, program.loc.size, float(shape.box.width), float(shape.box.height));
-            c.uniform_4f(program, program.loc.radii, shape.radius, shape.radius, shape.radius, shape.radius);
+            const radii: [4]f32 = @splat(shape.radius);
+            c.uniform_4fv(program, program.loc.radii, 1, &radii);
         }
         c.uniform_1f(program, program.loc.alpha, view.item.content.opacity);
         c.uniform_1f(program, program.loc.@"opaque", if (c.pixman_image_get_format(image) == c.PIXMAN_x8r8g8b8) 1 else 0);

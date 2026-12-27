@@ -1246,6 +1246,7 @@ test "floating frame, client and subsurface share rounded pixel coverage, input 
         fixtureStyle(4, 0xff00ff00);
     }
     const surface = &fixture.surfaces[0];
+    defer c.wl_array_release(&surface.serials);
     const im = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 40, 40, null, 0).?;
     const pixels = c.pixman_image_get_data(im);
     @memset(pixels[0..1600], 0xffffffff);
@@ -1278,6 +1279,15 @@ test "floating frame, client and subsurface share rounded pixel coverage, input 
     try expect(c.scene_view_at(server, 20 * 256, 20 * 256, &sx, &sy) == &back);
     try expect(c.surface_at(server, 27 * 256, 27 * 256, &sx, &sy) == &fixture.surfaces[1]);
     try expect((try Policy.frame(server)).width == 0);
+    // A tile request is not an acquired buffer. Keep the floating contour
+    // until the matching client ACK and commit actually arrive.
+    surface.role = surface.base;
+    surface.restore = c.window_bounds(surface);
+    surface.tile = 1;
+    c.window_configure(surface);
+    try expect(surface.serials.size >= @sizeOf(c.struct_window_configure));
+    try expect((try Policy.frame(server)).width == 0);
+    try expect(Policy.at(server, 23, 23) == 0xff123456);
     // Radius-only theme change (without buffer replacement) must damage the
     // old contour and clear both paint and hit restrictions immediately.
     fixtureRadius(0);
@@ -1286,4 +1296,18 @@ test "floating frame, client and subsurface share rounded pixel coverage, input 
     try expect(Policy.at(server, 25, 25) == 0xffff0000);
     try expect(c.surface_at(server, 20 * 256, 20 * 256, &sx, &sy) == &fixture.surfaces[1]);
     try expect((try Policy.frame(server)).width == 0);
+    fixtureRadius(10);
+    _ = try Policy.frame(server);
+    try expect(surface.visual.item.clip != null);
+    const entries: [*]const c.struct_window_configure = @ptrCast(@alignCast(surface.serials.data.?));
+    const req = entries[surface.serials.size / @sizeOf(c.struct_window_configure) - 1];
+    try expect(c.window_take_configure(surface, req.serial));
+    if (surface.latest) |old| _ = c.pixman_image_unref(old);
+    surface.latest = c.pixman_image_create_bits(c.PIXMAN_x8r8g8b8, req.box.width, req.box.height, null, 0).?;
+    surface.pending_window.geometry = .{ .width = req.box.width, .height = req.box.height };
+    surface.attached = true;
+    surface.geometry_dirty = true;
+    c.tree_commit(surface, true);
+    _ = try Policy.frame(server);
+    try expect(surface.visual.item.clip == null and fixture.surfaces[1].visual.item.clip == null);
 }

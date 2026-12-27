@@ -86,10 +86,29 @@ fn void4(comptime name: []const u8, comptime A: type) void {
 comptime {
     for (.{ "glEnableVertexAttribArray", "glUseProgram", "glCompileShader", "glLinkProgram" }) |name| void1(name, I);
     for (.{ "glBlendFunc", "glAttachShader", "glDetachShader" }) |name| void2(name, I, I);
-    void2("glUniform1f", I, F);
     void2("glUniform1i", I, I);
-    void3("glUniform2f", I, F, F);
     void3("glTexParameteri", I, I, I);
+}
+// Opt-in assertion of the actual shaped shader inputs, not fake pixels.
+var shape_probe = false;
+var shape_use: f32 = 0;
+var shape_origin: [2]f32 = .{ 0, 0 };
+var shape_size: [2]f32 = .{ 0, 0 };
+var shape_radii: [4]f32 = @splat(0);
+const shape_location = struct {
+    const use: I = 9101;
+    const origin: I = 9102;
+    const size: I = 9103;
+    const radii: I = 9104;
+};
+export fn glUniform1f(location: I, value: F) void {
+    call("glUniform1f", .{ location, value });
+    if (shape_probe and location == shape_location.use) shape_use = value;
+}
+export fn glUniform2f(location: I, x: F, y: F) void {
+    call("glUniform2f", .{ location, x, y });
+    if (shape_probe and location == shape_location.origin) shape_origin = .{ x, y };
+    if (shape_probe and location == shape_location.size) shape_size = .{ x, y };
 }
 // A small exact RGBA model only for the opt-in copy test. Legacy replay
 // continues to mix the same calls and arguments as before.
@@ -188,6 +207,7 @@ export fn glTexSubImage2D(target: I, level: I, x: I, y: I, width: I, height: I, 
 export fn glUniform4fv(location: I, count: I, values: [*]const F) void {
     log(.uniform, .{ location, count });
     for (values[0..@intCast(4 * count)]) |value| trace.mix("value", .{value});
+    if (shape_probe and location == shape_location.radii and count == 1) shape_radii = values[0..4].*;
 }
 export fn glUniformMatrix3fv(location: I, count: I, transpose: u8, values: [*]const F) void {
     log(.uniform, .{ location, count, transpose });
@@ -301,6 +321,12 @@ export fn glGetUniformLocation(program: u32, name: [*:0]const u8) I {
     const text = std.mem.span(name);
     log(.uniform, .{program});
     trace.mix(text, .{});
+    if (shape_probe) {
+        if (std.mem.eql(u8, text, "use_shape")) return shape_location.use;
+        if (std.mem.eql(u8, text, "origin")) return shape_location.origin;
+        if (std.mem.eql(u8, text, "size")) return shape_location.size;
+        if (std.mem.eql(u8, text, "radii")) return shape_location.radii;
+    }
     return if (text.len % 5 == 4) -1 else @intCast(std.hash.Crc32.hash(text) % 5000);
 }
 
@@ -699,6 +725,12 @@ test "the GLES renderer drives its driver like the recording" {
 
 test "window-only GPU target clears transparent and avoids readback or background" {
     trace.reset();
+    shape_probe = true;
+    defer shape_probe = false;
+    shape_use = 0;
+    shape_origin = .{ 0, 0 };
+    shape_size = .{ 0, 0 };
+    shape_radii = @splat(0);
     prng = .init(623);
     trouble = 1_000_000_000;
     missing = 0;
@@ -766,6 +798,20 @@ test "window-only GPU target clears transparent and avoids readback or backgroun
     try std.testing.expectEqual(@as(u64, 1), draw_calls - before_draws);
     try std.testing.expectEqual(before_reads, calls.count(.read));
     try std.testing.expectEqual(@as(f32, 0), clear_alpha);
+
+    // Actual GPU overlay path maps the same logical clip into this local
+    // framebuffer, and resets the shape flag on the next ordinary draw.
+    const spec: c.struct_rediwm_clip_spec = .{ .width = 12, .height = 8, .radii = @splat(4) };
+    const clip = c.rediwm_clip_resolve(.{ .scale = 1 }, 102, 112, &spec);
+    selected.item.clip = &clip;
+    try expect(c.gles_window_overlay(&server, &window, destination, selected.box));
+    try std.testing.expectEqual(@as(f32, 1), shape_use);
+    try std.testing.expectEqualDeep([2]f32{ 2, 2 }, shape_origin);
+    try std.testing.expectEqualDeep([2]f32{ 12, 8 }, shape_size);
+    try std.testing.expectEqualDeep([4]f32{ 4, 4, 4, 4 }, shape_radii);
+    selected.item.clip = null;
+    try expect(c.gles_window_overlay(&server, &window, destination, selected.box));
+    try std.testing.expectEqual(@as(f32, 0), shape_use);
 
     // Reuse a larger backing at the same origin. Both clear and rendering
     // must be clipped to the committed size, not the allocation extent.

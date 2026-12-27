@@ -359,7 +359,11 @@ pub fn sync(s: *Surface) void {
     }
     const box: Box = .{ .x = client.x - d, .y = client.y - d, .width = client.width + 2 * d, .height = client.height + 2 * d };
     const scale = frameScale(s.server, box, f.scale);
-    const radius = if (floating(s)) @import("native_frame_clip.zig").radius(tokens.radius, box) else 0;
+    // Appearance follows acquired placement, not a pending resize/drop
+    // intent. The stricter floating() predicate is for input authority.
+    const ack = s.window.ack;
+    const rounded = !ack.rim.fixed and ack.state == 0 and ack.tiled_edges == 0;
+    const radius = if (rounded) @import("native_frame_clip.zig").radius(tokens.radius, box) else 0;
     const redraw = f.clip.radii[0] != radius or f.box.width != box.width or f.box.height != box.height or scale != f.scale or !std.meta.eql(f.cached, st);
     if (f.map_id != s.map_id or redraw) {
         f.pressed = null;

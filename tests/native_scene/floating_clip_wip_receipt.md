@@ -49,3 +49,39 @@ Required gates before proposing integration:
 - Fresh Arch build and physical Firefox at user's actual configured radius,
   restored/half-tiled/maximized, client and compositor decorations.
 - Confirm no opaque cover, no extra timers, and no new GPU fences/readbacks.
+
+
+## Warm-cache test receipt and reconstructed follow-up
+
+The original WIP commit `7aedb39ab15dd29b852725941c156fb63807ea77`
+(tree `ee8f91df33213cd592ad739d785e2da8ea750e4b`) was later
+successfully tested with the same dependency versions and Zig 0.17.0.
+
+- Original installed production source plus test-only fixture: native linked
+  scene transactions 15 passed, 1 failed (the first real corner pixel at
+  23,23 expected blue underlay instead of rectangular frame leakage).
+- Original WIP source: actual linked scene transactions 16/16 Debug and
+  16/16 ReleaseSafe. Band named module graph in both roots passed.
+- A subsequent local four-file correction uses acquired placement rather
+  than pending tile intent for shape appearance, sends four radii through
+  the existing uniform array method, verifies pending tile preserves the
+  shape until matching ACK/commit, and checks actual overlay shader inputs
+  and reset through the fake GLES driver.
+- On that pre-reset local source, enhanced native scene transactions 16/16
+  Debug, band module graph in both roots, GLES driver mock 4/4 (including
+  shaped overlay uniforms and subsequent ordinary draw reset), overlay
+  reuse 8/8, upload 1/1 and Vulkan driver mock 1/1 passed.
+
+The cloud workspace was reset after these runs. The four-file correction
+was reconstructed deterministically from the original WIP content and
+recorded edits, but no independently captured local final tree hash exists.
+The corrected remote child must therefore be rerun before integration;
+the enhanced old-red rerun was interrupted at process creation, and
+corrected ReleaseSafe was not run. This is a reconstruction of the local
+source and receipt, not a new exact-commit qualification.
+
+Real GPU output pixels, full native desktop executable, physical Firefox,
+CSD negotiation/inside-contour alpha, paired resize clip intersection and
+curved decorative stroke parity remain outstanding. No user machine,
+production branch, PR, CI, privileged KMS or real captured content was
+used.
