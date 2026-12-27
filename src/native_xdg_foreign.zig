@@ -4,7 +4,7 @@
 //!
 //! An export ends with its object or its window, and every import of it then
 //! ends too. Ending an import takes back the parents it gave, unless the
-//! window got another parent since.
+//! window was given a parent again since, even the same one.
 const std = @import("std");
 const c = @import("native_scene");
 const wl = @import("native_resource.zig");
@@ -18,58 +18,41 @@ const List = c.struct_wl_list;
 /// Objects of both versions, on one list, since handles cross versions.
 var exports: List = .{};
 
-/// Follows a toplevel for as long as its role lasts.
-fn Watch(comptime T: type, comptime ended: fn (*T) void) type {
-    return struct {
-        surface: *Surface,
-        listener: Listener = .{ .notify = fired },
-
-        fn start(self: *@This()) void {
-            c.wl_resource_add_destroy_listener(self.surface.top, &self.listener);
-        }
-        fn stop(self: *@This()) void {
-            c.wl_list_remove(&self.listener.link);
-        }
-        fn fired(raw: [*c]Listener, _: ?*anyopaque) callconv(.c) void {
-            const listener: *Listener = raw;
-            const self: *@This() = @fieldParentPtr("listener", listener);
-            ended(@fieldParentPtr("window", self));
-        }
-    };
-}
-
 const Export = struct {
     link: List = .{},
     imports: List = .{},
-    window: Watch(Export, end),
+    window: *Surface,
+    window_gone: Listener = .{ .notify = windowGone },
     resource: Resource = null,
     handle: [33]u8 = undefined,
 
     /// The object stays, without a window, until its client destroys it.
     fn end(self: *Export) void {
-        self.window.stop();
+        c.wl_list_remove(&self.window_gone.link);
         c.wl_list_remove(&self.link);
         c.wl_resource_set_user_data(self.resource, null);
         var imports = Imports.init(&self.imports);
         while (imports.next()) |import| import.revoke();
         alloc.destroy(self);
     }
+    fn windowGone(raw: [*c]Listener, _: ?*anyopaque) callconv(.c) void {
+        const listener: *Listener = raw;
+        const self: *Export = @fieldParentPtr("window_gone", listener);
+        self.end();
+    }
 };
 const Exports = wl.Iterator(Export, "link");
 
 const Import = struct {
     link: List = .{},
-    children: List = .{},
     source: *Export,
     resource: Resource = null,
     version: Version,
 
     fn end(self: *Import) void {
-        var children = Children.init(&self.children);
-        while (children.next()) |child| {
-            const surface = child.window.surface;
-            if (surface.owner == @as([*c]Surface, self.source.window.surface)) c.window_parent(null, surface.top, null);
-            child.end();
+        var windows = wl.Surfaces.init(&self.source.window.server.*.surfaces);
+        while (windows.next()) |window| {
+            if (window.foreign_parent == @as(?*anyopaque, self)) c.window_parent(null, window.top, null);
         }
         c.wl_list_remove(&self.link);
         c.wl_resource_set_user_data(self.resource, null);
@@ -83,18 +66,6 @@ const Import = struct {
     }
 };
 const Imports = wl.Iterator(Import, "link");
-
-const Child = struct {
-    link: List = .{},
-    window: Watch(Child, end),
-
-    fn end(self: *Child) void {
-        self.window.stop();
-        c.wl_list_remove(&self.link);
-        alloc.destroy(self);
-    }
-};
-const Children = wl.Iterator(Child, "link");
 
 const Version = enum(u32) {
     v1 = 1,
@@ -162,7 +133,7 @@ fn Protocol(comptime version: Version) type {
         fn exportWindow(client: Client, manager: Resource, id: u32, surface_resource: Resource) callconv(.c) void {
             const surface = toplevel(manager, surface_resource, export_error) orelse return;
             const self = alloc.create(Export) catch return c.wl_client_post_no_memory(client);
-            self.* = .{ .window = .{ .surface = surface } };
+            self.* = .{ .window = surface };
             if (!newHandle(&self.handle)) {
                 alloc.destroy(self);
                 return c.wl_client_post_no_memory(client);
@@ -171,7 +142,7 @@ fn Protocol(comptime version: Version) type {
             if (self.resource == null) return alloc.destroy(self);
             c.wl_list_init(&self.imports);
             c.wl_list_insert(&exports, &self.link);
-            self.window.start();
+            c.wl_resource_add_destroy_listener(surface.top, &self.window_gone);
             if (version == .v1) c.zxdg_exported_v1_send_handle(self.resource, &self.handle) else c.zxdg_exported_v2_send_handle(self.resource, &self.handle);
         }
 
@@ -181,7 +152,6 @@ fn Protocol(comptime version: Version) type {
             const source = find(std.mem.span(handle)) orelse return version.sendDestroyed(resource);
             const self = alloc.create(Import) catch return c.wl_client_post_no_memory(client);
             self.* = .{ .source = source, .resource = resource, .version = version };
-            c.wl_list_init(&self.children);
             c.wl_list_insert(&source.imports, &self.link);
             c.wl_resource_set_user_data(resource, self);
         }
@@ -190,19 +160,10 @@ fn Protocol(comptime version: Version) type {
             // Already revoked: the client has not read the event yet.
             const self = wl.owner(Import, resource) orelse return;
             const surface = toplevel(resource, surface_resource, import_error) orelse return;
-            const known = blk: {
-                var children = Children.init(&self.children);
-                while (children.next()) |child| if (child.window.surface == surface) break :blk true;
-                break :blk false;
-            };
-            if (!known) {
-                const child = alloc.create(Child) catch return c.wl_client_post_no_memory(client);
-                child.* = .{ .window = .{ .surface = surface } };
-                c.wl_list_insert(&self.children, &child.link);
-                child.window.start();
-            }
             // Refuses a cycle with an error on the window, like set_parent.
-            c.window_parent(client, surface.top, self.source.window.surface.top);
+            const parent = self.source.window;
+            c.window_parent(client, surface.top, parent.top);
+            if (surface.owner == @as([*c]Surface, parent)) surface.foreign_parent = self;
         }
 
         fn bindExporter(client: Client, _: ?*anyopaque, _: u32, id: u32) callconv(.c) void {

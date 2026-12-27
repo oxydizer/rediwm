@@ -64,16 +64,11 @@ const Fixture = struct {
 
     /// The window's role ends.
     fn close(self: *Fixture, window: usize) void {
-        const link: *c.struct_wl_list = blk: {
-            // The newest listener is the first; exports watch before children.
-            var at: *c.struct_wl_list = f.notifications.next;
-            if (window == 1) while (at.next != &f.notifications) {
-                at = at.next;
-            };
-            break :blk at;
-        };
-        const listener: *c.struct_wl_listener = @fieldParentPtr("link", link);
-        listener.notify.?(listener, null);
+        if (window == 1) { // Only an exported window is watched.
+            const link: *c.struct_wl_list = f.notifications.next;
+            const listener: *c.struct_wl_listener = @fieldParentPtr("link", link);
+            listener.notify.?(listener, null);
+        }
         c.window_unparent(&self.windows[window - 1]);
         self.windows[window - 1].top = null;
     }
@@ -105,6 +100,43 @@ test "a foreign handle parents a window until the export ends" {
     t.import(8); // too late, and never valid again
     try expect(f.posted[8] == 1);
     try expect(c.wl_list_empty(&f.notifications) != 0);
+}
+
+test "only the import that gave the current parent takes it back" {
+    var t: Fixture = .{};
+    try t.init();
+    defer t.deinit();
+    const first = &t.windows[0];
+    const child = &t.windows[1];
+    const third = &t.windows[2];
+    t.exportFirst(6);
+    t.import(7);
+    t.import(8);
+    // Two imports of one window: the later one holds it.
+    t.adopt(7, 2);
+    t.adopt(8, 2);
+    c.wl_resource_destroy(e[7].handle());
+    try expect(child.owner == first);
+    c.wl_resource_destroy(e[8].handle());
+    try expect(child.owner == null);
+    // Away and back again: the first import has no claim to the second time.
+    t.import(7);
+    t.adopt(7, 2);
+    try expect(c.window_set_owner(child, third) and c.window_set_owner(child, first));
+    c.wl_resource_destroy(e[7].handle());
+    try expect(child.owner == first);
+    // Nor to the same parent that the client then set itself.
+    t.import(7);
+    t.adopt(7, 2);
+    c.window_parent(null, child.top, first.top);
+    c.wl_resource_destroy(e[7].handle());
+    try expect(child.owner == first and f.errors == 0);
+    // A refused cycle changes nothing about who holds the child.
+    t.import(7);
+    t.adopt(7, 2);
+    try expect(!c.window_set_owner(first, child) and !c.window_set_owner(child, child));
+    c.wl_resource_destroy(e[7].handle());
+    try expect(child.owner == null);
 }
 
 test "ending an import spares a parent the window chose since, and windows may close first" {
