@@ -34,6 +34,14 @@ struct window_restore_drag {
   double fraction_x, offset_y, pointer_x, pointer_y;
 };
 
+/* Manual half intent is scoped to its exact connector, usable area,
+ * configured gap and workspace. */
+struct half_placement {
+  struct rediwm_snap area, base, box;
+  uint64_t output_id;
+  uint32_t tile, workspace, gap;
+};
+
 struct window_state {
   struct rediwm_snap geometry;
   struct size_limits limits;
@@ -66,6 +74,8 @@ void window_geometry(struct wl_client *client, struct wl_resource *resource,
 void window_apply(struct surface *surface, struct update *update);
 struct rediwm_snap window_bounds(struct surface *surface);
 void window_resize(struct surface *surface, struct rediwm_snap box, uint32_t edges, bool active);
+bool window_half_target(struct surface *, struct half_placement *, bool settled);
+bool window_half_resize(struct surface *, const struct half_placement *, struct rediwm_snap, bool active);
 bool window_edge_target(struct surface *, double x, double y, struct edge_snap *);
 bool window_edge_drop(struct surface *, double x, double y, const struct edge_snap *, const struct rediwm_snap *floating_origin);
 bool window_drag_restore_can(struct surface *);

@@ -32,6 +32,7 @@ fn resetRole(surface: *Surface) void {
     surface.restore = .{};
     surface.drag_restore = .{};
     surface.manual_snap_output = 0;
+    surface.manual_half = .{};
     surface.fullscreen_head = null;
     surface.maximized = false;
     surface.tile = 0;

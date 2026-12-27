@@ -223,7 +223,9 @@ pub fn sync(seat: *Seat) void {
     const xdg_menu = windows.syncXdgMenu(seat);
     c.drag_sync(seat);
     // A disappearing grab owner must not redirect its releases to a sibling.
-    if (seat.grab.target != null and !mapped(seat.grab.target)) seat.grab.target = null;
+    if (seat.grab.peer != null) {
+        _ = @import("native_seat_grab.zig").validatePair(seat);
+    } else if (seat.grab.target != null and !mapped(seat.grab.target)) seat.grab.target = null;
     const popup: ?*Surface = c.popup_grab(server);
     syncPointer(seat, popup);
     // Selection survives parent keyboard leave, but never child unmap.

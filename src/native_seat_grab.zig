@@ -49,12 +49,107 @@ fn resized(initial: Box, edges: u32, limits: c.struct_size_limits, dx: f64, dy: 
     };
 }
 
+const Half = c.struct_half_placement;
+const Pair = struct { peer: *Surface, half: Half, peer_half: Half };
+
+fn innerEdge(half: Half) u32 {
+    return if (half.tile == 1) c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT else c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT;
+}
+
+fn peerFor(surface: *Surface, edges: u32) ?Pair {
+    var half: Half = .{};
+    if (!c.window_half_target(surface, &half, true) or edges != innerEdge(half)) return null;
+    var found: ?Pair = null;
+    var it = @import("native_resource.zig").Surfaces.init(&surface.server.*.surfaces);
+    while (it.next()) |peer| {
+        if (peer == surface or !focus.mapped(peer)) continue;
+        var other: Half = .{};
+        if (!c.window_half_target(peer, &other, true) or other.tile == half.tile or other.workspace != half.workspace or other.output_id != half.output_id or other.gap != half.gap or !std.meta.eql(other.area, half.area)) continue;
+        const left = if (half.tile == 1) half else other;
+        const right = if (half.tile == 1) other else half;
+        const gap = @as(i64, right.base.x) - (@as(i64, left.base.x) + left.base.width);
+        const separation = @as(i64, right.box.x) - (@as(i64, left.box.x) + left.box.width);
+        if (left.box.y != right.box.y or left.box.height != right.box.height or separation != gap) continue;
+        if (found != null) return null;
+        found = .{ .peer = peer, .half = half, .peer_half = other };
+    }
+    return found;
+}
+
+fn pairCurrent(surface: *Surface, expected: Half) bool {
+    var current: Half = .{};
+    return focus.mapped(surface) and c.window_visible(surface) and c.window_half_target(surface, &current, false) and std.meta.eql(current, expected);
+}
+
+fn finishPair(seat: *Seat, cancel: bool, disappearing: ?*Surface) void {
+    const grab = seat.grab;
+    seat.grab = .{};
+    if (!grab.pair_sent) return;
+    if (grab.target != disappearing) _ = c.window_half_resize(grab.target, &grab.half, if (cancel) grab.initial else grab.half.box, false);
+    if (grab.peer != disappearing) _ = c.window_half_resize(grab.peer, &grab.peer_half, if (cancel) grab.peer_initial else grab.peer_half.box, false);
+}
+
+pub fn validatePair(seat: *Seat) bool {
+    const grab = &seat.grab;
+    if (grab.peer == null) return true;
+    if (pairCurrent(grab.target, grab.half) and pairCurrent(grab.peer, grab.peer_half)) return true;
+    finishPair(seat, true, null);
+    return false;
+}
+
+fn sizeConstraints(limits: c.struct_size_limits) resize.SizeConstraints {
+    return .{
+        .min_width = limits.min_width,
+        .max_width = capped(limits.max_width),
+        .min_height = limits.min_height,
+        .max_height = capped(limits.max_height),
+    };
+}
+
+fn halfSnapshot(box: Box, edges: u32) resize.ResizeSnapshot {
+    return resize.createSnapshot(0, 0, 0, 0, box.width, box.height, 0, 0, 0, .{
+        .left = edges == c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT,
+        .right = edges == c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT,
+    });
+}
+
+fn resizedHalf(box: Box, edges: u32, width: i32) Box {
+    var result = box;
+    result.width = width;
+    if (edges == c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT) result.x = offset(box.x, @as(i64, box.width) - width);
+    return result;
+}
+
+fn updatePair(seat: *Seat, dx: f64) void {
+    if (!validatePair(seat)) return;
+    const grab = &seat.grab;
+    const peer_edge = innerEdge(grab.peer_half);
+    const sizes = resize.computeCoupledHorizontalClientSizes(
+        halfSnapshot(grab.initial, grab.edges),
+        halfSnapshot(grab.peer_initial, peer_edge),
+        dx,
+        sizeConstraints(grab.target.*.window.limits),
+        sizeConstraints(grab.peer.*.window.limits),
+    ) orelse return;
+    // A horizontal drag cannot independently clamp either height.
+    const active = resizedHalf(grab.initial, grab.edges, sizes.active.width);
+    const peer = resizedHalf(grab.peer_initial, peer_edge, sizes.peer.width);
+    if (std.meta.eql(active, grab.half.box) and std.meta.eql(peer, grab.peer_half.box)) return;
+    if (!c.window_half_resize(grab.target, &grab.half, active, true)) return finishPair(seat, true, null);
+    grab.pair_sent = true;
+    grab.half.box = active;
+    if (!c.window_half_resize(grab.peer, &grab.peer_half, peer, true)) return finishPair(seat, true, null);
+    grab.peer_half.box = peer;
+    grab.requested = active;
+}
+
 pub fn update(seat: *Seat) void {
     const grab = &seat.grab;
     const surface: *Surface = grab.target;
     const dx = c.wl_fixed_to_double(seat.x) - c.wl_fixed_to_double(seat.press_x);
     const dy = c.wl_fixed_to_double(seat.y) - c.wl_fixed_to_double(seat.press_y);
     if (grab.interactive and (dx != 0 or dy != 0)) grab.moved = true;
+    if (grab.peer != null) return updatePair(seat, dx);
     if (grab.restore_mode) {
         const x = c.wl_fixed_to_double(seat.x);
         const y = c.wl_fixed_to_double(seat.y);
@@ -97,10 +192,15 @@ pub fn previewTarget(raw: [*c]c.struct_server, result: [*c]c.struct_edge_snap) c
 // A disappearing role cannot leave a drop lease pointing into freed memory.
 pub fn forget(raw: [*c]Seat, surface: [*c]Surface) callconv(.c) void {
     const seat: *Seat = raw orelse return;
+    if (seat.grab.peer != null and (seat.grab.target == surface or seat.grab.peer == surface)) return finishPair(seat, true, surface);
     if (seat.grab.target == surface) seat.grab = .{};
 }
 
 pub fn end(seat: *Seat, cancel: bool) void {
+    if (seat.grab.peer != null) {
+        if (validatePair(seat)) finishPair(seat, cancel, null);
+        return;
+    }
     const grab = seat.grab;
     const server = seat.server;
     const visible = server.*.snap_preview;
@@ -130,17 +230,25 @@ pub fn begin(raw: [*c]Surface, binding: [*c]c.struct_wl_resource, event: u32, ed
     const surface: *Surface = raw;
     const seat: *Seat = surface.server.*.seat;
     const restore_mode = fixedLayout(surface);
-    if (restore_mode and (edges != 0 or !c.window_drag_restore_can(surface))) return;
+    if (restore_mode and edges == 0 and !c.window_drag_restore_can(surface)) return;
     if (c.wl_resource_get_user_data(binding) != @as(?*anyopaque, seat) or seat.buttons == 0 or event != seat.press_serial or
         seat.hover == null or seat.hover.*.root != raw or !focus.mapped(surface)) return;
     const box = c.window_bounds(surface);
     if (box.width < 1 or box.height < 1 or box.width > c.MAX_SIDE or box.height > c.MAX_SIDE) return;
-    startGrab(seat, surface, box, edges, restore_mode, true);
+    const pair = if (restore_mode and edges != 0) peerFor(surface, edges) orelse return else null;
+    startGrab(seat, surface, box, edges, restore_mode and pair == null, true, pair);
 }
 
-fn startGrab(seat: *Seat, surface: *Surface, box: Box, edges: u32, restore_mode: bool, interactive: bool) void {
+fn startGrab(seat: *Seat, surface: *Surface, box: Box, edges: u32, restore_mode: bool, interactive: bool, pair: ?Pair) void {
     seat.press_serial = 0;
     seat.grab = .{ .target = surface, .initial = box, .edges = edges, .restore_mode = restore_mode, .interactive = interactive };
+    if (pair) |p| {
+        seat.grab.peer = p.peer;
+        seat.grab.half = p.half;
+        seat.grab.peer_half = p.peer_half;
+        seat.grab.peer_initial = p.peer_half.box;
+        seat.grab.requested = box;
+    }
     focus.hover(seat, null);
     c.pointer_sync(seat);
     c.window_raise(surface);
@@ -185,7 +293,7 @@ pub fn benchmark(raw: [*c]c.struct_server, target: [*c]Surface, id: u64, action:
             seat.y = py;
             seat.press_x = px;
             seat.press_y = py;
-            startGrab(seat, surface, box, edges, false, false);
+            startGrab(seat, surface, box, edges, false, false, null);
             return true;
         }
         if (seat.grab.target != target or seat.grab.edges != edges or seat.grab.initial.x != 128 or seat.grab.initial.y != 128) return false;
@@ -207,7 +315,7 @@ pub fn benchmark(raw: [*c]c.struct_server, target: [*c]Surface, id: u64, action:
         seat.y = py;
         seat.press_x = px;
         seat.press_y = py;
-        startGrab(seat, surface, box, 0, false, false);
+        startGrab(seat, surface, box, 0, false, false, null);
         return true;
     }
     if (action != 2 or seat.grab.target != target or seat.grab.edges != 0) return false;

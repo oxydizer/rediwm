@@ -271,7 +271,7 @@ export fn window_configure(s: *Surface) void {
     const state: u32 = if (s.fullscreen) c.XDG_TOPLEVEL_STATE_FULLSCREEN else if (s.maximized) c.XDG_TOPLEVEL_STATE_MAXIMIZED else 0;
     const tile: ?snap.Tile = if (state == 0 and s.tile != 0) @fromBackingInt(@intCast(s.tile - 1)) else null;
     const box = if (state != 0) (if (s.fullscreen) c.output_area(s, true) else manualArea(s)) else if (tile) |t|
-        snap.tileRect(Box, manualArea(s), t, windowGap(s))
+        manualTileBox(s, t)
     else if (s.automatic_box.width != 0)
         s.automatic_box
     else
@@ -279,7 +279,7 @@ export fn window_configure(s: *Surface) void {
     if (tile != null and (box.width <= 0 or box.height <= 0)) return;
     if (s.visual.outputs == 0) c.scale_membership(s, 0);
     const restore_drag = if (s.drag_restore.pending and state == 0 and tile == null and s.automatic_box.width == 0) s.drag_restore.generation else 0;
-    configure(s, box, 0, state, if (tile) |t| tiledEdges(t) else if (state == 0) s.automatic_edges else 0, restore_drag);
+    configure(s, box, if (tile != null and s.manual_half.output_id != 0) innerEdge(tile.?) else 0, state, if (tile) |t| tiledEdges(t) else if (state == 0) s.automatic_edges else 0, restore_drag);
 }
 fn windowGap(s: *Surface) u32 {
     const host = s.server.*.desktop_input;
@@ -316,6 +316,90 @@ fn manualArea(s: *Surface) Box {
     // With no live output, keep the connector anchor for reconnection.
     if (s.server.*.head_count != 0) s.manual_snap_output = 0;
     return c.output_area(s, false);
+}
+
+fn innerEdge(tile: snap.Tile) u32 {
+    return switch (tile) {
+        .left => c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT,
+        .right => c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT,
+        else => 0,
+    };
+}
+
+fn halfGeometry(s: *Surface) ?c.struct_half_placement {
+    if (s.tile < 1 or s.tile > 2 or s.maximized or s.fullscreen or s.automatic_box.width != 0 or s.server.*.head_count == 0) return null;
+    const head = pinnedHead(s) orelse if (s.manual_snap_output != 0) return null else &s.server.*.heads[if (s.visual.primary < s.server.*.head_count) s.visual.primary else 0];
+    const output = snapOutputIdentity(s.server, head);
+    if (output == 0) return null;
+    const tile: snap.Tile = @fromBackingInt(@intCast(s.tile - 1));
+    const area = headArea(s.server, head);
+    const gap = windowGap(s);
+    const base = snap.tileRect(Box, area, tile, gap);
+    if (!validRestoreSize(base)) return null;
+    const old = s.manual_half;
+    return .{
+        .area = area,
+        .base = base,
+        .box = if (old.output_id == output and old.tile == s.tile and old.workspace == s.workspace_id and old.gap == gap and std.meta.eql(old.area, area)) old.box else base,
+        .gap = gap,
+        .output_id = output,
+        .tile = s.tile,
+        .workspace = s.workspace_id,
+    };
+}
+
+fn manualTileBox(s: *Surface, tile: snap.Tile) Box {
+    if (halfGeometry(s)) |half| {
+        if (s.manual_half.output_id != 0 and !std.meta.eql(s.manual_half, half)) s.manual_half = .{};
+        return half.box;
+    }
+    s.manual_half = .{};
+    return snap.tileRect(Box, manualArea(s), tile, windowGap(s));
+}
+
+fn halfEligible(s: *Surface) bool {
+    return s.top != null and s.role != null and s.base != null and s.root == s and s.map_id != 0 and s.owner == null and !s.xwayland and
+        s.phase != c.INITIAL and !s.drag_restore.pending and !s.drag_restore.held;
+}
+
+fn matchingHalf(entry: Entry, half: c.struct_half_placement) bool {
+    return entry.state == 0 and entry.tiled_edges == tiledEdges(@fromBackingInt(@intCast(half.tile - 1))) and
+        (entry.edges == 0 or entry.edges == innerEdge(@fromBackingInt(@intCast(half.tile - 1)))) and entry.restore_drag == 0 and std.meta.eql(entry.box, half.box);
+}
+
+// Initial grab requires actually settled client geometry and no competing
+// configure intent. During a grab, desired geometry may lead client pixels.
+export fn window_half_target(s: *Surface, result: *c.struct_half_placement, settled: bool) bool {
+    if (!halfEligible(s)) return false;
+    const half = halfGeometry(s) orelse return false;
+    if (settled) {
+        // Ordinary buffer commits have no configure serial and retain only
+        // the applied mode flags. Match placement against actual geometry.
+        const ack = s.window.ack;
+        if (s.server.*.locker != null or s.blocked or !c.window_visible(s) or ack.state != 0 or
+            ack.tiled_edges != tiledEdges(@fromBackingInt(@intCast(half.tile - 1))) or
+            (ack.serial != 0 and !matchingHalf(ack, half)) or !std.meta.eql(window_bounds(s), half.box)) return false;
+        if (s.pending_window.ack.serial != 0 and !matchingHalf(s.pending_window.ack, half)) return false;
+        for (queue(s)) |entry| if (!matchingHalf(entry, half)) return false;
+    }
+    result.* = half;
+    return true;
+}
+
+// The seat validates both complete intents before publishing either. This
+// second check fences cancellation against an independently changed layout.
+export fn window_half_resize(s: *Surface, expected: *const c.struct_half_placement, box: Box, active: bool) bool {
+    if (!halfEligible(s)) return false;
+    const half = halfGeometry(s) orelse return false;
+    if (!std.meta.eql(half, expected.*) or !validRestoreSize(box) or half.box.y != box.y or half.box.height != box.height) return false;
+    const tile: snap.Tile = @fromBackingInt(@intCast(half.tile - 1));
+    if (tile == .left and box.x != half.box.x) return false;
+    if (tile == .right and @as(i64, box.x) + box.width != @as(i64, half.box.x) + half.box.width) return false;
+    s.manual_snap_output = half.output_id;
+    s.manual_half = half;
+    s.manual_half.box = box;
+    configure(s, box, innerEdge(tile), if (active) c.XDG_TOPLEVEL_STATE_RESIZING else 0, tiledEdges(tile), 0);
+    return true;
 }
 
 fn containsOutput(server: *const Server, x: f64, y: f64) bool {
@@ -384,6 +468,7 @@ export fn window_edge_drop(s: *Surface, x: f64, y: f64, expected: *const c.struc
     if (!validRestoreSize(saved) or saved.width != before.width or saved.height != before.height) return false;
     s.restore = saved;
     s.manual_snap_output = target.output_id;
+    s.manual_half = .{};
     s.maximized = target.kind == 1;
     s.tile = if (s.maximized) 0 else target.kind - 1;
     configure(s, target.box, 0, if (s.maximized) c.XDG_TOPLEVEL_STATE_MAXIMIZED else 0, if (s.tile != 0) tiledEdges(@fromBackingInt(@intCast(s.tile - 1))) else 0, 0);
@@ -427,7 +512,7 @@ export fn window_drag_restore_can(s: *Surface) bool {
 }
 
 fn sameFixedPlacement(entry: Entry, applied: Entry) bool {
-    return entry.state == applied.state and entry.tiled_edges == applied.tiled_edges and entry.edges == 0 and entry.restore_drag == 0;
+    return entry.state == applied.state and entry.tiled_edges == applied.tiled_edges and (entry.edges == 0 or entry.edges == applied.edges) and entry.restore_drag == 0;
 }
 
 fn float(value: i32) f64 {
@@ -522,6 +607,9 @@ fn cancelledBox(s: *Surface) Box {
     }
     if (area.width <= 0 or area.height <= 0) return s.drag_restore.initial;
     if (s.maximized) return area;
+    if (s.manual_half.output_id != 0) if (halfGeometry(s)) |half| {
+        if (half.output_id == s.drag_restore.output_id) return half.box;
+    };
     return snap.tileRect(Box, area, @fromBackingInt(@intCast(s.tile - 1)), windowGap(s));
 }
 
@@ -596,6 +684,7 @@ export fn window_tile_step(target: ?*Surface, action: c_int) bool {
     s.automatic_floating = s.automatic_override;
     s.maximized = next == .maximized;
     if (next == .floating) s.manual_snap_output = 0;
+    s.manual_half = .{};
     s.tile = if (next == .tiled) @as(u32, @backingInt(next.tiled)) + 1 else 0;
     window_configure(s);
     return true;
@@ -609,7 +698,10 @@ fn mode(s: *Surface, full: bool, enabled: bool) void {
         s.fullscreen = enabled;
     } else {
         s.maximized = enabled;
-        if (enabled) s.tile = 0;
+        if (enabled) {
+            s.tile = 0;
+            s.manual_half = .{};
+        }
         if (!enabled and s.tile == 0) s.manual_snap_output = 0;
     }
     if (s.phase != c.INITIAL) window_configure(s);
