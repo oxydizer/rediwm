@@ -108,7 +108,7 @@ pub fn open(self: *Switcher, server: *Server, output: *Output) !void {
     shade_tree.node.setPosition(box.x, box.y);
     state.shade = try col.createRect(shade_tree, box.width, box.height, shadeColor(0));
 
-    const fill = col.Straight.fromRgba(theme.global.switcher_item_bg).premultiply();
+    const fill = col.Straight.fromRgba(theme.global.switcherColors().item_bg).premultiply();
     for (windows.items[0..@min(windows.items.len, max_cards)], 0..) |window, index| {
         const tree = try server.overlay_tree.createSceneTree();
         var tree_owned = false;
@@ -119,8 +119,8 @@ pub fn open(self: *Switcher, server: *Server, output: *Output) !void {
         const icon_image = try PanelBuffer.create(icon_size, icon_size, self.scale);
         defer icon_image.base.drop();
         var renderer = ui.paint.Renderer.init(icon_image.pixels, icon_image.width, icon_image.height, self.scale);
-        renderer.fillRect(0, 0, icon_size, icon_size, .{ .color = theme.global.switcher_icon_bg, .radius = theme.global.switcher_icon_radius });
-        renderer.drawIcon(5, 5, 30, 30, .{ .id = .generic, .color = theme.global.switcher_fg });
+        renderer.fillRect(0, 0, icon_size, icon_size, .{ .color = theme.global.switcherColors().icon_bg, .radius = theme.global.switcher_icon_radius });
+        renderer.drawIcon(5, 5, 30, 30, .{ .id = .generic, .color = theme.global.switcherColors().fg });
         const icon = try self.makeNode(&icon_image.base, icon_size, icon_size);
         icon.node.setEnabled(false);
         // Stored first: `cancel` then owns the card's tree and content.
@@ -335,8 +335,8 @@ fn updateLabel(self: *Switcher, output: *Output) void {
     const image = PanelBuffer.create(width, label_height, self.scale) catch return;
     defer image.base.drop();
     var renderer = ui.paint.Renderer.init(image.pixels, image.width, image.height, self.scale);
-    renderer.drawTextCentered(0, 0, @floatFromInt(width), 26, .{ .content = window.title(), .font_size = theme.global.switcher_title_size, .color = theme.global.switcher_fg });
-    renderer.drawTextCentered(0, 28, @floatFromInt(width), 22, .{ .content = window.appId(), .font_size = theme.global.switcher_app_size, .color = theme.global.switcher_dim });
+    renderer.drawTextCentered(0, 0, @floatFromInt(width), 26, .{ .content = window.title(), .font_size = theme.global.switcher_title_size, .color = theme.global.switcherColors().fg });
+    renderer.drawTextCentered(0, 28, @floatFromInt(width), 22, .{ .content = window.appId(), .font_size = theme.global.switcher_app_size, .color = theme.global.switcherColors().dim });
     _ = image.base.lock();
     if (state.label_storage) |old| old.unlock();
     state.label_storage = &image.base;
@@ -347,7 +347,7 @@ fn updateLabel(self: *Switcher, output: *Output) void {
 }
 
 fn shadeColor(alpha: f64) col.Premul {
-    const background = theme.global.switcher_bg;
+    const background = theme.global.switcherColors().bg;
     return col.Straight.fromRgba(.{ background[0], background[1], background[2], @floatCast(alpha * 0.82) }).premultiply();
 }
 

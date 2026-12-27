@@ -209,7 +209,7 @@ fn open(self: *Self, server: *Server) !void {
     const panel = try PanelBuffer.create(self.width, height, self.scale);
     defer panel.base.drop();
     var renderer = Renderer.init(panel.pixels, panel.width, panel.height, self.scale);
-    renderer.fillRect(0, 0, @floatFromInt(self.width), height, .{ .color = theme.global.switcher_bg, .radius = theme.global.switcher_radius, .border_width = 1, .border_color = theme.global.switcher_border });
+    renderer.fillRect(0, 0, @floatFromInt(self.width), height, .{ .color = theme.global.switcherColors().bg, .radius = theme.global.switcher_radius, .border_width = 1, .border_color = theme.global.switcherColors().border });
     self.background = try self.makeNode(&panel.base, self.width, height);
     var iterator = server.world.toplevels.iterator(.forward);
     while (iterator.next()) |window| {
@@ -217,16 +217,16 @@ fn open(self: *Self, server: *Server) !void {
         const image = try PanelBuffer.create(card_w, card_h, self.scale);
         defer image.base.drop();
         renderer = Renderer.init(image.pixels, image.width, image.height, self.scale);
-        renderer.fillRect(0, 0, card_w, 156, .{ .color = theme.global.switcher_item_bg, .radius = theme.global.switcher_item_radius, .border_width = 1, .border_color = theme.global.switcher_item_border });
-        renderer.drawIcon(92, 54, 40, 40, .{ .id = .generic, .color = theme.global.switcher_fg });
-        renderer.drawText(8, 174, card_w - 16, 24, .{ .content = window.title(), .font_size = theme.global.switcher_title_size, .color = theme.global.switcher_fg });
-        renderer.drawText(8, 200, card_w - 16, 20, .{ .content = window.appId(), .font_size = theme.global.switcher_app_size, .color = theme.global.switcher_dim });
+        renderer.fillRect(0, 0, card_w, 156, .{ .color = theme.global.switcherColors().item_bg, .radius = theme.global.switcher_item_radius, .border_width = 1, .border_color = theme.global.switcherColors().item_border });
+        renderer.drawIcon(92, 54, 40, 40, .{ .id = .generic, .color = theme.global.switcherColors().fg });
+        renderer.drawText(8, 174, card_w - 16, 24, .{ .content = window.title(), .font_size = theme.global.switcher_title_size, .color = theme.global.switcherColors().fg });
+        renderer.drawText(8, 200, card_w - 16, 20, .{ .content = window.appId(), .font_size = theme.global.switcher_app_size, .color = theme.global.switcherColors().dim });
         const label = try self.makeNode(&image.base, card_w, card_h);
         const icon_image = try PanelBuffer.create(40, 40, self.scale);
         defer icon_image.base.drop();
         var icon_renderer = Renderer.init(icon_image.pixels, icon_image.width, icon_image.height, self.scale);
-        icon_renderer.fillRect(0, 0, 40, 40, .{ .color = theme.global.switcher_icon_bg, .radius = theme.global.switcher_icon_radius });
-        icon_renderer.drawIcon(5, 5, 30, 30, .{ .id = .generic, .color = theme.global.switcher_fg });
+        icon_renderer.fillRect(0, 0, 40, 40, .{ .color = theme.global.switcherColors().icon_bg, .radius = theme.global.switcher_icon_radius });
+        icon_renderer.drawIcon(5, 5, 30, 30, .{ .id = .generic, .color = theme.global.switcherColors().fg });
         const icon = try self.makeNode(&icon_image.base, 40, 40);
         const card: Card = .{ .icon = icon, .icon_buffer = &icon_image.base, .icon_source = .{ .x = 0, .y = 0, .width = @floatFromInt(icon_image.width), .height = @floatFromInt(icon_image.height) }, .id = window.id, .label = label, .label_source = .{ .x = 0, .y = 0, .width = @floatFromInt(image.width), .height = @floatFromInt(image.height) } };
         // Stored first: `cancel` then owns the card's content on any error.
@@ -244,7 +244,7 @@ fn open(self: *Self, server: *Server) !void {
     const outline = try PanelBuffer.create(card_w + 8, 164, self.scale);
     defer outline.base.drop();
     renderer = Renderer.init(outline.pixels, outline.width, outline.height, self.scale);
-    renderer.fillRect(1, 1, card_w + 6, 162, .{ .color = .{ 0, 0, 0, 0 }, .radius = theme.global.switcher_selection_radius, .border_width = 2, .border_color = theme.global.switcher_selected_border });
+    renderer.fillRect(1, 1, card_w + 6, 162, .{ .color = .{ 0, 0, 0, 0 }, .radius = theme.global.switcher_selection_radius, .border_width = 2, .border_color = theme.global.switcherColors().selected_border });
     const node = try self.makeNode(&outline.base, card_w + 8, 164);
     node.node.setPosition(@divTrunc(self.width - card_w, 2) - 4, 24);
     // A second, subtler ring reused across frames and just repositioned over
@@ -360,7 +360,7 @@ pub fn refreshIcon(self: *Self, card: *Card) void {
                 if (PanelBuffer.create(40, 40, self.scale)) |image| {
                     defer image.base.drop();
                     var renderer = Renderer.init(image.pixels, image.width, image.height, self.scale);
-                    renderer.fillRect(0, 0, 40, 40, .{ .color = theme.global.switcher_icon_bg, .radius = theme.global.switcher_icon_radius });
+                    renderer.fillRect(0, 0, 40, 40, .{ .color = theme.global.switcherColors().icon_bg, .radius = theme.global.switcher_icon_radius });
                     const widget: @import("ui").layout.Widget = .{ .kind = .{ .image = .{ .pixels = entry.pixels, .width = entry.size, .height = entry.size } }, .computed_x = 3, .computed_y = 3, .computed_width = 34, .computed_height = 34 };
                     @import("ui").paint.paint(&widget, &renderer);
                     self.buffers.append(gpa, &image.base) catch return;
