@@ -373,3 +373,7 @@ test {
     _ = @import("files/archive_create_tests.zig");
     _ = @import("files/archive_create_dialog.zig");
 }
+
+test {
+    _ = @import("files/client_frame.zig");
+}

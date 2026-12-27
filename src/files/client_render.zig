@@ -3,6 +3,7 @@
 const std = @import("std");
 const ui_profile = @import("ui_profile.zig");
 const c = @import("c_gfx");
+const client_frame = @import("client_frame.zig");
 const app_mod = @import("app.zig");
 const header = @import("header.zig");
 const shell_ui = @import("ui").cairo;
@@ -294,8 +295,7 @@ pub fn render(self: *Client) !void {
 
     if (tbh > 0) self.renderTitlebar(cr, w, tbh);
 
-    c.cairo_save(cr);
-    c.cairo_translate(cr, 0, @floatFromInt(tbh));
+    client_frame.beginContent(cr, w, self.app.h, tbh);
     // FIXME(progress-only rendering): Cairo clipping limits pixel writes, but
     // App.render() still traverses the full UI (including layout, visible-item
     // iteration, text measurement and sidebar rendering) for a tiny progress
