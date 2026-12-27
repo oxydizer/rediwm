@@ -127,7 +127,7 @@ fn hitTest(self: Desktop, a: A, args: @FieldType(p.Request, "hit_test")) !p.Resp
     };
     if (!c.output_contains(scene, lx, ly)) return .{ .ok = .{ .hit_test = result } };
     const limit = @as(f64, @floatFromInt(std.math.maxInt(c.wl_fixed_t))) / 256;
-    if (lx < -limit - 1.0 / 256 or ly < -limit - 1.0 / 256 or lx > limit or ly > limit) return error.InvalidCoordinates;
+    if (lx < -limit - 1.0 / 256.0 or ly < -limit - 1.0 / 256.0 or lx > limit or ly > limit) return error.InvalidCoordinates;
     if (scene.seat != null and (scene.seat.*.switcher.count != 0 or scene.seat.*.switcher_pointer_grab)) return error.UnsupportedHitTarget;
 
     var sx: c.wl_fixed_t = 0;
