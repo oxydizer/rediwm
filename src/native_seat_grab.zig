@@ -241,15 +241,42 @@ fn fixedLayout(surface: *const Surface) bool {
     }
 }
 
+// The compositor owns the whole physical press/release pair. No client
+// button serial is manufactured and no titlebar protocol is required.
+pub fn beginSuperMove(seat: *Seat, surface: *Surface) bool {
+    const restore_mode = fixedLayout(surface);
+    if (restore_mode and !c.window_drag_restore_can(surface)) return false;
+    const box = c.window_bounds(surface);
+    if (box.width < 1 or box.height < 1 or box.width > c.MAX_SIDE or box.height > c.MAX_SIDE) return false;
+    seat.band_buttons = true;
+    seat.buttons = 1;
+    seat.menu_press_serial = 0;
+    seat.press_serial = 0;
+    seat.press_x = seat.x;
+    seat.press_y = seat.y;
+    seat.desktop_grab = false;
+    seat.server.*.desktop_selected = false;
+    seat.selected = surface;
+    startGrab(seat, surface, box, 0, restore_mode, true, null);
+    focus.sync(seat);
+    return true;
+}
+
+fn traceRefusedMove(edges: u32, reason: []const u8) void {
+    const trace = @import("native_cursor_trace.zig");
+    if (edges == 0 and trace.active()) trace.record("move_refused", "reason={s}", .{reason});
+}
+
 pub fn begin(raw: [*c]Surface, binding: [*c]c.struct_wl_resource, event: u32, edges: u32) callconv(.c) void {
     const surface: *Surface = raw;
     const seat: *Seat = surface.server.*.seat;
     const restore_mode = fixedLayout(surface);
-    if (restore_mode and edges == 0 and !c.window_drag_restore_can(surface)) return;
-    if (c.wl_resource_get_user_data(binding) != @as(?*anyopaque, seat) or seat.buttons == 0 or event != seat.press_serial or
-        seat.hover == null or seat.hover.*.root != raw or !focus.mapped(surface)) return;
+    if (restore_mode and edges == 0 and !c.window_drag_restore_can(surface)) return traceRefusedMove(edges, "fixed-placement");
+    if (c.wl_resource_get_user_data(binding) != @as(?*anyopaque, seat)) return traceRefusedMove(edges, "seat-binding");
+    if (seat.buttons == 0 or event != seat.press_serial) return traceRefusedMove(edges, "press-serial");
+    if (seat.hover == null or seat.hover.*.root != raw or !focus.mapped(surface)) return traceRefusedMove(edges, "pointer-owner");
     const box = c.window_bounds(surface);
-    if (box.width < 1 or box.height < 1 or box.width > c.MAX_SIDE or box.height > c.MAX_SIDE) return;
+    if (box.width < 1 or box.height < 1 or box.width > c.MAX_SIDE or box.height > c.MAX_SIDE) return traceRefusedMove(edges, "geometry");
     const pair = if (restore_mode and edges != 0) peerFor(surface, edges) orelse return else null;
     startGrab(seat, surface, box, edges, restore_mode and pair == null, true, pair);
 }
