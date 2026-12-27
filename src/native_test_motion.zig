@@ -52,6 +52,20 @@ pub fn dispatch(context: *anyopaque, caller: u64, allocator: std.mem.Allocator, 
             else => error.Busy,
         };
     }
+    if (action == .move_window_to) {
+        const args = action.move_window_to;
+        @import("native_window.zig").ipcMove(scene, args.id, args.x, args.y, args.output) catch |err| return switch (err) {
+            error.UnknownWindow => .{ .err = try std.fmt.allocPrint(allocator, "UnknownWindow: {d}", .{args.id}) },
+            error.UnknownOutput => .{ .err = try std.fmt.allocPrint(allocator, "UnknownOutput: {s}", .{args.output.?}) },
+            else => err,
+        };
+        return .{ .ok = .handled };
+    }
+    if (action == .set_window_size) {
+        const args = action.set_window_size;
+        try @import("native_window.zig").ipcResize(scene, args.id, args.width, args.height);
+        return .{ .ok = .handled };
+    }
     const point: Point = switch (action) {
         .move_cursor => |args| absolute(scene, args) catch |err| return .{ .err = switch (err) {
             error.UnknownOutput => try std.fmt.allocPrint(allocator, "UnknownOutput: {s}", .{args.output.?}),
