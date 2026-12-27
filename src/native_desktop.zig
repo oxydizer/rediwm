@@ -48,6 +48,7 @@ const NativeBrightness = backlight.For(Host, struct {
     pub fn active(host: *Host) bool {
         return allowed(host);
     }
+    pub const automatic_helper = false;
     pub fn allowHelper(host: *Host) bool {
         // Never invoke a helper on a nested or unverified session. On a
         // verified active login the existing fallback has the same bounds.
@@ -68,9 +69,20 @@ const NativeBrightness = backlight.For(Host, struct {
     pub fn allocator(_: *Host) std.mem.Allocator {
         return a;
     }
-    pub fn manual(_: *Host) void {}
-    pub fn changed(host: *Host, _: backlight.Kind, request: backlight.Request, level: ?f32) void {
+    pub fn manual(host: *Host) void {
+        host.power_policy.screen.manual();
+    }
+    pub fn changed(host: *Host, kind: backlight.Kind, request: backlight.Request, level: ?f32) void {
         @import("native_settings.zig").changed(host);
+        const device = if (kind == .keyboard) &host.keyboard_brightness else &host.brightness;
+        if (request != .query and device.active_auto) {
+            // Settings says if it failed. No notification at every login of a
+            // computer without such a light.
+            const policy = &host.power_policy;
+            if (kind == .screen) Host.notificationChanged(host);
+            return (if (kind == .keyboard) &policy.keyboard else &policy.screen).finished(device, level);
+        }
+        if (kind == .keyboard) return;
         if (level) |confirmed| {
             if (request == .steps and allowed(host)) host.osd.show(.{ .kind = .brightness, .level = confirmed }, ui.anim.nowMs());
         }
@@ -164,6 +176,8 @@ pub const Host = struct {
     network_private: bool = false,
     network_last_available: bool = false,
     brightness: NativeBrightness = .{},
+    keyboard_brightness: NativeBrightness = .{ .kind = .keyboard },
+    power_policy: @import("native_power_policy.zig") = .{},
     osd: @import("taskbar/native_osd.zig") = .{},
     tooltip: @import("taskbar/native_tooltip.zig") = .{},
     media: @import("media/native_service.zig") = .{},
@@ -344,6 +358,7 @@ pub const Host = struct {
         if (self.preferences) |*prefs| {
             self.battery_warning.threshold = prefs.power.low_battery_percent;
             self.battery.wanted_limit = .init(prefs.power.chargeLimit());
+            self.power_policy.power = prefs.power;
         }
         self.battery.start(self.io, self.loop, self.managed_seat, .{ .context = self, .changed = batteryChanged }) catch |err|
             std.log.warn("native battery observation unavailable: {t}", .{err});
@@ -426,6 +441,7 @@ pub const Host = struct {
             _ = self.power.?.connection() catch |err| {
                 std.log.warn("native login manager unavailable: {t}", .{err});
             };
+            self.power_policy.start(self);
         }
         // Begin before activation publication or autostart can launch a client.
         self.settings_portal.start(self.verifiedLogin(), self.loop, self.io, self.env, if (self.preferences) |*prefs| prefs.compositor.dark_mode else false, session_callbacks.chooserHost(self), session_callbacks.folderHost(self)) catch |err|
@@ -590,7 +606,9 @@ pub const Host = struct {
         self.settings_portal.deinit();
         if (@import("native_options").xwayland) self.xserver.deinit();
         if (self.power_actions) |*actions| actions.deinit();
+        self.power_policy.deinit();
         self.brightness.deinit(self);
+        self.keyboard_brightness.deinit(self);
         if (self.power) |*power| power.deinit();
         if (auth_enabled) self.guard.?.destroy();
         self.keys.deinit();
@@ -863,6 +881,7 @@ test {
     _ = @import("taskbar/native_switcher_paint.zig");
     _ = @import("session/native_battery.zig");
     _ = @import("power_profiles.zig");
+    _ = @import("session/power_mode.zig");
     _ = @import("native_keyboard_group.zig");
     _ = @import("input_sources/native.zig");
     _ = @import("input_sources/model.zig");

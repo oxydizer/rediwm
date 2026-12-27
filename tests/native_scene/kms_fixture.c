@@ -109,7 +109,7 @@ drmModeResPtr drmModeGetResources(int fd) {
   if (refused && !begun) inherited[0] = inherited[1] = true;
   begun = true;
   settings_app = refused || !strncmp(scenario, "settings-", 9);
-  bool pair = configured || settings_app || !strcmp(scenario, "sleep") || !strcmp(scenario, "login") || !strcmp(scenario, "poweroff") || !strcmp(scenario, "unproven") || !strcmp(scenario, "dual") || !strcmp(scenario, "lock") || hotplug;
+  bool pair = configured || settings_app || !strcmp(scenario, "sleep") || !strcmp(scenario, "login") || !strcmp(scenario, "poweroff") || !strcmp(scenario, "unproven") || !strcmp(scenario, "keylight") || !strcmp(scenario, "dual") || !strcmp(scenario, "lock") || hotplug;
   if (!live) dual = pair && connected == 2;
   result->count_crtcs = result->count_connectors = pair ? 2 : 1;
   result->crtcs = malloc(2 * sizeof(uint32_t));

@@ -16,6 +16,8 @@ const recordingReport = Host.recordingReport;
 pub fn panelStep(context: ?*anyopaque, width: c_int, height: c_int, revision: u64, box: [*c]native.struct_panel_box, delay: [*c]c_int) callconv(.c) bool {
     const self = from(context);
     if (self.bar.picker.open and !self.pickerStillValid()) self.bar.dismiss();
+    // The first paint after a login, a session switch or an unlock.
+    self.power_policy.update(self);
     self.updateNetworkAuthorization();
     self.updateSourceAuthorization();
     self.bar.tray.authorize(native.desktop_hardware_active(self.server));

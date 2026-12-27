@@ -8,9 +8,12 @@ import socket
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 
-from ipc_client import stop_process
+from ipc_client import IPCClient, stop_process
+from keyboard_backlight import FAKE_UPOWER
+from power_profiles import FAKE_PPD
 from power import FAKE_POWER_TOOL, FakeLines, start_fake
 
 
@@ -31,6 +34,67 @@ def power_tools(root):
     for name in ("shutdown", "poweroff", "reboot", "halt", "init", "busctl", "gdbus"):
         assert shutil.which(name, path=str(tools)) is None
     return tools
+
+
+class Laptop:
+    """A battery, a charger, a screen, a keyboard with a light of three
+    levels, and the service for the power mode."""
+
+    def __init__(self, root, launch, env, address, driver_env):
+        self.events = root / "uevent"
+        self.charger = root / "power_supply/AC/uevent"
+        self.light = root / "leds/fixture::kbd_backlight/brightness"
+        self.battery = root / "power_supply/BAT0/uevent"
+        self.screen = root / "backlight/lcd/brightness"
+        for file in (self.charger, self.battery, self.light, self.screen):
+            file.parent.mkdir(parents=True)
+        self.charge(64)
+        (self.light.parent / "max_brightness").write_text("3")
+        self.light.write_text("1")
+        (self.screen.parent / "max_brightness").write_text("1000")
+        (self.screen.parent / "type").write_text("firmware")
+        self.screen.write_text("600")
+        (root / "mode").write_text("ok")
+        self.plug(True)
+        hook = root / "battery_hook.so"
+        subprocess.run(["cc", "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror",
+                        Path(__file__).resolve().parent.parent / "battery_hook.c", "-ldl", "-o", hook], check=True)
+        driver_env.update(LD_PRELOAD=f"{driver_env['LD_PRELOAD']} {hook}", REDIWM_TEST_LEDS_DIR=str(root / "leds"),
+                          REDIWM_TEST_BACKLIGHT_DIR=str(root / "backlight"), REDIWM_TEST_BATTERY_SOCKET=str(self.events),
+                          REDIWM_TEST_BATTERY_DIR=str(root / "power_supply"))
+        self.upower, self.modes = (launch([sys.executable, "-c", code], env=dict(env, DBUS_SESSION_BUS_ADDRESS=address,
+                                                                               FAKE_PPD_REFUSE=str(root / "refuse mode")))
+                                   for code in (FAKE_UPOWER, FAKE_PPD))
+        for service in (self.upower, self.modes):
+            assert select.select([service.stdout], [], [], 5)[0] and service.stdout.readline().strip() == "ready"
+        self.asked = b""
+
+    def charge(self, percent):
+        """Some firmware says "Discharging" even while the charger is in."""
+        self.battery.write_text("POWER_SUPPLY_TYPE=Battery\nPOWER_SUPPLY_PRESENT=1\nPOWER_SUPPLY_STATUS=Discharging\n"
+                                f"POWER_SUPPLY_CAPACITY={percent}\n")
+
+    def plug(self, charger):
+        self.charger.write_text(f"POWER_SUPPLY_TYPE=Mains\nPOWER_SUPPLY_ONLINE={int(charger)}\n")
+        if self.events.exists():
+            with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
+                sock.sendto(b"change@/devices/power_supply/AC\0SUBSYSTEM=power_supply\0", str(self.events))
+
+    def mode(self):
+        """The next power mode that was asked for, or None."""
+        # Not readline(): it can keep a second line where select() sees none.
+        while b"\n" not in self.asked:
+            if not select.select([self.modes.stdout], [], [], 1)[0]:
+                return None
+            self.asked += os.read(self.modes.stdout.fileno(), 4096)
+        line, self.asked = self.asked.split(b"\n", 1)
+        return json.loads(line)["set"]
+
+    def key(self, level, source="internal"):
+        """The firmware changed the light, and UPower tells everyone."""
+        self.upower.stdin.write(f"3 {level} {source}\n")
+        self.upower.stdin.flush()
+        assert select.select([self.upower.stdout], [], [], 5)[0] and self.upower.stdout.readline().strip() == "emitted"
 
 
 def prepare(root, launch, env, driver_env, stack, descriptors, scenario):
@@ -55,7 +119,7 @@ def prepare(root, launch, env, driver_env, stack, descriptors, scenario):
     daemon = launch(["dbus-daemon", f"--config-file={bus}", "--nofork", "--nopidfile", "--print-address=1"], env=env)
     assert select.select([daemon.stdout], [], [], 5)[0] and daemon.stdout.readline().startswith(address)
     driver_env.update(DBUS_SYSTEM_BUS_ADDRESS=address, REDIWM_LOGIN_SESSION="1")
-    mock = start_fake(dict(env, DBUS_SESSION_BUS_ADDRESS=address))
+    mock = start_fake(dict(env, DBUS_SESSION_BUS_ADDRESS=address, FAKE_BACKLIGHT_ROOT=str(root)))
     stack.callback(stop_process, mock)
     reports, endpoint = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
     stack.enter_context(reports)
@@ -83,7 +147,171 @@ def prepare(root, launch, env, driver_env, stack, descriptors, scenario):
         driver_env.update(PATH=str(power_tools(root)), FAKE_POWER_TOOL_DIR=str(root))
         with open(env["REDIWM_CONFIG"], "a") as config:
             config.write('[keybinds]\n"F12" = "toggle_power_menu"\n')
-    return FakeLines(mock), reports
+    lines = FakeLines(mock)
+    if scenario == "keylight":
+        lines.laptop = Laptop(root, launch, env, address, driver_env)
+        # Below a deep build folder, the path of Clint's socket would be longer
+        # than a socket address can be.
+        lines.laptop.runtime = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="k", dir="/tmp")))
+        driver_env["XDG_RUNTIME_DIR"] = str(lines.laptop.runtime)
+        driver_env.update(PATH=str(power_tools(root)), FAKE_POWER_TOOL_DIR=str(root))
+        with open(env["REDIWM_CONFIG"], "a") as config:
+            config.write('[power]\npower_saver_percent = 15\n[power.plugged_in]\nkeyboard_brightness = 100\nbrightness = 80\nmode = "performance"\n'
+                         '[power.on_battery]\nkeyboard_brightness = 0\nbrightness = 40\nmode = "power_saver"\n')
+    return lines, reports
+
+
+def check_power_source(display, lines, source, commands, config):
+    """Brightness, keyboard light and power mode for each power source, and
+    the firmware's own keys."""
+    laptop = lines.laptop
+
+    def told(draw=True):
+        """What the login manager was asked to set; everything else is noise here."""
+        values = []
+        if draw:
+            display.drain_heads()
+        while lines.pending or select.select([lines.fake.stdout], [], [], .5)[0]:
+            line = lines.next()
+            if line["method"] == "SetBrightness":
+                assert (line["subsystem"], line["device"]) in (("leds", "fixture::kbd_backlight"), ("backlight", "lcd")), line
+                if line["subsystem"] == "leds":
+                    values.append(line["value"])
+        if draw:
+            display.drain_heads()
+        return values
+
+    source.sendall(struct.pack("=iii", ord("a"), 0, 0))
+    asked = told()
+    assert asked == [3] and laptop.light.read_text() == "3", asked
+    assert laptop.screen.read_text() == "800" and laptop.mode() == "performance" and laptop.mode() is None
+    # What the user sets stays, also when the battery reports something else.
+    laptop.light.write_text("1")
+    laptop.plug(True)
+    assert told() == []
+    laptop.plug(False)
+    assert told() == [0], "charger out"
+    assert laptop.screen.read_text() == "400" and laptop.mode() == "power-saver"
+    # The user's own brightness lasts until the charger is in again.
+    for pressed in (1, 0):
+        source.sendall(struct.pack("=iii", ord("k"), 225, pressed))
+    assert told() == [] and laptop.screen.read_text() == "450"
+    laptop.plug(False)
+    assert told() == [] and laptop.screen.read_text() == "450" and laptop.mode() is None
+    # In front of another session nothing is set, and afterwards it is.
+    commands.sendall(b"d")
+    assert commands.recv(32) == b"paused"
+    for _ in range(3):
+        assert display.control.recv(128).decode().split()[0] in ("disabled", "released")
+    laptop.plug(True)
+    assert told(draw=False) == [] and laptop.screen.read_text() == "450" and laptop.mode() is None
+    commands.sendall(b"e")
+    display.event("enabled")
+    display.event("enabled")
+    source.sendall(struct.pack("=iii", ord("a"), 0, 0))
+    assert told() == [3], "back, with the charger in"
+    assert laptop.screen.read_text() == "800" and laptop.mode() == "performance"
+
+    # The charger and the session change at nearly the same time. Whatever was
+    # cut short, the light is right once this session is back.
+    for turn in range(8):
+        charger = bool(turn % 2)
+        laptop.plug(charger)
+        time.sleep(turn * .004)
+        commands.sendall(b"d")
+        assert commands.recv(32) == b"paused"
+        while display.control.recv(128).decode().split()[0] != "released":
+            pass
+        commands.sendall(b"e")
+        display.event("enabled")
+        display.event("enabled")
+        source.sendall(struct.pack("=iii", ord("a"), 0, 0))
+        asked = told()
+        assert laptop.light.read_text() == str(3 * charger) and len(asked) <= 1, (turn, asked, laptop.light.read_text())
+        assert laptop.screen.read_text() == ("800" if charger else "400"), (turn, laptop.screen.read_text())
+        assert laptop.mode() == ("performance" if charger else "power-saver") and laptop.mode() is None, turn
+
+    # Set already, but not answered yet, when the session and then the charger
+    # change: the level from before is no longer in the keyboard.
+    mode = laptop.light.parents[2] / "mode"
+    mode.write_text("late")
+    laptop.plug(False)
+    deadline = time.monotonic() + 5
+    while laptop.light.read_text() != "0":
+        assert time.monotonic() < deadline, "charger out"
+        time.sleep(.01)
+    commands.sendall(b"d")
+    assert commands.recv(32) == b"paused"
+    while display.control.recv(128).decode().split()[0] != "released":
+        pass
+    laptop.plug(True)
+    assert told(draw=False) == [0]
+    mode.write_text("ok")
+    commands.sendall(b"e")
+    display.event("enabled")
+    display.event("enabled")
+    source.sendall(struct.pack("=iii", ord("a"), 0, 0))
+    assert told() == [3] and laptop.light.read_text() == "3", "the charger was in again"
+
+    # A low battery means Power Saver, but not with the charger in.
+    while laptop.mode():
+        pass
+    laptop.charge(10)
+    laptop.plug(True)
+    assert told() == [] and laptop.mode() is None, "charger in, battery low"
+    laptop.plug(False)
+    asked = laptop.mode(), laptop.mode()
+    assert asked == ("power-saver", None), asked
+    laptop.plug(True)
+    assert laptop.mode() == "performance" and laptop.mode() is None, "back to the mode for the charger"
+    # The service says no: the Power page does, too, until a change works.
+    root = laptop.light.parents[2]
+    def message():
+        with IPCClient(str(laptop.runtime / f"rediwm-native-session-{display.server.pid}.sock")) as ipc:
+            return ipc.request(raw_cmd={"version": 1, "id": 2, "command": "get_settings_state"})["power"]["message"]
+
+    assert message() == ""
+    (root / "refuse mode").touch()
+    laptop.plug(False)
+    assert laptop.mode() == "power-saver"
+    told()
+    assert "refused" in message(), message()
+    (root / "refuse mode").unlink()
+    laptop.plug(True)
+    assert laptop.mode() is None, "it was performance all the time"
+    laptop.plug(False)
+    assert laptop.mode() == "power-saver"
+    told()
+    assert message() == ""
+    # The answer to a request that nobody wants any more says nothing.
+    (root / "refuse mode").write_text("1.5")
+    laptop.plug(True)
+    assert laptop.mode() == "performance"
+    saved = config.read_text()
+    config.write_text(saved.replace('mode = "performance"', 'mode = "unchanged"'))
+    time.sleep(2)
+    told()
+    assert message() == "", message()
+    (root / "refuse mode").unlink()
+    config.write_text(saved)
+    time.sleep(.5)
+    laptop.plug(False)
+    laptop.plug(True)
+    while laptop.mode():
+        pass
+    told()
+
+    # Only a change by the firmware shows on the screen.
+    time.sleep(1.5)
+    display.drain_heads()
+    laptop.key(2, "external")
+    assert not select.select([display.control], [], [], .5)[0]
+    laptop.key(2)
+    assert select.select([display.control], [], [], 2)[0], "the level on the screen"
+    display.drain_heads()
+    display.server.terminate()
+    assert display.server.wait(timeout=6) == 0
+    print("Native power source passed: brightness, keyboard light, power mode, session switch and the keyboard's own keys")
 
 
 def check_poweroff(display, lines, source, root, commands, verified):
@@ -162,8 +390,10 @@ def check_poweroff(display, lines, source, root, commands, verified):
     print("Native power menu passed: " + ("Restart and Power Off reach the login manager's tool" if verified else "nothing in a login that is not verified"))
 
 
-def check(display, scenario, lines, reports, source, root, commands):
+def check(display, scenario, lines, reports, source, root, commands, config):
     display.event("enabled")  # second controller
+    if scenario == "keylight":
+        return check_power_source(display, lines, source, commands, config)
     if scenario in ("poweroff", "unproven"):
         return check_poweroff(display, lines, source, root, commands, scenario == "poweroff")
     inhibit = {"method": "Inhibit", "what": "sleep", "mode": "delay"}

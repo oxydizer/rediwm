@@ -198,7 +198,7 @@ fn addDesktopTests(b: *std.Build, module: *std.Build.Module) void {
         .{ .name = "test-native-battery", .description = "Exercise native power-supply snapshots and taskbar state", .filters = &.{"native battery"} },
         .{ .name = "test-native-network-host", .description = "Exercise shared NetworkManager host and private protocol", .filters = &.{"native network host"} },
         .{ .name = "test-native-network-view", .description = "Exercise retained native Wi-Fi and Ethernet controls", .filters = &.{"native network view"} },
-        .{ .name = "test-native-power-profiles", .description = "Exercise power profile wire protocol and host boundary", .filters = &.{ "native power profile host", "profiles round-trip", "cycling wraps", "properties parse the active profile" } },
+        .{ .name = "test-native-power-profiles", .description = "Exercise power profile wire protocol and host boundary", .filters = &.{ "native power profile host", "native power mode", "profiles round-trip", "cycling wraps", "properties parse the active profile" } },
         .{ .name = "test-native-keyboard-group", .description = "Exercise actual XKB group switching and modifier retention", .filters = &.{"native keyboard group"} },
         .{ .name = "test-native-input-sources", .description = "Exercise shared source labels and actual keymap observation", .filters = &.{"native input source model"} },
         .{ .name = "test-native-tray-service", .description = "Exercise the shared StatusNotifier and D-Bus menu protocol", .filters = &.{ "native tray service", "native app tray", "SNI " } },

@@ -63,22 +63,33 @@ pub fn networkChanged(context: *anyopaque) void {
     if (availability_changed or self.bar.network.open) notificationChanged(context);
 }
 
-pub fn profileManual(_: *anyopaque) void {}
+pub fn profileManual(context: *anyopaque) void {
+    const self = from(context);
+    self.power_policy.mode.manual();
+    if (self.power_profiles) |service| service.forgetAuto();
+}
 
 pub fn profileChanged(context: *anyopaque) void {
     const self = from(context);
     @import("native_settings.zig").changed(self);
+    // The service may just have come.
+    self.power_policy.update(self);
     self.bar.battery.changed();
     if (self.bar.battery.open) notificationChanged(context);
 }
 
-pub fn profileConfirmed(context: *anyopaque, _: @import("power_profiles.zig").Profile) void {
+pub fn profileConfirmed(context: *anyopaque, profile: @import("power_profiles.zig").Profile) void {
     const self = from(context);
+    self.power_policy.modeConfirmed(profile);
     self.bar.battery.failure = null;
 }
 
 pub fn profileFailed(context: *anyopaque, message: []const u8) void {
     const self = from(context);
+    if (self.power_profiles) |manager| if (manager.failed_auto) {
+        self.power_policy.modeFailed(message);
+        @import("native_settings.zig").changed(self);
+    };
     if (self.bar.battery.open) {
         self.bar.battery.failure = message;
         notificationChanged(context);
@@ -111,6 +122,7 @@ pub fn updateNetworkAuthorization(self: *Host) void {
 
 pub fn batteryChanged(context: *anyopaque, state: @import("taskbar/battery.zig").State) void {
     const self = from(context);
+    self.power_policy.update(self);
     @import("native_settings.zig").changed(self);
     _ = self.bar.applyBattery(state);
     const i18n = @import("i18n");
@@ -216,7 +228,8 @@ pub fn setSettingsBrightness(context: *anyopaque, level: f32) void {
 }
 
 pub fn brightnessAllowed(self: *Host) bool {
-    return self.managed_seat and native.desktop_hardware_active(self.server) and
-        self.verifiedLogin() and
+    // Input ends a moment after the displays do when the session changes.
+    return self.managed_seat and native.desktop_hardware_active(self.server) and native.desktop_in_front(self.server) and
+        self.localLogin() and
         self.power != null and self.power.?.loginSessionId() != null;
 }
