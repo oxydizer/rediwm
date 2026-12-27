@@ -29,6 +29,8 @@ pointer: ?[2]f32 = null,
 hits: [768]Hit = undefined,
 hit_count: usize = 0,
 paint_revision: u64 = 0,
+hover_preview_id: ?u32 = null,
+hover_preview_revision: u64 = 0,
 pressed: ?Hit = null,
 press_revision: u64 = 0,
 icon_service: ?*@import("../icon_service.zig").IconService = null,
@@ -72,8 +74,10 @@ fn updateDelay(delay: *c_int, next: i64) void {
 pub fn tick(self: *Popup, delay: *c_int) bool {
     const m = self.manager orelse return false;
     const now = ui.anim.nowMs();
-    if (!self.open and self.pointer != null and m.preview.phase == .showing)
-        m.preview.deadline_ms = now +| 5000;
+    if (m.preview.id) |id| {
+        const held = !self.open and self.pointer != null and self.hover_preview_id == id and self.hover_preview_revision == m.history_revision;
+        _ = m.previewHoverChanged(id, held, now);
+    }
     var changed = m.tick(now, ui.anim.reducedMotion() or !ui.anim.enabled());
     changed = changed or self.revision != m.history_revision;
     self.revision = m.history_revision;
@@ -103,6 +107,10 @@ pub fn layout(self: *Popup, work: Box, anchor: Box) void {
         // A previous pointer position belongs to the old geometry.
         self.pointer = null;
         self.pressed = null;
+        self.hover_preview_id = null;
+        if (self.manager) |manager| if (manager.preview.id) |id| {
+            _ = manager.previewHoverChanged(id, false, ui.anim.nowMs());
+        };
     };
     const m = self.manager orelse return;
     if (!self.enabled or anchor.width <= 0 or work.width <= 0 or work.height <= 0 or m.locked) return;
@@ -192,9 +200,18 @@ pub fn motion(self: *Popup, x: f64, y: f64, inside: bool) bool {
         .{ @as(f32, @floatCast(x - @as(f64, @floatFromInt(self.box.x)))) / self.factor, @as(f32, @floatCast(y - @as(f64, @floatFromInt(self.box.y)))) / self.factor }
     else
         null;
-    const changed = !std.meta.eql(next, self.pointer);
+    var changed = !std.meta.eql(next, self.pointer);
     self.pointer = next;
     if (!inside) self.pressed = null;
+    self.hover_preview_id = null;
+    if (self.manager) |manager| if (manager.preview.id) |id| {
+        const held = !self.open and next != null and self.paint_revision == manager.history_revision;
+        if (held) {
+            self.hover_preview_id = id;
+            self.hover_preview_revision = self.paint_revision;
+        }
+        changed = manager.previewHoverChanged(id, held, ui.anim.nowMs()) or changed;
+    };
     return changed;
 }
 
@@ -716,7 +733,7 @@ test "native countdown runs only for a painted finite card and uses the panel wa
     ui.anim.setNowMs(4000);
     delay = 0;
     _ = popup.tick(&delay);
-    try std.testing.expectEqual(@as(i64, 9000), m.preview.deadline_ms);
+    try std.testing.expect(m.preview.hovered and m.preview.deadlineWake(4000) == null);
     try std.testing.expectApproxEqAbs(@as(f64, 0.9), m.countdown(preview, 4000).?.fraction, 0.0001);
     ui.anim.setReducedMotion(true);
     try renderForTest(&popup, work, anchor);
