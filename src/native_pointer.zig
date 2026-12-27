@@ -22,12 +22,24 @@ fn relativeMotion(data: ?*anyopaque, parent: ?*c.struct_zwp_relative_pointer_v1,
         while (receivers.next()) |resource| {
             if (!wl.owns(resource, seat.hover)) continue;
             c.zwp_relative_pointer_v1_send_relative_motion(resource, hi, lo, dx, dy, raw_x, raw_y);
-            if (observed) sent +|= 1;
+            sent +|= 1;
+        }
+    }
+    // A direct locked sample cannot reach seat_motion's absolute frame.
+    // Complete the relative delivery for the same pointer-focused client;
+    // consumers such as Wine batch hardware motion until wl_pointer.frame.
+    // Open motion already gets its frame; leave the nested parent path alone.
+    var framed: u32 = 0;
+    if (sent != 0 and parent == null and seat.protocols.local and c.pointer_holds_focus(seat)) {
+        var pointers = wl.Resources.init(&seat.pointers);
+        while (pointers.next()) |resource| {
+            if (!wl.owns(resource, seat.hover)) continue;
+            if (wl.sendPointerFrame(resource)) framed +|= 1;
         }
     }
     if (observed) {
         const active = constraints.current(seat);
-        trace.note(trace.wireKind(seat), "origin={s} time_us={d} surface={d} scale120={d} output_scale120={d} eligible={d} locked={d} sent={d} dx256={d} dy256={d} raw_x256={d} raw_y256={d}", .{ @as([]const u8, if (parent == null) "direct" else "nested"), (@as(u64, hi) << 32) | lo, trace.surfaceId(seat.hover), trace.preferredScale(seat), trace.outputScale(seat), @intFromBool(eligible), @intFromBool(if (active) |constraint| constraint.active and constraint.locked else false), sent, dx, dy, raw_x, raw_y });
+        trace.note(trace.wireKind(seat), "origin={s} time_us={d} surface={d} scale120={d} output_scale120={d} eligible={d} locked={d} sent={d} dx256={d} dy256={d} raw_x256={d} raw_y256={d} frames={d}", .{ @as([]const u8, if (parent == null) "direct" else "nested"), (@as(u64, hi) << 32) | lo, trace.surfaceId(seat.hover), trace.preferredScale(seat), trace.outputScale(seat), @intFromBool(eligible), @intFromBool(if (active) |constraint| constraint.active and constraint.locked else false), sent, dx, dy, raw_x, raw_y, framed });
     }
 }
 
