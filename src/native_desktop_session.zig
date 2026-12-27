@@ -185,6 +185,20 @@ pub fn localLogin(self: *const Host) bool {
 }
 
 /// The primary login: it also owns what the user's sessions share.
+/// What the shared file dialogs need from Clint.
+pub fn chooserHost(self: *Host) @import("session/file_chooser.zig").Host {
+    return .{ .context = self, .io = self.io, .loop = self.loop, .available = chooserAvailable, .environment = chooserEnvironment };
+}
+
+fn chooserAvailable(context: *anyopaque) bool {
+    return !from(context).session_locked;
+}
+
+fn chooserEnvironment(context: *anyopaque) !std.process.Environ.Map {
+    const app = if (from(context).app) |*app| app else return error.Unavailable;
+    return app.worker.cloneChildEnv();
+}
+
 pub fn verifiedLogin(self: *const Host) bool {
     return self.supervised_session and self.managed_seat and session_activation.shouldPublish(session_activation.viewFromEnviron(self.env));
 }

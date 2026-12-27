@@ -114,7 +114,7 @@ pub const Manager = struct {
         try settings_portal.register(conn, self.server);
         try @import("../session/file_manager_service.zig").register(conn, self.server);
         try @import("../session/screensaver_service.zig").register(conn, self.server);
-        self.file_chooser = try @import("../session/file_chooser.zig").Manager.create(self.server, conn);
+        self.file_chooser = try @import("../session/file_chooser.zig").Manager.create(chooserHost(self.server), conn);
         // Both services share this connection. Preserve chooser cleanup and
         // retire quiet notification actions immediately at bus EOF.
         conn.on_disconnect = .{ .owner = self, .callback = onDisconnect };
@@ -720,6 +720,29 @@ pub const Manager = struct {
         };
     }
 };
+
+fn chooserHost(server: *Server) @import("../session/file_chooser.zig").Host {
+    return .{
+        .context = server,
+        .io = server.io,
+        .loop = server.wl_server.getEventLoop(),
+        .available = chooserAvailable,
+        .environment = chooserEnvironment,
+    };
+}
+
+fn chooserAvailable(context: *anyopaque) bool {
+    const server: *Server = @ptrCast(@alignCast(context));
+    return server.locker == null and !server.greeter_mode;
+}
+
+fn chooserEnvironment(context: *anyopaque) !std.process.Environ.Map {
+    const server: *Server = @ptrCast(@alignCast(context));
+    var env = try server.environ.createMap(std.heap.c_allocator);
+    errdefer env.deinit();
+    try server.applyChildEnv(&env);
+    return env;
+}
 
 // --- D-Bus Service Method Handlers ---
 

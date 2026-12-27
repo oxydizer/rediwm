@@ -5,14 +5,29 @@ const std = @import("std");
 const wl = @import("wayland").server.wl;
 const dbus = @import("dbus");
 const wire = dbus.wire;
-const Server = @import("../Server.zig");
 const model = @import("../files/chooser.zig");
 const protocol = @import("file_chooser_protocol.zig");
-const settings = @import("settings_portal.zig");
+const settings = @import("settings_portal_protocol.zig");
 const c = @import("c");
 const platform = @import("platform");
 const a = std.heap.c_allocator;
 const interface = "org.freedesktop.impl.portal.FileChooser";
+
+/// What the compositor lends the service. Classic and Clint each have one.
+pub const Host = struct {
+    context: *anyopaque,
+    io: std.Io,
+    loop: *wl.EventLoop,
+    /// False while the session is locked, and always in the greeter.
+    available: *const fn (*anyopaque) bool,
+    /// The environment of a new app; the caller frees it.
+    environment: *const fn (*anyopaque) anyerror!std.process.Environ.Map,
+
+    fn open(host: Host) bool {
+        return host.available(host.context);
+    }
+};
+
 const Request = struct {
     manager: *Manager,
     arena: std.heap.ArenaAllocator,
@@ -44,8 +59,8 @@ const Request = struct {
         defer self.destroy();
         var body: wire.Writer = .{ .allocator = a };
         defer body.deinit();
-        const locked = self.manager.server.locker != null;
-        protocol.response(&body, self.options, if (locked) null else result, if (locked) 1 else code) catch {
+        const allowed = self.manager.host.open();
+        protocol.response(&body, self.options, if (allowed) result else null, if (allowed) code else 1) catch {
             self.manager.conn.replyErrorDeferred(&self.deferred, "org.freedesktop.portal.Error.Failed", "Invalid chooser result") catch {};
             return;
         };
@@ -84,19 +99,22 @@ const Request = struct {
     }
 };
 pub const Manager = struct {
-    server: *Server,
+    host: Host,
     conn: *dbus.Connection,
     requests: std.ArrayList(*Request) = .empty,
 
-    pub fn create(server: *Server, conn: *dbus.Connection) !*Manager {
+    /// The caller owns `conn.on_disconnect` and calls `connectionLost` from it.
+    pub fn create(host: Host, conn: *dbus.Connection) !*Manager {
         const self = try a.create(Manager);
         errdefer a.destroy(self);
-        self.* = .{ .server = server, .conn = conn };
-        errdefer conn.unregisterMethodsByOwner(self);
+        self.* = .{ .host = host, .conn = conn };
+        errdefer {
+            conn.unregisterMethodsByOwner(self);
+            conn.unregisterSignalsByOwner(self);
+        }
         inline for (.{ "OpenFile", "SaveFile", "SaveFiles" }) |member| try conn.register(.{ .path = settings.object_path, .interface = interface, .member = member, .owner = self, .callback = open });
         inline for (.{ "Get", "GetAll" }) |member| try conn.register(.{ .path = settings.object_path, .interface = "org.freedesktop.DBus.Properties", .member = member, .owner = self, .callback = properties });
         try conn.registerSignal(.{ .sender = "org.freedesktop.DBus", .interface = "org.freedesktop.DBus", .member = "NameOwnerChanged", .owner = self, .callback = ownerChanged });
-        conn.on_disconnect = .{ .owner = self, .callback = disconnected };
         return self;
     }
     pub fn start(self: *Manager) void {
@@ -110,14 +128,9 @@ pub const Manager = struct {
         self.requests.deinit(a);
         self.conn.unregisterMethodsByOwner(self);
         self.conn.unregisterSignalsByOwner(self);
-        self.conn.on_disconnect = null;
         a.destroy(self);
     }
 };
-fn disconnected(owner: ?*anyopaque) void {
-    const self: *Manager = @ptrCast(@alignCast(owner.?));
-    self.connectionLost();
-}
 fn ownerChanged(owner: ?*anyopaque, _: *dbus.Connection, msg: wire.Message) !void {
     const self: *Manager = @ptrCast(@alignCast(owner.?));
     var reader = msg.body;
@@ -144,7 +157,7 @@ fn close(owner: ?*anyopaque, conn: *dbus.Connection, msg: wire.Message) !void {
 
 fn open(owner: ?*anyopaque, conn: *dbus.Connection, msg: wire.Message) !void {
     const self: *Manager = @ptrCast(@alignCast(owner.?));
-    if (self.server.locker != null or self.server.greeter_mode or self.requests.items.len >= 16) {
+    if (!self.host.open() or self.requests.items.len >= 16) {
         try conn.replyError(msg, "org.freedesktop.portal.Error.NotAllowed", "File chooser is unavailable");
         return;
     }
@@ -168,15 +181,14 @@ fn open(owner: ?*anyopaque, conn: *dbus.Connection, msg: wire.Message) !void {
     const input = c.memfd_create("rediwm-file-chooser", c.MFD_CLOEXEC);
     if (input < 0) return error.CreateFailed;
     defer _ = c.close(input);
-    try (std.Io.File{ .handle = input, .flags = .{ .nonblocking = false } }).writeStreamingAll(self.server.io, bytes);
+    try (std.Io.File{ .handle = input, .flags = .{ .nonblocking = false } }).writeStreamingAll(self.host.io, bytes);
     if (c.lseek(input, 0, c.SEEK_SET) < 0) return error.SeekFailed;
-    var env = try self.server.environ.createMap(a);
+    var env = try self.host.environment(self.host.context);
     defer env.deinit();
-    try self.server.applyChildEnv(&env);
     var pathbuf: [platform.exe.max_path]u8 = undefined;
-    const executable: []const u8 = platform.exe.sibling(&pathbuf, "rediwm-files") orelse "rediwm-files";
-    var child = try std.process.spawn(self.server.io, .{ .argv = &.{ executable, "--chooser-stdin" }, .environ_map = &env, .stdin = .{ .file = .{ .handle = input, .flags = .{ .nonblocking = false } } }, .stdout = .pipe });
-    errdefer child.kill(self.server.io);
+    const executable = platform.exe.siblingOrName(&pathbuf, "rediwm-files");
+    var child = try std.process.spawn(self.host.io, .{ .argv = &.{ executable, "--chooser-stdin" }, .environ_map = &env, .stdin = .{ .file = .{ .handle = input, .flags = .{ .nonblocking = false } } }, .stdout = .pipe });
+    errdefer child.kill(self.host.io);
     const process = try platform.child.Handle.open(child.id.?);
     errdefer process.close();
     const fd = child.stdout.?.handle;
@@ -187,11 +199,11 @@ fn open(owner: ?*anyopaque, conn: *dbus.Connection, msg: wire.Message) !void {
     errdefer conn.releaseDeferred(&request.deferred);
     try conn.register(.{ .path = handle, .interface = "org.freedesktop.impl.portal.Request", .member = "Close", .owner = request, .callback = close });
     errdefer conn.unregisterMethodsByOwner(request);
-    request.source = try self.server.wl_server.getEventLoop().addFd(*Request, fd, .{ .readable = true }, Request.readable, request);
+    request.source = try self.host.loop.addFd(*Request, fd, .{ .readable = true }, Request.readable, request);
     errdefer request.source.?.remove();
     try self.requests.append(a, request);
     errdefer _ = self.requests.pop();
-    _ = try @import("child.zig").watch(a, self.server.wl_server.getEventLoop(), child.id.?, null, null);
+    _ = try @import("child.zig").watch(a, self.host.loop, child.id.?, null, null);
 }
 fn properties(_: ?*anyopaque, conn: *dbus.Connection, msg: wire.Message) !void {
     var reader = msg.body;
