@@ -5870,7 +5870,7 @@ msgstr ""
 msgid "Materials"
 msgstr ""
 
-#: src/window_grid.zig
+#: src/taskbar/native_window_menu.zig
 msgid "Maximize"
 msgstr ""
 
@@ -5986,7 +5986,7 @@ msgstr ""
 msgid "Mini map position"
 msgstr ""
 
-#: src/window_grid.zig
+#: src/taskbar/native_window_menu.zig
 msgid "Minimize"
 msgstr ""
 
@@ -9882,6 +9882,10 @@ msgstr ""
 msgid "Store"
 msgstr ""
 
+#: src/taskbar/native_settings.zig
+msgid "Strict disable while typing"
+msgstr ""
+
 #: src/control_center/sections/appearance.zig
 msgid "Strong"
 msgstr ""
@@ -10742,6 +10746,10 @@ msgstr ""
 msgid "This is a label printer"
 msgstr ""
 
+#: src/control_center/sections/display.zig
+msgid "This is the only display that is on, so it cannot be turned off."
+msgstr ""
+
 #: src/desktop/app_pointer.zig
 msgid "This launcher is not trusted. Right-click it and choose Allow Launching."
 msgstr ""
@@ -11384,6 +11392,10 @@ msgstr ""
 
 #: src/control_center/sections/desktop.zig
 msgid "Use the window menu or Super+Ctrl+V to float a window. “Always float this app” saves a choice for that app; patterns in floating_apps and [[window_rules]] still apply."
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "Use this display"
 msgstr ""
 
 #: src/control_center/sections/zone_wallpaper.zig
@@ -12761,6 +12773,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "transparency unfocused"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "turn off screen disable monitor external laptop"
 msgstr ""
 
 #: src/control_center/search_index.zig

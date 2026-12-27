@@ -25,15 +25,16 @@ pub const pendingMakeMain = display_arrangement.pendingMakeMain;
 /// Row slots; every access goes through these so inserting a row cannot leave
 /// a stale index reading a `.select` widget as `.text` (a live-session panic).
 const row_monitor = 0;
-const row_resolution = 1;
-const row_refresh = 2;
-const row_scale = 3;
-const row_xwayland = 4;
-const row_transform = 5;
-const row_adaptive_sync = 6;
-const row_scroll_direction = 7;
-const row_name = 8;
-const row_count = 9;
+const row_enabled = 1;
+const row_resolution = 2;
+const row_refresh = 3;
+const row_scale = 4;
+const row_xwayland = 5;
+const row_transform = 6;
+const row_adaptive_sync = 7;
+const row_scroll_direction = 8;
+const row_name = 9;
+const row_count = 10;
 const scale_labels = blk: {
     @setEvalBranchQuota(20000);
     var labels: [42][]const u8 = undefined;
@@ -114,6 +115,8 @@ pub const Section = struct {
     hdr_rows: [3]Widget = undefined,
     hdr_row_count: usize = 0,
     initial_hdr: ?output_config.Hdr = null,
+    /// Null while there is nothing to choose: only one display is connected.
+    initial_enabled: ?bool = null,
     initial_sdr_white: ?f32 = null,
     tearing_group_children: [2]Widget = undefined,
     /// Shown only on machines with a lid switch.
@@ -189,9 +192,13 @@ pub fn build(out: *Section, cc: *panel.ControlCenter, output: *const Output) voi
     };
     buildTransforms(out, current_transform);
     buildAdaptiveSync(out, output);
+    const last_on = buildEnabled(out, output);
     var shown: usize = 0;
     for (out.row_storage, 0..) |row, index| {
         if (index == row_xwayland) continue;
+        if (index == row_enabled and out.initial_enabled == null) continue;
+        // Nothing else has an effect while it is off.
+        if (out.initial_enabled == false and index != row_monitor and index != row_enabled and index != row_name) continue;
         if (index == row_scroll_direction) {
             if (!scrollingInUse(out.cc)) continue;
             buildScrollDirection(out, output);
@@ -205,7 +212,7 @@ pub fn build(out: *Section, cc: *panel.ControlCenter, output: *const Output) voi
     out.top_children = .{
         panel.sectionTitle(i18n.tr("Display mode")),
         .{ .kind = .container, .direction = .column, .gap = panel.metrics.row_gap, .children = out.shown_rows[0..shown] },
-        panel.description(if (out.failed) i18n.tr("Could not apply that display setting.") else if (out.save_failed) i18n.tr("Could not save the display setting.") else if (vrr_note) i18n.tr("This display changes variable refresh only with a mode switch: choose Always or Off.") else if (output.modes.len == 0) i18n.tr("This output does not advertise editable display modes.") else ""),
+        panel.description(if (out.failed) i18n.tr("Could not apply that display setting.") else if (out.save_failed) i18n.tr("Could not save the display setting.") else if (last_on) i18n.tr("This is the only display that is on, so it cannot be turned off.") else if (vrr_note) i18n.tr("This display changes variable refresh only with a mode switch: choose Always or Off.") else if (output.enabled and output.modes.len == 0) i18n.tr("This output does not advertise editable display modes.") else ""),
     };
     buildNightLight(out);
     buildTearing(out);
@@ -377,6 +384,31 @@ pub fn pendingTransform(out: *Section) ?output_transform.Transform {
     const selected = out.row_children[row_transform][1].kind.select.selected orelse return null;
     if (selected == out.initial_transform or selected >= transform_labels.len) return null;
     return @enumFromInt(selected);
+}
+
+/// Whether this one is the last display that is on.
+fn buildEnabled(out: *Section, output: *const Output) bool {
+    out.initial_enabled = null;
+    const outputs = out.cc.server.state.outputs;
+    if (outputs.len < 2) return false;
+    var others: usize = 0;
+    for (outputs) |other| others += @intFromBool(other.enabled and !std.mem.eql(u8, other.name, output.name));
+    const last = output.enabled and others == 0;
+    out.initial_enabled = output.enabled;
+    out.row_children[row_enabled] = .{
+        labelWidget(i18n.tr("Use this display")),
+        .{ .name = "display_enabled", .kind = .{ .toggle = .{ .style = .settings, .on = output.enabled, .disabled = last, .on_change = &onEnabledToggled } } },
+    };
+    out.row_storage[row_enabled] = rowWidget(&out.row_children[row_enabled]);
+    return last;
+}
+
+fn onEnabledToggled(_: ?*anyopaque, _: usize, _: bool) void {}
+
+pub fn pendingEnabled(out: *Section) ?bool {
+    const initial = out.initial_enabled orelse return null;
+    const on = out.row_children[row_enabled][1].kind.toggle.on;
+    return if (on != initial) on else null;
 }
 
 fn buildAdaptiveSync(out: *Section, output: *const Output) void {

@@ -73,6 +73,15 @@ pub fn applyPending(cc: *ControlCenter) void {
             cc.requestRepaint();
             return;
         }
+        if (display_section.pendingEnabled(&cc.display)) |enabled| {
+            const output = cc.selectedDisplayOutput();
+            // Stay on its page: it may be the one that this window was on.
+            cc.selectDisplayOutput(output.name);
+            cc.applyOutputPatch(output, .{ .enabled = enabled });
+            cc.relayout();
+            cc.requestRepaint();
+            return;
+        }
         if (display_section.pendingScale(&cc.display)) |change| {
             const output = cc.selectedDisplayOutput();
             const configured: ?f32 = switch (change) {

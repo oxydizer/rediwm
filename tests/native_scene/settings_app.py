@@ -150,8 +150,9 @@ class Settings:
             view = self.widget("nav" if role == "row" else "settings_content", "scroll_container")["box"]
             self.inject("p", view["x"] + 6, TITLEBAR + view["y"] + view["height"] // 2)
             below = widget["box"]["y"] + widget["box"]["height"] - view["y"] - view["height"]
-            distance = below if below > 0 else widget["box"]["y"] - view["y"]
-            pixels = max(-200, min(200, distance + (12 if distance > 0 else -12)))
+            # Below the view, or under its upper edge, which can cover a little more.
+            above = min(0, widget["box"]["y"] - view["y"])
+            pixels = min(200, below + 12) if below > 0 else max(-200, above - 24)
             self.inject("w", pixels, pixels * 8)
             wait(lambda: self.widget(name, role)["box"] != widget["box"], f"the page scrolled towards {name}")
         raise AssertionError(f"could not scroll to {name}")
@@ -304,6 +305,26 @@ def check_displays(clint, ui, displays):
     ui.drag("NATIVE-2", first["box"]["x"] - second["box"]["x"], first["box"]["height"] + 4, "arrangement_item")
     wait(lambda: clint.saved_output("NATIVE-2").get("y") == 800, "arrangement saved")
     assert (clint.output("NATIVE-2")["x"], clint.output("NATIVE-2")["y"]) == (0, 800), clint.output("NATIVE-2")
+
+
+def check_display_switch(clint, ui):
+    """Off and on in Settings, which stays on the page of that display."""
+    enabled = lambda: (clint.output("NATIVE-1")["enabled"], clint.output("NATIVE-2")["enabled"])
+    toggle = lambda: ui.widget("display_enabled", "toggle")
+    ui.choose("monitor", "NATIVE-2")
+    wait(lambda: ui.settled() and ui.chosen("monitor") == "NATIVE-2", "second display")
+    ui.click("display_enabled")
+    wait(lambda: enabled() == (True, False) and clint.saved_output("NATIVE-2").get("enabled") is False, "off and saved")
+    wait(lambda: ui.settled() and ui.chosen("monitor") == "NATIVE-2", "still its page")
+    # The other one is the last that is on.
+    ui.choose("monitor", "NATIVE-1")
+    wait(lambda: ui.settled() and ui.chosen("monitor") == "NATIVE-1" and toggle()["is_disabled"], "the last one stays on")
+    ui.choose("monitor", "NATIVE-2")
+    wait(lambda: ui.settled() and ui.chosen("monitor") == "NATIVE-2", "second display again")
+    ui.click("display_enabled")
+    wait(lambda: enabled() == (True, True) and clint.saved_output("NATIVE-2").get("enabled") is not False, "on again")
+    ui.choose("monitor", "NATIVE-1")
+    wait(lambda: ui.settled() and ui.chosen("monitor") == "NATIVE-1", "first display")
 
 
 def check_output_requests(clint, displays):
@@ -855,6 +876,7 @@ def check(root, env, binary, server, control, storage, source, commands, launch,
     ui = Settings(path, source, launch, [binary.parent / "rediwm-settings", "--page", "displays"], env)
     check_displays(clint, ui, displays)
     check_output_requests(clint, displays)
+    check_display_switch(clint, ui)
     check_save_failure(clint, displays)
     record = check_pointers(clint, ui)
     check_pointer_requests(clint, ui, record)
