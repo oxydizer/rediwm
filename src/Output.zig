@@ -186,6 +186,21 @@ pub const isBuiltinPanel = last_display.isBuiltinPanel;
 /// The settings may leave no display on: turn one on, or give it back to them.
 /// After the outputs, the settings or the lid change.
 pub fn keepOneOn(server: *Server) void {
+    keepOneOnFirst(server);
+    keepLastOnly(server);
+}
+
+/// Only turns one on. Before others go off, so that there is always one.
+pub fn keepOneOnFirst(server: *Server) void {
+    applyLast(server, true);
+}
+
+/// Gives those back to the settings that need not be on any more.
+fn keepLastOnly(server: *Server) void {
+    applyLast(server, false);
+}
+
+fn applyLast(server: *Server, on: bool) void {
     // More displays may still be found.
     if (!server.startup_tasks.displays_found) return;
     var outputs: [64]*Output = undefined;
@@ -200,15 +215,12 @@ pub fn keepOneOn(server: *Server) void {
         count += 1;
     }
     const chosen = last_display.choose(displays[0..count], server.input.lid.closed);
-    // On first: the windows of one that goes off need a place.
-    for ([_]bool{ true, false }) |on| {
-        for (outputs[0..count], 0..) |output, i| {
-            if ((chosen == i) != on or output.kept_on == on) continue;
-            output.kept_on = on;
-            if (on) log.info("{s} is off in the settings, but no other display is on", .{displays[i].name});
-            output.applyConfig();
-            syncLayout(server);
-        }
+    for (outputs[0..count], 0..) |output, i| {
+        if ((chosen == i) != on or output.kept_on == on) continue;
+        output.kept_on = on;
+        if (on) log.info("{s} is off in the settings, but no other display is on", .{displays[i].name});
+        output.applyConfig();
+        syncLayout(server);
     }
 }
 
