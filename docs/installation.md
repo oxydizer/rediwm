@@ -60,3 +60,58 @@ makepkg -si
 The package ships the display manager's service and PAM files but does not
 enable the service or change the selected display manager. It conflicts with
 and provides `rediwm`.
+
+## Uninstall a manual curl installation
+
+Run the **current** installer as your usual login user from another desktop
+or a text console. Close RediWM first. If you enabled `rediwm-dm`, stop
+and disable it from a text console and select your replacement display
+manager before continuing. The uninstaller does not change that selection.
+
+Review the exact plan without sudo:
+
+```sh
+curl -fsSL https://rediwm.redios.org/install.sh | sh -s -- --uninstall --dry-run
+```
+
+Then run `--uninstall` without `--dry-run` to confirm on the terminal.
+Use `--uninstall --yes` only if you have reviewed the plan and intend to
+apply it non-interactively. The uninstall path needs Python 3 already
+installed; it downloads no release, installs no dependencies, and does
+not build or restart anything.
+
+This conservative operation supports manual **/usr/local** installations
+whose exact release or source-build cache remains available. The cached
+compositor must match the installed one byte for byte. It checks the
+default release and source-build caches, or you can specify one exact cache:
+
+```sh
+REDIWM_UNINSTALL_CACHE="$HOME/.local/share/rediwm/release" sh scripts/install.sh --uninstall --dry-run
+```
+
+The cached build's original root-install script must be a known trusted
+revision. The v0.4.3 and v0.4.4 release scripts and this checkout's root
+installer are recognized. Missing, changed, or ambiguous caches, symlinked cache directories,
+other prefixes, and unsupported package ownership databases are refused
+instead of guessing. The original releases did not record a system-wide
+installed-file manifest; files absent from their cached inventory, such as
+retired files from older releases, are deliberately not inferred or purged. Arch/CachyOS/Artix, Debian/Ubuntu, and RPM-based Fedora/openSUSE
+use their local package database; Gentoo is not yet supported for uninstall.
+
+Only files and links in the exact installer's staged inventory are
+candidates; package-owned paths and differing non-configuration files
+are kept and listed. Modified display-manager configuration is included
+only when its exact manually installed service is identified, and its
+original contents are kept in the backup. The installer does not remove
+user configuration, home files, caches, data, dependencies, accounts,
+or directories.
+
+Before removing anything, the apply phase rechecks the plan as root, backs
+up all selected files and links under a private
+`/var/lib/rediwm-uninstall-backup-*` directory, and verifies the copies.
+If removal fails, it attempts to restore the removed paths without replacing
+anything newly created. The recovery copy remains available even after
+success or failure. Do not run another installer or package manager while
+uninstalling. Inspect any paths reported as kept before installing the
+replacement package. Package hooks can refresh system caches; uninstall
+does not modify service enablement or generate new cache contents.
