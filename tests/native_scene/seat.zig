@@ -90,6 +90,7 @@ var locks_key = false;
 var serial_ok = true;
 var shortcut: c_int = 0;
 var panel_id: u64 = 0;
+var notification_grants: usize = 0;
 
 fn index(surface: [*c]const Surface) i64 {
     if (surface == null) return -1;
@@ -182,7 +183,12 @@ export fn text_sync(_: *Seat) void {
 export fn text_finish(_: *Seat) void {
     log(.text_finish, .{});
 }
-export fn cursor_focus(_: *c.struct_cursor, surface: [*c]Surface, serial: u32) void {
+export fn cursor_focus(cursor: *c.struct_cursor, surface: [*c]Surface, serial: u32) void {
+    if (RimProbe.outer_reach) {
+        cursor.client = if (surface != null) surface.*.base.*.client else null;
+        cursor.child_serial = serial;
+        cursor.shape = c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT;
+    }
     log(.cursor_focus, .{ index(surface), serial });
 }
 export fn cursor_compositor_shape(cursor: *c.struct_cursor, value: u32) void {
@@ -458,6 +464,7 @@ const Host = struct {
     }
     fn panelButton(_: ?*anyopaque, code: u32, pressed: bool) callconv(.c) u64 {
         log(.host_panel, .{ code, pressed });
+        if (server.seat != null and server.seat.*.notification_dispatch) notification_grants += 1;
         return if (pressed) panel_id else 0;
     }
     const table: c.struct_desktop_host = .{
@@ -1964,6 +1971,7 @@ test "native visual switcher freezes MRU, pairs keys and accepts only opener mod
 const RimProbe = struct {
     var enabled = false;
     var resize_edges: u32 = 0;
+    var outer_reach = false;
     var wire: [2]usize = .{ 0, 0 };
     var remembered: [2]usize = .{ 0, 0 };
     fn event(id: usize, opcode: u32) usize {
@@ -1974,6 +1982,9 @@ const RimProbe = struct {
         c.seat_button(seat, null, 0, 1, code, @intFromBool(down));
     }
 };
+export fn rim_outer_reach() bool {
+    return RimProbe.outer_reach;
+}
 export fn rim_resize_edges() u32 {
     return RimProbe.resize_edges;
 }
@@ -2887,4 +2898,104 @@ test "client title drag requires the actual first button serial and moves its ow
     try expect(trees[0].node.y == initial.y + 30 - surfaces[0].window.geometry.y);
     c.seat_button(seat, null, 3, 3, 0x110, c.WL_POINTER_BUTTON_STATE_RELEASED);
     try expect(seat.grab.target == null and seat.buttons == 0);
+}
+
+test "top floating reach retires the lower cursor but not its keyboard focus" {
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    const saved = trace.event_arguments;
+    trace.event_arguments = RimProbe.event;
+    defer trace.event_arguments = saved;
+    seat.active = true;
+    seat.inside = true;
+    seat.keymap = 0;
+    defer seat.keymap = -1;
+    popup = null;
+    panel = false;
+    menu = false;
+    modal = null;
+    exclusive = null;
+    under = 1;
+    defer under = null;
+    surfaces[1].owner = null;
+    seat.observed |= c.WL_SEAT_CAPABILITY_POINTER;
+    device(0, 0);
+    device(0, 1);
+    RimProbe.outer_reach = true;
+    defer RimProbe.outer_reach = false;
+    RimProbe.resize_edges = c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT;
+    defer RimProbe.resize_edges = 0;
+    RimProbe.enabled = false;
+    defer RimProbe.enabled = false;
+    RimProbe.wire = @splat(0);
+    RimProbe.remembered = @splat(0);
+    seat.selected = &surfaces[1];
+    server.sync_focus.?(seat);
+    try expect(seat.hover == &surfaces[1] and seat.focus == &surfaces[1] and seat.cursor.client != null);
+    const old_serial = seat.cursor.child_serial;
+    RimProbe.enabled = true;
+    server.sync_focus.?(seat);
+    try expect(seat.hover == null and seat.focus == &surfaces[1] and seat.cursor.client == null);
+    try expect(seat.cursor.child_serial != old_serial and seat.cursor.shape == c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_E_RESIZE);
+    // Neither a right nor a middle press leaks to the covered client,
+    // opens a desktop grab, changes keyboard focus or creates a serial.
+    for ([_]u32{ 273, 274 }) |code| {
+        RimProbe.button(seat, code, true);
+        try expect(seat.band_buttons and seat.grab.target == null and seat.focus == &surfaces[1] and !seat.desktop_grab and seat.press_serial == 0);
+        RimProbe.button(seat, code, false);
+        try expect(seat.buttons == 0 and !seat.band_buttons);
+    }
+    // Removing the reach restores the lower client's pointer authority.
+    RimProbe.enabled = false;
+    server.sync_focus.?(seat);
+    try expect(seat.hover == &surfaces[1] and seat.focus == &surfaces[1] and seat.cursor.client != null);
+    try expect(seat.cursor.shape == c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT);
+    RimProbe.enabled = true;
+    // A modal owner blocks its parent even when the frame is topmost.
+    modal = 1;
+    server.sync_focus.?(seat);
+    try expect(seat.hover == &surfaces[1] and seat.cursor.client != null);
+    modal = null;
+    server.sync_focus.?(seat);
+    try expect(seat.hover == null and seat.cursor.client == null);
+    RimProbe.button(seat, 272, true);
+    try expect(seat.band_buttons and seat.grab.target == &surfaces[0] and seat.grab.edges == c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT);
+    try expect(seat.focus == &surfaces[0] and seat.press_serial == 0 and seat.cursor.shape == c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_E_RESIZE);
+    RimProbe.enabled = false;
+    RimProbe.button(seat, 272, false);
+    try expect(!seat.band_buttons and seat.buttons == 0 and seat.hover == &surfaces[1] and seat.cursor.client != null);
+    try std.testing.expectEqualDeep([2]usize{ 0, 0 }, RimProbe.wire);
+    try std.testing.expectEqualDeep([2]usize{ 0, 0 }, RimProbe.remembered);
+}
+
+test "physical panel completion alone holds a scoped notification action grant" {
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    seat.active = true;
+    seat.inside = true;
+    seat.keymap = 0;
+    defer seat.keymap = -1;
+    popup = null;
+    panel = true;
+    defer panel = false;
+    menu = false;
+    modal = null;
+    exclusive = null;
+    under = null;
+    panel_id = 0;
+    server.sync_focus.?(seat);
+    notification_grants = 0;
+    c.seat_button(seat, null, 0, 1, 272, 1); // private/synthetic input
+    c.seat_button(seat, null, 0, 2, 272, 0);
+    try expect(notification_grants == 0 and !seat.notification_dispatch);
+    seat.notification_hardware = true;
+    c.seat_button(seat, null, 0, 3, 272, 1);
+    try expect(notification_grants == 0 and seat.notification_press);
+    c.seat_button(seat, null, 0, 4, 272, 0);
+    try expect(notification_grants == 1 and !seat.notification_dispatch and !seat.notification_press);
+    c.seat_button(seat, null, 0, 5, 272, 1);
+    c.seat_button(seat, null, 0, 6, 273, 1);
+    c.seat_button(seat, null, 0, 7, 273, 0);
+    c.seat_button(seat, null, 0, 8, 272, 0);
+    try expect(notification_grants == 1 and !seat.notification_dispatch and !seat.notification_press);
 }

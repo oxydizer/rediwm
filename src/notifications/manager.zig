@@ -48,6 +48,7 @@ pub const Manager = struct {
     history: std.ArrayList(NotificationRecord) = .empty,
     history_revision: u64 = 0,
     action_owner_watch_ready: bool = false,
+    activation_click: bool = false,
     next_id: u32 = 1,
     dnd: bool = false,
     default_timeout_ms: u32 = 5000,
@@ -376,6 +377,15 @@ pub const Manager = struct {
         if (self.server.locker != null) return;
         for (self.liveActions(id)) |action| {
             if (!std.mem.eql(u8, action.key, action_key)) continue;
+            if (self.activation_click) {
+                self.activation_click = false; // Scoped trusted click, one token.
+                if (self.historyIndex(id)) |i| if (self.history.items[i].activation_owner) |owner| if (self.conn) |conn| {
+                    if (!conn.closed and conn.unique_name != null and self.server.polkit_dialog == null) if (self.server.activation.createToken()) |token| {
+                        token.data = @ptrCast(&self.server.activation);
+                        _ = dbus_handlers.emitActivationToken(self.allocator, conn, id, owner, std.mem.span(token.name()));
+                    };
+                };
+            }
             self.emitActionInvoked(id, action_key);
             self.broadcastAction(id, action_key);
             if (self.findToast(id)) |toast| {
@@ -665,7 +675,7 @@ pub const Manager = struct {
     }
 
     fn emitActionInvoked(self: *Manager, id: u32, action_key: []const u8) void {
-        dbus_handlers.emitActionInvoked(self.allocator, self.conn, id, action_key);
+        _ = dbus_handlers.emitActionInvoked(self.allocator, self.conn, id, action_key);
     }
 
     fn broadcastShown(self: *Manager, id: u32, app_name: []const u8, summary: []const u8, urgency: u8) void {

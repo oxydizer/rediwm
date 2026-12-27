@@ -108,6 +108,7 @@ pub const Toast = struct {
     close_reason: u32 = 1, // 1 = expired, 2 = dismissed by user, 3 = closed by call
     dirty: bool = true,
     button_clicked: bool = false,
+    activation_press_revision: ?u64 = null,
 
     background: panel_paint.Background = .{},
     root: Widget = undefined,
@@ -484,18 +485,27 @@ pub const Toast = struct {
     /// retained buffer otherwise keeps the last painted glow until the
     /// next age update repaints it.
     pub fn pointerLeave(toast: *Toast) void {
+        toast.activation_press_revision = null;
         const revision = ui.layout.paint_revision;
         ui.input.pointerLeave(&toast.root);
         if (revision != ui.layout.paint_revision) toast.dirty = true;
     }
 
-    pub fn pointerButtonDown(toast: *Toast, sx: f64, sy: f64) void {
+    pub fn pointerButtonDown(toast: *Toast, sx: f64, sy: f64, trusted: bool) void {
+        const mgr: ?*@import("manager.zig").Manager = @ptrCast(@alignCast(toast.manager_ptr));
+        toast.activation_press_revision = if (trusted and mgr != null) mgr.?.history_revision else null;
         toast.button_clicked = false;
         ui.input.pointerButtonDown(&toast.root, @floatCast(sx), @floatCast(sy));
         toast.dirty = true;
     }
 
-    pub fn pointerButtonUp(toast: *Toast, sx: f64, sy: f64) void {
+    pub fn pointerButtonUp(toast: *Toast, sx: f64, sy: f64, trusted: bool) void {
+        const mgr: ?*@import("manager.zig").Manager = @ptrCast(@alignCast(toast.manager_ptr));
+        if (mgr) |m| m.activation_click = trusted and toast.activation_press_revision != null and toast.activation_press_revision.? == m.history_revision;
+        toast.activation_press_revision = null;
+        defer if (mgr) |m| {
+            m.activation_click = false;
+        };
         toast.button_clicked = false;
         ui.input.pointerButtonUp(&toast.root, @floatCast(sx), @floatCast(sy));
         toast.dirty = true;

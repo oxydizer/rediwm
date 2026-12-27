@@ -206,16 +206,27 @@ fn syncPointer(seat: *Seat, popup: ?*Surface) bool {
     const candidate = if (seat.text.shell_token != 0 and free and seat.inside) surfaceBelow(seat) else null;
     const ime_hit = if (candidate) |surface| surface.root != null and surface.root.*.ime_role and surface.root.*.ime_visible else false;
     seat.panel_hover = c.desktop_panel_motion(seat.server, px, py, !ime_hit and seat.inside and (free or seat.panel_grab));
+    var covered_reach = false;
     if (free) {
         if (ime_hit) seat.panel_hover = false;
         var target = if (seat.panel_hover or !seat.inside) null else if (ime_hit) candidate else surfaceBelow(seat);
         if (popup) |grabbed| if (target) |surface| {
             if (surface.root != grabbed.popup.parent.*.root) target = null;
         };
+        // A top floating frame's invisible resize reach is a real chrome
+        // pointer target, even over a lower client. Retire that client's
+        // cursor authority before advertising the resize cue. Do not
+        // change keyboard focus until the deliberate left press.
+        if (!ime_hit and target != null) if (@import("native_seat_input.zig").bandCandidate(seat)) |band_hit| {
+            if (band_hit.outer_reach) {
+                covered_reach = true;
+                target = null;
+            }
+        };
         hover(seat, target);
     } else if (!holdsPointer(seat)) hover(seat, null);
     c.desktop_motion(seat.server, px, py, seat.inside and popup == null and seat.hover == null and
-        !seat.panel_hover and (free or seat.desktop_grab));
+        !covered_reach and !seat.panel_hover and (free or seat.desktop_grab));
     return false;
 }
 

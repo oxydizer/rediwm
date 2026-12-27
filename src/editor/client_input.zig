@@ -145,7 +145,7 @@ pub fn headerButton(self: *const Client, control: HeaderControl) shell_ui.Rect {
     const size = @round(34 * h / 55);
     const gap = ui_theme.global.chrome_control_gap;
     const right = @round(12 * h / 55);
-    const index: f32 = @floatFromInt(@intFromEnum(control));
+    const index: f32 = @floatFromInt(@backingInt(control));
     return .{
         .x = @as(f32, @floatFromInt(self.app.w)) - right - size - index * (size + gap) - @as(f32, if (control == .menu) 12 else 0),
         .y = (h - size) / 2,

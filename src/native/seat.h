@@ -16,7 +16,7 @@ struct grab {
   struct half_placement half, peer_half;
   struct rediwm_snap peer_initial;
   uint32_t edges;
-  bool restore_mode, restore_started, interactive, moved, pair_sent;
+  bool restore_mode, restore_started, interactive, moved, pair_sent, pair_visual_refused;
   struct move_seam_state seam;
 };
 
@@ -56,6 +56,8 @@ struct seat {
   bool consumed_escape;
   // Scoped only to synchronous dispatch of a clean menu-owned Enter press.
   bool launcher_enter_dispatch;
+  /* Physical left panel press and one synchronous action receipt. */
+  bool notification_press, notification_dispatch, notification_hardware;
   int keymap;
   uint32_t format, size, depressed, latched, locked, group;
   int32_t rate, delay;

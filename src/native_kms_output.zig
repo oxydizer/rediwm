@@ -441,7 +441,7 @@ pub const Controller = struct {
         const target = if (seat != null and !seat.*.grab.restore_mode and server.snap_preview.kind == 0 and (seat.*.grab.edges == 0 or resizing)) seat.*.grab.target else null;
         if (!resizing) self.live.resize_id = 0;
         const slot = 1 - self.front;
-        if (target != null and kms.session != null and kms.count == 1 and self.enabled and self.usesGpu() and self.gpu_front and
+        if (target != null and !@import("native_pair_presentation.zig").active(server) and kms.session != null and kms.count == 1 and self.enabled and self.usesGpu() and self.gpu_front and
             self.hdr == null and !self.bypass and !server.capture_suspended and server.locker == null and
             !c.desktop_capturing(server) and !c.capture_requested(server, self.index) and
             seat.*.transfer == null and c.popup_grab(server) == null)

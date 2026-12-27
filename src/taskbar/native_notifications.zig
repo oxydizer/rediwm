@@ -238,7 +238,15 @@ pub fn click(self: *Popup, pressed: bool) bool {
                 .notification_action, .notification_dismiss => self.center.run(b, self.manager, ui.anim.nowMs()),
                 else => self.show(),
             }
-        } else self.center.run(b, self.manager, ui.anim.nowMs());
+        } else {
+            // A menu holds keyboard focus. Release it only after a valid
+            // trusted default click queued both the private token and action.
+            m.last_default_activation = null;
+            self.center.run(b, self.manager, ui.anim.nowMs());
+            const receipt = m.last_default_activation;
+            m.last_default_activation = null;
+            if (receipt != null and receipt == view.recordId(b)) self.dismiss();
+        }
     };
     return true;
 }
@@ -924,4 +932,71 @@ test "native default icon and named action retain packed hit identities and disp
     try t.expectEqual(before_hint, popup.hit_count); // label hint is paint-only
     try t.expect(popup.key(@import("c_gfx").XKB_KEY_Return, false));
     try t.expectEqual(@as(usize, 0), m.liveActions(id).len);
+}
+
+test "native notification center retired body is history; only chevron unfolds" {
+    var m: Manager = .{ .allocator = std.testing.allocator };
+    defer m.deinit();
+    const actions = [_]@import("../notifications/toast.zig").ActionPair{.{ .key = "default", .label = "Activate" }};
+    const old = try m.postNotification("Browser", 0, "", "Live older", "", &actions, 1, false, false, -1, "browser", null);
+    const newest = try m.postNotification("Browser", 0, "", "Retired front", "", &actions, 1, false, false, -1, "browser", null);
+    m.closeNotification(newest, 3);
+    var popup: Popup = .{ .manager = &m, .enabled = true };
+    const work: Box = .{ .width = 900, .height = 650 };
+    const anchor: Box = .{ .x = 850, .y = 650, .width = 40, .height = 40 };
+    popup.show();
+    try renderForTest(&popup, work, anchor);
+    try clickTest(&popup, .notification_read, newest);
+    try std.testing.expect(popup.open and !popup.center.slots[0].open);
+    try std.testing.expect(!m.history.items[m.historyIndex(newest).?].unread);
+    try std.testing.expectEqual(@as(usize, 0), m.liveActions(newest).len);
+    try std.testing.expectEqual(@as(usize, 1), m.liveActions(old).len);
+    try renderForTest(&popup, work, anchor);
+    try clickTest(&popup, .deck_toggle, newest);
+    try std.testing.expect(popup.center.slots[0].open);
+    _ = popup.center.step(ui.anim.nowMs() + 10000, popup.manager);
+    try renderForTest(&popup, work, anchor);
+    try clickTest(&popup, .notification_read, old);
+    try std.testing.expectEqual(@as(?u32, 2), m.history.items[m.historyIndex(old).?].close_reason);
+    try std.testing.expect(popup.open); // No trusted activation token yet.
+}
+
+test "native notification center closes only for queued trusted default activation" {
+    const dbus = @import("dbus");
+    const Fixture = struct {
+        var grant = false;
+        fn token(_: ?*anyopaque) ?[]const u8 {
+            if (!grant) return null;
+            grant = false;
+            return "inert-private-token";
+        }
+    };
+    var conn: dbus.Connection = .{ .allocator = std.testing.allocator, .fd = -1, .unique_name = ":1.3" };
+    defer conn.write_buf.deinit(std.testing.allocator);
+    var m: Manager = .{ .allocator = std.testing.allocator, .conn = &conn, .activation_token = Fixture.token };
+    defer {
+        m.conn = null;
+        m.deinit();
+    }
+    const actions = [_]@import("../notifications/toast.zig").ActionPair{.{ .key = "default", .label = "Activate" }};
+    const id = try m.postNotification("Browser", 0, "", "Live", "", &actions, 1, true, false, -1, "browser", null);
+    m.history.items[m.historyIndex(id).?].activation_owner = try m.allocator.dupe(u8, ":1.8");
+    var popup: Popup = .{ .manager = &m, .enabled = true };
+    const work: Box = .{ .width = 900, .height = 650 };
+    const anchor: Box = .{ .x = 850, .y = 650, .width = 40, .height = 40 };
+    popup.show();
+    try renderForTest(&popup, work, anchor);
+    Fixture.grant = false;
+    try clickTest(&popup, .notification_read, id);
+    try std.testing.expect(popup.open);
+    try renderForTest(&popup, work, anchor);
+    // No bus can enqueue an action/token, so the center remains open.
+    m.conn = null;
+    Fixture.grant = true;
+    try clickTest(&popup, .notification_action, @as(u64, id) << 32);
+    try std.testing.expect(popup.open and Fixture.grant);
+    m.conn = &conn;
+    try renderForTest(&popup, work, anchor);
+    try clickTest(&popup, .notification_action, @as(u64, id) << 32);
+    try std.testing.expect(!popup.open and m.last_default_activation == null and !Fixture.grant);
 }

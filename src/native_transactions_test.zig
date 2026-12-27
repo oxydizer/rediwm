@@ -26,6 +26,10 @@ export fn bandClick(server: *@import("native_scene").struct_server, x: f64, y: f
     band.release(target.surface, up_x, y, click);
 }
 
+pub var fixture_radius: f32 = 0;
+export fn fixtureRadius(value: f32) void {
+    fixture_radius = value;
+}
 pub var fixture_width: i32 = 4;
 var fixture_narrow: ?*@import("native_scene").struct_surface = null;
 pub fn fixtureWidth(s: *@import("native_scene").struct_surface) i32 {
@@ -74,4 +78,20 @@ pub var fixture_glow: @import("ui").border_glow.Light = .{};
 export fn fixtureSculpt(enabled: bool) void {
     fixture_lighting = if (enabled) .{ .rest = .raised, .hover = .inset, .depth = 1, .angle = 0, .dark = .{ 0, 0, 0, 0.6 }, .light = .{ 1, 1, 1, 0.15 } } else .{};
     fixture_glow = if (enabled) .{ .reach = 20, .radius = 10, .depth = 3, .color = .{ 1, 0, 0, 0.75 } } else .{};
+}
+
+export fn fixturePairPublish(server: *@import("native_scene").struct_server, a: *@import("native_scene").struct_surface, first: *const @import("native_scene").struct_half_placement, b: *@import("native_scene").struct_surface, second: *const @import("native_scene").struct_half_placement) bool {
+    return @import("native_pair_presentation.zig").publish(server, a, first.*, b, second.*);
+}
+export fn fixturePairSettle(server: *@import("native_scene").struct_server) void {
+    @import("native_pair_presentation.zig").settle(server);
+}
+export fn fixturePairActive(server: *@import("native_scene").struct_server) bool {
+    return @import("native_pair_presentation.zig").active(server);
+}
+export fn fixturePairFrame(s: *@import("native_scene").struct_surface, out: *@import("native_scene").struct_rediwm_snap, acquired: bool) bool {
+    const band = @import("native_band.zig");
+    const frame = (if (acquired) band.appliedFrame(s) else band.displayedFrame(s)) orelse return false;
+    out.* = frame.box;
+    return true;
 }

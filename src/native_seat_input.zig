@@ -170,6 +170,13 @@ fn shellButton(seat: *Seat, code: u32, pressed: bool) bool {
         return true;
     }
     if (seat.panel_grab or (pressed and seat.buttons == 0 and seat.panel_hover)) {
+        const physical = seat.notification_hardware and !seat.touch.emulating;
+        // Only a completed physical primary panel gesture can mint a token.
+        // Any chord, non-physical event or ownership retirement cancels it.
+        if (pressed) seat.notification_press = physical and code == 0x110 and seat.buttons == 0;
+        seat.notification_dispatch = !pressed and physical and code == 0x110 and seat.buttons == 1 and seat.notification_press;
+        if (!pressed or !physical) seat.notification_press = false;
+        defer seat.notification_dispatch = false;
         count(seat, pressed);
         seat.panel_grab = seat.buttons != 0;
         const host = focus.hostOf(seat).?;
@@ -204,18 +211,27 @@ fn selectPressed(seat: *Seat) ?*Surface {
     return target;
 }
 
-// One authorization path for compositor hover advertising and first press.
-// Actual pointer focus/constraints and shell ownership always win.
-pub fn bandTarget(seat: *Seat) ?grab.band.Hit {
+// One authorization path for the scene pick, the resize cue and press.
+// This candidate can retire a *lower* pointer focus only for outer reach.
+pub fn bandCandidate(seat: *Seat) ?grab.band.Hit {
     if (comptime !@hasDecl(@import("root"), "Host") and !@hasDecl(@import("root"), "seat_band_fixture")) return null;
     const server: *Server = seat.server;
-    if (!seat.active or !seat.inside or seat.buttons != 0 or seat.hover != null or seat.grab.target != null or
+    if (!seat.active or !seat.inside or seat.buttons != 0 or seat.grab.target != null or
         seat.touch.emulating or seat.transfer != null or seat.panel_hover or seat.panel_grab or seat.desktop_grab or
         seat.xdg_menu_target != 0 or seat.xdg_menu_opener_grab or seat.switcher.count != 0 or seat.switcher_pointer_grab or
         seat.dismiss_grab or seat.protocols.active != null or server.locker != null or c.popup_grab(server) != null) return null;
     if (focus.hostOf(seat)) |host| if (host.menu_open != null and host.menu_open.?(host.context)) return null;
     if (server.layer_count != 0 and c.layer_keyboard(server) != null) return null;
-    return grab.band.hit(server, c.wl_fixed_to_double(seat.x), c.wl_fixed_to_double(seat.y));
+    const target = grab.band.hit(server, c.wl_fixed_to_double(seat.x), c.wl_fixed_to_double(seat.y)) orelse return null;
+    if (target.outer_reach and (!focus.mapped(target.surface) or c.window_modal(target.surface) != target.surface or !grab.acceptsBandResize(target))) return null;
+    return target;
+}
+
+// A cue or press wins only after the pointer focus transition has run.
+// A live client (including IME) keeps its cursor and press authority.
+pub fn bandTarget(seat: *Seat) ?grab.band.Hit {
+    if (seat.hover != null) return null;
+    return bandCandidate(seat);
 }
 
 // Classic's Super+left gesture precedes client pointer delivery. Only a
@@ -244,6 +260,12 @@ fn superMoveTarget(seat: *Seat) ?*Surface {
 pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32, code: u32, state: u32) void {
     const seat = from(data);
     const pressed = state == c.WL_POINTER_BUTTON_STATE_PRESSED;
+    const pair = @import("native_pair_presentation.zig");
+    const had_presentation = pair.active(seat.server);
+    defer if (comptime @hasDecl(@import("root"), "Host")) {
+        if (had_presentation and !pair.active(seat.server)) @import("native_repaint_origin.zig").emit(seat.server, .seat_grab_move_to);
+    };
+    if (!seat.panel_grab or !seat.notification_hardware or seat.server.*.locker != null) seat.notification_press = false;
     if (seat.cursor.local) @import("native_cursor_trace.zig").button(code, pressed, seat.cursor.revision, seat.cursor.image != null, seat.cursor.hidden, seat.cursor.x, seat.cursor.y);
     // Keep the visual hit in step with held button ownership even if this
     // dispatch had no client, grab or window action to request a frame.
@@ -271,10 +293,29 @@ pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32
         return;
     }
     if (shellButton(seat, code, pressed)) return;
+    if (comptime @hasDecl(@import("root"), "Host")) {
+        if (pressed and seat.active and seat.inside and seat.buttons == 0 and seat.hover == null and seat.grab.target == null and !seat.touch.emulating) {
+            var sx: c.wl_fixed_t = 0;
+            var sy: c.wl_fixed_t = 0;
+            if (c.scene_view_at(seat.server, seat.x, seat.y, &sx, &sy)) |view| {
+                if (@import("native_band.zig").stagedNonClient(view)) {
+                    seat.band_buttons = true;
+                    seat.press_serial = 0;
+                    count(seat, true);
+                    return;
+                }
+            }
+        }
+    }
     if (pressed) if (bandTarget(seat)) |target| band_press: {
-        // The invisible reach extends left-button resize only, not a
-        // right/middle-button desktop or client command area.
-        if (target.outer_reach and code != 0x110) break :band_press;
+        // Exposed reach retains the desktop's non-left actions. When
+        // covering a lower client, consume a non-left press as a no-op
+        // rather than activating that client or a hidden desktop action.
+        if (target.outer_reach and code != 0x110) {
+            var sx: c.wl_fixed_t = undefined;
+            var sy: c.wl_fixed_t = undefined;
+            if (c.surface_at(seat.server, seat.x, seat.y, &sx, &sy) == null) break :band_press;
+        }
         seat.band_buttons = true;
         seat.press_serial = 0;
         count(seat, true);
@@ -474,8 +515,13 @@ fn escape(seat: *Seat, pressed: bool) bool {
     if (seat.grab.target == null and seat.transfer == null and !seat.consumed_escape) return false;
     seat.consumed_escape = pressed;
     if (pressed) {
+        const pair = @import("native_pair_presentation.zig");
+        const had_presentation = pair.active(seat.server);
         c.drag_cancel(seat);
         grab.end(seat, true);
+        if (comptime @hasDecl(@import("root"), "Host")) if (had_presentation and !pair.active(seat.server)) {
+            @import("native_repaint_origin.zig").emit(seat.server, .seat_grab_move_to);
+        };
     }
     return true;
 }

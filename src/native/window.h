@@ -28,6 +28,7 @@ struct window_rim {
   uint32_t rest_relief, hover_relief;
   float relief_depth, light_angle, relief_dark[4], relief_light[4];
   float glow_reach, glow_radius, glow_depth, glow_color[4];
+  float radius;
 };
 
 /* Geometry snapshots for a move-only logical seam lease. Pointer coordinates
@@ -67,6 +68,14 @@ struct half_placement {
   uint64_t output_id;
   uint32_t tile, workspace, gap;
   int32_t rim_depth; /* box and base are outer geometry; configure is client geometry */
+};
+
+/* A desired two-window presentation is separate from the acquired states.
+ * Identifiers, never borrowed surface pointers, survive release/settlement. */
+struct pair_presentation {
+  uint64_t ids[2];
+  struct half_placement halves[2];
+  bool settling;
 };
 
 struct window_state {

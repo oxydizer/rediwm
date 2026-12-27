@@ -272,7 +272,7 @@ fn windowDebug(self: Desktop, a: A, id: u64) !p.Response {
         // The native control band is a separate applied scene attachment.
         // Report actual painted geometry, including its entire occupied rim,
         // rather than guessing from the current theme or pending configure.
-        const frame = @import("native_band.zig").appliedFrame(s);
+        const frame = @import("native_band.zig").displayedFrame(s);
         const frame_depth = if (frame) |f| f.depth else 0;
         return .{ .ok = .{ .window_debug = .{
             .id = id,
@@ -289,7 +289,7 @@ fn windowDebug(self: Desktop, a: A, id: u64) !p.Response {
             .minimized = s.minimized,
             .maximized = s.maximized,
             .fullscreen = s.fullscreen,
-            .is_resizing = seat != null and seat.*.grab.target == s and seat.*.grab.edges != 0,
+            .is_resizing = seat != null and (seat.*.grab.target == s or seat.*.grab.peer == s) and seat.*.grab.edges != 0,
             .zoom_percent = 100,
             .source_box = .{ .x = crop.x, .y = crop.y, .width = crop.width, .height = crop.height },
             .buffer_width = c.pixman_image_get_width(image),

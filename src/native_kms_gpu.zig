@@ -333,7 +333,7 @@ const Gpu = struct {
         const content = &view.item.content;
         const crop = content.src_box;
         var conversion: [4]f32 = undefined;
-        if (view.surface == null or !view.surface.*.fullscreen or view.mask != null or content.opacity != 1 or content.transform != 0 or
+        if (view.surface == null or !view.surface.*.fullscreen or (draw.frame_clip.radius > 0 or draw.frame_clip.sector.radii[1] > 0) or view.mask != null or content.opacity != 1 or content.transform != 0 or
             c.color_uniforms(view, &conversion, 0) or draw.source.x != 0 or draw.source.y != 0 or
             draw.source.width != view.item.width or draw.source.height != view.item.height or
             crop.x != 0 or crop.y != 0 or crop.width != float(box.width) or crop.height != float(box.height)) return null;

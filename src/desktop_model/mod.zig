@@ -2,8 +2,10 @@
 //! modules or C libraries. Backends convert their own ABI types at the edge.
 pub const geometry = @import("geometry.zig");
 pub const auto_layout = @import("auto_layout.zig");
+pub const paired_presentation = @import("paired_presentation.zig");
 
 test {
     _ = geometry;
     _ = auto_layout;
+    _ = paired_presentation;
 }

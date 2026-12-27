@@ -149,16 +149,10 @@ pub const State = struct {
             },
             .notification_read => {
                 const id: u32 = @intCast(h.id);
-                if (!invokeDefault(m, id)) {
-                    m.markHistoryRead(id);
-                    // Preserve body-to-unfold for notices without a default action.
-                    for (&self.slots) |*slot| {
-                        if (slot.anchor != id) continue;
-                        slot.open = !slot.open;
-                        _ = slot.motion.step(now, slot.open);
-                        break;
-                    }
-                }
+                // The body invokes only the exact live default action.
+                // Without it, this is history: mark read and leave folding
+                // to the separately painted count/chevron control.
+                if (!invokeDefault(m, id)) m.markHistoryRead(id);
             },
             .notification_action => {
                 const id: u32 = @truncate(h.id >> 32);

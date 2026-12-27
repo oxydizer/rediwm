@@ -73,7 +73,7 @@ comptime {
     var seen: [std.enums.values(Action).len]bool = @splat(false);
     for (menu_rows) |row| {
         if (row.needs_window_state) hiding = true else if (hiding) @compileError("a menu row that can hide must be last");
-        const index = @intFromEnum(row.action);
+        const index = @backingInt(row.action);
         if (seen[index]) @compileError("menu action listed twice");
         seen[index] = true;
     }

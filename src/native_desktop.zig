@@ -319,9 +319,7 @@ pub const Host = struct {
         self.bar.init(self.io, self.env, if (self.preferences) |*prefs| prefs else null);
         // Private physical A/B only; the normal native desktop uses a
         // static charging icon and has no decoration-only deadline.
-        self.bar.configureBatteryDiagnostic(self.env.getPosix("REDIWM_NATIVE_BATTERY_DIAGNOSTIC"), self.managed_seat and self.supervised_session,
-            std.mem.eql(u8, self.env.getPosix("REDIWM_NATIVE_DRAG_BENCH") orelse "", "1"),
-            std.mem.eql(u8, self.env.getPosix("REDIWM_NATIVE_ORIGIN_PROBE") orelse "", "1"));
+        self.bar.configureBatteryDiagnostic(self.env.getPosix("REDIWM_NATIVE_BATTERY_DIAGNOSTIC"), self.managed_seat and self.supervised_session, std.mem.eql(u8, self.env.getPosix("REDIWM_NATIVE_DRAG_BENCH") orelse "", "1"), std.mem.eql(u8, self.env.getPosix("REDIWM_NATIVE_ORIGIN_PROBE") orelse "", "1"));
         self.bar.capture_history = &self.screenshot.history;
         self.bar.recording = &self.recording;
         self.bar.power_menu.allow_lock = auth_enabled;
@@ -347,6 +345,7 @@ pub const Host = struct {
         if (self.bar.sections.shown(.tray)) self.bar.tray.start(self.loop, self.env, self.managed_seat);
         self.notifications.context = self;
         self.notifications.changed = notificationChanged;
+        self.notifications.activation_token = notificationActivationToken;
         self.bar.notices.manager = &self.notifications;
         var external_daemon = false;
         if (self.preferences) |*prefs| {
@@ -414,8 +413,7 @@ pub const Host = struct {
         // Only an authenticated, seat-managed backend participates in
         // system sleep. Never claim inhibitors from a nested desktop.
         const fixture_policy = @import("session/launch_policy.zig");
-        const fixture_no_login = fixture_policy.fixtureDisablesService(
-            self.env, "REDIWM_TEST_NO_LOGIN_MANAGER", self.verifiedLogin() or !fixture_policy.simulatedKmsFixture(self.env));
+        const fixture_no_login = fixture_policy.fixtureDisablesService(self.env, "REDIWM_TEST_NO_LOGIN_MANAGER", self.verifiedLogin() or !fixture_policy.simulatedKmsFixture(self.env));
         if (auth_enabled and self.managed_seat and !fixture_no_login) {
             self.power = .{
                 .allocator = a,
@@ -927,4 +925,10 @@ test "native window rules reuse browser PiP policy, allow user overrides and do 
     try t.expectEqual(@as(u32, 0), windowRuleFlags(&.{}, .{ .app_id = id.app_id, .title = "Firefox" }));
     const override = [_]config.window_rules.WindowRule{.{ .app_id = &.{"org.mozilla.firefox"}, .always_on_top = false, .floating = false }};
     try t.expectEqual(@as(u32, native.DESKTOP_RULE_TILE | native.DESKTOP_RULE_NO_FOCUS), windowRuleFlags(&override, id));
+}
+
+fn notificationActivationToken(context: ?*anyopaque) ?[]const u8 {
+    const self: *Host = @ptrCast(@alignCast(context orelse return null));
+    if (!native.desktop_notification_activation_token(self.server, &self.transfer_token, self.transfer_token.len)) return null;
+    return std.mem.sliceTo(&self.transfer_token, 0);
 }
