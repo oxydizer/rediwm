@@ -810,11 +810,20 @@ fn scaledWindow(which: enum { preview, controls, themed_controls, sculpted_contr
         try expect(fixtureResizeEdges(server, 25.6, 25.6) == c.XDG_TOPLEVEL_RESIZE_EDGE_TOP_LEFT);
         try expect(bandHit(server, 26.4, 52) >= 0 and fixtureResizeEdges(server, 26.4, 52) == 0);
         try expect(bandHit(server, 36, 52) == -1);
-        // No reach across another actual client or when the target is fixed.
+        // A higher real client wins; the identical client underneath the
+        // floating frame loses to its invisible reach.
         const cover = &fixture.surfaces[3];
         _ = fixture.attach(3);
         c.tree_commit(cover, true);
         c.rediwm_node_set_position(&cover.tree.*.node, 21, 49);
+        _ = try Policy.frame(server);
+        try expect(fixtureResizeEdges(server, 25.6, 52) == 0);
+        c.rediwm_node_raise_to_top(&surface.tree.*.node);
+        _ = try Policy.frame(server);
+        try expect(c.surface_at(server, c.wl_fixed_from_double(25.6), 52 * 256, &sx, &sy) == @as([*c]Surface, cover));
+        try expect(fixtureResizeEdges(server, 25.6, 52) == c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT);
+        try expect(fixtureResizeEdges(server, 15.75, 52) == 0);
+        c.rediwm_node_raise_to_top(&cover.tree.*.node);
         _ = try Policy.frame(server);
         try expect(fixtureResizeEdges(server, 25.6, 52) == 0);
         c.rediwm_node_set_enabled(&cover.tree.*.node, false);

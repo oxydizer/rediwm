@@ -200,18 +200,27 @@ fn selectPressed(seat: *Seat) ?*Surface {
     return target;
 }
 
-// One authorization path for compositor hover advertising and first press.
-// Actual pointer focus/constraints and shell ownership always win.
-pub fn bandTarget(seat: *Seat) ?grab.band.Hit {
+// One authorization path for the scene pick, the resize cue and press.
+// This candidate can retire a *lower* pointer focus only for outer reach.
+pub fn bandCandidate(seat: *Seat) ?grab.band.Hit {
     if (comptime !@hasDecl(@import("root"), "Host") and !@hasDecl(@import("root"), "seat_band_fixture")) return null;
     const server: *Server = seat.server;
-    if (!seat.active or !seat.inside or seat.buttons != 0 or seat.hover != null or seat.grab.target != null or
+    if (!seat.active or !seat.inside or seat.buttons != 0 or seat.grab.target != null or
         seat.touch.emulating or seat.transfer != null or seat.panel_hover or seat.panel_grab or seat.desktop_grab or
         seat.xdg_menu_target != 0 or seat.xdg_menu_opener_grab or seat.switcher.count != 0 or seat.switcher_pointer_grab or
         seat.dismiss_grab or seat.protocols.active != null or server.locker != null or c.popup_grab(server) != null) return null;
     if (focus.hostOf(seat)) |host| if (host.menu_open != null and host.menu_open.?(host.context)) return null;
     if (server.layer_count != 0 and c.layer_keyboard(server) != null) return null;
-    return grab.band.hit(server, c.wl_fixed_to_double(seat.x), c.wl_fixed_to_double(seat.y));
+    const target = grab.band.hit(server, c.wl_fixed_to_double(seat.x), c.wl_fixed_to_double(seat.y)) orelse return null;
+    if (target.outer_reach and (!focus.mapped(target.surface) or c.window_modal(target.surface) != target.surface or !grab.acceptsBandResize(target))) return null;
+    return target;
+}
+
+// A cue or press wins only after the pointer focus transition has run.
+// A live client (including IME) keeps its cursor and press authority.
+pub fn bandTarget(seat: *Seat) ?grab.band.Hit {
+    if (seat.hover != null) return null;
+    return bandCandidate(seat);
 }
 
 pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32, code: u32, state: u32) void {
@@ -245,9 +254,14 @@ pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32
     }
     if (shellButton(seat, code, pressed)) return;
     if (pressed) if (bandTarget(seat)) |target| band_press: {
-        // The invisible reach extends left-button resize only, not a
-        // right/middle-button desktop or client command area.
-        if (target.outer_reach and code != 0x110) break :band_press;
+        // Exposed reach retains the desktop's non-left actions. When
+        // covering a lower client, consume a non-left press as a no-op
+        // rather than activating that client or a hidden desktop action.
+        if (target.outer_reach and code != 0x110) {
+            var sx: c.wl_fixed_t = undefined;
+            var sy: c.wl_fixed_t = undefined;
+            if (c.surface_at(seat.server, seat.x, seat.y, &sx, &sy) == null) break :band_press;
+        }
         seat.band_buttons = true;
         seat.press_serial = 0;
         count(seat, true);
