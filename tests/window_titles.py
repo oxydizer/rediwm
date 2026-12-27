@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+from PIL import Image
 
 from desktop_zoom import build_client, wait_for
 from ipc_client import IPCClient, spawn_compositor, stop_process
@@ -18,8 +19,11 @@ def run():
     with tempfile.TemporaryDirectory(prefix="rediwm-window-titles-") as directory:
         tmp = Path(directory)
         build_client(tmp)
+        wallpaper = tmp / "fixture-wallpaper.png"
+        Image.new("RGB", (16, 16), (42, 83, 129)).save(wallpaper)
         compositor, log = spawn_compositor(
             tmp, renderer=os.environ.get("REDIWM_TEST_RENDERER", "gles2"),
+            config_content=f'[compositor]\nxwayland = false\nwallpaper = "{wallpaper}"\n',
             env_extra={"DBUS_SESSION_BUS_ADDRESS": ""})
         client = None
         try:

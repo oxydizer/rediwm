@@ -211,9 +211,16 @@ export fn window_close(target: ?*Surface) void {
     if (s.top != null) c.xdg_toplevel_send_close(s.top);
     if (xwayland and s.xwindow != null) c.xwm_close(s);
 }
-fn setText(client: Client, s: *Surface, slot: *[*c]u8, text: [*c]const u8) void {
+fn setText(client: Client, s: *Surface, slot: *[*c]u8, text: [*c]const u8, repair_title: bool) void {
     const copy = c.strdup(text);
     if (copy == null) return c.wl_client_post_no_memory(client);
+    if (repair_title) {
+        @import("window_title_utf8.zig").repair(std.mem.span(copy));
+        if (slot.* != null and c.strcmp(slot.*, copy) == 0) {
+            c.free(copy);
+            return;
+        }
+    }
     c.free(slot.*);
     slot.* = copy;
     if (s.map_id != 0) {
@@ -227,11 +234,11 @@ fn setText(client: Client, s: *Surface, slot: *[*c]u8, text: [*c]const u8) void 
 fn title(client: Client, r: R, text: [*c]const u8) callconv(.c) void {
     const s = surface(r);
     if (s.title != null and c.strcmp(s.title, text) == 0) return;
-    setText(client, s, &s.title, text);
+    setText(client, s, &s.title, text, true);
 }
 fn appId(client: Client, r: R, text: [*c]const u8) callconv(.c) void {
     const s = surface(r);
-    setText(client, s, &s.app_id, text);
+    setText(client, s, &s.app_id, text, false);
 }
 export fn window_fullscreen(s: *const Surface) bool {
     return s.window.ack.state == c.XDG_TOPLEVEL_STATE_FULLSCREEN;

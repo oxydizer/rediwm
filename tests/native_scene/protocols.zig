@@ -858,3 +858,25 @@ test "trusted shell activation tokens require active unlocked desktop focus" {
     server.locker = @ptrCast(@alignCast(&server));
     try expect(!c.desktop_activation_token(&server, &name, name.len) and seat.activation.next == 1);
 }
+
+test "native title request preserves valid text and repairs malformed UTF-8 before mapping" {
+    const t = std.testing;
+    errors = 0;
+    var surface: c.struct_surface = .{};
+    entries[0].data = &surface;
+    defer {
+        c.free(surface.title);
+        entries[0] = .{};
+    }
+    const set = c.window_requests.set_title.?;
+    set(null, entries[0].handle(), "Initial \xff title");
+    try t.expectEqualStrings("Initial ? title", std.mem.span(surface.title));
+    set(null, entries[0].handle(), "Valid café 日本語 🙂");
+    try t.expectEqualStrings("Valid café 日本語 🙂", std.mem.span(surface.title));
+    set(null, entries[0].handle(), "\xc0\xaf");
+    try t.expectEqualStrings("??", std.mem.span(surface.title));
+    const prior = surface.title;
+    set(null, entries[0].handle(), "\xed\xa0");
+    try t.expect(surface.title == prior); // same repaired title needs no update
+    try t.expect(errors == 0);
+}
