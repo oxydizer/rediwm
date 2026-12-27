@@ -158,6 +158,9 @@ pub const State = struct {
     vulkan_available: bool = false,
     lid: bool = false,
     pointers: []const Pointer = &.{},
+    // Same-seat global policy, not a libinput per-device preference.
+    // Null when the current backend cannot enforce it.
+    strict_disable_while_typing: ?bool = null,
     touchscreens: []const Touchscreen = &.{},
     key_repeat_delay: i32 = 0,
     key_repeat_rate: i32 = 0,

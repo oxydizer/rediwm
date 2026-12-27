@@ -34,7 +34,7 @@ pub const Section = struct {
     /// Cards actually shown: the Touchscreens card appears only when a
     /// touch device is connected.
     card_count: usize = 3,
-    row_storage: [9]Widget = undefined,
+    row_storage: [10]Widget = undefined,
     selector_children: [4]Widget = undefined,
     selector_header_children: [2]Widget = undefined,
     speed_group_children: [2]Widget = undefined,
@@ -49,6 +49,8 @@ pub const Section = struct {
     speed_value_buf: [16]u8 = undefined,
     pan_speed_row_children: [2]Widget = undefined,
     canvas_three_finger_pan_row_children: [2]Widget = undefined,
+    strict_dwt_row_children: [2]Widget = undefined,
+    strict_dwt_label_children: [2]Widget = undefined,
     titlebar_scroll_row_children: [2]Widget = undefined,
     delay_row_children: [2]Widget = undefined,
     rate_row_children: [2]Widget = undefined,
@@ -802,6 +804,21 @@ pub fn build(out: *Section, server: *Server) void {
         buildDeviceChoice(out, pointer, 1, "tap_drag_fingers", i18n.tr("Tap and drag fingers"), .{ i18n.tr("1 finger"), i18n.tr("1 or 2 fingers"), i18n.tr("1, 2, or 3 fingers") }, .{ .single, .single_two, .single_two_three }),
     };
     layout.appendRow(&out.row_storage, &row_count, .{ .kind = .container, .direction = .column, .gap = 10, .children = &out.bool_rows });
+    const strict = server.state.strict_disable_while_typing;
+    out.strict_dwt_label_children = .{
+        fgLabel(i18n.tr("Strict disable while typing")),
+        dimLabel(if (strict != null) i18n.tr("All physical touchpads on this seat; 500 ms after typing") else i18n.tr("Available only in the native physical session")),
+    };
+    out.strict_dwt_row_children = .{
+        .{ .kind = .container, .direction = .column, .gap = 4, .children = &out.strict_dwt_label_children },
+        .{ .name = "strict_disable_while_typing", .kind = .{ .toggle = .{
+            .on = strict orelse false,
+            .disabled = strict == null,
+            .owner = out,
+            .on_change = &onStrictDwtChanged,
+        } } },
+    };
+    layout.appendRow(&out.row_storage, &row_count, row(&out.strict_dwt_row_children));
     out.titlebar_scroll_row_children = .{
         fgLabel(i18n.tr("Scroll on titlebar to manage windows")),
         .{
@@ -810,6 +827,7 @@ pub fn build(out: *Section, server: *Server) void {
         },
     };
     layout.appendRow(&out.row_storage, &row_count, row(&out.titlebar_scroll_row_children));
+    const pointer_end = row_count;
 
     const repeat = keyRepeat(server);
 
@@ -832,6 +850,7 @@ pub fn build(out: *Section, server: *Server) void {
         },
     };
     layout.appendRow(&out.row_storage, &row_count, row(&out.canvas_three_finger_pan_row_children));
+    const canvas_end = row_count;
 
     out.delay_row_children = .{
         fgLabel(i18n.tr("Repeat delay")),
@@ -848,9 +867,9 @@ pub fn build(out: *Section, server: *Server) void {
     layout.appendRow(&out.row_storage, &row_count, rate_row);
 
     out.cards = .{
-        panel.card(out.row_storage[0..4]),
-        panel.card(out.row_storage[4..6]),
-        panel.card(out.row_storage[6..row_count]),
+        panel.card(out.row_storage[0..pointer_end]),
+        panel.card(out.row_storage[pointer_end..canvas_end]),
+        panel.card(out.row_storage[canvas_end..row_count]),
         .{ .kind = .container },
     };
     out.card_count = 3;
@@ -858,11 +877,19 @@ pub fn build(out: *Section, server: *Server) void {
     if (server.state.touchscreens.len > 0) {
         const global_rows = row_count;
         buildTouch(out, &row_count);
-        out.cards[2] = panel.card(out.row_storage[6..global_rows]);
+        out.cards[2] = panel.card(out.row_storage[canvas_end..global_rows]);
         out.cards[3] = panel.card(out.row_storage[global_rows..row_count]);
         out.card_count = 4;
     }
     for (out.cards[0..out.card_count]) |*card| card.name = "input";
+}
+
+fn onStrictDwtChanged(owner: ?*anyopaque, _: usize, enabled: bool) void {
+    const section: *Section = @ptrCast(@alignCast(owner orelse return));
+    if (section.server.state.strict_disable_while_typing == null) return refresh(section);
+    // Global config: the native host already defers pointer refresh until an
+    // active press/grab can safely finish. Do not enter [[input_device]].
+    persist(section, "strict_disable_while_typing", enabled);
 }
 
 fn onTitlebarScrollChanged(owner: ?*anyopaque, _: usize, enabled: bool) void {

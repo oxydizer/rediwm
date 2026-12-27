@@ -159,6 +159,8 @@ fn state(context: *anyopaque, a: A) !settings.State {
         break;
     };
     try devices(self, a, &result);
+    if (kms and self.managed_seat and native.desktop_pointer_settings_available(self.server))
+        result.strict_disable_while_typing = self.pointerInput().strict_disable_while_typing;
     result.workspaces = try workspaces(self, a, result.primary_output, &result.active_workspace);
     result.power = try power(self, a);
     return result;
