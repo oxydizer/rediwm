@@ -26,6 +26,7 @@ pub var globals: usize = 0;
 pub var errors: usize = 0;
 pub var last_error: u32 = 0;
 pub var watch_toplevel: R = null;
+pub var toplevel_close_count: usize = 0;
 pub var toplevel_states: [6]u32 = @splat(0);
 pub var toplevel_state_count: usize = 0;
 var accesses: usize = 0;
@@ -365,6 +366,9 @@ export fn wl_resource_post_event(r: R, opcode: u32, ...) void {
         const text = std.mem.span(@cVaArg(&args, [*:0]const u8));
         @memcpy(last_string[0..text.len], text);
         last_string[text.len] = 0;
+    }
+    if (watch_toplevel != null and watch_toplevel == r and opcode == c.XDG_TOPLEVEL_CLOSE) {
+        toplevel_close_count += 1;
     }
     if (watch_toplevel != null and watch_toplevel == r and opcode == c.XDG_TOPLEVEL_CONFIGURE) {
         var args = @cVaStart();

@@ -100,7 +100,10 @@ pub export fn surface_local(surface: *Surface, x: Fixed, y: Fixed, grabbed: bool
     return true;
 }
 
-pub export fn surface_at(server: *Server, x: Fixed, y: Fixed, sx: *Fixed, sy: *Fixed) ?*Surface {
+// Same applied stack and input-region checks for pointer routing and the
+// private read-only inspection path. A compositor leaf is a real blocker,
+// not permission to inspect the surface hidden behind it.
+pub export fn scene_view_at(server: *Server, x: Fixed, y: Fixed, sx: *Fixed, sy: *Fixed) ?*View {
     const px = c.wl_fixed_to_double(x);
     const py = c.wl_fixed_to_double(y);
     if (!c.output_contains(server, px, py)) return null;
@@ -110,14 +113,19 @@ pub export fn surface_at(server: *Server, x: Fixed, y: Fixed, sx: *Fixed, sy: *F
         if (view.outputs == 0 or view == @as(?*View, server.osd_view) or view == @as(?*View, server.tooltip_view) or @import("native_snap_preview.zig").owns(server, view)) continue;
         const surface: *Surface = view.surface orelse {
             // A compositor-owned leaf blocks everything beneath it.
-            if (c.rediwm_snap_contains(view.box, px, py)) return null;
+            if (c.rediwm_snap_contains(view.box, px, py)) return view;
             continue;
         };
         if (server.drag_icon != null and surface.root == server.drag_icon) continue;
         if (surface.root != null and (!workspace.visible(surface.root) or (surface.root.*.ime_role and !surface.root.*.ime_visible))) continue;
-        if (surface_local(surface, x, y, false, sx, sy)) return surface;
+        if (surface_local(surface, x, y, false, sx, sy)) return view;
     }
     return null;
+}
+
+pub export fn surface_at(server: *Server, x: Fixed, y: Fixed, sx: *Fixed, sy: *Fixed) ?*Surface {
+    const view = scene_view_at(server, x, y, sx, sy) orelse return null;
+    return view.surface;
 }
 
 pub export fn map_content(surface: *Surface) void {

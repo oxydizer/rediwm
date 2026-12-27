@@ -1,6 +1,6 @@
 {
   "scope": "private simulated KMS qualification stack; NOT the currently installed or default compositor",
-  "source_checkpoint": "fb8f4f05bdb2dc6528bad6a93e46e15655f35936 plus the private held-pointer increment",
+  "source_checkpoint": "51380c218e63f3a1c21c43f20134bacc5e2e528d plus the private external Settings panel increment",
   "commands": {
     "version": "present",
     "windows": "present",
@@ -13,7 +13,10 @@
     "workspaces": "present",
     "get_state": "partial",
     "get_shell_state": "partial",
+    "hit_test": "partial",
     "get_settings_state": "present",
+    "open_control_center": "fixture_only",
+    "close_panel": "partial",
     "settings_action": "partial",
     "event_stream_filtered": "partial",
     "spawn": "present",
@@ -24,7 +27,7 @@
     "key": "fixture_only",
     "screenshot": "partial"
   },
-  "wait_predicates": ["window_mapped", "window_closed", "window_focused", "output_frame", "wallpaper_presented", "window_geometry_settled"],
+  "wait_predicates": ["window_mapped", "window_closed", "window_focused", "output_frame", "wallpaper_presented", "window_geometry_settled", "control_center_opened", "control_center_closed"],
   "screenshot_modes": ["output"],
   "screenshot_options_unsupported": ["window_id", "crop", "crop_space", "include_cursor"]
 }

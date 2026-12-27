@@ -90,8 +90,12 @@ test "Xwayland hooks follow the build option, root focus and close" {
     var server: c.struct_server = .{};
     c.wl_list_init(&server.surfaces);
     server.xwm = @ptrCast(&server);
-    var root: c.struct_surface = .{ .server = &server, .map_id = 45, .xwindow = @ptrCast(&server) };
+    const image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 1, 1, null, 0) orelse return error.OutOfMemory;
+    defer _ = c.pixman_image_unref(image);
+    var buffer: c.struct_rediwm_buffer = .{ .image = image };
+    var root: c.struct_surface = .{ .server = &server, .map_id = 45, .xwindow = @ptrCast(&server), .base = h.entries[1].handle() };
     root.root = &root;
+    root.visual.buffer = &buffer;
     var child: c.struct_surface = .{ .server = &server, .root = &root };
     focused = null;
     closed = null;
@@ -99,8 +103,51 @@ test "Xwayland hooks follow the build option, root focus and close" {
     c.window_close(&root);
     const enabled = @hasDecl(c, "REDIWM_NATIVE_XWAYLAND");
     try expect((focused == &root) == enabled and (closed == &root) == enabled);
+    // A hidden live X window is still closable; a retired or locked one
+    // cannot deliver the XWM close hook.
+    root.root = null;
+    closed = null;
+    c.window_close(&root);
+    try expect((closed == &root) == enabled and root.map_id == 45 and buffer.image == image);
+    closed = null;
+    server.locker = &server.guard;
+    c.window_close(&root);
+    try expect(closed == null);
+    server.locker = null;
+    root.x_unmanaged = true;
+    c.window_close(&root);
+    try expect(closed == null);
+    root.x_unmanaged = false;
+    root.map_id = 0;
+    c.window_close(&root);
+    try expect(closed == null);
     c.window_focus(&server, null);
     try expect(focused == null);
+}
+
+test "polite XDG close does not remove a hidden mapped client or target a retired role" {
+    var server: c.struct_server = .{};
+    const image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 1, 1, null, 0) orelse return error.OutOfMemory;
+    defer _ = c.pixman_image_unref(image);
+    var buffer: c.struct_rediwm_buffer = .{ .image = image };
+    var window: c.struct_surface = .{ .server = &server, .map_id = 46, .base = h.entries[1].handle(), .top = h.entries[4].handle(), .minimized = true };
+    window.visual.buffer = &buffer;
+    h.watch_toplevel = window.top;
+    h.toplevel_close_count = 0;
+    defer h.watch_toplevel = null;
+
+    // This is the actual xdg_toplevel_send_close path in the socket-free
+    // protocol fixture, not a simulated close acknowledgement.
+    c.window_close(&window);
+    try expect(h.toplevel_close_count == 1);
+    try expect(window.map_id == 46 and buffer.image == image and window.top != null);
+    server.locker = &server.guard;
+    c.window_close(&window);
+    try expect(h.toplevel_close_count == 1);
+    server.locker = null;
+    window.map_id = 0;
+    c.window_close(&window);
+    try expect(h.toplevel_close_count == 1);
 }
 
 test "native compositor mode shortcut shares configure intent and preserves floating restore" {
