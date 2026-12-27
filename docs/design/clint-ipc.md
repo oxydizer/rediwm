@@ -254,3 +254,28 @@ isolated config; it does not add synthetic input to installed builds.
 candidate without known missing literal IPC calls is **not** an
 end-to-end pass. The shared test must actually run on Clint and satisfy
 its behavioral assertions.
+
+### Private scene hit-test subset
+
+The private qualification observer also accepts the Classic `hit_test`
+query. It uses an explicit output or the pointer's output (primary fallback),
+then applies its logical origin before inspecting
+the existing stack. Pointer routing and inspection share one applied
+scene picker with client input-region and workspace checks. Read-only
+inspection changes neither hover nor layout and requests no repaint.
+It reports managed windows, layer / IME / unmanaged surfaces, the
+desktop background, basic taskbar targets and basic visible panel roles.
+Unknown compositor-owned leaves, unsupported panel roles and a stale
+panel model fail explicitly; no window behind a blocking leaf is leaked.
+Popup child widgets and notification IDs, chrome, preview widgets and
+Classic-only surface roles are not covered by the initial subset.
+
+Like the other private observer, this needs the qualification build,
+startup and live automation authorization, an active seat and an
+unsandboxed peer. An intermediate lock or authority/layout generation
+change retires queued replies. The ordinary production socket still
+returns Unsupported, and no hidden protocol or pointer injection is
+added. The static coverage index finds 52 Python files that refer to hit_test;
+this subset does not establish that any entire suite is now unblocked.
+The real one- and two-output shared IPC launcher checks the
+background and a focused mapped client's center using live geometry.

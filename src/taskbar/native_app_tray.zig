@@ -191,16 +191,18 @@ fn indexOf(service: *shared.Service, id: u64) ?usize {
     return null;
 }
 
+pub fn targetAt(self: *const Tray, x: f64, y: f64, bar: Box) ?u64 {
+    for (self.cells[0..self.count]) |entry| {
+        if (entry.box.contains(x - @as(f64, @floatFromInt(bar.x)), y - @as(f64, @floatFromInt(bar.y)))) return entry.id;
+    }
+    return null;
+}
+
 pub fn motion(self: *Tray, x: f64, y: f64, bar: Box, inside: bool) bool {
     const before = self.hover;
     self.pointer = if (inside) .{ x, y } else null;
     self.hover = null;
-    if (inside and !self.open()) for (self.cells[0..self.count]) |entry| {
-        if (entry.box.contains(x - @as(f64, @floatFromInt(bar.x)), y - @as(f64, @floatFromInt(bar.y)))) {
-            self.hover = entry.id;
-            break;
-        }
-    };
+    if (inside and !self.open()) self.hover = self.targetAt(x, y, bar);
     if (!inside) self.pressed = null;
     const old_row = self.menu_hover;
     self.menu_hover = if (inside) self.menuRowAt(x, y) else null;

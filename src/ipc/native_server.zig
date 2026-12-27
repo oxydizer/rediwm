@@ -251,10 +251,18 @@ pub const Client = struct {
     waits: [16]?*Wait = @splat(null),
     wait_epoch: ?u64 = null,
     wait_layout: ?u64 = null,
+    hit_epoch: ?u64 = null,
+    hit_layout: ?u64 = null,
 
     fn validReply(self: *Client) bool {
-        const expected = self.wait_epoch orelse return true;
         const port = &self.server.port;
+        if (self.hit_epoch) |hit_epoch| {
+            const observer = port.observer orelse return false;
+            const layout = observer.frame_layout orelse return false;
+            if (port.locked(port.context) or (observer.epoch(port.context) catch return false) != hit_epoch or
+                (layout(port.context) catch return false) != self.hit_layout.?) return false;
+        }
+        const expected = self.wait_epoch orelse return true;
         const observer = port.observer orelse return false;
         if (port.locked(port.context) or (observer.epoch(port.context) catch return false) != expected) return false;
         if (self.wait_layout) |layout| {
@@ -335,6 +343,8 @@ pub const Client = struct {
             self.snapshot = false;
             self.wait_epoch = null;
             self.wait_layout = null;
+            self.hit_epoch = null;
+            self.hit_layout = null;
         }
     }
 
@@ -380,6 +390,23 @@ pub const Client = struct {
                 if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) return error.PermissionDenied;
                 const response = try port.query(port.context, arena, request);
                 self.snapshot = true;
+                return response;
+            },
+            .hit_test => {
+                // Inspection of arbitrary screen points is private, just
+                // like the simulated input and capture observers.
+                const observer = port.observer orelse return error.Unsupported;
+                if (self.sandbox != null) return error.PermissionDenied;
+                const epoch = try observer.epoch(port.context);
+                const layout = try (observer.frame_layout orelse return error.Unsupported)(port.context);
+                if (!self.validReply()) {
+                    self.revoked = true;
+                    return error.Unavailable;
+                }
+                const response = try port.query(port.context, arena, request);
+                self.snapshot = true;
+                self.hit_epoch = epoch;
+                self.hit_layout = layout;
                 return response;
             },
             .get_settings_state => return .{ .ok = .{ .settings_state = try port.state(port.context, arena) } },
@@ -1216,6 +1243,68 @@ test "native read IPC private key authority uses caller identity and revokes bef
     first.closePrivateActions();
     try t.expectEqual(@as(?u64, null), fixture.lease.owner);
     try t.expect((try second.answer(t.allocator, null, press)).?.ok == .handled);
+}
+
+test "native read IPC private hit query denies default, sandbox, lock and stale queued layout" {
+    const t = std.testing;
+    const Fixture = struct {
+        locked: bool = false,
+        enabled: bool = true,
+        generation: u64 = 1,
+        calls: usize = 0,
+        fn from(context: *anyopaque) *@This() {
+            return @ptrCast(@alignCast(context));
+        }
+        fn lock(context: *anyopaque) bool {
+            return from(context).locked;
+        }
+        fn readEpoch(context: *anyopaque) !u64 {
+            if (!from(context).enabled) return error.AutomationDisabled;
+            return 1;
+        }
+        fn layout(context: *anyopaque) !u64 {
+            return from(context).generation;
+        }
+        fn matches(_: *anyopaque, _: protocol.WaitCondition) bool {
+            return false;
+        }
+        fn query(context: *anyopaque, _: std.mem.Allocator, req: protocol.Request) !protocol.Response {
+            try t.expect(req == .hit_test);
+            from(context).calls += 1;
+            return .{ .ok = .{ .hit_test = .{ .target_type = "desktop", .local_x = 0, .local_y = 0, .layout_x = 0, .layout_y = 0 } } };
+        }
+    };
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const mem = arena.allocator();
+    var fixture: Fixture = .{};
+    var server: Server = undefined;
+    server.port.context = &fixture;
+    server.port.locked = Fixture.lock;
+    server.port.query = Fixture.query;
+    server.port.observer = null;
+    var client: Client = .{ .id = 1, .server = &server, .fd = -1, .source = undefined, .sandbox = null };
+    defer client.output.deinit(a);
+    const request: protocol.Request = .{ .hit_test = .{ .x = 0, .y = 0 } };
+    try t.expectError(error.Unsupported, client.answer(mem, null, request));
+    server.port.observer = .{ .epoch = Fixture.readEpoch, .frame_layout = Fixture.layout, .matches = Fixture.matches };
+    client.sandbox = .{};
+    try t.expectError(error.PermissionDenied, client.answer(mem, null, request));
+    client.sandbox = null;
+    fixture.enabled = false;
+    try t.expectError(error.AutomationDisabled, client.answer(mem, null, request));
+    fixture.enabled = true;
+    fixture.locked = true;
+    try t.expectError(error.SessionLocked, client.answer(mem, null, request));
+    fixture.locked = false;
+    try t.expectEqual(@as(usize, 0), fixture.calls);
+    try client.handle(mem, "{\"version\":1,\"command\":\"hit_test\",\"params\":{\"x\":0,\"y\":0}}");
+    try t.expect(std.mem.indexOf(u8, client.output.items, "HitTest") != null);
+    fixture.generation += 1;
+    try t.expectError(error.Closed, client.flush());
+    try t.expectError(error.Unavailable, client.answer(mem, null, request));
+    try t.expect(client.revoked);
+    try t.expectEqual(@as(usize, 1), fixture.calls);
 }
 
 test "native read IPC screenshot replies fence the captured epoch and layout" {

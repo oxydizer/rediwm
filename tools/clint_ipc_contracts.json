@@ -13,6 +13,7 @@
     "workspaces": "present",
     "get_state": "partial",
     "get_shell_state": "partial",
+    "hit_test": "partial",
     "get_settings_state": "present",
     "settings_action": "partial",
     "event_stream_filtered": "partial",

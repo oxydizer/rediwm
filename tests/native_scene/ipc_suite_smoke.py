@@ -26,6 +26,14 @@ def check_focus(tmp, ipc):
             ipc.focus_window(ids[name])
             assert ipc.wait_for("window_focused", window_id=ids[name])["condition"] == "window_focused"
             assert ipc.get_focused_window()["id"] == ids[name]
+            assert ipc.wait_for("window_geometry_settled", window_id=ids[name])["condition"] == "window_geometry_settled"
+            win = next(row for row in ipc.get_windows() if row["id"] == ids[name])
+            heads = ipc.get_outputs()
+            head = heads[0]
+            hit = ipc.hit_test(win["x"] + win["width"] // 2 - head["x"],
+                               win["y"] + win["height"] // 2 - head["y"],
+                               output=head["name"])
+            assert hit["target_type"] == "window" and hit["window_id"] == ids[name], hit
         ipc.move_cursor(1200, 650, output="NATIVE-1")
         ipc.click()
         assert ipc.wait_for("window_focused")["condition"] == "window_focused"
@@ -103,6 +111,11 @@ def run(outputs):
                     with Image.open(proof) as image:
                         assert image.size == (1280, 720)
                         assert image.convert("RGB").getpixel((640, 360)) == (42, 83, 129)
+                # The scene query does not move the pointer or repaint.
+                for head in heads:
+                    hit = ipc.hit_test(640, 360, output=head["name"])
+                    assert hit["target_type"] == "desktop" and hit["window_id"] is None, hit
+                    assert (hit["layout_x"], hit["layout_y"]) == (head["x"] + 640, head["y"] + 360)
                 if outputs == 1:
                     check_focus(tmp, ipc)
         except BaseException:
