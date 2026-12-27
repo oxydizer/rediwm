@@ -19,6 +19,8 @@ const Receiver = struct {
     resource: Resource = null,
     kind: Kind,
     begun: bool = false,
+    /// Whether the session was locked when it began.
+    locked: bool = false,
 
     fn end(self: *Receiver, serial: u32, time: u32, cancelled: bool) void {
         self.begun = false;
@@ -51,11 +53,25 @@ fn taken(seat: *const Seat) bool {
     return seat.transfer != null or seat.grab.target != null;
 }
 
+fn locked(seat: *const Seat) bool {
+    return seat.server.*.locker != null;
+}
+
+/// Ends a gesture that began on the other side of the lock screen, even for
+/// one client that has windows on both. False if that ended it.
+fn sameSession(seat: *Seat, receiver: *const Receiver, time: u32) bool {
+    if (receiver.locked == locked(seat)) return true;
+    finish(seat, time, true);
+    return false;
+}
+
 /// The pointer is about to enter `target`.
 pub export fn gestures_leave(seat: *Seat, target: ?*Surface) void {
     var receivers = Receivers.init(&seat.gestures);
-    while (receivers.next()) |receiver| if (receiver.begun and !wl.owns(receiver.resource, target))
-        return finish(seat, c.frame_time_ms(), true);
+    while (receivers.next()) |receiver| if (receiver.begun) {
+        if (!sameSession(seat, receiver, c.frame_time_ms())) return;
+        if (!wl.owns(receiver.resource, target)) return finish(seat, c.frame_time_ms(), true);
+    };
 }
 
 pub export fn gesture_begin(seat: *Seat, kind: Kind, time: u32, fingers: u32) void {
@@ -68,6 +84,7 @@ pub export fn gesture_begin(seat: *Seat, kind: Kind, time: u32, fingers: u32) vo
     while (receivers.next()) |receiver| {
         if (receiver.kind != kind or !wl.owns(receiver.resource, seat.hover)) continue;
         receiver.begun = true;
+        receiver.locked = locked(seat);
         switch (kind) {
             c.GESTURE_SWIPE => c.zwp_pointer_gesture_swipe_v1_send_begin(receiver.resource, serial, time, surface, fingers),
             c.GESTURE_PINCH => c.zwp_pointer_gesture_pinch_v1_send_begin(receiver.resource, serial, time, surface, fingers),
@@ -81,14 +98,19 @@ pub export fn gesture_update(seat: *Seat, time: u32, dx: Fixed, dy: Fixed, scale
     c.idle_activity(seat);
     if (taken(seat)) return finish(seat, time, true);
     var receivers = Receivers.init(&seat.gestures);
-    while (receivers.next()) |receiver| if (receiver.begun) switch (receiver.kind) {
-        c.GESTURE_SWIPE => c.zwp_pointer_gesture_swipe_v1_send_update(receiver.resource, time, dx, dy),
-        c.GESTURE_PINCH => c.zwp_pointer_gesture_pinch_v1_send_update(receiver.resource, time, dx, dy, scale, rotation),
-        else => {},
+    while (receivers.next()) |receiver| if (receiver.begun) {
+        if (!sameSession(seat, receiver, time)) return;
+        switch (receiver.kind) {
+            c.GESTURE_SWIPE => c.zwp_pointer_gesture_swipe_v1_send_update(receiver.resource, time, dx, dy),
+            c.GESTURE_PINCH => c.zwp_pointer_gesture_pinch_v1_send_update(receiver.resource, time, dx, dy, scale, rotation),
+            else => {},
+        }
     };
 }
 
 pub export fn gesture_end(seat: *Seat, time: u32, cancelled: bool) void {
+    var receivers = Receivers.init(&seat.gestures);
+    while (receivers.next()) |receiver| if (receiver.begun and !sameSession(seat, receiver, time)) return;
     finish(seat, time, cancelled or taken(seat));
 }
 
