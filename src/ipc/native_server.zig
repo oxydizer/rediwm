@@ -26,6 +26,8 @@ pub const Port = struct {
     observer: ?Observer = null,
     // Dedicated simulated-input host, never enabled in a regular binary.
     test_motion: ?*const fn (*anyopaque, u64, std.mem.Allocator, protocol.Action) anyerror!protocol.Response = null,
+    // Read only the private fixture seat and this caller's owned held leases.
+    test_input_state: ?*const fn (*anyopaque, u64, std.mem.Allocator) anyerror!protocol.Response = null,
     test_capture: ?*const fn (*anyopaque, Caller, protocol.ScreenshotParams) anyerror!void = null,
     test_capture_close: ?*const fn (*anyopaque, u64) void = null,
     test_key: ?*const fn (*anyopaque, u64, @FieldType(protocol.Action, "key")) anyerror!protocol.Response = null,
@@ -427,7 +429,23 @@ pub const Client = struct {
                 self.snapshot = true;
                 return response;
             },
-            .hit_test => {
+            .get_input_state => {
+                const read = port.test_input_state orelse return error.Unsupported;
+                const observer = port.observer orelse return error.Unsupported;
+                if (self.sandbox != null) return error.PermissionDenied;
+                const epoch = try observer.epoch(port.context);
+                const layout = try (observer.frame_layout orelse return error.Unsupported)(port.context);
+                if (!self.validReply()) {
+                    self.revoked = true;
+                    return error.Unavailable;
+                }
+                const response = try read(port.context, self.id, arena);
+                self.snapshot = true;
+                self.hit_epoch = epoch;
+                self.hit_layout = layout;
+                return response;
+            },
+            .hit_test, .get_widget_tree => {
                 // Inspection of arbitrary screen points is private, just
                 // like the simulated input and capture observers.
                 const observer = port.observer orelse return error.Unsupported;
@@ -497,7 +515,7 @@ pub const Client = struct {
                     if (self.sandbox != null) return error.PermissionDenied;
                     try panel(port.context, action);
                 },
-                .move_cursor, .move_cursor_relative, .focus_window, .close_window => {
+                .move_cursor, .move_cursor_relative, .focus_window, .close_window, .key_press, .type_text, .launch_app, .move_window_to, .set_window_size, .scroll => {
                     const move = port.test_motion orelse return error.Unsupported;
                     if (self.sandbox != null) return error.PermissionDenied;
                     return try move(port.context, self.id, arena, action);
@@ -1248,7 +1266,8 @@ test "native read IPC motion is absent by default and authorization precedes dis
         }
         fn motion(context: *anyopaque, _: u64, _: std.mem.Allocator, action: protocol.Action) !protocol.Response {
             const self: *@This() = @ptrCast(@alignCast(context));
-            if (action != .move_cursor and action != .move_cursor_relative and action != .focus_window and action != .close_window) return error.Unsupported;
+            if (action != .move_cursor and action != .move_cursor_relative and action != .focus_window and action != .close_window and action != .key_press and action != .type_text and action != .launch_app and action != .move_window_to and action != .set_window_size and action != .scroll) return error.Unsupported;
+            if (action == .scroll and (action.scroll.dx != 3.25 or action.scroll.dy != -5.5 or !action.scroll.finger)) return error.InvalidDelta;
             self.calls += 1;
             return .{ .ok = .handled };
         }
@@ -1269,38 +1288,68 @@ test "native read IPC motion is absent by default and authorization precedes dis
     const request: protocol.Request = .{ .action = .{ .move_cursor = .{ .x = 0, .y = 0 } } };
     try t.expectError(error.Unsupported, client.answer(t.allocator, null, request));
     const focus: protocol.Request = .{ .action = .{ .focus_window = .{ .id = 10 } } };
+    const scroll_request: protocol.Request = .{ .action = .{ .scroll = .{ .dx = 3.25, .dy = -5.5, .finger = true } } };
+    try t.expectError(error.Unsupported, client.answer(t.allocator, null, scroll_request));
     try t.expectError(error.Unsupported, client.answer(t.allocator, null, focus));
     const close: protocol.Request = .{ .action = .{ .close_window = .{ .id = 10 } } };
     try t.expectError(error.Unsupported, client.answer(t.allocator, null, close));
+    const move_window: protocol.Request = .{ .action = .{ .move_window_to = .{ .id = 10, .x = 20, .y = 30 } } };
+    const size_window: protocol.Request = .{ .action = .{ .set_window_size = .{ .id = 10, .width = 320, .height = 240 } } };
+    try t.expectError(error.Unsupported, client.answer(t.allocator, null, move_window));
+    try t.expectError(error.Unsupported, client.answer(t.allocator, null, size_window));
     const click_request: protocol.Request = .{ .action = .{ .click = .{} } };
     try t.expectError(error.Unsupported, client.answer(t.allocator, null, click_request));
     const button_request: protocol.Request = .{ .action = .{ .pointer_button = .{ .button = 0x110, .pressed = true } } };
     try t.expectError(error.Unsupported, client.answer(t.allocator, null, button_request));
+    const named: protocol.Request = .{ .action = .{ .key_press = .{ .key = "Return" } } };
+    const typing: protocol.Request = .{ .action = .{ .type_text = .{ .text = "A!" } } };
+    try t.expectError(error.Unsupported, client.answer(t.allocator, null, named));
+    try t.expectError(error.Unsupported, client.answer(t.allocator, null, typing));
+    const launch_app: protocol.Request = .{ .action = .{ .launch_app = .{ .desktop_id = "fixture.desktop" } } };
+    try t.expectError(error.Unsupported, client.answer(t.allocator, null, launch_app));
     server.port.test_button = Fixture.pointerButton;
     server.port.test_click = Fixture.click;
     server.port.test_motion = Fixture.motion;
     client.sandbox = .{};
     try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, request));
     try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, focus));
+    try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, scroll_request));
     try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, close));
+    try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, move_window));
+    try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, size_window));
     try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, click_request));
     try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, button_request));
+    try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, named));
+    try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, typing));
+    try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, launch_app));
     client.sandbox = null;
     fixture.locked = true;
     try t.expectError(error.SessionLocked, client.answer(t.allocator, null, request));
     try t.expectError(error.SessionLocked, client.answer(t.allocator, null, focus));
+    try t.expectError(error.SessionLocked, client.answer(t.allocator, null, scroll_request));
     try t.expectError(error.SessionLocked, client.answer(t.allocator, null, close));
+    try t.expectError(error.SessionLocked, client.answer(t.allocator, null, move_window));
+    try t.expectError(error.SessionLocked, client.answer(t.allocator, null, size_window));
     try t.expectError(error.SessionLocked, client.answer(t.allocator, null, click_request));
     try t.expectError(error.SessionLocked, client.answer(t.allocator, null, button_request));
+    try t.expectError(error.SessionLocked, client.answer(t.allocator, null, named));
+    try t.expectError(error.SessionLocked, client.answer(t.allocator, null, typing));
+    try t.expectError(error.SessionLocked, client.answer(t.allocator, null, launch_app));
     fixture.locked = false;
     try t.expect(fixture.calls == 0);
+    try t.expect((try client.answer(t.allocator, null, named)).?.ok == .handled);
+    try t.expect((try client.answer(t.allocator, null, typing)).?.ok == .handled);
+    try t.expect((try client.answer(t.allocator, null, launch_app)).?.ok == .handled);
     try t.expect((try client.answer(t.allocator, null, request)).?.ok == .handled);
     try t.expect((try client.answer(t.allocator, null, .{ .action = .{ .move_cursor_relative = .{ .dx = 2, .dy = -2 } } })).?.ok == .handled);
     try t.expect((try client.answer(t.allocator, null, focus)).?.ok == .handled);
+    try t.expect((try client.answer(t.allocator, null, scroll_request)).?.ok == .handled);
     try t.expect((try client.answer(t.allocator, null, close)).?.ok == .handled);
     try t.expect((try client.answer(t.allocator, null, click_request)).?.ok == .handled);
     try t.expect((try client.answer(t.allocator, null, button_request)).?.ok == .handled);
-    try t.expect(fixture.calls == 6);
+    try t.expect((try client.answer(t.allocator, null, move_window)).?.ok == .handled);
+    try t.expect((try client.answer(t.allocator, null, size_window)).?.ok == .handled);
+    try t.expect(fixture.calls == 12);
     try t.expectError(error.Unsupported, client.answer(t.allocator, null, .{ .action = .{ .key = .{ .keycode = 1, .pressed = true } } }));
 }
 
@@ -1379,8 +1428,9 @@ test "native read IPC private hit query denies default, sandbox, lock and stale 
             return false;
         }
         fn query(context: *anyopaque, _: std.mem.Allocator, req: protocol.Request) !protocol.Response {
-            try t.expect(req == .hit_test);
+            try t.expect(req == .hit_test or req == .get_widget_tree);
             from(context).calls += 1;
+            if (req == .get_widget_tree) return .{ .ok = .{ .widget_tree = .{ .panel = req.get_widget_tree.panel, .widgets = &.{} } } };
             return .{ .ok = .{ .hit_test = .{ .target_type = "desktop", .local_x = 0, .local_y = 0, .layout_x = 0, .layout_y = 0 } } };
         }
     };
@@ -1396,25 +1446,32 @@ test "native read IPC private hit query denies default, sandbox, lock and stale 
     var client: Client = .{ .id = 1, .server = &server, .fd = -1, .source = undefined, .sandbox = null };
     defer client.output.deinit(a);
     const request: protocol.Request = .{ .hit_test = .{ .x = 0, .y = 0 } };
+    const widgets: protocol.Request = .{ .get_widget_tree = .{ .panel = "start_menu" } };
     try t.expectError(error.Unsupported, client.answer(mem, null, request));
+    try t.expectError(error.Unsupported, client.answer(mem, null, widgets));
     server.port.observer = .{ .epoch = Fixture.readEpoch, .frame_layout = Fixture.layout, .matches = Fixture.matches };
     client.sandbox = .{};
     try t.expectError(error.PermissionDenied, client.answer(mem, null, request));
+    try t.expectError(error.PermissionDenied, client.answer(mem, null, widgets));
     client.sandbox = null;
     fixture.enabled = false;
     try t.expectError(error.AutomationDisabled, client.answer(mem, null, request));
+    try t.expectError(error.AutomationDisabled, client.answer(mem, null, widgets));
     fixture.enabled = true;
     fixture.locked = true;
     try t.expectError(error.SessionLocked, client.answer(mem, null, request));
+    try t.expectError(error.SessionLocked, client.answer(mem, null, widgets));
     fixture.locked = false;
     try t.expectEqual(@as(usize, 0), fixture.calls);
+    try client.handle(mem, "{\"version\":1,\"command\":\"get_widget_tree\",\"params\":{\"panel\":\"start_menu\"}}");
+    try t.expect(std.mem.indexOf(u8, client.output.items, "WidgetTree") != null);
     try client.handle(mem, "{\"version\":1,\"command\":\"hit_test\",\"params\":{\"x\":0,\"y\":0}}");
     try t.expect(std.mem.indexOf(u8, client.output.items, "HitTest") != null);
     fixture.generation += 1;
     try t.expectError(error.Closed, client.flush());
     try t.expectError(error.Unavailable, client.answer(mem, null, request));
     try t.expect(client.revoked);
-    try t.expectEqual(@as(usize, 1), fixture.calls);
+    try t.expectEqual(@as(usize, 2), fixture.calls);
 }
 
 test "native read IPC screenshot replies fence the captured epoch and layout" {
@@ -1595,4 +1652,67 @@ test "native read IPC Settings actions require a private adapter before dispatch
     try t.expect((try client.answer(t.allocator, null, open)).?.ok == .handled);
     try t.expect((try client.answer(t.allocator, null, close)).?.ok == .handled);
     try t.expect(fixture.open == 1 and fixture.close == 1);
+}
+
+test "native input state query requires a private observer and reports only requesting caller" {
+    const t = std.testing;
+    const Fixture = struct {
+        locked: bool = false,
+        generation: u64 = 1,
+        calls: usize = 0,
+        fn self(context: *anyopaque) *@This() {
+            return @ptrCast(@alignCast(context));
+        }
+        fn lock(context: *anyopaque) bool {
+            return self(context).locked;
+        }
+        fn epoch(context: *anyopaque) !u64 {
+            return self(context).generation;
+        }
+        fn layout(_: *anyopaque) !u64 {
+            return 91;
+        }
+        fn matches(_: *anyopaque, _: protocol.WaitCondition) bool {
+            return false;
+        }
+        fn read(context: *anyopaque, caller: u64, _: std.mem.Allocator) !protocol.Response {
+            self(context).calls += 1;
+            return .{ .ok = .{ .input_state = .{
+                .pointer_x = -10.25,
+                .pointer_y = 20.5,
+                .held_buttons = if (caller == 7) &.{0x110} else &.{},
+                .held_keys = if (caller == 7) &.{30} else &.{},
+                .cursor_mode = "passthrough",
+            } } };
+        }
+    };
+    var fixture: Fixture = .{};
+    var server: Server = undefined;
+    server.port.context = &fixture;
+    server.port.locked = Fixture.lock;
+    server.port.observer = null;
+    server.port.test_input_state = null;
+    var first: Client = .{ .id = 7, .server = &server, .fd = -1, .source = undefined, .sandbox = null };
+    var second: Client = .{ .id = 8, .server = &server, .fd = -1, .source = undefined, .sandbox = null };
+    try t.expectError(error.Unsupported, first.answer(t.allocator, null, .get_input_state));
+    server.port.test_input_state = Fixture.read;
+    try t.expectError(error.Unsupported, first.answer(t.allocator, null, .get_input_state));
+    server.port.observer = .{ .epoch = Fixture.epoch, .matches = Fixture.matches, .frame_layout = Fixture.layout };
+    first.sandbox = .{};
+    try t.expectError(error.PermissionDenied, first.answer(t.allocator, null, .get_input_state));
+    first.sandbox = null;
+    fixture.locked = true;
+    try t.expectError(error.SessionLocked, first.answer(t.allocator, null, .get_input_state));
+    fixture.locked = false;
+    try t.expectEqual(@as(usize, 0), fixture.calls);
+    const own = (try first.answer(t.allocator, null, .get_input_state)).?.ok.input_state;
+    try t.expectEqual(@as(f64, -10.25), own.pointer_x);
+    try t.expectEqualSlices(u32, &.{30}, own.held_keys);
+    try t.expectEqualSlices(u32, &.{0x110}, own.held_buttons);
+    const other = (try second.answer(t.allocator, null, .get_input_state)).?.ok.input_state;
+    try t.expect(other.held_keys.len == 0 and other.held_buttons.len == 0);
+    try t.expectEqual(@as(usize, 2), fixture.calls);
+    fixture.generation += 1;
+    try t.expectError(error.Unavailable, first.answer(t.allocator, null, .get_input_state));
+    try t.expectEqual(@as(usize, 2), fixture.calls);
 }

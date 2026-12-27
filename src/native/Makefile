@@ -155,7 +155,7 @@ $(out)/direct.zig: $(wildcard *.h) $(scene_headers) $(seat_headers) ../surface_t
 	zig translate-c -lc $(scene_flags) -DREDIWM_NATIVE_KMS=1 $(shell pkg-config --cflags wayland-server wayland-client pixman-1 $(direct_libs)) -I$(out) bindings.h > "$$tmp"; \
 	test -s "$$tmp"; mv -f "$$tmp" "$@"
 
-$(out)/direct-%-test.o: ../native_direct_%.zig ../native_resource.zig ../native_state_note.zig ../libinput_extended.zig $(out)/direct.zig
+$(out)/direct-%-test.o: ../native_direct_%.zig ../native_test_typing.zig ../native_resource.zig ../native_state_note.zig ../libinput_extended.zig $(out)/direct.zig
 	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene --dep desktop_model -Mroot=$< -Mnative_scene=$(out)/direct.zig -femit-bin=$@ -Mdesktop_model=../desktop_model/mod.zig
 
 # The fixture replaces libdrm. No device node is opened.

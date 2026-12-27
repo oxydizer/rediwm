@@ -321,6 +321,198 @@ test "native read IPC close target uses mapped IDs and actual focus" {
     // This must not try to post to the deliberately non-live resource.
     window_close(&parent);
 }
+
+// IPC geometry is compositor-owned intent, not a synthetic configure ACK.
+// The caller is the same private KMS fixture used by focus and close.
+fn ipcTarget(server: *Server, id: u64) !*Surface {
+    if (server.locker != null) return error.SessionLocked;
+    var surfaces = wl.Surfaces.init(&server.surfaces);
+    while (surfaces.next()) |s| {
+        if (id != 0 and s.map_id == id and closeEligible(s) and s.tree != null) return s;
+    }
+    return error.UnknownWindow;
+}
+
+fn ipcMutable(s: *Surface) !void {
+    if (s.xwayland or s.top == null or s.fullscreen or s.maximized or s.tile != 0) return error.Unsupported;
+    const server: *Server = s.server;
+    if (server.seat != null and (server.seat.*.grab.target == s or server.seat.*.grab.peer == s)) return error.Busy;
+    if (s.drag_restore.pending or s.drag_restore.held or c.tree_geometry_pending(s)) return error.Busy;
+}
+
+// A size configure contains server-only placement metadata; the wire
+// carries only its dimensions and states. Reanchor that metadata without
+// manufacturing an acknowledgment or altering the advertised client size.
+fn ipcAnchor(entry: *Entry, x: i32, y: i32) void {
+    if (entry.serial == 0 or entry.box.width == 0) return;
+    entry.box.x = x;
+    entry.box.y = y;
+}
+
+fn ipcFree(entry: Entry) bool {
+    return entry.serial == 0 or (entry.state == 0 and entry.edges == 0 and entry.tiled_edges == 0 and entry.restore_drag == 0);
+}
+
+fn ipcMoveReady(s: *Surface) !void {
+    try ipcMutable(s);
+    for (queue(s)) |entry| if (!ipcFree(entry)) return error.Busy;
+    if (!ipcFree(s.pending_window.ack)) return error.Busy;
+}
+
+fn ipcPosition(s: *Surface, x: i32, y: i32) void {
+    for (queue(s)) |*entry| ipcAnchor(entry, x, y);
+    ipcAnchor(&s.pending_window.ack, x, y);
+    if (s.restore.width != 0) {
+        s.restore.x = x;
+        s.restore.y = y;
+    }
+    c.rediwm_node_set_position(&s.tree.*.node, c.rediwm_node_coordinate(@as(i64, x) - s.window.geometry.x), c.rediwm_node_coordinate(@as(i64, y) - s.window.geometry.y));
+}
+
+fn ipcOffset(box: Box, source: Box, target: Box) Box {
+    var result = box;
+    const max_x = @as(i64, target.x) + @max(0, @as(i64, target.width) - @max(1, box.width));
+    const max_y = @as(i64, target.y) + @max(0, @as(i64, target.height) - @max(1, box.height));
+    result.x = c.rediwm_node_coordinate(std.math.clamp(@as(i64, target.x) + box.x - source.x, @as(i64, target.x), max_x));
+    result.y = c.rediwm_node_coordinate(std.math.clamp(@as(i64, target.y) + box.y - source.y, @as(i64, target.y), max_y));
+    return result;
+}
+
+fn ipcReachable(box: Box, area: Box) bool {
+    const strip = @min(box.height, 24);
+    const x = @min(@as(i64, box.x) + box.width, @as(i64, area.x) + area.width) - @max(@as(i64, box.x), area.x);
+    const y = @min(@as(i64, box.y) + strip, @as(i64, area.y) + area.height) - @max(@as(i64, box.y), area.y);
+    return x >= @min(32, box.width) and y >= @min(12, strip);
+}
+
+fn ipcLeaveAutomatic(s: *Surface) bool {
+    const automatic = s.automatic_box.width != 0;
+    if (s.server.*.automatic_layout and s.owner == null) {
+        s.automatic_override = true;
+        s.automatic_floating = true;
+    }
+    s.automatic_box = .{};
+    s.automatic_edges = 0;
+    s.automatic_output = 0;
+    return automatic;
+}
+
+pub fn ipcMove(server: *Server, id: u64, x: i32, y: i32, output: ?[]const u8) !void {
+    const s = try ipcTarget(server, id);
+    try ipcMoveReady(s);
+    if (server.head_count == 0) return error.OutputUnavailable;
+    const geometry = @import("native_output_geometry.zig");
+    const source_head = &server.heads[if (s.visual.primary < server.head_count) s.visual.primary else 0];
+    const source = geometry.usableArea(server, source_head);
+    if (source.width <= 0 or source.height <= 0) return error.OutputUnavailable;
+    const old = window_bounds(s);
+    var next = old;
+    if (s.automatic_box.width != 0 and validRestoreSize(s.restore)) {
+        next.width = s.restore.width;
+        next.height = s.restore.height;
+    }
+    if (output) |name| {
+        const head = for (server.heads[0..server.head_count]) |*candidate| {
+            if (std.mem.eql(u8, name, std.mem.sliceTo(&candidate.mode.name, 0))) break candidate;
+        } else return error.UnknownOutput;
+        const target = geometry.usableArea(server, head);
+        if (target.width <= 0 or target.height <= 0) return error.OutputUnavailable;
+        next = ipcOffset(next, source, target);
+        // Preflight every attached child before moving anything. Fixed
+        // child modes retain their own placement, as in Classic.
+        var children = wl.Surfaces.init(&server.surfaces);
+        while (children.next()) |child| {
+            if (child.owner != s or !closeEligible(child) or child.tree == null or child.fullscreen or child.maximized) continue;
+            try ipcMoveReady(child);
+        }
+    } else {
+        next.x = x;
+        next.y = y;
+        const reachable = for (server.heads[0..server.head_count]) |*head| {
+            if (ipcReachable(next, geometry.usableArea(server, head))) break true;
+        } else false;
+        if (!reachable) next = ipcOffset(next, source, source);
+    }
+    if (s.automatic_box.width == 0 and next.x == old.x and next.y == old.y and (!server.automatic_layout or s.automatic_floating)) return;
+    const automatic = ipcLeaveAutomatic(s);
+    ipcPosition(s, next.x, next.y);
+    if (automatic) window_resize(s, next, 0, false);
+    if (output != null) {
+        const dx = @as(i64, next.x) - old.x;
+        const dy = @as(i64, next.y) - old.y;
+        var children = wl.Surfaces.init(&server.surfaces);
+        while (children.next()) |child| {
+            if (child.owner != s or !closeEligible(child) or child.tree == null or child.fullscreen or child.maximized) continue;
+            const box = window_bounds(child);
+            ipcPosition(child, c.rediwm_node_coordinate(@as(i64, box.x) + dx), c.rediwm_node_coordinate(@as(i64, box.y) + dy));
+        }
+    }
+    c.desktop_windows_changed(server);
+    @import("native_repaint_origin.zig").emit(server, .seat_grab_move_to);
+}
+
+pub fn ipcResize(server: *Server, id: u64, width: i32, height: i32) !void {
+    const s = try ipcTarget(server, id);
+    if (width <= 0 or height <= 0) return error.InvalidCoordinates;
+    try ipcMutable(s);
+    var box = window_bounds(s);
+    const limits = s.window.limits;
+    const max_w: i32 = if (limits.max_width <= 0) c.MAX_SIDE else @min(c.MAX_SIDE, limits.max_width);
+    const max_h: i32 = if (limits.max_height <= 0) c.MAX_SIDE else @min(c.MAX_SIDE, limits.max_height);
+    box.width = std.math.clamp(width, std.math.clamp(limits.min_width, 1, max_w), max_w);
+    box.height = std.math.clamp(height, std.math.clamp(limits.min_height, 1, max_h), max_h);
+    _ = ipcLeaveAutomatic(s);
+    window_resize(s, box, 0, false);
+    // Applied bounds remain unchanged until the actual client commit.
+}
+
+test "IPC window geometry preserves dimensions and clamps translated positions" {
+    const t = std.testing;
+    const source: Box = .{ .x = -1000, .y = 40, .width = 1000, .height = 700 };
+    const target: Box = .{ .x = 0, .y = -100, .width = 600, .height = 500 };
+    const box: Box = .{ .x = -900, .y = 80, .width = 320, .height = 240 };
+    try t.expectEqual(Box{ .x = 100, .y = -60, .width = 320, .height = 240 }, ipcOffset(box, source, target));
+    try t.expectEqual(Box{ .x = 280, .y = 160, .width = 320, .height = 240 }, ipcOffset(.{ .x = 2147483647, .y = 2147483647, .width = 320, .height = 240 }, source, target));
+    try t.expect(ipcReachable(box, source));
+    try t.expect(!ipcReachable(box, target));
+    var entry: Entry = .{ .serial = 7, .box = box };
+    try t.expect(ipcFree(entry));
+    ipcAnchor(&entry, 20, 30);
+    try t.expectEqual(@as(u32, 7), entry.serial);
+    try t.expectEqual(Box{ .x = 20, .y = 30, .width = 320, .height = 240 }, entry.box);
+    entry.state = c.XDG_TOPLEVEL_STATE_MAXIMIZED;
+    try t.expect(!ipcFree(entry));
+}
+
+test "IPC move reanchors outstanding resized configure without applying or consuming ACK" {
+    const t = std.testing;
+    var server: Server = .{};
+    c.wl_list_init(&server.surfaces);
+    c.wl_list_init(&server.popups);
+    var tree: c.struct_rediwm_tree = .{};
+    var s: Surface = .{ .server = &server, .tree = &tree, .map_id = 77 };
+    s.window.geometry = .{ .x = 2, .y = 3, .width = 100, .height = 80 };
+    defer c.wl_array_release(&s.serials);
+    const p = c.wl_array_add(&s.serials, @sizeOf(Entry)) orelse return error.OutOfMemory;
+    const requested: *Entry = @ptrCast(@alignCast(p));
+    requested.* = .{ .serial = 12, .box = .{ .width = 320, .height = 240 } };
+    ipcPosition(&s, 120, 140);
+    try t.expectEqual(@as(i32, 118), tree.node.x);
+    try t.expectEqual(@as(i32, 137), tree.node.y);
+    try t.expectEqual(@as(i32, 100), window_bounds(&s).width);
+    try t.expectEqual(@as(usize, 1), queue(&s).len);
+    try t.expectEqual(@as(u32, 0), s.pending_window.ack.serial);
+    try t.expect(window_take_configure(&s, 12));
+    try t.expectEqual(@as(i32, 100), window_bounds(&s).width);
+    // The same server-side transaction that retires an acquired client
+    // commit consumes the rebased metadata, not the obsolete old origin.
+    var update: c.struct_update = .{ .window = s.pending_window, .image = @ptrCast(&tree) };
+    update.window.geometry = .{ .x = 2, .y = 3, .width = 320, .height = 240 };
+    window_apply(&s, &update);
+    try t.expectEqual(Box{ .x = 120, .y = 140, .width = 320, .height = 240 }, window_bounds(&s));
+    try t.expectEqual(@as(u32, 12), s.debug_applied_ack_serial);
+}
+
 fn setText(client: Client, s: *Surface, slot: *[*c]u8, text: [*c]const u8) void {
     const copy = c.strdup(text);
     if (copy == null) return c.wl_client_post_no_memory(client);

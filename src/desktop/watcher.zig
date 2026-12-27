@@ -511,6 +511,37 @@ pub const Worker = struct {
         _ = self.enqueueOwned(cmd);
     }
 
+    /// Queue an exact, catalog-resolved launch with owned URI arguments.
+    /// The worker still re-resolves the ID and revalidates the desktop file.
+    pub fn validateCatalogUris(uris: []const []const u8) !void {
+        if (uris.len > 128) return error.TooManyUris;
+        for (uris) |uri| {
+            if (uri.len > 8192 or std.mem.indexOfScalar(u8, uri, 0) != null or !std.unicode.utf8ValidateSlice(uri)) return error.InvalidUri;
+            _ = std.Uri.parse(uri) catch return error.InvalidUri;
+        }
+    }
+
+    pub fn launchCatalog(self: *Worker, entry: *const applications.AppEntry, uris: []const []const u8, token: u64) !void {
+        try validateCatalogUris(uris);
+        var owned: OwnedPaths = .{ .items = try a.alloc([]const u8, uris.len) };
+        for (uris) |uri| {
+            const copy = a.dupe(u8, uri) catch |err| {
+                owned.deinit();
+                return err;
+            };
+            owned.items[owned.len] = copy;
+            owned.len += 1;
+        }
+        // enqueueOwned owns the payload even on rejection.
+        if (!self.enqueueOwned(.{
+            .kind = .catalog_launch,
+            .path = entry.desktop_file_path,
+            .value = entry.id,
+            .token = token,
+            .paths = owned,
+        })) return error.OutOfMemory;
+    }
+
     pub fn launchShortcut(self: *Worker, kind: @import("shortcut_launch.zig").Kind, command: []const u8, token: u64) bool {
         return self.enqueueOwned(.{ .kind = .shortcut_launch, .shortcut_kind = kind, .path = command, .value = command, .token = token });
     }

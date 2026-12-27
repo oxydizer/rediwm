@@ -27,6 +27,7 @@ pub fn query(context: *anyopaque, a: A, request: p.Request) !p.Response {
             .last_reload_error = state.outcome.last_error,
         } } };
     }
+    if (request == .get_widget_tree) return @import("native_widget_tree.zig").query(self.scene, &host.bar, a, request.get_widget_tree.panel);
     if (request == .hit_test) return self.hitTest(a, request.hit_test);
     if (request == .get_window_debug) return self.windowDebug(a, request.get_window_debug.id);
     if (request == .get_shell_state) {

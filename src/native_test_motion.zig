@@ -33,6 +33,38 @@ pub fn dispatch(context: *anyopaque, caller: u64, allocator: std.mem.Allocator, 
     _ = try @import("native_ipc.zig").epoch(host);
     const scene: *Server = @ptrCast(@alignCast(host.server));
     const seat = scene.seat orelse return error.Unavailable;
+    if (action == .key_press or action == .type_text) {
+        if (!@import("native_options").test_input) return error.Unsupported;
+        const text_mode = action == .type_text;
+        const bytes = if (text_mode) action.type_text.text else action.key_press.key;
+        const input: *c.struct_direct_input = @ptrCast(scene.direct_input_owner orelse return error.Unavailable);
+        return switch (c.direct_input_test_typing(input, caller, bytes.ptr, bytes.len, text_mode)) {
+            0 => .{ .ok = .handled },
+            -2 => .{ .err = try std.fmt.allocPrint(allocator, "UnknownKey: {s}", .{bytes}) },
+            -3 => error.Busy,
+            -4 => error.KeyAlreadyHeld,
+            -5 => error.KeyNotHeld,
+            -6 => .{ .err = "UnsupportedCharacter" },
+            -7 => .{ .err = "InvalidRequest: invalid UTF-8 or oversized text" },
+            else => error.Unavailable,
+        };
+    }
+    if (action == .launch_app) {
+        if (!@import("native_options").test_input) return error.Unsupported;
+        const args = action.launch_app;
+        const app = if (host.app) |*desktop| desktop else return error.Unavailable;
+        const entry = @import("config_runtime/default_apps.zig").find(app.catalog, args.desktop_id) orelse
+            return .{ .err = "UnknownDesktopId" };
+        // Same real busy-cursor and worker path as Start. The returned
+        // acknowledgement means queued, not started or matched to a window.
+        try @import("desktop/watcher.zig").Worker.validateCatalogUris(args.uris);
+        const token = app.beginLaunch();
+        app.worker.launchCatalog(entry, args.uris, token) catch |err| {
+            app.endLaunch();
+            return err;
+        };
+        return .{ .ok = .handled };
+    }
     if (action == .close_window) {
         const id = action.close_window.id;
         const target = @import("native_window.zig").closeTarget(scene, id) catch |err| return switch (err) {
@@ -52,6 +84,30 @@ pub fn dispatch(context: *anyopaque, caller: u64, allocator: std.mem.Allocator, 
             else => error.Busy,
         };
     }
+    if (action == .move_window_to) {
+        const args = action.move_window_to;
+        @import("native_window.zig").ipcMove(scene, args.id, args.x, args.y, args.output) catch |err| return switch (err) {
+            error.UnknownWindow => .{ .err = try std.fmt.allocPrint(allocator, "UnknownWindow: {d}", .{args.id}) },
+            error.UnknownOutput => .{ .err = try std.fmt.allocPrint(allocator, "UnknownOutput: {s}", .{args.output.?}) },
+            else => err,
+        };
+        return .{ .ok = .handled };
+    }
+    if (action == .set_window_size) {
+        const args = action.set_window_size;
+        try @import("native_window.zig").ipcResize(scene, args.id, args.width, args.height);
+        return .{ .ok = .handled };
+    }
+    if (action == .scroll) {
+        const args = action.scroll;
+        const input: *c.struct_direct_input = @ptrCast(scene.direct_input_owner orelse return error.Unavailable);
+        return switch (c.direct_input_test_scroll(input, caller, args.dx, args.dy, args.finger)) {
+            0 => .{ .ok = .handled },
+            -2 => error.InvalidDelta,
+            -3 => error.Busy,
+            else => error.Unavailable,
+        };
+    }
     const point: Point = switch (action) {
         .move_cursor => |args| absolute(scene, args) catch |err| return .{ .err = switch (err) {
             error.UnknownOutput => try std.fmt.allocPrint(allocator, "UnknownOutput: {s}", .{args.output.?}),
@@ -67,6 +123,105 @@ pub fn dispatch(context: *anyopaque, caller: u64, allocator: std.mem.Allocator, 
         -3 => error.Busy,
         else => error.Unavailable,
     };
+}
+
+/// The same mapped window identity the seat reaches, including an XDG
+/// popup's owning toplevel. Never expose a layer, IME or lock surface ID.
+fn windowId(candidate: [*c]c.struct_surface) ?u64 {
+    var surface: *c.struct_surface = candidate orelse return null;
+    for (0..32) |_| {
+        const root: *c.struct_surface = surface.root orelse return null;
+        if (root.lock_role or root.layer != null or root.ime_role or root.x_unmanaged or root.base == null) return null;
+        if (@import("native_surface_role.zig").isWindow(root)) {
+            return if (root.map_id != 0 and !root.minimized and @import("native_workspace.zig").visible(root)) root.map_id else null;
+        }
+        surface = root.popup.parent orelse return null;
+    }
+    return null;
+}
+
+fn resizeEdgeName(edges: u32) ?[]const u8 {
+    return switch (edges) {
+        c.XDG_TOPLEVEL_RESIZE_EDGE_TOP => "n-resize",
+        c.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM => "s-resize",
+        c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT => "w-resize",
+        c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT => "e-resize",
+        c.XDG_TOPLEVEL_RESIZE_EDGE_TOP_LEFT => "nw-resize",
+        c.XDG_TOPLEVEL_RESIZE_EDGE_TOP_RIGHT => "ne-resize",
+        c.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM_LEFT => "sw-resize",
+        c.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM_RIGHT => "se-resize",
+        else => null,
+    };
+}
+
+fn shapeName(allocator: std.mem.Allocator, shape: u32) !?[]const u8 {
+    const wp = @import("app_kit").wayland.server.wp;
+    const tag = std.enums.fromInt(wp.CursorShapeDeviceV1.Shape, shape) orelse return null;
+    const name = try allocator.dupe(u8, @tagName(tag));
+    for (name) |*byte| if (byte.* == '_') {
+        byte.* = '-';
+    };
+    return name;
+}
+
+/// Only the simulated test-seat fixture installs this query. Held key/button
+/// values identify this requesting connection's accepted leases, as in Classic;
+/// not a raw dump of the physical keyboard, the client text or a foreign chord.
+pub fn inputState(context: *anyopaque, caller: u64, allocator: std.mem.Allocator) !p.Response {
+    if (!@import("native_options").kms) return error.Unsupported;
+    const host = Host.from(context);
+    if (!fixture(host)) return error.PermissionDenied;
+    _ = try @import("native_ipc.zig").epoch(host);
+    const scene: *Server = @ptrCast(@alignCast(host.server));
+    const seat: *c.struct_seat = scene.seat orelse return error.Unavailable;
+    const input: *c.struct_direct_input = @ptrCast(scene.direct_input_owner orelse return error.Unavailable);
+    var codes: [@import("native_test_key_lease.zig").Lease.Codes.bit_length]u32 = undefined;
+    var button_code: u32 = 0;
+    const count = c.direct_input_test_held(input, caller, &codes, codes.len, &button_code);
+    if (count < 0 or count > codes.len) return error.Unavailable;
+    const held_keys = try allocator.dupe(u32, codes[0..@intCast(count)]);
+    const held_buttons: []const u32 = if (button_code == 0) &.{} else try allocator.dupe(u32, &.{button_code});
+    // The host's XKB state is already updated by the real seat modifier
+    // callback. Reading it neither changes a keymap nor synthesizes input.
+    var mods: p.ModifiersData = .{};
+    if (host.keys.xkb_state) |state| {
+        const gfx = @import("c_gfx");
+        mods = .{
+            .ctrl = gfx.xkb_state_mod_name_is_active(state, "Control", gfx.XKB_STATE_MODS_EFFECTIVE) > 0,
+            .alt = gfx.xkb_state_mod_name_is_active(state, "Mod1", gfx.XKB_STATE_MODS_EFFECTIVE) > 0,
+            .shift = gfx.xkb_state_mod_name_is_active(state, "Shift", gfx.XKB_STATE_MODS_EFFECTIVE) > 0,
+            .super = gfx.xkb_state_mod_name_is_active(state, "Mod4", gfx.XKB_STATE_MODS_EFFECTIVE) > 0,
+            .caps_lock = gfx.xkb_state_mod_name_is_active(state, "Lock", gfx.XKB_STATE_MODS_EFFECTIVE) > 0,
+        };
+    } else if (seat.capabilities & c.WL_SEAT_CAPABILITY_KEYBOARD != 0) return error.Unavailable;
+    const cursor = &seat.cursor;
+    const hidden = !cursor.inside or cursor.hidden;
+    const default_shape = c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT;
+    const theme = @import("native_session.zig").cursorSelection(host.env, if (host.preferences) |*prefs| prefs else null);
+    const grabbing = seat.grab.target != null;
+    const resizing = grabbing and seat.grab.edges != 0;
+    return .{ .ok = .{ .input_state = .{
+        .pointer_x = c.wl_fixed_to_double(seat.x),
+        .pointer_y = c.wl_fixed_to_double(seat.y),
+        .pointer_focused_window_id = windowId(seat.hover),
+        .keyboard_focused_window_id = windowId(seat.focus),
+        .modifiers = mods,
+        .held_buttons = held_buttons,
+        .held_keys = held_keys,
+        .cursor_mode = if (resizing) "resize" else if (grabbing) "move" else "passthrough",
+        .cursor_source = if (hidden) "hidden" else if (cursor.image != null) "surface" else if (cursor.shape == default_shape) "default" else "theme",
+        .cursor_name = if (hidden or cursor.image != null) null else try shapeName(allocator, cursor.shape),
+        .cursor_theme = theme.name,
+        .cursor_size = theme.size,
+        // Clint currently renders Xcursor, not a Hyprcursor theme. Nor does
+        // this simulated-seat adapter implement Classic's virtual sequences.
+        .hyprcursor_theme = "",
+        .hyprcursor_failed = false,
+        .hyprcursor_visible = false,
+        .grabbed_window_id = windowId(seat.grab.target),
+        .resize_edges = if (resizing) resizeEdgeName(seat.grab.edges) else null,
+        .has_active_sequence = false,
+    } } };
 }
 
 pub fn key(context: *anyopaque, caller: u64, args: @FieldType(p.Action, "key")) !p.Response {
@@ -131,6 +286,7 @@ pub fn revokeInvalid(host: *Host) void {
     const scene: *Server = @ptrCast(@alignCast(host.server));
     if (scene.cancel_test_buttons) |cancel| cancel(scene.direct_input_owner, false);
     if (scene.cancel_test_keys) |cancel| cancel(scene.direct_input_owner, false);
+    if (scene.cancel_test_scroll) |cancel| cancel(scene.direct_input_owner, false);
 }
 
 pub fn keyClose(context: *anyopaque, caller: u64) void {
@@ -139,11 +295,13 @@ pub fn keyClose(context: *anyopaque, caller: u64) void {
     const scene: *Server = @ptrCast(@alignCast(host.server));
     const input: *c.struct_direct_input = @ptrCast(scene.direct_input_owner orelse return);
     c.direct_input_test_key_close(input, caller);
+    c.direct_input_test_scroll_close(input, caller);
 }
 
 test {
     _ = @import("native_test_key_lease.zig");
     _ = @import("native_test_button_lease.zig");
+    _ = @import("native_test_scroll_lease.zig");
 }
 
 test "native read IPC private motion resolves output-local coordinates without narrowing" {
@@ -162,4 +320,27 @@ test "native read IPC private motion resolves output-local coordinates without n
     try t.expectError(error.InvalidCoordinates, absolute(&scene, .{ .x = 600, .y = 0, .output = "B" }));
     try t.expectError(error.InvalidCoordinates, absolute(&scene, .{ .x = -1, .y = 0, .output = "A" }));
     try t.expectError(error.UnknownOutput, absolute(&scene, .{ .x = 0, .y = 0, .output = "C" }));
+}
+
+test "native fixture input window identity uses a mapped owning toplevel, not layer or popup IDs" {
+    const t = std.testing;
+    var window: c.struct_surface = .{ .map_id = 17, .base = @ptrFromInt(0x1000), .top = @ptrFromInt(0x2000) };
+    window.root = &window;
+    var child: c.struct_surface = .{ .root = &window };
+    var popup: c.struct_surface = .{ .base = @ptrFromInt(0x3000), .map_id = 98 };
+    popup.root = &popup;
+    popup.popup.parent = &window;
+    try t.expectEqual(@as(?u64, 17), windowId(&child));
+    try t.expectEqual(@as(?u64, 17), windowId(&popup));
+    try t.expect(windowId(null) == null);
+    window.minimized = true;
+    try t.expect(windowId(&child) == null);
+    window.minimized = false;
+    window.map_id = 0;
+    try t.expect(windowId(&popup) == null);
+    popup.layer = @ptrFromInt(0x4000);
+    window.map_id = 17;
+    try t.expect(windowId(&popup) == null);
+    try t.expectEqualStrings("nw-resize", resizeEdgeName(c.XDG_TOPLEVEL_RESIZE_EDGE_TOP_LEFT).?);
+    try t.expect(resizeEdgeName(c.XDG_TOPLEVEL_RESIZE_EDGE_NONE) == null);
 }
