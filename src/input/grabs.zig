@@ -51,7 +51,7 @@ pub fn startMoveFrom(input: *Input, toplevel: *Toplevel, x: f64, y: f64, keep_y_
     // (and sets its own cursor) on the re-enter after the move.
     input.setHover(null, null);
     input.seat.pointerClearFocus();
-    input.setNamedCursor("grabbing");
+    input.setNamedCursor(@import("../grab_cursor.zig").Shape.grabbing.name());
     input.grab_x = origin.x;
     input.grab_y = origin.y;
     input.server.scheduleFrames();

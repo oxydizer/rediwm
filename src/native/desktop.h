@@ -69,12 +69,18 @@ enum desktop_outputs_result {
   OUTPUTS_UNAVAILABLE
 };
 
-// The input adapter receives a keymap reference and borrows the arrow pixels.
+// The input adapter receives a keymap reference and borrows cursor pixels.
+enum { NATIVE_GRAB_CURSOR_COUNT = 9 };
+struct desktop_cursor_raster {
+  const uint32_t *pixels;
+  int width, height, hotspot_x, hotspot_y;
+};
 struct input_settings {
   void *keymap;
   int rate, delay;
   const uint32_t *arrow;
   int width, height, hotspot_x, hotspot_y;
+  struct desktop_cursor_raster grab_cursors[NATIVE_GRAB_CURSOR_COUNT];
 };
 
 // Fixed-size, owned key with room for pointer-v1: and a SHA-256 hex digest.

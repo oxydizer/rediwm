@@ -12,6 +12,7 @@ const note = state_note.changed;
 const HeldKeys = @import("native_held_keys.zig").For(?*c.struct_libinput_device);
 const keyboard_group = @import("native_keyboard_group.zig");
 const switcher = @import("native_switcher.zig");
+const grab_cursor = @import("grab_cursor.zig");
 const alloc = std.heap.c_allocator;
 const Seat = c.struct_seat;
 const Server = c.struct_server;
@@ -49,6 +50,7 @@ const Input = struct {
     arrow: ?*c.pixman_image_t = null,
     // Distinct from a client image's revisions, so a new arrow is uploaded.
     arrow_revision: u64 = 0,
+    grab_images: [grab_cursor.count]?*c.pixman_image_t = @splat(null),
     keyboards: i32 = 0,
     pointers: i32 = 0,
     touches: i32 = 0,
@@ -106,6 +108,21 @@ const Input = struct {
         return c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, settings.width, settings.height, @constCast(settings.arrow), settings.width * 4);
     }
 
+    fn freeGrabImages(self: *Input) void {
+        for (&self.grab_images) |*slot| {
+            if (slot.*) |image| _ = c.pixman_image_unref(image);
+            slot.* = null;
+        }
+    }
+
+    fn loadGrabImages(self: *Input) void {
+        self.freeGrabImages();
+        for (self.settings.grab_cursors, &self.grab_images) |raster, *slot| {
+            if (raster.pixels == null or raster.width <= 0 or raster.height <= 0 or raster.width > c.MAX_SIDE or raster.height > c.MAX_SIDE) continue;
+            slot.* = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, raster.width, raster.height, @constCast(raster.pixels), raster.width * 4);
+        }
+    }
+
     // Take the host's current keymap, repeat and arrow while no key is down.
     // The devices, their settings and the pointer position stay as they are.
     fn reloadKeyboard(self: *Input) bool {
@@ -122,6 +139,7 @@ const Input = struct {
         self.arrow_revision += 1;
         const previous = self.settings;
         self.settings = next;
+        self.loadGrabImages();
         if (sameKeymap(@ptrCast(previous.keymap), @ptrCast(next.keymap)) or self.state == null) {
             if (self.state != null and (previous.rate != next.rate or previous.delay != next.delay))
                 c.seat_keyboard_events.repeat_info.?(self.seat, null, next.rate, next.delay);
@@ -456,6 +474,7 @@ const Input = struct {
             !host.input_settings.?(host.context, &self.settings)) return false;
         const settings = &self.settings;
         self.arrow = makeArrow(settings) orelse return false;
+        self.loadGrabImages();
         const udev = c.udev_new() orelse return false;
         self.context = c.libinput_udev_create_context(&interface, self, udev);
         _ = c.udev_unref(udev);
@@ -588,8 +607,7 @@ export fn direct_input_probe_poll(handle: ?*c.struct_direct_input, timeout_ms: c
     const result = c.poll(&descriptors, descriptors.len, timeout_ms);
     const broken = c.POLLERR | c.POLLHUP | c.POLLNVAL;
     if (result < 0 or descriptors[1].revents & broken != 0 or descriptors[0].revents & broken != 0) {
-        std.debug.print("clint-overlay-pointer poll failed result={d} input={d} seat={d} errno={d}\n",
-            .{ result, descriptors[0].revents, descriptors[1].revents, lastError() });
+        std.debug.print("clint-overlay-pointer poll failed result={d} input={d} seat={d} errno={d}\n", .{ result, descriptors[0].revents, descriptors[1].revents, lastError() });
         return false;
     }
     if (descriptors[1].revents & c.POLLIN != 0) {
@@ -643,6 +661,7 @@ export fn direct_input_stop(handle: ?*c.struct_direct_input) void {
     while (devices.next()) |device| input.release(device);
     if (input.state) |state| c.xkb_state_unref(state);
     if (input.settings.keymap != null) c.xkb_keymap_unref(@ptrCast(input.settings.keymap));
+    input.freeGrabImages();
     if (input.arrow) |arrow| _ = c.pixman_image_unref(arrow);
     alloc.destroy(input);
 }
@@ -694,6 +713,17 @@ export fn direct_input_cursor(handle: ?*c.struct_direct_input, head: *const c.st
         c.rediwm_buffer_size(surface.visual.buffer, &width, &height);
         x = cursor.x;
         y = cursor.y;
+    } else {
+        const shape = grab_cursor.interactive(seat.grab.target != null, seat.grab.interactive, seat.grab.edges & c.XDG_TOPLEVEL_RESIZE_EDGE_TOP != 0, seat.grab.edges & c.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM != 0, seat.grab.edges & c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT != 0, seat.grab.edges & c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT != 0);
+        if (grab_cursor.sample(shape, input.grab_images, input.settings.grab_cursors, input.arrow_revision)) |named| {
+            const raster = named.raster;
+            result.image = named.image;
+            width = raster.width;
+            height = raster.height;
+            x = raster.hotspot_x;
+            y = raster.hotspot_y;
+            result.stamp.revision = named.revision;
+        }
     }
     if (width <= 0 or height <= 0) return .{};
     var position: c.struct_rediwm_snap = .{

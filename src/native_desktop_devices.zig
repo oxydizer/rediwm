@@ -76,6 +76,22 @@ pub fn inputSettings(context: ?*anyopaque, result: [*c]native.struct_input_setti
         .hotspot_x = @intCast(frame.hotspot_x),
         .hotspot_y = @intCast(frame.hotspot_y),
     };
+    const grab_cursor = @import("grab_cursor.zig");
+    comptime std.debug.assert(grab_cursor.count == native.NATIVE_GRAB_CURSOR_COUNT);
+    if (self.cursor_theme) |*theme| {
+        // Preload on input start/reload only, never on a cursor movement.
+        for (std.meta.tags(grab_cursor.Shape)) |shape| {
+            const named = theme.get(shape.name()) orelse continue;
+            const raster = named.frames[0];
+            result.*.grab_cursors[@backingInt(shape)] = .{
+                .pixels = raster.pixels.ptr,
+                .width = @intCast(raster.width),
+                .height = @intCast(raster.height),
+                .hotspot_x = @intCast(raster.hotspot_x),
+                .hotspot_y = @intCast(raster.hotspot_y),
+            };
+        }
+    }
     return true;
 }
 

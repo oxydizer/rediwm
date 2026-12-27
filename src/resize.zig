@@ -30,15 +30,8 @@ pub const Edges = struct {
     }
 
     pub fn cursorName(self: Edges) [*:0]const u8 {
-        if (self.top and self.left) return "nw-resize";
-        if (self.top and self.right) return "ne-resize";
-        if (self.bottom and self.left) return "sw-resize";
-        if (self.bottom and self.right) return "se-resize";
-        if (self.top) return "n-resize";
-        if (self.bottom) return "s-resize";
-        if (self.left) return "w-resize";
-        if (self.right) return "e-resize";
-        return "default";
+        const shape = @import("grab_cursor.zig").resize(self.top, self.bottom, self.left, self.right) orelse return "default";
+        return shape.name();
     }
 };
 
