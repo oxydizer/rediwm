@@ -421,7 +421,7 @@ pub const Client = struct {
         const port = &self.server.port;
         if (port.locked(port.context)) return error.SessionLocked;
         switch (request) {
-            .version, .windows, .focused_window, .outputs, .workspaces, .get_state, .get_shell_state, .get_window_debug, .get_config_status => {
+            .version, .windows, .focused_window, .outputs, .workspaces, .get_state, .get_shell_state, .get_window_debug, .get_config_status, .get_runtime_info => {
                 if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) return error.PermissionDenied;
                 const response = try port.query(port.context, arena, request);
                 self.snapshot = true;
@@ -670,6 +670,14 @@ const TestView = struct {
     const sample: protocol.WindowData = .{ .id = 42, .app_id = "sample.app", .title = "Sample", .is_focused = true, .is_minimized = false, .is_maximized = false, .x = -10, .y = 0, .width = 20, .height = 15 };
 
     fn query(_: *anyopaque, arena: std.mem.Allocator, request: protocol.Request) anyerror!protocol.Response {
+        if (request == .get_runtime_info) return .{ .ok = .{ .runtime_info = .{
+            .wlroots_version = "none",
+            .backend = "drm",
+            .renderer = "gles2",
+            .outputs_count = 1,
+            .audio_available = false,
+            .session_id = "fixture",
+        } } };
         return @import("desktop_queries.zig").answer(TestView{}, arena, request);
     }
     pub fn windows(_: TestView, _: std.mem.Allocator) ![]const protocol.WindowData {
@@ -717,6 +725,16 @@ test "native read IPC desktop envelopes, access checks and queued lock" {
     try client.handle(arena.allocator(), "{\"version\":1,\"id\":\"a\",\"command\":\"outputs\"}");
     try std.testing.expectEqualStrings("{\"id\":\"a\",\"Ok\":{\"Outputs\":[]}}\n", client.output.items);
     client.output.clearRetainingCapacity();
+    try client.handle(arena.allocator(), "{\"version\":1,\"id\":4,\"command\":\"get_runtime_info\"}");
+    try std.testing.expect(std.mem.indexOf(u8, client.output.items, "\"RuntimeInfo\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, client.output.items, "\"renderer\":\"gles2\"") != null);
+    client.output.clearRetainingCapacity();
+    client.sandbox = .{};
+    try std.testing.expectError(error.PermissionDenied, client.answer(arena.allocator(), null, .get_runtime_info));
+    client.sandbox = null;
+    locked = true;
+    try std.testing.expectError(error.SessionLocked, client.answer(arena.allocator(), null, .get_runtime_info));
+    locked = false;
     try std.testing.expectError(error.Unsupported, client.answer(arena.allocator(), null, .event_stream));
     client.sandbox = .{};
     try client.handle(arena.allocator(), request);

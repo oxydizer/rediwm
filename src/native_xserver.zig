@@ -11,6 +11,13 @@ const a = std.heap.c_allocator;
 
 launch: Launch = .{},
 child: ?*Child = null,
+published_display: [32]u8 = @splat(0),
+native_scaling: bool = false,
+
+pub fn displayName(self: *const XServer) ?[]const u8 {
+    const name = std.mem.sliceTo(&self.published_display, 0);
+    return if (name.len == 0) null else name;
+}
 
 pub fn start(self: *XServer, worker: *Worker, loop: *wl.EventLoop, io: std.Io, sockets: [*c]c_int) !void {
     var env = try worker.cloneChildEnv();
@@ -48,10 +55,10 @@ fn exited(owner: ?*anyopaque, _: *Child, _: ?u32) void {
 pub fn publish(self: *XServer, worker: *Worker, number: [*c]const u8) !void {
     var env = try worker.cloneChildEnv();
     errdefer env.deinit();
+    var text: [32]u8 = @splat(0);
     if (number != null) {
         try self.launch.scopeAuthority(number);
-        var text: [32]u8 = undefined;
-        try env.put("DISPLAY", try std.fmt.bufPrint(&text, ":{s}", .{std.mem.span(number)}));
+        try env.put("DISPLAY", try std.fmt.bufPrintSentinel(&text, ":{s}", .{std.mem.span(number)}, 0));
         try env.put("XAUTHORITY", std.mem.span(self.launch.authority.?));
     } else {
         _ = env.swapRemove("DISPLAY");
@@ -59,6 +66,7 @@ pub fn publish(self: *XServer, worker: *Worker, number: [*c]const u8) !void {
         self.launch.closeAuthority();
     }
     worker.updateChildEnv(env);
+    self.published_display = text;
 }
 
 pub fn deinit(self: *XServer) void {
@@ -67,4 +75,13 @@ pub fn deinit(self: *XServer) void {
         child.detach();
     }
     self.launch.closeAuthority();
+}
+
+test "display receipt never falls back to inherited DISPLAY" {
+    var server: XServer = .{};
+    try std.testing.expect(server.displayName() == null);
+    _ = try std.fmt.bufPrintSentinel(&server.published_display, ":{d}", .{42}, 0);
+    try std.testing.expectEqualStrings(":42", server.displayName().?);
+    server.published_display = @splat(0);
+    try std.testing.expect(server.displayName() == null);
 }

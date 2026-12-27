@@ -27,6 +27,7 @@ pub fn query(context: *anyopaque, a: A, request: p.Request) !p.Response {
             .last_reload_error = state.outcome.last_error,
         } } };
     }
+    if (request == .get_runtime_info) return self.runtimeInfo();
     if (request == .hit_test) return self.hitTest(a, request.hit_test);
     if (request == .get_window_debug) return self.windowDebug(a, request.get_window_debug.id);
     if (request == .get_shell_state) {
@@ -827,6 +828,54 @@ pub fn frameLayout(context: *anyopaque) !u64 {
     const scene: *c.struct_server = @ptrCast(@alignCast(host.server));
     if (!scene.presentation_available) return error.Unsupported;
     return scene.capture_layout_revision;
+}
+
+// The renderer build choice and actual initialized graphics context are
+// independent from the saved setting (Clint uses a build-selected renderer).
+fn runtimeRenderer(compiled: []const u8, ready: bool) struct { active: []const u8, fallback: bool } {
+    if (std.mem.eql(u8, compiled, "pixman")) return .{ .active = "pixman", .fallback = false };
+    return if (ready) .{ .active = compiled, .fallback = false } else .{ .active = "pixman", .fallback = true };
+}
+
+fn runtimeInfo(self: Desktop) !p.Response {
+    const ipc = self.host.ipc orelse return error.Unsupported;
+    const scene = self.scene;
+    // Match the actual renderer selection in native_render.zig.
+    const compiled: []const u8 = if (@hasDecl(c, "gles_start")) "gles2" else if (@hasDecl(c, "vulkan_start")) "vulkan" else "pixman";
+    const actual = runtimeRenderer(compiled, scene.graphics != null);
+    const nested = scene.backend != null and scene.backend.*.single_nested_output;
+    const enabled = scene.xwayland != null and scene.xwm != null and !scene.awaiting_x11;
+    const prefs = if (self.host.preferences) |*value| value else null;
+    return .{ .ok = .{ .runtime_info = .{
+        .wlroots_version = "none",
+        .backend = if (scene.backend == null) "headless" else if (nested) "wayland" else "drm",
+        .renderer = actual.active,
+        .renderer_fallback = actual.fallback,
+        .renderer_setting = if (prefs) |value| @tagName(value.compositor.renderer) else "auto",
+        .outputs_count = scene.head_count,
+        .audio_available = self.host.audio.manager != null,
+        .session_id = &ipc.session_id,
+        .xwayland_enabled = enabled,
+        // Never report the parent session's DISPLAY or Xauthority.
+        .xwayland_display = if (enabled) self.host.xserver.displayName() else null,
+        .xwayland_native_scaling = enabled and self.host.xserver.native_scaling,
+        .xwayland_scale = if (enabled) scene.x11_scale else 1,
+        .current_desktop = @import("child_env.zig").desktop_name,
+        .nested = nested,
+    } } };
+}
+
+test "runtime renderer distinguishes actual graphics readiness from saved settings" {
+    const t = std.testing;
+    const gpu = runtimeRenderer("vulkan", true);
+    try t.expectEqualStrings("vulkan", gpu.active);
+    try t.expect(!gpu.fallback);
+    const failed = runtimeRenderer("gles2", false);
+    try t.expectEqualStrings("pixman", failed.active);
+    try t.expect(failed.fallback);
+    const software = runtimeRenderer("pixman", false);
+    try t.expectEqualStrings("pixman", software.active);
+    try t.expect(!software.fallback);
 }
 
 fn headName(scene: *const c.struct_server, head: c_uint) ?[]const u8 {
