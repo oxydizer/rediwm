@@ -305,7 +305,10 @@ pub fn apply(self: *Host, loaded: loader.Config, look: ?theme_settings.ThemeUpda
         updateChildEnv(self) catch |err| log.warn("launch environment: {t}", .{err});
     if (old.compositor.windowGap() != now.compositor.windowGap()) native.desktop_repaint(self.server);
     native.desktop_window_rules_refresh(self.server);
-    if (self.ipc) |ipc| ipc.checkAllowances();
+    if (self.ipc) |ipc| {
+        ipc.checkAllowances();
+        ipc.windowsChanged();
+    }
 
     const kept = applyOutputs(self, &old, now);
     if (!kept) old.deinit();

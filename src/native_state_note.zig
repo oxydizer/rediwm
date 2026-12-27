@@ -15,3 +15,9 @@ pub fn changed(server: *c.struct_server) void {
     if (host == null) return;
     if (host.*.state_changed) |tell| tell(host.*.context);
 }
+
+pub fn windows(server: *c.struct_server) void {
+    const host = server.desktop_input;
+    if (host == null) return;
+    if (host.*.window_wait_changed) |tell| tell(host.*.context);
+}

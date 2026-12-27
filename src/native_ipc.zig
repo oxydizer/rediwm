@@ -1,0 +1,337 @@
+//! Read live mappings, including inactive workspaces and dialogs. The taskbar
+//! intentionally collapses those rows and cannot answer desktop IPC queries.
+const std = @import("std");
+const c = @import("native_scene");
+const p = @import("ipc/protocol.zig");
+const Host = @import("native_desktop.zig").Host;
+const settings = @import("native_settings.zig");
+const workspace = @import("native_workspace.zig");
+const A = std.mem.Allocator;
+const Desktop = @This();
+
+host: *Host,
+scene: *c.struct_server,
+
+pub fn query(context: *anyopaque, a: A, request: p.Request) !p.Response {
+    const host = Host.from(context);
+    const self = Desktop{ .host = host, .scene = @ptrCast(@alignCast(host.server)) };
+    if (self.scene.locker != null) return error.SessionLocked;
+    if (request == .get_state) {
+        const ipc = host.ipc orelse return error.Unsupported;
+        const rows = try self.windows(a);
+        const focus = for (rows) |win| {
+            if (win.is_focused) break win.id;
+        } else null;
+        return .{
+            .ok = .{
+                .state = .{
+                    .seq = ipc.seq,
+                    .session_id = &ipc.session_id,
+                    .windows = rows,
+                    .focused_window_id = focus,
+                    .outputs = try self.outputs(a),
+                    .workspaces = try self.workspaces(a),
+                    // Clint has fixed stacking views and no pannable camera.
+                    .camera = .{ .x = 0, .y = 0, .max_x = 0, .max_y = 0 },
+                    .shell = shell(host),
+                },
+            },
+        };
+    }
+    return @import("ipc/desktop_queries.zig").answer(self, a, request);
+}
+
+fn row(self: Desktop, s: *c.struct_surface) ?p.WindowData {
+    if (!@import("native_seat_windows.zig").presentAny(s)) return null;
+    const box = c.window_bounds(s);
+    var pid: c.pid_t = 0;
+    // Xwayland's Wayland peer PID identifies the bridge, not the app.
+    if (!s.xwayland) c.wl_client_get_credentials(c.wl_resource_get_client(s.base), &pid, null, null);
+    return .{
+        .id = s.map_id,
+        .app_id = if (s.app_id != null) std.mem.span(s.app_id) else null,
+        .title = if (s.title != null) std.mem.span(s.title) else null,
+        .backend = if (s.xwayland) "xwayland" else "xdg",
+        .pid = if (pid > 0) pid else null,
+        .is_focused = self.scene.focused_window == s.map_id and workspace.visible(s) and !s.minimized,
+        .is_minimized = s.minimized,
+        .is_maximized = s.maximized,
+        .workspace_id = if (self.scene.workspace_enabled) workspace.slot(s) else 1,
+        .is_modal = s.modal,
+        .parent_id = if (s.owner != null and s.owner.*.map_id != 0) s.owner.*.map_id else null,
+        .placement = if (s.fullscreen) "fullscreen" else if (s.maximized) "maximized" else if (s.tile != 0) "manual" else if (s.automatic_box.width != 0) "automatic" else "floating",
+        .floating_override = if (s.automatic_override) s.automatic_floating else null,
+        .x = box.x,
+        .y = box.y,
+        .width = box.width,
+        .height = box.height,
+    };
+}
+
+pub fn windows(self: Desktop, a: A) ![]const p.WindowData {
+    var result: std.ArrayList(p.WindowData) = .empty;
+    var it = @import("native_resource.zig").Surfaces.init(&self.scene.surfaces);
+    while (it.next()) |s| try result.append(a, self.row(s) orelse continue);
+    return result.items;
+}
+
+pub fn focused(self: Desktop) !?p.WindowData {
+    if (self.scene.focused_window == 0) return null;
+    var it = @import("native_resource.zig").Surfaces.init(&self.scene.surfaces);
+    while (it.next()) |s| {
+        if (s.map_id != self.scene.focused_window) continue;
+        const win = self.row(s) orelse return null;
+        return if (win.is_focused) win else null;
+    }
+    return null;
+}
+
+fn primary(self: Desktop, a: A) !?[]const u8 {
+    for (try settings.list(self.host, a)) |*info| {
+        if (info.enabled and info.head == 0) return settings.nameOf(info);
+    }
+    return null;
+}
+
+pub fn outputs(self: Desktop, a: A) ![]const p.OutputData {
+    const main = try self.primary(a);
+    const items = try settings.outputs(self.host, a);
+    const result = try a.alloc(p.OutputData, items.len);
+    for (items, result) |item, *out| {
+        const active = if (main) |name| std.mem.eql(u8, name, item.name) else false;
+        out.* = .{
+            .name = item.name,
+            .enabled = item.enabled,
+            .x = item.x,
+            .y = item.y,
+            .logical_width = item.logical_width,
+            .logical_height = item.logical_height,
+            .bottom_exclusion = if (active and self.host.bar.position == .bottom) self.host.bar.box.height else 0,
+            .buffer_width = item.width,
+            .buffer_height = item.height,
+            .scale = item.scale,
+            .transform = @tagName(item.transform),
+            .refresh_hz = if (item.refresh_mhz > 0) @as(f32, @floatFromInt(item.refresh_mhz)) / 1000 else 60,
+            .is_focused = active,
+            .adaptive_sync = @tagName(item.adaptive_sync),
+            .hdr = @tagName(item.hdr),
+            .hdr_active = item.hdr_active,
+            .hdr_supported = item.hdr_supported,
+            .hdr_refused = item.hdr_refused,
+            .sdr_white = item.sdr_white,
+            .scroll_direction = @tagName(item.scroll_direction),
+        };
+    }
+    return result;
+}
+
+pub fn workspaces(self: Desktop, a: A) ![]const p.WorkspaceData {
+    const main = try self.primary(a);
+    var now: c.struct_desktop_workspace_state = .{};
+    c.desktop_workspace_state(self.scene, &now);
+    const result = try a.alloc(p.WorkspaceData, workspace.count);
+    var n: usize = 0;
+    for (1..workspace.count + 1) |i| {
+        const bit = workspace.bit(@intCast(i));
+        if (now.existing & bit == 0) continue;
+        const split = now.split_mode and now.floating & bit == 0;
+        result[n] = .{
+            .id = i,
+            .name = try std.fmt.allocPrint(a, "{d}", .{i}),
+            .output = main,
+            .is_visible = main != null and now.current == i,
+            .is_focused = main != null and now.current == i,
+            .layout = if (split) "split" else "floating",
+            .automatic = split,
+            .window_gap = if (self.host.preferences) |*prefs| prefs.compositor.windowGap() else if (now.enabled) 8 else 0,
+        };
+        n += 1;
+    }
+    return result[0..n];
+}
+
+fn panel(box: @import("taskbar/native.zig").Box) p.PanelStateData {
+    return .{ .state = "open", .box = .{ .x = box.x, .y = box.y, .width = box.width, .height = box.height } };
+}
+
+fn shell(host: *Host) p.ShellStateData {
+    const bar = &host.bar;
+    var result: p.ShellStateData = .{ .taskbar_count = @intFromBool(bar.box.width > 0 and bar.box.height > 0) };
+    if (bar.power_menu.open) result.power_menu = panel(bar.power_menu.box);
+    if (bar.start.open) {
+        const model = &bar.start.model;
+        var start = panel(bar.start.box);
+        start.category = @tagName(model.category);
+        start.selected_index = @intCast(model.selected_index);
+        start.result_count = model.results.len;
+        // Do not export text typed into the launcher.
+        result.start_menu = start;
+    }
+    return result;
+}
+
+test "native read IPC scene snapshots follow head removal and fractional scale" {
+    const t = std.testing;
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const scene = try a.create(c.struct_server);
+    scene.* = std.mem.zeroes(c.struct_server);
+    c.wl_list_init(&scene.surfaces);
+    const host = try a.create(Host);
+    host.* = .{ .io = t.io, .env = .empty, .socket = "fixture", .managed_seat = false, .server = scene };
+    scene.head_count = 1;
+    const head = &scene.heads[0];
+    @memcpy(head.mode.name[0..4], "TEST");
+    head.mode.scale = 150;
+    head.mode.width = 1500;
+    head.mode.height = 900;
+    head.mode.refresh_mhz = 59940;
+    head.box = .{ .x = -1200, .width = 1200, .height = 720 };
+    const items = (try query(host, a, .outputs)).ok.outputs;
+    try t.expectEqual(@as(usize, 1), items.len);
+    try t.expectEqualStrings("TEST", items[0].name);
+    try t.expect(items[0].is_focused and items[0].x == -1200 and items[0].scale == 1.25);
+    try t.expect(items[0].buffer_width == 1500 and items[0].logical_width == 1200);
+    scene.head_count = 0;
+    try t.expect((try query(host, a, .outputs)).ok.outputs.len == 0);
+    try t.expect((try query(host, a, .focused_window)).ok.focused_window == null);
+    const slots = (try query(host, a, .workspaces)).ok.workspaces;
+    try t.expect(slots.len == 1 and slots[0].output == null and !slots[0].is_visible);
+
+    // A mapped X window on a hidden workspace. The opaque XWM marker
+    // identifies the role only. There is no X server or peer PID.
+    var resource: c.struct_wl_resource = undefined;
+    var tree: c.struct_rediwm_tree = .{};
+    var buffer: c.struct_rediwm_buffer = .{};
+    const image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 8, 8, null, 0) orelse return error.OutOfMemory;
+    defer _ = c.pixman_image_unref(image);
+    buffer.image = image;
+    var identity = "sample.app".*;
+    var surface: c.struct_surface = .{
+        .base = &resource,
+        .xwayland = true,
+        .xwindow = @ptrCast(&resource),
+        .app_id = &identity,
+        .map_id = 10,
+        .server = scene,
+        .workspace_id = 2,
+        .tree = &tree,
+    };
+    surface.visual.buffer = &buffer;
+    surface.window.geometry = .{ .width = 8, .height = 8 };
+    scene.workspace_enabled = true;
+    c.wl_list_insert(&scene.surfaces, &surface.link);
+    scene.focused_window = surface.map_id;
+    try t.expect((try query(host, a, .focused_window)).ok.focused_window == null);
+    const wins = (try query(host, a, .windows)).ok.windows;
+    try t.expectEqual(@as(usize, 1), wins.len);
+    try t.expectEqualStrings("sample.app", wins[0].app_id.?);
+    try t.expect(wins[0].workspace_id == 2 and wins[0].pid == null and !wins[0].is_focused);
+    var seat: c.struct_seat = .{};
+    scene.seat = &seat;
+    try t.expect(matches(host, .{ .window_focused = .{} }));
+    try t.expect(matches(host, .{ .window_mapped = .{ .app_id = "sample.app" } }));
+    try t.expect(!matches(host, .{ .window_mapped = .{ .title = "different" } }));
+    try t.expect(matches(host, .{ .window_mapped = .{ .id = 10, .title = "different" } }));
+    try t.expect(!matches(host, .{ .window_closed = .{ .id = 10 } }));
+    surface.root = &surface;
+    seat.focus = &surface;
+    try t.expect(!matches(host, .{ .window_focused = .{ .id = 10 } }));
+    scene.workspace_id = 2;
+    try t.expect(matches(host, .{ .window_focused = .{ .id = 10 } }));
+    try t.expect((try query(host, a, .focused_window)).ok.focused_window.?.id == surface.map_id);
+    // Unmap can precede focus bookkeeping.
+    buffer.image = null;
+    try t.expect(matches(host, .{ .window_closed = .{ .id = 10 } }));
+    try t.expect(!matches(host, .{ .window_focused = .{ .id = 10 } }));
+    try t.expect((try query(host, a, .windows)).ok.windows.len == 0);
+    try t.expect((try query(host, a, .focused_window)).ok.focused_window == null);
+}
+
+pub fn epoch(context: *anyopaque) !u64 {
+    const host = Host.from(context);
+    const scene: *c.struct_server = @ptrCast(@alignCast(host.server));
+    if (host.session_locked or scene.locker != null) return error.SessionLocked;
+    if (host.preferences == null or !host.preferences.?.ipc.automation) return error.AutomationDisabled;
+    if (scene.capture_suspended or scene.head_count == 0 or scene.seat == null or !scene.seat.*.active or scene.publish == null) return error.Unavailable;
+    return scene.capture_epoch;
+}
+
+pub fn matches(context: *anyopaque, condition: p.WaitCondition) bool {
+    const host = Host.from(context);
+    const scene: *c.struct_server = @ptrCast(@alignCast(host.server));
+    if (condition == .window_focused and condition.window_focused.id == null)
+        return scene.seat != null and scene.seat.*.focus == null;
+    var it = @import("native_resource.zig").Surfaces.init(&scene.surfaces);
+    while (it.next()) |s| {
+        if (!@import("native_seat_windows.zig").presentAny(s)) continue;
+        switch (condition) {
+            .window_mapped => |args| {
+                // Classic gives an explicit ID precedence over text filters.
+                if (args.id) |id| {
+                    if (s.map_id == id) return true;
+                    continue;
+                }
+                if (args.app_id) |app| if (!std.mem.eql(u8, app, if (s.app_id != null) std.mem.span(s.app_id) else "")) continue;
+                if (args.title) |title| if (!std.mem.eql(u8, title, if (s.title != null) std.mem.span(s.title) else "")) continue;
+                return true;
+            },
+            .window_closed => |args| if (args.id == s.map_id) return false,
+            .window_focused => |args| {
+                if (s.map_id != args.id or scene.seat == null) continue;
+                const focus = scene.seat.*.focus;
+                return focus != null and focus.*.root == s and workspace.visible(s) and !s.minimized;
+            },
+            else => return false,
+        }
+    }
+    return condition == .window_closed;
+}
+
+// Frame waits are observational: a parent that cannot report actual
+// presentation must fail closed, not manufacture a frame on demand.
+pub fn frameLayout(context: *anyopaque) !u64 {
+    _ = try epoch(context);
+    const host = Host.from(context);
+    const scene: *c.struct_server = @ptrCast(@alignCast(host.server));
+    if (!scene.presentation_available) return error.Unsupported;
+    return scene.capture_layout_revision;
+}
+
+fn headName(scene: *const c.struct_server, head: c_uint) ?[]const u8 {
+    if (head >= scene.head_count) return null;
+    return std.mem.sliceTo(&scene.heads[head].mode.name, 0);
+}
+
+pub fn outputExists(context: *anyopaque, name: []const u8) bool {
+    const host = Host.from(context);
+    const scene: *c.struct_server = @ptrCast(@alignCast(host.server));
+    for (0..scene.head_count) |head| {
+        if (std.mem.eql(u8, name, headName(scene, @intCast(head)).?)) return true;
+    }
+    return false;
+}
+
+pub fn frameSubmitted(context: ?*anyopaque, head: c_uint) callconv(.c) u64 {
+    const host = Host.from(context);
+    const ipc = host.ipc orelse return 0;
+    if (ipc.frame_pending == 0) return 0;
+    _ = frameLayout(host) catch return 0;
+    const scene: *c.struct_server = @ptrCast(@alignCast(host.server));
+    _ = headName(scene, head) orelse return 0;
+    return ipc.frameSubmitted();
+}
+
+pub fn framePresented(context: ?*anyopaque, ticket: u64, head: c_uint) callconv(.c) void {
+    const host = Host.from(context);
+    const ipc = host.ipc orelse return;
+    _ = frameLayout(host) catch return;
+    const scene: *c.struct_server = @ptrCast(@alignCast(host.server));
+    const name = headName(scene, head) orelse return;
+    ipc.framePresented(ticket, name);
+}
+
+test {
+    _ = @import("native_frame_receipt.zig");
+}
