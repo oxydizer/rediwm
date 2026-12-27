@@ -733,6 +733,7 @@ pub fn main(init: std.process.Init) u8 {
         .touch_info = if (kms) Host.touchInfo else null,
         .touch_output = if (kms) Host.touchOutput else null,
         .state_changed = @import("native_settings.zig").stateChanged,
+        .change_outputs = @import("native_output_change.zig").fromClient,
         .step = Host.step,
         .paint = Host.paint,
         .motion = Host.motion,
@@ -818,6 +819,7 @@ test {
     _ = @import("taskbar/native_workspace_menu.zig");
     _ = @import("session/autostart_policy.zig");
     _ = @import("native_pointer_preference.zig");
+    _ = @import("output/edid_name.zig");
     _ = @import("desktop/shortcut_launch.zig");
     _ = @import("desktop/watcher_commands.zig");
     _ = @import("tray_service.zig");

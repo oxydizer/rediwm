@@ -3,8 +3,10 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import shutil
 import socket
 import struct
+import subprocess
 import sys
 import threading
 import time
@@ -12,8 +14,10 @@ import tomllib
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from ipc_client import IPCClient
+from seat import Observer
 from touch_mapping import TouchPeer
 
+ROOT = Path(__file__).resolve().parents[2]
 SEGMENT = 8 << 20  # one scanout slot, as in kms_fixture.c
 PITCH = 1280 * 4 + 64
 KEYBOARD, MOUSE, TOUCHPAD, TOUCHSCREEN = range(4)
@@ -358,6 +362,110 @@ def check_save_failure(clint, displays):
         directory.chmod(mode)
     assert clint.config.read_bytes() == before
     assert clint.output("NATIVE-1")["scale"] == 1
+
+
+def check_display_tool(clint, displays, launch, env, directory):
+    """tests/display_tool_client.c sees and changes the displays like wlr-randr."""
+    directory.mkdir()
+    protocol = ROOT / "protocol/wlr-output-management-unstable-v1.xml"
+    for mode, name in (("client-header", "wlr-output-management-client-protocol.h"), ("private-code", "wlr-output-management.c")):
+        subprocess.run(["wayland-scanner", mode, protocol, directory / name], check=True)
+    subprocess.run(["cc", "-Wall", "-Wextra", "-Werror", f"-I{directory}", ROOT / "tests/display_tool_client.c",
+                    directory / "wlr-output-management.c", "-lwayland-client", "-lm", "-o", directory / "tool"], check=True)
+    tool = Observer(launch([directory / "tool"], env=env))
+    tool.expect("sync")
+    shown = {}
+
+    def learn(start):
+        for line in tool.events[start:]:
+            what, *rest = line.split(" ")
+            if len(rest) > 1:
+                shown[what, rest[0]] = " ".join(rest[1:])
+
+    def ask(line):
+        start = len(tool.events)
+        tool.process.stdin.write(line + "\n")
+        tool.process.stdin.flush()
+        tool.expect("sync")
+        learn(start)
+        return next((event for event in tool.events[start:] if event in ("succeeded", "failed", "cancelled")), None)
+
+    def until(what, name, value):
+        def seen():
+            ask("sync")
+            return shown.get((what, name)) == value
+        try:
+            wait(seen, f"{what} {name} {value}", timeout=5)
+        except AssertionError as error:
+            raise AssertionError(f"{error}: {shown}, {tool.events[-20:]}") from None
+
+    learn(0)
+    names = ("NATIVE-1", "NATIVE-2")
+    before = {name: clint.output(name) for name in names}
+
+    def agrees():
+        for name in names:
+            output = clint.output(name)
+            assert shown["enabled", name] == str(int(output["enabled"])), (name, shown)
+            assert shown["mode", name] == f"{output['width']} {output['height']} {output['refresh_mhz']}", (name, shown)
+            assert shown["position", name] == f"{output['x']} {output['y']}", (name, shown)
+            assert float(shown["scale", name]) == round(output["scale"] * 256) / 256, (name, shown)
+
+    agrees()
+    assert shown["model", "NATIVE-1"] == "Fixture 27" and shown["serial_number", "NATIVE-1"] == "SN42", shown
+    assert shown["make", "NATIVE-1"] in ("Dell Inc.", "DEL"), shown  # with hwdata, and without
+    assert shown["description", "NATIVE-1"].endswith("Fixture 27 SN42 (NATIVE-1)"), shown
+    assert ("make", "NATIVE-2") not in shown and shown["description", "NATIVE-2"] == "Unknown Unknown (NATIVE-2)", shown
+
+    saved = clint.config.read_bytes()
+    assert ask("test NATIVE-1 on scale 1.5") == "succeeded"
+    assert ask("test NATIVE-1 on mode 640 400 60000") == "failed", "not one of its modes"
+    assert ask("test NATIVE-1 on vrr") == "failed", "no variable rate yet"
+    assert ask("test NATIVE-1 off ; NATIVE-2 off") == "failed", "no display left"
+    assert ask("stale NATIVE-1 on scale 1.5") == "cancelled"
+    # What is in effect already is no change, and nothing is written.
+    assert ask("apply NATIVE-1 on ; NATIVE-2 on") == "succeeded"
+    assert clint.config.read_bytes() == saved
+
+    # Applied, saved, and told to everyone, Settings' socket included.
+    assert ask("apply NATIVE-1 on scale 1.25 pos 0 0 ; NATIVE-2 on mode 640 480 60000 pos 1024 0") == "succeeded"
+    until("mode", "NATIVE-2", "640 480 60000")
+    until("position", "NATIVE-2", "1024 0")
+    until("scale", "NATIVE-1", "1.250")
+    agrees()
+    monitors = {monitor["name"]: monitor for monitor in clint.saved()["outputs"]}
+    assert monitors["NATIVE-1"]["scale"] == 1.25 and (monitors["NATIVE-2"]["width"], monitors["NATIVE-2"]["x"]) == (640, 1024), monitors
+    # A change from Settings reaches the tool as well.
+    assert clint.ask({"output": {"output": "NATIVE-1", "scale": 1}}) is None
+    until("scale", "NATIVE-1", "1.000")
+
+    # A swap, as with a lid and a dock: never through no display.
+    assert ask("apply NATIVE-2 off") == "succeeded"
+    until("enabled", "NATIVE-2", "0")
+    assert ask("apply NATIVE-1 off") == "failed"
+    assert ask("apply NATIVE-1 off ; NATIVE-2 on mode 1024 768 60000") == "succeeded"
+    until("enabled", "NATIVE-1", "0")
+    until("enabled", "NATIVE-2", "1")
+    assert not clint.output("NATIVE-1")["enabled"] and clint.output("NATIVE-2")["placed"]
+    if shutil.which("wlr-randr"):
+        listed = subprocess.check_output(["wlr-randr"], env=env, text=True, timeout=5)
+        assert "NATIVE-1" in listed and "Fixture 27" in listed and "Enabled: no" in listed, listed
+        subprocess.run(["wlr-randr", "--output", "NATIVE-1", "--on"], env=env, check=True, timeout=5)
+    else:
+        assert ask("apply NATIVE-1 on") == "succeeded"
+    until("enabled", "NATIVE-1", "1")
+
+    # As it was.
+    parts = [f"{name} on mode {old['width']} {old['height']} {old['refresh_mhz']} pos {old['x']} {old['y']} scale {old['scale']}"
+             for name, old in before.items()]
+    assert ask("apply " + " ; ".join(parts)) == "succeeded"
+    until("position", "NATIVE-2", f"{before['NATIVE-2']['x']} {before['NATIVE-2']['y']}")
+    for name in names:
+        now = clint.output(name)
+        for key in ("enabled", "width", "height", "refresh_mhz", "x", "y", "scale"):
+            assert now[key] == before[name][key], (name, key, now, before[name])
+    tool.process.stdin.close()
+    assert tool.process.wait(timeout=5) == 0
 
 
 def check_pointers(clint, ui):
@@ -871,6 +979,7 @@ def check(root, env, binary, server, control, storage, source, commands, launch,
     check_held_touch(clint, ui, path.parent)
     check_nonsense(clint, server)
     check_lock(clint, launch, env, locker)
+    check_display_tool(clint, displays, launch, env, root / "tool")  # moves Settings to the other display
     check_idle(server, displays)
     assert ui.settled(), "Settings is still there"
     server.terminate()

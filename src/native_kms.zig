@@ -821,6 +821,8 @@ fn probe(data: ?*anyopaque) callconv(.c) c_int {
     // events from the previous configuration cannot target the new one.
     var paths: Paths = undefined;
     const count = c.kms_discover(kms.fd, false, kms.host, &paths, &kms.inventory);
+    // Also when a display that is switched off came or went.
+    c.output_manager_changed(kms.server);
     if (count >= 0 and kms.unchanged(paths[0..@intCast(count)])) return 0;
     kms.disableOutput();
     if (kms.server.failed != 0 or !kms.openCard()) kms.fail();

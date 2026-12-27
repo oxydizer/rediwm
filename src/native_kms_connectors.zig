@@ -79,6 +79,10 @@ fn listModes(connector: *const c.drmModeConnector, info: *c.struct_desktop_outpu
         const listed: c.struct_desktop_output_mode = .{ .width = mode.hdisplay, .height = mode.vdisplay, .refresh_mhz = refresh(mode) };
         for (info.modes[0..info.mode_count]) |known| if (std.meta.eql(known, listed)) continue :next;
         info.modes[info.mode_count] = listed;
+        if (!info.has_preferred and mode.type & c.DRM_MODE_TYPE_PREFERRED != 0) {
+            info.has_preferred = true;
+            info.preferred_mode = info.mode_count;
+        }
         info.mode_count += 1;
     }
 }
@@ -93,6 +97,7 @@ fn record(fd: c_int, inventory: ?*c.struct_kms_inventory, connector: *const c.dr
     info.physical_height = @intCast(connector.mmHeight);
     if (@hasDecl(c, "kms_hdr_offered")) info.hdr_supported = c.kms_hdr_offered(fd, connector.connector_id);
     listModes(connector, info);
+    @import("native_kms_identity.zig").read(fd, connector.connector_id, info);
     known.count += 1;
 }
 

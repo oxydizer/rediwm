@@ -12,15 +12,22 @@ const live = @import("native_settings.zig");
 const Patch = config.output_config.Patch;
 const Saved = config.loader.OutputConfig;
 const Info = native.struct_desktop_output_info;
+const Wanted = native.struct_desktop_output_change;
 const a = std.heap.c_allocator;
 const log = std.log.scoped(.output);
 
 pub const max_outputs = 16;
 
+const Reply = union(enum) {
+    ipc: Ipc.Caller,
+    /// A display tool, by the ticket of its request.
+    client: u64,
+};
+
 const Change = struct {
     arena: std.heap.ArenaAllocator,
     lease: u64,
-    caller: Ipc.Caller,
+    reply: Reply,
     patches: []const Patch,
     path: []const u8,
     cursor: usize = 0,
@@ -35,6 +42,84 @@ pub fn submit(self: *Host, caller: Ipc.Caller, patches: []const Patch) !void {
     // A name that is wrong from the start stops the whole request. What only
     // goes wrong on the way (a display is unplugged) keeps what came before.
     for (patches) |patch| _ = try planLive(self, patch);
+    try start(self, .{ .ipc = caller }, patches);
+}
+
+/// wlr-output-management, with the rules of Classic's `output_management.zig`:
+/// what the client leaves out stays, and some display has to stay on.
+pub fn fromClient(context: ?*anyopaque, wanted: [*c]const Wanted, count: usize, testing: bool, ticket: u64) callconv(.c) bool {
+    const self: *Host = @ptrCast(@alignCast(context.?));
+    configure(self, wanted[0..count], testing, ticket) catch |err| {
+        log.info("refusing a display tool's settings: {t}", .{err});
+        return false;
+    };
+    return true;
+}
+
+fn configure(self: *Host, wanted: []const Wanted, testing: bool, ticket: u64) !void {
+    var arena = std.heap.ArenaAllocator.init(a);
+    defer arena.deinit();
+    const outputs = try live.list(self, arena.allocator());
+    var buffer: [3 * max_outputs]Patch = undefined;
+    const patches = try steps(outputs, wanted, &buffer);
+    // Switching one off is checked as a whole above, not as if it came first.
+    for (patches) |patch| if (patch.enabled != false) {
+        _ = try planLive(self, patch);
+    };
+    if (!testing) try start(self, .{ .client = ticket }, patches);
+}
+
+/// Displays go on before others change and go off, so that a swap never
+/// passes through no display at all.
+fn steps(outputs: []const Info, wanted: []const Wanted, buffer: *[3 * max_outputs]Patch) ![]Patch {
+    var on: usize = 0;
+    for (outputs) |*info| on += @intFromBool(if (find(wanted, info)) |change| change.enabled else info.enabled);
+    if (on == 0) return error.LastOutput;
+    var count: usize = 0;
+    for ([_]enum { enable, change, disable }{ .enable, .change, .disable }) |step| for (outputs) |*info| {
+        const change = find(wanted, info) orelse continue;
+        const name = live.nameOf(info);
+        const patch: Patch = switch (step) {
+            .enable => if (!info.enabled and change.enabled) .{ .output = name, .enabled = true } else continue,
+            .disable => if (info.enabled and !change.enabled) .{ .output = name, .enabled = false } else continue,
+            .change => if (change.enabled) different(info, change) orelse continue else continue,
+        };
+        buffer[count] = patch;
+        count += 1;
+    };
+    return buffer[0..count];
+}
+
+fn find(wanted: []const Wanted, info: *const Info) ?*const Wanted {
+    for (wanted) |*change| if (std.mem.eql(u8, std.mem.sliceTo(&change.name, 0), live.nameOf(info))) return change;
+    return null;
+}
+
+/// What differs from now. A display that is off has nothing to compare with.
+fn different(info: *const Info, wanted: *const Wanted) ?Patch {
+    const none: Patch = .{ .output = live.nameOf(info) };
+    var patch = none;
+    const rate = wanted.mode.refresh_mhz;
+    if (wanted.has_mode and (!info.enabled or wanted.mode.width != info.width or wanted.mode.height != info.height or (rate != 0 and rate != info.refresh_mhz))) {
+        patch.width = wanted.mode.width;
+        patch.height = wanted.mode.height;
+        if (rate != 0) patch.refresh_mhz = rate;
+    }
+    if (wanted.has_position and (!info.enabled or wanted.x != info.x or wanted.y != info.y)) {
+        patch.x = wanted.x;
+        patch.y = wanted.y;
+    }
+    // Clients see and send 256ths, the display has 120ths.
+    if (wanted.has_scale and (!info.enabled or @abs(wanted.scale * 120 - @as(f64, @floatFromInt(info.scale))) > 0.5)) patch.scale = @floatCast(wanted.scale);
+    if (wanted.has_transform and (!info.enabled or wanted.transform != info.transform))
+        patch.transform = std.enums.fromInt(config.output_transform.Transform, wanted.transform);
+    // As Classic: a client that switches it chooses Always or Off. No display
+    // has it on yet, and `plan` refuses to.
+    if (wanted.has_adaptive_sync and wanted.adaptive_sync) patch.adaptive_sync = .always;
+    return if (std.meta.eql(patch, none)) null else patch;
+}
+
+fn start(self: *Host, reply: Reply, patches: []const Patch) !void {
     try self.ensureCaptureDisk();
     const disk = self.capture_disk.?;
     const lease = try disk.beginExclusive();
@@ -45,9 +130,12 @@ pub fn submit(self: *Host, caller: Ipc.Caller, patches: []const Patch) !void {
     const owned = try mem.dupe(Patch, patches);
     for (owned) |*patch| patch.output = try mem.dupe(u8, patch.output);
     const path = try config.path.resolvePath(self.env, mem);
-    const caller_owned = try caller.own(mem);
+    const reply_owned: Reply = switch (reply) {
+        .ipc => |caller| .{ .ipc = try caller.own(mem) },
+        .client => reply,
+    };
     const change = try mem.create(Change);
-    change.* = .{ .arena = arena, .lease = lease, .caller = caller_owned, .patches = owned, .path = path };
+    change.* = .{ .arena = arena, .lease = lease, .reply = reply_owned, .patches = owned, .path = path };
     if (!try next(self, change)) finish(self, change, {});
 }
 
@@ -151,8 +239,14 @@ const Task = struct {
         }
         switch (self.phase) {
             .prepare => {
-                const ipc = host.ipc orelse return error.OutputUnavailable;
-                if (host.session_locked or ipc.find(change.caller.client) == null) return error.OutputUnavailable;
+                switch (change.reply) {
+                    .ipc => |caller| {
+                        const ipc = host.ipc orelse return error.OutputUnavailable;
+                        if (host.session_locked or ipc.find(caller.client) == null) return error.OutputUnavailable;
+                    },
+                    // As in Classic, also while locked: kanshi, for a dock.
+                    .client => {},
+                }
                 // A display may have come or gone while the file was staged.
                 const wanted = try planLive(host, change.patches[change.cursor]) orelse return error.OutputChanged;
                 if (!samePatch(wanted, self.patch)) return error.OutputChanged;
@@ -212,9 +306,10 @@ fn restore(self: *Host) void {
 fn finish(self: *Host, change: *Change, result: anyerror!void) void {
     self.capture_disk.?.endExclusive(change.lease);
     if (self.ipc) |ipc| {
-        ipc.reply(change.caller, result);
+        if (change.reply == .ipc) ipc.reply(change.reply.ipc, result);
         ipc.changed();
     }
+    if (change.reply == .client) native.desktop_outputs_changed(self.server, change.reply.client, if (result) |_| true else |_| false);
     change.destroy();
 }
 
@@ -248,4 +343,37 @@ test "native output change plans use the display's own modes and pin both axes" 
     try t.expectError(error.Unsupported, plan(&outputs, first, .{}, .{ .adaptive_sync = .always }));
     try t.expectError(error.EmptyOutputConfig, plan(&outputs, first, .{}, .{}));
     try t.expectError(error.InvalidOutputConfig, plan(&outputs, first, .{}, .{ .scale = 0 }));
+}
+
+test "display tools change what differs, and displays go on before others go off" {
+    const t = std.testing;
+    var outputs: [2]Info = @splat(std.mem.zeroes(Info));
+    var wanted: [2]Wanted = @splat(std.mem.zeroes(Wanted));
+    for (&outputs, &wanted, [_][]const u8{ "eDP-1", "DP-1" }) |*info, *change, name| {
+        @memcpy(info.name[0..name.len], name);
+        change.name = info.name;
+    }
+    outputs[0].enabled = true;
+    outputs[0].width = 1920;
+    outputs[0].height = 1080;
+    outputs[0].refresh_mhz = 60000;
+    outputs[0].scale = 150;
+    var buffer: [3 * max_outputs]Patch = undefined;
+    // Closing the lid with a monitor plugged in.
+    wanted[1].enabled = true;
+    wanted[1].has_mode = true;
+    wanted[1].mode = .{ .width = 2560, .height = 1440, .refresh_mhz = 0 };
+    const swap = try steps(&outputs, &wanted, &buffer);
+    try t.expectEqual(@as(usize, 3), swap.len);
+    try t.expect(swap[0].enabled == true and swap[1].width == 2560 and swap[1].refresh_mhz == null and swap[2].enabled == false);
+    try t.expectEqualStrings("DP-1", swap[1].output);
+    try t.expectEqualStrings("eDP-1", swap[2].output);
+    // As they are now: nothing to do. One left out stays as it is.
+    wanted[0] = .{ .name = outputs[0].name, .enabled = true, .has_mode = true, .mode = .{ .width = 1920, .height = 1080, .refresh_mhz = 60000 }, .has_position = true, .has_scale = true, .scale = 1.25, .has_transform = true, .has_adaptive_sync = true };
+    try t.expectEqual(@as(usize, 0), (try steps(&outputs, wanted[0..1], &buffer)).len);
+    wanted[0].scale = 1.5;
+    const scaled = try steps(&outputs, wanted[0..1], &buffer);
+    try t.expect(scaled.len == 1 and scaled[0].scale == 1.5 and scaled[0].x == null and scaled[0].transform == null);
+    wanted[0].enabled = false;
+    try t.expectError(error.LastOutput, steps(&outputs, wanted[0..1], &buffer));
 }

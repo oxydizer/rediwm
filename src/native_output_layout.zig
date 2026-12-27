@@ -198,5 +198,6 @@ export fn output_layout(server: *Server, requested: [*c]const Mode, count: c_uin
         if (wl.owner(Head, resource)) |head| sendMode(head, resource);
     }
     @import("native_state_note.zig").changed(server);
+    if (@hasDecl(c, "output_manager_changed")) c.output_manager_changed(server);
     return true;
 }

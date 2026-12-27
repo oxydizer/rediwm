@@ -914,7 +914,7 @@ if __name__ == "__main__":
         if subprocess.run(["pkg-config", "--atleast-version=1.33.0", "libinput"]).returncode == 0:
             flags.append("-DREDIWM_LIBINPUT_133")
         subprocess.run(["cc", "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror", *flags,
-                        HERE / "kms_fixture.c", HERE / "input_fixture.c", *([HERE / "hdr_fixture.c"] if args.gpu else []),
+                        HERE / "kms_fixture.c", HERE / "input_fixture.c", HERE / ("hdr_fixture.c" if args.gpu else "edid_fixture.c"),
                         "-o", driver, "-ldl", "-lgbm"], check=True)
         for name in args.binaries:
             binary = Path(name).resolve(strict=True)

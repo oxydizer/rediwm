@@ -82,6 +82,8 @@ void seat_reset_scroll(struct seat *);
 void seat_reset_serials(struct seat *);
 bool seat_take_serial(struct seat *, struct wl_client *, uint32_t serial, enum serial_use);
 bool idle_init(struct seat *);
+bool output_manager_init(struct server *);
+void output_manager_changed(struct server *);
 void idle_activity(struct seat *);
 void idle_sync(struct seat *);
 bool seat_init(struct server *server);
