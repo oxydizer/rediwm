@@ -42,6 +42,11 @@ line = "    keyboard.processKey(event.time_msec, event.keycode, event.state);"
 replace("Keyboard.zig", line,
         '    if (keyboard.synthetic and @import("classic_fixture.zig").rejectFixtureKeyboard(keyboard.device)) return;\n' + line)
 
+# Cancel before repeat, layout, seat and focus teardown can re-enter.
+line = '    const keyboard: *Keyboard = @fieldParentPtr("destroy", listener);'
+replace("keyboard/process.zig", line,
+        line + '\n    if (keyboard.synthetic) @import("../classic_fixture.zig").fixtureKeyboardDestroyed(keyboard.device);')
+
 # Disposable probes only. No GPU wait is introduced in the normal compositor.
 zero = "            std.crypto.secureZero(u32, buf.storage);"
 replace("panel_buffer.zig", zero, zero + '\n            @import("classic_fixture.zig").afterWipe(base, buf.storage);')

@@ -59,18 +59,36 @@ presents before consuming its one-use claim. A synthetic seat sequence
 uses the shared ledger. Only its four-dot view reaches the masked raster.
 The scratch keyboard callback challenges the modal with a fixed marker
 for each edge from the server's synthetic keyboard before entry, after
-entry and after loss. No event contents are translated. Closing a private
-pipe must trigger observer cancellation and wipe both fields before
-detach. Owner exclusion continues through the clean and resource checks.
+entry and after loss. No event contents are translated.
+
+The runner creates a separate inert synthetic keyboard as a lifetime
+token before the empty field. It never types or authorizes input. While the
+mask is visible, destroying another keyboard must leave the modal intact.
+Destroying the token must cancel the observer at the start of Classic's
+keyboard destruction handler, wipe both fields before returning and deny
+replay without dispatching the event loop. The earlier pipe EOF path remains
+available in the disposable binary without REDIWM_PRIVATE_SEAT_LOSS.
+Owner exclusion continues through the clean and resource checks.
 
 Retain all four sets of output IDs and commit sequences, the
 `CLASSIC_MASK_OK shown=2 clean=2 released=2` line,
+`CLASSIC_DEVICE_LOSS_OK unrelated=1 revoked=1 replay=0 drained=true`,
 `CLASSIC_SEAT_OK empty=2 synthetic_rejected=6 revoked=true drained=true`,
 the final
 `CLASSIC_FENCE_OK blocked=true heads=2 rejected=2` line and a zero exit.
 A missing line, missing device or timeout is never a pass.
 
-## Earlier hardware receipt
+## Earlier hardware receipts
+
+Petar ran the private synthetic seat fixture at
+0b105f203e2701ab21c795c9b5fda2287785e8ef on AMD headless GLES.
+Output 1/2 pattern, empty, masked and removed commits were 3/2, 4/3,
+5/4 and 6/5. Both CPU sources were destroyed then wiped on mask upload.
+Masked GLES completion, both exact texture destruction callbacks during
+detach and clean GLES completion passed. The seat, mask and fence markers
+above appeared with exit 0. The runner repeated those lines via grep.
+That run covered pipe disconnect. Device removal is a separate pending gate.
+
 
 Petar reported exit 0 on Renoir renderD128 with the previous disposable
 GLES fixture at 778c7283dbdafe6452266c7ba3ae5fd3d67583fb, based on

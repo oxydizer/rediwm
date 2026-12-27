@@ -14,10 +14,11 @@ env -i PATH="$fixture_path" HOME="$scratch/home" XDG_RUNTIME_DIR="$scratch/run" 
     XDG_CONFIG_HOME="$scratch/config" XDG_DATA_HOME="$scratch/data" \
     XDG_STATE_HOME="$scratch/state" XDG_CACHE_HOME="$scratch/cache" \
     FONTCONFIG_FILE="$fixture_fonts" XDG_DATA_DIRS="$fixture_share" \
-    REDIWM_PRIVATE_FIXTURE=classic-capture WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=2 \
+    REDIWM_PRIVATE_FIXTURE=classic-capture REDIWM_PRIVATE_SEAT_LOSS=1 WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=2 \
     WLR_RENDERER=gles2 WLR_RENDERER_ALLOW_SOFTWARE=1 WLR_RENDER_DRM_DEVICE="$node" \
     REDIWM_SCALE=1 REDIWM_FILES_DEVICES=0 \
     timeout --kill-after=5s 60s "$fixture_bin" 2>&1 | tee "$scratch/log"
 grep -Fx 'CLASSIC_FENCE_OK blocked=true heads=2 rejected=2' "$scratch/log"
 grep -Fx 'CLASSIC_MASK_OK shown=2 clean=2 released=2' "$scratch/log"
 grep -Fx 'CLASSIC_SEAT_OK empty=2 synthetic_rejected=6 revoked=true drained=true' "$scratch/log"
+grep -Fx 'CLASSIC_DEVICE_LOSS_OK unrelated=1 revoked=1 replay=0 drained=true' "$scratch/log"

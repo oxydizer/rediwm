@@ -18,6 +18,25 @@ var negative_device: ?*wlr.InputDevice = null;
 var negative_owner: ?*Owner = null;
 var refused_edges: usize = 0;
 
+// A lifetime token only. This device never sends keys or grants authority.
+var bound_device: ?*wlr.InputDevice = null;
+var unrelated_device: ?*wlr.InputDevice = null;
+var removed_bound = false;
+var removed_unrelated = false;
+
+pub fn fixtureKeyboardDestroyed(device: *wlr.InputDevice) void {
+    if (device == unrelated_device) {
+        unrelated_device = null;
+        removed_unrelated = true;
+    }
+    if (device != bound_device) return;
+    bound_device = null;
+    const owner = negative_owner orelse return fail(@src());
+    owner.observer.cancel();
+    owner.checkWiped() catch return fail(@src());
+    removed_bound = true;
+}
+
 // Only the disposable server’s own synthetic IPC keyboard. No key data.
 pub fn rejectFixtureKeyboard(device: *wlr.InputDevice) bool {
     if (negative_device != device) return false;
@@ -376,6 +395,16 @@ pub fn run(server: *Server) !void {
     defer negative_owner = null;
     negative_device = &keyboard.wlr_kbd.base;
     defer negative_device = null;
+    const seat_loss = server.environ.getPosix("REDIWM_PRIVATE_SEAT_LOSS") != null;
+    var token: ?*Synthetic = null;
+    defer {
+        bound_device = null;
+        if (token) |remaining| remaining.destroy();
+    }
+    if (seat_loss) {
+        token = try Synthetic.create(server, gpa);
+        bound_device = &token.?.wlr_kbd.base;
+    }
     const field = try server.overlay_tree.createSceneTree();
     var initial = server.outputs.iterator(.forward);
     for (&heads) |*h| {
@@ -416,7 +445,21 @@ pub fn run(server: *Server) !void {
         try check(@src(), node.node.visible());
     }
     try phase(server, .masked);
-    try owner.disconnect();
+    if (seat_loss) {
+        const other = try Synthetic.create(server, gpa);
+        unrelated_device = &other.wlr_kbd.base;
+        other.destroy();
+        try check(@src(), removed_unrelated and !removed_bound and owner.modal.phase == .visible and
+            owner.modal.password.len == 4 and owner.source != null and server.prompt_capture.blocked);
+        const original = token.?;
+        token = null;
+        original.destroy();
+        // No dispatch between device removal and checking revocation.
+        try check(@src(), removed_bound and bound_device == null and owner.observer.loss == null and
+            owner.observer.status == .retired and owner.observer.generation != claim.ticket.manager_generation);
+        if (owner.enter(claim)) |_| return error.ReplayAfterRemoval else |err| if (err != error.Revoked) return err;
+        try probe(server);
+    } else try owner.disconnect();
     try owner.checkWiped();
     try rejectPair(keyboard, &owner);
     snapshot("before-detach");
@@ -447,7 +490,11 @@ pub fn run(server: *Server) !void {
     for (&releases) |*release| try check(@src(), release.gone);
     for (&heads) |*h| try owner.cleanPresented(h.id, h.seq.?);
     try owner.drained();
+    negative_owner = null;
+    negative_device = null;
+    try check(@src(), bound_device == null and unrelated_device == null and !failed);
     try check(@src(), refused_edges == 6 and server.prompt_capture.blocked);
+    if (seat_loss) std.debug.print("CLASSIC_DEVICE_LOSS_OK unrelated=1 revoked=1 replay=0 drained=true\n", .{});
     std.debug.print("CLASSIC_SEAT_OK empty=2 synthetic_rejected=6 revoked=true drained=true\n", .{});
     // Only these two verified, already clean tiles may reach the encoder.
     // No live server capability is reopened by the fixture.
