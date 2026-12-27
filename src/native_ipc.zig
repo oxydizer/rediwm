@@ -27,6 +27,7 @@ pub fn query(context: *anyopaque, a: A, request: p.Request) !p.Response {
             .last_reload_error = state.outcome.last_error,
         } } };
     }
+    if (request == .hit_test) return self.hitTest(a, request.hit_test);
     if (request == .get_window_debug) return self.windowDebug(a, request.get_window_debug.id);
     if (request == .get_shell_state) {
         if (self.scene.head_count == 0) return .{ .err = "NoOutput" };
@@ -87,6 +88,138 @@ fn row(self: Desktop, s: *c.struct_surface) ?p.WindowData {
         .y = box.y,
         .width = box.width,
         .height = box.height,
+    };
+}
+
+/// Coordinates use the selected output's logical origin, just like Classic.
+fn hitTest(self: Desktop, a: A, args: @FieldType(p.Request, "hit_test")) !p.Response {
+    const scene = self.scene;
+    if (scene.head_count == 0) return .{ .err = "NoOutput" };
+    const index: c_uint = if (args.output) |name| blk: {
+        for (0..scene.head_count) |i| {
+            if (std.mem.eql(u8, name, headName(scene, @intCast(i)).?)) break :blk @intCast(i);
+        }
+        return .{ .err = try std.fmt.allocPrint(a, "UnknownOutput: {s}", .{name}) };
+    } else blk: {
+        // Classic chooses the output under the current pointer first.
+        if (scene.seat != null and scene.seat.*.inside) {
+            const px = c.wl_fixed_to_double(scene.seat.*.x);
+            const py = c.wl_fixed_to_double(scene.seat.*.y);
+            for (0..scene.head_count) |i| {
+                if (c.rediwm_snap_contains(scene.heads[i].box, px, py)) break :blk @intCast(i);
+            }
+        }
+        break :blk 0;
+    };
+    const head = scene.heads[index].box;
+    // Addition happens before conversion so hostile i32 offsets cannot wrap.
+    const lx: f64 = @floatFromInt(@as(i64, head.x) + args.x);
+    const ly: f64 = @floatFromInt(@as(i64, head.y) + args.y);
+    var result: p.HitTestResult = .{
+        .target_type = "none",
+        .layout_x = lx,
+        .layout_y = ly,
+        .local_x = 0,
+        .local_y = 0,
+        .output = headName(scene, index).?,
+    };
+    if (!c.output_contains(scene, lx, ly)) return .{ .ok = .{ .hit_test = result } };
+    const limit = @as(f64, @floatFromInt(std.math.maxInt(c.wl_fixed_t))) / 256;
+    if (lx < -limit - 1.0 / 256 or ly < -limit - 1.0 / 256 or lx > limit or ly > limit) return error.InvalidCoordinates;
+    if (scene.seat != null and (scene.seat.*.switcher.count != 0 or scene.seat.*.switcher_pointer_grab)) return error.UnsupportedHitTarget;
+
+    var sx: c.wl_fixed_t = 0;
+    var sy: c.wl_fixed_t = 0;
+    // The seat and this query share scene_view_at, including exact applied
+    // stacking, input regions, workspaces and noninteractive overlays.
+    const view: *c.struct_scene_view = c.scene_view_at(scene, c.wl_fixed_from_double(lx), c.wl_fixed_from_double(ly), &sx, &sy) orelse return .{ .ok = .{ .hit_test = result } };
+    const bar = &self.host.bar;
+    if (view.surface) |surface| {
+        const root: *c.struct_surface = surface.root orelse return error.Unavailable;
+        if (root.lock_role or root.lock_head != null) return error.SessionLocked;
+        // Panel input consumes the full desktop during a modal shell menu;
+        // do not report the client below it as an interactive hit. The
+        // focused input-method popup is the same explicit seat exception.
+        if (bar.menuOpen() and bar.menuVisible() and (bar.visible or bar.picker.open or bar.window_menu.xdg) and
+            !(root.ime_role and scene.seat != null and scene.seat.*.text.shell_token != 0)) return error.UnsupportedHitTarget;
+        result.local_x = c.wl_fixed_to_double(sx);
+        result.local_y = c.wl_fixed_to_double(sy);
+        if (root.ime_role) {
+            result.target_type = "input_popup";
+        } else if (root.layer != null) {
+            result.target_type = "layer";
+        } else if (root.x_unmanaged) {
+            result.target_type = "xwayland_unmanaged";
+        } else if (@import("native_surface_role.zig").isWindow(root) and root.map_id != 0) {
+            result.target_type = "window";
+            result.window_id = root.map_id;
+        } else return error.UnsupportedHitTarget;
+    } else {
+        result.local_x = lx - @as(f64, @floatFromInt(view.box.x));
+        result.local_y = ly - @as(f64, @floatFromInt(view.box.y));
+        switch (c.desktop_scene_hit_kind(scene, view)) {
+            c.DESKTOP_HIT_BACKGROUND => {
+                if (bar.menuOpen() and bar.menuVisible() and (bar.visible or bar.picker.open or bar.window_menu.xdg)) return error.UnsupportedHitTarget;
+                result.target_type = "desktop";
+            },
+            c.DESKTOP_HIT_PANEL => {
+                // The scene and retained model must agree, otherwise the
+                // newly arranged control may not be in the applied buffer.
+                if (bar.picker.open or (bar.window_menu.open and bar.window_menu.xdg)) return error.UnsupportedHitTarget;
+                if (!bar.visible or bar.dirty or !appliedBox(view.box, scene.heads[0].box, bar.box)) return error.Busy;
+                result.target_type = "taskbar";
+                const x = result.local_x + @as(f64, @floatFromInt(bar.box.x));
+                const y = result.local_y + @as(f64, @floatFromInt(bar.box.y));
+                result.widget = if (!bar.tray.open() and bar.tray.targetAt(x, y, bar.box) != null)
+                    "app_tray"
+                else
+                    barWidget(@import("taskbar/native_bar_input.zig").targetAt(bar, x, y));
+            },
+            c.DESKTOP_HIT_MENU => {
+                const box = bar.menuBox();
+                // In this base ordinary panels are on the primary head.
+                // Secondary capture/XDG menus have no Classic inspection
+                // counterpart and should not expose stale model geometry.
+                if (bar.dirty or !bar.menuVisible() or !appliedBox(view.box, scene.heads[0].box, box)) return error.Busy;
+                result.target_type = switch (bar.activeMenu()) {
+                    .start => "start_menu",
+                    .calendar => "calendar",
+                    .power_menu => "power_menu",
+                    .volume => "volume_popup",
+                    .battery => "battery_popup",
+                    .network => if (bar.network.mode == .wired) return error.UnsupportedHitTarget else "wifi_popup",
+                    .transfers => "transfers_popup",
+                    .notices => "notification_center",
+                    .none => "toast",
+                    else => return error.UnsupportedHitTarget,
+                };
+                // Child controls need their own painted identity receipts.
+                // Do not guess a widget or notification ID from broad boxes.
+            },
+            else => return error.UnsupportedHitTarget,
+        }
+    }
+    return .{ .ok = .{ .hit_test = result } };
+}
+
+fn appliedBox(view: c.struct_rediwm_snap, head: c.struct_rediwm_snap, box: @import("taskbar/native.zig").Box) bool {
+    return view.x == @as(i64, head.x) + box.x and view.y == @as(i64, head.y) + box.y and
+        view.width == box.width and view.height == box.height;
+}
+
+fn barWidget(id: u64) []const u8 {
+    const Bar = @import("taskbar/native.zig");
+    return switch (id) {
+        0 => "none",
+        Bar.start_id => "start_button",
+        Bar.clock_id => "clock",
+        Bar.battery_id => "battery",
+        Bar.capture_id => "capture_indicator",
+        Bar.capture_folder_id => "capture_folder",
+        Bar.capture_dismiss_id => "capture_dismiss",
+        Bar.wifi_id, Bar.wired_id, Bar.power_id, Bar.volume_id, Bar.notice_id, Bar.transfer_id, Bar.source_id => "tray",
+        Bar.workspace_id => "workspace",
+        else => "chip",
     };
 }
 
@@ -386,6 +519,110 @@ test "native read IPC scene snapshots follow head removal and fractional scale" 
     try t.expect(!matches(host, .{ .window_focused = .{ .id = 10 } }));
     try t.expect((try query(host, a, .windows)).ok.windows.len == 0);
     try t.expect((try query(host, a, .focused_window)).ok.focused_window == null);
+}
+
+test "native read IPC hit picks applied overlapping surfaces and logical output origin" {
+    const t = std.testing;
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const scene = try a.create(c.struct_server);
+    scene.* = std.mem.zeroes(c.struct_server);
+    c.wl_list_init(&scene.stack);
+    scene.head_count = 2;
+    scene.heads[0].box = .{ .width = 800, .height = 600 };
+    @memcpy(scene.heads[0].mode.name[0..1], "A");
+    scene.heads[1].box = .{ .x = -900, .y = -100, .width = 800, .height = 600 };
+    scene.heads[1].mode.scale = 150;
+    @memcpy(scene.heads[1].mode.name[0..1], "B");
+    const host = try a.create(Host);
+    host.* = .{ .io = t.io, .env = .empty, .socket = "fixture", .managed_seat = false, .server = scene };
+    var marker: c.struct_wl_resource = undefined;
+    var buffer: c.struct_rediwm_buffer = .{};
+    const point: p.Request = .{ .hit_test = .{ .x = 110, .y = 110, .output = "B" } };
+    var lower: c.struct_surface = .{ .server = scene, .top = &marker, .map_id = 10, .workspace_id = 1 };
+    var upper: c.struct_surface = .{ .server = scene, .top = &marker, .map_id = 20, .workspace_id = 1 };
+    const box: c.struct_rediwm_snap = .{ .x = -800, .y = 0, .width = 100, .height = 100 };
+    for ([_]*c.struct_surface{ &lower, &upper }) |surface| {
+        surface.root = surface;
+        surface.visual = .{
+            .surface = surface,
+            .buffer = &buffer,
+            .box = box,
+            .outputs = 2,
+            .item = .{ .width = 100, .height = 100 },
+        };
+        c.wl_list_insert(scene.stack.prev, &surface.visual.link);
+    }
+    var hit = (try query(host, a, point)).ok.hit_test;
+    try t.expectEqual(@as(?u64, 20), hit.window_id);
+    try t.expectEqualStrings("window", hit.target_type);
+    try t.expect(hit.layout_x == -790 and hit.layout_y == 10 and hit.local_x == 10 and hit.local_y == 10);
+    try t.expectEqualStrings("B", hit.output.?);
+    var seat: c.struct_seat = .{ .inside = true, .x = c.wl_fixed_from_double(-790), .y = c.wl_fixed_from_double(10) };
+    scene.seat = &seat;
+    try t.expectEqualStrings("B", (try query(host, a, .{ .hit_test = .{ .x = 110, .y = 110 } })).ok.hit_test.output.?);
+    // Exactly on the right edge is outside this half-open client box.
+    try t.expectEqualStrings("none", (try query(host, a, .{ .hit_test = .{ .x = 200, .y = 110, .output = "B" } })).ok.hit_test.target_type);
+
+    // The production scene picker declines noninteractive preview leaves.
+    var overlay: c.struct_scene_view = .{ .outputs = 2, .box = box };
+    c.wl_list_insert(scene.stack.prev, &overlay.link);
+    scene.snap_preview_view = &overlay;
+    try t.expectEqual(@as(?u64, 20), (try query(host, a, point)).ok.hit_test.window_id);
+    // An unknown compositor-owned leaf must not expose the window behind it.
+    scene.snap_preview_view = null;
+    try t.expectError(error.UnsupportedHitTarget, query(host, a, point));
+    c.wl_list_remove(&overlay.link);
+    // A hidden workspace no longer receives input, even if its old leaf
+    // is present in the retained stack.
+    scene.workspace_enabled = true;
+    upper.workspace_id = 2;
+    try t.expectEqual(@as(?u64, 10), (try query(host, a, point)).ok.hit_test.window_id);
+    // The actual per-buffer region predicate declines the upper leaf.
+    upper.workspace_id = 1;
+    var reject_buffer: c.struct_rediwm_buffer = .{
+        .point_accepts_input = struct {
+            fn reject(_: [*c]c.struct_rediwm_buffer, _: [*c]f64, _: [*c]f64) callconv(.c) bool {
+                return false;
+            }
+        }.reject,
+    };
+    upper.visual.buffer = &reject_buffer;
+    try t.expectEqual(@as(?u64, 10), (try query(host, a, point)).ok.hit_test.window_id);
+    // A genuine layer surface is separate from managed windows.
+    upper.visual.buffer = &buffer;
+    upper.top = null;
+    var layer: c.struct_layer = .{};
+    upper.layer = &layer;
+    hit = (try query(host, a, point)).ok.hit_test;
+    try t.expectEqualStrings("layer", hit.target_type);
+    try t.expect(hit.window_id == null);
+    const outside = (try query(host, a, .{ .hit_test = .{ .x = std.math.maxInt(i32), .y = 0, .output = "B" } })).ok.hit_test;
+    try t.expectEqualStrings("none", outside.target_type);
+    try t.expectEqualStrings("UnknownOutput: absent", (try query(host, a, .{ .hit_test = .{ .x = 0, .y = 0, .output = "absent" } })).err);
+    var locker: c.struct_lock = .{};
+    scene.locker = &locker;
+    try t.expectError(error.SessionLocked, query(host, a, point));
+}
+
+test "native read IPC taskbar target uses actual input geometry without hover update" {
+    const t = std.testing;
+    const Bar = @import("taskbar/native.zig");
+    const bar = try t.allocator.create(Bar);
+    defer t.allocator.destroy(bar);
+    bar.* = .{};
+    bar.box = .{ .x = 20, .y = 500, .width = 700, .height = 40 };
+    bar.clock_box = .{ .x = 600, .width = 80, .height = 40 };
+    bar.battery_box = .{ .x = 540, .width = 40, .height = 40 };
+    bar.hover = Bar.battery_id;
+    bar.dirty = false;
+    const targetAt = @import("taskbar/native_bar_input.zig").targetAt;
+    try t.expectEqualStrings("clock", barWidget(targetAt(bar, 630, 520)));
+    try t.expectEqualStrings("battery", barWidget(targetAt(bar, 570, 520)));
+    try t.expectEqualStrings("none", barWidget(targetAt(bar, 630, 499)));
+    try t.expectEqual(Bar.battery_id, bar.hover);
+    try t.expect(!bar.dirty);
 }
 
 pub fn epoch(context: *anyopaque) !u64 {
