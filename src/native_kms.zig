@@ -277,7 +277,7 @@ pub const Kms = struct {
     }
 
     // The card refused something. Fatal, unless it is not ours any more.
-    pub fn refused(self: *Kms) void {
+    pub fn cardRefused(self: *Kms) void {
         if (!self.lost()) self.server.failed = 1;
     }
 
