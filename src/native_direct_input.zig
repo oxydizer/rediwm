@@ -274,11 +274,12 @@ const Input = struct {
     // what it did not, so that no key stays down for the seat or a client.
     fn releaseKeys(self: *Input, device: ?*c.struct_libinput_device) void {
         const time: u32 = @truncate(@import("platform").clock.monotonicNs() / std.time.ns_per_ms);
+        self.seat.start_tap = 0;
         const left = self.held.remove(device);
         // Losing the keyboard is not a choice of the window that was selected.
         if (left.findFirstSet() != null) switcher.dismiss(self.seat);
         var codes = left.iterator(.{});
-        while (codes.next()) |code| self.sendKey(@intCast(code), false, time);
+        while (codes.next()) |code| self.sendKey(@intCast(code), false, time, false);
         if (!self.held.any()) state_note.settled(self.seat.server);
     }
 
@@ -291,17 +292,20 @@ const Input = struct {
             if (physical.keyboard) |*keyboard|
                 keyboard.observe(code, pressed, c.libinput_event_keyboard_get_time_usec(event));
         };
+        // Inspect each device before the aggregate event is collapsed. A
+        // second keyboard holding the same Super invalidates the first tap.
+        const genuine = self.held.tapTransition(device, code, pressed);
         self.held.observe(device, code, pressed);
+        if (!genuine or c.libinput_event_keyboard_get_seat_key_count(event) != @intFromBool(pressed)) self.seat.start_tap = 0;
         // After the release has been delivered with the keymap of its press.
         defer if (!pressed and !self.held.any()) state_note.settled(self.seat.server);
         if (c.libinput_event_keyboard_get_seat_key_count(event) != @intFromBool(pressed)) return;
-        self.sendKey(code, pressed, c.libinput_event_keyboard_get_time(event));
+        self.sendKey(code, pressed, c.libinput_event_keyboard_get_time(event), genuine);
     }
 
-    fn sendKey(self: *Input, code: u32, pressed: bool, time: u32) void {
+    fn sendKey(self: *Input, code: u32, pressed: bool, time: u32, genuine: bool) void {
         const state = self.state orelse return;
-        const handlers = &c.seat_keyboard_events;
-        handlers.key.?(self.seat, null, 0, time, code, @intFromBool(pressed));
+        c.seat_physical_key(self.seat, time, code, @intFromBool(pressed), genuine);
         if (c.xkb_state_update_key(state, code + 8, if (pressed) c.XKB_KEY_DOWN else c.XKB_KEY_UP) == 0) return;
         self.emitModifiers();
     }
@@ -377,6 +381,7 @@ const Input = struct {
             const host = server.desktop_input;
             const sample_x = c.libinput_event_pointer_get_dx(event);
             const sample_y = c.libinput_event_pointer_get_dy(event);
+            if (sample_x != 0 or sample_y != 0) seat.start_tap = 0;
             const multiplier = host.*.pointer_multiplier.?(host.*.context, sample_x, sample_y);
             const dx = sample_x * multiplier;
             const dy = sample_y * multiplier;
@@ -445,6 +450,7 @@ const Input = struct {
             c.LIBINPUT_EVENT_POINTER_SCROLL_FINGER,
             c.LIBINPUT_EVENT_POINTER_SCROLL_CONTINUOUS,
             => self.pointer(c.libinput_event_get_device(event), c.libinput_event_get_pointer_event(event), kind),
+            c.LIBINPUT_EVENT_GESTURE_SWIPE_BEGIN, c.LIBINPUT_EVENT_GESTURE_PINCH_BEGIN, c.LIBINPUT_EVENT_GESTURE_HOLD_BEGIN => self.seat.start_tap = 0,
             c.LIBINPUT_EVENT_TOUCH_DOWN,
             c.LIBINPUT_EVENT_TOUCH_MOTION,
             c.LIBINPUT_EVENT_TOUCH_UP,
@@ -643,6 +649,7 @@ export fn direct_input_stop(handle: ?*c.struct_direct_input) void {
         input.seat.server.*.input_devices = null;
     }
     if (input.events) |events| _ = c.wl_event_source_remove(events);
+    input.seat.start_tap = 0;
     input.keyboards = 0;
     input.pointers = 0;
     input.touches = 0;

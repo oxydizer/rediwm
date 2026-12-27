@@ -162,6 +162,8 @@ struct desktop_host {
   bool (*switcher_paint)(void *context, const struct desktop_window *rows, size_t count,
                          size_t total, size_t selected, int width, int height, uint32_t *pixels);
   bool (*shell_shortcut)(void *context, int action);
+  /* On press: arm only an unbound lone Super. On release: toggle Start. */
+  bool (*super_tap)(void *context, uint32_t code, bool pressed);
   bool (*launch_shortcut)(void *context, uint32_t key, int action);
   bool (*ime_field)(void *context, struct desktop_ime_field *field);
   void (*ime_clear)(void *context, uint64_t token);

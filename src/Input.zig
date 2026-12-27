@@ -175,7 +175,7 @@ cursor_holds: std.EnumSet(input_cursor.Hold) = .{},
 client_cursor: input_cursor.ClientCursor = .{},
 cursor_serial: CursorSerial = .{},
 keyboards: wl.list.Head(Keyboard, .link) = undefined,
-start_key: ?struct { keyboard: *Keyboard, code: u32 } = null,
+start_key: ?@import("input/start_tap.zig").Lease(*Keyboard) = null,
 pointers: wl.list.Head(Pointer, .link) = undefined,
 /// Monotonic live tokens keep Settings selection safe across allocator reuse.
 next_pointer_id: u64 = 1,

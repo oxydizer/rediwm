@@ -88,6 +88,7 @@ fn desktopFocus(seat: *Seat, target: ?*Surface) void {
     const host = hostOf(seat);
     const desktop = host != null and seat.server.*.locker == null and seat.active and target == null;
     if (seat.desktop_focus == desktop) return;
+    seat.start_tap = 0;
     seat.desktop_focus = desktop;
     if (desktop) return desktopModifiers(seat);
     if (host) |shell| {
@@ -99,6 +100,7 @@ fn desktopFocus(seat: *Seat, target: ?*Surface) void {
 pub fn focus(seat: *Seat, target: ?*Surface) void {
     desktopFocus(seat, target);
     if (seat.focus != @as([*c]Surface, target)) {
+        seat.start_tap = 0;
         _ = switcher.cancel(seat);
         const leave = nextSerial(seat);
         const enter = nextSerial(seat);
