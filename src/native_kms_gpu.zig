@@ -52,6 +52,7 @@ const Gpu = struct {
     cursor_width: u32 = 0,
     cursor_height: u32 = 0,
     cursor_diagnostics: bool = false,
+    drag_scene_trace_left: u16 = 0,
     cursor_skip_unchanged: bool = false,
     cursor_updates: u64 = 0,
     cursor_invisible: u64 = 0,
@@ -413,6 +414,50 @@ const Gpu = struct {
         return true;
     }
 
+    // Opt-in, finite geometry-only receipt. No pixels, window titles, buffer
+    // handles or client text; no additional rendering/capture or timer.
+    fn traceDragScene(self: *Gpu, area: c.struct_rediwm_snap, rendered: bool) void {
+        const server = self.server;
+        const seat: *c.struct_seat = server.seat orelse return;
+        const window: *c.struct_surface = seat.grab.target orelse return;
+        if (seat.grab.edges != 0 or seat.grab.restore_mode or server.locker != null or server.capture_suspended) return;
+        self.drag_scene_trace_left -= 1;
+        if (self.drag_scene_trace_left % 4 != 0) return;
+        const root = &window.visual;
+        const head = &server.heads[self.head];
+        const bounds = c.window_bounds(window);
+        const clip = root.item.clip;
+        const image = if (root.buffer != null) root.buffer.*.image else null;
+        std.debug.print("clint-drag-scene head={d} scale={d} map={d} remaining={d} rendered={} bounds={any} leaf={any} outputs={x} visible={x} opacity={d:.3} serial={d} image={d}x{d} damage={any}\n", .{
+            self.head, head.mode.scale, window.map_id, self.drag_scene_trace_left, rendered, bounds, root.box,
+            root.outputs, root.visible_outputs, root.item.content.opacity, root.image_serial,
+            if (image != null) c.pixman_image_get_width(image) else 0,
+            if (image != null) c.pixman_image_get_height(image) else 0, area,
+        });
+        if (clip != null) std.debug.print("clint-drag-scene logical-clip edges={any} radii={any} sector_outer={d:.3}\n", .{
+            clip.*.edges, clip.*.radii, clip.*.sector.radii[1],
+        });
+        const count = server.draws.size / @sizeOf(c.struct_scene_draw);
+        if (count == 0) return;
+        const items: [*]const c.struct_scene_draw = @ptrCast(@alignCast(server.draws.data.?));
+        var matched: usize = 0;
+        for (items[0..count]) |draw| {
+            if (draw.head != self.head) continue;
+            const leaf: *const c.struct_scene_view = draw.view;
+            const surface = leaf.surface orelse continue;
+            if (surface != window and surface.*.root != window) continue;
+            matched += 1;
+            if (matched > 4) continue;
+            var local = draw;
+            local.target.x -= head.pixels.x;
+            local.target.y -= head.pixels.y;
+            std.debug.print("clint-drag-scene draw root={} target={any} source={any} physical_clip={any} intersects_damage={} opacity={d:.3}\n", .{
+                surface == window, draw.target, draw.source, draw.frame_clip, c.draw_intersects(&local, area), leaf.item.content.opacity,
+            });
+        }
+        std.debug.print("clint-drag-scene matched={d}\n", .{matched});
+    }
+
     fn frame(self: *Gpu, slot: c_uint, cursor: ?*const Cursor, area: c.struct_rediwm_snap) u32 {
         return self.frameTarget(&self.targets[slot], cursor, area);
     }
@@ -448,7 +493,9 @@ const Gpu = struct {
                 .source = .{ .width = box.width, .height = box.height, .dest_width = box.width, .dest_height = box.height },
             };
         };
-        return if (c.gpu_render(server, target.image, self.head, area, self.hdr_white)) target.fb else 0;
+        const rendered = c.gpu_render(server, target.image, self.head, area, self.hdr_white);
+        if (self.drag_scene_trace_left != 0) self.traceDragScene(area, rendered);
+        return if (rendered) target.fb else 0;
     }
 };
 
@@ -486,6 +533,8 @@ export fn kms_gpu_create(server: *Server, fd: c_int, path: *const Path, head: c_
         return null;
     };
     gpu.* = .{ .server = server, .fd = fd, .head = head, .crtc = path.crtc, .hdr_white = path.hdr_white };
+    const drag_scene_trace = c.getenv("REDIWM_NATIVE_DRAG_SCENE_TRACE");
+    if (drag_scene_trace != null and c.strcmp(drag_scene_trace, "1") == 0) gpu.drag_scene_trace_left = 256;
     const cursor_diag = c.getenv("REDIWM_NATIVE_CURSOR_DIAGNOSTICS");
     const cursor_skip = c.getenv("REDIWM_NATIVE_CURSOR_SKIP_UNCHANGED");
     gpu.cursor_diagnostics = cursor_diag != null and c.strcmp(cursor_diag, "1") == 0;
