@@ -18,31 +18,8 @@ const view = @import("menu_view_windows.zig");
 const menu_list = @import("menu_list.zig");
 const StartMenu = @import("StartMenu.zig");
 
-/// The application whose windows are shown; it outlives tree rebuilds.
-pub const Drill = struct {
-    /// Matched against the results again on every build.
-    id_buf: [256]u8 = undefined,
-    id_len: usize = 0,
-    selected: usize = 0,
-    /// Windows asked to close but not gone yet; hidden from the list.
-    closing: [16]u64 = @splat(0),
-
-    fn id(self: *const Drill) []const u8 {
-        return self.id_buf[0..self.id_len];
-    }
-
-    fn isClosing(self: *const Drill, window: u64) bool {
-        return std.mem.indexOfScalar(u64, &self.closing, window) != null;
-    }
-
-    fn markClosing(self: *Drill, window: u64) void {
-        for (&self.closing) |*slot| if (slot.* == 0) {
-            slot.* = window;
-            return;
-        };
-        self.closing[0] = window;
-    }
-};
+const drill_model = @import("drill_model.zig");
+pub const Drill = drill_model.Drill;
 
 /// Whether a window counts as one of an app's open windows (the tiles'
 /// status lines use the same rule).
@@ -61,13 +38,12 @@ pub fn open(menu: *StartMenu, index: usize) bool {
     const result = menu.model.results[index];
     const entry = result.app_entry orelse return false;
     var iterator = menu.server.world.toplevels.iterator(.forward);
-    const any = while (iterator.next()) |top| {
-        if (listed(top) and belongs(top, entry.id, entry.startup_wm_class)) break true;
-    } else false;
-    if (!any or result.id.len > 256) return false;
-    var drill: Drill = .{ .id_len = result.id.len };
-    @memcpy(drill.id_buf[0..result.id.len], result.id);
-    menu.drill = drill;
+    const first = while (iterator.next()) |top| {
+        if (listed(top) and belongs(top, entry.id, entry.startup_wm_class)) break top.id;
+    } else return false;
+    // A running application is not a request to launch another copy,
+    // even when its exact desktop identity cannot fit the bounded drill.
+    menu.drill = Drill.init(result.id, first) orelse return true;
     menu.card_selection = null;
     menu.hover_item = null;
     menu.buildTree();
@@ -85,7 +61,7 @@ pub fn close(menu: *StartMenu) void {
 fn resultIndex(menu: *const StartMenu) ?usize {
     const drill = &(menu.drill orelse return null);
     for (menu.model.results, 0..) |result, i| {
-        if (result.app_entry != null and std.mem.eql(u8, result.id, drill.id())) return i;
+        if (result.app_entry != null and std.mem.eql(u8, result.id, drill.desktopId())) return i;
     }
     return null;
 }
@@ -151,14 +127,13 @@ pub fn spec(menu: *StartMenu, a: std.mem.Allocator, callbacks: view.Callbacks) ?
 
     menu.drill_windows = ids.items;
     menu.drill_actions = actions.items;
-    const rows = ids.items.len + actions.items.len;
-    if (drill.selected >= rows) drill.selected = rows - 1;
+    const selected = drill.reconcile(ids.items, actions.items);
     return .{
         .app_index = index,
         .app_name = result.name,
         .windows = windows.items,
         .actions = actions.items,
-        .selected = drill.selected,
+        .selected = selected,
         .preview_columns = if (menu.mode == .launcher) 2 else 1,
         .preview_band = .{ .owner = menu, .paint = @import("menu_preview_band.zig").paint },
         .callbacks = callbacks,
@@ -193,7 +168,10 @@ pub fn find(server: *Server, id: u64) ?*Toplevel {
 
 fn windowAt(menu: *StartMenu, index: usize) ?*Toplevel {
     if (index >= menu.drill_windows.len) return null;
-    return find(menu.server, menu.drill_windows[index]);
+    const top = find(menu.server, menu.drill_windows[index]) orelse return null;
+    const result = resultIndex(menu) orelse return null;
+    const entry = menu.model.results[result].app_entry orelse return null;
+    return if (listed(top) and !menu.drill.?.isClosing(top.id) and belongs(top, entry.id, entry.startup_wm_class)) top else null;
 }
 
 fn rebuild(menu: *StartMenu) void {
@@ -227,7 +205,7 @@ pub fn onToggleFloat(owner: ?*anyopaque, id: usize) void {
     const top = windowAt(menu, id) orelse return;
     if (!canFloat(menu.server, top)) return;
     auto_tiling.execute(menu.server, top, .toggle_floating);
-    if (menu.drill) |*drill| drill.selected = id;
+    if (menu.drill) |*drill| _ = drill.selectIndex(id, menu.drill_windows, menu.drill_actions);
     rebuild(menu);
 }
 
@@ -285,20 +263,17 @@ fn run(menu: *StartMenu, action: view.Action) void {
 /// and Left go back.
 pub fn key(menu: *StartMenu, keysym: @import("xkbcommon").Keysym) bool {
     const xkb = @import("xkbcommon");
-    const drill = &(menu.drill orelse return false);
-    const rows = menu.drill_windows.len + menu.drill_actions.len;
+    const drill = if (menu.drill) |*state| state else return false;
     switch (keysym) {
         xkb.Keysym.Escape, xkb.Keysym.Left => close(menu),
         xkb.Keysym.Up, xkb.Keysym.Down, xkb.Keysym.Page_Up, xkb.Keysym.Page_Down, xkb.Keysym.Home, xkb.Keysym.End => {
-            if (rows == 0) return true;
-            const next: usize = switch (keysym) {
-                xkb.Keysym.Up => drill.selected -| 1,
-                xkb.Keysym.Down => @min(drill.selected + 1, rows - 1),
-                xkb.Keysym.Page_Up, xkb.Keysym.Home => 0,
-                else => rows - 1,
+            const direction: drill_model.Direction = switch (keysym) {
+                xkb.Keysym.Up => .previous,
+                xkb.Keysym.Down => .next,
+                xkb.Keysym.Page_Up, xkb.Keysym.Home => .first,
+                else => .last,
             };
-            if (next == drill.selected) return true;
-            drill.selected = next;
+            if (!drill.navigate(direction, menu.drill_windows, menu.drill_actions)) return true;
             rebuild(menu);
             ensureSelectedVisible(menu);
         },
@@ -309,7 +284,8 @@ pub fn key(menu: *StartMenu, keysym: @import("xkbcommon").Keysym) bool {
 }
 
 fn activate(menu: *StartMenu) void {
-    const selected = (menu.drill orelse return).selected;
+    if (menu.drill_windows.len == 0) return;
+    const selected = (menu.drill orelse return).position(menu.drill_windows, menu.drill_actions);
     if (selected < menu.drill_windows.len) return onFocus(menu, selected);
     const action = selected - menu.drill_windows.len;
     if (action < menu.drill_actions.len) run(menu, menu.drill_actions[action].action);
@@ -317,7 +293,7 @@ fn activate(menu: *StartMenu) void {
 
 fn ensureSelectedVisible(menu: *StartMenu) void {
     const list = menu.resultsScroll() orelse return;
-    const selected = (menu.drill orelse return).selected;
+    const selected = (menu.drill orelse return).position(menu.drill_windows, menu.drill_actions);
     // Header actions are pinned. A selected card can be inside a paired
     // line; the scroll widget needs that line, not the nested card.
     if (selected >= menu.drill_windows.len) return;

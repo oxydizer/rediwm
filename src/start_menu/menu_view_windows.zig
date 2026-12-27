@@ -22,7 +22,7 @@ pub const Window = struct {
     closable: bool = true,
 };
 
-pub const Action = enum { new_window, move_here, toggle_split, close_all };
+pub const Action = @import("drill_model.zig").Action;
 
 pub const ActionRow = struct {
     action: Action,
