@@ -1,5 +1,13 @@
 # Input
 
+* **Shortcut actions**: `config/shortcut_actions.zig` owns the serialized
+  action vocabulary and typed semantic routes for both dispatchers. Admission
+  (including physical keys, lock, grabs, inhibitors and device state),
+  backend support and real service results still belong to each dispatcher.
+  Clint's configured seat-code adapter and its separate hardware/source/profile
+  dispatch must not report success for routes without real implementations.
+  `keybinds.zig` remains the public parser and action-type alias.
+
 * **Lone Super** (start_tap.zig): the shared receipt reducer owns symbolic
   eligibility and the one-shot owner/code lease. Classic and Clint keep
   backend-specific physical-key receipts, focus/lock/grab admission, and

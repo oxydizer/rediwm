@@ -172,31 +172,39 @@ pub fn audioKey(context: ?*anyopaque, code: u32) callconv(.c) bool {
             else => return false,
         };
     };
-    if (action == .input_source_next or action == .input_source_prev) {
-        self.updateSourceAuthorization();
-        return self.sources.cycle(action == .input_source_next);
-    }
-    if (action == .power_profile_cycle) {
-        self.updateNetworkAuthorization();
-        const manager = self.power_profiles orelse return false;
-        if (!self.bar.battery.can_change) return false;
-        if (!manager.isAvailable() or manager.available.count() == 0) {
-            manager.refreshConnection();
+    const route = config.keybinds.routes.resolve(action);
+    switch (route) {
+        .input_source => |cycle| {
+            self.updateSourceAuthorization();
+            return self.sources.cycle(cycle == .next);
+        },
+        .power_profile => {
+            self.updateNetworkAuthorization();
+            const manager = self.power_profiles orelse return false;
+            if (!self.bar.battery.can_change) return false;
+            if (!manager.isAvailable() or manager.available.count() == 0) {
+                manager.refreshConnection();
+                return true;
+            }
+            manager.cycle();
             return true;
-        }
-        manager.cycle();
-        return true;
+        },
+        .hardware => |hardware| switch (hardware) {
+            .brightness => |step| {
+                if (!self.brightnessAllowed()) return false;
+                self.brightness.adjust(self, if (step == .increase) 1 else -1);
+                return true;
+            },
+            .audio => {
+                const mapped = @import("audio/native_service.zig").keyAction(route) orelse return false;
+                if (!self.audio.hardware(mapped)) return false;
+                if (@import("taskbar/native_osd.zig").audioState(&self.audio.snapshot, mapped == .mic_mute)) |feedback|
+                    self.osd.show(feedback, ui.anim.nowMs());
+                return true;
+            },
+        },
+        else => return false,
     }
-    if (action == .brightness_up or action == .brightness_down) {
-        if (!self.brightnessAllowed()) return false;
-        self.brightness.adjust(self, if (action == .brightness_up) 1 else -1);
-        return true;
-    }
-    const hardware = @import("audio/native_service.zig").keyAction(action) orelse return false;
-    if (!self.audio.hardware(hardware)) return false;
-    if (@import("taskbar/native_osd.zig").audioState(&self.audio.snapshot, hardware == .mic_mute)) |feedback|
-        self.osd.show(feedback, ui.anim.nowMs());
-    return true;
 }
 
 pub fn mediaKey(context: ?*anyopaque, code: u32) callconv(.c) bool {

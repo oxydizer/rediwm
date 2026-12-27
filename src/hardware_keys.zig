@@ -1,5 +1,6 @@
 const Server = @import("Server.zig");
-const Action = @import("config").keybinds.Action;
+const routes = @import("config").keybinds.routes;
+const Audio = @import("audio/pipewire.zig").AudioManager;
 const osd = @import("osd.zig");
 
 pub fn audioState(server: *Server, microphone: bool) ?osd.State {
@@ -14,23 +15,16 @@ pub fn audioState(server: *Server, microphone: bool) ?osd.State {
     return null;
 }
 
-pub fn execute(server: *Server, action: Action) void {
+pub fn execute(server: *Server, action: routes.Hardware) void {
     switch (action) {
-        .brightness_up, .brightness_down => server.brightness.adjust(server, if (action == .brightness_up) 1 else -1),
-        .volume_up, .volume_down, .volume_mute, .mic_mute => {
-            const state = audioState(server, action == .mic_mute) orelse return;
+        .brightness => |step| server.brightness.adjust(server, if (step == .increase) 1 else -1),
+        .audio => |audio| {
+            const state = audioState(server, audio == .mic_mute) orelse return;
             const mgr = server.audio.?;
-            switch (action) {
-                .volume_up => mgr.hardwareAction(.volume_up),
-                .volume_down => mgr.hardwareAction(.volume_down),
-                .volume_mute => mgr.hardwareAction(.volume_mute),
-                .mic_mute => mgr.hardwareAction(.mic_mute),
-                else => unreachable,
-            }
+            mgr.hardwareAction(routes.namedEnum(Audio.HardwareAction, audio));
             // Display only the last confirmed snapshot; the audio wake callback
             // updates the visible OSD once the server reports its actual state.
             osd.show(server, state);
         },
-        else => {},
     }
 }

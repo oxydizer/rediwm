@@ -84,12 +84,13 @@ pub fn hardware(self: *Service, action: Audio.HardwareAction) bool {
     return true;
 }
 
-pub fn keyAction(action: @import("config").keybinds.Action) ?Audio.HardwareAction {
-    return switch (action) {
-        .volume_up => .volume_up,
-        .volume_down => .volume_down,
-        .volume_mute => .volume_mute,
-        .mic_mute => .mic_mute,
+pub fn keyAction(route: @import("config").keybinds.routes.Route) ?Audio.HardwareAction {
+    const routes = @import("config").keybinds.routes;
+    return switch (route) {
+        .hardware => |control| switch (control) {
+            .audio => |audio| routes.namedEnum(Audio.HardwareAction, audio),
+            .brightness => null,
+        },
         else => null,
     };
 }
@@ -118,8 +119,8 @@ test "native audio service actions require a confirmed default device" {
     try std.testing.expect(!service.hardware(.volume_down)); // test never touches a real audio server
     service.snapshot.connected = false;
     try std.testing.expect(!service.available(.volume_up));
-    try std.testing.expectEqual(@as(?Audio.HardwareAction, .mic_mute), keyAction(.mic_mute));
-    try std.testing.expectEqual(@as(?Audio.HardwareAction, null), keyAction(.toggle_emoji));
+    try std.testing.expectEqual(@as(?Audio.HardwareAction, .mic_mute), keyAction(@import("config").keybinds.routes.resolve(.mic_mute)));
+    try std.testing.expectEqual(@as(?Audio.HardwareAction, null), keyAction(@import("config").keybinds.routes.resolve(.toggle_emoji)));
 }
 
 test "native audio service disabled simulated managed fixture creates no manager or wake source" {

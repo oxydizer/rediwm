@@ -199,10 +199,12 @@ pub fn launchShortcut(context: ?*anyopaque, code: u32, action: c_int) callconv(.
     const bound = (if (prefs) |cfg| cfg.lookupKeybind(mods, @fromBackingInt(sym)) else @import("native_shortcut.zig").fallbackLaunch(mods, sym)) orelse return false;
     if (@import("native_shortcut.zig").configured(bound, auth_enabled, @import("native_options").recorder) != action) return false;
     const shortcuts = @import("desktop/shortcut_launch.zig");
-    const kind: shortcuts.Kind, const command: []const u8 = switch (bound) {
-        .spawn => |cmd| .{ shortcuts.classify(cmd), cmd },
-        .custom_command => |id| .{ .custom, (prefs orelse return false).shortcut_commands.get(id) orelse return false },
-        .open_system_monitor => .{ .monitor, "rediwm-monitor" },
+    const kind: shortcuts.Kind, const command: []const u8 = switch (config.keybinds.routes.resolve(bound)) {
+        .launch => |launch| switch (launch) {
+            .spawn => |cmd| .{ shortcuts.classify(cmd), cmd },
+            .custom => |id| .{ .custom, (prefs orelse return false).shortcut_commands.get(id) orelse return false },
+            .monitor => .{ .monitor, "rediwm-monitor" },
+        },
         else => return false,
     };
     self.text_paste.cancel();
