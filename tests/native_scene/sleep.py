@@ -49,7 +49,7 @@ def prepare(root, launch, env, driver_env, stack, descriptors, scenario):
     if scenario in ("awake", "dark"):
         # A verified login, whose apps are on the same private bus.
         driver_env.update(REDIWM_SESSION_PRIMARY="1", DBUS_SESSION_BUS_ADDRESS=address)
-    if scenario in ("dark", "record", "stuck"):
+    if scenario in ("dark", "record", "stuck", "lid"):
         with open(env["REDIWM_CONFIG"], "a") as config:
             config.write('[idle]\nblank_after_seconds = 1\n[keybinds]\n"F9" = "lock_screen"\n')
     return FakeLines(mock), reports
@@ -445,3 +445,103 @@ def check_stuck(display, lines, reports):
         assert lines.next() != {"method": "SetLockedHint", "locked": True}
     assert not select.select([reports], [], [], 0)[0] or reports.recv(32) == b""
     print("Native screen off passed: a display that stays on ends the session")
+
+
+def check_lid(display, reports, source, commands, log):
+    """Clint notes the lid. Opening it is activity; nothing else follows."""
+    def send(kind, *values):
+        source.sendall(struct.pack("=iii", ord(kind), *values))
+
+    def noted():
+        return [line.split("info(lid): ")[1] for line in log.read_text().splitlines() if "info(lid): " in line]
+
+    def events(seconds):
+        seen = []
+        while select.select([display.control], [], [], seconds)[0]:
+            action, _ = display.control.recv(128).decode().split()
+            if action == "queued":
+                display.complete()
+            else:
+                seen.append(action)
+        return seen
+
+    LID, OTHER, TABLET, KEYS = range(4)
+    lid = lambda closed, which=LID: send("l", closed, which)
+
+    def wake():
+        send("k", 30, 1)
+        assert events(.3) == ["released", "enabled"]
+
+    # Closed already at the login: not activity, so the display goes off in time.
+    began = time.monotonic()
+    for device, on in ((KEYS, 0), (TABLET, 0), (LID, 1)):
+        send("a", device, on)
+    assert events(1.4) == ["disabled"] and time.monotonic() - began < 3
+    assert noted() == ["was closed already"]
+    # Seen while the display is off, too. A switch that is no lid is not one.
+    lid(1, TABLET)
+    lid(0, TABLET)
+    assert events(.3) == [] and len(noted()) == 1
+    lid(0)
+    assert events(.3) == ["released", "enabled"]
+    assert noted() == ["was closed already", "opened"]
+    # The user closes it: noted at once, and the time goes on.
+    time.sleep(.6)
+    lid(1)
+    assert events(.9)[:1] == ["disabled"] and noted()[2:] == ["closed"]
+    # A key wakes the display, which opens the devices afresh. The lid is as
+    # before, so nothing new is noted.
+    wake()
+    assert events(.2) == [] and len(noted()) == 3, noted()
+    # Found closed, but then opened and closed so fast that both come together:
+    # someone closed it, and only that is noted.
+    send("q", 0, LID)
+    time.sleep(.1)
+    assert noted()[3:] == ["closed"], noted()
+    # Opened while the display is on: the full time from here.
+    time.sleep(.3)
+    lid(0)
+    began = time.monotonic()
+    assert events(1.4) == ["disabled"] and time.monotonic() - began > .9 and noted()[4:] == ["opened"]
+    wake()
+
+    def away(*changes):
+        commands.sendall(b"d")
+        assert commands.recv(32) == b"paused"
+        for change in changes:
+            send(*change)
+        commands.sendall(b"e")
+        assert events(.3) == ["disabled", "released", "enabled"]
+
+    # Closed while another session is in front: found so on the way back. Still
+    # closed the next time, and opened the time after.
+    away(("l", 1, LID))
+    assert noted()[5:] == ["was closed already"]
+    away()
+    assert len(noted()) == 6
+    away(("l", 0, LID))
+    assert noted()[6:] == ["opened"]
+    # The user closes it just as another switch appears.
+    send("r", TABLET, 0)
+    lid(1)
+    send("a", TABLET, 1)
+    time.sleep(.1)
+    assert noted()[7:] == ["closed"]
+    # Of two lids, one closed is enough, and only the last one opens.
+    # With the other one closed, to move this one closes nothing.
+    send("a", OTHER, 1)
+    lid(0)
+    lid(1)
+    lid(0)
+    time.sleep(.1)
+    assert len(noted()) == 8, noted()
+    # A lid switch that goes away opens nothing, and does not wake.
+    assert events(1.4) == ["disabled"]
+    send("r", OTHER, 0)
+    assert events(.3) == [] and noted()[8:] == ["the closed switch is gone"], noted()
+    send("r", LID, 0)
+    assert events(.3) == [] and noted()[9:] == ["no lid any more"], noted()
+    assert not select.select([reports], [], [], 0)[0], "a lock or an end was reported"
+    display.server.terminate()
+    assert display.server.wait(timeout=6) == 0
+    print("Native lid passed: closed at login, opened, closed, after a wake and another session, two lids, and other switches")

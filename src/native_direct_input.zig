@@ -56,6 +56,11 @@ const Input = struct {
     held: HeldKeys = .{},
     // Only verified, live physical keyboards and touchpads appear here.
     physical: std.AutoHashMapUnmanaged(*c.struct_libinput_device, Physical) = .empty,
+    lids: std.AutoHashMapUnmanaged(*c.struct_libinput_device, Lid) = .empty,
+    // Also for the first look at the devices, which may find no lid any more.
+    lid_changed: bool = true,
+    // The switch of a closed lid went away, which opens nothing.
+    lid_lost: bool = false,
     collecting_probe: bool = false,
     probe_ns: u64 = 0,
     probe_count: u64 = 0,
@@ -240,6 +245,12 @@ const Input = struct {
             if (added) {
                 if (!self.addPhysical(physical_device)) return false;
             } else self.removePhysical(physical_device);
+            // Not the switch of a convertible, for example.
+            if (c.libinput_device_switch_has_switch(physical_device, c.LIBINPUT_SWITCH_LID) == 1) {
+                if (added) self.lids.put(alloc, physical_device, .{}) catch return false else if (self.lids.fetchRemove(physical_device)) |gone|
+                    self.lid_lost = self.lid_lost or gone.value.closed;
+                self.lid_changed = true;
+            }
         }
         const delta: i32 = if (added) 1 else -1;
         if (c.libinput_device_has_capability(device, c.LIBINPUT_DEVICE_CAP_KEYBOARD) != 0) {
@@ -435,9 +446,69 @@ const Input = struct {
             c.LIBINPUT_EVENT_TOUCH_FRAME,
             c.LIBINPUT_EVENT_TOUCH_CANCEL,
             => self.touch(c.libinput_event_get_device(event), c.libinput_event_get_touch_event(event), kind),
+            c.LIBINPUT_EVENT_SWITCH_TOGGLE => self.toggle(c.libinput_event_get_device(event), c.libinput_event_get_switch_event(event)),
             else => {},
         }
         return true;
+    }
+
+    /// One lid switch. libinput reports a closed one together with the device,
+    /// and says nothing about an open one.
+    const Lid = struct {
+        closed: bool = false,
+        appeared: bool = true,
+        // Seen to close since the last look, by a switch we knew as open.
+        shut: bool = false,
+    };
+
+    fn toggle(self: *Input, device: ?*c.struct_libinput_device, event: ?*c.struct_libinput_event_switch) void {
+        if (c.libinput_event_switch_get_switch(event) != c.LIBINPUT_SWITCH_LID) return;
+        const lid = self.lids.getPtr(device orelse return) orelse return;
+        const closed = c.libinput_event_switch_get_switch_state(event) == c.LIBINPUT_SWITCH_STATE_ON;
+        lid.shut = closed and (lid.shut or (!lid.closed and !lid.appeared));
+        lid.closed = closed;
+        self.lid_changed = true;
+    }
+
+    /// After every report that came together. Only noted: the login manager
+    /// still decides what a closed lid does. To open it is activity; to close
+    /// it, or to lose its switch, is not.
+    fn settleLid(self: *Input) void {
+        if (!self.lid_changed) return;
+        self.lid_changed = false;
+        const lost = self.lid_lost;
+        self.lid_lost = false;
+        const server: *Server = self.seat.server;
+        const before = server.lid;
+        var now: @TypeOf(before) = if (self.lids.count() == 0) c.LID_UNKNOWN else c.LID_OPEN;
+        // One that was closed before this look keeps the whole closed.
+        var shut = false;
+        var kept = false;
+        var lids = self.lids.valueIterator();
+        while (lids.next()) |lid| {
+            if (lid.closed) {
+                now = c.LID_CLOSED;
+                if (lid.shut) shut = true else kept = true;
+            }
+            lid.appeared = false;
+            lid.shut = false;
+        }
+        const closing = shut and !kept;
+        if (closing) server.lid_closings += 1;
+        // Opened and closed again at once is a closing, too.
+        if (now == before and !closing) return;
+        server.lid = now;
+        const log = std.log.scoped(.lid);
+        switch (now) {
+            c.LID_CLOSED => log.info("{s}", .{if (closing) "closed" else "was closed already"}),
+            c.LID_OPEN => if (lost) {
+                log.info("the closed switch is gone", .{});
+            } else if (before == c.LID_CLOSED) {
+                log.info("opened", .{});
+                c.idle_activity(self.seat);
+            },
+            else => log.info("no lid any more", .{}),
+        }
     }
 
     fn process(self: *Input) bool {
@@ -447,13 +518,14 @@ const Input = struct {
             // While the displays are off, nobody sees what input would do, so
             // it only wakes them. That opens the devices afresh, and with them
             // the modifiers and what is held.
-            const ok = if (self.seat.server.*.displays_dark and kind != c.LIBINPUT_EVENT_DEVICE_ADDED and kind != c.LIBINPUT_EVENT_DEVICE_REMOVED) woken: {
+            const ok = if (self.seat.server.*.displays_dark and kind != c.LIBINPUT_EVENT_DEVICE_ADDED and kind != c.LIBINPUT_EVENT_DEVICE_REMOVED and kind != c.LIBINPUT_EVENT_SWITCH_TOGGLE) woken: {
                 c.idle_activity(self.seat);
                 break :woken true;
             } else self.handle(event);
             c.libinput_event_destroy(event);
             if (!ok) return false;
         }
+        self.settleLid();
         return true;
     }
 
@@ -642,6 +714,7 @@ export fn direct_input_stop(handle: ?*c.struct_direct_input) void {
     input.seat.cursor.local = false;
     input.physical.deinit(alloc);
     input.held.deinit(alloc);
+    input.lids.deinit(alloc);
     c.direct_pointers_finish(&input.pointer_settings);
     c.direct_touches_finish(&input.touch_settings);
     // Closing the context returns its open devices through closeDevice.
