@@ -29,7 +29,7 @@ pub fn mapped(candidate: ?*const Surface) bool {
 }
 
 pub fn sendFrame(resource: Resource) void {
-    if (c.wl_resource_get_version(resource) >= c.WL_POINTER_FRAME_SINCE_VERSION) c.wl_pointer_send_frame(resource);
+    _ = wl.sendPointerFrame(resource);
 }
 
 // The outermost popup of the current grab chain.

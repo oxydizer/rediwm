@@ -10,13 +10,25 @@ const Seat = c.struct_seat;
 const Surface = c.struct_surface;
 const Fixed = c.wl_fixed_t;
 
-fn relativeMotion(data: ?*anyopaque, _: ?*c.struct_zwp_relative_pointer_v1, hi: u32, lo: u32, dx: Fixed, dy: Fixed, raw_x: Fixed, raw_y: Fixed) callconv(.c) void {
+fn relativeMotion(data: ?*anyopaque, parent: ?*c.struct_zwp_relative_pointer_v1, hi: u32, lo: u32, dx: Fixed, dy: Fixed, raw_x: Fixed, raw_y: Fixed) callconv(.c) void {
     const seat: *Seat = @ptrCast(@alignCast(data.?));
     c.idle_activity(seat);
     if (!seat.inside or seat.hover == null or seat.transfer != null or seat.grab.target != null) return;
+    var delivered = false;
     var receivers = wl.Resources.init(&seat.protocols.receivers);
     while (receivers.next()) |resource| {
-        if (wl.owns(resource, seat.hover)) c.zwp_relative_pointer_v1_send_relative_motion(resource, hi, lo, dx, dy, raw_x, raw_y);
+        if (!wl.owns(resource, seat.hover)) continue;
+        c.zwp_relative_pointer_v1_send_relative_motion(resource, hi, lo, dx, dy, raw_x, raw_y);
+        delivered = true;
+    }
+    // A direct locked sample cannot reach seat_motion's absolute frame.
+    // Complete relative delivery for its pointer-focused client only.
+    // Open motion already gets its frame; leave the nested parent path alone.
+    if (delivered and parent == null and seat.protocols.local and c.pointer_holds_focus(seat)) {
+        var pointers = wl.Resources.init(&seat.pointers);
+        while (pointers.next()) |resource| {
+            if (wl.owns(resource, seat.hover)) _ = wl.sendPointerFrame(resource);
+        }
     }
 }
 
