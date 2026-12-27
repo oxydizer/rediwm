@@ -55,9 +55,11 @@ $(out)/node.o: ../node.c $(node_headers) Makefile | $(out)
 .PHONY: all
 all: $(server)
 
-scene_sources := $(band_ui_sources) ../switcher/linear_layout.zig ../snap_model.zig ../native_auto_layout.zig ../auto_layout.zig ../native_workspace.zig ../native_server.zig ../native_relative_trace.zig ../native_state_note.zig ../native_snap_preview.zig ../native_surface.zig ../native_render.zig ../native_render_views.zig ../native_callbacks.zig ../native_shell.zig ../native_shell_raster.zig ../shell_surface_geometry.zig ../native_shell_windows.zig ../native_capture.zig ../native_capture_session.zig ../native_screenshot.zig ../native_core.zig ../native_tree.zig ../native_map_focus.zig ../native_pending_focus.zig ../native_game.zig ../window_map_focus.zig ../native_transaction.zig ../native_subsurface.zig ../native_color.zig ../native_output_layout.zig ../native_output_membership.zig ../native_output_geometry.zig ../native_window.zig ../native_window_rules.zig ../native_popup.zig ../native_layer.zig ../native_security.zig ../native_lock.zig ../native_conversion.zig ../shaders/matrices.glsl ../native_damage.zig ../native_damage_rect.zig ../native_frame.zig ../native_dialog.zig ../native_xdg_foreign.zig ../native_foreign.zig ../native_headless.zig ../native_visibility.zig ../native_protocols.zig ../native_pacing.zig ../native_feedback.zig ../native_pixels.zig ../native_resource.zig ../native_viewport.zig ../native_scale.zig
+# Every standalone Zig root uses the same named desktop_model module;
+# do not import its source files relatively from native roots.
+scene_sources := ../native_model_geometry.zig $(wildcard ../desktop_model/*.zig) $(band_ui_sources) ../switcher/linear_layout.zig ../snap_model.zig ../native_auto_layout.zig ../auto_layout.zig ../native_workspace.zig ../native_server.zig ../native_relative_trace.zig ../native_state_note.zig ../native_snap_preview.zig ../native_surface.zig ../native_render.zig ../native_render_views.zig ../native_callbacks.zig ../native_shell.zig ../native_shell_raster.zig ../shell_surface_geometry.zig ../native_shell_windows.zig ../native_capture.zig ../native_capture_session.zig ../native_screenshot.zig ../native_core.zig ../native_tree.zig ../native_map_focus.zig ../native_pending_focus.zig ../native_game.zig ../window_map_focus.zig ../native_transaction.zig ../native_subsurface.zig ../native_color.zig ../native_output_layout.zig ../native_output_membership.zig ../native_output_geometry.zig ../native_window.zig ../native_window_rules.zig ../native_popup.zig ../native_layer.zig ../native_security.zig ../native_lock.zig ../native_conversion.zig ../shaders/matrices.glsl ../native_damage.zig ../native_damage_rect.zig ../native_frame.zig ../native_dialog.zig ../native_xdg_foreign.zig ../native_foreign.zig ../native_headless.zig ../native_visibility.zig ../native_protocols.zig ../native_pacing.zig ../native_feedback.zig ../native_pixels.zig ../native_resource.zig ../native_viewport.zig ../native_scale.zig
 $(server): $(scene_sources) $(if $(gpu_headers),../native_dmabuf.zig ../native_dmabuf_buffer.zig ../native_timeline.zig ../native_gles.zig ../native_gles_timing.zig ../native_gles_image.zig ../native_gles_retired.zig ../native_upload_probe.zig ../native_gles_read.zig $(wildcard ../native_vulkan*.zig)) $(out)/scene.zig ../xwayland_scale.zig ../output/auto_row.zig ../layer_layout.zig ../platform/mod.zig ../resize.zig ../platform/clock.zig ../platform/wake.zig $(common) Makefile
-	zig build-exe $(ZIG_FLAGS) --dep native_scene --dep platform $(band_ui_dep) -Mroot=../native_headless.zig -Mplatform=../platform/mod.zig -Mnative_scene=$(out)/scene.zig $(band_ui_modules) $(common) -lc $(shell pkg-config --libs $(libs)) -femit-bin=$@
+	zig build-exe $(ZIG_FLAGS) --dep native_scene --dep platform $(band_ui_dep) --dep desktop_model -Mroot=../native_headless.zig -Mplatform=../platform/mod.zig -Mnative_scene=$(out)/scene.zig $(band_ui_modules) $(common) -lc $(shell pkg-config --libs $(libs)) -femit-bin=$@ -Mdesktop_model=../desktop_model/mod.zig
 
 scene_protocols := capture-source capture-copy color-management layer-shell security-context session-lock xdg xdg-dialog xdg-foreign-v1 xdg-foreign-v2 ext-foreign-list fifo commit-timing presentation-protocol viewporter single-pixel-buffer alpha-modifier fractional-scale xdg-output
 scene_headers := $(foreach name,$(scene_protocols),$(out)/$(name)-server.h)
@@ -127,7 +129,7 @@ nested_objects := $(pointer_objects) $(idle_objects) $(out)/primary-selection.o 
 nested: $(out)/rediwm-native-nested
 
 $(out)/rediwm-native-nested: ../native_nested_output.zig ../native_nested_frame.zig ../native_frame_receipt.zig ../native_nested_shm.zig ../native_nested_dma.zig ../native_seat.zig ../native_seat_focus.zig ../native_pointer.zig ../native_pointer_constraints.zig ../native_seat_grab.zig ../native_seat_input.zig ../native_seat_windows.zig ../native_switcher.zig ../native_drag.zig ../native_clipboard.zig ../clipboard_formats.zig ../capture/clipboard_grant.zig ../native_text.zig ../native_seat_protocols.zig ../native_activation.zig ../native_idle.zig ../native_cursor.zig ../native_touch.zig ../native_scroll.zig ../native_serial.zig $(out)/seat.zig ../native_nested.zig ../platform/login_io.zig $(scene_sources) ../xwayland_scale.zig ../output/auto_row.zig ../layer_layout.zig ../platform/mod.zig ../resize.zig ../platform/clock.zig ../platform/wake.zig $(nested_objects) $(common) Makefile
-	zig build-exe $(ZIG_FLAGS) --dep native_scene --dep platform $(band_ui_dep) -Mroot=../native_nested.zig -Mplatform=../platform/mod.zig -Mnative_scene=$(out)/seat.zig $(band_ui_modules) $(nested_objects) $(common) -lc $(shell pkg-config --libs $(libs) wayland-client) -femit-bin=$@
+	zig build-exe $(ZIG_FLAGS) --dep native_scene --dep platform $(band_ui_dep) --dep desktop_model -Mroot=../native_nested.zig -Mplatform=../platform/mod.zig -Mnative_scene=$(out)/seat.zig $(band_ui_modules) $(nested_objects) $(common) -lc $(shell pkg-config --libs $(libs) wayland-client) -femit-bin=$@ -Mdesktop_model=../desktop_model/mod.zig
 
 .PHONY: archive
 archive: $(gpu_headers) $(scene_headers) $(seat_headers) $(out)/librediwm-native.a
@@ -141,7 +143,7 @@ $(out)/scene.zig: $(gpu_headers) $(wildcard *.h) ../surface_transform.h $(scene_
 
 .PHONY: frame-test-object
 frame-test-object: $(out)/scene.zig
-	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../native_frame.zig -Mnative_scene=$< -femit-bin=$(out)/frame-test.o
+	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene --dep desktop_model -Mroot=../native_frame.zig -Mnative_scene=$< -femit-bin=$(out)/frame-test.o -Mdesktop_model=../desktop_model/mod.zig
 
 $(out)/seat.zig: $(gpu_headers) $(wildcard *.h) $(scene_headers) $(seat_headers) ../surface_transform.h $(node_headers) ../surface_layout.h Makefile | $(out)
 	zig translate-c -lc $(scene_flags) $(shell pkg-config --cflags $(libs) wayland-client) -I$(out) bindings.h > $@
@@ -154,7 +156,7 @@ $(out)/direct.zig: $(wildcard *.h) $(scene_headers) $(seat_headers) ../surface_t
 	test -s "$$tmp"; mv -f "$$tmp" "$@"
 
 $(out)/direct-%-test.o: ../native_direct_%.zig ../native_resource.zig ../native_state_note.zig ../libinput_extended.zig $(out)/direct.zig
-	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene -Mroot=$< -Mnative_scene=$(out)/direct.zig -femit-bin=$@
+	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene --dep desktop_model -Mroot=$< -Mnative_scene=$(out)/direct.zig -femit-bin=$@ -Mdesktop_model=../desktop_model/mod.zig
 
 # The fixture replaces libdrm. No device node is opened.
 $(out)/kms.zig: $(out)/direct.zig $(out)/linux-dmabuf-client.h $(out)/linux-dmabuf-server.h $(out)/syncobj-server.h sync.h $(wildcard ../platform/*.h)
@@ -162,35 +164,35 @@ $(out)/kms.zig: $(out)/direct.zig $(out)/linux-dmabuf-client.h $(out)/linux-dmab
 
 .PHONY: test-kms
 test-kms: $(out)/kms.zig
-	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../native_kms_modules.zig -Mnative_scene=$< -femit-bin=$(out)/kms-modules-test.o $(shell pkg-config --libs wayland-server pixman-1)
-	zig test $(ZIG_FLAGS) -lc --dep native_scene --dep kms_refusals -Mroot=../../tests/native_scene/kms_outputs.zig --dep native_scene -Mkms_refusals=../native_kms_refusals.zig -Mnative_scene=$< $(out)/kms-modules-test.o $(shell pkg-config --libs wayland-server pixman-1)
-	zig test $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../native_kms_repair.zig -Mnative_scene=$<
+	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene --dep desktop_model -Mroot=../native_kms_modules.zig -Mnative_scene=$< -femit-bin=$(out)/kms-modules-test.o $(shell pkg-config --libs wayland-server pixman-1) -Mdesktop_model=../desktop_model/mod.zig
+	zig test $(ZIG_FLAGS) -lc --dep native_scene --dep kms_refusals --dep desktop_model -Mroot=../../tests/native_scene/kms_outputs.zig --dep native_scene -Mkms_refusals=../native_kms_refusals.zig -Mnative_scene=$< $(out)/kms-modules-test.o $(shell pkg-config --libs wayland-server pixman-1) -Mdesktop_model=../desktop_model/mod.zig
+	zig test $(ZIG_FLAGS) -lc --dep native_scene --dep desktop_model -Mroot=../native_kms_repair.zig -Mnative_scene=$< -Mdesktop_model=../desktop_model/mod.zig
 
 # The native band is analyzed both as the root and underneath a fixture
 # importing the desktop module. These are compile-only, independent of DRM.
 .PHONY: test-band-module-graph
 test-band-module-graph: $(out)/seat.zig
-	zig test $(ZIG_FLAGS) -fno-emit-bin -lc --dep native_scene $(band_ui_dep) -Mroot=../native_band.zig -Mnative_scene=$< $(band_ui_modules)
-	zig test $(ZIG_FLAGS) -fno-emit-bin -lc --dep desktop $(band_ui_dep) -Mroot=../../tests/native_scene/band_module_graph.zig --dep native_scene $(band_ui_dep) -Mdesktop=../native_band.zig -Mnative_scene=$< $(band_ui_modules)
+	zig test $(ZIG_FLAGS) -fno-emit-bin -lc --dep native_scene $(band_ui_dep) --dep desktop_model -Mroot=../native_band.zig -Mnative_scene=$< $(band_ui_modules) -Mdesktop_model=../desktop_model/mod.zig
+	zig test $(ZIG_FLAGS) -fno-emit-bin -lc --dep desktop $(band_ui_dep) --dep desktop_model -Mroot=../../tests/native_scene/band_module_graph.zig --dep native_scene $(band_ui_dep) --dep desktop_model -Mdesktop=../native_band.zig -Mnative_scene=$< $(band_ui_modules) -Mdesktop_model=../desktop_model/mod.zig
 
 .PHONY: test-transactions
 test-transactions: $(out)/seat.zig $(out)/node.o $(foreach name,$(scene_protocols),$(out)/$(name).o) | test-band-module-graph
-	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene $(band_ui_dep) -Mroot=../native_transactions_test.zig -Mnative_scene=$< $(band_ui_modules) -femit-bin=$(out)/transactions-test.o
-	zig test $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../../tests/native_scene/transactions.zig -Mnative_scene=$< $(out)/transactions-test.o $(filter %.o,$^) $(shell pkg-config --libs wayland-client wayland-server pixman-1)
+	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene $(band_ui_dep) --dep desktop_model -Mroot=../native_transactions_test.zig -Mnative_scene=$< $(band_ui_modules) -femit-bin=$(out)/transactions-test.o -Mdesktop_model=../desktop_model/mod.zig
+	zig test $(ZIG_FLAGS) -lc --dep native_scene --dep desktop_model -Mroot=../../tests/native_scene/transactions.zig -Mnative_scene=$< $(out)/transactions-test.o $(filter %.o,$^) $(shell pkg-config --libs wayland-client wayland-server pixman-1) -Mdesktop_model=../desktop_model/mod.zig
 
 .PHONY: test-shell test-server
 test-shell test-server: test-%: $(out)/seat.zig $(out)/node.o $(out)/xdg.o
-	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene $(if $(filter server,$*),$(band_ui_dep)) -Mroot=../native_$*.zig -Mnative_scene=$< $(if $(filter server,$*),$(band_ui_modules)) -femit-bin=$(out)/$*-test.o
-	zig test $(ZIG_FLAGS) -lc --dep native_scene $(if $(filter shell,$*),--dep battery_decoration) -Mroot=../../tests/native_scene/$*.zig -Mnative_scene=$< $(if $(filter shell,$*),-Mbattery_decoration=../taskbar/native_battery_decoration.zig) $(out)/$*-test.o $(filter %.o,$^) $(shell pkg-config --libs wayland-server pixman-1)
-	$(if $(filter shell,$*),zig test $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../native_shell_raster.zig -Mnative_scene=$< $(out)/node.o $(shell pkg-config --libs wayland-server pixman-1),:)
+	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene $(if $(filter server,$*),$(band_ui_dep)) --dep desktop_model -Mroot=../native_$*.zig -Mnative_scene=$< $(if $(filter server,$*),$(band_ui_modules)) -femit-bin=$(out)/$*-test.o -Mdesktop_model=../desktop_model/mod.zig
+	zig test $(ZIG_FLAGS) -lc --dep native_scene $(if $(filter shell,$*),--dep battery_decoration) --dep desktop_model -Mroot=../../tests/native_scene/$*.zig -Mnative_scene=$< $(if $(filter shell,$*),-Mbattery_decoration=../taskbar/native_battery_decoration.zig) $(out)/$*-test.o $(filter %.o,$^) $(shell pkg-config --libs wayland-server pixman-1) -Mdesktop_model=../desktop_model/mod.zig
+	$(if $(filter shell,$*),zig test $(ZIG_FLAGS) -lc --dep native_scene --dep desktop_model -Mroot=../native_shell_raster.zig -Mnative_scene=$< $(out)/node.o $(shell pkg-config --libs wayland-server pixman-1) -Mdesktop_model=../desktop_model/mod.zig,:)
 
 nested_test_protocols := $(addprefix $(out)/,$(addsuffix .o,xdg viewporter fractional-scale presentation-protocol linux-dmabuf))
 .PHONY: test-nested test-nested-gpu
 test-nested: $(out)/seat.zig
 test-nested-gpu: $(out)/kms.zig
 test-nested test-nested-gpu: $(nested_test_protocols)
-	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../native_nested_output.zig -Mnative_scene=$(filter %.zig,$^) -femit-bin=$(out)/$@.o
-	zig test $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../../tests/native_scene/nested.zig -Mnative_scene=$(filter %.zig,$^) $(out)/$@.o $(filter %.o,$^) $(shell pkg-config --libs wayland-client wayland-server pixman-1)
+	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene --dep desktop_model -Mroot=../native_nested_output.zig -Mnative_scene=$(filter %.zig,$^) -femit-bin=$(out)/$@.o -Mdesktop_model=../desktop_model/mod.zig
+	zig test $(ZIG_FLAGS) -lc --dep native_scene --dep desktop_model -Mroot=../../tests/native_scene/nested.zig -Mnative_scene=$(filter %.zig,$^) $(out)/$@.o $(filter %.o,$^) $(shell pkg-config --libs wayland-client wayland-server pixman-1) -Mdesktop_model=../desktop_model/mod.zig
 
 # Records calls into a fake EGL and GL. The driver libraries are not linked.
 $(out)/gles.zig: $(out)/seat.zig gles.h $(out)/linux-dmabuf-client.h $(out)/linux-dmabuf-server.h $(out)/syncobj-server.h sync.h ../scene_dma_image.h ../scene_program_build.h ../scene_pass_uniform.h ../scene_quad.h $(out)/gles_sources.h
@@ -198,9 +200,9 @@ $(out)/gles.zig: $(out)/seat.zig gles.h $(out)/linux-dmabuf-client.h $(out)/linu
 
 .PHONY: test-gles
 test-gles: $(out)/gles.zig
-	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../native_gles.zig -Mnative_scene=$< -femit-bin=$(out)/gles-test.o
-	zig test $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../../tests/native_scene/gles.zig -Mnative_scene=$< $(out)/gles-test.o $(shell pkg-config --libs wayland-client wayland-server pixman-1)
-	zig test $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../native_overlay_reuse.zig -Mnative_scene=$<
+	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene --dep desktop_model -Mroot=../native_gles.zig -Mnative_scene=$< -femit-bin=$(out)/gles-test.o -Mdesktop_model=../desktop_model/mod.zig
+	zig test $(ZIG_FLAGS) -lc --dep native_scene --dep desktop_model -Mroot=../../tests/native_scene/gles.zig -Mnative_scene=$< $(out)/gles-test.o $(shell pkg-config --libs wayland-client wayland-server pixman-1) -Mdesktop_model=../desktop_model/mod.zig
+	zig test $(ZIG_FLAGS) -lc --dep native_scene --dep desktop_model -Mroot=../native_overlay_reuse.zig -Mnative_scene=$< -Mdesktop_model=../desktop_model/mod.zig
 	zig test $(ZIG_FLAGS) ../native_upload_probe.zig
 
 $(out)/vulkan.zig: $(out)/seat.zig $(out)/linux-dmabuf-client.h $(out)/linux-dmabuf-server.h $(out)/syncobj-server.h sync.h ../vk/dma_layout.h ../vk/pipeline_build.h ../scene_quad.h $(out)/shader_modules.h
@@ -208,15 +210,15 @@ $(out)/vulkan.zig: $(out)/seat.zig $(out)/linux-dmabuf-client.h $(out)/linux-dma
 
 .PHONY: test-vulkan
 test-vulkan: $(out)/vulkan.zig
-	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene --dep platform -Mroot=../native_vulkan.zig -Mnative_scene=$< -Mplatform=../platform/mod.zig -femit-bin=$(out)/vulkan-test.o
-	zig test $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../../tests/native_scene/vulkan.zig -Mnative_scene=$< $(out)/vulkan-test.o $(shell pkg-config --libs wayland-client wayland-server pixman-1)
+	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene --dep platform --dep desktop_model -Mroot=../native_vulkan.zig -Mnative_scene=$< -Mplatform=../platform/mod.zig -femit-bin=$(out)/vulkan-test.o -Mdesktop_model=../desktop_model/mod.zig
+	zig test $(ZIG_FLAGS) -lc --dep native_scene --dep desktop_model -Mroot=../../tests/native_scene/vulkan.zig -Mnative_scene=$< $(out)/vulkan-test.o $(shell pkg-config --libs wayland-client wayland-server pixman-1) -Mdesktop_model=../desktop_model/mod.zig
 
 # A stand-in Xwayland reports what it inherits. No display is opened.
 .PHONY: test-xlaunch
 test-xlaunch: | $(out)
 	$(CC) $(CFLAGS) -std=c11 -Wall -Wextra -Werror ../../tests/native_scene/xlaunch_peer.c -o $(out)/xlaunch-peer
 	zig translate-c -lc $(shell pkg-config --cflags xau) xserver.h > $(out)/xserver.zig
-	REDIWM_NATIVE_XLAUNCH_PEER="$(abspath $(out))/xlaunch-peer" zig test $(ZIG_FLAGS) -lc --dep launch --dep c_xserver -Mroot=../../tests/native_scene/xlaunch.zig --dep c_xserver -Mlaunch=../native_xserver_launch.zig -Mc_xserver=$(out)/xserver.zig $(shell pkg-config --libs xau)
+	REDIWM_NATIVE_XLAUNCH_PEER="$(abspath $(out))/xlaunch-peer" zig test $(ZIG_FLAGS) -lc --dep launch --dep c_xserver --dep desktop_model -Mroot=../../tests/native_scene/xlaunch.zig --dep c_xserver -Mlaunch=../native_xserver_launch.zig -Mc_xserver=$(out)/xserver.zig $(shell pkg-config --libs xau) -Mdesktop_model=../desktop_model/mod.zig
 
 # The fixtures replace the XCB library. No X server is contacted.
 $(out)/x11.zig: $(out)/seat.zig xselection.h $(out)/xwayland-shell-server.h
@@ -224,43 +226,43 @@ $(out)/x11.zig: $(out)/seat.zig xselection.h $(out)/xwayland-shell-server.h
 
 .PHONY: test-xwm
 test-xwm: $(out)/x11.zig $(out)/xwayland-shell.o
-	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../native_xwm.zig -Mnative_scene=$< -femit-bin=$(out)/xwm-test.o
-	zig test $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../../tests/native_scene/xwm.zig -Mnative_scene=$< $(out)/xwm-test.o $(filter %.o,$^) $(shell pkg-config --libs wayland-server)
+	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene --dep desktop_model -Mroot=../native_xwm.zig -Mnative_scene=$< -femit-bin=$(out)/xwm-test.o -Mdesktop_model=../desktop_model/mod.zig
+	zig test $(ZIG_FLAGS) -lc --dep native_scene --dep desktop_model -Mroot=../../tests/native_scene/xwm.zig -Mnative_scene=$< $(out)/xwm-test.o $(filter %.o,$^) $(shell pkg-config --libs wayland-server) -Mdesktop_model=../desktop_model/mod.zig
 	zig test $(ZIG_FLAGS) ../native_xwm_mode.zig
 
 .PHONY: test-xselection
 test-xselection: $(out)/x11.zig
-	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../native_xselection.zig -Mnative_scene=$< -femit-bin=$(out)/xselection-test.o
-	zig test $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../../tests/native_scene/xselection.zig -Mnative_scene=$< $(out)/xselection-test.o $(shell pkg-config --libs wayland-server)
+	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene --dep desktop_model -Mroot=../native_xselection.zig -Mnative_scene=$< -femit-bin=$(out)/xselection-test.o -Mdesktop_model=../desktop_model/mod.zig
+	zig test $(ZIG_FLAGS) -lc --dep native_scene --dep desktop_model -Mroot=../../tests/native_scene/xselection.zig -Mnative_scene=$< $(out)/xselection-test.o $(shell pkg-config --libs wayland-server) -Mdesktop_model=../desktop_model/mod.zig
 
 .PHONY: test-capture
 test-capture: $(out)/seat.zig $(out)/ext-foreign-list.o $(out)/capture-source.o $(out)/capture-copy.o
-	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../native_capture.zig -Mnative_scene=$< -femit-bin=$(out)/capture-test.o
-	zig test $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../../tests/native_scene/capture.zig -Mnative_scene=$< $(out)/capture-test.o $(filter %.o,$^) $(shell pkg-config --libs wayland-server pixman-1)
+	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene --dep desktop_model -Mroot=../native_capture.zig -Mnative_scene=$< -femit-bin=$(out)/capture-test.o -Mdesktop_model=../desktop_model/mod.zig
+	zig test $(ZIG_FLAGS) -lc --dep native_scene --dep desktop_model -Mroot=../../tests/native_scene/capture.zig -Mnative_scene=$< $(out)/capture-test.o $(filter %.o,$^) $(shell pkg-config --libs wayland-server pixman-1) -Mdesktop_model=../desktop_model/mod.zig
 
 # Replays use a dummy keymap descriptor. Isolate stdin and inherited FDs so
 # their recorded traces do not depend on the invoking terminal or test runner.
 .PHONY: test-seat test-pointer
 test-seat: seat_test_root := ../native_seat_test.zig
 test-seat test-pointer: test-%: $(out)/seat.zig $(pointer_objects)
-	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene $(if $(seat_test_root),$(band_ui_dep)) -Mroot=$(or $(seat_test_root),../native_$*.zig) -Mnative_scene=$< $(if $(seat_test_root),$(band_ui_modules)) -femit-bin=$(out)/$*-test.o
-	python3 -c 'import subprocess, sys; sys.exit(subprocess.run(sys.argv[1:], stdin=subprocess.DEVNULL, close_fds=True).returncode)' zig test $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../../tests/native_scene/$*.zig -Mnative_scene=$< $(out)/$*-test.o $(filter %.o,$^) $(shell pkg-config --libs wayland-client wayland-server pixman-1)
+	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene $(if $(seat_test_root),$(band_ui_dep)) --dep desktop_model -Mroot=$(or $(seat_test_root),../native_$*.zig) -Mnative_scene=$< $(if $(seat_test_root),$(band_ui_modules)) -femit-bin=$(out)/$*-test.o -Mdesktop_model=../desktop_model/mod.zig
+	python3 -c 'import subprocess, sys; sys.exit(subprocess.run(sys.argv[1:], stdin=subprocess.DEVNULL, close_fds=True).returncode)' zig test $(ZIG_FLAGS) -lc --dep native_scene --dep desktop_model -Mroot=../../tests/native_scene/$*.zig -Mnative_scene=$< $(out)/$*-test.o $(filter %.o,$^) $(shell pkg-config --libs wayland-client wayland-server pixman-1) -Mdesktop_model=../desktop_model/mod.zig
 
 # Fake syncobj and renderer calls, real descriptors. No device node is opened.
 .PHONY: test-dmabuf
 test-dmabuf: $(out)/kms.zig $(out)/linux-dmabuf.o $(out)/syncobj.o
-	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene --dep platform -Mroot=../native_dmabuf.zig -Mnative_scene=$< -Mplatform=../platform/mod.zig -femit-bin=$(out)/dmabuf-test.o
-	zig test $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../../tests/native_scene/dmabuf.zig -Mnative_scene=$< $(out)/dmabuf-test.o $(filter %.o,$^) $(shell pkg-config --libs wayland-server pixman-1) --test-no-exec -femit-bin=$(out)/dmabuf-test
+	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene --dep platform --dep desktop_model -Mroot=../native_dmabuf.zig -Mnative_scene=$< -Mplatform=../platform/mod.zig -femit-bin=$(out)/dmabuf-test.o -Mdesktop_model=../desktop_model/mod.zig
+	zig test $(ZIG_FLAGS) -lc --dep native_scene --dep desktop_model -Mroot=../../tests/native_scene/dmabuf.zig -Mnative_scene=$< $(out)/dmabuf-test.o $(filter %.o,$^) $(shell pkg-config --libs wayland-server pixman-1) --test-no-exec -femit-bin=$(out)/dmabuf-test -Mdesktop_model=../desktop_model/mod.zig
 	# The format table uses a temporary file in the working directory.
 	cd $(out) && ./dmabuf-test
 
 .PHONY: test-serial test-scroll
 test-serial test-scroll: test-%: $(out)/seat.zig
-	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../native_$*.zig -Mnative_scene=$< -femit-bin=$(out)/$*-test.o
+	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene --dep desktop_model -Mroot=../native_$*.zig -Mnative_scene=$< -femit-bin=$(out)/$*-test.o -Mdesktop_model=../desktop_model/mod.zig
 	$(CC) -UNDEBUG -I. ../../tests/native_scene/$*.c $(out)/$*-test.o $(shell pkg-config --cflags --libs wayland-client wayland-server pixman-1) -o $(out)/$*-test
 	$(out)/$*-test
 
 .PHONY: test-protocols
 test-protocols: $(out)/seat.zig $(out)/tablet.o $(out)/node.o $(foreach name,$(scene_protocols) $(seat_protocols),$(out)/$(name).o)
-	zig build-obj $(ZIG_FLAGS) -lc --dep native_scene $(band_ui_dep) -Mroot=../native_seat_protocols.zig -Mnative_scene=$< $(band_ui_modules) -femit-bin=$(out)/protocols-test.o
-	zig test $(ZIG_FLAGS) -lc --dep native_scene --dep snap_model -Mroot=../../tests/native_scene/protocols.zig -Mnative_scene=$< -Msnap_model=../snap_model.zig $(out)/protocols-test.o $(filter %.o,$^) $(shell pkg-config --libs wayland-client wayland-server pixman-1)
+	zig build-obj $(ZIG_FLAGS) -lc --dep native_scene $(band_ui_dep) --dep desktop_model -Mroot=../native_seat_protocols.zig -Mnative_scene=$< $(band_ui_modules) -femit-bin=$(out)/protocols-test.o -Mdesktop_model=../desktop_model/mod.zig
+	zig test $(ZIG_FLAGS) -lc --dep native_scene --dep snap_model --dep desktop_model -Mroot=../../tests/native_scene/protocols.zig -Mnative_scene=$< -Msnap_model=../snap_model.zig $(out)/protocols-test.o $(filter %.o,$^) $(shell pkg-config --libs wayland-client wayland-server pixman-1) -Mdesktop_model=../desktop_model/mod.zig
