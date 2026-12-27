@@ -58,8 +58,19 @@ struct desktop_output_info {
   int x, y, logical_width, logical_height;
   int width, height, refresh_mhz;
   int physical_width, physical_height;
-  uint32_t mode_count;
+  char make[80], model[16], serial[16]; // empty if the display does not say
+  bool has_preferred;
+  uint32_t mode_count, preferred_mode;
   struct desktop_output_mode modes[DESKTOP_OUTPUT_MODES];
+};
+/* What an outside display tool asks for. What it leaves out stays. */
+struct desktop_output_change {
+  char name[48];
+  bool enabled, has_mode, has_position, has_transform, has_scale, has_adaptive_sync, adaptive_sync;
+  struct desktop_output_mode mode; // any rate if that is zero
+  int x, y;
+  uint32_t transform;
+  double scale;
 };
 enum desktop_outputs_result {
   OUTPUTS_UNCHANGED, OUTPUTS_APPLIED,
@@ -143,6 +154,9 @@ struct desktop_host {
   bool (*touch_output)(void *context, const char *id, char *name, size_t capacity);
   /* Outputs, input devices or workspaces changed. Optional; only a note. */
   void (*state_changed)(void *context);
+  /* False if it can not be. A test only says so. Otherwise the displays are
+   * changed and saved, and desktop_outputs_changed tells how that went. */
+  bool (*change_outputs)(void *context, const struct desktop_output_change *, size_t count, bool testing, uint64_t ticket);
   bool (*step)(void *context, int width, int height, bool wake, int *delay);
   bool (*paint)(void *context, uint32_t *pixels);
   void (*motion)(void *context, double x, double y, bool inside);
@@ -228,6 +242,7 @@ bool desktop_refresh_keyboard(void *server);
 size_t desktop_outputs(void *server, struct desktop_output_info *out, size_t capacity);
 /* Reads monitor_settings and output_scale again and applies them. */
 enum desktop_outputs_result desktop_outputs_apply(void *server);
+void desktop_outputs_changed(void *server, uint64_t ticket, bool success);
 /* Live devices for Settings. Handles are struct libinput_device, borrowed for
  * the call; `token` names the device until it goes. */
 struct desktop_input_device {

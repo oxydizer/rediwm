@@ -17,6 +17,7 @@ var freed: usize = 0;
 export fn repaint(_: *Server) void {
     repaints += 1;
 }
+export fn output_manager_changed(_: *Server) void {}
 export fn desktop_windows_changed(_: *Server) void {
     windows += 1;
 }

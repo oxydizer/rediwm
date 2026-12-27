@@ -322,7 +322,7 @@ export fn seat_init(server: *Server) bool {
     server.allow_popup = allowPopup;
     server.show_window_menu = windows.showMenu;
     server.switcher_valid = switcher.valid;
-    return c.idle_init(seat) and c.activation_init(seat) and c.clipboard_init(seat, server.display) and
+    return c.idle_init(seat) and c.output_manager_init(server) and c.activation_init(seat) and c.clipboard_init(seat, server.display) and
         c.wl_global_create(server.display, &c.wl_seat_interface, seat_version, seat, bind) != null;
 }
 
