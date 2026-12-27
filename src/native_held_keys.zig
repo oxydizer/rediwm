@@ -29,6 +29,20 @@ pub fn For(comptime Device: type) type {
             return alone;
         }
 
+        /// Null means the device/code was never enrolled.
+        pub fn down(self: *const Self, device: Device, code: u32) ?bool {
+            const keys = self.keyboards.get(device) orelse return null;
+            if (code >= Codes.bit_length) return null;
+            return keys.isSet(code);
+        }
+
+        /// Admit a tap candidate only from an enrolled device and a genuine
+        /// transition. A press with another physical key held cannot begin it.
+        pub fn tapTransition(self: *const Self, device: Device, code: u32, pressed: bool) bool {
+            const was_down = self.down(device, code) orelse return false;
+            return was_down != pressed and (!pressed or !self.any());
+        }
+
         pub fn any(self: *const Self) bool {
             var all = self.keyboards.valueIterator();
             while (all.next()) |codes| if (codes.findFirstSet() != null) return true;

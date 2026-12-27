@@ -26,7 +26,7 @@ pub const Reason = enum { none, transport, bad_reply, bad_signal, stale_request,
 const Step = enum {
     hello, owner, owner_watch, owner_before_path, path,
     state_watch, lock_watch, removed_watch, sleep_watch, shutdown_watch, inhibit,
-    id, uid, active, remote, locked_hint, owner_after_state,
+    id, uid, active, remote, locked_hint, seat, owner_after_state,
 };
 const Pending = struct {
     step: Step,
@@ -60,6 +60,23 @@ pub const Observer = struct {
     late_replies: usize = 0,
     // Optional, externally owned, and restricted to the mock service.
     delay: ?*@import("secret_delay.zig").Delay = null,
+
+    // Borrowed until invalidation or explicit detachment. The callback
+    // must only revoke local state, never dispatch or restart this observer.
+    loss: ?Loss = null,
+    pub const Loss = struct {
+        context: *anyopaque,
+        revoke: *const fn (*anyopaque) void,
+    };
+
+    pub fn watchLoss(self: *Observer, ticket: grant.Ticket, loss: Loss) bool {
+        const obs = if (self.observation) |*value| value else return false;
+        if (self.status != .observed or self.loss != null or !obs.stateComplete() or
+            self.generation != ticket.manager_generation or obs.ticket.manager_generation != self.generation or
+            !obs.ticket.challenge.eql(ticket.challenge)) return false;
+        self.loss = loss;
+        return true;
+    }
 
     pub fn init(allocator: std.mem.Allocator, loop: *wl.EventLoop) Observer {
         return .{ .allocator = allocator, .loop = loop };
@@ -150,6 +167,11 @@ pub const Observer = struct {
         }
         if (self.observation) |*obs| obs.retire();
         self.pending = null;
+        // Consume before notification, including on cancel and replacement.
+        if (self.loss) |loss| {
+            self.loss = null;
+            loss.revoke(loss.context);
+        }
     }
 
     fn disconnected(owner: ?*anyopaque) void {
@@ -215,7 +237,7 @@ pub const Observer = struct {
         const path = obs.selectedPath() orelse return error.NoPath;
         const name: []const u8 = switch (step) {
             .id => "Id", .uid => "User", .active => "Active",
-            .remote => "Remote", .locked_hint => "LockedHint",
+            .remote => "Remote", .locked_hint => "LockedHint", .seat => "Seat",
             else => return error.UnexpectedCall,
         };
         var body: wire.Writer = .{ .allocator = self.allocator };
@@ -307,10 +329,10 @@ pub const Observer = struct {
                 if (!obs.resolvePath(obs.ticket, msg)) return error.BadReply;
                 try self.subscribe(.state_watch);
             },
-            .id, .uid, .active, .remote, .locked_hint => {
+            .id, .uid, .active, .remote, .locked_hint, .seat => {
                 const obs = if (self.observation) |*value| value else return error.NoObservation;
                 const field: grant.Field = switch (request.step) {
-                    .id => .id, .uid => .uid, .active => .active, .remote => .remote, .locked_hint => .locked_hint,
+                    .id => .id, .uid => .uid, .active => .active, .remote => .remote, .locked_hint => .locked_hint, .seat => .seat,
                     else => unreachable,
                 };
                 if (!obs.property(obs.ticket, request.path, field, msg)) return error.BadReply;
@@ -319,7 +341,8 @@ pub const Observer = struct {
                     .uid => try self.getProperty(.active),
                     .active => try self.getProperty(.remote),
                     .remote => try self.getProperty(.locked_hint),
-                    .locked_hint => try self.getOwner(.owner_after_state),
+                    .locked_hint => try self.getProperty(.seat),
+                    .seat => try self.getOwner(.owner_after_state),
                     else => unreachable,
                 }
             },

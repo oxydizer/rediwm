@@ -654,6 +654,7 @@ fn canToggleStart(keyboard: *Keyboard) bool {
 
 pub fn handleDestroy(listener: *wl.Listener(*wlr.InputDevice), _: *wlr.InputDevice) void {
     const keyboard: *Keyboard = @fieldParentPtr("destroy", listener);
+    keyboard.server.prompt_capture.removed(keyboard.device);
     if (keyboard.server.input.start_key) |key| {
         if (key.keyboard == keyboard) keyboard.server.input.start_key = null;
     }

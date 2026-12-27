@@ -92,6 +92,7 @@ pub const Lock = struct {
     leave: @import("greeter_leave.zig").State = .{},
 
     pub fn start(server: *Server) void {
+        server.prompt_capture.lose(.lock);
         if (server.locker != null) return;
         _ = create(server, .builtin) catch |err| std.log.err("Cannot lock: {}", .{err});
     }
@@ -99,6 +100,7 @@ pub const Lock = struct {
     /// Locks now. A client lock still needs its PAM account: the built-in
     /// screen is the fallback if the client dies.
     pub fn create(server: *Server, origin: @FieldType(Lock, "origin")) !*Lock {
+        server.prompt_capture.lose(.lock); // Also covers client locks.
         std.debug.assert(server.locker == null);
         const self = try gpa.create(Lock);
         errdefer gpa.destroy(self);

@@ -54,3 +54,57 @@ test "echo without observation does not constitute authority" {
     try std.testing.expect(!gate.accept(challenge, lease, null));
     try std.testing.expect(!gate.current(lease, 4));
 }
+
+test "pending challenge tracks the checked login seat and keyboard lifetime only" {
+    const identity = @import("secret_service/seat_identity_fixture.zig");
+    const Fence = @import("capture/prompt_fence.zig");
+    const t = std.testing;
+    var seat: identity.Seat = .{ .id = 1 };
+    const replacement: identity.Seat = .{ .id = 1 };
+    var device: identity.Device = .{ .seat = &seat };
+    const other: identity.Device = .{ .seat = &seat };
+    const source: identity.Registration = .{ .seat = &seat, .device = &device, .generation = 4 };
+    try t.expect(source.matches(&device, 4));
+    try t.expect(!source.matches(&device, 5) and !source.matches(&other, 4));
+    device.seat = &replacement;
+    try t.expect(!source.matches(&device, 4));
+    device.seat = &seat;
+    device.path = "/sys/devices/virtual/input/input1";
+    try t.expect(!source.matches(&device, 4));
+    device.path = "/sys/devices/platform/fixture/input/input0/event0";
+    seat.active = false;
+    try t.expect(!source.matches(&device, 4));
+    seat.active = true;
+    const Owner = struct {
+        gate: grant.Gate = .{},
+        fn lose(context: *anyopaque, _: Fence.Cause) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.gate.revoke();
+        }
+    };
+    var host: Owner = .{};
+    for ([_]Fence.Cause{ .lock, .deactivate, .device }) |cause| {
+        var fence: Fence = .{};
+        try t.expect(fence.close() and fence.watch(.{ .device = &device, .context = &host, .cancel = Owner.lose }));
+        const challenge = try host.gate.begin(lease, 3, @splat(7));
+        const proof = synthetic.build(challenge, lease, .missing_input) orelse return error.MissingObservation;
+        const obs = &proof.observation;
+        const ticket = obs.ticket;
+        try t.expect(obs.tracks(ticket, lease, 3, 1, seat.name));
+        try t.expect(!obs.tracks(ticket, lease, 3, 1, "seat1"));
+        try t.expect(!obs.tracks(ticket, lease, 3, 2, seat.name));
+        try t.expect(!obs.tracks(ticket, lease, 4, 1, seat.name));
+        var stale = ticket;
+        stale.challenge.nonce[2] ^= 1;
+        try t.expect(!obs.tracks(stale, lease, 3, 1, seat.name));
+        var foreign = lease;
+        foreign.uid += 1;
+        try t.expect(!obs.tracks(ticket, foreign, 3, 1, seat.name));
+        try t.expect(host.gate.expected(challenge) and !obs.input_confirmed);
+        fence.removed(&other);
+        try t.expect(host.gate.expected(challenge));
+        if (cause == .device) fence.removed(&device) else fence.lose(cause);
+        try t.expect(!host.gate.expected(challenge) and !host.gate.current(lease, 3));
+        try t.expect(!host.gate.accept(challenge, lease, synthetic.build(challenge, lease, .none)));
+    }
+}
