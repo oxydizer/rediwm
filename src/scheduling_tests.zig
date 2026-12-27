@@ -186,12 +186,36 @@ test "a minimum priority above RTKit's maximum is not requested from RTKit" {
     try std.testing.expectEqualSlices(Reason, &.{ .rtkit_priority_above_maximum, .direct_realtime_denied }, sequencer.fallbacks());
 }
 
+test "compatibility suppression skips both RR paths and preserves nice fallback" {
+    var fake: Fake = .{ .realtime = {}, .high_priority = {} };
+    var sequencer: Sequencer = .{ .ops = fake.ops(), .guard = true };
+    sequencer.suppressRealtime(.ananicy_realtime_conflict);
+    try std.testing.expectEqual(Action{ .rtkit_high_priority = -5 }, sequencer.rtkitLimits(rtkit_defaults));
+    try std.testing.expectEqual(Action.done, sequencer.rtkitHighPriorityDone(.refused));
+    try std.testing.expectEqual(@as(?i32, -5), fake.nice);
+    try std.testing.expectEqual(@as(?i32, null), fake.realtime_priority);
+    try std.testing.expectEqual(@as(?u64, null), fake.limited_us);
+    try std.testing.expect(!sequencer.realtime_pending);
+
+    var missing: Fake = .{ .realtime = {}, .high_priority = {} };
+    var fallback: Sequencer = .{ .ops = missing.ops(), .guard = true };
+    fallback.suppressRealtime(.realtime_disabled);
+    try std.testing.expectEqual(Action.done, fallback.rtkitUnavailable(.rtkit_unreachable));
+    try std.testing.expectEqual(@as(?i32, -5), missing.nice);
+    try std.testing.expectEqual(@as(?i32, null), missing.realtime_priority);
+    try std.testing.expectEqual(@as(?u64, null), missing.limited_us);
+    try std.testing.expectEqualSlices(Reason, &.{ .realtime_disabled, .rtkit_unreachable }, fallback.fallbacks());
+}
+
 /// A bus on the other end of a socketpair: answers Hello, and RTKit's
 /// property reads and requests as the scenario says.
 const FakeBus = struct {
     fd: std.posix.fd_t,
     rtkit: enum { present, missing, refusing, silent, refusing_then_silent },
     fake: *Fake,
+    ananicy: enum { absent, inactive, active, activating, denied, unknown_state, no_systemd, silent_unit, silent_state } = .absent,
+    unit_queries: usize = 0,
+    state_queries: usize = 0,
     buffer: std.ArrayList(u8) = .empty,
     serial: u32 = 1,
     realtime_request: ?struct { tid: u64, priority: u32 } = null,
@@ -218,6 +242,41 @@ const FakeBus = struct {
         if (std.mem.eql(u8, member, "Hello")) {
             try body.string(":1.7");
             return self.send(request, "org.freedesktop.DBus", null, "s", &body);
+        }
+        if (std.mem.eql(u8, request.headers.destination orelse "", "org.freedesktop.systemd1")) {
+            try std.testing.expectEqual(wire.flag_no_auto_start, request.flags);
+            var args = request.body;
+            if (std.mem.eql(u8, member, "GetUnit")) {
+                self.unit_queries += 1;
+                try std.testing.expectEqualStrings("ananicy-cpp.service", try args.string());
+                switch (self.ananicy) {
+                    .absent => return self.send(request, "org.freedesktop.systemd1", "org.freedesktop.systemd1.NoSuchUnit", "", &body),
+                    .denied => return self.send(request, "org.freedesktop.systemd1", "org.freedesktop.DBus.Error.AccessDenied", "", &body),
+                    .silent_unit => return,
+                    .no_systemd => return self.send(request, "org.freedesktop.DBus", "org.freedesktop.DBus.Error.ServiceUnknown", "", &body),
+                    else => {},
+                }
+                try body.objectPath("/org/freedesktop/systemd1/unit/ananicy_2dcpp_2eservice");
+                return self.send(request, "org.freedesktop.systemd1", null, "o", &body);
+            }
+            try std.testing.expectEqualStrings("Get", member);
+            self.state_queries += 1;
+            try std.testing.expectEqualStrings("org.freedesktop.systemd1.Unit", try args.string());
+            try std.testing.expectEqualStrings("ActiveState", try args.string());
+            if (self.ananicy == .silent_state) return;
+            if (self.ananicy == .unknown_state) {
+                try body.variant("i");
+                try body.int(i32, 0);
+            } else {
+                try body.variant("s");
+                try body.string(switch (self.ananicy) {
+                    .inactive => "inactive",
+                    .active => "active",
+                    .activating => "activating",
+                    else => unreachable,
+                });
+            }
+            return self.send(request, "org.freedesktop.systemd1", null, "v", &body);
         }
         if (self.rtkit == .missing)
             return self.send(request, "org.freedesktop.DBus", "org.freedesktop.DBus.Error.ServiceUnknown", "", &body);
@@ -276,6 +335,10 @@ const Scenario = @FieldType(FakeBus, "rtkit");
 /// `stop_when_requested`, destroys it as soon as RTKit has a request (a
 /// shutdown or restart with the request outstanding).
 fn runElevation(rtkit: Scenario, fake: *Fake, stop_when_requested: bool) !struct { Sequencer, FakeBus, bool } {
+    return runElevationWithAnanicy(rtkit, fake, stop_when_requested, .absent);
+}
+
+fn runElevationWithAnanicy(rtkit: Scenario, fake: *Fake, stop_when_requested: bool, ananicy: @FieldType(FakeBus, "ananicy")) !struct { Sequencer, FakeBus, bool } {
     const display = try wl.Server.create();
     defer display.destroy();
     const loop = display.getEventLoop();
@@ -283,7 +346,7 @@ fn runElevation(rtkit: Scenario, fake: *Fake, stop_when_requested: bool) !struct
     if (std.posix.system.socketpair(std.posix.AF.UNIX, std.posix.SOCK.STREAM | std.posix.SOCK.NONBLOCK | std.posix.SOCK.CLOEXEC, 0, &fds) != 0)
         return error.SocketFailed;
     defer _ = std.posix.system.close(fds[1]);
-    var bus: FakeBus = .{ .fd = fds[1], .rtkit = rtkit, .fake = fake };
+    var bus: FakeBus = .{ .fd = fds[1], .rtkit = rtkit, .fake = fake, .ananicy = ananicy };
     defer bus.buffer.deinit(std.testing.allocator);
     const conn = try dbus.Connection.adoptAuthenticated(std.testing.allocator, loop, fds[0], false);
 
@@ -311,6 +374,51 @@ test "the driver asks RTKit for minimum-priority real time for the compositor th
     try std.testing.expectEqual(@as(u64, 4242), bus.realtime_request.?.tid);
     try std.testing.expectEqual(@as(u32, 1), bus.realtime_request.?.priority);
     try std.testing.expectEqual(@as(?u64, 200_000), fake.limited_us);
+}
+
+test "startup unit query preserves RR for inactive or absent system manager" {
+    for ([_]@FieldType(FakeBus, "ananicy"){ .absent, .inactive, .no_systemd }) |state| {
+        var fake: Fake = .{};
+        const sequencer, const bus, const finished = try runElevationWithAnanicy(.present, &fake, false, state);
+        try std.testing.expect(finished);
+        try std.testing.expectEqual(@as(usize, 1), bus.unit_queries);
+        try std.testing.expectEqual(@as(usize, if (state == .inactive) 1 else 0), bus.state_queries);
+        try std.testing.expect(bus.realtime_request != null);
+        try std.testing.expectEqual(Mechanism.rtkit, sequencer.mechanism);
+    }
+}
+
+test "active or unproven unit never requests RR even when direct RR could succeed" {
+    for ([_]@FieldType(FakeBus, "ananicy"){ .active, .activating, .denied, .unknown_state }) |state| {
+        for ([_]Scenario{ .present, .missing, .refusing }) |rtkit| {
+            var fake: Fake = .{ .realtime = {}, .high_priority = {} };
+            const sequencer, const bus, const finished = try runElevationWithAnanicy(rtkit, &fake, false, state);
+            try std.testing.expect(finished);
+            try std.testing.expectEqual(@as(usize, 1), bus.unit_queries);
+            try std.testing.expectEqual(@as(usize, if (state == .denied) 0 else 1), bus.state_queries);
+            try std.testing.expect(bus.realtime_request == null);
+            try std.testing.expect(fake.realtime_priority == null);
+            try std.testing.expect(fake.limited_us == null);
+            try std.testing.expectEqual(@as(i32, -5), fake.state.nice);
+            try std.testing.expectEqual(sched.Policy.normal, fake.state.policy);
+            try std.testing.expectEqual(if (state == .active or state == .activating) Reason.ananicy_realtime_conflict else Reason.ananicy_status_unknown, sequencer.fallbacks()[0]);
+            try std.testing.expect(!sequencer.realtime_pending);
+        }
+    }
+}
+
+test "bounded startup unit timeouts keep RR disabled and proceed to nice" {
+    for ([_]@FieldType(FakeBus, "ananicy"){ .silent_unit, .silent_state }) |state| {
+        var fake: Fake = .{ .realtime = {}, .high_priority = {} };
+        const sequencer, const bus, const finished = try runElevationWithAnanicy(.present, &fake, false, state);
+        try std.testing.expect(finished);
+        try std.testing.expectEqual(@as(usize, 1), bus.unit_queries);
+        try std.testing.expectEqual(@as(usize, if (state == .silent_unit) 0 else 1), bus.state_queries);
+        try std.testing.expect(bus.realtime_request == null);
+        try std.testing.expect(fake.realtime_priority == null);
+        try std.testing.expectEqual(@as(?i32, -5), bus.high_priority_request);
+        try std.testing.expectEqual(Reason.ananicy_status_unknown, sequencer.fallbacks()[0]);
+    }
 }
 
 test "the driver falls back when the RTKit service is missing" {
