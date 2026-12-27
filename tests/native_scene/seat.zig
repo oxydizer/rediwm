@@ -1850,10 +1850,28 @@ test "native visual switcher freezes MRU, pairs keys and accepts only opener mod
     events.key.?(seat, null, 21, 21, 15, c.WL_KEYBOARD_KEY_STATE_PRESSED);
     events.key.?(seat, null, 22, 22, 15, c.WL_KEYBOARD_KEY_STATE_RELEASED);
     under = 1;
+    seat.x = c.wl_fixed_from_int(switcher_box.x);
+    seat.y = c.wl_fixed_from_int(switcher_box.y);
     c.seat_button(seat, null, 23, 23, 272, c.WL_POINTER_BUTTON_STATE_PRESSED);
     try expect(seat.switcher.count == 0 and seat.switcher_pointer_grab and seat.hover == null and seat.selected == &surfaces[2]);
     c.seat_button(seat, null, 24, 24, 272, c.WL_POINTER_BUTTON_STATE_RELEASED);
     try expect(!seat.switcher_pointer_grab and seat.buttons == 0 and seat.press_serial == 0 and seat.selected == &surfaces[2]);
+
+    // Click the actual painted card, not the client behind it. Both edges
+    // stay shell-owned, including the activation's synchronous repick.
+    for ([_]usize{ 0, 2 }) |target| {
+        shortcut = c.SHORTCUT_NEXT;
+        events.key.?(seat, null, 25, 25, 15, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+        events.key.?(seat, null, 26, 26, 15, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+        try expect(seat.switcher.count == 3);
+        const row = std.mem.indexOfScalar(u64, switcher_rows[0..3], surfaces[target].map_id) orelse return error.MissingPaintedCard;
+        seat.x = c.wl_fixed_from_int(switcher_box.x + 16 + @as(i32, @intCast(row)) * 244 + 20);
+        seat.y = c.wl_fixed_from_int(switcher_box.y + 28 + 20);
+        c.seat_button(seat, null, 23, 23, 272, c.WL_POINTER_BUTTON_STATE_PRESSED);
+        try expect(seat.switcher.count == 0 and seat.switcher_pointer_grab and seat.hover == null and seat.selected == &surfaces[target] and seat.press_serial == 0);
+        c.seat_button(seat, null, 24, 24, 272, c.WL_POINTER_BUTTON_STATE_RELEASED);
+        try expect(!seat.switcher_pointer_grab and seat.buttons == 0 and seat.press_serial == 0 and seat.selected == &surfaces[target]);
+    }
 
     // A remapped member must never inherit another map's captured selection.
     events.key.?(seat, null, 25, 25, 15, c.WL_KEYBOARD_KEY_STATE_PRESSED);

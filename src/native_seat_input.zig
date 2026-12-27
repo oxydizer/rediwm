@@ -134,6 +134,10 @@ pub export fn seat_motion(data: ?*anyopaque, pointer: Pointer, time: u32, wanted
 // Shell-owned presses: a drag, a popup dismissal or a panel.
 fn shellButton(seat: *Seat, code: u32, pressed: bool) bool {
     if (switcher.active(seat) or seat.switcher_pointer_grab) {
+        // Validate a new press before incrementing the held-button count:
+        // the opener lease requires no buttons. A valid card click sets
+        // the release fence itself before any activation/repick.
+        if (pressed and !seat.switcher_pointer_grab) switcher.press(seat, code);
         count(seat, pressed);
         seat.switcher_pointer_grab = seat.buttons != 0;
         switcher.dismiss(seat);
