@@ -69,7 +69,10 @@ pub fn start(self: *Host) !void {
 
 /// Something Settings shows changed. Cheap: nothing without a subscriber.
 pub fn changed(self: *Host) void {
-    if (@import("native_options").test_input and kms and self.ipc != null) @import("native_test_motion.zig").revokeInvalid(self);
+    if (@import("native_options").test_input and kms and self.ipc != null) {
+        @import("native_test_motion.zig").revokeInvalid(self);
+        revokeLaunches(self);
+    }
     if (@import("native_options").test_capture and self.ipc != null and !@import("native_test_screenshot.zig").enabled(self))
         @import("native_test_screenshot.zig").Manager.revoke(self);
     if (self.ipc) |ipc| ipc.changed();
@@ -98,12 +101,15 @@ pub fn stateChanged(context: ?*anyopaque) callconv(.c) void {
         @import("desktop/watcher.zig").Worker.signal(app.worker.wake_main);
 }
 
+fn revokeLaunches(self: *Host) void {
+    if (!@import("native_options").test_input) return;
+    const current: ?u64 = if (@import("native_ipc.zig").launchEpoch(self)) |value| value else |_| null;
+    if (self.app) |*app| self.fixture_launches.cancelStale(app.worker, current) else self.fixture_launches = .{};
+}
+
 pub fn windowWaitChanged(context: ?*anyopaque) callconv(.c) void {
     const self = from(context);
-    if (@import("native_options").test_input) {
-        const current: ?u64 = if (@import("native_ipc.zig").launchEpoch(self)) |value| value else |_| null;
-        if (self.app) |*app| self.fixture_launches.cancelStale(app.worker, current) else self.fixture_launches = .{};
-    }
+    revokeLaunches(self);
     if (self.ipc) |ipc| ipc.windowsChanged();
 }
 
