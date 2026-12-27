@@ -1245,6 +1245,10 @@ msgid "Bluetooth is turned off"
 msgstr ""
 
 #: src/control_center/sections/bluetooth.zig
+msgid "Bluetooth needs BlueZ. Install the bluez package if it is missing, and start bluetooth.service."
+msgstr ""
+
+#: src/control_center/sections/bluetooth.zig
 msgid "Bluetooth service is unavailable"
 msgstr ""
 
@@ -5870,7 +5874,7 @@ msgstr ""
 msgid "Materials"
 msgstr ""
 
-#: src/window_grid.zig
+#: src/taskbar/native_window_menu.zig
 msgid "Maximize"
 msgstr ""
 
@@ -5986,7 +5990,7 @@ msgstr ""
 msgid "Mini map position"
 msgstr ""
 
-#: src/window_grid.zig
+#: src/taskbar/native_window_menu.zig
 msgid "Minimize"
 msgstr ""
 
@@ -9882,6 +9886,10 @@ msgstr ""
 msgid "Store"
 msgstr ""
 
+#: src/taskbar/native_settings.zig
+msgid "Strict disable while typing"
+msgstr ""
+
 #: src/control_center/sections/appearance.zig
 msgid "Strong"
 msgstr ""
@@ -10308,6 +10316,10 @@ msgstr ""
 
 #: src/files/appimage.zig
 msgid "The AppImage has no usable application launcher"
+msgstr ""
+
+#: src/control_center/sections/bluetooth.zig
+msgid "The Bluetooth service is not running"
 msgstr ""
 
 #: src/printing/ladder.zig

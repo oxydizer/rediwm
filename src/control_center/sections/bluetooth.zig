@@ -113,6 +113,15 @@ fn tree(section: *Section, cc: *panel.ControlCenter, a: A) !W {
     var children: std.ArrayList(W) = .empty;
     var heading = panel.pageTitle(i18n.tr("Bluetooth"));
     heading.width = .{ .flex = 1 };
+    // Not an adapter that is off: there is nothing a switch could do.
+    if (maybe_manager) |manager| if (manager.missing) {
+        try children.append(a, heading);
+        try children.append(a, try card(a, &.{
+            text(i18n.tr("The Bluetooth service is not running"), 14, false),
+            panel.description(i18n.tr("Bluetooth needs BlueZ. Install the bluez package if it is missing, and start bluetooth.service.")),
+        }));
+        return group(a, .column, children.items);
+    };
     const controls = try group(a, .row, &.{ heading, toggle(cc, "bluetooth_enabled", 0, enabled, chosen == null or busy) });
     try children.append(a, controls);
     try children.append(a, panel.description(i18n.tr("Connect and manage your Bluetooth devices.")));

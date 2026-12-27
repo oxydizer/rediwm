@@ -53,6 +53,7 @@ makedepends=(
 optdepends=(
   'xorg-xwayland: run X11 applications'
   'xdg-desktop-portal-wlr: screen sharing and portal integration'
+  'bluez: Bluetooth settings (enable bluetooth.service)'
   'brightnessctl: brightness controls'
   'libheif: HEIC and AVIF pictures'
   'noto-fonts-cjk: Chinese, Japanese and Korean text'
