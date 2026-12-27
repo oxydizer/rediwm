@@ -262,6 +262,16 @@ test-serial test-scroll: test-%: $(out)/seat.zig
 	$(CC) -UNDEBUG -I. ../../tests/native_scene/$*.c $(out)/$*-test.o $(shell pkg-config --cflags --libs wayland-client wayland-server pixman-1) -o $(out)/$*-test
 	$(out)/$*-test
 
+
+# Real ordinary/data-control clients on private Wayland socketpairs. No display,
+# browser, desktop clipboard, or renderer is involved.
+.PHONY: test-clipboard-source
+test-clipboard-source: $(out)/seat.zig $(out)/ext-data-control-client.h $(out)/ext-data-control.o $(out)/primary-selection.o $(out)/security-context.o
+	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../native_clipboard.zig -Mnative_scene=$< -femit-bin=$(out)/clipboard-source-test.o
+	zig build-obj $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../native_serial.zig -Mnative_scene=$< -femit-bin=$(out)/clipboard-serial-test.o
+	$(CC) $(CPPFLAGS) $(CFLAGS) -UNDEBUG -std=c11 -Wall -Wextra -Werror -I. -I$(out) ../../tests/native_scene/clipboard_source.c $(out)/clipboard-source-test.o $(out)/clipboard-serial-test.o $(filter %.o,$^) $(shell pkg-config --cflags --libs wayland-client wayland-server pixman-1) -pthread -o $(out)/clipboard-source-test
+	python3 -c 'import subprocess, sys; sys.exit(subprocess.run(sys.argv[1:], stdin=subprocess.DEVNULL, close_fds=True, timeout=15).returncode)' $(out)/clipboard-source-test
+
 .PHONY: test-protocols
 test-protocols: $(out)/seat.zig $(out)/tablet.o $(out)/node.o $(foreach name,$(scene_protocols) $(seat_protocols),$(out)/$(name).o)
 	zig build-obj $(ZIG_FLAGS) -lc --dep native_scene $(band_ui_dep) --dep desktop_model -Mroot=../native_seat_protocols.zig -Mnative_scene=$< $(band_ui_modules) -femit-bin=$(out)/protocols-test.o -Mdesktop_model=../desktop_model/mod.zig
