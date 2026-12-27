@@ -1,4 +1,5 @@
-//! Native Settings portal for the application color-scheme preference.
+//! Native portal backend: the application color-scheme preference, and the
+//! file dialogs that both compositors share (`file_chooser.zig`).
 //! Independent from the notifications UI and never writes a foreign setting.
 const std = @import("std");
 const dbus = @import("dbus");
@@ -6,6 +7,7 @@ const wl = @import("wayland").server.wl;
 const protocol = @import("settings_portal_protocol.zig");
 const watch = @import("platform").watch;
 const config = @import("config");
+const chooser = @import("file_chooser.zig");
 const a = std.heap.c_allocator;
 const log = std.log.scoped(.native_settings_portal);
 
@@ -14,6 +16,8 @@ pub const Service = struct {
     opener: dbus.Opener = .{},
     conn: ?*dbus.Connection = null,
     owned: bool = false,
+    chooser_host: ?chooser.Host = null,
+    file_chooser: ?*chooser.Manager = null,
     scheme: protocol.ColorScheme = .prefer_light,
     disk: ?*Disk = null,
     watcher: ?watch.Watcher = null,
@@ -25,11 +29,12 @@ pub const Service = struct {
 
     /// The caller proves supervised, managed, primary local login before
     /// opening a session bus. In particular REDIWM_FORCE_DBUS is not authority.
-    pub fn start(self: *Service, verified: bool, loop: *wl.EventLoop, io: std.Io, env: std.process.Environ, dark: bool) !void {
+    pub fn start(self: *Service, verified: bool, loop: *wl.EventLoop, io: std.Io, env: std.process.Environ, dark: bool, chooser_host: ?chooser.Host) !void {
         if (!verified) return;
         const address = env.getPosix("DBUS_SESSION_BUS_ADDRESS") orelse return;
         self.scheme = protocol.colorScheme(dark);
         self.env = env;
+        self.chooser_host = chooser_host;
         try self.opener.start(a, loop, address, false, self, opened);
         // A watch failure must not prevent serving the initial preference.
         self.startWatching(loop, io) catch |err|
@@ -42,6 +47,9 @@ pub const Service = struct {
         if (self.disk) |disk| disk.destroy();
         if (self.path) |path| a.free(path);
         self.opener.cancel();
+        // Before the connection: it ends the dialogs that are still open.
+        if (self.conn) |conn| conn.on_disconnect = null;
+        if (self.file_chooser) |manager| manager.destroy();
         if (self.conn) |conn| conn.destroy();
         self.* = .{};
     }
@@ -53,9 +61,15 @@ pub const Service = struct {
             return;
         };
         self.conn = conn;
-        conn.incoming_limit = 64 << 10;
+        // As much as one request of the file dialog may carry.
+        conn.incoming_limit = 1 << 20;
         conn.register(.{ .path = protocol.object_path, .interface = protocol.interface, .member = "Read", .owner = self, .callback = read }) catch return conn.close();
         conn.register(.{ .path = protocol.object_path, .interface = protocol.interface, .member = "ReadAll", .owner = self, .callback = readAll }) catch return conn.close();
+        // The preference is served even if the dialogs cannot be.
+        if (self.chooser_host) |host| self.file_chooser = chooser.Manager.create(host, conn) catch |err| blk: {
+            log.warn("file dialogs unavailable: {t}", .{err});
+            break :blk null;
+        };
         conn.on_disconnect = .{ .owner = self, .callback = disconnected };
         _ = conn.hello(self, hello) catch return conn.close();
     }
@@ -63,11 +77,14 @@ pub const Service = struct {
     fn disconnected(context: ?*anyopaque) void {
         const self: *Service = @ptrCast(@alignCast(context.?));
         self.owned = false;
+        if (self.file_chooser) |manager| manager.connectionLost();
     }
 
     fn hello(context: ?*anyopaque, conn: *dbus.Connection, result: dbus.Connection.Failure!dbus.wire.Message) void {
         const msg = result catch return conn.close();
         if (msg.kind != .method_return) return conn.close();
+        const self: *Service = @ptrCast(@alignCast(context.?));
+        if (self.file_chooser) |manager| manager.start();
         // DO_NOT_QUEUE: never replace another session's backend.
         _ = conn.requestName(protocol.bus_name, 4, context, nameAcquired) catch return conn.close();
     }
@@ -217,7 +234,7 @@ test "native settings portal rejects unverified sessions and deduplicates the sc
     var service: Service = .{};
     defer service.deinit();
     // The false guard must return before opening a real bus or touching I/O.
-    try service.start(false, undefined, undefined, .empty, true);
+    try service.start(false, undefined, undefined, .empty, true, null);
     try std.testing.expect(service.conn == null and service.watcher == null);
     try std.testing.expectEqual(protocol.ColorScheme.prefer_light, service.scheme);
     service.update(true);
@@ -247,15 +264,39 @@ pub fn fixtureMain(init: std.process.Init) u8 {
     const loop = display.getEventLoop();
     var service: Service = .{};
     defer service.deinit();
-    service.start(true, loop, init.io, env, config_value.compositor.dark_mode) catch return 1;
-    var stop = false;
-    const source = loop.addFd(*bool, 0, .{ .readable = true }, fixtureExit, &stop) catch return 1;
+    var fixture: Fixture = .{ .env = env };
+    service.start(true, loop, init.io, env, config_value.compositor.dark_mode, .{
+        .context = &fixture,
+        .io = init.io,
+        .loop = loop,
+        .available = Fixture.available,
+        .environment = Fixture.environment,
+    }) catch return 1;
+    const source = loop.addFd(*Fixture, 0, .{ .readable = true }, Fixture.input, &fixture) catch return 1;
     defer source.remove();
-    while (!stop) loop.dispatch(-1) catch return 1;
+    while (!fixture.stop) loop.dispatch(-1) catch return 1;
     return 0;
 }
 
-fn fixtureExit(_: c_int, _: wl.EventMask, quit: *bool) c_int {
-    quit.* = true;
-    return 0;
-}
+/// Each byte on stdin locks or unlocks; its end stops the fixture.
+const Fixture = struct {
+    env: std.process.Environ,
+    locked: bool = false,
+    stop: bool = false,
+
+    fn available(context: *anyopaque) bool {
+        const self: *Fixture = @ptrCast(@alignCast(context));
+        return !self.locked;
+    }
+
+    fn environment(context: *anyopaque) !std.process.Environ.Map {
+        const self: *Fixture = @ptrCast(@alignCast(context));
+        return self.env.createMap(a);
+    }
+
+    fn input(fd: c_int, _: wl.EventMask, self: *Fixture) c_int {
+        var byte: [1]u8 = undefined;
+        if (std.posix.system.read(fd, &byte, 1) == 1) self.locked = !self.locked else self.stop = true;
+        return 0;
+    }
+};
