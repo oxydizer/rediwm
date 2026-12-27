@@ -316,6 +316,7 @@ export fn seat_init(server: *Server) bool {
     server.reset_input = resetInput;
     server.sync_focus = input.sceneChanged;
     server.show_window = windows.showWindow;
+    server.show_workspace = windows.showWorkspace;
     server.begin_grab = grab.begin;
     server.snap_preview_target = grab.previewTarget;
     server.forget_grab = grab.forget;

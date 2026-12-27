@@ -34,7 +34,7 @@ struct native_output {
   int (*apply_outputs)(struct server *);
 };
 
-/* What outside docks and window switchers follow. */
+/* What docks and bars from outside follow. See native_docks.zig. */
 struct dock_hooks {
   void (*sync)(struct server *);
   void (*output_bound)(struct output_head *, struct wl_resource *);
@@ -119,7 +119,8 @@ struct server {
   void (*sync_focus)(struct seat *);
   // Brings any window up with the keyboard, from its workspace if need be.
   void (*show_window)(struct seat *, struct surface *);
-  const struct dock_hooks *docks; // null until a client asks for windows
+  void (*show_workspace)(struct seat *, uint32_t);
+  const struct dock_hooks *docks; // null until a client asks for windows or workspaces
   bool (*switcher_valid)(struct seat *);
   // Seat-owned IME overlay ordering, absent from headless/nested backends.
   bool (*ime_order)(struct server *);
@@ -381,6 +382,7 @@ bool security_init(struct server *);
 void security_finish(struct server *);
 bool foreign_init(struct server *);
 bool foreign_manager_init(struct server *);
+bool workspace_manager_init(struct server *);
 void foreign_sync(struct server *);
 
 struct desktop_host;

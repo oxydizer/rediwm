@@ -1,12 +1,14 @@
-/* An outside dock: lists the windows through wlr-foreign-toplevel-management
- * and does what stdin says. After each line "sync <n>" everything the
+/* An outside dock and bar: lists the windows through wlr-foreign-toplevel-
+ * management and the workspaces through ext-workspace, and does what stdin says. After each line "sync <n>" everything the
  * compositor had to say is printed. Windows go by their app ID. */
 #include <assert.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <wayland-client.h>
 
+#include "ext-workspace-client-protocol.h"
 #include "wlr-foreign-toplevel-client-protocol.h"
 
 struct window {
@@ -106,6 +108,82 @@ static void finished(void *data, struct zwlr_foreign_toplevel_manager_v1 *source
 }
 static const struct zwlr_foreign_toplevel_manager_v1_listener manager_events = {toplevel, finished};
 
+struct workspace {
+  struct ext_workspace_handle_v1 *handle;
+  char name[64], id[64];
+  struct workspace *next;
+};
+static struct workspace *workspaces;
+static struct ext_workspace_manager_v1 *workspace_manager;
+
+static const char *workspace_name(struct ext_workspace_handle_v1 *handle) {
+  return ((struct workspace *)ext_workspace_handle_v1_get_user_data(handle))->name;
+}
+static void workspace_id(void *data, struct ext_workspace_handle_v1 *handle, const char *text) {
+  (void)handle;
+  struct workspace *workspace = data;
+  snprintf(workspace->id, sizeof(workspace->id), "%s", text);
+  printf("workspace-id %s %s\n", workspace->name, workspace->id);
+}
+static void workspace_called(void *data, struct ext_workspace_handle_v1 *handle, const char *text) {
+  (void)handle;
+  struct workspace *workspace = data;
+  snprintf(workspace->name, sizeof(workspace->name), "%s", text);
+}
+static void coordinates(void *d, struct ext_workspace_handle_v1 *h, struct wl_array *a) { (void)d, (void)h, (void)a; }
+static void workspace_state(void *data, struct ext_workspace_handle_v1 *handle, uint32_t flags) {
+  (void)data;
+  assert(!(flags & ~(uint32_t)EXT_WORKSPACE_HANDLE_V1_STATE_ACTIVE));
+  printf("workspace %s %s\n", workspace_name(handle), flags ? "active" : "idle");
+}
+static void workspace_can(void *data, struct ext_workspace_handle_v1 *handle, uint32_t flags) {
+  (void)data, (void)handle;
+  assert(flags == EXT_WORKSPACE_HANDLE_V1_WORKSPACE_CAPABILITIES_ACTIVATE);
+}
+static void workspace_removed(void *data, struct ext_workspace_handle_v1 *handle) {
+  (void)data;
+  printf("workspace-removed %s\n", workspace_name(handle));
+}
+static const struct ext_workspace_handle_v1_listener workspace_events = {workspace_id, workspace_called, coordinates, workspace_state, workspace_can, workspace_removed};
+
+static void group_can(void *d, struct ext_workspace_group_handle_v1 *g, uint32_t flags) { (void)d, (void)g, assert(!flags); }
+static void group_enter(void *data, struct ext_workspace_group_handle_v1 *group, struct wl_output *output) {
+  (void)data, (void)group;
+  printf("group-enter all %s\n", output_name(output));
+}
+static void group_leave(void *data, struct ext_workspace_group_handle_v1 *group, struct wl_output *output) {
+  (void)data, (void)group;
+  printf("group-leave all %s\n", output_name(output));
+}
+static void group_workspace(void *data, struct ext_workspace_group_handle_v1 *group, struct ext_workspace_handle_v1 *workspace) {
+  (void)data, (void)group;
+  printf("in-group %s\n", workspace_name(workspace));
+}
+static void group_workspace_gone(void *d, struct ext_workspace_group_handle_v1 *g, struct ext_workspace_handle_v1 *w) { (void)d, (void)g, (void)w; }
+static void group_removed(void *d, struct ext_workspace_group_handle_v1 *g) { (void)d, (void)g; }
+static const struct ext_workspace_group_handle_v1_listener group_events = {group_can, group_enter, group_leave, group_workspace, group_workspace_gone, group_removed};
+
+static void new_group(void *data, struct ext_workspace_manager_v1 *source, struct ext_workspace_group_handle_v1 *group) {
+  (void)data, (void)source;
+  ext_workspace_group_handle_v1_add_listener(group, &group_events, NULL);
+}
+static void new_workspace(void *data, struct ext_workspace_manager_v1 *source, struct ext_workspace_handle_v1 *handle) {
+  (void)data, (void)source;
+  struct workspace *workspace = calloc(1, sizeof(*workspace));
+  assert(workspace);
+  workspace->handle = handle;
+  workspace->next = workspaces;
+  workspaces = workspace;
+  ext_workspace_handle_v1_add_listener(handle, &workspace_events, workspace);
+}
+static void workspaces_done(void *d, struct ext_workspace_manager_v1 *m) { (void)d, (void)m; puts("workspaces-done"); }
+static void workspaces_finished(void *data, struct ext_workspace_manager_v1 *source) {
+  (void)data;
+  puts("workspaces-finished");
+  ext_workspace_manager_v1_destroy(source);
+}
+static const struct ext_workspace_manager_v1_listener workspaces_events = {new_group, new_workspace, workspaces_done, workspaces_finished};
+
 static void geometry(void *d, struct wl_output *o, int32_t x, int32_t y, int32_t w, int32_t h, int32_t s, const char *a, const char *b, int32_t t) {
   (void)d, (void)o, (void)x, (void)y, (void)w, (void)h, (void)s, (void)a, (void)b, (void)t;
 }
@@ -120,6 +198,7 @@ static void output_called(void *data, struct wl_output *proxy, const char *text)
 static void description(void *d, struct wl_output *o, const char *t) { (void)d, (void)o, (void)t; }
 static const struct wl_output_listener output_events = {geometry, mode, output_done, scale, output_called, description};
 
+static uint32_t late_workspaces;
 static uint32_t late_manager; /* bound after the outputs, for their names */
 static void global(void *data, struct wl_registry *registry, uint32_t id, const char *interface, uint32_t version) {
   (void)data;
@@ -135,11 +214,18 @@ static void global(void *data, struct wl_registry *registry, uint32_t id, const 
   } else if (!strcmp(interface, zwlr_foreign_toplevel_manager_v1_interface.name)) {
     assert(version == 3);
     late_manager = id;
+  } else if (!strcmp(interface, ext_workspace_manager_v1_interface.name)) {
+    late_workspaces = id;
   }
 }
 static void global_remove(void *data, struct wl_registry *registry, uint32_t id) { (void)data, (void)registry, (void)id; }
 static const struct wl_registry_listener registry_events = {global, global_remove};
 
+static void show_workspace(const char *name, bool commit) {
+  for (struct workspace *workspace = workspaces; workspace; workspace = workspace->next)
+    if (!strcmp(workspace->name, name)) ext_workspace_handle_v1_activate(workspace->handle);
+  if (commit) ext_workspace_manager_v1_commit(workspace_manager);
+}
 static void command(const char *verb, const char *app, const char *extra) {
   struct zwlr_foreign_toplevel_handle_v1 *handle = NULL;
   for (struct window *window = windows; window; window = window->next)
@@ -176,6 +262,10 @@ int main(void) {
   }
   manager = wl_registry_bind(registry, late_manager, &zwlr_foreign_toplevel_manager_v1_interface, 3);
   zwlr_foreign_toplevel_manager_v1_add_listener(manager, &manager_events, NULL);
+  if (late_workspaces) {
+    workspace_manager = wl_registry_bind(registry, late_workspaces, &ext_workspace_manager_v1_interface, 1);
+    ext_workspace_manager_v1_add_listener(workspace_manager, &workspaces_events, NULL);
+  }
   char line[256];
   for (int count = 0;; count++) {
     if (wl_display_roundtrip(display) < 0) return 1;
@@ -184,6 +274,9 @@ int main(void) {
     char verb[32] = "", app[128] = "", extra[64] = "";
     sscanf(line, "%31s %127s %63s", verb, app, extra);
     if (!strcmp(verb, "stop")) zwlr_foreign_toplevel_manager_v1_stop(manager);
+    else if (!strcmp(verb, "workspace")) show_workspace(app, true);
+    else if (!strcmp(verb, "workspace-uncommitted")) show_workspace(app, false);
+    else if (!strcmp(verb, "stop-workspaces")) ext_workspace_manager_v1_stop(workspace_manager);
     else if (*verb && strcmp(verb, "sync")) command(verb, app, extra);
   }
 }

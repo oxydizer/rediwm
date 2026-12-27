@@ -49,6 +49,24 @@ pub fn Iterator(comptime T: type, comptime field: []const u8) type {
 pub const Surfaces = Iterator(c.struct_surface, "link");
 pub const Resources = Iterator(c.struct_wl_resource, "link");
 
+/// A client's bindings of one display: it may have several, or none.
+pub const Outputs = struct {
+    bindings: Resources,
+    client: Client,
+    head: *const c.struct_output_head,
+
+    pub fn init(server: *c.struct_server, client: Client, head: *const c.struct_output_head) Outputs {
+        return .{ .bindings = .init(&server.output_bindings), .client = client, .head = head };
+    }
+
+    pub fn next(self: *Outputs) Resource {
+        while (self.bindings.next()) |resource| {
+            if (owner(c.struct_output_head, resource) == @as(?*c.struct_output_head, @constCast(self.head)) and c.wl_resource_get_client(resource) == self.client) return resource;
+        }
+        return null;
+    }
+};
+
 // Whether this input object belongs to the client behind a mapped surface.
 pub fn owns(device: Resource, candidate: ?*const c.struct_surface) bool {
     const target = candidate orelse return false;

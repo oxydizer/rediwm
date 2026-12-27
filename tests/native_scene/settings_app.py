@@ -766,12 +766,15 @@ class Dock:
 
     def __init__(self, launch, env, directory):
         directory.mkdir()
-        protocol = ROOT / "protocol/wlr-foreign-toplevel-management-unstable-v1.xml"
-        for mode, name in (("client-header", "wlr-foreign-toplevel-client-protocol.h"), ("private-code", "wlr-foreign.c")):
-            subprocess.run(["wayland-scanner", mode, protocol, directory / name], check=True)
+        shared = subprocess.check_output(["pkg-config", "--variable=pkgdatadir", "wayland-protocols"], text=True).strip()
+        for protocol, name in ((ROOT / "protocol/wlr-foreign-toplevel-management-unstable-v1.xml", "wlr-foreign-toplevel"),
+                               (Path(shared) / "staging/ext-workspace/ext-workspace-v1.xml", "ext-workspace")):
+            subprocess.run(["wayland-scanner", "client-header", protocol, directory / f"{name}-client-protocol.h"], check=True)
+            subprocess.run(["wayland-scanner", "private-code", protocol, directory / f"{name}.c"], check=True)
         subprocess.run(["cc", "-Wall", "-Wextra", "-Werror", f"-I{directory}", ROOT / "tests/dock_client.c",
-                        directory / "wlr-foreign.c", "-lwayland-client", "-o", directory / "dock"], check=True)
+                        directory / "wlr-foreign-toplevel.c", directory / "ext-workspace.c", "-lwayland-client", "-o", directory / "dock"], check=True)
         self.states, self.outputs, self.parents, self.events = {}, {}, {}, []
+        self.workspaces, self.group = {}, set()
         self.process = launch([directory / "dock"], env=env)
         self.read()
 
@@ -795,6 +798,14 @@ class Dock:
                 self.parents[app] = values[0]
             elif kind == "closed":
                 del self.states[app]
+            elif kind == "workspace":
+                self.workspaces[app] = values[0] == "active"
+            elif kind == "workspace-removed":
+                del self.workspaces[app]
+            elif kind == "group-enter":
+                self.group.add(values[0])
+            elif kind == "group-leave":
+                self.group.remove(values[0])
 
     def ask(self, command="sync"):
         self.process.stdin.write(command + "\n")
@@ -808,10 +819,35 @@ class Dock:
         try:
             wait(seen, description, timeout=5)
         except AssertionError as error:
-            raise AssertionError(f"{error}: {self.states} {self.outputs} {self.events[-20:]}") from None
+            raise AssertionError(f"{error}: {self.states} {self.outputs} {self.workspaces} {self.group} {self.events[-20:]}") from None
+
+    def on(self, workspace):
+        self.until(lambda: [name for name, active in self.workspaces.items() if active] == [workspace], f"on workspace {workspace}")
 
     def shows(self, app, *states):
         self.until(lambda: self.states.get(app) == set(states), f"{app} is {states}")
+
+
+def check_bar(clint, ui, dock, settings):
+    """A bar from outside shows the workspaces and switches between them."""
+    assert dock.group == {"NATIVE-1", "NATIVE-2"}, dock.group
+    assert dock.outputs["test.peer"] == {"NATIVE-1"}
+    assert {"workspace-id 1 rediwm-workspace-1", "in-group 1", "in-group 2"} <= set(dock.events), dock.events
+    assert set(dock.workspaces) == {"1", "2"}, dock.workspaces
+    dock.on("1")
+    ui.inject("k", KEY_SUPER, 1)
+    ui.key(KEY_2)
+    ui.inject("k", KEY_SUPER, 0)
+    dock.on("2")
+    dock.ask("workspace-uncommitted 1")
+    time.sleep(.2)
+    dock.on("2")
+    dock.ask("workspace 1")
+    dock.on("1")
+    dock.ask(f"activate {settings}")
+    dock.shows(settings, "activated")
+    dock.ask("stop-workspaces")
+    dock.until(lambda: "workspaces-finished" in dock.events, "the bar had enough")
 
 
 def check_dock(clint, ui, launch, env, directory):
@@ -862,6 +898,8 @@ def check_dock(clint, ui, launch, env, directory):
     assert dock.outputs["test.peer"] == {"NATIVE-1"}, "out of view, not gone"
     dock.ask(f"activate {settings}")
     dock.shows(settings, "activated")
+
+    check_bar(clint, ui, dock, settings)
 
     dock.ask("close test.peer")
     dock.until(lambda: "test.peer" not in dock.states, "closed")

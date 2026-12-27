@@ -316,13 +316,24 @@ fn remember(seat: *Seat) void {
     server.*.workspace_desktop[index] = server.*.desktop_selected;
 }
 
-/// For docks and window switchers from outside, which ask while they still
-/// have the keyboard or a button is down on them. A drag goes first.
+/// Docks and window switchers from outside ask while they still have the
+/// keyboard or a button is down on them. A drag goes first.
+fn outsideAllowed(seat: *const Seat) bool {
+    return seat.server.*.locker == null and seat.transfer == null and seat.grab.target == null;
+}
+
 pub fn showWindow(raw: [*c]Seat, surface: [*c]Surface) callconv(.c) void {
-    const seat: *Seat = raw;
-    if (seat.server.*.locker != null or seat.transfer != null or seat.grab.target != null) return;
+    const seat: *Seat = raw orelse return;
+    if (!outsideAllowed(seat)) return;
     if (!workspace.visible(surface)) enter(seat, workspace.slot(surface));
     seat_activate_window(seat, surface);
+}
+
+/// The same for a workspace, from a bar outside.
+pub fn showWorkspace(raw: [*c]Seat, id: u32) callconv(.c) void {
+    const seat: *Seat = raw orelse return;
+    if (!outsideAllowed(seat) or id == 0 or id > workspace.count) return;
+    if (workspace.active(seat.server) != id) enter(seat, id);
 }
 
 fn switchTo(seat: *Seat, id: u32) bool {
@@ -400,12 +411,5 @@ export fn desktop_workspace_cycle(server: *c.struct_server, forward: bool) bool 
 }
 
 export fn desktop_workspace_state(server: *c.struct_server, state: *c.struct_desktop_workspace_state) void {
-    const id = workspace.active(server);
-    state.* = .{ .enabled = server.workspace_enabled, .split_mode = server.automatic_layout, .split_active = server.automatic_layout and server.automatic_suspended & workspace.bit(id) == 0, .current = id, .existing = server.workspace_existing | workspace.bit(id), .occupied = 0, .floating = server.automatic_suspended };
-    var windows = wl.Surfaces.init(&server.surfaces);
-    while (windows.next()) |surface| {
-        if (surface.owner != null or !presentAny(surface)) continue;
-        state.occupied |= workspace.bit(workspace.slot(surface));
-    }
-    state.existing |= state.occupied;
+    workspace.state(server, state);
 }
