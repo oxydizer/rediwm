@@ -50,7 +50,7 @@ $(out)/node.o: ../node.c $(node_headers) Makefile | $(out)
 .PHONY: all
 all: $(server)
 
-scene_sources := ../switcher/linear_layout.zig ../snap_model.zig ../native_auto_layout.zig ../auto_layout.zig ../native_workspace.zig ../native_server.zig ../native_state_note.zig ../native_snap_preview.zig ../native_surface.zig ../native_render.zig ../native_render_views.zig ../native_callbacks.zig ../native_shell.zig ../native_shell_raster.zig ../native_shell_windows.zig ../native_capture.zig ../native_capture_session.zig ../native_screenshot.zig ../native_core.zig ../native_tree.zig ../native_map_focus.zig ../native_pending_focus.zig ../native_game.zig ../window_map_focus.zig ../native_transaction.zig ../native_subsurface.zig ../native_color.zig ../native_output_layout.zig ../native_output_membership.zig ../native_output_geometry.zig ../native_window.zig ../native_window_rules.zig ../native_popup.zig ../native_layer.zig ../native_security.zig ../native_lock.zig ../native_conversion.zig ../shaders/matrices.glsl ../native_damage.zig ../native_damage_rect.zig ../native_frame.zig ../native_dialog.zig ../native_foreign.zig ../native_headless.zig ../native_visibility.zig ../native_protocols.zig ../native_pacing.zig ../native_feedback.zig ../native_pixels.zig ../native_resource.zig ../native_viewport.zig ../native_scale.zig
+scene_sources := ../move_seam.zig ../native_move_seam.zig ../switcher/linear_layout.zig ../snap_model.zig ../native_auto_layout.zig ../auto_layout.zig ../native_workspace.zig ../native_server.zig ../native_state_note.zig ../native_snap_preview.zig ../native_surface.zig ../native_render.zig ../native_render_views.zig ../native_callbacks.zig ../native_shell.zig ../native_shell_raster.zig ../native_shell_windows.zig ../native_capture.zig ../native_capture_session.zig ../native_screenshot.zig ../native_core.zig ../native_tree.zig ../native_map_focus.zig ../native_pending_focus.zig ../native_game.zig ../window_map_focus.zig ../native_transaction.zig ../native_subsurface.zig ../native_color.zig ../native_output_layout.zig ../native_output_membership.zig ../native_output_geometry.zig ../native_window.zig ../native_window_rules.zig ../native_popup.zig ../native_layer.zig ../native_security.zig ../native_lock.zig ../native_conversion.zig ../shaders/matrices.glsl ../native_damage.zig ../native_damage_rect.zig ../native_frame.zig ../native_dialog.zig ../native_foreign.zig ../native_headless.zig ../native_visibility.zig ../native_protocols.zig ../native_pacing.zig ../native_feedback.zig ../native_pixels.zig ../native_resource.zig ../native_viewport.zig ../native_scale.zig
 $(server): $(scene_sources) $(if $(gpu_headers),../native_dmabuf.zig ../native_dmabuf_buffer.zig ../native_timeline.zig ../native_gles.zig ../native_gles_timing.zig ../native_gles_image.zig ../native_gles_retired.zig ../native_upload_probe.zig ../native_gles_read.zig $(wildcard ../native_vulkan*.zig)) $(out)/scene.zig ../xwayland_scale.zig ../output/auto_row.zig ../layer_layout.zig ../platform/mod.zig ../resize.zig ../platform/clock.zig ../platform/wake.zig $(common) Makefile
 	zig build-exe $(ZIG_FLAGS) --dep native_scene --dep platform -Mroot=../native_headless.zig -Mplatform=../platform/mod.zig -Mnative_scene=$(out)/scene.zig $(common) -lc $(shell pkg-config --libs $(libs)) -femit-bin=$@
 
@@ -230,6 +230,15 @@ test-capture: $(out)/seat.zig $(out)/ext-foreign-list.o $(out)/capture-source.o 
 test-seat test-pointer: test-%: $(out)/seat.zig $(pointer_objects)
 	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../native_$*.zig -Mnative_scene=$< -femit-bin=$(out)/$*-test.o
 	python3 -c 'import subprocess, sys; sys.exit(subprocess.run(sys.argv[1:], stdin=subprocess.DEVNULL, close_fds=True).returncode)' zig test $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../../tests/native_scene/$*.zig -Mnative_scene=$< $(out)/$*-test.o $(filter %.o,$^) $(shell pkg-config --libs wayland-client wayland-server pixman-1)
+
+
+# Real relative-pointer and frame events on private Wayland socketpairs.
+# No renderer, actual device, Wine process, or desktop session is involved.
+.PHONY: test-locked-relative-frame
+test-locked-relative-frame: $(out)/seat.zig $(pointer_objects)
+	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../native_pointer.zig -Mnative_scene=$< -femit-bin=$(out)/locked-frame-impl.o
+	$(CC) $(CPPFLAGS) $(CFLAGS) -UNDEBUG -std=c11 -Wall -Wextra -Werror -I. -I$(out) ../../tests/native_scene/locked_relative_frame.c $(out)/locked-frame-impl.o $(filter %.o,$^) $(shell pkg-config --cflags --libs wayland-client wayland-server pixman-1) -pthread -o $(out)/locked-frame-test
+	python3 -c 'import subprocess, sys; sys.exit(subprocess.run(sys.argv[1:], stdin=subprocess.DEVNULL, close_fds=True, timeout=15).returncode)' $(out)/locked-frame-test
 
 # Fake syncobj and renderer calls, real descriptors. No device node is opened.
 .PHONY: test-dmabuf

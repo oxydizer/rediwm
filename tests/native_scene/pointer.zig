@@ -113,6 +113,7 @@ fn setup(local: bool) !void {
     server = .{ .publish = publish };
     seat = .{ .server = &server };
     c.wl_list_init(&seat.protocols.receivers);
+    c.wl_list_init(&seat.pointers);
     held = null;
     hits = true;
     for (&surfaces, &regions, 0..) |*surface, *region, i| {
@@ -316,11 +317,18 @@ test "locked relative pointer forwards independent fractional deltas and full mi
     trace.bindGlobal(&c.zwp_relative_pointer_manager_v1_interface, &clients[1], &seat, 1, 11);
     slots[11].as(c.struct_zwp_relative_pointer_manager_v1_interface).get_relative_pointer.?(@ptrCast(&clients[1]), &slots[11].resource, relative_slot + 1, &slots[pointer_slot + 1].resource);
     try expect(c.pointer_holds_focus(&seat));
+    // Two v5+ pointers belong to the focused client; a third is v4, and
+    // another client's pointer must receive nothing. No cursor image exists.
+    for ([_]usize{ pointer_slot, pointer_slot + 1, constraint_slot + 2, constraint_slot + 3 }, [_]c_int{ 9, 9, 5, 4 }, [_]usize{ 0, 1, 0, 0 }) |id, version, client_index| {
+        slots[id].version = version;
+        slots[id].resource.client = @ptrCast(&clients[client_index]);
+        c.wl_list_insert(&seat.pointers, c.wl_resource_get_link(&slots[id].resource));
+    }
     const before = trace.wire.count(.event);
     trace.hash = 0;
     c.pointer_relative(&seat, 0x0000000190abcdef, 1.25, -2.75, -0.5, 3.125);
     const actual = trace.hash;
-    try expect(trace.wire.count(.event) == before + 1);
+    try expect(trace.wire.count(.event) == before + 3);
     // Exact protocol event fields, independently specified in 24.8 units.
     // The trace records the six variadic wire arguments as signed C ints.
     trace.hash = 0;
@@ -328,7 +336,15 @@ test "locked relative pointer forwards independent fractional deltas and full mi
     trace.mix("event", .{ relative_slot, c.ZWP_RELATIVE_POINTER_V1_RELATIVE_MOTION });
     for ([_]i32{ 1, @bitCast(@as(u32, 0x90abcdef)), 320, -704, -128, 800 }) |argument|
         trace.mix("argument", .{argument});
+    trace.mix("event", .{ constraint_slot + 2, c.WL_POINTER_FRAME });
+    trace.mix("event", .{ pointer_slot, c.WL_POINTER_FRAME });
     try std.testing.expectEqual(trace.hash, actual);
+    // Multiple relative objects still produce only one frame per pointer.
+    relative_requests.get_relative_pointer.?(@ptrCast(&clients[0]), &slots[relative_manager].resource, relative_slot + 2, &slots[pointer_slot].resource);
+    const multiple_before = trace.wire.count(.event);
+    c.pointer_relative(&seat, 0x0000000190abcdff, 1, 2, 3, 4);
+    try expect(trace.wire.count(.event) == multiple_before + 4);
+    trace.wl_resource_destroy(&slots[relative_slot + 2].resource);
     var x = seat.x + c.wl_fixed_from_int(8);
     var y = seat.y - c.wl_fixed_from_int(7);
     try expect(!c.pointer_constrain(&seat, &x, &y));
@@ -336,9 +352,18 @@ test "locked relative pointer forwards independent fractional deltas and full mi
     seat.focus = &surfaces[1];
     c.pointer_sync(&seat);
     try expect(seat.protocols.active == null and !c.pointer_holds_focus(&seat));
+    const open_before = trace.wire.count(.event);
+    c.pointer_relative(&seat, 0x0000000190abce00, 1, 2, 3, 4);
+    // An open relative sample must not add a frame before its absolute path.
+    try expect(trace.wire.count(.event) == open_before + 1);
     seat.focus = &surfaces[0];
     c.pointer_sync(&seat);
     try expect(c.pointer_holds_focus(&seat));
+    // A confirmed lock without a relative listener has nothing to frame.
+    trace.wl_resource_destroy(&slots[relative_slot].resource);
+    const empty_before = trace.wire.count(.event);
+    c.pointer_relative(&seat, 0x0000000190abce01, 1, 2, 3, 4);
+    try expect(trace.wire.count(.event) == empty_before);
     slots[0].destroyed();
     try expect(seat.protocols.active == null and !c.pointer_holds_focus(&seat));
 }

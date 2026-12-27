@@ -19,6 +19,20 @@ struct edge_snap {
   struct rediwm_snap box;
 };
 
+/* Geometry snapshots for a move-only logical seam lease. Pointer coordinates
+ * remain untouched. side 0 means unarmed. */
+struct move_seam_output {
+  uint64_t id, revision;
+  uint32_t density;
+  struct rediwm_snap box, usable;
+};
+struct move_seam_state {
+  struct move_seam_output origin, neighbor;
+  double previous_x, previous_y;
+  uint32_t side;
+  bool has_previous;
+};
+
 struct window_configure {
   uint32_t serial, edges, state, tiled_edges, restore_drag;
   struct rediwm_snap box;
@@ -68,6 +82,9 @@ struct rediwm_snap window_bounds(struct surface *surface);
 void window_resize(struct surface *surface, struct rediwm_snap box, uint32_t edges, bool active);
 bool window_edge_target(struct surface *, double x, double y, struct edge_snap *);
 bool window_edge_drop(struct surface *, double x, double y, const struct edge_snap *, const struct rediwm_snap *floating_origin);
+void window_move_seam(struct surface *, struct move_seam_state *, double, double, double *, double *);
+bool window_edge_target_move(struct surface *, double, double, const struct move_seam_state *, struct edge_snap *);
+bool window_edge_drop_move(struct surface *, double, double, const struct move_seam_state *, const struct edge_snap *, const struct rediwm_snap *);
 bool window_drag_restore_can(struct surface *);
 bool window_drag_restore_start(struct surface *, double press_x, double press_y, double x, double y);
 void window_drag_restore_update(struct surface *, double x, double y);

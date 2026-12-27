@@ -314,7 +314,7 @@ fn createOutline(self: *Self, parent: *sn.Tree) !void {
     errdefer tree.node.destroy();
     const pixel = try @import("../panel_buffer.zig").PanelBuffer.create(1, 1, 1);
     defer pixel.base.drop();
-    const rgba = @import("ui").theme.global.switcher_selected_border;
+    const rgba = @import("ui").theme.global.switcherColors().selected_border;
     pixel.pixels[0] = (@import("../color.zig").Straight{ .r = rgba[0], .g = rgba[1], .b = rgba[2], .a = rgba[3] }).premultiply().argb();
     for (&self.edges) |*edge| {
         edge.* = try tree.createSceneBuffer(&pixel.base);

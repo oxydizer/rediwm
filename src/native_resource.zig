@@ -49,6 +49,13 @@ pub fn Iterator(comptime T: type, comptime field: []const u8) type {
 pub const Surfaces = Iterator(c.struct_surface, "link");
 pub const Resources = Iterator(c.struct_wl_resource, "link");
 
+// The same version fence for ordinary pointer motion and a relative-only frame.
+pub fn sendPointerFrame(resource: Resource) bool {
+    if (c.wl_resource_get_version(resource) < c.WL_POINTER_FRAME_SINCE_VERSION) return false;
+    c.wl_pointer_send_frame(resource);
+    return true;
+}
+
 // Whether this input object belongs to the client behind a mapped surface.
 pub fn owns(device: Resource, candidate: ?*const c.struct_surface) bool {
     const target = candidate orelse return false;

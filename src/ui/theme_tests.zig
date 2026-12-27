@@ -527,3 +527,78 @@ test "desktop drop and proximity outlines follow the shell accent" {
     t.desktop_drop_border = .{ 0, 0, 1, 1 };
     try std.testing.expectEqual(t.desktop_drop_border.?, t.desktopDropBorder());
 }
+
+// The same actual rounded panel/card painter used by the two linear switchers.
+test "switcher inherited palette paints non-red dark and light shell colors" {
+    const cases = [_]struct { toml: []const u8, accent: u32, bg: u32, fg: u32 }{
+        .{
+            // Redi Blue shell tokens; this pack has no switcher overrides.
+            .toml = "[theme]\nshell_accent = \"#5199D9\"\nwindow_bg = \"rgba(13,25,36,0.82)\"\nwindow_fg = \"#DCE6EE\"\nwindow_dim = \"#A6B9C8\"\nsurface_hover = \"rgba(81,153,217,0.12)\"\n",
+            .accent = 0xff5199d9,
+            .bg = 0xff0d1924,
+            .fg = 0xffdce6ee,
+        },
+        .{
+            // RediWM Light base tokens, omitting its explicit border
+            // overrides to exercise the inherited light palette.
+            .toml = "[theme]\nshell_accent = \"#0EA5A0\"\nwindow_bg = \"rgba(246,247,249,0.75)\"\nwindow_fg = \"#1F2430\"\nwindow_dim = \"#5E6773\"\nsurface_hover = \"rgba(0,0,0,0.07)\"\n",
+            .accent = 0xff0ea5a0,
+            .bg = 0xfff6f7f9,
+            .fg = 0xff1f2430,
+        },
+    };
+    const paint = @import("paint.zig");
+    for (cases) |case| {
+        const t = try parse(std.testing.allocator, case.toml);
+        const c = t.switcherColors();
+        for ([_]f32{ 1, 1.25 }) |scale| {
+            const side: i32 = @intFromFloat(64 * scale);
+            const pixels = try std.testing.allocator.alloc(u32, @intCast(side * side));
+            defer std.testing.allocator.free(pixels);
+            @memset(pixels, 0);
+            var r = paint.Renderer.init(pixels, side, side, scale);
+            r.palette = t;
+            r.fillRect(0, 0, 64, 64, .{ .color = c.bg, .radius = 8, .border_width = 1, .border_color = c.border });
+            const px = struct {
+                fn at(data: []const u32, width: i32, density: f32, x: i32, y: i32) u32 {
+                    const i: usize = @intCast(@as(i32, @intFromFloat(@as(f32, @floatFromInt(y)) * density)) * width + @as(i32, @intFromFloat(@as(f32, @floatFromInt(x)) * density)));
+                    return data[i];
+                }
+            }.at;
+            r.fillRect(12, 16, 40, 36, .{ .color = c.item_bg, .radius = 6, .border_width = 2, .border_color = c.selected_border });
+            try std.testing.expectEqual(case.accent, px(pixels, side, scale, 32, 16));
+            try std.testing.expectEqual(case.bg, px(pixels, side, scale, 32, 10));
+            r.fillRect(28, 30, 8, 8, .{ .color = c.fg });
+            try std.testing.expectEqual(case.fg, px(pixels, side, scale, 32, 34));
+            try std.testing.expectEqual(@as(u32, 0), pixels[0]);
+        }
+        try std.testing.expectEqual(t.window_fg, c.fg);
+        try std.testing.expectEqual(t.window_dim, c.dim);
+        try std.testing.expectEqual(t.shell_accent.?, c.selected_border);
+        try std.testing.expectEqual(t.shell_accent.?[0..3].*, c.border[0..3].*);
+        try std.testing.expectApproxEqAbs(@as(f32, 0.65), c.border[3], 1e-6);
+        try std.testing.expect(c.item_bg[0] != c.bg[0]);
+        try std.testing.expect(c.icon_bg[0] != c.item_bg[0]);
+    }
+}
+
+test "switcher explicit overrides survive theme parsing" {
+    const t = try parse(std.testing.allocator,
+        \\[theme]
+        \\shell_accent = "#5199D9"
+        \\switcher_selected_border = "rgba(255,31,51,1)"
+        \\switcher_border = "rgba(153,51,66,0.65)"
+        \\switcher_bg = "#292423"
+        \\switcher_item_bg = "#3D3530"
+        \\switcher_item_border = "#79614C"
+        \\switcher_icon_bg = "#473B32"
+        \\switcher_fg = "#F4ECE1"
+        \\switcher_dim = "#C8B6A1"
+    );
+    const resolved = t.switcherColors();
+    inline for (.{ "bg", "border", "item_bg", "item_border", "icon_bg", "fg", "dim", "selected_border" }) |name|
+        try std.testing.expectEqual(@field(t, "switcher_" ++ name).?, @field(resolved, name));
+    const inherited = try parse(std.testing.allocator, "[theme]\nstart_menu_selected_marker = \"#F6A648\"\n");
+    try std.testing.expectEqual(inherited.start_menu_selected_marker, inherited.switcherColors().selected_border);
+    try std.testing.expectEqual(@as(?[4]f32, null), inherited.switcher_selected_border);
+}

@@ -482,14 +482,16 @@ pub const Theme = struct {
     lock_dim: [4]f32 = .{ 0.66, 0.68, 0.73, 1 },
     lock_divider: [4]f32 = .{ 0.3, 0.32, 0.36, 0.6 },
     lock_session_fg: [4]f32 = .{ 0.86, 0.87, 0.9, 1 },
-    switcher_bg: [4]f32 = .{ 0.035, 0.04, 0.055, 1 },
-    switcher_border: [4]f32 = .{ 0.6, 0.2, 0.26, 0.65 },
-    switcher_item_bg: [4]f32 = .{ 0.09, 0.10, 0.12, 1 },
-    switcher_item_border: [4]f32 = .{ 1, 1, 1, 0.13 },
-    switcher_fg: [4]f32 = .{ 0.94, 0.95, 0.97, 1 },
-    switcher_dim: [4]f32 = .{ 0.6, 0.62, 0.66, 1 },
-    switcher_icon_bg: [4]f32 = .{ 0.10, 0.11, 0.13, 1 },
-    switcher_selected_border: [4]f32 = .{ 1, 0.12, 0.20, 1 },
+    // Unset switcher colors inherit the main shell palette. Explicit theme
+    // pack colors (including intentionally red ones) remain authoritative.
+    switcher_bg: ?[4]f32 = null,
+    switcher_border: ?[4]f32 = null,
+    switcher_item_bg: ?[4]f32 = null,
+    switcher_item_border: ?[4]f32 = null,
+    switcher_fg: ?[4]f32 = null,
+    switcher_dim: ?[4]f32 = null,
+    switcher_icon_bg: ?[4]f32 = null,
+    switcher_selected_border: ?[4]f32 = null,
     // Taskbar Wi-Fi and battery panels. Unset colors retain the stock look.
     popup_bg: ?[4]f32 = null,
     popup_border: ?[4]f32 = null,
@@ -683,6 +685,25 @@ pub const Theme = struct {
         return .{ theme.accent[0], theme.accent[1], theme.accent[2], theme.accent[3] * theme.selection_alpha };
     }
 
+    /// The same resolved colors for every switcher host and style. The panel
+    /// owns its backdrop, so an inherited background is opaque; explicit
+    /// alpha is never changed. Use the shell's accent, not an app accent.
+    pub fn switcherColors(theme: Theme) SwitcherColors {
+        const accent = theme.shell_accent orelse theme.start_menu_selected_marker;
+        const bg = theme.switcher_bg orelse [4]f32{ theme.window_bg[0], theme.window_bg[1], theme.window_bg[2], 1 };
+        const item = theme.switcher_item_bg orelse switcherSurface(bg, theme.surface_hover);
+        return .{
+            .bg = bg,
+            .border = theme.switcher_border orelse [4]f32{ accent[0], accent[1], accent[2], accent[3] * 0.65 },
+            .item_bg = item,
+            .item_border = theme.switcher_item_border orelse theme.window_border_hover,
+            .fg = theme.switcher_fg orelse theme.window_fg,
+            .dim = theme.switcher_dim orelse theme.window_dim,
+            .icon_bg = theme.switcher_icon_bg orelse switcherSurface(item, theme.surface_hover),
+            .selected_border = theme.switcher_selected_border orelse accent,
+        };
+    }
+
     pub fn desktopSelectedColor(theme: Theme) [4]f32 {
         return theme.desktop_selected orelse theme.desktopAccent(0.12);
     }
@@ -710,6 +731,28 @@ pub const Theme = struct {
         return .{ color[0], color[1], color[2], color[3] * alpha };
     }
 };
+
+pub const SwitcherColors = struct {
+    bg: [4]f32,
+    border: [4]f32,
+    item_bg: [4]f32,
+    item_border: [4]f32,
+    fg: [4]f32,
+    dim: [4]f32,
+    icon_bg: [4]f32,
+    selected_border: [4]f32,
+};
+
+// Composite the theme's shell surface tint over the backdrop. This keeps a
+// light theme's cards light and a dark theme's cards dark; no stock color.
+fn switcherSurface(base: [4]f32, tint: [4]f32) [4]f32 {
+    const a = tint[3] + base[3] * (1 - tint[3]);
+    if (a == 0) return @splat(0);
+    var result: [4]f32 = undefined;
+    for (0..3) |i| result[i] = (tint[i] * tint[3] + base[i] * base[3] * (1 - tint[3])) / a;
+    result[3] = a;
+    return result;
+}
 
 /// Neutral window grays with the start menu's marker as accent: the palette
 /// of the shell's own surfaces (start menu, lock screen, polkit dialog).

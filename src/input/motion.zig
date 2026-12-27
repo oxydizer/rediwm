@@ -707,35 +707,40 @@ pub fn processMove(input: *Input) void {
         input.move_snap.unsnap_from = null;
         input.floatGrabbed(toplevel);
     }
-    if (@import("../hybrid_zones.zig").preview(toplevel)) return;
+    if (@import("../hybrid_zones.zig").preview(toplevel)) {
+        @import("grabs.zig").clearMoveSeam(input);
+        return;
+    }
     const from = panorama.membership(toplevel);
     const in_panorama = from != .none and panorama.overMat(input.server, input.cursor.x, input.cursor.y);
     if (in_panorama) {
+        @import("grabs.zig").clearMoveSeam(input);
         if (panorama.dropPreview(toplevel)) return;
         input.move_snap.preview.hide();
         if (panorama.paneAt(input.server, input.cursor.x, input.cursor.y) != from) return;
     }
+    const effective = @import("grabs.zig").moveSeamPoint(input, toplevel);
     defer input.updateSnapTarget(toplevel);
-    const point = panorama.worldFor(toplevel, input.cursor.x, input.cursor.y);
+    const point = panorama.worldFor(toplevel, effective.x, effective.y);
     var pos = geometry.Vec2.toI32(.{
         .x = point.x - input.grab_x,
         .y = point.y - input.grab_y,
     });
     // A bar reserved along the top edge stops the frame at its lower edge, so
     // the titlebar can't be dragged out of reach behind it.
-    if (topBarLimit(input)) |limit| {
+    if (topBarLimit(input, effective.x, effective.y)) |limit| {
         const layout = input.server.world.toLayout(@floatFromInt(pos.x), @floatFromInt(pos.y));
         if (layout.y < limit) pos.y = @intFromFloat(@round(input.server.world.toWorld(layout.x, limit).y));
     }
     toplevel.setPosition(pos.x, pos.y);
     // Over another window's strip it would join that window's tab group.
-    @import("window_drop.zig").update(input, toplevel);
+    @import("window_drop.zig").update(input, toplevel, input.move_snap.seam.lease == null);
 }
 
 /// Layout y a dragged frame's top may not pass: the usable area's top on the
 /// output under the cursor, unless another output lies above it.
-fn topBarLimit(input: *Input) ?f64 {
-    const output = Output.atLayout(input.server, input.cursor.x, input.cursor.y) orelse return null;
+fn topBarLimit(input: *Input, x: f64, y: f64) ?f64 {
+    const output = Output.atLayout(input.server, x, y) orelse return null;
     var full: wlr.Box = undefined;
     input.server.output_layout.getBox(output.wlr_output, &full);
     const usable = output.usableBox();
