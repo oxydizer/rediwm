@@ -358,8 +358,9 @@ pub fn paintCard(popup: anytype, renderer: *ui.paint.Renderer, m: anytype, scale
                 const action_state = if (action_box.y + action_box.h <= y + hit_h) popup.hitGlow(action_box, .notification_action, action_id, popup.listClip()) else button.State{};
                 button.paint(renderer, action_box, options, action_state);
                 // Keep the supplied name discoverable without an idle timer.
-                // Keyboard focus gets the same hint when no pointer is present.
-                if (options.icon != null and (action_state.pointer == .hover or (action_state.focused and popup.pointer == null)))
+                // The focused action owns the hint even if the mouse is idle
+                // elsewhere in the panel; otherwise hover owns it.
+                if (options.icon != null and (action_state.focused or (action_state.pointer == .hover and popup.focus == null)))
                     hint = .{ .box = action_box, .label = options.label };
             }
         }
@@ -578,7 +579,9 @@ test "default action renders accent vector rather than its accessible text" {
         button.paint(&b, box, actionOptions("archive", "Activate", colors.accent), .{});
         try t.expect(!std.mem.eql(u32, first, second));
         var accent_ink: usize = 0;
-        for (first) |pixel| if (pixel & 0x00ff0000 != 0 and pixel & 0x0000ffff == 0) { accent_ink += 1; };
+        for (first) |pixel| if (pixel & 0x00ff0000 != 0 and pixel & 0x0000ffff == 0) {
+            accent_ink += 1;
+        };
         try t.expect(accent_ink > 0);
     }
 }

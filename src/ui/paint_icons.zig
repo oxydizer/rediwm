@@ -119,13 +119,8 @@ pub fn iconDistance(id: IconId, px: f32, py: f32, cx: f32, cy: f32, half: f32, t
             const right = cx + half * 0.65;
             const top = cy - half * 0.65;
             const bottom = cy + half * 0.83;
-            const edge = @min(sdSegment(px, py, left, top, left, bottom, half_width),
-                sdSegment(px, py, left, bottom, right, bottom, half_width),
-                sdSegment(px, py, right, bottom, right, cy + half * 0.12, half_width),
-                sdSegment(px, py, left, top, cx - half * 0.18, top, half_width));
-            const arrow = @min(sdSegment(px, py, cx - half * 0.12, cy + half * 0.12, cx + half * 0.83, cy - half * 0.83, half_width),
-                sdSegment(px, py, cx + half * 0.15, cy - half * 0.83, cx + half * 0.83, cy - half * 0.83, half_width),
-                sdSegment(px, py, cx + half * 0.83, cy - half * 0.83, cx + half * 0.83, cy - half * 0.15, half_width));
+            const edge = @min(sdSegment(px, py, left, top, left, bottom, half_width), sdSegment(px, py, left, bottom, right, bottom, half_width), sdSegment(px, py, right, bottom, right, cy + half * 0.12, half_width), sdSegment(px, py, left, top, cx - half * 0.18, top, half_width));
+            const arrow = @min(sdSegment(px, py, cx - half * 0.12, cy + half * 0.12, cx + half * 0.83, cy - half * 0.83, half_width), sdSegment(px, py, cx + half * 0.15, cy - half * 0.83, cx + half * 0.83, cy - half * 0.83, half_width), sdSegment(px, py, cx + half * 0.83, cy - half * 0.83, cx + half * 0.83, cy - half * 0.15, half_width));
             break :blk @min(edge, arrow);
         },
         .maximize => @max(sdBox(px, py, cx, cy, half, half), -sdBox(px, py, cx, cy, half - thickness, half - thickness)),

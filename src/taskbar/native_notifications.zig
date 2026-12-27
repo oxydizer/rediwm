@@ -918,7 +918,10 @@ test "native default icon and named action retain packed hit identities and disp
     try t.expectEqualStrings("default", m.liveActions(id)[0].key);
     try t.expectEqualStrings("archive", m.liveActions(id)[1].key);
     // A keyboard activation of the symbol invokes its actual default key.
+    const before_hint = popup.hit_count;
     popup.focus = default_hit;
+    try renderForTest(&popup, work, anchor);
+    try t.expectEqual(before_hint, popup.hit_count); // label hint is paint-only
     try t.expect(popup.key(@import("c_gfx").XKB_KEY_Return, false));
     try t.expectEqual(@as(usize, 0), m.liveActions(id).len);
 }
