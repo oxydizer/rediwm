@@ -808,6 +808,7 @@ test {
     _ = @import("native_config_reload.zig");
     _ = @import("pointer_change.zig");
     _ = @import("native_held_keys.zig");
+    _ = @import("input/console_key.zig");
     _ = @import("snap_model.zig");
     _ = @import("native_shortcut.zig");
     _ = @import("native_desktop_properties.zig");

@@ -464,9 +464,30 @@ class Scanout:
         inject("w", 5, 60)
         client.expect("discrete 0 1")
         client.expect("axis 0 5")
+        # Ctrl+Alt+F3 asks for the third console, and only the seat hears of it.
+        for code in (29, 56):
+            inject("k", code, 1)
+            client.expect(f"key {code} 1")
+        inject("k", 61, 1)
+        assert commands.recv(32) == b"vt 3"
+        for code in (61, 56, 29):
+            inject("k", code, 0)
+        client.expect("key 29 0")
+        assert not any(event.startswith("key 61") for event in client.events), client.events
+        # Without them it is an ordinary key.
+        for pressed in (1, 0):
+            inject("k", 61, pressed)
+            client.expect(f"key 61 {pressed}")
         inject("k", 42, 1)
         client.expect("mods 1")
         self.settle(front)
+        # Another session has the card already, and Clint finds out by a frame
+        # that is refused, before it is told.
+        commands.sendall(b"r")
+        inject("m", 3, 3)
+        assert self.event("denied") == 0
+        inject("m", 3, 3)
+        assert not select.select([self.control], [], [], .15)[0], "tried again"
         commands.sendall(b"d")
         assert self.event("disabled") == self.event("released") == 0
         assert commands.recv(32) == b"paused"

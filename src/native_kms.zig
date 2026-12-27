@@ -8,6 +8,8 @@ const Controller = outputs.Controller;
 const Server = c.struct_server;
 const Paths = [c.MAX_HEADS]c.struct_kms_path;
 const settle_ms = 100;
+/// How long the news of a lost card may take.
+const seat_ms = 3000;
 const Late = @import("native_kms_late.zig");
 const Timing = @import("native_kms_timing.zig");
 const monotonicNs = @import("platform").clock.monotonicNs;
@@ -27,6 +29,10 @@ pub const Kms = struct {
     seat_events: ?*c.struct_wl_event_source = null,
     hotplug: ?*c.struct_wl_event_source = null,
     reprobe: ?*c.struct_wl_event_source = null,
+    // Another session has the card, but nobody has said so yet. No frame can
+    // be shown, and that is no fault.
+    away: bool = false,
+    seat_late: ?*c.struct_wl_event_source = null,
     monitor: ?*c.struct_udev_monitor = null,
     session: ?*c.struct_libseat = null,
     input: ?*c.struct_direct_input = null,
@@ -265,8 +271,26 @@ pub const Kms = struct {
         return true;
     }
 
+    // The login manager takes the card away first and tells us afterwards.
+    pub fn lost(self: *Kms) bool {
+        return self.session != null and self.fd >= 0 and c.drmIsMaster(self.fd) != 1;
+    }
+
+    // The card refused something. Fatal, unless it is not ours any more.
+    pub fn cardRefused(self: *Kms) void {
+        if (!self.lost()) self.server.failed = 1;
+    }
+
+    // Wait for the seat to say what happened to the card, but not for ever.
+    fn awaitSeat(self: *Kms) bool {
+        if (!self.started or self.server.failed != 0 or !self.lost()) return false;
+        if (c.wl_event_source_timer_update(self.seat_late, seat_ms) < 0) return false;
+        self.away = true;
+        return true;
+    }
+
     fn submitReady(self: *Kms, may_hold: bool) bool {
-        if (self.fd < 0) return true;
+        if (self.fd < 0 or self.away) return true;
         for (self.active()) |*output| {
             if (output.pending or !output.dirty) continue;
             if (self.late_timer != null) {
@@ -288,7 +312,7 @@ pub const Kms = struct {
             if (self.causal_enabled) self.causal.dispatch_ns = monotonicNs();
             const ok = output.submit();
             if (self.causal_enabled) self.causal = .{};
-            if (!ok) return false;
+            if (!ok) return self.awaitSeat();
         }
         return true;
     }
@@ -470,14 +494,25 @@ pub const Kms = struct {
         }
         server.frame_pending = 0;
         if (self.session != null and self.device_id >= 0) {
-            if (c.libseat_close_device(self.session, self.device_id) < 0) server.failed = 1;
+            const lost_card = self.lost();
+            if (c.libseat_close_device(self.session, self.device_id) < 0 and !lost_card) server.failed = 1;
             self.device_id = -1;
         }
         _ = c.close(self.fd);
         self.fd = -1;
+        self.away = false;
     }
 
+    // Lost again while it was being set up, by a quick change of sessions:
+    // leave it, and wait for the seat.
     fn openCard(self: *Kms) bool {
+        if (self.openNow()) return true;
+        if (!self.awaitSeat()) return false;
+        self.disableOutput();
+        return self.server.failed == 0;
+    }
+
+    fn openNow(self: *Kms) bool {
         if (!self.requested or self.fd >= 0) return true;
         self.device_id = c.libseat_open_device(self.session, self.path.?, &self.fd);
         if (self.device_id < 0) {
@@ -561,8 +596,9 @@ pub const Kms = struct {
             c.udev_monitor_enable_receiving(self.monitor) < 0) return false;
         const loop = c.wl_display_get_event_loop(self.server.display);
         self.reprobe = c.wl_event_loop_add_timer(loop, probe, self);
+        self.seat_late = c.wl_event_loop_add_timer(loop, seatLate, self);
         self.hotplug = c.wl_event_loop_add_fd(loop, c.udev_monitor_get_fd(self.monitor), c.WL_EVENT_READABLE, changed, self);
-        return self.hotplug != null and self.reprobe != null;
+        return self.hotplug != null and self.reprobe != null and self.seat_late != null;
     }
 
     // True when the pending device event announces a change on this card.
@@ -795,6 +831,7 @@ fn enableSeat(_: ?*c.struct_libseat, data: ?*anyopaque) callconv(.c) void {
 fn disableSeat(session: ?*c.struct_libseat, data: ?*anyopaque) callconv(.c) void {
     const kms = from(data);
     kms.requested = false;
+    _ = c.wl_event_source_timer_update(kms.seat_late, 0);
     if (kms.overlay_pointer_active) {
         // Do not free the input context or KMS descriptor from within the
         // probe's poll dispatch. Let the probe detach and unwind first.
@@ -804,6 +841,21 @@ fn disableSeat(session: ?*c.struct_libseat, data: ?*anyopaque) callconv(.c) void
     }
     kms.disableOutput();
     if (c.libseat_disable_seat(session) < 0) kms.server.failed = 1;
+}
+
+// The card was lost, and still nobody has said why. Take it back or give up.
+fn seatLate(data: ?*anyopaque) callconv(.c) c_int {
+    const kms = from(data);
+    if (!kms.requested) return 0;
+    if (kms.fd >= 0 and !kms.lost()) {
+        kms.away = false;
+        for (kms.active()) |*output| output.dirty = true;
+        if (!kms.submit()) kms.fail();
+        return 0;
+    }
+    kms.disableOutput();
+    if (kms.server.failed != 0 or !kms.openNow()) kms.fail();
+    return 0;
 }
 
 fn seatEvent(fd: c_int, mask: u32, data: ?*anyopaque) callconv(.c) c_int {
@@ -848,7 +900,7 @@ fn start(server: [*c]Server) callconv(.c) bool {
 
 fn finish(server: [*c]Server) callconv(.c) void {
     const kms = backend(server);
-    for ([_]?*c.struct_wl_event_source{ kms.seat_events, kms.reprobe, kms.hotplug }) |source| {
+    for ([_]?*c.struct_wl_event_source{ kms.seat_events, kms.reprobe, kms.seat_late, kms.hotplug }) |source| {
         if (source != null) _ = c.wl_event_source_remove(source);
     }
     if (kms.monitor) |monitor| _ = c.udev_monitor_unref(monitor);
