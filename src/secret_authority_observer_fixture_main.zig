@@ -22,7 +22,7 @@ const properties = "org.freedesktop.DBus.Properties";
 const daemon = "org.freedesktop.DBus";
 const daemon_path = "/org/freedesktop/DBus";
 
-const Mode = enum { offline, relay_delay_replace, relay_delay_async, relay_delay_session, relay_delay_lock, relay_delay_sleep, relay_delay_owner, relay_delay_disconnect, relay_delay_timeout, relay_delay_wrong, relay_delay_reader, relay_delay_stale, relay_session, relay_lock, relay_sleep, relay_owner, relay_disconnect, relay_lease, relay_stale, events, wrong_sender, wrong_serial, wrong_path, wrong_identity, inactive, stale_reply, denied_subscription, disconnect, sleep_owner_loss, sleep_malformed, sleep_disconnect, query_disconnect };
+const Mode = enum { offline, relay_delay_replace, relay_delay_async, relay_delay_session, relay_delay_lock, relay_delay_sleep, relay_delay_owner, relay_delay_disconnect, relay_delay_timeout, relay_delay_wrong, relay_delay_reader, relay_delay_stale, relay_session, relay_lock, relay_sleep, relay_owner, relay_disconnect, relay_lease, relay_stale, events, wrong_sender, wrong_serial, wrong_path, wrong_identity, wrong_seat, inactive, stale_reply, denied_subscription, disconnect, sleep_owner_loss, sleep_malformed, sleep_disconnect, query_disconnect };
 
 const LeaseBus = @import("secret_supervisor_fixture_main.zig").FixtureBus;
 
@@ -162,6 +162,11 @@ const Mock = struct {
             try body.uint32(uid);
             var buf: [64]u8 = undefined;
             try body.objectPath(try std.fmt.bufPrint(&buf, "/org/freedesktop/login1/user/_{d}", .{uid}));
+        } else if (std.mem.eql(u8, field, "Seat")) {
+            try body.variant("(so)");
+            try body.alignTo(8);
+            try body.string("seat0");
+            try body.objectPath(if (self.mode == .wrong_seat) "/org/freedesktop/login1/seat/seat1" else "/org/freedesktop/login1/seat/seat0");
         } else if (std.mem.eql(u8, field, "Active")) {
             try body.variant("b");
             try body.boolean(self.mode != .inactive and self.active);
@@ -772,7 +777,7 @@ pub fn main(init: std.process.Init) !void {
                 const resume_settle = platform.clock.monotonicMs() + 500;
                 while (platform.clock.monotonicMs() < resume_settle) try loop.dispatch(25);
             }
-            if (observer.resume_seen or mock.path_calls != 1 or mock.property_calls != 5) return error.UnexpectedResume;
+            if (observer.resume_seen or mock.path_calls != 1 or mock.property_calls != 6) return error.UnexpectedResume;
             try expectLifecycleRefused(&observer, address, lease, 3);
         } else {
             try lockSignal(primary, other_path);
@@ -838,7 +843,7 @@ pub fn main(init: std.process.Init) !void {
             const shutdown_settle = platform.clock.monotonicMs() + 100;
             while (platform.clock.monotonicMs() < shutdown_settle) try loop.dispatch(10);
             try expectLifecycleRefused(&observer, address, lease, 8);
-            if (mock.path_calls != 6 or mock.property_calls != 30) return error.IncompleteActualQueries;
+            if (mock.path_calls != 6 or mock.property_calls != 36) return error.IncompleteActualQueries;
         }
     } else if (mode == .query_disconnect) {
         _ = try issue(&observer, address, lease, 1);
@@ -855,6 +860,7 @@ pub fn main(init: std.process.Init) !void {
     } else {
         _ = try issue(&observer, address, lease, 1);
         try waitStatus(loop, &observer, .retired);
+        if (mode == .wrong_seat and mock.property_calls != 6) return error.MissingSeatQuery;
         if (mode == .denied_subscription and mock.path_calls != 0) return error.UnconfirmedSubscriptionUsed;
         if (mode == .stale_reply) {
             const deadline = platform.clock.monotonicMs() + 5000;

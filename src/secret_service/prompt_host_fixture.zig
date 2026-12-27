@@ -112,10 +112,10 @@ pub fn enter(self: *Owner, claim: Claim) ![]const u8 {
     const challenge = self.observer.challenge orelse return error.Revoked;
     const lease = self.observer.lease orelse return error.Revoked;
     if (!lease.matches(fixtureLease()) or !challenge.eql(claim.ticket.challenge) or
-        !obs.ticket.challenge.eql(challenge) or obs.ticket.manager_generation != claim.ticket.manager_generation or
+        !obs.tracks(claim.ticket, lease, 1, self.observer.generation, @import("seat_identity_fixture.zig").seat_name) or
         self.observer.status != .observed or !self.live() or !self.ready[0] or !self.ready[1] or
         !self.fence.blocked or claim.owner != self or !self.gate.expected(claim.ticket.challenge) or
-        self.observer.generation != claim.ticket.manager_generation or !obs.stateComplete() or obs.input_confirmed)
+        obs.input_confirmed)
         return error.Revoked;
     self.consumed = true;
     const permit = self.permit orelse return error.Revoked;

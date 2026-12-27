@@ -6,34 +6,10 @@ const Observer = @import("../session/authority_observer.zig").Observer;
 const Modal = @import("prompt_privacy.zig").Modal(.classic);
 const Field = @import("local_prompt.zig").Controller.Field;
 
-// A synthetic registration lifetime, independent of pointer reuse. The owner
-// must revoke before releasing the device, changing focus or leaving the VT.
-const Registration = struct {
-    seat: *const Seat,
-    device: *const Device,
-    generation: u64,
-};
-const Seat = struct { id: u8 };
-const Device = struct {
-    seat: *const Seat,
-    path: ?[*:0]const u8 = "/sys/devices/platform/fixture/input/input0/event0",
-    keyboard: bool = true,
-};
-
-// The real Clint physical-device filter reads these from libinput/udev.
-// No path or device name is sufficient to authenticate a keyboard.
-const Udev = struct {
-    pub fn libinput_device_get_udev_device(device: *const Device) ?*const Device {
-        return device;
-    }
-    pub fn udev_device_unref(_: *const Device) void {}
-    pub fn udev_device_get_syspath(device: *const Device) ?[*:0]const u8 {
-        return device.path;
-    }
-    pub fn udev_device_get_property_value(device: *const Device, tag: [*:0]const u8) ?[*:0]const u8 {
-        return if (device.keyboard and std.mem.eql(u8, std.mem.span(tag), "ID_INPUT_KEYBOARD")) "1" else null;
-    }
-};
+const identity = @import("seat_identity_fixture.zig");
+const Seat = identity.Seat;
+const Device = identity.Device;
+const Registration = identity.Registration;
 
 // Only direct dispatch can supply a device. Downstream sources have no
 // device field and cannot be upgraded by matching a serial or key code.
@@ -68,11 +44,10 @@ const Binding = struct {
     fn current(self: *const Binding) bool {
         const obs = if (self.observer.observation) |*value| value else return false;
         const challenge = self.observer.challenge orelse return false;
+        const lease = self.observer.lease orelse return false;
         return self.ticket.challenge.valid() and challenge.eql(self.ticket.challenge) and
-            self.observer.status == .observed and obs.stateComplete() and
-            self.observer.generation == self.ticket.manager_generation and
-            obs.ticket.manager_generation == self.ticket.manager_generation and
-            obs.ticket.challenge.eql(self.ticket.challenge) and
+            self.observer.status == .observed and !obs.input_confirmed and
+            obs.tracks(self.ticket, lease, challenge.publication_generation, self.observer.generation, self.source.seat.name) and
             self.modal.phase == .visible and self.permit.owner == self.modal and
             self.permit.generation == self.modal.guard.generation and
             self.modal.worker.generation == self.ticket.challenge.serial;
@@ -92,9 +67,7 @@ const Binding = struct {
             .direct => |key| key,
             else => return false,
         };
-        if (key.device != self.source.device or key.generation == 0 or key.generation != self.source.generation or
-            key.device.seat != self.source.seat or !devices.physical(Udev, key.device, "ID_INPUT_KEYBOARD"))
-        {
+        if (!self.source.matches(key.device, key.generation)) {
             self.retire();
             return false;
         }
@@ -146,7 +119,7 @@ pub fn maskSequence(observer: *Observer, modal: *Modal, permit: Modal.Permit) !v
 }
 
 fn sequence(observer: *Observer, modal: *Modal, permit: Modal.Permit, fault: ?Fault, count: usize) !void {
-    const seat: Seat = .{ .id = 1 };
+    var seat: Seat = .{ .id = 1 };
     const other: Seat = .{ .id = 2 };
     var device: Device = .{ .seat = &seat };
     const foreign: Device = .{ .seat = &seat };
@@ -209,6 +182,8 @@ fn sequence(observer: *Observer, modal: *Modal, permit: Modal.Permit, fault: ?Fa
             .replug => event.direct.generation -= 1,
             .other_device => event.direct.device = &foreign,
             .seat_change => device.seat = &other,
+            .deactivated => seat.active = false,
+            .foreign_seat => seat.name = "seat1",
             .virtual => device.path = "/sys/devices/virtual/input/input0/event0",
             .unknown => device.path = null,
             .tag_lost => device.keyboard = false,
@@ -233,4 +208,4 @@ fn sequence(observer: *Observer, modal: *Modal, permit: Modal.Permit, fault: ?Fa
     }
 }
 
-pub const Fault = enum { replug, other_device, seat_change, virtual, unknown, tag_lost, challenge, owner, focus, unplug, unenrolled, already_held, foreign_held };
+pub const Fault = enum { replug, other_device, seat_change, deactivated, foreign_seat, virtual, unknown, tag_lost, challenge, owner, focus, unplug, unenrolled, already_held, foreign_held };

@@ -8,7 +8,7 @@ const bus = "org.freedesktop.DBus";
 const owner = ":1.42";
 const path = "/org/freedesktop/login1/session/synthetic_local_login";
 
-pub const Fault = enum { none, stale_callback, stale_observation, failed_subscription, wrong_owner, wrong_path, inactive, remote, locked, wrong_identity, wrong_uid, missing_input };
+pub const Fault = enum { none, stale_callback, stale_observation, failed_subscription, wrong_owner, wrong_path, inactive, remote, locked, wrong_identity, wrong_uid, missing_seat, wrong_seat_path, invalid_seat, truncated_seat, missing_input };
 
 fn reply(body: *const wire.Writer, sender: []const u8, signature: []const u8) wire.Message {
     return .{ .kind = .method_return, .serial = 1, .headers = .{ .sender = sender, .signature = signature }, .body = .{ .bytes = body.bytes.items } };
@@ -50,6 +50,14 @@ fn buildChecked(challenge: grant.Challenge, lease: grant.Lease, fault: Fault) !?
                 var path_buf: [64]u8 = undefined;
                 const user_path = try std.fmt.bufPrint(&path_buf, "/org/freedesktop/login1/user/_{d}", .{lease.uid});
                 try body.objectPath(user_path);
+            },
+            .seat => {
+                if (fault == .missing_seat) continue;
+                try body.variant("(so)");
+                try body.alignTo(8);
+                try body.string(if (fault == .invalid_seat) "" else "seat0");
+                if (fault != .truncated_seat)
+                    try body.objectPath(if (fault == .wrong_seat_path) "/org/freedesktop/login1/seat/seat1" else "/org/freedesktop/login1/seat/seat0");
             },
             .active, .remote, .locked_hint => {
                 try body.variant("b");
