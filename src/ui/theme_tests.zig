@@ -528,7 +528,6 @@ test "desktop drop and proximity outlines follow the shell accent" {
     try std.testing.expectEqual(t.desktop_drop_border.?, t.desktopDropBorder());
 }
 
-
 // The same actual rounded panel/card painter used by the two linear switchers.
 test "switcher inherited palette paints non-red dark and light shell colors" {
     const cases = [_]struct { toml: []const u8, accent: u32, bg: u32, fg: u32 }{
