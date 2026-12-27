@@ -242,6 +242,7 @@ struct surface {
   struct wl_list children, pending_link, placements;
   struct rediwm_tree *tree;
   struct surface *parent, *root, *owner;
+  void *foreign_parent; /* the xdg-foreign import that gave the owner */
   struct wl_resource *dialog;
   bool modal;
   struct popup popup;

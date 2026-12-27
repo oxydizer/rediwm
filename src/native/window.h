@@ -54,6 +54,7 @@ struct window_state {
 };
 
 bool init_dialogs(struct server *);
+bool init_xdg_foreign(struct server *);
 struct surface *window_owner(struct surface *);
 struct surface *window_modal(struct surface *);
 bool window_visible(struct surface *);

@@ -116,7 +116,7 @@ fn yes(_: *Server) callconv(.c) bool {
     return true;
 }
 comptime {
-    for (.{ "scale_init", "color_init", "layer_init", "init_dialogs", "init_viewporter", "init_subcompositor", "init_pixels" }) |name| @export(&yes, .{ .name = name });
+    for (.{ "scale_init", "color_init", "layer_init", "init_dialogs", "init_xdg_foreign", "init_viewporter", "init_subcompositor", "init_pixels" }) |name| @export(&yes, .{ .name = name });
 }
 export fn init_presentation(_: *Server, clock: u32) bool {
     return clock == 1;
