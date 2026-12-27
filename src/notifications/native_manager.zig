@@ -26,6 +26,11 @@ pub const Manager = struct {
     game_dnd: bool = false,
     center_open: bool = false,
     preview: model.Preview = .{},
+    // Immutable receipt of the preview's original delivery hints. Keep it
+    // only until that preview clears, including its closing animation.
+    preview_delivery: ?struct { id: u32, resident: bool, transient: bool, expire_at_ms: ?i64 } = null,
+    fixture_inspection_bus: bool = false,
+    owned_name_once: bool = false,
     preview_image: ?image_mod.DecodedImage = null,
     conn: ?*dbus.Connection = null,
     context: ?*anyopaque = null,
@@ -72,6 +77,7 @@ pub const Manager = struct {
         const force = if (env.getPosix("REDIWM_FORCE_DBUS")) |value| !std.mem.eql(u8, value, "0") else false;
         const activation = @import("../session/activation.zig");
         if (external_daemon or (!force and !activation.shouldPublish(activation.viewFromEnviron(env)))) return;
+        const fixture_inspection_bus = @import("private_inspection.zig").fixtureBus(env);
         const conn = try dbus.Connection.openSession(self.allocator, loop, env);
         errdefer conn.destroy();
         const method = handlers.For(Manager);
@@ -83,6 +89,7 @@ pub const Manager = struct {
         try conn.register(.{ .path = path, .interface = interface, .member = "CloseNotification", .owner = self, .callback = method.handleCloseNotification });
         _ = try conn.hello(self, onHello);
         self.conn = conn;
+        self.fixture_inspection_bus = fixture_inspection_bus;
         conn.on_disconnect = .{ .owner = self, .callback = onDisconnect };
     }
 
@@ -107,11 +114,14 @@ pub const Manager = struct {
         };
     }
 
-    fn onName(_: ?*anyopaque, _: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
+    fn onName(owner: ?*anyopaque, _: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
         const message = result catch return;
         var body = message.body;
         const status = body.uint32() catch return;
-        if (status != 1 and status != 4) log.info("notification service already owned", .{});
+        if (status == 1 or status == 4) {
+            const self: *Manager = @ptrCast(@alignCast(owner orelse return));
+            self.owned_name_once = true;
+        } else log.info("notification service already owned", .{});
     }
 
     pub fn postNotification(self: *Manager, app_name: []const u8, replaces_id: u32, app_icon: []const u8, summary: []const u8, body: []const u8, actions: []const toast.ActionPair, urgency_arg: u8, resident: bool, transient: bool, timeout_ms: i32, desktop_entry: []const u8, image: ?image_mod.DecodedImage) !u32 {
@@ -132,7 +142,8 @@ pub const Manager = struct {
         try self.reserveHistory(id);
         var record = try self.prepareHistory(id, content, decision.urgency, now, desktop_entry);
         errdefer record.deinit(self.allocator);
-        record.quiet = try history_mod.Quiet.init(self.allocator, actions, resident, policy.actionExpiry(decision.urgency, timeout_ms, transient, actions, now));
+        const expire_at_ms = policy.actionExpiry(decision.urgency, timeout_ms, transient, actions, now);
+        record.quiet = try history_mod.Quiet.init(self.allocator, actions, resident, expire_at_ms);
         if (!replacement) {
             self.next_id +%= 1;
             if (self.next_id == 0) self.next_id = 1;
@@ -141,6 +152,7 @@ pub const Manager = struct {
         if (decision.show and !self.locked and !self.center_open) {
             self.clearPreview();
             self.preview.show(id, now, 5000, true);
+            self.preview_delivery = .{ .id = id, .resident = resident, .transient = transient, .expire_at_ms = expire_at_ms };
             self.preview_image = owned_image;
             owned_image = null;
         } else if (self.preview.id == id) self.clearPreview();
@@ -149,6 +161,7 @@ pub const Manager = struct {
 
     fn clearPreview(self: *Manager) void {
         self.preview.clear();
+        self.preview_delivery = null;
         if (self.preview_image) |*image| image.deinit(self.allocator);
         self.preview_image = null;
     }
@@ -467,4 +480,46 @@ test "native notification model sends a private token before the exact ordinary 
     try t.expectEqualStrings("ActionInvoked", event.headers.member.?);
     try t.expect(Fixture.granted and offset == conn.write_buf.items.len);
     Fixture.granted = false;
+}
+
+test "private IPC projection reports only the witnessed preview, real lifetime and bounded history" {
+    const t = std.testing;
+    var manager: Manager = .{ .allocator = t.allocator };
+    defer manager.deinit();
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const read = @import("private_inspection.zig").snapshot;
+    const actions = [_]toast.ActionPair{.{ .key = "default", .label = "" }};
+    const id = try manager.postAtTransient("fixture", 0, "", "first", "body", &actions, 1, true, true, 20000, "", null, 100);
+    const hidden = try read(&manager, a, null);
+    try t.expectEqual(@as(usize, 0), hidden.toasts.len);
+    try t.expectEqual(@as(usize, 1), hidden.history.len);
+    const shown = try read(&manager, a, id);
+    try t.expectEqual(@as(usize, 1), shown.toasts.len);
+    try t.expect(shown.toasts[0].transient and shown.toasts[0].resident and !shown.toasts[0].closing);
+    try t.expectEqual(@as(?i64, 20100), shown.toasts[0].expire_at_ms);
+    try t.expectError(error.Busy, read(&manager, a, id + 1));
+    try t.expectEqual(id, try manager.postAt("fixture", id, "", "replacement", "", &actions, 1, false, 20000, "", null, 110));
+    const replaced = try read(&manager, a, id);
+    try t.expectEqualStrings("replacement", replaced.toasts[0].summary);
+    try t.expect(!replaced.toasts[0].transient and !replaced.toasts[0].resident);
+    try t.expectEqual(@as(usize, 1), replaced.history.len);
+    try t.expect(manager.tick(5110, false));
+    try t.expect((try read(&manager, a, id)).toasts[0].closing);
+    try t.expect(manager.tick(5290, false));
+    const folded = try read(&manager, a, null);
+    try t.expectEqual(@as(usize, 0), folded.toasts.len);
+    try t.expect(!folded.history[0].closed and manager.preview_delivery == null);
+    manager.closeNotification(id, 3);
+    const closed = try read(&manager, a, null);
+    try t.expectEqual(@as(?u32, 3), closed.history[0].close_reason);
+    manager.setDnd(true);
+    _ = try manager.postAt("fixture", 0, "", "quiet", "", &.{}, 1, false, 0, "", null, 5300);
+    const quiet = try read(&manager, a, null);
+    try t.expect(quiet.dnd and quiet.toasts.len == 0 and quiet.history.len == 2);
+    const large = try a.alloc(u8, 49 * 1024);
+    @memset(large, 'x');
+    _ = try manager.postAt("fixture", 0, "", "oversized", large, &.{}, 1, false, 0, "", null, 5301);
+    try t.expectError(error.ResponseTooLarge, read(&manager, a, null));
 }

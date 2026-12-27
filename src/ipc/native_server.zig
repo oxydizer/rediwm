@@ -427,7 +427,7 @@ pub const Client = struct {
                 self.snapshot = true;
                 return response;
             },
-            .hit_test => {
+            .hit_test, .get_notifications => {
                 // Inspection of arbitrary screen points is private, just
                 // like the simulated input and capture observers.
                 const observer = port.observer orelse return error.Unsupported;
@@ -1595,4 +1595,63 @@ test "native read IPC Settings actions require a private adapter before dispatch
     try t.expect((try client.answer(t.allocator, null, open)).?.ok == .handled);
     try t.expect((try client.answer(t.allocator, null, close)).?.ok == .handled);
     try t.expect(fixture.open == 1 and fixture.close == 1);
+}
+
+test "native notification observation uses private route before querying model" {
+    const t = std.testing;
+    const Fixture = struct {
+        locked: bool = false,
+        enabled: bool = true,
+        generation: u64 = 1,
+        calls: usize = 0,
+        fn from(context: *anyopaque) *@This() {
+            return @ptrCast(@alignCast(context));
+        }
+        fn lock(context: *anyopaque) bool {
+            return from(context).locked;
+        }
+        fn epoch(context: *anyopaque) !u64 {
+            if (!from(context).enabled) return error.AutomationDisabled;
+            return 1;
+        }
+        fn layout(context: *anyopaque) !u64 {
+            return from(context).generation;
+        }
+        fn matches(_: *anyopaque, _: protocol.WaitCondition) bool {
+            return false;
+        }
+        fn query(context: *anyopaque, _: std.mem.Allocator, req: protocol.Request) !protocol.Response {
+            try t.expect(req == .get_notifications);
+            from(context).calls += 1;
+            return .{ .ok = .{ .notifications = .{} } };
+        }
+    };
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const mem = arena.allocator();
+    var fixture: Fixture = .{};
+    var server: Server = undefined;
+    server.port.context = &fixture;
+    server.port.locked = Fixture.lock;
+    server.port.query = Fixture.query;
+    server.port.observer = null;
+    var client: Client = .{ .id = 1, .server = &server, .fd = -1, .source = undefined, .sandbox = null };
+    defer client.output.deinit(a);
+    try t.expectError(error.Unsupported, client.answer(mem, null, .get_notifications));
+    server.port.observer = .{ .epoch = Fixture.epoch, .frame_layout = Fixture.layout, .matches = Fixture.matches };
+    client.sandbox = .{};
+    try t.expectError(error.PermissionDenied, client.answer(mem, null, .get_notifications));
+    client.sandbox = null;
+    fixture.enabled = false;
+    try t.expectError(error.AutomationDisabled, client.answer(mem, null, .get_notifications));
+    fixture.enabled = true;
+    fixture.locked = true;
+    try t.expectError(error.SessionLocked, client.answer(mem, null, .get_notifications));
+    fixture.locked = false;
+    try t.expectEqual(@as(usize, 0), fixture.calls);
+    try client.handle(mem, "{\"version\":1,\"command\":\"get_notifications\",\"params\":{}}");
+    try t.expect(std.mem.indexOf(u8, client.output.items, "Notifications") != null);
+    fixture.generation += 1;
+    try t.expectError(error.Closed, client.flush());
+    try t.expectEqual(@as(usize, 1), fixture.calls);
 }
