@@ -490,14 +490,23 @@ pub const Client = struct {
             .action => |action| switch (action) {
                 .wait_for => |params| return Wait.begin(self, id, params),
                 .wait_for_frame => |params| return Wait.beginFrame(self, id, params),
-                .open_control_center, .close_panel => {
-                    // Only the external Settings window is implemented here.
-                    if (action == .close_panel and !std.mem.eql(u8, action.close_panel.panel, "control_center")) return error.Unsupported;
+                .open_appearance, .open_control_center => {
                     const panel = port.test_settings_panel orelse return error.Unsupported;
                     if (self.sandbox != null) return error.PermissionDenied;
-                    try panel(port.context, action);
+                    try panel(port.context, if (action == .open_appearance) .{ .open_control_center = .{ .page = .appearance } } else action);
                 },
-                .move_cursor, .move_cursor_relative, .focus_window, .close_window => {
+                .close_panel => |args| {
+                    if (std.mem.eql(u8, args.panel, "control_center")) {
+                        const panel = port.test_settings_panel orelse return error.Unsupported;
+                        if (self.sandbox != null) return error.PermissionDenied;
+                        try panel(port.context, action);
+                    } else if (std.mem.eql(u8, args.panel, "start_menu") or std.mem.eql(u8, args.panel, "power_menu")) {
+                        const panel = port.test_motion orelse return error.Unsupported;
+                        if (self.sandbox != null) return error.PermissionDenied;
+                        return try panel(port.context, self.id, arena, action);
+                    } else return error.Unsupported;
+                },
+                .move_cursor, .move_cursor_relative, .focus_window, .close_window, .open_power_menu => {
                     const move = port.test_motion orelse return error.Unsupported;
                     if (self.sandbox != null) return error.PermissionDenied;
                     return try move(port.context, self.id, arena, action);
@@ -1552,16 +1561,36 @@ test "native read IPC Settings actions require a private adapter before dispatch
         locked: bool = false,
         open: usize = 0,
         close: usize = 0,
+        appearance: usize = 0,
+        power: usize = 0,
+        shell_close: usize = 0,
 
         fn lock(context: *anyopaque) bool {
             return (@as(*@This(), @ptrCast(@alignCast(context)))).locked;
+        }
+        fn shell(context: *anyopaque, caller: u64, _: std.mem.Allocator, action: protocol.Action) !protocol.Response {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            try t.expectEqual(@as(u64, 1), caller);
+            switch (action) {
+                .open_power_menu => self.power += 1,
+                .close_panel => |args| {
+                    try t.expect(std.mem.eql(u8, args.panel, "start_menu") or std.mem.eql(u8, args.panel, "power_menu"));
+                    self.shell_close += 1;
+                },
+                else => return error.Unsupported,
+            }
+            return .{ .ok = .handled };
         }
         fn panel(context: *anyopaque, action: protocol.Action) !void {
             const self: *@This() = @ptrCast(@alignCast(context));
             switch (action) {
                 .open_control_center => |args| {
-                    try t.expectEqual(@as(?protocol.SettingsPage, .input), args.page);
-                    self.open += 1;
+                    if (args.page == .appearance) {
+                        self.appearance += 1;
+                    } else {
+                        try t.expectEqual(@as(?protocol.SettingsPage, .input), args.page);
+                        self.open += 1;
+                    }
                 },
                 .close_panel => |args| {
                     try t.expectEqualStrings("control_center", args.panel);
@@ -1576,23 +1605,39 @@ test "native read IPC Settings actions require a private adapter before dispatch
     server.port.context = &fixture;
     server.port.locked = Fixture.lock;
     server.port.test_settings_panel = null;
+    server.port.test_motion = null;
     var client: Client = .{ .id = 1, .server = &server, .source = undefined, .fd = -1, .sandbox = null };
     const open: protocol.Request = .{ .action = .{ .open_control_center = .{ .page = .input } } };
     const close: protocol.Request = .{ .action = .{ .close_panel = .{ .panel = "control_center" } } };
+    const appearance: protocol.Request = .{ .action = .open_appearance };
+    const power: protocol.Request = .{ .action = .open_power_menu };
+    const close_start: protocol.Request = .{ .action = .{ .close_panel = .{ .panel = "start_menu" } } };
+    const close_power: protocol.Request = .{ .action = .{ .close_panel = .{ .panel = "power_menu" } } };
+    for ([_]protocol.Request{ appearance, power, close_start, close_power }) |request|
+        try t.expectError(error.Unsupported, client.answer(t.allocator, null, request));
     try t.expectError(error.Unsupported, client.answer(t.allocator, null, open));
     try t.expectError(error.Unsupported, client.answer(t.allocator, null, close));
     server.port.test_settings_panel = Fixture.panel;
+    server.port.test_motion = Fixture.shell;
     client.sandbox = .{};
     try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, open));
     try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, close));
+    for ([_]protocol.Request{ appearance, power, close_start, close_power }) |request|
+        try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, request));
     client.sandbox = null;
     fixture.locked = true;
     try t.expectError(error.SessionLocked, client.answer(t.allocator, null, open));
     try t.expectError(error.SessionLocked, client.answer(t.allocator, null, close));
+    for ([_]protocol.Request{ appearance, power, close_start, close_power }) |request|
+        try t.expectError(error.SessionLocked, client.answer(t.allocator, null, request));
     fixture.locked = false;
-    try t.expectError(error.Unsupported, client.answer(t.allocator, null, .{ .action = .{ .close_panel = .{ .panel = "start_menu" } } }));
+    try t.expectError(error.Unsupported, client.answer(t.allocator, null, .{ .action = .{ .close_panel = .{ .panel = "unknown" } } }));
     try t.expect(fixture.open == 0 and fixture.close == 0);
     try t.expect((try client.answer(t.allocator, null, open)).?.ok == .handled);
     try t.expect((try client.answer(t.allocator, null, close)).?.ok == .handled);
     try t.expect(fixture.open == 1 and fixture.close == 1);
+    try t.expect(fixture.appearance == 0 and fixture.power == 0 and fixture.shell_close == 0);
+    for ([_]protocol.Request{ appearance, power, close_start, close_power }) |request|
+        try t.expect((try client.answer(t.allocator, null, request)).?.ok == .handled);
+    try t.expect(fixture.appearance == 1 and fixture.power == 1 and fixture.shell_close == 2);
 }

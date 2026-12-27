@@ -33,6 +33,10 @@ pub fn dispatch(context: *anyopaque, caller: u64, allocator: std.mem.Allocator, 
     _ = try @import("native_ipc.zig").epoch(host);
     const scene: *Server = @ptrCast(@alignCast(host.server));
     const seat = scene.seat orelse return error.Unavailable;
+    if (action == .open_power_menu or action == .close_panel) {
+        try @import("native_ipc.zig").shellPanel(context, action);
+        return .{ .ok = .handled };
+    }
     if (action == .close_window) {
         const id = action.close_window.id;
         const target = @import("native_window.zig").closeTarget(scene, id) catch |err| return switch (err) {
