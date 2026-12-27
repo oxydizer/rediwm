@@ -543,6 +543,7 @@ pub fn deinit(input: *Input) void {
 
 /// Drag-to-edge snapping for the current move grab (snap.zig).
 pub const MoveSnap = struct {
+    seam: @import("move_seam.zig").State = .{},
     target: ?snap.Target = null,
     output: ?*Output = null,
     preview: snap.Preview = .{},

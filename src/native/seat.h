@@ -17,6 +17,7 @@ struct grab {
   struct rediwm_snap peer_initial;
   uint32_t edges;
   bool restore_mode, restore_started, interactive, moved, pair_sent;
+  struct move_seam_state seam;
 };
 
 enum { NATIVE_SWITCHER_MAX_WINDOWS = 128 };

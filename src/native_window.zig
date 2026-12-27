@@ -4,6 +4,8 @@ const std = @import("std");
 const c = @import("native_scene");
 const band = @import("native_band.zig");
 const snap = @import("snap_model.zig");
+const seam = @import("move_seam.zig");
+const seam_wire = @import("native_move_seam.zig");
 const wl = @import("native_resource.zig");
 const rules = @import("native_window_rules.zig");
 const isWindow = @import("native_surface_role.zig").isWindow;
@@ -456,6 +458,9 @@ fn edgeEligible(s: *Surface) bool {
 // This function has no scene or window state side effects. Both hover and
 // release use the same live head, usable area, config and constraints.
 export fn window_edge_target(s: *Surface, x: f64, y: f64, result: *c.struct_edge_snap) bool {
+    return edgeTarget(s, x, y, null, result);
+}
+fn edgeTarget(s: *Surface, x: f64, y: f64, held: ?seam.Holding, result: *c.struct_edge_snap) bool {
     result.* = .{};
     if (!edgeEligible(s)) return false;
     const server = s.server;
@@ -465,7 +470,10 @@ export fn window_edge_target(s: *Surface, x: f64, y: f64, result: *c.struct_edge
         if (output_id == 0) return false;
         const area = headArea(server, head);
         const open = snap.openEdgesAt(head.box, x, y, server, containsOutput);
-        const target = snap.targetAt(x, y, head.box, area, open) orelse return false;
+        const target = if (held) |lease| blk: {
+            if (lease.output.id != output_id) return false;
+            break :blk lease.target;
+        } else snap.targetAt(x, y, head.box, area, open) orelse return false;
         const outer = snap.targetRect(Box, area, target, windowGap(s));
         const box = band.inset(s, outer);
         if (!validRestoreSize(box)) return false;
@@ -482,9 +490,60 @@ export fn window_edge_target(s: *Surface, x: f64, y: f64, result: *c.struct_edge
     return false;
 }
 
+fn seamOutput(server: *const Server, x: f64, y: f64) ?seam.Output {
+    for (server.*.heads[0..server.*.head_count]) |*head| {
+        if (!c.rediwm_snap_contains(head.box, x, y)) continue;
+        const id = snapOutputIdentity(server, head);
+        if (id == 0) return null;
+        return .{ .id = id, .revision = server.capture_layout_revision, .box = seam_wire.boxToModel(head.box), .usable = seam_wire.boxToModel(headArea(server, head)) };
+    }
+    return null;
+}
+
+// Called only for an interactive window move. No pointer warp, accumulator,
+// timer, or input event is created. An impossible snap never holds the move.
+export fn window_move_seam(s: *Surface, raw: *c.struct_move_seam_state, x: f64, y: f64, effective_x: *f64, effective_y: *f64) void {
+    effective_x.* = x;
+    effective_y.* = y;
+    const point: seam.Point = .{ .x = x, .y = y };
+    if (s.server.*.head_count < 2) {
+        raw.* = seam_wire.toWire(.{ .previous = point });
+        return;
+    }
+    var state = seam_wire.fromWire(raw);
+    if (state.update(point, s.server, seamOutput)) |held| {
+        var target: c.struct_edge_snap = .{};
+        if (edgeTarget(s, held.point.x, held.point.y, held, &target)) {
+            effective_x.* = held.point.x;
+            effective_y.* = held.point.y;
+        } else state.lease = null;
+    }
+    raw.* = seam_wire.toWire(state);
+}
+
+// Preview and release both validate the same lease against live output
+// geometry. A stale lease cannot turn into a different snap at release.
+export fn window_edge_target_move(s: *Surface, x: f64, y: f64, raw: *const c.struct_move_seam_state, result: *c.struct_edge_snap) bool {
+    result.* = .{};
+    if (raw.side == 0) return window_edge_target(s, x, y, result);
+    const lease = seam_wire.fromWire(raw).lease orelse return false;
+    const held = seam.resolve(lease, .{ .x = x, .y = y }, s.server, seamOutput) orelse return false;
+    return edgeTarget(s, held.point.x, held.point.y, held, result);
+}
+
+export fn window_edge_drop_move(s: *Surface, x: f64, y: f64, raw: *const c.struct_move_seam_state, expected: *const c.struct_edge_snap, origin: [*c]const Box) bool {
+    var target: c.struct_edge_snap = .{};
+    if (!window_edge_target_move(s, x, y, raw, &target) or !std.meta.eql(target, expected.*)) return false;
+    return applyEdgeDrop(s, target, origin);
+}
+
 export fn window_edge_drop(s: *Surface, x: f64, y: f64, expected: *const c.struct_edge_snap, origin: [*c]const Box) bool {
     var target: c.struct_edge_snap = .{};
     if (!window_edge_target(s, x, y, &target) or !std.meta.eql(target, expected.*)) return false;
+    return applyEdgeDrop(s, target, origin);
+}
+
+fn applyEdgeDrop(s: *Surface, target: c.struct_edge_snap, origin: [*c]const Box) bool {
     // Classic and Alex's nested route preserve the floating box from the
     // beginning of an ordinary move. A restored fixed window instead uses
     // its current acknowledged floating box. Reject a size mutation during
