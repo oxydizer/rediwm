@@ -464,6 +464,25 @@ class Scanout:
         inject("w", 5, 60)
         client.expect("discrete 0 1")
         client.expect("axis 0 5")
+        # Ctrl+Alt+F3 asks for the third console, and only the seat hears of it.
+        for code in (29, 56):
+            inject("k", code, 1)
+            client.expect(f"key {code} 1")
+        inject("k", 61, 1)
+        assert commands.recv(32) == b"vt 3"
+        # The switch does not come, and F4 goes down before F3 is up. Each is
+        # asked for once, and neither is heard of, in whatever order they end.
+        inject("k", 62, 1)
+        assert commands.recv(32) == b"vt 4"
+        for code in (61, 62, 56, 29):
+            inject("k", code, 0)
+        client.expect("key 29 0")
+        assert not any(event.startswith(("key 61", "key 62")) for event in client.events), client.events
+        assert not select.select([commands], [], [], .1)[0]
+        # Without them it is an ordinary key.
+        for pressed in (1, 0):
+            inject("k", 61, pressed)
+            client.expect(f"key 61 {pressed}")
         inject("k", 42, 1)
         client.expect("mods 1")
         self.settle(front)

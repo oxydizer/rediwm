@@ -172,14 +172,9 @@ fn handleModifiers(listener: *wl.Listener(*wlr.Keyboard), wlr_keyboard: *wlr.Key
 /// Ctrl+Alt+F<n>. Works while locked and in the greeter, like a text console.
 pub fn switchVt(keyboard: *Keyboard, syms: []const xkb.Keysym) bool {
     const session = keyboard.server.session orelse return false;
-    for (syms) |sym| {
-        const value = @backingInt(sym);
-        const first = @backingInt(xkb.Keysym.XF86Switch_VT_1);
-        if (value < first or value > @backingInt(xkb.Keysym.XF86Switch_VT_12)) continue;
-        session.changeVt(value - first + 1) catch log.warn("could not switch to VT {d}", .{value - first + 1});
-        return true;
-    }
-    return false;
+    const vt = @import("input/console_key.zig").wanted(@ptrCast(syms)) orelse return false;
+    session.changeVt(vt) catch log.warn("could not switch to VT {d}", .{vt});
+    return true;
 }
 
 pub fn handleKey(listener: *wl.Listener(*wlr.Keyboard.event.Key), event: *wlr.Keyboard.event.Key) void {
