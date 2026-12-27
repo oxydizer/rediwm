@@ -1929,6 +1929,7 @@ test "native visual switcher freezes MRU, pairs keys and accepts only opener mod
 
 const RimProbe = struct {
     var enabled = false;
+    var resize_edges: u32 = 0;
     var wire: [2]usize = .{ 0, 0 };
     var remembered: [2]usize = .{ 0, 0 };
     fn event(id: usize, opcode: u32) usize {
@@ -1939,6 +1940,9 @@ const RimProbe = struct {
         c.seat_button(seat, null, 0, 1, code, @intFromBool(down));
     }
 };
+export fn rim_resize_edges() u32 {
+    return RimProbe.resize_edges;
+}
 export fn bottom_control() ?*Surface {
     return if (RimProbe.enabled) &surfaces[0] else null;
 }
@@ -2635,4 +2639,89 @@ test "manual half inner edge resizes both clients and cancels safely on unmap" {
     try expect(seat.grab.seam.side == 0); // Resistance never consumes a resize.
     c.seat_button(seat, null, 8, 8, 272, c.WL_POINTER_BUTTON_STATE_RELEASED);
     try expect(seat.grab.target == null and half_boxes[0].box.width == 462 and half_boxes[1].box.width == 314);
+}
+
+test "Buttons rim authorizes only inner paired resize and consumes the whole input stream" {
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    const saved = trace.event_arguments;
+    trace.event_arguments = RimProbe.event;
+    defer trace.event_arguments = saved;
+    seat.active = true;
+    seat.inside = true;
+    seat.keymap = 0;
+    defer seat.keymap = -1;
+    popup = null;
+    panel = false;
+    menu = false;
+    modal = null;
+    exclusive = null;
+    under = null;
+    defer under = null;
+    surfaces[1].owner = null;
+    seat.observed |= c.WL_SEAT_CAPABILITY_POINTER;
+    device(0, 0);
+    device(0, 1);
+    RimProbe.enabled = true;
+    defer RimProbe.enabled = false;
+    defer RimProbe.resize_edges = 0;
+    RimProbe.wire = @splat(0);
+    RimProbe.remembered = @splat(0);
+    pair_fixture = true;
+    defer pair_fixture = false;
+    const left = c.struct_rediwm_snap{ .x = 8, .y = 8, .width = 388, .height = 560 };
+    const right = c.struct_rediwm_snap{ .x = 404, .y = 8, .width = 388, .height = 560 };
+    half_boxes = .{
+        .{ .base = left, .box = left, .tile = 1, .workspace = 1, .output_id = 17, .rim_depth = 2 },
+        .{ .base = right, .box = right, .tile = 2, .workspace = 1, .output_id = 17, .rim_depth = 6 },
+        .{},
+    };
+    half_writes = 0;
+    surfaces[0].tile = 1;
+    surfaces[1].tile = 2;
+    surfaces[0].window.limits = .{ .min_width = 200, .max_width = 600 };
+    surfaces[1].window.limits = .{ .min_width = 300 };
+    resize_fixture_bounds = .{ .x = left.x + 2, .y = left.y + 2, .width = left.width - 4, .height = left.height - 4 };
+    defer resize_fixture_bounds = null;
+    seat.x = 395 * 256;
+    seat.y = 200 * 256;
+
+    // Outer and corner rims are not pair requests even with a valid peer.
+    for ([_]u32{ c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT, c.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM_RIGHT }) |edge| {
+        RimProbe.resize_edges = edge;
+        RimProbe.button(seat, 272, true);
+        try expect(seat.band_buttons and seat.grab.target == null and seat.press_serial == 0);
+        RimProbe.button(seat, 272, false);
+        try expect(!seat.band_buttons and seat.buttons == 0);
+    }
+    // A peer on another connector cannot acquire the pair.
+    RimProbe.resize_edges = c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT;
+    half_boxes[1].output_id = 19;
+    RimProbe.button(seat, 272, true);
+    try expect(seat.band_buttons and seat.grab.target == null);
+    RimProbe.button(seat, 272, false);
+    half_boxes[1].output_id = 17;
+    try expect(half_writes == 0);
+
+    RimProbe.button(seat, 272, true);
+    try expect(seat.band_buttons and seat.grab.target == &surfaces[0] and seat.grab.peer == &surfaces[1] and seat.press_serial == 0);
+    c.seat_motion(seat, null, 1, 595 * 256, seat.y);
+    try expect(half_boxes[0].box.width == 464 and half_boxes[1].box.width == 312);
+    try expect(half_boxes[1].box.x - (half_boxes[0].box.x + half_boxes[0].box.width) == 8);
+    try expect(seat.grab.seam.side == 0);
+    RimProbe.button(seat, 272, false);
+    try expect(!seat.band_buttons and seat.grab.target == null and seat.buttons == 0);
+    try expect(half_boxes[0].box.width == 464 and half_boxes[1].box.width == 312);
+    try expect(!surfaces[0].minimized and surfaces[0].tile == 1 and surfaces[1].tile == 2);
+    try std.testing.expectEqualDeep([2]usize{ 0, 0 }, RimProbe.wire);
+    try std.testing.expectEqualDeep([2]usize{ 0, 0 }, RimProbe.remembered);
+    try expect(seat.menu_release_serial == 0);
+
+    // Ordinary floating Buttons resize still follows the normal grab,
+    // without manufacturing a pair or invoking a band command.
+    surfaces[0].tile = 0;
+    RimProbe.button(seat, 272, true);
+    try expect(seat.band_buttons and seat.grab.target == &surfaces[0] and seat.grab.peer == null and seat.grab.edges == c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT);
+    RimProbe.button(seat, 272, false);
+    try expect(!seat.band_buttons and seat.grab.target == null and !surfaces[0].minimized);
 }

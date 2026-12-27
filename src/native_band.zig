@@ -43,7 +43,7 @@ fn style(s: *Surface) ?Style {
     if (s.top == null or s.fullscreen or s.xwayland) return null;
     if (fixture and root.fixture_band) return .{
         .outer = 1,
-        .band = root.fixture_width,
+        .band = root.fixtureWidth(s),
         .inner = 1,
         .backing = root.fixture_backing,
         .outer_color = band_ink.straight(root.fixture_ink[0]),

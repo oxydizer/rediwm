@@ -596,6 +596,124 @@ fn commitFixed(s: *Surface, w: i32, d: i32, delay: bool) !void {
     c.tree_commit(s, true);
 }
 
+extern fn fixtureButtonsSurface(surface: ?*Surface) void;
+extern fn fixtureResizeEdges(server: *Server, x: f64, y: f64) u32;
+
+test "live paired half intent uses actual rendered unequal Buttons and Border rims and client ACKs" {
+    const Box = c.struct_rediwm_snap;
+    const Policy = struct {
+        fn gap(_: ?*anyopaque) callconv(.c) u32 {
+            return 8;
+        }
+        fn frame(server: *Server) !Box {
+            c.tree_stack(server);
+            try expect(c.render_layout_scene(server));
+            c.cull_covered(server);
+            server.damage = c.frame_damage(server);
+            if (server.damage.width != 0) c.software_frame(server);
+            try expect(server.failed == 0);
+            return server.damage;
+        }
+        fn last(s: *Surface) c.struct_window_configure {
+            const entries: [*]const c.struct_window_configure = @ptrCast(@alignCast(s.serials.data.?));
+            return entries[s.serials.size / @sizeOf(c.struct_window_configure) - 1];
+        }
+        fn commit(s: *Surface, entry: c.struct_window_configure) !void {
+            try expect(c.window_take_configure(s, entry.serial));
+            const b = entry.box;
+            s.pending_window.geometry = .{ .width = b.width, .height = b.height };
+            if (s.latest) |old| _ = c.pixman_image_unref(old);
+            const img = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, b.width, b.height, null, 0).?;
+            @memset(c.pixman_image_get_data(img)[0..@intCast(b.width * b.height)], 0xffffffff);
+            s.latest = img;
+            s.attached = true;
+            s.geometry_dirty = true;
+            c.tree_commit(s, true);
+        }
+    };
+    var fixture: Fixture = .{};
+    try fixture.init();
+    defer fixture.deinit() catch unreachable;
+    const server = &fixture.server;
+    c.wl_array_init(&server.draws);
+    defer c.wl_array_release(&server.draws);
+    c.wl_array_init(&server.draw_history);
+    defer c.wl_array_release(&server.draw_history);
+    server.scene.*.buffer_damaged = c.image_changed;
+    server.scene.*.changed_data = server;
+    c.wl_list_init(&server.output_bindings);
+    server.head_count = 1;
+    server.heads[0].box = .{ .width = 800, .height = 600 };
+    server.heads[0].usable = server.heads[0].box;
+    server.heads[0].pixels = .{ .width = 1000, .height = 750 };
+    server.heads[0].mode.identity = 19;
+    server.heads[0].mode.scale = 150;
+    server.logical = server.heads[0].box;
+    server.output = c.pixman_image_create_bits(c.PIXMAN_x8r8g8b8, 1000, 750, null, 0).?;
+    defer _ = c.pixman_image_unref(server.output);
+    var host: c.struct_desktop_host = .{ .window_gap = Policy.gap };
+    server.desktop_input = &host;
+    const pair = [_]*Surface{ &fixture.surfaces[0], &fixture.surfaces[3] };
+    defer for (pair) |s| c.wl_array_release(&s.serials);
+    fixtureBand(true);
+    fixtureStyle(4, 0xff00ff00);
+    fixtureButtonsSurface(pair[0]);
+    defer fixtureButtonsSurface(null);
+    defer fixtureBand(false);
+    defer fixtureStyle(4, 0xff00ff00);
+    for (pair, [_]usize{ 0, 3 }, 0..) |s, i, position| {
+        _ = fixture.attach(i);
+        c.tree_commit(s, true);
+        s.phase = c.ACKED;
+        // The fixture's resource is a real toplevel role slot.
+        s.role = s.base;
+        s.tile = @intCast(position + 1);
+        s.restore = .{ .x = 40, .y = 50, .width = 300, .height = 220 };
+        c.window_configure(s);
+        try Policy.commit(s, Policy.last(s));
+    }
+    server.full_repaint = true;
+    _ = try Policy.frame(server);
+    var halves: [2]c.struct_half_placement = @splat(.{});
+    for (pair, &halves) |s, *half| try expect(c.window_half_target(s, half, true));
+    try expect(halves[0].rim_depth == 2 and halves[1].rim_depth == 6);
+    try expect(halves[0].box.x == 8 and halves[0].box.width == 388 and halves[1].box.x == 404 and halves[1].box.width == 388);
+    // The actual rendered Buttons inner edge emits a normal resize edge;
+    // the complementary Border rim remains a band command, never resize.
+    try expect(fixtureResizeEdges(server, 395, 200) == c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT);
+    try expect(bandHit(server, 405, 200) >= 0 and fixtureResizeEdges(server, 405, 200) == 0);
+
+    var desired = [_]Box{ halves[0].box, halves[1].box };
+    desired[0].width += 76;
+    desired[1].x += 76;
+    desired[1].width -= 76;
+    const prior = [_]Box{ c.window_bounds(pair[0]), c.window_bounds(pair[1]) };
+    for (pair, &halves, desired) |s, *half, outer| {
+        try expect(c.window_half_resize(s, half, outer, true));
+        const req = Policy.last(s);
+        try expect(req.box.x == outer.x + half.rim_depth and req.box.width == outer.width - 2 * half.rim_depth);
+        try expect(req.box.y == outer.y + half.rim_depth and req.box.height == outer.height - 2 * half.rim_depth);
+        try expect(req.rim.outer + req.rim.band + req.rim.inner == half.rim_depth);
+        half.box = outer;
+        try expect(c.window_half_resize(s, half, outer, false));
+    }
+    // Neither a configure nor the peer's ACK moves the other client's
+    // applied buffer. Only the corresponding acquired commit changes it.
+    try expect(std.meta.eql(c.window_bounds(pair[0]), prior[0]) and std.meta.eql(c.window_bounds(pair[1]), prior[1]));
+    try Policy.commit(pair[0], Policy.last(pair[0]));
+    _ = try Policy.frame(server);
+    try expect(std.meta.eql(c.window_bounds(pair[1]), prior[1]));
+    try Policy.commit(pair[1], Policy.last(pair[1]));
+    _ = try Policy.frame(server);
+    for (pair, &halves, desired) |s, *half, outer| {
+        try expect(c.window_half_target(s, half, true) and std.meta.eql(half.box, outer));
+        try expect(s.restore.width == 300 and s.serials.size == 0);
+    }
+    try expect(halves[1].box.x - (halves[0].box.x + halves[0].box.width) == 8);
+    try expect(c.window_bounds(pair[1]).width == 300);
+    try expect((try Policy.frame(server)).width == 0);
+}
+
 test "acquired Buttons rim stays painted until the next border configure is acquired" {
     try scaledWindow(.buttons);
 }

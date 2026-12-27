@@ -27,6 +27,17 @@ export fn bandClick(server: *@import("native_scene").struct_server, x: f64, y: f
 }
 
 pub var fixture_width: i32 = 4;
+var fixture_narrow: ?*@import("native_scene").struct_surface = null;
+pub fn fixtureWidth(s: *@import("native_scene").struct_surface) i32 {
+    return if (fixture_narrow == s) 0 else fixture_width;
+}
+export fn fixtureButtonsSurface(s: ?*@import("native_scene").struct_surface) void {
+    fixture_narrow = s;
+}
+export fn fixtureResizeEdges(server: *@import("native_scene").struct_server, x: f64, y: f64) u32 {
+    const target = @import("native_band.zig").hit(server, x, y) orelse return 0;
+    return target.resize_edges;
+}
 pub var fixture_fill: u32 = 0xff00ff00;
 export fn fixtureStyle(width: i32, fill: u32) void {
     fixture_width = width;
