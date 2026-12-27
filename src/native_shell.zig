@@ -337,6 +337,13 @@ pub fn menuViewVisible(server: *const Server) bool {
     return nodeOf(&shell.menu).enabled;
 }
 
+/// Read the applied logical bounds only for a live menu scene leaf.
+pub fn menuViewBox(server: *const Server) ?Box {
+    const shell = of(server) orelse return null;
+    if (!menuViewVisible(server) or shell.menu.outputs == 0) return null;
+    return shell.menu.box;
+}
+
 fn of(server: *const Server) ?*Shell {
     return @ptrCast(@alignCast(server.desktop));
 }

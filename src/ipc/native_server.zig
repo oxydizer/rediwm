@@ -884,7 +884,7 @@ const Wait = struct {
         const layout: ?u64 = switch (condition) {
             .window_mapped, .window_closed, .window_focused, .window_geometry_settled => null,
             .control_center_opened, .control_center_closed => if (server.port.test_settings_panel != null) null else return error.Unsupported,
-            .catalog_published, .menu_opened, .menu_closed => if (server.port.test_motion != null) null else return error.Unsupported,
+            .catalog_published, .menu_opened, .menu_closed, .power_menu_opened, .power_menu_closed => if (server.port.test_motion != null) null else return error.Unsupported,
             .wallpaper_presented => blk: {
                 const generation = observer.frame_layout orelse return error.Unsupported;
                 _ = try generation(server.port.context);
@@ -963,7 +963,16 @@ const Wait = struct {
     fn timeout(self: *Wait) !void {
         if (self.layout != null) return self.finish(.{ .err = if (self.frame_reply) "Timeout: frame presentation not received" else "Timeout: output frame not received" });
         var buf: [256]u8 = undefined;
-        const diagnostic = @import("protocol_wait.zig").windowTimeout(self.condition, @intCast(self.deadline - self.start), &buf);
+        const diagnostic = switch (self.condition) {
+            .menu_opened => "Timeout: start menu not open",
+            .menu_closed => "Timeout: start menu not closed",
+            .power_menu_opened => "Timeout: power menu not open",
+            .power_menu_closed => "Timeout: power menu not closed",
+            .catalog_published => "Timeout: catalog not published",
+            .control_center_opened => "Timeout: control center not open",
+            .control_center_closed => "Timeout: control center not closed",
+            else => @import("protocol_wait.zig").windowTimeout(self.condition, @intCast(self.deadline - self.start), &buf),
+        };
         return self.finish(.{ .err = diagnostic });
     }
 
@@ -1016,6 +1025,7 @@ test "native read IPC window and readiness waits own envelopes, timeout, revoke 
         mapped: bool = false,
         catalog: bool = false,
         menu: bool = false,
+        power: bool = false,
         fn motion(_: *anyopaque, _: u64, _: std.mem.Allocator, _: protocol.Action) !protocol.Response {
             return error.Unsupported;
         }
@@ -1038,6 +1048,8 @@ test "native read IPC window and readiness waits own envelopes, timeout, revoke 
                 .catalog_published => self.catalog,
                 .menu_opened => self.menu,
                 .menu_closed => !self.menu,
+                .power_menu_opened => self.power,
+                .power_menu_closed => !self.power,
                 .window_mapped => self.mapped and std.mem.eql(u8, condition.window_mapped.app_id.?, "sample.app"),
                 else => false,
             };
@@ -1089,11 +1101,16 @@ test "native read IPC window and readiness waits own envelopes, timeout, revoke 
     const catalog: protocol.WaitForParams = .{ .condition = .catalog_published };
     const opened: protocol.WaitForParams = .{ .condition = .menu_opened };
     const closed: protocol.WaitForParams = .{ .condition = .menu_closed };
+    const power_opened: protocol.WaitForParams = .{ .condition = .power_menu_opened };
+    const power_closed: protocol.WaitForParams = .{ .condition = .power_menu_closed };
     try t.expectError(error.Unsupported, Wait.begin(client, null, catalog));
     try t.expectError(error.Unsupported, Wait.begin(client, null, opened));
+    try t.expectError(error.Unsupported, Wait.begin(client, null, power_opened));
+    try t.expectError(error.Unsupported, Wait.begin(client, null, power_closed));
     server.port.test_motion = Fixture.motion;
     client.sandbox = .{};
     try t.expectError(error.PermissionDenied, Wait.begin(client, null, catalog));
+    try t.expectError(error.PermissionDenied, Wait.begin(client, null, power_opened));
     client.sandbox = null;
     try t.expect((try Wait.begin(client, null, closed)).?.ok.wait_for.elapsed_ms == 0);
     try t.expect(try Wait.begin(client, null, catalog) == null);
@@ -1118,6 +1135,28 @@ test "native read IPC window and readiness waits own envelopes, timeout, revoke 
     try loop.dispatch(0);
     try t.expect(server.pending == 0);
     try t.expect(std.mem.indexOf(u8, client.output.items, "menu_closed") != null);
+    client.output.clearRetainingCapacity();
+    try t.expect((try Wait.begin(client, null, power_closed)).?.ok.wait_for.elapsed_ms == 0);
+    try t.expect(try Wait.begin(client, null, power_opened) == null);
+    fixture.power = true;
+    server.windowsChanged();
+    try loop.dispatch(0);
+    try t.expect(server.pending == 0);
+    try t.expect(std.mem.indexOf(u8, client.output.items, "power_menu_opened") != null);
+    client.output.clearRetainingCapacity();
+    try t.expect(try Wait.begin(client, null, power_closed) == null);
+    fixture.power = false;
+    server.windowsChanged();
+    try loop.dispatch(0);
+    try t.expect(server.pending == 0);
+    try t.expect(std.mem.indexOf(u8, client.output.items, "power_menu_closed") != null);
+    client.output.clearRetainingCapacity();
+    // Expiry of an unmatched menu must reply, not enter the window-only
+    // timeout formatter's unreachable branch.
+    try t.expect(try Wait.begin(client, null, power_opened) == null);
+    try client.waits[0].?.timeout();
+    try t.expect(server.pending == 0);
+    try t.expect(std.mem.indexOf(u8, client.output.items, "Timeout: power menu not open") != null);
     client.output.clearRetainingCapacity();
     server.windowsChanged();
     try t.expect(server.wait_note == null);

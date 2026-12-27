@@ -808,6 +808,17 @@ pub fn matches(context: *anyopaque, condition: p.WaitCondition) bool {
         const visible = @import("native_shell.zig").menuViewVisible(scene);
         return if (condition == .menu_opened) menu.opened(model, host.test_menu_painted, visible) else menu.closed(model, host.test_menu_painted, visible);
     }
+    if (condition == .power_menu_opened or condition == .power_menu_closed) {
+        if (!@import("native_options").test_input or !@import("native_test_motion.zig").fixture(host)) return false;
+        const menu = @import("native_menu_wait.zig");
+        const model = menu.current(&host.bar);
+        const shell = @import("native_shell.zig");
+        if (condition == .power_menu_closed)
+            return menu.powerClosed(model, host.test_menu_painted, shell.menuViewVisible(scene));
+        if (host.bar.dirty or scene.head_count == 0) return false;
+        const box = shell.menuViewBox(scene) orelse return false;
+        return appliedBox(box, scene.heads[0].box, host.bar.power_menu.box) and menu.powerOpened(model, host.test_menu_painted, true);
+    }
     if (condition == .control_center_opened) return settingsWindow(scene) != null;
     if (condition == .control_center_closed) return settingsWindow(scene) == null;
     if (condition == .window_focused and condition.window_focused.id == null)
