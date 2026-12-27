@@ -854,6 +854,7 @@ const Virtual = struct {
             return;
         }
         const target = self.target orelse return;
+        if (seat.outside_layout) |restore| restore(seat);
         const serial = nextSerial(seat);
         var keyboards = wl.Resources.init(&seat.keyboards);
         while (keyboards.next()) |resource| {
@@ -870,6 +871,7 @@ const Virtual = struct {
             return;
         }
         const target = self.target orelse return;
+        if (method.seat.outside_layout) |restore| restore(method.seat);
         const serial = nextSerial(method.seat);
         var keyboards = wl.Resources.init(&method.seat.keyboards);
         while (keyboards.next()) |resource| {
@@ -966,7 +968,11 @@ fn virtualGone(resource: R) callconv(.c) void {
 const virtual_requests = c.struct_zwp_virtual_keyboard_v1_interface{ .keymap = virtualKeymap, .key = virtualKey, .modifiers = virtualModifiers, .destroy = wl.destroy_request };
 fn createVirtual(client: Client, resource: R, binding: R, id: u32) callconv(.c) void {
     const seat = wl.owner(c.struct_seat, resource) orelse return;
-    const method = directMethod(&seat.text) orelse return c.wl_resource_post_error(resource, c.ZWP_VIRTUAL_KEYBOARD_MANAGER_V1_ERROR_UNAUTHORIZED, "input method required");
+    const found = directMethod(&seat.text);
+    if (wl.owner(c.struct_seat, binding) == seat and (found == null or c.wl_resource_get_client(found.?.resource) != client)) {
+        if (seat.outside_keyboard) |create| return create(seat, client, id);
+    }
+    const method = found orelse return c.wl_resource_post_error(resource, c.ZWP_VIRTUAL_KEYBOARD_MANAGER_V1_ERROR_UNAUTHORIZED, "input method required");
     if (wl.owner(c.struct_seat, binding) != seat or c.wl_resource_get_client(method.resource) != client or method.virtual != null)
         return c.wl_resource_post_error(resource, c.ZWP_VIRTUAL_KEYBOARD_MANAGER_V1_ERROR_UNAUTHORIZED, "not the active input method owner");
     const keyboard = alloc.create(Virtual) catch return c.wl_client_post_no_memory(client);

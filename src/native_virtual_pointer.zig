@@ -159,7 +159,7 @@ const pointer_requests: c.struct_zwlr_virtual_pointer_v1_interface = .{
 /// The seat has a pointer while there is a virtual one, mouse or not.
 fn counted(server: *c.struct_server, delta: i32) void {
     server.virtual_pointers += delta;
-    if (server.pointers_changed) |changed| changed(server.direct_input_owner);
+    if (server.devices_changed) |changed| changed(server.direct_input_owner);
 }
 
 fn gone(resource: Resource) callconv(.c) void {

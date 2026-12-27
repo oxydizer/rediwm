@@ -67,21 +67,6 @@ const Input = struct {
         alloc.destroy(device);
     }
 
-    // The compositor has already changed into its private runtime. Only a
-    // read-only descriptor is shared with clients, even for old seat versions.
-    fn sharedKeymap(text: []const u8) ?c_int {
-        var path = ".native-keymap-XXXXXX".*;
-        const writer = c.mkstemp(&path);
-        if (writer < 0) return null;
-        defer _ = c.close(writer);
-        const reader = c.open(&path, c.O_RDONLY | c.O_CLOEXEC | c.O_NOFOLLOW);
-        const unlinked = c.unlink(&path) == 0;
-        if (unlinked and reader >= 0 and text.len <= std.math.maxInt(u32) and
-            c.write(writer, text.ptr, text.len) == @as(isize, @intCast(text.len))) return reader;
-        if (reader >= 0) _ = c.close(reader);
-        return null;
-    }
-
     fn startKeyboard(self: *Input) bool {
         const map: ?*c.struct_xkb_keymap = @ptrCast(self.settings.keymap);
         self.state = c.xkb_state_new(map) orelse return false;
@@ -92,7 +77,7 @@ const Input = struct {
         if (text == null) return false;
         defer c.free(text);
         const size = c.strlen(text) + 1;
-        const reader = sharedKeymap(text[0..size]) orelse return false;
+        const reader = @import("native_shared_keymap.zig").share(text[0..size]) orelse return false;
         const handlers = &c.seat_keyboard_events;
         handlers.keymap.?(self.seat, null, c.WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, reader, @intCast(size));
         handlers.repeat_info.?(self.seat, null, self.settings.rate, self.settings.delay);
@@ -159,7 +144,7 @@ const Input = struct {
         const server: *Server = seat.server;
         const old = seat.capabilities;
         var flags: u32 = 0;
-        if (self.keyboards != 0) flags |= c.WL_SEAT_CAPABILITY_KEYBOARD;
+        if (self.keyboards != 0 or (self.events != null and server.virtual_keyboards != 0)) flags |= c.WL_SEAT_CAPABILITY_KEYBOARD;
         if (self.anyPointer() or self.touches != 0) flags |= c.WL_SEAT_CAPABILITY_POINTER;
         if (self.touches != 0) flags |= c.WL_SEAT_CAPABILITY_TOUCH;
         if (flags == old) return true;
@@ -550,7 +535,7 @@ fn refreshPointerSettings(context: ?*anyopaque) callconv(.c) void {
     if (touch_devices.refresh(&input.touch_settings)) input.cancelTouch();
 }
 
-fn pointersChanged(context: ?*anyopaque) callconv(.c) void {
+fn devicesChanged(context: ?*anyopaque) callconv(.c) void {
     const input: *Input = @ptrCast(@alignCast(context orelse return));
     _ = input.capabilities();
 }
@@ -634,7 +619,7 @@ export fn direct_input_stop(handle: ?*c.struct_direct_input) void {
         input.seat.server.*.change_keyboard_group = null;
         input.seat.server.*.refresh_pointer_settings = null;
         input.seat.server.*.refresh_keyboard = null;
-        input.seat.server.*.pointers_changed = null;
+        input.seat.server.*.devices_changed = null;
         input.seat.server.*.input_devices = null;
     }
     if (input.events) |events| _ = c.wl_event_source_remove(events);
@@ -670,7 +655,7 @@ export fn direct_input_start(server: *Server, session: ?*c.struct_libseat) ?*c.s
         server.change_keyboard_group = setKeyboardGroup;
         server.refresh_pointer_settings = refreshPointerSettings;
         server.refresh_keyboard = refreshKeyboard;
-        server.pointers_changed = pointersChanged;
+        server.devices_changed = devicesChanged;
         server.input_devices = listDevices;
         return @ptrCast(input);
     }

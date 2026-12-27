@@ -65,6 +65,11 @@ pub fn hover(seat: *Seat, target: ?*Surface) void {
     }
 }
 
+/// Whoever types next in the app with the focus does so by the real layout.
+pub fn ownLayout(seat: *Seat) void {
+    if (seat.outside_layout) |restore| restore(seat);
+}
+
 pub fn sendModifiers(seat: *Seat, resource: Resource, event: u32) void {
     c.wl_keyboard_send_modifiers(resource, event, seat.depressed, seat.latched, seat.locked, seat.group);
 }
@@ -95,6 +100,7 @@ pub fn focus(seat: *Seat, target: ?*Surface) void {
     desktopFocus(seat, target);
     if (seat.focus != @as([*c]Surface, target)) {
         _ = switcher.cancel(seat);
+        ownLayout(seat);
         const leave = nextSerial(seat);
         const enter = nextSerial(seat);
         var leaving = Devices.init(&seat.keyboards);
@@ -325,6 +331,7 @@ export fn desktop_emoji_paste(server_raw: ?*anyopaque, target_raw: [*c]const c.s
     // owned clipboard source. Restore focus normally before sending keys.
     sync(seat);
     if (!emojiMatches(seat, target) or seat.focus == null or seat.focus != seat.selected or seat.focus.*.map_id != target.map_id) return false;
+    ownLayout(seat);
     const modifier_serial = nextSerial(seat);
     const down_serial = nextSerial(seat);
     const up_serial = nextSerial(seat);

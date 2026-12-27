@@ -25,6 +25,7 @@ comptime {
     _ = @import("native_nested.zig").native_activation_token;
     if (@import("native_options").kms) {
         _ = @import("native_direct_input.zig");
+        _ = @import("native_outside_keyboard.zig");
         _ = @import("native_direct_pointer.zig");
         _ = @import("native_direct_touch.zig");
         _ = @import("native_kms_modules.zig");

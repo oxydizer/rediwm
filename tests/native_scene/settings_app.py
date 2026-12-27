@@ -3,6 +3,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import shutil
 import socket
 import struct
 import subprocess
@@ -23,7 +24,7 @@ PITCH = 1280 * 4 + 64
 KEYBOARD, MOUSE, TOUCHPAD, TOUCHSCREEN = range(4)
 LEFT = 0x110
 KEY_DOWN, KEY_UP, KEY_ENTER, KEY_BACKSPACE = 108, 103, 28, 14
-KEY_1, KEY_2, KEY_SUPER, KEY_ALT, KEY_TAB = 2, 3, 125, 56, 15
+KEY_A, KEY_1, KEY_2, KEY_SUPER, KEY_ALT, KEY_TAB = 30, 2, 3, 125, 56, 15
 TITLEBAR = 32  # app_kit's, above the content that the widget tree describes
 # Continues the harness's [input] section.
 CONFIG = """pointer_speed = 0.25
@@ -853,6 +854,98 @@ def check_virtual_pointer(clint, ui, launch, env, locker, directory):
     ui.fills(1280)
 
 
+def check_outside_typing(clint, ui, launch, env, locker, directory):
+    """tests/outside_typing_client.c types into a window by its own layout,
+    next to the real keyboard, but not on the lock screen."""
+    directory.mkdir()
+    shared = subprocess.check_output(["pkg-config", "--variable=pkgdatadir", "wayland-protocols"], text=True).strip()
+    sources = []
+    for protocol, name in ((ROOT / "protocol/virtual-keyboard-unstable-v1.xml", "virtual-keyboard"),
+                           (Path(shared) / "stable/xdg-shell/xdg-shell.xml", "xdg-shell")):
+        subprocess.run(["wayland-scanner", "client-header", protocol, directory / f"{name}-client-protocol.h"], check=True)
+        subprocess.run(["wayland-scanner", "private-code", protocol, directory / f"{name}.c"], check=True)
+        sources.append(directory / f"{name}.c")
+    subprocess.run(["cc", "-Wall", "-Wextra", "-Werror", f"-I{directory}", ROOT / "tests/outside_typing_client.c", *sources,
+                    "-lwayland-client", "-lxkbcommon", "-o", directory / "typing"], check=True)
+
+    def ask(keyboard, line):
+        keyboard.process.stdin.write(line + "\n")
+        keyboard.process.stdin.flush()
+        keyboard.expect("ok")
+
+    def typed(count):
+        """The next characters, all let go again."""
+        text = ""
+        for _ in range(count):
+            text += window.expect("typed")[len("typed "):]
+        window.expect("released " + text[-1])
+        return text
+
+    window = Observer(launch([directory / "typing", "window"], env=env))
+    time.sleep(.5)
+    ui.inject("p", 740, 100)  # its small picture, in the right half
+    ui.inject("b", LEFT, 1)
+    ui.inject("b", LEFT, 0)
+    window.expect("focus")
+    ui.key(KEY_A)
+    assert typed(1) == "a"
+    keyboard = Observer(launch([directory / "typing", "keyboard"], env=env))
+    keyboard.expect("ok")
+    ask(keyboard, "Hey!")
+    assert typed(4) == "Hey!"
+    # The real keyboard is itself again at once, and so on in turns.
+    ui.key(KEY_A)
+    assert typed(1) == "a"
+    ask(keyboard, "zZ9")
+    assert typed(3) == "zZ9"
+    # A broken layout goes to nobody.
+    layouts = window.events.count("layout")
+    ask(keyboard, "@bad")
+    ui.key(KEY_A)
+    assert typed(1) == "a"
+    assert window.events.count("layout") <= layouts + 1, window.events
+    # Without its keyboard, a key does not stay down.
+    ask(keyboard, "@down")
+    window.expect("typed x")
+    keyboard.process.stdin.close()
+    assert keyboard.process.wait(timeout=5) == 0
+    window.expect("released x")
+
+    # Remote typing on a machine without a keyboard.
+    ui.inject("r", KEYBOARD)
+    window.expect("blur")
+    keyboard = Observer(launch([directory / "typing", "keyboard"], env=env))
+    keyboard.expect("ok")
+    window.expect("focus")
+    ask(keyboard, "far")
+    assert typed(3) == "far"
+    ui.inject("a", KEYBOARD)
+
+    # The lock screen is for whoever sits there.
+    screen = Observer(launch([locker, "lock"], env=env))
+    screen.expect("locked")
+    clint.next_change(locked=True)
+    window.expect("blur")
+    before = len(window.events)
+    ask(keyboard, "secret")
+    screen.process.stdin.write("unlock\n")
+    screen.process.stdin.flush()
+    assert screen.process.wait(timeout=5) == 0
+    clint.next_change()
+    window.expect("focus")
+    ask(keyboard, "k")
+    assert typed(1) == "k"
+    assert [line for line in window.events[before:] if line.startswith("typed")] == ["typed k"], window.events[before:]
+    if shutil.which("wtype"):
+        subprocess.run(["wtype", "real tool, ok?"], env=env, check=True, timeout=5)
+        assert typed(14) == "real tool, ok?"
+    keyboard.process.stdin.close()
+    keyboard.process.wait(timeout=5)
+    window.process.terminate()
+    window.process.wait(timeout=5)
+    ui.fills(1280)
+
+
 def check_spawn(clint, root):
     made = root / "made by spawn"
     clint.ipc.request(raw_cmd={"version": 1, "id": 5, "command": "spawn", "params": {"argv": ["touch", str(made)]}})
@@ -962,6 +1055,7 @@ def check(root, env, binary, server, control, storage, source, commands, launch,
     check_preview_race(clint, path.parent)
     check_preview_owner(clint, path.parent)
     check_virtual_pointer(clint, ui, launch, env, locker, root / "remote")
+    check_outside_typing(clint, ui, launch, env, locker, root / "typing")
     check_held_keys(clint, ui, commands)
     check_lost_keyboard(clint, ui, path.parent)
     check_held_touch(clint, ui, path.parent)
