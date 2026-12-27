@@ -370,6 +370,14 @@ def check_pointers(clint, ui):
     wait(ui.settled, "pointer rows settled")
     toggles = {w["name"]: w["box"]["y"] for w in ui.tree()["widgets"] if w["role"] == "toggle"}
     assert toggles["disable_while_typing"] < toggles["strict_disable_while_typing"] < toggles["click_lock"], toggles
+    ui.choose("pointer_device", "Fixture touchpad")
+    wait(lambda: ui.settled() and ui.chosen("pointer_device").startswith("Fixture touchpad"), "touchpad selected for independent DWT")
+    normal_dwt = lambda: clint.pointer("Fixture touchpad")["values"]["disable_while_typing"]
+    previous_normal = normal_dwt()
+    assert isinstance(previous_normal, bool), previous_normal
+    if previous_normal:
+        ui.click("disable_while_typing")
+        wait(lambda: normal_dwt() is False, "normal DWT disabled")
     records = clint.saved().get("input_device", [])
     for enabled in (True, False):
         ui.click("strict_disable_while_typing")
@@ -377,6 +385,11 @@ def check_pointers(clint, ui):
              and clint.state()["strict_disable_while_typing"] is enabled,
              f"strict DWT saved and accepted: {enabled}")
         assert clint.saved().get("input_device", []) == records
+        assert normal_dwt() is False, "strict policy changed normal DWT"
+    if previous_normal:
+        ui.click("disable_while_typing")
+        wait(lambda: normal_dwt() is True, "normal DWT restored")
+    assert clint.state()["strict_disable_while_typing"] is False
     mouse = clint.pointer("Fixture mouse")
     for name in ("Fixture touchpad", "Fixture mouse"):
         ui.choose("pointer_device", name)
