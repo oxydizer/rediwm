@@ -31,7 +31,10 @@ pub fn query(context: *anyopaque, a: A, request: p.Request) !p.Response {
             .last_reload_error = state.outcome.last_error,
         } } };
     }
-    if (request == .get_widget_tree) return @import("native_widget_tree.zig").query(self.scene, &host.bar, a, request.get_widget_tree.panel);
+    if (request == .get_widget_tree) {
+        if (!@import("native_test_motion.zig").isolatedFixture(host)) return error.PermissionDenied;
+        return @import("native_widget_tree.zig").query(self.scene, &host.bar, a, request.get_widget_tree.panel);
+    }
     if (request == .get_theme) {
         // A display commit may temporarily replace preferences without
         // applying its look. Do not combine stale visual tokens with new
@@ -853,7 +856,7 @@ pub fn matches(context: *anyopaque, condition: p.WaitCondition) bool {
         return host.wallpaper_receipt.ready(scope);
     }
     if (condition == .catalog_published or condition == .menu_opened or condition == .menu_closed) {
-        if (!@import("native_options").test_input or !@import("native_test_motion.zig").fixture(host)) return false;
+        if (!@import("native_test_motion.zig").isolatedFixture(host)) return false;
         const app = if (host.app) |*value| value else return false;
         if (condition == .catalog_published) return app.catalog_published;
         const menu = @import("native_menu_wait.zig");

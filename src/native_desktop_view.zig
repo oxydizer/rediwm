@@ -146,7 +146,7 @@ pub fn paintLayer(self: *Host, pixels: [*c]u32) bool {
     // Private readiness fixtures need a scan before opening Start, so submit
     // the same worker command once, after the first actual desktop paint.
     if (@import("native_options").test_waits and @import("native_options").test_input and
-        !self.test_catalog_requested and !app.catalog_published and @import("native_test_motion.zig").fixture(self))
+        !self.test_catalog_requested and !app.catalog_published and @import("native_test_motion.zig").isolatedFixture(self))
         self.test_catalog_requested = app.worker.requestCatalog();
     if (app.wallpaper != null) self.startup.reached(.wallpaper);
     return true;

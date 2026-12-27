@@ -15,6 +15,15 @@ pub fn fixture(host: *Host) bool {
         launch_policy.simulatedKmsFixture(host.env);
 }
 
+/// New IPC routes are exercised only by ipc-suite, whose KMS interposer
+/// supplies a real AF_UNIX SOCK_SEQPACKET card receipt. Do not let the
+/// older fixture environment flags authorize operating on a physical card.
+pub fn isolatedFixture(host: *Host) bool {
+    if (!@import("native_options").kms or !@import("native_options").test_input or !fixture(host)) return false;
+    const scene: *const Server = @ptrCast(@alignCast(host.server));
+    return scene.test_sample_presented != null;
+}
+
 fn absolute(server: *const Server, args: @FieldType(p.Action, "move_cursor")) !Point {
     if (server.head_count == 0) return error.NoOutput;
     const head = if (args.output) |name| blk: {
@@ -33,6 +42,13 @@ pub fn dispatch(context: *anyopaque, caller: u64, allocator: std.mem.Allocator, 
     _ = try @import("native_ipc.zig").epoch(host);
     const scene: *Server = @ptrCast(@alignCast(host.server));
     const seat = scene.seat orelse return error.Unavailable;
+    switch (action) {
+        .key_press, .type_text, .launch_app, .move_window_to, .set_window_size, .scroll,
+        .minimize_window, .restore_window, .maximize_window, .fullscreen_window,
+        .switch_workspace, .move_to_workspace, .set_workspace_layout, .tiling_action =>
+            if (!isolatedFixture(host)) return error.PermissionDenied,
+        else => {},
+    }
     if (action == .key_press or action == .type_text) {
         if (!@import("native_options").test_input) return error.Unsupported;
         const text_mode = action == .type_text;
@@ -213,7 +229,7 @@ fn shapeName(allocator: std.mem.Allocator, shape: u32) !?[]const u8 {
 pub fn inputState(context: *anyopaque, caller: u64, allocator: std.mem.Allocator) !p.Response {
     if (!@import("native_options").kms) return error.Unsupported;
     const host = Host.from(context);
-    if (!fixture(host)) return error.PermissionDenied;
+    if (!isolatedFixture(host)) return error.PermissionDenied;
     _ = try @import("native_ipc.zig").epoch(host);
     const scene: *Server = @ptrCast(@alignCast(host.server));
     const seat: *c.struct_seat = scene.seat orelse return error.Unavailable;

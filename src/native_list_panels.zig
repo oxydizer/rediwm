@@ -102,7 +102,7 @@ fn inventory(a: std.mem.Allocator, taskbar: ?p.RectData, shown: ?Shown) !p.ListP
 
 pub fn query(host: *Host, scene: *c.struct_server, a: std.mem.Allocator) !p.Response {
     if (!options.kms or !options.test_waits or !options.test_input) return error.Unsupported;
-    if (!@import("native_test_motion.zig").fixture(host)) return error.PermissionDenied;
+    if (!@import("native_test_motion.zig").isolatedFixture(host)) return error.PermissionDenied;
     if (host.session_locked or scene.locker != null or scene.guard_view != null) return error.SessionLocked;
     _ = try @import("native_ipc.zig").epoch(host);
     const bar = &host.bar;
