@@ -18,7 +18,7 @@ SEGMENT = 8 << 20  # one scanout slot, as in kms_fixture.c
 PITCH = 1280 * 4 + 64
 KEYBOARD, MOUSE, TOUCHPAD, TOUCHSCREEN = range(4)
 LEFT = 0x110
-KEY_DOWN, KEY_UP, KEY_ENTER, KEY_BACKSPACE = 108, 103, 28, 14
+KEY_DOWN, KEY_UP, KEY_ENTER, KEY_BACKSPACE, KEY_ESCAPE = 108, 103, 28, 14, 1
 KEY_1, KEY_2, KEY_SUPER, KEY_ALT, KEY_TAB = 2, 3, 125, 56, 15
 TITLEBAR = 32  # app_kit's, above the content that the widget tree describes
 # Continues the harness's [input] section.
@@ -608,6 +608,47 @@ def check_held_keys(clint, ui, commands):
     wait(lambda: clint.saved()["input"]["key_repeat_rate"] == clint.state()["key_repeat_rate"], "file as before")
 
 
+def check_recording(clint, ui):
+    """While Settings records a shortcut, Clint's own go to it."""
+    def switch(code):
+        ui.inject("k", KEY_SUPER, 1)
+        ui.key(code)
+        ui.inject("k", KEY_SUPER, 0)
+
+    says = lambda text: any(widget["label"] == text for widget in ui.tree()["widgets"])
+    log = lambda event: ui.log.read_text(errors="replace").count(event)
+    active, inactive = ".active()", ".inactive()"
+    ui.page("shortcuts")
+    ui.click("shortcut_search")
+    for code in (46, 38, 24, 31, 18):  # close
+        ui.key(code)
+    # Once with Escape, which Settings takes, and once ended by Clint.
+    for ending in ((), (KEY_SUPER,)):
+        granted, ended = log(active), log(inactive)
+        ui.click("shortcut_primary")
+        wait(lambda: log(active) == granted + 1, "Settings got the shortcuts")
+        switch(KEY_2)
+        wait(lambda: says("Shortcut already in use. Try another."), "Settings recorded Super+2")
+        assert clint.state()["active_workspace"] == 1, "Clint took the shortcut from the recorder"
+        for code in ending:
+            ui.inject("k", code, 1)
+        ui.key(KEY_ESCAPE)
+        for code in ending:
+            ui.inject("k", code, 0)
+        if ending:
+            wait(lambda: log(inactive) == ended + 1, "Super+Escape took the shortcuts back")
+            assert says("Cancel"), "Settings got the Escape too"
+        else:
+            wait(lambda: not says("Cancel"), "Escape ended the recording")
+        switch(KEY_2)
+        wait(lambda: clint.state()["active_workspace"] == 2, "Clint has its shortcuts back")
+        switch(KEY_1)
+        wait(lambda: clint.state()["active_workspace"] == 1, "first workspace")
+        if ending:
+            wait(lambda: not says("Cancel"), "losing the focus ended the recording")
+    ui.page("displays")
+
+
 def check_held_touch(clint, ui, runtime):
     """Assigning a touchscreen to another display ends the contacts it holds."""
     base = clint.config.read_text()
@@ -867,6 +908,7 @@ def check(root, env, binary, server, control, storage, source, commands, launch,
     check_preview_race(clint, path.parent)
     check_preview_owner(clint, path.parent)
     check_held_keys(clint, ui, commands)
+    check_recording(clint, ui)
     check_lost_keyboard(clint, ui, path.parent)
     check_held_touch(clint, ui, path.parent)
     check_nonsense(clint, server)

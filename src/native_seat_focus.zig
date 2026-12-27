@@ -112,6 +112,7 @@ pub fn focus(seat: *Seat, target: ?*Surface) void {
         }
         const selecting = target != null and seat.server.*.locker == null;
         c.clipboard_focus(seat, if (selecting) c.wl_resource_get_client(target.?.base) else null);
+        c.shortcuts_sync(seat);
     }
     c.pointer_sync(seat);
     c.text_sync(seat);
@@ -282,7 +283,7 @@ fn trackSelection(seat: *Seat) void {
 
 fn emojiAllowed(seat: *Seat) bool {
     const server: *Server = seat.server;
-    return server.locker == null and seat.active and seat.keymap >= 0 and !seat.inhibited and
+    return server.locker == null and seat.active and seat.keymap >= 0 and seat.shortcuts_active == null and
         seat.transfer == null and seat.grab.target == null and c.popup_grab(server) == null and
         (server.layer_count == 0 or c.layer_keyboard(server) == null);
 }

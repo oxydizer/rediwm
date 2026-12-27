@@ -838,6 +838,7 @@ test {
     _ = @import("output_geometry.zig");
     _ = @import("output_membership.zig");
     _ = @import("output_layout.zig");
+    _ = @import("shortcuts_inhibit.zig");
 }
 
 test "trusted shell activation tokens require active unlocked desktop focus" {

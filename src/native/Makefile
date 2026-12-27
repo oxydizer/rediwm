@@ -59,7 +59,7 @@ scene_headers := $(foreach name,$(scene_protocols),$(out)/$(name)-server.h)
 ifeq ($(xwayland),1)
 scene_headers += $(out)/xwayland-shell-server.h
 endif
-idle_objects := $(out)/ext-idle-notify.o $(out)/idle-inhibit.o
+idle_objects := $(out)/ext-idle-notify.o $(out)/idle-inhibit.o $(out)/shortcuts-inhibit.o
 pointer_protocols := pointer-constraints relative-pointer pointer-warp
 pointer_objects := $(addprefix $(out)/,$(addsuffix .o,$(pointer_protocols)))
 $(protocol_objects) $(pointer_objects) $(idle_objects) $(out)/primary-selection.o $(out)/ext-data-control.o $(out)/cursor-shape.o $(out)/tablet.o $(out)/xdg-activation.o $(out)/text-input.o $(out)/input-method.o $(out)/virtual-keyboard.o: $(out)/%.o: $(out)/%.c
@@ -83,6 +83,7 @@ $(eval $(call protocol,color-management,$(protocols)/staging/color-management/co
 $(eval $(call protocol,layer-shell,../../protocol/wlr-layer-shell-unstable-v1.xml))
 $(eval $(call protocol,ext-idle-notify,$(protocols)/staging/ext-idle-notify/ext-idle-notify-v1.xml))
 $(eval $(call protocol,idle-inhibit,$(protocols)/unstable/idle-inhibit/idle-inhibit-unstable-v1.xml))
+$(eval $(call protocol,shortcuts-inhibit,$(protocols)/unstable/keyboard-shortcuts-inhibit/keyboard-shortcuts-inhibit-unstable-v1.xml))
 $(eval $(call protocol,ext-data-control,$(protocols)/staging/ext-data-control/ext-data-control-v1.xml))
 $(eval $(call protocol,primary-selection,$(protocols)/unstable/primary-selection/primary-selection-unstable-v1.xml))
 $(eval $(call protocol,pointer-constraints,$(protocols)/unstable/pointer-constraints/pointer-constraints-unstable-v1.xml))
@@ -112,14 +113,14 @@ $(eval $(call protocol,alpha-modifier,$(protocols)/staging/alpha-modifier/alpha-
 gles:
 	$(MAKE) renderer=gles all nested
 
-seat_protocols := primary-selection ext-data-control text-input input-method virtual-keyboard cursor-shape xdg-activation ext-idle-notify idle-inhibit
+seat_protocols := primary-selection ext-data-control text-input input-method virtual-keyboard cursor-shape xdg-activation ext-idle-notify idle-inhibit shortcuts-inhibit
 seat_headers := $(foreach name,$(pointer_protocols),$(out)/$(name)-client.h $(out)/$(name)-server.h) $(out)/text-input-client.h $(out)/cursor-shape-client.h $(foreach name,$(seat_protocols),$(out)/$(name)-server.h)
 seat_headers += $(foreach name,xdg viewporter fractional-scale presentation-protocol $(if $(gpu_headers),linux-dmabuf),$(out)/$(name)-client.h)
 nested_objects := $(pointer_objects) $(idle_objects) $(out)/primary-selection.o $(out)/ext-data-control.o $(out)/text-input.o $(out)/input-method.o $(out)/virtual-keyboard.o $(out)/xdg-activation.o $(out)/cursor-shape.o $(out)/tablet.o
 .PHONY: nested
 nested: $(out)/rediwm-native-nested
 
-$(out)/rediwm-native-nested: ../native_nested_output.zig ../native_nested_frame.zig ../native_nested_shm.zig ../native_nested_dma.zig ../native_seat.zig ../native_seat_focus.zig ../native_pointer.zig ../native_pointer_constraints.zig ../native_seat_grab.zig ../native_seat_input.zig ../native_seat_windows.zig ../native_switcher.zig ../native_drag.zig ../native_clipboard.zig ../clipboard_formats.zig ../capture/clipboard_grant.zig ../native_text.zig ../native_seat_protocols.zig ../native_activation.zig ../native_idle.zig ../native_cursor.zig ../native_touch.zig ../native_scroll.zig ../native_serial.zig $(out)/seat.zig ../native_nested.zig ../platform/login_io.zig $(scene_sources) ../xwayland_scale.zig ../output/auto_row.zig ../layer_layout.zig ../platform/mod.zig ../resize.zig ../platform/clock.zig ../platform/wake.zig $(nested_objects) $(common) Makefile
+$(out)/rediwm-native-nested: ../native_nested_output.zig ../native_nested_frame.zig ../native_nested_shm.zig ../native_nested_dma.zig ../native_seat.zig ../native_seat_focus.zig ../native_pointer.zig ../native_pointer_constraints.zig ../native_seat_grab.zig ../native_seat_input.zig ../native_seat_windows.zig ../native_switcher.zig ../native_drag.zig ../native_clipboard.zig ../clipboard_formats.zig ../capture/clipboard_grant.zig ../native_text.zig ../native_seat_protocols.zig ../native_activation.zig ../native_idle.zig ../native_shortcuts_inhibit.zig ../native_cursor.zig ../native_touch.zig ../native_scroll.zig ../native_serial.zig $(out)/seat.zig ../native_nested.zig ../platform/login_io.zig $(scene_sources) ../xwayland_scale.zig ../output/auto_row.zig ../layer_layout.zig ../platform/mod.zig ../resize.zig ../platform/clock.zig ../platform/wake.zig $(nested_objects) $(common) Makefile
 	zig build-exe $(ZIG_FLAGS) --dep native_scene --dep platform -Mroot=../native_nested.zig -Mplatform=../platform/mod.zig -Mnative_scene=$(out)/seat.zig $(nested_objects) $(common) -lc $(shell pkg-config --libs $(libs) wayland-client) -femit-bin=$@
 
 .PHONY: archive
