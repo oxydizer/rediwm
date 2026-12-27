@@ -43,6 +43,7 @@ pub fn configured(action: ?keybinds.Action, auth: bool, recorder: bool) c_int {
         .toggle_start_menu => native.SHORTCUT_START,
         .toggle_power_menu => native.SHORTCUT_POWER,
         .toggle_emoji => native.SHORTCUT_EMOJI,
+        .restore_shortcuts => native.SHORTCUT_RESTORE,
         .lock_screen => if (auth) native.SHORTCUT_LOCK else native.SHORTCUT_NONE,
         .record_screen => if (recorder) native.SHORTCUT_RECORD_SCREEN else native.SHORTCUT_NONE,
         .screenshot_region => native.SHORTCUT_SCREENSHOT_REGION,
@@ -95,6 +96,7 @@ pub fn fallback(mods: keybinds.ModifierMask, sym: u32, auth: bool, recorder: boo
         c.XKB_KEY_f => native.SHORTCUT_FULLSCREEN,
         c.XKB_KEY_m => native.SHORTCUT_MAXIMIZE,
         c.XKB_KEY_space => native.SHORTCUT_START,
+        c.XKB_KEY_Escape => native.SHORTCUT_RESTORE,
         else => native.SHORTCUT_NONE,
     };
     if (mods.ctrl and !mods.logo and !mods.alt and !mods.shift and sym == c.XKB_KEY_period) return native.SHORTCUT_EMOJI;

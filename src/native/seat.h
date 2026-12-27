@@ -57,7 +57,10 @@ struct seat {
   struct wl_array keys;
   struct clipboard clipboard, primary;
   struct wl_list watches, inhibitors;
-  bool inhibited;
+  bool inhibited; /* idle, not shortcuts */
+  struct wl_list shortcut_inhibitors;
+  /* Revoked is only ever an inhibitor of the focused surface. */
+  void *shortcuts_active, *shortcuts_revoked;
   struct activation activation;
   struct pointer_protocols protocols;
   struct cursor cursor;
@@ -84,6 +87,9 @@ bool seat_take_serial(struct seat *, struct wl_client *, uint32_t serial, enum s
 bool idle_init(struct seat *);
 void idle_activity(struct seat *);
 void idle_sync(struct seat *);
+bool shortcuts_init(struct seat *);
+void shortcuts_sync(struct seat *);
+bool shortcuts_revoke(struct seat *);
 bool seat_init(struct server *server);
 void seat_bind_parent(struct seat *seat, struct wl_registry *registry, uint32_t name, uint32_t version);
 void seat_remove_parent(struct seat *seat, uint32_t name);

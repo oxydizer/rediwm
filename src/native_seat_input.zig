@@ -301,7 +301,15 @@ fn escape(seat: *Seat, pressed: bool) bool {
 // matching releases even when dismissal restores the child immediately.
 fn shellKey(seat: *Seat, host: *const c.struct_desktop_host, time: u32, code: u32) bool {
     if (host.audio_key) |audio_key| if (audio_key(host.context, code)) return true;
-    const shortcut = host.shortcut.?(host.context, code);
+    var shortcut = host.shortcut.?(host.context, code);
+    if (shortcut == c.SHORTCUT_RESTORE) {
+        if (c.shortcuts_revoke(seat)) return true;
+        shortcut = c.SHORTCUT_NONE;
+    }
+    // A virtual machine or remote desktop gets every shortcut but the one
+    // above and System Monitor. A shell menu still takes its own keys.
+    const inhibited = seat.shortcuts_active != null;
+    if (inhibited and shortcut != c.SHORTCUT_MONITOR) shortcut = c.SHORTCUT_NONE;
     if (shortcut == c.SHORTCUT_NOOP) return true;
     if (shortcut == c.SHORTCUT_LOCK) {
         c.lock_local(seat.server);
@@ -339,7 +347,7 @@ fn shellKey(seat: *Seat, host: *const c.struct_desktop_host, time: u32, code: u3
     }
     // Playback is a fallback, never an override of an existing shell
     // shortcut, popup grab, drag or focused layer's own key handling.
-    if (shortcut == c.SHORTCUT_NONE and seat.buttons == 0 and c.popup_grab(seat.server) == null and
+    if (shortcut == c.SHORTCUT_NONE and !inhibited and seat.buttons == 0 and c.popup_grab(seat.server) == null and
         (seat.focus == null or seat.focus.*.root.*.layer == null))
     {
         if (host.media_key) |media_key| if (media_key(host.context, code)) return true;
@@ -349,6 +357,7 @@ fn shellKey(seat: *Seat, host: *const c.struct_desktop_host, time: u32, code: u3
             (seat.focus != null and seat.focus.*.root.*.layer != null)) return false;
         const launch = host.launch_shortcut orelse return false;
         if (!launch(host.context, code, shortcut)) return false;
+        if (shortcut == c.SHORTCUT_MONITOR) _ = c.shortcuts_revoke(seat);
         focus.sync(seat);
         c.desktop_changed(seat.server);
         return true;

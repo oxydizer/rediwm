@@ -1,5 +1,6 @@
 //! Audio, power, input sources and network service callbacks.
 
+const std = @import("std");
 const c = @import("c_gfx");
 const native = @import("c_native");
 const ui = @import("ui");
@@ -160,6 +161,11 @@ pub fn audioKey(context: ?*anyopaque, code: u32) callconv(.c) bool {
             else => return false,
         };
     };
+    // A client that inhibits shortcuts gets all but the hardware keys, and
+    // those too while Settings records a shortcut.
+    if (native.desktop_shortcuts_inhibitor(self.server)) |app| {
+        if (!config.keybinds.isHardwareAction(action) or std.mem.eql(u8, std.mem.span(app), "rediwm-settings")) return false;
+    }
     if (action == .input_source_next or action == .input_source_prev) {
         self.updateSourceAuthorization();
         return self.sources.cycle(action == .input_source_next);
