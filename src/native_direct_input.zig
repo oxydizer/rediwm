@@ -49,6 +49,7 @@ const Input = struct {
     arrow: ?*c.pixman_image_t = null,
     // Distinct from a client image's revisions, so a new arrow is uploaded.
     arrow_revision: u64 = 0,
+    pictures: @import("native_cursor_pictures.zig") = .{},
     keyboards: i32 = 0,
     pointers: i32 = 0,
     touches: i32 = 0,
@@ -120,6 +121,7 @@ const Input = struct {
         if (self.arrow) |old| _ = c.pixman_image_unref(old);
         self.arrow = arrow;
         self.arrow_revision += 1;
+        self.pictures.clear();
         const previous = self.settings;
         self.settings = next;
         if (sameKeymap(@ptrCast(previous.keymap), @ptrCast(next.keymap)) or self.state == null) {
@@ -460,6 +462,8 @@ const Input = struct {
         self.context = c.libinput_udev_create_context(&interface, self, udev);
         _ = c.udev_unref(udev);
         if (self.context == null or c.libinput_udev_assign_seat(self.context, c.libseat_seat_name(self.session)) != 0) return false;
+        // Globals outlive a console switch, which starts input again.
+        if (!self.seat.protocols.local and !c.cursor_local_init(&self.seat.cursor)) return false;
         if (!c.pointer_local_init(self.seat)) return false;
         self.seat.cursor.local = true;
         const server: *Server = self.seat.server;
@@ -644,6 +648,7 @@ export fn direct_input_stop(handle: ?*c.struct_direct_input) void {
     if (input.state) |state| c.xkb_state_unref(state);
     if (input.settings.keymap != null) c.xkb_keymap_unref(@ptrCast(input.settings.keymap));
     if (input.arrow) |arrow| _ = c.pixman_image_unref(arrow);
+    input.pictures.clear();
     alloc.destroy(input);
 }
 
@@ -667,7 +672,7 @@ export fn direct_input_start(server: *Server, session: ?*c.struct_libseat) ?*c.s
 }
 
 export fn direct_input_cursor(handle: ?*c.struct_direct_input, head: *const c.struct_output_head, window: ?*c.struct_surface) Cursor {
-    const input: *const Input = @ptrCast(@alignCast(handle orelse return .{}));
+    const input: *Input = @ptrCast(@alignCast(handle orelse return .{}));
     if (input.pointers == 0) return .{};
     const seat = input.seat;
     const cursor = &seat.cursor;
@@ -677,6 +682,13 @@ export fn direct_input_cursor(handle: ?*c.struct_direct_input, head: *const c.st
         var hover = seat.hover;
         while (hover != null and hover.*.parent != null) hover = hover.*.parent;
         if (hover != target) return .{};
+    }
+    if (cursor.image == null) {
+        const scale = if (window == null) head.mode.scale else c.SCALE_UNIT;
+        if (input.pictures.get(seat.server.*.desktop_input, cursor.shape, scale)) |picture| {
+            const revision = (1 << 63) | (input.arrow_revision << 32) | (@as(u64, scale) << 8) | cursor.shape;
+            return picture.place(revision, seat, if (window) |target| c.window_bounds(target) else head.box, if (window == null) head.pixels else null);
+        }
     }
     var result: Cursor = .{ .image = input.arrow };
     if (input.arrow_revision != 0) result.stamp.revision = (1 << 63) | input.arrow_revision;

@@ -136,6 +136,7 @@ pub const Host = struct {
     accel_profile: config.types.AccelProfile = .flat,
     accel_curve: config.types.AccelCurve = undefined,
     cursor_theme: ?ui.xcursor.Theme = null,
+    cursor_scaled: std.ArrayList(@import("native_cursor_theme.zig").Scaled) = .empty,
     io: std.Io,
     env: std.process.Environ,
     socket: []const u8,
@@ -608,7 +609,7 @@ pub const Host = struct {
         self.audio.deinit();
         self.bar.deinit();
         self.stopIcons();
-        if (self.cursor_theme) |*theme| theme.deinit();
+        @import("native_cursor_theme.zig").deinit(self);
         const worker = app.worker;
         app.deinit();
         worker.stopAndJoin();
@@ -727,6 +728,7 @@ pub fn main(init: std.process.Init) u8 {
         .monitor_settings = Host.monitorSettings,
         .output_scale = Host.outputScale,
         .input_settings = Host.inputSettings,
+        .cursor_shape = @import("native_cursor_theme.zig").shape,
         .pointer_info = if (kms) Host.pointerInfo else null,
         .pointer_settings = if (kms) Host.pointerSettings else null,
         .pointer_multiplier = if (kms) Host.pointerMultiplier else null,

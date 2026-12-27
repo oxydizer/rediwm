@@ -57,14 +57,7 @@ pub fn inputSettings(context: ?*anyopaque, result: [*c]native.struct_input_setti
         c.xkb_keymap_ref(@ptrCast(loaded)) orelse return false
     else
         @ptrCast(config.keymap.compile(a, input) catch return false);
-    if (self.cursor_theme == null) {
-        var options = ui.xcursor.Theme.Options.environment();
-        const cursor = @import("native_session.zig").cursorSelection(self.env, if (self.preferences) |*prefs| prefs else null);
-        options.name = cursor.name;
-        options.size = cursor.size;
-        self.cursor_theme = ui.xcursor.Theme.init(a, options) catch null;
-    }
-    const arrow = if (self.cursor_theme) |*theme| theme.get("default") orelse ui.client_cursor.arrow else ui.client_cursor.arrow;
+    const arrow = if (@import("native_cursor_theme.zig").base(self)) |theme| theme.get("default") orelse ui.client_cursor.arrow else ui.client_cursor.arrow;
     const frame = arrow.frames[0];
     result.* = .{
         .keymap = @ptrCast(keyboard_map),
