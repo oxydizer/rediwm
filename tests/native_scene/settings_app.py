@@ -898,6 +898,21 @@ def check_outside_typing(clint, ui, launch, env, locker, directory):
     assert typed(1) == "a"
     ask(keyboard, "zZ9")
     assert typed(3) == "zZ9"
+    # Shortcuts and menus follow it like the real one: another workspace and
+    # back, then Start with a search, which the window does not see.
+    ask(keyboard, "@super 2")
+    window.expect("blur")
+    wait(lambda: clint.state()["active_workspace"] == 2, "the other workspace")
+    ask(keyboard, "@super 1")
+    window.expect("focus")
+    ask(keyboard, "@super space")
+    window.expect("blur")
+    before = len(window.events)
+    ask(keyboard, "calc")
+    ui.key(KEY_A)  # both keyboards write into the same search
+    ask(keyboard, "@key Escape")
+    window.expect("focus")
+    assert not any(line.startswith("typed") for line in window.events[before:]), window.events[before:]
     # A broken layout goes to nobody.
     layouts = window.events.count("layout")
     ask(keyboard, "@bad")

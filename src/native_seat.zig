@@ -251,7 +251,6 @@ fn getKeyboard(client: Client, binding: Resource, id: u32) callconv(.c) void {
     const seat = wl.owner(Seat, binding).?;
     if (!observed(seat, binding, c.WL_SEAT_CAPABILITY_KEYBOARD, "no keyboard device")) return;
     const version = c.wl_resource_get_version(binding);
-    focus.ownLayout(seat);
     const resource = bindResource(client, id, version, &c.wl_keyboard_interface, &keyboard_requests, seat, &seat.keyboards);
     if (resource == null) return;
     if (version >= c.WL_KEYBOARD_REPEAT_INFO_SINCE_VERSION) c.wl_keyboard_send_repeat_info(resource, seat.rate, seat.delay);

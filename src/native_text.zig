@@ -854,7 +854,6 @@ const Virtual = struct {
             return;
         }
         const target = self.target orelse return;
-        if (seat.outside_layout) |restore| restore(seat);
         const serial = nextSerial(seat);
         var keyboards = wl.Resources.init(&seat.keyboards);
         while (keyboards.next()) |resource| {
@@ -871,7 +870,6 @@ const Virtual = struct {
             return;
         }
         const target = self.target orelse return;
-        if (method.seat.outside_layout) |restore| restore(method.seat);
         const serial = nextSerial(method.seat);
         var keyboards = wl.Resources.init(&method.seat.keyboards);
         while (keyboards.next()) |resource| {

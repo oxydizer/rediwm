@@ -106,6 +106,7 @@ struct server {
   void (*refresh_pointer_settings)(void *);
   bool (*refresh_keyboard)(void *);
   void (*devices_changed)(void *);
+  void (*own_layout)(void *); // back from the layout of an outside keyboard
   int32_t virtual_pointers, virtual_keyboards; // of clients; the seat has those devices for them too
   size_t (*input_devices)(void *, struct desktop_input_device *, size_t capacity);
   bool settings_waiting; // for held keys or buttons, to change what they mean

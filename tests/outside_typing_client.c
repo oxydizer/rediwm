@@ -1,10 +1,11 @@
 /* Both ends of typing from outside. "window" shows a window and prints the
  * text that its keys mean by the layout it was given. "keyboard" types without
  * hardware: each character of a line on stdin, through a layout made up for
- * it. A line "@down", "@bad" or "@none" leaves a key down, sends a broken
- * layout, or nothing. "ok" answers each line once the compositor saw it. */
+ * it. "@down" leaves a key down and "@bad" sends a broken
+ * layout. "@key <name>" types one key by its name, "@super <name>" with Super. "ok" answers each line once the compositor saw it. */
 #define _GNU_SOURCE
 #include <assert.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -132,29 +133,34 @@ static int keyboard(void) {
     puts("ok");
     if (!fgets(line, sizeof(line), stdin)) return 0;
     line[strcspn(line, "\n")] = 0;
-    if (!strcmp(line, "@none")) continue;
     if (!strcmp(line, "@bad")) {
       layout(keyboard, "xkb_keymap { nonsense");
       zwp_virtual_keyboard_v1_key(keyboard, time, 1, 1);
       zwp_virtual_keyboard_v1_key(keyboard, time, 1, 0);
       continue;
     }
-    const char *text = !strcmp(line, "@down") ? "x" : line;
+    char name[64] = "";
+    bool super = sscanf(line, "@super %63s", name) == 1;
+    bool named = super || sscanf(line, "@key %63s", name) == 1;
+    const char *text = named || !strcmp(line, "@down") ? "x" : line;
     char codes[2048] = "", symbols[2048] = "", whole[8192];
     unsigned count = 0;
     for (const char *at = text; *at; at++) {
       count++;
       sprintf(codes + strlen(codes), "<K%u> = %u;\n", count, count + 8);
-      sprintf(symbols + strlen(symbols), "key <K%u> {[U%04X]};\n", count, (unsigned char)*at);
+      if (named) sprintf(symbols, "key <K%u> {[%s]};\n", count, name);
+      else sprintf(symbols + strlen(symbols), "key <K%u> {[U%04X]};\n", count, (unsigned char)*at);
     }
     snprintf(whole, sizeof(whole), "xkb_keymap {\nxkb_keycodes \"t\" {\nminimum = 8;\nmaximum = %u;\n%s};\n"
         "xkb_types \"t\" { include \"complete\" };\nxkb_compatibility \"t\" { include \"complete\" };\n"
         "xkb_symbols \"t\" {\n%s};\n};\n", count + 9, codes, symbols);
     layout(keyboard, whole);
+    if (super) zwp_virtual_keyboard_v1_modifiers(keyboard, 1u << 6, 0, 0, 0); /* Mod4 */
     for (uint32_t code = 1; code <= count; code++) {
       zwp_virtual_keyboard_v1_key(keyboard, time, code, WL_KEYBOARD_KEY_STATE_PRESSED);
       if (strcmp(line, "@down")) zwp_virtual_keyboard_v1_key(keyboard, time, code, WL_KEYBOARD_KEY_STATE_RELEASED);
     }
+    if (super) zwp_virtual_keyboard_v1_modifiers(keyboard, 0, 0, 0, 0);
   }
 }
 

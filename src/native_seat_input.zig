@@ -227,7 +227,6 @@ pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32
 fn keymapChanged(data: ?*anyopaque, _: Keyboard, format: u32, fd: i32, size: u32) callconv(.c) void {
     const seat = from(data);
     switcher.dismiss(seat); // A new modifier map cannot accept the old lease.
-    focus.ownLayout(seat);
     if (seat.keymap >= 0) _ = std.c.close(seat.keymap);
     seat.keymap = fd;
     seat.format = format;
@@ -513,7 +512,6 @@ fn keyChanged(data: ?*anyopaque, _: Keyboard, _: u32, time: u32, code: u32, stat
         shell.key.?(shell.context, code, pressed);
         return c.desktop_changed(seat.server);
     };
-    focus.ownLayout(seat);
     const event = focus.nextSerial(seat);
     var keyboards = Devices.init(&seat.keyboards);
     while (keyboards.next()) |resource| {
@@ -533,7 +531,6 @@ fn modifiersChanged(data: ?*anyopaque, _: Keyboard, _: u32, depressed: u32, latc
     const accept_switcher = switcher.sync(seat) and !switcher.triggerHeld(seat);
     defer if (accept_switcher) switcher.accept(seat);
     if (seat.text.modifiers_event) |route| if (route(seat)) return;
-    focus.ownLayout(seat);
     const event = focus.nextSerial(seat);
     var keyboards = Devices.init(&seat.keyboards);
     while (keyboards.next()) |resource| {

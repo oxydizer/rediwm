@@ -2,13 +2,12 @@
 //! control. The input method's own virtual keyboard is in `native_text.zig`.
 //!
 //! Such a keyboard brings its own layout, often made up for the text at hand.
-//! So the app with the focus gets that layout before the keys, and the real
-//! one back before anything else is typed there. The shell reads keys by the
-//! real layout only: these never reach its menus or shortcuts, nor, as in
-//! Classic, the lock screen.
+//! As in Classic, that is the layout in use while it types, for the shell and
+//! every app, and its keys go where real ones would: to shortcuts, menus, the
+//! input method or the window, but not to the lock screen. The real keyboard
+//! takes its own layout back with its next key (`native_direct_input.zig`).
 const std = @import("std");
 const c = @import("native_scene");
-const focus = @import("native_seat_focus.zig");
 const wl = @import("native_resource.zig");
 const alloc = std.heap.c_allocator;
 const Client = wl.Client;
@@ -17,6 +16,7 @@ const Seat = c.struct_seat;
 
 const limit = 1024 * 1024;
 const text_v1 = c.WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1;
+const handlers = &c.seat_keyboard_events;
 
 const Keyboard = struct {
     seat: *Seat,
@@ -30,49 +30,29 @@ const Keyboard = struct {
         return wl.owner(Keyboard, resource).?;
     }
 
-    /// The app this types into, with this keyboard's layout in place.
-    fn target(self: *Keyboard) ?*c.struct_surface {
+    /// False if this may not type now. Else its layout is the one in use.
+    fn use(self: *Keyboard) bool {
         const seat = self.seat;
-        if (self.map < 0 or seat.server.*.locker != null or !seat.active) return null;
-        const surface: *c.struct_surface = seat.focus orelse return null;
-        if (surface.base == null) return null;
-        if (applied == self) return surface;
-        focus.ownLayout(seat);
-        self.held = .empty;
-        applied = self;
-        seat.outside_layout = restore;
-        const serial = focus.nextSerial(seat);
-        var keyboards = wl.Resources.init(&seat.keyboards);
-        while (keyboards.next()) |resource| {
-            if (!wl.owns(resource, surface)) continue;
-            c.wl_keyboard_send_keymap(resource, text_v1, self.map, self.size);
-            self.sendModifiers(resource, serial);
-        }
-        return surface;
+        if (self.map < 0 or seat.server.*.locker != null or !seat.active) return false;
+        if (current == self) return true;
+        // The seat closes the descriptor that it replaces.
+        const map = c.fcntl(self.map, c.F_DUPFD_CLOEXEC, @as(c_int, 0));
+        if (map < 0) return false;
+        if (seat.leave_layout) |leaveOther| leaveOther(seat);
+        current = self;
+        seat.leave_layout = leave;
+        handlers.keymap.?(seat, null, text_v1, map, self.size);
+        self.sendModifiers();
+        return true;
     }
 
-    fn sendModifiers(self: *const Keyboard, resource: Resource, serial: u32) void {
+    fn sendModifiers(self: *const Keyboard) void {
         const m = self.modifiers;
-        c.wl_keyboard_send_modifiers(resource, serial, m[0], m[1], m[2], m[3]);
-    }
-
-    fn sendKey(self: *Keyboard, time: u32, code: u32, pressed: bool) void {
-        const surface = self.target() orelse return;
-        if (self.held.isSet(code) == pressed) return;
-        self.held.setValue(code, pressed);
-        const seat = self.seat;
-        const serial = focus.nextSerial(seat);
-        var keyboards = wl.Resources.init(&seat.keyboards);
-        while (keyboards.next()) |resource| {
-            if (!wl.owns(resource, surface)) continue;
-            // Ctrl+C from a remote keyboard may set the clipboard, too.
-            c.remember_input(seat, resource, serial);
-            c.wl_keyboard_send_key(resource, serial, time, code, @intFromBool(pressed));
-        }
+        handlers.modifiers.?(self.seat, null, 0, m[0], m[1], m[2], m[3]);
     }
 
     fn setMap(self: *Keyboard, map: c_int, size: u32) void {
-        if (applied == self) focus.ownLayout(self.seat);
+        if (current == self) if (self.seat.server.*.own_layout) |own| own(self.seat.server.*.direct_input_owner) else leave(self.seat);
         if (self.map >= 0) _ = c.close(self.map);
         self.map = map;
         self.size = size;
@@ -80,29 +60,20 @@ const Keyboard = struct {
     }
 };
 
-/// Whose layout the app with the focus has now. There is one seat.
-var applied: ?*Keyboard = null;
+/// Whose layout is in use, if it is not the real one. There is one seat.
+var current: ?*Keyboard = null;
 
-/// The app gets the real layout back, with nothing left down.
-fn restore(raw: [*c]Seat) callconv(.c) void {
+/// Nothing stays down. A lock has let go of the keys already.
+fn leave(raw: [*c]Seat) callconv(.c) void {
     const seat: *Seat = raw;
-    const self = applied orelse return;
-    const surface = seat.focus;
-    if (surface != null and surface.*.base != null) {
+    const self = current orelse return;
+    current = null;
+    seat.leave_layout = null;
+    if (seat.server.*.locker == null) {
         var held = self.held.iterator(.{});
-        while (held.next()) |code| self.sendKey(c.frame_time_ms(), @intCast(code), false);
+        while (held.next()) |code| handlers.key.?(seat, null, 0, c.frame_time_ms(), @intCast(code), 0);
     }
     self.held = .empty;
-    applied = null;
-    seat.outside_layout = null;
-    if (surface == null or seat.keymap < 0) return;
-    const serial = focus.nextSerial(seat);
-    var keyboards = wl.Resources.init(&seat.keyboards);
-    while (keyboards.next()) |resource| {
-        if (!wl.owns(resource, surface)) continue;
-        c.wl_keyboard_send_keymap(resource, seat.format, seat.keymap, seat.size);
-        focus.sendModifiers(seat, resource, serial);
-    }
 }
 
 /// Other apps get this text as their layout, so it has to be a real one. The
@@ -146,21 +117,22 @@ fn ready(resource: Resource) ?*Keyboard {
 fn key(_: Client, resource: Resource, time: u32, code: u32, state: u32) callconv(.c) void {
     const self = ready(resource) orelse return;
     if (code >= self.held.capacity()) return;
-    c.idle_activity(self.seat);
-    self.sendKey(time, code, state == c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    const pressed = state == c.WL_KEYBOARD_KEY_STATE_PRESSED;
+    if (!self.use()) {
+        // Such as a key that was down when the session locked.
+        if (!pressed) self.held.unset(code);
+        return;
+    }
+    if (self.held.isSet(code) == pressed) return;
+    self.held.setValue(code, pressed);
+    handlers.key.?(self.seat, null, 0, time, code, @intFromBool(pressed));
 }
 
 fn modifiers(_: Client, resource: Resource, depressed: u32, latched: u32, locked: u32, group: u32) callconv(.c) void {
     const self = ready(resource) orelse return;
-    const known = applied == self;
+    const known = current == self;
     self.modifiers = .{ depressed, latched, locked, group };
-    const surface = self.target() orelse return;
-    if (!known) return; // sent with the layout
-    const serial = focus.nextSerial(self.seat);
-    var keyboards = wl.Resources.init(&self.seat.keyboards);
-    while (keyboards.next()) |target_keyboard| {
-        if (wl.owns(target_keyboard, surface)) self.sendModifiers(target_keyboard, serial);
-    }
+    if (self.use() and known) self.sendModifiers();
 }
 
 const requests: c.struct_zwp_virtual_keyboard_v1_interface = .{ .keymap = keymap, .key = key, .modifiers = modifiers, .destroy = wl.destroy_request };

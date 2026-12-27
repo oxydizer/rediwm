@@ -67,19 +67,32 @@ const Input = struct {
         alloc.destroy(device);
     }
 
-    fn startKeyboard(self: *Input) bool {
-        const map: ?*c.struct_xkb_keymap = @ptrCast(self.settings.keymap);
-        self.state = c.xkb_state_new(map) orelse return false;
-        // Preserve the last confirmed locked layout over VT pauses, output
-        // sleep, or removal and replacement of the physical keyboard.
-        _ = keyboard_group.change(c, self.state, self.seat.server.*.direct_keyboard_group);
-        const text = c.xkb_keymap_get_as_string(map, c.XKB_KEYMAP_FORMAT_TEXT_V1);
+    fn sendKeymap(self: *Input) bool {
+        const text = c.xkb_keymap_get_as_string(@ptrCast(self.settings.keymap), c.XKB_KEYMAP_FORMAT_TEXT_V1);
         if (text == null) return false;
         defer c.free(text);
         const size = c.strlen(text) + 1;
         const reader = @import("native_shared_keymap.zig").share(text[0..size]) orelse return false;
+        c.seat_keyboard_events.keymap.?(self.seat, null, c.WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, reader, @intCast(size));
+        return true;
+    }
+
+    /// Before anything is typed here: an outside keyboard may have typed last.
+    fn ownLayout(self: *Input) void {
+        const leave = self.seat.leave_layout orelse return;
+        leave(self.seat);
+        if (self.state != null and self.sendKeymap()) self.sendModifiers();
+    }
+
+    fn startKeyboard(self: *Input) bool {
+        const map: ?*c.struct_xkb_keymap = @ptrCast(self.settings.keymap);
+        if (self.seat.leave_layout) |leave| leave(self.seat);
+        self.state = c.xkb_state_new(map) orelse return false;
+        // Preserve the last confirmed locked layout over VT pauses, output
+        // sleep, or removal and replacement of the physical keyboard.
+        _ = keyboard_group.change(c, self.state, self.seat.server.*.direct_keyboard_group);
+        if (!self.sendKeymap()) return false;
         const handlers = &c.seat_keyboard_events;
-        handlers.keymap.?(self.seat, null, c.WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, reader, @intCast(size));
         handlers.repeat_info.?(self.seat, null, self.settings.rate, self.settings.delay);
         var keys: c.struct_wl_array = .{};
         handlers.enter.?(self.seat, null, 0, null, &keys);
@@ -153,6 +166,7 @@ const Input = struct {
         if (lost & c.WL_SEAT_CAPABILITY_TOUCH != 0) c.seat_touch_events.cancel.?(&seat.touch, null);
         if (lost & c.WL_SEAT_CAPABILITY_POINTER != 0) c.seat_pointer_events.leave.?(seat, null, 0, null);
         if (lost & c.WL_SEAT_CAPABILITY_KEYBOARD != 0) {
+            if (seat.leave_layout) |leave| leave(seat);
             c.seat_keyboard_events.leave.?(seat, null, 0, null);
             c.xkb_state_unref(self.state);
             self.state = null;
@@ -288,6 +302,7 @@ const Input = struct {
 
     fn sendKey(self: *Input, code: u32, pressed: bool, time: u32) void {
         const state = self.state orelse return;
+        self.ownLayout();
         const handlers = &c.seat_keyboard_events;
         handlers.key.?(self.seat, null, 0, time, code, @intFromBool(pressed));
         if (c.xkb_state_update_key(state, code + 8, if (pressed) c.XKB_KEY_DOWN else c.XKB_KEY_UP) == 0) return;
@@ -295,6 +310,11 @@ const Input = struct {
     }
 
     fn emitModifiers(self: *Input) void {
+        self.ownLayout();
+        self.sendModifiers();
+    }
+
+    fn sendModifiers(self: *Input) void {
         const state = self.state orelse return;
         self.seat.server.*.direct_keyboard_group = c.xkb_state_serialize_layout(state, c.XKB_STATE_LAYOUT_LOCKED);
         c.seat_keyboard_events.modifiers.?(
@@ -535,6 +555,11 @@ fn refreshPointerSettings(context: ?*anyopaque) callconv(.c) void {
     if (touch_devices.refresh(&input.touch_settings)) input.cancelTouch();
 }
 
+fn ownLayout(context: ?*anyopaque) callconv(.c) void {
+    const input: *Input = @ptrCast(@alignCast(context orelse return));
+    input.ownLayout();
+}
+
 fn devicesChanged(context: ?*anyopaque) callconv(.c) void {
     const input: *Input = @ptrCast(@alignCast(context orelse return));
     _ = input.capabilities();
@@ -620,6 +645,7 @@ export fn direct_input_stop(handle: ?*c.struct_direct_input) void {
         input.seat.server.*.refresh_pointer_settings = null;
         input.seat.server.*.refresh_keyboard = null;
         input.seat.server.*.devices_changed = null;
+        input.seat.server.*.own_layout = null;
         input.seat.server.*.input_devices = null;
     }
     if (input.events) |events| _ = c.wl_event_source_remove(events);
@@ -656,6 +682,7 @@ export fn direct_input_start(server: *Server, session: ?*c.struct_libseat) ?*c.s
         server.refresh_pointer_settings = refreshPointerSettings;
         server.refresh_keyboard = refreshKeyboard;
         server.devices_changed = devicesChanged;
+        server.own_layout = ownLayout;
         server.input_devices = listDevices;
         return @ptrCast(input);
     }

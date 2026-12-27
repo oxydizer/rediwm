@@ -63,8 +63,9 @@ struct seat {
   struct cursor cursor;
   struct touch touch;
   struct text_relay text;
-  // Typing from outside brings its own layout. Set while an app has it.
-  void (*outside_layout)(struct seat *);
+  // Typing from outside brings its own layout. Set while that one is in use:
+  // lets go of its keys, before the caller puts the real layout back.
+  void (*leave_layout)(struct seat *);
   void (*outside_keyboard)(struct seat *, struct wl_client *, uint32_t id);
   uint32_t input_serials[INPUT_HISTORY];
   unsigned input_next, input_count, primary_count;
