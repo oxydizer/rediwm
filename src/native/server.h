@@ -106,6 +106,9 @@ struct server {
   bool (*change_keyboard_group)(void *, uint32_t);
   void (*refresh_pointer_settings)(void *);
   bool (*refresh_keyboard)(void *);
+  // Installed only while private simulated input owns a keyboard chord.
+  void (*cancel_test_keys)(void *, bool reset);
+  void (*cancel_test_buttons)(void *, bool reset);
   size_t (*input_devices)(void *, struct desktop_input_device *, size_t capacity);
   bool settings_waiting; // for held keys or buttons, to change what they mean
   uint32_t direct_keyboard_group; // confirmed locked layout across seat pauses
@@ -190,6 +193,7 @@ struct update {
   pixman_region32_t input;
   int width, height;
   int client_width, client_height;
+  int32_t buffer_scale;
   uint32_t opacity;
   bool limited, dirty;
 };
@@ -283,6 +287,7 @@ struct surface {
   enum { INITIAL, CONFIGURED, ACKED } phase;
   struct wl_array serials;
   struct window_state pending_window, window;
+  uint32_t debug_configure_serial, debug_applied_ack_serial;
   struct rediwm_snap restore, automatic_box;
   struct window_restore_drag drag_restore;
   uint64_t manual_snap_output;
@@ -294,7 +299,7 @@ struct surface {
   struct output_head *fullscreen_head;
   int32_t dx, dy;
   pixman_image_t *latest;
-  int32_t pending_scale, pending_transform;
+  int32_t pending_scale, pending_transform, committed_buffer_scale;
   struct wl_resource *viewport, *alpha_modifier;
   uint32_t opacity, pending_opacity;
   struct surface_layout view;
@@ -321,6 +326,7 @@ void xwm_finish(struct server *server);
 void xwm_associate(struct surface *surface);
 void xwm_mapped(struct surface *surface);
 void xwm_commit_mode(struct surface *surface);
+bool xwm_geometry_settled(struct surface *surface);
 void xwm_reconfigure(struct surface *surface);
 bool xwm_toggle_mode(struct surface *surface, bool fullscreen);
 bool xwm_layout_blocked(struct surface *surface);
@@ -342,8 +348,10 @@ void pacing_latched(struct server *, unsigned head, uint64_t serial);
 void tree_cancel(struct surface *surface);
 void tree_destroy(struct surface *surface);
 void tree_commit(struct surface *surface, bool dirty);
+bool tree_geometry_pending(struct surface *);
 void tree_stack(struct server *server);
 bool surface_local(struct surface *, wl_fixed_t, wl_fixed_t, bool, wl_fixed_t *, wl_fixed_t *);
+struct scene_view *scene_view_at(struct server *, wl_fixed_t, wl_fixed_t, wl_fixed_t *, wl_fixed_t *);
 struct surface *surface_at(struct server *, wl_fixed_t, wl_fixed_t, wl_fixed_t *, wl_fixed_t *);
 void discard_frames(struct wl_list *frames);
 void schedule_callbacks(struct server *server);
@@ -386,4 +394,6 @@ void desktop_finish(struct server *server);
 void desktop_windows_changed(struct server *server);
 void desktop_order(struct server *server);
 bool desktop_panel_motion(struct server *server, double x, double y, bool inside);
+enum desktop_scene_hit_kind { DESKTOP_HIT_OTHER, DESKTOP_HIT_BACKGROUND, DESKTOP_HIT_PANEL, DESKTOP_HIT_MENU };
+enum desktop_scene_hit_kind desktop_scene_hit_kind(const struct server *, const struct scene_view *);
 void window_minimize(struct surface *surface);

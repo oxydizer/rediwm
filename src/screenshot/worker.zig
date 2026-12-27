@@ -27,6 +27,8 @@ pub const Job = struct {
     destination_request: ?AutoDestination = null,
     pixels: []u32,
     crop_applied: ?protocol.RectData = null,
+    // The receiver can bound base64 allocation below the shared hard cap.
+    max_inline_bytes: ?usize = null,
 };
 
 pub const Result = struct {
@@ -372,6 +374,22 @@ pub const WorkerPool = struct {
                     .png = png_bytes,
                 };
             }
+            // A bounded private receiver must not allocate an oversized
+            // base64 string just to reject it on its main thread.
+            if (job.max_inline_bytes) |limit| if (std.base64.standard.Encoder.calcSize(png_bytes.len) > limit) {
+                return .{
+                    .job_id = job.job_id,
+                    .client_id = job.client_id,
+                    .request_id = job.request_id,
+                    .width = job.width,
+                    .height = job.height,
+                    .output_name = job.output_name,
+                    .capture_mode = job.capture_mode,
+                    .frame_seq = job.frame_seq,
+                    .crop_applied = job.crop_applied,
+                    .err_msg = allocator.dupe(u8, "CaptureTooLarge: use an explicit path") catch null,
+                };
+            };
             // Encode base64
             const base64_str = encode.encodeBase64(allocator, png_bytes) catch |err| {
                 const msg = std.fmt.allocPrint(allocator, "CaptureFailed: base64 encoding failed ({s})", .{@errorName(err)}) catch null;
@@ -517,4 +535,24 @@ test "native screenshot worker calls the context owner exactly once" {
     try t.expectEqual(@as(usize, 1), fixture.calls);
     try t.expect(fixture.png);
     try t.expectEqual(@as(usize, 0), pool.outstanding);
+}
+
+test "native read IPC screenshot worker caps base64 before allocation" {
+    const t = std.testing;
+    const a = t.allocator;
+    var result = WorkerPool.processJob(a, .{
+        .job_id = 1,
+        .client_id = 5,
+        .width = 1,
+        .height = 1,
+        .output_name = try a.dupe(u8, "NATIVE-1"),
+        .capture_mode = try a.dupe(u8, "output"),
+        .frame_seq = 7,
+        .path = null,
+        .pixels = try a.dupe(u32, &.{0xffaabbcc}),
+        .max_inline_bytes = 1,
+    });
+    defer result.deinit(a);
+    try t.expect(result.data == null and result.png == null and result.err_msg != null);
+    try t.expectEqualStrings("CaptureTooLarge: use an explicit path", result.err_msg.?);
 }

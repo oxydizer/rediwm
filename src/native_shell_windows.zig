@@ -13,6 +13,7 @@ export fn desktop_newest_window(server: *const Server) u64 {
 
 export fn desktop_windows_changed(server: *Server) void {
     if (server.desktop_input == null or server.publish == null) return;
+    @import("native_state_note.zig").windows(server);
     server.windows_revision += 1;
     c.desktop_changed(server);
 }

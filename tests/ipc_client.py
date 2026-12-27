@@ -763,6 +763,19 @@ def spawn_compositor(
             env["VK_ADD_DRIVER_FILES"] = extra_drivers
     log_path = Path(keep) / f"compositor-{os.getpid()}-{time.monotonic_ns()}.log" if keep else tmp_dir / "compositor.log"
     log_file = log_path.open("w")
+    backend = os.environ.get("REDIWM_TEST_BACKEND", "classic")
+    if backend == "clint":
+        from native_scene.ipc_suite import spawn
+        try:
+            return spawn(tmp_dir, env, log_file, scale=str(scale), outputs=str(outputs),
+                         renderer=env.get("WLR_RENDERER"), binary=binary,
+                         session_bus=(env_extra or {}).get("DBUS_SESSION_BUS_ADDRESS")), log_file
+        except BaseException:
+            log_file.close()
+            raise
+    if backend != "classic":
+        log_file.close()
+        raise ValueError(f"unknown test backend: {backend}")
     proc = subprocess.Popen(
         [str(binary or ROOT / "zig-out/bin/rediwm")],
         env=env,

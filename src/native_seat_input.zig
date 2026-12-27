@@ -241,6 +241,53 @@ pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32
     focus.sync(seat);
 }
 
+// Forced retirement is not a normal release. In particular do not activate a
+// panel button, commit a snap/drop, or deliver a release to a replacement
+// pointer client. The pointer leave retires the old client's implicit grab.
+pub export fn seat_cancel_test_button(seat: *Seat) void {
+    if (seat.buttons != 1) return;
+    seat.buttons = 0;
+    seat.press_serial = 0;
+    windows.resetMenu(seat);
+    switcher.dismiss(seat);
+    seat.switcher_pointer_grab = false;
+    seat.dismiss_grab = false;
+    seat.desktop_grab = false;
+    seat.panel_grab = false;
+    seat.panel_hover = false;
+    c.drag_cancel(seat);
+    grab.end(seat, true);
+    focus.hover(seat, null);
+    _ = c.desktop_panel_motion(seat.server, 0, 0, false);
+    c.desktop_motion(seat.server, 0, 0, false);
+    settled(seat.server);
+}
+
+// No held-button state escapes an atomic fixture click. Press and release
+// use the real seat path, including client serials, grabs and panel actions.
+pub export fn seat_test_click(seat: *Seat, time: u32, code: u32) bool {
+    const server = seat.server;
+    if (!seat.active or !seat.inside or seat.buttons != 0 or seat.grab.target != null or
+        c.touch_active(&seat.touch) or server.*.locker != null or server.*.capture_suspended or server.*.failed != 0 or
+        server.*.reset_input == null or code < 0x110 or code > 0x117) return false;
+    const epoch = server.*.capture_epoch;
+    seat_button(seat, null, 0, time, code, c.WL_POINTER_BUTTON_STATE_PRESSED);
+    if (seat.buttons != 1 or !seat.active or !seat.inside or server.*.locker != null or server.*.capture_suspended or
+        server.*.capture_epoch != epoch or server.*.failed != 0) {
+        // Lock and reset normally retire the press themselves. If the
+        // synchronous dispatch revoked it otherwise, retire without
+        // delivering a release to a replacement client or lock surface.
+        if (seat.buttons != 0) if (server.*.reset_input) |reset| reset(seat);
+        return false;
+    }
+    seat_button(seat, null, 0, time, code, c.WL_POINTER_BUTTON_STATE_RELEASED);
+    if (seat.buttons != 0) {
+        if (server.*.reset_input) |reset| reset(seat);
+        return false;
+    }
+    return server.*.failed == 0;
+}
+
 fn keymapChanged(data: ?*anyopaque, _: Keyboard, format: u32, fd: i32, size: u32) callconv(.c) void {
     const seat = from(data);
     switcher.dismiss(seat); // A new modifier map cannot accept the old lease.
@@ -266,6 +313,7 @@ fn keyboardIn(data: ?*anyopaque, _: Keyboard, _: u32, _: Window, held: [*c]c.str
 pub fn keyboardOut(data: ?*anyopaque, _: Keyboard, _: u32, _: Window) callconv(.c) void {
     const seat = from(data);
     seat.active = false;
+    @import("native_state_note.zig").windows(seat.server);
     if (seat.server.*.clipboard_access_changed) |notify| notify(seat);
     switcher.dismiss(seat);
     seat.switcher_keys = @splat(0);
@@ -301,6 +349,25 @@ fn release(seat: *Seat, code: u32) bool {
     seat.keys.size -= @sizeOf(u32);
     if (seat.keys.size == 0) settled(seat.server);
     return true;
+}
+
+// Forced private lease retirement: never run the shortcut, switcher, menu
+// or lock key handlers. A client only receives releases for keys it knew
+// through its press or keyboard.enter. The IME owns its own held-key list.
+pub fn cancelTestKey(seat: *Seat, time: u32, code: u32, route: bool) void {
+    const recorded = release(seat, code);
+    if (!route or !seat.active or seat.server.*.locker != null) return;
+    if (seat.text.key_event) |key_event| if (key_event(seat, time, code, c.WL_KEYBOARD_KEY_STATE_RELEASED)) return;
+    if (seat.desktop_focus) {
+        if (focus.hostOf(seat)) |host| host.key.?(host.context, code, false);
+        return;
+    }
+    if (!recorded) return;
+    const event = focus.nextSerial(seat);
+    var keyboards = Devices.init(&seat.keyboards);
+    while (keyboards.next()) |resource| {
+        if (wl.owns(resource, seat.focus)) c.wl_keyboard_send_key(resource, event, time, code, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    }
 }
 
 // Escape cancels a grab or drag. Its release is swallowed with it.

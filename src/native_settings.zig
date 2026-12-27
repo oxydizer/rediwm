@@ -41,8 +41,24 @@ const pointer_settings = if (kms) .{
 pub fn start(self: *Host) !void {
     self.ipc = try Ipc.create(self.loop, self.env, self.socket, .{
         .context = self,
+        .observer = if (@import("native_options").test_waits and self.preferences != null and self.preferences.?.ipc.automation)
+            .{ .epoch = @import("native_ipc.zig").epoch, .matches = @import("native_ipc.zig").matches, .frame_layout = @import("native_ipc.zig").frameLayout, .output_exists = @import("native_ipc.zig").outputExists }
+        else
+            null,
+        .test_motion = if (@import("native_options").test_input and kms and @import("native_test_motion.zig").fixture(self)) @import("native_test_motion.zig").dispatch else null,
+        .test_capture = if (@import("native_test_screenshot.zig").enabled(self)) @import("native_test_screenshot.zig").Manager.request else null,
+        .test_capture_close = if (@import("native_test_screenshot.zig").enabled(self)) @import("native_test_screenshot.zig").Manager.close else null,
+        .test_key = if (@import("native_options").test_input and kms and @import("native_test_motion.zig").fixture(self)) @import("native_test_motion.zig").key else null,
+        .test_key_close = if (@import("native_options").test_input and kms and @import("native_test_motion.zig").fixture(self)) @import("native_test_motion.zig").keyClose else null,
+        .test_click = if (@import("native_options").test_input and kms and @import("native_test_motion.zig").fixture(self)) @import("native_test_motion.zig").click else null,
+        .test_button = if (@import("native_options").test_input and kms and @import("native_test_motion.zig").fixture(self)) @import("native_test_motion.zig").button else null,
+        .test_button_close = if (@import("native_options").test_input and kms and @import("native_test_motion.zig").fixture(self)) @import("native_test_motion.zig").buttonClose else null,
+        .test_settings_panel = if (@import("native_options").test_input and kms and @import("native_test_motion.zig").fixture(self) and installed()) @import("native_ipc.zig").settingsPanel else null,
         .locked = locked,
         .allowed = allowed,
+        .query = @import("native_ipc.zig").query,
+        .reload_config = reload.reloadForClient,
+        .config_loaded = reload.configLoaded,
         .state = state,
         .action = action,
         .spawn = spawn,
@@ -53,6 +69,9 @@ pub fn start(self: *Host) !void {
 
 /// Something Settings shows changed. Cheap: nothing without a subscriber.
 pub fn changed(self: *Host) void {
+    if (@import("native_options").test_input and kms and self.ipc != null) @import("native_test_motion.zig").revokeInvalid(self);
+    if (@import("native_options").test_capture and self.ipc != null and !@import("native_test_screenshot.zig").enabled(self))
+        @import("native_test_screenshot.zig").Manager.revoke(self);
     if (self.ipc) |ipc| ipc.changed();
 }
 
@@ -73,9 +92,14 @@ fn bassState(self: *Host) settings.Bass {
 pub fn stateChanged(context: ?*anyopaque) callconv(.c) void {
     const self = from(context);
     changed(self);
+    windowWaitChanged(context);
     // `step` tries a waiting input change again.
     if (self.pointer_refresh_pending or self.keyboard_refresh_pending) if (self.app) |*app|
         @import("desktop/watcher.zig").Worker.signal(app.worker.wake_main);
+}
+
+pub fn windowWaitChanged(context: ?*anyopaque) callconv(.c) void {
+    if (from(context).ipc) |ipc| ipc.windowsChanged();
 }
 
 fn locked(context: *anyopaque) bool {
@@ -90,13 +114,26 @@ fn allowed(context: *anyopaque, caller: SandboxCaller) bool {
 /// The Settings app at `page`. It keeps one window and raises it itself.
 pub fn open(context: *anyopaque, page: @import("taskbar/native_settings.zig").Page) void {
     const self = from(context);
-    const app = if (self.app) |*value| value else return;
-    if (locked(self)) return;
+    if (self.app == null or locked(self)) return;
     // An open window is raised here and only gets the page: no new one will
     // appear to end the launch feedback.
     const id = "rediwm-settings";
-    const token = if (native.desktop_activate_app(self.server, id, id.len)) 0 else app.beginLaunch();
-    if (!app.worker.launchShortcut(.settings, @tagName(page), token) and token != 0) app.endLaunch();
+    const raised = native.desktop_activate_app(self.server, id, id.len);
+    requestExternal(self, std.meta.stringToEnum(settings.Page, @tagName(page)).?, raised) catch {};
+}
+
+/// Shared external launch (the worker resolves the installed executable).
+/// A null page keeps the page in an already open instance. The worker copies
+/// the command before the incoming IPC arena is retired.
+pub fn requestExternal(self: *Host, page: ?settings.Page, raised: bool) !void {
+    const app = if (self.app) |*value| value else return error.Unavailable;
+    if (locked(self)) return error.SessionLocked;
+    if (raised and page == null) return;
+    const token = if (raised) 0 else app.beginLaunch();
+    if (!app.worker.launchShortcut(.settings, if (page) |value| @tagName(value) else "", token)) {
+        if (token != 0) app.endLaunch();
+        return error.Unavailable;
+    }
 }
 
 /// Installed beside this binary, as every other app of the shell.
@@ -181,7 +218,7 @@ pub fn nameOf(info: *const native.struct_desktop_output_info) []const u8 {
     return std.mem.sliceTo(&info.name, 0);
 }
 
-fn outputs(self: *Host, a: A) ![]const settings.Output {
+pub fn outputs(self: *Host, a: A) ![]const settings.Output {
     const found = try list(self, a);
     const result = try a.alloc(settings.Output, found.len);
     for (found, result) |*info, *output| {

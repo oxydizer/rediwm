@@ -492,6 +492,7 @@ pub fn handle(manager: *Manager, raw: Event) void {
         c.XCB_CONFIGURE_NOTIFY => {
             const event: *const c.xcb_configure_notify_event_t = @ptrCast(raw);
             const window = find(manager, event.window) orelse return;
+            defer @import("native_state_note.zig").windows(manager.server);
             const rect: Mode.Rect = .{ .x = event.x, .y = event.y, .width = event.width, .height = event.height };
             if (window.modes.ownsGeometry()) {
                 // Ignore SendEvent from clients; it proves no X server state.
@@ -577,6 +578,18 @@ export fn xwm_focus(server: *Server, target: ?*Surface) void {
 export fn xwm_commit_mode(surface: *Surface) void {
     const window = Window.of(surface) orelse return;
     if (window.modes.target != null) _ = window.confirmMode(Manager.of(surface.server).?);
+}
+
+export fn xwm_geometry_settled(surface: *Surface) bool {
+    const window = Window.of(surface) orelse return false;
+    const mode = &window.modes;
+    if (!window.mapped or mode.awaiting or !mode.observed.valid() or
+        surface.client_width != mode.observed.width or surface.client_height != mode.observed.height or
+        !mode.committed.eql(mode.requested) or (mode.placement != null and mode.target == null)) return false;
+    if (mode.target) |target| {
+        if (!target.eql(mode.observed)) return false;
+    }
+    return true;
 }
 
 export fn xwm_reconfigure(surface: *Surface) void {

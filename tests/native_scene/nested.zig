@@ -18,7 +18,7 @@ const Gpu = trace.Log(enum { formats, device, bo, bo_gone, exported, import, dro
 
 var prng: std.Random.DefaultPrng = undefined;
 fn chance(one_in: u32) bool {
-    return prng.random().uintLessThan(u32, one_in) == 0;
+    return !frame_proof and prng.random().uintLessThan(u32, one_in) == 0;
 }
 fn below(limit: u32) u32 {
     return prng.random().uintLessThan(u32, limit);
@@ -284,6 +284,24 @@ var lock_epoch: u64 = 0;
 var barrier: u64 = 0;
 var flush_error: ?std.c.E = null;
 var dispatch_fails = false;
+var frame_proof = false;
+var receipts_submitted: u64 = 0;
+var receipts_presented: u64 = 0;
+var last_receipt: u64 = 0;
+fn receiptSubmit(_: ?*anyopaque, head: c_uint) callconv(.c) u64 {
+    expect(head == 0) catch unreachable;
+    receipts_submitted += 1;
+    return receipts_submitted;
+}
+fn receiptPresented(_: ?*anyopaque, ticket: u64, head: c_uint) callconv(.c) void {
+    expect(head == 0 and ticket > last_receipt) catch unreachable;
+    receipts_presented += 1;
+    last_receipt = ticket;
+}
+const receipt_host: c.struct_desktop_host = .{
+    .frame_wait_submitted = receiptSubmit,
+    .frame_wait_presented = receiptPresented,
+};
 
 fn output() []u32 {
     const image = server.output;
@@ -649,6 +667,49 @@ fn stateStep() void {
     }
 }
 
+// Do not let a parent tick, a discarded buffer or a changed output satisfy
+// the observer; only a distinct actual commit carries its receipt.
+fn frameProof(state: *Server) !void {
+    state.desktop_input = &receipt_host;
+    state.head_count = 1;
+    state.capture_layout_revision = 1;
+    parentEvents(); // globals
+    parentEvents(); // registry sync
+    const role = find(&c.xdg_surface_interface) orelse return error.NoRole;
+    events(c.struct_xdg_surface_listener, role).configure.?(dataOf(role), trace.proxy(c.struct_xdg_surface, role), 10);
+    if (state.failed != 0 or receipts_submitted != 1 or receipts_presented != 0) {
+        std.debug.print("initial state failed={} submitted={} presented={}\n", .{ state.failed, receipts_submitted, receipts_presented });
+        return error.InitialCommit;
+    }
+    try expect(state.request_frame.?(state));
+    if (find(&c.wl_callback_interface)) |tick| callback(tick);
+    try expect(receipts_presented == 0);
+    var index = find(&c.wp_presentation_feedback_interface) orelse return error.NoFeedback;
+    events(c.struct_wp_presentation_feedback_listener, index).presented.?(dataOf(index), trace.proxy(c.struct_wp_presentation_feedback, index), 0, 1, 0, 0, 0, 1, 0);
+    try expect(receipts_presented == 1 and last_receipt == 1);
+
+    // Produce two visibly different, naturally requested commits.
+    for (0..2) |i| {
+        const buffer = find(&c.wl_buffer_interface) orelse return error.NoBuffer;
+        events(c.struct_wl_buffer_listener, buffer).release.?(dataOf(buffer), trace.proxy(c.struct_wl_buffer, buffer));
+        content[0] +%= 1;
+        pending = .{ .width = 1, .height = 1 };
+        repaint(state);
+        if (state.failed != 0 or receipts_submitted != i + 2 or receipts_presented != 1) {
+            std.debug.print("commit {} failed={} submitted={} presented={}\n", .{ i, state.failed, receipts_submitted, receipts_presented });
+            return error.LaterCommit;
+        }
+        index = find(&c.wp_presentation_feedback_interface) orelse return error.NoFeedback;
+        const listener = events(c.struct_wp_presentation_feedback_listener, index);
+        const feedback = trace.proxy(c.struct_wp_presentation_feedback, index);
+        if (i == 0) listener.discarded.?(dataOf(index), feedback) else {
+            state.capture_layout_revision += 1;
+            listener.presented.?(dataOf(index), feedback, 0, 2, 0, 0, 0, 2, 0);
+        }
+        try expect(receipts_presented == 1);
+    }
+}
+
 export fn run_server(name: [*:0]const u8, backend: *const c.struct_native_output) c_int {
     log(.session, .{ std.mem.span(name).len, std.mem.span(backend.model).len });
     var state: Server = .{ .backend = backend, .full_repaint = true };
@@ -670,7 +731,10 @@ export fn run_server(name: [*:0]const u8, backend: *const c.struct_native_output
 
     const started = backend.start.?(server);
     log(.backend, .{started});
-    if (started) for (0..2500) |step| {
+    if (started and frame_proof) frameProof(&state) catch |err| {
+        std.debug.print("frame receipt fixture: {t}\n", .{err});
+        state.failed = 1;
+    } else if (started) for (0..2500) |step| {
         if (state.failed != 0) break;
         if (step == 400 and chance(3)) trace.refused = refusable[below(refusable.len)];
         switch (below(12)) {
@@ -757,4 +821,44 @@ test "nested sessions show the same frames on their parent as the recording" {
     try calls.expectComplete();
     if (gpu) try Gpu.expectComplete();
     try std.testing.expectEqual(recorded, trace.hash);
+}
+
+test "nested observation requires actual presentation and rejects discard and replacement" {
+    if (gpu) return error.SkipZigTest;
+    var directory: [64:0]u8 = @splat(0);
+    _ = try std.fmt.bufPrintSentinel(&directory, "/tmp/native-receipt-test-{d}", .{std.c.getpid()}, 0);
+    try expect(std.c.mkdir(&directory, 0o700) == 0 and std.c.chdir(&directory) == 0);
+    try expect(c.mknod("parent", c.S_IFSOCK | 0o600, 0) == 0);
+    defer {
+        _ = std.c.unlink("parent");
+        _ = std.c.chdir("/");
+        _ = std.c.rmdir(&directory);
+    }
+    trace.reset();
+    trace.instances = true;
+    trace.observe = observe;
+    prng = .init(541);
+    announced = false;
+    synced = false;
+    dispatch_fails = false;
+    flush_error = null;
+    wants_callbacks = false;
+    wants_feedback = false;
+    capture_ticket = 0;
+    lock_epoch = 0;
+    barrier = 0;
+    screen_width = 0;
+    pending = .{};
+    shadows = @splat(.{});
+    views = @splat(.{});
+    trace.proxy_version = 4;
+    globals = .full;
+    frame_proof = true;
+    defer frame_proof = false;
+    receipts_submitted = 0;
+    receipts_presented = 0;
+    last_receipt = 0;
+    try expect(c.run_nested("parent", "native-t", null) == 0);
+    try expect(receipts_submitted == 3 and receipts_presented == 1);
+    for (trace.proxies) |object| try expect(!object.alive);
 }
