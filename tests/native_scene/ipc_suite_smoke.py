@@ -81,13 +81,25 @@ def check_focus(tmp, ipc):
             stop_process(client)
 
 
-def check_window_actions(ipc, ids):
+def check_window_actions(ipc, ids, *, automation=True):
     """Use real native mapped toplevels and shared v1 semantic actions."""
     from desktop_zoom import wait_for
     a, b = ids["focus-fixture-a"], ids["focus-fixture-b"]
 
     def window(wid):
         return next(row for row in ipc.get_windows() if row["id"] == wid)
+
+    def focused(wid):
+        if automation:
+            assert ipc.wait_for("window_focused", window_id=wid)["condition"] == "window_focused"
+        else:
+            wait_for(lambda: (ipc.get_focused_window() or {}).get("id") == wid, "semantic focus failed")
+
+    def closed(wid):
+        if automation:
+            assert ipc.wait_for("window_closed", window_id=wid)["condition"] == "window_closed"
+        else:
+            wait_for(lambda: all(row["id"] != wid for row in ipc.get_windows()), "semantic close failed")
 
     ipc.action("maximize_window", {"id": a})
     wait_for(lambda: window(a)["is_maximized"], "maximize did not reach native window")
@@ -98,7 +110,7 @@ def check_window_actions(ipc, ids):
     ipc.action("minimize_window", {"id": a})
     wait_for(lambda: window(a)["is_minimized"], "minimize did not reach native window")
     ipc.action("restore_window", {"id": a})
-    assert ipc.wait_for("window_focused", window_id=a)["condition"] == "window_focused"
+    focused(a)
     assert not window(a)["is_minimized"]
 
     ipc.action("fullscreen_window", {"id": a})
@@ -109,21 +121,21 @@ def check_window_actions(ipc, ids):
     # Classic move_to_workspace follows the named window, even when unfocused.
     ipc.action("move_to_workspace", {"id": b, "workspace": 2})
     assert window(b)["workspace_id"] == 2
-    assert ipc.wait_for("window_focused", window_id=b)["condition"] == "window_focused"
+    focused(b)
     ipc.action("switch_workspace", {"workspace": 1})
     assert any(row["id"] == 1 and row["is_focused"] for row in ipc.get_workspaces())
     ipc.action("switch_workspace", {"workspace": 2})
     assert any(row["id"] == 2 and row["is_focused"] for row in ipc.get_workspaces())
     ipc.focus_window(b)
-    assert ipc.wait_for("window_focused", window_id=b)["condition"] == "window_focused"
+    focused(b)
     ipc.action("move_to_workspace", {"id": b, "workspace": 1})
     assert window(b)["workspace_id"] == 1
     ipc.action("switch_workspace", {"workspace": 1})
     ipc.focus_window(b)
     ipc.action("close_window", {"id": b})
-    assert ipc.wait_for("window_closed", window_id=b)["condition"] == "window_closed"
+    closed(b)
     ipc.action("close_window", {"id": a})
-    assert ipc.wait_for("window_closed", window_id=a)["condition"] == "window_closed"
+    closed(a)
 
     for command in ("maximize_window", "minimize_window", "restore_window", "close_window"):
         try:
@@ -167,9 +179,48 @@ def run(outputs):
             log.close()
         assert process.returncode == 0, process.returncode
 
+def run_semantic_only():
+    """Production semantic IPC must work with the automation switch off."""
+    from desktop_zoom import build_client, wait_for
+    with tempfile.TemporaryDirectory(prefix="clint-ipc-normal-") as directory:
+        tmp = Path(directory)
+        process, log = spawn_compositor(tmp, renderer="pixman",
+                                       config_content="[compositor]\nxwayland = false\n",
+                                       env_extra={"REDIWM_IPC_AUTOMATION": "0"})
+        clients = []
+        try:
+            build_client(tmp)
+            env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=wayland_display_name(tmp))
+            with IPCClient(tmp, timeout=15) as ipc:
+                for command, operation in (("move_cursor", lambda: ipc.move_cursor(1, 2)),
+                                           ("wait_for", lambda: ipc.wait_for("window_mapped", app_id="never"))):
+                    try:
+                        operation()
+                    except IPCError as error:
+                        assert str(error) == "Unsupported", error
+                    else:
+                        raise AssertionError(f"{command} available without automation")
+                for name in ("focus-fixture-a", "focus-fixture-b"):
+                    clients.append(subprocess.Popen([str(tmp / "client"), "--app-id", name, "--title", name], env=env))
+                    wait_for(lambda: any(w["app_id"] == name for w in ipc.get_windows()), f"{name} not mapped")
+                ids = {window["app_id"]: window["id"] for window in ipc.get_windows()}
+                ipc.focus_window(ids["focus-fixture-a"])
+                wait_for(lambda: (ipc.get_focused_window() or {}).get("id") == ids["focus-fixture-a"], "ordinary IPC focus failed")
+                check_window_actions(ipc, ids, automation=False)
+        except BaseException:
+            print((tmp / "compositor.log").read_text(errors="replace"))
+            raise
+        finally:
+            for client in clients:
+                stop_process(client)
+            stop_process(process)
+            log.close()
+        assert process.returncode == 0, process.returncode
+
 
 if __name__ == "__main__":
     assert os.environ.get("REDIWM_TEST_BACKEND") == "clint"
     for count in (1, 2):
         run(count)
-    print("PASS: shared IPC launcher against actual one- and two-output Clint")
+    run_semantic_only()
+    print("PASS: shared IPC launcher against actual one- and two-output Clint; semantic-only production route")
