@@ -28,6 +28,7 @@ pub const Port = struct {
     desktop_events: bool = false,
     // Normal semantic window commands, distinct from simulated input.
     window_action: ?*const fn (*anyopaque, std.mem.Allocator, protocol.Action) anyerror!protocol.Response = null,
+    shell_action: ?*const fn (*anyopaque, Caller, protocol.Action) anyerror!?void = null,
     // Dedicated simulated-input host, never enabled in a regular binary.
     test_motion: ?*const fn (*anyopaque, u64, std.mem.Allocator, protocol.Action) anyerror!protocol.Response = null,
     test_capture: ?*const fn (*anyopaque, Caller, protocol.ScreenshotParams) anyerror!void = null,
@@ -393,6 +394,7 @@ pub const Client = struct {
         var names: std.ArrayList([]const u8) = .empty;
         try names.appendSlice(arena, &.{ "version", "capabilities", "describe_ipc", "get_runtime_info", "get_camera", "get_keyboard_layouts", "get_input_sources", "windows", "focused_window", "outputs", "workspaces", "get_state", "get_shell_state", "get_window_debug", "get_settings_state", "settings_action", "spawn" });
         if (port.desktop_events) try names.append(arena, "event_stream");
+        if (port.shell_action != null) try names.appendSlice(arena, &.{ "reload_config", "get_config_status", "open_start_menu", "open_control_center", "open_power_menu", "open_appearance", "close_panel", "launch_app", "set_floating_apps" });
         if (port.window_action != null) {
             try names.appendSlice(arena, &.{ "focus_window", "close_window", "maximize_window", "minimize_window", "restore_window", "fullscreen_window", "switch_workspace", "move_to_workspace", "move_window_to", "set_desktop_mode", "set_workspace_layout", "set_window_gap", "tiling_action", "set_window_size", "set_always_on_top", "switch_layout", "switch_input_source", "set_output_config" });
         }
@@ -493,9 +495,10 @@ pub const Client = struct {
                 }
                 var reasons: std.ArrayList([]const u8) = .empty;
                 try reasons.append(arena, "Clint: partial Classic IPC parity; unsupported commands and options are refused");
-                try reasons.append(arena, "window event stream and ordinary waits: mapped/closed/focused/settled geometry only; presentation waits require private qualification");
-                try reasons.append(arena, "desktop modes: temporary Classic/Tiling only; Canvas/Scrolling not supported");
+                try reasons.append(arena, "window event stream; ordinary waits cover mapping/focus/settled geometry and native shell state; presentation waits require private qualification");
+                try reasons.append(arena, "desktop modes: Classic/Tiling only; Canvas/Scrolling not supported");
                 try reasons.append(arena, "geometry: settled floating XDG windows only");
+                if (port.shell_action != null) try reasons.append(arena, "shell: no distinct launcher; launch_app URI parameters and temporary floating-app rule changes unsupported");
                 if (port.test_motion == null) try reasons.append(arena, "synthetic input unavailable outside private qualification");
                 return .{ .ok = .{ .describe_ipc = .{
                     .backend = runtime.backend,
@@ -512,10 +515,21 @@ pub const Client = struct {
                 self.snapshot = true;
                 return response;
             },
+            .get_config_status => {
+                if (port.shell_action == null) return error.Unsupported;
+                if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) return error.PermissionDenied;
+                return try port.query(port.context, arena, request);
+            },
             .get_settings_state => return .{ .ok = .{ .settings_state = try port.state(port.context, arena) } },
             .event_stream => return self.subscribeDesktop(arena, id, .{}),
             .event_stream_filtered => |filter| return self.subscribeDesktop(arena, id, filter),
             .action => |action| switch (action) {
+                .reload_config, .open_start_menu, .open_control_center, .open_power_menu, .open_appearance, .close_panel, .launch_app, .set_floating_apps => {
+                    const perform = port.shell_action orelse return error.Unsupported;
+                    if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) return error.PermissionDenied;
+                    if (try perform(port.context, .{ .client = self.id, .request = id }, action)) |_| return .{ .ok = .handled };
+                    return null;
+                },
                 .wait_for => |params| return Wait.begin(self, id, params),
                 .wait_for_frame => |params| return Wait.beginFrame(self, id, params),
                 .focus_window, .close_window, .maximize_window, .minimize_window, .restore_window, .fullscreen_window, .switch_workspace, .move_to_workspace, .move_window_to, .set_desktop_mode, .set_workspace_layout, .set_window_gap, .tiling_action, .set_window_size, .set_always_on_top, .switch_layout, .switch_input_source, .get_camera => {
@@ -525,8 +539,15 @@ pub const Client = struct {
                         if (self.sandbox != null) return error.PermissionDenied;
                         return try move(port.context, self.id, arena, action);
                     };
-                    const perform = port.window_action orelse return error.Unsupported;
                     if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) return error.PermissionDenied;
+                    if ((action == .set_desktop_mode and action.set_desktop_mode.persist) or
+                        (action == .set_window_gap and action.set_window_gap.persist))
+                    {
+                        const perform = port.shell_action orelse return error.Unsupported;
+                        if (try perform(port.context, .{ .client = self.id, .request = id }, action)) |_| return .{ .ok = .handled };
+                        return null;
+                    }
+                    const perform = port.window_action orelse return error.Unsupported;
                     return try perform(port.context, arena, action);
                 },
                 .move_cursor, .move_cursor_relative => {
@@ -728,6 +749,7 @@ test "native read IPC desktop envelopes, access checks and queued lock" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     var server: Server = undefined;
+    server.port.shell_action = null;
     server.port.test_capture = null;
     server.port.test_capture_close = null;
     server.port.test_key_close = null;
@@ -841,6 +863,15 @@ pub const Observer = struct {
 
 pub fn windowsChanged(self: *Server) void {
     self.queueWindowEvents();
+    self.observationsChanged();
+}
+
+/// Shell changes can satisfy a wait without publishing window-list events.
+pub fn shellChanged(self: *Server) void {
+    if (self.pending != 0) self.observationsChanged();
+}
+
+fn observationsChanged(self: *Server) void {
     if (self.port.observer == null) return;
     for (self.clients.items) |client| {
         if (!client.validReply()) client.revoked = true;
@@ -941,6 +972,7 @@ const Wait = struct {
         var condition = params.condition;
         const layout: ?u64 = switch (condition) {
             .window_mapped, .window_closed, .window_focused, .window_geometry_settled => null,
+            .menu_opened, .menu_closed, .control_center_opened, .control_center_closed, .power_menu_opened, .power_menu_closed, .catalog_published => if (server.port.shell_action != null) null else return error.Unsupported,
             .wallpaper_presented => blk: {
                 const generation = observer.frame_layout orelse return error.Unsupported;
                 _ = try generation(server.port.context);
@@ -1099,6 +1131,7 @@ test "native read IPC window waits own envelopes, timeout, revoke and disconnect
     const loop = try wl.EventLoop.create();
     defer loop.destroy();
     var server: Server = undefined;
+    server.port.shell_action = null;
     server.port.test_capture = null;
     server.port.test_capture_close = null;
     server.port.test_key_close = null;
@@ -1216,6 +1249,7 @@ test "native read IPC frame waits match a new presented ticket and exact output"
     const loop = try wl.EventLoop.create();
     defer loop.destroy();
     var server: Server = undefined;
+    server.port.shell_action = null;
     server.port.test_capture = null;
     server.port.test_capture_close = null;
     server.port.test_key_close = null;
@@ -1352,6 +1386,7 @@ test "native read IPC motion is absent by default and authorization precedes dis
     };
     var fixture: Fixture = .{};
     var server: Server = undefined;
+    server.port.shell_action = null;
     server.port.test_capture = null;
     server.port.test_capture_close = null;
     server.port.test_key_close = null;
@@ -1418,6 +1453,7 @@ test "native read IPC private key authority uses caller identity and revokes bef
     };
     var fixture: Fixture = .{};
     var server: Server = undefined;
+    server.port.shell_action = null;
     server.port.test_capture = null;
     server.port.test_capture_close = null;
     server.port.context = &fixture;
@@ -1477,6 +1513,7 @@ test "native read IPC screenshot replies fence the captured epoch and layout" {
     const loop = try wl.EventLoop.create();
     defer loop.destroy();
     var server: Server = undefined;
+    server.port.shell_action = null;
     server.clients = .empty;
     defer server.clients.deinit(a);
     server.port.context = &fixture;
@@ -1545,6 +1582,7 @@ test "native read IPC semantic window actions authorize ordinary callers without
     };
     var fixture: Fixture = .{};
     var server: Server = undefined;
+    server.port.shell_action = null;
     server.port.context = &fixture;
     server.port.locked = Fixture.locked;
     server.port.allowed = Fixture.allowed;

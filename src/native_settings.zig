@@ -39,6 +39,9 @@ const pointer_settings = if (kms) .{
 } else .{};
 
 pub fn start(self: *Host) !void {
+    // Publish the catalog on the existing worker, not on the main thread.
+    // IPC launches and catalog waits must not need a prior Start click.
+    if (self.app) |*app| app.worker.enqueue(.{ .kind = .catalog, .path = "" });
     self.ipc = try Ipc.create(self.loop, self.env, self.socket, .{
         .context = self,
         .desktop_events = true,
@@ -60,6 +63,7 @@ pub fn start(self: *Host) !void {
         .allowed = allowed,
         .query = @import("native_ipc.zig").query,
         .window_action = @import("native_ipc.zig").windowAction,
+        .shell_action = @import("native_ipc_shell.zig").action,
         .state = state,
         .action = action,
         .spawn = spawn,
@@ -113,14 +117,25 @@ fn allowed(context: *anyopaque, caller: SandboxCaller) bool {
 
 /// The Settings app at `page`. It keeps one window and raises it itself.
 pub fn open(context: *anyopaque, page: @import("taskbar/native_settings.zig").Page) void {
+    openChecked(context, @tagName(page)) catch {};
+}
+
+/// IPC and the native menu share the actual singleton's launch policy.
+/// A missing page only raises the existing app, preserving its selection.
+pub fn openChecked(context: *anyopaque, page: ?[]const u8) !void {
     const self = from(context);
-    const app = if (self.app) |*value| value else return;
-    if (locked(self)) return;
+    const app = if (self.app) |*value| value else return error.Unavailable;
+    if (locked(self)) return error.SessionLocked;
+    const id = "rediwm-settings";
+    const raised = native.desktop_activate_app(self.server, id, id.len);
+    if (raised and page == null) return;
     // An open window is raised here and only gets the page: no new one will
     // appear to end the launch feedback.
-    const id = "rediwm-settings";
-    const token = if (native.desktop_activate_app(self.server, id, id.len)) 0 else app.beginLaunch();
-    if (!app.worker.launchShortcut(.settings, @tagName(page), token) and token != 0) app.endLaunch();
+    const token = if (raised) 0 else app.beginLaunch();
+    if (!app.worker.launchShortcut(.settings, page orelse "", token)) {
+        if (token != 0) app.endLaunch();
+        return error.Unavailable;
+    }
 }
 
 /// Installed beside this binary, as every other app of the shell.

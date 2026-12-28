@@ -16,6 +16,7 @@ pub fn query(context: *anyopaque, a: A, request: p.Request) !p.Response {
     const host = Host.from(context);
     const self = Desktop{ .host = host, .scene = @ptrCast(@alignCast(host.server)) };
     if (self.scene.locker != null) return error.SessionLocked;
+    if (request == .get_config_status) return @import("native_ipc_shell.zig").configStatus(host);
     if (request == .get_runtime_info) return self.runtimeInfo();
     if (request == .get_keyboard_layouts) {
         const sources = &host.sources;
@@ -686,6 +687,7 @@ fn geometrySettled(scene: *const c.struct_server, s: *c.struct_surface) bool {
 pub fn matches(context: *anyopaque, condition: p.WaitCondition) bool {
     const host = Host.from(context);
     const scene: *c.struct_server = @ptrCast(@alignCast(host.server));
+    if (@import("native_ipc_shell.zig").matches(host, condition)) |matched| return matched;
     if (condition == .wallpaper_presented) {
         const scope = wallpaperScope(host) orelse return false;
         return host.wallpaper_receipt.ready(scope);

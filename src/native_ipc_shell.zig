@@ -1,0 +1,139 @@
+//! Semantic shell IPC uses the real native widgets and worker, never
+//! simulated input or a synthetic settings/launcher state.
+const std = @import("std");
+const p = @import("ipc/protocol.zig");
+const Host = @import("native_desktop.zig").Host;
+const c = @import("native_scene");
+const native = @import("c_native");
+const Caller = @import("ipc/native_server.zig").Caller;
+
+pub fn configStatus(host: *Host) p.Response {
+    const state = &host.config_reload;
+    return .{ .ok = .{ .config_status = .{
+        .config_path = if (state.path.len == 0) null else state.path,
+        .generation = state.generation,
+        .theme_path = host.env.getPosix("REDIWM_THEME"),
+        .keybinds_count = if (host.preferences) |prefs| prefs.keybinds.len else 0,
+        .last_reload_result = if (state.last_reload_error == null) "ok" else "failed",
+        .last_reload_error = state.last_reload_error,
+    } } };
+}
+
+fn settingsSurface(surface: *c.struct_surface) bool {
+    if (!@import("native_seat_windows.zig").presentAny(surface) or surface.app_id == null) return false;
+    const id = std.mem.span(surface.app_id);
+    return std.mem.eql(u8, id, "rediwm-settings") or std.mem.eql(u8, id, "rediwm-welcome");
+}
+
+fn settingsOpen(host: *Host) bool {
+    if (host.bar.settings.open) return true;
+    const scene: *c.struct_server = @ptrCast(@alignCast(host.server));
+    var surfaces = @import("native_resource.zig").Surfaces.init(&scene.surfaces);
+    while (surfaces.next()) |surface| if (settingsSurface(surface)) return true;
+    return false;
+}
+
+pub fn matches(host: *Host, condition: p.WaitCondition) ?bool {
+    return switch (condition) {
+        .menu_opened => host.bar.start.open,
+        .menu_closed => !host.bar.start.open,
+        .power_menu_opened => host.bar.power_menu.open,
+        .power_menu_closed => !host.bar.power_menu.open,
+        .control_center_opened => settingsOpen(host),
+        .control_center_closed => !settingsOpen(host),
+        .catalog_published => if (host.app) |app| app.catalog_ready else false,
+        else => null,
+    };
+}
+
+fn openSettings(host: *Host, page: ?p.SettingsPage) !void {
+    if (host.bar.settings_app != null) {
+        try @import("native_settings.zig").openChecked(host, if (page) |value| @tagName(value) else null);
+        host.bar.dismiss();
+    } else {
+        const embedded = if (page) |value|
+            std.meta.stringToEnum(@import("taskbar/native_settings.zig").Page, @tagName(value)) orelse return error.Unsupported
+        else if (host.bar.settings.open) return else .general;
+        host.bar.openSettings(embedded);
+    }
+}
+
+pub fn action(context: *anyopaque, caller: Caller, request: p.Action) !?void {
+    const host = Host.from(context);
+    const scene: *c.struct_server = @ptrCast(@alignCast(host.server));
+    if (host.session_locked or scene.locker != null) return error.SessionLocked;
+    if (request == .reload_config) {
+        try @import("native_config_reload.zig").requestClient(host, caller);
+        return null;
+    }
+    _ = try @import("native_ipc.zig").windowEpoch(host);
+    if (!@import("native_seat_windows.zig").ipcReady(scene.seat.?)) return error.Busy;
+    const config_reload = @import("native_config_reload.zig");
+    const edit: ?config_reload.Edit = switch (request) {
+        .set_desktop_mode => |args| blk: {
+            if (!args.persist or (args.mode != .classic and args.mode != .tiling)) return error.Unsupported;
+            break :blk .{ .desktop_mode = args.mode };
+        },
+        .set_window_gap => |args| blk: {
+            if (!args.persist or args.gap > 512) return error.InvalidGap;
+            break :blk .{ .window_gap = args.gap };
+        },
+        .set_floating_apps => |args| if (args.persist) .{ .floating_apps = args.apps } else return error.Unsupported,
+        else => null,
+    };
+    if (edit) |change| {
+        try config_reload.editForClient(host, caller, change);
+        return null;
+    }
+    const app = if (host.app) |*value| value else return error.Unavailable;
+    switch (request) {
+        .open_start_menu => {
+            if (!host.bar.visible) return error.Unavailable;
+            if (!host.bar.start.open) {
+                host.bar.dismiss();
+                host.bar.start.show(app);
+                if (!host.bar.start.open) return error.Unavailable;
+            }
+        },
+        .open_power_menu => {
+            if (!host.bar.visible) return error.Unavailable;
+            if (!host.bar.power_menu.open) host.bar.openPower();
+        },
+        .open_control_center => |args| try openSettings(host, args.page),
+        .open_appearance => try openSettings(host, .appearance),
+        .close_panel => |args| {
+            const panel = std.meta.stringToEnum(enum { start_menu, control_center, power_menu }, args.panel) orelse return error.UnknownPanel;
+            switch (panel) {
+                .start_menu => if (host.bar.start.open) host.bar.dismiss(),
+                .power_menu => if (host.bar.power_menu.open) host.bar.dismiss(),
+                .control_center => {
+                    if (host.bar.settings.open) host.bar.dismiss();
+                    var surfaces = @import("native_resource.zig").Surfaces.init(&scene.surfaces);
+                    while (surfaces.next()) |surface| if (settingsSurface(surface)) c.window_close(surface);
+                },
+            }
+        },
+        .launch_app => |args| {
+            if (args.uris.len != 0) return error.Unsupported;
+            if (!app.catalog_ready) return error.Unavailable;
+            const entry = for (app.catalog) |item| {
+                if (std.mem.eql(u8, item.id, args.desktop_id)) break item;
+            } else return error.UnknownDesktopId;
+            const token = app.beginLaunch();
+            if (!app.worker.launchCatalog(entry.desktop_file_path, entry.id, token)) {
+                app.endLaunch();
+                return error.Unavailable;
+            }
+            return {};
+        },
+        else => return error.Unsupported,
+    }
+    host.text_paste.cancel();
+    host.keys.reset();
+    host.bar.layoutMenu();
+    host.bar.dirty = true;
+    _ = host.keys.syncMenu();
+    native.desktop_repaint(host.server);
+    if (host.ipc) |ipc| ipc.shellChanged();
+    return {};
+}

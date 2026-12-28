@@ -22,6 +22,7 @@ pub fn panelStep(context: ?*anyopaque, width: c_int, height: c_int, revision: u6
     var recording_delay: c_int = 0;
     if (self.recording.step(@import("platform").clock.monotonicMs(), &recording_delay)) self.bar.dirty = true;
     const changed = self.bar.step(self.server, width, height, revision, @ptrCast(box), @ptrCast(delay), box.*.repaint_probe);
+    if (changed) if (self.ipc) |ipc| ipc.shellChanged();
     if (recording_delay > 0 and (delay.* == 0 or recording_delay < delay.*)) delay.* = recording_delay;
     return changed;
 }

@@ -87,6 +87,7 @@ pub fn execute(self: *Worker, cmd: Command) !void {
                     }
                 }.less);
                 self.catalog = entries;
+                self.catalog_ready = true;
             }
         },
         .settings => {

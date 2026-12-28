@@ -476,7 +476,12 @@ fn launch(self: *Start, app: *App, index: usize) void {
     self.launch_token = token;
     self.launch_id_len = if (entry.id.len <= self.launch_id.len) entry.id.len else 0;
     @memcpy(self.launch_id[0..self.launch_id_len], entry.id[0..self.launch_id_len]);
-    app.worker.enqueue(.{ .kind = .catalog_launch, .path = entry.desktop_file_path, .value = entry.id, .token = token });
+    if (!app.worker.launchCatalog(entry.desktop_file_path, entry.id, token)) {
+        app.endLaunch();
+        self.launch_token = 0;
+        self.launch_id_len = 0;
+        return;
+    }
     self.dismiss();
 }
 

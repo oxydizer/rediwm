@@ -46,7 +46,16 @@
     "set_always_on_top": "partial",
     "switch_layout": "partial",
     "switch_input_source": "partial",
-    "set_output_config": "partial"
+    "set_output_config": "partial",
+    "get_config_status": "present",
+    "reload_config": "present",
+    "open_start_menu": "present",
+    "open_control_center": "partial",
+    "open_power_menu": "present",
+    "open_appearance": "partial",
+    "close_panel": "present",
+    "launch_app": "partial",
+    "set_floating_apps": "partial"
   },
   "wait_predicates": [
     "window_mapped",
@@ -54,7 +63,14 @@
     "window_focused",
     "output_frame",
     "wallpaper_presented",
-    "window_geometry_settled"
+    "window_geometry_settled",
+    "menu_opened",
+    "menu_closed",
+    "control_center_opened",
+    "control_center_closed",
+    "power_menu_opened",
+    "power_menu_closed",
+    "catalog_published"
   ],
   "screenshot_modes": [
     "output"

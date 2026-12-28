@@ -85,7 +85,9 @@ pub fn step(context: ?*anyopaque, width: c_int, height: c_int, wake: bool, delay
         app.resize(width, height);
     }
     const revision = app.wallpaper_revision;
+    const catalog_ready = app.catalog_ready;
     app.sync();
+    if (catalog_ready != app.catalog_ready) if (self.ipc) |ipc| ipc.shellChanged();
     const catalog_changed = self.bar.updateCatalog(app.catalog);
     if (revision != app.wallpaper_revision) app.invalidate();
     const active = app.tick();

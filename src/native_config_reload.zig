@@ -24,6 +24,8 @@ pub const State = struct {
     watcher: ?platform.watch.Watcher = null,
     source: ?*wl.EventSource = null,
     path: []const u8 = "",
+    generation: u64 = 0,
+    last_reload_error: ?[]const u8 = null,
     /// The directory is missing; its nearest parent is watched.
     waiting: bool = false,
     inflight: bool = false,
@@ -148,7 +150,7 @@ pub fn request(self: *Host, purpose: enum { saved, theme }) void {
         state.dirty = true;
         return;
     }
-    submit(self, null, null, purpose == .theme) catch |err| {
+    submit(self, null, null, purpose == .theme, null, null) catch |err| {
         state.owed = true;
         return log.warn("could not reload the config: {t}", .{err});
     };
@@ -159,7 +161,7 @@ pub fn request(self: *Host, purpose: enum { saved, theme }) void {
 /// Shows config text nobody saved. Any real save replaces it.
 pub fn preview(self: *Host, client: u64, text: []const u8) !void {
     const state = &self.config_reload.preview;
-    try submit(self, text, state.next(client), false);
+    try submit(self, text, state.next(client), false, null, null);
     // Only now: a refused step must not take over what another client shows.
     state.begin(client);
 }
@@ -169,7 +171,52 @@ pub fn endPreview(self: *Host, client: u64) void {
     if (self.config_reload.preview.end(client)) request(self, .saved);
 }
 
-fn submit(self: *Host, text: ?[]const u8, ticket: ?u64, theme_changed: bool) !void {
+const Caller = @import("ipc/native_server.zig").Caller;
+
+pub fn requestClient(self: *Host, caller: Caller) !void {
+    if (self.config_reload.path.len == 0) return error.Unavailable;
+    try submit(self, null, null, false, caller, null);
+    self.config_reload.preview.client = null;
+}
+
+pub const Edit = union(enum) {
+    desktop_mode: loader.DesktopMode,
+    window_gap: u32,
+    floating_apps: []const []const u8,
+
+    fn own(self: Edit, mem: std.mem.Allocator) !Edit {
+        if (self != .floating_apps) return self;
+        const apps = try mem.alloc([]const u8, self.floating_apps.len);
+        for (apps, self.floating_apps) |*dest, source| dest.* = try mem.dupe(u8, source);
+        return .{ .floating_apps = apps };
+    }
+
+    fn save(self: Edit, io: std.Io, path: []const u8) !void {
+        switch (self) {
+            inline else => |value, tag| try config.setting_save.saveCompositor(a, io, path, @tagName(tag), value),
+        }
+    }
+
+    fn matches(self: Edit, prefs: loader.CompositorConfig) bool {
+        return switch (self) {
+            .desktop_mode => |mode| prefs.desktop_mode == mode,
+            .window_gap => |gap| prefs.window_gap == gap,
+            .floating_apps => |apps| blk: {
+                if (apps.len != prefs.floating_apps.len) break :blk false;
+                for (apps, prefs.floating_apps) |one, two| if (!textEql(one, two)) break :blk false;
+                break :blk true;
+            },
+        };
+    }
+};
+
+pub fn editForClient(self: *Host, caller: Caller, edit: Edit) !void {
+    if (self.config_reload.path.len == 0) return error.Unavailable;
+    try submit(self, null, null, false, caller, edit);
+    self.config_reload.preview.client = null;
+}
+
+fn submit(self: *Host, text: ?[]const u8, ticket: ?u64, theme_changed: bool, caller: ?Caller, edit: ?Edit) !void {
     try self.ensureCaptureDisk();
     var arena = std.heap.ArenaAllocator.init(a);
     errdefer arena.deinit();
@@ -181,6 +228,8 @@ fn submit(self: *Host, text: ?[]const u8, ticket: ?u64, theme_changed: bool) !vo
         .env = self.env,
         .preview = ticket,
         .theme_changed = theme_changed,
+        .caller = if (caller) |value| try value.own(mem) else null,
+        .edit = if (edit) |value| try value.own(mem) else null,
     });
 }
 
@@ -192,6 +241,8 @@ const Load = struct {
     preview: ?u64,
     env: std.process.Environ,
     theme_changed: bool,
+    caller: ?Caller = null,
+    edit: ?Edit = null,
     result: anyerror!loader.Config = error.NotFinished,
     look: ?theme_settings.ThemeUpdate = null,
 
@@ -200,6 +251,10 @@ const Load = struct {
         // reach them without rewriting an identical config.
         if (self.theme_changed) std.Io.Dir.cwd().setTimestamps(io, self.path, .{ .modify_timestamp = .now }) catch |err|
             log.warn("could not signal a theme update: {t}", .{err});
+        if (self.edit) |edit| edit.save(io, self.path) catch |err| {
+            self.result = err;
+            return;
+        };
         self.result = if (self.text) |text| loader.loadFromBytes(a, text, self.path, self.env, io) else loader.load(self.path, a, io, self.env);
         if (self.result) |_| self.look = readLook(self.env, io, self.text) else |_| {}
     }
@@ -210,7 +265,7 @@ const Load = struct {
         defer if (state.owed) request(host, .saved);
         if (self.preview) |ticket| {
             if (!state.preview.shows(ticket)) return;
-        } else if (!self.theme_changed) {
+        } else if (!self.theme_changed and self.caller == null) {
             state.inflight = false;
             if (state.dirty) {
                 state.dirty = false;
@@ -218,6 +273,8 @@ const Load = struct {
             }
         }
         const loaded = self.result catch |err| {
+            if (self.preview == null) state.last_reload_error = @errorName(err);
+            if (self.caller) |caller| if (host.ipc) |ipc| ipc.reply(caller, err);
             if (self.preview != null and state.preview.failed()) {
                 log.warn("ending a preview that cannot be read: {t}", .{err});
                 return request(host, .saved);
@@ -225,10 +282,22 @@ const Load = struct {
             return log.warn("keeping the previous config: {t}", .{err});
         };
         self.result = error.Transferred;
+        const edit_matches = if (self.edit) |edit| edit.matches(loaded.compositor) else true;
         state.preview.shown = self.preview;
         const look = self.look;
         self.look = null;
         apply(host, loaded, look, self.theme_changed);
+        if (self.edit) |edit| {
+            // A persistent mode command also replaces a temporary layout, even
+            // if the saved mode did not change from its previous value.
+            if (edit == .desktop_mode and edit_matches) host.setNativeLayout(edit.desktop_mode == .tiling);
+            native.desktop_repaint(host.server);
+        }
+        if (self.preview == null) {
+            state.generation +%= 1;
+            state.last_reload_error = null;
+        }
+        if (self.caller) |caller| if (host.ipc) |ipc| ipc.reply(caller, if (edit_matches) {} else error.PreferenceChanged);
     }
 
     pub fn deinit(self: *Load) void {
