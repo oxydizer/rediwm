@@ -7,6 +7,7 @@ const Top = @import("Toplevel.zig");
 const membership = @import("tiling_membership.zig");
 const layout = @import("auto_layout.zig");
 const scroll = @import("scroll_layout.zig");
+const tile_drag = @import("desktop_model").tile_drag;
 const scrolling = @import("scroll_tiling.zig");
 const gpa = @import("main.zig").gpa;
 const app_float = @import("app_float.zig");
@@ -408,30 +409,20 @@ pub fn dropAt(top: *Top, lx: f64, ly: f64) ?Drop {
     }
     if (!server.world.workspaces.tiles(id)) return .{ .workspace = id };
     if (id == top.workspace_id) if (server.world.workspaces.tiler.trees[id - 1].rectangle(key(top))) |box| {
-        if (x >= @as(f64, @floatFromInt(box.x)) and y >= @as(f64, @floatFromInt(box.y)) and
-            x < @as(f64, @floatFromInt(box.x + box.width)) and y < @as(f64, @floatFromInt(box.y + box.height))) return null;
+        if (box.containsPoint(x, y)) return null;
     };
-    var nearest: ?*Top = null;
-    var distance: f64 = std.math.inf(f64);
+    var nearest: tile_drag.Nearest(*Top, u64) = .{};
     var iterator = server.world.toplevels.iterator(.forward);
     while (iterator.next()) |candidate| {
         if (candidate.workspace_id != id or candidate.minimized or candidate.maximized or candidate.fullscreen or candidate.auto_target == null) continue;
         if (std.meta.eql(key(candidate), key(top))) continue;
         const box = server.world.workspaces.tiler.trees[id - 1].rectangle(key(candidate)) orelse continue;
-        const dx = @max(0, @max(@as(f64, @floatFromInt(box.x)) - x, x - @as(f64, @floatFromInt(box.x + box.width))));
-        const dy = @max(0, @max(@as(f64, @floatFromInt(box.y)) - y, y - @as(f64, @floatFromInt(box.y + box.height))));
-        const distance_squared = dx * dx + dy * dy;
-        if (distance_squared < distance or (distance_squared == distance and nearest != null and candidate.workspace_order < nearest.?.workspace_order)) {
-            nearest = candidate;
-            distance = distance_squared;
-        }
+        nearest.consider(candidate, candidate.workspace_order, box, x, y);
     }
-    const other = nearest orelse return if (id != top.workspace_id) .{ .workspace = id } else null;
+    const other = nearest.window orelse return if (id != top.workspace_id) .{ .workspace = id } else null;
     const box = server.world.workspaces.tiler.trees[id - 1].rectangle(key(other)).?;
-    const dx = (x - @as(f64, @floatFromInt(box.x))) / @as(f64, @floatFromInt(@max(1, box.width))) - 0.5;
-    const dy = (y - @as(f64, @floatFromInt(box.y))) / @as(f64, @floatFromInt(@max(1, box.height))) - 0.5;
-    const horizontal = @abs(dx) >= @abs(dy);
-    return .{ .workspace = id, .anchor = key(other), .axis = if (horizontal) .horizontal else .vertical, .before = if (horizontal) dx < 0 else dy < 0 };
+    const side = tile_drag.sideOf(box, x, y);
+    return .{ .workspace = id, .anchor = key(other), .axis = side.axis, .before = side.before };
 }
 
 pub fn prepareDrop(top: *Top, drop: Drop) !?PreparedDrop {
@@ -443,12 +434,8 @@ pub fn prepareDrop(top: *Top, drop: Drop) !?PreparedDrop {
         const saved = top.auto_restore orelse top.rememberGeometry();
         const width = saved.width + top.horizontalFrame();
         const height = saved.height + top.titlebarHeight() + top.footerHeight();
-        return .{ .tree = null, .rect = .{
-            .x = std.math.clamp(@as(i32, @intFromFloat(server.input.cursor.x)) - @divTrunc(width, 2), usable.x, usable.x + @max(0, usable.width - width)),
-            .y = std.math.clamp(@as(i32, @intFromFloat(server.input.cursor.y)) - @divTrunc(top.titlebarHeight(), 2), usable.y, usable.y + @max(0, usable.height - height)),
-            .width = width,
-            .height = height,
-        } };
+        const rect = tile_drag.floatingRect(server.input.cursor.x, server.input.cursor.y, width, height, top.titlebarHeight(), usable);
+        return .{ .tree = null, .rect = .fromModel(rect) };
     }
     const manager = &server.world.workspaces.tiler;
     const value = (if (server.world.workspaces.layoutOf(top.workspace_id) == .scrolling)
@@ -456,24 +443,18 @@ pub fn prepareDrop(top: *Top, drop: Drop) !?PreparedDrop {
     else
         manager.trees[top.workspace_id - 1].getMember(key(top))) orelse return null;
     if (drop.strip) |place| return prepareStripDrop(top, drop.workspace, value, place, null);
-    var copy = try server.world.workspaces.tiler.trees[drop.workspace - 1].clone(gpa);
+    const at: ?layout.Placement = if (drop.anchor) |anchor| .{ .anchor = anchor, .axis = drop.axis, .before = drop.before } else null;
+    var arrival = (try tile_drag.arrive(gpa, &manager.trees[drop.workspace - 1], value, at, .{ .x = usable.x, .y = usable.y, .width = usable.width, .height = usable.height }, server.config.compositor.windowGap())) orelse return null;
     var keep = false;
-    defer if (!keep) copy.deinit(gpa);
-    copy.remove(gpa, value.key);
-    if (drop.anchor) |anchor| {
-        if (!copy.contains(anchor)) return null;
-        try copy.insertAt(gpa, value, .{ .anchor = anchor, .axis = drop.axis, .before = drop.before });
-    } else try copy.insert(gpa, value, null, .horizontal);
-    try copy.arrangeExisting(gpa, .{ .x = usable.x, .y = usable.y, .width = usable.width, .height = usable.height }, server.config.compositor.windowGap());
-    const rect = copy.rectangle(value.key) orelse return null;
+    defer if (!keep) arrival.tree.deinit(gpa);
     // Refuse an insertion that would evict any of the target's current tiles.
     var iterator = server.world.toplevels.iterator(.forward);
     while (iterator.next()) |other| {
         if (other.workspace_id != drop.workspace or other.auto_target == null or other.minimized or other.fullscreen or other.maximized) continue;
-        if (copy.rectangle(key(other)) == null) return null;
+        if (arrival.tree.rectangle(key(other)) == null) return null;
     }
     keep = true;
-    return .{ .tree = copy, .rect = .{ .x = rect.x, .y = rect.y, .width = rect.width, .height = rect.height } };
+    return .{ .tree = arrival.tree, .rect = .fromModel(arrival.rect) };
 }
 
 /// Whether a manual snap should enter the strip instead of using screen geometry.
