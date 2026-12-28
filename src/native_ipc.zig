@@ -100,6 +100,9 @@ fn runtimeInfo(self: Desktop) p.Response {
     const graphics_live = if (@hasDecl(c, "gles_start")) blk: {
         const graphics = @import("native_gles.zig").Graphics.from(scene.graphics) orelse break :blk false;
         break :blk !graphics.disabled;
+    } else if (@hasDecl(c, "vulkan_start")) blk: {
+        const graphics = @import("native_vulkan.zig").Graphics.from(scene.graphics) orelse break :blk false;
+        break :blk !graphics.disabled;
     } else scene.graphics != null;
     const actual = if (!graphics_live) "pixman" else if (@import("native_options").vulkan) "vulkan" else "gles2";
     return .{ .ok = .{ .runtime_info = .{
@@ -561,7 +564,7 @@ pub fn workspaces(self: Desktop, a: A) ![]const p.WorkspaceData {
         var strips: std.ArrayList(p.WorkspaceData.OutputStrip) = .empty;
         for (0..self.scene.head_count) |head| {
             const value = @import("native_auto_layout.zig").stripOf(self.scene, @intCast(i), head) orelse continue;
-            try strips.append(a, .{ .output = headName(self.scene, @intCast(head)).?, .columns = try stripColumns(a,value), .view = value.view, .direction = @tagName(value.direction) });
+            try strips.append(a, .{ .output = headName(self.scene, @intCast(head)).?, .columns = try stripColumns(a, value), .view = value.view, .direction = @tagName(value.direction) });
         }
         result[n] = .{
             .output_strips = if (strips.items.len > 1) strips.items else null,

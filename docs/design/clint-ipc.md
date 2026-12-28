@@ -246,8 +246,9 @@ Use these same environment variables with a Classic integration script that
 uses the common launcher. Tests that launch their own compositor or require
 different display geometry, renderer or protocol semantics still need an
 explicit adapter. Output names are the real names (`NATIVE-1` and
-`NATIVE-2`), not Classic aliases. Only Pixman is enabled in this adapter;
-GLES2 and Vulkan requests fail explicitly. The default session bus points
+`NATIVE-2`), not Classic aliases. Pixman is the default adapter;
+GLES2 and Vulkan require explicit isolated software or offscreen-device
+qualification, as described below, otherwise the request fails explicitly. The default session bus points
 to an unavailable private endpoint, unless a test supplies its own bus.
 The launcher preserves the Classic test-only automation override in the
 isolated config; it does not add synthetic input to installed builds.
@@ -295,7 +296,7 @@ and per-workspace floating/default/split layout changes use the native layout
 engine. Temporary gaps, floating and workspace toggles, and supported split
 rotation/swap/resize operations use the same native policy. Persistent mode
 and gap edits now use the serialized native configuration lane. Bounded
-per-output Scrolling and bounded single-output Pixman/offscreen GLES Canvas support are qualified below.
+per-output Scrolling and bounded single-output Pixman/offscreen GLES and Vulkan Canvas support are qualified below.
 
 The compatibility index records the newly routed commands, but remains a
 static dependency index: neither a recognized request name nor a successful
@@ -566,7 +567,7 @@ remain outstanding.
 ## Bounded single-output native Canvas
 
 Canvas qualifies ordinary XDG windows on one managed Pixman output, or one
-managed scale-one, upright SDR GLES output with CPU scanout. A shared
+managed scale-one, upright SDR GLES/Vulkan output with CPU scanout. A shared
 Camera projects live scene leaves while shell and layers remain screen-fixed.
 The scene projection and inverse hit coordinates agree for root and child
 surfaces. Normal IPC exposes get/set/reset camera and pointer-anchored zoom only
@@ -578,7 +579,7 @@ client off and back onscreen, 70% zoom, actual Wayland pointer and click
 coordinates, fixed taskbar, maximization safety reset, return to Classic,
 persistence, and presented RGB samples from clipped root and child surfaces.
 Incompatible states reset or refuse the transform. GPU direct/overlay scanout,
-multi-output projection, Vulkan, fractional/rotated/HDR GLES outputs, imported
+multi-output projection, fractional/rotated/HDR GPU outputs, imported
 DMA-BUF clients, complex popups/cover/constraints/IME, gestures, keyboard
 panning, animations and transformed isolated window capture remain
 unqualified. Pixman availability is unchanged.
@@ -633,3 +634,79 @@ to prevent GLVND from choosing a hardware vendor. The hardware path only
 accepts an explicit character render node, never a card node, and asserts
 the named renderer/device and refusal of direct KMS graphics. It must be
 opted into separately from the software fixture.
+
+
+### Real composed Vulkan Canvas qualification
+
+Native Vulkan uses the same projected scene, clipped source/destination
+mapping and inverse input as the Pixman and GLES paths. Its actual SPIR-V
+pipeline samples the projected UVs from `native_texture_mapping.map`, records
+the render pass in `native_vulkan_draw.compose`, copies the damaged pixels
+from its private Vulkan target to the CPU scanout image, and presents through
+the existing simulated KMS fixture. No shader or secondary geometry model
+is introduced. The same live managed-KMS capability excludes any direct GPU
+controller (even a disabled one), rotated/fractional-scale/HDR targets, and
+nonidentity camera projection of imported DMA-BUF client textures. A
+disabled Vulkan renderer is reported as Pixman fallback, not as Vulkan.
+
+The complete Canvas socket fixture passed on two real Vulkan implementations:
+Mesa lavapipe (device reports llvmpipe) and **NVIDIA GeForce RTX 3070 Ti
+Laptop GPU**, selected with `/usr/share/vulkan/icd.d/nvidia_icd.json` and
+the exact character render node **/dev/dri/renderD129**. On both, 70% zoom,
+both-axis clipping, root red/blue and child green pixels, real inverse
+Wayland pointer/motion and button delivery, fixed taskbar, safe reset and
+mode persistence pass. Multihead and scale 1.25 remain rejected. Both
+runs assert the actual Vulkan device, no Pixman fallback, and absence of
+a direct KMS GPU controller. In the NVIDIA case, the real renderer announces
+the exact DMA-BUF render node and simulated DRM refuses framebuffer
+modifiers; no real KMS card or input device is opened. This is hardware
+GPU offscreen composition, not a physical display/scanout qualification.
+
+```sh
+export PATH="$HOME/.local/opt/zig-0.17.0:$PATH"
+export TMPDIR="$HOME/.cache/rediwm-canvas-vulkan-tmp"
+mkdir -p "$TMPDIR"
+zig build -j1 -Dnative-desktop=vulkan -Dnative-kms=true -Dnative-xwayland=true \
+  -Dnative-apps=true -Dnative-test-waits=true -Dnative-test-input=true \
+  -Dnative-test-capture=true test-native-ipc-read native-settings-app
+export PYTHONPATH="$PWD/tests" REDIWM_TEST_BACKEND=clint REDIWM_TEST_RENDERER=vulkan
+export REDIWM_CANVAS_TEST_CAPTURE=1
+REDIWM_TEST_CLINT_SOFTWARE_VULKAN=1 python tests/native_scene/ipc_canvas.py
+# Optional exact hardware render node, isolated from KMS/display and input.
+REDIWM_TEST_CLINT_VK_DEVICE=/dev/dri/renderD129 \
+  REDIWM_TEST_CLINT_VK_ICD=/usr/share/vulkan/icd.d/nvidia_icd.json \
+  REDIWM_TEST_CLINT_VK_EXPECT="NVIDIA GeForce RTX 3070 Ti Laptop GPU" \
+  python tests/native_scene/ipc_canvas.py
+```
+
+The launcher pins the installed lavapipe ICD, or one explicit hardware ICD
+and character render node matching the Vulkan device's DRM properties.
+It discards ambient Vulkan loader/device-selection overrides; the existing
+KMS interposer owns the mock card and input and receives no GBM scanout
+render node.
+
+### What physical/direct-scanout qualification still requires
+
+Do not lift the composed-only gate solely because the same shader produces
+correct offscreen pixels. First extend the existing device-free
+`make -C tests/native_scene gpu-output render=...` and
+`vulkan-dma render=... driver=...` real-GPU fixtures to exercise a
+Canvas transform on actually allocated modifier-compatible GPU KMS targets.
+Confirm the target's *own* pixels after its writer fence and presented flip
+(not a screenshot that can trigger CPU composition), clipped root/child
+source sampling, correct inverse pointer and cursor, and no stale
+or early buffer release. Direct client-bypass and live overlay promotion
+assume different geometry today; prove they cannot bypass the composed
+camera, including pending-flip/overlay-demotion transitions, and ensure
+both normal and failure paths retain valid damage/dependencies. Prove reset
+on topology/scale/rotation/HDR changes and pause/resume or device loss before
+admitting that backend.
+
+An attended, separately approved physical run is then needed on a known
+single upright SDR display at scale one: record actual connector/CRTC,
+renderer/device, modifier/format, completion/fence and page-flip evidence,
+show the real transformed scene and pointer interaction on the monitor and
+verify the same pixel assertions through the presented GPU target. Preserve
+the known-good boot/session and stop on mode-set or ownership failure.
+No physical display modes, DRM-master acquisition or input-device changes
+were attempted in this tranche.

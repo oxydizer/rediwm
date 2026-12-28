@@ -15,8 +15,8 @@ pub export fn desktop_canvas_available(raw: *anyopaque) bool {
     const server: *Server = @ptrCast(@alignCast(raw));
     if (server.head_count != 1 or server.backend == null or server.backend.*.single_nested_output) return false;
     if (std.mem.eql(u8, @import("native_options").renderer_name, "pixman")) return true;
-    if (@hasDecl(c, "gles_start")) {
-        // Qualify the actual offscreen GLES composition path, which reads
+    if (@hasDecl(c, "gles_start") or @hasDecl(c, "vulkan_start")) {
+        // Qualify the actual offscreen GPU composition path, which reads
         // back into CPU scanout. Direct client/overlay/primary GPU planes
         // remain out of scope even if a particular transaction would compose.
         // Keep rotated, fractional/high-scale, and HDR outputs unqualified.
@@ -111,12 +111,14 @@ fn compatible(server: *Server) bool {
     var surfaces = wl.Surfaces.init(&server.surfaces);
     while (surfaces.next()) |surface| {
         if (surface.base == null) continue;
-        if (@hasDecl(c, "gles_start")) {
+        if (@hasDecl(c, "gles_start") or @hasDecl(c, "vulkan_start")) {
             // Actual composited CPU-backed client uploads are qualified.
             // An imported DMA-BUF has independent source lifetime/transform
             // and is not admitted at a nonidentity camera yet.
             if (surface.visual.buffer != null and surface.visual.buffer.*.image != null) {
-                if (@import("native_gles_image.zig").attachment(surface.visual.buffer.*.image)) |texture| {
+                const image = surface.visual.buffer.*.image;
+                const imported = if (@hasDecl(c, "gles_start")) @import("native_gles_image.zig").attachment(image) else @import("native_vulkan_draw.zig").attachment(image);
+                if (imported) |texture| {
                     if (texture.buffer != null) return false;
                 }
             }

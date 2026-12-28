@@ -178,6 +178,21 @@ def run():
                 print("PASS: native surfaceless EGL llvmpipe composed Canvas with real presented pixel and input proof" if capture else
                       "PASS: native surfaceless EGL llvmpipe Canvas input proof")
             assert "using Pixman" not in evidence, evidence
+        if renderer() == "vulkan":
+            evidence = (tmp / "compositor.log").read_text(errors="replace")
+            device = os.environ.get("REDIWM_TEST_CLINT_VK_DEVICE")
+            if device:
+                expected = os.environ["REDIWM_TEST_CLINT_VK_EXPECT"]
+                assert f"native Vulkan renderer: {expected}" in evidence, evidence
+                assert f"native DMA-BUF: {Path(device).resolve()}," in evidence, evidence
+                assert "native KMS GPU head=0 unavailable: DRM framebuffer modifiers unsupported" in evidence, evidence
+                print(f"PASS: native offscreen Vulkan renderer {expected} on {device}, simulated CPU scanout")
+            else:
+                assert "native Vulkan renderer: llvmpipe" in evidence, evidence
+                assert "native KMS GPU head=0 unavailable: no renderer DMA-BUF formats" in evidence, evidence
+                print("PASS: native lavapipe Vulkan composed Canvas with real presented pixel and input proof" if capture else
+                      "PASS: native lavapipe Vulkan Canvas input proof")
+            assert "using Pixman" not in evidence, evidence
 
 
 def unavailable_boundary(outputs="2", scale="1"):
@@ -209,5 +224,5 @@ def unavailable_boundary(outputs="2", scale="1"):
 if __name__ == "__main__":
     run()
     unavailable_boundary()
-    if renderer() == "gles2":
+    if renderer() in ("gles2", "vulkan"):
         unavailable_boundary(outputs="1", scale="1.25")

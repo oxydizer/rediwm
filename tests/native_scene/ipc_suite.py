@@ -81,20 +81,38 @@ class FixtureProcess(subprocess.Popen):
 
 
 def spawn(tmp, env, log, *, scale, outputs, renderer, binary=None, start_new_session=False, session_bus=None):
-    # GLES is admitted only as an explicitly software-rendered surfaceless
-    # EGL context. The KMS interposer still owns simulated scanout and never
-    # receives a physical GPU render node. Do not impersonate Vulkan.
+    # GPU composition is admitted only with an explicit renderer/device
+    # selection; private simulated KMS still owns scanout and input.
     software_gles = renderer == "gles2" and env.get("REDIWM_TEST_CLINT_SOFTWARE_GLES") == "1"
-    render_node = env.get("REDIWM_TEST_CLINT_EGL_DEVICE") if renderer == "gles2" else None
-    if software_gles and render_node:
-        raise ValueError("Choose software GLES or one exact offscreen render node, not both")
+    software_vulkan = renderer == "vulkan" and env.get("REDIWM_TEST_CLINT_SOFTWARE_VULKAN") == "1"
+    render_node = (env.get("REDIWM_TEST_CLINT_EGL_DEVICE") if renderer == "gles2" else
+                   env.get("REDIWM_TEST_CLINT_VK_DEVICE") if renderer == "vulkan" else None)
+    if (software_gles or software_vulkan) and render_node:
+        raise ValueError("Choose software rendering or one exact offscreen render node, not both")
     if render_node:
         device = Path(render_node).resolve(strict=True)
         if device.parent != Path("/dev/dri") or not re.fullmatch(r"renderD[0-9]+", device.name) or not stat.S_ISCHR(device.stat().st_mode):
-            raise ValueError("Offscreen GLES requires an exact character render node, not a KMS card")
+            raise ValueError("Offscreen GPU qualification requires an exact character render node, not a KMS card")
         render_node = str(device)
-    if renderer != "pixman" and not (software_gles or render_node):
-        raise ValueError("Clint IPC fixture requires Pixman or explicitly qualified offscreen GLES2")
+    if renderer != "pixman" and not (software_gles or software_vulkan or render_node):
+        raise ValueError("Clint IPC fixture requires Pixman or explicitly qualified offscreen GLES2/Vulkan")
+    vk_icd = None
+    if renderer == "vulkan":
+        if software_vulkan:
+            candidates = (Path("/usr/share/vulkan/icd.d/lvp_icd.json"),
+                          Path("/usr/share/vulkan/icd.d/lvp_icd.x86_64.json"),
+                          Path("/etc/vulkan/icd.d/lvp_icd.json"))
+            vk_icd = next((p for p in candidates if p.is_file() and
+                           Path(json.loads(p.read_text())["ICD"]["library_path"]).name.startswith("libvulkan_lvp.so")), None)
+            if vk_icd is None:
+                raise ValueError("Software Vulkan qualification requires an installed lavapipe ICD")
+        else:
+            raw = env.get("REDIWM_TEST_CLINT_VK_ICD")
+            if not raw:
+                raise ValueError("Hardware Vulkan qualification requires an explicit ICD manifest")
+            vk_icd = Path(raw).resolve(strict=True)
+            if vk_icd.suffix != ".json" or not vk_icd.is_file() or not json.loads(vk_icd.read_text()).get("ICD", {}).get("library_path"):
+                raise ValueError("A Vulkan ICD manifest is required")
     if binary is not None:
         binary = Path(binary)
         if binary.name != "rediwm-native-desktop":
@@ -129,8 +147,18 @@ def spawn(tmp, env, log, *, scale, outputs, renderer, binary=None, start_new_ses
                  "WLR_RENDERER", "WLR_HEADLESS_OUTPUTS", "XDG_SESSION_ID",
                  "REDIWM_NATIVE_BENCH_FD"):
         env.pop(name, None)
+    if vk_icd:
+        # Pin the loader to exactly one ICD, never allow ambient device
+        # selection/layers to redirect the proof to a different driver.
+        for name in ("VK_ADD_DRIVER_FILES", "VK_LOADER_DRIVERS_SELECT", "VK_LOADER_DRIVERS_DISABLE",
+                     "VK_INSTANCE_LAYERS", "VK_LAYER_PATH", "VK_ADD_LAYER_PATH",
+                     "VK_LOADER_LAYERS_ENABLE", "VK_LOADER_LAYERS_ALLOW", "VK_LOADER_LAYERS_DISABLE",
+                     "MESA_VK_DEVICE_SELECT", "MESA_VK_DEVICE_SELECT_FORCE_DEFAULT_DEVICE", "DRI_PRIME"):
+            env.pop(name, None)
+        env.update(VK_DRIVER_FILES=str(vk_icd), VK_ICD_FILENAMES=str(vk_icd),
+                   VK_LOADER_LAYERS_DISABLE="~implicit~")
     if render_node:
-        # Only EGL may open this exact render node. The KMS fixture still
+        # Only the renderer may open this exact render node. The KMS fixture still
         # owns its simulated card and all input, and no GPU scanout node is
         # passed to the GBM interposer.
         for name in ("LIBGL_ALWAYS_SOFTWARE", "GALLIUM_DRIVER", "MESA_LOADER_DRIVER_OVERRIDE",

@@ -33,7 +33,7 @@ struct native_output {
   size_t (*outputs)(struct server *, struct desktop_output_info *, size_t capacity);
   int (*apply_outputs)(struct server *);
   // True only for a live managed output with CPU scanout and no direct
-  // graphics controller. Native GLES Canvas is qualified on that path.
+  // graphics controller. Native composed GPU Canvas is qualified on that path.
   bool (*canvas_composed_only)(struct server *);
 };
 
