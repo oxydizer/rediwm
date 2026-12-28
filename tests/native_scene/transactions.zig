@@ -1625,7 +1625,16 @@ test "new windows open where Classic puts them: cascade, owner, rules and covers
         fn open(_: ?*anyopaque, app_id: [*c]const u8, _: [*c]const u8, _: bool, out: [*c]c.struct_window_open_rules) callconv(.c) void {
             if (app_id == null) return;
             @memcpy(out.*.output[0..4], "DP-2");
-            if (app_id[0] == 'm') {
+            if (app_id[0] == 'F' or app_id[0] == 'M') {
+                if (app_id[0] == 'F') out.*.fullscreen = 1 else out.*.maximized = 1;
+                out.*.width = 300;
+                out.*.height = 180;
+                out.*.center = app_id[1] == 'c';
+                out.*.has_x = true;
+                out.*.has_y = true;
+                out.*.x = 21;
+                out.*.y = 37;
+            } else if (app_id[0] == 'm') {
                 out.*.maximized = 1;
             } else {
                 out.*.center = true;
@@ -1723,6 +1732,35 @@ test "new windows open where Classic puts them: cascade, owner, rules and covers
         _ = try case.map(0);
         try case.at(0, 56, 96);
         try case.deinit();
+    }
+    // DP-2 begins at (800,0). Centering the future 300x180 client
+    // with a symmetric rim cancels its inset. Offsets anchor the rim.
+    for ([_]bool{ false, true }) |decorated| {
+        fixtureBand(decorated);
+        defer fixtureBand(false);
+        fixtureStyle(4, 0xff00ff00);
+        const d: i32 = if (decorated) 6 else 0;
+        for ([_]u8{ 'M', 'F' }) |cover| {
+            for ([_]u8{ 'c', 'p' }) |position| {
+                var case: Case = .{};
+                try case.init(&host);
+                const surface = &case.fixture.surfaces[0];
+                var id = [_:0]u8{ cover, position };
+                surface.app_id = &id;
+                const asked = try case.map(0);
+                const live = if (cover == 'F') 0 else d;
+                try std.testing.expectEqual(Box{ .x = 800 + live, .y = live, .width = 640 - 2 * live, .height = 480 - 2 * live }, asked);
+                try expect(surface.fullscreen == (cover == 'F') and surface.maximized == (cover == 'M'));
+                try std.testing.expectEqual(Box{
+                    .x = if (position == 'c') 970 else 821 + d,
+                    .y = if (position == 'c') 150 else 37 + d,
+                    .width = 300,
+                    .height = 180,
+                }, surface.restore);
+                surface.app_id = null;
+                try case.deinit();
+            }
+        }
     }
     {
         // Without a desktop, plain windows stay at the origin.

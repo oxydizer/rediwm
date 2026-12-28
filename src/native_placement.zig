@@ -22,7 +22,10 @@ const coordinate_limit = 1 << 29;
 /// Placement and tiling use the same outer rim as fixed configures.
 pub fn frameInsets(surface: *Surface) model.frame_placement.Insets {
     const band = @import("native_band.zig");
-    const depth = band.depth(band.snapshot(surface));
+    return insets(band.depth(band.snapshot(surface)));
+}
+
+fn insets(depth: i32) model.frame_placement.Insets {
     return .{ .horizontal = 2 * depth, .title = depth, .footer = depth };
 }
 
@@ -31,8 +34,7 @@ fn bounded(value: i32) i32 {
 }
 
 /// The size with its frame, no larger than any window can be.
-fn framed(surface: *Surface, width: i32, height: i32) policy.Size {
-    const frame = frameInsets(surface);
+fn framed(frame: model.frame_placement.Insets, width: i32, height: i32) policy.Size {
     return .{
         .width = @min(width, c.MAX_SIDE) + frame.horizontal,
         .height = @min(height, c.MAX_SIDE) + frame.title + frame.footer,
@@ -99,7 +101,7 @@ fn pick(surface: *Surface, size: policy.Size) policy.Point {
         const area = c.output_area(owner, false);
         const low = .{ .x = float(area.x), .y = float(area.y) };
         const high = .{ .x = float(area.x) + float(area.width), .y = float(area.y) + float(area.height) };
-        return policy.modal(corner, framed(owner, client.width, client.height), size, low, high);
+        return policy.modal(corner, framed(frame, client.width, client.height), size, low, high);
     }
     return policy.cascade(.{ .x = usable.x, .y = usable.y }, cascadeCount(surface));
 }
@@ -112,13 +114,15 @@ pub fn place(surface: *Surface) void {
     if (surface.owner == null and server.desktop_input == null) return;
     const covered = surface.maximized or surface.fullscreen;
     const rules = &surface.open_rules;
-    const frame = frameInsets(surface);
+    // A cover's live bounds and fullscreen decoration suppression do not
+    // describe the eventual floating client. Only pick takes an outer size.
+    const frame = if (covered) insets(@import("native_band.zig").restoreDepth(surface)) else frameInsets(surface);
     const client = c.window_bounds(surface);
     const size: policy.Size = if (covered) .{
         .width = if (rules.width != 0) @intCast(@min(rules.width, c.MAX_SIDE)) else default_restore.width,
         .height = if (rules.height != 0) @intCast(@min(rules.height, c.MAX_SIDE)) else default_restore.height,
-    } else framed(surface, client.width, client.height);
-    const corner = pick(surface, size);
+    } else .{ .width = client.width, .height = client.height };
+    const corner = pick(surface, framed(frame, size.width, size.height));
     const x = corner.x + @divTrunc(frame.horizontal, 2);
     const y = corner.y + frame.title;
     if (covered) {
