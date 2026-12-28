@@ -121,27 +121,27 @@ fn prepareExisting(top: *Top, keep_floating: bool) void {
     top.prepareAutoTile();
 }
 
-/// Whether the strip places `top`.
-pub fn isMember(top: *const Top) bool {
-    if (top.minimized or !scrolling(top.server, top.workspace_id)) return false;
-    return if (top.fullscreen or top.maximized) top.scroll_cover else top.auto_target != null;
-}
-
-pub fn managesCover(top: *Top) bool {
-    return top.in_world and scrolling(top.server, top.workspace_id) and
-        !tiling.isFloating(top) and top.tile == null and !top.currentIdentity().dialog;
-}
-
-/// The strip member a window belongs to: itself, or the owner its dialogs
-/// move with.
-pub fn memberOf(top: *Top) ?*Top {
-    var current = top;
-    for (0..32) |_| {
-        if (isMember(current)) return current;
-        current = current.parentWindow() orelse return null;
+const ownership = @import("scroll_ownership.zig");
+const rules = ownership.Policy(Top, struct {
+    pub fn inStripMode(top: *const Top) bool {
+        return scrolling(top.server, top.workspace_id);
     }
-    return null;
-}
+
+    pub fn parent(top: *Top) ?*Top {
+        return top.parentWindow();
+    }
+
+    pub fn dialog(top: *Top) bool {
+        return top.currentIdentity().dialog;
+    }
+
+    pub const floating = tiling.isFloating;
+    pub const pinned = @import("window_stacking.zig").pinned;
+});
+
+pub const isMember = rules.isMember;
+pub const managesCover = rules.managesCover;
+pub const memberOf = rules.memberOf;
 
 /// The slot of the window workspace `id` last focused.
 fn focusedSlot(server: *Server, id: u8) ?*Top {
@@ -375,30 +375,13 @@ pub fn moving(server: *Server, id: u8) bool {
     return false;
 }
 
-/// Always on Top windows (`window_stacking.zig`) are the top layer.
-const Layer = enum(u8) { background, strip, floating, foreground, pinned };
-
-/// Dialogs stay in the same layer as their covering owner.
-fn coveringWindow(top: *Top) ?*Top {
-    var current = top;
-    var cover: ?*Top = null;
-    for (0..32) |_| {
-        if (current.maximized or current.fullscreen) cover = current;
-        current = current.parentWindow() orelse break;
-    }
-    return cover;
-}
+const Layer = ownership.Layer;
+const coveringWindow = rules.coveringWindow;
+const layer = rules.layer;
 
 fn focusedCover(server: *Server, focus_id: ?u64) ?*Top {
     const top = server.findToplevelById(focus_id orelse return null) orelse return null;
     return coveringWindow(top);
-}
-
-fn layer(top: *Top, foreground: ?*Top) Layer {
-    if (@import("window_stacking.zig").pinned(top)) return .pinned;
-    if (coveringWindow(top)) |cover| return if (cover == foreground) .foreground else .background;
-    if (isMember(top)) return .strip;
-    return .floating;
 }
 
 fn stackedWindow(node: *Node, id: u8) ?*Top {
