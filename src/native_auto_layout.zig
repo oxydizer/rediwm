@@ -222,15 +222,15 @@ fn clear(surface: *Surface) void {
 
 fn member(surface: *Surface) layout.Member {
     const limits = surface.window.limits;
-    return .{
+    return layout.Member.fromClient(.{
         .key = .{ .id = surface.map_id },
         .order = surface.map_id,
         .active = !surface.minimized and !covered(surface),
-        .min_width = @max(1, limits.min_width),
-        .min_height = @max(1, limits.min_height),
+        .min_width = limits.min_width,
+        .min_height = limits.min_height,
         .max_width = limits.max_width,
         .max_height = limits.max_height,
-    };
+    }, null);
 }
 
 fn before(_: void, a: layout.Member, b: layout.Member) bool {
