@@ -875,3 +875,59 @@ test "native XDG show_window_menu passes requesting client, seat and exact surfa
     c.window_requests.show_window_menu.?(null, h.entries[1].handle(), h.entries[2].handle(), 1234, -7, 12);
     try expect(!Recorder.received);
 }
+
+test "fixed-size windows and saved choices float, tiles respect client limits" {
+    const Choice = struct {
+        fn saved(_: ?*anyopaque, id: [*c]const u8) callconv(.c) c_int {
+            return if (id[0] == 'f') 1 else if (id[0] == 't') -1 else 0;
+        }
+        fn pattern(_: ?*anyopaque, id: [*c]const u8) callconv(.c) bool {
+            return id[0] == 't';
+        }
+    };
+    const host: c.struct_desktop_host = .{ .float_choice = Choice.saved, .float_app = Choice.pattern };
+    var server: c.struct_server = .{ .head_count = 1, .desktop_input = &host, .workspace_enabled = true, .workspace_id = 1 };
+    c.wl_list_init(&server.surfaces);
+    c.wl_list_init(&server.popups);
+    server.heads[0].box = .{ .width = 800, .height = 600 };
+    var trees: [2]c.struct_rediwm_tree = @splat(.{});
+    var windows: [2]c.struct_surface = @splat(.{});
+    for (&windows, &trees, 0..) |*s, *tree, i| {
+        s.* = .{ .server = &server, .tree = tree, .base = h.entries[1 + i * 2].handle(), .role = h.entries[1 + i * 2].handle(), .top = h.entries[2 + i * 2].handle(), .map_id = i + 1, .workspace_id = 1, .phase = c.ACKED };
+        s.root = s;
+        s.window.geometry = .{ .width = 320, .height = 240 };
+        c.wl_list_insert(&server.surfaces, &s.link);
+    }
+    defer for (&windows) |*s| c.wl_array_release(&s.serials);
+    defer c.desktop_layout_finish(&server);
+    c.desktop_layout_set(&server, true);
+    // A minimum over half the screen is met, and its neighbor gives way.
+    windows[0].window.limits = .{ .min_width = 500 };
+    c.desktop_layout_sync(&server);
+    try expect(windows[0].automatic_box.width == 500 and windows[1].automatic_box.width == 276);
+    try expect(entries(&windows[0])[0].box.width == 500);
+    // Nor is any Wayland window made narrower than its controls.
+    windows[0].window.limits = .{ .min_width = 690 };
+    c.desktop_layout_sync(&server);
+    try expect(windows[0].automatic_box.width == 784 and windows[1].automatic_box.width == 0);
+    // A fixed-size window floats, also against an explicit choice.
+    windows[0].window.limits = .{ .min_width = 320, .min_height = 240, .max_width = 320, .max_height = 240 };
+    c.desktop_layout_sync(&server);
+    try expect(windows[0].automatic_box.width == 0 and windows[1].automatic_box.width == 784);
+    try expect(!c.window_toggle_floating(&windows[0]) and !windows[0].automatic_override);
+    windows[0].window.limits = .{};
+    // The saved choice counts below a rule and above the patterns.
+    var floats = "floats".*;
+    var tiles = "tiles".*;
+    windows[0].app_id = &floats;
+    c.desktop_layout_sync(&server);
+    try expect(windows[0].automatic_box.width == 0);
+    windows[0].window_rules = c.DESKTOP_RULE_TILE;
+    c.desktop_layout_sync(&server);
+    try expect(windows[0].automatic_box.width == 388);
+    windows[0].window_rules = 0;
+    windows[0].app_id = &tiles;
+    c.desktop_layout_sync(&server);
+    try expect(windows[0].automatic_box.width == 388);
+    windows[0].app_id = null;
+}

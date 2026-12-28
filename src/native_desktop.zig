@@ -15,6 +15,7 @@ pub const SettingsPortal = @import("session/native_settings_portal.zig");
 const desktop = @import("desktop/app.zig");
 const watcher = @import("desktop/watcher.zig");
 const desktop_host = @import("desktop/host.zig");
+const app_float = @import("app_float.zig");
 const a = std.heap.c_allocator;
 pub const gpa = @import("memory").gpa;
 
@@ -518,6 +519,13 @@ pub const Host = struct {
         return false;
     }
 
+    fn floatChoice(context: ?*anyopaque, app_id: [*c]const u8) callconv(.c) c_int {
+        const self = from(context);
+        if (app_id == null) return 0;
+        const floats = app_float.lookup(.{ .io = self.io, .environ = self.env }, std.mem.span(app_id)) orelse return 0;
+        return if (floats) 1 else -1;
+    }
+
     fn windowRules(context: ?*anyopaque, app_id: [*c]const u8, title: [*c]const u8, dialog: bool) callconv(.c) u32 {
         const self = from(context);
         const rules: []const config.window_rules.WindowRule = if (self.preferences) |*prefs| prefs.window_rules else &.{};
@@ -712,6 +720,7 @@ pub fn main(init: std.process.Init) u8 {
     defer @import("cursor_theme.zig").deinit(a);
     defer host.properties.finish();
     host.preferences = native_session.loadPreferences(env, init.io);
+    app_float.preload(.{ .io = init.io, .environ = env });
     defer if (host.preferences) |*prefs| prefs.deinit();
     defer @import("native_config_reload.zig").deinit(&host);
     native_session.applyRegion(env, if (host.preferences) |*prefs| prefs else null);
@@ -756,6 +765,7 @@ pub fn main(init: std.process.Init) u8 {
         .window_gap = Host.windowGap,
         .snap_to_edges = Host.snapToEdges,
         .float_app = Host.floatApp,
+        .float_choice = Host.floatChoice,
         .window_rules = Host.windowRules,
         .window_open_rules = Host.windowOpenRules,
         .shortcut = Host.shortcut,

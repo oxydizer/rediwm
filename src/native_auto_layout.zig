@@ -3,6 +3,9 @@
 const std = @import("std");
 const c = @import("native_scene");
 const layout = @import("auto_layout.zig");
+const membership = @import("tiling_membership.zig");
+const Floating = @import("desktop_model").floating;
+const frameInsets = @import("native_placement.zig").frameInsets;
 const workspace = @import("native_workspace.zig");
 const wl = @import("native_resource.zig");
 const isWindow = @import("native_surface_role.zig").isWindow;
@@ -100,21 +103,46 @@ fn covered(surface: *Surface) bool {
 }
 
 fn floating(surface: *const Surface) bool {
-    if (surface.automatic_override) return surface.automatic_floating;
-    if (surface.window_rules & c.DESKTOP_RULE_FLOAT != 0) return true;
-    if (surface.window_rules & c.DESKTOP_RULE_TILE != 0) return false;
-    const host = surface.server.*.desktop_input;
-    if (host != null and surface.app_id != null) if (host.*.float_app) |rule| return rule(host.*.context, surface.app_id);
-    return false;
+    const app_id = if (surface.app_id != null) std.mem.span(surface.app_id) else "";
+    const facts: Floating = .{
+        .welcome = std.mem.eql(u8, app_id, @import("session/settings_ids.zig").welcome),
+        .override = if (surface.automatic_override) surface.automatic_floating else null,
+        .rule = if (surface.window_rules & c.DESKTOP_RULE_FLOAT != 0) true else if (surface.window_rules & c.DESKTOP_RULE_TILE != 0) false else null,
+    };
+    return facts.decide(AppPolicy{ .surface = surface });
+}
+
+/// What the desktop host knows about the window's app.
+const AppPolicy = struct {
+    surface: *const Surface,
+
+    pub fn saved(self: AppPolicy) ?bool {
+        const host = self.surface.server.*.desktop_input;
+        if (host == null or self.surface.app_id == null) return null;
+        const lookup = host.*.float_choice orelse return null;
+        const choice = lookup(host.*.context, self.surface.app_id);
+        return if (choice == 0) null else choice > 0;
+    }
+
+    pub fn matches(self: AppPolicy) bool {
+        const host = self.surface.server.*.desktop_input;
+        if (host == null or self.surface.app_id == null) return false;
+        return (host.*.float_app orelse return false)(host.*.context, self.surface.app_id);
+    }
+};
+
+/// Dialogs and fixed-size windows never tile, whatever was chosen.
+fn neverTiles(surface: *const Surface) bool {
+    return surface.owner != null or membership.floatsBySize(false, surface.window.limits);
 }
 
 fn eligible(surface: *const Surface) bool {
-    return mapped(surface) and surface.owner == null and surface.tile == 0 and !floating(surface);
+    return mapped(surface) and !neverTiles(surface) and surface.tile == 0 and !floating(surface);
 }
 
 pub export fn window_toggle_floating(target: ?*Surface) bool {
     const requested = target orelse return false;
-    if (requested.owner != null) return false;
+    if (neverTiles(requested)) return false;
     const surface = requested;
     const server: *Server = surface.server;
     if (!server.automatic_layout or server.locker != null or !mapped(surface) or !workspace.visible(surface) or surface.minimized or covered(surface)) return false;
@@ -150,6 +178,21 @@ pub export fn desktop_layout_workspace_set(raw: *anyopaque, id: u32, split: bool
     return true;
 }
 
+fn editFor(action: c_int) ?layout.Tree.Edit {
+    return switch (action) {
+        c.SHORTCUT_LAYOUT_ROTATE => .rotate,
+        c.SHORTCUT_LAYOUT_SWAP_LEFT => .{ .swap = .left },
+        c.SHORTCUT_LAYOUT_SWAP_RIGHT => .{ .swap = .right },
+        c.SHORTCUT_LAYOUT_SWAP_UP => .{ .swap = .up },
+        c.SHORTCUT_LAYOUT_SWAP_DOWN => .{ .swap = .down },
+        c.SHORTCUT_LAYOUT_RESIZE_LEFT => .{ .resize = .left },
+        c.SHORTCUT_LAYOUT_RESIZE_RIGHT => .{ .resize = .right },
+        c.SHORTCUT_LAYOUT_RESIZE_UP => .{ .resize = .up },
+        c.SHORTCUT_LAYOUT_RESIZE_DOWN => .{ .resize = .down },
+        else => null,
+    };
+}
+
 pub export fn window_layout_action(target: ?*Surface, action: c_int) bool {
     const surface = target orelse return false;
     const server: *Server = surface.server;
@@ -163,30 +206,7 @@ pub export fn window_layout_action(target: ?*Surface, action: c_int) bool {
     if (!entry.valid) return false;
     const key: layout.Key = .{ .id = surface.map_id };
     if (entry.tree.rectangle(key) == null) return false;
-    switch (action) {
-        c.SHORTCUT_LAYOUT_ROTATE => {
-            if (entry.tree.splitFor(key, null) == null) return false;
-            entry.tree.rotate(key);
-        },
-        c.SHORTCUT_LAYOUT_SWAP_LEFT, c.SHORTCUT_LAYOUT_SWAP_RIGHT, c.SHORTCUT_LAYOUT_SWAP_UP, c.SHORTCUT_LAYOUT_SWAP_DOWN => {
-            const direction: layout.Direction = switch (action) {
-                c.SHORTCUT_LAYOUT_SWAP_LEFT => .left,
-                c.SHORTCUT_LAYOUT_SWAP_RIGHT => .right,
-                c.SHORTCUT_LAYOUT_SWAP_UP => .up,
-                else => .down,
-            };
-            const other = entry.tree.neighbor(key, direction) orelse return false;
-            entry.tree.swap(key, other);
-        },
-        c.SHORTCUT_LAYOUT_RESIZE_LEFT, c.SHORTCUT_LAYOUT_RESIZE_RIGHT, c.SHORTCUT_LAYOUT_RESIZE_UP, c.SHORTCUT_LAYOUT_RESIZE_DOWN => {
-            const horizontal = action == c.SHORTCUT_LAYOUT_RESIZE_LEFT or action == c.SHORTCUT_LAYOUT_RESIZE_RIGHT;
-            const split = entry.tree.splitFor(key, if (horizontal) .horizontal else .vertical) orelse return false;
-            if (split.span <= 0) return false;
-            const delta: f64 = if (action == c.SHORTCUT_LAYOUT_RESIZE_LEFT or action == c.SHORTCUT_LAYOUT_RESIZE_UP) -32 else 32;
-            entry.tree.setRatio(key, split.axis, split.ratio + delta / @as(f64, @floatFromInt(split.span)));
-        },
-        else => return false,
-    }
+    if (!entry.tree.edit(key, editFor(action) orelse return false)) return false;
     entry.tree.arrange(entry.members.items, entry.usable, entry.gap);
     @import("native_repaint_origin.zig").emit(server, .auto_layout_window_layout_action);
     return true;
@@ -204,17 +224,25 @@ fn clear(surface: *Surface) void {
     surface.automatic_output = 0;
 }
 
+// Classic's floor for a Wayland window's titlebar controls.
+const control_min_width = 100;
+
 fn member(surface: *Surface) layout.Member {
     const limits = surface.window.limits;
-    return .{
+    const frame = frameInsets(surface);
+    return layout.Member.fromClient(.{
         .key = .{ .id = surface.map_id },
         .order = surface.map_id,
         .active = !surface.minimized and !covered(surface),
-        .min_width = @max(1, limits.min_width),
-        .min_height = @max(1, limits.min_height),
+        .min_width = limits.min_width,
+        .min_height = limits.min_height,
         .max_width = limits.max_width,
         .max_height = limits.max_height,
-    };
+    }, .{
+        .control_min_width = if (surface.xwindow == null) control_min_width else 0,
+        .horizontal = frame.horizontal,
+        .vertical = frame.title + frame.footer,
+    });
 }
 
 fn before(_: void, a: layout.Member, b: layout.Member) bool {
@@ -276,6 +304,7 @@ pub export fn desktop_layout_sync(server: *Server) void {
             }
         }
         std.mem.sort(layout.Member, members[0..count], {}, before);
+        membership.finalize(members[0..count]);
         const entry = &current.trees[active - 1][index];
         if (!entry.sync(members[0..count], usable, gap, head.mode.identity)) continue;
         surfaces = wl.Surfaces.init(&server.surfaces);
