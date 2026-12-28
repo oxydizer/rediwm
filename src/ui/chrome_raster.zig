@@ -534,3 +534,38 @@ pub fn paintUpdated(frame: anytype, previous: anytype, state: anytype, title_cha
     frame.state.tabs.tabs = &.{};
     return;
 }
+
+/// A generic application glyph for windows whose app has no icon, drawn
+/// in the title color. A few sizes and colors are kept (outputs of
+/// different scales); the pixels outlive every titlebar raster.
+pub const FallbackIcons = struct {
+    const fallback_slots = 4;
+    const fallback_max_size = 128;
+    fallback_pixels: [fallback_slots][fallback_max_size * fallback_max_size]u32 = undefined,
+    fallback_keys: [fallback_slots]u64 = @splat(0),
+    fallback_next: usize = 0,
+    /// Above the icon service's ids, which count up from 1.
+    const fallback_id_bit: u64 = 1 << 63;
+
+    pub fn get(self: *FallbackIcons, size: i32) ?Icon {
+        if (size <= 0 or size > fallback_max_size) return null;
+        const color = theme.global.window_fg;
+        var hasher = std.hash.Wyhash.init(0);
+        hasher.update(std.mem.asBytes(&size));
+        hasher.update(std.mem.asBytes(&color));
+        const key = hasher.final() | fallback_id_bit;
+        const pixel_count: usize = @intCast(size * size);
+        for (self.fallback_keys, 0..) |slot_key, slot| {
+            if (slot_key == key) return .{ .id = key, .pixels = self.fallback_pixels[slot][0..pixel_count], .size = size };
+        }
+        const slot = self.fallback_next;
+        self.fallback_next = (self.fallback_next + 1) % fallback_slots;
+        const pixels = self.fallback_pixels[slot][0..pixel_count];
+        @memset(pixels, 0);
+        var renderer = paint.Renderer.init(pixels, size, size, 1);
+        const side: f32 = @floatFromInt(size);
+        renderer.drawIcon(0, 0, side, side, .{ .id = .generic, .color = color });
+        self.fallback_keys[slot] = key;
+        return .{ .id = key, .pixels = pixels, .size = size };
+    }
+};

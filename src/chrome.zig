@@ -191,50 +191,7 @@ pub const ChromeBuffer = struct {
     fn endDataPtrAccess(_: *wlr.Buffer) callconv(.c) void {}
 };
 
-// What the window's analytic shadow was last set from (Toplevel.syncShadow).
-pub const ShadowMemo = struct {
-    width: i32,
-    height: i32,
-    radius: f32,
-    color: [4]f32,
-    softness: f32,
-    offset_x: f32,
-    offset_y: f32,
-    scale: f32,
-    disabled: bool,
-    /// Which polygon outline the shadow follows (`Toplevel.shapeKey`).
-    shape: u64,
-
-    pub fn capture(width: i32, height: i32, radius: f32, scale: f32, disabled: bool, shape: u64) ShadowMemo {
-        const tokens = theme.global;
-        return .{
-            .width = width,
-            .height = height,
-            .radius = radius,
-            .color = tokens.shadow,
-            .softness = tokens.shadow_size,
-            .offset_x = tokens.shadowOffset()[0],
-            .offset_y = tokens.shadowOffset()[1],
-            .scale = scale,
-            .disabled = disabled,
-            .shape = shape,
-        };
-    }
-
-    pub fn eql(first: ShadowMemo, second: ShadowMemo) bool {
-        if (first.disabled != second.disabled) return false;
-        if (first.disabled) return true;
-        return first.width == second.width and
-            first.height == second.height and
-            first.radius == second.radius and
-            std.mem.eql(f32, &first.color, &second.color) and
-            first.softness == second.softness and
-            first.offset_x == second.offset_x and
-            first.offset_y == second.offset_y and
-            first.scale == second.scale and
-            first.shape == second.shape;
-    }
-};
+pub const ShadowMemo = @import("ui").chrome_frame.ShadowMemo;
 
 test {
     _ = @import("chrome_tests.zig");

@@ -391,7 +391,7 @@ pub fn visualChromeSize(toplevel: *Toplevel, now_ms: i64, natural_w: i32, natura
 pub fn syncShadow(toplevel: *Toplevel, width: i32, height: i32, radius: f32) !void {
     const tokens = theme.global;
     if (tokens.window_shape.len > 0) _ = chrome.polygonsReady();
-    const disabled = !chrome.shapes or toplevel.isMaximized() or tokens.shadow[3] <= 0 or tokens.shadow_size <= 0;
+    const disabled = @import("ui").chrome_frame.shadowDisabled(chrome.shapes, toplevel.isMaximized(), tokens);
     const memo = chrome.ShadowMemo.capture(width, height, radius, toplevel.render_scale, disabled, toplevel.shapeKey());
 
     if (disabled) {
@@ -406,25 +406,23 @@ pub fn syncShadow(toplevel: *Toplevel, width: i32, height: i32, radius: f32) !vo
         if (prev.eql(memo)) return;
     }
 
-    const margin: i32 = @intFromFloat(@ceil(tokens.shadow_size));
-    const offset_x: i32 = @intFromFloat(tokens.shadowOffset()[0]);
-    const offset_y: i32 = @intFromFloat(tokens.shadowOffset()[1]);
-    toplevel.shadow_node.node.setPosition(-margin + offset_x, -margin + offset_y);
-    toplevel.shadow_node.setDestSize(width + 2 * margin, height + 2 * margin);
-    const corner: f64 = radius;
+    const shared = @import("ui").chrome_frame;
+    const plan = shared.ShadowGeometry.capture(width, height, tokens);
+    toplevel.shadow_node.node.setPosition(plan.bounds.x, plan.bounds.y);
+    toplevel.shadow_node.setDestSize(plan.bounds.w, plan.bounds.h);
+    const outline = shared.Outline.init(radius, toplevel.shapePolygon(width, height));
     var spec: projection.ShadowSpec = .{
         .width = width,
         .height = height,
-        .radii = .{ corner, corner, corner, corner },
-        .offset_x = @floatFromInt(offset_x),
-        .offset_y = @floatFromInt(offset_y),
-        .softness = tokens.shadow_size,
-        .color = col.Straight.fromRgba(tokens.shadow).premultiply().rgba,
+        .radii = outline.radii,
+        .offset_x = @floatFromInt(plan.offset_x),
+        .offset_y = @floatFromInt(plan.offset_y),
+        .softness = plan.softness,
+        .color = plan.color,
     };
-    if (toplevel.shapePolygon(width, height)) |polygon| {
+    if (outline.polygon) |polygon| {
         spec.poly_count = @intCast(polygon.count);
         spec.poly = polygon.points;
-        spec.radii = @splat(0);
     }
     if (!projection.setTreeShadow(&toplevel.shadow_tree.node, spec)) log.warn("could not set the window shadow ({d}x{d})", .{ width, height });
     toplevel.last_shadow = memo;
@@ -455,29 +453,28 @@ pub fn applyShape(toplevel: *Toplevel) void {
     }
     // The polygon programs are built the first time a theme asks for an outline.
     if (theme.global.window_shape.len > 0) _ = chrome.polygonsReady();
-    const radius: f64 = toplevel.cornerRadius();
+    const shared = @import("ui").chrome_frame;
+    const outline = shared.Outline.init(toplevel.cornerRadius(), toplevel.shapePolygon(toplevel.chrome_width, toplevel.chrome_height));
     const ring = toplevel.borderColor().scale(toplevel.shape_opacity);
     var spec: projection.ClipSpec = .{
         .width = toplevel.chrome_width,
         .height = toplevel.chrome_height,
-        .radii = .{ radius, radius, radius, radius },
+        .radii = outline.radii,
         .border = @floatFromInt(chrome.outerBorder()),
         .border_color = ring.rgba,
     };
-    if (toplevel.shapePolygon(toplevel.chrome_width, toplevel.chrome_height)) |polygon| {
+    if (outline.polygon) |polygon| {
         spec.poly_count = @intCast(polygon.count);
         spec.poly = polygon.points;
-        spec.radii = @splat(0);
     }
     const tokens = theme.global;
     const glow = toplevel.glow_anim.value(nowMs()) * toplevel.shape_opacity;
-    if (tokens.border_glow_enabled and glow * tokens.border_glow[3] >= 0.004) {
-        const density = toplevel.chromeDensity();
-        spec.glow_x = toplevel.glow_x;
-        spec.glow_y = toplevel.glow_y;
-        spec.glow_radius = @max(0.5 * tokens.border_glow_length * density, 1);
-        spec.glow_depth = @max(tokens.border_glow_depth * density, 0);
-        spec.glow_color = col.Straight.fromRgba(tokens.border_glow).premultiply().scale(glow).rgba;
+    if (shared.Glow.capture(tokens, glow, toplevel.chromeDensity(), toplevel.glow_x, toplevel.glow_y)) |highlight| {
+        spec.glow_x = highlight.x;
+        spec.glow_y = highlight.y;
+        spec.glow_radius = highlight.radius;
+        spec.glow_depth = highlight.depth;
+        spec.glow_color = highlight.color;
     }
     if (!projection.setTreeClip(node, spec)) {
         log.warn("could not set the window shape ({d}x{d})", .{ toplevel.chrome_width, toplevel.chrome_height });
@@ -490,75 +487,28 @@ pub fn syncBorders(toplevel: *Toplevel, width: i32, height: i32) void {
         // coordinates stay unchanged, and the content remains above the stroke.
         const color = toplevel.borderColor();
         for (toplevel.border_rects) |rect| col.setRect(rect, color);
-        const edge = chrome.outerBorder();
-        toplevel.border_rects[0].node.setPosition(-edge, -edge);
-        toplevel.border_rects[0].setSize(width + 2 * edge, edge);
-        toplevel.border_rects[1].node.setPosition(-edge, 0);
-        toplevel.border_rects[1].setSize(edge, height);
-        toplevel.border_rects[2].node.setPosition(width, 0);
-        toplevel.border_rects[2].setSize(edge, height);
-        toplevel.border_rects[3].node.setPosition(-edge, height);
-        toplevel.border_rects[3].setSize(width + 2 * edge, edge);
+        const boxes = @import("ui").chrome_frame.clientBorders(width, height, chrome.outerBorder());
+        for (toplevel.border_rects, boxes) |rect, box| {
+            rect.node.setPosition(box.x, box.y);
+            rect.setSize(box.w, box.h);
+        }
         return;
     }
     // Only back the gap the titlebar leaves: overlapping it would apply the
     // translucent chrome twice at the joins. The ring over the fills, the
     // titlebar and the client's edge is the shape's.
-    const body_top = toplevel.titlebarHeight();
-    const edge = chrome.frameBorder();
-    const body_height = @max(0, height - body_top - edge);
     for (toplevel.frame_fills) |rect| col.setRect(rect, chrome.fillColor());
-    if (toplevel.verticalChrome()) {
-        const layout = toplevel.railLayout();
-        const x = if (layout.left) layout.width else 0;
-        const span = @max(0, width - layout.width);
-        const header = toplevel.rail.header.h;
-        const side_top = @max(body_top, header);
-        toplevel.frame_fills[0].node.setPosition(x, header);
-        toplevel.frame_fills[0].setSize(span, @max(0, edge - header));
-        toplevel.frame_fills[1].node.setPosition(if (layout.left) width - edge else 0, side_top);
-        toplevel.frame_fills[1].setSize(edge, @max(0, height - side_top - edge));
-        toplevel.frame_fills[2].node.setPosition(x, height - edge);
-        toplevel.frame_fills[2].setSize(span, edge);
-        return;
+    const vertical = toplevel.verticalChrome();
+    const boxes = @import("ui").chrome_frame.frameFills(width, height, toplevel.titlebarHeight(), chrome.frameBorder(), if (vertical) toplevel.railLayout() else null, toplevel.rail.header.h, toplevel.sideTabs(), toplevel.railWidth());
+    for (toplevel.frame_fills, boxes) |rect, box| {
+        rect.node.setPosition(box.x, box.y);
+        rect.setSize(box.w, box.h);
     }
-    toplevel.frame_fills[0].node.setPosition(0, body_top);
-    toplevel.frame_fills[0].setSize(edge, body_height);
-    toplevel.frame_fills[1].node.setPosition(width - edge, body_top);
-    toplevel.frame_fills[1].setSize(if (toplevel.sideTabs()) 0 else edge, body_height);
-    toplevel.frame_fills[2].node.setPosition(0, height - edge);
-    toplevel.frame_fills[2].setSize(@max(0, width - toplevel.railWidth()), edge);
 }
 
-/// A generic application glyph for windows whose app has no icon, drawn
-/// in the title color. A few sizes and colors are kept (outputs of
-/// different scales); the pixels outlive every titlebar raster.
-const fallback_slots = 4;
-const fallback_max_size = 128;
-var fallback_pixels: [fallback_slots][fallback_max_size * fallback_max_size]u32 = undefined;
-var fallback_keys: [fallback_slots]u64 = @splat(0);
-var fallback_next: usize = 0;
-/// Above the icon service's ids, which count up from 1.
-const fallback_id_bit: u64 = 1 << 63;
+var fallback_icons: @import("ui").chrome_raster.FallbackIcons = .{};
 
 fn fallbackIcon(size: i32) ?icon_service.Entry {
-    if (size <= 0 or size > fallback_max_size) return null;
-    const color = theme.global.window_fg;
-    var hasher = std.hash.Wyhash.init(0);
-    hasher.update(std.mem.asBytes(&size));
-    hasher.update(std.mem.asBytes(&color));
-    const key = hasher.final() | fallback_id_bit;
-    const pixel_count: usize = @intCast(size * size);
-    for (fallback_keys, 0..) |slot_key, slot| {
-        if (slot_key == key) return .{ .id = key, .pixels = fallback_pixels[slot][0..pixel_count], .size = size };
-    }
-    const slot = fallback_next;
-    fallback_next = (fallback_next + 1) % fallback_slots;
-    const pixels = fallback_pixels[slot][0..pixel_count];
-    @memset(pixels, 0);
-    var renderer = @import("ui").paint.Renderer.init(pixels, size, size, 1);
-    const side: f32 = @floatFromInt(size);
-    renderer.drawIcon(0, 0, side, side, .{ .id = .generic, .color = color });
-    fallback_keys[slot] = key;
-    return .{ .id = key, .pixels = pixels, .size = size };
+    const icon = fallback_icons.get(size) orelse return null;
+    return .{ .id = icon.id, .pixels = icon.pixels, .size = icon.size };
 }

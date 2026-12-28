@@ -41,8 +41,8 @@ pub const Color = struct {
     pub fn text() Color {
         return fromRgba(theme.global.window_fg);
     }
-    pub fn fromRgba(rgba: [4]f32) Color {
-        return .{ .r = rgba[0], .g = rgba[1], .b = rgba[2], .a = rgba[3] };
+    pub fn fromRgba(channels: [4]f32) Color {
+        return .{ .r = channels[0], .g = channels[1], .b = channels[2], .a = channels[3] };
     }
 
     pub const fromPremultiplied = @import("blend.zig").fromPremultiplied(Color);
