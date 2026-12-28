@@ -58,6 +58,7 @@ pub const Toast = struct {
     age_widget: ?*Widget = null,
     icon_widget: *Widget = undefined,
     close_widget: ?*Widget = null,
+    default_widget: ?*Widget = null,
     countdown_painted: bool = false,
     countdown_painted_ms: i64 = 0,
     height: f32 = 0,
@@ -188,6 +189,7 @@ pub const Toast = struct {
         toast.age_minute = -1;
         toast.icon_widget = next.icon;
         toast.close_widget = next.close;
+        toast.default_widget = next.default;
         toast.dirty = true;
     }
 
@@ -254,6 +256,16 @@ pub const Toast = struct {
             toast.countdown_painted = countdown_mod.paint(&renderer, .{ .x = box.computed_x, .y = box.computed_y, .w = box.computed_width, .h = box.computed_height }, current);
         };
 
+        if (toast.default_widget) |widget| {
+            const focused = ui.input.current.focused == widget;
+            if (focused or widget.kind.button.state == .hover) {
+                @import("center_view.zig").paintActionHint(&renderer, .{ .x = 0, .y = 0, .w = toast.width, .h = toast.height }, .{
+                    .box = .{ .x = widget.computed_x, .y = widget.computed_y, .w = widget.computed_width, .h = widget.computed_height },
+                    .label = widget.kind.button.label,
+                });
+            }
+        }
+
         toast.buffer_node.setBuffer(&buf.base);
         toast.buffer_node.setDestSize(pw, ph);
         buf.base.drop();
@@ -284,6 +296,10 @@ pub const Toast = struct {
     pub fn setHovered(toast: *Toast, hovered: bool, now_ms: i64) void {
         if (toast.hovered == hovered) return;
         toast.hovered = hovered;
+        if (toast.manager_ptr) |owner| {
+            const mgr: *@import("manager.zig").Manager = @ptrCast(@alignCast(owner));
+            mgr.previewHoverChanged(toast.id, hovered, now_ms);
+        }
         if (toast.expire_at_ms != null) toast.dirty = true;
         if (hovered) {
             toast.paused = true;
@@ -369,6 +385,7 @@ fn handleActionClick(owner: ?*anyopaque, action_idx: usize) void {
 
 test "classic countdown freezes on hover and uses the actual unhover deadline policy" {
     var toast: Toast = undefined;
+    toast.manager_ptr = null;
     toast.closing = false;
     toast.hovered = false;
     toast.paused = false;

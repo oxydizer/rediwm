@@ -438,11 +438,19 @@ pub const Manager = struct {
     }
 
     fn clearPreview(self: *Manager) void {
-        if (self.visiblePreview()) |toast| {
-            if (self.server.input.hovered_toast == toast) self.server.input.clearToastHover();
-            toast.buffer_node.node.setEnabled(false);
-        }
+        const toast = self.visiblePreview();
         self.preview.clear();
+        if (toast) |visible| {
+            if (self.server.input.hovered_toast == visible) self.server.input.clearToastHover();
+            visible.buffer_node.node.setEnabled(false);
+        }
+    }
+
+    // Physical pointer edges, not repeated timer ticks, own the preview hold.
+    pub fn previewHoverChanged(self: *Manager, id: u32, hovered: bool, now_ms: i64) void {
+        if (!self.preview.setHovered(id, hovered, now_ms)) return;
+        if (self.timer) |timer| timer.timerUpdate(1) catch {};
+        self.server.scheduleFrames();
     }
 
     fn showPreview(self: *Manager, id: u32, now_ms: i64) void {
@@ -524,9 +532,7 @@ pub const Manager = struct {
         // Opening the full center consumes the temporary presentation only.
         if (self.preview.id != null and self.centerOpen()) self.clearPreview();
         const reduced = anim.reducedMotion() or !anim.enabled();
-        if (self.visiblePreview()) |toast| {
-            if (toast.hovered) self.preview.hold(now_ms, preview_hold_ms);
-        }
+        if (self.visiblePreview()) |toast| _ = self.preview.setHovered(toast.id, toast.hovered, now_ms);
         self.applyPreviewTransition(self.preview.due(now_ms, reduced), now_ms);
 
         // Check auto-expiry
@@ -601,7 +607,7 @@ pub const Manager = struct {
 
         // Wake idle outputs for expiration and relative timestamps without continuous frames.
         var next_wake: i64 = 60000;
-        if (self.preview.phase == .showing) next_wake = @min(next_wake, @max(1, self.preview.deadline_ms - now_ms));
+        if (self.preview.deadlineWake(now_ms)) |wake| next_wake = @min(next_wake, wake);
         for (self.toasts.items) |toast| {
             if (!toast.closing) {
                 if (self.preview.id == toast.id) next_wake = @min(next_wake, 60000 - @mod(@max(0, now_ms - toast.created_at_ms), 60000));

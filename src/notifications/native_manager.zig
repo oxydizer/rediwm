@@ -161,7 +161,7 @@ pub const Manager = struct {
             // to fold into the retained deck. Explicit dismissal removes
             // the presentation immediately.
             if (reason == 1 and self.preview.phase == .showing)
-                self.preview.deadline_ms = 0
+                self.preview.retire()
             else if (reason != 1) self.clearPreview();
         }
         self.updateHistoryClosed(id, reason);
@@ -231,13 +231,17 @@ pub const Manager = struct {
         return before != self.history_revision or self.preview.needsAnimation();
     }
 
+    /// Notify the host of a hover edge without changing its painted history
+    /// revision or the underlying record's action lifetime.
+    pub fn previewHoverChanged(self: *Manager, id: u32, hovered: bool, now: i64) bool {
+        if (!self.preview.setHovered(id, hovered, now)) return false;
+        if (self.changed) |callback| callback(self.context);
+        return true;
+    }
+
     pub fn nextDelay(self: *const Manager, now: i64) ?i64 {
         var delay = self.quietWake(now);
-        switch (self.preview.phase) {
-            .idle => {},
-            .showing => delay = @min(delay orelse 60000, @max(1, self.preview.deadline_ms - now)),
-            .folding => delay = @min(delay orelse 16, 16),
-        }
+        if (self.preview.nextWake(now)) |wake| delay = @min(delay orelse wake, wake);
         return delay;
     }
 };
