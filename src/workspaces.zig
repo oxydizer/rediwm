@@ -128,7 +128,7 @@ pub fn outputFor(top: *const Top) ?*Output {
 
 /// The workspace a connector shows when all displaced workspaces are home.
 pub fn nativeSelection(output: *const Output) u8 {
-    return if (output.borrowed_from_workspace != 0) output.borrowed_from_workspace else output.workspace_id;
+    return selection_policy.nativeSelection(output);
 }
 
 pub fn mapped(self: *Self, top: *Top) void {
@@ -388,6 +388,12 @@ fn announceMode(server: *Server) void {
     server.settingsChanged();
 }
 
+const selection_policy = @import("desktop_model/workspace_selection.zig");
+
+fn initializeSlot(slot: *Workspace, output: *Output) void {
+    slot.* = .{ .exists = true, .output = output, .box = output.usableBox() };
+}
+
 fn assignOutputs(self: *Self, server: *Server) void {
     // A slot may have borrowed another display while its connector was gone.
     // Release its borrowed selection before either output chooses a workspace.
@@ -395,46 +401,12 @@ fn assignOutputs(self: *Self, server: *Server) void {
         const home = slot.displaced orelse continue;
         const output = server.findOutputByName(home.name()) orelse continue;
         if (!output.isLogicallyEnabled()) continue;
-        if (slot.output) |old| if (old.workspace_id == id) {
-            old.workspace_id = 0;
-        };
-        slot.output = output;
-        slot.displaced = null;
-        if (home.shown) {
-            output.workspace_id = @intCast(id);
-            output.borrowed_from_workspace = 0;
-        }
+        selection_policy.reconnect(slot, id, output, home.shown);
     }
     var outputs = server.outputs.iterator(.forward);
     while (outputs.next()) |output| {
         if (!output.isLogicallyEnabled() or output.workspace_id != 0) continue;
-        const previous = output.borrowed_from_workspace;
-        output.borrowed_from_workspace = 0;
-        if (previous != 0 and self.slots[previous - 1].output == output and self.slots[previous - 1].displaced == null) {
-            output.workspace_id = previous;
-            continue;
-        }
-        for (self.slots[0..count], 1..) |slot, id| {
-            if (slot.output != output or slot.displaced != null) continue;
-            output.workspace_id = @intCast(id);
-            break;
-        }
-        if (output.workspace_id != 0) continue;
-        for (self.slots[0..count], 0..) |*slot, index| {
-            if (slot.exists) continue;
-            slot.* = .{ .exists = true, .output = output, .box = output.usableBox() };
-            output.workspace_id = @intCast(index + 1);
-            break;
-        }
-        if (output.workspace_id != 0) continue;
-        // All slots exist. Show a hidden workspace, retaining any connector
-        // it is waiting for. Keep each other display's selection intact.
-        for (self.slots[0..count], 1..) |*slot, id| {
-            if (slot.output) |old| if (old.workspace_id == id or old.borrowed_from_workspace == id) continue;
-            slot.output = output;
-            output.workspace_id = @intCast(id);
-            break;
-        }
+        selection_policy.assign(&self.slots, count, output, initializeSlot);
     }
 }
 
@@ -508,13 +480,7 @@ pub fn switchTo(self: *Self, server: *Server, requested: u8) void {
     slot.exists = true;
     slot.output = output;
     slot.box = output.usableBox();
-    const previous = output.workspace_id;
-    if (slot.displaced == null) {
-        output.borrowed_from_workspace = 0;
-    } else if (previous != 0 and self.slots[previous - 1].displaced == null) {
-        output.borrowed_from_workspace = previous;
-    }
-    output.workspace_id = id;
+    const previous = selection_policy.select(&self.slots, id, output);
     // Selecting a workspace on another output focuses that output, never
     // duplicates membership onto the output under the pointer.
     if (Output.atLayout(server, server.input.cursor.x, server.input.cursor.y) != output) {
