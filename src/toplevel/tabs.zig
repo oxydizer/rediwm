@@ -9,6 +9,7 @@ const chrome = @import("../chrome.zig");
 const chrome_tabs = @import("../chrome_tabs.zig");
 const max_tabs = @import("ui").tab_strip.max_tabs;
 const title_tabs = @import("ui").widgets.title_tabs;
+const landing_policy = @import("../desktop_model/tab_landing.zig");
 const group_policy = @import("../desktop_model/tab_group.zig");
 const TabGroup = @import("../TabGroup.zig");
 const TitlebarTabs = @import("../TitlebarTabs.zig");
@@ -286,47 +287,22 @@ const Landing = struct {
 fn landing(group: *TabGroup, strip: chrome_tabs.Strip, own: title_tabs.Segment, owner: TabOwner, to: usize) ?Landing {
     // Among its own tabs it stays a reorder of its own strip.
     if (to >= own.start and to < own.start + own.len) return .{ .index = to, .action = .{ .move = to - own.start } };
-    const whole = draggedWholeWindow(owner);
-    // The strip without the dragged tab, which is where `to` counts.
-    var rest: [TabGroup.max_members]title_tabs.Segment = undefined;
-    var slots: [TabGroup.max_members]usize = undefined;
-    var count: usize = 0;
-    var shift: usize = 0;
-    for (strip.segments, group.segment_slots[0..strip.segments.len]) |segment, slot| {
-        if (segment.start == own.start) {
-            shift = 1;
-            if (whole) continue;
-            rest[count] = .{ .start = segment.start, .len = segment.len - 1, .owner = segment.owner };
-        } else rest[count] = .{ .start = segment.start - shift, .len = segment.len, .owner = segment.owner };
-        slots[count] = slot;
-        count += 1;
-    }
-    const segments = rest[0..count];
-    if (whole) {
-        const edge = title_tabs.snapToEdge(to, segments, strip.tabs.len - 1);
-        const own_slot = group.indexOf(owner.toplevel) orelse return null;
-        var index: ?usize = null;
-        for (segments, slots[0..count]) |segment, slot| {
-            if (segment.start == edge) index = if (slot > own_slot) slot - 1 else slot;
-        }
-        return .{ .index = edge, .action = .{ .window = index } };
-    }
-    const key = owner.published.clientKey();
-    const snapped = title_tabs.snapToBoundary(to, segments, key);
-    for (segments, slots[0..count]) |segment, slot| {
-        if (segment.owner != key or snapped < segment.start or snapped > segment.start + segment.len) continue;
-        const into = group.members.items[slot];
-        if (into == owner.toplevel) return .{ .index = snapped, .action = .{ .move = snapped - segment.start } };
-        const destination = into.titlebar_tabs orelse return null;
-        if (!destination.detachable) return null;
-        return .{ .index = snapped, .action = .{ .drop_on = .{ .into = into, .index = snapped - segment.start } } };
-    }
-    if (group.members.items.len >= TabGroup.max_members) return null;
-    var index: ?usize = null;
-    for (segments, slots[0..count]) |segment, slot| {
-        if (segment.start == snapped) index = slot;
-    }
-    return .{ .index = snapped, .action = .{ .join = index } };
+    const drag: landing_policy.Drag = if (draggedWholeWindow(owner))
+        .{ .window = group.indexOf(owner.toplevel) orelse return null }
+    else
+        .{ .tab = owner.published.clientKey() };
+    const plan = landing_policy.across(title_tabs, strip.segments, &group.segment_slots, strip.tabs.len, own.start, to, drag, group.members.items.len) orelse return null;
+    return switch (plan.action) {
+        .window => |index| .{ .index = plan.index, .action = .{ .window = index } },
+        .join => |index| .{ .index = plan.index, .action = .{ .join = index } },
+        .segment => |hit| blk: {
+            const into = group.members.items[hit.slot];
+            if (into == owner.toplevel) break :blk .{ .index = plan.index, .action = .{ .move = hit.index } };
+            const destination = into.titlebar_tabs orelse return null;
+            if (!destination.detachable) return null;
+            break :blk .{ .index = plan.index, .action = .{ .drop_on = .{ .into = into, .index = hit.index } } };
+        },
+    };
 }
 
 /// Carries out a reorder in a group's strip (`landing`).
@@ -446,17 +422,15 @@ pub fn tabDropAt(toplevel: *Toplevel, along: f64, own: *const TitlebarTabs) ?Dro
     // A window not in a group is one segment, its own client's.
     const whole = [1]title_tabs.Segment{.{ .start = 0, .len = strip.tabs.len, .owner = shown.clientKey() }};
     const segments = if (strip.segments.len > 0) strip.segments else &whole;
-    const snapped = title_tabs.snapToBoundary(index, segments, own.clientKey());
-    for (segments, 0..) |segment, i| {
-        if (segment.owner != own.clientKey()) continue;
-        if (snapped < segment.start or snapped > segment.start + segment.len) continue;
-        const into = if (toplevel.tab_group) |group| group.members.items[group.segment_slots[i]] else toplevel;
+    const plan = landing_policy.boundary(title_tabs, segments, index, own.clientKey());
+    if (plan.hit) |hit| {
+        const into = if (toplevel.tab_group) |group| group.members.items[group.segment_slots[hit.segment]] else toplevel;
         const published = into.titlebar_tabs orelse return null;
         if (!published.active() or !published.detachable) return null;
-        return .{ .toplevel = toplevel, .index = snapped, .into = into, .tab_index = snapped - segment.start };
+        return .{ .toplevel = toplevel, .index = plan.index, .into = into, .tab_index = hit.index };
     }
     if (!TabGroup.canTake(toplevel)) return null;
-    return .{ .toplevel = toplevel, .index = snapped, .kind = .join, .member_index = memberIndexAt(toplevel, strip, snapped) };
+    return .{ .toplevel = toplevel, .index = plan.index, .kind = .join, .member_index = memberIndexAt(toplevel, strip, plan.index) };
 }
 
 /// Shows (or removes) the marker for a tab about to be dropped here.
@@ -501,4 +475,20 @@ fn dropWindow(window: *Toplevel, target: ?DropTarget, x: f64, y: f64) void {
         return;
     }
     TabGroup.detachAt(window, x, y);
+}
+
+test "mixed landing preserves unpublished slots and prefers a same-client destination at capacity" {
+    const segments = [_]title_tabs.Segment{
+        .{ .owner = 1, .start = 0, .len = 2 },
+        .{ .owner = 2, .start = 2, .len = 3 },
+        .{ .owner = 1, .start = 5, .len = 1 },
+    };
+    const slots = [_]usize{ 0, 3, 5 };
+    const full = TabGroup.max_members;
+    const drop = landing_policy.across(title_tabs, &segments, &slots, 6, 0, 4, .{ .tab = 1 }, full).?;
+    try std.testing.expect(drop.index == 4 and drop.action.segment.slot == 5 and drop.action.segment.index == 0);
+    const move = landing_policy.across(title_tabs, &segments, &slots, 6, 5, 2, .{ .window = 5 }, full).?;
+    try std.testing.expect(move.action.window == 3);
+    const hit = landing_policy.boundary(title_tabs, &segments, 3, 2);
+    try std.testing.expect(hit.hit.?.segment == 1 and hit.hit.?.index == 1);
 }
