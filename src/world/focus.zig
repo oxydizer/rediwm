@@ -136,38 +136,33 @@ pub fn focusSurface(world: *World, requested: *Toplevel, requested_surface: ?*wl
 /// The modal dialog that holds `owner`'s input, following dialogs of dialogs, or
 /// `owner` itself. Of several, the one focused last.
 pub fn modalHolder(world: *World, owner: *Toplevel) *Toplevel {
-    var holder = owner;
-    for (0..8) |_| holder = modalDialog(world, holder) orelse break;
-    return holder;
+    return focus_order.holder(Stack{ .world = world }, owner);
 }
 
-/// Runs on every pointer motion under focus-follows-mouse: windows without a
-/// parent, nearly all of them, are passed over before the owner lookup.
-fn modalDialog(world: *World, owner: *Toplevel) ?*Toplevel {
-    var iterator = world.toplevels.iterator(.forward);
-    while (iterator.next()) |candidate| {
-        if (candidate == owner or !candidate.in_world) continue;
-        const parented = switch (candidate.backend) {
+const focus_order = @import("../desktop_model/focus_order.zig");
+const Stack = struct {
+    world: *World,
+
+    pub fn frontToBack(self: Stack) @TypeOf(self.world.toplevels.iterator(.forward)) {
+        return self.world.toplevels.iterator(.forward);
+    }
+
+    pub fn parented(_: Stack, candidate: *Toplevel) bool {
+        return switch (candidate.backend) {
             .xdg => |*adapter| adapter.xdg_toplevel.parent != null,
             .xwayland => |*adapter| adapter.xsurface.parent != null,
             .placeholder => false,
         };
-        if (parented and candidate.owner() == owner and candidate.isModal()) return candidate;
     }
-    return null;
-}
+};
 
 /// Raises `toplevel` above everything with its dialogs on top of it. A modal
 /// dialog first brings up the owners it holds, so it is never focused under
 /// one: while it has the keyboard, its owners sit right beneath it.
 fn raiseWithOwners(world: *World, toplevel: *Toplevel) void {
-    var owners: [8]*Toplevel = undefined;
-    var count: usize = 0;
-    var current = toplevel;
-    while (count < owners.len and current.isModal()) : (count += 1) {
-        current = current.owner() orelse break;
-        owners[count] = current;
-    }
+    var buffer: [focus_order.max_depth]*Toplevel = undefined;
+    const owners = focus_order.owners(toplevel, &buffer);
+    var count = owners.len;
     while (count > 0) {
         count -= 1;
         owners[count].raise();
@@ -190,31 +185,20 @@ pub fn raiseTransientChildren(world: *World, owner: *Toplevel) void {
 }
 
 pub fn cycleFocus(world: *World) void {
-    if (world.toplevels.length() < 2) return;
-    var iterator = world.toplevels.iterator(.reverse);
-    const toplevel = while (iterator.next()) |candidate| {
-        if (@import("../workspaces.zig").visible(candidate)) break candidate;
-    } else return;
-    if (toplevel == world.toplevels.first()) return;
-    if (toplevel.minimized) {
-        toplevel.restore();
-    } else {
-        world.focus(toplevel);
-    }
-    if (world.server.getDefaultOutput()) |output| {
-        world.navigateTo(toplevel, output);
-    }
+    cycle(world, false);
 }
 
 pub fn cycleFocusPrev(world: *World) void {
-    if (world.toplevels.length() < 2) return;
-    const current = world.toplevels.first() orelse return;
-    var iterator = world.toplevels.iterator(.forward);
-    const toplevel = while (iterator.next()) |candidate| {
-        if (candidate != current and @import("../workspaces.zig").visible(candidate)) break candidate;
-    } else return;
-    current.link.remove();
-    world.toplevels.append(current);
+    cycle(world, true);
+}
+
+fn cycle(world: *World, comptime previous: bool) void {
+    const choice = focus_order.cycle(*Toplevel, &world.toplevels, previous, @import("../workspaces.zig").visible) orelse return;
+    if (choice.move_to_back) |current| {
+        current.link.remove();
+        world.toplevels.append(current);
+    }
+    const toplevel = choice.target;
     if (toplevel.minimized) {
         toplevel.restore();
     } else {

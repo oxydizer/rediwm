@@ -8,6 +8,8 @@ const Output = @import("../Output.zig");
 const gpa = @import("../main.zig").gpa;
 const log = std.log.scoped(.keyboard);
 const keybinds = @import("config").keybinds;
+const media_keys = @import("../desktop_model/media_keys.zig");
+const switcher_keys = @import("../desktop_model/switcher_keys.zig");
 const Keyboard = @import("../Keyboard.zig");
 const shell_text_input = @import("../input/shell_text_input.zig");
 const ShellTarget = Keyboard.ShellTarget;
@@ -162,13 +164,7 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
     {
         const mods = wlr_keyboard.getModifiers();
         const syms = keyboard.bindingSyms(keycode);
-        var configured = false;
-        for (syms) |sym| {
-            if (server.config.lookupKeybind(mods, sym) != null) {
-                configured = true;
-                break;
-            }
-        }
+        const configured = media_keys.configured(&server.config, mods, syms);
         if (mediaCandidate(syms, configured, keyboard.shortcut_consumed[event_keycode] or
             keyboard.menu_consumed[event_keycode] or keyboard.popup_consumed[event_keycode] or
             keyboard.switcher_consumed[event_keycode] or keyboard.screenshot_consumed[event_keycode] or
@@ -277,9 +273,8 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
         const mods = wlr_keyboard.getModifiers();
         for (keyboard.bindingSyms(keycode)) |sym| {
             const action = keyboard.server.config.lookupKeybind(mods, sym);
-            const cycle = if (action) |current_action| current_action == .focus_next or current_action == .focus_prev else false;
-            // Only a switcher already open keeps cycling under an inhibitor.
-            if ((mods.alt or mods.ctrl) and cycle and ((!inhibited and !client_tab_cycle) or keyboard.server.switcher.active())) {
+            const cycle = switcher_keys.cycle(action, mods.alt, mods.ctrl, inhibited, client_tab_cycle);
+            if (cycle != null and (!cycle.?.requires_open or keyboard.server.switcher.active())) {
                 const input = &keyboard.server.input;
                 if (input.cursor_mode == .pan) {
                     input.endPan();
@@ -288,7 +283,7 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
                 if (input.cursor_mode != .passthrough or input.active_buttons != 0) return;
                 if (keyboard.server.input.open_start_menu) |menu| if (Output.fromWlr(menu.wlr_output)) |out| out.closeStartMenu();
                 if (keyboard.server.input.open_power_menu) |menu| if (Output.fromWlr(menu.wlr_output)) |out| out.closePowerMenu();
-                keyboard.server.switcher.step(keyboard.server, action.? == .focus_prev, if (mods.alt) .alt else .ctrl);
+                keyboard.server.switcher.step(keyboard.server, cycle.?.reverse, if (cycle.?.use_alt) .alt else .ctrl);
                 if (keyboard.server.switcher.active() and keyboard.server.config.input.key_repeat_rate > 0) {
                     if (keyboard.switcher_timer == null) keyboard.switcher_timer = keyboard.server.wl_server.getEventLoop().addTimer(*Keyboard, repeatSwitcher, keyboard) catch null;
                     if (keyboard.switcher_timer) |timer| {
@@ -301,12 +296,12 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
             }
             if (keyboard.server.switcher.active()) {
                 keyboard.stopSwitcherRepeat();
-                if (sym == xkb.Keysym.Escape) keyboard.server.switcher.dismiss();
-                if (sym == xkb.Keysym.Return) keyboard.server.switcher.accept(keyboard.server);
-                // KEY_GRAVE is the key above Tab on every layout.
-                if (event_keycode == 41) keyboard.server.switcher.stepWindow(mods.shift);
-                if (sym == xkb.Keysym.Up or sym == xkb.Keysym.Down) keyboard.server.switcher.stepWindow(sym == xkb.Keysym.Up);
-                if (sym == xkb.Keysym.Left or sym == xkb.Keysym.Right) keyboard.server.switcher.stepRow(keyboard.server, sym == xkb.Keysym.Left);
+                const nav = switcher_keys.navigation(xkb.Keysym, sym, event_keycode, mods.shift);
+                if (nav.dismiss) keyboard.server.switcher.dismiss();
+                if (nav.accept) keyboard.server.switcher.accept(keyboard.server);
+                if (nav.above_tab) |reverse| keyboard.server.switcher.stepWindow(reverse);
+                if (nav.window) |reverse| keyboard.server.switcher.stepWindow(reverse);
+                if (nav.row) |reverse| keyboard.server.switcher.stepRow(keyboard.server, reverse);
                 if (event_keycode < keyboard.switcher_consumed.len) keyboard.switcher_consumed[event_keycode] = true;
                 return;
             }
@@ -554,7 +549,7 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
         for (keyboard.bindingSyms(keycode)) |sym| {
             if (client_tab_cycle) {
                 const action = server.config.lookupKeybind(mods, sym) orelse continue;
-                if (action == .focus_next or action == .focus_prev) continue;
+                if (switcher_keys.previous(action) != null) continue;
             }
             if (keyboard.server.input.handleKeybind(mods, sym)) {
                 handled = true;
@@ -735,8 +730,8 @@ pub fn repeatSwitcher(keyboard: *Keyboard) c_int {
     if (keyboard.server.switcher.active() and keyboard.server.locker == null and keyboard.server.switcher.triggerHeld(keyboard.server) and rate > 0) {
         if (device_keyboard.xkb_state != null) for (keyboard.bindingSyms(code + 8)) |sym| {
             const action = keyboard.server.config.lookupKeybind(mods, sym) orelse continue;
-            if (action != .focus_next and action != .focus_prev) continue;
-            keyboard.server.switcher.step(keyboard.server, action == .focus_prev, keyboard.server.switcher.trigger);
+            const reverse = switcher_keys.previous(action) orelse continue;
+            keyboard.server.switcher.step(keyboard.server, reverse, keyboard.server.switcher.trigger);
             keyboard.switcher_timer.?.timerUpdate(@intCast(@max(1, 1000 / rate))) catch keyboard.stopSwitcherRepeat();
             return 0;
         };
@@ -791,17 +786,11 @@ test "native media routing respects lock inhibitor virtual input and modifiers" 
 }
 
 fn consumeMediaOwned(owned: *bool, state: wl.Keyboard.KeyState) bool {
-    if (!owned.*) return false;
-    if (state == .released) owned.* = false;
-    return true;
+    return media_keys.consume(owned, state == .released);
 }
 
 fn mediaCandidate(syms: []const xkb.Keysym, configured: bool, other_owner: bool) ?@import("media").Action {
-    if (configured or other_owner) return null;
-    for (syms) |sym| {
-        if (mediaAction(sym)) |action| return action;
-    }
-    return null;
+    return media_keys.candidate(@import("media").Action, syms, configured, other_owner, mediaAction);
 }
 
 test "media ownership survives repeat and release across routing changes" {
