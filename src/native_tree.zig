@@ -136,7 +136,7 @@ pub export fn map_content(surface: *Surface) void {
         if (@hasDecl(c, "xwm_mapped")) {
             if (surface.xwindow != null) c.xwm_mapped(surface);
         }
-        if (surface.owner != null) c.window_place_dialog(surface);
+        if (surface.owner != null) c.window_place_dialog(surface) else @import("native_placement.zig").place(surface);
         _ = rules.update(surface);
         const chosen = @import("native_map_focus.zig").apply(surface);
         rules.reconcile(server);

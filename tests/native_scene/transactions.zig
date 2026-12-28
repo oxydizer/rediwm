@@ -50,6 +50,18 @@ export fn wl_resource_create(_: ?*c.struct_wl_client, _: [*c]const c.struct_wl_i
 export fn wl_resource_get_client(_: Resource) ?*c.struct_wl_client {
     return null;
 }
+// Configures go to clients that are only slots here; `serials` keeps them.
+export fn wl_resource_get_version(_: [*c]const c.struct_wl_resource) c_int {
+    return 1;
+}
+export fn wl_resource_post_event(_: Resource, _: u32, ...) void {}
+var serial: u32 = 0;
+export fn wl_display_next_serial(_: ?*c.struct_wl_display) u32 {
+    serial += 1;
+    return serial;
+}
+extern fn test_window_open(surface: *Surface) void;
+
 export fn wl_client_post_no_memory(_: ?*c.struct_wl_client) void {}
 export fn wl_resource_set_implementation(resource: Resource, requests: ?*const anyopaque, data: ?*anyopaque, gone: c.wl_resource_destroy_func_t) void {
     const target = slot(resource);
@@ -471,6 +483,8 @@ test "live native Wayland pinning preserves owner order, focus, geometry and loc
     for (0..4) |i| {
         _ = fixture.attach(i);
         c.tree_commit(&surfaces[i], true);
+        // Stacked, wherever each of them opened.
+        c.rediwm_node_set_position(&surfaces[i].tree.*.node, 0, 0);
         surfaces[i].visual.outputs = 1;
     }
     try expect(surfaces[1].window_rules == (c.DESKTOP_RULE_PINNED | c.DESKTOP_RULE_FLOAT));
@@ -574,6 +588,7 @@ test "actual snap preview scene produces exact scaled pixels, damage and transpa
     const image = fixture.attach(0);
     @memset(c.pixman_image_get_data(image)[0..64], 0xffffffff);
     c.tree_commit(surface, true);
+    c.rediwm_node_set_position(&surface.tree.*.node, 0, 0);
     surface.phase = c.ACKED;
     surface.window.geometry = .{ .width = 8, .height = 8 };
     Policy.window = surface;
@@ -714,5 +729,108 @@ test "a new window takes the keyboard like in Classic, but not from a game" {
         for ([_]*Surface{ front, new }) |surface| surface.xwindow = null;
         server.seat = null;
         try fixture.deinit();
+    }
+}
+
+test "new windows open where Classic puts them: cascade, owner, rules and covers" {
+    const Box = c.struct_rediwm_snap;
+    const Rules = struct {
+        fn open(_: ?*anyopaque, app_id: [*c]const u8, _: [*c]const u8, _: bool, out: [*c]c.struct_window_open_rules) callconv(.c) void {
+            if (app_id == null) return;
+            @memcpy(out.*.output[0..4], "DP-2");
+            if (app_id[0] == 'm') {
+                out.*.maximized = 1;
+            } else {
+                out.*.center = true;
+                out.*.width = 300;
+            }
+        }
+    };
+    const host: c.struct_desktop_host = .{ .window_open_rules = Rules.open };
+    const Case = struct {
+        fixture: Fixture = .{},
+
+        fn init(self: *@This(), with: ?*const c.struct_desktop_host) !void {
+            try self.fixture.init();
+            const server = &self.fixture.server;
+            server.desktop_input = with;
+            server.head_count = 2;
+            server.heads[0].box = .{ .width = 800, .height = 600 };
+            server.heads[0].usable = .{ .y = 40, .width = 800, .height = 560 };
+            server.heads[1].index = 1;
+            server.heads[1].box = .{ .x = 800, .width = 640, .height = 480 };
+            @memcpy(server.heads[1].mode.name[0..4], "DP-2");
+        }
+        // First commit, configure, ack, then the first buffer.
+        fn map(self: *@This(), i: usize) !Box {
+            const surface = &self.fixture.surfaces[i];
+            surface.top = surface.base;
+            surface.role = surface.base;
+            test_window_open(surface);
+            const entries: [*]const c.struct_window_configure = @ptrCast(@alignCast(surface.serials.data.?));
+            const asked = entries[0].box;
+            try expect(c.window_take_configure(surface, entries[0].serial));
+            _ = self.fixture.attach(i);
+            c.tree_commit(surface, true);
+            return asked;
+        }
+        fn at(self: *@This(), i: usize, x: i32, y: i32) !void {
+            const node = &self.fixture.surfaces[i].tree.*.node;
+            try std.testing.expectEqual([2]i32{ x, y }, [2]i32{ node.x, node.y });
+        }
+        fn deinit(self: *@This()) !void {
+            for (&self.fixture.surfaces) |*surface| c.wl_array_release(&surface.serials);
+            self.fixture.server.head_count = 0;
+            try self.fixture.deinit();
+        }
+    };
+    {
+        var case: Case = .{};
+        try case.init(&host);
+        const surfaces = &case.fixture.surfaces;
+        try std.testing.expectEqual(Box{}, try case.map(0));
+        try case.at(0, 50, 90);
+        _ = try case.map(3);
+        try case.at(3, 80, 120);
+        // Only a modal dialog is centered on its owner.
+        surfaces[1].top = surfaces[1].base;
+        try expect(c.window_set_owner(&surfaces[1], &surfaces[0]));
+        _ = try case.map(1);
+        try case.at(1, 80, 120);
+        surfaces[2].top = surfaces[2].base;
+        surfaces[2].modal = true;
+        surfaces[0].window.geometry = .{ .width = 108, .height = 58 };
+        try expect(c.window_set_owner(&surfaces[2], &surfaces[0]));
+        _ = try case.map(2);
+        try case.at(2, 100, 115);
+        try case.deinit();
+    }
+    {
+        var case: Case = .{};
+        try case.init(&host);
+        const surfaces = &case.fixture.surfaces;
+        var centered = "center".*;
+        var maximized = "maximized".*;
+        surfaces[0].app_id = &centered;
+        surfaces[3].app_id = &maximized;
+        try std.testing.expectEqual(Box{ .width = 300 }, try case.map(0));
+        // Centered by the size the client took, not the one it was asked for.
+        try case.at(0, 800 + 316, 236);
+        try expect(surfaces[0].restore.width == 0);
+        try std.testing.expectEqual(Box{ .x = 800, .width = 640, .height = 480 }, try case.map(3));
+        try case.at(3, 800, 0);
+        try expect(surfaces[3].maximized);
+        try std.testing.expectEqual(Box{ .x = 880, .y = 80, .width = 640, .height = 480 }, surfaces[3].restore);
+        surfaces[0].app_id = null;
+        surfaces[3].app_id = null;
+        try case.deinit();
+    }
+    {
+        // Without a desktop, plain windows stay at the origin.
+        var case: Case = .{};
+        try case.init(null);
+        _ = try case.map(0);
+        try case.at(0, 0, 0);
+        try case.deinit();
     }
 }

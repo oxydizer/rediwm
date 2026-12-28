@@ -30,8 +30,19 @@ struct panel_box {
 
 struct osd_box { int x, y, width, height; };
 
+enum { NATIVE_POINTER_ID_CAPACITY = 80, NATIVE_OUTPUT_NAME_CAPACITY = 48 };
+
 /* Resolved live Wayland window rules. No client-side pin request. */
 enum desktop_window_rule { DESKTOP_RULE_PINNED = 1, DESKTOP_RULE_FLOAT = 2, DESKTOP_RULE_TILE = 4, DESKTOP_RULE_FOCUS = 8, DESKTOP_RULE_NO_FOCUS = 16 };
+
+/* What the rules say about a window's opening, fixed at its first commit. */
+struct window_open_rules {
+  char output[NATIVE_OUTPUT_NAME_CAPACITY]; /* empty: no rule */
+  bool center, has_x, has_y;
+  int32_t x, y; /* from the output's usable area */
+  uint32_t width, height; /* zero: no rule */
+  int8_t maximized, fullscreen; /* 1 open so, -1 never, 0 as the client asks */
+};
 
 struct desktop_window {
   uint64_t id;
@@ -93,7 +104,6 @@ struct cursor_picture {
 
 // Fixed-size, owned key with room for pointer-v1: and a SHA-256 hex digest.
 // An empty key deliberately inherits the global defaults.
-enum { NATIVE_POINTER_ID_CAPACITY = 80, NATIVE_OUTPUT_NAME_CAPACITY = 48 };
 struct pointer_info {
   char id[NATIVE_POINTER_ID_CAPACITY];
   bool touchpad;
@@ -170,6 +180,7 @@ struct desktop_host {
   bool (*snap_to_edges)(void *context);
   bool (*float_app)(void *context, const char *app_id);
   uint32_t (*window_rules)(void *context, const char *app_id, const char *title, bool dialog);
+  void (*window_open_rules)(void *context, const char *app_id, const char *title, bool dialog, struct window_open_rules *out);
   int (*shortcut)(void *context, uint32_t key);
   /* Genuine depressed Alt/Ctrl, not IME virtual echo or latched modifiers. */
   uint32_t (*switcher_modifiers)(void *context);

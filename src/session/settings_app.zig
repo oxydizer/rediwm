@@ -12,8 +12,8 @@ const actions = @import("../config_runtime/actions.zig");
 pub const Page = @import("../ipc/protocol_settings.zig").Page;
 const gpa = @import("../main.zig").gpa;
 
-pub const app_id = "rediwm-settings";
-pub const welcome_app_id = "rediwm-welcome";
+pub const app_id = @import("settings_ids.zig").settings;
+pub const welcome_app_id = @import("settings_ids.zig").welcome;
 const desktop_id = app_id ++ ".desktop";
 
 pub const View = union(enum) {
