@@ -4,14 +4,15 @@ const std = @import("std");
 const World = @import("../World.zig");
 const Top = @import("../Toplevel.zig");
 const Self = @import("overview.zig");
-const layout = @import("overview_layout.zig");
+const model = @import("desktop_model").overview;
+const Rect = @import("desktop_model").geometry.FRect;
 const ui = @import("ui");
 const gpa = @import("../main.zig").gpa;
 
 pub const Card = struct {
     id: u64,
-    target: layout.Rect = .{},
-    presented: layout.Rect = .{},
+    target: Rect = model.zero,
+    presented: Rect = model.zero,
     /// Hover/wheel magnification of `target` and its top-left offset (layout px).
     magnify: ui.anim.Anim = .{ .from = 1, .to = 1 },
     shift_x: ui.anim.Anim = .{},
@@ -36,15 +37,11 @@ pub fn prepare(self: *Self, world: *World) !void {
         if (!Self.eligible(top) or find(self, top.id) != null or !onStrip(self, top)) continue;
         try self.cards.append(gpa, .{ .id = top.id });
     }
-    // Stable spatial order, including identical overlapping frames. Focusing
-    // a window changes stacking order but must not shuffle the next overview.
     std.mem.sort(Card, self.cards.items, world, struct {
         fn less(w: *World, first: Card, second: Card) bool {
             const left = Self.find(w, first.id).?;
             const right = Self.find(w, second.id).?;
-            if (left.y != right.y) return left.y < right.y;
-            if (left.x != right.x) return left.x < right.x;
-            return left.id < right.id;
+            return model.precedes(.{ .x = left.x, .y = left.y, .id = left.id }, .{ .x = right.x, .y = right.y, .id = right.id });
         }
     }.less);
     if (self.strip != 0) {
@@ -58,12 +55,17 @@ pub fn prepare(self: *Self, world: *World) !void {
         }
         return;
     }
-    const area = self.output.?.usableBox();
-    const bounds: layout.Rect = .{ .x = @floatFromInt(area.x), .y = @floatFromInt(area.y), .width = @floatFromInt(area.width), .height = @floatFromInt(area.height) };
+    const bounds = area(self);
     for (self.cards.items, 0..) |*card, index| {
         const top = Self.find(world, card.id).?;
-        card.target = layout.place(self.cards.items.len, index, bounds, @floatFromInt(top.chrome_width), @floatFromInt(top.chrome_height));
+        card.target = model.place(self.cards.items.len, index, bounds, @floatFromInt(top.chrome_width), @floatFromInt(top.chrome_height));
     }
+}
+
+/// The part of the output the previews may cover.
+pub fn area(self: *const Self) Rect {
+    const box = self.output.?.usableBox();
+    return .{ .x = @floatFromInt(box.x), .y = @floatFromInt(box.y), .width = @floatFromInt(box.width), .height = @floatFromInt(box.height) };
 }
 
 /// A strip overview shows the windows of its workspace, minimized ones aside.
@@ -81,17 +83,15 @@ pub fn apply(self: *Self, top: *Top, x: i32, y: i32, scale: f64, now: i64) bool 
     const normal = world.toLayout(@floatFromInt(x), @floatFromInt(y));
     const zoom = world.camera.zoom();
     const goal = @import("overview_hover.zig").rect(card, now);
-    const displayed_scale = scale * zoom + (goal.width / @as(f64, @floatFromInt(top.chrome_width)) - scale * zoom) * amount;
-    const left = normal.x + (goal.x - normal.x) * amount;
-    const upper = normal.y + (goal.y - normal.y) * amount;
-    const corner = world.toWorld(left, upper);
+    const frame = model.between(.{ .x = normal.x, .y = normal.y, .scale = scale * zoom }, goal, @floatFromInt(top.chrome_width), amount);
+    const corner = world.toWorld(frame.x, frame.y);
     const wx: i32 = @intFromFloat(@round(corner.x));
     const wy: i32 = @intFromFloat(@round(corner.y));
-    _ = @import("../projection.zig").setTreeZoom(&top.frame_tree.node, displayed_scale / zoom);
+    _ = @import("../projection.zig").setTreeZoom(&top.frame_tree.node, frame.scale / zoom);
     top.frame_tree.node.setPosition(wx, wy);
     top.frame_tree.node.setEnabled(true);
     const snapped = world.toLayout(@floatFromInt(wx), @floatFromInt(wy));
-    card.presented = .{ .x = snapped.x, .y = snapped.y, .width = @as(f64, @floatFromInt(top.chrome_width)) * displayed_scale, .height = @as(f64, @floatFromInt(top.chrome_height)) * displayed_scale };
+    card.presented = .{ .x = snapped.x, .y = snapped.y, .width = @as(f64, @floatFromInt(top.chrome_width)) * frame.scale, .height = @as(f64, @floatFromInt(top.chrome_height)) * frame.scale };
     return true;
 }
 

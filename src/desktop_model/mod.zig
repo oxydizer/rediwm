@@ -7,6 +7,7 @@ pub const geometry = @import("geometry.zig");
 pub const initial_placement = @import("initial_placement.zig");
 pub const layout_undo = @import("layout_undo.zig");
 pub const media_keys = @import("media_keys.zig");
+pub const overview = @import("overview.zig");
 pub const paired_presentation = @import("paired_presentation.zig");
 pub const resize = @import("resize.zig");
 pub const saved_layout = @import("saved_layout.zig");
@@ -31,6 +32,7 @@ test {
     _ = initial_placement;
     _ = layout_undo;
     _ = media_keys;
+    _ = overview;
     _ = paired_presentation;
     _ = resize;
     _ = saved_layout;
