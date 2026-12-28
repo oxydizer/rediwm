@@ -4,6 +4,7 @@ const welcome_app_id = @import("session/settings_app.zig").welcome_app_id;
 const wl = @import("wayland").server.wl;
 const Server = @import("Server.zig");
 const Top = @import("Toplevel.zig");
+const membership = @import("tiling_membership.zig");
 const layout = @import("auto_layout.zig");
 const scroll = @import("scroll_layout.zig");
 const scrolling = @import("scroll_tiling.zig");
@@ -138,9 +139,7 @@ fn layoutMember(top: *Top, tile_state: State, active: bool, cover: layout.Cover)
 }
 
 fn floatsBySize(top: *const Top, constraints: @import("resize.zig").SizeConstraints) bool {
-    // A strip has room for fixed-size windows and respects both size limits.
-    if (scrolling.scrolling(top.server, top.workspace_id)) return false;
-    return constraints.min_width > 0 and constraints.min_height > 0 and constraints.min_width == constraints.max_width and constraints.min_height == constraints.max_height;
+    return membership.floatsBySize(scrolling.scrolling(top.server, top.workspace_id), constraints);
 }
 
 pub fn observe(top: *Top) void {
@@ -243,23 +242,11 @@ pub const Manager = struct {
             for (tops.items) |top| {
                 if (top.workspace_id != id) continue;
                 const tile_state = state(top);
-                const active = server.world.workspaces.tiles(id) and !tile_state.excluded and
-                    (if (is_scrolling) !top.minimized else !tile_state.suspended);
-                const cover = if (is_scrolling and active) tile_state.cover else .none;
-                const member = layoutMember(top, tile_state, active, cover);
-                // A launch placeholder hands its order to the window replacing
-                // it while both are mapped: they share one leaf.
-                const existing = for (members.items) |*candidate| {
-                    if (std.meta.eql(candidate.key, member.key)) break candidate;
-                } else null;
-                if (existing) |shared| shared.merge(member) else if (!tile_state.excluded) try members.append(gpa, member);
+                const admission = membership.admit(server.world.workspaces.tiles(id), is_scrolling, tile_state, top.minimized);
+                const member = layoutMember(top, tile_state, admission.active, admission.cover);
+                try membership.include(&members, gpa, member, tile_state.excluded);
             }
-            for (members.items) |*member| {
-                // Conflicting size limits have no valid tile. Keep the window
-                // floating instead of violating the client's max.
-                if (member.cover == .none and ((member.max_width > 0 and member.min_width > member.max_width) or
-                    (member.max_height > 0 and member.min_height > member.max_height))) member.active = false;
-            }
+            membership.finalize(members.items);
             if (is_scrolling) {
                 if (!try scrolling.sync(server, id, members.items)) continue;
             } else try syncTree(server, tree, id, output, tops.items, members.items);
@@ -268,13 +255,14 @@ pub const Manager = struct {
                 const tile_state = state(top);
                 // Used by the sync above, or moot for a window that floats.
                 top.auto_anchor = null;
-                if (is_scrolling and !tile_state.excluded and !top.minimized) {
-                    if (!scrolling.placeWindow(top, animate)) top.clearAutoTile(true);
-                } else if (!tile_state.excluded and !tile_state.suspended) {
-                    if (tree.rectangle(key(top))) |rect| {
+                switch (membership.placement(is_scrolling, tile_state, top.minimized)) {
+                    .strip => if (!scrolling.placeWindow(top, animate)) top.clearAutoTile(true),
+                    .tree => if (tree.rectangle(key(top))) |rect| {
                         top.setAutoTile(.{ .x = rect.x, .y = rect.y, .width = rect.width, .height = rect.height }, animate and @import("workspaces.zig").visible(top), @import("toplevel/paired_resize.zig").splitDirections(top, tree));
-                    } else top.clearAutoTile(true);
-                } else if (tile_state.excluded) top.clearAutoTile(true);
+                    } else top.clearAutoTile(true),
+                    .clear => top.clearAutoTile(true),
+                    .retain => {},
+                }
                 if (top.scroll_cover and !top.minimized and (!is_scrolling or tile_state.excluded)) if (output) |out| {
                     if (top.fullscreen) top.setFullscreenOn(out) else if (top.maximized) top.setMaximizedOn(out);
                 };
@@ -501,8 +489,7 @@ pub fn prepareStripSnap(top: *Top, workspace: u8, tile: @import("snap.zig").Tile
     const strip = &server.world.workspaces.tiler.strips[workspace - 1];
     if (strip.viewport.width <= 0 or strip.viewport.height <= 0) return null;
     const member = layoutMember(top, state(top), true, .none);
-    if ((member.max_width > 0 and member.min_width > member.max_width) or
-        (member.max_height > 0 and member.min_height > member.max_height)) return null;
+    if (membership.conflicting(member)) return null;
 
     const target = scrolling.snapDrop(strip, member.key, tile);
     if (target.join) |join| {
@@ -515,8 +502,7 @@ pub fn prepareStripSnap(top: *Top, workspace: u8, tile: @import("snap.zig").Tile
 /// fallback column. The destination must keep every existing member.
 pub fn prepareNeighborJoin(top: *Top, anchor: scroll.Key, side: scroll.Side) !?PreparedDrop {
     const member = layoutMember(top, state(top), true, .none);
-    if ((member.max_width > 0 and member.min_width > member.max_width) or
-        (member.max_height > 0 and member.min_height > member.max_height)) return null;
+    if (membership.conflicting(member)) return null;
     return prepareStripJoinDrop(top, top.workspace_id, member, .{ .join = .{ .anchor = anchor, .side = side } });
 }
 
