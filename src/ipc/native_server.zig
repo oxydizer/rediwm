@@ -36,6 +36,8 @@ pub const Port = struct {
     test_motion: ?*const fn (*anyopaque, u64, std.mem.Allocator, protocol.Action) anyerror!protocol.Response = null,
     test_capture: ?*const fn (*anyopaque, Caller, protocol.Action) anyerror!void = null,
     test_capture_close: ?*const fn (*anyopaque, u64) void = null,
+    // Synchronous fixture metadata. Never installed on a production port.
+    test_dump: ?*const fn (*anyopaque, protocol.Action) anyerror!protocol.Response = null,
     test_key: ?*const fn (*anyopaque, u64, @FieldType(protocol.Action, "key")) anyerror!protocol.Response = null,
     test_key_close: ?*const fn (*anyopaque, u64) void = null,
     test_click: ?*const fn (*anyopaque, u64, u32) anyerror!protocol.Response = null,
@@ -447,6 +449,7 @@ pub const Client = struct {
                 if (observer.frame_layout != null) {
                     try names.append(arena, "wait_for_frame");
                     if (port.test_capture != null) try names.appendSlice(arena, &.{ "screenshot", "sample_pixels" });
+                    if (port.test_dump != null) try names.append(arena, "dump_buffer");
                 }
             }
         }
@@ -536,6 +539,7 @@ pub const Client = struct {
                 try reasons.append(arena, "geometry: settled floating XDG windows only");
                 if (port.shell_action != null) try reasons.append(arena, "shell: no distinct launcher; launch_app URI parameters and temporary floating-app rule changes unsupported; wallpaper/accent persistence only; an overriding external accent is refused");
                 if (port.test_motion == null) try reasons.append(arena, "synthetic input unavailable outside private qualification");
+                if (port.test_dump != null) try reasons.append(arena, "dump_buffer: fixture metadata for the visible native taskbar, Start menu and power menu; no pixel bytes and no server-side titlebar");
                 return .{ .ok = .{ .describe_ipc = .{
                     .backend = runtime.backend,
                     .renderer = runtime.renderer,
@@ -615,6 +619,11 @@ pub const Client = struct {
                     if (self.sandbox != null or port.observer == null) return error.PermissionDenied;
                     try capture(port.context, .{ .client = self.id, .request = id }, action);
                     return null;
+                },
+                .dump_buffer => {
+                    const dump = port.test_dump orelse return error.Unsupported;
+                    if (self.sandbox != null) return error.PermissionDenied;
+                    return try dump(port.context, action);
                 },
                 .pointer_button => |args| {
                     const button = port.test_button orelse return error.Unsupported;
@@ -805,6 +814,7 @@ test "native read IPC desktop envelopes, access checks and queued lock" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     var server: Server = undefined;
+    server.port.test_dump = null;
     server.port.canvas_available = null;
     server.port.shell_action = null;
     server.port.test_capture = null;
@@ -1199,6 +1209,7 @@ test "native read IPC window waits own envelopes, timeout, revoke and disconnect
     const loop = try wl.EventLoop.create();
     defer loop.destroy();
     var server: Server = undefined;
+    server.port.test_dump = null;
     server.port.canvas_available = null;
     server.port.shell_action = null;
     server.port.test_capture = null;
@@ -1318,6 +1329,7 @@ test "native read IPC frame waits match a new presented ticket and exact output"
     const loop = try wl.EventLoop.create();
     defer loop.destroy();
     var server: Server = undefined;
+    server.port.test_dump = null;
     server.port.canvas_available = null;
     server.port.shell_action = null;
     server.port.test_capture = null;
@@ -1453,9 +1465,23 @@ test "native read IPC motion is absent by default and authorization precedes dis
             self.calls += 1;
             return .{ .ok = .handled };
         }
+        fn dump(_: *anyopaque, action: protocol.Action) !protocol.Response {
+            if (action != .dump_buffer) return error.Unsupported;
+            return .{ .ok = .{ .dump_buffer = .{
+                .target = action.dump_buffer.target,
+                .width = 8,
+                .height = 4,
+                .stride = 32,
+                .format = "argb8888",
+                .scale = 1,
+                .premultiplied = true,
+                .data = null,
+            } } };
+        }
     };
     var fixture: Fixture = .{};
     var server: Server = undefined;
+    server.port.test_dump = null;
     server.port.canvas_available = null;
     server.port.shell_action = null;
     server.port.test_capture = null;
@@ -1501,6 +1527,19 @@ test "native read IPC motion is absent by default and authorization precedes dis
     try t.expect((try client.answer(t.allocator, null, button_request)).?.ok == .handled);
     try t.expect(fixture.calls == 5);
     try t.expectError(error.Unsupported, client.answer(t.allocator, null, .{ .action = .{ .key = .{ .keycode = 1, .pressed = true } } }));
+    const dump_request: protocol.Request = .{ .action = .{ .dump_buffer = .{ .target = "taskbar" } } };
+    try t.expectError(error.Unsupported, client.answer(t.allocator, null, dump_request));
+    server.port.test_dump = Fixture.dump;
+    client.sandbox = .{};
+    try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, dump_request));
+    client.sandbox = null;
+    fixture.locked = true;
+    try t.expectError(error.SessionLocked, client.answer(t.allocator, null, dump_request));
+    fixture.locked = false;
+    const dumped = try client.answer(t.allocator, null, dump_request);
+    try t.expect(dumped.?.ok == .dump_buffer);
+    try t.expect(dumped.?.ok.dump_buffer.data == null);
+    try t.expectEqual(@as(u32, 8), dumped.?.ok.dump_buffer.width);
 }
 
 test "native read IPC private key authority uses caller identity and revokes before destruction" {
@@ -1524,6 +1563,7 @@ test "native read IPC private key authority uses caller identity and revokes bef
     };
     var fixture: Fixture = .{};
     var server: Server = undefined;
+    server.port.test_dump = null;
     server.port.canvas_available = null;
     server.port.shell_action = null;
     server.port.test_capture = null;
@@ -1585,6 +1625,7 @@ test "native read IPC screenshot replies fence the captured epoch and layout" {
     const loop = try wl.EventLoop.create();
     defer loop.destroy();
     var server: Server = undefined;
+    server.port.test_dump = null;
     server.port.canvas_available = null;
     server.port.shell_action = null;
     server.clients = .empty;
@@ -1678,6 +1719,7 @@ test "native read IPC semantic window actions authorize ordinary callers without
     };
     var fixture: Fixture = .{};
     var server: Server = undefined;
+    server.port.test_dump = null;
     server.port.canvas_available = null;
     server.port.shell_action = null;
     server.port.context = &fixture;
@@ -1739,6 +1781,7 @@ test "native read IPC desktop service queries and mutations require the lock and
     };
     var fixture: Fixture = .{};
     var server: Server = undefined;
+    server.port.test_dump = null;
     server.port.canvas_available = null;
     server.port.context = &fixture;
     server.port.locked = Fixture.locked;

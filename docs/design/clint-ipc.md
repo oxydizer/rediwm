@@ -373,9 +373,10 @@ private button lease, and cancels on invalidation. It is not Classic's timed,
 multi-step asynchronous drag.
 
 These are partial contracts, not desktop parity. Client semantic snapshots,
-arbitrary panel controls, sample_pixels, dump_buffer, crop/window/cursor
+arbitrary panel controls, crop/window/cursor
 screenshot variants and production synthetic input remain
-unsupported. The device-free socket proof is
+unsupported. `sample_pixels` and `dump_buffer` are private-fixture routes
+described below, not production commands. The device-free socket proof is
 `REDIWM_TEST_BACKEND=clint REDIWM_TEST_RENDERER=pixman python tests/native_scene/ipc_inspection_parity.py`
 against the actual native desktop binary built with private test options.
 
@@ -507,6 +508,19 @@ bounds. Raw HDR samples and GPU-specific readback are not claimed:
 `gpu_readback` is false and `raw=true` is rejected. No encoder, file write,
 clipboard change, new frame scheduler or new capture permission is introduced.
 A stale or revoked response cannot drain queued pixel bytes.
+
+`dump_buffer` is fixture-only metadata on that same private simulated-KMS
+port (capture and wait options, automation, unlocked session, no sandbox).
+It reports the committed Pixman image of the visible native taskbar, or of
+the shared menu buffer while the Start menu or power menu is the active
+painted menu: width, height, stride, `argb8888`, output scale, premultiplied
+true, and `data: null`. It does not copy pixels. A hidden or uncovered
+panel, a menu that is not the one painted, a missing image, a non-primary
+output, and an unknown output are refused (`NoTaskbar`, `StartMenuNotOpen`,
+`PowerMenuNotOpen`, `BufferNotAttached`, or `NoOutput`). There is no native
+server-side decoration buffer, so `titlebar` is `WindowHasNoServerDecorations`
+for a live window and does not invent chrome. Other targets are
+`UnknownTarget`. The command is absent unless the private port is installed.
 
 `match_window_rules` is the same pure configuration resolver and projection
 as Classic, including hypothetical XDG/Xwayland identities and open-only

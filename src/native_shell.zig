@@ -553,3 +553,69 @@ pub fn performancePaints(server: *const Server, reset: bool) !PerformancePaints 
     }
     return .{ .menu = shell.menu_stats, .taskbar = shell.bar_stats, .taskbar_pixels = shell.bar_pixels };
 }
+
+/// Attached compositor UI raster. Dimensions and stride come from the
+/// committed Pixman image. No pixel bytes are copied.
+pub const UiRaster = struct {
+    width: u32,
+    height: u32,
+    stride: u32,
+    scale: f32,
+};
+
+pub const UiLeaf = enum { taskbar, menu };
+
+fn imageRaster(image: *c.pixman_image_t, scale: u32) !UiRaster {
+    if (c.pixman_image_get_format(image) != c.PIXMAN_a8r8g8b8) return error.Unsupported;
+    const width = c.pixman_image_get_width(image);
+    const height = c.pixman_image_get_height(image);
+    const stride = c.pixman_image_get_stride(image);
+    if (width < 1 or height < 1 or @as(i64, stride) < @as(i64, width) * 4) return error.BufferNotAttached;
+    if (scale == 0 or scale > std.math.maxInt(u16) * c.SCALE_UNIT) return error.Unavailable;
+    return .{
+        .width = @intCast(width),
+        .height = @intCast(height),
+        .stride = @intCast(stride),
+        .scale = @as(f32, @floatFromInt(scale)) / @as(f32, @floatFromInt(c.SCALE_UNIT)),
+    };
+}
+
+/// The leaf must be enabled on the named output. A hidden node keeps its
+/// previous image and is not reported.
+pub fn visibleUiRaster(server: *const Server, leaf: UiLeaf, output: ?[]const u8) !UiRaster {
+    const shell = of(server) orelse return error.Unavailable;
+    if (server.head_count == 0) return error.NoOutput;
+    const head_index: usize = if (output) |name| blk: {
+        for (server.heads[0..server.head_count], 0..) |*head, index| {
+            if (std.mem.eql(u8, name, std.mem.sliceTo(&head.mode.name, 0))) break :blk index;
+        }
+        return error.NoOutput;
+    } else 0;
+    const home: usize = switch (leaf) {
+        .taskbar => 0,
+        .menu => shell.menuHead().index,
+    };
+    if (home >= server.head_count or head_index != home) return error.WrongOutput;
+    const view = switch (leaf) {
+        .taskbar => &shell.panel,
+        .menu => &shell.menu,
+    };
+    const buffer: *c.struct_rediwm_buffer = view.buffer orelse return error.BufferNotAttached;
+    if (!buffer.node.enabled) return error.Hidden;
+    const image = buffer.image orelse return error.BufferNotAttached;
+    return imageRaster(image, server.heads[head_index].mode.scale);
+}
+
+test "native read IPC attached ui raster uses pixman geometry and refuses a non-argb image" {
+    const image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 20, 10, null, 0) orelse return error.OutOfMemory;
+    defer _ = c.pixman_image_unref(image);
+    const raster = try imageRaster(image, 2 * c.SCALE_UNIT);
+    try std.testing.expectEqual(@as(u32, 20), raster.width);
+    try std.testing.expectEqual(@as(u32, 10), raster.height);
+    try std.testing.expect(raster.stride >= 80);
+    try std.testing.expectApproxEqAbs(@as(f32, 2), raster.scale, 0.001);
+    const solid = c.pixman_image_create_bits(c.PIXMAN_x8r8g8b8, 4, 4, null, 0) orelse return error.OutOfMemory;
+    defer _ = c.pixman_image_unref(solid);
+    try std.testing.expectError(error.Unsupported, imageRaster(solid, c.SCALE_UNIT));
+    try std.testing.expectError(error.Unavailable, imageRaster(image, 0));
+}
