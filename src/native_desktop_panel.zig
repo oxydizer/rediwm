@@ -75,6 +75,7 @@ pub fn panelVisibility(context: ?*anyopaque, visible: bool) callconv(.c) void {
     const changed = bar.visible != visible;
     bar.visible = visible;
     if (!visible) {
+        bar.chip_preview.cancel();
         if (!bar.picker.open and !(bar.window_menu.xdg and bar.window_menu.open and bar.window_menu.valid(self.server))) bar.dismiss();
         bar.notices.box = .{};
         bar.notices.pointer = null;

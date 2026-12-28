@@ -53,6 +53,7 @@ fn targetInside(self: *const Bar, x: f64, y: f64) u64 {
 
 pub fn motion(self: *Bar, server: *anyopaque, x: f64, y: f64, inside: bool, changed: *bool) bool {
     const hit = menuMotion(self, server, x, y, inside, changed);
+    if (!inside) self.chip_preview.pressed = 0;
     const free = inside and self.activeMenu() == .none;
     const over = free and !hit and self.chip_preview.contains(x, y);
     const chip = if (free and hit) for (self.chips.items) |item| {
@@ -91,7 +92,7 @@ fn menuMotion(self: *Bar, server: *anyopaque, x: f64, y: f64, inside: bool, chan
 }
 
 pub fn button(self: *Bar, server: *anyopaque, code: u32, pressed: bool, app: *@import("../desktop/app.zig").App) u64 {
-    if (self.chip_preview.button(server, code == 0x110, pressed)) {
+    if (self.chip_preview.button(self, server, code == 0x110, pressed)) {
         self.pressed = 0;
         return 0;
     }

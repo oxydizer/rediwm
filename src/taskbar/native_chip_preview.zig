@@ -36,7 +36,8 @@ shown: u64 = 0,
 leave_at: i64 = 0,
 source: [2]c_int = .{ 0, 0 },
 box: Box = .{},
-/// A press on the preview, focused when it ends.
+/// The window of a held press on the preview, focused when it ends. The seat
+/// drops the release when it loses the input, so this never outlives `cancel`.
 pressed: u64 = 0,
 painted: ?Painted = null,
 
@@ -114,6 +115,12 @@ pub fn close(self: *Preview) void {
     self.hide();
 }
 
+/// Also forgets a held press: the input or the screen went to something else.
+pub fn cancel(self: *Preview) void {
+    self.pressed = 0;
+    self.close();
+}
+
 fn hide(self: *Preview) void {
     self.shown = 0;
     self.over = false;
@@ -124,7 +131,8 @@ fn hide(self: *Preview) void {
 /// After the taskbar's own step. True when the panel has to be painted,
 /// moved or hidden.
 pub fn step(self: *Preview, bar: *const Bar, server: *anyopaque, now: i64, delay: *c_int) bool {
-    if (!self.usable(bar)) self.close();
+    if (!self.usable(bar)) self.cancel();
+    if (self.pressed != 0 and sourceOf(server, self.pressed) == null) self.pressed = 0;
     if (self.policy.expire(now)) |due| {
         if (self.hovered == due.window_id and bar.pressed == 0) self.show(bar, server, due.window_id);
     }
@@ -182,8 +190,9 @@ pub fn card(self: *const Preview, bar: *const Bar, server: *anyopaque) ?Card {
 
 /// True when the button was the preview's. Any press on the taskbar ends a
 /// preview; one on the preview focuses its window, which never minimizes it.
-pub fn button(self: *Preview, server: *anyopaque, primary: bool, down: bool) bool {
+pub fn button(self: *Preview, bar: *const Bar, server: *anyopaque, primary: bool, down: bool) bool {
     if (down) {
+        self.pressed = 0;
         if (!self.over or self.shown == 0) {
             self.close();
             return false;
@@ -198,7 +207,7 @@ pub fn button(self: *Preview, server: *anyopaque, primary: bool, down: bool) boo
     if (primary) {
         const id = self.pressed;
         self.pressed = 0;
-        _ = native.desktop_chip_preview_activate(server, id);
+        if (self.usable(bar)) _ = native.desktop_chip_preview_activate(server, id);
     }
     return true;
 }
@@ -270,7 +279,7 @@ test "native chip preview waits, follows its chip, survives the way over and foc
     try t.expect(preview.card(&bar, &server).?.stale);
     buffers[0].dst_width = 1600;
     // A click on the chip ends it, and resting there does not bring it back.
-    try t.expect(!preview.button(&server, true, true));
+    try t.expect(!preview.button(&bar, &server, true, true));
     delay = 0;
     try t.expect(preview.step(&bar, &server, 9400, &delay));
     try t.expect(!preview.motion(&bar, &server, 1, false, 9900));
@@ -279,9 +288,9 @@ test "native chip preview waits, follows its chip, survives the way over and foc
     // The next click there is the taskbar's, press and release.
     preview.shown = 2;
     preview.over = true;
-    try t.expect(preview.button(&server, true, true) and preview.shown == 0 and windows[1].minimized);
-    try t.expect(preview.button(&server, true, false) and !windows[1].minimized and seat.selected == &windows[1]);
-    try t.expect(!preview.button(&server, true, true) and !preview.button(&server, true, false));
+    try t.expect(preview.button(&bar, &server, true, true) and preview.shown == 0 and windows[1].minimized);
+    try t.expect(preview.button(&bar, &server, true, false) and !windows[1].minimized and seat.selected == &windows[1]);
+    try t.expect(!preview.button(&bar, &server, true, true) and !preview.button(&bar, &server, true, false));
     // Whoever takes the input or the screen also takes the preview.
     const Refusal = enum { menu, hidden, off, protected, popup };
     for (std.enums.values(Refusal), 0..) |refusal, i| {
@@ -306,4 +315,44 @@ test "native chip preview waits, follows its chip, survives the way over and foc
         server.capture_suspended = false;
         seat.switcher.count = 0;
     }
+
+    // A press on the preview ends with whatever takes the input from it. The
+    // seat then drops the real release, so the next click must be only itself.
+    const Lost = enum { release, touch, hidden, menu, protected, closed, chord };
+    var failed = false;
+    for (std.enums.values(Lost)) |lost| {
+        for (&windows) |*window| window.minimized = true;
+        preview.shown = 1;
+        preview.over = true;
+        var app: @import("../desktop/app.zig").App = undefined;
+        var changed = false;
+        try t.expectEqual(0, bar.button(&server, 0x110, true, &app));
+        const id = windows[0].map_id;
+        switch (lost) {
+            .release => {},
+            .touch => _ = bar.motion(&server, 0, 0, false, &changed),
+            .hidden => bar.visible = false,
+            .menu => bar.window_menu.open = true,
+            .protected => server.capture_suspended = true,
+            .closed => windows[0].map_id = 0,
+            .chord => _ = bar.button(&server, 0x111, true, &app),
+        }
+        if (lost != .release) _ = preview.step(&bar, &server, 90_000, &delay);
+        bar.visible = true;
+        bar.window_menu.open = false;
+        server.capture_suspended = false;
+        windows[0].map_id = id;
+        var clicked: u64 = 0;
+        if (lost == .release) {
+            _ = bar.motion(&server, 940, 1050, true, &changed);
+            _ = bar.button(&server, 0x110, true, &app);
+            clicked = 2;
+        }
+        const got = bar.button(&server, 0x110, false, &app);
+        if (got != clicked or !windows[0].minimized) {
+            std.debug.print("{t}: clicked {d}, got {d}, old window minimized: {}\n", .{ lost, clicked, got, windows[0].minimized });
+            failed = true;
+        }
+    }
+    try t.expect(!failed);
 }
