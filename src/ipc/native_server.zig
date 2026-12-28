@@ -27,6 +27,8 @@ pub const Port = struct {
     observer: ?Observer = null,
     desktop_events: bool = false,
     // Normal semantic window commands, distinct from simulated input.
+    service_query: ?*const fn (*anyopaque, std.mem.Allocator, protocol.Request) anyerror!protocol.Response = null,
+    service_action: ?*const fn (*anyopaque, std.mem.Allocator, protocol.Action) anyerror!protocol.Response = null,
     window_action: ?*const fn (*anyopaque, std.mem.Allocator, protocol.Action) anyerror!protocol.Response = null,
     shell_action: ?*const fn (*anyopaque, Caller, protocol.Action) anyerror!?void = null,
     // Dedicated simulated-input host, never enabled in a regular binary.
@@ -395,6 +397,10 @@ pub const Client = struct {
         try names.appendSlice(arena, &.{ "version", "capabilities", "describe_ipc", "get_runtime_info", "get_camera", "get_keyboard_layouts", "get_input_sources", "windows", "focused_window", "outputs", "workspaces", "get_state", "get_shell_state", "hit_test", "get_scene_tree", "get_layer_surfaces", "get_input_state", "get_widget_tree", "list_panels", "get_window_debug", "get_settings_state", "settings_action", "spawn" });
         if (port.desktop_events) try names.append(arena, "event_stream");
         if (port.shell_action != null) try names.appendSlice(arena, &.{ "reload_config", "get_config_status", "open_start_menu", "open_control_center", "open_power_menu", "open_appearance", "close_panel", "launch_app", "set_floating_apps" });
+        if (port.service_query != null)
+            try names.appendSlice(arena, &.{ "get_notifications", "get_theme", "theme.list", "get_touchscreens" });
+        if (port.service_action != null)
+            try names.appendSlice(arena, &.{ "get_audio_state", "set_master_volume", "toggle_mute", "set_app_volume", "set_app_mute", "dismiss_notification", "invoke_notification_action", "set_dnd", "clear_notifications" });
         if (port.window_action != null) {
             try names.appendSlice(arena, &.{ "focus_window", "close_window", "maximize_window", "minimize_window", "restore_window", "fullscreen_window", "switch_workspace", "move_to_workspace", "move_window_to", "set_desktop_mode", "set_workspace_layout", "set_window_gap", "tiling_action", "set_window_size", "set_always_on_top", "switch_layout", "switch_input_source", "set_output_config" });
         }
@@ -520,6 +526,13 @@ pub const Client = struct {
                 if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) return error.PermissionDenied;
                 return try port.query(port.context, arena, request);
             },
+            .get_notifications, .get_theme, .theme_list, .get_touchscreens => {
+                if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) return error.PermissionDenied;
+                const service = port.service_query orelse return error.Unsupported;
+                const response = try service(port.context, arena, request);
+                self.snapshot = true;
+                return response;
+            },
             .get_settings_state => return .{ .ok = .{ .settings_state = try port.state(port.context, arena) } },
             .event_stream => return self.subscribeDesktop(arena, id, .{}),
             .event_stream_filtered => |filter| return self.subscribeDesktop(arena, id, filter),
@@ -529,6 +542,13 @@ pub const Client = struct {
                     if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) return error.PermissionDenied;
                     if (try perform(port.context, .{ .client = self.id, .request = id }, action)) |_| return .{ .ok = .handled };
                     return null;
+                },
+                .get_audio_state, .set_master_volume, .toggle_mute, .set_app_volume, .set_app_mute, .dismiss_notification, .invoke_notification_action, .set_dnd, .clear_notifications => {
+                    if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) return error.PermissionDenied;
+                    const service = port.service_action orelse return error.Unsupported;
+                    const response = try service(port.context, arena, action);
+                    if (action == .get_audio_state) self.snapshot = true;
+                    return response;
                 },
                 .wait_for => |params| return Wait.begin(self, id, params),
                 .wait_for_frame => |params| return Wait.beginFrame(self, id, params),
@@ -1614,4 +1634,62 @@ test "native read IPC semantic window actions authorize ordinary callers without
 
 test {
     _ = streams;
+}
+
+test "native read IPC desktop service queries and mutations require the lock and sandbox gates" {
+    const t = std.testing;
+    const Fixture = struct {
+        count: usize = 0,
+        lock: bool = false,
+        grant: bool = false,
+        fn from(context: *anyopaque) *@This() {
+            return @ptrCast(@alignCast(context));
+        }
+        fn locked(context: *anyopaque) bool {
+            return from(context).lock;
+        }
+        fn allowed(context: *anyopaque, _: socket.SandboxCaller) bool {
+            return from(context).grant;
+        }
+        fn query(context: *anyopaque, _: std.mem.Allocator, _: protocol.Request) !protocol.Response {
+            from(context).count += 1;
+            return .{ .ok = .handled };
+        }
+        fn action(context: *anyopaque, _: std.mem.Allocator, _: protocol.Action) !protocol.Response {
+            from(context).count += 1;
+            return .{ .ok = .handled };
+        }
+    };
+    var fixture: Fixture = .{};
+    var server: Server = undefined;
+    server.port.context = &fixture;
+    server.port.locked = Fixture.locked;
+    server.port.allowed = Fixture.allowed;
+    server.port.service_query = Fixture.query;
+    server.port.service_action = Fixture.action;
+    var client: Client = .{ .id = 1, .server = &server, .source = undefined, .fd = -1, .sandbox = null };
+    const requests = [_]protocol.Request{
+        .get_notifications,                                                 .get_theme,                                                  .theme_list,                                                                          .get_touchscreens,
+        .{ .action = .get_audio_state },                                    .{ .action = .{ .set_master_volume = .{ .volume = 0.3 } } }, .{ .action = .toggle_mute },                                                          .{ .action = .{ .set_app_volume = .{ .index = 1, .volume = 0.3 } } },
+        .{ .action = .{ .set_app_mute = .{ .index = 1, .muted = true } } }, .{ .action = .{ .dismiss_notification = .{ .id = 1 } } },    .{ .action = .{ .invoke_notification_action = .{ .id = 1, .action_key = "open" } } }, .{ .action = .{ .set_dnd = .{ .enabled = true } } },
+        .{ .action = .clear_notifications },
+    };
+    for (requests, 0..) |request, i| {
+        client.snapshot = false;
+        fixture.lock = true;
+        try t.expectError(error.SessionLocked, client.answer(t.allocator, null, request));
+        fixture.lock = false;
+        client.sandbox = .{};
+        try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, request));
+        fixture.grant = true;
+        try t.expect((try client.answer(t.allocator, null, request)).?.ok == .handled);
+        try t.expectEqual(i < 5, client.snapshot);
+        fixture.grant = false;
+        client.sandbox = null;
+        try t.expect((try client.answer(t.allocator, null, request)).?.ok == .handled);
+    }
+    try t.expectEqual(requests.len * 2, fixture.count);
+    server.port.service_query = null;
+    server.port.service_action = null;
+    for (requests) |request| try t.expectError(error.Unsupported, client.answer(t.allocator, null, request));
 }

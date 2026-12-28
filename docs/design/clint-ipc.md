@@ -375,3 +375,35 @@ screenshot variants, performance stats and production synthetic input remain
 unsupported. The device-free socket proof is
 `REDIWM_TEST_BACKEND=clint REDIWM_TEST_RENDERER=pixman python tests/native_scene/ipc_inspection_parity.py`
 against the actual native desktop binary built with private test options.
+
+### Desktop services
+
+The session IPC socket now reads the real native asynchronous audio manager,
+and controls master volume/mute and playback stream volume/mute using its
+existing operations. Replies acknowledge submission; the audio state and
+sound-server readback report the actual subsequent state. A disconnected
+manager, missing default device (for master mutations), invalid volume, or
+missing playback stream refuses the request. The native notification manager
+supplies its owned history and single preview, rather than a fabricated list
+of Classic toasts. Dismissal and action invocation validate live records
+and action keys; DND and clear follow the native history/presentation
+policy. External notification daemons are not controlled by these routes.
+Both service families remain partial parity: no Classic notification event
+subscription, no full Classic toast presentation fields, and no new audio
+server connection policy.
+
+Theme discovery enumerates the actual live widget palette and the standard
+theme-pack catalog. Touchscreen discovery uses the same device enumeration,
+persistent IDs and output mapping as native Settings; devices absent from
+that backend are not fabricated. These service reads and mutations are
+session-lock and IPC sandbox-grant gated; queued read snapshots also retain
+the transport's existing authorization fence. Wallpaper application,
+persistent appearance edits, touchscreen mapping changes, system service
+controls, sounds and night-light are not implied by these command routes.
+
+The device-free service IPC smoke test runs the actual native compositor
+with the existing simulated KMS seat, private PipeWire/Pulse server and
+private D-Bus notification bus. It verifies master and stream volume/mute
+via server readback, notification action emission, history closure, DND
+and clearing, and the real theme/touchscreen query wire formats. It does
+not touch physical audio, input devices or the login's notification bus.

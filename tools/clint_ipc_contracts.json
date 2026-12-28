@@ -67,7 +67,20 @@
     "click_widget": "fixture_only",
     "hover_widget": "fixture_only",
     "scroll": "fixture_only",
-    "drag": "fixture_only"
+    "drag": "fixture_only",
+    "get_audio_state": "partial",
+    "set_master_volume": "partial",
+    "toggle_mute": "partial",
+    "set_app_volume": "partial",
+    "set_app_mute": "partial",
+    "get_notifications": "partial",
+    "dismiss_notification": "partial",
+    "invoke_notification_action": "partial",
+    "set_dnd": "partial",
+    "clear_notifications": "partial",
+    "get_touchscreens": "partial",
+    "get_theme": "present",
+    "theme.list": "present"
   },
   "wait_predicates": [
     "window_mapped",

@@ -62,6 +62,8 @@ pub fn start(self: *Host) !void {
         .locked = locked,
         .allowed = allowed,
         .query = @import("native_ipc.zig").query,
+        .service_query = @import("native_ipc_services.zig").query,
+        .service_action = @import("native_ipc_services.zig").action,
         .window_action = @import("native_ipc.zig").windowAction,
         .shell_action = @import("native_ipc_shell.zig").action,
         .state = state,
@@ -257,7 +259,7 @@ fn idOf(device: *const native.struct_desktop_input_device) ?[]const u8 {
     return if (id.len == 0) null else id;
 }
 
-fn devices(self: *Host, a: A, result: *settings.State) !void {
+pub fn devices(self: *Host, a: A, result: *settings.State) !void {
     if (comptime !kms) return;
     var buffer: [max_devices]native.struct_desktop_input_device = undefined;
     const live = liveDevices(self, &buffer);
