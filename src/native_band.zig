@@ -62,16 +62,18 @@ fn style(s: *Surface) ?Style {
     const host = s.server.*.desktop_input orelse return null;
     const prefs = if (root.Host.from(host.*.context orelse return null).preferences) |*prefs| prefs else return null;
     const cfg = &prefs.compositor;
-    if (!cfg.workspace_window_chrome and s.server.*.automatic_layout) return null;
+    const policy_model = @import("config").window_rules;
+    if (!policy_model.workspaceChromeEnabled(cfg.workspace_window_chrome, s.server.*.automatic_layout)) return null;
     const id: []const u8 = if (s.app_id == null) "" else std.mem.span(s.app_id);
     const rules = @import("config").window_rules.resolve(prefs.window_rules, .{
         .app_id = id,
         .title = if (s.title == null) "" else std.mem.span(s.title),
         .dialog = s.owner != null,
     });
-    if (rules.decorations) |mode| {
-        if (mode == .client) return null;
-    } else if (cfg.other_app_chrome == .never and !std.mem.startsWith(u8, id, "rediwm-")) return null;
+    const policy = policy_model.decorationPolicy(rules.decorations, cfg.other_app_chrome, std.mem.startsWith(u8, id, "rediwm-"));
+    // Keep the existing client-header rim until XDG decoration negotiation
+    // and the complete shared server-owned chrome presenter are available.
+    if (policy == .client) return null;
     const theme = &@import("ui").theme.global;
     // Classic paints the three translucent rings over its window chrome
     // fill, not directly over the wallpaper. Keep the configured alpha:
