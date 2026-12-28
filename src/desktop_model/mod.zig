@@ -17,6 +17,7 @@ pub const switcher_keys = @import("switcher_keys.zig");
 pub const tab_group = @import("tab_group.zig");
 pub const tab_landing = @import("tab_landing.zig");
 pub const tile_drag = @import("tile_drag.zig");
+pub const window_grid = @import("window_grid.zig");
 pub const workspace_cycle = @import("workspace_cycle.zig");
 pub const workspace_selection = @import("workspace_selection.zig");
 pub const workspace_transfer = @import("workspace_transfer.zig");
@@ -42,6 +43,7 @@ test {
     _ = tab_group;
     _ = tab_landing;
     _ = tile_drag;
+    _ = window_grid;
     _ = workspace_cycle;
     _ = workspace_selection;
     _ = workspace_transfer;
