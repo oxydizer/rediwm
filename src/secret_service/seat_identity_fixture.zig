@@ -23,7 +23,13 @@ pub const Device = struct {
 
 // The real Clint physical-device filter reads these from libinput/udev.
 // No path or device name is sufficient to authenticate a keyboard.
-const Udev = struct {
+pub const Udev = struct {
+    pub fn libinput_device_get_seat(device: *const Device) ?*const Seat {
+        return device.seat;
+    }
+    pub fn libinput_seat_get_physical_name(seat: *const Seat) ?[*:0]const u8 {
+        return if (std.mem.eql(u8, seat.name, seat_name)) seat_name else null;
+    }
     pub fn libinput_device_get_udev_device(device: *const Device) ?*const Device {
         return device;
     }

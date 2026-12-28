@@ -17,6 +17,13 @@ const Synthetic = @import("input/virtual.zig").SyntheticKeyboard;
 var negative_device: ?*wlr.InputDevice = null;
 var negative_owner: ?*Owner = null;
 var refused_edges: usize = 0;
+var refused_modifiers: usize = 0;
+
+pub fn observeModifiers(device: *wlr.InputDevice) bool {
+    if (negative_device != device) return false;
+    refused_modifiers += 1;
+    return true;
+}
 
 pub const Cause = enum { lock, deactivate, focus };
 var observed: ?Cause = null;
@@ -125,6 +132,10 @@ pub fn rejectFixtureKeyboard(device: *wlr.InputDevice) bool {
 fn rejectPair(keyboard: *Synthetic, owner: *Owner) !void {
     const before_count = owner.modal.password.len;
     const before_edges = refused_edges;
+    const before_modifiers = refused_modifiers;
+    keyboard.sendShiftModifier(true);
+    keyboard.sendShiftModifier(false);
+    try check(@src(), refused_modifiers == before_modifiers + 2);
     keyboard.sendKey(1, 45, .pressed);
     keyboard.sendKey(2, 45, .released);
     try check(@src(), refused_edges == before_edges + 2 and owner.modal.password.len == before_count);
@@ -482,6 +493,14 @@ pub fn run(server: *Server) !void {
     }));
     // Drop the borrowed pointer before owner deinit on every exit.
     defer server.prompt_capture.lose(.end);
+    var roster = server.input.keyboards.iterator(.forward);
+    var checked = false;
+    while (roster.next()) |entry| {
+        if (entry.device != &keyboard.wlr_kbd.base) continue;
+        try check(@src(), !entry.promptCandidate(&owner, "seat0"));
+        checked = true;
+    }
+    try check(@src(), checked);
     const field = try server.overlay_tree.createSceneTree();
     var initial = server.outputs.iterator(.forward);
     for (&heads) |*h| {
@@ -579,7 +598,8 @@ pub fn run(server: *Server) !void {
     negative_owner = null;
     negative_device = null;
     try check(@src(), bound_device == null and unrelated_device == null and !failed);
-    try check(@src(), refused_edges == 6 and server.prompt_capture.blocked);
+    try check(@src(), refused_edges == 6 and refused_modifiers == 6 and server.prompt_capture.blocked);
+    std.debug.print("CLASSIC_ISOLATION_OK keys=6 modifiers=6 synthetic_candidate=false\n", .{});
     if (cause) |expected| std.debug.print("CLASSIC_LIFECYCLE_OK cause={s} revoked=true replay=0 drained=true\n", .{@tagName(expected)});
     if (seat_loss) std.debug.print("CLASSIC_DEVICE_LOSS_OK unrelated=1 revoked=1 replay=0 drained=true\n", .{});
     std.debug.print("CLASSIC_SEAT_OK empty=2 synthetic_rejected=6 revoked=true drained=true\n", .{});

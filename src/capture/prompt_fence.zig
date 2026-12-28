@@ -1,5 +1,6 @@
 //! Classic compositor thread only. No request, client or timer may open
 //! this fence. A future trusted modal owner must prove retirement first.
+const std = @import("std");
 const worker = @import("../screenshot/worker.zig");
 const Fence = @This();
 
@@ -17,6 +18,25 @@ pub const Watch = struct {
     cancel: *const fn (*anyopaque, Cause) void,
     device: ?*const anyopaque = null,
 };
+
+pub fn idle(keyboard: anytype) bool {
+    for (keyboard.client_pressed) |down| if (down) return false;
+    for (keyboard.grab_pressed) |serial| if (serial != 0) return false;
+    return keyboard.device.toKeyboard().num_keycodes == 0 and keyboard.repeat_code == null and
+        keyboard.shell_repeat == null and keyboard.switcher_code == null and keyboard.compose_target == null;
+}
+
+// Metadata veto only. The caller must supply the checked login seat. Neither
+// physical topology nor this one-shot cancellation watch grants input.
+pub fn candidate(self: *const Fence, comptime C: type, context: *anyopaque, device: *const anyopaque, handle: anytype, session_seat: []const u8, login_seat: []const u8) bool {
+    const target = self.owner orelse return false;
+    if (!self.blocked or self.loss != null or target.context != context or target.device != device or
+        session_seat.len == 0 or !std.mem.eql(u8, session_seat, login_seat)) return false;
+    const seat = C.libinput_device_get_seat(handle) orelse return false;
+    const name = C.libinput_seat_get_physical_name(seat) orelse return false;
+    return std.mem.eql(u8, std.mem.span(name), login_seat) and
+        @import("../input/strict_dwt.zig").physical(C, handle, "ID_INPUT_KEYBOARD");
+}
 
 pub fn watch(self: *Fence, target: Watch) bool {
     if (!self.blocked or self.owner != null or self.loss != null) return false;

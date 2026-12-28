@@ -67,3 +67,63 @@ test "classic prompt synchronous host loss wipes both locked fields and keeps ca
         try t.expectError(error.AuthenticationActive, fence.admitScreenshot());
     }
 }
+
+test "classic prompt device evidence requires current owner, seat and live registration" {
+    const fixture = @import("secret_service/seat_identity_fixture.zig");
+    var fence: Fence = .{};
+    var modal = try Modal.init();
+    defer modal.deinit();
+    var host: Host = .{ .fence = &fence, .modal = &modal };
+    const seat: fixture.Seat = .{ .id = 1 };
+    var device: fixture.Device = .{ .seat = &seat };
+    var other: fixture.Device = .{ .seat = &seat };
+    const C = fixture.Udev;
+    try t.expect(fence.close());
+    try t.expect(!fence.candidate(C, &host, &device, &device, "seat0", "seat0"));
+    try t.expect(fence.watch(.{ .context = &host, .cancel = Host.cancel, .device = &device }));
+    try t.expect(fence.candidate(C, &host, &device, &device, "seat0", "seat0"));
+    try t.expect(!fence.candidate(C, &other, &device, &device, "seat0", "seat0"));
+    try t.expect(!fence.candidate(C, &host, &other, &other, "seat0", "seat0"));
+    try t.expect(!fence.candidate(C, &host, &device, &device, "seat0", "seat1"));
+    try t.expect(!fence.candidate(C, &host, &device, &device, "seat1", "seat1"));
+    device.keyboard = false;
+    try t.expect(!fence.candidate(C, &host, &device, &device, "seat0", "seat0"));
+    device.keyboard = true;
+    device.path = "/sys/devices/virtual/input/event0";
+    try t.expect(!fence.candidate(C, &host, &device, &device, "seat0", "seat0"));
+    device = other;
+    fence.removed(&device);
+    try t.expect(!fence.candidate(C, &host, &device, &device, "seat0", "seat0"));
+    try t.expect(fence.blocked and host.count == 1);
+}
+
+test "classic prompt refuses an in-flight key, grab or repeat" {
+    const Device = struct {
+        num_keycodes: usize = 0,
+        pub fn toKeyboard(self: *@This()) *@This() {
+            return self;
+        }
+    };
+    var device: Device = .{};
+    var keyboard = struct {
+        device: *Device,
+        client_pressed: [2]bool = @splat(false),
+        grab_pressed: [2]u64 = @splat(0),
+        repeat_code: ?u32 = null,
+        shell_repeat: ?u32 = null,
+        switcher_code: ?u32 = null,
+        compose_target: ?u32 = null,
+    }{ .device = &device };
+    try t.expect(Fence.idle(&keyboard));
+    device.num_keycodes = 1;
+    try t.expect(!Fence.idle(&keyboard));
+    device.num_keycodes = 0;
+    keyboard.client_pressed[1] = true;
+    try t.expect(!Fence.idle(&keyboard));
+    keyboard.client_pressed[1] = false;
+    keyboard.grab_pressed[0] = 1;
+    try t.expect(!Fence.idle(&keyboard));
+    keyboard.grab_pressed[0] = 0;
+    keyboard.repeat_code = 42;
+    try t.expect(!Fence.idle(&keyboard));
+}

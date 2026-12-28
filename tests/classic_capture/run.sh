@@ -23,6 +23,7 @@ for reason in lock deactivate focus; do
         timeout --kill-after=5s 60s "$fixture_bin" 2>&1 | tee "$scratch/log"
     grep -Fx 'CLASSIC_FENCE_OK blocked=true heads=2 rejected=2' "$scratch/log"
     grep -Fx 'CLASSIC_MASK_OK shown=2 clean=2 released=2' "$scratch/log"
+    grep -Fx 'CLASSIC_ISOLATION_OK keys=6 modifiers=6 synthetic_candidate=false' "$scratch/log"
     grep -Fx 'CLASSIC_SEAT_OK empty=2 synthetic_rejected=6 revoked=true drained=true' "$scratch/log"
     grep -Fx "CLASSIC_LIFECYCLE_OK cause=$reason revoked=true replay=0 drained=true" "$scratch/log"
 done

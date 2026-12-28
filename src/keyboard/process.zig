@@ -13,6 +13,7 @@ const shell_text_input = @import("../input/shell_text_input.zig");
 const ShellTarget = Keyboard.ShellTarget;
 
 pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state: wl.Keyboard.KeyState) void {
+    if (keyboard.server.prompt_capture.blocked) return;
     const server = keyboard.server;
     const pending_start = server.input.start_key;
     server.input.start_key = null;
@@ -704,6 +705,7 @@ pub fn capsActive(keyboard: *wlr.Keyboard) bool {
 }
 
 pub fn repeatHardware(keyboard: *Keyboard) c_int {
+    if (keyboard.server.prompt_capture.blocked) return 0;
     const code = keyboard.repeat_code orelse return 0;
     if (keyboard.server.locker != null and keyboard.server.virtual_input != null and keyboard.device == &keyboard.server.virtual_input.?.keyboard.wlr_kbd.base) {
         keyboard.stopRepeat();
@@ -729,6 +731,7 @@ pub fn stopSwitcherRepeat(keyboard: *Keyboard) void {
 }
 
 pub fn repeatSwitcher(keyboard: *Keyboard) c_int {
+    if (keyboard.server.prompt_capture.blocked) return 0;
     const code = keyboard.switcher_code orelse return 0;
     const device_keyboard = keyboard.device.toKeyboard();
     const mods = device_keyboard.getModifiers();

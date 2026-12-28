@@ -37,10 +37,14 @@ for function, hook in [("onWorkerComplete", "raw"), ("publishResult", "published
     line = f"fn {function}(res: worker.Result) void {{"
     replace("screenshot/capture.zig", line, line + f'\n    @import("../classic_fixture.zig").{hook}(res);')
 
-# Exercise the actual callback, restricted to our tagged synthetic device.
-line = "    keyboard.processKey(event.time_msec, event.keycode, event.state);"
-replace("Keyboard.zig", line,
-        '    if (keyboard.synthetic and @import("classic_fixture.zig").rejectFixtureKeyboard(keyboard.device)) return;\n' + line)
+# Exercise the actual deny paths. Only add observations inside the return.
+line = "    if (keyboard.server.prompt_capture.blocked) return;"
+for path, observer in [("keyboard/process.zig", "../classic_fixture.zig"), ("Keyboard.zig", "classic_fixture.zig")]:
+    method = "rejectFixtureKeyboard" if path.startswith("keyboard/") else "observeModifiers"
+    replace(path, line,
+            '    if (keyboard.server.prompt_capture.blocked) {\n'
+            f'        if (keyboard.synthetic) _ = @import("{observer}").{method}(keyboard.device);\n'
+            '        return;\n    }')
 
 # Observe destruction only after the real cancellation path.
 line = "    keyboard.server.prompt_capture.removed(keyboard.device);"
