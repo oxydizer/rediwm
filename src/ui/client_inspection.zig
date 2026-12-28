@@ -137,6 +137,51 @@ pub const Snapshot = struct {
     menu: ?MenuState = null,
     dialog: ?DialogState = null,
     chooser: ?ChooserState = null,
+
+    /// App-kit clients describe their controls in content coordinates.
+    /// Account for the host's optional titlebar exactly once.
+    pub fn window(app: anytype, titlebar: i32) Snapshot {
+        const empty = std.mem.zeroes(Rect);
+        return .{
+            .width = app.w,
+            .height = app.h + titlebar,
+            .scale = app.scale,
+            .folder = "",
+            .list_view = false,
+            .location_field = empty,
+            .toolbar = &.{},
+            .breadcrumbs = &.{},
+            .sidebar_rows = &.{},
+            .viewport = empty,
+            .entries = &.{},
+            .entries_offset = 0,
+            .entries_total = 0,
+        };
+    }
+
+    /// A flat form of named buttons and fields. Borrow names from the live
+    /// tree, clip to the visible window and never publish field contents.
+    pub fn widgets(app: anytype, allocator: std.mem.Allocator, titlebar: i32, nodes: []const @import("layout.zig").Widget) !Snapshot {
+        var result = window(app, titlebar);
+        if (app.suspended or app.closed) return result;
+        var controls: std.ArrayList(Control) = .empty;
+        const width: f32 = @floatFromInt(app.w);
+        const height: f32 = @floatFromInt(app.h);
+        for (nodes) |*node| {
+            const x = @max(0, node.computed_x);
+            const y = @max(0, node.computed_y);
+            const w = @min(width, node.computed_x + node.computed_width) - x;
+            const h = @min(height, node.computed_y + node.computed_height) - y;
+            if (w <= 0 or h <= 0) continue;
+            try controls.append(allocator, .{
+                .id = node.name orelse continue,
+                .enabled = @import("input.zig").isTabFocusable(node),
+                .rect = .{ .x = x, .y = y + @as(f32, @floatFromInt(titlebar)), .w = w, .h = h },
+            });
+        }
+        result.toolbar = controls.items;
+        return result;
+    }
 };
 
 manager: ?*rediwm.ClientInspectionV1 = null,
