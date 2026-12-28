@@ -94,6 +94,15 @@ def run():
                 assert ipc.wait_for("control_center_opened")["condition"] == "control_center_opened"
                 assert settings_page() == "appearance"
                 assert next(w["id"] for w in ipc.get_windows() if w["app_id"] == "rediwm-settings") == mapped_settings
+                window = next(w for w in ipc.get_windows() if w["id"] == mapped_settings)
+                panel = ipc.query("get_shell_state")["control_center"]
+                assert panel["box"] == {k: window[k] for k in ("x", "y", "width", "height")}, panel
+                assert ipc.query("get_state")["shell"]["control_center"]["box"] == panel["box"]
+                # A Classic suite's convenience wrapper now works against the
+                # actual external window, not only an embedded fallback.
+                ipc.action("open_control_center", {"page": "input"})
+                wait_for(lambda: settings_page() == "input", "Classic wrapper did not select Input")
+                assert ipc.settings_tree()["page"] == "input"
                 transition("control_center_opened", "close_panel", {"panel": "control_center"}, "control_center_closed")
                 status = ipc.query("get_config_status")
                 config = Path(status["config_path"])

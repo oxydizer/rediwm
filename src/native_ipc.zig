@@ -60,7 +60,10 @@ pub fn query(context: *anyopaque, a: A, request: p.Request) !p.Response {
             break :blk std.mem.eql(u8, name, primary_name);
         } else true;
         const primary_head = self.scene.heads[0].box;
-        return .{ .ok = .{ .shell_state = try @import("native_shell_state.zig").detail(&host.bar, .{ .name = primary_name, .x = primary_head.x, .y = primary_head.y }, selected, a) } };
+        var detail = try @import("native_shell_state.zig").detail(&host.bar, .{ .name = primary_name, .x = primary_head.x, .y = primary_head.y }, selected, a);
+        // Classic reports its external Settings irrespective of selected bar.
+        if (detail.control_center == null) detail.control_center = @import("native_ipc_shell.zig").settingsPanel(host);
+        return .{ .ok = .{ .shell_state = detail } };
     }
     if (request == .get_state) {
         const ipc = host.ipc orelse return error.Unsupported;
@@ -535,7 +538,9 @@ pub fn workspaces(self: Desktop, a: A) ![]const p.WorkspaceData {
 fn shellSnapshot(self: Desktop) p.ShellStateData {
     if (self.scene.head_count == 0) return .{};
     const head = self.scene.heads[0].box;
-    return @import("native_shell_state.zig").summary(&self.host.bar, .{ .name = headName(self.scene, 0).?, .x = head.x, .y = head.y }, true);
+    var result = @import("native_shell_state.zig").summary(&self.host.bar, .{ .name = headName(self.scene, 0).?, .x = head.x, .y = head.y }, true);
+    if (result.control_center == null) result.control_center = @import("native_ipc_shell.zig").settingsPanel(self.host);
+    return result;
 }
 test "native read IPC scene snapshots follow head removal and fractional scale" {
     const t = std.testing;
@@ -684,7 +689,7 @@ pub fn epoch(context: *anyopaque) !u64 {
     return generation;
 }
 
-fn geometrySettled(scene: *const c.struct_server, s: *c.struct_surface) bool {
+pub fn geometrySettled(scene: *const c.struct_server, s: *c.struct_surface) bool {
     if (scene.seat != null and scene.seat.*.grab.target == s) return false;
     if (s.drag_restore.pending or s.drag_restore.held or c.tree_geometry_pending(s)) return false;
     if (s.xwayland) {

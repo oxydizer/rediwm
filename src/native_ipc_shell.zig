@@ -25,12 +25,26 @@ fn settingsSurface(surface: *c.struct_surface) bool {
     return std.mem.eql(u8, id, "rediwm-settings") or std.mem.eql(u8, id, "rediwm-welcome");
 }
 
-fn settingsOpen(host: *Host) bool {
-    if (host.bar.settings.open) return true;
+/// The real external Settings window is an ordinary client, not a taskbar
+/// popup. Report its committed client bounds, never a guessed widget tree.
+pub fn settingsPanel(host: *Host) ?p.PanelStateData {
     const scene: *c.struct_server = @ptrCast(@alignCast(host.server));
     var surfaces = @import("native_resource.zig").Surfaces.init(&scene.surfaces);
-    while (surfaces.next()) |surface| if (settingsSurface(surface)) return true;
-    return false;
+    while (surfaces.next()) |surface| {
+        if (!settingsSurface(surface)) continue;
+        const bounds = c.window_bounds(surface);
+        return .{
+            .state = if (surface.minimized) "minimized" else "open",
+            .is_settled = @import("native_ipc.zig").geometrySettled(scene, surface),
+            .box = .{ .x = bounds.x, .y = bounds.y, .width = bounds.width, .height = bounds.height },
+        };
+    }
+    return null;
+}
+
+fn settingsOpen(host: *Host) bool {
+    if (host.bar.settings.open) return true;
+    return settingsPanel(host) != null;
 }
 
 pub fn matches(host: *Host, condition: p.WaitCondition) ?bool {
