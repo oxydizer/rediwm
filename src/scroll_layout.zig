@@ -274,7 +274,7 @@ pub const Strip = struct {
     pub const place = scroll_layout_geometry.place;
 
     pub fn crossExtent(strip: *const Strip) i32 {
-        return @max(0, Axes.of(strip.direction).crossLen(strip.viewport) - 2 * strip.gap);
+        return auto.Gaps.content(Axes.of(strip.direction).crossLen(strip.viewport), strip.gap);
     }
 
     /// A column's main size for `fraction`: n columns of 1/n fill the content.

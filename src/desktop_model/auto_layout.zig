@@ -4,6 +4,32 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 pub const Box = @import("geometry.zig").Rect;
+/// Outer margins must leave at least one pixel on each nonempty axis.
+/// A scrolling border seam may widen only the interior gutter.
+pub const Gaps = struct {
+    outer: i32,
+    inner: i32,
+
+    pub fn resolve(viewport: Box, requested: u32, min_inner: i32) Gaps {
+        const limit = @max(0, @divTrunc(@min(viewport.width, viewport.height) - 1, 2));
+        const outer: i32 = @intCast(@min(requested, @as(u32, @intCast(limit))));
+        return .{ .outer = outer, .inner = @min(limit, @max(min_inner, outer)) };
+    }
+
+    pub fn content(length: i32, outer: i32) i32 {
+        return @max(0, length - 2 * outer);
+    }
+
+    pub fn inset(self: Gaps, viewport: Box) Box {
+        return .{
+            .x = viewport.x + self.outer,
+            .y = viewport.y + self.outer,
+            .width = content(viewport.width, self.outer),
+            .height = content(viewport.height, self.outer),
+        };
+    }
+};
+
 pub const Key = struct { id: u64 };
 pub const Cover = enum { none, maximized, fullscreen };
 pub const Member = struct {
@@ -488,8 +514,9 @@ pub const Tree = struct {
     }
     pub fn arrange(tree: *Tree, members: []const Member, usable: Box, requested_gap: u32) void {
         const root = tree.root orelse return;
-        const gap: i32 = @intCast(@min(requested_gap, @as(u32, @intCast(@max(0, @divTrunc(@min(usable.width, usable.height) - 1, 2))))));
-        const box: Box = .{ .x = usable.x + gap, .y = usable.y + gap, .width = @max(0, usable.width - 2 * gap), .height = @max(0, usable.height - 2 * gap) };
+        const gaps = Gaps.resolve(usable, requested_gap, 0);
+        const gap = gaps.inner;
+        const box = gaps.inset(usable);
         disable(root);
         for (members) |member| {
             const node = root.find(member.key) orelse continue;
@@ -729,4 +756,14 @@ test "divider drags use the original split even after intermediate arrangements"
         tree.arrange(&members, screen, 8);
         try testing.expectEqual(start + pixels, tree.rectangle(key).?.width);
     }
+}
+
+test "layout gaps preserve usable pixels and keep seams inside the viewport" {
+    const tiny: Box = .{ .x = -20, .y = 17, .width = 6, .height = 11 };
+    const gaps = Gaps.resolve(tiny, std.math.maxInt(u32), 0);
+    try testing.expectEqual(Gaps{ .outer = 2, .inner = 2 }, gaps);
+    try testing.expectEqual(Box{ .x = -18, .y = 19, .width = 2, .height = 7 }, gaps.inset(tiny));
+    try testing.expectEqual(Gaps{ .outer = 0, .inner = 2 }, Gaps.resolve(tiny, 0, 3));
+    try testing.expectEqual(Gaps{ .outer = 1, .inner = 3 }, Gaps.resolve(screen, 1, 3));
+    try testing.expectEqual(@as(i32, 0), Gaps.content(0, 0));
 }
