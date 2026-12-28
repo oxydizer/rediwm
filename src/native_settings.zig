@@ -151,7 +151,7 @@ pub fn installed() bool {
     return std.fs.path.isAbsolute(platform.exe.siblingOrName(&buffer, "rediwm-settings"));
 }
 
-fn spawn(context: *anyopaque, argv: []const []const u8) !void {
+pub fn spawn(context: *anyopaque, argv: []const []const u8) !void {
     const self = from(context);
     const app = if (self.app) |*value| value else return error.Unavailable;
     if (argv.len == 0) return error.InvalidRequest;

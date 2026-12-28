@@ -6,6 +6,7 @@ const Host = @import("native_desktop.zig").Host;
 const A = std.mem.Allocator;
 const Audio = @import("audio/pipewire.zig").AudioManager;
 const Notifications = @import("notifications/native_manager.zig").Manager;
+const sounds = @import("audio/sound_catalog.zig");
 
 fn unlocked(context: *anyopaque) !*Host {
     const host = Host.from(context);
@@ -36,12 +37,18 @@ pub fn matches(host: *Host, condition: p.WaitCondition) ?bool {
     return if (args.count) |expected| count == expected else count > 0;
 }
 
+fn soundContext(host: *Host) !sounds.Context {
+    const prefs = if (host.preferences) |*value| value else return error.Unavailable;
+    return .{ .io = host.io, .environ = host.env, .prefs = &prefs.compositor };
+}
+
 pub fn query(context: *anyopaque, a: A, request: p.Request) !p.Response {
     const host = try unlocked(context);
     switch (request) {
         .get_notifications => return .{ .ok = .{ .notifications = try notificationData(try notifications(host), a) } },
         .get_theme => return themeData(host, a),
         .get_wallpaper => return wallpaperData(host),
+        .get_sounds => return .{ .ok = .{ .sounds = try sounds.inspect(try soundContext(host), a) } },
         .theme_list => {
             const prefs = if (host.preferences) |*value| value else return error.Unavailable;
             const packs = try @import("config").theme_pack.list(a, host.io, host.env, prefs.path);
@@ -175,6 +182,17 @@ fn volumeValid(volume: f32) bool {
 pub fn action(context: *anyopaque, a: A, act: p.Action) !p.Response {
     const host = try unlocked(context);
     switch (act) {
+        .play_sound => |args| {
+            // Never spawn a player when the native sound manager was not
+            // admitted (for example a nested session with inherited host
+            // audio), disconnected, or no default device is known.
+            const mgr = host.audio.manager orelse return error.AudioUnavailable;
+            if (!mgr.connected() or !host.audio.available(.volume_up)) return error.AudioUnavailable;
+            const argv = try sounds.playbackArgs(try soundContext(host), a, args.event);
+            try @import("native_settings.zig").spawn(context, argv);
+            // Native launches are queued; a PID is not assigned yet.
+            return .{ .ok = .{ .sound_playback = .{ .event = args.event, .pid = null } } };
+        },
         .get_audio_state, .set_master_volume, .toggle_mute, .set_app_volume, .set_app_mute => {
             const mgr = host.audio.manager orelse return error.AudioUnavailable;
             if (!mgr.connected()) return error.AudioUnavailable;

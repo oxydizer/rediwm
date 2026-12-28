@@ -94,7 +94,9 @@
     "reset_panel_stats": "partial",
     "sample_pixels": "fixture_only",
     "set_accent_color": "partial",
-    "set_touch_mapping": "present"
+    "set_touch_mapping": "present",
+    "get_sounds": "present",
+    "play_sound": "partial"
   },
   "wait_predicates": [
     "window_mapped",

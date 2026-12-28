@@ -400,8 +400,8 @@ theme-pack catalog. Touchscreen discovery uses the same device enumeration,
 persistent IDs and output mapping as native Settings; devices absent from
 that backend are not fabricated. These service reads and mutations are
 session-lock and IPC sandbox-grant gated; queued read snapshots also retain
-the transport's existing authorization fence. System service controls, sounds
-and night-light are not implied by these command routes.
+the transport's existing authorization fence. System service controls and
+night-light are not implied by these command routes.
 
 The device-free service IPC smoke test runs the actual native compositor
 with the existing simulated KMS seat, private PipeWire/Pulse server and
@@ -438,6 +438,21 @@ fallback, including when an external file changes after validation.
 `persist=false` wallpaper remains explicitly unsupported rather than making
 an unrequested permanent edit. Theme installation/removal and temporary
 appearance overrides are not included.
+
+Sound event discovery (`get_sounds`) uses the extracted shared Classic
+sound-theme resolver: the user's theme roots, bounded inheritance, the
+freedesktop fallback, authoritative disabled markers, and the configured
+event/overall enable preferences. `play_sound` uses that same catalog
+and queues the exact paplay arguments through the actual native tracked
+child worker (no shell). It refuses playback if the native audio manager
+was not admitted, the sound server is disconnected, or a default sink is
+not known. A queued response has a null PID: it acknowledges the request
+rather than inventing a running process or confirming audible output.
+Unknown, unavailable and disabled events are refused. The private service
+fixture runs a policy-only WirePlumber instance with no hardware monitors,
+observes the real silent paplay stream and its event role routed to its
+own null sink, and observes the stream drain. The no-audio touch fixture
+also verifies playback is rejected when the manager is not admitted.
 
 Persistent `set_accent_color` shares the checked appearance transaction:
 the requested color is serialized by the same writer as Classic, both the

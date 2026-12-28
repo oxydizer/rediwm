@@ -408,9 +408,9 @@ pub const Client = struct {
         if (port.desktop_events) try names.append(arena, "event_stream");
         if (port.shell_action != null) try names.appendSlice(arena, &.{ "reload_config", "get_config_status", "open_start_menu", "open_control_center", "open_power_menu", "open_appearance", "close_panel", "launch_app", "set_floating_apps", "theme.apply", "set_wallpaper", "set_accent_color", "set_touch_mapping" });
         if (port.service_query != null)
-            try names.appendSlice(arena, &.{ "get_notifications", "get_theme", "theme.list", "get_touchscreens", "get_wallpaper" });
+            try names.appendSlice(arena, &.{ "get_notifications", "get_theme", "theme.list", "get_touchscreens", "get_wallpaper", "get_sounds" });
         if (port.service_action != null)
-            try names.appendSlice(arena, &.{ "get_audio_state", "set_master_volume", "toggle_mute", "set_app_volume", "set_app_mute", "dismiss_notification", "invoke_notification_action", "set_dnd", "clear_notifications" });
+            try names.appendSlice(arena, &.{ "get_audio_state", "set_master_volume", "toggle_mute", "set_app_volume", "set_app_mute", "dismiss_notification", "invoke_notification_action", "set_dnd", "clear_notifications", "play_sound" });
         if (port.canvas_available) |available| if (available(port.context)) try names.appendSlice(arena, &.{ "set_camera", "set_zoom", "reset_camera" });
         if (port.window_action != null) {
             try names.appendSlice(arena, &.{ "focus_window", "close_window", "maximize_window", "minimize_window", "restore_window", "fullscreen_window", "switch_workspace", "move_to_workspace", "move_window_to", "set_desktop_mode", "set_workspace_layout", "set_window_gap", "tiling_action", "set_window_size", "set_always_on_top", "switch_layout", "switch_input_source", "set_output_config", "get_panel_stats", "reset_panel_stats" });
@@ -537,7 +537,7 @@ pub const Client = struct {
                 if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) return error.PermissionDenied;
                 return try port.query(port.context, arena, request);
             },
-            .get_notifications, .get_theme, .theme_list, .get_touchscreens, .get_wallpaper => {
+            .get_notifications, .get_theme, .theme_list, .get_touchscreens, .get_wallpaper, .get_sounds => {
                 if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) return error.PermissionDenied;
                 const service = port.service_query orelse return error.Unsupported;
                 const response = try service(port.context, arena, request);
@@ -554,7 +554,7 @@ pub const Client = struct {
                     if (try perform(port.context, .{ .client = self.id, .request = id }, action)) |_| return .{ .ok = .handled };
                     return null;
                 },
-                .get_audio_state, .set_master_volume, .toggle_mute, .set_app_volume, .set_app_mute, .dismiss_notification, .invoke_notification_action, .set_dnd, .clear_notifications => {
+                .get_audio_state, .set_master_volume, .toggle_mute, .set_app_volume, .set_app_mute, .dismiss_notification, .invoke_notification_action, .set_dnd, .clear_notifications, .play_sound => {
                     if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) return error.PermissionDenied;
                     const service = port.service_action orelse return error.Unsupported;
                     const response = try service(port.context, arena, action);
@@ -1723,6 +1723,7 @@ test "native read IPC desktop service queries and mutations require the lock and
         .theme_list,
         .get_touchscreens,
         .get_wallpaper,
+        .get_sounds,
         .{ .action = .get_audio_state },
         .{ .action = .{ .set_master_volume = .{ .volume = 0.3 } } },
         .{ .action = .toggle_mute },
@@ -1732,6 +1733,7 @@ test "native read IPC desktop service queries and mutations require the lock and
         .{ .action = .{ .invoke_notification_action = .{ .id = 1, .action_key = "open" } } },
         .{ .action = .{ .set_dnd = .{ .enabled = true } } },
         .{ .action = .clear_notifications },
+        .{ .action = .{ .play_sound = .{ .event = "bell" } } },
     };
     for (requests, 0..) |request, i| {
         client.snapshot = false;
@@ -1742,7 +1744,7 @@ test "native read IPC desktop service queries and mutations require the lock and
         try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, request));
         fixture.grant = true;
         try t.expect((try client.answer(t.allocator, null, request)).?.ok == .handled);
-        try t.expectEqual(i < 6, client.snapshot);
+        try t.expectEqual(i < 7, client.snapshot);
         fixture.grant = false;
         client.sandbox = null;
         try t.expect((try client.answer(t.allocator, null, request)).?.ok == .handled);

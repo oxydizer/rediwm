@@ -24,6 +24,14 @@ def main():
         try:
             with IPCClient(root, timeout=15) as ipc:
                 assert "set_touch_mapping" in ipc.query("capabilities")
+                # This fixture deliberately has no native audio manager.
+                # Never spawn paplay into an inherited login sound server.
+                try:
+                    ipc.action("play_sound", {"event": "bell"})
+                except IPCError as error:
+                    assert "AudioUnavailable" in str(error), error
+                else:
+                    raise AssertionError("sound playback accepted without native audio admission")
                 config = root / "rediwm-config.toml"
                 # This is the existing fixture's actual touchscreen add event,
                 # not a fake IPC response or test-only compositor command.
