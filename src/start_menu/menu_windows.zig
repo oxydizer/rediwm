@@ -18,31 +18,7 @@ const view = @import("menu_view_windows.zig");
 const menu_list = @import("menu_list.zig");
 const StartMenu = @import("StartMenu.zig");
 
-/// The application whose windows are shown; it outlives tree rebuilds.
-pub const Drill = struct {
-    /// Matched against the results again on every build.
-    id_buf: [256]u8 = undefined,
-    id_len: usize = 0,
-    selected: usize = 0,
-    /// Windows asked to close but not gone yet; hidden from the list.
-    closing: [16]u64 = @splat(0),
-
-    fn id(self: *const Drill) []const u8 {
-        return self.id_buf[0..self.id_len];
-    }
-
-    fn isClosing(self: *const Drill, window: u64) bool {
-        return std.mem.indexOfScalar(u64, &self.closing, window) != null;
-    }
-
-    fn markClosing(self: *Drill, window: u64) void {
-        for (&self.closing) |*slot| if (slot.* == 0) {
-            slot.* = window;
-            return;
-        };
-        self.closing[0] = window;
-    }
-};
+pub const Drill = @import("window_drill.zig").Drill;
 
 /// Whether a window counts as one of an app's open windows (the tiles'
 /// status lines use the same rule).
@@ -64,10 +40,8 @@ pub fn open(menu: *StartMenu, index: usize) bool {
     const any = while (iterator.next()) |top| {
         if (listed(top) and belongs(top, entry.id, entry.startup_wm_class)) break true;
     } else false;
-    if (!any or result.id.len > 256) return false;
-    var drill: Drill = .{ .id_len = result.id.len };
-    @memcpy(drill.id_buf[0..result.id.len], result.id);
-    menu.drill = drill;
+    if (!any) return false;
+    menu.drill = Drill.init(result.id) orelse return false;
     menu.card_selection = null;
     menu.hover_item = null;
     menu.buildTree();
@@ -84,10 +58,7 @@ pub fn close(menu: *StartMenu) void {
 
 fn resultIndex(menu: *const StartMenu) ?usize {
     const drill = &(menu.drill orelse return null);
-    for (menu.model.results, 0..) |result, i| {
-        if (result.app_entry != null and std.mem.eql(u8, result.id, drill.id())) return i;
-    }
-    return null;
+    return drill.resultIndex(menu.model.results);
 }
 
 /// The view of the open app, or null (and the drill-down ends) when it has
@@ -290,15 +261,13 @@ pub fn key(menu: *StartMenu, keysym: @import("xkbcommon").Keysym) bool {
     switch (keysym) {
         xkb.Keysym.Escape, xkb.Keysym.Left => close(menu),
         xkb.Keysym.Up, xkb.Keysym.Down, xkb.Keysym.Page_Up, xkb.Keysym.Page_Down, xkb.Keysym.Home, xkb.Keysym.End => {
-            if (rows == 0) return true;
-            const next: usize = switch (keysym) {
-                xkb.Keysym.Up => drill.selected -| 1,
-                xkb.Keysym.Down => @min(drill.selected + 1, rows - 1),
-                xkb.Keysym.Page_Up, xkb.Keysym.Home => 0,
-                else => rows - 1,
+            const direction: Drill.Move = switch (keysym) {
+                xkb.Keysym.Up => .previous,
+                xkb.Keysym.Down => .next,
+                xkb.Keysym.Page_Up, xkb.Keysym.Home => .first,
+                else => .last,
             };
-            if (next == drill.selected) return true;
-            drill.selected = next;
+            if (!drill.move(rows, direction)) return true;
             rebuild(menu);
             ensureSelectedVisible(menu);
         },
@@ -309,10 +278,11 @@ pub fn key(menu: *StartMenu, keysym: @import("xkbcommon").Keysym) bool {
 }
 
 fn activate(menu: *StartMenu) void {
-    const selected = (menu.drill orelse return).selected;
-    if (selected < menu.drill_windows.len) return onFocus(menu, selected);
-    const action = selected - menu.drill_windows.len;
-    if (action < menu.drill_actions.len) run(menu, menu.drill_actions[action].action);
+    const drill = &(menu.drill orelse return);
+    switch (drill.activation(menu.drill_windows.len, menu.drill_actions.len) orelse return) {
+        .focus => |index| onFocus(menu, index),
+        .action => |index| run(menu, menu.drill_actions[index].action),
+    }
 }
 
 fn ensureSelectedVisible(menu: *StartMenu) void {
