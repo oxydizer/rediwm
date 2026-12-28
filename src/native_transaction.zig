@@ -335,6 +335,7 @@ fn capture(surface: *Surface, dirty: bool) ?*Update {
     if (surface.layer) |layer| update.layer = layer.*.pending;
     update.color = surface.pending_color;
     update.window = surface.pending_window;
+    @import("native_decoration.zig").capture(surface, update);
     update.xserial = surface.pending_xserial;
     surface.pending_xserial = 0;
     // A client may acknowledge the initial configure in a bufferless commit.

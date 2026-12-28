@@ -48,6 +48,8 @@ struct move_seam_state {
 struct window_configure {
   struct window_rim rim;
   uint32_t serial, edges, state, tiled_edges, restore_drag;
+  uint64_t decoration_generation;
+  uint32_t decoration_mode;
   struct rediwm_snap box;
 };
 
@@ -82,6 +84,7 @@ struct window_state {
   struct rediwm_snap geometry;
   struct size_limits limits;
   struct window_configure ack;
+  uint32_t decoration_mode; /* acquired ownership, not an offered mode */
   /* Only pending_window owns this watermark, even after ack capture. */
   int requested_depth;
 };

@@ -42,6 +42,9 @@ struct server {
   bool awaiting_x11;
   struct wl_client *xwayland;
   struct wl_global *xwayland_shell;
+  /* Not advertised until a complete server-owned frame presenter opts in. */
+  struct wl_global *decoration_global;
+  uint32_t (*decoration_offer)(struct surface *, uint32_t requested_mode);
   struct rediwm_scene *scene;
   struct wl_list surfaces, popups, stack, output_bindings, transactions;
   struct wl_array draws, draw_history;
@@ -195,7 +198,7 @@ struct update {
   struct color_signal color;
   uint64_t xserial;
   int32_t dx, dy;
-  bool attached;
+  bool attached, decoration_changed;
   pixman_image_t *image;
   pixman_transform_t matrix;
   struct rediwm_source_box source;
@@ -287,6 +290,10 @@ struct surface {
   int32_t pending_x, pending_y;
   bool synchronized, pending_above, was_child, children_dirty;
   struct wl_resource *base, *shell, *role, *top, *pending;
+  struct wl_resource *decoration;
+  uint64_t decoration_generation;
+  uint32_t decoration_requested, decoration_sent;
+  bool decoration_reset_pending;
   struct wl_listener buffer_destroy;
   char *app_id, *title;
   uint64_t map_id, last_active, focus_order;

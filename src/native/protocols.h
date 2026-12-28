@@ -15,6 +15,7 @@
 #include "xdg-output-server.h"
 #include "ext-foreign-list-server.h"
 #include "xdg-server.h"
+#include "xdg-decoration-server.h"
 #include "xdg-dialog-server.h"
 #include "xdg-foreign-v1-server.h"
 #include "xdg-foreign-v2-server.h"

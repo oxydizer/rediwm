@@ -27,6 +27,7 @@ fn resetRole(surface: *Surface) void {
     c.wl_array_release(&surface.serials);
     c.wl_array_init(&surface.serials);
     surface.phase = c.INITIAL;
+    @import("native_decoration.zig").resetRole(surface);
     surface.pending_window = .{};
     surface.window = .{};
     surface.debug_configure_serial = 0;
@@ -87,6 +88,8 @@ fn bufferGone(listener: [*c]c.struct_wl_listener, _: ?*anyopaque) callconv(.c) v
 
 fn attach(_: Client, resource: Resource, buffer: Resource, x: i32, y: i32) callconv(.c) void {
     const surface = from(resource);
+    if (buffer != null and surface.decoration != null and surface.decoration_sent == 0)
+        return c.wl_resource_post_error(surface.decoration, c.ZXDG_TOPLEVEL_DECORATION_V1_ERROR_UNCONFIGURED_BUFFER, "decoration configure required before buffer");
     clearPending(surface);
     surface.attached = true;
     surface.dx = x;
@@ -171,6 +174,7 @@ fn orphan(resource: Resource) void {
 }
 
 fn baseGone(surface: *Surface) void {
+    @import("native_decoration.zig").orphan(surface);
     if (surface.ime_popup_gone) |gone| gone(surface);
     if (@hasDecl(c, "xwm_forget")) {
         if (surface.xwayland) c.xwm_forget(surface);
@@ -206,6 +210,7 @@ export fn resource_gone(resource: Resource) void {
         surface.popup = .{};
     }
     if (resource == surface.top) {
+        @import("native_decoration.zig").orphan(surface);
         orphan(surface.dialog);
         surface.dialog = null;
         surface.modal = false;

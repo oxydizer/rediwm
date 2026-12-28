@@ -31,6 +31,7 @@ fn configure(s: *Surface, box: Box, edges: u32, state: u32, tiled_edges: u32, re
         s.popup.configured = box;
         c.xdg_popup_send_configure(s.popup.resource, box.x, box.y, box.width, box.height);
     } else {
+        @import("native_decoration.zig").configure(s, entry);
         var flags: [6]u32 = undefined;
         var count: usize = 0;
         if (state != 0) {
@@ -127,6 +128,7 @@ export fn window_apply(s: *Surface, update: *c.struct_update) void {
         update.window.ack.state = s.window.ack.state;
         update.window.ack.tiled_edges = s.window.ack.tiled_edges;
     }
+    if (!update.decoration_changed) update.window.decoration_mode = s.window.decoration_mode;
     s.window = update.window;
     if (update.image == null) return;
     const ack = update.window.ack;
@@ -1154,4 +1156,4 @@ fn menu(client: Client, r: R, seat: R, serial: u32, x: i32, y: i32) callconv(.c)
     const s = surface(r);
     if (s.server.*.show_window_menu) |show| show(s, client, seat, serial, x, y);
 }
-export const window_requests = c.struct_xdg_toplevel_interface{ .destroy = wl.destroy_request, .set_parent = c.window_parent, .set_title = title, .set_app_id = appId, .show_window_menu = menu, .move = move, .resize = resize, .set_max_size = maximum, .set_min_size = minimum, .set_maximized = maximize, .unset_maximized = unmaximize, .set_fullscreen = fullscreen, .unset_fullscreen = unfullscreen, .set_minimized = minimize };
+export const window_requests = c.struct_xdg_toplevel_interface{ .destroy = @import("native_decoration.zig").destroyTop, .set_parent = c.window_parent, .set_title = title, .set_app_id = appId, .show_window_menu = menu, .move = move, .resize = resize, .set_max_size = maximum, .set_min_size = minimum, .set_maximized = maximize, .unset_maximized = unmaximize, .set_fullscreen = fullscreen, .unset_fullscreen = unfullscreen, .set_minimized = minimize };
