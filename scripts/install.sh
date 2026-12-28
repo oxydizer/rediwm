@@ -856,7 +856,7 @@ case "$FAMILY" in
     arch)
         deps="python vulkan-headers vulkan-icd-loader wayland wayland-protocols pixman libxkbcommon \
             freetype2 harfbuzz fontconfig cargo cairo pango libinput poppler-glib \
-            libarchive libwebp giflib libtiff lcms2 libpng libjpeg-turbo libpulse pipewire pam libcups mesa pkgconf git readline gcc boost libtorrent-rasterbar \
+            libarchive libwebp giflib libtiff lcms2 libpng libjpeg-turbo gnutls libmicrohttpd qrencode libpulse pipewire pam libcups mesa pkgconf git readline gcc boost libtorrent-rasterbar \
             ffmpeg libva \
             xorg-xwayland xdg-desktop-portal xdg-desktop-portal-wlr xdg-desktop-portal-gtk"
         if [ "$PRIVATE_WLROOTS" = no ]; then
@@ -886,7 +886,7 @@ case "$FAMILY" in
             libxcb-res0-dev libxcb-xfixes0-dev libxcb-dri3-dev libxcb-present-dev \
             libxcb-render-util0-dev libxcb-shm0-dev libxcb-xinput-dev xwayland \
             libfreetype-dev libharfbuzz-dev libfontconfig-dev $rust_deps libcairo2-dev libpango1.0-dev \
-            libglib2.0-dev libarchive-dev libwebp-dev libgif-dev libtiff-dev libpng-dev libjpeg-dev libpulse-dev libpipewire-0.3-dev libpam0g-dev libaudit-dev libcups2-dev libgnutls28-dev libavahi-client-dev libpoppler-glib-dev libreadline-dev libtorrent-rasterbar-dev \
+            libglib2.0-dev libarchive-dev libwebp-dev libgif-dev libtiff-dev libpng-dev libjpeg-dev libpulse-dev libpipewire-0.3-dev libpam0g-dev libaudit-dev libcups2-dev libgnutls28-dev libmicrohttpd-dev libqrencode-dev libavahi-client-dev libpoppler-glib-dev libreadline-dev libtorrent-rasterbar-dev \
             libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libswresample-dev libva-dev \
             xdg-desktop-portal xdg-desktop-portal-wlr xdg-desktop-portal-gtk"
         ;;
@@ -895,7 +895,7 @@ case "$FAMILY" in
             freetype-devel harfbuzz-devel fontconfig-devel cargo rust cairo-devel pango-devel libinput-devel \
             libarchive-devel libwebp-devel giflib-devel libtiff-devel lcms2-devel libpng-devel libjpeg-turbo-devel pulseaudio-libs-devel pipewire-devel pam-devel cups-devel poppler-glib-devel \
             mesa-libEGL-devel mesa-libGLES-devel glibc-devel readline-devel gcc-c++ \
-            pkgconf-pkg-config git rb_libtorrent-devel $video_deps_rpm \
+            pkgconf-pkg-config git rb_libtorrent-devel pkgconfig(gnutls) pkgconfig(libmicrohttpd) pkgconfig(libqrencode) $video_deps_rpm \
             xorg-x11-server-Xwayland \
             xdg-desktop-portal xdg-desktop-portal-wlr xdg-desktop-portal-gtk"
         if [ "$PRIVATE_WLROOTS" = no ]; then
@@ -912,7 +912,7 @@ case "$FAMILY" in
             freetype2-devel harfbuzz-devel fontconfig-devel cargo rust cairo-devel pango-devel libinput-devel \
             libarchive-devel libwebp-devel giflib-devel libtiff-devel liblcms2-devel libpng16-devel libjpeg8-devel libpulse-devel pipewire-devel pam-devel cups-devel libpoppler-glib-devel \
             Mesa-libEGL-devel Mesa-libGLESv2-devel glibc-devel readline-devel gcc-c++ \
-            pkg-config git libtorrent-rasterbar-devel $video_deps_rpm \
+            pkg-config git libtorrent-rasterbar-devel pkgconfig(gnutls) pkgconfig(libmicrohttpd) pkgconfig(libqrencode) $video_deps_rpm \
             xwayland \
             xdg-desktop-portal xdg-desktop-portal-wlr xdg-desktop-portal-gtk"
         ;;
@@ -920,7 +920,7 @@ case "$FAMILY" in
         deps="dev-lang/python media-libs/vulkan-loader dev-util/vulkan-headers gui-libs/wlroots dev-libs/wayland dev-libs/wayland-protocols x11-libs/pixman x11-libs/libxkbcommon \
             media-libs/freetype media-libs/harfbuzz media-libs/fontconfig dev-lang/rust x11-libs/cairo x11-libs/pango dev-libs/libinput \
             app-arch/libarchive media-libs/libwebp media-libs/giflib media-libs/tiff media-libs/lcms media-libs/libpng media-libs/libjpeg-turbo media-libs/libpulse media-video/pipewire sys-libs/pam net-print/cups \
-            media-libs/mesa sys-libs/readline net-libs/libtorrent-rasterbar sys-devel/gcc \
+            media-libs/mesa sys-libs/readline net-libs/gnutls net-libs/libmicrohttpd media-gfx/qrencode net-libs/libtorrent-rasterbar sys-devel/gcc \
             virtual/pkgconfig dev-vcs/git media-video/ffmpeg media-libs/libva \
             x11-base/xwayland \
             sys-apps/xdg-desktop-portal gui-libs/xdg-desktop-portal-wlr sys-apps/xdg-desktop-portal-gtk"

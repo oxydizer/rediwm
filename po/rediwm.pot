@@ -359,6 +359,10 @@ msgstr ""
 msgid "Add a city, country, or time zone…"
 msgstr ""
 
+#: src/drop/app.zig
+msgid "Add a file or clipboard item first."
+msgstr ""
+
 #: src/control_center/sections/printers.zig
 msgid "Add a printer"
 msgstr ""
@@ -411,6 +415,10 @@ msgstr ""
 msgid "Add your own images to {folder}"
 msgstr ""
 
+#: src/drop/app.zig
+msgid "Added clipboard to the queue"
+msgstr ""
+
 #: src/files/app_places.zig
 msgid "Added to Places"
 msgstr ""
@@ -441,6 +449,10 @@ msgstr ""
 
 #: src/control_center/sections/printers_add.zig
 msgid "Address checks support IPP printers. Other connections can be tested with an explicit print after setup."
+msgstr ""
+
+#: src/drop/app.zig
+msgid "Address copied"
 msgstr ""
 
 #: src/control_center/sections/firewall_rules.zig
@@ -682,6 +694,10 @@ msgstr ""
 
 #: src/control_center/sections/firewall_cards.zig
 msgid "Any network"
+msgstr ""
+
+#: src/drop/app.zig
+msgid "Anyone with the code can send and receive."
 msgstr ""
 
 #: src/control_center/sections/firewall_rules.zig
@@ -1340,6 +1356,10 @@ msgstr ""
 msgid "Broken link"
 msgstr ""
 
+#: src/drop/app.zig
+msgid "Browse files"
+msgstr ""
+
 #: src/control_center/welcome.zig
 msgid "Browser"
 msgstr ""
@@ -1530,6 +1550,10 @@ msgstr ""
 
 #: src/control_center/sections/printers_tools.zig
 msgid "Cancel test"
+msgstr ""
+
+#: src/drop/view.zig
+msgid "Cancel transfer"
 msgstr ""
 
 #: src/files/app_service.zig
@@ -1800,12 +1824,28 @@ msgstr ""
 msgid "Choose Folder"
 msgstr ""
 
+#: src/drop/app.zig
+msgid "Choose Pair on the other computer. Verify both fingerprints there."
+msgstr ""
+
 #: src/control_center/sections/appearance_themes.zig
 msgid "Choose Start button logo"
 msgstr ""
 
+#: src/drop/view.zig
+msgid "Choose a computer or drop files directly onto it."
+msgstr ""
+
+#: src/drop/view.zig
+msgid "Choose a computer or drop files onto it."
+msgstr ""
+
 #: src/control_center/sections/printers_add.zig
 msgid "Choose a driver…"
+msgstr ""
+
+#: src/drop/app.zig
+msgid "Choose a file no larger than 4 GiB."
 msgstr ""
 
 #: src/control_center/sections/printers_tools.zig
@@ -1814,6 +1854,10 @@ msgstr ""
 
 #: src/control_center/sections/appearance_themes.zig
 msgid "Choose a path without quotes, backslashes or control characters."
+msgstr ""
+
+#: src/utility.zig
+msgid "Choose a regular file. Folders and links cannot be sent."
 msgstr ""
 
 #: src/share_picker/app.zig
@@ -1924,7 +1968,7 @@ msgstr ""
 msgid "Clear air"
 msgstr ""
 
-#: src/notifications/center_view.zig
+#: src/drop/view.zig
 msgid "Clear all"
 msgstr ""
 
@@ -2166,6 +2210,18 @@ msgstr ""
 
 #: src/files/app_archive_create.zig
 msgid "Compression"
+msgstr ""
+
+#: src/drop/view.zig
+msgid "Computer name"
+msgstr ""
+
+#: src/drop/view.zig
+msgid "Computer name on this network"
+msgstr ""
+
+#: src/drop/view.zig
+msgid "Computers {first}–{last} of {count}"
 msgstr ""
 
 #: src/control_center/sections/network_details.zig
@@ -2442,12 +2498,20 @@ msgstr ""
 msgid "Could not clear the canonical default override."
 msgstr ""
 
+#: src/utility.zig
+msgid "Could not connect"
+msgstr ""
+
 #: src/files/app_torrents.zig
 msgid "Could not connect to Transfers"
 msgstr ""
 
 #: src/systemd/bus.zig
 msgid "Could not connect to systemd."
+msgstr ""
+
+#: src/drop/app.zig
+msgid "Could not connect to the other computer."
 msgstr ""
 
 #: src/files/app_transfers.zig
@@ -2642,6 +2706,10 @@ msgstr ""
 msgid "Could not open the service edit for authorization."
 msgstr ""
 
+#: src/files/app_menu_file.zig
+msgid "Could not open this selection in RediDrop"
+msgstr ""
+
 #: src/files/open_with.zig
 msgid "Could not open with this app. Choose another."
 msgstr ""
@@ -2710,7 +2778,7 @@ msgstr ""
 msgid "Could not queue history clearing"
 msgstr ""
 
-#: src/files/app_menu.zig
+#: src/files/app_menu_file.zig
 msgid "Could not queue history removal"
 msgstr ""
 
@@ -3544,6 +3612,14 @@ msgstr ""
 msgid "Discovering printers; authorization may be required…"
 msgstr ""
 
+#: src/drop/view.zig
+msgid "Discovery unavailable"
+msgstr ""
+
+#: src/drop/app.zig
+msgid "Discovery unavailable on this network"
+msgstr ""
+
 #: src/system_monitor/app_table.zig
 msgid "Disk wait"
 msgstr ""
@@ -3748,6 +3824,10 @@ msgstr ""
 msgid "Driver"
 msgstr ""
 
+#: src/drop/view.zig
+msgid "Drop files here"
+msgstr ""
+
 #: src/widget_factory/pages.zig
 msgid "Dropdown"
 msgstr ""
@@ -3928,6 +4008,10 @@ msgstr ""
 msgid "Enter a filename."
 msgstr ""
 
+#: src/drop/app.zig
+msgid "Enter a name of 1 to 63 bytes without control characters."
+msgstr ""
+
 #: src/network/manager.zig
 msgid "Enter a network name."
 msgstr ""
@@ -4038,6 +4122,10 @@ msgstr ""
 
 #: src/control_center/sections/users.zig
 msgid "Enter password"
+msgstr ""
+
+#: src/drop/view.zig
+msgid "Enter path"
 msgstr ""
 
 #: src/control_center/sections/bluetooth.zig
@@ -4252,6 +4340,10 @@ msgstr ""
 msgid "File no longer exists in the archive"
 msgstr ""
 
+#: src/utility.zig
+msgid "File not found"
+msgstr ""
+
 #: src/pdf/app_document.zig
 msgid "File not found."
 msgstr ""
@@ -4280,12 +4372,20 @@ msgstr ""
 msgid "File operations are still running."
 msgstr ""
 
+#: src/drop/view.zig
+msgid "File path"
+msgstr ""
+
 #: src/control_center/sections/keys_forms.zig
 msgid "Filename in ~/.ssh"
 msgstr ""
 
 #: src/control_center/tree.zig
 msgid "Files"
+msgstr ""
+
+#: src/drop/app.zig
+msgid "Files added · {count}"
 msgstr ""
 
 #: src/delete_dialog.zig
@@ -4350,6 +4450,10 @@ msgstr ""
 
 #: src/editor/app_search.zig
 msgid "Find…"
+msgstr ""
+
+#: src/drop/app.zig
+msgid "Fingerprints match"
 msgstr ""
 
 #: src/control_center/sections/printers_add.zig
@@ -4912,6 +5016,10 @@ msgstr ""
 msgid "Highlight active app"
 msgstr ""
 
+#: src/drop/view.zig
+msgid "History"
+msgstr ""
+
 #: src/control_center/sections/firewall_cards.zig
 msgid "Home"
 msgstr ""
@@ -5074,6 +5182,14 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "Inactive window opacity"
+msgstr ""
+
+#: src/drop/view.zig
+msgid "Inbox"
+msgstr ""
+
+#: src/drop/view.zig
+msgid "Inbox     {folder}"
 msgstr ""
 
 #: src/control_center/sections/printers_tools.zig
@@ -5594,7 +5710,7 @@ msgstr ""
 msgid "Linear"
 msgstr ""
 
-#: src/files/app_listing.zig
+#: src/drop/view.zig
 msgid "Link"
 msgstr ""
 
@@ -5782,6 +5898,10 @@ msgstr ""
 msgid "Logind returned an unrecognized reply."
 msgstr ""
 
+#: src/drop/app.zig
+msgid "Looking for nearby computers…"
+msgstr ""
+
 #: src/session/lock_account.zig
 msgid "Lost contact with login service. Try again."
 msgstr ""
@@ -5944,6 +6064,10 @@ msgstr ""
 
 #: src/files/app_paint.zig
 msgid "Merge"
+msgstr ""
+
+#: src/utility.zig
+msgid "Message too long"
 msgstr ""
 
 #: src/files/app_torrent_rows.zig
@@ -6282,6 +6406,14 @@ msgstr ""
 msgid "Near"
 msgstr ""
 
+#: src/drop/view.zig
+msgid "Nearby computers"
+msgstr ""
+
+#: src/drop/app.zig
+msgid "Nearby device  ·  {name}  ·  {ip}"
+msgstr ""
+
 #: src/control_center/sections/appearance_rows.zig
 msgid "Needs Animations to be on"
 msgstr ""
@@ -6430,7 +6562,7 @@ msgstr ""
 msgid "New…"
 msgstr ""
 
-#: src/editor/app_search.zig
+#: src/drop/app.zig
 msgid "Next"
 msgstr ""
 
@@ -6542,6 +6674,10 @@ msgstr ""
 msgid "No changes were made. Authentication was canceled or the request failed."
 msgstr ""
 
+#: src/drop/view.zig
+msgid "No computers nearby"
+msgstr ""
+
 #: src/control_center/sections/input.zig
 msgid "No devices"
 msgstr ""
@@ -6572,6 +6708,10 @@ msgstr ""
 
 #: src/control_center/sections/network.zig
 msgid "No internet connection"
+msgstr ""
+
+#: src/drop/view.zig
+msgid "No items queued"
 msgstr ""
 
 #: src/control_center/sections/input_sources.zig
@@ -6658,6 +6798,10 @@ msgstr ""
 msgid "No output device"
 msgstr ""
 
+#: src/drop/app.zig
+msgid "No paired computers"
+msgstr ""
+
 #: src/control_center/sections/bluetooth.zig
 msgid "No paired devices. Choose Pair New Device to get started."
 msgstr ""
@@ -6738,6 +6882,10 @@ msgstr ""
 msgid "No supported resolution consistently matches both measurements. Check the ruler and print scaling."
 msgstr ""
 
+#: src/drop/app.zig
+msgid "No supported text or image was available on the clipboard."
+msgstr ""
+
 #: src/files/app_terminal.zig
 msgid "No terminal directory"
 msgstr ""
@@ -6756,6 +6904,10 @@ msgstr ""
 
 #: src/transfers/popup_rows.zig
 msgid "No transfers"
+msgstr ""
+
+#: src/drop/view.zig
+msgid "No transfers yet"
 msgstr ""
 
 #: src/control_center/sections/printers_add.zig
@@ -6840,6 +6992,10 @@ msgstr ""
 
 #: src/control_center/sections/bluetooth.zig
 msgid "Not connected"
+msgstr ""
+
+#: src/utility.zig
+msgid "Not enough disk space"
 msgstr ""
 
 #: src/files/archive.zig
@@ -7022,6 +7178,10 @@ msgstr ""
 msgid "One-sided"
 msgstr ""
 
+#: src/drop/view.zig
+msgid "Online"
+msgstr ""
+
 #: src/control_center/sections/input_sources.zig
 #.  raw
 msgid "Only Super+Shift+Space"
@@ -7061,6 +7221,10 @@ msgstr ""
 
 #: src/editor/app.zig
 msgid "Open Recent"
+msgstr ""
+
+#: src/drop/view.zig
+msgid "Open RediDrop on the same network."
 msgstr ""
 
 #: src/control_center/sections/keys_secrets.zig
@@ -7113,6 +7277,10 @@ msgstr ""
 
 #: src/files/app_model.zig
 msgid "Open in New Window"
+msgstr ""
+
+#: src/drop/view.zig
+msgid "Open inbox"
 msgstr ""
 
 #: src/control_center/sections/shortcut_catalog.zig
@@ -7215,6 +7383,10 @@ msgstr ""
 msgid "Other applications"
 msgstr ""
 
+#: src/drop/app.zig
+msgid "Other computer’s SHA-256 fingerprint"
+msgstr ""
+
 #: src/control_center/sections/firewall_cards.zig
 msgid "Other programs' rules"
 msgstr ""
@@ -7311,6 +7483,10 @@ msgstr ""
 msgid "Pages"
 msgstr ""
 
+#: src/drop/view.zig
+msgid "Pair"
+msgstr ""
+
 #: src/control_center/sections/bluetooth.zig
 msgid "Pair Device"
 msgstr ""
@@ -7319,8 +7495,24 @@ msgstr ""
 msgid "Pair New Device"
 msgstr ""
 
+#: src/drop/app.zig
+msgid "Pair both computers"
+msgstr ""
+
+#: src/drop/app.zig
+msgid "Pair this computer on the receiving device first."
+msgstr ""
+
 #: src/control_center/sections/bluetooth.zig
 msgid "Paired Devices"
+msgstr ""
+
+#: src/drop/app.zig
+msgid "Paired computers may send files to your inbox while RediDrop is open."
+msgstr ""
+
+#: src/drop/app.zig
+msgid "Paired locally. Confirm on the other computer before sending."
 msgstr ""
 
 #: src/control_center/sections/bluetooth.zig
@@ -7421,6 +7613,10 @@ msgstr ""
 
 #: src/files/app_torrents.zig
 msgid "Paste a magnet link (magnet:?…)"
+msgstr ""
+
+#: src/drop/view.zig
+msgid "Paste from clipboard"
 msgstr ""
 
 #: src/files/app_model.zig
@@ -7788,7 +7984,7 @@ msgstr ""
 msgid "Preview size"
 msgstr ""
 
-#: src/editor/app_search.zig
+#: src/drop/app.zig
 msgid "Previous"
 msgstr ""
 
@@ -8068,6 +8264,10 @@ msgstr ""
 msgid "Queue"
 msgstr ""
 
+#: src/drop/view.zig
+msgid "Queue  ·  {count} / {limit}"
+msgstr ""
+
 #: src/control_center/sections/printers_details.zig
 msgid "Queue identifier"
 msgstr ""
@@ -8152,6 +8352,10 @@ msgstr ""
 msgid "Read only"
 msgstr ""
 
+#: src/drop/app.zig
+msgid "Reading clipboard…"
+msgstr ""
+
 #: src/files/app_torrent_browse.zig
 msgid "Reading torrent…"
 msgstr ""
@@ -8180,12 +8384,20 @@ msgstr ""
 msgid "Reboot Auto"
 msgstr ""
 
+#: src/drop/app.zig
+msgid "Received {name} in {folder}"
+msgstr ""
+
 #: src/files/app.zig
 msgid "Recent"
 msgstr ""
 
 #: src/control_center/sections/firewall_cards.zig
 msgid "Recent blocks"
+msgstr ""
+
+#: src/drop/view.zig
+msgid "Recent transfers in this session"
 msgstr ""
 
 #: src/start_menu/emoji_view.zig
@@ -8370,6 +8582,10 @@ msgstr ""
 
 #: src/control_center/sections/firewall_rules.zig
 msgid "Remove?"
+msgstr ""
+
+#: src/drop/app.zig
+msgid "Removed trust for this computer"
 msgstr ""
 
 #: src/desktop/app_actions.zig
@@ -8938,8 +9154,16 @@ msgstr ""
 msgid "Scan"
 msgstr ""
 
+#: src/drop/view.zig
+msgid "Scan a QR code on the same network."
+msgstr ""
+
 #: src/control_center/sections/appearance_projection.zig
 msgid "Scan in"
+msgstr ""
+
+#: src/drop/app.zig
+msgid "Scan within 10 minutes on the same LAN."
 msgstr ""
 
 #: src/files/app_paint.zig
@@ -9254,12 +9478,40 @@ msgstr ""
 msgid "Selected rows carry the accent marker. For the scrollbar, Selected is just after a scroll."
 msgstr ""
 
+#: src/drop/view.zig
+msgid "Send"
+msgstr ""
+
 #: src/control_center/sections/appearance_rows.zig
 msgid "Send a ripple through neighboring windows"
 msgstr ""
 
+#: src/drop/view.zig
+msgid "Send items"
+msgstr ""
+
 #: src/control_center/sections/appearance_rows.zig
 msgid "Send ripples from every edge of a moving window"
+msgstr ""
+
+#: src/files/app_model.zig
+msgid "Send to Device"
+msgstr ""
+
+#: src/drop/view.zig
+msgid "Send to {device}"
+msgstr ""
+
+#: src/drop/app.zig
+msgid "Sending to {device} · {count}"
+msgstr ""
+
+#: src/drop/app.zig
+msgid "Sent to {device} · {count}"
+msgstr ""
+
+#: src/drop/app.zig
+msgid "Sent {count} · {reason}"
 msgstr ""
 
 #: src/control_center/sections/network_editor.zig
@@ -9346,6 +9598,10 @@ msgstr ""
 msgid "Share screen"
 msgstr ""
 
+#: src/drop/view.zig
+msgid "Share with phone"
+msgstr ""
+
 #: src/control_center/sections/network_details.zig
 msgid "Shared"
 msgstr ""
@@ -9372,6 +9628,10 @@ msgstr ""
 
 #: src/control_center/sections/bluetooth.zig
 msgid "Show Paired Devices"
+msgstr ""
+
+#: src/drop/view.zig
+msgid "Show QR code"
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -9866,6 +10126,10 @@ msgstr ""
 msgid "Stop sharing"
 msgstr ""
 
+#: src/drop/view.zig
+msgid "Stop sharing with phone"
+msgstr ""
+
 #: src/clock/dialog.zig
 msgid "Stop the stopwatch?"
 msgstr ""
@@ -10286,8 +10550,16 @@ msgstr ""
 msgid "Text not found"
 msgstr ""
 
+#: src/drop/view.zig
+msgid "Text or URL"
+msgstr ""
+
 #: src/files/git_ops.zig
 msgid "That branch no longer exists"
+msgstr ""
+
+#: src/drop/app.zig
+msgid "That computer is no longer nearby."
 msgstr ""
 
 #: src/control_center/sections/input.zig
@@ -10362,6 +10634,14 @@ msgstr ""
 msgid "The built-in screen turns off while another display is connected."
 msgstr ""
 
+#: src/drop/app.zig
+msgid "The certificate changed. Check both fingerprints before pairing again."
+msgstr ""
+
+#: src/drop/app.zig
+msgid "The certificate is self-signed. Check SHA-256"
+msgstr ""
+
 #: src/printing/ladder.zig
 msgid "The character-device path used by this queue is missing."
 msgstr ""
@@ -10380,6 +10660,10 @@ msgstr ""
 
 #: src/control_center/sections/printers_tools.zig
 msgid "The current printer resolution is unavailable."
+msgstr ""
+
+#: src/utility.zig
+msgid "The destination already exists"
 msgstr ""
 
 #: src/files/app_requests.zig
@@ -10418,6 +10702,10 @@ msgstr ""
 msgid "The dropped paths are invalid or too long"
 msgstr ""
 
+#: src/drop/app.zig
+msgid "The file changed. Add it again before sending."
+msgstr ""
+
 #: src/clock/dialog.zig
 msgid "The file changed. Please try again."
 msgstr ""
@@ -10428,6 +10716,10 @@ msgstr ""
 
 #: src/printing/ladder.zig
 msgid "The file type of the queue's device-node path could not be read."
+msgstr ""
+
+#: src/drop/app.zig
+msgid "The filename cannot be transferred."
 msgstr ""
 
 #: src/images/app_dialogs.zig
@@ -10498,6 +10790,10 @@ msgstr ""
 msgid "The matching device-node file type could not be read."
 msgstr ""
 
+#: src/drop/view.zig
+msgid "The name applies until you close RediDrop."
+msgstr ""
+
 #: src/theme_editor/app_model.zig
 msgid "The name cannot hold quotes or backslashes"
 msgstr ""
@@ -10554,6 +10850,10 @@ msgstr ""
 msgid "The queue exists, is enabled, and accepts jobs."
 msgstr ""
 
+#: src/drop/app.zig
+msgid "The queue holds up to 64 items."
+msgstr ""
+
 #: src/control_center/sections/printers_add.zig
 msgid "The queue identifier change could not be verified. Review the printer list before retrying."
 msgstr ""
@@ -10596,6 +10896,10 @@ msgstr ""
 
 #: src/capture/recording.zig
 msgid "The screen recorder did not save a video."
+msgstr ""
+
+#: src/utility.zig
+msgid "The selected drive is no longer available"
 msgstr ""
 
 #: src/files/git_ops.zig
@@ -10694,8 +10998,16 @@ msgstr ""
 msgid "This capability has no selectable queue default in the current driver."
 msgstr ""
 
+#: src/drop/view.zig
+msgid "This computer  ·  {address}"
+msgstr ""
+
 #: src/control_center/sections/firewall_cards.zig
 msgid "This computer only"
+msgstr ""
+
+#: src/drop/app.zig
+msgid "This computer’s SHA-256 fingerprint"
 msgstr ""
 
 #: src/printing/ladder.zig
@@ -11038,6 +11350,18 @@ msgstr ""
 msgid "Traffic passing through this computer, for virtual machines or sharing a connection."
 msgstr ""
 
+#: src/drop/app.zig
+msgid "Transfer canceled"
+msgstr ""
+
+#: src/drop/app.zig
+msgid "Transfer failed. Check pairing, connection, and receiver storage."
+msgstr ""
+
+#: src/drop/view.zig
+msgid "Transfer history"
+msgstr ""
+
 #: src/files/torrents.zig
 msgid "Transfer request could not be sent. Please retry."
 msgstr ""
@@ -11082,8 +11406,20 @@ msgstr ""
 msgid "Troubleshooting"
 msgstr ""
 
+#: src/drop/view.zig
+msgid "Trusted"
+msgstr ""
+
 #: src/control_center/sections/bluetooth.zig
 msgid "Trusted Device"
+msgstr ""
+
+#: src/drop/app.zig
+msgid "Trusted computers"
+msgstr ""
+
+#: src/drop/view.zig
+msgid "Trusted devices"
 msgstr ""
 
 #: src/control_center/search.zig
@@ -12291,6 +12627,10 @@ msgstr ""
 msgid "in"
 msgstr ""
 
+#: src/drop/app.zig
+msgid "in the browser before accepting a warning."
+msgstr ""
+
 #: src/control_center/sections/firewall_rules.zig
 msgid "incoming"
 msgstr ""
@@ -12437,6 +12777,10 @@ msgstr ""
 
 #: src/control_center/sections/firewall_rules.zig
 msgid "on"
+msgstr ""
+
+#: src/drop/view.zig
+msgid "or"
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -13316,9 +13660,14 @@ msgctxt "desktop:Comment"
 msgid "Play videos with RediWM"
 msgstr ""
 
-#: data/rediwm.desktop
+#: data/rediwm-release-safe.desktop
 msgctxt "desktop:Comment"
 msgid "RediWM Wayland compositor"
+msgstr ""
+
+#: data/rediwm-drop.desktop
+msgctxt "desktop:Comment"
+msgid "Send files and clipboard items to nearby devices"
 msgstr ""
 
 #: data/rediwm-calculator.desktop
@@ -13381,6 +13730,11 @@ msgctxt "desktop:Keywords"
 msgid "process;task;CPU;memory;performance;"
 msgstr ""
 
+#: data/rediwm-drop.desktop
+msgctxt "desktop:Keywords"
+msgid "share;transfer;phone;QR;"
+msgstr ""
+
 #: data/rediwm-terminal.desktop
 msgctxt "desktop:Keywords"
 msgid "shell;prompt;command;commandline;console;"
@@ -13436,12 +13790,17 @@ msgctxt "desktop:Name"
 msgid "PDF Viewer"
 msgstr ""
 
+#: data/rediwm-drop.desktop
+msgctxt "desktop:Name"
+msgid "RediDrop"
+msgstr ""
+
 #: data/rediwm-terminal.desktop
 msgctxt "desktop:Name"
 msgid "RediTerm"
 msgstr ""
 
-#: data/rediwm.desktop
+#: data/rediwm-release-safe.desktop
 msgctxt "desktop:Name"
 msgid "RediWM"
 msgstr ""

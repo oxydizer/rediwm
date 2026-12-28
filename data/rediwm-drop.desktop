@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=RediDrop
+Comment=Send files and clipboard items to nearby devices
+Exec=@BINDIR@/rediwm-drop %F
+Icon=rediwm-drop
+Terminal=false
+Categories=Network;FileTransfer;
+Keywords=share;transfer;phone;QR;
+StartupWMClass=rediwm-drop

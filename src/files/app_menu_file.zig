@@ -64,8 +64,9 @@ pub fn fileActions(self: *App) []const FileAction {
     const group = @import("app_folder_selection.zig").eligible(self);
     const create_archive = @import("app_archive_create.zig").eligible(self);
     const paste = if (pasteFolder(self) != null) std.mem.indexOfScalar(FileAction, actions, .paste) else null;
+    const share = actions.len > 0 and @import("app_opening.zig").canShare(self);
     const run_first = self.menu == .file and self.menu_run_first and actions.len != 0 and actions[0] == .open;
-    if (!group and paste == null and !run_first and !create_archive and !containing_folder) return actions;
+    if (!group and paste == null and !run_first and !create_archive and !containing_folder and !share) return actions;
     const offset: usize = @intFromBool(group);
     if (group) self.file_menu_actions[0] = .new_folder_from_selection;
     @memcpy(self.file_menu_actions[offset .. actions.len + offset], actions);
@@ -78,6 +79,12 @@ pub fn fileActions(self: *App) []const FileAction {
         const insert_at = std.mem.indexOfScalar(FileAction, entries, .trash) orelse
             std.mem.indexOfScalar(FileAction, entries, .properties) orelse end;
         insertFileAction(&self.file_menu_actions, &end, insert_at, .create_archive);
+    }
+    if (share) {
+        const entries = self.file_menu_actions[0..end];
+        const after = std.mem.indexOfScalar(FileAction, entries, .open_with) orelse
+            std.mem.indexOfScalar(FileAction, entries, .open) orelse offset;
+        insertFileAction(&self.file_menu_actions, &end, after + 1, .send_to_device);
     }
     if (containing_folder) insertFileAction(&self.file_menu_actions, &end, 1, .open_containing_folder);
     return self.file_menu_actions[0..end];
@@ -199,6 +206,9 @@ pub fn run(self: *App, action: FileAction) void {
         .open => self.activateSelected(),
         .run => self.runSelected(),
         .open_with => self.openWithDialog(),
+        .send_to_device => @import("app_opening.zig").sendToDevice(self) catch {
+            self.setStatusNotice(tr("Could not open this selection in RediDrop"), true);
+        },
         .add_application => self.addApplication(),
         .extract => if (self.selectedArchive()) |path| self.startExtraction(path, std.fs.path.dirname(path) orelse "/"),
         .extract_to => self.chooseExtractionFolder(),

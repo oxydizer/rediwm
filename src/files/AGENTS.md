@@ -552,6 +552,15 @@ together.
   missing target stays listed dimmed, and a file pin opens like a double click
   (a chooser browses its folder).
 
+## Send to Device
+
+`app_menu_file.zig` supplies the file actions and dispatch, and
+`app_menu_geometry.zig` sizes and describes menu rows. `app_opening.canShare`
+accepts materialized local regular files. Keep its check on dispatch too.
+`terminal/external.spawn` launches RediDrop with separate path arguments
+after `--`. RediDrop validates the open descriptors and handles the transfer.
+It uses the same scoped helper to open its inbox in Files.
+
 ## Drops
 
 `main.zig` `dragOver`/`dragDropped` accept `text/uri-list`: PLACES pins with

@@ -112,13 +112,7 @@ fn next(session: *tc.FT, point: Point) ?Point {
 }
 
 pub fn launch(a: std.mem.Allocator, io: std.Io, directory: []const u8, scope: bool, children: *platform.child.Set, uri: []const u8) !void {
-    var helper_buf: [4096]u8 = undefined;
-    const helper = platform.exe.sibling(&helper_buf, "rediwm-files-terminal") orelse return error.NoExecutable;
-    var child = try std.process.spawn(io, .{ .argv = &.{ helper, if (scope) "1" else "0", directory, "--external", "xdg-open", uri } });
-    children.add(a, child.id.?) catch |err| {
-        child.kill(io);
-        return err;
-    };
+    try @import("external.zig").spawn(a, io, children, scope, directory, &.{ "xdg-open", uri });
 }
 
 pub fn scopes(environ: std.process.Environ) bool {

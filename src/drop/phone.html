@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RediDrop</title>
+<style>
+  :root {color-scheme:light dark;font:17px/1.5 system-ui,sans-serif}
+  body {margin:1.5rem auto;max-width:38rem;padding:0 1rem}
+  h1 {letter-spacing:-.05em;margin-bottom:0}
+  h2 {font-size:1.15rem;margin:1.6rem 0 .6rem}
+  textarea,input,button {box-sizing:border-box;max-width:100%;font:inherit}
+  textarea {width:100%;padding:.7rem;border-radius:.6rem}
+  button,input::file-selector-button {font:inherit;cursor:pointer;padding:.65rem 1rem;border:0;border-radius:.65rem;background:#1465c6;color:white}
+  button:disabled {opacity:.5;cursor:default}
+  #items button {display:block;width:100%;text-align:start;overflow-wrap:anywhere;margin:.4rem 0}
+  #status {min-height:2.8rem;overflow-wrap:anywhere}
+  progress {width:100%}
+</style>
+<h1>RediDrop</h1>
+<div>Local transfer · Keep RediDrop open on your computer</div>
+<p id="status" role="status">Connecting…</p>
+<main hidden>
+  <h2>From this computer</h2>
+  <div id="items"></div>
+  <h2>Send to this computer</h2>
+  <input type="file" id="files" multiple aria-label="Choose files to send">
+  <p><button id="upload">Send files</button></p>
+  <textarea rows="4" id="note" placeholder="Paste text or a link" aria-label="Text or URL"></textarea>
+  <button id="send">Send text</button>
+  <progress hidden></progress>
+</main>
+<script>
+'use strict';
+const byId = id => document.getElementById(id);
+const statusLine = byId('status');
+const token = location.hash.slice(1);
+history.replaceState(null, '', location.pathname);
+const headers = {'X-RediDrop-Key': token};
+async function request(path, options) {
+  const response = await fetch(path, {...options, credentials:'omit', cache:'no-store', redirect:'error'});
+  if (!response.ok) throw new Error(await response.text() || 'Transfer failed');
+  return response;
+}
+async function transfer(task) {
+  const progress = document.querySelector('progress');
+  progress.hidden = false;
+  document.querySelectorAll('button,input,textarea').forEach(node => node.disabled = true);
+  try { await task(); }
+  catch (error) { statusLine.textContent = error.message + '. Check the computer and scan a new code if needed.'; }
+  finally {
+    progress.hidden = true;
+    document.querySelectorAll('button,input,textarea').forEach(node => node.disabled = false);
+  }
+}
+async function send(name, body) {
+  statusLine.textContent = 'Sending ' + name + '…';
+  await request('/upload', {method:'POST', headers:{...headers,'X-RediDrop-Name':encodeURIComponent(name)}, body});
+  statusLine.textContent = 'Sent ' + name;
+}
+byId('upload').onclick = () => transfer(async () => {
+  const files = byId('files').files;
+  if (!files.length) throw new Error('Choose a file');
+  for (const file of files) await send(file.name, file);
+  statusLine.textContent = 'Sent ' + files.length + ' file(s)';
+  byId('files').value = '';
+});
+byId('send').onclick = () => transfer(async () => {
+  const text = byId('note').value;
+  if (!text) throw new Error('Enter text');
+  await send(/^https?:\/\/\S+$/i.test(text) ? 'Link.txt' : 'Clipboard.txt', new Blob([text]));
+  byId('note').value = '';
+});
+transfer(async () => {
+  if (!/^[0-9a-f]{64}$/.test(token)) throw new Error('Missing invitation');
+  const list = await (await request('/files', {headers})).text();
+  if (!list) byId('items').textContent = 'No files selected on the computer.';
+  list.trim().split('\n').filter(Boolean).forEach((line, index) => {
+    const [bytes, encoded] = line.split('\t');
+    const name = decodeURIComponent(encoded);
+    const button = document.createElement('button');
+    button.textContent = 'Download ' + name + ' · ' + Number(bytes).toLocaleString() + ' bytes';
+    button.onclick = () => transfer(async () => {
+      statusLine.textContent = 'Receiving ' + name + '…';
+      const response = await request('/file/' + index, {headers});
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(await response.blob());
+      link.download = name;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+      statusLine.textContent = 'Received ' + name;
+    });
+    byId('items').append(button);
+  });
+  document.querySelector('main').hidden = false;
+  statusLine.textContent = 'Connected. This invitation lasts up to 10 minutes.';
+});
+</script>
+</html>

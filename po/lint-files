@@ -65,6 +65,8 @@ src/dock/paint.zig
 src/dock/pins.zig
 src/dock/pointer.zig
 src/dock/reveal.zig
+src/drop/app.zig
+src/drop/view.zig
 src/editor/app.zig
 src/editor/app_controls.zig
 src/editor/app_edit.zig
@@ -90,6 +92,8 @@ src/files/app_keyboard.zig
 src/files/app_layout.zig
 src/files/app_listing.zig
 src/files/app_menu.zig
+src/files/app_menu_file.zig
+src/files/app_menu_geometry.zig
 src/files/app_model.zig
 src/files/app_opening.zig
 src/files/app_paint.zig
@@ -174,6 +178,7 @@ src/theme_editor/panel.zig
 src/theme_editor/preview_session.zig
 src/theme_editor/toml_view.zig
 src/toplevel/info.zig
+src/utility.zig
 src/widget_factory/app.zig
 src/widget_factory/gallery.zig
 src/widget_factory/pages.zig

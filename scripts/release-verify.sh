@@ -61,6 +61,8 @@ done
 [ -f /usr/local/share/applications/rediwm-transfers.desktop ] || die "the torrent handler is missing"
 [ -f /usr/local/share/applications/rediwm-calculator.desktop ] || die "the Calculator launcher is missing"
 [ -f /usr/local/share/icons/hicolor/scalable/apps/rediwm-calculator.svg ] || die "the Calculator icon is missing"
+[ -f /usr/local/share/applications/rediwm-drop.desktop ] || die "the RediDrop launcher is missing"
+[ -f /usr/local/share/icons/hicolor/scalable/apps/rediwm-drop.svg ] || die "the RediDrop icon is missing"
 [ -f /usr/local/share/applications/rediwm-clock.desktop ] || die "the Clock launcher is missing"
 [ -f /usr/local/share/icons/hicolor/scalable/apps/rediwm-clock.svg ] || die "the Clock icon is missing"
 [ -f /usr/local/share/applications/rediwm-terminal.desktop ] || die "the RediTerm launcher is missing"
