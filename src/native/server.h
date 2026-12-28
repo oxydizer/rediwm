@@ -61,6 +61,11 @@ struct server {
   bool (*move_probe)(struct server *, bool changed, uint64_t request_ns);
   bool (*benchmark_grab)(struct server *, struct surface *, uint64_t, unsigned, int, int);
   void (*cursor_motion_probe)(struct server *, uint64_t event_ns, uint64_t dispatch_ns);
+  // Always-on IPC measurements; independent of opt-in benchmark traces.
+  struct {
+    uint64_t repaints, render_passes, damaged_render_passes, damage_extent_pixels, render_dispatch_ns;
+    uint64_t output_submissions, output_commits, output_failed_submissions, output_skipped_commits, output_modesets;
+  } performance;
   uint64_t idle_repaints, idle_renders, idle_damaged;
   uint64_t idle_shell_updates, idle_shell_changes, idle_shell_timers;
   uint64_t idle_shell_workers, idle_shell_idles, idle_short_arms;

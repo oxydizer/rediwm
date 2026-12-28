@@ -392,6 +392,7 @@ pub const ResponsePayload = union(enum) {
     dump_buffer: DumpBufferResult,
     sample_pixels: SamplePixelsResult,
     performance_stats: PerformanceStatsResult,
+    native_performance_stats: protocol_results.NativePerformanceStatsResult,
     idle_state: IdleStateResult,
     capture_state: CaptureStateResult,
     window_rules: GetWindowRulesResult,

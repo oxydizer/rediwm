@@ -374,7 +374,7 @@ multi-step asynchronous drag.
 
 These are partial contracts, not desktop parity. Client semantic snapshots,
 arbitrary panel controls, sample_pixels, dump_buffer, crop/window/cursor
-screenshot variants, performance stats and production synthetic input remain
+screenshot variants and production synthetic input remain
 unsupported. The device-free socket proof is
 `REDIWM_TEST_BACKEND=clint REDIWM_TEST_RENDERER=pixman python tests/native_scene/ipc_inspection_parity.py`
 against the actual native desktop binary built with private test options.
@@ -533,8 +533,41 @@ lock prompt, tooltip or unrelated rendering work. The native menu currently
 allocates a fresh buffer on each repaint, so reused bytes remain zero rather
 than fabricated. Reset clears these counters only, without requesting a
 frame. This is scoped native panel instrumentation, not full Classic
-performance reporting. The broader PerformanceStats wire requires
-measurements we do not currently have, so its routes remain unsupported.
+performance reporting.
+
+### Native performance telemetry (partial)
+
+`get_performance_stats` uses the existing `PerformanceStats` envelope with
+`scope: "clint-native"`. Classic's serialization is unchanged. Native
+counters report actual repaint requests, executed render dispatches, damaged
+dispatches, the bounding rectangle's pixel area (not the exact damaged pixel
+count), and monotonic wall duration of render dispatch including composition
+and publication work (not GPU execution, CPU usage or frame latency).
+Taskbar and menu counts/time cover successful raster callbacks; taskbar raster
+area counts all pixels handed to that painter. Menu allocated/reused bytes
+and paints share the `get_panel_stats` instrumentation.
+
+Managed KMS additionally reports accepted queued flip submissions
+(`output_submissions`), completed flip callbacks (`output_commits`),
+synchronous real-content modesets (`output_modesets`), attempts returning
+failure (`output_failed_submissions`, not a raw DRM error count), and kept
+frames (`output_skipped_commits`). These fields are absent on nested
+backends, whose presentation transactions differ. Counts aggregate heads;
+no estimated FPS/deadline misses from sparse, event-driven submissions.
+Reset clears these live IPC counters without repainting or resetting the
+physical benchmark trace. In-flight submissions may complete after reset,
+so submissions and completions count their independent observed events.
+
+Unmeasured Classic titlebar/footer/edge, application/icon/effect/animation,
+GPU timing, and per-stage percentile metrics are absent, not zero-filled.
+Both routes use existing authenticated IPC and lock guards; these aggregate
+counters do not require fixture automation or expose client pixels/text.
+`rediwm-msg perf` labels the measured subset and absent fields explicitly.
+The private simulated-KMS proof extends
+`tests/native_scene/ipc_inspection_readback.py` to check actual render,
+damage, paint, flip completion, counter reset, both routes refused by an
+actual ext-session-lock client, and automation-off access.
+This is a partial contract, not evidence of physical performance parity.
 
 `tests/native_scene/ipc_inspection_readback.py` drives the actual private
 simulated KMS compositor, checking rendered wallpaper ARGB on two outputs

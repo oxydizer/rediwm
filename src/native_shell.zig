@@ -28,6 +28,8 @@ const Shell = struct {
     panel: View = .{},
     menu: View = .{},
     menu_stats: PanelStats = empty_panel_stats,
+    bar_stats: PanelStats = empty_panel_stats,
+    bar_pixels: u64 = 0,
     switcher: View = .{},
     switcher_visible: bool = false,
     osd: View = .{},
@@ -141,7 +143,9 @@ const Shell = struct {
         const bar = within(primary, panel.x, panel.y, panel.width, panel.height);
         const menu = within(self.menuHead().box, panel.menu_x, panel.menu_y, panel.menu_width, panel.menu_height);
         if (bar_dirty) {
-            try paintView(&self.panel, bar, host.panel_paint.?, host.context);
+            try paintViewMeasured(&self.panel, bar, host.panel_paint.?, host.context, &self.bar_stats);
+            if (bar.width > 0 and bar.height > 0)
+                self.bar_pixels +|= @as(u64, @intCast(bar.width)) * @as(u64, @intCast(bar.height));
             try paintViewMeasured(&self.menu, menu, host.menu_paint.?, host.context, &self.menu_stats);
             self.menu_retired = false;
             self.panel_visible = panel.width > 0 and panel.height > 0;
@@ -532,4 +536,20 @@ pub fn panelStats(server: *const Server, reset: bool) !PanelStats {
     const shell = of(server) orelse return error.Unavailable;
     if (reset) shell.menu_stats = empty_panel_stats;
     return shell.menu_stats;
+}
+
+pub const PerformancePaints = struct {
+    menu: PanelStats,
+    taskbar: PanelStats,
+    taskbar_pixels: u64,
+};
+
+pub fn performancePaints(server: *const Server, reset: bool) !PerformancePaints {
+    const shell = of(server) orelse return error.Unavailable;
+    if (reset) {
+        shell.menu_stats = empty_panel_stats;
+        shell.bar_stats = empty_panel_stats;
+        shell.bar_pixels = 0;
+    }
+    return .{ .menu = shell.menu_stats, .taskbar = shell.bar_stats, .taskbar_pixels = shell.bar_pixels };
 }

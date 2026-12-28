@@ -127,6 +127,35 @@ pub fn windowAction(context: *anyopaque, a: A, action: p.Action) !p.Response {
     const host = Host.from(context);
     const scene: *c.struct_server = @ptrCast(@alignCast(host.server));
     if (host.session_locked or scene.locker != null) return error.SessionLocked;
+    if (action == .get_performance_stats or action == .reset_performance_stats) {
+        const reset = action == .reset_performance_stats;
+        const paints = try @import("native_shell.zig").performancePaints(scene, reset);
+        if (reset) {
+            scene.performance = std.mem.zeroes(@TypeOf(scene.performance));
+            return .{ .ok = .handled };
+        }
+        const stats = scene.performance;
+        const kms = host.managed_seat;
+        return .{ .ok = .{ .native_performance_stats = .{
+            .repaints = stats.repaints,
+            .render_passes = stats.render_passes,
+            .damaged_render_passes = stats.damaged_render_passes,
+            .damage_extent_pixels = stats.damage_extent_pixels,
+            .render_dispatch_ns = stats.render_dispatch_ns,
+            .panel_paints = paints.menu.paints,
+            .panel_allocated_bytes = paints.menu.allocated_bytes,
+            .panel_reused_bytes = paints.menu.reused_bytes,
+            .panel_paint_ns = paints.menu.paint_ns,
+            .taskbar_paints = paints.taskbar.paints,
+            .taskbar_paint_ns = paints.taskbar.paint_ns,
+            .taskbar_raster_pixels = paints.taskbar_pixels,
+            .output_submissions = if (kms) stats.output_submissions else null,
+            .output_commits = if (kms) stats.output_commits else null,
+            .output_failed_submissions = if (kms) stats.output_failed_submissions else null,
+            .output_skipped_commits = if (kms) stats.output_skipped_commits else null,
+            .output_modesets = if (kms) stats.output_modesets else null,
+        } } };
+    }
     if (action == .get_panel_stats or action == .reset_panel_stats) {
         const stats = try @import("native_shell.zig").panelStats(scene, action == .reset_panel_stats);
         return if (action == .get_panel_stats) .{ .ok = .{ .panel_stats = stats } } else .{ .ok = .handled };

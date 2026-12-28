@@ -603,7 +603,17 @@ pub const Controller = struct {
             self.timing.begin(nowNs());
             if (kms.causal_enabled) self.timing.attachSchedule(kms.causal);
         }
-        defer if (kms.timing_enabled) self.timing.finish(nowNs(), outcome);
+        defer {
+            // The same actual submit outcome used by qualification traces.
+            // Never reset or depend on those opt-in traces for ordinary IPC.
+            switch (outcome) {
+                .failed => kms.server.performance.output_failed_submissions +|= 1,
+                .kept => kms.server.performance.output_skipped_commits +|= 1,
+                .modeset => kms.server.performance.output_modesets +|= 1,
+                .gpu, .bypass, .software => kms.server.performance.output_submissions +|= 1,
+            }
+            if (kms.timing_enabled) self.timing.finish(nowNs(), outcome);
+        }
         const server = kms.server;
         if (self.timing.target_enabled) self.timing.stages.capture_requested = c.capture_requested(server, self.index);
         const box = self.head().pixels;
@@ -790,6 +800,7 @@ pub const Controller = struct {
         self.confirmCoverage();
         c.pacing_latched(server, self.index, self.barrier_serial);
         c.complete_frames(server, self.index, true);
+        server.performance.output_commits +|= 1;
         self.frame_receipt.presented(server);
         self.frame_receipt = .{};
         if (self.timing.availability_enabled) self.timing.last_callback_done_ns = nowNs();

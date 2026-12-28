@@ -11,6 +11,8 @@ from capture_fixture import build_client
 from desktop_zoom import wait_for
 from xwayland_support import wayland_display_name
 from PIL import Image
+from seat import Observer
+from wlr_protocols import compile_fixture
 
 
 def denied(op, reason):
@@ -74,13 +76,47 @@ opacity = 0.8
                     denied(lambda: ipc.sample_pixels(1, 1), "Unsupported")
                 if only_samples:
                     return
+                assert {"get_performance_stats", "reset_performance_stats"} <= caps
+                wait_for(lambda: ipc.get_perf()["output_modesets"] > 0, "native content modeset")
+                ipc.reset_perf()
+                baseline = ipc.get_perf()
+                assert baseline["scope"] == "clint-native", baseline
+                assert baseline["panel_paints"] == 0 and baseline["panel_allocated_bytes"] == 0, baseline
+                assert baseline["panel_reused_bytes"] == 0 and baseline["output_failed_submissions"] == 0
+                assert baseline["output_modesets"] == 0, baseline
+                assert not ({"fps", "missed_frames", "titlebar_paints", "frame_work", "output_failed_commits"} & set(baseline)), baseline
                 ipc.action("reset_panel_stats")
                 assert ipc.action("get_panel_stats") == {"paints": 0, "allocated_bytes": 0, "reused_bytes": 0, "paint_ns": 0}
                 ipc.open_start_menu()
                 stats = wait_for(lambda: (s if (s := ipc.action("get_panel_stats"))["paints"] else None), "native Start raster")
                 assert stats["allocated_bytes"] > 0 and stats["paint_ns"] > 0 and stats["reused_bytes"] == 0, stats
+                def rendered_menu():
+                    perf = ipc.get_perf()
+                    return perf if perf["output_commits"] > baseline["output_commits"] and perf["panel_paints"] > 0 else None
+                perf = wait_for(rendered_menu, "native menu flip observed")
+                for field in ("repaints", "render_passes", "damaged_render_passes",
+                              "damage_extent_pixels", "render_dispatch_ns", "output_submissions",
+                              "taskbar_paints", "taskbar_paint_ns", "taskbar_raster_pixels"):
+                    assert perf[field] > baseline[field], (field, baseline, perf)
+                assert perf["panel_paint_ns"] > 0 and perf["panel_allocated_bytes"] > 0
+                assert perf["output_failed_submissions"] == 0, perf
+                assert ipc.get_perf()["render_dispatch_ns"] >= perf["render_dispatch_ns"]
+
                 ipc.close_panel("start_menu")
                 ipc.wait_for("start_menu_closed")
+                def closed_menu_flip():
+                    counters = ipc.get_perf()
+                    return counters if counters["output_commits"] > perf["output_commits"] else None
+                before_reset = wait_for(closed_menu_flip, "native menu close flip observed")
+                ipc.reset_perf()
+                after_reset = ipc.get_perf()
+                assert after_reset["panel_paints"] == ipc.action("get_panel_stats")["paints"] == 0
+                assert after_reset["panel_allocated_bytes"] == 0
+                for field in ("repaints", "render_passes", "damaged_render_passes",
+                              "damage_extent_pixels", "render_dispatch_ns", "output_submissions",
+                              "output_commits", "taskbar_paints", "taskbar_paint_ns", "taskbar_raster_pixels"):
+                    assert after_reset[field] < before_reset[field], (field, before_reset, after_reset)
+
                 ipc.action("reset_panel_stats")
                 assert ipc.action("get_panel_stats")["paints"] == 0
 
@@ -124,6 +160,29 @@ opacity = 0.8
                     stop_process(client)
                     client = None
                     wait_for(lambda: not ipc.query("get_capture_state")["active_sessions"], "capture client disconnected")
+                # Real ext-session-lock is independent of IPC automation. A
+                # locked session refuses both reading and resetting counters.
+                lock_dir = tmp / "lock-client"
+                lock_dir.mkdir()
+                compile_fixture(lock_dir)
+                locker = subprocess.Popen([str(lock_dir / "fixture"), "lock"], env=env,
+                                          stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+                try:
+                    Observer(locker).expect("locked")
+                    denied(ipc.get_perf, "SessionLocked")
+                    denied(ipc.reset_perf, "SessionLocked")
+                    locker.stdin.write(b"unlock\n")
+                    locker.stdin.flush()
+                    assert locker.wait(timeout=5) == 0
+                    def unlocked_stats():
+                        try:
+                            return ipc.get_perf()
+                        except IPCError as error:
+                            assert "SessionLocked" in str(error), error
+                    assert wait_for(unlocked_stats, "native telemetry available after unlock")["scope"] == "clint-native"
+                finally:
+                    stop_process(locker)
+
         except BaseException:
             print((tmp / "compositor.log").read_text(errors="replace"))
             if (tmp / "capture.log").exists():
@@ -141,4 +200,4 @@ if __name__ == "__main__":
     run(True, outputs="2", only_samples=True)
     for automation in (True, False):
         run(automation)
-    print("PASS: real presented ARGB samples, native rule and capture metadata, measured panel raster counters")
+    print("PASS: real presented ARGB samples, native rule and capture metadata, measured raster/render/flip counters, reset and lock rejection")

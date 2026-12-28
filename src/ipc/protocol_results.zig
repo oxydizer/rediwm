@@ -168,6 +168,29 @@ pub const PerformanceStatsResult = struct {
     fifo: ?FifoStats = null,
 };
 
+/// Native Clint's bounded measured subset. Absent optional counters have no
+/// instrumentation on this backend; never fill Classic-only counters with 0.
+pub const NativePerformanceStatsResult = struct {
+    scope: []const u8 = "clint-native",
+    repaints: u64,
+    render_passes: u64,
+    damaged_render_passes: u64,
+    damage_extent_pixels: u64,
+    render_dispatch_ns: u64,
+    panel_paints: u64,
+    panel_allocated_bytes: u64,
+    panel_reused_bytes: u64,
+    panel_paint_ns: u64,
+    taskbar_paints: u64,
+    taskbar_paint_ns: u64,
+    taskbar_raster_pixels: u64,
+    output_submissions: ?u64 = null,
+    output_commits: ?u64 = null,
+    output_failed_submissions: ?u64 = null,
+    output_skipped_commits: ?u64 = null,
+    output_modesets: ?u64 = null,
+};
+
 /// wp_fifo_v1 barrier work since the last reset (`fifo.zig`).
 pub const FifoStats = struct {
     /// Content updates held behind a barrier.

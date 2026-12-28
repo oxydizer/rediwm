@@ -72,8 +72,16 @@ fn render(data: ?*anyopaque) callconv(.c) void {
     server.render_idle = null;
     if (server.defer_render) |postponed| if (postponed(server)) return;
     if (server.failed != 0 or server.publish == null) return;
+    const clock = @import("platform").clock;
+    const started = clock.monotonicNs();
+    server.performance.render_passes +|= 1;
+    defer server.performance.render_dispatch_ns +|= clock.monotonicNs() -| started;
     discardHidden(server);
     server.damage = c.frame_damage(server);
+    if (server.damage.width > 0 and server.damage.height > 0) {
+        server.performance.damaged_render_passes +|= 1;
+        server.performance.damage_extent_pixels +|= @as(u64, @intCast(server.damage.width)) * @as(u64, @intCast(server.damage.height));
+    }
     if (server.idle_probe != null) {
         server.idle_renders +|= 1;
         if (server.damage.width != 0) server.idle_damaged +|= 1;
@@ -98,6 +106,7 @@ export fn repaint(server: *Server) void {
     }
     if (server.failed != 0 or server.publish == null) return;
     if (server.causal_repaint) |observe| observe(server);
+    server.performance.repaints +|= 1;
     if (server.idle_probe != null) server.idle_repaints +|= 1;
     c.popup_refresh(server);
     if (server.layer_count != 0) c.layer_order(server);
