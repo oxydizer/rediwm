@@ -98,7 +98,8 @@
     "control_center_closed",
     "power_menu_opened",
     "power_menu_closed",
-    "catalog_published"
+    "catalog_published",
+    "notification_count"
   ],
   "screenshot_modes": [
     "output"

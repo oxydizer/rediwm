@@ -992,6 +992,7 @@ const Wait = struct {
         var condition = params.condition;
         const layout: ?u64 = switch (condition) {
             .window_mapped, .window_closed, .window_focused, .window_geometry_settled => null,
+            .notification_count => if (server.port.service_query != null) null else return error.Unsupported,
             .menu_opened, .menu_closed, .control_center_opened, .control_center_closed, .power_menu_opened, .power_menu_closed, .catalog_published => if (server.port.shell_action != null) null else return error.Unsupported,
             .wallpaper_presented => blk: {
                 const generation = observer.frame_layout orelse return error.Unsupported;
@@ -1027,6 +1028,11 @@ const Wait = struct {
             const args = &condition.window_mapped;
             if (args.app_id) |app| args.app_id = try alloc.dupe(u8, app);
             if (args.title) |title| args.title = try alloc.dupe(u8, title);
+        }
+        if (condition == .notification_count) {
+            const args = &condition.notification_count;
+            if (args.app_name) |app| args.app_name = try alloc.dupe(u8, app);
+            if (args.summary) |summary| args.summary = try alloc.dupe(u8, summary);
         }
         if (condition == .output_frame) {
             if (condition.output_frame.output) |name| condition.output_frame.output = try alloc.dupe(u8, name);
@@ -1075,6 +1081,7 @@ const Wait = struct {
 
     fn timeout(self: *Wait) !void {
         if (self.layout != null) return self.finish(.{ .err = if (self.frame_reply) "Timeout: frame presentation not received" else "Timeout: output frame not received" });
+        if (self.condition == .notification_count) return self.finish(.{ .err = "Timeout: notification count condition not met" });
         var buf: [256]u8 = undefined;
         const diagnostic = @import("protocol_wait.zig").windowTimeout(self.condition, @intCast(self.deadline - self.start), &buf);
         return self.finish(.{ .err = diagnostic });

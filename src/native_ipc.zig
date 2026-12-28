@@ -704,6 +704,7 @@ pub fn matches(context: *anyopaque, condition: p.WaitCondition) bool {
     const host = Host.from(context);
     const scene: *c.struct_server = @ptrCast(@alignCast(host.server));
     if (@import("native_ipc_shell.zig").matches(host, condition)) |matched| return matched;
+    if (@import("native_ipc_services.zig").matches(host, condition)) |matched| return matched;
     if (condition == .wallpaper_presented) {
         const scope = wallpaperScope(host) orelse return false;
         return host.wallpaper_receipt.ready(scope);

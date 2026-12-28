@@ -442,3 +442,16 @@ personal accent and external theme overlay preservation, updates and
 resets wallpaper, and proves invalid paths, malformed image files,
 unknown pack IDs, unsupported temporary edits and an occupied config save
 reservation leave disk and live appearance unchanged.
+
+`wait_for(notification_count)` uses the native manager's live retained
+notifications (non-closed records with a live lifetime), with Classic's
+exact case-sensitive app-name/summary filters and count equality; omitting
+count waits for at least one. This is deliberately partial parity: Classic
+counts active toasts, while Clint presents at most one toast preview and
+keeps multiple live notifications in its retained deck, including during
+DND. Closed history is not counted, and external notification daemons are
+not observed. The native manager's change callback wakes the ordinary IPC
+observation mechanism, without polling or injecting fake notifications.
+The isolated private D-Bus fixture covers a pending filtered wait, immediate
+matches, exact-case mismatch timeout, dismissal, DND with two live quiet
+records and clearing to zero.

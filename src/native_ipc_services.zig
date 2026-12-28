@@ -19,6 +19,23 @@ fn notifications(host: *Host) !*Notifications {
     return &host.notifications;
 }
 
+/// Classic's filter and count rules, applied to native live retained
+/// notifications. Clint's one preview is not a list of active Classic
+/// toasts; dismissed and expired records in history do not count.
+pub fn matches(host: *Host, condition: p.WaitCondition) ?bool {
+    if (condition != .notification_count) return null;
+    const mgr = notifications(host) catch return false;
+    const args = condition.notification_count;
+    var count: usize = 0;
+    for (mgr.history.items) |record| {
+        if (record.closed or record.quiet == null) continue;
+        if (args.app_name) |app| if (!std.mem.eql(u8, record.app_name, app)) continue;
+        if (args.summary) |summary| if (!std.mem.eql(u8, record.summary, summary)) continue;
+        count += 1;
+    }
+    return if (args.count) |expected| count == expected else count > 0;
+}
+
 pub fn query(context: *anyopaque, a: A, request: p.Request) !p.Response {
     const host = try unlocked(context);
     switch (request) {

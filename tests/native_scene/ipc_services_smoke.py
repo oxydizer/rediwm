@@ -3,6 +3,7 @@
 No host sound server, session bus, configuration or physical input may be used.
 """
 import json
+from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import subprocess
@@ -85,7 +86,21 @@ def test_services(root, env, pactl, bus):
                 return int(call("call", name, path, name, "Notify", "susssasa{sv}i",
                                 "IPC service test", "0", "", summary, "Body", "2",
                                 "open", "Open", "0", "20000").stdout.split()[1])
-            first = notify("Opened by IPC")
+            # The count wait matches native live records, not the one toast
+            # preview. Check exact app/summary filters, delayed wake and timeout.
+            condition = {"notification_count": {"count": 1, "app_name": "IPC service test", "summary": "Opened by IPC"}}
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                def register():
+                    with IPCClient(root, timeout=5) as waiting:
+                        return waiting.wait_for(condition, timeout_ms=3000)
+                future = executor.submit(register)
+                time.sleep(.15)
+                assert not future.done(), "notification count wait resolved without a notification"
+                first = notify("Opened by IPC")
+                assert future.result(timeout=5)["condition"] == "notification_count"
+            assert ipc.wait_for(condition)["elapsed_ms"] == 0
+            fails(lambda: ipc.wait_for({"notification_count": {"app_name": "ipc service test"}},
+                                       timeout_ms=60), "Timeout: notification count condition not met")
             assert any(r["id"] == first for r in ipc.get_notifications()["history"])
             fails(lambda: ipc.invoke_notification_action(first, "unknown"), "UnknownNotificationAction")
             with tempfile.TemporaryFile(mode="w+b") as output:
@@ -107,16 +122,22 @@ def test_services(root, env, pactl, bus):
             ipc.dismiss_notification(second)
             assert any(r["id"] == second and r["closed"] and r["close_reason"] == 2
                        for r in ipc.get_notifications()["history"])
+            assert ipc.wait_for({"notification_count": {"count": 0, "summary": "Dismiss via IPC"}})["elapsed_ms"] == 0
             ipc.set_dnd(True)
             quiet = notify("Quiet notification")
             notice = ipc.get_notifications()
             assert notice["dnd"] and not notice["toasts"]
+            # A quiet notification has no preview but remains a native live
+            # retained record; exact count and app/summary matching still work.
+            notify("Quiet notification")
+            assert ipc.wait_for({"notification_count": {"count": 2, "summary": "Quiet notification"}})["elapsed_ms"] == 0
             assert any(r["id"] == quiet and not r["closed"] for r in notice["history"])
             ipc.action("clear_notifications")
             assert not ipc.get_notifications()["history"]
+            assert ipc.wait_for({"notification_count": {"count": 0, "app_name": "IPC service test"}})["elapsed_ms"] == 0
             ipc.set_dnd(False)
             assert not ipc.get_notifications()["dnd"]
-            print("PASS: theme/list/touchscreen queries; private Pulse default/stream volume and mute; notification query/action/dismiss/DND/clear")
+            print("PASS: theme/list/touchscreen queries; private Pulse default/stream volume and mute; notification query/action/dismiss/DND/clear and filtered native count waits")
     finally:
         stop_process(proc)
         log.close()
