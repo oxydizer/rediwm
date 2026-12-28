@@ -7,6 +7,7 @@ const wlr = @import("wlroots");
 const battery = @import("../taskbar/battery.zig");
 const taskbar_items = @import("config").taskbar_items;
 const shape = @import("../taskbar/shape.zig");
+const geometry_model = @import("geometry_model.zig");
 const text = @import("ui").text;
 const ui_theme = @import("ui").theme;
 const projection = @import("../projection.zig");
@@ -35,7 +36,7 @@ const startButtonLeft = Taskbar.startButtonLeft;
 const rightPad = Taskbar.rightPad;
 
 /// Where the bar belongs on `output_box` under the current theme and edge.
-pub fn placement(bar: *Taskbar, output_box: wlr.Box) shape.Placement {
+pub fn placement(bar: *Taskbar, output_box: wlr.Box) shape.PlacementFor(wlr.Box) {
     const position = bar.server.config.compositor.taskbar_position;
     const vertical = position.vertical();
     const thickness: i32 = if (vertical) @intFromFloat(@round(if (bar.server.config.compositor.taskbar_icons_only)
@@ -327,10 +328,7 @@ pub fn captureWidth(bar: *Taskbar) i32 {
     return @max(trayHit(), bar.captureLabelWidth() + 24);
 }
 
-pub fn captureWidthFor(label_width: i32, side_width: ?i32) i32 {
-    const padded = @max(trayHit(), label_width + 24);
-    return if (side_width) |width| @max(1, @min(width - 8, padded)) else padded;
-}
+pub const captureWidthFor = geometry_model.captureWidthFor;
 
 pub fn captureLabelWidth(bar: *Taskbar) i32 {
     const scale = bar.wlr_output.scale;
@@ -373,29 +371,20 @@ pub fn sharedChipWidth(bar: *Taskbar, count: usize) f32 {
     return fitChipWidth(preferredChipWidth(bar), count, bar.item_layout.widths[@backingInt(taskbar_items.Item.windows)]);
 }
 
-pub fn fitChipWidth(max_w: f32, count: usize, available: f32) f32 {
-    if (count == 0) return max_w;
-    const extra_gaps: usize = if (count > 1) count - 1 else 0;
-    const gap_total = @as(f32, @floatFromInt(chipGap())) * @as(f32, @floatFromInt(extra_gaps));
-    const each = (available - gap_total) / @as(f32, @floatFromInt(count));
-    return @max(1, @min(max_w, each));
-}
+pub const fitChipWidth = geometry_model.fitChipWidth;
 
 const side_item_inset = 4;
 const side_section_gap = 6;
 
 fn preferredChipWidth(bar: *Taskbar) f32 {
-    const minimum: f32 = @floatFromInt(chipSize());
-    return if (bar.icons_only) minimum else @max(minimum, ui_theme.global.chip_width);
+    return geometry_model.preferredChipWidth(bar.icons_only);
 }
 
 pub fn partHeight(bar: *const Taskbar) i32 {
     return if (bar.position.vertical()) barHeight() else bar.box.height;
 }
 
-pub fn rowPitch() i32 {
-    return barHeight() + chipGap();
-}
+pub const rowPitch = geometry_model.rowPitch;
 
 fn verticalLayout(bar: *Taskbar, items: taskbar_items.Config, window_count: usize) taskbar_items.Layout {
     const row: f32 = @floatFromInt(barHeight());

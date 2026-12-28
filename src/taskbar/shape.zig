@@ -2,7 +2,6 @@
 //! from rounded ends, and the pixels of its background. Pure arithmetic, so
 //! every floating variant is checked without a compositor.
 const std = @import("std");
-const wlr = @import("wlroots");
 const sdf = @import("ui").sdf;
 const window_shape = @import("ui").window_shape;
 
@@ -22,8 +21,6 @@ pub const Spec = struct {
     top: bool = false,
 };
 
-pub const Placement = PlacementFor(wlr.Box);
-
 pub fn PlacementFor(comptime Box: type) type {
     return struct {
         box: Box,
@@ -32,12 +29,12 @@ pub fn PlacementFor(comptime Box: type) type {
     };
 }
 
-pub fn transpose(box: wlr.Box) wlr.Box {
+pub fn transpose(box: anytype) @TypeOf(box) {
     return .{ .x = box.y, .y = box.x, .width = box.height, .height = box.width };
 }
 
-pub fn place(output: wlr.Box, spec: Spec) Placement {
-    return placeIn(wlr.Box, output, spec);
+pub fn place(output: anytype, spec: Spec) PlacementFor(@TypeOf(output)) {
+    return placeIn(@TypeOf(output), output, spec);
 }
 
 pub fn placeIn(comptime Box: type, output: Box, spec: Spec) PlacementFor(Box) {
