@@ -16,6 +16,12 @@ const parseMatchWindowRules = protocol_params.parseMatchWindowRules;
 
 pub fn parseQueryParams(allocator: std.mem.Allocator, command_tag: commands.RouteTag(.query), params: ?std.json.ObjectMap) ParseError!Request {
     switch (command_tag) {
+        .get_settings_state => {
+            const fields = params orelse return .{ .get_settings_state = .{} };
+            const value = fields.get("diagnostics") orelse return .{ .get_settings_state = .{} };
+            if (value != .bool) return error.InvalidRequest;
+            return .{ .get_settings_state = .{ .diagnostics = value.bool } };
+        },
         .storage_mount, .storage_unmount => {
             const fields = params orelse return error.InvalidRequest;
             if (fields.count() != 1) return error.InvalidRequest;

@@ -205,7 +205,7 @@ pub const specs = [_]CommandSpec{
         .id = .get_settings_state,
         .kind = .query,
         .description = "What rediwm-settings shows and the config file does not hold: displays, input devices, workspaces, power",
-        .params_schema = "{}",
+        .params_schema = "{\"diagnostics\"?:bool}",
         .description_order = 123,
     },
     .{

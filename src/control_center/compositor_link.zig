@@ -101,6 +101,15 @@ pub fn idle(self: *const Link) bool {
     return !self.asked and !self.stale and self.waiting.items.len == 0 and self.output.items.len == 0;
 }
 
+/// A one-shot snapshot for System Information, separate from the cached
+/// Settings state. Ordinary Settings requests do not enable GPU timing.
+pub fn requestDiagnostics(self: *Link) !i64 {
+    const id = self.next_id;
+    self.next_id += 1;
+    try self.send(.{ .version = 1, .id = id, .command = "get_settings_state", .params = .{ .diagnostics = true } });
+    return id;
+}
+
 pub fn refresh(self: *Link) void {
     if (self.fd < 0) return;
     if (self.asked) {
@@ -234,6 +243,18 @@ fn take(self: *Link, line: []const u8) !void {
         return;
     }
     const id = reply.id orelse return;
+    if (server.input.open_control_center) |cc| {
+        const client = &cc.system_info.client;
+        if (client.query == id) {
+            const snapshot = if (reply.Ok) |ok| blk: {
+                if (ok != .object) break :blk server.state;
+                const value = ok.object.get("SettingsState") orelse break :blk server.state;
+                break :blk std.json.parseFromValueLeaky(types.State, arena.allocator(), value, .{ .ignore_unknown_fields = true }) catch server.state;
+            } else server.state;
+            client.received(cc, snapshot);
+            return;
+        }
+    }
     if (id == state_id) {
         self.asked = false;
         defer if (self.stale) self.refresh();

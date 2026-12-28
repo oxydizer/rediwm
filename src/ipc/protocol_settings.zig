@@ -8,7 +8,7 @@ const config = @import("config");
 const rfkill = @import("platform").rfkill;
 
 /// The pages of Settings by name; `--page` and `open_control_center` take one.
-pub const Page = enum { general, input, displays, audio, network, appearance, shortcuts, desktop, bluetooth, region, users, printers, services, power, keys };
+pub const Page = enum { general, input, displays, audio, network, appearance, shortcuts, desktop, bluetooth, region, users, printers, services, power, keys, system_info };
 
 pub const Mode = struct { width: i32, height: i32, refresh_mhz: i32 };
 
@@ -34,6 +34,9 @@ pub const Output = struct {
     adaptive_sync_supported: bool = false,
     adaptive_sync_active: bool = false,
     adaptive_sync_needs_modeset: bool = false,
+    backend: []const u8 = "",
+    scanout_allowed: ?bool = null,
+    direct_scanout: bool = false,
     scroll_direction: config.output_config.ScrollDirection = .auto,
     hdr: config.output_config.Hdr = .off,
     hdr_supported: bool = false,
@@ -140,7 +143,27 @@ pub const ColorTarget = enum { gtk, qt, follow };
 /// The bass filter's setting, which plays in the compositor's audio client.
 pub const Bass = struct { gain: f32 = 0, treble: f32 = 0, available: bool = false, save_failed: bool = false };
 
+/// Collected only when System Information asks. Older compositors and
+/// backends without a particular capability leave its value unknown.
+pub const Diagnostics = struct {
+    backend: []const u8 = "",
+    renderer: []const u8 = "",
+    gl_renderer: []const u8 = "",
+    gl_version: []const u8 = "",
+    drm: ?u64 = null,
+    dmabuf: ?bool = null,
+    xwayland: ?bool = null,
+    qt_colors: bool = false,
+    cpu_samples: usize = 0,
+    cpu_ms: f64 = 0,
+    gpu_samples: usize = 0,
+    gpu_ms: f64 = 0,
+    interval_ms: f64 = 0,
+    missed: ?u64 = null,
+};
+
 pub const State = struct {
+    diagnostics: ?Diagnostics = null,
     outputs: []const Output = &.{},
     primary_output: ?[]const u8 = null,
     /// Where new windows go; Settings opened on it.

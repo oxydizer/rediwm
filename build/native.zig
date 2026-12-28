@@ -11,6 +11,7 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
     options.addOption(bool, "auth", auth);
     if (auth) support.addSessionAuth(b, module, sysconfdir);
     options.addOption(bool, "kms", kms);
+    options.addOption([]const u8, "renderer_name", @tagName(renderer));
     options.addOption(bool, "vulkan", renderer == .vulkan);
     options.addOption(bool, "xwayland", xwayland);
     options.addOption(bool, "recorder", recorder);

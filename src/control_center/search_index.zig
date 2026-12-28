@@ -19,6 +19,13 @@ const SourceEntry = struct {
 };
 
 const source_entries = [_]SourceEntry{
+    .{ .page = .system_info, .title = i18n.msg("System Information"), .keywords = i18n.msg("about device diagnostics report") },
+    .{ .page = .system_info, .title = i18n.msg("Overview"), .target = "info_overview", .keywords = i18n.msg("kernel distribution CPU RAM hostname chassis") },
+    .{ .page = .system_info, .title = i18n.msg("Hardware"), .target = "info_hardware", .keywords = i18n.msg("motherboard BIOS storage PCI USB memory modules") },
+    .{ .page = .system_info, .title = i18n.msg("Graphics"), .target = "info_graphics", .keywords = i18n.msg("GPU Vulkan OpenGL EGL DRM driver renderer VRR scanout DMA-BUF") },
+    .{ .page = .system_info, .title = i18n.msg("Software"), .target = "info_software", .keywords = i18n.msg("packages libraries Wayland XWayland GTK Qt Zig build version") },
+    .{ .page = .system_info, .title = i18n.msg("Compatibility"), .target = "info_compatibility", .keywords = i18n.msg("dependencies fixes checks") },
+    .{ .page = .system_info, .title = i18n.msg("Performance"), .target = "info_performance", .keywords = i18n.msg("benchmark boot history frame rendering time") },
     .{ .page = .keys, .title = i18n.msg("Keys & Certificates"), .keywords = i18n.msg("ssh security public private identity fingerprint passphrase") },
     .{ .page = .keys, .title = i18n.msg("New SSH key"), .target = "keys_new", .keywords = i18n.msg("generate ed25519 passphrase") },
     .{ .page = .keys, .title = i18n.msg("SSH keys"), .target = "keys_refresh", .keywords = i18n.msg("copy public permissions label comment delete trash") },

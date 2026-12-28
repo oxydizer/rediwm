@@ -116,7 +116,7 @@ pub fn handleRequest(
         .get_processes => return @import("processes.zig").start(server, request_id, client),
         .get_keyboard_layouts => return .{ .ok = .{ .keyboard_layouts = try @import("../input/layouts.zig").inspect(server, allocator) } },
         .get_input_sources => return .{ .ok = .{ .input_sources = try inputSourcesData(server, allocator) } },
-        .get_settings_state => return @import("settings_state.zig").state(server, allocator),
+        .get_settings_state => |params| return @import("settings_state.zig").state(server, allocator, params.diagnostics),
         .get_touchscreens => {
             const touch = @import("../input/touch.zig");
             var list = std.ArrayList(protocol.TouchscreenData).empty;

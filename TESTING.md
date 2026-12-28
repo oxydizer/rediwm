@@ -41,6 +41,12 @@ card's bounds because rim geometry is under test. Run the two suites with
 `python3 tests/start_menu.py --window-band-only` and
 `python3 tests/start_menu.py --launcher-window-cards-only`.
 
+Run `zig build test-system-info` for native device detection, report and
+privacy tests. After `zig build`, run `python3 tests/system_information.py`
+with wl-clipboard for helper requests, Settings navigation, clipboard copy
+and export in an isolated home. The suite never runs benchmarks. Only the
+test driver needs Python at runtime.
+
 Run `python3 tests/settings_layout.py` for Settings card reflow, independent
 sidebar scrolling, search in collapsed sections, editable slider values and
 keyboard input at scales 1 and 1.5.

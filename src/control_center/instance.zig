@@ -16,7 +16,7 @@ pub const usage =
     \\
     \\Open RediWM Settings, or show PAGE in the window that is already open:
     \\general, input, displays, audio, network, appearance, shortcuts, desktop,
-    \\bluetooth, region, users, printers, services, power, keys.
+    \\bluetooth, region, users, printers, services, power, keys, system_info.
     \\--zone shows one hybrid zone's wallpaper (n + 32 for the first zone of
     \\workspace n). --welcome shows the first-run welcome.
     \\
