@@ -1,5 +1,6 @@
 //! Backend-neutral desktop policies and logical geometry. ABI conversions stay in hosts.
 pub const auto_layout = @import("auto_layout.zig");
+pub const dock = @import("dock.zig");
 pub const floating = @import("floating.zig");
 pub const focus_order = @import("focus_order.zig");
 pub const frame_placement = @import("frame_placement.zig");
@@ -26,6 +27,7 @@ pub const zones = @import("zones.zig");
 
 test {
     _ = auto_layout;
+    _ = dock;
     _ = floating;
     _ = focus_order;
     _ = frame_placement;

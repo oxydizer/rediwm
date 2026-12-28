@@ -10,6 +10,7 @@ const config = @import("config").loader;
 const anim = ui.anim;
 const gpa = @import("../main.zig").gpa;
 const Self = @import("../Dock.zig");
+const model = @import("desktop_model").dock;
 const max_pins = Self.max_pins;
 const Shortcut = Self.Shortcut;
 const shortcut_count = Self.shortcut_count;
@@ -74,18 +75,15 @@ pub fn pinFor(self: *const Self, top: *Toplevel) ?usize {
     return null;
 }
 
-/// The window standing for an app on its dock button: the focused one, then a
-/// visible one, then the most recent.
-pub fn prefer(current: ?*Toplevel, top: *Toplevel, focused: ?*Toplevel) bool {
-    const held = current orelse return true;
-    return held != focused and (top == focused or (held.minimized and !top.minimized));
-}
-
 pub fn showsWindow(self: *const Self, top: *Toplevel) bool {
     const output = self.output.?;
-    return top.in_world and !top.closing and !top.backend_gone and
-        @import("../workspaces.zig").visible(top) and !(top.live_rules.skip_taskbar orelse false) and
-        (!output.server.world.workspaces.active or top.currentOutput() == output);
+    if (!top.in_world or top.closing or top.backend_gone) return false;
+    return model.lists(.{
+        .visible = @import("../workspaces.zig").visible(top),
+        .skips_taskbar = top.live_rules.skip_taskbar orelse false,
+        .workspaces = output.server.world.workspaces.active,
+        .on_output = top.currentOutput() == output,
+    });
 }
 
 /// Use the same membership as the badge, including minimized windows.
@@ -188,49 +186,31 @@ pub fn rebuild(self: *Self, capacity: usize, area: wlr.Box) !void {
     var scratch = std.heap.ArenaAllocator.init(gpa);
     defer scratch.deinit();
     const matches = self.shortcutApps(snapshot.entries, scratch.allocator());
-    var targets: [shortcut_count]?*Toplevel = @splat(null);
-    var pin_targets: [max_pins]?*Toplevel = @splat(null);
-    var shortcut_counts: [shortcut_count]usize = @splat(0);
-    var pin_counts: [max_pins]usize = @splat(0);
-    var app_counts = std.StringHashMap(usize).init(scratch.allocator());
     const focused = @import("../ipc/handlers.zig").findFocusedToplevel(output.server);
-    var tops: std.ArrayList(*Toplevel) = .empty;
-    defer tops.deinit(gpa);
+    var shown: model.Shortcuts = .empty;
+    for (std.enums.values(Shortcut)) |shortcut| shown.setPresent(shortcut, self.shortcutShown(shortcut));
+    var windows: std.ArrayList(model.Window) = .empty;
     var iterator = output.server.world.toplevels.iterator(.forward);
-    windows: while (iterator.next()) |top| {
+    while (iterator.next()) |top| {
         if (!self.showsWindow(top)) continue;
-        // Every running app shows: on its pin, on its shortcut, or as a window.
-        if (self.pinFor(top)) |pin| {
-            pin_counts[pin] += 1;
-            if (prefer(pin_targets[pin], top, focused)) pin_targets[pin] = top;
-            continue;
-        }
-        for ([_]Shortcut{ .files, .terminal, .settings }) |shortcut| {
-            // A removed shortcut is only a launcher gone: its app, once
-            // running, is an ordinary window button.
-            if (!self.shortcutShown(shortcut) or !matches[@intFromEnum(shortcut)].matches(top)) continue;
-            shortcut_counts[@intFromEnum(shortcut)] += 1;
-            const target = &targets[@intFromEnum(shortcut)];
-            if (prefer(target.*, top, focused)) target.* = top;
-            continue :windows;
-        }
-        try tops.append(gpa, top);
-        const app_id = apps.appIdentity(top.appId());
-        if (app_id.len > 0) {
-            const entry = try app_counts.getOrPut(app_id);
-            if (!entry.found_existing) entry.value_ptr.* = 0;
-            entry.value_ptr.* += 1;
-        }
+        const pin = self.pinFor(top);
+        var shortcuts: model.Shortcuts = .empty;
+        if (pin == null) for ([_]Shortcut{ .files, .terminal, .settings }) |shortcut| {
+            shortcuts.setPresent(shortcut, matches[@intFromEnum(shortcut)].matches(top));
+        };
+        try windows.append(scratch.allocator(), .{
+            .id = top.id,
+            .focused = top == focused,
+            .minimized = top.minimized,
+            .pin = pin,
+            .shortcuts = shortcuts,
+            .app = apps.appIdentity(top.appId()),
+        });
     }
-    std.mem.sort(*Toplevel, tops.items, {}, struct {
-        fn less(_: void, left: *Toplevel, right: *Toplevel) bool {
-            return left.id < right.id;
-        }
-    }.less);
-    self.windows = tops.items.len;
-    self.offset = @min(self.offset, self.windows -| capacity);
-    const window_count = @min(capacity, self.windows);
-    self.count = window_count + self.fixedCount();
+    const contents = try model.contents(scratch.allocator(), windows.items, shown, self.pin_count, capacity, self.offset);
+    self.windows = contents.windows;
+    self.offset = contents.offset;
+    self.count = contents.buttons.len;
     self.position = output.server.config.compositor.dock_position;
     const sizes: Metrics = .{ .height = @intCast(output.server.config.compositor.dock_height) };
     const length = @as(i32, @intCast(self.count)) * sizes.itemStep() + sizes.padding() * 2;
@@ -243,43 +223,20 @@ pub fn rebuild(self: *Self, capacity: usize, area: wlr.Box) !void {
     self.root = .{ .kind = .container, .children = self.buttons[0..self.count], .computed_width = @floatFromInt(self.box.width), .computed_height = @floatFromInt(self.box.height) };
     const raster = self.rasterBox();
     self.input_root = .{ .kind = .container, .children = self.buttons[0..self.count], .computed_x = @floatFromInt(raster.x), .computed_y = @floatFromInt(raster.y), .computed_width = @floatFromInt(raster.width), .computed_height = @floatFromInt(raster.height) };
-    var index: usize = 0;
     self.pin_of = @splat(null);
     self.window_counts = @splat(0);
-    for ([_]Shortcut{ .applications, .files, .terminal }) |shortcut| {
-        if (!self.shortcutShown(shortcut)) continue;
-        self.setButton(index, shortcut, if (targets[@intFromEnum(shortcut)]) |top| top.id else 0);
-        self.window_counts[index] = shortcut_counts[@intFromEnum(shortcut)];
-        index += 1;
+    self.pin_base = contents.pin_base;
+    for (contents.buttons, 0..) |button, index| {
+        if (button.pin) |pin| self.pin_of[index] = @intCast(pin);
+        self.setButton(index, button.shortcut, button.id);
+        self.window_counts[index] = button.windows;
     }
-    self.pin_base = index;
-    for (pin_targets[0..self.pin_count], 0..) |target, pin| {
-        self.pin_of[index] = @intCast(pin);
-        self.setButton(index, null, if (target) |top| top.id else 0);
-        self.window_counts[index] = pin_counts[pin];
-        index += 1;
-    }
-    for (tops.items[self.offset .. self.offset + window_count]) |top| {
-        self.setButton(index, null, top.id);
-        self.window_counts[index] = app_counts.get(apps.appIdentity(top.appId())) orelse 1;
-        index += 1;
-    }
-    if (self.shortcutShown(.settings)) {
-        self.setButton(index, .settings, if (targets[@intFromEnum(Shortcut.settings)]) |top| top.id else 0);
-        self.window_counts[index] = shortcut_counts[@intFromEnum(Shortcut.settings)];
-        index += 1;
-    }
-    // The trash is the dock's last item, past a divider; no window is its.
-    if (self.shortcutShown(.trash)) self.setButton(index, .trash, 0);
     for (self.animations[0..self.count], 0..) |*pill, i| {
-        const shortcut = self.shortcuts[i];
-        const id = self.ids[i];
-        const pin: u64 = if (self.pin_of[i]) |pin_of| self.pins[pin_of].hash else 0;
-        pill.* = .{ .shortcut = shortcut, .pin = pin, .id = id };
-        // Widget indexes move as windows open or items are removed. A
-        // shortcut or pin keeps its animation when its representative window changes.
+        const button: model.Identity = .{ .shortcut = self.shortcuts[i], .pin = if (self.pin_of[i]) |pin_of| self.pins[pin_of].hash else 0, .id = self.ids[i] };
+        pill.* = .{ .button = button };
+        // Widget indexes move as windows open or items are removed.
         for (previous_animations[0..previous_count]) |previous| {
-            if (previous.shortcut == shortcut and previous.pin == pin and (shortcut != null or pin != 0 or previous.id == id)) {
+            if (button.continues(previous.button)) {
                 pill.* = previous;
                 break;
             }
