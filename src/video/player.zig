@@ -574,7 +574,7 @@ const Player = struct {
                 .{ .fd = timer, .events = std.posix.POLL.IN, .revents = 0 },
                 .{ .fd = if (self.pipe) |pipe| pipe.main_fd else -1, .events = std.posix.POLL.IN, .revents = 0 },
                 .{ .fd = self.watch.fd(), .events = std.posix.POLL.IN, .revents = 0 },
-                .{ .fd = if (self.chooser) |dlg| dlg.handle.fd else -1, .events = std.posix.POLL.IN, .revents = 0 },
+                .{ .fd = if (self.chooser) |dlg| dlg.client.handle.fd else -1, .events = std.posix.POLL.IN, .revents = 0 },
                 .{ .fd = w.drop.fd, .events = std.posix.POLL.IN, .revents = 0 },
                 .{ .fd = bus.fd(), .events = std.posix.POLL.IN, .revents = 0 },
             };
