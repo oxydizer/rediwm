@@ -88,7 +88,7 @@ fn allowed(context: *anyopaque, caller: SandboxCaller) bool {
 }
 
 /// The Settings app at `page`. It keeps one window and raises it itself.
-pub fn open(context: *anyopaque, page: @import("taskbar/native_settings.zig").Page) void {
+pub fn open(context: *anyopaque, page: settings.Page) void {
     const self = from(context);
     const app = if (self.app) |*value| value else return;
     if (locked(self)) return;

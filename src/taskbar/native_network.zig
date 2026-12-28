@@ -19,8 +19,8 @@ const Popup = @This();
 const width = model.width;
 const header = model.header;
 const row_h = model.row_height;
-/// Below the list. Classic has its Network Settings button there (`model.footer`).
-const bottom_inset: f32 = 12;
+/// Reserve only a small inset when the standalone Settings app is absent.
+const fallback_inset: f32 = 12;
 
 pub const Mode = enum { wifi, wired };
 const Selection = struct {
@@ -50,6 +50,7 @@ const Action = union(enum) {
     cancel,
     disconnect,
     wired: Wired,
+    settings,
 
     fn eql(self: Action, other: Action) bool {
         if (std.meta.activeTag(self) != std.meta.activeTag(other)) return false;
@@ -61,14 +62,16 @@ const Action = union(enum) {
         };
     }
 
-    fn inHeader(self: Action) bool {
-        return self == .toggle or self == .scan;
+    fn fixed(self: Action) bool {
+        return self == .toggle or self == .scan or self == .settings;
     }
 };
 const Hit = struct { action: Action, rect: Rect, enabled: bool = true };
 
 manager: ?*network.Manager = null,
 can_change: bool = false,
+settings_available: bool = false,
+settings_requested: bool = false,
 open: bool = false,
 mode: Mode = .wifi,
 box: Box = .{},
@@ -122,6 +125,7 @@ pub fn show(self: *Popup, mode: Mode) void {
 pub fn dismiss(self: *Popup) void {
     self.clearForm();
     self.open = false;
+    self.settings_requested = false;
     self.box = .{};
     self.pressed = null;
     self.focused = null;
@@ -267,8 +271,13 @@ fn status(self: *const Popup) []const u8 {
     return if (self.mode == .wifi) m.message else m.wired_message;
 }
 
+fn footerHeight(self: *const Popup) f32 {
+    return if (self.settings_available) model.footer else fallback_inset;
+}
+
 fn viewport(self: *const Popup) Rect {
-    return .{ .x = 12, .y = header, .w = width - 24, .h = @max(0, self.height - header - self.status_h - bottom_inset) };
+    const height = if (self.settings_available) model.viewportHeight(self.height, self.status_h) else self.height - header - self.status_h - fallback_inset;
+    return .{ .x = 12, .y = header, .w = width - 24, .h = @max(0, height) };
 }
 
 fn rect(x: f32, y: f32, w: f32, h: f32) Rect {
@@ -305,8 +314,13 @@ pub fn layout(self: *Popup, work: Box, anchor: Box, position: config.types.Taskb
         self.content = @max(110, @as(f32, @floatFromInt(count)) * row_h);
         self.status_h = if (has_status) 40 else 0;
     }
-    self.height = @min(header + self.content + self.status_h + bottom_inset, @as(f32, @floatFromInt(@max(1, work.height - 24))) / self.factor);
-    self.scroll_y = std.math.clamp(self.scroll_y, 0, @max(0, self.content - self.viewport().h));
+    if (self.mode == .wifi and self.settings_available) {
+        self.height = metrics.height;
+        self.scroll_y = metrics.scroll;
+    } else {
+        self.height = @min(header + self.content + self.status_h + self.footerHeight(), @as(f32, @floatFromInt(@max(1, work.height - 24))) / self.factor);
+        self.scroll_y = std.math.clamp(self.scroll_y, 0, @max(0, self.content - self.viewport().h));
+    }
     const w: i32 = @max(1, @as(i32, @intFromFloat(@round(width * self.factor))));
     const h: i32 = @max(1, @as(i32, @intFromFloat(@round(self.height * self.factor))));
     self.box = placement.place(work, anchor, position, w, h, .difference);
@@ -354,6 +368,7 @@ pub fn layout(self: *Popup, work: Box, anchor: Box, position: config.types.Taskb
             row_y += row_h;
         }
     }
+    if (self.settings_available) self.add(.settings, model.footerLayout(Rect, self.height).button, true);
 }
 
 fn hit(self: *const Popup, point: [2]f32) ?Action {
@@ -361,7 +376,7 @@ fn hit(self: *const Popup, point: [2]f32) ?Action {
     while (i > 0) {
         i -= 1;
         const entry = self.hits[i];
-        if (!entry.enabled or (!entry.action.inHeader() and !contains(self.viewport(), point))) continue;
+        if (!entry.enabled or (!entry.action.fixed() and !contains(self.viewport(), point))) continue;
         if (contains(entry.rect, point)) return entry.action;
     }
     return null;
@@ -408,10 +423,18 @@ pub fn button(self: *Popup, down: bool) void {
 }
 
 fn activate(self: *Popup, action: Action) void {
+    if (!self.open) return;
+    // Settings owns its own NetworkManager connection. Its page can open
+    // even when the popup's service is unavailable.
+    if (action == .settings) {
+        if (self.settings_available) self.settings_requested = true;
+        return;
+    }
     const m = self.manager orelse return;
     if (m.epoch != self.epoch) return;
     self.focused = action;
     switch (action) {
+        .settings => unreachable,
         .toggle => if (self.live() and m.hardware and !m.busy) {
             self.clearForm();
             m.toggle();
@@ -519,7 +542,7 @@ pub fn scroll(self: *Popup, delta: f32) bool {
 
 fn ensureFocusVisible(self: *Popup) void {
     const target = self.focused orelse return;
-    if (target.inHeader()) return;
+    if (target.fixed()) return;
     const area = self.viewport();
     for (self.hits[0..self.hit_count]) |entry| if (entry.action.eql(target)) {
         const old = self.scroll_y;
@@ -644,6 +667,11 @@ pub fn paint(self: *Popup, ptr: [*c]u32) bool {
     for (self.hits[0..self.hit_count]) |entry| switch (entry.action) {
         .toggle => widgets.toggle.paint(&r, entry.rect, .{ .style = .settings, .on = if (m) |manager| manager.enabled else false, .focused = self.highlighted(.toggle), .disabled = !entry.enabled }),
         .scan => widgets.button.paint(&r, entry.rect, .{ .variant = .ghost, .leading_icon = .refresh, .label = i18n.tr("Scan") }, self.buttonLook(entry)),
+        .settings => {
+            const separator = model.footerLayout(Rect, self.height).separator;
+            r.fillRect(separator.x, separator.y, separator.w, separator.h, .{ .color = palette.border });
+            widgets.button.paint(&r, entry.rect, .{ .variant = .ghost, .leading_icon = .settings, .label = i18n.tr("Network Settings"), .alignment = .left }, self.buttonLook(entry));
+        },
         else => {},
     };
     r.fillRect(20, 65, width - 40, 1, .{ .color = palette.border });
@@ -662,7 +690,7 @@ pub fn paint(self: *Popup, ptr: [*c]u32) bool {
     }
     for (self.hits[0..self.hit_count]) |entry| {
         const bounds = entry.rect;
-        if (entry.action.inHeader()) continue;
+        if (entry.action.fixed()) continue;
         if (bounds.y + bounds.h < header or bounds.y >= self.viewport().y + self.viewport().h) continue;
         switch (entry.action) {
             .select => |target| {
@@ -731,7 +759,7 @@ pub fn snapshot(self: *const Popup, mem: std.mem.Allocator) ?Inspection.MenuStat
     var rows: std.ArrayList(Inspection.MenuRow) = .empty;
     for (self.hits[0..self.hit_count]) |entry| {
         var bounds = entry.rect;
-        if (!entry.action.inHeader()) {
+        if (!entry.action.fixed()) {
             const visible = self.viewport();
             const bottom = @min(bounds.y + bounds.h, visible.y + visible.h);
             bounds.y = @max(bounds.y, visible.y);
@@ -742,6 +770,7 @@ pub fn snapshot(self: *const Popup, mem: std.mem.Allocator) ?Inspection.MenuStat
             .select => |target| std.fmt.allocPrint(mem, "wifi/network{s}", .{target.path.slice()}) catch return null,
             .wired => |target| std.fmt.allocPrint(mem, "wired/device{s}", .{target.path.slice()}) catch return null,
             .security_option => |choice| std.fmt.allocPrint(mem, "wifi/security/{s}", .{@tagName(choice)}) catch return null,
+            .settings => if (self.mode == .wifi) "wifi/settings" else "wired/settings",
             else => std.fmt.allocPrint(mem, "wifi/{s}", .{@tagName(entry.action)}) catch return null,
         };
         rows.append(mem, .{ .id = id, .rect = .{

@@ -113,7 +113,7 @@ settings: @import("native_settings.zig") = .{},
 /// rediwm-settings, when it is installed. Without it the menu above opens.
 settings_app: ?struct {
     context: *anyopaque,
-    open: *const fn (*anyopaque, @import("native_settings.zig").Page) void,
+    open: *const fn (*anyopaque, @import("../ipc/protocol_settings.zig").Page) void,
 } = null,
 volume_box: Box = .{},
 battery: @import("native_battery.zig") = .{},

@@ -126,6 +126,10 @@ pub fn button(self: *Bar, server: *anyopaque, code: u32, pressed: bool, app: *@i
                 self.volume.button(pressed);
                 self.runMenuRequests();
             },
+            .network => {
+                self.network.button(pressed);
+                self.runMenuRequests();
+            },
             .none, .notices => {
                 _ = self.notices.click(pressed);
                 self.pressed = 0;
@@ -179,6 +183,7 @@ pub fn button(self: *Bar, server: *anyopaque, code: u32, pressed: bool, app: *@i
         return 0;
     }
     if (last == wifi_id or last == wired_id) {
+        self.network.settings_available = self.settings_app != null;
         self.network.show(if (last == wifi_id) .wifi else .wired);
         self.layoutMenu();
         return 0;
@@ -215,20 +220,29 @@ pub fn runMenuRequests(self: *Bar) void {
     } else if (self.volume.settings_requested) {
         self.volume.settings_requested = false;
         self.openSettings(.audio);
+    } else if (self.network.settings_requested) {
+        self.network.settings_requested = false;
+        self.openSettings(.network);
     } else if (self.start.power_requested) {
         self.start.power_requested = false;
         self.openPower();
     }
 }
 
-pub fn openSettings(self: *Bar, page: @import("native_settings.zig").Page) void {
+pub fn openSettings(self: *Bar, page: @import("../ipc/protocol_settings.zig").Page) void {
     self.dismiss();
     if (self.settings_app) |app| {
         self.layoutMenu();
         self.dirty = true;
         return app.open(app.context, page);
     }
-    self.settings.show(page);
+    // The interim retained panel is only available for these three pages.
+    switch (page) {
+        .general => self.settings.show(.general),
+        .audio => self.settings.show(.audio),
+        .input => self.settings.show(.input),
+        else => {},
+    }
     self.layoutMenu();
     self.dirty = true;
 }

@@ -82,7 +82,7 @@ test "native settings entry requests switch retained hosts after dispatch" {
 test "native settings entry opens the Settings app where it is installed" {
     var bar: Bar = .{ .work = .{ .width = 960, .height = 700 } };
     defer bar.deinit();
-    const Page = @import("native_settings.zig").Page;
+    const Page = @import("../ipc/protocol_settings.zig").Page;
     var opened: ?Page = null;
     bar.settings_app = .{ .context = &opened, .open = struct {
         fn open(context: *anyopaque, page: Page) void {
@@ -94,6 +94,68 @@ test "native settings entry opens the Settings app where it is installed" {
     bar.runMenuRequests();
     try std.testing.expectEqual(@as(?Page, .audio), opened);
     try std.testing.expect(!bar.settings.open and !bar.menuOpen());
+}
+
+test "native network view opens the shared Settings page even without NetworkManager" {
+    const t = std.testing;
+    const Page = @import("../ipc/protocol_settings.zig").Page;
+    const Popup = @import("native_network.zig");
+    const keys = @import("c_gfx");
+    var bar: Bar = .{ .output = .{ .width = 960, .height = 700 }, .visible = true };
+    defer bar.deinit();
+    var app: @import("../desktop/app.zig").App = .{ .worker = undefined };
+    const Opened = struct {
+        page: ?Page = null,
+        count: usize = 0,
+        fn open(context: *anyopaque, page: Page) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.page = page;
+            self.count += 1;
+        }
+    };
+    var opened: Opened = .{};
+    bar.settings_app = .{ .context = &opened, .open = Opened.open };
+    bar.network_presence = .{ .wifi = true, .wired = true };
+    bar.sections.setVisible(.wired, true);
+    bar.arrange();
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    for ([_]Popup.Mode{ .wifi, .wired }, 0..) |mode, i| {
+        bar.hover = if (mode == .wifi) Bar.wifi_id else Bar.wired_id;
+        _ = bar.button(@ptrCast(&bar), 0x110, true, &app);
+        _ = bar.button(@ptrCast(&bar), 0x110, false, &app);
+        try t.expect(bar.network.open and bar.network.settings_available);
+        const state = bar.network.snapshot(arena.allocator()) orelse return error.MissingNetworkPopup;
+        const id = if (mode == .wifi) "wifi/settings" else "wired/settings";
+        const row = for (state.rows) |row| {
+            if (std.mem.eql(u8, row.id, id)) break row;
+        } else return error.MissingNetworkSettings;
+        try t.expect(row.enabled);
+        try t.expect(row.rect.y + row.rect.h <= @as(f64, @floatFromInt(bar.network.box.y + bar.network.box.height)));
+        if (mode == .wifi) {
+            _ = bar.network.motion(row.rect.x + row.rect.w / 2, row.rect.y + row.rect.h / 2, true);
+            _ = bar.button(@ptrCast(&bar), 0x110, true, &app);
+            try t.expectEqual(i, opened.count);
+            _ = bar.button(@ptrCast(&bar), 0x110, false, &app);
+        } else {
+            bar.network.key(keys.XKB_KEY_Tab, "", false, false, false);
+            bar.network.key(keys.XKB_KEY_Return, "", false, false, false);
+            bar.runMenuRequests();
+        }
+        try t.expectEqual(@as(?Page, .network), opened.page);
+        try t.expectEqual(i + 1, opened.count);
+        try t.expect(!bar.network.open and !bar.network.settings_requested and !bar.settings.open);
+        bar.runMenuRequests();
+        try t.expectEqual(i + 1, opened.count);
+    }
+    // The uninstalled-app fallback has no bogus Network page.
+    bar.settings_app = null;
+    bar.hover = Bar.wifi_id;
+    _ = bar.button(@ptrCast(&bar), 0x110, true, &app);
+    _ = bar.button(@ptrCast(&bar), 0x110, false, &app);
+    try t.expect(bar.network.open and !bar.network.settings_available);
+    const state = bar.network.snapshot(arena.allocator()) orelse return error.MissingNetworkPopup;
+    for (state.rows) |row| try t.expect(!std.mem.eql(u8, row.id, "wifi/settings"));
 }
 
 test "native capture receipt fits each bar edge and does not replace active capture control" {

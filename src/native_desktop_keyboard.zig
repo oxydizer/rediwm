@@ -46,6 +46,7 @@ pub const KeyTarget = struct {
             .network => {
                 self.host.updateNetworkAuthorization();
                 self.bar.network.key(sym, text, self.ctrl, self.shift, self.alt);
+                self.bar.runMenuRequests();
             },
             .battery => {
                 self.host.updateNetworkAuthorization();

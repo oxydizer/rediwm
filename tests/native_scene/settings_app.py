@@ -960,6 +960,12 @@ def check(root, env, binary, server, control, storage, source, commands, launch,
     wait(lambda: len(clint.state()["touchscreens"]) == 1, "devices")
     check_state(clint)
     ui = Settings(path, source, launch, [binary.parent / "rediwm-settings", "--page", "displays"], env)
+    # The standalone app shares the real Network page with Classic, even
+    # when no NetworkManager service is present in this fixture.
+    ui.page("network")
+    for card in ("network_overview", "wifi_card", "ethernet_card"):
+        ui.widget(card)
+    ui.page("displays")
     check_displays(clint, ui, displays)
     check_output_requests(clint, displays)
     check_display_switch(clint, ui, monitor)
