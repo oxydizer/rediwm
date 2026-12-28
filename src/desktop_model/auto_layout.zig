@@ -60,7 +60,24 @@ pub const Member = struct {
     }
 };
 pub const Axis = enum { horizontal, vertical };
-pub const Direction = enum { left, right, up, down };
+pub const Direction = enum {
+    left,
+    right,
+    up,
+    down,
+
+    pub fn axis(self: Direction) Axis {
+        return if (self == .left or self == .right) .horizontal else .vertical;
+    }
+
+    pub fn backward(self: Direction) bool {
+        return self == .left or self == .up;
+    }
+
+    pub fn stepPixels(self: Direction) i32 {
+        return if (self.backward()) -32 else 32;
+    }
+};
 pub const Placement = struct { anchor: Key, axis: Axis, ratio: f64 = 0.5, before: bool = false };
 pub const Split = struct { axis: Axis, ratio: f64, span: i32 };
 const Size = struct { width: i32 = 0, height: i32 = 0 };
@@ -266,6 +283,14 @@ pub const Tree = struct {
         return null;
     }
 
+    /// Resolve pixel motion from the supplied split snapshot. Drag callers
+    /// keep the press-time ratio while keyboard steps use the current one.
+    pub fn moveDivider(tree: *Tree, key: Key, split: Split, pixels: f64) bool {
+        if (split.span <= 0) return false;
+        tree.setRatio(key, split.axis, split.ratio + pixels / @as(f64, @floatFromInt(split.span)));
+        return true;
+    }
+
     pub fn setRatio(tree: *Tree, key: Key, axis: Axis, ratio: f64) void {
         if (!std.math.isFinite(ratio)) return;
         const node = (tree.root orelse return).splitFor(key, axis) orelse return;
@@ -351,11 +376,8 @@ pub const Tree = struct {
                 tree.swap(key, other);
             },
             .resize => |direction| {
-                const horizontal = direction == .left or direction == .right;
-                const split = tree.splitFor(key, if (horizontal) .horizontal else .vertical) orelse return false;
-                if (split.span <= 0) return false;
-                const delta: f64 = if (direction == .left or direction == .up) -32 else 32;
-                tree.setRatio(key, split.axis, split.ratio + delta / @as(f64, @floatFromInt(split.span)));
+                const split = tree.splitFor(key, direction.axis()) orelse return false;
+                return tree.moveDivider(key, split, @floatFromInt(direction.stepPixels()));
             },
         }
         return true;
@@ -692,4 +714,19 @@ test "split edits reject absent targets and change only the requested divider" {
     try testing.expect(tree.edit(left, .rotate));
     tree.arrange(&members, screen, 8);
     try testing.expect(tree.rectangle(left).?.y > tree.rectangle(right).?.y);
+}
+
+test "divider drags use the original split even after intermediate arrangements" {
+    var tree: Tree = .{};
+    defer tree.deinit(testing.allocator);
+    const members = [_]Member{ .{ .key = .{ .id = 1 } }, .{ .key = .{ .id = 2 } } };
+    const key = members[0].key;
+    try tree.sync(testing.allocator, &members, screen, 8);
+    const split = tree.splitFor(key, .horizontal).?;
+    const start = tree.rectangle(key).?.width;
+    for ([_]i32{ 16, 32, -32, 0 }) |pixels| {
+        try testing.expect(tree.moveDivider(key, split, @floatFromInt(pixels)));
+        tree.arrange(&members, screen, 8);
+        try testing.expectEqual(start + pixels, tree.rectangle(key).?.width);
+    }
 }
