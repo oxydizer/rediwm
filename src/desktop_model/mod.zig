@@ -18,6 +18,7 @@ pub const workspace_cycle = @import("workspace_cycle.zig");
 pub const workspace_selection = @import("workspace_selection.zig");
 pub const workspace_transfer = @import("workspace_transfer.zig");
 pub const workspace_visibility = @import("workspace_visibility.zig");
+pub const zones = @import("zones.zig");
 
 test {
     _ = auto_layout;
@@ -39,4 +40,5 @@ test {
     _ = workspace_selection;
     _ = workspace_transfer;
     _ = workspace_visibility;
+    _ = zones;
 }
