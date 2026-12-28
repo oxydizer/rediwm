@@ -116,6 +116,7 @@ test {
     _ = @import("mini_map_geometry.zig");
     _ = @import("switcher/layout.zig");
     _ = @import("switcher/linear_layout.zig");
+    _ = @import("popup_geometry.zig");
     _ = @import("switcher/cover_flow_layout.zig");
     _ = @import("calendar.zig");
     _ = @import("start_menu/applications.zig");

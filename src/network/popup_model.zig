@@ -2,6 +2,7 @@
 //! NetworkManager connection, credentials and actions stay in the host.
 const std = @import("std");
 const Security = @import("types.zig").Security;
+const geometry = @import("../popup_geometry.zig");
 
 pub const width: f32 = 420;
 pub const header: f32 = 70;
@@ -62,11 +63,11 @@ pub fn metrics(output_w: i32, output_h: i32, bar_height: i32, enabled: bool, cou
 }
 
 pub fn panelLeft(anchor_x: i32, anchor_w: i32, panel_w: i32, output_x: i32, output_w: i32) i32 {
-    return std.math.clamp(anchor_x + @divTrunc(anchor_w - panel_w, 2), output_x + 12, @max(output_x + 12, output_x + output_w - panel_w - 12));
+    return geometry.centeredLeft(anchor_x, anchor_w, panel_w, output_x, output_w, 12);
 }
 
 pub fn panelTip(anchor_x: i32, anchor_w: i32, left: i32, factor: f32) f32 {
-    return std.math.clamp(@as(f32, @floatFromInt(anchor_x + @divTrunc(anchor_w, 2) - left)) / factor, 24, width - 24);
+    return geometry.panelTip(anchor_x, anchor_w, left, factor, width);
 }
 
 /// The Classic scan map remains visible as results arrive, then fades over
