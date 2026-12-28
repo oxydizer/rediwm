@@ -230,6 +230,12 @@ struct desktop_host {
   /* Start/Launcher only: return retained painted card slots relative to the menu. */
   size_t (*menu_preview_cards)(void *context, int x, int y, int width, int height,
                                struct desktop_preview_card *out, size_t capacity);
+  /* Optional live preview of one taskbar window, on the primary output. The
+   * host paints the panel; the shell binds the window's retained pictures
+   * inside the card, both in output coordinates. */
+  bool (*chip_preview_step)(void *context, struct osd_box *box, int *delay);
+  bool (*chip_preview_paint)(void *context, uint32_t *pixels, int width, int height, float scale);
+  bool (*chip_preview_card)(void *context, struct desktop_preview_card *out);
   /* Optional independent noninteractive on-screen feedback. */
   bool (*osd_step)(void *context, struct osd_box *box, int *delay);
   bool (*osd_paint)(void *context, uint32_t *pixels);
@@ -403,6 +409,11 @@ uint32_t desktop_launcher_band_mask(void *server, uint64_t id, const uint8_t *ap
                                     size_t length, uint64_t revision);
 bool desktop_launcher_band_action(void *server, uint64_t id, const uint8_t *app_id,
                                    size_t length, uint64_t revision, uint32_t slot);
+/* Whether the seat lets the taskbar show this listed window now, and the
+ * size of its picture. Read-only: no pointer or activation token is minted. */
+bool desktop_chip_preview_source(void *server, uint64_t id, int *width, int *height);
+/* Focus a previewed window, restoring it first. Never minimizes. */
+bool desktop_chip_preview_activate(void *server, uint64_t id);
 /* Revalidate a Start preview's exact window mapping, app identity and current
  * revision against the active, unprotected shell seat. Read-only. */
 bool desktop_launcher_preview_valid(void *server, uint64_t id, const uint8_t *app_id,

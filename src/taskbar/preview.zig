@@ -25,14 +25,14 @@ const laser = @import("../effects/laser.zig");
 const laser_scene = @import("../effects/laser_scene.zig");
 const binding = @import("../switcher/preview.zig");
 const hover = @import("preview_hover.zig");
+const frame_model = @import("preview_frame.zig");
 const monotonicMs = @import("platform").clock.monotonicMs;
 const gpa = @import("../main.zig").gpa;
 
 const Preview = @This();
 
-/// Space between the panel's edge and the window inside it, logical px.
-const pad: f32 = 8;
-const title_height = 24;
+const pad: f32 = frame_model.pad;
+const title_height = frame_model.title_height;
 
 server: *Server,
 output: *Output,
@@ -200,33 +200,16 @@ fn isFocused(server: *Server, window: *const Toplevel) bool {
 /// Where the preview settles for a chip at `trigger`; false when there is no room.
 fn layout(self: *Preview, trigger: wlr.Box) bool {
     const output = self.output;
-    const preset = self.server.config.compositor.preview_size;
-    const rect = laser.previewRect(
-        preset,
-        self.content_size[0] + 2 * pad,
-        self.content_size[1] + 2 * pad + (if (self.showTitle()) @as(f32, title_height) else 0),
-        laser_scene.rectOf(trigger),
-        laser_scene.edgeFor(self.server),
-        laser_scene.rectOf(if (self.server.config.compositor.taskbar_position.vertical()) output.taskbarPopupBounds() else output.usableBox()),
-        laser_scene.rectOf(output.cached_box),
-    ) orelse return false;
-    var box = laser.snap(rect);
-    // On the popups' base line, whatever the preset's gap.
-    if (output.sideTaskbarPopup(trigger.y + @divTrunc(trigger.height, 2), box[2], box[3], laser.popup_base_gap)) |side| {
-        box[0] = side.x;
-        box[1] = side.y;
-    } else {
-        box[1] = output.taskbarPopupY(box[3], laser.popup_base_gap);
-    }
-    if (box[2] < 2 * @as(i32, @intFromFloat(pad)) + 8 or box[3] < 2 * @as(i32, @intFromFloat(pad)) + 8) return false;
-    self.final = .{ .x = box[0], .y = box[1], .width = box[2], .height = box[3] };
+    const config = &self.server.config.compositor;
+    const popups = output.taskbarPopupBounds();
+    self.final = frame_model.place(wlr.Box, config.preview_size, self.content_size, self.showTitle(), trigger, config.taskbar_position, if (config.taskbar_position.vertical()) popups else output.usableBox(), popups, output.cached_box) orelse return false;
     return true;
 }
 
 fn surface(self: *const Preview) popup_style.Surface {
     return .{
         .projected = true,
-        .alpha = std.math.clamp(self.server.config.compositor.projection_surface_opacity, 0.55, 0.92),
+        .alpha = frame_model.opacity(self.server.config.compositor.projection_surface_opacity),
         .blur = laser_scene.blur(self.server),
     };
 }
@@ -248,12 +231,7 @@ fn paintFrame(self: *Preview, window: *Toplevel) void {
     const w: f32 = @floatFromInt(self.final.width);
     const h: f32 = @floatFromInt(self.final.height);
     popup_style.background(&renderer, buf, w, h, 0, 0, false, wanted.surface);
-    if (title) |label| {
-        const inset: i32 = @intFromFloat(pad);
-        const rect: ui.text.Rect = .{ .x = inset, .y = inset, .w = @max(1, self.final.width - 2 * inset), .h = title_height };
-        const color = renderer.palette.?.window_fg;
-        ui.text.draw(buf.pixels, buf.width, buf.height, rect, label, .{ .r = color[0], .g = color[1], .b = color[2], .a = color[3] }, scale, .manrope, ui.theme.global.taskbar_title_size) catch {};
-    }
+    if (title) |label| frame_model.paintTitle(&renderer, self.final.width, label);
     self.frame.setBuffer(&buf.base);
     self.frame.setDestSize(self.final.width, self.final.height);
     self.painted = wanted;

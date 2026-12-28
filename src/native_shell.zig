@@ -33,6 +33,10 @@ const Shell = struct {
     switcher_visible: bool = false,
     switcher_previews: previews.Deck = .{},
     start_previews: previews.Deck = .{},
+    chip_preview: View = .{},
+    chip_preview_raster: ?Raster = null,
+    chip_preview_visible: bool = false,
+    chip_previews: previews.Deck = .{},
     preview_requests: [previews.max_cards]previews.Request = @splat(.{}),
     preview_count: usize = 0,
     osd: View = .{},
@@ -72,6 +76,7 @@ const Shell = struct {
         if (!self.addView(&self.view)) return false;
         c.rediwm_node_lower_to_bottom(nodeOf(&self.view));
         if (!self.addView(&self.panel) or !self.addView(&self.menu)) return false;
+        if (host.chip_preview_step != null and host.chip_preview_paint != null and host.chip_preview_card != null and !self.addView(&self.chip_preview)) return false;
         if (host.osd_step != null and host.osd_paint != null and self.addView(&self.osd)) server.osd_view = &self.osd;
         if (host.tooltip_step != null and host.tooltip_paint != null and host.tooltip_visible != null and self.addView(&self.tooltip)) server.tooltip_view = &self.tooltip;
         const loop = c.wl_display_get_event_loop(server.display);
@@ -107,6 +112,7 @@ const Shell = struct {
         var delay: c_int = 0;
         const dirty = host.step.?(host.context, server.logical.width, server.logical.height, wake, &delay);
         if (panel_delay > 0 and (delay == 0 or delay > panel_delay)) delay = panel_delay;
+        const chip_dirty = self.stepChipPreview(primary, &delay);
         var osd_dirty = false;
         if (self.osd.buffer != null) {
             var osd: c.struct_osd_box = .{};
@@ -188,7 +194,39 @@ const Shell = struct {
         // Only the existing private wait observer sees real menu paint/retire.
         // This queues observation work, not another paint or frame.
         if (panel_dirty or menu_dirty) @import("native_state_note.zig").windows(server);
-        return dirty or panel_dirty or menu_dirty or osd_dirty or tooltip_dirty;
+        return dirty or panel_dirty or menu_dirty or chip_dirty or osd_dirty or tooltip_dirty;
+    }
+
+    fn stepChipPreview(self: *Shell, primary: Box, delay: *c_int) bool {
+        if (self.chip_preview.buffer == null) return false;
+        var local: c.struct_osd_box = .{};
+        var wait: c_int = 0;
+        const changed = self.host.chip_preview_step.?(self.host.context, &local, &wait);
+        if (wait > 0 and (delay.* == 0 or delay.* > wait)) delay.* = wait;
+        self.chip_preview_visible = local.width > 0 and local.height > 0;
+        if (!self.chip_preview_visible) return changed;
+        const area = within(primary, local.x, local.y, local.width, local.height);
+        const head = &self.server.heads[0];
+        const raster = (if (head.pixels.width > 0 and head.pixels.height > 0) Raster.forMenu(area, c.output_pixels(head, area)) else null) orelse
+            Raster{ .width = area.width, .height = area.height, .scale = 1 };
+        if (!changed and std.meta.eql(self.chip_preview_raster, raster)) {
+            c.rediwm_node_set_position(nodeOf(&self.chip_preview), area.x, area.y);
+            return false;
+        }
+        paintPhysicalView(&self.chip_preview, area, raster, self.host.chip_preview_paint.?, self.host.context) catch {
+            self.chip_preview_visible = false;
+        };
+        self.chip_preview_raster = raster;
+        return true;
+    }
+
+    /// The window in the taskbar's preview, if it may still be shown.
+    fn chipPreviewCard(self: *Shell, visible: bool) ?previews.Request {
+        const server = self.server;
+        if (self.chip_preview.buffer == null or !self.chip_preview_visible or !previews.allowed(server, visible) or server.head_count == 0) return null;
+        var row: c.struct_desktop_preview_card = .{};
+        if (!self.host.chip_preview_card.?(self.host.context, &row) or row.id == 0 or row.width <= 0 or row.height <= 0) return null;
+        return .{ .id = row.id, .box = within(server.heads[0].box, row.x, row.y, row.width, row.height) };
     }
 
     fn dispatch(self: *Shell, wake: bool, origin: Origin.Site) void {
@@ -309,7 +347,16 @@ const Shell = struct {
         // Never leave two preview decks bound to the same source. Retire
         // the outgoing consumer before another can borrow its buffers.
         if (!self.switcher_visible) self.switcher_previews.clear();
+        const chip_card = self.chipPreviewCard(visible and !self.switcher_visible);
+        if (chip_card == null) self.chip_previews.clear();
         self.syncStartPreviews(menu_shown and visible and !self.switcher_visible);
+        if (chip_card) |request| self.chip_previews.sync(self.server, true, &.{request});
+        // An empty panel shows nothing: it goes with its window.
+        const chip_shown = chip_card != null and self.chip_previews.active != 0;
+        if (self.chip_preview.buffer != null) {
+            show(nodeOf(&self.chip_preview), chip_shown);
+            if (chip_shown) c.rediwm_node_raise_to_top(&self.chip_previews.root.?.node);
+        }
         if (self.server.locker != null) self.osd_visible = false;
         if (self.osd.buffer != null) show(nodeOf(&self.osd), self.osd_visible and self.server.locker == null);
         if (self.tooltip.buffer != null) show(nodeOf(&self.tooltip), self.tooltip_visible and self.server.locker == null and self.host.tooltip_visible.?(self.host.context));
@@ -368,9 +415,10 @@ const Shell = struct {
         }
         self.switcher_previews.deinit();
         self.start_previews.deinit();
+        self.chip_previews.deinit();
         server.osd_view = null;
         server.tooltip_view = null;
-        for ([_]*View{ &self.prompt, &self.switcher, &self.tooltip, &self.osd, &self.menu, &self.scrim, &self.panel, &self.view }) |view| {
+        for ([_]*View{ &self.prompt, &self.switcher, &self.tooltip, &self.osd, &self.chip_preview, &self.menu, &self.scrim, &self.panel, &self.view }) |view| {
             if (view.buffer != null) c.rediwm_node_destroy(nodeOf(view));
         }
         alloc.destroy(self);

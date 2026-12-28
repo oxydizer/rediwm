@@ -1178,3 +1178,96 @@ test "Start preview deck borrows retained content only inside a visible painted 
     try expect(!preview_root.node.enabled and !leaf.enabled and live.preview_source == null);
     try expect(last_timer_delay == timer_before);
 }
+
+test "a taskbar preview puts the window's retained picture over its panel and leaves nothing behind" {
+    const Fixture = struct {
+        var box: c.struct_osd_box = .{};
+        var allowed = true;
+        var paints: usize = 0;
+        var changed = true;
+        fn step(_: ?*anyopaque, out: [*c]c.struct_osd_box, delay: [*c]c_int) callconv(.c) bool {
+            out.* = box;
+            delay.* = 70;
+            defer changed = false;
+            return changed;
+        }
+        fn paint(_: ?*anyopaque, pixels: [*c]u32, width: c_int, height: c_int, _: f32) callconv(.c) bool {
+            paints += 1;
+            @memset(pixels[0..@intCast(width * height)], 0xff112233);
+            return true;
+        }
+        fn card(_: ?*anyopaque, out: [*c]c.struct_desktop_preview_card) callconv(.c) bool {
+            out.* = .{ .id = 7, .x = box.x + 1, .y = box.y + 1, .width = box.width - 2, .height = box.height - 2 };
+            return allowed;
+        }
+    };
+    var host = App.host;
+    host.chip_preview_step = Fixture.step;
+    host.chip_preview_paint = Fixture.paint;
+    host.chip_preview_card = Fixture.card;
+    Fixture.box = .{ .x = 4, .y = 3, .width = 12, .height = 7 };
+    Fixture.paints = 0;
+    Fixture.changed = true;
+    Fixture.allowed = true;
+    paint_fails = false;
+    bar_dirty = true;
+    dirty = true;
+    menu_open = false;
+    fullscreen = false;
+    other_output = false;
+    delays = .{ 60_000, 60_000 };
+    panel = .{ .width = 32, .height = 6, .menu_width = 32, .menu_height = 24, .work_width = 32, .work_height = 18 };
+    try setupWithHost(&host);
+    defer c.rediwm_node_destroy(&server.scene.*.tree.node);
+    defer c.desktop_finish(&server);
+    var seat: c.struct_seat = .{ .active = true };
+    server.seat = &seat;
+    defer server.seat = null;
+    // The preview's deadline rides on the shell's one timer.
+    try expect(Fixture.paints == 1 and last_timer_delay == 70);
+    var root: Surface = .{ .server = &server, .map_id = 7, .base = surfaces[0].base, .top = surfaces[0].top, .minimized = true };
+    root.tree = c.rediwm_tree_create(&server.scene.*.tree) orelse return error.OutOfMemory;
+    c.wl_list_init(&root.children);
+    c.wl_list_insert(server.surfaces.prev, &root.link);
+    var alive = true;
+    defer if (alive) {
+        c.wl_list_remove(&root.link);
+        c.rediwm_node_destroy(&root.tree.*.node);
+    };
+    root.visual.buffer = c.rediwm_buffer_create_bound(root.tree, null, null) orelse return error.OutOfMemory;
+    const content = c.pixman_image_create_bits(c.PIXMAN_x8r8g8b8, 200, 100, null, 0) orelse return error.OutOfMemory;
+    defer _ = c.pixman_image_unref(content);
+    c.rediwm_buffer_set_image(root.visual.buffer, content);
+    c.rediwm_buffer_set_source(root.visual.buffer, .{ .width = 200, .height = 100 });
+    c.rediwm_buffer_set_dest_size(root.visual.buffer, 200, 100);
+    c.rediwm_node_set_enabled(&root.tree.*.node, false);
+    c.desktop_order(&server);
+    const children = &server.scene.*.tree.children;
+    const deck_node: *c.struct_rediwm_node = @fieldParentPtr("link", @as(*c.struct_wl_list, children.prev));
+    const panel_node: *c.struct_rediwm_node = @fieldParentPtr("link", @as(*c.struct_wl_list, deck_node.link.prev));
+    const deck = c.rediwm_tree_from_node(deck_node) orelse return error.NoPreviewTree;
+    const leaf: *c.struct_rediwm_node = @fieldParentPtr("link", @as(*c.struct_wl_list, deck.*.children.next));
+    const live: *c.struct_scene_view = @ptrCast(@alignCast(leaf.data.?));
+    try expect(panel_node.enabled and panel_node.x == 4 and panel_node.y == 3);
+    try expect(live.preview_layer and live.preview_source == &root and live.buffer.*.image == content);
+    // Twice as wide as high, centered in the 10 by 5 card.
+    try expect(leaf.x == 5 and leaf.y == 4 and live.buffer.*.dst_width == 10 and live.buffer.*.dst_height == 5);
+    try expect(!root.tree.*.node.enabled);
+    // Refused at a scene pass: the panel goes with the picture.
+    Fixture.allowed = false;
+    c.desktop_order(&server);
+    try expect(!panel_node.enabled and !deck_node.enabled and live.preview_source == null and live.buffer.*.image == null);
+    Fixture.allowed = true;
+    c.desktop_order(&server);
+    try expect(panel_node.enabled and live.buffer.*.image == content);
+    server.capture_suspended = true;
+    c.desktop_order(&server);
+    try expect(!panel_node.enabled and live.preview_source == null);
+    server.capture_suspended = false;
+    // A window that is gone leaves no empty panel.
+    c.wl_list_remove(&root.link);
+    c.rediwm_node_destroy(&root.tree.*.node);
+    alive = false;
+    c.desktop_order(&server);
+    try expect(!panel_node.enabled and !deck_node.enabled and Fixture.paints == 1);
+}
