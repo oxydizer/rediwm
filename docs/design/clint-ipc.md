@@ -294,8 +294,8 @@ positions are fitted to the current work area. Temporary Classic/split mode
 and per-workspace floating/default/split layout changes use the native layout
 engine. Temporary gaps, floating and workspace toggles, and supported split
 rotation/swap/resize operations use the same native policy. Persistent mode
-and gap edits now use the serialized native configuration lane. Canvas remains
-unsupported; single-output Scrolling is qualified below.
+and gap edits now use the serialized native configuration lane. Bounded
+single-output Scrolling and Pixman Canvas support are qualified below.
 
 The compatibility index records the newly routed commands, but remains a
 static dependency index: neither a recognized request name nor a successful
@@ -525,5 +525,22 @@ four actual clients in both directions, stable workspace-menu widget identity,
 real interposed keyboard focus, width changes, stack membership, workspace
 isolation, Classic/Tiling transitions and persisted TOML. Two-output Scrolling
 requests fail closed and an existing saved Scrolling preference falls back to
-split; multi-output clipping, mixed workspace layouts, Canvas, gestures,
+split; multi-output clipping, mixed workspace layouts, gestures,
 animations and physical/Xwayland qualification remain outstanding.
+
+## Bounded single-output native Canvas
+
+Canvas qualifies ordinary XDG windows on one managed Pixman output. A shared
+Camera projects live scene leaves while shell and layers remain screen-fixed.
+The scene projection and inverse hit coordinates agree for root and child
+surfaces. Normal IPC exposes get/set/reset camera and pointer-anchored zoom only
+when the native backend supports this projection. Selecting Canvas through the
+native taskbar and saving the mode uses the same layout and config path.
+
+The private fixture `tests/native_scene/ipc_canvas.py` covers panning a real
+client off and back onscreen, 70% zoom, actual Wayland pointer and click
+coordinates, fixed taskbar, maximization safety reset, return to Classic,
+persistence, and presented RGB samples from clipped root and child surfaces.
+Incompatible states reset or refuse the transform. GPU/multi-output projection,
+complex popups/cover/constraints/IME, gestures, keyboard panning, animations and
+transformed isolated window capture remain unqualified.
