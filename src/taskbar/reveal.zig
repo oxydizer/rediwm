@@ -11,12 +11,7 @@ const wl = @import("wayland").server.wl;
 const anim = @import("ui").anim;
 
 const Self = Taskbar;
-/// The outermost pixels of the edge that reveal the bar, and the tolerance
-/// around a shown one; timing and travel mirror the dock's.
-const pointer_margin = 5;
-const edge_band = 2;
-const reveal_delay_ms = 120;
-const hide_delay_ms = 400;
+const auto_hide = @import("../panel_auto_hide.zig");
 const slide_distance = 20;
 
 /// Whether a panel the bar anchors keeps it shown: the window picker on this
@@ -91,21 +86,7 @@ pub fn applyReveal(bar: *Self, now_ms: i64) void {
 pub fn nearPointer(bar: *const Self, output: *Output, x: f64, y: f64) bool {
     const compositor = &bar.server.config.compositor;
     if (!compositor.taskbar_auto_hide) return false;
-    const full = output.cached_box;
-    const px: i32 = @intFromFloat(@floor(x));
-    const py: i32 = @intFromFloat(@floor(y));
-    if (px < full.x or py < full.y or px >= full.x + full.width or py >= full.y + full.height) return false;
-    const at_edge = switch (bar.position) {
-        .top => py < full.y + edge_band,
-        .bottom => py >= full.y + full.height - edge_band,
-        .left => px < full.x + edge_band,
-        .right => px >= full.x + full.width - edge_band,
-    };
-    if (at_edge) return true;
-    // Only a bar that is out can be pointed at: where it would be is windows.
-    if (!bar.shown) return false;
-    return px >= bar.box.x - pointer_margin and px < bar.box.x + bar.box.width + pointer_margin and
-        py >= bar.box.y - pointer_margin and py < bar.box.y + bar.box.height + pointer_margin;
+    return auto_hide.proximity(output.cached_box, bar.position, bar.box, bar.shown, x, y) == .near;
 }
 
 /// Every pointer motion. `engaged` is false while a window is moved or resized
@@ -121,10 +102,12 @@ pub fn pointerAt(bar: *Self, x: f64, y: f64, engaged: bool) void {
 /// Starts (or drops) the delay before `shown` follows what the pointer wants.
 pub fn retime(bar: *Self) void {
     const wanted = bar.pointer_near or menuOpen(bar);
-    if (wanted == bar.shown) return disarm(bar);
-    if (bar.timer_target == wanted) return;
+    const delay = switch (auto_hide.decide(wanted, bar.shown, bar.timer_target)) {
+        .disarm => return disarm(bar),
+        .keep => return,
+        .arm => |ms| ms,
+    };
     bar.timer_target = wanted;
-    const delay: i32 = if (wanted) reveal_delay_ms else hide_delay_ms;
     if (bar.reveal_timer == null) {
         bar.reveal_timer = bar.server.wl_server.getEventLoop().addTimer(*Self, onTimer, bar) catch null;
     }
