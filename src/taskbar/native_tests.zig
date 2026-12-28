@@ -618,6 +618,7 @@ test "native menu slide paints the tail under the panel, over the button" {
             try t.expect(pixels[row * w + tip] >> 24 == 255);
             try t.expectEqual(@as(u32, 0), pixels[row * w + 60]);
         }
+    }
 }
 
 test "native taskbar raster paints chip glyphs at device density while keeping hit boxes logical" {

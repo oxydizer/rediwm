@@ -31,9 +31,11 @@ fn sameIds(server: *const Server, a: u64, b: u64) bool {
 
 pub fn clear(server: *Server, refuse: bool) void {
     if (!active(server)) return;
-    if (refuse) if (server.seat) |seat| {
-        if (seat.*.grab.peer != null and seat.*.grab.target != null) seat.*.grab.pair_visual_refused = true;
-    };
+    if (comptime @hasDecl(c, "seat_init")) {
+        if (refuse) if (server.seat) |seat| {
+            if (seat.*.grab.peer != null and seat.*.grab.target != null) seat.*.grab.pair_visual_refused = true;
+        };
+    }
     server.pair_presentation = .{};
 }
 

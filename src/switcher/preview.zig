@@ -138,7 +138,6 @@ pub const Stack = struct {
 };
 
 /// The shared crop and destination calculation; only the FBox type is backend-specific.
-const geometry = @import("preview_geometry.zig");
 pub const Placement = struct { left: i32, top: i32, right: i32, bottom: i32, crop: wlr.FBox };
 pub fn placement(stack: *const Stack, layer: Layer, pw: i32, ph: i32) ?Placement {
     const at = geometry.placement(.{ .width = stack.width, .height = stack.height }, .{ .x = layer.x, .y = layer.y, .width = layer.width, .height = layer.height }, layer.source.toModel(), .{ .width = pw, .height = ph }) orelse return null;
