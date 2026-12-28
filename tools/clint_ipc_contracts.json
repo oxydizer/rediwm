@@ -1,6 +1,6 @@
 {
   "scope": "private simulated KMS qualification stack; NOT the currently installed or default compositor",
-  "source_checkpoint": "fb8f4f05bdb2dc6528bad6a93e46e15655f35936 plus the private held-pointer increment",
+  "source_checkpoint": "51380c21 plus native semantic window and workspace IPC",
   "commands": {
     "version": "present",
     "windows": "present",
@@ -22,9 +22,30 @@
     "move_cursor": "fixture_only",
     "move_cursor_relative": "fixture_only",
     "key": "fixture_only",
-    "screenshot": "partial"
+    "screenshot": "partial",
+    "close_window": "present",
+    "maximize_window": "partial",
+    "minimize_window": "partial",
+    "restore_window": "partial",
+    "fullscreen_window": "partial",
+    "switch_workspace": "partial",
+    "move_to_workspace": "partial"
   },
-  "wait_predicates": ["window_mapped", "window_closed", "window_focused", "output_frame", "wallpaper_presented", "window_geometry_settled"],
-  "screenshot_modes": ["output"],
-  "screenshot_options_unsupported": ["window_id", "crop", "crop_space", "include_cursor"]
+  "wait_predicates": [
+    "window_mapped",
+    "window_closed",
+    "window_focused",
+    "output_frame",
+    "wallpaper_presented",
+    "window_geometry_settled"
+  ],
+  "screenshot_modes": [
+    "output"
+  ],
+  "screenshot_options_unsupported": [
+    "window_id",
+    "crop",
+    "crop_space",
+    "include_cursor"
+  ]
 }

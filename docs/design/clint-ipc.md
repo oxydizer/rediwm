@@ -254,3 +254,30 @@ isolated config; it does not add synthetic input to installed builds.
 candidate without known missing literal IPC calls is **not** an
 end-to-end pass. The shared test must actually run on Clint and satisfy
 its behavioral assertions.
+
+## Semantic window and workspace actions
+
+The session-user IPC socket routes `focus_window`, `close_window`,
+`maximize_window`, `minimize_window`, `restore_window`,
+`fullscreen_window`, `switch_workspace` and `move_to_workspace` to
+the actual native seat and window operations. These are ordinary semantic
+requests, not synthesized input. The session lock and IPC sandbox grant
+remain required; unavailable seats, active grabs, switchers and menus refuse
+the action. Private simulated input, key/button leases, screenshots and
+presentation waits are not enabled by these commands. In a private fixture
+the preexisting focus adapter retains its tighter admission checks.
+
+Window IDs are live map IDs. An unmapped or removed ID cannot operate on a
+replacement. Close sends the real protocol close rather than destroying a
+client; a separate wait observes eventual unmapping. Maximize is idempotent
+and restore exits minimize, maximize or fullscreen. Fullscreen toggles;
+explicit output selection is still unsupported rather than silently ignored.
+Clint's numbered workspaces switch together across outputs. IPC moves
+follow the named window to its destination as in Classic; owned dialogs travel
+with their root. The native keyboard move retains its separate stay-on-source
+behavior and destination focus memory. These are native fixed-view semantics, not a claim of Classic's
+per-output or canvas geometry parity.
+
+The compatibility index records the newly routed commands, but remains a
+static dependency index: neither a recognized request name nor a successful
+acknowledgment proves all Classic integration tests pass.

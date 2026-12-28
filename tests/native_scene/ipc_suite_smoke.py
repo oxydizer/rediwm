@@ -75,9 +75,63 @@ def check_focus(tmp, ipc):
             assert str(error) == "UnknownWindow: 0", error
         else:
             raise AssertionError("unknown window focus succeeded")
+        check_window_actions(ipc, ids)
     finally:
         for client in clients:
             stop_process(client)
+
+
+def check_window_actions(ipc, ids):
+    """Use real native mapped toplevels and shared v1 semantic actions."""
+    from desktop_zoom import wait_for
+    a, b = ids["focus-fixture-a"], ids["focus-fixture-b"]
+
+    def window(wid):
+        return next(row for row in ipc.get_windows() if row["id"] == wid)
+
+    ipc.action("maximize_window", {"id": a})
+    wait_for(lambda: window(a)["is_maximized"], "maximize did not reach native window")
+    ipc.action("maximize_window", {"id": a})  # idempotent, not a toggle
+    assert window(a)["is_maximized"]
+    ipc.action("restore_window", {"id": a})
+    wait_for(lambda: not window(a)["is_maximized"], "restore did not leave maximize")
+    ipc.action("minimize_window", {"id": a})
+    wait_for(lambda: window(a)["is_minimized"], "minimize did not reach native window")
+    ipc.action("restore_window", {"id": a})
+    assert ipc.wait_for("window_focused", window_id=a)["condition"] == "window_focused"
+    assert not window(a)["is_minimized"]
+
+    ipc.action("fullscreen_window", {"id": a})
+    wait_for(lambda: window(a)["placement"] == "fullscreen", "fullscreen did not reach native window")
+    ipc.action("restore_window", {"id": a})
+    wait_for(lambda: window(a)["placement"] != "fullscreen", "restore did not leave fullscreen")
+
+    # Classic move_to_workspace follows the named window, even when unfocused.
+    ipc.action("move_to_workspace", {"id": b, "workspace": 2})
+    assert window(b)["workspace_id"] == 2
+    assert ipc.wait_for("window_focused", window_id=b)["condition"] == "window_focused"
+    ipc.action("switch_workspace", {"workspace": 1})
+    assert any(row["id"] == 1 and row["is_focused"] for row in ipc.get_workspaces())
+    ipc.action("switch_workspace", {"workspace": 2})
+    assert any(row["id"] == 2 and row["is_focused"] for row in ipc.get_workspaces())
+    ipc.focus_window(b)
+    assert ipc.wait_for("window_focused", window_id=b)["condition"] == "window_focused"
+    ipc.action("move_to_workspace", {"id": b, "workspace": 1})
+    assert window(b)["workspace_id"] == 1
+    ipc.action("switch_workspace", {"workspace": 1})
+    ipc.focus_window(b)
+    ipc.action("close_window", {"id": b})
+    assert ipc.wait_for("window_closed", window_id=b)["condition"] == "window_closed"
+    ipc.action("close_window", {"id": a})
+    assert ipc.wait_for("window_closed", window_id=a)["condition"] == "window_closed"
+
+    for command in ("maximize_window", "minimize_window", "restore_window", "close_window"):
+        try:
+            ipc.action(command, {"id": a})
+        except IPCError as error:
+            assert "UnknownWindow" in str(error), error
+        else:
+            raise AssertionError(f"{command} accepted a stale mapping")
 
 
 def run(outputs):

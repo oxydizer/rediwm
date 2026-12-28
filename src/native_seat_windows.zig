@@ -298,9 +298,13 @@ export fn desktop_activate_app(server: *c.struct_server, app_id: [*c]const u8, l
 
 // Same policy as the taskbar and workspace shortcuts. The private IPC
 // adapter finds the exact mapped ID, never another window of the same app.
+pub fn ipcReady(seat: *Seat) bool {
+    return allowed(seat) and seat.switcher.count == 0 and !seat.switcher_pointer_grab and
+        seat.xdg_menu_target == 0 and !seat.xdg_menu_opener_grab;
+}
+
 pub export fn seat_focus_window_id(seat: *Seat, id: u64) c_int {
-    if (!allowed(seat) or seat.switcher.count != 0 or seat.switcher_pointer_grab or
-        seat.xdg_menu_target != 0 or seat.xdg_menu_opener_grab) return 0;
+    if (!ipcReady(seat)) return 0;
     if (id == 0) return -1;
     var windows = wl.Surfaces.init(&seat.server.*.surfaces);
     while (windows.next()) |surface| {
@@ -366,22 +370,46 @@ fn moveTo(seat: *Seat, id: u32) bool {
     if (!allowed(seat) or id == 0 or id > workspace.count) return false;
     const target: *Surface = seat.selected orelse return false;
     if (!present(target) or !c.window_visible(target)) return false;
+    if (id == workspace.active(seat.server)) return switchTo(seat, id);
+    return moveWindowTo(seat, target, id);
+}
+
+// A semantic request may name a mapped window on any workspace. Moving an
+// unfocused window must not replace the current selection. Dialogs inherit
+// their owner's workspace, exactly as in the keyboard move.
+pub fn moveWindowTo(seat: *Seat, target: *Surface, id: u32) bool {
+    if (!allowed(seat) or !presentAny(target) or id == 0 or id > workspace.count) return false;
     const server = seat.server;
-    const previous = workspace.active(server);
-    if (id == previous) return switchTo(seat, id);
+    const active = workspace.active(server);
+    const previous = if (server.*.workspace_enabled) workspace.slot(target) else active;
+    if (id == previous) return true;
     const root: *Surface = @constCast(workspace.owner(target));
+    const selected: ?*Surface = seat.selected;
+    const moving_selection = if (selected) |window| workspace.owner(window) == root else false;
+    var saved_focus_moved = false;
+    const saved_focus = server.*.workspace_focus[previous - 1];
+    if (saved_focus != 0) {
+        var windows = wl.Surfaces.init(&server.*.surfaces);
+        while (windows.next()) |window| {
+            if (window.map_id != saved_focus or !presentAny(window)) continue;
+            saved_focus_moved = workspace.owner(window) == root;
+            break;
+        }
+    }
     server.*.workspace_enabled = true;
-    server.*.workspace_id = previous;
+    server.*.workspace_id = active;
     server.*.workspace_existing |= workspace.bit(previous) | workspace.bit(id);
     root.workspace_id = id;
-    // All owned dialogs inherit the group workspace; no separate membership
-    // or geometry is lost by moving the owner.
-    server.*.workspace_focus[previous - 1] = 0;
-    server.*.workspace_focus[id - 1] = target.map_id;
-    server.*.workspace_desktop[id - 1] = false;
-    retireSelection(seat);
-    seat.selected = null;
-    server.*.desktop_selected = false;
+    if (moving_selection or saved_focus_moved) {
+        server.*.workspace_focus[previous - 1] = 0;
+        server.*.workspace_focus[id - 1] = if (moving_selection) selected.?.map_id else saved_focus;
+        server.*.workspace_desktop[id - 1] = false;
+    }
+    if (moving_selection) {
+        retireSelection(seat);
+        seat.selected = null;
+        server.*.desktop_selected = false;
+    }
     c.window_refresh(server);
     server.*.full_repaint = true;
     @import("native_repaint_origin.zig").emit(server, .seat_windows_move_to);

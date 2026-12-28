@@ -217,7 +217,7 @@ enum libinput_config_multi_finger_drag_state libinput_device_config_tap_get_mult
 }
 
 enum libinput_config_multi_finger_drag_state libinput_device_config_tap_get_default_multi_finger_drag_enabled(struct libinput_device *device) {
-  if (app(device)) return LIBINPUT_CONFIG_MULTI_FINGER_DRAG_DISABLED;
+  if (app(device)) return LIBINPUT_CONFIG_MULTI_FINGER_DRAG_SINGLE_FINGER_ONLY;
   return libinput_device_config_tap_get_multi_finger_drag_enabled(device);
 }
 

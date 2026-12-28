@@ -52,6 +52,75 @@ pub fn query(context: *anyopaque, a: A, request: p.Request) !p.Response {
     return @import("ipc/desktop_queries.zig").answer(self, a, request);
 }
 
+// Semantic window commands reuse the actual native scene and seat policy.
+// No virtual input, automation flag, or invented acknowledgement is needed.
+pub fn windowAction(context: *anyopaque, a: A, action: p.Action) !p.Response {
+    const host = Host.from(context);
+    const scene: *c.struct_server = @ptrCast(@alignCast(host.server));
+    if (host.session_locked or scene.locker != null) return error.SessionLocked;
+    const seat = scene.seat orelse return error.Unavailable;
+    const windows_api = @import("native_seat_windows.zig");
+    if (!windows_api.ipcReady(seat)) return error.Busy;
+    if (scene.head_count == 0 or scene.capture_suspended) return error.Unavailable;
+    if (action == .switch_workspace) {
+        const id = action.switch_workspace.workspace;
+        if (id == 0 or id > workspace.count) return error.InvalidWorkspace;
+        if (!c.desktop_workspace_select(scene, id)) return error.Busy;
+        return .{ .ok = .handled };
+    }
+    const id = switch (action) {
+        .focus_window => |args| args.id,
+        .close_window => |args| args.id orelse if (scene.focused_window != 0) scene.focused_window else return error.NoFocusedWindow,
+        .maximize_window => |args| args.id,
+        .minimize_window => |args| args.id,
+        .restore_window => |args| args.id,
+        .fullscreen_window => |args| args.id,
+        .move_to_workspace => |args| args.id,
+        else => return error.Unsupported,
+    };
+    var it = @import("native_resource.zig").Surfaces.init(&scene.surfaces);
+    const surface = while (it.next()) |s| {
+        if (s.map_id == id and windows_api.presentAny(s)) break s;
+    } else {
+        return .{ .err = if (action == .focus_window or action == .close_window) try std.fmt.allocPrint(a, "UnknownWindow: {d}", .{id}) else "UnknownWindow" };
+    };
+    switch (action) {
+        .focus_window => if (c.seat_focus_window_id(seat, id) != 1) return error.Busy,
+        .close_window => c.window_close(surface),
+        .maximize_window => if (!surface.maximized and !c.window_toggle_mode(surface, false)) return error.WindowUnavailable,
+        .minimize_window => {
+            if (scene.desktop_input == null) return error.Unavailable;
+            c.window_minimize(surface);
+        },
+        .restore_window => {
+            if (surface.minimized or @as(*const c.struct_surface, workspace.owner(surface)).minimized) {
+                if (c.seat_focus_window_id(seat, id) != 1) return error.Busy;
+            } else if (surface.maximized) {
+                if (!c.window_toggle_mode(surface, false)) return error.WindowUnavailable;
+            } else if (surface.fullscreen) {
+                if (!c.window_toggle_mode(surface, true)) return error.WindowUnavailable;
+            }
+        },
+        .fullscreen_window => |args| {
+            // Classic ignores the optional output. Clint must not claim to
+            // implement an explicit monitor selection that it cannot honor.
+            if (args.output != null) return error.Unsupported;
+            if (!c.window_toggle_mode(surface, true)) return error.WindowUnavailable;
+        },
+        .move_to_workspace => |args| {
+            if (args.workspace == 0 or args.workspace > workspace.count) return error.InvalidWorkspace;
+            // Classic IPC moves and follows; the native keyboard shortcut
+            // keeps its separate no-follow behavior.
+            if (workspace.slot(surface) != args.workspace) {
+                if (!windows_api.moveWindowTo(seat, surface, args.workspace)) return error.Busy;
+                if (c.seat_focus_window_id(seat, id) != 1) return error.Busy;
+            }
+        },
+        else => unreachable,
+    }
+    return .{ .ok = .handled };
+}
+
 fn row(self: Desktop, s: *c.struct_surface) ?p.WindowData {
     if (!@import("native_seat_windows.zig").presentAny(s)) return null;
     const box = c.window_bounds(s);

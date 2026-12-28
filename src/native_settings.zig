@@ -56,6 +56,7 @@ pub fn start(self: *Host) !void {
         .locked = locked,
         .allowed = allowed,
         .query = @import("native_ipc.zig").query,
+        .window_action = @import("native_ipc.zig").windowAction,
         .state = state,
         .action = action,
         .spawn = spawn,

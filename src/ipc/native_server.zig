@@ -24,6 +24,8 @@ pub const max_capture_inline = max_backlog - 16 * 1024;
 pub const Port = struct {
     context: *anyopaque,
     observer: ?Observer = null,
+    // Normal semantic window commands, distinct from simulated input.
+    window_action: ?*const fn (*anyopaque, std.mem.Allocator, protocol.Action) anyerror!protocol.Response = null,
     // Dedicated simulated-input host, never enabled in a regular binary.
     test_motion: ?*const fn (*anyopaque, u64, std.mem.Allocator, protocol.Action) anyerror!protocol.Response = null,
     test_capture: ?*const fn (*anyopaque, Caller, protocol.ScreenshotParams) anyerror!void = null,
@@ -392,7 +394,18 @@ pub const Client = struct {
             .action => |action| switch (action) {
                 .wait_for => |params| return Wait.begin(self, id, params),
                 .wait_for_frame => |params| return Wait.beginFrame(self, id, params),
-                .move_cursor, .move_cursor_relative, .focus_window => {
+                .focus_window, .close_window, .maximize_window, .minimize_window, .restore_window, .fullscreen_window, .switch_workspace, .move_to_workspace => {
+                    // Preserve the qualification-only focus adapter and its stricter
+                    // simulated-seat admission when a private fixture supplied it.
+                    if (action == .focus_window) if (port.test_motion) |move| {
+                        if (self.sandbox != null) return error.PermissionDenied;
+                        return try move(port.context, self.id, arena, action);
+                    };
+                    const perform = port.window_action orelse return error.Unsupported;
+                    if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) return error.PermissionDenied;
+                    return try perform(port.context, arena, action);
+                },
+                .move_cursor, .move_cursor_relative => {
                     const move = port.test_motion orelse return error.Unsupported;
                     if (self.sandbox != null) return error.PermissionDenied;
                     return try move(port.context, self.id, arena, action);
@@ -1133,6 +1146,7 @@ test "native read IPC motion is absent by default and authorization precedes dis
     server.port.context = &fixture;
     server.port.locked = Fixture.lock;
     server.port.test_motion = null;
+    server.port.window_action = null;
     var client: Client = .{ .id = 1, .server = &server, .source = undefined, .fd = -1, .sandbox = null };
     const request: protocol.Request = .{ .action = .{ .move_cursor = .{ .x = 0, .y = 0 } } };
     try t.expectError(error.Unsupported, client.answer(t.allocator, null, request));
@@ -1291,4 +1305,55 @@ test "native read IPC screenshot replies fence the captured epoch and layout" {
     fixture.locked = true;
     server.replyCapture(caller, 1, 3, image);
     try t.expect(std.mem.indexOf(u8, client.output.items, "SessionLocked") != null);
+}
+
+test "native read IPC semantic window actions authorize ordinary callers without simulated input" {
+    const t = std.testing;
+    const Fixture = struct {
+        calls: usize = 0,
+        lock: bool = false,
+        grant: bool = false,
+        fn from(ptr: *anyopaque) *@This() {
+            return @ptrCast(@alignCast(ptr));
+        }
+        fn locked(ptr: *anyopaque) bool {
+            return from(ptr).lock;
+        }
+        fn allowed(ptr: *anyopaque, _: socket.SandboxCaller) bool {
+            return from(ptr).grant;
+        }
+        fn action(ptr: *anyopaque, _: std.mem.Allocator, _: protocol.Action) !protocol.Response {
+            from(ptr).calls += 1;
+            return .{ .ok = .handled };
+        }
+    };
+    var fixture: Fixture = .{};
+    var server: Server = undefined;
+    server.port.context = &fixture;
+    server.port.locked = Fixture.locked;
+    server.port.allowed = Fixture.allowed;
+    server.port.test_motion = null;
+    server.port.window_action = Fixture.action;
+    var client: Client = .{ .id = 1, .server = &server, .source = undefined, .fd = -1, .sandbox = null };
+    const actions = [_]protocol.Action{
+        .{ .focus_window = .{ .id = 7 } },            .{ .close_window = .{ .id = 7 } },
+        .{ .maximize_window = .{ .id = 7 } },         .{ .minimize_window = .{ .id = 7 } },
+        .{ .restore_window = .{ .id = 7 } },          .{ .fullscreen_window = .{ .id = 7 } },
+        .{ .switch_workspace = .{ .workspace = 2 } }, .{ .move_to_workspace = .{ .id = 7, .workspace = 2 } },
+    };
+    for (actions) |action| {
+        const request: protocol.Request = .{ .action = action };
+        fixture.lock = true;
+        try t.expectError(error.SessionLocked, client.answer(t.allocator, null, request));
+        fixture.lock = false;
+        client.sandbox = .{};
+        try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, request));
+        fixture.grant = true;
+        try t.expect((try client.answer(t.allocator, null, request)).?.ok == .handled);
+        fixture.grant = false;
+        client.sandbox = null;
+        try t.expect((try client.answer(t.allocator, null, request)).?.ok == .handled);
+    }
+    try t.expectEqual(actions.len * 2, fixture.calls);
+    try t.expectError(error.Unsupported, client.answer(t.allocator, null, .{ .action = .{ .move_cursor = .{ .x = 1, .y = 2 } } }));
 }
