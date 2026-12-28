@@ -26,9 +26,10 @@ fn layoutView(server: *Server, view: *View) bool {
             .width = head.box.x + head.box.width - x,
             .height = head.box.y + head.box.height - y,
         };
+        const scaled_canvas = server.canvas_requested and server.canvas_zoom > 0 and server.canvas_zoom != 1;
         var source: c.struct_surface_layout = .{
-            .width = @floatFromInt(view.item.width),
-            .height = @floatFromInt(view.item.height),
+            .width = @floatFromInt(if (scaled_canvas) view.item.width else box.width),
+            .height = @floatFromInt(if (scaled_canvas) view.item.height else box.height),
             .dest_width = box.width,
             .dest_height = box.height,
         };
@@ -86,13 +87,23 @@ pub export fn software_frame(server: *Server) void {
     const draws: [*]const Draw = @ptrCast(@alignCast(server.draws.data));
     for (draws[0..count]) |*draw| {
         if (!c.draw_intersects(draw, area)) continue;
-        const view = draw.view;
-        if (@hasDecl(c, "gpu_materialize")) {
-            if (!c.gpu_materialize(view.*.buffer.*.image)) return c.desktop_session_failed(server);
+        const layout = &draw.source;
+        const scaled_canvas = server.canvas_requested and server.canvas_zoom > 0 and server.canvas_zoom != 1;
+        // Keep ordinary output replays and the existing non-Canvas path
+        // on the integer C boundary. Only scaled Canvas requires a precise
+        // fractional source crop; its destination remains rounded once.
+        if (!scaled_canvas) {
+            const source: Box = .{ .x = @trunc(layout.x), .y = @trunc(layout.y), .width = layout.dest_width, .height = layout.dest_height };
+            if (composite(draw.view, output, source, draw.target)) continue;
+        } else {
+            const view = draw.view;
+            if (@hasDecl(c, "gpu_materialize")) {
+                if (!c.gpu_materialize(view.*.buffer.*.image)) return c.desktop_session_failed(server);
+            }
+            const image = c.color_software(view) orelse return c.desktop_session_failed(server);
+            const matrix = if (view.*.surface != null) &view.*.surface.*.source_matrix else null;
+            if (@import("native_output_math.zig").blitMapped(image, view.*.mask, output, matrix, draw.source, draw.target)) continue;
         }
-        const image = c.color_software(view) orelse return c.desktop_session_failed(server);
-        const matrix = if (view.*.surface != null) &view.*.surface.*.source_matrix else null;
-        if (@import("native_output_geometry.zig").blitMapped(image, view.*.mask, output, matrix, draw.source, draw.target)) continue;
         std.debug.print("native software composition failed\n", .{});
         return c.desktop_session_failed(server);
     }

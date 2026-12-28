@@ -77,13 +77,18 @@ pub const Entry = struct {
         }
         // A seat selection precedes the focus commit in repaint. Use its real
         // owner so focusing an offscreen tile or its dialog reveals the column.
-        if (server.seat) |seat| if (seat.*.selected) |selected| {
-            if (selected.*.map_id != 0 and !selected.*.minimized) {
-                const owner = @import("native_workspace.zig").owner(selected);
-                self.strip.reveal(.{ .id = owner.map_id }, self.center);
-                return;
+        if (server.seat) |seat| {
+            // Headless scene bindings deliberately keep the seat opaque.
+            if (@hasDecl(c, "seat_init")) {
+                if (seat.*.selected) |selected| {
+                    if (selected.*.map_id != 0 and !selected.*.minimized) {
+                        const owner = @import("native_workspace.zig").owner(selected);
+                        self.strip.reveal(.{ .id = owner.map_id }, self.center);
+                        return;
+                    }
+                }
             }
-        };
+        }
         if (server.focused_window != 0) self.strip.reveal(.{ .id = server.focused_window }, self.center) else {
             self.strip.clampView();
             self.strip.place();

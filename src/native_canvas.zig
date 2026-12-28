@@ -9,12 +9,15 @@ const wl = @import("native_resource.zig");
 const Server = c.struct_server;
 const Surface = c.struct_surface;
 const Box = c.struct_rediwm_snap;
-const f = @import("native_output_geometry.zig");
+const f = @import("native_output_math.zig");
 
 pub export fn desktop_canvas_available(raw: *anyopaque) bool {
     const server: *Server = @ptrCast(@alignCast(raw));
     if (server.head_count != 1 or server.backend == null or server.backend.*.single_nested_output) return false;
-    if (std.mem.eql(u8, @import("native_options").renderer_name, "pixman")) return true;
+    // The independent scene build has no desktop options module. The
+    // generated scene bindings identify the renderer without coupling it
+    // to the full desktop build graph.
+    if (!@hasDecl(c, "gles_start") and !@hasDecl(c, "vulkan_start")) return true;
     if (@hasDecl(c, "gles_start") or @hasDecl(c, "vulkan_start")) {
         // Qualify the actual offscreen GPU composition path, which reads
         // back into CPU scanout. Direct client/overlay/primary GPU planes

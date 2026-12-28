@@ -1,6 +1,7 @@
 comptime {
     _ = @import("native_capture.zig");
     _ = @import("native_core.zig");
+    _ = @import("native_auto_layout_exports.zig");
     _ = @import("native_protocols.zig");
     _ = @import("native_server.zig");
     if (@hasDecl(@import("native_scene"), "gles_start")) _ = @import("native_gles.zig");

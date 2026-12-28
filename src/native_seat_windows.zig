@@ -5,7 +5,7 @@ const isWindow = @import("native_surface_role.zig").isWindow;
 const wl = @import("native_resource.zig");
 const snap = @import("snap_model.zig");
 const workspace = @import("native_workspace.zig");
-const headArea = @import("native_output_geometry.zig").usableArea;
+const headArea = @import("native_output_math.zig").usableArea;
 const Seat = c.struct_seat;
 const Surface = c.struct_surface;
 

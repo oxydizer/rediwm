@@ -12,5 +12,5 @@ comptime {
 }
 
 comptime {
-    _ = @import("native_auto_layout.zig");
+    _ = @import("native_auto_layout_exports.zig");
 }

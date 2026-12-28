@@ -79,12 +79,12 @@ pub export fn desktop_layout_finish(server: *Server) void {
     server.automatic_suspended = 0;
 }
 
-pub export fn desktop_layout_enabled(raw: *anyopaque) bool {
+pub fn desktop_layout_enabled(raw: *anyopaque) callconv(.c) bool {
     const server: *Server = @ptrCast(@alignCast(raw));
     return server.automatic_layout;
 }
 
-pub export fn desktop_layout_set(raw: *anyopaque, enabled: bool) void {
+pub fn desktop_layout_set(raw: *anyopaque, enabled: bool) callconv(.c) void {
     const server: *Server = @ptrCast(@alignCast(raw));
     if (server.automatic_layout == enabled and !server.automatic_scrolling and !server.canvas_requested) return;
     if (server.cancel_native_swipe) |cancel| cancel(server.direct_input_owner);
@@ -107,7 +107,7 @@ pub export fn desktop_layout_scrolling(raw: *anyopaque) bool {
     return server.automatic_layout and server.automatic_scrolling and desktop_layout_scroll_available(raw);
 }
 
-pub export fn desktop_layout_set_scrolling(raw: *anyopaque) void {
+pub fn desktop_layout_set_scrolling(raw: *anyopaque) callconv(.c) void {
     const server: *Server = @ptrCast(@alignCast(raw));
     if (server.automatic_layout and server.automatic_scrolling and !server.canvas_requested) return;
     if (server.cancel_native_swipe) |cancel| cancel(server.direct_input_owner);
@@ -208,7 +208,7 @@ fn eligible(surface: *const Surface) bool {
     return mapped(surface) and surface.owner == null and surface.tile == 0 and !floating(surface);
 }
 
-pub export fn window_toggle_floating(target: ?*Surface) bool {
+pub fn window_toggle_floating(target: ?*Surface) callconv(.c) bool {
     const requested = target orelse return false;
     if (requested.owner != null) return false;
     const surface = requested;
@@ -225,7 +225,7 @@ pub export fn window_toggle_floating(target: ?*Surface) bool {
     return true;
 }
 
-pub export fn desktop_layout_workspace_toggle(raw: *anyopaque) bool {
+pub fn desktop_layout_workspace_toggle(raw: *anyopaque) callconv(.c) bool {
     const server: *Server = @ptrCast(@alignCast(raw));
     if (!server.automatic_layout or server.locker != null) return false;
     _ = state(server) orelse return false;
@@ -234,7 +234,7 @@ pub export fn desktop_layout_workspace_toggle(raw: *anyopaque) bool {
 }
 
 /// Split placement, or floating, for one workspace while split mode is on.
-pub export fn desktop_layout_workspace_set(raw: *anyopaque, id: u32, split: bool) bool {
+pub fn desktop_layout_workspace_set(raw: *anyopaque, id: u32, split: bool) callconv(.c) bool {
     const server: *Server = @ptrCast(@alignCast(raw));
     if (id == 0 or id > workspace.count or !server.automatic_layout or server.locker != null) return false;
     _ = state(server) orelse return false;
@@ -246,7 +246,7 @@ pub export fn desktop_layout_workspace_set(raw: *anyopaque, id: u32, split: bool
     return true;
 }
 
-pub export fn window_layout_action(target: ?*Surface, action: c_int) bool {
+pub fn window_layout_action(target: ?*Surface, action: c_int) callconv(.c) bool {
     const surface = target orelse return false;
     const server: *Server = surface.server;
     if (!server.automatic_layout or server.locker != null or !eligible(surface) or !workspace.visible(surface) or
@@ -342,7 +342,7 @@ fn before(_: void, a: layout.Member, b: layout.Member) bool {
     return a.order < b.order;
 }
 
-pub export fn desktop_layout_sync(server: *Server) void {
+pub fn desktop_layout_sync(server: *Server) callconv(.c) void {
     if (server.locker != null) return;
     if (!server.automatic_layout) {
         if (server.automatic_layout_state == null) return;
