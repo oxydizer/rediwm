@@ -11,24 +11,11 @@ pub fn setZoom(world: *World, index: usize, x: f64, y: f64) void {
 }
 
 pub fn stepZoom(world: *World, steps: i32, x: f64, y: f64) void {
-    var target = world.camera.targetZoom();
-    for (0..@abs(steps)) |_| {
-        var next: ?f64 = null;
-        for (0..camera_mod.desktop_steps.len) |index| {
-            considerZoomStep(target, camera_mod.zoomAtIndex(index), steps < 0, &next);
-        }
-        target = next orelse break;
-    }
+    const target = camera_mod.stepTarget(world.camera.targetZoom(), steps);
     world.setZoomTarget(target, camera_mod.nearestIndex(target), x, y);
 }
 
-pub fn considerZoomStep(current: f64, candidate: f64, inward: bool, next: *?f64) void {
-    if (if (inward) candidate <= current + 1e-6 else candidate >= current - 1e-6) return;
-    if (next.*) |previous| {
-        if (if (inward) candidate >= previous else candidate <= previous) return;
-    }
-    next.* = candidate;
-}
+pub const considerZoomStep = camera_mod.considerZoomStep;
 
 pub fn setZoomTarget(world: *World, requested: f64, next: usize, x: f64, y: f64) void {
     if (world.workspaces.mode != .canvas) return;

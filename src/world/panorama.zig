@@ -12,86 +12,9 @@ const anim = @import("ui").anim;
 const Vec = @import("../camera.zig").Vec;
 const Self = @This();
 
-pub const Pane = enum(c_uint) { none, left, center, right, background, desktop };
-/// A pane's displayed edges, the box of the layout it shows (`sample`), and
-/// the part its texture holds (`capture`, larger when zoomed out).
-const Edges = extern struct { left: f64, right: f64, left_height: f64, right_height: f64, sample: wlr.Box, capture: wlr.Box };
-pub const View = extern struct {
-    source: wlr.Box,
-    panes: [3]Edges,
-    accent: [3]f32,
-    progress: f32,
-    border_growth: f32,
-    sample_span: [3]f32,
-
-    fn edges(view: View, pane: Pane) Edges {
-        return view.panes[@backingInt(pane) - 1];
-    }
-
-    /// The part of the layout `pane` shows. Zoomed in, it is anchored at the
-    /// top right for window controls; zoomed out, centered. Matches
-    /// `rediwm_pane_shown`.
-    fn shown(view: View, pane: Pane) struct { x: f64, y: f64, width: f64, height: f64 } {
-        const sample = view.edges(pane).sample;
-        const span: f64 = view.sample_span[@backingInt(pane) - 1];
-        const ax: f64 = if (span > 1) 0.5 else 1;
-        const ay: f64 = if (span > 1) 0.5 else 0;
-        return .{
-            .x = f(sample.x) + f(sample.width) * ax * (1 - span),
-            .y = f(sample.y) + f(sample.height) * ay * (1 - span),
-            .width = f(sample.width) * span,
-            .height = f(sample.height) * span,
-        };
-    }
-
-    fn inverse(view: View, pane: Pane, x: f64, y: f64) Vec {
-        const quad = view.edges(pane);
-        const span = quad.right - quad.left;
-        if (span <= 0) return .{ .x = x, .y = y };
-        const edge_x = std.math.clamp(x, quad.left, quad.right);
-        const edge = (edge_x - quad.left) / span;
-        const h = quad.left_height + (quad.right_height - quad.left_height) * edge;
-        // A pane can be subpixel-wide during the opening/closing animation.
-        const beyond = (x - edge_x) / @max(span, 1);
-        const across = edge * quad.right_height / h + beyond * (quad.left_height * quad.right_height) / (h * h);
-        const down = 0.5 + (y - view.mid()) / h;
-        const onscreen = view.shown(pane);
-        return .{ .x = onscreen.x + onscreen.width * across, .y = onscreen.y + onscreen.height * down };
-    }
-
-    fn forward(view: View, pane: Pane, point: Vec) Vec {
-        const quad = view.edges(pane);
-        const span = quad.right - quad.left;
-        if (span <= 0) return point;
-        const onscreen = view.shown(pane);
-        const across = (point.x - onscreen.x) / onscreen.width;
-        const down = (point.y - onscreen.y) / onscreen.height;
-        const edge = std.math.clamp(across, 0, 1);
-        const fraction = edge * quad.left_height / (quad.right_height + (quad.left_height - quad.right_height) * edge);
-        const h = quad.left_height + (quad.right_height - quad.left_height) * fraction;
-        const beyond = (across - edge) * h * h / (quad.left_height * quad.right_height);
-        return .{ .x = quad.left + fraction * span + beyond * @max(span, 1), .y = view.mid() + (down - 0.5) * h };
-    }
-
-    fn mid(view: View) f64 {
-        return f(view.source.y) + f(view.source.height) / 2;
-    }
-
-    fn at(view: View, x: f64, y: f64) Pane {
-        for (view.panes, [_]Pane{ .left, .center, .right }) |bounds, pane| {
-            if (x < bounds.left or x >= bounds.right) continue;
-            const across = (x - bounds.left) / (bounds.right - bounds.left);
-            const height = bounds.left_height + (bounds.right_height - bounds.left_height) * across;
-            if (@abs(y - view.mid()) < height / 2) return pane;
-        }
-        return .none;
-    }
-
-    fn contains(view: View, x: f64, y: f64) bool {
-        const source = view.source;
-        return x >= f(source.x) and x < f(source.x + source.width) and y >= f(source.y) and y < f(source.y + source.height);
-    }
-};
+const model = @import("panorama_model.zig");
+pub const Pane = model.Pane;
+pub const View = model.ViewFor(wlr.Box, Vec);
 
 output: ?*Output = null,
 mat: ?*sn.Tree = null,
@@ -230,13 +153,7 @@ pub fn tick(self: *Self, output: *Output, now: i64) Frame {
     return .{ .active = self.look.active(), .refresh_pointer = changed };
 }
 
-fn sideWidth(area: wlr.Box, percent: u32) f64 {
-    return f(area.width) * f(percent) / 100 + 2 * verticalMargin(area);
-}
-
-fn verticalMargin(area: wlr.Box) f64 {
-    return @min(14, f(@min(area.width, area.height)) * 0.025);
-}
+const sideWidth = model.sideWidth;
 
 fn lookHeld(_: *const Self, input: *const @import("../Input.zig")) bool {
     return input.panorama_buttons != 0 or input.active_buttons != 0 or
@@ -275,73 +192,9 @@ pub fn holdLook(self: *Self) void {
     if (self.output != null) self.look.cancel(self.look_value);
 }
 
-const Config = @import("config").loader.CompositorConfig;
-
-/// The displayed panes: the two folds and the four edge heights, from the
-/// outer left edge to the outer right one.
-const Shape = struct { b: f64, c: f64, left_outer: f64, left_fold: f64, right_fold: f64, right_outer: f64 };
-
-/// `widening` is how much wider, as a fraction of its resting width, a side
-/// pane gets when fully turned toward the viewer (`turnWidening`).
-fn shape(area: wlr.Box, config: *const Config, progress: f64, turn: f64, widening: f64) Shape {
-    const width = f(area.width);
-    const height = f(area.height);
-    const side_span = sideWidth(area, config.panorama_width) * progress;
-    const rest_height = height * (width - 2 * side_span) / width;
-    const perspective_height = rest_height + (height - 2 * verticalMargin(area) * progress - rest_height) * f(config.panorama_angle) / 100;
-    // Turn toward one monitor: its fold opens and the far side recedes.
-    // The center shares both seams for input and paint.
-    const shift = side_span * widening * turn;
-    const grow = @min(side_span * 0.15, (perspective_height - rest_height) * width / height) * @abs(turn);
-    const left_edge = f(area.x) + side_span + shift - (if (turn < 0) grow else 0);
-    const right_edge = f(area.x + area.width) - side_span + shift + (if (turn > 0) grow else 0);
-    const taper = height * (right_edge - left_edge) / (width * perspective_height);
-    const overall_scale = 1 + (f(config.panorama_height) / 100 - 1) * progress;
-    const peripheral_scale = 1 + (f(config.panorama_peripheral_height) / 100 - 1) * progress;
-    const center_height = height * taper * overall_scale;
-    // The full height the perspective gives an edge.
-    const full_height = height * overall_scale;
-    // The side panes share the center's edges at the folds, so the borders
-    // run on unbroken. Only the outer edges grow, toward the full height.
-    // All edges meet the midline at the same y.
-    const side_inner = center_height;
-    const side_outer = side_inner + (full_height - side_inner) * peripheral_scale;
-    // A side pane turned toward the viewer stands upright at the full
-    // height. The center's shared edge follows the fold so the seam stays closed.
-    const left: f64 = @max(0, turn);
-    const right: f64 = @max(0, -turn);
-    return .{
-        .b = left_edge,
-        .c = right_edge,
-        .left_outer = side_outer + (full_height - side_outer) * left,
-        .left_fold = side_inner + (full_height - side_inner) * left,
-        .right_fold = side_inner + (full_height - side_inner) * right,
-        .right_outer = side_outer + (full_height - side_outer) * right,
-    };
-}
-
-/// A fully open side pane at rest: its width over its mean edge height.
-fn restingAspect(area: wlr.Box, config: *const Config) f64 {
-    const rest = shape(area, config, 1, 0, 0);
-    return (rest.b - f(area.x)) / ((rest.left_outer + rest.left_fold) / 2);
-}
-
-/// How much wider a side pane gets when turned toward the viewer: enough to
-/// keep its proportions at the full height. The far pane keeps some width.
-fn turnWidening(area: wlr.Box, config: *const Config) f64 {
-    const rest = shape(area, config, 1, 0, 0);
-    const full_height = f(area.height) * f(config.panorama_height) / 100;
-    return std.math.clamp(full_height / ((rest.left_outer + rest.left_fold) / 2) - 1, 0, 0.85);
-}
-
-/// The part of the usable area a side workspace is laid out in. It has the
-/// resting pane's proportions, so the pane shows its windows unsqueezed. It
-/// depends only on the area and settings, never on a fold or turn, so
-/// animations send no configures.
-fn sideBox(area: wlr.Box, config: *const Config) wlr.Box {
-    const width: i32 = @intFromFloat(std.math.clamp(@round(f(area.height) * restingAspect(area, config)), 1, f(area.width)));
-    return .{ .x = area.x + @divTrunc(area.width - width, 2), .y = area.y, .width = width, .height = area.height };
-}
+const shape = model.shape;
+const turnWidening = model.turnWidening;
+const sideBox = model.sideBox;
 
 pub fn sync(self: *Self, server: *Server) void {
     const output = self.output orelse return;
@@ -416,28 +269,9 @@ pub fn syncWallpaper(self: *Self, server: *const Server) void {
     image.attachCover(wallpaper.buffer, view.panes[1].capture);
 }
 
-/// The layout a pane zoomed out to `zoom` percent shows of `box` once fully
-/// open: `box` grown around its center. Zoomed in, `box` itself; the pane
-/// then crops it (`maximizeBox`).
-fn paneReach(box: wlr.Box, zoom: u32) wlr.Box {
-    if (zoom >= 100 or box.width <= 0 or box.height <= 0) return box;
-    const width: i32 = @intFromFloat(@floor(f(box.width) * 100 / f(zoom)));
-    const height: i32 = @intFromFloat(@floor(f(box.height) * 100 / f(zoom)));
-    return .{ .x = box.x - @divTrunc(width - box.width, 2), .y = box.y - @divTrunc(height - box.height, 2), .width = width, .height = height };
-}
-
-/// What a pane's texture holds: its sample, or a little more than its reach
-/// when zoomed out, so rounding never samples past the edge. It stays the same
-/// while the panes fold, so the texture is not reallocated each frame.
-fn capture(sample: wlr.Box, zoom: u32) wlr.Box {
-    if (zoom >= 100) return sample;
-    const reach = paneReach(sample, zoom);
-    return .{ .x = reach.x - 1, .y = reach.y - 1, .width = reach.width + 2, .height = reach.height + 2 };
-}
-
-fn sampleSpan(zoom: u32, progress: f64) f32 {
-    return @floatCast(1 / (1 + (f(zoom) / 100 - 1) * progress));
-}
+const paneReach = model.paneReach;
+const capture = model.capture;
+const sampleSpan = model.sampleSpan;
 
 fn zoomOn(output: *const Output, pane: Pane) u32 {
     const config = &output.server.config.compositor;
@@ -493,15 +327,10 @@ fn paneIn(top: *const Top, output: *const Output, ids: [3]u8) Pane {
     const owner = if (tiled) top else root(top);
     if (owner.currentOutput() != output) return .none;
     const id = if (tiled) top.workspace_id else owner.panorama_workspace;
-    for (ids, [_]Pane{ .left, .center, .right }) |candidate, pane| {
-        if (id != 0 and id == candidate) return pane;
-    }
-    return .none;
+    return model.paneForId(ids, id);
 }
 
-pub fn side(pane: Pane) bool {
-    return pane == .left or pane == .right;
-}
+pub const side = model.side;
 
 pub fn mapStacking(top: *Top) void {
     const self = &top.server.world.panorama;
@@ -573,19 +402,12 @@ pub fn sourcePoint(server: *const Server, pane: Pane, x: f64, y: f64) Vec {
 }
 
 pub fn displayPoint(server: *const Server, pane: Pane, point: Vec) Vec {
-    if (pane != .none) if (server.world.panorama.view) |view| return view.forward(pane, point);
-    return point;
+    return model.displayPoint(Vec, server.world.panorama.view, pane, point);
 }
 
-pub const Bounds = struct { left: f64, top: f64, right: f64, bottom: f64 };
-
+pub const Bounds = model.Bounds;
 pub fn displayBounds(server: *const Server, pane: Pane, box: Bounds) Bounds {
-    if (pane == .none) return box;
-    const top_left = displayPoint(server, pane, .{ .x = box.left, .y = box.top });
-    const top_right = displayPoint(server, pane, .{ .x = box.right, .y = box.top });
-    const bottom_left = displayPoint(server, pane, .{ .x = box.left, .y = box.bottom });
-    const bottom_right = displayPoint(server, pane, .{ .x = box.right, .y = box.bottom });
-    return .{ .left = top_left.x, .top = @min(top_left.y, top_right.y), .right = top_right.x, .bottom = @max(bottom_left.y, bottom_right.y) };
+    return model.displayBounds(Vec, server.world.panorama.view, pane, box);
 }
 
 pub fn layoutBoxFor(top: *const Top, box: wlr.Box) wlr.Box {
@@ -596,9 +418,7 @@ pub fn layoutBoxFor(top: *const Top, box: wlr.Box) wlr.Box {
         return .{ .x = round(top_left.x), .y = round(top_left.y), .width = round(bottom_right.x) - round(top_left.x), .height = round(bottom_right.y) - round(top_left.y) };
     }
     const bounds = displayBounds(top.server, membership(top), .{ .left = f(box.x), .top = f(box.y), .right = f(box.x) + f(box.width), .bottom = f(box.y) + f(box.height) });
-    const x: i32 = @intFromFloat(@round(bounds.left));
-    const y: i32 = @intFromFloat(@round(bounds.top));
-    return .{ .x = x, .y = y, .width = @as(i32, @intFromFloat(@round(bounds.right))) - x, .height = @as(i32, @intFromFloat(@round(bounds.bottom))) - y };
+    return model.roundedBounds(wlr.Box, bounds);
 }
 
 /// Maximize in the part of `box` sampled by a fully opened pane. Keep
@@ -609,20 +429,13 @@ pub fn maximizeBox(top: *const Top, output: *const Output, box: wlr.Box) wlr.Box
     return zoomedInBox(box, zoomOn(output, membership(top)));
 }
 
-fn zoomedInBox(box: wlr.Box, zoom: u32) wlr.Box {
-    if (box.width <= 0 or box.height <= 0 or zoom <= 100) return box;
-    const span = 100 / f(zoom);
-    const width: i32 = @intFromFloat(@floor(f(box.width) * span));
-    const height: i32 = @intFromFloat(@floor(f(box.height) * span));
-    return .{ .x = box.x + box.width - width, .y = box.y, .width = width, .height = height };
-}
+const zoomedInBox = model.zoomedInBox;
 
 /// The pane Panorama on `output` shows tiled workspace `id` in.
 fn paneOf(output: *const Output, id: u8) Pane {
     const self = &output.server.world.panorama;
     if (self.output != output or self.view == null or id == 0 or !output.server.world.workspaces.active) return .none;
-    for (self.ids, [_]Pane{ .left, .center, .right }) |candidate, pane| if (id == candidate) return pane;
-    return .none;
+    return model.paneForId(self.ids, id);
 }
 
 /// The box of the layout `pane` lays its windows out in on `output`: the
@@ -656,8 +469,7 @@ fn coverIn(output: *const Output, pane: Pane, box: wlr.Box) wlr.Box {
     if (self.output != output) return box;
     const view = self.view orelse return box;
     const zoom = zoomOn(output, pane);
-    if (side(pane)) return zoomedInBox(paneReach(view.edges(pane).sample, zoom), zoom);
-    return if (pane == .center) paneReach(box, zoom) else box;
+    return model.coverIn(view, pane, box, zoom);
 }
 
 pub fn fullscreenBox(top: *const Top, output: *const Output, box: wlr.Box) wlr.Box {
@@ -707,14 +519,7 @@ pub fn dropPreview(top: *Top) bool {
 fn preview(server: *Server, pane: Pane) bool {
     if (pane == .none or server.world.panorama.ids[@backingInt(pane) - 1] == 0) return false;
     const view = server.world.panorama.view.?;
-    const quad = view.edges(pane);
-    const height = @min(quad.left_height, quad.right_height);
-    const rect: wlr.Box = .{
-        .x = @intFromFloat(@round(quad.left + 4)),
-        .y = @intFromFloat(@round(view.mid() - height / 2 + 4)),
-        .width = @intFromFloat(@max(1, @round(quad.right - quad.left - 8))),
-        .height = @intFromFloat(@max(1, @round(height - 8))),
-    };
+    const rect = model.dropRect(wlr.Box, view, pane);
     server.input.move_snap.preview.show(server.overlay_tree, rect);
     return true;
 }

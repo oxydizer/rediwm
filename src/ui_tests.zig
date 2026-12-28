@@ -99,6 +99,7 @@ test {
     _ = @import("taskbar/shape.zig");
     _ = @import("taskbar/geometry_model.zig");
     _ = @import("switcher/preview_geometry.zig");
+    _ = @import("world/panorama_model.zig");
     _ = @import("start_menu/preview_band_model.zig");
     _ = @import("config").taskbar_items;
     _ = @import("tray.zig");
