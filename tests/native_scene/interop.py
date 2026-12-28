@@ -384,7 +384,7 @@ def popups(launch, runtime, child, ipc, box, desktop_id=None):
     from desktop_zoom import build_client as build_zoom
     directory = runtime / "popup"
     directory.mkdir()
-    build_zoom(directory)
+    build_zoom(directory, modal_confirmation=desktop_id is not None)
     marker = directory / "confirm"
     observer = Observer(launch([directory / "client", "--app-id", "native.popup"], WAYLAND_DISPLAY=child,
                                REDIWM_TEST_CLOSE_MARKER=str(marker), REDIWM_TEST_COMMANDS="1", REDIWM_TEST_NO_CHILD="1", REDIWM_TEST_HIDE_CURSOR="1",
