@@ -387,3 +387,11 @@ bool desktop_launcher_action_allowed(void *server, bool keyboard);
  * displayed revision, exact raw app ID and current seat before switching. */
 bool desktop_launcher_activate(void *server, uint64_t id, const uint8_t *app_id,
                                size_t length, uint64_t revision, bool keyboard);
+
+/* Private Start/Launcher rim host. Bit 31 means decorated, low bits use
+ * ui.window_chrome.Slot. The action requires an actual physical primary
+ * panel release and revalidates identity, revision and availability. */
+uint32_t desktop_launcher_band_mask(void *server, uint64_t id, const uint8_t *app_id,
+                                    size_t length, uint64_t revision);
+bool desktop_launcher_band_action(void *server, uint64_t id, const uint8_t *app_id,
+                                   size_t length, uint64_t revision, uint32_t slot);

@@ -90,4 +90,4 @@ pub const Snapshot = struct {
 
 pub const Drill = @import("../start_menu/drill_model.zig").Drill;
 
-pub const Pick = struct { id: u64, app_id: []const u8 };
+pub const Pick = struct { id: u64, app_id: []const u8, band_mask: u32 = 0 };

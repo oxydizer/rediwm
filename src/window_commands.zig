@@ -34,17 +34,12 @@ pub const Command = union(enum) {
 /// that would not land on the tile's side (a lone window becomes the first
 /// column, on the left; a quarter with no neighbor stays a full column).
 pub fn forSlot(toplevel: *Toplevel, slot: Slot) ?Command {
-    if (toplevel.minimized) return if (slot == .bottom) .restore else null;
-    const wanted: snap.Layout = switch (slot) {
-        .bottom => return .minimize,
-        .center => return null,
-        .top => .maximized,
-        .left => .{ .tiled = .left },
-        .right => .{ .tiled = .right },
-        .top_left => .{ .tiled = .top_left },
-        .top_right => .{ .tiled = .top_right },
-        .bottom_left => .{ .tiled = .bottom_left },
-        .bottom_right => .{ .tiled = .bottom_right },
+    const policy = @import("start_menu/preview_band_policy.zig");
+    const wanted: snap.Layout = switch (policy.intent(toplevel.minimized, slot) orelse return null) {
+        .minimize => return .minimize,
+        .restore => return .restore,
+        .maximize => .maximized,
+        .tile => .{ .tiled = policy.tileFor(slot, snap.Tile).? },
     };
     // A repeated quarter restores a former strip column, not floating
     // geometry. Do this before swap resolution can claim the same corner.

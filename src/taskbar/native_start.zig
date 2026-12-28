@@ -6,6 +6,7 @@ const ui = @import("ui");
 const c = @import("c_gfx");
 const native = @import("c_native");
 const groups = @import("native_start_windows.zig");
+const band = @import("../start_menu/preview_band_shared.zig");
 const i18n = @import("i18n");
 const view = @import("../start_menu/menu_view.zig");
 const size = @import("../start_menu/size.zig");
@@ -67,6 +68,9 @@ drill_picks: []const groups.Pick = &.{},
 window_counts: [][]const u8 = &.{},
 tree_generation: u64 = 0,
 painted_generation: u64 = 0,
+band_hover: ?band.Target = null,
+band_press: ?struct { target: band.Target, generation: u64 } = null,
+band_capture: bool = false,
 
 pub fn init(self: *Start, io: std.Io, env: std.process.Environ) void {
     self.io = io;
@@ -107,6 +111,7 @@ pub fn show(self: *Start, app: *App) void {
 }
 
 pub fn showMode(self: *Start, app: *App, mode: Mode) void {
+    self.resetBand(true);
     self.window_snapshot.clear();
     self.drill = null;
     self.drill_picks = &.{};
@@ -141,6 +146,7 @@ pub fn showMode(self: *Start, app: *App, mode: Mode) void {
 }
 
 pub fn dismiss(self: *Start) void {
+    self.resetBand(true);
     if (self.open) self.ime_epoch +%= 1;
     _ = self.dispatcher.setPreedit("", 0);
     self.dispatcher.caret.place = null;
@@ -269,6 +275,7 @@ pub fn layout(self: *Start, work: Box, anchor: Box, output: Box) void {
     const width = next.width;
     const height = next.height;
     const changed_size = self.box.width != width or self.box.height != height;
+    if (!std.meta.eql(self.box, next)) self.resetBand(false);
     self.box = next;
     if (!changed_size and !self.rebuild and self.root != null) return;
     self.buildTree() catch |err| {
@@ -335,6 +342,7 @@ fn drillIndex(self: *const Start) ?usize {
 }
 
 fn drillChanged(self: *Start) void {
+    self.resetBand(false);
     // Retire a composed search edit when replacing its widget with a drill.
     self.ime_epoch +%= 1;
     _ = self.dispatcher.setPreedit("", 0);
@@ -379,8 +387,8 @@ fn drillFocusClick(ctx: ?*anyopaque, index: usize) void {
 fn drillActionClick(ctx: ?*anyopaque, index: usize) void {
     if (index == 0) callbackOwner(ctx).pending = .drill_new;
 }
-// No unsupported controls are shown: native close/float/preview parity is
-// separate from the focus chooser, and the shared view hides those buttons.
+// The remaining native close/float row buttons are not implemented here.
+// The shared preview rim has its own validated window command path.
 fn unavailableDrillControl(_: ?*anyopaque, _: usize) void {}
 
 const drill_model = @import("../start_menu/drill_model.zig");
@@ -408,7 +416,10 @@ fn drillSpec(self: *Start, mem: std.mem.Allocator) !?view.windows_view.Spec {
     var used: usize = 0;
     for (self.window_snapshot.rows) |row| {
         if (!row.matches(entry)) continue;
-        picks[used] = .{ .id = row.id, .app_id = try mem.dupe(u8, row.app_id) };
+        const mask = if (self.window_server) |server| if (self.window_snapshot.revision) |revision|
+            native.desktop_launcher_band_mask(server, row.id, row.app_id.ptr, row.app_id.len, revision)
+        else 0 else 0;
+        picks[used] = .{ .id = row.id, .app_id = try mem.dupe(u8, row.app_id), .band_mask = mask };
         var detail: [96]u8 = undefined;
         windows[used] = .{
             .id = row.id,
@@ -429,6 +440,7 @@ fn drillSpec(self: *Start, mem: std.mem.Allocator) !?view.windows_view.Spec {
         .actions = actions,
         .selected = position,
         .preview_columns = if (self.mode == .launcher) 2 else 1,
+        .preview_band = .{ .owner = self, .paint = paintBand },
         .callbacks = .{
             .back = drillBackClick,
             .focus = drillFocusClick,
@@ -509,6 +521,7 @@ fn itemFor(self: *Start, index: usize) view.Item {
 }
 
 fn buildTree(self: *Start) !void {
+    self.resetBand(false);
     const old_scroll: f32 = if (self.reset_scroll) 0 else if (self.resultsWidget()) |list| Scroll.restingOffset(list) else 0;
     self.dispatcher.reset();
     self.root = null;
@@ -705,6 +718,7 @@ pub fn paintAtScale(self: *Start, ptr: [*c]u32, width: i32, height: i32, scale: 
     const old = ui.input.active_dispatcher;
     ui.input.active_dispatcher = &self.dispatcher;
     defer ui.input.active_dispatcher = old;
+    self.updateBandHover();
     ui.paint.paintTree(root, &renderer);
     self.painted_generation = self.tree_generation;
     return true;
@@ -749,6 +763,7 @@ pub fn motion(self: *Start, x: f64, y: f64, inside: bool) bool {
         self.dispatcher.setHovered(null);
     }
     self.updateHover(root);
+    self.updateBandHover();
     self.noteActivity();
     return true;
 }
@@ -763,6 +778,8 @@ pub fn scroll(self: *Start, delta: f32) bool {
     // immediate scroll changed the offset.
     _ = self.dispatcher.scrollWheel(root, point[0], point[1], delta, null);
     if (Scroll.restingOffset(viewport) == before) return false;
+    self.band_press = null;
+    self.updateBandHover();
     self.dispatcher.pointerMotion(root, point[0], point[1]);
     self.updateHover(root);
     self.noteActivity();
@@ -818,7 +835,105 @@ fn apply(self: *Start, app: *App) void {
     }
 }
 
+const BandHit = struct { target: band.Target, available: bool };
+
+fn maskAllows(mask: u32, slot: band.Slot) bool {
+    return mask & (@as(u32, 1) << @intCast(@intFromEnum(slot))) != 0;
+}
+
+fn resetBand(self: *Start, retire_capture: bool) void {
+    self.band_hover = null;
+    self.band_press = null;
+    // A rebuilt tree must still consume the release owned by an old rim.
+    if (retire_capture) self.band_capture = false;
+}
+
+fn bandHit(self: *Start) ?BandHit {
+    if (!self.open or self.drill == null) return null;
+    const point = self.pointer orelse return null;
+    const root = if (self.root) |*root| root else return null;
+    // Exactly the same picker as Classic: viewport clipping and children
+    // such as the scrollbar take priority over the row's rim.
+    const row = ui.input.hitTest(root, point[0], point[1]) orelse return null;
+    const index = view.windows_view.cardIndex(row) orelse return null;
+    if (index >= self.drill_picks.len) return null;
+    const pick = self.drill_picks[index];
+    if (pick.band_mask == 0) return null;
+    const w: i32 = @intFromFloat(@floor(row.computed_width));
+    const h: i32 = @intFromFloat(@floor(row.computed_height));
+    const radius = if (row.kind.row.background) |style| style.radius else 0;
+    const slot = band.slotAt(w, h, radius, point[0] - row.computed_x, point[1] - row.computed_y) orelse return null;
+    return .{ .target = .{ .id = pick.id, .slot = slot }, .available = maskAllows(pick.band_mask, slot) };
+}
+
+fn updateBandHover(self: *Start) void {
+    const hover: ?band.Target = if (self.bandHit()) |hit| if (hit.available) hit.target else null else null;
+    if (self.band_press) |press| {
+        if (!std.meta.eql(hover, @as(?band.Target, press.target)) or press.generation != self.tree_generation) self.band_press = null;
+    }
+    self.band_hover = hover;
+}
+
+fn paintBand(owner: ?*anyopaque, row: *const Widget, renderer: *ui.paint.Renderer) void {
+    const self: *Start = @ptrCast(@alignCast(owner orelse return));
+    const index = view.windows_view.cardIndex(row) orelse return;
+    if (index >= self.drill_picks.len or self.drill_picks[index].band_mask == 0) return;
+    const id = self.drill_picks[index].id;
+    const hovered = if (self.band_hover) |target| if (target.id == id) target.slot else null else null;
+    band.paint(row, renderer, hovered);
+}
+
+fn pressBand(self: *Start) bool {
+    const hit = self.bandHit() orelse return false;
+    // Disabled segments consume the click, as do stale painted rims.
+    self.band_capture = true;
+    self.band_press = if (hit.available and !self.rebuild and self.painted_generation == self.tree_generation)
+        .{ .target = hit.target, .generation = self.tree_generation }
+    else null;
+    self.updateBandHover();
+    return true;
+}
+
+fn releaseBand(self: *Start) bool {
+    if (!self.band_capture) return false;
+    self.band_capture = false;
+    const held = self.band_press;
+    self.band_press = null;
+    const press = held orelse return true;
+    if (press.generation != self.tree_generation) return true;
+    const hit = self.bandHit() orelse return true;
+    if (!hit.available or !std.meta.eql(hit.target, press.target) or !self.actionCurrent(false)) return true;
+    const server = self.window_server orelse return true;
+    const revision = self.window_snapshot.revision orelse return true;
+    const result_index = self.drillIndex() orelse return true;
+    const entry = self.model.results[result_index].app_entry orelse return true;
+    const pick = for (self.drill_picks) |candidate| {
+        if (candidate.id == press.target.id) break candidate;
+    } else return true;
+    const found = for (self.window_snapshot.rows) |row| {
+        if (row.id == pick.id and std.mem.eql(u8, row.app_id, pick.app_id) and row.matches(entry)) break true;
+    } else false;
+    if (!found) return true;
+    // The command may synchronously republish the menu or retire the tree.
+    // The scene receives only this owned local identity for the call.
+    var raw: [1024]u8 = undefined;
+    const length = pick.app_id.len;
+    if (length == 0 or length > raw.len) return true;
+    @memcpy(raw[0..length], pick.app_id);
+    if (native.desktop_launcher_band_action(server, pick.id, &raw, length, revision, @intFromEnum(press.target.slot)) and self.open) {
+        self.rebuild = true;
+        self.ensure_selection = true;
+    }
+    return true;
+}
+
 pub fn button(self: *Start, app: *App, pressed: bool) void {
+    // This route is invoked only for the primary panel gesture. Never send
+    // an owned rim release through the generic row focus dispatcher.
+    if (if (pressed) self.pressBand() else self.releaseBand()) {
+        self.noteActivity();
+        return;
+    }
     const root = if (self.root) |*root| root else return;
     const point = self.pointer orelse {
         if (!pressed) self.dismiss();
@@ -844,6 +959,7 @@ fn navigate(self: *Start, delta: isize) void {
 }
 
 pub fn key(self: *Start, app: *App, sym: u32, text: []const u8, ctrl: bool, shift: bool) void {
+    self.band_press = null;
     const root = if (self.root) |*root| root else return;
     self.noteActivity();
     if (!ctrl and !shift and self.drill != null and self.drillKey(app, sym)) return;
@@ -1363,6 +1479,35 @@ test "native Start view opens running app choices instead of launching and retai
     try t.expectEqual(@as(usize, 2), menu.drill_picks.len);
     try t.expectEqual(@as(u64, 23), menu.drill_picks[0].id);
     try t.expectEqual(@as(u64, 42), menu.drill_picks[1].id);
+    // Exercise the real retained card hit path. A source fixture supplies
+    // only availability; it never calls the privileged window action.
+    const viewport = menu.resultsWidget().?;
+    var cards: view.windows_view.CardIterator = .{ .lines = viewport.children };
+    const first = cards.next().?;
+    const x = first.computed_x + first.computed_width / 2;
+    const y = first.computed_y + 2;
+    menu.pointer = .{ x, y };
+    menu.painted_generation = menu.tree_generation;
+    const eligible: u32 = @as(u32, 1) << 31;
+    const top: u32 = @as(u32, 1) << @intFromEnum(band.Slot.top);
+    @constCast(menu.drill_picks)[0].band_mask = eligible; // disabled segment
+    try t.expect(menu.pressBand());
+    try t.expect(menu.band_capture and menu.band_press == null);
+    try t.expect(menu.releaseBand()); // must not fall through to card focus
+    @constCast(menu.drill_picks)[0].band_mask = eligible | top;
+    try t.expect(menu.pressBand());
+    try t.expect(menu.band_press != null and menu.band_press.?.target.slot == .top);
+    menu.pointer = null;
+    menu.updateBandHover();
+    try t.expect(menu.band_press == null and menu.releaseBand());
+    menu.pointer = .{ x, y };
+    try t.expect(menu.pressBand());
+    try t.expect(menu.band_press != null);
+    // Rebuilding invalidates the action, but still owns the release.
+    menu.resetBand(false);
+    try t.expect(menu.band_capture and menu.band_press == null);
+    try t.expect(menu.releaseBand());
+    menu.pointer = null;
     try t.expect(findNamed(&menu.root.?, "window_close") == null);
     try t.expect(findNamed(&menu.root.?, "drill_window_action") != null);
     const inspected = menu.snapshot(mem).?;

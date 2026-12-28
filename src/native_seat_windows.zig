@@ -394,6 +394,37 @@ export fn desktop_launcher_activate(server: *c.struct_server, id: u64, app_id: [
     return true;
 }
 
+// Internal launcher host only. Query and command both re-resolve the exact
+// map ID and raw app identity against the current reported revision.
+fn launcherBandTarget(server: *c.struct_server, id: u64, app_id: [*c]const u8, length: usize, revision: u64) ?*Surface {
+    _ = launcherFront(server) orelse return null;
+    if (id == 0 or app_id == null or length == 0 or length > 1024 or revision != server.windows_revision) return null;
+    return launcherTarget(server, id, app_id[0..length]);
+}
+
+export fn desktop_launcher_band_mask(server: *c.struct_server, id: u64, app_id: [*c]const u8, length: usize, revision: u64) u32 {
+    const target = launcherBandTarget(server, id, app_id, length, revision) orelse return 0;
+    return @import("native_band.zig").previewMask(target);
+}
+
+export fn desktop_launcher_band_action(server: *c.struct_server, id: u64, app_id: [*c]const u8, length: usize, revision: u64, slot: u32) bool {
+    if (!desktop_launcher_action_allowed(server, false)) return false;
+    const seat = launcherFront(server) orelse return false;
+    // The physical first-primary / last-release panel gesture fence is
+    // already minted only by shellButton. No held keyboard/chord, synthetic
+    // or touch-emulated event can authorize this privileged preview action.
+    if (!seat.notification_dispatch) return false;
+    seat.notification_dispatch = false; // One control command per completed gesture.
+    const target = launcherBandTarget(server, id, app_id, length, revision) orelse return false;
+    const band = @import("native_band.zig");
+    if (!band.previewAvailable(target, slot)) return false;
+    if (target.minimized) {
+        // The shared slot policy above admits only bottom for this case.
+        return desktop_launcher_activate(server, id, app_id, length, revision, false);
+    }
+    return band.previewRun(target, slot);
+}
+
 fn allowed(seat: *Seat) bool {
     return seat.active and seat.server.*.locker == null and seat.buttons == 0 and seat.transfer == null and seat.grab.target == null and c.popup_grab(seat.server) == null and
         (seat.focus == null or seat.focus.*.root == null or seat.focus.*.root.*.layer == null);

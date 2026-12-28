@@ -775,12 +775,61 @@ pub fn release(s: *Surface, x: f64, y: f64, click: bool) void {
     if (!click or c.window_modal(s) != s) return;
     const current = hit(s.server, x, y) orelse return;
     if (current.surface != s or current.slot != slot or current.resize_edges != 0) return;
-    switch (slot) {
-        .center => return,
-        .bottom => c.window_minimize(s),
-        .top => _ = c.window_toggle_mode(s, false),
-        inline else => |edge| @import("native_window.zig").bandTile(s, @field(@import("snap_model.zig").Tile, @tagName(edge))),
+    runControl(s, slot);
+}
+
+const control_policy = @import("start_menu/preview_band_policy.zig");
+
+/// The ordinary on-window click and the Start preview use one native
+/// command runner. The trusted launcher handles restore through seat focus.
+fn runControl(s: *Surface, slot: chrome.Slot) void {
+    switch (control_policy.intent(s.minimized, slot) orelse return) {
+        .restore => {},
+        .minimize => c.window_minimize(s),
+        .maximize => _ = c.window_toggle_mode(s, false),
+        .tile => @import("native_window.zig").bandTile(s, control_policy.tileFor(slot, @import("snap_model.zig").Tile).?),
     }
+}
+
+/// Bit 31 is decoration eligibility, low bits are the real available
+/// control slots. Inactive workspaces keep the rim, but do not expose a
+/// command that requires a visible scene root. A minimized card can restore
+/// via the established launcher activation (including another workspace).
+pub fn previewMask(s: *Surface) u32 {
+    if (comptime !installed) return 0;
+    if (style(s) == null or s.owner != null or s.server.*.head_count == 0) return 0;
+    var mask: u32 = @as(u32, 1) << 31;
+    if (s.minimized) return mask | slotBit(.bottom);
+    if (s.root != s or !@import("native_workspace.zig").visible(s) or c.window_modal(s) != s) return mask;
+    const limits = s.window.limits;
+    const fixed = limits.min_width > 0 and limits.min_height > 0 and limits.min_width == limits.max_width and limits.min_height == limits.max_height;
+    for (std.enums.values(chrome.Slot)) |slot| {
+        const allow = switch (control_policy.intent(false, slot) orelse continue) {
+            .restore => false,
+            .minimize => true,
+            .maximize => !fixed,
+            .tile => !fixed and @import("native_window.zig").bandTileAvailable(s, control_policy.tileFor(slot, @import("snap_model.zig").Tile).?),
+        };
+        if (allow) mask |= slotBit(slot);
+    }
+    return mask;
+}
+
+fn slotBit(slot: chrome.Slot) u32 {
+    return @as(u32, 1) << @intCast(@intFromEnum(slot));
+}
+
+pub fn previewAvailable(s: *Surface, raw: u32) bool {
+    if (comptime !installed) return false;
+    if (raw >= std.enums.values(chrome.Slot).len) return false;
+    return previewMask(s) & slotBit(@enumFromInt(raw)) != 0;
+}
+
+pub fn previewRun(s: *Surface, raw: u32) bool {
+    if (comptime !installed) return false;
+    if (!previewAvailable(s, raw) or s.minimized) return false;
+    runControl(s, @enumFromInt(raw));
+    return true;
 }
 
 // The renderer and Classic painter must belong to the exact same Zig

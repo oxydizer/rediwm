@@ -2318,6 +2318,23 @@ test "launcher snapshots stable owner roots across workspaces and only activates
     const different = rows[2].id;
     // Invalid or lost authority cannot focus, restore, raise or switch.
     const raises = calls.count(.window_raise);
+    // A regular launcher action is not a completed physical preview rim
+    // gesture. Even an eligible-looking minimized card may not restore.
+    const bottom: u32 = 7; // ui.window_chrome.Slot.bottom
+    try expect(c.desktop_launcher_action_allowed(&server, false));
+    try expect(!seat.notification_dispatch);
+    try expect(!c.desktop_launcher_band_action(&server, first, app, app.len, revision, bottom));
+    try t.expectEqual(@as(u32, 0), c.desktop_launcher_band_mask(&server, first, app, app.len, revision - 1));
+    try t.expectEqual(@as(u32, 0), c.desktop_launcher_band_mask(&server, different, app, app.len, revision));
+    // Even within the bounded gesture fence, stale rows and wrong raw app
+    // identities cannot reach the native command path.
+    seat.notification_dispatch = true;
+    try expect(!c.desktop_launcher_band_action(&server, first, app, app.len, revision - 1, bottom));
+    try expect(!seat.notification_dispatch);
+    seat.notification_dispatch = true;
+    try expect(!c.desktop_launcher_band_action(&server, different, app, app.len, revision, bottom));
+    try expect(!seat.notification_dispatch);
+    try expect(surfaces[0].minimized);
     try expect(!c.desktop_launcher_activate(&server, second, app, app.len, revision - 1, false));
     try expect(!c.desktop_launcher_activate(&server, different, app, app.len, revision, false));
     try expect(!c.desktop_launcher_activate(&server, surfaces[5].map_id, app, app.len, revision, false));
