@@ -102,11 +102,15 @@ pub fn add(ctx: Context) void {
 }
 
 pub fn wallpapers(b: *std.Build) void {
+    b.getInstallStep().dependOn(wallpaperInstall(b));
+}
+
+pub fn wallpaperInstall(b: *std.Build) *std.Build.Step {
     // Wallpapers, found at runtime through share/rediwm/wallpapers next to
     // the binaries (wallpapers.zig); `[compositor] wallpaper` picks one.
-    b.installDirectory(.{
+    return &b.addInstallDirectory(.{
         .source_dir = b.path("assets/wallpapers"),
         .install_dir = .prefix,
         .install_subdir = "share/rediwm/wallpapers",
-    });
+    }).step;
 }

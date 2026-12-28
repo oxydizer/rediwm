@@ -288,8 +288,10 @@ pub fn build(b: *std.Build) void {
             // Linux wallpapers use the isolated decoder beside the executable.
             // This narrow prefix must include it, just like the full install.
             if (image_worker_step) |step| settings_only.dependOn(step);
+            const wallpaper_install = data.wallpaperInstall(b);
+            settings_only.dependOn(wallpaper_install);
+            b.getInstallStep().dependOn(wallpaper_install);
             player_build.add(ctx);
-            data.wallpapers(b);
             installThemes(b);
         }
         if (b.option(bool, "native-session", "Include the opt-in native session supervisor") orelse false) {

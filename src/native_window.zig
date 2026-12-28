@@ -519,9 +519,10 @@ test "IPC move reanchors outstanding resized configure without applying or consu
     try t.expectEqual(@as(u32, 12), s.debug_applied_ack_serial);
 }
 
-fn setText(client: Client, s: *Surface, slot: *[*c]u8, text: [*c]const u8) void {
+fn setText(client: Client, s: *Surface, slot: *[*c]u8, text: [*c]const u8, repair_title: bool) void {
     const copy = c.strdup(text);
     if (copy == null) return c.wl_client_post_no_memory(client);
+    if (repair_title) @import("native_title_text.zig").repair(std.mem.span(copy));
     c.free(slot.*);
     slot.* = copy;
     if (s.map_id != 0) {
@@ -535,11 +536,11 @@ fn setText(client: Client, s: *Surface, slot: *[*c]u8, text: [*c]const u8) void 
 fn title(client: Client, r: R, text: [*c]const u8) callconv(.c) void {
     const s = surface(r);
     if (s.title != null and c.strcmp(s.title, text) == 0) return;
-    setText(client, s, &s.title, text);
+    setText(client, s, &s.title, text, true);
 }
 fn appId(client: Client, r: R, text: [*c]const u8) callconv(.c) void {
     const s = surface(r);
-    setText(client, s, &s.app_id, text);
+    setText(client, s, &s.app_id, text, false);
 }
 export fn window_fullscreen(s: *const Surface) bool {
     return s.window.ack.state == c.XDG_TOPLEVEL_STATE_FULLSCREEN;

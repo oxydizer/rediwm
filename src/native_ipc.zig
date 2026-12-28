@@ -58,7 +58,7 @@ pub fn query(context: *anyopaque, a: A, request: p.Request) !p.Response {
             break :blk std.mem.eql(u8, name, primary_name);
         } else true;
         const primary_head = self.scene.heads[0].box;
-        var detail = try @import("native_shell_state.zig").detail(&host.bar, .{ .name = primary_name, .x = primary_head.x, .y = primary_head.y }, selected, a);
+        var detail = try @import("native_shell_state.zig").detailWithTestSearch(&host.bar, .{ .name = primary_name, .x = primary_head.x, .y = primary_head.y }, selected, @import("native_test_motion.zig").isolatedFixture(host), a);
         if (settingsState(self.scene)) |panel| detail.control_center = panel;
         return .{ .ok = .{ .shell_state = detail } };
     }
@@ -1177,6 +1177,7 @@ pub fn framePresented(context: ?*anyopaque, ticket: u64, head: c_uint) callconv(
 }
 
 test {
+    _ = @import("native_title_text.zig");
     _ = @import("native_frame_receipt.zig");
     _ = @import("native_wallpaper_receipt.zig");
     _ = @import("native_shell_state.zig");

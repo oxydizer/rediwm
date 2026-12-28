@@ -117,8 +117,9 @@ def check_settings(ipc):
     assert ipc.get_focused_window()["id"] == window["id"], window
     tree = ipc.settings_tree()
     panel = ipc.query("get_shell_state")["control_center"]
-    assert panel["box"] == {"x": window["x"], "y": window["y"] + 32,
-                              "width": window["width"], "height": window["height"] - 32}, panel
+    header = max(1, int(ipc.query("get_theme")["tokens"]["chrome_height"] + 0.5))
+    assert panel["box"] == {"x": window["x"], "y": window["y"] + header,
+                              "width": window["width"], "height": window["height"] - header}, panel
     assert tree["width"] == panel["box"]["width"] and tree["height"] == panel["box"]["height"], panel
     # The actual content coordinates must focus the search field using the
     # existing Classic widget helper, not just look plausible.
@@ -237,6 +238,7 @@ def run(outputs):
                     with Image.open(proof) as image:
                         assert image.size == (1280, 720)
                         assert image.convert("RGB").getpixel((640, 360)) == (42, 83, 129)
+                # Sample away from the initial centered software cursor.
                 # Sample the already presented scanout, not the screenshot's
                 # encoder or the next scene. The fixture is software only;
                 # report that fact rather than forge a GPU readback receipt.
@@ -244,7 +246,7 @@ def run(outputs):
                 for head in heads:
                     def presented_sample():
                         try:
-                            return ipc.sample_pixels(640, 360, 2, 2, output=head["name"])
+                            return ipc.sample_pixels(400, 300, 2, 2, output=head["name"])
                         except IPCError as error:
                             if str(error) != "CaptureUnavailable":
                                 raise
@@ -252,7 +254,7 @@ def run(outputs):
                     result = wait_for(presented_sample, "presented synthetic front was unavailable")
                     # The wallpaper is constant across these four pixels.
                     assert result and result["output"] == head["name"], result
-                    assert result["x"] == 640 and result["y"] == 360
+                    assert result["x"] == 400 and result["y"] == 300
                     assert result["width"] == 2 and result["height"] == 2
                     assert result["pixels"] == [0xff2a5381] * 4 and not result["gpu_readback"], result
                 for args, expected in (({"x": -1, "y": 0}, "InvalidCoordinates"),

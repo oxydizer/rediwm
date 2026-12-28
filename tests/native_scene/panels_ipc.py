@@ -22,7 +22,9 @@ def run():
             with IPCClient(tmp) as ipc:
                 def panels():
                     try:
-                        rows = ipc.list_panels()["panels"]
+                        # Inspect the actual native inventory, not the client helper's
+                        # synthetic external Settings row.
+                        rows = ipc.query("list_panels")["panels"]
                     except IPCError as error:
                         if str(error) in ("Busy", "Unavailable"):
                             return None
@@ -30,7 +32,7 @@ def run():
                     result = {row["name"]: row for row in rows}
                     assert len(result) == len(rows), rows
                     for row in rows:
-                        assert row["open"] == (row["box"] is not None), row
+                        assert row["open"] == (row.get("box") is not None), row
                     assert "dock" not in result and "window_picker" not in result, result
                     return result
 

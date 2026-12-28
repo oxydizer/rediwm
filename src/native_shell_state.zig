@@ -87,6 +87,10 @@ pub fn summary(bar: *const Bar, head: Head, selected_primary: bool) p.ShellState
 /// Like Classic, list all visible bars and only the requested output's
 /// panels. Clint currently has one bar, attached to head zero.
 pub fn detail(bar: *Bar, head: Head, selected_primary: bool, allocator: std.mem.Allocator) !p.ShellDetailResult {
+    return detailWithTestSearch(bar, head, selected_primary, false, allocator);
+}
+
+pub fn detailWithTestSearch(bar: *Bar, head: Head, selected_primary: bool, include_test_search: bool, allocator: std.mem.Allocator) !p.ShellDetailResult {
     const panels = summary(bar, head, selected_primary);
     var result: p.ShellDetailResult = .{
         .taskbars = &.{},
@@ -95,6 +99,14 @@ pub fn detail(bar: *Bar, head: Head, selected_primary: bool, allocator: std.mem.
         .control_center = panels.control_center,
         .polkit_dialog = panels.polkit_dialog,
     };
+    // Only the private simulated-seat inspector may observe typed search text.
+    // The ordinary state summary and live session queries remain redacted.
+    if (include_test_search) {
+        if (result.start_menu) |*menu_state| {
+            const query = bar.start.model.query.items;
+            if (query.len != 0) menu_state.search_text = try allocator.dupe(u8, query);
+        }
+    }
     if (panels.taskbar_count == 0) return result;
     var chips: std.ArrayList(p.TaskbarChipData) = .empty;
     for (bar.chips.items) |chip| {
@@ -169,6 +181,11 @@ test "native read IPC shell details use painted bar geometry and head origin" {
     try t.expect(clock.visible and clock.box.?.x == -178 and clock.box.?.y == 752);
     try t.expect(result.start_menu != null and result.start_menu.?.box.x == -991 and result.start_menu.?.box.y == 250);
     try t.expect(result.start_menu.?.search_text == null and !result.start_menu.?.is_settled);
+    try bar.start.model.query.appendSlice(a, "fixture query");
+    try t.expect((try detail(bar, head, true, a)).start_menu.?.search_text == null);
+    try t.expectEqualStrings("fixture query", (try detailWithTestSearch(bar, head, true, true, a)).start_menu.?.search_text.?);
+    try t.expect(summary(bar, head, true).start_menu.?.search_text == null);
+    try t.expect((try detailWithTestSearch(bar, head, false, true, a)).start_menu == null);
     bar.dirty = false;
     try t.expect((try detail(bar, head, true, a)).start_menu.?.is_settled);
     const secondary = try detail(bar, head, false, a);
