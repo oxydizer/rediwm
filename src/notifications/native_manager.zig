@@ -466,7 +466,7 @@ test "native notification model sends a private token before the exact ordinary 
     event = try Fixture.next(&conn, &offset);
     try t.expectEqualStrings("ActivationToken", event.headers.member.?);
     try t.expectEqualStrings(":1.18", event.headers.destination.?);
-    try t.expectEqualStrings("us", event.headers.signature.?);
+    try t.expectEqualStrings("us", event.headers.signature);
     try t.expectEqual(id, try event.body.uint32());
     try t.expectEqualStrings("inert-test-token", try event.body.string());
     try event.body.done();
