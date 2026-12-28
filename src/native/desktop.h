@@ -19,6 +19,10 @@ struct panel_box {
   int x, y, width, height;
   int menu_x, menu_y, menu_width, menu_height;
   int work_x, work_y, work_width, work_height;
+  int menu_dx, menu_dy; /* the menu's offset while it slides */
+  float menu_fade; /* 0: opaque, 1: gone */
+  bool menu_retained; /* closing: the last picture moves, nothing is painted */
+  int tip_x, tip_y, tip_width, tip_height; /* Start's pointer, over the menu's edge */
   bool repaint_probe; /* input: provenance enabled */
   uint32_t repaint_detail; /* opt-in panel-step provenance */
   bool menu_physical_raster; /* opt-in Start/launcher only; logical box unchanged */
@@ -208,6 +212,7 @@ struct desktop_host {
   bool (*menu_paint)(void *context, uint32_t *pixels);
   /* Optional physical-density menu image. Layout and pointer coordinates remain logical. */
   bool (*menu_paint_physical)(void *context, uint32_t *pixels, int width, int height, float scale);
+  bool (*menu_tip_paint)(void *context, uint32_t *pixels, int width, int height, float scale);
   /* Optional independent noninteractive on-screen feedback. */
   bool (*osd_step)(void *context, struct osd_box *box, int *delay);
   bool (*osd_paint)(void *context, uint32_t *pixels);

@@ -67,6 +67,8 @@ transfer_epoch: u64 = 0,
 transfer_intent: ?@import("native_transfers.zig").Intent = null,
 power_box: Box = .{},
 power_menu: @import("native_power_menu.zig") = .{},
+/// The open menu's slide, or that of the one just closed.
+slide: @import("native_menu_slide.zig") = .{},
 emoji: @import("native_emoji.zig") = .{},
 notices: @import("native_notifications.zig") = .{},
 capturing: bool = false,
@@ -154,6 +156,7 @@ pub fn init(self: *Bar, io: std.Io, env: std.process.Environ, prefs: ?*const con
 
 /// The taskbar's part of the config, at the start and after each save.
 pub fn applyPreferences(self: *Bar, loaded: *const config.loader.Config) void {
+    ui.anim.applySettings(loaded.animations);
     self.sections = loaded.compositor.taskbar_items;
     self.position = loaded.compositor.taskbar_position;
     self.alignment = loaded.compositor.taskbar_alignment;
@@ -416,7 +419,7 @@ pub fn captureTooltip(self: *const Bar) ?@import("native_tooltip.zig").Target {
 
 pub fn menuVisible(self: *const Bar) bool {
     if (self.picker.retiring) return false;
-    if (self.menuOpen()) return true;
+    if (self.menuOpen() or self.slide.leaving) return true;
     const m = self.notices.manager orelse return false;
     return !m.locked and m.preview.id != null and self.notices.visible();
 }
@@ -544,7 +547,17 @@ pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u
     }
     if (self.dirty) self.arrange();
     result.* = .{ .x = self.box.x, .y = self.box.y, .width = self.box.width, .height = self.box.height, .work_x = self.work.x, .work_y = self.work.y, .work_width = self.work.width, .work_height = self.work.height };
-    const menu = self.menuBox();
+    const tip = if (self.activeMenu() == .start) self.start.tip else Box{};
+    const frame = self.slide.step(self.activeMenu(), self.menuBox(), tip, self.menuBox().width > 0, self.position, ui.anim.nowMs(), delay);
+    const menu = frame.box;
+    result.menu_dx = frame.offset[0];
+    result.menu_dy = frame.offset[1];
+    result.menu_fade = frame.fade;
+    result.menu_retained = frame.retained;
+    result.tip_x = frame.tip.x;
+    result.tip_y = frame.tip.y;
+    result.tip_width = frame.tip.width;
+    result.tip_height = frame.tip.height;
     result.menu_x = menu.x;
     result.menu_y = menu.y;
     result.menu_width = menu.width;

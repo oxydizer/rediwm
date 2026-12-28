@@ -211,6 +211,7 @@ fn addDesktopTests(b: *std.Build, module: *std.Build.Module) void {
         .{ .name = "test-native-snap-model", .description = "Exercise shared window geometry and keyboard transitions", .filters = &.{"shared snap model"} },
         .{ .name = "test-native-shell-ime", .description = "Exercise native shell text-field composition and lifetime", .filters = &.{"native shell IME"} },
         .{ .name = "test-native-transfer-subscriber", .description = "Exercise shared Files subscription over a private stream", .filters = &.{ "native transfer subscriber", "native transfer panel" } },
+        .{ .name = "test-native-menu-slide", .description = "Compare the taskbar menus' placement, tails and slide with Classic's", .filters = &.{"native menu slide"} },
         .{ .name = "test-native-workspaces", .description = "Exercise native workspace indicator and selector", .filters = &.{ "native workspace selector", "native workspace layout controls" } },
     };
     var filters: std.ArrayList([]const u8) = .empty;

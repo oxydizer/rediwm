@@ -6,6 +6,7 @@ const ui = @import("ui");
 const view = @import("../calendar_view.zig");
 const controls = @import("../calendar_controls.zig");
 const WorldClocks = @import("../calendar_world_clocks.zig");
+const placement = @import("native_popup.zig");
 const Position = @import("config").types.TaskbarPosition;
 const Box = @import("native.zig").Box;
 const Inspection = ui.client_inspection;
@@ -20,6 +21,7 @@ year: i32 = 2026,
 month: i32 = 1,
 geometry: view.Geometry = undefined,
 box: Box = .{},
+tail: placement.Tail = .{},
 factor: f32 = 1,
 pointer: ?[2]f32 = null,
 pressed: ?controls.Control = null,
@@ -78,23 +80,15 @@ pub fn layout(self: *Popup, work: Box, anchor: Box, position: Position) void {
     if (!self.open or work.width <= 0 or work.height <= 0 or anchor.width <= 0) return;
     const room_w: f32 = @floatFromInt(@max(1, work.width - 24));
     const room_h: f32 = @floatFromInt(@max(1, work.height - 24));
-    self.geometry = view.Geometry.measure(self.year, self.month, self.prefs, self.world_clocks.len, room_h, 0);
-    self.factor = @min(1, @min(room_w / 368, room_h / self.geometry.body_height));
+    var tail: placement.Tail = .on(position, 16);
+    self.geometry = view.Geometry.measure(self.year, self.month, self.prefs, self.world_clocks.len, room_h, tail.height);
+    const full_height = self.geometry.body_height + tail.height;
+    self.factor = @min(1, @min(room_w / 368, room_h / full_height));
     const w: i32 = @max(1, @as(i32, @intFromFloat(@round(368 * self.factor))));
-    const h: i32 = @max(1, @as(i32, @intFromFloat(@round(self.geometry.body_height * self.factor))));
-    const ax = anchor.x + @divTrunc(anchor.width, 2);
-    const ay = anchor.y + @divTrunc(anchor.height, 2);
-    const x = switch (position) {
-        .left => work.x + 12,
-        .right => work.x + work.width - w - 12,
-        else => ax - @divTrunc(w, 2),
-    };
-    const y = switch (position) {
-        .top => work.y + 12,
-        .bottom => work.y + work.height - h - 12,
-        else => ay - @divTrunc(h, 2),
-    };
-    self.box = .{ .x = std.math.clamp(x, work.x, work.x + @max(0, work.width - w)), .y = std.math.clamp(y, work.y, work.y + @max(0, work.height - h)), .width = w, .height = h };
+    const h: i32 = @max(1, @as(i32, @intFromFloat(@round(full_height * self.factor))));
+    self.box = placement.place(work, anchor, position, w, h, .difference);
+    tail.aim(anchor, self.box, self.factor, 368);
+    self.tail = tail;
 }
 
 pub fn motion(self: *Popup, x: f64, y: f64, inside: bool) bool {
@@ -149,9 +143,11 @@ pub fn paint(self: *Popup, ptr: [*c]u32) bool {
     var renderer = ui.paint.Renderer.init(pixels, self.box.width, self.box.height, self.factor);
     var tokens = ui.theme.shellPalette();
     renderer.palette = tokens;
-    const fill = tokens.popup_bg orelse [4]f32{ tokens.window_bg[0], tokens.window_bg[1], tokens.window_bg[2], tokens.calendar_opacity };
-    renderer.fillRect(0, 0, 368, self.geometry.body_height, .{ .color = fill, .radius = tokens.calendar_radius, .border_width = 1, .border_color = tokens.calendar_border });
-    if (tokens.popup_bg != null or tokens.popup_blur) {
+    const tail = self.tail;
+    if (tail.height != 0 and tokens.popup_bg == null and !tokens.popup_blur) {
+        @import("../popup_background.zig").paintCalendar(&renderer, self.geometry.body_height, tail.height, tail.tip, tail.top);
+    } else {
+        tail.paint(&renderer, 368, self.geometry.body_height + tail.height);
         tokens.text_secondary = tokens.window_fg;
         tokens.faint = tokens.window_dim;
     }

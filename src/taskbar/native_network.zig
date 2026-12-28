@@ -98,6 +98,7 @@ revealed: bool = false,
 autojoin: bool = true,
 error_message: []const u8 = "",
 /// The scan map beside the title, and how opaque it is.
+tail: placement.Tail = .{},
 sonar: model.Sonar = .{},
 sonar_opacity: f32 = 0,
 
@@ -267,8 +268,14 @@ fn status(self: *const Popup) []const u8 {
     return if (self.mode == .wifi) m.message else m.wired_message;
 }
 
+/// Below the content. A tail pointing down takes its room here.
+fn bottomInset(self: *const Popup) f32 {
+    const below = !self.tail.top and !ui.theme.shellPalette().popup_blur;
+    return bottom_inset + if (below) self.tail.height else 0;
+}
+
 fn viewport(self: *const Popup) Rect {
-    return .{ .x = 12, .y = header, .w = width - 24, .h = @max(0, self.height - header - self.status_h - bottom_inset) };
+    return .{ .x = 12, .y = header, .w = width - 24, .h = @max(0, self.height - header - self.status_h - self.bottomInset()) };
 }
 
 fn rect(x: f32, y: f32, w: f32, h: f32) Rect {
@@ -286,6 +293,7 @@ pub fn layout(self: *Popup, work: Box, anchor: Box, position: config.types.Taskb
     self.work = work;
     self.anchor = anchor;
     self.position = position;
+    self.tail = .on(position, 12);
     self.box = .{};
     self.hit_count = 0;
     self.pointer = null;
@@ -305,11 +313,12 @@ pub fn layout(self: *Popup, work: Box, anchor: Box, position: config.types.Taskb
         self.content = @max(110, @as(f32, @floatFromInt(count)) * row_h);
         self.status_h = if (has_status) 40 else 0;
     }
-    self.height = @min(header + self.content + self.status_h + bottom_inset, @as(f32, @floatFromInt(@max(1, work.height - 24))) / self.factor);
+    self.height = @min(header + self.content + self.status_h + self.bottomInset(), @as(f32, @floatFromInt(@max(1, work.height - 24))) / self.factor);
     self.scroll_y = std.math.clamp(self.scroll_y, 0, @max(0, self.content - self.viewport().h));
     const w: i32 = @max(1, @as(i32, @intFromFloat(@round(width * self.factor))));
     const h: i32 = @max(1, @as(i32, @intFromFloat(@round(self.height * self.factor))));
     self.box = placement.place(work, anchor, position, w, h, .difference);
+    self.tail.aim(anchor, self.box, self.factor, width);
     if (!std.meta.eql(old_box, self.box)) self.pressed = null;
     self.rebasePointer();
     if (self.mode == .wifi) {
@@ -624,7 +633,7 @@ pub fn paint(self: *Popup, ptr: [*c]u32) bool {
     const palette = ui.theme.shellPalette();
     r.palette = palette;
     const card_t = cards.cardPalette(palette);
-    r.fillRect(0, 0, width, self.height, .{ .color = palette.popup_bg orelse palette.window_bg, .radius = palette.calendar_radius, .border_width = 1, .border_color = palette.border });
+    self.tail.paint(&r, width, self.height);
     label(&r, rect(24, 14, 180, 42), if (self.mode == .wifi) i18n.tr("Wi-Fi") else i18n.tr("Ethernet"), 23, palette.window_fg, true);
     const m = self.manager;
     if (self.mode == .wifi and self.wifiEnabled() and self.sonar_opacity > 0) {

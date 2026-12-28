@@ -1,6 +1,7 @@
 // Replays the desktop adapter on the real scene graph: App steps, panel and
 // menu, the lock prompt, stacking and window queries. The expected hash was
-// recorded from the original desktop.c at 49a3a2cd.
+// recorded from the original desktop.c at 49a3a2cd. Two differences since:
+// animations wait for a shown frame, and a hidden empty menu follows its box.
 const std = @import("std");
 const c = @import("native_scene");
 const trace = @import("trace.zig");
@@ -9,7 +10,7 @@ const expect = std.testing.expect;
 const Surface = c.struct_surface;
 const Server = c.struct_server;
 const Box = c.struct_rediwm_snap;
-const recorded: u64 = 8090313188135461364;
+const recorded: u64 = 17008208880763967297;
 
 const calls = trace.Log(enum { start, stop, step, panel_step, paint, panel_paint, menu_paint, guard_paint, motion, panel_motion, visibility, foreign, arrange, image, repaint, terminate, security, timer, idle, remove, window, node, state });
 const log = calls.log;
@@ -755,7 +756,8 @@ test "native shell battery state publishes once but static decoration owns no sh
     battery_fixture.change(true);
     _ = worker.?(0, 1, sources[1].data);
     try std.testing.expectEqual(@as(usize, 3), observed_calls);
-    try std.testing.expectEqual(@as(c_int, 16), last_timer_delay);
+    try std.testing.expectEqual(@as(c_int, 100), last_timer_delay);
+    // No frame came: the sweep goes on by the timer.
     _ = timer.?(sources[0].data);
     try std.testing.expectEqual(@as(usize, 4), observed_calls);
     try std.testing.expectEqual(@as(c_int, 16), last_timer_delay);
@@ -961,4 +963,89 @@ test "physical Start raster tracks output scale without moving logical geometry 
     _ = timer.?(sources[0].data);
     try expect(Probe.paints == before and !menu.physical_raster);
     try expect(menu.buffer.*.dst_width == 17 and menu.buffer.*.src_box.width == 17);
+}
+
+fn passiveViews() usize {
+    var count: usize = 0;
+    var link = server.scene.*.tree.children.next;
+    while (link != &server.scene.*.tree.children) : (link = link.*.next) {
+        const node: *c.struct_rediwm_node = @fieldParentPtr("link", @as(*c.struct_wl_list, link));
+        if (node.type != c.REDIWM_NODE_BUFFER) continue;
+        const view: *c.struct_scene_view = @ptrCast(@alignCast(node.data orelse continue));
+        count += @intFromBool(view.passive);
+    }
+    return count;
+}
+
+test "shown frames of the primary display drive shell animations, the timer only without them" {
+    paint_fails = false;
+    dirty = false;
+    bar_dirty = false;
+    menu_open = true;
+    fullscreen = false;
+    other_output = false;
+    selection_retired = false;
+    delays = .{ 0, 0 };
+    panel = .{ .width = 32, .height = 6, .menu_x = 4, .menu_y = 8, .menu_width = 16, .menu_height = 10, .work_width = 32, .work_height = 18 };
+    try setup();
+    defer c.rediwm_node_destroy(&server.scene.*.tree.node);
+    defer c.desktop_finish(&server);
+    defer menu_open = false;
+    // The menu is painted once, a whole slide away and invisible.
+    bar_dirty = true;
+    delays[1] = 16;
+    panel.menu_dy = 20;
+    panel.menu_fade = 1;
+    _ = worker.?(0, 1, sources[1].data);
+    bar_dirty = false;
+    const paints = calls.count(.menu_paint);
+    const repaints = calls.count(.repaint);
+    // The display owes a frame although no pixel may have changed.
+    try expect(server.frame_pending & 1 == 1 and last_timer_delay == 100);
+    // Another display is not the clock.
+    c.desktop_animation_presented(&server, 1);
+    try expect(idle == null);
+    for (1..11) |frame| {
+        panel.menu_dy = @intCast(20 - 2 * frame);
+        panel.menu_fade = 1 - @as(f32, @floatFromInt(frame)) / 10;
+        if (frame == 10) delays[1] = 0;
+        server.frame_pending = 0;
+        c.desktop_animation_presented(&server, 0);
+        const ready = idle orelse return error.TestUnexpectedResult;
+        idle = null;
+        ready(sources[2].data);
+        try expect(calls.count(.repaint) == repaints + frame);
+        try expect(server.frame_pending == @intFromBool(frame != 10));
+        try std.testing.expectEqual(@as(c_int, if (frame == 10) 0 else 100), last_timer_delay);
+    }
+    // On its way out the picture is kept and lets clicks through.
+    panel.menu_retained = true;
+    bar_dirty = true;
+    _ = worker.?(0, 1, sources[1].data);
+    bar_dirty = false;
+    try expect(passiveViews() == 1);
+    panel.menu_retained = false;
+    _ = worker.?(0, 1, sources[1].data);
+    try expect(passiveViews() == 0);
+    // Only the finished picture moved, and nothing goes on after the end.
+    try expect(calls.count(.menu_paint) == paints);
+    c.desktop_animation_presented(&server, 0);
+    try expect(idle == null);
+    // A frame that never comes leaves the timer in charge until one does.
+    delays[1] = 16;
+    panel.menu_fade = 0.5;
+    _ = worker.?(0, 1, sources[1].data);
+    try std.testing.expectEqual(@as(c_int, 100), last_timer_delay);
+    panel.menu_fade = 0.4;
+    _ = timer.?(sources[0].data);
+    try std.testing.expectEqual(@as(c_int, 16), last_timer_delay);
+    panel.menu_fade = 0.3;
+    c.desktop_animation_presented(&server, 0);
+    const ready = idle orelse return error.TestUnexpectedResult;
+    idle = null;
+    ready(sources[2].data);
+    try std.testing.expectEqual(@as(c_int, 100), last_timer_delay);
+    // A step that changed nothing owes no frame.
+    _ = timer.?(sources[0].data);
+    try std.testing.expectEqual(@as(c_int, 16), last_timer_delay);
 }

@@ -20,6 +20,7 @@ const row_h: f32 = 32;
 open: bool = false,
 box: Box = .{},
 factor: f32 = 1,
+tail: placement.Tail = .{},
 pointer_inside: bool = false,
 pointer: ?[2]f64 = null,
 hover: ?Profile = null,
@@ -91,11 +92,13 @@ pub fn layout(self: *Popup, work: Box, anchor: Box, position: Position) void {
     const previous = self.box;
     self.box = .{};
     if (!self.open or work.width <= 0 or work.height <= 0 or anchor.width <= 0) return;
-    const h_logical = self.height();
+    self.tail = .on(position, 16);
+    const h_logical = self.height() + self.tail.height;
     self.factor = @min(1, @min(@as(f32, @floatFromInt(@max(1, work.width - 24))) / width, @as(f32, @floatFromInt(@max(1, work.height - 24))) / h_logical));
     const w: i32 = @max(1, @as(i32, @intFromFloat(@round(width * self.factor))));
     const h: i32 = @max(1, @as(i32, @intFromFloat(@round(h_logical * self.factor))));
     self.box = placement.place(work, anchor, position, w, h, .halves);
+    self.tail.aim(anchor, self.box, self.factor, width);
     // A press made against old geometry must not select a different row.
     if (!std.meta.eql(previous, self.box)) self.pressed = null;
     if (self.pointer) |point| _ = self.motion(point[0], point[1], true);
@@ -170,8 +173,7 @@ pub fn paint(self: *Popup, ptr: [*c]u32) bool {
     var renderer = ui.paint.Renderer.init(pixels, self.box.width, self.box.height, self.factor);
     const palette = ui.theme.shellPalette();
     renderer.palette = palette;
-    const fill = palette.popup_bg orelse palette.window_bg;
-    renderer.fillRect(0, 0, width, self.height(), .{ .color = fill, .radius = palette.calendar_radius, .border_width = 1, .border_color = palette.border });
+    self.tail.paint(&renderer, width, self.height() + self.tail.height);
     view.drawDetails(&renderer, self.state, palette);
     if (self.manager) |manager| {
         renderer.fillRect(20, detail_height, 328, 1, .{ .color = palette.border });

@@ -9,6 +9,8 @@ const Manager = @import("../audio/pipewire.zig").AudioManager;
 const view = @import("../volume_view.zig");
 const icons = @import("../icon_service.zig");
 const Box = @import("native.zig").Box;
+const placement = @import("native_popup.zig");
+const geometry = @import("../popup_geometry.zig");
 const Position = @import("config").types.TaskbarPosition;
 const Inspection = ui.client_inspection;
 const Widget = ui.layout.Widget;
@@ -78,6 +80,7 @@ snapshot: audio.Snapshot = .{},
 dispatcher: ui.input.Dispatcher = .{},
 box: Box = .{},
 factor: f32 = 1,
+tail: placement.Tail = .{},
 height: f32 = 0,
 pointer: ?[2]f32 = null,
 pointer_down: bool = false,
@@ -181,21 +184,12 @@ pub fn layout(self: *Popup, work: Box, anchor: Box, position: Position) void {
     if (work.width <= 0 or work.height <= 0 or anchor.width <= 0) return self.dismiss();
     const old = self.box;
     const prior_factor = self.factor;
-    self.height = view.logicalHeight(self.snapshot.stream_count, self.media_view.player != null, false);
-    self.factor = @min(1, @min(@as(f32, @floatFromInt(@max(1, work.width - 24))) / view.width, @as(f32, @floatFromInt(@max(1, work.height - 24))) / self.height));
-    const w: i32 = @max(1, @as(i32, @intFromFloat(@round(view.width * self.factor))));
-    const h: i32 = @max(1, @as(i32, @intFromFloat(@round(self.height * self.factor))));
-    const x = switch (position) {
-        .left => work.x + 12,
-        .right => work.x + work.width - w - 12,
-        else => anchor.x + @divTrunc(anchor.width - w, 2),
-    };
-    const y = switch (position) {
-        .top => work.y + 12,
-        .bottom => work.y + work.height - h - 12,
-        else => anchor.y + @divTrunc(anchor.height - h, 2),
-    };
-    self.box = .{ .x = std.math.clamp(x, work.x, work.x + @max(0, work.width - w)), .y = std.math.clamp(y, work.y, work.y + @max(0, work.height - h)), .width = w, .height = h };
+    self.tail = .on(position, view.caret_height);
+    self.height = view.logicalHeight(self.snapshot.stream_count, self.media_view.player != null, self.tail.height != 0 and !ui.theme.shellPalette().popup_blur);
+    const panel = geometry.volumePanel(work, work, anchor, position, view.width, self.height) orelse return self.dismiss();
+    self.factor = panel.factor;
+    self.box = panel.box;
+    self.tail.tip = panel.tip;
     // Geometry changes invalidate any in-flight pointer gesture. A release
     // must never activate a control in a different position.
     if (!std.meta.eql(old, self.box) or prior_factor != self.factor) {
@@ -208,8 +202,11 @@ pub fn layout(self: *Popup, work: Box, anchor: Box, position: Position) void {
         self.layout_dirty = true;
     }
     if (self.layout_dirty) {
-        ui.measure.measureAtScale(&tree.root, view.width, self.height, self.factor);
-        ui.arrange.arrange(&tree.root, 0, 0, view.width, self.height);
+        // Unlike the other panels, this one moves its controls clear of a
+        // tail that points up.
+        const tail = if (ui.theme.shellPalette().popup_blur) 0 else self.tail.height;
+        ui.measure.measureAtScale(&tree.root, view.width, self.height - tail, self.factor);
+        ui.arrange.arrange(&tree.root, 0, if (self.tail.top) tail else 0, view.width, self.height - tail);
         self.layout_dirty = false;
     }
 }
@@ -350,7 +347,7 @@ pub fn paint(self: *Popup, ptr: [*c]u32) bool {
     var renderer = ui.paint.Renderer.init(pixels, self.box.width, self.box.height, self.factor);
     const palette = ui.theme.shellPalette();
     renderer.palette = palette;
-    renderer.fillRect(0, 0, view.width, self.height, .{ .color = palette.popup_bg orelse palette.window_bg, .radius = palette.radius, .border_width = 1, .border_color = palette.border });
+    self.tail.paint(&renderer, view.width, self.height);
     const previous = ui.input.active_dispatcher;
     ui.input.active_dispatcher = &self.dispatcher;
     defer ui.input.active_dispatcher = previous;
@@ -617,5 +614,5 @@ test "native volume view media owns player choices and retires stale seeks" {
     Media.syncRegistry(&popup, 4, registry);
     popup.layout(work, anchor, .bottom);
     try std.testing.expect(popup.media_view.player == null);
-    try std.testing.expectEqual(view.logicalHeight(0, false, false), popup.height);
+    try std.testing.expectEqual(view.logicalHeight(0, false, true), popup.height);
 }

@@ -475,3 +475,86 @@ test "native taskbar raster unread badge uses the taskbar danger override" {
     const stride: usize = @intCast(bar.box.width);
     try t.expect(b.contains(@floatFromInt(at % stride), @floatFromInt(at / stride)));
 }
+
+test "native menu slide places every taskbar menu and its tail by Classic's rules" {
+    const t = std.testing;
+    const geometry = @import("../popup_geometry.zig");
+    var bar: Bar = .{ .output = .{ .width = 1280, .height = 800 } };
+    defer bar.deinit();
+    for (std.enums.values(@import("config").types.TaskbarPosition)) |position| {
+        bar.position = position;
+        const work: Box = switch (position) {
+            .top => .{ .y = 48, .width = 1280, .height = 752 },
+            .bottom => .{ .width = 1280, .height = 752 },
+            .left => .{ .x = 48, .width = 1232, .height = 800 },
+            .right => .{ .width = 1232, .height = 800 },
+        };
+        // The last button before each end of the bar, and one in the middle.
+        for ([_]i32{ 4, 600, 1240 }) |along| {
+            const anchor: Box = switch (position) {
+                .top => .{ .x = along, .y = 6, .width = 36, .height = 36 },
+                .bottom => .{ .x = along, .y = 758, .width = 36, .height = 36 },
+                .left => .{ .x = 6, .y = @min(along, 760), .width = 36, .height = 36 },
+                .right => .{ .x = 1238, .y = @min(along, 760), .width = 36, .height = 36 },
+            };
+            const center = anchor.x + 18;
+
+            bar.calendar.open = true;
+            bar.calendar.year = 2026;
+            bar.calendar.month = 12;
+            bar.calendar.layout(work, anchor, position);
+            var box = bar.calendar.box;
+            if (geometry.sideTaskbarPopup(work, position, anchor.y + 18, box.width, box.height, 12)) |side| {
+                try t.expectEqual(side, box);
+                try t.expectEqual(@as(f32, 0), bar.calendar.tail.height);
+            } else {
+                try t.expectEqual(std.math.clamp(anchor.x + @divTrunc(36 - box.width, 2), 12, 1280 - box.width - 12), box.x);
+                try t.expectEqual(if (position == .top) 60 else 740 - box.height, box.y);
+                try t.expectEqual(std.math.clamp(@as(f32, @floatFromInt(center - box.x)), 24, 344), bar.calendar.tail.tip);
+            }
+
+            bar.volume.show();
+            bar.volume.layout(work, anchor, position);
+            box = bar.volume.box;
+            const panel = geometry.volumePanel(work, work, anchor, position, @import("../volume_view.zig").width, bar.volume.height).?;
+            try t.expectEqual(panel.box, box);
+            // 8 px from the taskbar, 12 px from the display's other edges.
+            switch (position) {
+                .top => try t.expectEqual(@as(i32, 56), box.y),
+                .bottom => try t.expectEqual(@as(i32, 744), box.y + box.height),
+                .left => try t.expectEqual(@as(i32, 56), box.x),
+                .right => try t.expectEqual(@as(i32, 1224), box.x + box.width),
+            }
+            if (!position.vertical()) try t.expect(box.x >= 12 and box.x + box.width <= 1268);
+            bar.volume.dismiss();
+        }
+    }
+}
+
+test "native menu slide paints the tail under the panel, over the button" {
+    const t = std.testing;
+    const saved = ui.theme.global;
+    defer ui.theme.global = saved;
+    ui.theme.global.popup_blur = false;
+    ui.theme.global.popup_bg = .{ 0.1, 0.1, 0.1, 1 };
+    var popup: @import("native_battery.zig") = .{ .open = true, .state = .{ .percent = 50 } };
+    const work: Box = .{ .width = 1280, .height = 752 };
+    const anchor: Box = .{ .x = 900, .y = 752, .width = 36, .height = 48 };
+    for ([_]@import("config").types.TaskbarPosition{ .bottom, .top, .left }) |position| {
+        popup.layout(work, anchor, position);
+        const w: usize = @intCast(popup.box.width);
+        const h: usize = @intCast(popup.box.height);
+        const pixels = try t.allocator.alloc(u32, w * h);
+        defer t.allocator.free(pixels);
+        try t.expect(popup.paint(pixels.ptr));
+        const row = if (position == .top) 3 else h - 4;
+        const tip: usize = @intFromFloat(popup.tail.tip);
+        if (position == .left) {
+            try t.expect(pixels[row * w + 60] != 0);
+        } else {
+            try t.expectEqual(@as(i32, 918), popup.box.x + @as(i32, @intCast(tip)));
+            try t.expect(pixels[row * w + tip] >> 24 == 255);
+            try t.expectEqual(@as(u32, 0), pixels[row * w + 60]);
+        }
+    }
+}

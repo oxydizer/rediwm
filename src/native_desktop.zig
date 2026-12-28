@@ -553,6 +553,7 @@ pub const Host = struct {
     pub const menuOpen = panel_callbacks.menuOpen;
     pub const menuVisible = panel_callbacks.menuVisible;
     const menuScrim = panel_callbacks.menuScrim;
+    const menuTipPaint = panel_callbacks.menuTipPaint;
     const panelPaint = panel_callbacks.panelPaint;
     const panelMotion = panel_callbacks.panelMotion;
     const panelScroll = panel_callbacks.panelScroll;
@@ -775,6 +776,7 @@ pub fn main(init: std.process.Init) u8 {
         .capture_picker_open = Host.capturePickerOpen,
         .capture_picker_head = Host.capturePickerHead,
         .menu_scrim = Host.menuScrim,
+        .menu_tip_paint = Host.menuTipPaint,
         .menu_paint = Host.menuPaint,
         .menu_paint_physical = Host.menuPaintPhysical,
         .osd_step = Host.osdStep,

@@ -52,10 +52,23 @@ pub fn composite(view: *View, target: ?*Image, source: Box, destination: Box) bo
         if (!c.gpu_materialize(view.buffer.*.image)) return false;
     }
     const image = c.color_software(view) orelse return false;
+    // A client's opacity is already in its mask. The shell's own pictures
+    // (`surface == null`) have none, and fade here.
+    const opacity = view.item.content.opacity;
+    const fade: ?*Image = if (view.surface == null and view.mask == null and opacity < 1) solid(opacity) orelse return false else null;
+    defer if (fade) |layer| {
+        _ = c.pixman_image_unref(layer);
+    };
+    const mask = fade orelse view.mask;
     const matrix = if (view.surface != null) &view.surface.*.source_matrix else null;
     if (view.physical_raster)
-        return @import("native_shell_raster.zig").blit(image, view.mask, target, source, destination, view.item.width, view.item.height);
-    return c.output_blit(image, view.mask, target, matrix, source, destination);
+        return @import("native_shell_raster.zig").blit(image, mask, target, source, destination, view.item.width, view.item.height);
+    return c.output_blit(image, mask, target, matrix, source, destination);
+}
+
+fn solid(opacity: f32) ?*Image {
+    const color: c.pixman_color_t = .{ .red = 0, .green = 0, .blue = 0, .alpha = @intFromFloat(@round(std.math.clamp(opacity, 0, 1) * 65535)) };
+    return c.pixman_image_create_solid_fill(&color);
 }
 
 fn clear(image: ?*Image, area: Box) void {

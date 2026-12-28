@@ -203,6 +203,8 @@ struct scene_view {
   bool upload_predecessor;
   /* A compositor-owned menu image has physical pixels, not logical pixels. */
   bool physical_raster;
+  /* A shell menu on its way out: a picture that takes no input. */
+  bool passive;
   struct wl_list link;
   struct surface *surface;
   struct rediwm_buffer *buffer;
@@ -381,6 +383,7 @@ struct desktop_host;
 bool desktop_configure(struct server *server, const struct desktop_host *host);
 void desktop_motion(struct server *server, double x, double y, bool inside);
 void desktop_changed(struct server *server);
+void desktop_animation_presented(struct server *server, unsigned head);
 void desktop_finish(struct server *server);
 
 void desktop_windows_changed(struct server *server);

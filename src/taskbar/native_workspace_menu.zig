@@ -6,6 +6,8 @@ const c = @import("c_gfx");
 const ui = @import("ui");
 const i18n = @import("i18n");
 const Box = @import("native.zig").Box;
+const placement = @import("native_popup.zig");
+const Position = @import("config").types.TaskbarPosition;
 const Rect = ui.widgets.field.Rect;
 const Menu = @This();
 const columns = 8;
@@ -72,11 +74,8 @@ pub fn layout(self: *Menu, work: Box, anchor: Box, state: native.struct_desktop_
     self.factor = @min(1, @min(@as(f32, @floatFromInt(@max(1, work.width - 24))) / width, @as(f32, @floatFromInt(@max(1, work.height - 24))) / height));
     const w = @min(work.width, @max(1, @as(i32, @intFromFloat(@round(width * self.factor)))));
     const h = @min(work.height, @max(1, @as(i32, @intFromFloat(@round(height * self.factor)))));
-    const ax = anchor.x + @divTrunc(anchor.width, 2);
-    const ay = anchor.y + @divTrunc(anchor.height, 2);
-    const x = if (anchor.x + anchor.width <= work.x) work.x + 12 else if (anchor.x >= work.x + work.width) work.x + work.width - w - 12 else ax - @divTrunc(w, 2);
-    const y = if (anchor.y + anchor.height <= work.y) work.y + 12 else if (anchor.y >= work.y + work.height) work.y + work.height - h - 12 else ay - @divTrunc(h, 2);
-    self.box = .{ .x = std.math.clamp(x, work.x, work.x + work.width - w), .y = std.math.clamp(y, work.y, work.y + work.height - h), .width = w, .height = h };
+    const position: Position = if (anchor.x + anchor.width <= work.x) .left else if (anchor.x >= work.x + work.width) .right else if (anchor.y + anchor.height <= work.y) .top else .bottom;
+    self.box = placement.place(work, anchor, position, w, h, .halves);
 }
 
 pub fn cellGlobal(self: *const Menu, id: u32) Box {

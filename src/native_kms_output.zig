@@ -792,6 +792,7 @@ pub const Controller = struct {
         self.confirmCoverage();
         c.pacing_latched(server, self.index, self.barrier_serial);
         c.complete_frames(server, self.index, true);
+        c.desktop_animation_presented(server, self.index);
         if (self.timing.availability_enabled) self.timing.last_callback_done_ns = nowNs();
     }
 

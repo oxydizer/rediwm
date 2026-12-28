@@ -216,6 +216,7 @@ pub fn arrange(self: *Bar) void {
 
 pub fn layoutMenu(self: *Bar) void {
     const anchor = self.outputBox(self.start_box);
+    self.start.position = self.position;
     self.start.layout(self.work, anchor, self.output);
     const workspace_anchor = self.outputBox(self.workspace_box);
     self.window_menu.layout(self.work);

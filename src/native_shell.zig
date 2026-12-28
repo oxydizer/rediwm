@@ -14,6 +14,11 @@ const View = c.struct_scene_view;
 const Box = c.struct_rediwm_snap;
 const Node = c.struct_rediwm_node;
 const Paint = *const fn (?*anyopaque, [*c]u32) callconv(.c) bool;
+const PhysicalPaint = *const fn (?*anyopaque, [*c]u32, c_int, c_int, f32) callconv(.c) bool;
+/// What the shell's parts ask for while they animate.
+const frame_delay = 16;
+/// Longer than a frame, even on a slow machine.
+const frame_timeout = 100;
 const xwayland = @hasDecl(c, "xwm_init");
 
 comptime {
@@ -26,6 +31,7 @@ const Shell = struct {
     view: View = .{},
     panel: View = .{},
     menu: View = .{},
+    menu_tip: View = .{},
     switcher: View = .{},
     switcher_visible: bool = false,
     osd: View = .{},
@@ -40,7 +46,15 @@ const Shell = struct {
     foreign_revision: u64 = 0,
     panel_visible: bool = false,
     menu_retired: bool = false,
+    menu_tip_visible: bool = false,
     menu_raster: ?Raster = null,
+    /// Where the menu's slide was last.
+    menu_at: struct { x: c_int = 0, y: c_int = 0, fade: f32 = 0, retained: bool = false } = .{},
+    /// An animation changed the picture and continues when the display shows
+    /// it (`desktop_animation_presented`).
+    frame_awaited: bool = false,
+    /// Frames are being shown. Without them animations run on the timer.
+    frames_shown: bool = true,
     wake: ?*c.struct_wl_event_source = null,
     timer: ?*c.struct_wl_event_source = null,
     idle: ?*c.struct_wl_event_source = null,
@@ -64,6 +78,7 @@ const Shell = struct {
         if (!self.addView(&self.view)) return false;
         c.rediwm_node_lower_to_bottom(nodeOf(&self.view));
         if (!self.addView(&self.panel) or !self.addView(&self.menu)) return false;
+        if (host.menu_tip_paint != null and !self.addView(&self.menu_tip)) return false;
         if (host.osd_step != null and host.osd_paint != null and self.addView(&self.osd)) server.osd_view = &self.osd;
         if (host.tooltip_step != null and host.tooltip_paint != null and host.tooltip_visible != null and self.addView(&self.tooltip)) server.tooltip_view = &self.tooltip;
         const loop = c.wl_display_get_event_loop(server.display);
@@ -134,40 +149,87 @@ const Shell = struct {
                 } else c.rediwm_node_set_position(nodeOf(&self.tooltip), tip_area.x, tip_area.y);
             } else self.tooltip_visible = false;
         }
-        if (server.idle_probe != null and delay > 0 and delay <= 16) server.idle_short_arms +|= 1;
         if (c.wl_event_source_timer_update(self.timer, delay) < 0) return error.Failed;
 
         const bar = within(primary, panel.x, panel.y, panel.width, panel.height);
         const menu_head = self.menuHead();
         const menu = within(menu_head.box, panel.menu_x, panel.menu_y, panel.menu_width, panel.menu_height);
-        const raster: ?Raster = if (panel.menu_physical_raster and host.menu_paint_physical != null and
+        const raster: ?Raster = if (panel.menu_retained) self.menu_raster else if (panel.menu_physical_raster and host.menu_paint_physical != null and
             menu_head.box.width > 0 and menu_head.box.height > 0 and menu_head.pixels.width > 0 and menu_head.pixels.height > 0)
             Raster.forMenu(menu, c.output_pixels(menu_head, menu))
         else
             null;
-        const menu_dirty = bar_dirty or !std.meta.eql(self.menu_raster, raster);
+        const menu_dirty = !panel.menu_retained and (bar_dirty or !std.meta.eql(self.menu_raster, raster));
         if (bar_dirty) {
             try paintView(&self.panel, bar, host.panel_paint.?, host.context);
         } else c.rediwm_node_set_position(nodeOf(&self.panel), bar.x, bar.y);
         if (menu_dirty) {
             if (raster) |density| {
-                try paintPhysicalMenu(&self.menu, menu, density, host);
+                try paintPhysical(&self.menu, menu, density, host.menu_paint_physical.?, host.context);
             } else try paintView(&self.menu, menu, host.menu_paint.?, host.context);
             self.menu_raster = raster;
             self.menu_retired = false;
-        } else c.rediwm_node_set_position(nodeOf(&self.menu), menu.x, menu.y);
+            if (self.menu_tip.buffer != null) try self.paintMenuTip(menu_head, within(menu_head.box, panel.tip_x, panel.tip_y, panel.tip_width, panel.tip_height));
+        }
+        const moved = self.placeMenu(&panel, menu);
         if (bar_dirty) self.panel_visible = panel.width > 0 and panel.height > 0;
         if (dirty) {
             try paintView(&self.view, server.logical, host.paint.?, host.context);
         } else c.rediwm_node_set_position(nodeOf(&self.view), server.logical.x, server.logical.y);
         if (server.causal_origin != null) {
             self.repaint_detail = panel.repaint_detail;
-            if (menu_dirty) self.repaint_detail |= Origin.detailBit(.panel);
+            if (bar_dirty or menu_dirty or moved) self.repaint_detail |= Origin.detailBit(.panel);
             if (dirty) self.repaint_detail |= Origin.detailBit(.desktop);
             if (osd_dirty) self.repaint_detail |= Origin.detailBit(.osd);
             if (tooltip_dirty) self.repaint_detail |= Origin.detailBit(.tooltip);
         }
-        return dirty or menu_dirty or osd_dirty or tooltip_dirty;
+        const changed = dirty or bar_dirty or menu_dirty or moved or osd_dirty or tooltip_dirty;
+        try self.paceAnimation(delay, changed);
+        return changed;
+    }
+
+    /// A step that asks for the next one within a frame is an animation, and
+    /// if it changed something its clock is the primary display showing the
+    /// result, at whatever rate it has. Like a client's frame callback, that
+    /// needs a frame even when the pixels came out the same. The timer is
+    /// then only a way out when no frame comes, as with the display off.
+    fn paceAnimation(self: *Shell, delay: c_int, changed: bool) error{Failed}!void {
+        const server = self.server;
+        const short = delay > 0 and delay <= frame_delay;
+        self.frame_awaited = changed and short and !server.capture_suspended;
+        // The caller repaints, and that frame carries this.
+        if (self.frame_awaited) server.frame_pending |= 1;
+        if (self.frame_awaited and self.frames_shown) {
+            if (c.wl_event_source_timer_update(self.timer, frame_timeout) < 0) return error.Failed;
+        } else if (short and server.idle_probe != null) server.idle_short_arms +|= 1;
+    }
+
+    /// Slides and fades the menu's finished picture; its pixels are kept.
+    fn placeMenu(self: *Shell, panel: *const c.struct_panel_box, menu: Box) bool {
+        const at: @TypeOf(self.menu_at) = .{
+            .x = panel.menu_dx,
+            .y = panel.menu_dy,
+            .fade = panel.menu_fade,
+            .retained = panel.menu_retained,
+        };
+        const opacity = 1 - std.math.clamp(at.fade, 0, 1);
+        c.rediwm_node_set_position(nodeOf(&self.menu), menu.x + at.x, menu.y + at.y);
+        c.rediwm_buffer_set_opacity(self.menu.buffer, opacity);
+        for ([_]*View{ &self.menu, &self.menu_tip, &self.scrim }) |view| view.passive = panel.menu_retained;
+        if (self.menu_tip.buffer != null) {
+            const primary = self.menuHead().box;
+            c.rediwm_node_set_position(nodeOf(&self.menu_tip), primary.x + panel.tip_x + panel.menu_dx, primary.y + panel.tip_y + panel.menu_dy);
+            c.rediwm_buffer_set_opacity(self.menu_tip.buffer, opacity);
+            self.menu_tip_visible = panel.tip_width > 0 and panel.tip_height > 0;
+        }
+        defer self.menu_at = at;
+        return !std.meta.eql(self.menu_at, at);
+    }
+
+    fn paintMenuTip(self: *Shell, head: *const c.struct_output_head, box: Box) error{Failed}!void {
+        if (box.width <= 0 or box.height <= 0) return;
+        const raster = Raster.forMenu(box, c.output_pixels(head, box)) orelse return;
+        try paintPhysical(&self.menu_tip, box, raster, self.host.menu_tip_paint.?, self.host.context);
     }
 
     fn dispatch(self: *Shell, wake: bool, origin: Origin.Site) void {
@@ -248,6 +310,7 @@ const Shell = struct {
         const area = self.server.heads[0].box;
         c.rediwm_node_set_position(nodeOf(&self.scrim), area.x, area.y);
         c.rediwm_buffer_set_dest_size(self.scrim.buffer, area.width, area.height);
+        c.rediwm_buffer_set_opacity(self.scrim.buffer, 1 - std.math.clamp(self.menu_at.fade, 0, 1));
         show(nodeOf(&self.scrim), true);
     }
 
@@ -278,6 +341,8 @@ const Shell = struct {
         self.orderScrim(visible);
         const menu_visible = if (self.host.menu_visible) |present| present(self.host.context) else self.host.menu_open.?(self.host.context);
         show(nodeOf(&self.menu), !self.menu_retired and self.server.locker == null and (visible or self.capturePickerOpen() or self.xdgMenuHead() != null) and menu_visible);
+        // Above the menu, whose border it covers.
+        if (self.menu_tip.buffer != null) show(nodeOf(&self.menu_tip), self.menu_tip_visible and nodeOf(&self.menu).enabled);
         if (self.server.locker != null) self.osd_visible = false;
         if (self.osd.buffer != null) show(nodeOf(&self.osd), self.osd_visible and self.server.locker == null);
         if (self.tooltip.buffer != null) show(nodeOf(&self.tooltip), self.tooltip_visible and self.server.locker == null and self.host.tooltip_visible.?(self.host.context));
@@ -304,7 +369,7 @@ const Shell = struct {
         }
         server.osd_view = null;
         server.tooltip_view = null;
-        for ([_]*View{ &self.prompt, &self.switcher, &self.tooltip, &self.osd, &self.menu, &self.scrim, &self.panel, &self.view }) |view| {
+        for ([_]*View{ &self.prompt, &self.switcher, &self.tooltip, &self.osd, &self.menu_tip, &self.menu, &self.scrim, &self.panel, &self.view }) |view| {
             if (view.buffer != null) c.rediwm_node_destroy(nodeOf(view));
         }
         alloc.destroy(self);
@@ -350,10 +415,10 @@ fn paintView(view: *View, box: Box, paint: Paint, context: ?*anyopaque) error{Fa
     c.rediwm_buffer_set_dest_size(view.buffer, box.width, box.height);
 }
 
-fn paintPhysicalMenu(view: *View, box: Box, raster: Raster, host: *const Host) error{Failed}!void {
+fn paintPhysical(view: *View, box: Box, raster: Raster, paint: PhysicalPaint, context: ?*anyopaque) error{Failed}!void {
     const image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, raster.width, raster.height, null, 0) orelse return error.Failed;
     defer _ = c.pixman_image_unref(image);
-    if (!host.menu_paint_physical.?(host.context, c.pixman_image_get_data(image), raster.width, raster.height, raster.scale)) return error.Failed;
+    if (!paint(context, c.pixman_image_get_data(image), raster.width, raster.height, raster.scale)) return error.Failed;
     c.rediwm_node_set_position(nodeOf(view), box.x, box.y);
     c.replace_image(view, image);
     view.physical_raster = true;
@@ -403,6 +468,7 @@ fn paintPrompt(data: ?*anyopaque, pixels: [*c]u32) callconv(.c) bool {
 fn deadline(data: ?*anyopaque) callconv(.c) c_int {
     const shell: *Shell = @ptrCast(@alignCast(data.?));
     if (shell.server.idle_probe != null) shell.server.idle_shell_timers +|= 1;
+    if (shell.frame_awaited) shell.frames_shown = false;
     shell.dispatch(false, .shell_deadline);
     return 0;
 }
@@ -431,6 +497,17 @@ export fn desktop_changed(server: *Server) void {
     if (shell.idle != null) return;
     shell.idle = c.wl_event_loop_add_idle(c.wl_display_get_event_loop(server.display), idleReady, shell);
     if (shell.idle == null) fail(server);
+}
+
+// A display shows a new frame. The primary one is the clock of every shell
+// animation; nothing wakes unless an animation waits for it.
+export fn desktop_animation_presented(server: *Server, head: c_uint) void {
+    const shell = of(server) orelse return;
+    if (head != 0) return;
+    shell.frames_shown = true;
+    if (!shell.frame_awaited or server.failed != 0) return;
+    shell.frame_awaited = false;
+    desktop_changed(server);
 }
 
 export fn desktop_motion(server: *Server, layout_x: f64, layout_y: f64, inside: bool) void {
@@ -497,7 +574,7 @@ export fn desktop_capture_window_at(server: *Server, head: u32, revision: u64, x
     var link: *c.struct_wl_list = server.stack.prev;
     while (link != &server.stack) : (link = link.prev) {
         const view: *View = @fieldParentPtr("link", link);
-        if (view.outputs == 0 or view == &shell.menu or view == &shell.scrim or view == &shell.osd or view == &shell.tooltip) continue;
+        if (view.outputs == 0 or view == &shell.menu or view == &shell.menu_tip or view == &shell.scrim or view == &shell.osd or view == &shell.tooltip) continue;
         if (!c.rediwm_snap_contains(view.box, px, py)) continue;
         const surface: *c.struct_surface = view.surface orelse return false;
         const root: *c.struct_surface = surface.root orelse return false;
@@ -516,6 +593,7 @@ export fn desktop_capture_picker_retire(server: *Server) void {
     const shell = of(server) orelse return;
     shell.menu_retired = true;
     if (shell.menu.buffer != null) show(nodeOf(&shell.menu), false);
+    if (shell.menu_tip.buffer != null) show(nodeOf(&shell.menu_tip), false);
     if (shell.tooltip.buffer != null) show(nodeOf(&shell.tooltip), false);
     @import("native_repaint_origin.zig").emit(server, .shell_desktop_capture_picker_retire);
 }

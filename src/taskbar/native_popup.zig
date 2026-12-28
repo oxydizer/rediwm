@@ -3,6 +3,8 @@
 const Box = @import("native.zig").Box;
 const Position = @import("config").types.TaskbarPosition;
 const geometry = @import("../popup_geometry.zig");
+const background = @import("../popup_background.zig");
+const Renderer = @import("ui").paint.Renderer;
 
 /// Between a panel and the taskbar or the edge of the display.
 pub const gap = 12;
@@ -26,3 +28,24 @@ pub fn place(work: Box, anchor: Box, position: Position, width: i32, height: i32
     };
     return .{ .x = x, .y = geometry.taskbarPopupY(work, position, height, gap), .width = width, .height = height };
 }
+
+/// The tail that points at a panel's button. It is part of the panel's
+/// height; a taskbar on the left or right has none.
+pub const Tail = struct {
+    height: f32 = 0,
+    tip: f32 = 0,
+    top: bool = false,
+
+    pub fn on(position: Position, height: f32) Tail {
+        return .{ .height = if (position.vertical()) 0 else height, .top = position == .top };
+    }
+
+    /// Aims at the button once the panel is placed.
+    pub fn aim(self: *Tail, anchor: Box, panel: Box, factor: f32, width: f32) void {
+        self.tip = geometry.panelTip(anchor.x, anchor.width, panel.x, factor, width);
+    }
+
+    pub fn paint(self: Tail, renderer: *Renderer, width: f32, height: f32) void {
+        background.paint(renderer, width, height, self.height, self.tip, self.top);
+    }
+};

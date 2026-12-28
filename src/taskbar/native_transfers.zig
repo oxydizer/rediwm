@@ -23,6 +23,7 @@ pub const Intent = struct { role: Focus, id: u64, epoch: u64, stamp: u64 };
 open: bool = false,
 box: Box = .{},
 factor: f32 = 1,
+tail: placement.Tail = .{},
 height: f32 = 300,
 footer_height: f32 = panel.footer,
 list_top: f32 = panel.header,
@@ -156,12 +157,15 @@ pub fn layout(self: *Menu, work: Box, anchor: Box, position: Position, model: *c
     // At least one list row remains visible even with the speed graph.
     self.list_top = panel.header + (if (model.liveJobs().len > 0) panel.graph_height else 0);
     self.factor = @min(1, @min(room_w / panel.width, room_h / (self.list_top + panel.footer + 78)));
+    self.tail = .on(position, panel.tail);
+    self.footer_height = panel.footerHeight(ui.theme.shellPalette().popup_blur, position == .top);
     self.content_height = rows.contentHeight(self, model);
     self.height = @min(self.list_top + self.content_height + self.footer_height, room_h / self.factor);
     self.scroll = std.math.clamp(self.scroll, 0, self.maxScroll());
     const w: i32 = @min(work.width, @max(1, @as(i32, @intFromFloat(@round(panel.width * self.factor)))));
     const h: i32 = @min(work.height, @max(1, @as(i32, @intFromFloat(@round(self.height * self.factor)))));
     self.box = placement.place(work, anchor, position, w, h, .difference);
+    self.tail.aim(anchor, self.box, self.factor, panel.width);
 }
 
 fn maxScroll(self: *const Menu) f32 {
@@ -202,7 +206,7 @@ pub fn paint(self: *Menu, model: *const Model, pixels: [*c]u32) bool {
     var renderer = ui.paint.Renderer.init(buf, self.box.width, self.box.height, self.factor);
     const colors = ui.theme.shellPalette();
     renderer.palette = colors;
-    renderer.fillRect(0, 0, panel.width, self.height, .{ .color = colors.popup_bg orelse colors.window_bg, .radius = colors.popup_radius });
+    self.tail.paint(&renderer, panel.width, self.height);
     self.hit_count = 0;
     self.paint_epoch = self.epoch;
     self.painting_model = model;

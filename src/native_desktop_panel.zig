@@ -68,6 +68,7 @@ pub fn panelVisibility(context: ?*anyopaque, visible: bool) callconv(.c) void {
     const changed = bar.visible != visible;
     bar.visible = visible;
     if (!visible) {
+        bar.slide.cancel();
         if (!bar.picker.open and !(bar.window_menu.xdg and bar.window_menu.open and bar.window_menu.valid(self.server))) bar.dismiss();
         bar.notices.box = .{};
         bar.notices.pointer = null;
@@ -121,8 +122,13 @@ pub fn menuVisible(context: ?*anyopaque) callconv(.c) bool {
 }
 
 pub fn menuScrim(context: ?*anyopaque) callconv(.c) u32 {
-    if (!from(context).bar.power_menu.open) return 0;
+    const bar = &from(context).bar;
+    if (!bar.power_menu.open and !(bar.slide.leaving and bar.slide.menu == .power_menu)) return 0;
     return @import("taskbar/types.zig").Color.fromRgba(ui.theme.global.power_menu_backdrop).argb();
+}
+
+pub fn menuTipPaint(context: ?*anyopaque, pixels: [*c]u32, width: c_int, height: c_int, scale: f32) callconv(.c) bool {
+    return from(context).bar.start.paintTip(pixels, width, height, scale);
 }
 
 pub fn panelPaint(context: ?*anyopaque, pixels: [*c]u32) callconv(.c) bool {

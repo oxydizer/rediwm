@@ -9,6 +9,7 @@ const wl = @import("wayland").server.wl;
 const icons = @import("../icon_service.zig");
 const Box = @import("native.zig").Box;
 const Position = @import("config").types.TaskbarPosition;
+const geometry = @import("../popup_geometry.zig");
 const Tray = @This();
 const a = std.heap.c_allocator;
 const max_items = 64;
@@ -32,6 +33,8 @@ hover: ?u64 = null,
 pressed: ?Press = null,
 pointer: ?[2]f64 = null,
 menu_box: Box = .{},
+/// Where the item was clicked.
+menu_at: ?[2]i32 = null,
 menu_first: usize = 0,
 menu_visible: usize = 0,
 menu_factor: f32 = 1,
@@ -231,7 +234,10 @@ pub fn button(self: *Tray, code: u32, down: bool) bool {
     self.pressed = null;
     if (self.allowed and press.id == self.hover and press.code == code and service.generation == press.generation) {
         if (indexOf(service, press.id)) |index| if (self.pointer) |point| {
-            if (service.click(index, code, @intFromFloat(point[0]), @intFromFloat(point[1]))) |id| _ = service.openMenu(id);
+            if (service.click(index, code, @intFromFloat(point[0]), @intFromFloat(point[1]))) |id| {
+                self.menu_at = .{ @intFromFloat(point[0]), @intFromFloat(point[1]) };
+                _ = service.openMenu(id);
+            }
         };
     }
     return true;
@@ -264,23 +270,20 @@ pub fn layoutMenu(self: *Tray, work: Box, bar: Box, edge: Position) void {
         const text_width = ui.text.measureWidth(row.label, .manrope, 13, 1) catch 0;
         self.menu_width = @min(360, @max(self.menu_width, @as(f32, @floatFromInt(text_width)) + 48));
     }
-    self.menu_factor = @min(1, @min(@as(f32, @floatFromInt(@max(1, work.width - 16))) / self.menu_width, @as(f32, @floatFromInt(@max(1, work.height - 16))) / (row_height + margin * 2)));
-    const capacity: usize = @intFromFloat(@max(1, @floor((@as(f32, @floatFromInt(@max(1, work.height - 16))) / self.menu_factor - margin * 2) / row_height)));
+    self.menu_factor = @min(1, @min(@as(f32, @floatFromInt(@max(1, work.width))) / self.menu_width, @as(f32, @floatFromInt(@max(1, work.height))) / (row_height + margin * 2)));
+    const capacity: usize = @intFromFloat(@max(1, @floor((@as(f32, @floatFromInt(@max(1, work.height))) / self.menu_factor - margin * 2) / row_height)));
     self.menu_visible = @min(service.rows.items.len, capacity, 12);
     self.menu_first = @min(self.menu_first, service.rows.items.len - self.menu_visible);
     const w: i32 = @max(1, @as(i32, @intFromFloat(@round(self.menu_width * self.menu_factor))));
     const h: i32 = @max(1, @as(i32, @intFromFloat(@round((2 * margin + @as(f32, @floatFromInt(self.menu_visible)) * row_height) * self.menu_factor))));
-    const x = switch (edge) {
-        .left => work.x + 8,
-        .right => work.x + work.width - w - 8,
-        else => bar.x + anchor.box.x + @divTrunc(anchor.box.width - w, 2),
+    // Classic opens it at the click, flush against the taskbar.
+    const at = self.menu_at orelse .{ bar.x + anchor.box.x, bar.y + anchor.box.y + @divTrunc(anchor.box.height, 2) };
+    self.menu_box = geometry.sideTaskbarPopup(work, edge, at[1], w, h, 0) orelse .{
+        .x = std.math.clamp(at[0], work.x, work.x + @max(0, work.width - w)),
+        .y = geometry.taskbarPopupY(work, edge, h, 0),
+        .width = w,
+        .height = h,
     };
-    const y = switch (edge) {
-        .top => work.y + 8,
-        .bottom => work.y + work.height - h - 8,
-        else => bar.y + anchor.box.y + @divTrunc(anchor.box.height - h, 2),
-    };
-    self.menu_box = .{ .x = std.math.clamp(x, work.x, work.x + @max(0, work.width - w)), .y = std.math.clamp(y, work.y, work.y + @max(0, work.height - h)), .width = w, .height = h };
     if (service.menu_generation != self.menu_generation or !std.meta.eql(previous, self.menu_box)) {
         self.menu_generation = service.menu_generation;
         self.menu_pressed = null;

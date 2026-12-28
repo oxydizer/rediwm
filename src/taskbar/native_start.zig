@@ -13,6 +13,8 @@ const Model = @import("../start_menu/model.zig").Model;
 const History = @import("../start_menu/history.zig").History;
 const App = @import("../desktop/app.zig").App;
 const Box = @import("native.zig").Box;
+const placement = @import("native_popup.zig");
+const geometry = @import("../popup_geometry.zig");
 const Inspection = ui.client_inspection;
 const Widget = ui.layout.Widget;
 const Scroll = ui.widgets.scroll_container;
@@ -46,6 +48,9 @@ arena: std.heap.ArenaAllocator = .init(a),
 dispatcher: ui.input.Dispatcher = .{},
 indices: []usize = &.{},
 box: Box = .{},
+/// The tail pointing at the start button; empty when there is none.
+tip: Box = .{},
+position: @import("config").types.TaskbarPosition = .bottom,
 columns: usize = 4,
 cursor: usize = 0,
 anchor_pos: ?usize = null,
@@ -146,6 +151,7 @@ pub fn dismiss(self: *Start) void {
     self.dispatcher.caret.place = null;
     self.open = false;
     self.box = .{};
+    self.tip = .{};
     self.drill = null;
     self.drill_picks = &.{};
     self.window_counts = &.{};
@@ -242,6 +248,7 @@ pub fn layout(self: *Start, work: Box, anchor: Box, output: Box) void {
         if (self.open and self.mode == .launcher) self.dismiss() else self.box = .{};
         return;
     }
+    self.tip = .{};
     const next: Box = if (self.mode == .launcher) blk: {
         const wanted = size.launcherWanted(ui.theme.global);
         const rect = @import("../start_menu/launcher_geometry.zig").centered(
@@ -253,14 +260,22 @@ pub fn layout(self: *Start, work: Box, anchor: Box, output: Box) void {
         break :blk .{ .x = rect.x, .y = rect.y, .width = rect.width, .height = rect.height };
     } else blk: {
         const wanted = size.wanted(ui.theme.global, @floatFromInt(output.width), @floatFromInt(output.height));
-        const width = @min(work.width, @max(1, @as(i32, @intFromFloat(@max(320, wanted.width)))));
-        const height = @min(work.height, @max(1, @as(i32, @intFromFloat(@max(240, wanted.height)))));
-        break :blk .{
-            .x = std.math.clamp(anchor.x, work.x, work.x + work.width - width),
-            .y = std.math.clamp(anchor.y, work.y, work.y + work.height - height),
+        const side = self.position.vertical();
+        const room: f32 = @floatFromInt(if (side) work.width - 2 * placement.gap else output.width - 40);
+        const width = @min(work.width, @as(i32, @intFromFloat(@max(@as(f32, if (side) 1 else 320), @min(wanted.width, room)))));
+        const height = @min(work.height, @as(i32, @intFromFloat(@max(@as(f32, if (side) 1 else 240), @min(wanted.height, @as(f32, @floatFromInt(output.height)) * 0.85)))));
+        if (geometry.sideTaskbarPopup(work, self.position, anchor.y + @divTrunc(anchor.height, 2), width, height, placement.gap)) |box| break :blk box;
+        // Above or below its tail, which has a picture of its own.
+        const y = geometry.taskbarPopupY(work, self.position, height + geometry.start_tail, placement.gap);
+        const left = ui.theme.global.start_menu_left_pad + @as(f32, @floatFromInt(anchor.x - output.x - @import("metrics.zig").startButtonLeft()));
+        const box: Box = .{
+            .x = output.x + @as(i32, @intFromFloat(std.math.clamp(left, 0, @as(f32, @floatFromInt(@max(0, output.width - width)))))),
+            .y = if (self.position == .top) y + geometry.start_tail else y,
             .width = width,
             .height = height,
         };
+        self.tip = geometry.startTail(box, anchor.x, anchor.width, ui.theme.global.start_menu_radius, self.position == .top);
+        break :blk box;
     };
     if (next.width <= 0 or next.height <= 0) {
         self.dismiss();
@@ -707,6 +722,14 @@ pub fn paintAtScale(self: *Start, ptr: [*c]u32, width: i32, height: i32, scale: 
     defer ui.input.active_dispatcher = old;
     ui.paint.paintTree(root, &renderer);
     self.painted_generation = self.tree_generation;
+    return true;
+}
+
+pub fn paintTip(self: *const Start, ptr: [*c]u32, width: i32, height: i32, scale: f32) bool {
+    if (ptr == null or width <= 0 or height <= 0) return false;
+    const palette = @import("../start_menu/panel.zig").menuPalette();
+    const tail: f32 = @floatFromInt(geometry.start_tail);
+    @import("../popup_background.zig").paintTail(ptr[0 .. @as(usize, @intCast(width)) * @as(usize, @intCast(height))], width, height, scale, tail + 1, tail, tail + 1, palette.start_menu_bg, palette.start_menu_border, self.position == .top);
     return true;
 }
 
@@ -1246,7 +1269,7 @@ test "native Start view launcher is centered, paired rows and separate from Star
     menu.show(&app);
     menu.layout(work, anchor, output);
     try t.expectEqual(Mode.start, menu.mode);
-    try t.expectEqual(anchor.x, menu.box.x);
+    try t.expectEqual(@as(i32, @intFromFloat(ui.theme.global.start_menu_left_pad)) + anchor.x - @import("metrics.zig").startButtonLeft(), menu.box.x);
     try t.expectEqualStrings("start", menu.snapshot(mem).?.kind);
     try t.expect(findNamed(&menu.root.?, "row_pair") == null);
 }
@@ -1408,4 +1431,36 @@ test "native Start view refuses an unavailable snapshot instead of spawning an a
     try t.expect(!menu.open and menu.drill == null and menu.launch_token == 0);
     // No worker is initialized, so accidentally choosing the launch path
     // above is a failure, not a successful stubbed request.
+}
+
+test "native Start view stands where Classic's does, its tail over the button" {
+    const t = std.testing;
+    const entries = [_]@import("../start_menu/applications.zig").AppEntry{.{ .id = "alpha.desktop", .desktop_file_path = "/alpha.desktop", .name = "Alpha", .exec = "alpha" }};
+    var app: App = .{ .worker = undefined, .catalog = &entries };
+    defer app.deinit();
+    var menu: Start = .{};
+    defer menu.deinit();
+    menu.show(&app);
+    const output: Box = .{ .width = 1920, .height = 1080 };
+    const inset = @import("metrics.zig").startButtonLeft();
+    const pad: i32 = @intFromFloat(ui.theme.global.start_menu_left_pad);
+    menu.position = .bottom;
+    menu.layout(.{ .width = 1920, .height = 1032 }, .{ .x = inset, .y = 1038, .width = 36, .height = 36 }, output);
+    // 12 px and the 16 px tail above the taskbar.
+    try t.expectEqual(pad, menu.box.x);
+    try t.expectEqual(@as(i32, 1032 - 12 - 16), menu.box.y + menu.box.height);
+    try t.expectEqual(menu.box.y + menu.box.height - 1, menu.tip.y);
+    var pixels: [34 * 17]u32 = @splat(0);
+    try t.expect(menu.paintTip(&pixels, 34, 17, 1));
+    // Wide at the panel, a point at the taskbar.
+    try t.expect(pixels[34 + 4] != 0 and pixels[16 * 34 + 4] == 0 and pixels[16 * 34 + 17] != 0);
+    menu.position = .top;
+    menu.layout(.{ .y = 48, .width = 1920, .height = 1032 }, .{ .x = 900, .y = 6, .width = 36, .height = 36 }, output);
+    try t.expectEqual(@as(i32, 48 + 12 + 16), menu.box.y);
+    try t.expectEqual(pad + 900 - inset, menu.box.x);
+    try t.expectEqual(menu.box.y - 16, menu.tip.y);
+    menu.position = .left;
+    menu.layout(.{ .x = 48, .width = 1872, .height = 1080 }, .{ .x = 6, .y = 6, .width = 36, .height = 36 }, output);
+    try t.expectEqual(@as(i32, 60), menu.box.x);
+    try t.expectEqual(@as(i32, 0), menu.tip.width);
 }
