@@ -269,6 +269,12 @@ server and surface ABI). Both independent C and Zig replays must match the
 new hash. Do not simply adopt a newly observed hash from the implementation
 being tested.
 
+The Vulkan replay no longer records `draw_intersects`, so its expected value is
+now 17878586292213602740. The renderer began to ask before it skips an imported
+image, which added 8,338 queries and changed nothing else: without them, all
+6,547,870 events of ac0051c6 and 424c3123 are equal. The new value comes from
+ac0051c6, whose full trace is still the 5902868542531136952 above.
+
 The original recorded hashes are retained in the fixture comments. The
 server-only replay has a narrow fake window collaborator; automatic placement
 is unreachable there because the replay never enables it. Real placement
