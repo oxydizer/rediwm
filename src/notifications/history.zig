@@ -1,8 +1,8 @@
 //! Shared bounded notification history and application-owned quiet lifetimes.
 //! Scene presentation and change/close signals belong to the host.
 const std = @import("std");
-const toast_mod = @import("toast.zig");
-const ActionPair = toast_mod.ActionPair;
+const content_mod = @import("content.zig");
+const ActionPair = content_mod.ActionPair;
 const countdown_mod = @import("countdown.zig");
 
 /// Quiet notifications have no scene node. Their application-owned lifetime
@@ -113,7 +113,7 @@ pub fn Operations(comptime Manager: type) type {
                 try self.history.ensureUnusedCapacity(self.allocator, 1);
         }
 
-        pub fn prepareHistory(self: *Manager, id: u32, content: toast_mod.Content, urgency: u8, time_ms: i64, desktop_entry: []const u8) !NotificationRecord {
+        pub fn prepareHistory(self: *Manager, id: u32, content: content_mod.Content, urgency: u8, time_ms: i64, desktop_entry: []const u8) !NotificationRecord {
             const app_name = try self.allocator.dupe(u8, content.app_name);
             errdefer self.allocator.free(app_name);
             const summary = try self.allocator.dupe(u8, content.summary);
@@ -150,7 +150,7 @@ pub fn Operations(comptime Manager: type) type {
             self.historyChanged();
         }
 
-        pub fn addHistory(self: *Manager, id: u32, content: toast_mod.Content, urgency: u8, time_ms: i64, desktop_entry: []const u8) !void {
+        pub fn addHistory(self: *Manager, id: u32, content: content_mod.Content, urgency: u8, time_ms: i64, desktop_entry: []const u8) !void {
             try self.reserveHistory(id);
             const record = try self.prepareHistory(id, content, urgency, time_ms, desktop_entry);
             self.commitHistory(record);

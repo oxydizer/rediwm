@@ -183,6 +183,8 @@ test {
     _ = @import("notifications/center_model.zig");
     _ = @import("notifications/deck_geometry.zig");
     _ = @import("notifications/image.zig");
+    _ = @import("notifications/content.zig");
+    _ = @import("notifications/toast_view.zig");
     _ = @import("Input.zig");
     _ = @import("Pointer.zig");
     _ = @import("undo.zig");

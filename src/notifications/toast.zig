@@ -1,6 +1,5 @@
 //! A single interactive notification toast card.
 //! Rendered using the ui/ widget engine into a PanelBuffer scene node.
-const i18n = @import("i18n");
 const std = @import("std");
 const wlr = @import("wlroots");
 const sn = @import("../node.zig");
@@ -14,56 +13,17 @@ const ui = @import("ui");
 const theme = @import("ui").theme;
 const glass = @import("../glass.zig");
 const icon_service_mod = @import("../icon_service.zig");
-const image_mod = @import("image.zig");
 
 const PanelBuffer = panel_buffer.PanelBuffer;
 const Anim = anim.Anim;
 const Widget = ui.layout.Widget;
 
-const body_size = 13;
-const max_body_lines = 4;
-
-pub const ActionPair = struct {
-    key: []const u8,
-    label: []const u8,
-};
-
-pub const Content = struct {
-    app_name: []const u8,
-    app_icon: []const u8,
-    summary: []const u8,
-    body: []const u8,
-    actions: []const ActionPair,
-    image: ?image_mod.DecodedImage = null,
-
-    fn copy(self: Content, allocator: std.mem.Allocator) !Content {
-        const actions = try allocator.alloc(ActionPair, self.actions.len);
-        for (self.actions, actions) |act, *owned| {
-            owned.* = .{
-                .key = try allocator.dupe(u8, act.key),
-                .label = try allocator.dupe(u8, act.label),
-            };
-        }
-        return .{
-            .app_name = try allocator.dupe(u8, self.app_name),
-            .app_icon = try allocator.dupe(u8, self.app_icon),
-            .summary = try allocator.dupe(u8, self.summary),
-            .body = try allocator.dupe(u8, self.body),
-            .actions = actions,
-            .image = self.image,
-        };
-    }
-};
-
+const content_model = @import("content.zig");
+const toast_view = @import("toast_view.zig");
+pub const ActionPair = content_model.ActionPair;
+pub const Content = content_model.Content;
+const Tree = toast_view.Tree;
 const countdown_mod = @import("countdown.zig");
-
-const Tree = struct {
-    arena: std.heap.ArenaAllocator,
-    root: Widget,
-    age: *Widget,
-    icon: *Widget,
-    close: *Widget,
-};
 
 pub const Toast = struct {
     arena: std.heap.ArenaAllocator,
@@ -232,145 +192,14 @@ pub const Toast = struct {
     }
 
     fn prepareTree(toast: *Toast, data: Content, icon: ?icon_service_mod.Entry, urgency: u8, width: f32) !Tree {
-        var arena: std.heap.ArenaAllocator = .init(toast.arena.child_allocator);
-        errdefer arena.deinit();
-        const a = arena.allocator();
-        const tokens = theme.global;
-
-        // A generous icon tile beside the text, like the other charcoal shell panels.
-        const tile_children = try a.alloc(Widget, 1);
-        tile_children[0] = .{
-            .kind = .{ .image = .{
-                .pixels = if (data.image) |img| img.pixels else if (icon) |entry| entry.pixels else null,
-                .width = if (data.image) |img| img.width else if (icon) |entry| entry.size else 0,
-                .height = if (data.image) |img| img.height else if (icon) |entry| entry.size else 0,
-                .radius = 6,
-                .fallback_icon = .notification,
-            } },
-            .width = .{ .fixed = 40 },
-            .height = .{ .fixed = 40 },
-        };
-        const header = try a.alloc(Widget, 3);
-        header[0] = .{
-            .kind = .{ .text = .{
-                .content = if (data.summary.len > 0) data.summary else if (data.app_name.len > 0) data.app_name else i18n.tr("Notification"),
-                .font_size = 15,
-                .weight = 600,
-                .color = tokens.notification_fg orelse tokens.window_fg,
-            } },
-            .width = .{ .flex = 1 },
-        };
-        header[1] = .{
-            .kind = .{ .text = .{ .content = i18n.tr("now"), .font_size = 11, .color = tokens.notification_dim orelse tokens.window_dim } },
-            .width = .{ .fixed = ageWidth() },
-        };
-        header[2] = .{
-            .kind = .{ .button = .{
-                .variant = .chrome,
-                .icon = .close,
-                .owner = toast,
-                .id = 999999,
-                .on_click = handleCloseClick,
-            } },
-            .automation_id = "close",
-            .width = .{ .fixed = 24 },
-            .height = .{ .fixed = 24 },
-        };
-        const lines = try bodyLines(a, data.body, @max(1, width - 104));
-        var action_count: usize = 0;
-        for (data.actions) |act| {
-            if (!std.mem.eql(u8, act.key, "default")) action_count += 1;
-        }
-        const content = try a.alloc(Widget, 1 + lines.len + @as(usize, if (action_count > 0) 1 else 0));
-        content[0] = .{
-            .kind = .container,
-            .direction = .row,
-            .gap = 6,
-            .@"align" = .center,
-            .width = .{ .percent = 1 },
-            .children = header,
-        };
-        for (lines, 0..) |line, i| {
-            content[i + 1] = .{
-                .kind = .{ .text = .{ .content = line, .font_size = body_size, .color = tokens.notification_dim orelse tokens.window_dim } },
-                .width = .{ .percent = 1 },
-            };
-        }
-        if (action_count > 0) {
-            const buttons = try a.alloc(Widget, action_count);
-            var j: usize = 0;
-            for (data.actions, 0..) |act, i| {
-                if (std.mem.eql(u8, act.key, "default")) continue;
-                buttons[j] = .{
-                    .kind = .{ .button = .{ .label = act.label, .owner = toast, .id = i, .on_click = handleActionClick } },
-                    .width = .{ .flex = 1 },
-                };
-                j += 1;
-            }
-            content[content.len - 1] = .{
-                .kind = .container,
-                .direction = .row,
-                .gap = 8,
-                .width = .{ .percent = 1 },
-                .children = buttons,
-            };
-        }
-        const root_children = try a.alloc(Widget, 2);
-        root_children[0] = .{
-            .kind = .{ .rect = .{ .color = tokens.notification_icon_bg orelse tokens.surface, .radius = 10 } },
-            .padding = ui.layout.Edges.all(8),
-            .width = .{ .fixed = 56 },
-            .height = .{ .fixed = 56 },
-            .children = tile_children,
-        };
-        root_children[1] = .{
-            .kind = .container,
-            .direction = .column,
-            .gap = 5,
-            .width = .{ .flex = 1 },
-            .children = content,
-        };
-
-        const border_col = if (urgency == 2)
-            [4]f32{ 0.95, 0.25, 0.25, 0.95 } // Urgent red
-        else
-            tokens.notification_border orelse tokens.border;
-
-        const root: Widget = .{
-            .kind = .{ .rect = .{
-                .color = tokens.notification_bg orelse tokens.window_bg,
-                .radius = tokens.notification_radius,
-                .border_width = if (urgency == 2) 2 else 1,
-                .border_color = border_col,
-            } },
-            .direction = .row,
-            .padding = ui.layout.Edges.all(16),
-            .@"align" = .center,
-            .gap = 16,
-            .width = .{ .fixed = width },
-            .children = root_children,
-        };
-        return .{ .arena = arena, .root = root, .age = &header[1], .icon = &tile_children[0], .close = &header[2] };
-    }
-
-    /// Room for the longest age, so a passing minute does not move the header.
-    fn ageWidth() f32 {
-        var width: f32 = 52;
-        for ([_][]const u8{ i18n.tr("now"), i18n.tr("{count}m ago"), i18n.tr("{count}h ago") }) |format| {
-            var buffer: [64]u8 = undefined;
-            const text = i18n.fmt(&buffer, format, .{ .count = @as(i64, 59) }) catch continue;
-            width = @max(width, @ceil(ui.measure.textNatural(text, .sans, 400, 11).w));
-        }
-        return width;
+        return toast_view.build(toast.arena.child_allocator, data, icon, urgency, width, toast, .{ .close = handleCloseClick, .action = handleActionClick });
     }
 
     pub fn updateAge(toast: *Toast, now_ms: i64) void {
-        const minute = @max(0, @divTrunc(now_ms - toast.created_at_ms, 60000));
+        const minute = toast_view.ageMinute(now_ms, toast.created_at_ms);
         if (minute == toast.age_minute) return;
         const widget = toast.age_widget orelse return;
-        widget.kind.text.content = if (minute == 0) i18n.tr("now") else i18n.fmt(&toast.age_buffer, if (minute < 60) i18n.tr("{count}m ago") else i18n.tr("{count}h ago"), .{
-            .count = if (minute < 60) minute else @divTrunc(minute, 60),
-        }) catch i18n.tr("earlier");
+        widget.kind.text.content = toast_view.ageLabel(&toast.age_buffer, minute);
         toast.age_minute = minute;
         widget.markPaintDirty();
         toast.dirty = true;
@@ -417,12 +246,7 @@ pub const Toast = struct {
 
         const buf = PanelBuffer.createUninitialized(pw, ph, scale) catch return;
         var renderer = ui.paint.Renderer.init(buf.pixels, buf.width, buf.height, scale);
-        var palette = theme.global;
-        palette.fg = palette.notification_fg orelse palette.fg;
-        palette.dim = palette.notification_dim orelse palette.dim;
-        palette.window_fg = palette.notification_fg orelse palette.window_fg;
-        palette.window_dim = palette.notification_dim orelse palette.window_dim;
-        renderer.palette = palette;
+        renderer.palette = toast_view.palette();
         toast.background.paint(allocator, &toast.root, &renderer);
         toast.countdown_painted = false;
         toast.countdown_painted_ms = now_ms;
@@ -511,10 +335,7 @@ pub const Toast = struct {
     }
 
     fn findAction(toast: Toast, key: []const u8) ?[]const u8 {
-        for (toast.content.actions) |act| {
-            if (std.mem.eql(u8, act.key, key)) return act.key;
-        }
-        return null;
+        return toast.content.findAction(key);
     }
 
     fn dispatchAction(toast: *Toast, key: []const u8) void {
@@ -544,33 +365,6 @@ fn handleActionClick(owner: ?*anyopaque, action_idx: usize) void {
     if (action_idx < toast.content.actions.len) {
         toast.dispatchAction(toast.content.actions[action_idx].key);
     }
-}
-
-/// The body's lines, at most `max_body_lines`; the last ends in an ellipsis
-/// when there is more text. Slices of `text` except for that one.
-fn bodyLines(allocator: std.mem.Allocator, text: []const u8, width: f32) ![][]const u8 {
-    var wrapped = ui.measure.TextLines.init(.{ .content = text, .font_size = body_size, .color = theme.global.window_dim }, width, 1);
-    var list: std.ArrayList([]const u8) = .empty;
-    while (list.items.len < max_body_lines) {
-        const line = wrapped.next() orelse break;
-        const cut = list.items.len + 1 == max_body_lines and std.mem.trim(u8, wrapped.remaining, " \n").len > 0;
-        try list.append(allocator, if (cut) try std.mem.concat(allocator, u8, &.{ line, "…" }) else line);
-    }
-    return list.toOwnedSlice(allocator);
-}
-
-test "a toast body wraps with and without spaces and marks what it cuts" {
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer arena.deinit();
-    const english = try bodyLines(arena.allocator(), "This is a notification with a fairly long body text that wraps.", 200);
-    try std.testing.expect(english.len >= 2);
-    for (english) |line| try std.testing.expect(!std.mem.endsWith(u8, line, "…"));
-
-    const chinese = "系统更新已下载完成，将在下次重新启动计算机时安装。请在安装之前保存所有打开的文件。";
-    const lines = try bodyLines(arena.allocator(), chinese ++ chinese ++ chinese ++ chinese ++ chinese ++ chinese, 200);
-    try std.testing.expectEqual(max_body_lines, lines.len);
-    try std.testing.expect(std.mem.endsWith(u8, lines[max_body_lines - 1], "…"));
-    try std.testing.expectEqualStrings(chinese, (try bodyLines(arena.allocator(), chinese, 10_000))[0]);
 }
 
 test "classic countdown freezes on hover and uses the actual unhover deadline policy" {
