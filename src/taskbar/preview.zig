@@ -24,6 +24,7 @@ const popup_style = @import("../popup_style.zig");
 const laser = @import("../effects/laser.zig");
 const laser_scene = @import("../effects/laser_scene.zig");
 const binding = @import("../switcher/preview.zig");
+const geometry = @import("../switcher/preview_geometry.zig");
 const hover = @import("preview_hover.zig");
 const monotonicMs = @import("platform").clock.monotonicMs;
 const gpa = @import("../main.zig").gpa;
@@ -31,8 +32,8 @@ const gpa = @import("../main.zig").gpa;
 const Preview = @This();
 
 /// Space between the panel's edge and the window inside it, logical px.
-const pad: f32 = 8;
-const title_height = 24;
+const pad = geometry.taskbar_pad;
+const title_height = geometry.taskbar_title_height;
 
 server: *Server,
 output: *Output,
@@ -201,10 +202,11 @@ fn isFocused(server: *Server, window: *const Toplevel) bool {
 fn layout(self: *Preview, trigger: wlr.Box) bool {
     const output = self.output;
     const preset = self.server.config.compositor.preview_size;
+    const natural = geometry.taskbarNatural(self.content_size, self.showTitle());
     const rect = laser.previewRect(
         preset,
-        self.content_size[0] + 2 * pad,
-        self.content_size[1] + 2 * pad + (if (self.showTitle()) @as(f32, title_height) else 0),
+        natural[0],
+        natural[1],
         laser_scene.rectOf(trigger),
         laser_scene.edgeFor(self.server),
         laser_scene.rectOf(if (self.server.config.compositor.taskbar_position.vertical()) output.taskbarPopupBounds() else output.usableBox()),
@@ -218,7 +220,7 @@ fn layout(self: *Preview, trigger: wlr.Box) bool {
     } else {
         box[1] = output.taskbarPopupY(box[3], laser.popup_base_gap);
     }
-    if (box[2] < 2 * @as(i32, @intFromFloat(pad)) + 8 or box[3] < 2 * @as(i32, @intFromFloat(pad)) + 8) return false;
+    if (!geometry.taskbarRoom(box[2], box[3])) return false;
     self.final = .{ .x = box[0], .y = box[1], .width = box[2], .height = box[3] };
     return true;
 }
@@ -265,20 +267,11 @@ fn placeContent(self: *Preview) void {
     const scan = self.projector.opening == .scan_in;
     const shown = if (scan) [4]i32{ self.final.x, self.final.y, self.final.width, self.final.height } else self.projector.shown;
     const visible = self.frame.node.enabled and shown[2] > 0 and shown[3] > 0;
-    const shrink = if (self.final.width > 0) @as(f32, @floatFromInt(shown[2])) / @as(f32, @floatFromInt(self.final.width)) else 1;
-    const inset = pad * shrink;
-    const inner_w = @as(f32, @floatFromInt(shown[2])) - 2 * inset;
-    const title: i32 = if (self.showTitle()) @intFromFloat(@round(title_height * shrink)) else 0;
-    const inner_h = @as(f32, @floatFromInt(shown[3] - title)) - 2 * inset;
-    if (!visible or inner_w < 1 or inner_h < 1 or stack.width <= 0 or stack.height <= 0) {
+    const fitted = geometry.taskbarContent(shown, self.final.width, self.showTitle(), stack.width, stack.height, visible) orelse {
         for (stack.active()) |layer| layer.node.node.setEnabled(false);
         return;
-    }
-    const fit = @min(inner_w / @as(f32, @floatFromInt(stack.width)), inner_h / @as(f32, @floatFromInt(stack.height)));
-    const pw: i32 = @max(1, @as(i32, @intFromFloat(@round(@as(f32, @floatFromInt(stack.width)) * fit))));
-    const ph: i32 = @max(1, @as(i32, @intFromFloat(@round(@as(f32, @floatFromInt(stack.height)) * fit))));
-    const x = shown[0] + @divTrunc(shown[2] - pw, 2);
-    const y = shown[1] + @divTrunc(shown[3] + title - ph, 2);
+    };
+    const x, const y, const pw, const ph = fitted;
     for (stack.active()) |layer| {
         const at = binding.placement(stack, layer, pw, ph) orelse {
             layer.node.node.setEnabled(false);
