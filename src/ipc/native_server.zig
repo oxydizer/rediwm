@@ -33,7 +33,7 @@ pub const Port = struct {
     shell_action: ?*const fn (*anyopaque, Caller, protocol.Action) anyerror!?void = null,
     // Dedicated simulated-input host, never enabled in a regular binary.
     test_motion: ?*const fn (*anyopaque, u64, std.mem.Allocator, protocol.Action) anyerror!protocol.Response = null,
-    test_capture: ?*const fn (*anyopaque, Caller, protocol.ScreenshotParams) anyerror!void = null,
+    test_capture: ?*const fn (*anyopaque, Caller, protocol.Action) anyerror!void = null,
     test_capture_close: ?*const fn (*anyopaque, u64) void = null,
     test_key: ?*const fn (*anyopaque, u64, @FieldType(protocol.Action, "key")) anyerror!protocol.Response = null,
     test_key_close: ?*const fn (*anyopaque, u64) void = null,
@@ -194,6 +194,15 @@ pub fn replyCapture(self: *Server, caller: Caller, epoch: u64, layout: u64, answ
         // Base64 has no JSON escapes; paths and names fit in this reserve.
         if (size > max_capture_inline or client.output.items.len > max_capture_inline - size) {
             response = .{ .err = "CaptureTooLarge: use an explicit path" };
+        } else {
+            client.snapshot = true;
+            client.wait_epoch = epoch;
+            client.wait_layout = layout;
+        }
+    } else if (answer == .ok and answer.ok == .sample_pixels) {
+        const size = answer.ok.sample_pixels.pixels.len *| 11 +| 512;
+        if (size > max_capture_inline or client.output.items.len > max_capture_inline - size) {
+            response = .{ .err = "CaptureTooLarge" };
         } else {
             client.snapshot = true;
             client.wait_epoch = epoch;
@@ -394,7 +403,7 @@ pub const Client = struct {
     fn capabilities(self: *Client, arena: std.mem.Allocator) !protocol.Response {
         const port = &self.server.port;
         var names: std.ArrayList([]const u8) = .empty;
-        try names.appendSlice(arena, &.{ "version", "capabilities", "describe_ipc", "get_runtime_info", "get_camera", "get_keyboard_layouts", "get_input_sources", "windows", "focused_window", "outputs", "workspaces", "get_state", "get_shell_state", "hit_test", "get_scene_tree", "get_layer_surfaces", "get_input_state", "get_widget_tree", "list_panels", "get_window_debug", "get_settings_state", "settings_action", "spawn" });
+        try names.appendSlice(arena, &.{ "version", "capabilities", "describe_ipc", "get_runtime_info", "get_camera", "get_keyboard_layouts", "get_input_sources", "windows", "focused_window", "outputs", "workspaces", "get_state", "get_shell_state", "hit_test", "get_scene_tree", "get_layer_surfaces", "get_input_state", "get_widget_tree", "list_panels", "get_window_debug", "get_window_rules", "match_window_rules", "get_capture_state", "get_settings_state", "settings_action", "spawn" });
         if (port.desktop_events) try names.append(arena, "event_stream");
         if (port.shell_action != null) try names.appendSlice(arena, &.{ "reload_config", "get_config_status", "open_start_menu", "open_control_center", "open_power_menu", "open_appearance", "close_panel", "launch_app", "set_floating_apps", "theme.apply", "set_wallpaper" });
         if (port.service_query != null)
@@ -402,7 +411,7 @@ pub const Client = struct {
         if (port.service_action != null)
             try names.appendSlice(arena, &.{ "get_audio_state", "set_master_volume", "toggle_mute", "set_app_volume", "set_app_mute", "dismiss_notification", "invoke_notification_action", "set_dnd", "clear_notifications" });
         if (port.window_action != null) {
-            try names.appendSlice(arena, &.{ "focus_window", "close_window", "maximize_window", "minimize_window", "restore_window", "fullscreen_window", "switch_workspace", "move_to_workspace", "move_window_to", "set_desktop_mode", "set_workspace_layout", "set_window_gap", "tiling_action", "set_window_size", "set_always_on_top", "switch_layout", "switch_input_source", "set_output_config" });
+            try names.appendSlice(arena, &.{ "focus_window", "close_window", "maximize_window", "minimize_window", "restore_window", "fullscreen_window", "switch_workspace", "move_to_workspace", "move_window_to", "set_desktop_mode", "set_workspace_layout", "set_window_gap", "tiling_action", "set_window_size", "set_always_on_top", "switch_layout", "switch_input_source", "set_output_config", "get_panel_stats", "reset_panel_stats" });
         }
         if (self.sandbox == null) {
             if (port.test_motion != null) {
@@ -416,7 +425,7 @@ pub const Client = struct {
                 try names.append(arena, "wait_for");
                 if (observer.frame_layout != null) {
                     try names.append(arena, "wait_for_frame");
-                    if (port.test_capture != null) try names.append(arena, "screenshot");
+                    if (port.test_capture != null) try names.appendSlice(arena, &.{ "screenshot", "sample_pixels" });
                 }
             }
         }
@@ -515,7 +524,7 @@ pub const Client = struct {
                     .unavailable_reasons = try reasons.toOwnedSlice(arena),
                 } } };
             },
-            .version, .windows, .focused_window, .outputs, .workspaces, .get_state, .get_shell_state, .hit_test, .get_scene_tree, .get_layer_surfaces, .get_input_state, .get_widget_tree, .list_panels, .get_window_debug, .get_runtime_info, .get_keyboard_layouts, .get_input_sources => {
+            .version, .windows, .focused_window, .outputs, .workspaces, .get_state, .get_shell_state, .hit_test, .get_scene_tree, .get_layer_surfaces, .get_input_state, .get_widget_tree, .list_panels, .get_window_debug, .get_window_rules, .match_window_rules, .get_capture_state, .get_runtime_info, .get_keyboard_layouts, .get_input_sources => {
                 if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) return error.PermissionDenied;
                 const response = try port.query(port.context, arena, request);
                 self.snapshot = true;
@@ -552,7 +561,7 @@ pub const Client = struct {
                 },
                 .wait_for => |params| return Wait.begin(self, id, params),
                 .wait_for_frame => |params| return Wait.beginFrame(self, id, params),
-                .focus_window, .close_window, .maximize_window, .minimize_window, .restore_window, .fullscreen_window, .switch_workspace, .move_to_workspace, .move_window_to, .set_desktop_mode, .set_workspace_layout, .set_window_gap, .tiling_action, .set_window_size, .set_always_on_top, .switch_layout, .switch_input_source, .get_camera => {
+                .focus_window, .close_window, .maximize_window, .minimize_window, .restore_window, .fullscreen_window, .switch_workspace, .move_to_workspace, .move_window_to, .set_desktop_mode, .set_workspace_layout, .set_window_gap, .tiling_action, .set_window_size, .set_always_on_top, .switch_layout, .switch_input_source, .get_camera, .get_panel_stats, .reset_panel_stats => {
                     // Preserve the qualification-only focus adapter and its stricter
                     // simulated-seat admission when a private fixture supplied it.
                     if (action == .focus_window) if (port.test_motion) |move| {
@@ -575,10 +584,10 @@ pub const Client = struct {
                     if (self.sandbox != null) return error.PermissionDenied;
                     return try move(port.context, self.id, arena, action);
                 },
-                .screenshot => |args| {
+                .screenshot, .sample_pixels => {
                     const capture = port.test_capture orelse return error.Unsupported;
                     if (self.sandbox != null or port.observer == null) return error.PermissionDenied;
-                    try capture(port.context, .{ .client = self.id, .request = id }, args);
+                    try capture(port.context, .{ .client = self.id, .request = id }, action);
                     return null;
                 },
                 .pointer_button => |args| {
@@ -1585,6 +1594,29 @@ test "native read IPC screenshot replies fence the captured epoch and layout" {
     fixture.locked = true;
     server.replyCapture(caller, 1, 3, image);
     try t.expect(std.mem.indexOf(u8, client.output.items, "SessionLocked") != null);
+    client.output.clearRetainingCapacity();
+    fixture.locked = false;
+    const sample: protocol.Response = .{ .ok = .{ .sample_pixels = .{
+        .output = "A",
+        .x = 0,
+        .y = 0,
+        .width = 1,
+        .height = 1,
+        .pixels = &.{0xff123456},
+        .gpu_readback = false,
+    } } };
+    server.replyCapture(caller, 1, 3, sample);
+    try t.expect(client.snapshot and client.wait_epoch == 1 and client.wait_layout == 3);
+    try t.expect(std.mem.indexOf(u8, client.output.items, "SamplePixels") != null);
+    fixture.epoch += 1;
+    try t.expect(!client.validReply());
+    client.output.clearRetainingCapacity();
+    client.snapshot = false;
+    client.wait_epoch = null;
+    client.wait_layout = null;
+    server.replyCapture(caller, 1, 3, sample);
+    try t.expect(std.mem.indexOf(u8, client.output.items, "CaptureUnavailable") != null);
+    try t.expect(std.mem.indexOf(u8, client.output.items, "SamplePixels") == null);
 }
 
 test "native read IPC semantic window actions authorize ordinary callers without simulated input" {

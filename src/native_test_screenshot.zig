@@ -34,6 +34,7 @@ const Pending = struct {
     layout: u64,
     output: Target.Output,
     path: ?[]const u8 = null,
+    sample: ?p.SamplePixelsParams = null,
     encoding: bool = false,
     retired: bool = false,
     disconnected: bool = false,
@@ -52,11 +53,23 @@ pub const Manager = struct {
 
     // Keep one real native capture slot and one encoder job. A busy
     // interactive screenshot will refuse the native request normally.
-    pub fn request(context: *anyopaque, caller: Ipc.Caller, args: p.ScreenshotParams) !void {
+    pub fn request(context: *anyopaque, caller: Ipc.Caller, action: p.Action) !void {
         const host = Host.from(context);
         const self = &host.test_screenshot;
         if (!enabled(host)) return error.PermissionDenied;
-        try validate(args);
+        const args: p.ScreenshotParams = switch (action) {
+            .screenshot => |value| value,
+            .sample_pixels => |value| .{ .output = value.output },
+            else => return error.Unsupported,
+        };
+        var sample: ?p.SamplePixelsParams = null;
+        if (action == .sample_pixels) {
+            var value = action.sample_pixels;
+            if (value.raw) return error.Unsupported;
+            if (value.x < 0 or value.y < 0 or value.width == 0 or value.height == 0 or @as(u64, value.width) * value.height > 16384) return error.InvalidCoordinates;
+            value.output = null; // Never retain a request-arena string.
+            sample = value;
+        } else try validate(args);
         const ipc = @import("native_ipc.zig");
         const epoch = try ipc.epoch(host);
         const layout = try ipc.frameLayout(host);
@@ -70,18 +83,21 @@ pub const Manager = struct {
             }
             return error.UnknownOutput;
         } else outputs[0];
+        if (sample) |value| {
+            if (@as(i64, value.x) + value.width > output.pixel_width or @as(i64, value.y) + value.height > output.pixel_height) return error.InvalidCoordinates;
+        }
         const owned_caller = try caller.own(a);
         errdefer if (owned_caller.request) |id| if (id == .string) a.free(id.string);
         const path = if (args.path) |value| try a.dupe(u8, value) else null;
         errdefer if (path) |value| a.free(value);
         if (self.retire_idle) |idle| idle.remove();
         self.retire_idle = null;
-        if (self.pool == null) self.pool = try worker.WorkerPool.initWithContext(a, host.loop, host, workerComplete);
+        if (sample == null and self.pool == null) self.pool = try worker.WorkerPool.initWithContext(a, host.loop, host, workerComplete);
         errdefer self.scheduleRetire(host);
         self.next_id +%= 1;
         if (self.next_id == 0) self.next_id = 1;
         const raw = Target.rawRequest(.{ .output = output }, self.next_id);
-        self.pending = .{ .caller = owned_caller, .id = raw.id, .epoch = epoch, .layout = layout, .output = output, .path = path };
+        self.pending = .{ .caller = owned_caller, .id = raw.id, .epoch = epoch, .layout = layout, .output = output, .path = path, .sample = sample };
         if (!native.desktop_capture_request(host.server, &raw, host, captureComplete)) {
             self.pending = null;
             return error.CaptureUnavailable;
@@ -129,6 +145,26 @@ pub const Manager = struct {
         const pending = self.pending orelse return;
         if (id != pending.id) return;
         if (!stillAllowed(host, pending) or ticket == 0 or image == null) return finish(host, .{ .err = "CaptureUnavailable" });
+        if (pending.sample) |value| {
+            // Pixel coordinates are physical output-relative. Crop the exact
+            // already-presented CPU image, not a second render or GPU claim.
+            if (width != pending.output.pixel_width or height != pending.output.pixel_height) return finish(host, .{ .err = "CaptureUnavailable" });
+            const out = a.alloc(u32, @as(usize, value.width) * value.height) catch return finish(host, .{ .err = "OutOfMemory" });
+            defer a.free(out);
+            for (0..value.height) |row| {
+                const from = (@as(usize, @intCast(value.y)) + row) * width + @as(usize, @intCast(value.x));
+                @memcpy(out[row * value.width ..][0..value.width], image.?[from..][0..value.width]);
+            }
+            return finish(host, .{ .ok = .{ .sample_pixels = .{
+                .output = std.mem.sliceTo(&pending.output.name, 0),
+                .x = value.x,
+                .y = value.y,
+                .width = value.width,
+                .height = value.height,
+                .pixels = out,
+                .gpu_readback = false,
+            } } });
+        }
         const output_name = a.dupe(u8, std.mem.sliceTo(&pending.output.name, 0)) catch return finish(host, .{ .err = "OutOfMemory" });
         var name_owned = true;
         defer if (name_owned) a.free(output_name);

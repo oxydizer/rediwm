@@ -83,7 +83,13 @@
     "theme.list": "present",
     "get_wallpaper": "partial",
     "theme.apply": "present",
-    "set_wallpaper": "partial"
+    "set_wallpaper": "partial",
+    "match_window_rules": "present",
+    "get_window_rules": "partial",
+    "get_capture_state": "partial",
+    "get_panel_stats": "partial",
+    "reset_panel_stats": "partial",
+    "sample_pixels": "fixture_only"
   },
   "wait_predicates": [
     "window_mapped",

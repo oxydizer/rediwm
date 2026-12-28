@@ -18,6 +18,9 @@ pub fn query(context: *anyopaque, a: A, request: p.Request) !p.Response {
     if (host.session_locked or self.scene.locker != null) return error.SessionLocked;
     if (request == .get_config_status) return @import("native_ipc_shell.zig").configStatus(host);
     const inspect = @import("native_ipc_inspect.zig");
+    if (request == .match_window_rules) return @import("ipc/window_rule_snapshot.zig").match(inspect.windowRuleList(host), request.match_window_rules, a);
+    if (request == .get_window_rules) return inspect.windowRules(host, self.scene, a, request.get_window_rules.id);
+    if (request == .get_capture_state) return .{ .ok = .{ .capture_state = try inspect.captureState(host, self.scene, a) } };
     if (request == .get_input_state) {
         if (!@import("native_options").kms) return error.Unsupported;
         const owner = self.scene.direct_input_owner orelse return error.Unavailable;
@@ -117,6 +120,10 @@ pub fn windowAction(context: *anyopaque, a: A, action: p.Action) !p.Response {
     const host = Host.from(context);
     const scene: *c.struct_server = @ptrCast(@alignCast(host.server));
     if (host.session_locked or scene.locker != null) return error.SessionLocked;
+    if (action == .get_panel_stats or action == .reset_panel_stats) {
+        const stats = try @import("native_shell.zig").panelStats(scene, action == .reset_panel_stats);
+        return if (action == .get_panel_stats) .{ .ok = .{ .panel_stats = stats } } else .{ .ok = .handled };
+    }
     if (action == .get_camera) return .{ .ok = .{ .camera = .{ .x = 0, .y = 0, .max_x = 0, .max_y = 0 } } };
     const seat = scene.seat orelse return error.Unavailable;
     const windows_api = @import("native_seat_windows.zig");

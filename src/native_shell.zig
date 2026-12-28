@@ -14,6 +14,8 @@ const Box = c.struct_rediwm_snap;
 const Node = c.struct_rediwm_node;
 const Paint = *const fn (?*anyopaque, [*c]u32) callconv(.c) bool;
 const xwayland = @hasDecl(c, "xwm_init");
+const PanelStats = @import("ipc/protocol.zig").PanelStatsData;
+const empty_panel_stats: PanelStats = .{ .paints = 0, .allocated_bytes = 0, .reused_bytes = 0, .paint_ns = 0 };
 
 comptime {
     _ = windows;
@@ -25,6 +27,7 @@ const Shell = struct {
     view: View = .{},
     panel: View = .{},
     menu: View = .{},
+    menu_stats: PanelStats = empty_panel_stats,
     switcher: View = .{},
     switcher_visible: bool = false,
     osd: View = .{},
@@ -139,7 +142,7 @@ const Shell = struct {
         const menu = within(self.menuHead().box, panel.menu_x, panel.menu_y, panel.menu_width, panel.menu_height);
         if (bar_dirty) {
             try paintView(&self.panel, bar, host.panel_paint.?, host.context);
-            try paintView(&self.menu, menu, host.menu_paint.?, host.context);
+            try paintViewMeasured(&self.menu, menu, host.menu_paint.?, host.context, &self.menu_stats);
             self.menu_retired = false;
             self.panel_visible = panel.width > 0 and panel.height > 0;
         } else {
@@ -328,10 +331,25 @@ fn builtinLock(server: *const Server) bool {
 }
 
 fn paintView(view: *View, box: Box, paint: Paint, context: ?*anyopaque) error{Failed}!void {
+    return paintViewMeasured(view, box, paint, context, null);
+}
+
+fn paintViewMeasured(view: *View, box: Box, paint: Paint, context: ?*anyopaque, stats: ?*PanelStats) error{Failed}!void {
     if (box.width < 1 or box.height < 1) return c.rediwm_node_set_enabled(nodeOf(view), false);
     const image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, box.width, box.height, null, 0) orelse return error.Failed;
     defer _ = c.pixman_image_unref(image);
+    if (stats) |counter| {
+        counter.allocated_bytes +|= @as(u64, @intCast(c.pixman_image_get_stride(image))) *| @as(u64, @intCast(box.height));
+    }
+    const clock = @import("platform").clock;
+    const before = if (stats != null) clock.monotonicNs() else 0;
     if (!paint(context, c.pixman_image_get_data(image))) return error.Failed;
+    if (stats) |counter| {
+        counter.paints +|= 1;
+        counter.paint_ns +|= clock.monotonicNs() -| before;
+        // Each successful native menu paint receives a fresh Pixman allocation.
+        // No reused-byte counter is incremented until that path really exists.
+    }
     c.rediwm_node_set_position(nodeOf(view), box.x, box.y);
     c.replace_image(view, image);
     c.rediwm_buffer_set_source(view.buffer, .{ .width = @floatFromInt(box.width), .height = @floatFromInt(box.height) });
@@ -506,4 +524,12 @@ pub fn inspectionRole(server: *const Server, view: *const View) []const u8 {
     if (view == &shell.menu) return "panel";
     if (view == &shell.switcher) return "switcher";
     return "compositor";
+}
+
+// Counters cover real compositor-owned menu raster work, not unrelated client
+// Settings windows, lock prompts or taskbar/dock paint.
+pub fn panelStats(server: *const Server, reset: bool) !PanelStats {
+    const shell = of(server) orelse return error.Unavailable;
+    if (reset) shell.menu_stats = empty_panel_stats;
+    return shell.menu_stats;
 }

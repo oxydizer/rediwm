@@ -206,3 +206,66 @@ pub fn layers(scene: *Server, a: A) !p.LayerSurfacesResult {
     }
     return .{ .surfaces = try rows.toOwnedSlice(a) };
 }
+
+pub fn windowRuleList(host: *Host) []const @import("config").window_rules.WindowRule {
+    return if (host.preferences) |*prefs| prefs.window_rules else &.{};
+}
+
+pub fn windowRules(host: *Host, scene: *Server, a: A, id: u64) !p.Response {
+    var surfaces = @import("native_resource.zig").Surfaces.init(&scene.surfaces);
+    const s = while (surfaces.next()) |surface| {
+        if (surface.map_id == id and @import("native_seat_windows.zig").presentAny(surface)) break surface;
+    } else return .{ .err = try std.fmt.allocPrint(a, "UnknownWindow: {d}", .{id}) };
+    // The native resolver is currently XDG-only. Do not pretend Xwayland
+    // matches were applied or open-only properties were honored.
+    if (s.top == null or s.xwayland) return error.Unsupported;
+    const rules = @import("config").window_rules;
+    const resolved = rules.resolve(windowRuleList(host), .{
+        .app_id = if (s.app_id != null) std.mem.span(s.app_id) else "",
+        .title = if (s.title != null) std.mem.span(s.title) else "",
+        .dialog = s.owner != null,
+    });
+    var matched: std.ArrayList(u32) = .empty;
+    var iter = resolved.matched_rules.iterator(.{});
+    while (iter.next()) |idx| try matched.append(a, @intCast(idx + 1));
+    const flags = s.window_rules;
+    const pin_override = @import("native_window_rules.zig").hasPinOverride(s);
+    return .{
+        .ok = .{
+            .window_rules = .{
+                .window_id = id,
+                .matched_rules = try matched.toOwnedSlice(a),
+                // Clint has no open rule snapshot or open rule application.
+                .open = .{},
+                .live = .{
+                    .floating = if (flags & c.DESKTOP_RULE_FLOAT != 0) true else if (flags & c.DESKTOP_RULE_TILE != 0) false else null,
+                    .always_on_top = if (pin_override or resolved.always_on_top != null) @import("native_window_rules.zig").alwaysOnTop(s) else null,
+                },
+                .resolved_before_app_id = false,
+            },
+        },
+    };
+}
+
+pub fn captureState(host: *Host, scene: *Server, a: A) !p.CaptureStateResult {
+    const Sessions = @import("native_resource.zig").Iterator(@import("native_capture_session.zig").Session, "link");
+    var rows: std.ArrayList(p.CaptureSessionData) = .empty;
+    var iter = Sessions.init(&scene.captures);
+    while (iter.next()) |session| {
+        if (!session.active) continue;
+        const view = session.source.locate() orelse continue;
+        if (rows.items.len >= 4096) return error.SceneTooLarge;
+        try rows.append(a, .{
+            .window_id = if (session.source.window != 0) session.source.window else null,
+            .output = if (session.source.window == 0 and view.head < scene.head_count) headName(&scene.heads[view.head]) else null,
+        });
+    }
+    var indicator: ?p.CaptureIndicatorData = null;
+    if (rows.items.len != 0 and scene.head_count != 0 and host.bar.visible and host.bar.capturing and host.bar.capture_box.width > 0 and host.bar.capture_box.height > 0) {
+        const head = &scene.heads[0];
+        const box = host.bar.outputBox(host.bar.capture_box);
+        indicator = .{ .output = headName(head), .box = .{ .x = head.box.x + box.x, .y = head.box.y + box.y, .width = box.width, .height = box.height } };
+    }
+    const sessions = try rows.toOwnedSlice(a);
+    return .{ .supported = scene.presentation_available and scene.desktop_input != null, .sessions = sessions, .active_sessions = sessions.len, .indicator = indicator };
+}

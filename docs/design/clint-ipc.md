@@ -455,3 +455,54 @@ observation mechanism, without polling or injecting fake notifications.
 The isolated private D-Bus fixture covers a pending filtered wait, immediate
 matches, exact-case mismatch timeout, dismissal, DND with two live quiet
 records and clearing to zero.
+
+## Presented sample pixels, rule/capture readback and real menu counters
+
+`sample_pixels` uses the same single native capture slot, original caller,
+capture epoch, output layout-revision fence and presentation receipt as
+private screenshot IPC. Only the existing simulated KMS fixture with private
+capture/wait options and automation enabled can call it. It samples actual
+packed ARGB pixels in physical, output-relative coordinates from the
+already-presented CPU image, with at most 16,384 pixels and strict output
+bounds. Raw HDR samples and GPU-specific readback are not claimed:
+`gpu_readback` is false and `raw=true` is rejected. No encoder, file write,
+clipboard change, new frame scheduler or new capture permission is introduced.
+A stale or revoked response cannot drain queued pixel bytes.
+
+`match_window_rules` is the same pure configuration resolver and projection
+as Classic, including hypothetical XDG/Xwayland identities and open-only
+properties. It does not claim those properties are implemented by Clint.
+`get_window_rules` recomputes the matching configured indices from the exact
+native XDG identity and reports the actual FLOAT/TILE/PIN rule flags and
+runtime pin override. Open rules and opacity/decorations/skip-taskbar remain
+null because the native rule application does not implement them. The
+Classic open-phase-before-app-id flag is false because no such phase exists
+in this backend. Unknown windows and unsupported Xwayland mappings are
+refused.
+
+`get_capture_state` reports real active, still-valid ext-image-copy capture
+sessions from the native session ledger, including window token or named
+output, plus the actual painted taskbar capture indicator. It does not count
+the one-shot screenshot/fixture sample, invent a pending recorder session,
+expose pixels, or claim a last-failure field that native capture does not
+currently maintain globally.
+
+`get_panel_stats` counts successful native compositor menu paint callbacks,
+their measured monotonic duration and actual Pixman allocation bytes (stride
+times height); it does not count taskbar, client Settings windows, desktop,
+lock prompt, tooltip or unrelated rendering work. The native menu currently
+allocates a fresh buffer on each repaint, so reused bytes remain zero rather
+than fabricated. Reset clears these counters only, without requesting a
+frame. This is scoped native panel instrumentation, not full Classic
+performance reporting. The broader PerformanceStats wire requires
+measurements we do not currently have, so its routes remain unsupported.
+
+`tests/native_scene/ipc_inspection_readback.py` drives the actual private
+simulated KMS compositor, checking rendered wallpaper ARGB on two outputs
+and a real green Wayland client pixel, invalid coordinate/raw/automation-off
+refusals, configured rule preview versus live applied flags, timed menu
+raster/allocation counters and reset, and genuine output/window
+ext-image-copy-capture sessions before and after disconnect on a single
+output, including visible indicator checks. Ordinary metadata/counter routes
+also work with automation disabled; the existing lock and IPC sandbox grant
+checks remain in force.

@@ -11,6 +11,10 @@ const Node = c.struct_rediwm_node;
 // the host's configured rule flags; metadata refresh cannot erase a choice.
 const pin_override: u32 = 1 << 31;
 
+pub fn hasPinOverride(surface: *const Surface) bool {
+    return surface.window_rules & pin_override != 0;
+}
+
 pub fn alwaysOnTop(surface: *const Surface) bool {
     return surface.window_rules & c.DESKTOP_RULE_PINNED != 0;
 }
