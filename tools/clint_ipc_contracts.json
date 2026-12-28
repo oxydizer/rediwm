@@ -100,7 +100,8 @@
     "set_touch_mapping": "present",
     "get_sounds": "present",
     "play_sound": "partial",
-    "get_text_input": "partial"
+    "get_text_input": "partial",
+    "get_processes": "partial"
   },
   "wait_predicates": [
     "window_mapped",

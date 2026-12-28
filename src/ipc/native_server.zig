@@ -137,7 +137,7 @@ pub fn changed(self: *Server) void {
     // the remainder of a queued snapshot. Never splice a truncated JSON line.
     if (self.port.locked(self.port.context)) {
         for (self.clients.items) |client| {
-            if (client.snapshot or client.stream != null) client.revoked = true;
+            if (client.snapshot or client.stream != null or client.process_job != null) client.revoked = true;
         }
     }
     self.queueWindowEvents();
@@ -273,6 +273,7 @@ pub const Client = struct {
     waits: [16]?*Wait = @splat(null),
     wait_epoch: ?u64 = null,
     wait_layout: ?u64 = null,
+    process_job: ?*@import("native_processes.zig").Job = null,
 
     fn validReply(self: *Client) bool {
         const expected = self.wait_epoch orelse return true;
@@ -304,6 +305,8 @@ pub const Client = struct {
             break;
         };
         self.cancelWaits();
+        if (self.process_job) |job| job.cancel();
+        self.process_job = null;
         if (self.stream) |*stream| stream.deinit(a);
         self.source.remove();
         socket.closeFd(self.fd);
@@ -313,6 +316,22 @@ pub const Client = struct {
         const id = self.id;
         a.destroy(self);
         server.port.gone(server.port.context, id);
+    }
+
+    /// The sampling worker has copied identities only. Recheck admission
+    /// before handing its result to the socket and protect queued metadata.
+    pub fn finishProcessSample(self: *Client, id: ?protocol.RequestId, sample: protocol.Response) void {
+        if (self.revoked or self.closing or !self.validReply()) return self.destroy();
+        const port = &self.server.port;
+        const response: protocol.Response = blk: {
+            if (port.locked(port.context)) break :blk .{ .err = "SessionLocked" };
+            if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) break :blk .{ .err = "PermissionDenied" };
+            if (sample == .ok) self.snapshot = true;
+            break :blk sample;
+        };
+        protocol.stringifyResponseWithId(id, response, self.writer()) catch return self.destroy();
+        if (self.output.items.len > max_backlog) return self.destroy();
+        self.interest();
     }
 
     fn writer(self: *Client) protocol.BufferWriter {
@@ -348,7 +367,7 @@ pub const Client = struct {
         if (self.output.items.len == 0) return;
         // A slow peer must not drain queued window metadata after locking.
         if (!self.validReply() or self.revoked or (self.snapshot and self.server.port.locked(self.server.port.context))) return error.Closed;
-        if (self.stream != null) if (self.sandbox) |peer| {
+        if (self.snapshot or self.stream != null) if (self.sandbox) |peer| {
             if (!self.server.port.allowed(self.server.port.context, peer)) return error.Closed;
         };
         const sent = c.send(self.fd, self.output.items.ptr, self.output.items.len, std.posix.MSG.NOSIGNAL);
@@ -404,7 +423,7 @@ pub const Client = struct {
     fn capabilities(self: *Client, arena: std.mem.Allocator) !protocol.Response {
         const port = &self.server.port;
         var names: std.ArrayList([]const u8) = .empty;
-        try names.appendSlice(arena, &.{ "version", "capabilities", "describe_ipc", "get_runtime_info", "get_camera", "get_keyboard_layouts", "get_input_sources", "windows", "focused_window", "outputs", "workspaces", "get_state", "get_shell_state", "hit_test", "get_scene_tree", "get_layer_surfaces", "get_input_state", "get_text_input", "get_widget_tree", "list_panels", "get_window_debug", "get_window_rules", "match_window_rules", "get_capture_state", "get_settings_state", "settings_action", "spawn" });
+        try names.appendSlice(arena, &.{ "version", "capabilities", "describe_ipc", "get_runtime_info", "get_camera", "get_keyboard_layouts", "get_input_sources", "windows", "focused_window", "outputs", "workspaces", "get_state", "get_shell_state", "hit_test", "get_scene_tree", "get_layer_surfaces", "get_input_state", "get_text_input", "get_widget_tree", "list_panels", "get_window_debug", "get_window_rules", "match_window_rules", "get_capture_state", "get_processes", "get_settings_state", "settings_action", "spawn" });
         if (port.desktop_events) try names.append(arena, "event_stream");
         if (port.shell_action != null) try names.appendSlice(arena, &.{ "reload_config", "get_config_status", "open_start_menu", "open_control_center", "open_power_menu", "open_appearance", "close_panel", "launch_app", "set_floating_apps", "theme.apply", "set_wallpaper", "set_accent_color", "set_touch_mapping" });
         if (port.service_query != null)
@@ -531,6 +550,11 @@ pub const Client = struct {
                 const response = try port.query(port.context, arena, request);
                 self.snapshot = true;
                 return response;
+            },
+            .get_processes => {
+                if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) return error.PermissionDenied;
+                try @import("native_processes.zig").start(self, id);
+                return null;
             },
             .get_config_status => {
                 if (port.shell_action == null) return error.Unsupported;

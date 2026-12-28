@@ -842,3 +842,20 @@ on #885), and #889 (lid observation, dependent on #887) implement that
 underlying work. Global `get_idle_state`, `set_idle_config`, and
 `advance_idle_time` remain unsupported at this checkpoint rather than
 publishing fake policy deadlines or simulated production power effects.
+
+### Native window process samples (partial)
+
+`get_processes` collects real mapped XDG window peer credentials and the
+corresponding window IDs, grouped by PID, then uses the same bounded 200ms
+process sampler as Classic. Xwayland bridge PIDs and processes without an
+admitted desktop window are not reported. The worker samples process start
+ticks, CPU delta and RSS, and never reads live Wayland or compositor
+objects. Unknown, exited or reused PIDs cannot produce a running sample.
+The result retains the Classic window_apps scope and 100%-per-logical-CPU
+convention. No process signaling or modification authority is introduced.
+
+One job per IPC peer and at most four simultaneous samples are allowed.
+Disconnect cancels the peer's job; a lock, even a lock/unlock during the
+sample, revokes the result. Sandbox IPC permissions are checked again
+before publication and draining of queued metadata. No periodic process
+monitoring or event-loop sleeping is introduced.
