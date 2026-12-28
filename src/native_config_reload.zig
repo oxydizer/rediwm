@@ -183,8 +183,12 @@ pub const Edit = union(enum) {
     desktop_mode: loader.DesktopMode,
     window_gap: u32,
     floating_apps: []const []const u8,
+    wallpaper: []const u8,
+    theme_base: []const u8,
 
     fn own(self: Edit, mem: std.mem.Allocator) !Edit {
+        if (self == .wallpaper) return .{ .wallpaper = try mem.dupe(u8, self.wallpaper) };
+        if (self == .theme_base) return .{ .theme_base = try mem.dupe(u8, self.theme_base) };
         if (self != .floating_apps) return self;
         const apps = try mem.alloc([]const u8, self.floating_apps.len);
         for (apps, self.floating_apps) |*dest, source| dest.* = try mem.dupe(u8, source);
@@ -193,14 +197,18 @@ pub const Edit = union(enum) {
 
     fn save(self: Edit, io: std.Io, path: []const u8) !void {
         switch (self) {
+            .wallpaper, .theme_base => unreachable, // appearance validates a whole candidate first
             inline else => |value, tag| try config.setting_save.saveCompositor(a, io, path, @tagName(tag), value),
         }
     }
 
-    fn matches(self: Edit, prefs: loader.CompositorConfig) bool {
+    fn matches(self: Edit, loaded: *const loader.Config) bool {
+        const prefs = loaded.compositor;
         return switch (self) {
             .desktop_mode => |mode| prefs.desktop_mode == mode,
             .window_gap => |gap| prefs.window_gap == gap,
+            .wallpaper => |path| textEql(path, prefs.wallpaper),
+            .theme_base => |id| textEql(id, loaded.theme_base) and loaded.theme_pack != null,
             .floating_apps => |apps| blk: {
                 if (apps.len != prefs.floating_apps.len) break :blk false;
                 for (apps, prefs.floating_apps) |one, two| if (!textEql(one, two)) break :blk false;
@@ -246,15 +254,53 @@ const Load = struct {
     result: anyerror!loader.Config = error.NotFinished,
     look: ?theme_settings.ThemeUpdate = null,
 
+    /// Appearance changes are all-or-nothing on the config lane. Decode the
+    /// requested image (including the same isolated foreign-file decoder as
+    /// the desktop worker) and construct the effective palette before writing.
+    /// Do not save then try to undo a malformed or unrenderable selection.
+    fn prepareAppearance(self: *Load, io: std.Io, edit: Edit) !loader.Config {
+        const mem = self.arena.allocator();
+        const original = try std.Io.Dir.cwd().readFileAlloc(io, self.path, mem, .limited(1 << 20));
+        const candidate = switch (edit) {
+            .theme_base => |id| blk: {
+                _ = (try config.theme_pack.find(mem, io, self.env, self.path, id)) orelse return error.ThemeNotFound;
+                break :blk try config.setting_save.withThemeBase(mem, original, id);
+            },
+            .wallpaper => |path| try config.setting_save.withCompositor(mem, original, "wallpaper", path),
+            else => unreachable,
+        };
+        var loaded = try loader.loadFromBytes(a, candidate, self.path, self.env, io);
+        errdefer loaded.deinit();
+        if (!edit.matches(&loaded)) return error.PreferenceChanged;
+        if (edit == .wallpaper) {
+            const resolved = @import("wallpaper_selection.zig").resolve(mem, io, &loaded) catch return error.InvalidWallpaper;
+            const stat = std.Io.Dir.cwd().statFile(io, resolved, .{}) catch return error.InvalidWallpaper;
+            if (stat.kind != .file) return error.InvalidWallpaper;
+            const image = @import("wallpaper_load.zig").decodeFile(a, io, resolved) catch return error.InvalidWallpaper;
+            a.free(image.pixels);
+        }
+        const look = readLook(self.env, io, candidate) orelse return error.AppearanceUnavailable;
+        errdefer look.deinit();
+        try config.setting_save.writeChecked(a, io, self.path, candidate, original);
+        self.look = look;
+        return loaded;
+    }
+
     pub fn run(self: *Load, io: std.Io) void {
         // Native apps compare modification times: an upgraded theme has to
         // reach them without rewriting an identical config.
         if (self.theme_changed) std.Io.Dir.cwd().setTimestamps(io, self.path, .{ .modify_timestamp = .now }) catch |err|
             log.warn("could not signal a theme update: {t}", .{err});
-        if (self.edit) |edit| edit.save(io, self.path) catch |err| {
-            self.result = err;
-            return;
-        };
+        if (self.edit) |edit| {
+            if (edit == .wallpaper or edit == .theme_base) {
+                self.result = self.prepareAppearance(io, edit);
+                return;
+            }
+            edit.save(io, self.path) catch |err| {
+                self.result = err;
+                return;
+            };
+        }
         self.result = if (self.text) |text| loader.loadFromBytes(a, text, self.path, self.env, io) else loader.load(self.path, a, io, self.env);
         if (self.result) |_| self.look = readLook(self.env, io, self.text) else |_| {}
     }
@@ -282,7 +328,7 @@ const Load = struct {
             return log.warn("keeping the previous config: {t}", .{err});
         };
         self.result = error.Transferred;
-        const edit_matches = if (self.edit) |edit| edit.matches(loaded.compositor) else true;
+        const edit_matches = if (self.edit) |edit| edit.matches(&loaded) else true;
         state.preview.shown = self.preview;
         const look = self.look;
         self.look = null;
@@ -291,6 +337,8 @@ const Load = struct {
             // A persistent mode command also replaces a temporary layout, even
             // if the saved mode did not change from its previous value.
             if (edit == .desktop_mode and edit_matches) host.setNativeLayout(edit.desktop_mode == .tiling);
+            // Reselecting the same wallpaper also reloads changed file bytes.
+            if (edit == .wallpaper and edit_matches) if (host.app) |*app| app.worker.requestRefresh();
             native.desktop_repaint(host.server);
         }
         if (self.preview == null) {

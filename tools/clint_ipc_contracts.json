@@ -81,7 +81,9 @@
     "get_touchscreens": "partial",
     "get_theme": "present",
     "theme.list": "present",
-    "get_wallpaper": "partial"
+    "get_wallpaper": "partial",
+    "theme.apply": "present",
+    "set_wallpaper": "partial"
   },
   "wait_predicates": [
     "window_mapped",

@@ -396,7 +396,7 @@ pub const Client = struct {
         var names: std.ArrayList([]const u8) = .empty;
         try names.appendSlice(arena, &.{ "version", "capabilities", "describe_ipc", "get_runtime_info", "get_camera", "get_keyboard_layouts", "get_input_sources", "windows", "focused_window", "outputs", "workspaces", "get_state", "get_shell_state", "hit_test", "get_scene_tree", "get_layer_surfaces", "get_input_state", "get_widget_tree", "list_panels", "get_window_debug", "get_settings_state", "settings_action", "spawn" });
         if (port.desktop_events) try names.append(arena, "event_stream");
-        if (port.shell_action != null) try names.appendSlice(arena, &.{ "reload_config", "get_config_status", "open_start_menu", "open_control_center", "open_power_menu", "open_appearance", "close_panel", "launch_app", "set_floating_apps" });
+        if (port.shell_action != null) try names.appendSlice(arena, &.{ "reload_config", "get_config_status", "open_start_menu", "open_control_center", "open_power_menu", "open_appearance", "close_panel", "launch_app", "set_floating_apps", "theme.apply", "set_wallpaper" });
         if (port.service_query != null)
             try names.appendSlice(arena, &.{ "get_notifications", "get_theme", "theme.list", "get_touchscreens", "get_wallpaper" });
         if (port.service_action != null)
@@ -504,7 +504,7 @@ pub const Client = struct {
                 try reasons.append(arena, "window event stream; ordinary waits cover mapping/focus/settled geometry and native shell state; presentation waits require private qualification");
                 try reasons.append(arena, "desktop modes: Classic/Tiling only; Canvas/Scrolling not supported");
                 try reasons.append(arena, "geometry: settled floating XDG windows only");
-                if (port.shell_action != null) try reasons.append(arena, "shell: no distinct launcher; launch_app URI parameters and temporary floating-app rule changes unsupported");
+                if (port.shell_action != null) try reasons.append(arena, "shell: no distinct launcher; launch_app URI parameters and temporary floating-app rule changes unsupported; wallpaper persistence only");
                 if (port.test_motion == null) try reasons.append(arena, "synthetic input unavailable outside private qualification");
                 return .{ .ok = .{ .describe_ipc = .{
                     .backend = runtime.backend,
@@ -537,7 +537,7 @@ pub const Client = struct {
             .event_stream => return self.subscribeDesktop(arena, id, .{}),
             .event_stream_filtered => |filter| return self.subscribeDesktop(arena, id, filter),
             .action => |action| switch (action) {
-                .reload_config, .open_start_menu, .open_control_center, .open_power_menu, .open_appearance, .close_panel, .launch_app, .set_floating_apps => {
+                .reload_config, .open_start_menu, .open_control_center, .open_power_menu, .open_appearance, .close_panel, .launch_app, .set_floating_apps, .theme_apply, .set_wallpaper => {
                     const perform = port.shell_action orelse return error.Unsupported;
                     if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) return error.PermissionDenied;
                     if (try perform(port.context, .{ .client = self.id, .request = id }, action)) |_| return .{ .ok = .handled };

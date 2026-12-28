@@ -131,9 +131,15 @@ pub fn selectTheme(allocator: std.mem.Allocator, io: Io, path: []const u8, id: [
     defer old.deinit();
     const cleared = if (reset) try clearThemeOverrides(allocator, original) else original;
     defer if (reset) allocator.free(cleared);
-    const result = try patch(allocator, cleared, "theme", "base", id);
+    const result = try withThemeBase(allocator, cleared, id);
     defer allocator.free(result);
     try writeChecked(allocator, io, path, result, original);
+}
+
+/// Produces a candidate for validation before a checked, atomic write.
+pub fn withThemeBase(allocator: std.mem.Allocator, text: []const u8, id: []const u8) ![]u8 {
+    if (!@import("theme_pack.zig").validId(id)) return error.InvalidValue;
+    return patch(allocator, text, "theme", "base", id);
 }
 
 fn clearThemeOverrides(allocator: std.mem.Allocator, original: []const u8) ![]u8 {

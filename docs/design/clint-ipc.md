@@ -397,9 +397,9 @@ theme-pack catalog. Touchscreen discovery uses the same device enumeration,
 persistent IDs and output mapping as native Settings; devices absent from
 that backend are not fabricated. These service reads and mutations are
 session-lock and IPC sandbox-grant gated; queued read snapshots also retain
-the transport's existing authorization fence. Wallpaper application,
-persistent appearance edits, touchscreen mapping changes, system service
-controls, sounds and night-light are not implied by these command routes.
+the transport's existing authorization fence. Touchscreen mapping changes, system
+service controls, sounds and night-light are not implied by these command
+routes.
 
 The device-free service IPC smoke test runs the actual native compositor
 with the existing simulated KMS seat, private PipeWire/Pulse server and
@@ -418,4 +418,27 @@ Reloaded configuration is distinguished from the last loaded image; a
 successful image readback is not a physical scanout/presentation receipt.
 The private IPC fixture separately checks valid image provenance, a new
 name with identical pixels, invalid-image fallback, and recovery.
-Persistent wallpaper changes are still outside this route.
+
+### Persistent appearance transactions
+
+`theme.apply` selects an installed or embedded pack while retaining personal
+overrides. `set_wallpaper` with persistence enabled edits the wallpaper
+preference on the same serialized config lane as native Settings. Both
+build a complete candidate config and prepare the effective palette before
+the checked atomic replacement. An invalid pack or image, mismatched
+readback, or conflicting config writer leaves the prior file and effective
+appearance untouched; neither route writes the external `REDIWM_THEME`
+overlay. Wallpaper validation uses the existing isolated file decoder and
+does not silently save a bad image. The reply acknowledges the validated
+preference and applied config; the desktop worker decodes and paints the
+image separately. `get_wallpaper` reports that actual later state and any
+fallback, including when an external file changes after validation.
+`persist=false` wallpaper remains explicitly unsupported rather than making
+an unrequested permanent edit. Theme installation/removal and temporary
+appearance overrides are not included.
+
+The private wallpaper IPC fixture applies a disposable theme, verifies
+personal accent and external theme overlay preservation, updates and
+resets wallpaper, and proves invalid paths, malformed image files,
+unknown pack IDs, unsupported temporary edits and an occupied config save
+reservation leave disk and live appearance unchanged.

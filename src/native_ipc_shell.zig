@@ -84,6 +84,13 @@ pub fn action(context: *anyopaque, caller: Caller, request: p.Action) !?void {
     if (!@import("native_seat_windows.zig").ipcReady(scene.seat.?)) return error.Busy;
     const config_reload = @import("native_config_reload.zig");
     const edit: ?config_reload.Edit = switch (request) {
+        .theme_apply => |args| if (@import("config").theme_pack.validId(args.id)) .{ .theme_base = args.id } else return error.ThemeNotFound,
+        .set_wallpaper => |args| blk: {
+            if (!args.persist) return error.Unsupported;
+            if (args.path.len > 4096 or std.mem.indexOfScalar(u8, args.path, 0) != null) return error.InvalidWallpaper;
+            if (host.app == null) return error.Unavailable;
+            break :blk .{ .wallpaper = args.path };
+        },
         .set_desktop_mode => |args| blk: {
             if (!args.persist or (args.mode != .classic and args.mode != .tiling)) return error.Unsupported;
             break :blk .{ .desktop_mode = args.mode };
