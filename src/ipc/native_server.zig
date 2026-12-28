@@ -1224,10 +1224,14 @@ test "native read IPC window and readiness waits own envelopes, timeout, revoke 
         catalog: bool = false,
         menu: bool = false,
         power: bool = false,
+        launched: bool = false,
+        locked: bool = false,
+        generation: u64 = 1,
+        ended: bool = false,
+
         fn motion(_: *anyopaque, _: u64, _: std.mem.Allocator, _: protocol.Action) !protocol.Response {
             return error.Unsupported;
         }
-        launched: bool = false,
         fn launchToken(ptr: *anyopaque, caller: u64, id: ?[]const u8) !u64 {
             _ = ptr;
             if (caller != 9 or !std.mem.eql(u8, id orelse "", "sample.desktop")) return error.NoLaunch;
@@ -1237,10 +1241,6 @@ test "native read IPC window and readiness waits own envelopes, timeout, revoke 
             if (caller != 9 or token != 10) return error.Unavailable;
             return from(ptr).launched;
         }
-        locked: bool = false,
-        generation: u64 = 1,
-        ended: bool = false,
-
         fn from(ptr: *anyopaque) *@This() {
             return @ptrCast(@alignCast(ptr));
         }
