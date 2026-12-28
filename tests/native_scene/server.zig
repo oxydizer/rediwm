@@ -275,6 +275,11 @@ export fn window_configure(surface: *Surface) void {
 export fn window_auto_place(_: *Surface, _: Box, _: u32) bool {
     unreachable;
 }
+// The narrow server replay also never acquires a paired visual intent.
+// The real pair/transaction fixtures own window bounds and eligibility.
+export fn window_bounds(_: *Surface) Box {
+    unreachable;
+}
 export fn window_ack(_: ?*c.struct_wl_client, resource: Resource, _: u32) void {
     const surface: *Surface = @ptrCast(@alignCast(slots[trace.number(resource)].data.?));
     surface.phase = c.ACKED;
