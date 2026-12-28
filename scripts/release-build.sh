@@ -2,7 +2,7 @@
 # Builds one distro's release tarball. Runs inside a container of that distro,
 # started by scripts/make-release.sh; not meant to be run directly.
 #
-#   release-build.sh FAMILY OUTDIR
+#   release-build.sh FAMILY OUTDIR [--rpm]
 #
 # Produces OUTDIR/rediwm-FAMILY-x86_64.tar.gz holding what install-session.sh
 # installs (zig-out/release-safe, data/, the install scripts), the pinned
@@ -12,6 +12,11 @@
 set -eu
 family=$1
 out=$2
+rpm_only=${3:-}
+case "$rpm_only" in ''|--rpm) ;; *) echo "Unknown release option: $rpm_only" >&2; exit 1 ;; esac
+if [ "$rpm_only" = --rpm ] && [ "$family" != fedora ]; then
+    echo 'RPM builds require a Fedora container' >&2; exit 1
+fi
 src=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$src"
 
@@ -63,7 +68,9 @@ jobs=${ZIG_JOBS:-$((cores > 2 ? cores - 2 : 1))}
 log "Building RediWM (ReleaseSafe, x86_64_v2)"
 release="$src/zig-out/release-safe"
 rm -rf -- "$release"
-sh scripts/with-wlroots.sh "$wlroots" zig build -Doptimize=ReleaseSafe -Dcpu=x86_64_v2 -j"$jobs" --prefix "$release" -Dwlroots-prefix="$wlroots"
+set --
+if [ "$rpm_only" = --rpm ]; then set -- -Dinstall-prefix=/usr; fi
+sh scripts/with-wlroots.sh "$wlroots" zig build -Doptimize=ReleaseSafe -Dcpu=x86_64_v2 -j"$jobs" --prefix "$release" -Dwlroots-prefix="$wlroots" "$@"
 
 # Linking the private wlroots left its build-machine prefix in rediwm's RUNPATH
 # (after $ORIGIN/../lib/rediwm, which is all an installed copy needs). A path
@@ -73,6 +80,13 @@ for exe in "$release"/bin/*; do
         *"$wlroots"*) patchelf --set-rpath '$ORIGIN/../lib/rediwm' "$exe" ;;
     esac
 done
+
+# Native RPMs require a /usr runtime prefix, unlike the existing archive.
+# Keep the paths separate so normal tarball releases never change layout.
+if [ "$rpm_only" = --rpm ]; then
+    python3 tests/install_layout.py "$release" /usr
+    exec sh scripts/make-rpm.sh "$out"
+fi
 
 # What goes into the tarball mirrors the source tree, so install-session.sh
 # (and install-session-root.sh, which reads data/) run from it unchanged.

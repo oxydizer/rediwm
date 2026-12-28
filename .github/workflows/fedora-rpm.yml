@@ -1,0 +1,43 @@
+name: Fedora RPM proof
+
+on:
+  push:
+    branches: [proof/fedora-rpm-0.4.4]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fedora-rpm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build RediWM ReleaseSafe RPM in Fedora 45
+        run: |
+          mkdir -p rpm-out
+          docker run --rm -v "$PWD:/work" -w /work \
+            -e ZIG_JOBS=2 -e REDIWM_ZIG_DIR=/tmp/zig -e ZIG_GLOBAL_CACHE_DIR=/tmp/zig-global \
+            fedora:45 sh -ec '
+              dnf install -y git rpm-build redhat-rpm-config tar gzip python3 binutils findutils
+              git config --global --add safe.directory /work
+              sh scripts/release-build.sh fedora /work/rpm-out --rpm
+              python3 tests/fedora_rpm_payload.py
+            '
+      - name: Install and remove RPM in a separate clean Fedora 45 container
+        run: |
+          set -- rpm-out/rediwm-*.rpm
+          test "$#" -eq 1 && test -f "$1"
+          docker run --rm -v "$PWD/rpm-out:/rpms:ro" \
+            -v "$PWD/packaging/fedora/verify-rpm.sh:/verify.sh:ro" \
+            fedora:45 sh /verify.sh "/rpms/$(basename "$1")"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rediwm-fedora45-x86_64-rpm
+          path: |
+            rpm-out/*.rpm
+            rpm-out/*.sha256
+          if-no-files-found: error
