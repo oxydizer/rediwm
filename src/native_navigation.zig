@@ -66,6 +66,14 @@ pub const Swipe = struct {
         };
     }
 
+    pub fn valid(self: Swipe, seat: *Seat) bool {
+        const index = self.lease.head(seat) orelse return false;
+        return switch (self.start) {
+            .strip => |saved| (layout.manualView(seat.server, index) orelse return false).horizontal == saved.horizontal,
+            .camera => |saved| (canvas.swipeOffset(seat.server) orelse return false).zoom == saved.zoom,
+        };
+    }
+
     pub fn update(self: Swipe, seat: *Seat, dx: f64, dy: f64) bool {
         if (!std.math.isFinite(dx) or !std.math.isFinite(dy)) return false;
         const index = self.lease.head(seat) orelse return false;
@@ -124,6 +132,10 @@ pub const Pinch = struct {
         if (c.surface_at(server, seat.x, seat.y, &sx, &sy) != null) return null;
         const anchor: @import("camera.zig").Vec = .{ .x = c.wl_fixed_to_double(seat.x), .y = c.wl_fixed_to_double(seat.y) };
         return .{ .lease = lease, .camera = canvas.Pinch.begin(server, anchor) orelse return null };
+    }
+
+    pub fn valid(self: Pinch, seat: *Seat) bool {
+        return self.lease.head(seat) != null and enabled(seat.server) and self.camera.usable(seat.server);
     }
 
     pub fn update(self: *Pinch, seat: *Seat, scale: f64) bool {

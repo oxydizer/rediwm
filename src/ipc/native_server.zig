@@ -33,6 +33,11 @@ pub const Port = struct {
     canvas_available: ?*const fn (*anyopaque) bool = null,
     shell_action: ?*const fn (*anyopaque, Caller, protocol.Action) anyerror!?void = null,
     // Dedicated simulated-input host, never enabled in a regular binary.
+    test_gestures: ?struct {
+        available: *const fn (*anyopaque) bool,
+        dispatch: *const fn (*anyopaque, u64, protocol.Action) anyerror!protocol.Response,
+        close: *const fn (*anyopaque, u64) void,
+    } = null,
     test_motion: ?*const fn (*anyopaque, u64, std.mem.Allocator, protocol.Action) anyerror!protocol.Response = null,
     test_capture: ?*const fn (*anyopaque, Caller, protocol.Action) anyerror!void = null,
     test_capture_close: ?*const fn (*anyopaque, u64) void = null,
@@ -294,6 +299,7 @@ pub const Client = struct {
     }
 
     fn closePrivateActions(self: *Client) void {
+        if (self.server.port.test_gestures) |gestures| gestures.close(self.server.port.context, self.id);
         if (self.server.port.test_capture_close) |close| close(self.server.port.context, self.id);
         if (self.server.port.test_button_close) |close| close(self.server.port.context, self.id);
         if (self.server.port.test_key_close) |close| close(self.server.port.context, self.id);
@@ -432,11 +438,18 @@ pub const Client = struct {
             try names.appendSlice(arena, &.{ "get_notifications", "get_theme", "theme.list", "get_touchscreens", "get_wallpaper", "get_sounds" });
         if (port.service_action != null)
             try names.appendSlice(arena, &.{ "get_audio_state", "set_master_volume", "toggle_mute", "set_app_volume", "set_app_mute", "dismiss_notification", "invoke_notification_action", "set_dnd", "clear_notifications", "play_sound", "stop_all_capture" });
-        if (port.canvas_available) |available| if (available(port.context)) try names.appendSlice(arena, &.{ "set_camera", "set_zoom", "reset_camera" });
+        const canvas = if (port.canvas_available) |available| available(port.context) else false;
+        if (canvas) try names.appendSlice(arena, &.{ "set_camera", "set_zoom", "reset_camera" });
         if (port.window_action != null) {
             try names.appendSlice(arena, &.{ "focus_window", "close_window", "maximize_window", "minimize_window", "restore_window", "fullscreen_window", "switch_workspace", "move_to_workspace", "move_window_to", "set_desktop_mode", "set_workspace_layout", "set_window_gap", "tiling_action", "set_window_size", "set_always_on_top", "switch_layout", "switch_input_source", "set_output_config", "get_panel_stats", "reset_panel_stats", "get_performance_stats", "reset_performance_stats" });
         }
         if (self.sandbox == null) {
+            if (port.test_gestures) |gestures| {
+                if (gestures.available(port.context)) {
+                    try names.append(arena, "swipe");
+                    if (canvas) try names.append(arena, "pinch");
+                }
+            }
             if (port.test_motion != null) {
                 if (port.window_action == null) try names.append(arena, "focus_window");
                 try names.appendSlice(arena, &.{ "move_cursor", "move_cursor_relative", "key_press", "type_text", "click_widget", "hover_widget", "scroll", "drag" });
@@ -539,6 +552,9 @@ pub const Client = struct {
                 try reasons.append(arena, "geometry: settled floating XDG windows only");
                 if (port.shell_action != null) try reasons.append(arena, "shell: no distinct launcher; launch_app URI parameters and temporary floating-app rule changes unsupported; wallpaper/accent persistence only; an overriding external accent is refused");
                 if (port.test_motion == null) try reasons.append(arena, "synthetic input unavailable outside private qualification");
+                if (self.sandbox == null) if (port.test_gestures) |gestures| {
+                    if (gestures.available(port.context)) try reasons.append(arena, "private fixture only: three-finger swipe in Canvas or Scrolling, scale-only pinch on empty supported Canvas, one connection per sequence");
+                };
                 if (port.test_dump != null) try reasons.append(arena, "dump_buffer: fixture metadata for the visible native taskbar, Start menu and power menu; no pixel bytes and no server-side titlebar");
                 return .{ .ok = .{ .describe_ipc = .{
                     .backend = runtime.backend,
@@ -608,6 +624,11 @@ pub const Client = struct {
                     }
                     const perform = port.window_action orelse return error.Unsupported;
                     return try perform(port.context, arena, action);
+                },
+                .pinch, .swipe => {
+                    const gestures = port.test_gestures orelse return error.Unsupported;
+                    if (self.sandbox != null) return error.PermissionDenied;
+                    return try gestures.dispatch(port.context, self.id, action);
                 },
                 .move_cursor, .move_cursor_relative, .key_press, .type_text, .click_widget, .hover_widget, .scroll, .drag => {
                     const move = port.test_motion orelse return error.Unsupported;
@@ -814,6 +835,7 @@ test "native read IPC desktop envelopes, access checks and queued lock" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     var server: Server = undefined;
+    server.port.test_gestures = null;
     server.port.test_dump = null;
     server.port.canvas_available = null;
     server.port.shell_action = null;
@@ -1209,6 +1231,7 @@ test "native read IPC window waits own envelopes, timeout, revoke and disconnect
     const loop = try wl.EventLoop.create();
     defer loop.destroy();
     var server: Server = undefined;
+    server.port.test_gestures = null;
     server.port.test_dump = null;
     server.port.canvas_available = null;
     server.port.shell_action = null;
@@ -1329,6 +1352,7 @@ test "native read IPC frame waits match a new presented ticket and exact output"
     const loop = try wl.EventLoop.create();
     defer loop.destroy();
     var server: Server = undefined;
+    server.port.test_gestures = null;
     server.port.test_dump = null;
     server.port.canvas_available = null;
     server.port.shell_action = null;
@@ -1447,6 +1471,16 @@ test "native read IPC motion is absent by default and authorization precedes dis
         fn lock(context: *anyopaque) bool {
             return (@as(*@This(), @ptrCast(@alignCast(context)))).locked;
         }
+        fn allowed(_: *anyopaque, _: socket.SandboxCaller) bool {
+            return true;
+        }
+        fn available(_: *anyopaque) bool {
+            return true;
+        }
+        fn gesture(_: *anyopaque, _: u64, _: protocol.Action) !protocol.Response {
+            return error.UnexpectedDispatch;
+        }
+        fn close(_: *anyopaque, _: u64) void {}
         fn pointerButton(context: *anyopaque, caller: u64, args: @FieldType(protocol.Action, "pointer_button")) !protocol.Response {
             const self: *@This() = @ptrCast(@alignCast(context));
             if (caller != 1 or args.button != 0x110) return error.InvalidButton;
@@ -1481,6 +1515,7 @@ test "native read IPC motion is absent by default and authorization precedes dis
     };
     var fixture: Fixture = .{};
     var server: Server = undefined;
+    server.port.test_gestures = null;
     server.port.test_dump = null;
     server.port.canvas_available = null;
     server.port.shell_action = null;
@@ -1504,10 +1539,18 @@ test "native read IPC motion is absent by default and authorization precedes dis
     try t.expectError(error.Unsupported, client.answer(t.allocator, null, click_request));
     const button_request: protocol.Request = .{ .action = .{ .pointer_button = .{ .button = 0x110, .pressed = true } } };
     try t.expectError(error.Unsupported, client.answer(t.allocator, null, button_request));
+    const gestures = [_]protocol.Request{
+        .{ .action = .{ .swipe = .{ .phase = .begin, .fingers = 3 } } },
+        .{ .action = .{ .pinch = .{ .phase = .begin } } },
+    };
+    for (gestures) |gesture| try t.expectError(error.Unsupported, client.answer(t.allocator, null, gesture));
+    server.port.allowed = Fixture.allowed;
+    server.port.test_gestures = .{ .available = Fixture.available, .dispatch = Fixture.gesture, .close = Fixture.close };
     server.port.test_button = Fixture.pointerButton;
     server.port.test_click = Fixture.click;
     server.port.test_motion = Fixture.motion;
     client.sandbox = .{};
+    for (gestures) |gesture| try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, gesture));
     try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, request));
     try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, focus));
     try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, click_request));
@@ -1563,6 +1606,7 @@ test "native read IPC private key authority uses caller identity and revokes bef
     };
     var fixture: Fixture = .{};
     var server: Server = undefined;
+    server.port.test_gestures = null;
     server.port.test_dump = null;
     server.port.canvas_available = null;
     server.port.shell_action = null;
@@ -1625,6 +1669,7 @@ test "native read IPC screenshot replies fence the captured epoch and layout" {
     const loop = try wl.EventLoop.create();
     defer loop.destroy();
     var server: Server = undefined;
+    server.port.test_gestures = null;
     server.port.test_dump = null;
     server.port.canvas_available = null;
     server.port.shell_action = null;
@@ -1719,6 +1764,7 @@ test "native read IPC semantic window actions authorize ordinary callers without
     };
     var fixture: Fixture = .{};
     var server: Server = undefined;
+    server.port.test_gestures = null;
     server.port.test_dump = null;
     server.port.canvas_available = null;
     server.port.shell_action = null;
@@ -1781,6 +1827,7 @@ test "native read IPC desktop service queries and mutations require the lock and
     };
     var fixture: Fixture = .{};
     var server: Server = undefined;
+    server.port.test_gestures = null;
     server.port.test_dump = null;
     server.port.canvas_available = null;
     server.port.context = &fixture;

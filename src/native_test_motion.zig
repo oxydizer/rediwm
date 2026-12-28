@@ -178,6 +178,7 @@ pub fn buttonClose(context: *anyopaque, caller: u64) void {
 }
 
 pub fn revokeInvalid(host: *Host) void {
+    if (@import("native_options").kms) @import("native_test_gesture.zig").revokeInvalid(host);
     if (fixture(host)) return;
     const scene: *Server = @ptrCast(@alignCast(host.server));
     if (scene.cancel_test_buttons) |cancel| cancel(scene.direct_input_owner, false);

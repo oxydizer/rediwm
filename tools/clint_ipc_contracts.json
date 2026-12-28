@@ -70,6 +70,8 @@
     "click_widget": "fixture_only",
     "hover_widget": "fixture_only",
     "scroll": "fixture_only",
+    "pinch": "fixture_only",
+    "swipe": "fixture_only",
     "drag": "fixture_only",
     "get_audio_state": "partial",
     "set_master_volume": "partial",

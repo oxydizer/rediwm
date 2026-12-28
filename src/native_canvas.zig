@@ -207,7 +207,7 @@ pub const Pinch = struct {
         return std.meta.eql(current(server), self.last);
     }
 
-    fn usable(self: Pinch, server: *Server) bool {
+    pub fn usable(self: Pinch, server: *Server) bool {
         check(server) catch return false;
         return self.matches(server) and std.mem.eql(u8, self.steps.items(), camera.desktop_steps.items());
     }

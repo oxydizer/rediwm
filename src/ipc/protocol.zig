@@ -195,6 +195,7 @@ pub const Action = union(enum) {
         dy: f64 = 0,
         rotation: f64 = 0,
         fingers: u32 = 2,
+        fingers_supplied: bool = false,
         canceled: bool = false,
     },
     swipe: struct {
@@ -202,6 +203,7 @@ pub const Action = union(enum) {
         dx: f64 = 0,
         dy: f64 = 0,
         fingers: u32 = 2,
+        fingers_supplied: bool = false,
         canceled: bool = false,
     },
     hold: struct {

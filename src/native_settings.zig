@@ -42,6 +42,7 @@ pub fn start(self: *Host) !void {
     // Publish the catalog on the existing worker, not on the main thread.
     // IPC launches and catalog waits must not need a prior Start click.
     if (self.app) |*app| app.worker.enqueue(.{ .kind = .catalog, .path = "" });
+    const test_input = @import("native_options").test_input and kms and @import("native_test_motion.zig").fixture(self);
     self.ipc = try Ipc.create(self.loop, self.env, self.socket, .{
         .context = self,
         .desktop_events = true,
@@ -51,15 +52,20 @@ pub fn start(self: *Host) !void {
             .frame_layout = if (@import("native_options").test_waits and self.preferences != null and self.preferences.?.ipc.automation) @import("native_ipc.zig").frameLayout else null,
             .output_exists = @import("native_ipc.zig").outputExists,
         },
-        .test_motion = if (@import("native_options").test_input and kms and @import("native_test_motion.zig").fixture(self)) @import("native_test_motion.zig").dispatch else null,
+        .test_gestures = if (test_input) .{
+            .available = @import("native_test_gesture.zig").available,
+            .dispatch = @import("native_test_gesture.zig").dispatch,
+            .close = @import("native_test_gesture.zig").close,
+        } else null,
+        .test_motion = if (test_input) @import("native_test_motion.zig").dispatch else null,
         .test_capture = if (@import("native_test_screenshot.zig").enabled(self)) @import("native_test_screenshot.zig").Manager.request else null,
         .test_capture_close = if (@import("native_test_screenshot.zig").enabled(self)) @import("native_test_screenshot.zig").Manager.close else null,
         .test_dump = if (@import("native_test_screenshot.zig").enabled(self)) @import("native_test_buffer.zig").dump else null,
-        .test_key = if (@import("native_options").test_input and kms and @import("native_test_motion.zig").fixture(self)) @import("native_test_motion.zig").key else null,
-        .test_key_close = if (@import("native_options").test_input and kms and @import("native_test_motion.zig").fixture(self)) @import("native_test_motion.zig").keyClose else null,
-        .test_click = if (@import("native_options").test_input and kms and @import("native_test_motion.zig").fixture(self)) @import("native_test_motion.zig").click else null,
-        .test_button = if (@import("native_options").test_input and kms and @import("native_test_motion.zig").fixture(self)) @import("native_test_motion.zig").button else null,
-        .test_button_close = if (@import("native_options").test_input and kms and @import("native_test_motion.zig").fixture(self)) @import("native_test_motion.zig").buttonClose else null,
+        .test_key = if (test_input) @import("native_test_motion.zig").key else null,
+        .test_key_close = if (test_input) @import("native_test_motion.zig").keyClose else null,
+        .test_click = if (test_input) @import("native_test_motion.zig").click else null,
+        .test_button = if (test_input) @import("native_test_motion.zig").button else null,
+        .test_button_close = if (test_input) @import("native_test_motion.zig").buttonClose else null,
         .locked = locked,
         .allowed = allowed,
         .query = @import("native_ipc.zig").query,

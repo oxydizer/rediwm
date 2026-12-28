@@ -208,6 +208,50 @@ caused by an authorized key event follows ordinary seat semantics. No polling
 or presentation scheduling changes. `key_press` and text entry remain separate
 future routes.
 
+### Private fixture navigation
+
+With `-Dnative-test-input=true`, the managed simulated KMS fixture accepts
+`swipe` and `pinch` over IPC v1. Automation must be enabled at startup and
+remain enabled. The seat must be active and unlocked. Even a sandbox with
+an IPC grant cannot use these commands. The fixture uses native navigation
+directly. It sends no gesture events to clients and does not implement
+`hold` or momentum.
+
+Use one socket for `begin`, any `update` requests and `end`. Only one gesture
+can run on the seat. Supply `fingers` at begin (the Classic default is two).
+Later phases can omit it or repeat the original count. Only end accepts
+`"cancelled": true`.
+
+* `swipe` requires three fingers. In Canvas it pans at the configured
+  speed, including over ordinary windows. In Scrolling it moves the strip
+  on the starting output along its configured axis. Supply a nonzero
+  movement on update only, with each of `dx` and `dy` within ±4096. The
+  native viewport can clamp movement at its limits.
+* `pinch` requires at least two fingers and empty space on a supported
+  single-output Canvas. Update with a positive, finite `scale` relative
+  to begin. The pointer anchors continuous zoom. End snaps to a configured
+  step. Rotation and translation are unsupported. Both gestures respect
+  native input preferences, grabs and panel ownership.
+
+Cancellation or owner disconnect restores the starting view while the
+lease is valid. A real input event takes precedence. Lock, seat reset,
+output or layout changes, workspace switches, reloads and semantic camera
+commands retire stale navigation. An old end cannot undo a newer view.
+`get_input_state.has_active_sequence` includes native navigation.
+
+An absent route returns `Unsupported`, as do nonzero pinch translation or
+rotation. A locked session returns `SessionLocked` and a sandboxed caller
+on an enabled route gets `PermissionDenied`. Conflicting input or a foreign
+owner returns `Busy`. A missing sequence returns `NoActiveGesture`.
+Invalid phase data or finger counts return `InvalidRequest`, and excessive
+swipe deltas return `InvalidCoordinates`. A refused native begin or expired
+seat authority returns `Unavailable`.
+
+Run `REDIWM_TEST_BACKEND=clint REDIWM_TEST_RENDERER=pixman python3 tests/native_scene/ipc_gestures.py`
+with the private binary in `zig-out/bin` or set `REDIWM_TEST_CLINT_BINARY`.
+The test checks camera values, real XDG window positions on two strips,
+peer isolation, input conflicts, lock, disconnect, reload and hotplug.
+
 ### Private fixture screenshot (first tranche)
 `-Dnative-test-capture=true` and the private wait option are both required,
 with the same managed simulated KMS seat, active automation and unsandboxed

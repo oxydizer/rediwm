@@ -43,7 +43,7 @@ fn lastError() c_int {
 // KEY_CNT of the kernel.
 const key_count = 0x300;
 
-const Input = struct {
+pub const Input = struct {
     seat: *Seat,
     session: ?*c.struct_libseat,
     context: ?*c.struct_libinput = null,
@@ -61,6 +61,7 @@ const Input = struct {
     pointers: i32 = 0,
     touches: i32 = 0,
     navigation: ?Navigation = null,
+    test_gesture: ?@import("native_test_gesture.zig").Lease = null,
     navigation_device: ?*c.struct_libinput_device = null,
     // Every keyboard, and the keys down on it whoever consumed them.
     held: HeldKeys = .{},
@@ -377,7 +378,7 @@ const Input = struct {
         const state = self.state orelse return error.Unavailable;
         if (server.failed != 0 or server.capture_suspended or server.locker != null or server.publish == null or
             server.head_count == 0 or !seat.active or self.keyboards == 0) return error.Unavailable;
-        if (self.held.any() or self.test_dispatching or (self.test_button != null and self.test_button.?.owner != caller)) return error.Busy;
+        if (self.navigation != null or self.held.any() or self.test_dispatching or (self.test_button != null and self.test_button.?.owner != caller)) return error.Busy;
         try self.test_keys.transition(caller, code, pressed);
         server.cancel_test_keys = testSeatCancel;
         const time: u32 = @truncate(@import("platform").clock.monotonicNs() / std.time.ns_per_ms);
@@ -513,9 +514,24 @@ const Input = struct {
         } else handlers.motion.?(target, null, time, id, x, y);
     }
 
-    fn endNavigation(self: *Input, reason: NavigationEnd) void {
+    // Publish only a fully admitted gesture. An early return inside an
+    // assignment to the optional union can leave its tag set on rejection.
+    pub fn beginNavigation(self: *Input, pinch: bool) bool {
+        if (self.navigation != null) return false;
+        if (pinch) {
+            const state = navigation.Pinch.begin(self.seat) orelse return false;
+            self.navigation = .{ .pinch = state };
+        } else {
+            const state = navigation.Swipe.begin(self.seat) orelse return false;
+            self.navigation = .{ .swipe = state };
+        }
+        return true;
+    }
+
+    pub fn endNavigation(self: *Input, reason: NavigationEnd) void {
         const active = self.navigation orelse return;
         self.navigation = null;
+        self.test_gesture = null;
         self.navigation_device = null;
         switch (active) {
             .swipe => |swipe| if (reason == .cancel) swipe.cancel(self.seat),
@@ -538,11 +554,7 @@ const Input = struct {
             if (self.physical.getPtr(source)) |physical| {
                 if (pointer_devices.strictEnabled(&self.pointer_settings, source) and self.typing(physical.seat, c.libinput_event_gesture_get_time_usec(event))) return;
             }
-            self.navigation = if (pinch)
-                .{ .pinch = navigation.Pinch.begin(self.seat) orelse return }
-            else
-                .{ .swipe = navigation.Swipe.begin(self.seat) orelse return };
-            self.navigation_device = source;
+            if (self.beginNavigation(pinch)) self.navigation_device = source;
             return;
         }
         if (self.navigation_device != source) return;
@@ -563,7 +575,8 @@ const Input = struct {
     }
 
     fn handle(self: *Input, event: ?*c.struct_libinput_event) bool {
-        // A real device event takes precedence over a private button hold.
+        // A real device event takes precedence over private input leases.
+        if (self.test_gesture != null) self.endNavigation(.cancel);
         if (self.test_button != null) cancelTestButton(self, null, false);
         const kind = c.libinput_event_get_type(event);
         switch (kind) {
@@ -721,6 +734,7 @@ fn listDevices(context: ?*anyopaque, out: [*c]c.struct_desktop_input_device, cap
 // delta is fabricated. The IPC host is the private-fixture authority.
 export fn direct_input_test_warp(handle: ?*c.struct_direct_input, caller: u64, requested_x: f64, requested_y: f64) c_int {
     const input: *Input = @ptrCast(@alignCast(handle orelse return -1));
+    if (input.navigation != null) return -3;
     if (input.test_button) |lease| if (lease.owner != caller) return -3;
     const seat = input.seat;
     const server: *Server = seat.server;
@@ -794,7 +808,7 @@ fn holdButton(input: *Input, caller: u64, code: u32, pressed: bool) !void {
     const server: *Server = seat.server;
     if (server.failed != 0 or server.capture_suspended or server.locker != null or server.publish == null or
         server.head_count == 0 or !seat.active or !seat.inside or input.pointers == 0) return error.Unavailable;
-    if (input.held.any() or input.test_dispatching or input.test_button_dispatching or
+    if (input.navigation != null or input.held.any() or input.test_dispatching or input.test_button_dispatching or
         (input.test_keys.owner != null and input.test_keys.owner != caller) or c.touch_active(&seat.touch)) return error.Busy;
     if (pressed) {
         if (input.test_button) |lease| return if (lease.owner == caller and lease.code == code) error.ButtonAlreadyHeld else error.Busy;
@@ -865,7 +879,7 @@ export fn direct_input_test_click(handle: ?*c.struct_direct_input, caller: u64, 
     if (code < 0x110 or code > 0x117) return -2;
     if (server.failed != 0 or server.capture_suspended or server.locker != null or server.publish == null or
         server.head_count == 0 or !seat.active or !seat.inside or input.pointers == 0) return -1;
-    if (input.held.any() or input.test_dispatching or input.test_button != null or seat.buttons != 0 or seat.grab.target != null or
+    if (input.navigation != null or input.held.any() or input.test_dispatching or input.test_button != null or seat.buttons != 0 or seat.grab.target != null or
         (input.test_keys.owner != null and input.test_keys.owner != caller) or c.touch_active(&seat.touch)) return -3;
     const time: u32 = @truncate(@import("platform").clock.monotonicNs() / std.time.ns_per_ms);
     input.test_dispatching = true;
@@ -1108,7 +1122,7 @@ pub fn inspectInput(handle: *anyopaque, arena: std.mem.Allocator) !@import("ipc/
         .cursor_source = if (seat.cursor.hidden) "hidden" else if (seat.cursor.image != null) "client" else "default",
         .cursor_name = null,
         .grabbed_window_id = if (seat.grab.target != null and seat.grab.target.*.map_id != 0) seat.grab.target.*.map_id else null,
-        .has_active_sequence = seat.buttons != 0 or input.test_keys.owner != null or input.held.any() or c.touch_active(&seat.touch),
+        .has_active_sequence = input.navigation != null or seat.buttons != 0 or input.test_keys.owner != null or input.held.any() or c.touch_active(&seat.touch),
     };
 }
 
@@ -1131,7 +1145,7 @@ pub fn inspectType(handle: *anyopaque, caller: u64, text: []const u8, key_name: 
     const input: *Input = @ptrCast(@alignCast(handle));
     if (text.len == 0 or text.len > 256) return error.InvalidKey;
     const state = input.state orelse return error.Unavailable;
-    if (input.held.any() or input.test_keys.owner != null or input.test_button != null or input.seat.buttons != 0 or c.touch_active(&input.seat.touch)) return error.Busy;
+    if (input.navigation != null or input.held.any() or input.test_keys.owner != null or input.test_button != null or input.seat.buttons != 0 or c.touch_active(&input.seat.touch)) return error.Busy;
     if (c.xkb_state_serialize_mods(state, c.XKB_STATE_MODS_EFFECTIVE) != 0) return error.Busy;
     const keymap = c.xkb_state_get_keymap(state);
     const shifted = c.xkb_state_new(keymap) orelse return error.Unavailable;
@@ -1177,7 +1191,7 @@ pub fn inspectScroll(handle: *anyopaque, dx: f64, dy: f64) !void {
     const seat = input.seat;
     const server: *Server = seat.server;
     if (server.failed != 0 or server.capture_suspended or server.locker != null or server.publish == null or server.head_count == 0 or !seat.active or !seat.inside or input.pointers == 0) return error.Unavailable;
-    if (input.held.any() or input.test_keys.owner != null or input.test_button != null or seat.buttons != 0 or c.touch_active(&seat.touch)) return error.Busy;
+    if (input.navigation != null or input.held.any() or input.test_keys.owner != null or input.test_button != null or seat.buttons != 0 or c.touch_active(&seat.touch)) return error.Busy;
     if (seat.hover == null) {
         const host: *const c.struct_desktop_host = server.desktop_input orelse return error.Unavailable;
         if (!seat.panel_hover or host.menu_open == null or !host.menu_open.?(host.context)) return error.Unavailable;
