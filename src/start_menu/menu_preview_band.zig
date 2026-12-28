@@ -9,9 +9,9 @@ const Widget = ui.layout.Widget;
 const windows_view = @import("menu_view_windows.zig");
 const Slot = ui.window_chrome.Slot;
 
-const model = @import("preview_band_model.zig");
+const model = @import("preview_band_shared.zig");
 pub const width = model.width;
-pub const Target = struct { id: u64, slot: Slot };
+pub const Target = model.Target;
 const Hit = struct { target: Target, available: bool };
 
 fn eligible(window: *Toplevel) bool {
@@ -93,9 +93,8 @@ pub fn paint(owner: ?*anyopaque, row: *const Widget, renderer: *ui.paint.Rendere
     const window = menu.server.findToplevelById(id) orelse return;
     if (!eligible(window)) return;
 
-    const radius = if (row.kind.row.background) |style| style.radius else 0;
     const hovered = if (menu.preview_band_hover) |target| if (target.id == id) target.slot else null else null;
-    model.paint(renderer, row.computed_x, row.computed_y, row.computed_width, row.computed_height, radius, hovered);
+    model.paint(row, renderer, hovered);
 }
 
 test "Start preview band keeps all eight shared zones and excludes its center" {
