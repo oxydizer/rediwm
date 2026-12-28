@@ -229,6 +229,17 @@ static void command(char *line) {
   else if(!strcmp(line,"layout-us")) zwp_virtual_keyboard_v1_modifiers(virtual_keyboard,0,0,0,0);
   else if(!strcmp(line,"enable")) enable_input();
   else if(!strcmp(line,"sticky")) keep_enabled=1;
+  else if(!strcmp(line,"sensitive-password") || !strcmp(line,"sensitive-hidden") ||
+          !strcmp(line,"sensitive-data") || !strcmp(line,"sensitive-pin")) {
+    // Fixture text only: exercise each real sensitive-field metadata flag.
+    uint32_t hint = !strcmp(line,"sensitive-hidden") ? ZWP_TEXT_INPUT_V3_CONTENT_HINT_HIDDEN_TEXT :
+        !strcmp(line,"sensitive-data") ? ZWP_TEXT_INPUT_V3_CONTENT_HINT_SENSITIVE_DATA : 0;
+    uint32_t purpose = !strcmp(line,"sensitive-password") ? ZWP_TEXT_INPUT_V3_CONTENT_PURPOSE_PASSWORD :
+        !strcmp(line,"sensitive-pin") ? ZWP_TEXT_INPUT_V3_CONTENT_PURPOSE_PIN : ZWP_TEXT_INPUT_V3_CONTENT_PURPOSE_NORMAL;
+    zwp_text_input_v3_set_surrounding_text(text_input,"fixture-private-value",21,21);
+    zwp_text_input_v3_set_content_type(text_input,hint,purpose);
+    zwp_text_input_v3_commit(text_input);
+  }
   else if(!strcmp(line,"create-second")) {
     if(!text_input2) {
       text_input2=zwp_text_input_manager_v3_get_text_input(text_manager,seat);

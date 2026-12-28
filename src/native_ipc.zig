@@ -21,6 +21,10 @@ pub fn query(context: *anyopaque, a: A, request: p.Request) !p.Response {
     if (request == .match_window_rules) return @import("ipc/window_rule_snapshot.zig").match(inspect.windowRuleList(host), request.match_window_rules, a);
     if (request == .get_window_rules) return inspect.windowRules(host, self.scene, a, request.get_window_rules.id);
     if (request == .get_capture_state) return .{ .ok = .{ .capture_state = try inspect.captureState(host, self.scene, a) } };
+    if (request == .get_text_input) {
+        const seat: *c.struct_seat = self.scene.seat orelse return error.Unavailable;
+        return .{ .ok = .{ .text_input = try @import("native_text.zig").inspect(seat, a, p.TextInputResult, host.shell_ime.panelName(seat.text.shell_token)) } };
+    }
     if (request == .get_input_state) {
         if (!@import("native_options").kms) return error.Unsupported;
         const owner = self.scene.direct_input_owner orelse return error.Unavailable;

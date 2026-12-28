@@ -404,7 +404,7 @@ pub const Client = struct {
     fn capabilities(self: *Client, arena: std.mem.Allocator) !protocol.Response {
         const port = &self.server.port;
         var names: std.ArrayList([]const u8) = .empty;
-        try names.appendSlice(arena, &.{ "version", "capabilities", "describe_ipc", "get_runtime_info", "get_camera", "get_keyboard_layouts", "get_input_sources", "windows", "focused_window", "outputs", "workspaces", "get_state", "get_shell_state", "hit_test", "get_scene_tree", "get_layer_surfaces", "get_input_state", "get_widget_tree", "list_panels", "get_window_debug", "get_window_rules", "match_window_rules", "get_capture_state", "get_settings_state", "settings_action", "spawn" });
+        try names.appendSlice(arena, &.{ "version", "capabilities", "describe_ipc", "get_runtime_info", "get_camera", "get_keyboard_layouts", "get_input_sources", "windows", "focused_window", "outputs", "workspaces", "get_state", "get_shell_state", "hit_test", "get_scene_tree", "get_layer_surfaces", "get_input_state", "get_text_input", "get_widget_tree", "list_panels", "get_window_debug", "get_window_rules", "match_window_rules", "get_capture_state", "get_settings_state", "settings_action", "spawn" });
         if (port.desktop_events) try names.append(arena, "event_stream");
         if (port.shell_action != null) try names.appendSlice(arena, &.{ "reload_config", "get_config_status", "open_start_menu", "open_control_center", "open_power_menu", "open_appearance", "close_panel", "launch_app", "set_floating_apps", "theme.apply", "set_wallpaper", "set_accent_color", "set_touch_mapping" });
         if (port.service_query != null)
@@ -526,7 +526,7 @@ pub const Client = struct {
                     .unavailable_reasons = try reasons.toOwnedSlice(arena),
                 } } };
             },
-            .version, .windows, .focused_window, .outputs, .workspaces, .get_state, .get_shell_state, .hit_test, .get_scene_tree, .get_layer_surfaces, .get_input_state, .get_widget_tree, .list_panels, .get_window_debug, .get_window_rules, .match_window_rules, .get_capture_state, .get_runtime_info, .get_keyboard_layouts, .get_input_sources => {
+            .version, .windows, .focused_window, .outputs, .workspaces, .get_state, .get_shell_state, .hit_test, .get_scene_tree, .get_layer_surfaces, .get_input_state, .get_text_input, .get_widget_tree, .list_panels, .get_window_debug, .get_window_rules, .match_window_rules, .get_capture_state, .get_runtime_info, .get_keyboard_layouts, .get_input_sources => {
                 if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) return error.PermissionDenied;
                 const response = try port.query(port.context, arena, request);
                 self.snapshot = true;
@@ -750,6 +750,7 @@ const TestView = struct {
     const sample: protocol.WindowData = .{ .id = 42, .app_id = "sample.app", .title = "Sample", .is_focused = true, .is_minimized = false, .is_maximized = false, .x = -10, .y = 0, .width = 20, .height = 15 };
 
     fn query(_: *anyopaque, arena: std.mem.Allocator, request: protocol.Request) anyerror!protocol.Response {
+        if (request == .get_text_input) return .{ .ok = .{ .text_input = .{} } };
         if (request == .get_state) return .{ .ok = .{ .state = .{
             .seq = 1,
             .session_id = "fixture",
@@ -814,12 +815,16 @@ test "native read IPC desktop envelopes, access checks and queued lock" {
     client.sandbox = .{};
     try client.handle(arena.allocator(), request);
     try std.testing.expectEqualStrings("{\"id\":3,\"Err\":\"PermissionDenied\"}\n", client.output.items);
+    try std.testing.expectError(error.PermissionDenied, client.answer(arena.allocator(), null, .get_text_input));
     client.sandbox = null;
     try client.handle(arena.allocator(), request);
     try std.testing.expect(std.mem.indexOf(u8, client.output.items, "sample.app") != null);
+    try client.handle(arena.allocator(), "{\"version\":1,\"command\":\"get_text_input\"}");
+    try std.testing.expect(std.mem.indexOf(u8, client.output.items, "TextInput") != null and client.snapshot);
     locked = true;
     try std.testing.expectError(error.Closed, client.flush());
     try std.testing.expectError(error.SessionLocked, client.answer(arena.allocator(), null, .focused_window));
+    try std.testing.expectError(error.SessionLocked, client.answer(arena.allocator(), null, .get_text_input));
     var peers = [_]*Client{&client};
     server.clients = .empty;
     server.clients.items = &peers;

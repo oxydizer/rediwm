@@ -797,3 +797,35 @@ verify the same pixel assertions through the presented GPU target. Preserve
 the known-good boot/session and stop on mode-set or ownership failure.
 No physical display modes, DRM-master acquisition or input-device changes
 were attempted in this tranche.
+
+### Direct native text-input observation
+
+`get_text_input` reads the native text-input-v3/input-method-v2 relay's
+real committed metadata, selected focused input, IME connection/activation,
+keyboard grab and registered candidate popup geometry. Focused window IDs and
+cursor rectangle reflect actual live objects; the shell endpoint name is
+only reported when its real composition token is active, without invoking
+the mutating field-selection path. No text contents or pending composition
+are serialized. Sensitive fields also redact the surrounding byte count,
+and a previous field is never substituted for a newly focused one.
+Availability is partial: the nested relay only proxies the parent protocol
+and cannot know the actual upstream input method, so that backend refuses
+the query rather than fabricating a connected/active status. Queued
+metadata replies retain the standard lock and IPC sandbox authority checks.
+
+The private direct KMS fixture uses actual Wayland text and method clients
+to prove committed caret and surrounding-length metadata, active method and
+keyboard-grab state, rendered candidate geometry, independent password,
+hidden-text, sensitive-data and PIN suppression, explicit disable/reenable,
+start-menu composition token, focus change, and method disconnect. It never touches the
+login session's IME or input devices.
+
+### Idle policy dependency
+
+At checkpoint be956d7a, Clint implements per-client idle-notify and visible
+Wayland idle-inhibition lifetimes, not a global blank/suspend idle policy.
+The separate open #885 (D-Bus keep-awake), #887 (idle display-off, dependent
+on #885), and #889 (lid observation, dependent on #887) implement that
+underlying work. Global `get_idle_state`, `set_idle_config`, and
+`advance_idle_time` remain unsupported at this checkpoint rather than
+publishing fake policy deadlines or simulated production power effects.
