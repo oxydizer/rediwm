@@ -100,13 +100,28 @@ fn covered(surface: *Surface) bool {
     return false;
 }
 
+const AppPolicy = struct {
+    surface: *const Surface,
+
+    // Clint's host currently supplies patterns only.
+    pub fn saved(_: AppPolicy) ?bool {
+        return null;
+    }
+
+    pub fn matches(self: AppPolicy) bool {
+        const surface = self.surface;
+        const host = surface.server.*.desktop_input;
+        if (host != null and surface.app_id != null) if (host.*.float_app) |rule| return rule(host.*.context, surface.app_id);
+        return false;
+    }
+};
+
 fn floating(surface: *const Surface) bool {
-    if (surface.automatic_override) return surface.automatic_floating;
-    if (surface.window_rules & c.DESKTOP_RULE_FLOAT != 0) return true;
-    if (surface.window_rules & c.DESKTOP_RULE_TILE != 0) return false;
-    const host = surface.server.*.desktop_input;
-    if (host != null and surface.app_id != null) if (host.*.float_app) |rule| return rule(host.*.context, surface.app_id);
-    return false;
+    const facts: layout.Floating = .{
+        .override = if (surface.automatic_override) surface.automatic_floating else null,
+        .rule = if (surface.window_rules & c.DESKTOP_RULE_FLOAT != 0) true else if (surface.window_rules & c.DESKTOP_RULE_TILE != 0) false else null,
+    };
+    return facts.decide(AppPolicy{ .surface = surface });
 }
 
 fn eligible(surface: *const Surface) bool {

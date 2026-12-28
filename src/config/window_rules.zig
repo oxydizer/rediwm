@@ -252,7 +252,7 @@ pub fn matchGlob(pattern: []const u8, text: []const u8) bool {
     return at_pattern == pattern.len and at_text == text.len;
 }
 
-fn matchAnyPattern(patterns: []const []const u8, target: []const u8) bool {
+pub fn matchAnyPattern(patterns: []const []const u8, target: []const u8) bool {
     for (patterns) |pat| {
         if (matchGlob(pat, target)) return true;
     }

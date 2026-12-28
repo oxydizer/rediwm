@@ -536,11 +536,7 @@ pub const Host = struct {
         const self = from(context);
         const prefs = if (self.preferences) |*value| value else return false;
         if (app_id == null) return false;
-        const id = std.mem.span(app_id);
-        for (prefs.compositor.floating_apps) |pattern| {
-            if (config.window_rules.matchGlob(pattern, id)) return true;
-        }
-        return false;
+        return config.window_rules.matchAnyPattern(prefs.compositor.floating_apps, std.mem.span(app_id));
     }
 
     fn windowRules(context: ?*anyopaque, app_id: [*c]const u8, title: [*c]const u8, dialog: bool) callconv(.c) u32 {

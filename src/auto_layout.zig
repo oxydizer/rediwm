@@ -1,5 +1,6 @@
 //! Compatibility import for compositor hosts; model code lives in desktop_model.
 const model = @import("desktop_model").auto_layout;
+pub const Floating = @import("desktop_model").Floating;
 pub const Box = model.Box;
 pub const Key = model.Key;
 pub const Cover = model.Cover;
