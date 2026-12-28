@@ -74,6 +74,7 @@ pub const Caller = struct {
     }
 };
 
+inspection: ?*@import("../native_client_inspection.zig") = null,
 port: Port,
 loop: *wl.EventLoop,
 fd: std.posix.fd_t,
@@ -120,6 +121,7 @@ pub fn destroy(self: *Server) void {
     self.note = null;
     self.source.remove();
     while (self.clients.items.len > 0) self.clients.items[0].destroy();
+    if (self.inspection) |manager| manager.destroy();
     self.clients.deinit(a);
     socket.closeFd(self.fd);
     socket.unlinkFile(self.path);
@@ -140,6 +142,7 @@ fn removeStale(path: []const u8) void {
 
 /// Something Settings shows changed, or the session locked or unlocked.
 pub fn changed(self: *Server) void {
+    if (self.inspection) |manager| manager.changed();
     // Even a complete lock/unlock between writable notifications revokes
     // the remainder of a queued snapshot. Never splice a truncated JSON line.
     if (self.port.locked(self.port.context)) {
@@ -181,6 +184,20 @@ pub fn reply(self: *Server, caller: Caller, result: anyerror!void) void {
     client.interest();
 }
 
+/// The inspection manager has rechecked the mapping and authority. Fence
+/// queued bytes through the same epoch and layout checks as private pixels.
+pub fn replyInspection(self: *Server, caller: Caller, epoch: u64, layout: u64, response: protocol.Response) void {
+    const client = self.find(caller.client) orelse return;
+    if (client.closing or client.sandbox != null) return;
+    if (client.revoked or !client.validReply()) return client.destroy();
+    if (response == .ok) {
+        client.snapshot = true;
+        client.wait_epoch = epoch;
+        client.wait_layout = layout;
+    }
+    client.queueReply(caller.request, response);
+}
+
 /// Deliver the presented image only while the original private peer,
 /// capture epoch and layout remain valid. A slow reader is bounded by the
 /// existing output limit; an explicit destination avoids a large inline PNG.
@@ -217,9 +234,7 @@ pub fn replyCapture(self: *Server, caller: Caller, epoch: u64, layout: u64, answ
             client.wait_layout = layout;
         }
     }
-    protocol.stringifyResponseWithId(caller.request, response, client.writer()) catch return client.destroy();
-    if (client.output.items.len > max_backlog) return client.destroy();
-    client.interest();
+    client.queueReply(caller.request, response);
 }
 
 pub fn find(self: *Server, id: u64) ?*Client {
@@ -299,6 +314,7 @@ pub const Client = struct {
     }
 
     fn closePrivateActions(self: *Client) void {
+        if (self.server.inspection) |manager| manager.cancel(self.id);
         if (self.server.port.test_gestures) |gestures| gestures.close(self.server.port.context, self.id);
         if (self.server.port.test_capture_close) |close| close(self.server.port.context, self.id);
         if (self.server.port.test_button_close) |close| close(self.server.port.context, self.id);
@@ -337,6 +353,10 @@ pub const Client = struct {
             if (sample == .ok) self.snapshot = true;
             break :blk sample;
         };
+        self.queueReply(id, response);
+    }
+
+    fn queueReply(self: *Client, id: ?protocol.RequestId, response: protocol.Response) void {
         protocol.stringifyResponseWithId(id, response, self.writer()) catch return self.destroy();
         if (self.output.items.len > max_backlog) return self.destroy();
         self.interest();
@@ -454,6 +474,7 @@ pub const Client = struct {
                 if (port.window_action == null) try names.append(arena, "focus_window");
                 try names.appendSlice(arena, &.{ "move_cursor", "move_cursor_relative", "key_press", "type_text", "click_widget", "hover_widget", "scroll", "drag" });
             }
+            if (self.server.inspection) |manager| if (manager.available()) try names.append(arena, "get_client_tree");
             if (port.test_key != null) try names.append(arena, "key");
             if (port.test_button != null) try names.append(arena, "pointer_button");
             if (port.test_click != null) try names.append(arena, "click");
@@ -570,6 +591,11 @@ pub const Client = struct {
                 const response = try port.query(port.context, arena, request);
                 self.snapshot = true;
                 return response;
+            },
+            .get_client_tree => |args| {
+                if (self.sandbox != null) return error.PermissionDenied;
+                const manager = self.server.inspection orelse return error.Unsupported;
+                return manager.submit(.{ .client = self.id, .request = id }, args);
             },
             .get_processes => {
                 if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) return error.PermissionDenied;
@@ -835,6 +861,7 @@ test "native read IPC desktop envelopes, access checks and queued lock" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     var server: Server = undefined;
+    server.inspection = null;
     server.port.test_gestures = null;
     server.port.test_dump = null;
     server.port.canvas_available = null;
@@ -868,7 +895,10 @@ test "native read IPC desktop envelopes, access checks and queued lock" {
     try std.testing.expectEqualStrings("{\"id\":\"a\",\"Ok\":{\"Outputs\":[]}}\n", client.output.items);
     client.output.clearRetainingCapacity();
     try std.testing.expectError(error.Unsupported, client.answer(arena.allocator(), null, .event_stream));
+    const tree: protocol.Request = .{ .get_client_tree = .{ .id = 42 } };
+    try std.testing.expectError(error.Unsupported, client.answer(arena.allocator(), null, tree));
     client.sandbox = .{};
+    try std.testing.expectError(error.PermissionDenied, client.answer(arena.allocator(), null, tree));
     try client.handle(arena.allocator(), request);
     try std.testing.expectEqualStrings("{\"id\":3,\"Err\":\"PermissionDenied\"}\n", client.output.items);
     try std.testing.expectError(error.PermissionDenied, client.answer(arena.allocator(), null, .get_text_input));
@@ -879,6 +909,7 @@ test "native read IPC desktop envelopes, access checks and queued lock" {
     try std.testing.expect(std.mem.indexOf(u8, client.output.items, "TextInput") != null and client.snapshot);
     locked = true;
     try std.testing.expectError(error.Closed, client.flush());
+    try std.testing.expectError(error.SessionLocked, client.answer(arena.allocator(), null, tree));
     try std.testing.expectError(error.SessionLocked, client.answer(arena.allocator(), null, .focused_window));
     try std.testing.expectError(error.SessionLocked, client.answer(arena.allocator(), null, .get_text_input));
     var peers = [_]*Client{&client};
@@ -955,6 +986,7 @@ pub const Observer = struct {
 };
 
 pub fn windowsChanged(self: *Server) void {
+    if (self.inspection) |manager| manager.changed();
     self.queueWindowEvents();
     self.observationsChanged();
 }
@@ -1231,6 +1263,7 @@ test "native read IPC window waits own envelopes, timeout, revoke and disconnect
     const loop = try wl.EventLoop.create();
     defer loop.destroy();
     var server: Server = undefined;
+    server.inspection = null;
     server.port.test_gestures = null;
     server.port.test_dump = null;
     server.port.canvas_available = null;
@@ -1352,6 +1385,7 @@ test "native read IPC frame waits match a new presented ticket and exact output"
     const loop = try wl.EventLoop.create();
     defer loop.destroy();
     var server: Server = undefined;
+    server.inspection = null;
     server.port.test_gestures = null;
     server.port.test_dump = null;
     server.port.canvas_available = null;
@@ -1515,6 +1549,7 @@ test "native read IPC motion is absent by default and authorization precedes dis
     };
     var fixture: Fixture = .{};
     var server: Server = undefined;
+    server.inspection = null;
     server.port.test_gestures = null;
     server.port.test_dump = null;
     server.port.canvas_available = null;
@@ -1606,6 +1641,7 @@ test "native read IPC private key authority uses caller identity and revokes bef
     };
     var fixture: Fixture = .{};
     var server: Server = undefined;
+    server.inspection = null;
     server.port.test_gestures = null;
     server.port.test_dump = null;
     server.port.canvas_available = null;
@@ -1669,6 +1705,7 @@ test "native read IPC screenshot replies fence the captured epoch and layout" {
     const loop = try wl.EventLoop.create();
     defer loop.destroy();
     var server: Server = undefined;
+    server.inspection = null;
     server.port.test_gestures = null;
     server.port.test_dump = null;
     server.port.canvas_available = null;
@@ -1764,6 +1801,7 @@ test "native read IPC semantic window actions authorize ordinary callers without
     };
     var fixture: Fixture = .{};
     var server: Server = undefined;
+    server.inspection = null;
     server.port.test_gestures = null;
     server.port.test_dump = null;
     server.port.canvas_available = null;
@@ -1827,6 +1865,7 @@ test "native read IPC desktop service queries and mutations require the lock and
     };
     var fixture: Fixture = .{};
     var server: Server = undefined;
+    server.inspection = null;
     server.port.test_gestures = null;
     server.port.test_dump = null;
     server.port.canvas_available = null;

@@ -242,11 +242,16 @@ pub fn windowRuleList(host: *Host) []const @import("config").window_rules.Window
     return if (host.preferences) |*prefs| prefs.window_rules else &.{};
 }
 
-pub fn windowRules(host: *Host, scene: *Server, a: A, id: u64) !p.Response {
+pub fn mappedWindow(scene: *Server, id: u64) ?*c.struct_surface {
     var surfaces = @import("native_resource.zig").Surfaces.init(&scene.surfaces);
-    const s = while (surfaces.next()) |surface| {
-        if (surface.map_id == id and @import("native_seat_windows.zig").presentAny(surface)) break surface;
-    } else return .{ .err = try std.fmt.allocPrint(a, "UnknownWindow: {d}", .{id}) };
+    while (surfaces.next()) |surface| {
+        if (surface.map_id == id and @import("native_seat_windows.zig").presentAny(surface)) return surface;
+    }
+    return null;
+}
+
+pub fn windowRules(host: *Host, scene: *Server, a: A, id: u64) !p.Response {
+    const s = mappedWindow(scene, id) orelse return .{ .err = try std.fmt.allocPrint(a, "UnknownWindow: {d}", .{id}) };
     // The native resolver is currently XDG-only. Do not pretend Xwayland
     // matches were applied or open-only properties were honored.
     if (s.top == null or s.xwayland) return error.Unsupported;

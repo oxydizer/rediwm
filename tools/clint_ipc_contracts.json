@@ -64,6 +64,7 @@
     "get_scene_tree": "partial",
     "get_layer_surfaces": "partial",
     "get_widget_tree": "partial",
+    "get_client_tree": "fixture_only",
     "list_panels": "partial",
     "key_press": "fixture_only",
     "type_text": "fixture_only",

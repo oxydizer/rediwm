@@ -416,13 +416,50 @@ points, performs a bounded immediate press/motion/release under the existing
 private button lease, and cancels on invalidation. It is not Classic's timed,
 multi-step asynchronous drag.
 
-These are partial contracts, not desktop parity. Client semantic snapshots,
-arbitrary panel controls, crop/window/cursor
+Arbitrary panel controls, crop/window/cursor
 screenshot variants and production synthetic input remain
 unsupported. `sample_pixels` and `dump_buffer` are private-fixture routes
 described below, not production commands. The device-free socket proof is
 `REDIWM_TEST_BACKEND=clint REDIWM_TEST_RENDERER=pixman python tests/native_scene/ipc_inspection_parity.py`
 against the actual native desktop binary built with private test options.
+
+### Client UI inspection in the simulated fixture
+
+`get_client_tree` asks the application for a fresh read-only snapshot.
+Clint creates the `rediwm_client_inspection_v1` global only at startup with
+the private capture and wait options, a managed simulated KMS seat,
+no verified login and `[ipc] automation = true`. Ordinary builds and
+automation-disabled starts omit both the global and the IPC capability.
+Only unsandboxed IPC peers can query it. Turning automation off at runtime
+revokes pending queries and hides the capability. Existing Wayland objects
+can remain bound but receive no new requests while disabled.
+
+Pass a live `window_id` (or `id`). The exact XDG toplevel surface must
+own an inspection object. An absent map returns `UnknownWindow` and a
+mapped window without a publisher returns `ClientInspectionUnavailable`.
+Only the requested object and serial can answer. The shared snapshot parser
+checks the assembled JSON before IPC serialization. Coordinates are logical
+pixels local to the client. The default range describes visible entries.
+Use `entry_offset` and `entry_count` for a page of up to 256 entries.
+
+Each peer can hold eight requests, each window four. One deadline per
+request defaults to 2,000 ms (`timeout_ms` accepts 1 through 10,000).
+Chunks are limited to 3,072 bytes and a complete snapshot to 65,536 bytes.
+Disconnect cancels a peer's requests. Unmapping or losing the publisher
+ends pending queries with `ClientInspectionClosed`. Lock, seat loss and
+capture epoch or layout changes invalidate pending and queued snapshots.
+
+Run the device-free test with Files, wayland-info and the private desktop.
+
+```sh
+zig build -j1 -Dnative-desktop=pixman -Dnative-kms=true -Dnative-apps=true \
+  -Dnative-test-waits=true -Dnative-test-capture=true files native-settings-app
+REDIWM_TEST_BACKEND=clint python3 tests/native_scene/ipc_client_tree.py
+```
+
+The test uses real Files windows and a nonpublishing client claiming the
+same app ID. To check a simulated KMS build without the private options,
+set `REDIWM_TEST_CLINT_BINARY` to that desktop and pass `--unqualified`.
 
 ### Desktop services
 

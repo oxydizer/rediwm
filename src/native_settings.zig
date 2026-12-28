@@ -79,6 +79,13 @@ pub fn start(self: *Host) !void {
         .spawn = spawn,
         .gone = gone,
     });
+    if (@import("native_test_screenshot.zig").enabled(self)) {
+        const ipc = self.ipc.?;
+        ipc.inspection = @import("native_client_inspection.zig").create(ipc, self) catch |err| {
+            std.log.warn("client inspection unavailable: {t}", .{err});
+            return;
+        };
+    }
 }
 
 /// Something Settings shows changed. Cheap: nothing without a subscriber.
