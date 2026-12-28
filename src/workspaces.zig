@@ -543,14 +543,9 @@ pub fn finishTransitions(server: *Server) void {
 pub fn cycle(self: *Self, server: *Server, forward: bool) void {
     const output = server.getDefaultOutput() orelse return;
     if (!self.active or output.workspace_id == 0) return;
-    const current: usize = output.workspace_id - 1;
-    for (1..count + 1) |step| {
-        const index = if (forward) (current + step) % count else (current + count - step) % count;
-        if (self.slots[index].exists) {
-            self.switchTo(server, @intCast(index + 1));
-            return;
-        }
-    }
+    const cycle_policy = @import("desktop_model/workspace_cycle.zig");
+    const id = cycle_policy.next(self.slots[0..count], output.workspace_id, forward) orelse return;
+    self.switchTo(server, id);
 }
 
 fn root(top: *Top) *Top {

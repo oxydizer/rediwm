@@ -20,30 +20,7 @@ pub const State = struct {
     cover: layout.Cover,
 };
 
-/// What decides whether a window floats, strongest first: this window's own
-/// choice beats rules for its app, a hand-written rule beats the choice
-/// saved for the app, and that beats the `floating_apps` patterns.
-pub const Floating = struct {
-    /// The welcome chooser stays usable while switching into tiling mode.
-    welcome: bool = false,
-    /// Super+Ctrl+V or the window menu, for this window only.
-    override: ?bool = null,
-    /// Dialogs and size-constrained windows (`auto_float`).
-    dialog: bool = false,
-    /// `[[window_rules]]`.
-    rule: ?bool = null,
-    /// "Always float/tile this app" (`app_float.zig`).
-    saved: ?bool = null,
-
-    pub fn decide(self: Floating, glob: anytype) bool {
-        if (self.welcome) return true;
-        if (self.override) |value| return value;
-        if (self.dialog) return true;
-        if (self.rule) |value| return value;
-        if (self.saved) |value| return value;
-        return glob.matches();
-    }
-};
+pub const Floating = @import("desktop_model/floating.zig");
 
 pub fn isFloating(top: *const Top) bool {
     const facts: Floating = .{
@@ -52,16 +29,17 @@ pub fn isFloating(top: *const Top) bool {
         .dialog = top.auto_float,
         .rule = top.live_rules.floating,
     };
-    if (facts.welcome or facts.override != null or facts.dialog or facts.rule != null) return facts.decide(GlobMatch{ .top = top });
-    var with_saved = facts;
-    with_saved.saved = savedChoice(top);
-    return with_saved.decide(GlobMatch{ .top = top });
+    return facts.decide(AppPolicy{ .top = top });
 }
 
-const GlobMatch = struct {
+const AppPolicy = struct {
     top: *const Top,
 
-    fn matches(self: GlobMatch) bool {
+    pub fn saved(self: AppPolicy) ?bool {
+        return savedChoice(self.top);
+    }
+
+    pub fn matches(self: AppPolicy) bool {
         for (self.top.server.config.compositor.floating_apps) |pattern| {
             if (@import("config").window_rules.matchGlob(pattern, self.top.appId())) return true;
         }
@@ -699,30 +677,4 @@ pub fn commitDrop(top: *Top, drop: Drop, prepared: *PreparedDrop) void {
     }
     if (drop.workspace != top.workspace_id) server.world.workspaces.moveTo(top, drop.workspace);
     server.world.workspaces.tiler.schedule(server);
-}
-
-test "floating precedence: window, dialog, rule, saved choice, patterns" {
-    const Glob = struct {
-        value: bool,
-        fn matches(self: @This()) bool {
-            return self.value;
-        }
-    };
-    const glob: Glob = .{ .value = true };
-    const no_glob: Glob = .{ .value = false };
-    // The window's own choice wins over everything below it.
-    try std.testing.expect(!(Floating{ .override = false, .dialog = true, .rule = true, .saved = true }).decide(glob));
-    try std.testing.expect((Floating{ .override = true, .rule = false, .saved = false }).decide(no_glob));
-    // Dialogs float whatever the rules or the saved choice say.
-    try std.testing.expect((Floating{ .dialog = true, .rule = false, .saved = false }).decide(no_glob));
-    // A rule beats the saved choice.
-    try std.testing.expect(!(Floating{ .rule = false, .saved = true }).decide(glob));
-    try std.testing.expect((Floating{ .rule = true, .saved = false }).decide(no_glob));
-    // A saved choice beats the patterns, both ways.
-    try std.testing.expect((Floating{ .saved = true }).decide(no_glob));
-    try std.testing.expect(!(Floating{ .saved = false }).decide(glob));
-    // Nothing else: the patterns decide.
-    try std.testing.expect((Floating{}).decide(glob));
-    try std.testing.expect(!(Floating{}).decide(no_glob));
-    try std.testing.expect((Floating{ .welcome = true, .override = false }).decide(no_glob));
 }
