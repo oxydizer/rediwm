@@ -61,6 +61,14 @@ wlroots bindings in `src/wlr/AGENTS.md`.
 * `png.zig` reads every PNG kind, without color profiles. A crash in it ends the
   session, so fuzz any change to it.
 
+## RediFonts
+
+`zig build fonts` builds the font browser. The app uses the existing
+Fontconfig, FreeType, HarfBuzz and Cairo dependencies. Its preview holds the
+exact face index and keeps a memory-backed face alive for Cairo’s scaled font
+cache. The installer writes the staged bytes into the user font directory
+without replacing an existing entry.
+
 ## Memory
 
 * Debug `main.gpa` is `DebugAllocator`: freed memory reads `0xaa…` (glibc

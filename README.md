@@ -51,6 +51,8 @@ The taskbar also gives you a per-app mixer and a player card you can seek from, 
 
 ## The apps feel like they belong here
 
+[RediFonts](docs/screenshots/redifonts.png) compares two typefaces with your own sample text and previews font files before installing them for your account.
+
 In **Files**, filter by modification date, location, or size even when you can’t remember the name. In **Editor**, Find and Replace slides out from below the tabs. Add cities in **Clock** and see up to four of them in the taskbar calendar.
 
 <table>

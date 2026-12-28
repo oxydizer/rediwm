@@ -84,6 +84,7 @@ reaches libtorrent only through `files/torrent/bridge.h`.
 | `rediwm` | `src/main.zig` | the compositor; everything below unless listed |
 | `rediwm-msg` | `src/msg/main.zig` | `msg_parse` (arguments), `msg_request` (request line), `msg_reply` (output) |
 | `rediwm-files` | `src/files_main.zig` | `files/`: `App` in `app.zig` + `app_*.zig`, its window in `Client.zig` + `client_*.zig`; `files/terminal/` (PTY drawer, `rediwm-files-terminal`, `files-bash.so`; the engine and `paint.zig` are shared with RediTerm), `torrent_helper_main.zig` + `files/torrent/` (`rediwm-transfers`) |
+| `rediwm-fonts` | `src/fonts_main.zig` | `fonts/app.zig` owns both specimens, `fonts/catalog.zig` enumerates and installs faces, and `fonts/preview.c` shapes and draws a specific face. |
 | `rediwm-images` | `src/images_main.zig` | `images/` (`app.zig` + `app_*.zig`) |
 | `rediwm-editor` | `src/editor_main.zig` | `editor/` (`app.zig` + `app_*.zig`, window in `main.zig` + `client_*.zig`) |
 | `rediwm-pdf` | `src/pdf_main.zig` | `pdf/` (sandboxed; window in `main.zig` + `client_*.zig`) |
