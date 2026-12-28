@@ -19,6 +19,7 @@ pub export fn seat_activate_window(seat: *Seat, surface: *Surface) void {
     seat.server.*.desktop_selected = false;
     seat.selected = target;
     @import("native_canvas.zig").revealWindow(seat.server, @constCast(workspace.owner(target)));
+    @import("native_auto_layout.zig").revealWindow(seat.server, target);
     @import("native_repaint_origin.zig").emit(seat.server, .seat_windows_seat_activate_window);
 }
 
@@ -372,6 +373,7 @@ fn allowed(seat: *Seat) bool {
 }
 
 fn retireSelection(seat: *Seat) void {
+    if (seat.server.*.cancel_native_swipe) |cancel| cancel(seat.server.*.direct_input_owner);
     seat.server.*.pending_focus = 0;
     seat.selection_generation +%= 1;
     seat.activation = .{};

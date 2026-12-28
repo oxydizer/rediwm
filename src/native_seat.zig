@@ -281,6 +281,7 @@ fn bind(client: Client, data: ?*anyopaque, version: u32, id: u32) callconv(.c) v
 // The session lock starts from a clean seat; nothing held may reach it.
 fn resetInput(raw: [*c]Seat) callconv(.c) void {
     const seat: *Seat = raw;
+    if (seat.server.*.cancel_native_swipe) |cancel| cancel(seat.server.*.direct_input_owner);
     if (seat.server.*.cancel_test_buttons) |cancel| cancel(seat.server.*.direct_input_owner, true);
     if (seat.server.*.cancel_test_keys) |cancel| cancel(seat.server.*.direct_input_owner, true);
     switcher.reset(seat);

@@ -87,6 +87,7 @@ pub export fn desktop_layout_enabled(raw: *anyopaque) bool {
 pub export fn desktop_layout_set(raw: *anyopaque, enabled: bool) void {
     const server: *Server = @ptrCast(@alignCast(raw));
     if (server.automatic_layout == enabled and !server.automatic_scrolling and !server.canvas_requested) return;
+    if (server.cancel_native_swipe) |cancel| cancel(server.direct_input_owner);
     @import("native_canvas.zig").leave(server);
     server.automatic_layout = enabled;
     server.automatic_scrolling = false;
@@ -109,6 +110,7 @@ pub export fn desktop_layout_scrolling(raw: *anyopaque) bool {
 pub export fn desktop_layout_set_scrolling(raw: *anyopaque) void {
     const server: *Server = @ptrCast(@alignCast(raw));
     if (server.automatic_layout and server.automatic_scrolling and !server.canvas_requested) return;
+    if (server.cancel_native_swipe) |cancel| cancel(server.direct_input_owner);
     @import("native_canvas.zig").leave(server);
     server.automatic_layout = true;
     server.automatic_scrolling = true;
@@ -124,6 +126,45 @@ pub fn stripOf(server: *Server, id: u32, head: usize) ?*const @import("scroll_la
         if (entry.scroll.valid and entry.scroll.identity == server.heads[head].mode.identity) return &entry.scroll.strip;
     }
     return null;
+}
+
+pub const ManualView = struct { value: f64, manual: bool, horizontal: bool };
+
+fn currentStrip(server: *Server, head: usize) ?*scrolling.Entry {
+    const id = workspace.active(server);
+    if (!desktop_layout_scrolling(server) or head >= server.head_count or server.automatic_suspended & workspace.bit(id) != 0) return null;
+    const raw = server.automatic_layout_state orelse return null;
+    const current: *State = @ptrCast(@alignCast(raw));
+    for (&current.trees[id - 1]) |*entry| {
+        if (entry.scroll.valid and entry.scroll.identity == server.heads[head].mode.identity) return &entry.scroll;
+    }
+    return null;
+}
+
+pub fn manualView(server: *Server, head: usize) ?ManualView {
+    const entry = currentStrip(server, head) orelse return null;
+    // Covers can monopolize their screen; don't scroll underneath them.
+    var surfaces = wl.Surfaces.init(&server.surfaces);
+    while (surfaces.next()) |surface| {
+        if (surface.map_id != 0 and workspace.visible(surface) and !surface.minimized and covered(surface) and headFor(server, surface) == head) return null;
+    }
+    return .{ .value = entry.strip.view, .manual = entry.manual_view, .horizontal = entry.strip.direction == .horizontal };
+}
+
+pub fn setManualView(server: *Server, head: usize, value: f64, manual: bool) bool {
+    if (!std.math.isFinite(value) or manualView(server, head) == null) return false;
+    const entry = currentStrip(server, head) orelse return false;
+    entry.strip.view = value;
+    entry.strip.clampView();
+    entry.strip.place();
+    entry.manual_view = manual;
+    @import("native_repaint_origin.zig").emit(server, .auto_layout_window_layout_action);
+    note(server);
+    return true;
+}
+
+pub fn revealWindow(server: *Server, surface: *const Surface) void {
+    if (currentStrip(server, headFor(server, workspace.owner(surface)))) |entry| entry.manual_view = false;
 }
 
 // Entries are keyed by stable connector identity, independently of slot

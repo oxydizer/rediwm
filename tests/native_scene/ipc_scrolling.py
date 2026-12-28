@@ -252,6 +252,38 @@ def multihead_strips():
                 if capture:
                     observed = pixel(second,(point_x,point_y),"no-left-overflow")
                     assert observed != (184,55,237), observed
+                # Real three-finger events from the interposed touchpad.
+                proc.inject_input("a",2,0)
+                def point(head):
+                    proc.inject_input("p",head["x"]+head["logical_width"]//2,head["y"]+head["logical_height"]//2)
+                right_start = strips()["NATIVE-2"]["view"]
+                x_before = rows()[left[0]]["x"]
+                point(first)
+                proc.inject_input("G",3,0)
+                proc.inject_input("g",-150,0)
+                wait_for(lambda: strips()["NATIVE-1"]["view"] > 0 and rows()[left[0]]["x"] < x_before,"real swipe didn't move strip")
+                swipe_view = strips()["NATIVE-1"]["view"]
+                point(second)
+                proc.inject_input("g",-100,0)
+                wait_for(lambda: strips()["NATIVE-1"]["view"] > swipe_view,"gesture lost starting monitor")
+                assert strips()["NATIVE-2"]["view"] == right_start
+                proc.inject_input("E",1,0)
+                wait_for(lambda: strips()["NATIVE-1"]["view"] == 0 and rows()[left[0]]["x"] == x_before,"canceled swipe did not restore")
+                point(first)
+                proc.inject_input("G",3,0)
+                proc.inject_input("g",-150,0)
+                proc.inject_input("E",0,0)
+                wait_for(lambda: strips()["NATIVE-1"]["view"] > 0,"completed swipe reverted")
+                left_view = strips()["NATIVE-1"]["view"]
+                focus(right[0])
+                point(second)
+                proc.inject_input("G",3,0)
+                proc.inject_input("g",0,-150)
+                proc.inject_input("E",0,0)
+                wait_for(lambda: strips()["NATIVE-2"]["view"] > 0,"vertical swipe did not scroll")
+                assert strips()["NATIVE-1"]["view"] == left_view
+                focus(left[0])
+                wait_for(lambda: strips()["NATIVE-1"]["view"] == 0, "explicit focus did not resume auto-reveal")
                 right_saved = strips()["NATIVE-2"]["view"]
                 focus(left[-1])
                 assert strips()["NATIVE-1"]["view"] > 0
@@ -275,9 +307,21 @@ def multihead_strips():
                 ipc.action("switch_workspace", {"workspace":1})
                 wait_for(lambda: {key:ids(key) for key in strips()} == retained,"workspace strips not retained")
                 # Hotplug the second connector through the private monitor.
+                point(second)
+                proc.inject_input("G",3,0)
+                proc.inject_input("g",0,-50)
                 proc.fixture_monitor.sendall(b"1")
                 wait_for(lambda: len([h for h in ipc.get_outputs() if h["enabled"]]) == 1, "second connector not removed")
                 assert current()["layout"] == "scrolling"
+                wait_for(lambda: {m["id"] for col in current()["columns"] for m in col["members"]} == set(left+right), "removed head windows orphaned")
+                view_after_remove = current()["view"]
+                proc.inject_input("g",-500,0)
+                proc.inject_input("E",0,0)
+                x,y=first["x"]+20,first["y"]+20
+                proc.inject_input("p",x,y)
+                wait_for(lambda: abs(ipc.get_input_state()["pointer_x"]-x)<2
+                         and abs(ipc.get_input_state()["pointer_y"]-y)<2,"post-removal event barrier")
+                assert current()["view"] == view_after_remove,"stale swipe affected remaining monitor"
                 wait_for(lambda: {m["id"] for col in current()["columns"] for m in col["members"]} == set(left+right), "removed head windows orphaned")
                 proc.fixture_monitor.sendall(b"2")
                 wait_for(lambda: len([h for h in ipc.get_outputs() if h["enabled"]]) == 2, "second connector not restored")

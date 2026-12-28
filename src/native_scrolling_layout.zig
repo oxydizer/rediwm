@@ -17,6 +17,7 @@ pub const Entry = struct {
     center: scroll.Center = .on_overflow,
     widths: [8]f64 = @splat(0),
     width_count: usize = 0,
+    manual_view: bool = false,
 
     pub fn deinit(self: *Entry) void {
         self.strip.deinit(alloc);
@@ -70,6 +71,10 @@ pub const Entry = struct {
 
     fn reveal(self: *Entry, server: *c.struct_server) void {
         self.strip.clampView();
+        if (self.manual_view) {
+            self.strip.place();
+            return;
+        }
         // A seat selection precedes the focus commit in repaint. Use its real
         // owner so focusing an offscreen tile or its dialog reveals the column.
         if (server.seat) |seat| if (seat.*.selected) |selected| {
@@ -109,6 +114,7 @@ pub const Entry = struct {
             },
             else => return false,
         }
+        self.manual_view = false;
         self.strip.rearrange(alloc) catch return false;
         self.reveal(server);
         return true;

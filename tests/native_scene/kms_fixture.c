@@ -626,6 +626,11 @@ struct udev_device *udev_device_get_parent(struct udev_device *device) {
   return device == POINTER || app_device(device) >= 0 ? NULL : NEXT(udev_device_get_parent)(device);
 }
 
+const char *udev_device_get_syspath(struct udev_device *device) {
+  if (app_device(device) >= 0) return "/sys/devices/fixture-only/input";
+  return NEXT(udev_device_get_syspath)(device);
+}
+
 struct udev_device *udev_device_unref(struct udev_device *device) {
   return device == CHANGE || device == POINTER || app_device(device) >= 0 ? NULL : NEXT(udev_device_unref)(device);
 }

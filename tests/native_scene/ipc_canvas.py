@@ -26,7 +26,8 @@ def run():
     with tempfile.TemporaryDirectory(prefix="clint-canvas-") as directory:
         tmp = Path(directory)
         config = ('[compositor]\nxwayland = false\ndesktop_mode = "classic"\n'
-                  'camera_zoom_min = 0.25\ninactive_dim = false\n')
+                  'camera_zoom_min = 0.25\ninactive_dim = false\n'
+                  '[keybinds]\n"F6" = "pan_right"\n"F7" = "camera_zoom_out"\n"F8" = "camera_zoom_reset"\n')
         proc, log = spawn_compositor(tmp, renderer=renderer(), outputs="1", config_content=config,
                                      env_extra={"REDIWM_IPC_AUTOMATION": "1" if capture else "0"})
         client = None
@@ -131,6 +132,55 @@ def run():
                     cam = camera()
                     sample("clipped", [(project(250,200), (0,0,255))])
                     assert_renderer(ipc)
+                # Real configured keyboard and physical swipe camera actions.
+                def key(code):
+                    proc.inject_input("k",code,1)
+                    proc.inject_input("k",code,0)
+                key(66)  # F8 reset
+                wait_for(lambda: camera()["zoom_percent"] == 100 and camera()["x"] == 0, "F8 reset")
+                key(64)  # F6 pan right
+                wait_for(lambda: camera()["x"] > 0, "F6 pan")
+                key(65)  # F7 zoom out
+                wait_for(lambda: camera()["zoom_percent"] == 85, "F7 zoom")
+                ipc.action("set_camera", {"x":1100,"y":0})
+                proc.inject_input("a",2,0)
+                proc.inject_input("p",400,200)
+                start = camera()
+                proc.inject_input("G",3,0)
+                proc.inject_input("g",-100,-30)
+                wait_for(lambda: camera()["x"] > start["x"] and camera()["y"] > 0,"real Canvas swipe did not pan")
+                proc.inject_input("E",1,0)
+                wait_for(lambda: camera() == start, "Canvas canceled swipe did not restore")
+                proc.inject_input("G",3,0)
+                proc.inject_input("g",-100,-30)
+                proc.inject_input("E",0,0)
+                wait_for(lambda: camera()["x"] > start["x"] and camera()["y"] > 0,"completed Canvas swipe reverted")
+                assert shell() == before
+                assert window()["x"] == win["x"] and window()["y"] == win["y"]
+                gestured = camera()
+                # Actual inverse pointer coordinates after the gesture.
+                scale = gestured["zoom_percent"] / 100
+                pointer(round((win["x"]+200-gestured["x"])*scale),
+                        round((win["y"]+180-gestured["y"])*scale), "main",200,180)
+                def barrier(x,y):
+                    proc.inject_input("p",x,y)
+                    wait_for(lambda: abs(ipc.get_input_state()["pointer_x"]-x)<2
+                             and abs(ipc.get_input_state()["pointer_y"]-y)<2,"input barrier not delivered")
+                proc.inject_input("G",2,0)
+                proc.inject_input("g",-200,-50)
+                proc.inject_input("E",0,0)
+                barrier(80,100)
+                assert camera()==gestured, "two fingers should not initiate native three-finger pan"
+                config_path = tmp/"rediwm-config.toml"
+                config_path.write_text(config_path.read_text()+'\n[input]\ncanvas_three_finger_pan = false\n')
+                ipc.reload_config()
+                disabled = camera()
+                proc.inject_input("G",3,0)
+                proc.inject_input("g",-100,-30)
+                proc.inject_input("E",0,0)
+                barrier(100,90)
+                assert camera()==disabled, "disabled Canvas swipe was consumed"
+                assert disabled["zoom_percent"] == 85
                 ipc.action("maximize_window", {"id":wid})
                 wait_for(lambda: camera()["zoom_percent"] == 100 and camera()["x"] == 0,
                          "cover did not force identity camera")

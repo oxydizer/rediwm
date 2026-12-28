@@ -561,8 +561,18 @@ orthogonal directions, independent views, tile transfer, offscreen exclusion,
 keyboard focus across displays, synchronized workspace switching and private
 DRM monitor unplug/reconnect. Both output page-flip queues must advance after
 transfer. Independent active workspaces, drag-to-monitor, mixed workspace
-layouts, scrolling gestures/animations, and physical/Xwayland qualification
-remain outstanding.
+layouts, momentum/animations, two-finger scrolling and physical/Xwayland
+qualification remain outstanding.
+
+Three-finger swipe navigation uses actual libinput touchpad events. The starting
+connector identity and layout revision scope the swipe, and its logical-axis
+delta uses the configured pan speed. Cancel restores the initial view; an
+ended swipe retains the manually selected view until the user explicitly
+focuses a tile on that strip. A pointer on another head cannot redirect the
+gesture. Lock, grabs, shortcut inhibition, active menus, cover windows, device
+removal and layout changes retire or refuse the lease. The fixture drives
+horizontal and vertical gestures independently, cancels, moves the pointer
+across heads during a swipe, and checks stale events after monitor removal.
 
 ## Bounded single-output native Canvas
 
@@ -580,9 +590,15 @@ coordinates, fixed taskbar, maximization safety reset, return to Classic,
 persistence, and presented RGB samples from clipped root and child surfaces.
 Incompatible states reset or refuse the transform. GPU direct/overlay scanout,
 multi-output projection, fractional/rotated/HDR GPU outputs, imported
-DMA-BUF clients, complex popups/cover/constraints/IME, gestures, keyboard
-panning, animations and transformed isolated window capture remain
-unqualified. Pixman availability is unchanged.
+DMA-BUF clients, complex popups/cover/constraints/IME, pinch, momentum,
+animations and transformed isolated window capture remain unqualified.
+Configured Canvas pan, camera zoom and camera reset shortcuts use the ordinary
+native keyboard route. A three-finger libinput swipe pans from the starting
+view while preserving world geometry, honors the configured pan speed and
+`canvas_three_finger_pan` opt-out, supports cancellation, and uses the same
+camera guard as IPC. The fixture checks actual keyboard and swipe navigation,
+real inverse Wayland coordinates after a swipe, two-finger rejection and
+disabled swipe behavior. Pixman availability is unchanged.
 
 ### Real composed GLES Canvas qualification
 

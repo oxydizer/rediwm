@@ -520,6 +520,13 @@ pub const Host = struct {
         };
     }
 
+    fn gestureSpeed(context: ?*anyopaque, canvas: bool) callconv(.c) f64 {
+        const self = from(context);
+        const prefs = if (self.preferences) |*value| value else return 2;
+        if (canvas and !prefs.input.canvas_three_finger_pan) return 0;
+        return prefs.input.pan_speed;
+    }
+
     fn snapToEdges(context: ?*anyopaque) callconv(.c) bool {
         const self = from(context);
         return if (self.preferences) |*prefs| prefs.compositor.snap_to_edges else true;
@@ -769,6 +776,7 @@ pub fn main(init: std.process.Init) u8 {
         .repeat = Host.repeatInfo,
         .window_gap = Host.windowGap,
         .scroll_preferences = Host.scrollPreferences,
+        .gesture_speed = Host.gestureSpeed,
         .snap_to_edges = Host.snapToEdges,
         .float_app = Host.floatApp,
         .window_rules = Host.windowRules,

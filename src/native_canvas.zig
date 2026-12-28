@@ -36,6 +36,7 @@ pub export fn desktop_layout_canvas(raw: *anyopaque) bool {
 pub export fn desktop_layout_set_canvas(raw: *anyopaque) void {
     const server: *Server = @ptrCast(@alignCast(raw));
     if (server.canvas_requested) return;
+    if (server.cancel_native_swipe) |cancel| cancel(server.direct_input_owner);
     server.automatic_layout = false;
     server.automatic_scrolling = false;
     server.canvas_requested = true;
@@ -173,6 +174,33 @@ pub fn pan(server: *Server, x: f64, y: f64) !void {
     cam.clamp(bounds(server));
     store(server, cam);
     changed(server);
+}
+
+pub const Offset = struct { x: f64, y: f64, zoom: f64 };
+
+pub fn swipeOffset(server: *Server) ?Offset {
+    check(server) catch return null;
+    const cam = current(server);
+    return .{ .x = cam.offset_x, .y = cam.offset_y, .zoom = cam.zoom() };
+}
+
+pub fn shortcut(server: *Server, code: c_int) bool {
+    check(server) catch return false;
+    const cam = current(server);
+    const area = bounds(server);
+    switch (code) {
+        c.SHORTCUT_CAMERA_PAN_LEFT => pan(server, cam.offset_x - area.width / cam.zoom(), cam.offset_y) catch return false,
+        c.SHORTCUT_CAMERA_PAN_RIGHT => pan(server, cam.offset_x + area.width / cam.zoom(), cam.offset_y) catch return false,
+        c.SHORTCUT_CAMERA_PAN_UP => pan(server, cam.offset_x, cam.offset_y - area.height / cam.zoom()) catch return false,
+        c.SHORTCUT_CAMERA_PAN_DOWN => pan(server, cam.offset_x, cam.offset_y + area.height / cam.zoom()) catch return false,
+        c.SHORTCUT_CAMERA_ZOOM_IN, c.SHORTCUT_CAMERA_ZOOM_OUT => {
+            const index = if (code == c.SHORTCUT_CAMERA_ZOOM_IN) cam.zoom_index -| 1 else @min(cam.zoom_index + 1, camera.desktop_steps.len - 1);
+            zoom(server, camera.desktop_steps.items()[index]) catch return false;
+        },
+        c.SHORTCUT_CAMERA_RESET => resetForClient(server) catch return false,
+        else => return false,
+    }
+    return true;
 }
 
 pub fn zoom(server: *Server, percent: u8) !void {
