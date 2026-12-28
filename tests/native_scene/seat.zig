@@ -280,6 +280,10 @@ export fn surface_local(_: [*c]Surface, x: Fixed, y: Fixed, _: bool, sx: *Fixed,
     sy.* = y;
     return true;
 }
+export fn rediwm_buffer_size(_: [*c]c.struct_rediwm_buffer, width: *c_int, height: *c_int) void {
+    width.* = 100;
+    height.* = 80;
+}
 var resize_fixture_bounds: ?c.struct_rediwm_snap = null;
 export fn window_bounds(surface: [*c]Surface) c.struct_rediwm_snap {
     if (resize_fixture_bounds) |box| return box;
@@ -3181,4 +3185,55 @@ test "wire receipt distinguishes normal Alt release handoff from early switcher 
     c.seat_keyboard_events.leave.?(seat, null, 0, null);
     try expect(seat.switcher.count == 0 and seat.keys.size == 0 and seat.focus == null and Fixture.enter(15) == null);
     shortcut = c.SHORTCUT_NONE;
+}
+
+test "a taskbar preview shows and focuses only this workspace's windows while the shell owns the input" {
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    popup = null;
+    exclusive = null;
+    modal = null;
+    under = null;
+    panel = false;
+    menu = false;
+    seat.active = true;
+    // A client has the keyboard: the desktop does not have to.
+    seat.desktop_focus = false;
+    seat.keymap = 0;
+    defer seat.keymap = -1;
+    server.workspace_enabled = true;
+    server.workspace_id = 1;
+    surfaces[0].workspace_id = 1;
+    surfaces[0].minimized = true;
+    surfaces[1].owner = null;
+    surfaces[1].workspace_id = 2;
+    const id = surfaces[0].map_id;
+    var width: c_int = 0;
+    var height: c_int = 0;
+    try expect(c.desktop_chip_preview_source(&server, id, &width, &height) and width > 0 and height > 0);
+    try expect(!c.desktop_chip_preview_source(&server, surfaces[1].map_id, &width, &height));
+    try expect(!c.desktop_chip_preview_source(&server, 0, &width, &height));
+    const Owner = enum { capture, drag, switcher, popup, held };
+    for (std.enums.values(Owner)) |owner| {
+        errdefer std.debug.print("{t}\n", .{owner});
+        switch (owner) {
+            .capture => server.capture_suspended = true,
+            .drag => seat.grab.target = &surfaces[2],
+            .switcher => seat.switcher.count = 1,
+            .popup => popup = 4,
+            .held => seat.buttons = 1,
+        }
+        // A held button only delays the focus.
+        try expect(c.desktop_chip_preview_source(&server, id, &width, &height) == (owner == .held));
+        try expect(!c.desktop_chip_preview_activate(&server, id) and surfaces[0].minimized);
+        server.capture_suspended = false;
+        seat.grab.target = null;
+        seat.switcher.count = 0;
+        popup = null;
+        seat.buttons = 0;
+    }
+    try expect(c.desktop_chip_preview_activate(&server, id));
+    try expect(!surfaces[0].minimized and seat.selected == &surfaces[0]);
+    // Again on the focused window: unlike its chip, never a minimize.
+    try expect(c.desktop_chip_preview_activate(&server, id) and !surfaces[0].minimized);
 }

@@ -57,6 +57,7 @@ workspace_available: bool = false,
 workspace_box: Box = .{},
 workspace_state: native.struct_desktop_workspace_state = .{ .current = 1, .existing = 1 },
 window_menu: @import("native_window_menu.zig") = .{},
+chip_preview: @import("native_chip_preview.zig") = .{},
 workspace_menu: @import("native_workspace_menu.zig") = .{},
 workspace_selection: ?u32 = null,
 notice_box: Box = .{},
@@ -161,6 +162,7 @@ pub fn applyPreferences(self: *Bar, loaded: *const config.loader.Config) void {
     self.position = loaded.compositor.taskbar_position;
     self.alignment = loaded.compositor.taskbar_alignment;
     self.icons_only = loaded.compositor.taskbar_icons_only;
+    self.chip_preview.configure(&loaded.compositor);
     self.calendar.prefs = loaded.region;
     self.region.clock_24h = loaded.region.clock_24h;
     self.region.clock_show_seconds = loaded.region.clock_show_seconds;

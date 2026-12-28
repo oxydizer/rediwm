@@ -71,6 +71,7 @@ pub fn panelVisibility(context: ?*anyopaque, visible: bool) callconv(.c) void {
     bar.visible = visible;
     if (!visible) {
         bar.slide.cancel();
+        bar.chip_preview.cancel();
         if (!bar.picker.open and !(bar.window_menu.xdg and bar.window_menu.open and bar.window_menu.valid(self.server))) bar.dismiss();
         bar.notices.box = .{};
         bar.notices.pointer = null;
@@ -127,6 +128,30 @@ pub fn menuPreviewCards(context: ?*anyopaque, x: c_int, y: c_int, width: c_int, 
     const self = from(context);
     if (out == null or capacity == 0 or self.bar.activeMenu() != .start or !self.bar.menuVisible()) return 0;
     return self.bar.start.previewCards(.{ .x = x, .y = y, .width = width, .height = height }, out[0..@min(capacity, self.bar.start.painted_previews.len)]);
+}
+
+pub fn chipPreviewStep(context: ?*anyopaque, box: [*c]native.struct_osd_box, delay: [*c]c_int) callconv(.c) bool {
+    const self = from(context);
+    const preview = &self.bar.chip_preview;
+    const changed = preview.step(&self.bar, self.server, ui.anim.nowMs(), @ptrCast(delay));
+    box.* = .{ .x = preview.box.x, .y = preview.box.y, .width = preview.box.width, .height = preview.box.height };
+    return changed;
+}
+
+pub fn chipPreviewPaint(context: ?*anyopaque, pixels: [*c]u32, width: c_int, height: c_int, scale: f32) callconv(.c) bool {
+    const bar = &from(context).bar;
+    return bar.chip_preview.paint(bar, pixels, width, height, scale);
+}
+
+pub fn chipPreviewCard(context: ?*anyopaque, out: [*c]native.struct_desktop_preview_card) callconv(.c) bool {
+    const self = from(context);
+    const card = self.bar.chip_preview.card(&self.bar, self.server);
+    // The window changed its size since the panel was laid out, or may no
+    // longer be shown: let the model catch up.
+    if (self.bar.chip_preview.shown != 0 and (card == null or card.?.stale)) if (self.app) |*app| watcher.Worker.signal(app.worker.wake_main);
+    const box = (card orelse return false).box;
+    out.* = .{ .id = card.?.id, .x = box.x, .y = box.y, .width = box.width, .height = box.height };
+    return true;
 }
 
 pub fn menuScrim(context: ?*anyopaque) callconv(.c) u32 {

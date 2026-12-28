@@ -816,6 +816,9 @@ pub fn main(init: std.process.Init) u8 {
         .menu_paint = Host.menuPaint,
         .menu_paint_physical = Host.menuPaintPhysical,
         .menu_preview_cards = panel_callbacks.menuPreviewCards,
+        .chip_preview_step = panel_callbacks.chipPreviewStep,
+        .chip_preview_paint = panel_callbacks.chipPreviewPaint,
+        .chip_preview_card = panel_callbacks.chipPreviewCard,
         .osd_step = Host.osdStep,
         .osd_paint = Host.osdPaint,
         .tooltip_step = Host.tooltipStep,
@@ -893,6 +896,9 @@ test {
     _ = @import("capture/recording_receipt.zig");
     _ = @import("native_recording.zig");
     _ = @import("taskbar/native_tooltip.zig");
+    _ = @import("taskbar/native_chip_preview.zig");
+    _ = @import("taskbar/preview_frame.zig");
+    _ = @import("taskbar/preview_hover.zig");
     _ = @import("brightness.zig");
     _ = @import("taskbar/native_osd.zig");
     _ = @import("taskbar/native_switcher_paint.zig");
