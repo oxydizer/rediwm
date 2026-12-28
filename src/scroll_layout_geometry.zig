@@ -155,21 +155,8 @@ pub fn place(strip: *Strip) void {
             const budget: i32 = @intCast(@max(0, available - used - remaining_min));
             const size = @max(minimum, @min(end - used, budget));
             used += size;
-            var main_len = column.tile_size;
-            var main_at = origin_main + column.start;
-            const max_main = axes.maxMain(cell.member);
-            if (max_main > 0 and max_main < main_len) {
-                main_len = @max(axes.minMain(cell.member), max_main);
-                main_at += @divTrunc(column.tile_size - main_len, 2);
-            }
-            var cross_len = size;
-            var cross_at = origin_cross + offset;
-            const max_cross = axes.maxCross(cell.member);
-            if (max_cross > 0 and max_cross < cross_len) {
-                cross_len = @max(axes.minCross(cell.member), max_cross);
-                cross_at += @divTrunc(size - cross_len, 2);
-            }
-            cell.rect = axes.make(main_at, cross_at, main_len, cross_len);
+            const allocation = axes.make(origin_main + column.start, origin_cross + offset, column.tile_size, size);
+            cell.rect = cell.member.fit(allocation, .center);
             offset += size + strip.inner_gap;
         }
     }

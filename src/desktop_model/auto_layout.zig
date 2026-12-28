@@ -69,6 +69,27 @@ pub const Member = struct {
         return tile;
     }
 
+    /// Split leaves keep their origin. A scrolling cell centers the bounded
+    /// client within its allocation without moving subsequent cells.
+    pub const Alignment = enum { start, center };
+
+    fn fitAxis(span: i32, minimum: i32, maximum: i32, alignment: Alignment) i32 {
+        if (maximum <= 0 or maximum >= span) return span;
+        const bounded = @max(minimum, maximum);
+        return if (alignment == .start) @min(span, bounded) else bounded;
+    }
+
+    pub fn fit(self: Member, allocation: Box, alignment: Alignment) Box {
+        var rect = allocation;
+        rect.width = fitAxis(allocation.width, self.min_width, self.max_width, alignment);
+        rect.height = fitAxis(allocation.height, self.min_height, self.max_height, alignment);
+        if (alignment == .center) {
+            rect.x += @divTrunc(allocation.width - rect.width, 2);
+            rect.y += @divTrunc(allocation.height - rect.height, 2);
+        }
+        return rect;
+    }
+
     /// Windows sharing one leaf retain its original key and insertion anchor.
     /// Zero maxima impose no bound. A later cover supersedes an earlier one.
     pub fn merge(existing: *Member, member: Member) void {
@@ -182,10 +203,7 @@ pub const Node = struct {
         node.split = null;
         if (node.member) |member| {
             if (!node.enabled) return;
-            var rect = box;
-            if (member.max_width > 0) rect.width = @min(rect.width, @max(member.min_width, member.max_width));
-            if (member.max_height > 0) rect.height = @min(rect.height, @max(member.min_height, member.max_height));
-            node.rect = rect;
+            node.rect = member.fit(box, .start);
             node.outer_edges = outer_edges;
             return;
         }
@@ -766,4 +784,16 @@ test "layout gaps preserve usable pixels and keep seams inside the viewport" {
     try testing.expectEqual(Gaps{ .outer = 0, .inner = 2 }, Gaps.resolve(tiny, 0, 3));
     try testing.expectEqual(Gaps{ .outer = 1, .inner = 3 }, Gaps.resolve(screen, 1, 3));
     try testing.expectEqual(@as(i32, 0), Gaps.content(0, 0));
+}
+
+test "bounded clients preserve split origins and center inside scrolling cells" {
+    const allocation: Box = .{ .x = -42, .y = 7, .width = 200, .height = 101 };
+    var member: Member = .{ .key = .{ .id = 1 }, .max_width = 99, .max_height = 60 };
+    try testing.expectEqual(Box{ .x = -42, .y = 7, .width = 99, .height = 60 }, member.fit(allocation, .start));
+    try testing.expectEqual(Box{ .x = 8, .y = 27, .width = 99, .height = 60 }, member.fit(allocation, .center));
+    member.min_width = 140;
+    member.max_height = 0;
+    try testing.expectEqual(Box{ .x = -12, .y = 7, .width = 140, .height = 101 }, member.fit(allocation, .center));
+    member.min_width = 240;
+    try testing.expectEqual(allocation, member.fit(allocation, .start));
 }
