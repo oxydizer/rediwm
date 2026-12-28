@@ -219,6 +219,7 @@ const Control = struct {
         if (intent != c.WP_COLOR_MANAGER_V1_RENDER_INTENT_PERCEPTUAL)
             return c.wl_resource_post_error(resource, c.WP_COLOR_MANAGEMENT_SURFACE_V1_ERROR_RENDER_INTENT, "unsupported intent");
         surface.pending_color = description.signal;
+        surface.pending_color.tagged = true;
     }
 
     fn unset(_: Client, resource: Resource) callconv(.c) void {

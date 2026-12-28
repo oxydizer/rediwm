@@ -8,6 +8,7 @@ const log = std.log.scoped(.compositor);
 const Server = @import("../Server.zig");
 
 pub fn deinit(server: *Server) void {
+    server.prompt_capture.lose(.end);
     if (server.layout_jobs) |worker| {
         server.layout_jobs = null;
         worker.finish();

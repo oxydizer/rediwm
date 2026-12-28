@@ -97,9 +97,13 @@ pub const Manager = struct {
     available: std.EnumSet(Profile) = .empty,
     closing: bool = false,
     pending_sets: usize = 0,
+    /// During `Port.failed`: nobody chose the mode that failed.
+    failed_auto: bool = false,
+    /// The automatic request that still matters. An older one says nothing.
+    auto_serial: u64 = 0,
     owner_epoch: u64 = 0,
 
-    const SetRequest = struct { manager: *Manager, epoch: u64 };
+    const SetRequest = struct { manager: *Manager, epoch: u64, interactive: bool, serial: u64 };
 
     pub fn create(port: Port, allocator: std.mem.Allocator) !*Manager {
         const self = try allocator.create(Manager);
@@ -136,7 +140,14 @@ pub const Manager = struct {
     }
 
     pub fn selectAuto(self: *Manager, profile: Profile) void {
+        self.forgetAuto();
         self.selectMode(profile, false);
+    }
+
+    /// Nobody wants the last automatic mode any more. The service may still
+    /// take it, but how that ends is no news.
+    pub fn forgetAuto(self: *Manager) void {
+        self.auto_serial += 1;
     }
 
     fn selectMode(self: *Manager, profile: Profile, interactive: bool) void {
@@ -181,11 +192,12 @@ pub const Manager = struct {
         // power-profiles-daemon checks the switch-profile polkit action, which
         // active local sessions normally hold without a prompt.
         const owner = self.service_owner orelse return;
+        self.failed_auto = !interactive;
         const pending = self.allocator.create(SetRequest) catch {
             self.port.failed(self.port.context, i18n.tr("Power mode could not be changed."));
             return;
         };
-        pending.* = .{ .manager = self, .epoch = self.owner_epoch };
+        pending.* = .{ .manager = self, .epoch = self.owner_epoch, .interactive = interactive, .serial = self.auto_serial };
         self.pending_sets += 1;
         _ = conn.callWithFlags(owner, object_path, properties_interface, "Set", "ssv", &body, pending, onSet, call_timeout_ms, if (interactive) wire.flag_allow_interactive_authorization else 0) catch |err| {
             self.allocator.destroy(pending);
@@ -202,13 +214,17 @@ pub const Manager = struct {
         if (pending.epoch != self.owner_epoch) return;
         self.pending_sets -|= 1;
         if (self.closing) return;
+        self.failed_auto = !pending.interactive;
+        const stale = !pending.interactive and pending.serial != self.auto_serial;
         const msg = result catch |err| {
             log.warn("power profile change failed: {}", .{err});
+            if (stale) return;
             self.port.failed(self.port.context, i18n.tr("Power mode could not be changed."));
             return;
         };
         if (msg.kind == .error_reply) {
             log.warn("power profile change refused: {s}", .{msg.headers.error_name orelse "unknown error"});
+            if (stale) return;
             self.port.failed(self.port.context, i18n.tr("Power mode change was refused by the system."));
         }
     }

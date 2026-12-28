@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Editor caret geometry and timing, selection highlighting and title glyphs."""
+from wayland_test_socket import wayland_display_name
 import os
 from pathlib import Path
 import subprocess
@@ -33,7 +34,7 @@ def run():
         try:
             start('rediwm')
             sock = wait_for(lambda: next(tmp.glob('rediwm-*.sock'), None), 'compositor maps')
-            env['WAYLAND_DISPLAY'] = next(p.name for p in tmp.glob('wayland-*') if not p.name.endswith('.lock'))
+            env['WAYLAND_DISPLAY'] = wayland_display_name(tmp)
             env['WAYLAND_DEBUG']='client'
             editor=start('rediwm-editor')
             env.pop('WAYLAND_DEBUG')

@@ -180,7 +180,8 @@ fn focusChanged(listener: *wl.Listener(*wlr.Seat.event.KeyboardFocusChange), _: 
 }
 
 pub fn blocked(self: *Self) bool {
-    return self.server.locker != null or self.server.polkit_dialog != null or self.server.shutting_down;
+    return self.server.prompt_capture.blocked or self.server.locker != null or
+        self.server.polkit_dialog != null or self.server.shutting_down;
 }
 
 pub fn isActive(self: *Self, endpoint: Endpoint) bool {

@@ -2,6 +2,7 @@
 comptime {
     _ = @import("native_color.zig");
     _ = @import("native_dialog.zig");
+    _ = @import("native_xdg_foreign.zig");
     _ = @import("native_lock.zig");
     _ = @import("native_window.zig");
     _ = @import("native_output_geometry.zig");

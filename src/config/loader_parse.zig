@@ -43,6 +43,7 @@ const ParseState = struct {
     seen_canvas_grid: bool = false,
     seen_zoom_min: bool = false,
     seen_keybinds: bool = false,
+    seen_workspace_keybinds: bool = false,
     seen_frame_radius: bool = false,
     autostart_list: std.ArrayListUnmanaged([]const u8) = .empty,
     bind_list: std.ArrayListUnmanaged(Keybind) = .empty,
@@ -298,30 +299,18 @@ const ParseState = struct {
             }
         }
 
+        // Both maps inherit their own factory shortcuts. Explicit chords,
+        // noop tombstones, and deliberately assigned slots remain authoritative.
         if (state.seen_keybinds) {
-            // Keep laptop controls, System Monitor, nested-session switching, the
-            // overview, clipboard, input source and desktop mode shortcuts and the way out of
-            // an inhibiting client available in existing configs too.
-            // Explicit bindings (including noop) always take precedence.
-            const defaults = try parseKeybindsOnly(cfg.arena.allocator(), default_file.source);
-            for (defaults) |bind| {
-                const nested_switcher = bind.modifiers.ctrl and (bind.action == .focus_next or bind.action == .focus_prev);
-                if (!keybinds.isHardwareAction(bind.action) and !nested_switcher and bind.action != .restore_shortcuts and bind.action != .open_system_monitor and bind.action != .input_source_next and bind.action != .toggle_overview and bind.action != .toggle_desktop_mode and bind.action != .toggle_clipboard and bind.action != .toggle_emoji and bind.action != .toggle_panorama) continue;
-                const key = keybinds.pack(bind.modifiers, bind.sym);
-                var overridden = false;
-                for (state.bind_list.items) |custom| {
-                    if (keybinds.pack(custom.modifiers, custom.sym) == key) {
-                        overridden = true;
-                        break;
-                    }
-                }
-                if (!overridden) try state.bind_list.append(cfg.arena.allocator(), bind);
-            }
-            cfg.keybinds = state.bind_list.items;
+            const a = cfg.arena.allocator();
+            const defaults = try parseKeybindsOnly(a, default_file.source);
+            cfg.keybinds = try @import("default_keybind_merge.zig").merge(a, state.bind_list.items, defaults, cfg.shortcut_slots);
         } else {
             try applyDefaultKeybinds(cfg);
         }
-        try applyWorkspaceKeybinds(cfg, state.workspace_binds);
+        // Without a mapping table, slot metadata alone is a UI ordering
+        // preference. It never implicitly removed the existing factory map.
+        try applyWorkspaceKeybindsWithSlots(cfg, state.workspace_binds, if (state.seen_workspace_keybinds) cfg.workspace_shortcut_slots else .{});
         cfg.autostart = state.autostart_list.items;
         cfg.outputs = state.outputs_list.items;
         var have_primary = false;
@@ -383,6 +372,7 @@ pub fn parse(allocator: Allocator, bytes: []const u8, path: []const u8) !Config 
                 else => {},
             }
             if (state.section == .keybinds) state.seen_keybinds = true;
+            if (state.section == .workspace_keybinds) state.seen_workspace_keybinds = true;
             // Its presence alone chooses a taskbar theme, even with no keys.
             if (state.section == .taskbar_theme and cfg.taskbar_theme == null) cfg.taskbar_theme = .{};
             continue;
@@ -544,7 +534,7 @@ pub fn initEmpty(allocator: Allocator) !Config {
 
 pub fn applyDefaultKeybinds(cfg: *Config) !void {
     const parsed = try parseKeybindsOnly(cfg.arena.allocator(), default_file.source);
-    cfg.keybinds = parsed;
+    cfg.keybinds = try @import("default_keybind_merge.zig").merge(cfg.arena.allocator(), &.{}, parsed, .{});
     try rebuildLookup(cfg);
 }
 
@@ -577,22 +567,24 @@ pub fn parseKeybindsOnly(allocator: Allocator, bytes: []const u8) ![]Keybind {
 }
 
 pub fn applyWorkspaceKeybinds(cfg: *Config, overrides: std.ArrayListUnmanaged(Keybind)) !void {
+    return applyWorkspaceKeybindsWithSlots(cfg, overrides, cfg.workspace_shortcut_slots);
+}
+
+fn applyWorkspaceKeybindsWithSlots(cfg: *Config, overrides: std.ArrayListUnmanaged(Keybind), table: shortcut_slots.Table) !void {
     const a = cfg.arena.allocator();
-    var list = overrides;
     const defaults = try parseKeybindsOnly(a, @import("workspace_defaults.zig").source);
     const canvas = try parseKeybindsOnly(a, default_file.source);
-    for ([_][]Keybind{ defaults, canvas }, 0..) |binds, source| for (binds) |bind| {
-        // The desktop mode key comes along so the same key switches back.
-        if (source == 1 and !keybinds.isHardwareAction(bind.action) and bind.action != .restore_shortcuts and bind.action != .toggle_desktop_mode and bind.action != .toggle_clipboard and bind.action != .toggle_emoji and bind.action != .toggle_panorama) continue;
-        const key = keybinds.pack(bind.modifiers, bind.sym);
-        const overridden = for (list.items) |custom| {
-            if (keybinds.pack(custom.modifiers, custom.sym) == key) break true;
-        } else false;
-        if (!overridden) try list.append(a, bind);
-    };
-    cfg.workspace_keybinds = list.items;
+    var factory: std.ArrayList(Keybind) = .empty;
+    try factory.appendSlice(a, defaults);
+    // Keep the existing shared routes (not stacking-specific window actions).
+    // All new workspace defaults inherit automatically from their own factory.
+    for (canvas) |bind| {
+        if (!keybinds.isHardwareAction(bind.action) and bind.action != .restore_shortcuts and bind.action != .toggle_desktop_mode and bind.action != .toggle_clipboard and bind.action != .toggle_emoji and bind.action != .toggle_panorama) continue;
+        try factory.append(a, bind);
+    }
+    cfg.workspace_keybinds = try @import("default_keybind_merge.zig").merge(a, overrides.items, factory.items, table);
     cfg.workspace_lookup = .empty;
-    for (list.items, 0..) |bind, i| try cfg.workspace_lookup.put(a, keybinds.pack(bind.modifiers, bind.sym), i);
+    for (cfg.workspace_keybinds, 0..) |bind, i| try cfg.workspace_lookup.put(a, keybinds.pack(bind.modifiers, bind.sym), i);
 }
 
 pub fn rebuildLookup(cfg: *Config) !void {

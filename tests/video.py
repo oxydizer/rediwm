@@ -3,6 +3,7 @@
 Pass the noninstalled null-device player (zig build test-video-integration)
 to exercise audio. The installed player is used with silent clips only.
 """
+from wayland_test_socket import find_wayland_display_name
 from contextlib import contextmanager
 import os
 import re
@@ -368,7 +369,7 @@ def main():
                                                       env_extra=settings, binary=BIN / "rediwm")
         try:
             socket_path = wait(lambda: next(tmp.glob("rediwm-*.sock"), None), "IPC socket")
-            env["WAYLAND_DISPLAY"] = wait(lambda: next((p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock")), None), "display")
+            env["WAYLAND_DISPLAY"] = wait(lambda: find_wayland_display_name(tmp), "display")
             with IPCClient(socket_path) as ipc:
                 hardware = False
                 for name, size, rate, pix_fmt, matrix, rng, tags, encoder, at in CLIPS:

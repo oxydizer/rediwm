@@ -379,6 +379,14 @@ pub fn inhibitPromptCapture(server: *Server) bool {
     if (server.greeter_mode or server.shutting_down or server.locker != null or server.polkit_dialog != null) return false;
     const screenshots = server.screenshot_mgr orelse return false;
     const streams = server.capture_mgr orelse return false;
+    // Never consume the release half of an existing client or shell gesture.
+    if (server.input.start_key != null or server.input.seat.keyboard_state.focused_surface != null or
+        server.input.seat.drag != null) return false;
+    if (server.virtual_input) |virtual| if (virtual.active_sequence != null) return false;
+    var keyboards = server.input.keyboards.iterator(.forward);
+    while (keyboards.next()) |keyboard| {
+        if (!@import("capture/prompt_fence.zig").idle(keyboard)) return false;
+    }
     if (!server.prompt_capture.close()) return false;
 
     if (server.recording.child != null) server.recording.prompt_retired = true;

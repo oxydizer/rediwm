@@ -227,6 +227,43 @@ class Scanout:
         assert {self.event("disabled"), self.event("disabled")} == {0, 1}
         assert self.event("released") == 0
 
+    def check_menu(self, source, root):
+        """Page flips are the clock of the shell's animations."""
+        def queued(wait):
+            if not select.select([self.control], [], [], wait)[0]:
+                return None
+            return self.event("queued")
+
+        def tap(code):
+            for down in (1, 0):
+                source.sendall(struct.pack("=iii", ord("k"), code, down))
+
+        def play(rate):
+            """Show every frame `1 / rate` s after it was queued."""
+            shown = []
+            while (index := queued(.5)) is not None:
+                shown.append((time.monotonic(), hashlib.sha256(self.image(index)).digest()))
+                time.sleep(1 / rate)
+                self.complete()
+            return shown
+
+        source.sendall(struct.pack("=iii", ord("a"), 0, 0))
+        play(60)
+        counts = {}
+        for rate in (30, 60, 144):
+            tap(1)
+            play(60)
+            for code in (125, 57):
+                source.sendall(struct.pack("=iii", ord("k"), code, 1))
+            for code in (57, 125):
+                source.sendall(struct.pack("=iii", ord("k"), code, 0))
+            frames = play(rate)
+            # Start's text caret blinks on; the slide is over in half a second.
+            slide = [picture for at, picture in frames if at - frames[0][0] < .3]
+            counts[rate] = len(dict.fromkeys(slide))
+        assert counts[30] >= 5 and counts[60] > 1.5 * counts[30] and counts[144] > 1.4 * counts[60], counts
+        print(f"distinct slide pictures in 300 ms by refresh rate: {counts}")
+
     def check_dual_lock(self, launch, env, driver, queued, drain):
         locker = Observer(launch([driver.parent / "security/fixture", "lock"], env=env))
         queued()
@@ -729,9 +766,11 @@ def run(binary, directory, scenario, driver, editor):
         backend = ["--drm-fd", str(device.fileno())]
         driver_env = dict(env, LD_PRELOAD=str(driver), REDIWM_TEST_KMS_CASE=scenario,
                           REDIWM_TEST_SCANOUT_FD=str(storage.fileno()), REDIWM_TEST_NO_AUDIO="1")
+        if scenario == "settings-app":
+            settings_app.laptop(root, driver, driver_env)
         # Only these two lanes exercise the native login-manager and sleep
         # inhibitor protocol. Keep their real private mock service active.
-        if scenario not in ("sleep", "login", "poweroff", "unproven"):
+        if scenario not in ("sleep", "login", "poweroff", "unproven", "startup", "keylight"):
             driver_env["REDIWM_TEST_NO_LOGIN_MANAGER"] = "1"
         if rotation or scenario in ("input", "acceleration", "hotplug", "stacked", "capture", "plane"):
             from theme_packs import cursor_bytes
@@ -744,7 +783,7 @@ def run(binary, directory, scenario, driver, editor):
             (theme / "xterm").write_bytes(cursor_bytes([(32, 1, 1, 0, 0, struct.pack("<I", TEXT_COLOR))]))
             (theme / "pointer").write_bytes(cursor_bytes([(32, 1, 1, 0, 0, struct.pack("<I", 0xff00ffff))]))
             driver_env["XCURSOR_PATH"] = str(icons)
-        if rotation or scenario in ("seat", "seat-active", "seat-unowned", "input", "acceleration", "hotplug", "stacked", "capture", "sleep", "login", "poweroff", "unproven", "plane") or app:
+        if rotation or scenario in ("seat", "seat-active", "seat-unowned", "input", "acceleration", "hotplug", "stacked", "capture", "menu", "sleep", "login", "poweroff", "unproven", "startup", "keylight", "plane", "settings-app") or app:
             monitor, notifications = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
             stack.enter_context(monitor)
             stack.enter_context(notifications)
@@ -765,7 +804,7 @@ def run(binary, directory, scenario, driver, editor):
             driver_env.update(LIBSEAT_BACKEND="fixture", REDIWM_TEST_SEAT_FD=str(broker.fileno()),
                               REDIWM_TEST_DRM_FD=str(device.fileno()))
             backend = ["--seat-card", "/dev/dri/fixture-only"]
-        if scenario in ("sleep", "login", "poweroff", "unproven"):
+        if scenario in ("sleep", "login", "poweroff", "unproven", "startup", "keylight"):
             import sleep
             lines, reports = sleep.prepare(root, launch, env, driver_env, stack, descriptors, scenario)
         if scenario.startswith("hdr"):
@@ -775,9 +814,18 @@ def run(binary, directory, scenario, driver, editor):
             node = str(args.gpu.resolve(strict=True))
             assert node.startswith("/dev/dri/renderD")
             driver_env.update(REDIWM_TEST_GPU_NODE=node, REDIWM_RENDER_DRM_DEVICE=node)
-        supervised = scenario in ("sleep", "login", "poweroff", "unproven")
+        supervised = scenario in ("sleep", "login", "poweroff", "unproven", "startup", "keylight")
         command = [binary] if supervised else [binary, *backend, child]
-        server = launch(command, env=driver_env, pass_fds=descriptors)
+        options = {}
+        if scenario == "startup":
+            driver_env.update(REDIWM_STARTUP_TIMING="1", REDIWM_LOGIN_STARTED_NS=str(time.monotonic_ns() - 500_000_000))
+            told, pipe = os.pipe()
+            stack.callback(os.close, told)
+            stack.callback(os.close, pipe)
+            descriptors.append(pipe)
+            driver_env["REDIWM_DM_READY_FD"] = str(pipe)
+            options["stderr"] = stack.enter_context((root / "session.log").open("w"))
+        server = launch(command, env=driver_env, pass_fds=descriptors, **options)
         device.close()
 
         display = Scanout(control, storage, server, scenario)
@@ -792,6 +840,9 @@ def run(binary, directory, scenario, driver, editor):
             assert not (root / child).exists()
             return
 
+        if scenario == "startup":
+            sleep.check_startup(display, commands, reports, root / "session.log", told)
+            return
         if supervised:
             from supervised import acknowledge
             child = acknowledge(server, reports)
@@ -811,12 +862,17 @@ def run(binary, directory, scenario, driver, editor):
             return
         front = display.event("enabled")
         if supervised:
-            sleep.check(display, scenario, lines, reports, source, root, commands)
+            sleep.check(display, scenario, lines, reports, source, root, commands, Path(env["REDIWM_CONFIG"]))
             assert not (root / child).exists()
             return
         if scenario in ("dual", "settings", "hotplug", "stacked", "lock"):
             display.check_dual(launch, env, driver, monitor, source, arrow_color)
             assert not (root / child).exists()
+            return
+        if scenario == "menu":
+            display.check_menu(source, root)
+            server.terminate()
+            assert server.wait(timeout=6) == 0
             return
         if rotation:
             orientation.check(display, launch, env, OUT / "native-scene/client", source, front, arrow_color)
@@ -998,7 +1054,7 @@ if __name__ == "__main__":
                 print(f"{binary}: inherited active scanout refused; managed seat without master refused; active managed takeover and pause/resume passed")
                 continue
             if args.power:
-                for scenario in ("sleep", "login", "poweroff", "unproven"):
+                for scenario in ("sleep", "login", "poweroff", "unproven", "startup", "keylight"):
                     run(binary, suite, scenario, driver, None)
                 continue
             if args.settings_only:
@@ -1024,6 +1080,6 @@ if __name__ == "__main__":
             print(f"{binary}: all output rotations, reflections, cursor pixels and input passed")
             if args.rotations_only:
                 continue
-            for scenario in ("active", "seat-unowned", "allocation", "modeset", "scanout", "flip", "seat", "seat-active", "input", "acceleration", "dual", "settings", "hotplug", "stacked", "lock", "capture"):
+            for scenario in ("active", "seat-unowned", "allocation", "modeset", "scanout", "flip", "seat", "seat-active", "input", "acceleration", "dual", "settings", "hotplug", "stacked", "lock", "capture", "menu"):
                 run(binary, suite, scenario, driver, args.editor)
             print(f"{binary}: simulated modeset, delayed flips, busy buffers, pause, resume, input, display settings, mixed density, hotplug and unwind passed")

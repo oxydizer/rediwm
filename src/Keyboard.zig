@@ -97,13 +97,24 @@ fn createInternal(server: *Server, device: *wlr.InputDevice, synthetic: bool) !v
 fn handleKeymap(listener: *wl.Listener(*wlr.Keyboard), _: *wlr.Keyboard) void {
     const keyboard: *Keyboard = @fieldParentPtr("keymap", listener);
     if (keyboard.server.input.start_key) |key| {
-        if (key.keyboard == keyboard) keyboard.server.input.start_key = null;
+        if (key.owner == keyboard) keyboard.server.input.start_key = null;
     }
     @import("input/layouts.zig").changed(keyboard, true);
 }
 
+/// Check a live roster entry synchronously. Never retain the libinput handle.
+pub fn promptCandidate(keyboard: *Keyboard, context: *anyopaque, login_seat: []const u8) bool {
+    const c = @import("c_libinput");
+    if (keyboard.synthetic or keyboard.device.getVirtualKeyboard() != null) return false;
+    const session = keyboard.server.session orelse return false;
+    if (!session.active) return false;
+    const handle: *c.struct_libinput_device = @ptrCast(keyboard.device.getLibinputDevice() orelse return false);
+    return keyboard.server.prompt_capture.candidate(c, context, keyboard.device, handle, std.mem.sliceTo(&session.seat, 0), login_seat);
+}
+
 fn handleModifiers(listener: *wl.Listener(*wlr.Keyboard), wlr_keyboard: *wlr.Keyboard) void {
     const keyboard: *Keyboard = @fieldParentPtr("modifiers", listener);
+    if (keyboard.server.prompt_capture.blocked) return;
     if (keyboard.server.locker != null and @import("input/text_input.zig").isVirtual(keyboard.device)) return;
     if (keyboard.server.polkit_dialog != null) return;
     _ = keyboard.server.world.peekTarget();
@@ -186,6 +197,10 @@ pub fn handleKey(listener: *wl.Listener(*wlr.Keyboard.event.Key), event: *wlr.Ke
 /// snapshot also includes shell shortcuts (e.g. Tab still held when Alt is
 /// released); their swallowed releases would leave them stuck in Xwayland.
 pub fn enter(server: *Server, surface: *wlr.Surface) void {
+    if (server.prompt_capture.blocked) {
+        server.prompt_capture.lose(.focus);
+        return;
+    }
     const seat = server.input.seat;
     const wlr_keyboard = seatKeyboard(server) orelse return;
     var owner: ?*Keyboard = null;

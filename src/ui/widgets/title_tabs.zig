@@ -230,12 +230,18 @@ fn contains(area: Rect, x: f64, y: f64) bool {
 }
 pub fn hit(width: i32, density: f32, strip: Strip, x: f64, y: f64) Hit {
     if (strip.tabs.len == 0) return .none;
-    const layout = geometry(width, density, strip);
+    return hitGeometry(geometry(width, density, strip), strip.tabs, x, y);
+}
+
+// A client-owned header dispatches the geometry which actually reached its
+// surface, not a new layout computed from a subsequently changed tab list.
+pub fn hitGeometry(layout: Geometry, tabs: []const Tab, x: f64, y: f64) Hit {
+    if (tabs.len == 0 or layout.first > tabs.len or layout.count > tabs.len - layout.first) return .none;
     if (layout.leading) |bounds| if (contains(bounds, x, y)) return .leading;
     if (contains(layout.plus, x, y)) return .plus;
     if (layout.previous) |bounds| if (contains(bounds, x, y)) return .previous;
     if (layout.next) |bounds| if (contains(bounds, x, y)) return .next;
-    for (strip.tabs[layout.first..][0..layout.count], 0..) |entry, i| {
+    for (tabs[layout.first..][0..layout.count], 0..) |entry, i| {
         if (contains(layout.close(i), x, y)) return .{ .close = entry.id };
         if (contains(layout.tab(i), x, y)) return .{ .tab = entry.id };
     }

@@ -29,6 +29,7 @@ report real presentation times. `--bin-dir` selects the binary, so a build from
 before late rendering can supply the baseline (`--late off`). To analyze a log
 from any traced compositor: `--analyze LOG [--probe FILE]`.
 """
+from wayland_test_socket import find_wayland_display_name
 import argparse
 import os
 from pathlib import Path
@@ -219,7 +220,7 @@ def run_scenario(args, scenario, late, probe_bin):
         result = {"scenario": scenario, "late": late}
         try:
             socket = wait_for(lambda: next(tmp.glob("rediwm-*.sock"), None), "IPC unavailable", 30)
-            display = wait_for(lambda: next((p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock")), None), "display unavailable")
+            display = wait_for(lambda: find_wayland_display_name(tmp), "display unavailable")
             with IPCClient(socket) as ipc:
                 ipc.action("wait_for", {"condition": "wallpaper_presented", "timeout_ms": 15000})
                 time.sleep(1)

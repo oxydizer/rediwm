@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Hot-unplug a headless output while a real client remains connected."""
+from wayland_test_socket import wayland_display_name
 import os
 from pathlib import Path
 import shlex
@@ -45,8 +46,7 @@ def run():
                         out["x"], out["y"], out["logical_width"], out["logical_height"] - out["bottom_exclusion"])
 
                 wait_for(lambda: len(ipc.get_outputs()) == 2, "two outputs missing")
-                display = next(p.name for p in tmp.glob("wayland-*")
-                               if not p.name.endswith(".lock"))
+                display = wayland_display_name(tmp)
                 target = ipc.get_outputs()[0]
                 ipc.move_cursor(20, 20, output=target["name"])
                 client = subprocess.Popen([str(tmp / "client")], env=dict(

@@ -34,79 +34,93 @@ pub fn executeAction(server: *Server, action: Action) void {
         .set_depth, .zoom_in, .zoom_out, .zoom_reset, .camera_zoom_in, .camera_zoom_out, .camera_zoom_reset, .pan_left, .pan_right, .pan_up, .pan_down => return,
         else => {},
     };
-    switch (action) {
-        .toggle_floating, .toggle_split, .toggle_workspace_tiling, .swap_left, .swap_right, .swap_up, .swap_down, .resize_split_left, .resize_split_right, .resize_split_up, .resize_split_down, .consume_left, .consume_right, .cycle_column_width, .always_float_app, .always_tile_app, .forget_app_floating => @import("../auto_tiling.zig").execute(server, focusedToplevel(server), std.meta.stringToEnum(keybinds.TilingAction, @tagName(action)).?),
+    const routes = keybinds.routes;
+    switch (routes.resolve(action)) {
+        .tiling => |tiling| @import("../auto_tiling.zig").execute(server, focusedToplevel(server), tiling),
         .noop => {},
         .workspace => |id| server.world.workspaces.switchTo(server, id),
         .move_to_workspace => |id| if (focusedToplevel(server)) |top| server.world.workspaces.moveTo(top, id),
-        .workspace_next => server.world.workspaces.cycle(server, true),
-        .workspace_prev => server.world.workspaces.cycle(server, false),
-        .toggle_desktop_mode => @import("workspace_controls.zig").toggleMode(server),
-        .toggle_power_menu => if (server.getDefaultOutput()) |output| {
-            if (output.power_menu != null) output.closePowerMenu() else output.openPowerMenu();
+        .workspace_cycle => |cycle| server.world.workspaces.cycle(server, cycle == .next),
+        .desktop_mode => @import("workspace_controls.zig").toggleMode(server),
+        .shell => |shell| switch (shell) {
+            .power => if (server.getDefaultOutput()) |output| {
+                if (output.power_menu != null) output.closePowerMenu() else output.openPowerMenu();
+            },
+            .launcher => toggleStartMenu(server, .launcher),
+            .clipboard => toggleStartMenu(server, .clipboard),
+            .emoji => toggleStartMenu(server, .emoji),
+            .overview => {
+                panorama.close(server);
+                server.world.overview.toggle(&server.world);
+            },
+            .panorama => panorama.toggle(server),
         },
-        .volume_up, .volume_down, .volume_mute, .mic_mute, .brightness_up, .brightness_down => @import("../hardware_keys.zig").execute(server, action),
-        .power_profile_cycle => if (server.power_profiles) |power_profiles| power_profiles.cycle(),
-        .input_source_next => if (server.input_sources) |sources| sources.cycle(true),
-        .input_source_prev => if (server.input_sources) |sources| sources.cycle(false),
-        .spawn => |cmd| launchPreferred(server, cmd),
-        .custom_command => |id| if (server.config.shortcut_commands.get(id)) |command| {
-            var arena = std.heap.ArenaAllocator.init(gpa);
-            defer arena.deinit();
-            const args = customCommandArgs(server, arena.allocator(), command) catch |err| {
-                log.warn("invalid custom shortcut command '{s}': {}", .{ id, err });
-                return;
-            };
-            spawnArgv(server, args);
+        .hardware => |hardware| @import("../hardware_keys.zig").execute(server, hardware),
+        .power_profile => if (server.power_profiles) |power_profiles| power_profiles.cycle(),
+        .input_source => |cycle| if (server.input_sources) |sources| sources.cycle(cycle == .next),
+        .launch => |launch| switch (launch) {
+            .spawn => |cmd| launchPreferred(server, cmd),
+            .custom => |id| if (server.config.shortcut_commands.get(id)) |command| {
+                var arena = std.heap.ArenaAllocator.init(gpa);
+                defer arena.deinit();
+                const args = customCommandArgs(server, arena.allocator(), command) catch |err| {
+                    log.warn("invalid custom shortcut command '{s}': {}", .{ id, err });
+                    return;
+                };
+                spawnArgv(server, args);
+            },
+            .monitor => openSystemMonitor(server),
         },
-        .close_window => if (focusedToplevel(server)) |toplevel| toplevel.closeWindow(),
-        .open_window_grid => openWindowGrid(server),
-        .toggle_fullscreen => if (focusedToplevel(server)) |toplevel| toplevel.toggleFullscreen(),
-        .toggle_maximize => if (focusedToplevel(server)) |toplevel| toplevel.toggleMaximize(),
-        .tile_left => tileFocused(server, .left),
-        .tile_right => tileFocused(server, .right),
-        .tile_up => tileFocused(server, .up),
-        .tile_down => tileFocused(server, .down),
-        .toggle_start_menu => toggleStartMenu(server, .launcher),
-        .toggle_clipboard => toggleStartMenu(server, .clipboard),
-        .toggle_emoji => toggleStartMenu(server, .emoji),
-        .open_system_monitor => openSystemMonitor(server),
-        .set_depth => |band| setFocusedDepth(server, band),
-        .zoom_in => zoomFocused(server, -1),
-        .zoom_out => zoomFocused(server, 1),
-        .zoom_reset => setFocusedZoom(server, 0),
-        .toggle_overview => {
-            panorama.close(server);
-            server.world.overview.toggle(&server.world);
+        .window => |window| switch (window) {
+            .close => if (focusedToplevel(server)) |toplevel| toplevel.closeWindow(),
+            .grid => openWindowGrid(server),
+            .fullscreen => if (focusedToplevel(server)) |toplevel| toplevel.toggleFullscreen(),
+            .maximize => if (focusedToplevel(server)) |toplevel| toplevel.toggleMaximize(),
+            .tile => |dir| tileFocused(server, routes.namedEnum(snap.Direction, dir)),
+            .focus => |focus| switch (focus) {
+                .cycle => |cycle| if (cycle == .next) server.world.cycleFocus() else server.world.cycleFocusPrev(),
+                .direction => |dir| focusDirection(server, routes.namedEnum(Dir, dir)),
+            },
+            .depth => |band| setFocusedDepth(server, band),
+            .zoom => |zoom| switch (zoom) {
+                .inward => zoomFocused(server, -1),
+                .outward => zoomFocused(server, 1),
+                .reset => setFocusedZoom(server, 0),
+            },
         },
-        .toggle_panorama => panorama.toggle(server),
-        .camera_zoom_in => cameraZoom(server, -1),
-        .camera_zoom_out => cameraZoom(server, 1),
-        .camera_zoom_reset => cameraZoomReset(server),
-        .pan_left => panScreen(server, -1, 0),
-        .pan_right => panScreen(server, 1, 0),
-        .pan_up => panScreen(server, 0, -1),
-        .pan_down => panScreen(server, 0, 1),
-        .focus_next => server.world.cycleFocus(),
-        .focus_prev => server.world.cycleFocusPrev(),
-        .focus_left => focusDirection(server, .left),
-        .focus_right => focusDirection(server, .right),
-        .focus_up => focusDirection(server, .up),
-        .focus_down => focusDirection(server, .down),
-        .lock_screen => @import("../session/lock.zig").Lock.start(server),
-        .quit => @import("../session/logout.zig").request(server),
-        .poweroff => if (server.power) |manager| manager.requestPowerOff(),
-        .reboot => if (server.power) |manager| manager.requestReboot(),
-        .@"suspend" => if (server.power) |manager| manager.requestSuspend(),
-        .poweroff_auto => if (server.power) |manager| manager.requestPowerOffAuto(),
-        .reboot_auto => if (server.power) |manager| manager.requestRebootAuto(),
-        .suspend_auto => if (server.power) |manager| manager.requestSuspendAuto(),
-        .restart_shell => restartShell(server),
-        .screenshot_region => screenshot(server, true),
-        .screenshot_output => screenshot(server, false),
-        .record_screen => @import("../capture/recording.zig").toggle(server),
-        .save_layout => |name| saveLayout(server, name),
-        .restore_layout => |name| restoreLayout(server, name),
+        .camera => |camera| switch (camera) {
+            .zoom => |zoom| switch (zoom) {
+                .inward => cameraZoom(server, -1),
+                .outward => cameraZoom(server, 1),
+                .reset => cameraZoomReset(server),
+            },
+            .pan => |dir| switch (dir) {
+                .left => panScreen(server, -1, 0),
+                .right => panScreen(server, 1, 0),
+                .up => panScreen(server, 0, -1),
+                .down => panScreen(server, 0, 1),
+            },
+        },
+        .session => |session| switch (session) {
+            .lock => @import("../session/lock.zig").Lock.start(server),
+            .logout => @import("../session/logout.zig").request(server),
+            .poweroff => if (server.power) |manager| manager.requestPowerOff(),
+            .reboot => if (server.power) |manager| manager.requestReboot(),
+            .suspend_normal => if (server.power) |manager| manager.requestSuspend(),
+            .poweroff_auto => if (server.power) |manager| manager.requestPowerOffAuto(),
+            .reboot_auto => if (server.power) |manager| manager.requestRebootAuto(),
+            .suspend_auto => if (server.power) |manager| manager.requestSuspendAuto(),
+            .restart_shell => restartShell(server),
+        },
+        .capture => |capture| switch (capture) {
+            .region => screenshot(server, true),
+            .output => screenshot(server, false),
+            .record => @import("../capture/recording.zig").toggle(server),
+        },
+        .layout_snapshot => |snapshot| switch (snapshot) {
+            .save => |name| saveLayout(server, name),
+            .restore => |name| restoreLayout(server, name),
+        },
         .undo => undoLast(server),
         .restore_shortcuts => _ = server.input.shortcuts_inhibit.revoke(),
     }

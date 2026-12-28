@@ -8,6 +8,7 @@ const switcher = @import("native_switcher.zig");
 const windows = @import("native_seat_windows.zig");
 const workspace = @import("native_workspace.zig");
 const wl = @import("native_resource.zig");
+const trace = @import("native_relative_trace.zig");
 const Seat = c.struct_seat;
 const Server = c.struct_server;
 const Surface = c.struct_surface;
@@ -43,17 +44,31 @@ pub fn grabRoot(seat: *Seat) ?*Surface {
 }
 
 pub fn pointerEnter(seat: *Seat, resource: Resource, event: u32) void {
+    if (trace.interested(seat)) trace.note(.focus, "event=enter serial={d} surface={d} x256={d} y256={d}", .{
+        event, trace.surfaceId(seat.hover), seat.sx, seat.sy,
+    });
     c.wl_pointer_send_enter(resource, event, seat.hover.*.base, seat.sx, seat.sy);
     sendFrame(resource);
 }
 
 pub fn hover(seat: *Seat, target: ?*Surface) void {
     if (seat.hover == @as([*c]Surface, target)) return;
+    // The actual XDG move/resize, DnD and window-menu handlers consume
+    // the press serial before intentionally retiring pointer hover. They
+    // are not owner loss; the private button lease checks their origin.
+    const takeover = target == null and (seat.grab.target != null or seat.transfer != null or seat.xdg_menu_opener_grab);
+    if (!takeover) if (seat.server.*.cancel_test_buttons) |cancel| cancel(seat.server.*.direct_input_owner, false);
+    if (seat.hover == @as([*c]Surface, target)) return;
+    // Finish an authorized test finger sequence on its old hover, never on
+    // the new client. The callback is null outside the private fixture.
+    if (seat.server.*.cancel_test_scroll) |cancel| cancel(seat.server.*.direct_input_owner, false);
+    seat.selection_enter_serial = 0;
     const leave = nextSerial(seat);
     const enter = nextSerial(seat);
     var leaving = Devices.init(&seat.pointers);
     while (leaving.next()) |resource| {
         if (!wl.owns(resource, seat.hover)) continue;
+        if (trace.interested(seat)) trace.note(.focus, "event=leave serial={d} surface={d}", .{ leave, trace.surfaceId(seat.hover) });
         c.wl_pointer_send_leave(resource, leave, seat.hover.*.base);
         sendFrame(resource);
     }
@@ -62,7 +77,10 @@ pub fn hover(seat: *Seat, target: ?*Surface) void {
     c.cursor_focus(&seat.cursor, target, enter);
     var entering = Devices.init(&seat.pointers);
     while (entering.next()) |resource| {
-        if (wl.owns(resource, target)) pointerEnter(seat, resource, enter);
+        if (wl.owns(resource, target)) {
+            pointerEnter(seat, resource, enter);
+            c.remember_selection_enter(seat, resource, enter);
+        }
     }
 }
 
@@ -84,6 +102,7 @@ fn desktopFocus(seat: *Seat, target: ?*Surface) void {
     const host = hostOf(seat);
     const desktop = host != null and seat.server.*.locker == null and seat.active and target == null;
     if (seat.desktop_focus == desktop) return;
+    seat.start_tap = 0;
     seat.desktop_focus = desktop;
     if (desktop) return desktopModifiers(seat);
     if (host) |shell| {
@@ -93,8 +112,13 @@ fn desktopFocus(seat: *Seat, target: ?*Surface) void {
 }
 
 pub fn focus(seat: *Seat, target: ?*Surface) void {
+    if (seat.focus != @as([*c]Surface, target)) if (seat.server.*.cancel_test_buttons) |cancel|
+        cancel(seat.server.*.direct_input_owner, false);
+    if (seat.focus != @as([*c]Surface, target)) if (seat.server.*.cancel_test_keys) |cancel|
+        cancel(seat.server.*.direct_input_owner, false);
     desktopFocus(seat, target);
     if (seat.focus != @as([*c]Surface, target)) {
+        seat.start_tap = 0;
         _ = switcher.cancel(seat);
         const leave = nextSerial(seat);
         const enter = nextSerial(seat);
@@ -103,6 +127,7 @@ pub fn focus(seat: *Seat, target: ?*Surface) void {
             if (wl.owns(resource, seat.focus)) c.wl_keyboard_send_leave(resource, leave, seat.focus.*.base);
         }
         seat.focus = target;
+        @import("native_state_note.zig").windows(seat.server);
         windows.clearMenuSerial(seat);
         windows.dismissXdgMenu(seat);
         c.seat_reset_serials(seat);
@@ -184,16 +209,27 @@ fn syncPointer(seat: *Seat, popup: ?*Surface) bool {
     const candidate = if (seat.text.shell_token != 0 and free and seat.inside) surfaceBelow(seat) else null;
     const ime_hit = if (candidate) |surface| surface.root != null and surface.root.*.ime_role and surface.root.*.ime_visible else false;
     seat.panel_hover = c.desktop_panel_motion(seat.server, px, py, !ime_hit and seat.inside and (free or seat.panel_grab));
+    var covered_reach = false;
     if (free) {
         if (ime_hit) seat.panel_hover = false;
         var target = if (seat.panel_hover or !seat.inside) null else if (ime_hit) candidate else surfaceBelow(seat);
         if (popup) |grabbed| if (target) |surface| {
             if (surface.root != grabbed.popup.parent.*.root) target = null;
         };
+        // A top floating frame's invisible resize reach is a real chrome
+        // pointer target, even over a lower client. Retire that client's
+        // cursor authority before advertising the resize cue. Do not
+        // change keyboard focus until the deliberate left press.
+        if (!ime_hit and target != null) if (@import("native_seat_input.zig").bandCandidate(seat)) |band_hit| {
+            if (band_hit.outer_reach) {
+                covered_reach = true;
+                target = null;
+            }
+        };
         hover(seat, target);
     } else if (!holdsPointer(seat)) hover(seat, null);
     c.desktop_motion(seat.server, px, py, seat.inside and popup == null and seat.hover == null and
-        !seat.panel_hover and (free or seat.desktop_grab));
+        !covered_reach and !seat.panel_hover and (free or seat.desktop_grab));
     return false;
 }
 
@@ -204,6 +240,7 @@ export fn seat_pointer_lock_released(seat: *Seat) void {
     if (server.publish == null or server.locker != null) return;
     const previous = seat.hover;
     _ = syncPointer(seat, c.popup_grab(server));
+    syncResizeCursor(seat);
     // If another target was picked, reconsider its constraint. On the same
     // surface do not immediately re-arm a persistent parent lock.
     if (seat.hover != previous) c.pointer_sync(seat);
@@ -241,7 +278,34 @@ fn chooseSelection(seat: *Seat) void {
     if (seat.selected != null) seat.selected = c.window_modal(seat.selected);
 }
 
+// Re-evaluate on scene/focus changes as well as physical motion. Do not
+// hold a resize cue after target retirement, lock or a client hand-off.
+pub fn syncResizeCursor(seat: *Seat) void {
+    if (comptime !@hasDecl(@import("root"), "Host") and !@hasDecl(@import("root"), "seat_band_fixture")) return;
+    const grab = @import("native_seat_grab.zig");
+    const input = @import("native_seat_input.zig");
+    var edges: u32 = 0;
+    if (seat.active and seat.inside and seat.server.*.locker == null and seat.band_buttons and seat.grab.target != null and seat.grab.interactive) {
+        edges = seat.grab.edges;
+    } else if (input.bandTarget(seat)) |target| {
+        if (mapped(target.surface) and c.window_modal(target.surface) == target.surface and grab.acceptsBandResize(target)) edges = target.resize_edges;
+    }
+    const value: u32 = switch (edges) {
+        c.XDG_TOPLEVEL_RESIZE_EDGE_TOP => c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_N_RESIZE,
+        c.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM => c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_S_RESIZE,
+        c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT => c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_W_RESIZE,
+        c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT => c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_E_RESIZE,
+        c.XDG_TOPLEVEL_RESIZE_EDGE_TOP_LEFT => c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NW_RESIZE,
+        c.XDG_TOPLEVEL_RESIZE_EDGE_TOP_RIGHT => c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NE_RESIZE,
+        c.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM_LEFT => c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_SW_RESIZE,
+        c.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM_RIGHT => c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_SE_RESIZE,
+        else => c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT,
+    };
+    c.cursor_compositor_shape(&seat.cursor, value);
+}
+
 pub fn sync(seat: *Seat) void {
+    defer syncResizeCursor(seat);
     const server: *Server = seat.server;
     c.touch_sync(&seat.touch);
     if (server.locker != null) {
@@ -253,7 +317,9 @@ pub fn sync(seat: *Seat) void {
     const xdg_menu = windows.syncXdgMenu(seat);
     c.drag_sync(seat);
     // A disappearing grab owner must not redirect its releases to a sibling.
-    if (seat.grab.target != null and !mapped(seat.grab.target)) seat.grab.target = null;
+    if (seat.grab.peer != null) {
+        _ = @import("native_seat_grab.zig").validatePair(seat);
+    } else if (seat.grab.target != null and !mapped(seat.grab.target)) seat.grab.target = null;
     const popup: ?*Surface = c.popup_grab(server);
     const held_lock = syncPointer(seat, popup);
     // Selection survives parent keyboard leave, but never child unmap.

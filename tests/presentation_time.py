@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise stable presentation-time feedback on isolated headless outputs."""
+from wayland_test_socket import wayland_display_name
 import os
 from pathlib import Path
 import subprocess
@@ -54,8 +55,7 @@ def run_case(binary, version, scale, full):
         try:
             socket_path = wait_for(lambda: next(tmp.glob("rediwm-*.sock"), None),
                                    "IPC unavailable")
-            display = next(p.name for p in tmp.glob("wayland-*")
-                           if not p.name.endswith(".lock"))
+            display = wayland_display_name(tmp)
             with client_log.open("w") as output:
                 client = subprocess.Popen([str(binary), str(version)], stdin=subprocess.PIPE,
                                           stdout=output, stderr=output, text=True,

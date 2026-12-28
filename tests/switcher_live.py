@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Panel-only opacity and frame-paced, minimized live previews; no host access."""
+from wayland_test_socket import wayland_display_name
 import math
 import os
 from pathlib import Path
@@ -47,7 +48,7 @@ def run(scale, style='linear'):
         try:
             with IPCClient(tmp) as ipc:
                 ipc.wait_for('wallpaper_presented', timeout_ms=10000)
-                display = next(p.name for p in tmp.glob('wayland-*') if not p.name.endswith('.lock'))
+                display = wayland_display_name(tmp)
                 colors = tmp / 'color'
                 colors.write_text('ff2255dd 400 260')
                 with (tmp / 'client.log').open('w') as out:
@@ -134,7 +135,7 @@ def run_radial_framing(scale):
         try:
             with IPCClient(tmp) as ipc:
                 ipc.wait_for('wallpaper_presented', timeout_ms=10000)
-                display = next(p.name for p in tmp.glob('wayland-*') if not p.name.endswith('.lock'))
+                display = wayland_display_name(tmp)
                 pattern = tmp / 'pattern'
                 # A zero live color asks the existing fixture for red above its
                 # midpoint and blue below. No production test hook is needed.

@@ -48,6 +48,7 @@ pub const Snapshot = struct {
     volume_revision: u64 = 0,
     wallpaper: ?@import("wallpaper.zig").Image = null,
     catalog: []const applications.AppEntry = &.{},
+    catalog_published: bool = false,
     /// `bottom_exclusion` from the desktop config; null defers to the host.
     bottom: ?i32 = null,
     icon_only: bool = false,
@@ -132,6 +133,7 @@ pub const Command = struct {
     prepare_trash: bool = false,
     volume: ?mounted_volumes.Target = null,
     token: u64 = 0,
+    fixture_launch: bool = false,
     file_cell: ?grid.Cell = null,
     /// Explicit operation negotiated by an inbound desktop drop.
     drop_operation: ?@import("transfers.zig").Operation = null,
@@ -152,6 +154,9 @@ pub const Command = struct {
 };
 /// A spawned launch. The Wayland thread asks its host whether a window for
 /// it has appeared; the worker has no view of the compositor.
+pub const FixtureLaunch = struct { token: u64, accepted: bool };
+const FixtureAdmission = struct { token: u64, cancelled: bool = false, executing: bool = false };
+
 pub const Launched = struct {
     token: u64,
     pid: i32,
@@ -242,12 +247,19 @@ pub const Worker = struct {
     drop_success: std.atomic.Value(bool) = .init(false),
     catalog_arena: std.heap.ArenaAllocator = .init(a),
     catalog: []const applications.AppEntry = &.{},
+    catalog_published: bool = false,
     icon_size: std.atomic.Value(i32) = .init(56),
     trash_monitor: ?*trash_watch.Monitor = null,
     volume_revision: std.atomic.Value(u64) = .init(0),
     volume_storage: mounted_volumes.Storage = .{},
     eject_request: ?mounted_volumes.Storage.Pending = null,
     launched: ?Launched = null,
+    // Admission reserves one slot until the main thread drains its terminal
+    // acknowledgement. This queue is independent of the normal busy cursor.
+    fixture_launches: [8]FixtureLaunch = undefined,
+    fixture_admissions: [8]?FixtureAdmission = @splat(null),
+    fixture_launch_len: usize = 0,
+    fixture_launch_outstanding: usize = 0,
     open_with_result: ?OpenWithResult = null,
     open_with_launch_result: ?OpenWithLaunchResult = null,
     volume_capacity_result: ?VolumeCapacityResult = null,
@@ -489,6 +501,71 @@ pub const Worker = struct {
         return result;
     }
 
+    /// The worker's command dispatch owns the completion receipt. Only an
+    /// actual successful execute (spawn tracked or D-Bus accepted) is true.
+    pub fn executeCommand(self: *Worker, cmd: Command) !void {
+        if (cmd.fixture_launch and !self.startFixtureLaunch(cmd.token)) {
+            self.finishFixtureLaunch(cmd.token, false);
+            return error.Cancelled;
+        }
+        self.execute(cmd) catch |err| {
+            if (cmd.fixture_launch) self.finishFixtureLaunch(cmd.token, false);
+            return err;
+        };
+        if (cmd.fixture_launch) self.finishFixtureLaunch(cmd.token, true);
+    }
+
+    pub fn takeFixtureLaunches(self: *Worker, out: *[8]FixtureLaunch) []const FixtureLaunch {
+        _ = c.pthread_mutex_lock(&self.mutex);
+        defer _ = c.pthread_mutex_unlock(&self.mutex);
+        const count = self.fixture_launch_len;
+        @memcpy(out[0..count], self.fixture_launches[0..count]);
+        for (out[0..count]) |receipt| {
+            for (&self.fixture_admissions) |*slot| if (slot.*) |admission| {
+                if (admission.token == receipt.token) {
+                    slot.* = null;
+                    break;
+                }
+            };
+        }
+        self.fixture_launch_len = 0;
+        self.fixture_launch_outstanding -= count;
+        return out[0..count];
+    }
+
+    /// Cancel only work that has not crossed the worker's execution fence.
+    /// In-flight process launch cannot be undone, but the host retires its
+    /// receipt immediately on disconnect or loss of fixture authority.
+    pub fn cancelFixtureLaunch(self: *Worker, token: u64) void {
+        _ = c.pthread_mutex_lock(&self.mutex);
+        defer _ = c.pthread_mutex_unlock(&self.mutex);
+        for (&self.fixture_admissions) |*slot| if (slot.*) |*entry| {
+            if (entry.token == token and !entry.executing) entry.cancelled = true;
+        };
+    }
+
+    fn startFixtureLaunch(self: *Worker, token: u64) bool {
+        _ = c.pthread_mutex_lock(&self.mutex);
+        defer _ = c.pthread_mutex_unlock(&self.mutex);
+        for (&self.fixture_admissions) |*slot| if (slot.*) |*entry| {
+            if (entry.token != token) continue;
+            if (entry.cancelled or entry.executing) return false;
+            entry.executing = true;
+            return true;
+        };
+        return false;
+    }
+
+    fn finishFixtureLaunch(self: *Worker, token: u64, accepted: bool) void {
+        _ = c.pthread_mutex_lock(&self.mutex);
+        // Every admitted command owns its slot until drain.
+        std.debug.assert(self.fixture_launch_len < self.fixture_launch_outstanding);
+        self.fixture_launches[self.fixture_launch_len] = .{ .token = token, .accepted = accepted };
+        self.fixture_launch_len += 1;
+        _ = c.pthread_mutex_unlock(&self.mutex);
+        signal(self.wake_main);
+    }
+
     pub fn takeLaunched(self: *Worker) ?Launched {
         _ = c.pthread_mutex_lock(&self.mutex);
         defer _ = c.pthread_mutex_unlock(&self.mutex);
@@ -509,6 +586,46 @@ pub const Worker = struct {
     }
     pub fn enqueue(self: *Worker, cmd: Command) void {
         _ = self.enqueueOwned(cmd);
+    }
+
+    /// Queue an exact, catalog-resolved launch with owned URI arguments.
+    /// The worker still re-resolves the ID and revalidates the desktop file.
+    pub fn validateCatalogUris(uris: []const []const u8) !void {
+        if (uris.len > 128) return error.TooManyUris;
+        for (uris) |uri| {
+            if (uri.len > 8192 or std.mem.indexOfScalar(u8, uri, 0) != null or !std.unicode.utf8ValidateSlice(uri)) return error.InvalidUri;
+            _ = std.Uri.parse(uri) catch return error.InvalidUri;
+        }
+    }
+
+    pub fn launchCatalog(self: *Worker, entry: *const applications.AppEntry, uris: []const []const u8, token: u64) !void {
+        try validateCatalogUris(uris);
+        _ = c.pthread_mutex_lock(&self.mutex);
+        const full = self.fixture_launch_outstanding >= self.fixture_launches.len;
+        _ = c.pthread_mutex_unlock(&self.mutex);
+        if (full) return error.Busy;
+        var owned: OwnedPaths = .{ .items = try a.alloc([]const u8, uris.len) };
+        for (uris) |uri| {
+            const copy = a.dupe(u8, uri) catch |err| {
+                owned.deinit();
+                return err;
+            };
+            owned.items[owned.len] = copy;
+            owned.len += 1;
+        }
+        // enqueueOwned owns the payload even on rejection.
+        if (!self.enqueueOwned(.{
+            .kind = .catalog_launch,
+            .path = entry.desktop_file_path,
+            .value = entry.id,
+            .token = token,
+            .fixture_launch = true,
+            .paths = owned,
+        })) return error.OutOfMemory;
+    }
+
+    pub fn requestCatalog(self: *Worker) bool {
+        return self.enqueueOwned(.{ .kind = .catalog, .path = "" });
     }
 
     pub fn launchShortcut(self: *Worker, kind: @import("shortcut_launch.zig").Kind, command: []const u8, token: u64) bool {
@@ -548,12 +665,25 @@ pub const Worker = struct {
         };
         _ = c.pthread_mutex_lock(&self.mutex);
         defer _ = c.pthread_mutex_unlock(&self.mutex);
+        if (cmd.fixture_launch and self.fixture_launch_outstanding >= self.fixture_launches.len) {
+            a.free(owned.path);
+            a.free(owned.value);
+            self.failedEnqueue(cmd);
+            return false;
+        }
         self.commands.append(a, owned) catch {
             a.free(owned.path);
             a.free(owned.value);
             self.failedEnqueue(cmd);
             return false;
         };
+        if (cmd.fixture_launch) {
+            for (&self.fixture_admissions) |*slot| if (slot.* == null) {
+                slot.* = .{ .token = cmd.token };
+                break;
+            };
+            self.fixture_launch_outstanding += 1;
+        }
         signal(self.wake_worker);
         return true;
     }
@@ -628,6 +758,7 @@ pub const Worker = struct {
         snap.* = .{ .arena = std.heap.ArenaAllocator.init(a), .items = &.{}, .theme_generation = self.theme_cfg.generation, .trash_state = self.trashState(), .volume_revision = self.volume_storage.revision };
         errdefer snap.destroy();
         snap.catalog = self.catalog;
+        snap.catalog_published = self.catalog_published;
         // Icon lookup and decoding belong to the worker, never the paint path.
         snap.new_folder_icon = icons.get(self.theme_cfg, self.io, "folder", self.icon_size.load(.acquire));
         snap.new_file_icon = icons.get(self.theme_cfg, self.io, "text-x-generic", self.icon_size.load(.acquire));
@@ -826,7 +957,7 @@ pub const Worker = struct {
             _ = c.pthread_mutex_unlock(&self.mutex);
             var cmds = commands;
             for (cmds.items) |cmd| {
-                self.execute(cmd) catch |err| {
+                self.executeCommand(cmd) catch |err| {
                     std.log.err("desktop {s}: {}", .{ @tagName(cmd.kind), err });
                     self.reportError(@tagName(cmd.kind), err);
                 };

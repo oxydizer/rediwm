@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """The scrolling desktop mode, and the tiled layout kept across mode switches."""
+from wayland_test_socket import wayland_display_name
 import json
 import os
 import signal
@@ -27,7 +28,7 @@ class Session:
         self.ipc = IPCClient(tmp, timeout=15).__enter__()
         self.ipc.require_renderer()
         self.ipc.wait_for("wallpaper_presented", timeout_ms=10000)
-        display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+        display = wayland_display_name(tmp)
         self.env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display,
             XDG_STATE_HOME=str(state or tmp / "state"), REDIWM_TEST_DECORATION="server")
 

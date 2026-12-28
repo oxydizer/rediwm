@@ -11,6 +11,7 @@ REDIWM_FILES_FORCE_CSD makes the client skip decoration negotiation, like an
 application using GTK header bars. The compositor must leave that window
 unframed, and its own titlebar must still support dragging and closing.
 """
+from wayland_test_socket import wayland_display_name
 import json
 import os
 from pathlib import Path
@@ -21,8 +22,8 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# Must match CSD_TITLEBAR_H in src/files/main.zig.
-CSD_TITLEBAR_H = 32
+# Explicit theme metric for both CSD and SSD.
+CSD_TITLEBAR_H = 46
 
 def wait_for(pred, msg, timeout=10):
     start = time.monotonic()
@@ -51,7 +52,7 @@ def run():
             PATH=os.environ.get('PATH', ''),
         )
         config_path = tmp / 'rediwm-config.toml'
-        config_path.write_text('')
+        config_path.write_text('[theme]\nchrome_height = 46\n')
         env['REDIWM_CONFIG'] = str(config_path)
         env.pop('WAYLAND_DISPLAY', None)
         env.pop('REDIWM_SOCKET', None)
@@ -99,7 +100,7 @@ def run():
                         return w
                 return None
 
-            display = next(p.name for p in tmp.glob('wayland-*') if not p.name.endswith('.lock'))
+            display = wayland_display_name(tmp)
 
             # --- Baseline: normal SSD window, and the negative control ---
             baseline = start('rediwm-files', [str(browse_dir)], WAYLAND_DISPLAY=display)
@@ -138,10 +139,31 @@ def run():
             action('focus_window', {'id': win['id']})
             time.sleep(0.15)
 
+            # A pointer click alone can succeed even when cairo_paint() has
+            # erased every visible control. Inspect actual client pixels
+            # after the full frame and after a second tab is created.
+            request({"version": 1, "command": "move_cursor", "params": {"x": win["x"] + 20, "y": win["y"] + 80}})
+
+            def header_sample(x, width):
+                return action("sample_pixels", {"x": win["x"] + x, "y": win["y"] + 8,
+                                                 "width": width, "height": 16})["SamplePixels"]["pixels"]
+
+            # The central 16x16 of the actual close glyph must be inked,
+            # not a uniform body-background fill. Tabs likewise contain ink.
+            wait_for(lambda: len(set(header_sample(win["width"] - CSD_TITLEBAR_H // 2 - 8, 16))) > 1,
+                     "CSD close glyph is invisible")
+            first_tabs = wait_for(lambda: (pixels if len(set(pixels := header_sample(32, 400))) > 1 else None),
+                                  "CSD tab strip is invisible")
+            action("key", {"keycode": 29, "pressed": True})
+            action("key", {"keycode": 20, "pressed": True})
+            action("key", {"keycode": 20, "pressed": False})
+            action("key", {"keycode": 29, "pressed": False})
+            wait_for(lambda: header_sample(32, 400) != first_tabs, "Ctrl+T did not paint a second Files tab")
+
             # Drag the titlebar body (clear of the close button) and confirm
             # the window actually moves: proves the CSD titlebar forwards
             # xdg_toplevel.move() to the compositor on press.
-            drag_from_x = win['x'] + 100
+            drag_from_x = win['x'] + win['width'] - CSD_TITLEBAR_H - 24
             drag_from_y = win['y'] + 16
             request({"version": 1, "command": 'drag', "params": {
                 'from_x': drag_from_x, 'from_y': drag_from_y,
@@ -157,9 +179,13 @@ def run():
             win = wait_for(moved, 'CSD titlebar drag did not move the window')
             print(f"Verified CSD titlebar drag moves the window (now at {win['x']},{win['y']}).")
 
+            action("key", {"keycode": 29, "pressed": True})
+            action("key", {"keycode": 17, "pressed": True})
+            action("key", {"keycode": 17, "pressed": False})
+            action("key", {"keycode": 29, "pressed": False})
             # Click the client's close button with no compositor offset.
-            close_x = win['x'] + win['width'] - 17
-            close_y = win['y'] + 16
+            close_x = win['x'] + win['width'] - CSD_TITLEBAR_H // 2
+            close_y = win['y'] + CSD_TITLEBAR_H // 2
             click(close_x, close_y)
             wait_for(lambda: find_window() is None, 'CSD close button did not close the window')
             print('Verified CSD close button closes the window.')

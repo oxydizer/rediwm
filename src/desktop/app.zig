@@ -114,6 +114,7 @@ pub const App = struct {
     volume_card_token: u64 = 0,
     properties_dialog: @import("app_properties.zig").Dialog = .{},
     catalog: []const @import("../start_menu/applications.zig").AppEntry = &.{},
+    catalog_published: bool = false,
     applications: ?@import("../files/open_with.zig").State = null,
     open_with_token: u64 = 0,
     open_with_pending: bool = false,
@@ -312,6 +313,7 @@ pub const App = struct {
         self.new_file_icon = snap.new_file_icon;
         self.new_folder_icon = snap.new_folder_icon;
         self.catalog = snap.catalog;
+        self.catalog_published = snap.catalog_published;
         if (self.edit == .add_app) {
             if (self.applications) |*picker| picker.shortcut_catalog = self.catalog;
         }

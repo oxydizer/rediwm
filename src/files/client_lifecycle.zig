@@ -87,6 +87,8 @@ pub fn create(
         .locale = @import("ui").compose.localeFromEnviron(setup.environ),
         .worker = worker,
         .io_handle = io_handle,
+        .header_icon = @import("../client_header_icon.zig").Icon.init(setup.io, setup.environ, "rediwm-files"),
+        .csd_trace_budget = if (setup.environ.getPosix("REDIWM_FILES_CSD_TRACE")) |value| if (std.mem.eql(u8, value, "1")) 24 else 0 else 0,
     };
     self.ime = .{ .app = &self.app };
     self.app.reaper = setup.reaper;
@@ -184,8 +186,8 @@ pub fn create(
     const min_content_h = @max(214 + self.app.footerHeight(), @import("open_with.zig").minimumContentHeight());
     if (launch.conflict_host) {
         const host = @import("app_conflict_host.zig");
-        self.xdg_toplevel.setMinSize(host.width, host.height + main.CSD_TITLEBAR_H);
-    } else self.xdg_toplevel.setMinSize(if (launch.chooser != null) 600 else 360, min_content_h + main.CSD_TITLEBAR_H);
+        self.xdg_toplevel.setMinSize(host.width, host.height + self.titlebarHeight());
+    } else self.xdg_toplevel.setMinSize(if (launch.chooser != null) 600 else 360, min_content_h + self.titlebarHeight());
     if (launch.chooser) |options| self.attachToParent(options);
 
     // Prefer server-side decorations; the compositor may still tell us via
@@ -384,6 +386,7 @@ pub fn destroy(self: *Client) void {
     self.buffers.deinit(a);
     self.retained.deinit(a);
 
+    self.header_icon.deinit();
     self.app.deinit();
     self.compose.deinit();
     self.ime.deinit();

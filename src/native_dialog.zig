@@ -88,6 +88,7 @@ pub export fn window_set_owner(surface: *Surface, requested: ?*Surface) bool {
     while (cursor) |ancestor| : (cursor = ancestor.owner) {
         if (ancestor == surface) return false;
     }
+    surface.foreign_parent = null; // The latest request decides who may undo it.
     const owner = if (requested != null and requested.?.map_id != 0) requested else null;
     if (surface.owner == owner) return true;
     const old_workspace = workspace.slot(surface);
@@ -123,11 +124,13 @@ pub export fn window_unparent(surface: *Surface) void {
         if (child.owner == surface) {
             child.workspace_id = slot;
             child.owner = surface.owner;
+            child.foreign_parent = null;
             _ = rules.update(child);
         }
     }
     surface.workspace_id = slot;
     surface.owner = null;
+    surface.foreign_parent = null;
     _ = rules.update(surface);
     rules.reconcile(server);
     window_refresh(server);

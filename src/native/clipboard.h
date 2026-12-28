@@ -29,6 +29,9 @@ struct data_source {
   void (*retire_local)(struct data_source *);
   uint32_t actions;
   bool used, actions_set, control;
+  // Unlike a drag source, an ordinary selection may be reasserted by clients
+  // after cancellation. Keep that resource inert without a second error.
+  bool ordinary_selection_used;
 };
 
 struct wl_resource *source_offer(struct data_source *, struct wl_resource *,

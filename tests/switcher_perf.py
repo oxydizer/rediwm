@@ -12,6 +12,7 @@ commit cadence, not rendering cost. Headless results do not prove DRM latency.
     python3 tests/switcher_perf.py --style circular --mode retention --cycles 50 \
         --out /tmp/circular-retention.json
 """
+from wayland_test_socket import wayland_display_name
 import argparse
 import hashlib
 import json
@@ -86,7 +87,7 @@ class Session:
         try:
             self.ipc = IPCClient(tmp, timeout=20).connect()
             self.ipc.wait_for("wallpaper_presented", timeout_ms=15000)
-            self.display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+            self.display = wayland_display_name(tmp)
             self.outputs = self.ipc.get_outputs()
             self.ipc.move_cursor(0, 0)
             if args.mode == "stats":

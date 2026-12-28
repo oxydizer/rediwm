@@ -109,7 +109,10 @@ def exercise(ipc, identity, bottom, top, launch_overlay):
     upper.expect("enter 1 1")
     ipc.click()
     bottom.expect("blur")
-    upper.expect("focus 0")
+    # A normal Clint map may have entered before the pointer arrived.
+    # Retain the real click and lower-window raise check in either case.
+    if "focus 0" not in upper.events:
+        upper.expect("focus 0")
     upper.serial("button 272 1")
     upper.serial("button 272 0")
     ipc.move_cursor(x + 5, y)

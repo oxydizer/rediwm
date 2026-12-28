@@ -9,7 +9,13 @@ const ui_theme = @import("ui").theme;
 const main_mod = @import("main.zig");
 const Client = main_mod.Client;
 const ClientCursor = @import("ui").client_cursor;
+const client_tabs = @import("client_tabs.zig");
 const close = Client.close;
+
+fn geometryCurrent(self: *const Client) bool {
+    const painted = self.painted_geometry orelse return false;
+    return painted.w == self.app.w and painted.h == self.app.h and painted.tbh == self.titlebarHeight() and painted.strip_in_titlebar == self.app.strip_in_titlebar;
+}
 
 pub fn pointerEvent(_: *wl.Pointer, event: wl.Pointer.Event, self: *Client) void {
     switch (event) {
@@ -26,8 +32,11 @@ pub fn pointerEvent(_: *wl.Pointer, event: wl.Pointer.Event, self: *Client) void
             if (ev.surface != self.surface) return;
             self.cursor.reset();
             self.inside = false;
+            self.header_primary = .{};
+            self.content_primary = false;
+            client_tabs.motionLocal(self, null);
             self.app.cancelDrag();
-            self.app.handleMotion(-1, -1);
+            if (!self.app.closed and self.app.tabs.items.len != 0) self.app.handleMotion(-1, -1);
             self.app.dirty = true;
         },
         .motion => |ev| {
@@ -41,8 +50,11 @@ pub fn pointerEvent(_: *wl.Pointer, event: wl.Pointer.Event, self: *Client) void
         },
         .axis => |ev| {
             if (!self.inside) return;
-            if (ev.axis == .vertical_scroll) {
-                self.app.handleScroll(ev.value.toDouble());
+            if (ev.axis == .vertical_scroll and geometryCurrent(self)) {
+                const tbh: f64 = @floatFromInt(self.titlebarHeight());
+                if (self.pointer_y >= 0 and self.pointer_y < tbh) {
+                    _ = client_tabs.scrollLocal(self, self.pointer_x, self.pointer_y, ev.value.toDouble());
+                } else if (!self.header_primary.owned) self.app.handleScroll(ev.value.toDouble());
             }
         },
         else => {},
@@ -68,25 +80,56 @@ pub fn updateCursor(self: *Client) void {
 }
 
 pub fn handlePointerMotion(self: *Client, x: f64, y: f64) void {
+    if (self.app.closed or self.app.tabs.items.len == 0) return;
     const was_title = self.pointer_y < @as(f64, @floatFromInt(self.titlebarHeight()));
     self.pointer_x = x;
     self.pointer_y = y;
     const tbh: f64 = @floatFromInt(self.titlebarHeight());
-    self.app.handleMotion(x, y - tbh);
+    if (!geometryCurrent(self) and !self.content_primary) {
+        client_tabs.motionLocal(self, null);
+        self.app.handleMotion(-1, -1);
+        self.setCursor("default");
+        return;
+    }
+    const over_header = y >= 0 and y < tbh;
+    client_tabs.motionLocal(self, if (over_header and !self.content_primary) .{ x, y } else null);
+    if (over_header and !self.content_primary) {
+        // Header coordinates must not hover or scroll hidden editor content.
+        self.app.handleMotion(-1, -1);
+    } else if (!self.header_primary.owned) {
+        // A document selection or scrollbar drag remains with the content.
+        self.app.handleMotion(x, y - tbh);
+    }
     self.updateCursor();
     if (tbh > 0 and (was_title or y < tbh)) self.app.dirty = true;
 }
 
 pub fn handlePointerButton(self: *Client, button: u32, pressed: bool) void {
+    if (self.app.closed or self.app.tabs.items.len == 0) return;
+    if (button == 0x110 and !pressed and self.header_primary.release()) {
+        self.handlePointerMotion(self.pointer_x, self.pointer_y);
+        return;
+    }
+    if (pressed and !geometryCurrent(self)) {
+        if (button == 0x110) self.header_primary.claim();
+        return;
+    }
+    if (button == 0x110) self.content_primary = pressed;
     if (button == 0x110 and pressed and self.wantsCsd() and !self.fullscreen) {
         const tbh_f: f64 = @floatFromInt(self.titlebarHeight());
         const w_f: f64 = @floatFromInt(self.app.w);
         const h_f: f64 = @as(f64, @floatFromInt(self.app.h)) + tbh_f;
         if (if (self.maximized) null else ClientCursor.edgeAt(self.pointer_x, self.pointer_y, w_f, h_f)) |edge| {
+            self.content_primary = false;
+            self.header_primary.claim();
+            self.app.cancelDrag();
             if (self.seat) |seat| self.xdg_toplevel.resize(seat, self.input_serial, edge);
             return;
         }
         if (self.pointer_y < tbh_f) {
+            self.content_primary = false;
+            self.header_primary.claim();
+            self.app.cancelDrag();
             self.handleTitlebarClick();
             return;
         }
@@ -102,7 +145,7 @@ pub fn headerButton(self: *const Client, control: HeaderControl) shell_ui.Rect {
     const size = @round(34 * h / 55);
     const gap = ui_theme.global.chrome_control_gap;
     const right = @round(12 * h / 55);
-    const index: f32 = @floatFromInt(@intFromEnum(control));
+    const index: f32 = @floatFromInt(@backingInt(control));
     return .{
         .x = @as(f32, @floatFromInt(self.app.w)) - right - size - index * (size + gap) - @as(f32, if (control == .menu) 12 else 0),
         .y = (h - size) / 2,
@@ -121,14 +164,22 @@ pub fn toggleMaximized(self: *Client) void {
 }
 
 pub fn handleTitlebarClick(self: *Client) void {
-    self.app.dismissMenu();
     if (self.overHeaderButton(.close)) {
+        self.app.dismissMenu();
+        self.last_title_click = 0;
         self.app.requestClose();
     } else if (self.overHeaderButton(.maximize)) {
+        self.app.dismissMenu();
+        self.last_title_click = 0;
         self.toggleMaximized();
     } else if (self.overHeaderButton(.minimize)) {
+        self.app.dismissMenu();
+        self.last_title_click = 0;
         self.xdg_toplevel.setMinimized();
+    } else if (client_tabs.pressLocal(self, self.pointer_x, self.pointer_y)) {
+        self.last_title_click = 0;
     } else {
+        self.app.dismissMenu();
         const now = key_repeat.nowMs();
         if (self.last_title_click != 0 and now - self.last_title_click < 400) {
             self.last_title_click = 0;

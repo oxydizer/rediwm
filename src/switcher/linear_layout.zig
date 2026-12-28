@@ -21,6 +21,17 @@ pub const Viewport = struct {
         std.debug.assert(index < self.count);
         return margin + @as(i32, @intCast(index)) * stride;
     }
+
+    /// The actual painted card rectangle includes its labels, as in Classic.
+    /// Gaps, panel margins and the count label never select a client.
+    pub fn hit(self: Viewport, px: f64, py: f64) ?usize {
+        if (!std.math.isFinite(px) or !std.math.isFinite(py) or px < margin or
+            py < card_top or py >= card_top + card_height or px >= @as(f64, @floatFromInt(self.width - margin))) return null;
+        const local = px - margin;
+        const row: usize = @intFromFloat(@floor(local / stride));
+        if (row >= self.count or local - @as(f64, @floatFromInt(row * stride)) >= card_width) return null;
+        return self.first + row;
+    }
 };
 
 pub fn viewport(work_width: i32, work_height: i32, total: usize, selected: usize) ?Viewport {
@@ -116,4 +127,20 @@ test "shared linear fit matches Classic floating point dimensions and aspect" {
         try std.testing.expectEqual(@max(1, @as(i32, @intFromFloat(@round(sw * factor)))), got.width);
         try std.testing.expectEqual(@max(1, @as(i32, @intFromFloat(@round(sh * factor)))), got.height);
     };
+}
+
+test "linear painted hit uses frozen viewport identity and half-open card bounds" {
+    const t = std.testing;
+    const v = viewport(800, 700, 9, 7).?;
+    try t.expect(v.first > 0 and v.count < 9);
+    for (0..v.count) |i| {
+        const left: f64 = @floatFromInt(v.x(i));
+        try t.expectEqual(@as(?usize, v.first + i), v.hit(left, card_top));
+        try t.expectEqual(@as(?usize, v.first + i), v.hit(left + card_width - 0.001, card_top + card_height - 0.001));
+        try t.expect(v.hit(left + card_width, card_top) == null);
+        try t.expect(v.hit(left, card_top + card_height) == null);
+    }
+    try t.expect(v.hit(margin - 0.001, card_top) == null);
+    try t.expect(v.hit(margin, card_top - 0.001) == null);
+    try t.expect(v.hit(std.math.nan(f64), card_top) == null);
 }

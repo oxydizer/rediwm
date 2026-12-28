@@ -7,25 +7,7 @@ const Server = @import("../Server.zig");
 const protocol = @import("protocol.zig");
 const ui = @import("ui");
 
-pub const ClipRect = struct {
-    x: f32,
-    y: f32,
-    width: f32,
-    height: f32,
-
-    pub fn intersect(first: ClipRect, second: ClipRect) ClipRect {
-        const x1 = @max(first.x, second.x);
-        const y1 = @max(first.y, second.y);
-        const x2 = @min(first.x + first.width, second.x + second.width);
-        const y2 = @min(first.y + first.height, second.y + second.height);
-        return .{
-            .x = x1,
-            .y = y1,
-            .width = @max(0, x2 - x1),
-            .height = @max(0, y2 - y1),
-        };
-    }
-};
+pub const ClipRect = @import("widget_tree.zig").ClipRect;
 
 pub const PanelRoot = struct {
     root: *ui.layout.Widget,

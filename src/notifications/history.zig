@@ -46,6 +46,8 @@ pub const NotificationRecord = struct {
     quiet: ?Quiet = null,
     // Only newly retained default-timeout D-Bus actions are sender-bound.
     action_owner: ?[]const u8 = null,
+    // Exact bus sender for a private activation token, independent of retention.
+    activation_owner: ?[]const u8 = null,
 
     pub fn countdown(self: *const NotificationRecord, now_ms: i64) ?countdown_mod.Sample {
         if (self.closed) return null;
@@ -62,6 +64,7 @@ pub const NotificationRecord = struct {
         allocator.free(self.app_key);
         if (self.quiet) |quiet| quiet.deinit();
         if (self.action_owner) |owner| allocator.free(owner);
+        if (self.activation_owner) |owner| allocator.free(owner);
     }
 };
 
@@ -101,7 +104,11 @@ pub fn Operations(comptime Manager: type) type {
         }
 
         pub fn retireActionOwner(self: *Manager, sender: ?[]const u8) void {
-            for (self.history.items) |record| {
+            for (self.history.items) |*record| {
+                if (record.activation_owner) |owner| if (sender == null or std.mem.eql(u8, owner, sender.?)) {
+                    self.allocator.free(owner);
+                    record.activation_owner = null;
+                };
                 if (record.closed) continue;
                 const owner = record.action_owner orelse continue;
                 if (sender == null or std.mem.eql(u8, owner, sender.?)) self.closeNotification(record.id, 4);

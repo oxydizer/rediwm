@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Text editor workflows in a private headless compositor; never uses the host session."""
+from wayland_test_socket import wayland_display_name
 import os
 from pathlib import Path
 import subprocess
@@ -62,7 +63,7 @@ def run():
             compile_client(tmp)
             start("rediwm")
             sock = wait_for(lambda: next(tmp.glob("rediwm-*.sock"), None), "IPC unavailable")
-            env["WAYLAND_DISPLAY"] = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+            env["WAYLAND_DISPLAY"] = wayland_display_name(tmp)
             with IPCClient(sock) as ipc:
                 def windows(app):
                     return [w for w in ipc.get_windows() if w["app_id"] == app]

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Blackout chrome, shared striped tracks, and live removal at both raster scales."""
+from wayland_test_socket import find_wayland_display_name
 import os
 from pathlib import Path
 import subprocess
@@ -38,8 +39,7 @@ def run(scale):
         try:
             with IPCClient(tmp, timeout=20) as ipc:
                 assert "blackout" in {p["id"] for p in ipc.query("theme.list")["packs"]}
-                display = wait_for(lambda: next((p.name for p in tmp.glob("wayland-*")
-                                                if not p.name.endswith(".lock")), None), "display")
+                display = wait_for(lambda: find_wayland_display_name(tmp), "display")
                 files = subprocess.Popen([str(ROOT / "zig-out/bin/rediwm-files"), str(home)],
                     env=dict(os.environ, **env, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display,
                              REDIWM_CONFIG=str(tmp / "rediwm-config.toml")),

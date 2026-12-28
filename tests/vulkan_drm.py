@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check DMA-BUF scanout, capture, display blank/wake and optional DRM reconnect."""
 
+from wayland_test_socket import find_wayland_display_name
 import argparse
 import os
 from pathlib import Path
@@ -204,7 +205,7 @@ def run(args, tmp):
     probe_log = tmp / "presentation.log"
     trace_log = tmp / "wayland.log"
     try:
-        display = wait_for(lambda: next((p.name for p in tmp.glob("wayland-*") if p.is_socket()), None),
+        display = wait_for(lambda: find_wayland_display_name(tmp),
                            "Wayland socket unavailable")
         with IPCClient(tmp) as ipc:
             ipc.require_renderer(args.renderer)

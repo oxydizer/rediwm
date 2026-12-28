@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """An opaque XDG popup must paint and accept input across tiled frames."""
+from wayland_test_socket import wayland_display_name
 import os
 from pathlib import Path
 import re
@@ -49,10 +50,7 @@ def run():
         try:
             with IPCClient(tmp) as ipc:
                 ipc.wait_for("wallpaper_presented")
-                display = next(
-                    p.name for p in tmp.glob("wayland-*")
-                    if not p.name.endswith(".lock")
-                )
+                display = wayland_display_name(tmp)
 
                 def launch(name, color):
                     path = tmp / f"{name}.log"

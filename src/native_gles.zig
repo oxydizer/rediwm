@@ -5,6 +5,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const c = @import("native_scene");
 const mapping = @import("native_texture_mapping.zig");
+const frame_clip = @import("native_frame_clip.zig");
 const timing = @import("native_gles_timing.zig");
 const upload_probe = @import("native_upload_probe.zig");
 const retired = @import("native_gles_retired.zig");
@@ -30,6 +31,7 @@ pub const Graphics = struct {
     converted: Program = .{},
     linear: Program = .{},
     linear_color: Program = .{},
+    sectors: [4]Program = @splat(.{}),
     encode: Program = .{},
     linear_texture: c.GLuint = 0,
     linear_width: c_int = 0,
@@ -101,7 +103,7 @@ pub const Graphics = struct {
     }
 
     // Draw one view into the current target.
-    fn paint(self: *Graphics, draw: *const Draw) bool {
+    fn paint(self: *Graphics, draw: *const Draw, normal_scene: bool) bool {
         const view: *const c.struct_scene_view = draw.view;
         var color: [4]f32 = undefined;
         const convert = c.color_uniforms(view, &color, self.hdr_white);
@@ -110,6 +112,12 @@ pub const Graphics = struct {
         if (self.hdr_white != 0) {
             program = if (convert) &self.linear_color else &self.linear;
             flags |= c.SHADER_LINEAR;
+        }
+        const shape = draw.frame_clip;
+        if (frame_clip.sector(shape)) {
+            const index: usize = @as(usize, @intFromBool(convert)) + 2 * @as(usize, @intFromBool(self.hdr_white != 0));
+            program = &self.sectors[index];
+            flags |= c.SHADER_POLY;
         }
         if (program.id == 0 and !c.scene_program_build(program, 0, c.SHADER_SHAPED, flags, false, report)) return false;
         c.glUseProgram(program.id);
@@ -137,8 +145,28 @@ pub const Graphics = struct {
             self.uploads.?.proof_failed += @intFromBool(texture.partial_proof_failed);
         }
         const corners = mapping.map(draw, inverted) orelse return false;
+        // Texture storage can be shared with the retained uploader, private
+        // overlay or exact-copy path. Change the filter only for a genuinely
+        // resampled normal client draw, then restore the existing invariant.
+        const linear = normal_scene and corners.linear_client;
+        if (linear) images.clientFilter(true);
+        defer if (linear) images.clientFilter(false);
         c.uniform_4fv(program, program.loc.coords, 2, &corners.uv);
         c.uniform_4fv(program, program.loc.dst, 1, &corners.dst);
+        c.uniform_1f(program, program.loc.use_shape, if (frame_clip.active(shape)) 1 else 0);
+        if (frame_clip.active(shape)) {
+            c.uniform_2f(program, program.loc.origin, float(shape.box.x), float(shape.box.y));
+            c.uniform_2f(program, program.loc.size, float(shape.box.width), float(shape.box.height));
+            const radii: [4]f32 = @splat(shape.radius);
+            c.uniform_4fv(program, program.loc.radii, 1, &radii);
+            if (frame_clip.sector(shape)) {
+                const payload = frame_clip.sectorUniforms(shape);
+                c.uniform_1f(program, program.loc.npoly, -1);
+                c.uniform_2fv(program, program.loc.poly, 4, &payload[0][0]);
+                // No radial source warp in this flat-coverage increment.
+                c.uniform_2f(program, program.loc.sector_map, 0, 1);
+            }
+        }
         c.uniform_1f(program, program.loc.alpha, view.item.content.opacity);
         c.uniform_1f(program, program.loc.@"opaque", if (c.pixman_image_get_format(image) == c.PIXMAN_x8r8g8b8) 1 else 0);
         self.recordRead(image);
@@ -167,8 +195,9 @@ pub const Graphics = struct {
                 if (draw.head != output.index) continue;
                 local.target.x -= output.pixels.x;
                 local.target.y -= output.pixels.y;
+                local.frame_clip = frame_clip.translate(draw.frame_clip, output.pixels.x, output.pixels.y);
             }
-            if (c.draw_intersects(&local, area) and !self.paint(&local)) return false;
+            if (c.draw_intersects(&local, area) and !self.paint(&local, true)) return false;
         }
         return true;
     }
@@ -245,6 +274,7 @@ export fn gles_finish(graphics: ?*c.struct_graphics) void {
         if (self.context) |context| {
             if (c.eglGetCurrentContext() == context) {
                 for ([_]*const Program{ &self.shaped, &self.converted, &self.linear, &self.linear_color, &self.encode }) |program| c.glDeleteProgram(program.id);
+                for (&self.sectors) |*program| if (program.id != 0) c.glDeleteProgram(program.id);
                 c.glDeleteTextures(1, &self.linear_texture);
                 c.glDeleteFramebuffers(1, &self.framebuffer);
                 c.glDeleteTextures(1, &self.color);
@@ -430,6 +460,7 @@ fn captureQuad(self: *Graphics, name: c.GLuint, box: Box, solid: bool) void {
     c.uniform_4fv(program, program.loc.coords, 2, &uv);
     c.uniform_4fv(program, program.loc.dst, 1, &dst);
     c.uniform_1f(program, program.loc.alpha, 1);
+    c.uniform_1f(program, program.loc.use_shape, 0);
     c.uniform_1f(program, program.loc.@"opaque", if (solid) 1 else 0);
     c.glDrawArrays(c.GL_TRIANGLE_STRIP, 0, 4);
 }
@@ -518,6 +549,11 @@ fn windowOverlay(server: *Server, window: *c.struct_surface, destination: ?*c.st
         if (owner == null or owner.*.root != window or view.item.content.opacity == 0) continue;
         while (owner.*.parent != null) owner = owner.*.parent;
         if (owner != window) continue;
+        if (view.item.clip != null and view.item.clip.*.sector.radii[1] != 0) {
+            self.endPass();
+            c.glFinish();
+            return false;
+        }
         const rect = view.box;
         if (rect.width <= 0 or rect.height <= 0) continue;
         const dx = @as(i64, rect.x) - box.x;
@@ -527,9 +563,10 @@ fn windowOverlay(server: *Server, window: *c.struct_surface, destination: ?*c.st
             .view = view,
             .target = .{ .x = @intCast(dx), .y = @intCast(dy), .width = rect.width, .height = rect.height },
             .source = .{ .width = @floatFromInt(rect.width), .height = @floatFromInt(rect.height), .dest_width = rect.width, .dest_height = rect.height },
+            .frame_clip = frame_clip.translate(frame_clip.logical(view.item.clip), box.x, box.y),
         };
         if (!c.draw_intersects(&draw, area)) continue;
-        if (!self.paint(&draw)) {
+        if (!self.paint(&draw, false)) {
             self.endPass();
             c.glFinish();
             return false;
@@ -605,6 +642,11 @@ export fn gles_overlay_background_area(server: *Server, window: *c.struct_surfac
             while (owner.*.parent != null) owner = owner.*.parent;
             if (owner == window) continue;
         }
+        if (view.item.clip != null and view.item.clip.*.sector.radii[1] != 0) {
+            self.endPass();
+            c.glFinish();
+            return false;
+        }
         const rect = view.box;
         if (rect.width <= 0 or rect.height <= 0) continue;
         const dx = @as(i64, rect.x) - head.box.x;
@@ -615,8 +657,9 @@ export fn gles_overlay_background_area(server: *Server, window: *c.struct_surfac
             .view = view,
             .target = .{ .x = @intCast(dx), .y = @intCast(dy), .width = rect.width, .height = rect.height },
             .source = .{ .width = @floatFromInt(rect.width), .height = @floatFromInt(rect.height), .dest_width = rect.width, .dest_height = rect.height },
+            .frame_clip = frame_clip.translate(frame_clip.logical(view.item.clip), head.box.x, head.box.y),
         };
-        if (!self.paint(&draw)) {
+        if (!self.paint(&draw, false)) {
             self.endPass();
             c.glFinish();
             return false;

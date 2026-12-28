@@ -6,6 +6,8 @@ import socket
 import subprocess
 import time
 
+from wayland_test_socket import wayland_display_name
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -39,6 +41,22 @@ def start_compositor(tmp, config_text, env_overrides=None):
     env.pop("DISPLAY", None)
     env.pop("XAUTHORITY", None)
     log = (tmp / "compositor.log").open("w")
+    backend = os.environ.get("REDIWM_TEST_BACKEND", "classic")
+    if backend == "clint":
+        from native_scene.ipc_suite import spawn
+        env["DBUS_SYSTEM_BUS_ADDRESS"] = (env_overrides or {}).get(
+            "DBUS_SYSTEM_BUS_ADDRESS", "unix:path=/nonexistent-rediwm-test-system-bus")
+        env.setdefault("REDIWM_TEST_NO_AUDIO", "1")
+        try:
+            return spawn(tmp, env, log, scale="1", outputs="1",
+                         renderer=env.get("WLR_RENDERER"), start_new_session=True,
+                         session_bus=(env_overrides or {}).get("DBUS_SESSION_BUS_ADDRESS")), log
+        except BaseException:
+            log.close()
+            raise
+    if backend != "classic":
+        log.close()
+        raise ValueError(f"unknown test backend: {backend}")
     compositor = subprocess.Popen(
         [str(ROOT / "zig-out/bin/rediwm")],
         env=env,
@@ -55,14 +73,6 @@ def ipc_connect(tmp):
     sock.settimeout(10)
     sock.connect(str(path))
     return sock, sock.makefile("r")
-
-
-def wayland_display_name(tmp):
-    path = wait_for(
-        lambda: next((p for p in tmp.glob("wayland-*") if not p.name.endswith(".lock")), None),
-        "Wayland socket did not appear",
-    )
-    return path.name
 
 
 def request(sock, reader, value):

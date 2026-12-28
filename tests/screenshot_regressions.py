@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Retained picker work and atomic PNG publication, in private headless sessions."""
+from wayland_test_socket import wayland_display_name
 import json
 import os
 from concurrent.futures import ThreadPoolExecutor
@@ -102,7 +103,7 @@ def saving(tmp, hook, mode):
                 assert SHOT_NAME.match(files[0].name), files[0].name
                 with Image.open(files[0]) as image:
                     image.verify()
-                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                display = wayland_display_name(tmp)
                 result = subprocess.run(["wl-paste", "--no-newline", "--type", "image/png"], env=dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display), capture_output=True, timeout=5, check=True)
                 assert result.stdout == files[0].read_bytes()
             elif mode == "publish_race":
@@ -111,7 +112,7 @@ def saving(tmp, hook, mode):
                 saved = [p for p in files if p not in winner]
                 assert len(winner) == 1 and len(saved) == 1, files
                 assert SHOT_NAME.match(saved[0].name) and "-001" in saved[0].name, saved[0].name
-                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                display = wayland_display_name(tmp)
                 result = subprocess.run(["wl-paste", "--no-newline", "--type", "image/png"], env=dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display), capture_output=True, timeout=5, check=True)
                 assert result.stdout == saved[0].read_bytes(), "clipboard did not hold the suffixed capture"
             else:

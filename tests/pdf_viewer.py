@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Integration tests for standalone rediwm-pdf in a headless Wayland session."""
+from wayland_test_socket import wayland_display_name
 import os
 from pathlib import Path
 import subprocess
@@ -192,7 +193,7 @@ def run(scale: int = 1):
         try:
             start("rediwm")
             sock = wait_for(lambda: next(tmp.glob("rediwm-*.sock"), None), "IPC unavailable")
-            display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+            display = wayland_display_name(tmp)
 
             with IPCClient(sock) as ipc:
                 def windows(app):

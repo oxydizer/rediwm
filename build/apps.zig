@@ -231,6 +231,8 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step, image_worker_step:
     const rediterm_entry = b.addInstallFileWithDir(localizedData(b, i18n_tool, ctx.layout.prefix, "data/rediwm-terminal.desktop"), .prefix, "share/applications/rediwm-terminal.desktop");
     const rediterm_icon = b.addInstallFileWithDir(b.path("data/rediwm-terminal.svg"), .prefix, "share/icons/hicolor/scalable/apps/rediwm-terminal.svg");
     const rediterm_step = b.step("terminal", "Build RediTerm, the standalone terminal");
+    const terminal_header_tests = b.addTest(.{ .root_module = rediterm.root_module, .filters = &.{"RediTerm CSD titlebar owns"} });
+    b.step("test-terminal-header", "Test Terminal client titlebar tabs and actual Cairo/body painting").dependOn(&b.addRunArtifact(terminal_header_tests).step);
     inline for (.{ &install_rediterm.step, &rediterm_entry.step, &rediterm_icon.step, &install_terminal.step, &terminal_license.step }) |step| {
         b.getInstallStep().dependOn(step);
         rediterm_step.dependOn(step);
@@ -293,7 +295,7 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step, image_worker_step:
     share_picker.root_module.addImport("wayland", wayland);
     inline for (.{ "wayland-client", "xkbcommon" }) |lib| share_picker.root_module.linkSystemLibrary(lib, .{});
     b.installArtifact(share_picker);
-    inline for (.{ files, images }) |app| app.root_module.addImport("key_file", ctx.key_file_mod);
+    inline for (.{ files, images, editor, rediterm }) |app| app.root_module.addImport("key_file", ctx.key_file_mod);
     inline for (.{ files, images, editor, pdf, share_picker, monitor, calculator, widget_factory, theme_editor, clock, rediterm }) |app|
         ctx.appImports(app.root_module);
     ctx.clockImports(clock.root_module);

@@ -7,7 +7,6 @@ const zxdg = @import("wayland").client.zxdg;
 const c = @import("c_gfx");
 const a = std.heap.c_allocator;
 const main = @import("main.zig");
-const CSD_TITLEBAR_H = main.CSD_TITLEBAR_H;
 const Client = @import("Client.zig");
 const pointerEvent = Client.pointerEvent;
 const keyboardEvent = Client.keyboardEvent;
@@ -134,21 +133,17 @@ pub fn xdgSurfaceEvent(xdg_surf: *xdg.Surface, event: xdg.Surface.Event, self: *
 // mode and that mode isn't server_side. Per the xdg-decoration spec, a
 // mode that hasn't been negotiated yet is assumed to be client_side.
 pub fn wantsCsd(self: *const Client) bool {
-    return self.decoration_mode != .server_side;
+    return self.decoration_mode.wantsCsd();
 }
 
 pub fn titlebarHeight(self: *const Client) i32 {
-    return if (self.wantsCsd()) CSD_TITLEBAR_H else 0;
+    return @import("ui").decoration_policy.headerHeight(self.decoration_mode, false);
 }
 
 pub fn decorationEvent(_: *zxdg.ToplevelDecorationV1, event: zxdg.ToplevelDecorationV1.Event, self: *Client) void {
     switch (event) {
         .configure => |ev| {
-            self.decoration_mode = switch (ev.mode) {
-                .server_side => .server_side,
-                .client_side => .client_side,
-                else => .client_side,
-            };
+            self.decoration_mode = @import("ui").decoration_policy.Mode.negotiated(ev.mode);
             self.app.invalidate();
         },
     }

@@ -6,6 +6,7 @@ fields and the chooser name must compose too. Drives a real protocol peer
 against a private headless compositor and checks the filesystem after each
 commit.
 """
+from wayland_test_socket import wayland_display_name
 import os
 from pathlib import Path
 import subprocess
@@ -36,7 +37,7 @@ def run():
         clients = []
         try:
             sock = wait_for(lambda: next(tmp.glob("rediwm-*.sock"), None), "IPC unavailable")
-            display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+            display = wayland_display_name(tmp)
             env = dict(os.environ, HOME=str(home), XDG_RUNTIME_DIR=str(tmp),
                        XDG_CONFIG_HOME=str(tmp / "config"), XDG_DATA_HOME=str(tmp / "data"),
                        XDG_CACHE_HOME=str(tmp / "cache"), XDG_STATE_HOME=str(tmp / "state"),

@@ -9,6 +9,14 @@ pub const header: f32 = 70;
 pub const footer: f32 = 64;
 pub const row_height: f32 = 64;
 
+/// The fixed footer has one layout for painting and hit testing.
+pub fn footerLayout(comptime Rect: type, height: f32) struct { separator: Rect, button: Rect } {
+    return .{
+        .separator = .{ .x = 20, .y = height - footer + 2, .w = width - 40, .h = 1 },
+        .button = .{ .x = 22, .y = height - footer + 7, .w = width - 44, .h = 40 },
+    };
+}
+
 pub const Form = struct { security: Security, connected: bool, saved: bool };
 
 pub fn needsPassword(hidden: bool, security: Security, selected: ?Form) bool {
@@ -145,4 +153,16 @@ test "Classic form and panel bounds" {
     try std.testing.expectEqual(@as(f32, 0), full.scroll);
     const cramped = metrics(320, 240, 48, true, 8, 144, 50, true, 1000);
     try std.testing.expect(cramped.w <= 296 and cramped.scroll > 0 and cramped.scroll <= cramped.content_height);
+}
+
+test "Classic Network Settings footer stays outside the scroll viewport" {
+    const Rect = struct { x: f32, y: f32, w: f32, h: f32 };
+    for ([_]f32{ 160, 200, 256, 600 }) |height| {
+        const layout = footerLayout(Rect, height);
+        try std.testing.expectEqualDeep(Rect{ .x = 22, .y = height - 57, .w = 376, .h = 40 }, layout.button);
+        try std.testing.expectEqualDeep(Rect{ .x = 20, .y = height - 62, .w = 380, .h = 1 }, layout.separator);
+        for ([_]f32{ 0, 40 }) |status|
+            try std.testing.expect(header + viewportHeight(height, status) + status < layout.button.y);
+        try std.testing.expect(layout.button.y + layout.button.h <= height);
+    }
 }

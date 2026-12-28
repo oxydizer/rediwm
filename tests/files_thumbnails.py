@@ -6,6 +6,7 @@ pixels back from IPC screenshots: shapes and colors of the thumbnails, EXIF
 rotation, the shared freedesktop cache (written and read), invalidation when a
 file changes, the off switch, and that an idle Files makes no wakeups.
 """
+from wayland_test_socket import wayland_display_name
 import colorsys
 import hashlib
 import json
@@ -170,7 +171,7 @@ def run():
                     return [w for w in request({'version': 1, 'command': 'windows'}).get("Windows", [])
                             if w["app_id"] == "rediwm-files"]
 
-                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                display = wayland_display_name(tmp)
                 shot = tmp / "shot.png"
 
                 def screenshot():

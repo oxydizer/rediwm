@@ -19,9 +19,13 @@ struct panel_box {
   int x, y, width, height;
   int menu_x, menu_y, menu_width, menu_height;
   int work_x, work_y, work_width, work_height;
+  int menu_dx, menu_dy; /* the menu's offset while it slides */
+  float menu_fade; /* 0: opaque, 1: gone */
+  bool menu_retained; /* closing: the last picture moves, nothing is painted */
+  int tip_x, tip_y, tip_width, tip_height; /* Start's pointer, over the menu's edge */
   bool repaint_probe; /* input: provenance enabled */
   uint32_t repaint_detail; /* opt-in panel-step provenance */
-  bool menu_physical_raster; /* opt-in Start/launcher only; logical box unchanged */
+  bool menu_physical_raster; /* opt-in Start/launcher and notifications; logical box unchanged */
 };
 
 struct osd_box { int x, y, width, height; };
@@ -122,8 +126,15 @@ struct desktop_window_menu_geometry { uint32_t head; int32_t x, y, width, height
 
 enum desktop_switcher_modifier { SWITCHER_ALT = 1, SWITCHER_CTRL = 2 };
 
+enum startup_step { STARTUP_SEAT_OPEN, STARTUP_SEAT_ACTIVE, STARTUP_FIRST_FRAME, STARTUP_WALLPAPER, STARTUP_SESSION_READY };
+
+/* Only internal shell consumers use this metadata; no pixels or client IPC. */
+struct desktop_preview_card { uint64_t id; int32_t x, y, width, height; };
+
 struct desktop_host {
   void *context;
+  /* Optional. May come again when a session returns. */
+  void (*startup)(void *context, enum startup_step step);
   int xwayland_fd, wm_fd, ready_fd;
   void (*x11_settings)(void *context, uint32_t highest, struct x11_settings *settings);
   bool (*start_x11)(void *context, int *sockets);
@@ -155,6 +166,12 @@ struct desktop_host {
   bool (*touch_output)(void *context, const char *id, char *name, size_t capacity);
   /* Outputs, input devices or workspaces changed. Optional; only a note. */
   void (*state_changed)(void *context);
+  void (*window_wait_changed)(void *context);
+  // Private opt-in observation only; never an output render obligation.
+  uint64_t (*frame_wait_submitted)(void *context, unsigned head);
+  void (*frame_wait_presented)(void *context, uint64_t ticket, unsigned head);
+  /* Accepted synchronous rendered modeset; not a frame-wait event. */
+  void (*wallpaper_modeset)(void *context, unsigned head);
   bool (*step)(void *context, int width, int height, bool wake, int *delay);
   bool (*paint)(void *context, uint32_t *pixels);
   void (*motion)(void *context, double x, double y, bool inside);
@@ -169,10 +186,14 @@ struct desktop_host {
   int (*shortcut)(void *context, uint32_t key);
   /* Genuine depressed Alt/Ctrl, not IME virtual echo or latched modifiers. */
   uint32_t (*switcher_modifiers)(void *context);
+  /* Actual keymap Logo modifier, for compositor-owned window moves. */
+  bool (*move_modifier)(void *context);
   /* Synchronous borrowed labels; no client image or preview capture. */
   bool (*switcher_paint)(void *context, const struct desktop_window *rows, size_t count,
                          size_t total, size_t selected, int width, int height, uint32_t *pixels);
   bool (*shell_shortcut)(void *context, int action);
+  /* On press: arm only an unbound lone Super. On release: toggle Start. */
+  bool (*super_tap)(void *context, uint32_t code, bool pressed);
   bool (*launch_shortcut)(void *context, uint32_t key, int action);
   bool (*ime_field)(void *context, struct desktop_ime_field *field);
   void (*ime_clear)(void *context, uint64_t token);
@@ -193,6 +214,8 @@ struct desktop_host {
                      struct panel_box *box, int *delay);
   void (*panel_visibility)(void *context, bool visible);
   bool (*panel_paint)(void *context, uint32_t *pixels);
+  /* Optional device-density raster; the panel work area remains logical. */
+  bool (*panel_paint_physical)(void *context, uint32_t *pixels, int width, int height, float scale);
   bool (*show_window_menu)(void *context, uint64_t id, int x, int y, const struct desktop_window_menu_geometry *);
   uint64_t (*xdg_window_menu)(void *context, uint32_t *head);
   void (*dismiss_xdg_window_menu)(void *context);
@@ -208,9 +231,14 @@ struct desktop_host {
   bool (*menu_paint)(void *context, uint32_t *pixels);
   /* Optional physical-density menu image. Layout and pointer coordinates remain logical. */
   bool (*menu_paint_physical)(void *context, uint32_t *pixels, int width, int height, float scale);
+  bool (*menu_tip_paint)(void *context, uint32_t *pixels, int width, int height, float scale);
+  /* Start/Launcher only: return retained painted card slots relative to the menu. */
+  size_t (*menu_preview_cards)(void *context, int x, int y, int width, int height,
+                               struct desktop_preview_card *out, size_t capacity);
   /* Optional independent noninteractive on-screen feedback. */
   bool (*osd_step)(void *context, struct osd_box *box, int *delay);
   bool (*osd_paint)(void *context, uint32_t *pixels);
+  /* Optional visual sample on a confirmed primary-output presentation. */
   /* Independent noninteractive tooltip, with immediate validity check. */
   bool (*tooltip_step)(void *context, struct osd_box *box, uint32_t *head, int *delay);
   bool (*tooltip_paint)(void *context, uint32_t *pixels);
@@ -227,11 +255,11 @@ int run_kms(int fd, const char *path, const char *socket, const struct desktop_h
 int run_nested(const char *parent, const char *socket, const struct desktop_host *host);
 
 bool desktop_hardware_active(void *server);
+/* Non-input IPC menu opener: refuses live input grabs, lock and absent seat. */
+bool desktop_open_start_menu(void *server, bool launcher);
 /* This session has the displays, and is not locked. Unlike the one above, it
  * is also true without a keyboard. */
 bool desktop_in_front(void *server);
-/* Non-input IPC menu opener: refuses live input grabs, lock and absent seat. */
-bool desktop_open_start_menu(void *server, bool launcher);
 bool desktop_keyboard_group_available(void *server);
 bool desktop_set_keyboard_group(void *server, uint32_t group);
 bool desktop_pointer_settings_available(void *server);
@@ -317,7 +345,7 @@ struct desktop_capture_request {
 // tightly packed premultiplied ARGB. Null reports cancellation or failure.
 // A rejected request never calls complete; an accepted request calls it once.
 typedef void (*desktop_capture_complete_fn)(void *context, uint64_t id,
-                                             uint32_t *pixels, uint32_t width, uint32_t height);
+                                             uint64_t presented_ticket, uint32_t *pixels, uint32_t width, uint32_t height);
 size_t desktop_capture_outputs(void *server, struct desktop_capture_output *out, size_t capacity);
 bool desktop_capture_request(void *server, const struct desktop_capture_request *request,
                              void *context, desktop_capture_complete_fn complete);
@@ -338,6 +366,7 @@ void desktop_stop_capture(void *server);
 uint64_t desktop_newest_window(void *server);
 bool desktop_activate_app(void *server, const uint8_t *app_id, size_t length);
 bool desktop_activation_token(void *server, uint8_t *name, size_t capacity);
+bool desktop_notification_activation_token(void *server, uint8_t *name, size_t capacity);
 bool desktop_window_appeared(void *server, int32_t pid, const uint8_t *app_id, size_t length, uint64_t after);
 
 enum desktop_window_action {
@@ -370,3 +399,15 @@ bool desktop_launcher_action_allowed(void *server, bool keyboard);
  * displayed revision, exact raw app ID and current seat before switching. */
 bool desktop_launcher_activate(void *server, uint64_t id, const uint8_t *app_id,
                                size_t length, uint64_t revision, bool keyboard);
+
+/* Private Start/Launcher rim host. Bit 31 means decorated, low bits use
+ * ui.window_chrome.Slot. The action requires an actual physical primary
+ * panel release and revalidates identity, revision and availability. */
+uint32_t desktop_launcher_band_mask(void *server, uint64_t id, const uint8_t *app_id,
+                                    size_t length, uint64_t revision);
+bool desktop_launcher_band_action(void *server, uint64_t id, const uint8_t *app_id,
+                                   size_t length, uint64_t revision, uint32_t slot);
+/* Revalidate a Start preview's exact window mapping, app identity and current
+ * revision against the active, unprotected shell seat. Read-only. */
+bool desktop_launcher_preview_valid(void *server, uint64_t id, const uint8_t *app_id,
+                                    size_t length, uint64_t revision);

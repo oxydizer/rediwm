@@ -26,6 +26,7 @@ pub var globals: usize = 0;
 pub var errors: usize = 0;
 pub var last_error: u32 = 0;
 pub var watch_toplevel: R = null;
+pub var toplevel_close_count: usize = 0;
 pub var toplevel_states: [6]u32 = @splat(0);
 pub var toplevel_state_count: usize = 0;
 var accesses: usize = 0;
@@ -351,7 +352,24 @@ export fn wl_resource_add_destroy_listener(_: R, listener: [*c]c.struct_wl_liste
 export fn wl_resource_get_client(r: R) Client {
     return r.*.client;
 }
+/// Events of each entry, and the last string that `watch_string` was sent.
+pub var posted: [entries.len]u32 = @splat(0);
+pub var watch_string: R = null;
+pub var last_string: [33]u8 = @splat(0);
 export fn wl_resource_post_event(r: R, opcode: u32, ...) void {
+    for (&entries, &posted) |*item, *count| if (r == item.handle()) {
+        count.* += 1;
+    };
+    if (watch_string != null and watch_string == r) {
+        var args = @cVaStart();
+        defer @cVaEnd(&args);
+        const text = std.mem.span(@cVaArg(&args, [*:0]const u8));
+        @memcpy(last_string[0..text.len], text);
+        last_string[text.len] = 0;
+    }
+    if (watch_toplevel != null and watch_toplevel == r and opcode == c.XDG_TOPLEVEL_CLOSE) {
+        toplevel_close_count += 1;
+    }
     if (watch_toplevel != null and watch_toplevel == r and opcode == c.XDG_TOPLEVEL_CONFIGURE) {
         var args = @cVaStart();
         defer @cVaEnd(&args);
@@ -831,6 +849,7 @@ test {
     _ = @import("text.zig");
     _ = @import("selection.zig");
     _ = @import("lock.zig");
+    _ = @import("xdg_foreign.zig");
     _ = @import("security.zig");
     _ = @import("layer.zig");
     _ = @import("popup.zig");
@@ -857,4 +876,25 @@ test "trusted shell activation tokens require active unlocked desktop focus" {
     seat.buttons = 0;
     server.locker = @ptrCast(@alignCast(&server));
     try expect(!c.desktop_activation_token(&server, &name, name.len) and seat.activation.next == 1);
+}
+
+test "notification activation grants one physical click token without desktop focus" {
+    var server: c.struct_server = .{};
+    c.wl_list_init(&server.popups);
+    var seat: c.struct_seat = .{ .server = &server, .active = true };
+    server.seat = &seat;
+    var name: [33]u8 = @splat(0);
+    try expect(!c.desktop_notification_activation_token(&server, &name, name.len));
+    seat.notification_dispatch = true;
+    try expect(!c.desktop_activation_token(&server, &name, name.len)); // Unchanged existing gate.
+    try expect(c.desktop_notification_activation_token(&server, &name, name.len));
+    try expect(!seat.notification_dispatch and seat.activation.next == 1);
+    try expect(!c.desktop_notification_activation_token(&server, &name, name.len));
+    seat.notification_dispatch = true;
+    seat.buttons = 1;
+    try expect(!c.desktop_notification_activation_token(&server, &name, name.len));
+    seat.buttons = 0;
+    server.locker = @ptrCast(@alignCast(&server));
+    try expect(!c.desktop_notification_activation_token(&server, &name, name.len));
+    try expect(seat.activation.next == 1);
 }

@@ -32,8 +32,9 @@ fn converts(surface: ?*const c.struct_surface) bool {
 }
 
 export fn color_uniforms(view: *const c.struct_scene_view, params: *[4]f32, hdr_white: f32) bool {
-    if (!converts(view.surface)) return false;
-    const color = view.surface.*.color;
+    const source = if (view.preview_source != null) view.preview_source else view.surface;
+    if (!converts(source)) return false;
+    const color = source.*.color;
     params.* = .{ @floatFromInt(color.transfer), if (color.wide) 1 else 0, peak_nits / (if (hdr_white > 0) hdr_white else white), if (hdr_white > 0) 0 else 1 };
     return true;
 }

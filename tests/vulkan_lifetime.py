@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Stress a Vulkan WSI client, taskbar glass and a live output capture together."""
 
+from wayland_test_socket import find_wayland_display_name, wayland_display_name
 import argparse
 import os
 import re
@@ -252,7 +253,7 @@ def check_spanning_release(tmp, renderer):
         with IPCClient(tmp) as ipc:
             ipc.require_renderer(renderer)
             ipc.wait_for("wallpaper_presented", timeout_ms=10000)
-            display = next(p.name for p in tmp.glob("wayland-*") if p.is_socket())
+            display = wayland_display_name(tmp)
             env = dict(os.environ, **isolated, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display, DISPLAY="")
             cube = subprocess.Popen(["vkcube", "--wsi", "wayland"], env=env, stdout=subprocess.DEVNULL)
             window = wait_for(lambda: next(iter(ipc.get_windows()), None), "vkcube did not map")
@@ -290,7 +291,7 @@ def run(tmp, cycles, renderer):
     recorder = None
     capture_log = tmp / "capture.log"
     try:
-        display = wait_for(lambda: next((p.name for p in tmp.glob("wayland-*") if p.is_socket()), None),
+        display = wait_for(lambda: find_wayland_display_name(tmp),
                            "headless Wayland socket unavailable")
         env = dict(os.environ, **isolated, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display, DISPLAY="")
         with capture_log.open("w") as output_log:

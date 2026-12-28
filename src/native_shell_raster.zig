@@ -1,38 +1,19 @@
-//! One physical-pixel raster for the full logical Start/launcher rectangle.
+//! One physical-pixel raster for the full logical shell rectangle.
 //! GPU composition already honors the scene source box. Software composition
 //! uses this explicit crop mapping only for a marked physical menu image.
 const std = @import("std");
 const c = @import("native_scene");
 const Box = c.struct_rediwm_snap;
 
-pub const Raster = struct {
-    width: i32,
-    height: i32,
-    scale: f32,
-
-    pub fn forMenu(logical: Box, physical: Box) ?Raster {
-        if (logical.width <= 0 or logical.height <= 0 or physical.width <= 0 or physical.height <= 0) return null;
-        const sx = @as(f32, @floatFromInt(physical.width)) / @as(f32, @floatFromInt(logical.width));
-        const sy = @as(f32, @floatFromInt(physical.height)) / @as(f32, @floatFromInt(logical.height));
-        return .{ .width = physical.width, .height = physical.height, .scale = @min(sx, sy) };
-    }
-};
-
-fn edge(value: i64, logical: i32, physical: i32) i32 {
-    const bounded = std.math.clamp(value, 0, @as(i64, logical));
-    return @intFromFloat(@round(@as(f64, @floatFromInt(bounded)) * @as(f64, @floatFromInt(physical)) / @as(f64, @floatFromInt(logical))));
-}
+const geometry = @import("shell_surface_geometry.zig");
+pub const Raster = geometry.Raster;
 
 /// The start menu source is always the whole physical image. Map the
 /// existing logical clip to physical image pixels without touching other
 /// compositor views or the client surface matrix path.
 pub export fn shell_physical_source(clip: Box, logical_width: i32, logical_height: i32, physical_width: i32, physical_height: i32) Box {
-    if (logical_width <= 0 or logical_height <= 0 or physical_width <= 0 or physical_height <= 0) return .{};
-    const x = edge(clip.x, logical_width, physical_width);
-    const y = edge(clip.y, logical_height, physical_height);
-    const right = edge(@as(i64, clip.x) + clip.width, logical_width, physical_width);
-    const bottom = edge(@as(i64, clip.y) + clip.height, logical_height, physical_height);
-    return .{ .x = x, .y = y, .width = @max(0, right - x), .height = @max(0, bottom - y) };
+    const source = geometry.physicalSource(.{ .x = clip.x, .y = clip.y, .width = clip.width, .height = clip.height }, logical_width, logical_height, physical_width, physical_height);
+    return .{ .x = source.x, .y = source.y, .width = source.width, .height = source.height };
 }
 
 /// Shared production Pixman path for the marked view. A full physical menu
@@ -96,4 +77,13 @@ test "physical menu extent uses the real shared edges for offset and rotated hea
     const rotated = c.struct_output_head{ .box = .{ .x = 20, .y = -30, .width = 24, .height = 32 }, .pixels = .{ .x = 120, .width = 30, .height = 40 } };
     const rotated_menu: Box = .{ .x = 22, .y = -27, .width = 13, .height = 17 };
     try t.expectEqual(Box{ .x = 123, .y = 4, .width = 16, .height = 21 }, c.output_pixels(&rotated, rotated_menu));
+}
+
+test "physical panel uses long-axis density despite short-axis rounding" {
+    const t = std.testing;
+    const horizontal = Raster.forPanel(.{ .width = 1200, .height = 37 }, .{ .width = 1500, .height = 46 }).?;
+    try t.expectEqual(Raster{ .width = 1500, .height = 46, .scale = 1.25 }, horizontal);
+    const vertical = Raster.forPanel(.{ .width = 37, .height = 1200 }, .{ .width = 46, .height = 1500 }).?;
+    try t.expectEqual(Raster{ .width = 46, .height = 1500, .scale = 1.25 }, vertical);
+    try t.expect(Raster.forPanel(Box{}, Box{}) == null);
 }

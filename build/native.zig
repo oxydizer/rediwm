@@ -8,6 +8,9 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
     const b = ctx.b;
     const auth = b.option(bool, "native-auth", "Enable local PAM unlock for the native desktop") orelse false;
     const options = b.addOptions();
+    options.addOption(bool, "test_waits", b.option(bool, "native-test-waits", "Enable private window wait qualification with [ipc] automation") orelse false);
+    options.addOption(bool, "test_capture", b.option(bool, "native-test-capture", "Enable screenshot IPC only in a private simulated KMS fixture") orelse false);
+    options.addOption(bool, "test_input", b.option(bool, "native-test-input", "Enable input actions only in a private simulated KMS fixture") orelse false);
     options.addOption(bool, "auth", auth);
     if (auth) support.addSessionAuth(b, module, sysconfdir);
     options.addOption(bool, "kms", kms);
@@ -21,6 +24,7 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
     const archive = b.addSystemCommand(&.{ make, "-C" });
     archive.addDirectoryArg(b.path("src/native"));
     archive.addFileInput(b.path("src/native/desktop.h"));
+    archive.addFileInput(b.path("src/native/direct_input.h"));
     // Keep the C flags in the archive cache key and emit machine code even
     // if the host package builder enables GCC link-time optimization.
     const flags = b.graph.environ_map.get("CFLAGS") orelse "";
@@ -126,7 +130,13 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
         if (renderer == .gles) inline for (.{ "egl", "glesv2" }) |lib| scene.linkSystemLibrary(lib, .{});
         if (renderer == .vulkan) scene.linkSystemLibrary("vulkan", .{});
     }
-    module.addImport("native_scene", b.createModule(.{ .root_source_file = scene.getOutput() }));
+    const native_scene = b.createModule(.{ .root_source_file = scene.getOutput() });
+    module.addImport("native_scene", native_scene);
+    const geometry_abi = b.createModule(.{ .root_source_file = b.path("src/native_model_geometry.zig"), .target = target, .optimize = module.optimize.? });
+    geometry_abi.addImport("native_scene", native_scene);
+    geometry_abi.addImport("desktop_model", ctx.desktop_model);
+    const geometry_abi_run = b.addRunArtifact(b.addTest(.{ .root_module = geometry_abi }));
+    b.step("test-desktop-model-native", "Test neutral geometry conversions against native C ABI").dependOn(&geometry_abi_run.step);
     module.addImport("c_native", support.cHeader(b, module.resolved_target.?, module.optimize.?, b.path("src/native/desktop.h"), &.{}));
     // Linux foreign wallpapers decode in the separately installed sandboxed image worker.
     // The native screenshot worker still encodes compositor-owned pixels with libpng.
@@ -141,7 +151,7 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
     support.addBassDsp(b, target);
     support.addVolumes(b, module, ctx.dbus_mod, ctx.wayland, ctx.platform_mod);
     inline for (.{ "wayland-server", "wayland-client", "pixman-1", "cairo", "freetype2", "harfbuzz", "fontconfig", "xkbcommon", "m" }) |lib| module.linkSystemLibrary(lib, .{});
-    addDesktopTests(b, module);
+    addDesktopTests(b, module, ctx.desktop_model, &geometry_abi_run.step);
     const strict_dwt_tests = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("src/input/strict_dwt.zig"), .target = target, .optimize = module.optimize.? }) });
     b.step("test-native-strict-dwt", "Test strict physical touchpad event filtering and sequence lifetimes").dependOn(&b.addRunArtifact(strict_dwt_tests).step);
     addSettingsPortalTest(b, module, use_llvm);
@@ -162,7 +172,7 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
 
 /// Focused steps build just their own selection. The CI suite compiles the
 /// union once, so overlapping filters run the same test only once.
-fn addDesktopTests(b: *std.Build, module: *std.Build.Module) void {
+fn addDesktopTests(b: *std.Build, module: *std.Build.Module, desktop_model: *std.Build.Module, geometry_abi: *std.Build.Step) void {
     const Group = struct {
         name: []const u8,
         description: []const u8,
@@ -198,19 +208,21 @@ fn addDesktopTests(b: *std.Build, module: *std.Build.Module) void {
         .{ .name = "test-native-battery", .description = "Exercise native power-supply snapshots and taskbar state", .filters = &.{"native battery"} },
         .{ .name = "test-native-network-host", .description = "Exercise shared NetworkManager host and private protocol", .filters = &.{"native network host"} },
         .{ .name = "test-native-network-view", .description = "Exercise retained native Wi-Fi and Ethernet controls", .filters = &.{"native network view"} },
-        .{ .name = "test-native-power-profiles", .description = "Exercise power profile wire protocol and host boundary", .filters = &.{ "native power profile host", "profiles round-trip", "cycling wraps", "properties parse the active profile" } },
+        .{ .name = "test-native-power-profiles", .description = "Exercise power profile wire protocol and host boundary", .filters = &.{ "native power profile host", "native power mode", "profiles round-trip", "cycling wraps", "properties parse the active profile" } },
         .{ .name = "test-native-keyboard-group", .description = "Exercise actual XKB group switching and modifier retention", .filters = &.{"native keyboard group"} },
         .{ .name = "test-native-input-sources", .description = "Exercise shared source labels and actual keymap observation", .filters = &.{"native input source model"} },
         .{ .name = "test-native-tray-service", .description = "Exercise the shared StatusNotifier and D-Bus menu protocol", .filters = &.{ "native tray service", "native app tray", "SNI " } },
         .{ .name = "test-native-pointer-preferences", .description = "Test native scalar pointer defaults and checked async persistence", .filters = &.{"native pointer preference"} },
         .{ .name = "test-native-autostart", .description = "Exercise verified native session autostart and shared launcher policy", .filters = &.{ "native autostart", "native shortcut launch" } },
-        .{ .name = "test-native-shortcuts", .description = "Exercise configured native compositor shortcut policy", .filters = &.{ "native shortcut mapping", "native shortcut launch" } },
+        .{ .name = "test-native-shortcuts", .description = "Exercise configured native compositor shortcut policy", .filters = &.{ "native shortcut mapping", "native shortcut launch", "shared shortcut route" } },
         .{ .name = "test-native-switcher", .description = "Exercise native MRU switcher card raster and shared linear layout", .filters = &.{ "native visual switcher", "linear switcher viewport" } },
         .{ .name = "test-native-window-rules", .description = "Exercise shared native Wayland live window-rule resolution", .filters = &.{"native window rules"} },
+        .{ .name = "test-native-ipc-read", .description = "Check desktop IPC envelopes and native scene snapshots without a socket", .filters = &.{"native read IPC"} },
         .{ .name = "test-native-settings-ipc", .description = "Exercise Clint's IPC transport, output plans and pointer rollback for rediwm-settings", .filters = &.{ "native settings IPC", "native output change", "native config preview", "native held keys", "native console keys", "native KMS refusals", "native KMS last display", "a refused pointer change" } },
         .{ .name = "test-native-snap-model", .description = "Exercise shared window geometry and keyboard transitions", .filters = &.{"shared snap model"} },
         .{ .name = "test-native-shell-ime", .description = "Exercise native shell text-field composition and lifetime", .filters = &.{"native shell IME"} },
         .{ .name = "test-native-transfer-subscriber", .description = "Exercise shared Files subscription over a private stream", .filters = &.{ "native transfer subscriber", "native transfer panel" } },
+        .{ .name = "test-native-menu-slide", .description = "Compare the taskbar menus' placement, tails and slide with Classic's", .filters = &.{"native menu slide"} },
         .{ .name = "test-native-workspaces", .description = "Exercise native workspace indicator and selector", .filters = &.{ "native workspace selector", "native workspace layout controls" } },
     };
     var filters: std.ArrayList([]const u8) = .empty;
@@ -220,7 +232,10 @@ fn addDesktopTests(b: *std.Build, module: *std.Build.Module) void {
         filters.appendSlice(b.allocator, group.filters) catch @panic("OOM");
     }
     const suite = b.addTest(.{ .root_module = module, .filters = filters.items });
-    b.step("test-native-suite", "Run the native desktop unit tests together").dependOn(&b.addRunArtifact(suite).step);
+    const native_suite = b.step("test-native-suite", "Run the native desktop unit tests together");
+    native_suite.dependOn(&b.addRunArtifact(suite).step);
+    native_suite.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = desktop_model })).step);
+    native_suite.dependOn(geometry_abi);
 }
 
 fn addSettingsPortalTest(b: *std.Build, module: *std.Build.Module, use_llvm: bool) void {

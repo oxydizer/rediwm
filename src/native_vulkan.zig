@@ -57,6 +57,7 @@ pub const Graphics = struct {
     converted: c.VkPipeline = null,
     linear: c.VkPipeline = null,
     linear_color: c.VkPipeline = null,
+    sectors: [4]c.VkPipeline = @splat(null),
     encode: c.VkPipeline = null,
     hdr_white: f32 = 0,
     // Images and staging memory.
@@ -290,6 +291,7 @@ fn destroyDevice(gpu: *Graphics, device: c.VkDevice) void {
     c.vkDestroyFramebuffer(device, gpu.linear_frame, null);
     gpu.fp16.drop(device);
     for ([_]c.VkPipeline{ gpu.linear, gpu.linear_color, gpu.encode }) |pipeline| c.vkDestroyPipeline(device, pipeline, null);
+    for (gpu.sectors) |pipeline| if (pipeline != null) c.vkDestroyPipeline(device, pipeline, null);
     for ([_]c.VkRenderPass{ gpu.linear_pass, gpu.hdr_pass }) |pass| c.vkDestroyRenderPass(device, pass, null);
     c.vkDestroyDescriptorPool(device, gpu.descriptors, null);
     for (gpu.draws) |*slot| slot.drop(device);

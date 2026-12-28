@@ -20,11 +20,11 @@ const config = @import("config").loader;
 const anim = ui.anim;
 const gpa = @import("main.zig").gpa;
 const Self = @This();
-pub const max_items = 64;
-/// Applications pinned to the dock by dragging them from the start menu.
-pub const max_pins = 16;
+const model = @import("desktop_model").dock;
+pub const max_items = model.max_items;
+pub const max_pins = model.max_pins;
 /// `trash` follows `dock_show_trash`; the others `dock_hidden_shortcuts`.
-pub const Shortcut = enum { applications, files, terminal, settings, trash };
+pub const Shortcut = model.Shortcut;
 pub const shortcut_count = std.enums.values(Shortcut).len;
 /// Auto-hide: the outermost pixels of the edge that reveal the dock, how long
 /// the pointer must stay (so a pass over the edge shows nothing) or stay away
@@ -77,9 +77,7 @@ const PinnedApp = struct {
 };
 
 const ItemAnimation = struct {
-    shortcut: ?Shortcut = null,
-    pin: u64 = 0,
-    id: u64 = 0,
+    button: model.Identity = .{},
     width: anim.Anim = .{},
     opacity: anim.Anim = .{ .property = .opacity },
     zoom: anim.Anim = .{ .from = 1, .to = 1 },
@@ -252,7 +250,7 @@ pub fn tick(self: *Self, output: *Output, now_ms: i64) bool {
     if (self.scale != output.wlr_output.scale) self.dirty = true;
     if (self.position != position or self.metrics().height != sizes.height) self.dirty = true;
     // Output geometry can change without a window or theme notification.
-    const capacity: usize = @intCast(@min(max_items - fixed_count, @max(0, @divTrunc(available_length - sizes.padding() * 2 - 16, sizes.itemStep()) - @as(i32, @intCast(fixed_count)))));
+    const capacity = model.windowCapacity(available_length, fixed_count, sizes.padding(), sizes.itemStep());
     const wanted = @min(capacity, self.windows) + fixed_count;
     if ((if (position.vertical()) self.box.height else self.box.width) != @as(i32, @intCast(wanted)) * sizes.itemStep() + sizes.padding() * 2) self.dirty = true;
     const rebuilt = self.dirty;

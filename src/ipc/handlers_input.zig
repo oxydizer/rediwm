@@ -6,6 +6,7 @@ const wl = @import("wayland").server.wl;
 const Server = @import("../Server.zig");
 const Output = @import("../Output.zig");
 const protocol = @import("protocol.zig");
+const geometry = @import("motion_geometry.zig");
 const virtual_input_mod = @import("../input/virtual.zig");
 const VirtualInput = virtual_input_mod.VirtualInput;
 const Client = @import("server.zig").Client;
@@ -41,19 +42,13 @@ pub fn handleInputAction(
             var box: wlr.Box = undefined;
             server.output_layout.getBox(target_out.wlr_output, &box);
 
-            if (args.x < 0 or args.y < 0 or args.x >= box.width or args.y >= box.height) {
-                return .{ .err = "InvalidCoordinates: out of bounds" };
-            }
-
-            const lx: f64 = @floatFromInt(box.x + args.x);
-            const ly: f64 = @floatFromInt(box.y + args.y);
-            server.input.warpCursor(lx, ly, VirtualInput.nowMs());
+            const point = geometry.absolute(box, args.x, args.y) catch return .{ .err = "InvalidCoordinates: out of bounds" };
+            server.input.warpCursor(point.x, point.y, VirtualInput.nowMs());
             return .{ .ok = .handled };
         },
         .move_cursor_relative => |args| {
-            const new_x = server.input.cursor.x + @as(f64, @floatFromInt(args.dx));
-            const new_y = server.input.cursor.y + @as(f64, @floatFromInt(args.dy));
-            server.input.warpCursor(new_x, new_y, VirtualInput.nowMs());
+            const point = geometry.relative(.{ .x = server.input.cursor.x, .y = server.input.cursor.y }, args.dx, args.dy);
+            server.input.warpCursor(point.x, point.y, VirtualInput.nowMs());
             return .{ .ok = .handled };
         },
         .set_cursor_theme => |args| {

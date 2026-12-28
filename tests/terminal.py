@@ -4,6 +4,7 @@
 Commands and the PTY probe write files. Color swatches are checked by pixel
 value, so no OCR or font-specific goldens are needed.
 """
+from wayland_test_socket import wayland_display_name
 import os
 import re
 import shlex
@@ -424,7 +425,7 @@ def main():
         try:
             with IPCClient(tmp, timeout=20) as ipc:
                 ipc.wait_for("wallpaper_presented")
-                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                display = wayland_display_name(tmp)
                 app_env = dict(os.environ, **env, XDG_RUNTIME_DIR=directory, WAYLAND_DISPLAY=display,
                                REDIWM_CONFIG=str(app_config),
                                PS1="$ ", ENV="")

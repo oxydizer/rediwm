@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from wayland_test_socket import find_wayland_display_name
 import argparse
 import csv
 import hashlib
@@ -210,8 +211,7 @@ def run_session(args, binary, mode, kernel, destination, client, traced, timer_e
         session.ipc = ipc = IPCClient(wait_until(ready_socket, 'compositor IPC', timeout=30)).connect()
         session.assert_config_loaded()
         ipc.wait_for('wallpaper_presented', timeout_ms=15000)
-        session.display = wait_until(lambda: next((p.name for p in session.dir.glob('wayland-*')
-                                                   if p.is_socket()), None), 'Wayland socket')
+        session.display = wait_until(lambda: find_wayland_display_name(session.dir), 'Wayland socket')
         runtime = ipc.get_runtime()
         check(runtime['renderer'] == args.renderer, f'expected {args.renderer}, got {runtime}')
         if physical:

@@ -23,6 +23,7 @@ const Taskbar = @import("Taskbar.zig");
 const slide_distance: f32 = 20;
 const WorldClocks = @import("calendar_world_clocks.zig");
 const view = @import("calendar_view.zig");
+const surface_geometry = @import("shell_surface_geometry.zig");
 const localNow = view.localNow;
 const timeLocale = view.timeLocale;
 pub const daysInMonth = view.daysInMonth;
@@ -187,9 +188,10 @@ pub const Calendar = struct {
         const geometry = view.Geometry.measure(self.year, self.month, prefs, self.world_clocks.len, @floatFromInt(available_h), tail);
         const body_height = geometry.body_height;
         const full_height = body_height + tail;
-        self.factor = @min(1, @min(@as(f32, @floatFromInt(@max(1, box.width - 24))) / 368, @as(f32, @floatFromInt(available_h)) / full_height));
-        const width: i32 = @intFromFloat(@round(368 * self.factor));
-        const height: i32 = @intFromFloat(@round(full_height * self.factor));
+        const fit = surface_geometry.LogicalFit.measure(@floatFromInt(@max(1, box.width - 24)), @floatFromInt(available_h), 368, full_height);
+        self.factor = fit.factor;
+        const width = fit.width;
+        const height = fit.height;
         // Centered over the clock wherever the taskbar puts it, kept on the
         // output; the pointer aims at the clock. Without one (hidden clock, no
         // taskbar) it keeps to the right edge.
@@ -206,7 +208,9 @@ pub const Calendar = struct {
         const scale = self.output.wlr_output.scale;
         const buf = PanelBuffer.create(@max(1, width), @max(1, height), scale) catch return;
         defer buf.base.drop();
-        var renderer: paint.Renderer = .{ .pixels = buf.pixels, .width = buf.width, .height = buf.height, .scale = scale * self.factor };
+        const raster = surface_geometry.Raster.atDensity(buf.width, buf.height, scale) orelse return;
+        const surface_frame = surface_geometry.SurfaceFrame.init(raster, self.factor) orelse return;
+        var renderer: paint.Renderer = .{ .pixels = buf.pixels, .width = raster.width, .height = raster.height, .scale = surface_frame.paintScale() };
         var cutouts: @import("ui").paint.ProjectionCutouts = .{};
         if (self.projector.on()) renderer.projection_cutouts = &cutouts;
         var tokens = theme.shellPalette();
@@ -226,29 +230,7 @@ pub const Calendar = struct {
             tokens.text_secondary = tokens.window_fg;
             tokens.faint = tokens.window_dim;
         } else {
-            const fill = [4]f32{ tokens.window_bg[0], tokens.window_bg[1], tokens.window_bg[2], tokens.calendar_opacity };
-            renderer.fillRect(0, 0, 368, body_height, .{ .color = fill, .radius = tokens.calendar_radius, .border_width = 1, .border_color = tokens.calendar_border });
-            // The pointer joins the bottom border and points toward the clock.
-            for (0..@intCast(buf.height)) |iy| {
-                const y = (@as(f32, @floatFromInt(iy)) + 0.5) / renderer.scale;
-                if (y < body_height - 1) continue;
-                for (0..@intCast(buf.width)) |ix| {
-                    const x = (@as(f32, @floatFromInt(ix)) + 0.5) / renderer.scale;
-                    const distance = (@abs(x - tip) + y - body_height - 16) / @sqrt(@as(f32, 2));
-                    const coverage = std.math.clamp(0.5 - distance * renderer.scale, 0, 1);
-                    if (coverage == 0) continue;
-                    const inner = std.math.clamp((-distance - 1) * renderer.scale + 0.5, 0, 1);
-                    const border_mix = tokens.calendar_border[3] * (1 - inner);
-                    const alpha = (fill[3] + (1 - fill[3]) * border_mix) * coverage;
-                    var pixel: u32 = @as(u32, @intFromFloat(@round(alpha * 255))) << 24;
-                    for (0..3) |channel| {
-                        const value = fill[channel] + (tokens.calendar_border[channel] - fill[channel]) * border_mix;
-                        pixel |= @as(u32, @intFromFloat(@round(value * alpha * 255))) << @as(u5, @intCast(16 - channel * 8));
-                    }
-                    buf.pixels[iy * @as(usize, @intCast(buf.width)) + ix] = pixel;
-                }
-            }
-            if (self.output.server.config.compositor.taskbar_position == .top) buf.flipVertical();
+            @import("popup_background.zig").paintCalendar(&renderer, body_height, 16, tip, self.output.server.config.compositor.taskbar_position == .top);
         }
         view.draw(self, &renderer, glyphs, prefs, locale, geometry, tokens);
         self.publishForeground(buf, glyphs, @max(1, width), @max(1, height), scale);

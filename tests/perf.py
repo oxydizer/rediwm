@@ -4,6 +4,7 @@
 REDIWM_TEST_RENDERER=pixman|gles2 selects the headless renderer.
 REDIWM_TEST_BACKEND=wayland uses the host session (vsync); default is headless.
 """
+from wayland_test_socket import find_wayland_display_name
 import argparse
 import math
 import json
@@ -146,7 +147,7 @@ def run(binary=None):
         try:
             ipc_path = wait_for(lambda: next(tmp.glob("rediwm-*.sock"), None), "IPC unavailable")
             display = wait_for(
-                lambda: next((p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock")), None),
+                lambda: find_wayland_display_name(tmp),
                 "nested/headless display missing",
             )
             with client_log.open("w") as clog:

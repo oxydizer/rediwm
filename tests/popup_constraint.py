@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Check XDG popup placement and visible bounds on a transformed Canvas."""
+from wayland_test_socket import wayland_display_name
 import os
 from pathlib import Path
 import re
@@ -67,7 +68,7 @@ enabled = false
                 status = ipc.get_config()
                 assert status["last_reload_result"] == "ok", (name, status)
                 ipc.wait_for("wallpaper_presented")
-                display = next(path.name for path in tmp.glob("wayland-*") if not path.name.endswith(".lock"))
+                display = wayland_display_name(tmp)
                 with client_log.open("w") as out:
                     client = subprocess.Popen([str(client_binary)], stdout=out, stderr=out, env={
                         **os.environ, **private, "XDG_RUNTIME_DIR": str(tmp), "WAYLAND_DISPLAY": display,

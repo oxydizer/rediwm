@@ -87,3 +87,29 @@ misses and fence completion separately. Probes stay off by default.
 These data cannot establish photon latency. Migrate one host per change
 after verifying idle, timing and pixel parity. This slice alone does
 not establish desktop-wide quiescence.
+
+## Native first adapter: OSD fade
+
+The primary-output native OSD can observe accepted KMS page flips via the
+optional host visual-frame callback. The callback wakes the existing shell
+idle only while the OSD is visible and its finite fade has begun. The shared
+Clock samples actual preparation time (no reliable planned target is exposed
+on the default KMS path). It does not predict a refresh, change the KMS
+scheduler, add a timer, or require an empty commit. Nested sessions retain the
+existing timer fallback.
+
+Confirmed brightness/audio/profile updates start the real monotonic hold.
+Visual alpha keeps the existing linear 180ms curve. A changed sample follows
+normal damage and publication; while waiting for a presentation, only the
+real retirement deadline remains armed. A sample with unchanged alpha does
+not repaint; the existing shell timer wakes at the next possible alpha
+change instead. Expiry, disconnect, lock and replacement must not hold a
+stale visual state. The focused test covers the initial unchanged sample,
+semantic updates during a pending frame, actual presentation-triggered
+sampling, expiry with a stalled frame and a replaced hold.
+
+This slice is not a migration of every widget. Verify the OSD on an actual
+KMS display at different refresh rates, including a stall or VT switch, and
+check that ordinary idle repaint/timing counters remain quiet after the OSD
+retires. Continue with recording completion, menu transitions and other
+finite visual work only after the first adapter is qualified.

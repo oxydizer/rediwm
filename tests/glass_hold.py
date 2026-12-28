@@ -6,6 +6,7 @@ release; a translucent one follows the backdrop every frame. Requires GLES2
 (glass is disabled on pixman), so this defaults REDIWM_TEST_RENDERER to gles2.
 Creates its own Wayland runtime and clients; never connects to the host desktop.
 """
+from wayland_test_socket import find_wayland_display_name
 import os
 from pathlib import Path
 import subprocess
@@ -44,7 +45,7 @@ def session(tmp, window_bg, drag, holds=False):
         with log_path.open("w") as log:
             processes.append(subprocess.Popen([str(ROOT / "zig-out/bin/rediwm")], env=env, stdout=log, stderr=log))
         socket = wait_for(lambda: next(runtime.glob("rediwm-*.sock"), None), "IPC unavailable")
-        display = wait_for(lambda: next((p.name for p in runtime.glob("wayland-*") if not p.name.endswith(".lock")), None), "display unavailable")
+        display = wait_for(lambda: find_wayland_display_name(runtime), "display unavailable")
         with IPCClient(socket) as ipc:
             ipc.action('wait_for', {"condition": "wallpaper_presented", "timeout_ms": 10000})
             processes.append(subprocess.Popen([str(tmp / "client")], env=dict(env, WAYLAND_DISPLAY=display),
@@ -131,8 +132,7 @@ def mixed_scale_idle():
                 ipc.wait_for("wallpaper_presented", timeout_ms=10000)
                 outputs = sorted(ipc.get_outputs(), key=lambda out: out["x"])
                 assert sorted(out["scale"] for out in outputs) == [1, 1.5], outputs
-                display = wait_for(lambda: next((p.name for p in tmp.glob("wayland-*")
-                                                 if not p.name.endswith(".lock")), None), "display unavailable")
+                display = wait_for(lambda: find_wayland_display_name(tmp), "display unavailable")
                 client = subprocess.Popen([str(tmp / "client")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                           env=dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display,
                                                    REDIWM_TEST_DECORATION="server"))

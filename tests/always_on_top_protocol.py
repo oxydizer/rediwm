@@ -3,6 +3,7 @@
 Files and Editor menus: requests from the focused window are applied,
 requests from a background window are refused, changes made in the
 compositor reach the client, and version 4 clients see nothing new."""
+from wayland_test_socket import find_wayland_display_name
 import os
 from pathlib import Path
 import subprocess
@@ -43,7 +44,7 @@ def run():
         try:
             with IPCClient(tmp) as ipc:
                 ipc.wait_for("wallpaper_presented", timeout_ms=10000)
-                display = wait_for(lambda: next((p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock")), None), "display")
+                display = wait_for(lambda: find_wayland_display_name(tmp), "display")
                 env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display)
                 env.pop("WAYLAND_DEBUG", None)
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise the shared folder-size preference from Settings and the Files menu."""
+from wayland_test_socket import wayland_display_name
 import os
 import sys
 from pathlib import Path
@@ -36,7 +37,7 @@ def run(default_only=False):
         try:
             with IPCClient(tmp) as ipc:
                 ui = UIDriver(ipc)
-                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                display = wayland_display_name(tmp)
                 env = dict(os.environ, **isolated, XDG_RUNTIME_DIR=str(tmp),
                            WAYLAND_DISPLAY=display, REDIWM_CONFIG=str(config))
 

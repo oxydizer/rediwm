@@ -392,6 +392,34 @@ def exercise_start(ipc, identity, client, root, child):
     ipc.key_down_up(1)  # Escape
     wait_for(lambda: rows() is None, "Escape did not dismiss Start")
     client.expect("focus 0")
+    # Real parent keyboard events: a lone Super is not a chord. The
+    # focused application receives its press and release before Start
+    # takes focus. Both left and right Super toggle only on release.
+    for super_key in (125, 126):
+        ipc.key(super_key, True)
+        client.expect(f"key {super_key} 1")
+        assert kind() is None, "Super press opened Start before release"
+        ipc.key(super_key, False)
+        client.expect(f"key {super_key} 0")
+        client.expect("blur")
+        wait_for(lambda: kind() == "start" and rows() == [CALCULATOR_ROW],
+                 "lone Super did not open anchored Start", timeout=5)
+        ipc.key(super_key, True)
+        assert kind() == "start", "Super press closed Start before release"
+        ipc.key(super_key, False)
+        wait_for(lambda: kind() is None, "lone Super did not close Start")
+        client.expect("focus 0")
+    # A non-Super key in the gesture cancels the tap, while the
+    # application's ordinary input pair remains intact.
+    ipc.key(125, True)
+    ipc.key_down_up(37)  # K, unbound in both default keymaps.
+    ipc.key(125, False)
+    client.expect("key 125 1")
+    client.expect("key 37 1")
+    client.expect("key 37 0")
+    client.expect("key 125 0")
+    assert kind() is None, "Super+K incorrectly toggled Start"
+
     # The configured shortcut opens the centered launcher, not anchored
     # Start. Repeating it dismisses that same mode; a held Super does not
     # turn a newly opened menu into a client keyboard event.

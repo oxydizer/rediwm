@@ -7,17 +7,15 @@ const wlr = @import("wlroots");
 const gpa = @import("main.zig").gpa;
 const Server = @import("Server.zig");
 const clipboard = @import("clipboard.zig");
+const model = @import("desktop_model").clipboard_history;
 
-const max_entries = 50;
-const max_bytes = 32 << 20;
 const max_text = clipboard.max_paste_bytes;
-const max_png = 16 << 20;
 // Limit the intermediate RGBA raster to 16 MiB. Larger PNGs still paste.
 const max_preview_pixels = (16 << 20) / @sizeOf(u32);
 pub const thumb_width = 144;
 pub const thumb_height = 80;
 
-const Kind = enum { text, files, png };
+const Kind = model.Kind;
 
 pub const Entry = struct {
     id: usize,
@@ -59,32 +57,18 @@ const Store = struct {
     }
 
     fn remember(self: *Store, a: std.mem.Allocator, kind: Kind, bytes: []const u8) !bool {
-        if (bytes.len == 0) return false;
-        if (kind == .png) {
-            if (bytes.len < 24 or bytes.len > max_png or !std.mem.startsWith(u8, bytes, "\x89PNG\r\n\x1a\n")) return false;
-        } else {
-            if (bytes.len > max_text or std.mem.indexOfScalar(u8, bytes, 0) != null or !std.unicode.utf8ValidateSlice(bytes)) return false;
-        }
-        var pinned_bytes: usize = 0;
-        var pins: usize = 0;
-        for (self.list.items, 0..) |entry, i| {
-            if (entry.kind == kind and std.mem.eql(u8, bytes, entry.bytes)) {
+        if (!model.accepts(kind, bytes, max_text)) return false;
+        switch (model.copied(self.list.items, kind, bytes)) {
+            .promote => |i| {
                 self.promote(i);
                 return true;
-            }
-            if (entry.pinned) {
-                pinned_bytes += entry.bytes.len;
-                pins += 1;
-            }
+            },
+            .full => return false,
+            .insert => {},
         }
-        if (pins == max_entries or pinned_bytes + bytes.len > max_bytes) return false;
         try self.list.ensureUnusedCapacity(a, 1);
         const owned = try a.dupe(u8, bytes);
-        while (self.list.items.len >= max_entries or self.bytes + bytes.len > max_bytes) {
-            var last = self.list.items.len - 1;
-            while (self.list.items[last].pinned) last -= 1;
-            self.remove(a, last);
-        }
+        while (model.evicts(self.list.items, self.bytes, bytes.len)) |i| self.remove(a, i);
         self.list.insertAssumeCapacity(0, .{ .id = self.next_id, .kind = kind, .bytes = owned, .timestamp = c.time(null) });
         self.next_id += 1;
         self.bytes += bytes.len;
@@ -156,7 +140,7 @@ pub const History = struct {
         } else if (clipboard.offers(source, "x-special/gnome-copied-files")) {
             self.read.request(server, source, "x-special/gnome-copied-files", max_text, *History, gnomeReady, self);
         } else if (clipboard.offers(source, "image/png")) {
-            self.read.request(server, source, "image/png", max_png, *History, imageReady, self);
+            self.read.request(server, source, "image/png", model.max_png, *History, imageReady, self);
         } else if (clipboard.pickTextMime(source)) |mime| {
             self.read.request(server, source, mime, max_text, *History, textReady, self);
         }
@@ -313,12 +297,12 @@ test "recent copies deduplicate, preserve pins and evict only unpinned items" {
     try std.testing.expect(try store.remember(a, .text, "keep"));
     store.list.items[0].pinned = true;
     const pin_id = store.list.items[0].id;
-    for (0..max_entries) |i| {
+    for (0..model.max_entries) |i| {
         var buf: [8]u8 = undefined;
         try std.testing.expect(try store.remember(a, .text, try std.fmt.bufPrint(&buf, "{d}", .{i})));
     }
-    try std.testing.expectEqual(max_entries, store.list.items.len);
-    try std.testing.expectEqual(pin_id, store.list.items[max_entries - 1].id);
+    try std.testing.expectEqual(model.max_entries, store.list.items.len);
+    try std.testing.expectEqual(pin_id, store.list.items[model.max_entries - 1].id);
     try std.testing.expect(try store.remember(a, .text, "keep"));
     try std.testing.expect(store.list.items[0].pinned);
     try std.testing.expectEqual(pin_id, store.list.items[0].id);

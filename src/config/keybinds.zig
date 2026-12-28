@@ -17,114 +17,12 @@ const xkb = @import("xkbcommon");
 
 const log = std.log.scoped(.config);
 
-pub const TilingAction = enum { toggle_floating, toggle_split, toggle_workspace_tiling, swap_left, swap_right, swap_up, swap_down, resize_split_left, resize_split_right, resize_split_up, resize_split_down, consume_left, consume_right, cycle_column_width, always_float_app, always_tile_app, forget_app_floating };
-
-pub const Action = union(enum) {
-    toggle_floating,
-    toggle_split,
-    toggle_workspace_tiling,
-    swap_left,
-    swap_right,
-    swap_up,
-    swap_down,
-    resize_split_left,
-    resize_split_right,
-    resize_split_up,
-    resize_split_down,
-    /// Scrolling: a window alone in its column joins the column on that side;
-    /// one sharing a column leaves it for a column of its own (niri's
-    /// consume-or-expel).
-    consume_left,
-    consume_right,
-    /// Scrolling: the focused column's next preset width.
-    cycle_column_width,
-    /// Save a choice for the focused window's app: its windows open floating
-    /// (or tiled) from now on. `forget_app_floating` removes the choice.
-    always_float_app,
-    always_tile_app,
-    forget_app_floating,
-    noop,
-    workspace: u8,
-    move_to_workspace: u8,
-    workspace_next,
-    workspace_prev,
-    /// Switch between the stacking and tiled modes used last,
-    /// saved to `desktop_mode`. Both presets carry it, so the same key always
-    /// switches back.
-    toggle_desktop_mode,
-    toggle_power_menu,
-    volume_up,
-    volume_down,
-    volume_mute,
-    mic_mute,
-    brightness_up,
-    brightness_down,
-    power_profile_cycle,
-    /// The next or previous keyboard layout or input method (`input_sources.zig`).
-    input_source_next,
-    input_source_prev,
-    spawn: []const u8,
-    close_window,
-    /// The window grid over the window under the pointer, or the focused one.
-    open_window_grid,
-    toggle_fullscreen,
-    toggle_maximize,
-    /// Half/quarter-screen tiles, stepped per `snap.step`.
-    tile_left,
-    tile_right,
-    tile_up,
-    tile_down,
-    toggle_start_menu,
-    toggle_clipboard,
-    toggle_emoji,
-    open_system_monitor,
-    set_depth: u8,
-    zoom_in,
-    zoom_out,
-    zoom_reset,
-    toggle_overview,
-    toggle_panorama,
-    camera_zoom_in,
-    camera_zoom_out,
-    camera_zoom_reset,
-    pan_left,
-    pan_right,
-    pan_up,
-    pan_down,
-    focus_next,
-    focus_prev,
-    focus_left,
-    focus_right,
-    focus_up,
-    focus_down,
-    lock_screen,
-    quit,
-    poweroff,
-    reboot,
-    @"suspend",
-    poweroff_auto,
-    reboot_auto,
-    suspend_auto,
-    restart_shell,
-    screenshot_region,
-    screenshot_output,
-    record_screen,
-    save_layout: []const u8,
-    restore_layout: []const u8,
-    undo,
-    /// Takes bindings back from a client inhibiting shortcuts; otherwise
-    /// the key reaches clients.
-    restore_shortcuts,
-    custom_command: []const u8,
-};
+pub const routes = @import("shortcut_actions.zig");
+pub const Action = routes.Action;
+pub const TilingAction = routes.TilingAction;
 
 /// Only these built-in device controls bypass menus and the session lock.
-pub fn isHardwareAction(action: Action) bool {
-    return switch (action) {
-        .volume_up, .volume_down, .volume_mute, .mic_mute, .brightness_up, .brightness_down => true,
-        else => false,
-    };
-}
+pub const isHardwareAction = routes.isHardware;
 
 pub const launcher_actions = [_]Action{
     .{ .spawn = "default-terminal" },
@@ -144,16 +42,8 @@ pub fn isBuiltIn(action: Action) bool {
 
 /// Switching keyboard layouts also works on the lock screen (layouts only:
 /// input methods never reach it), where passwords are typed.
-pub fn worksWhileLocked(action: Action) bool {
-    return isHardwareAction(action) or action == .input_source_next or action == .input_source_prev;
-}
-
-pub fn repeats(action: Action) bool {
-    return switch (action) {
-        .volume_up, .volume_down, .brightness_up, .brightness_down => true,
-        else => false,
-    };
-}
+pub const worksWhileLocked = routes.worksWhileLocked;
+pub const repeats = routes.repeats;
 
 pub const Keybind = struct {
     modifiers: ModifierMask = .{},

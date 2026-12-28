@@ -7,6 +7,8 @@ const isWindow = @import("native_surface_role.zig").isWindow;
 const windows = @import("native_shell_windows.zig");
 const Origin = @import("native_repaint_origin.zig");
 const Raster = @import("native_shell_raster.zig").Raster;
+const previews = @import("native_preview.zig");
+const switcher_layout = @import("switcher/linear_layout.zig");
 const alloc = std.heap.c_allocator;
 const Server = c.struct_server;
 const Host = c.struct_desktop_host;
@@ -14,6 +16,11 @@ const View = c.struct_scene_view;
 const Box = c.struct_rediwm_snap;
 const Node = c.struct_rediwm_node;
 const Paint = *const fn (?*anyopaque, [*c]u32) callconv(.c) bool;
+const PhysicalPaint = *const fn (?*anyopaque, [*c]u32, c_int, c_int, f32) callconv(.c) bool;
+/// What the shell's parts ask for while they animate.
+const frame_delay = 16;
+/// Longer than a frame, even on a slow machine.
+const frame_timeout = 100;
 const xwayland = @hasDecl(c, "xwm_init");
 
 comptime {
@@ -26,8 +33,13 @@ const Shell = struct {
     view: View = .{},
     panel: View = .{},
     menu: View = .{},
+    menu_tip: View = .{},
     switcher: View = .{},
     switcher_visible: bool = false,
+    switcher_previews: previews.Deck = .{},
+    start_previews: previews.Deck = .{},
+    preview_requests: [previews.max_cards]previews.Request = @splat(.{}),
+    preview_count: usize = 0,
     osd: View = .{},
     osd_visible: bool = false,
     tooltip: View = .{},
@@ -40,7 +52,16 @@ const Shell = struct {
     foreign_revision: u64 = 0,
     panel_visible: bool = false,
     menu_retired: bool = false,
+    menu_tip_visible: bool = false,
+    panel_raster: ?Raster = null,
     menu_raster: ?Raster = null,
+    /// Where the menu's slide was last.
+    menu_at: struct { x: c_int = 0, y: c_int = 0, fade: f32 = 0, retained: bool = false } = .{},
+    /// An animation changed the picture and continues when the display shows
+    /// it (`desktop_animation_presented`).
+    frame_awaited: bool = false,
+    /// Frames are being shown. Without them animations run on the timer.
+    frames_shown: bool = true,
     wake: ?*c.struct_wl_event_source = null,
     timer: ?*c.struct_wl_event_source = null,
     idle: ?*c.struct_wl_event_source = null,
@@ -64,6 +85,7 @@ const Shell = struct {
         if (!self.addView(&self.view)) return false;
         c.rediwm_node_lower_to_bottom(nodeOf(&self.view));
         if (!self.addView(&self.panel) or !self.addView(&self.menu)) return false;
+        if (host.menu_tip_paint != null and !self.addView(&self.menu_tip)) return false;
         if (host.osd_step != null and host.osd_paint != null and self.addView(&self.osd)) server.osd_view = &self.osd;
         if (host.tooltip_step != null and host.tooltip_paint != null and host.tooltip_visible != null and self.addView(&self.tooltip)) server.tooltip_view = &self.tooltip;
         const loop = c.wl_display_get_event_loop(server.display);
@@ -134,40 +156,98 @@ const Shell = struct {
                 } else c.rediwm_node_set_position(nodeOf(&self.tooltip), tip_area.x, tip_area.y);
             } else self.tooltip_visible = false;
         }
-        if (server.idle_probe != null and delay > 0 and delay <= 16) server.idle_short_arms +|= 1;
         if (c.wl_event_source_timer_update(self.timer, delay) < 0) return error.Failed;
 
         const bar = within(primary, panel.x, panel.y, panel.width, panel.height);
+        const primary_head = &server.heads[0];
+        const panel_raster: ?Raster = if (host.panel_paint_physical != null and
+            primary.width > 0 and primary.height > 0 and primary_head.pixels.width > 0 and primary_head.pixels.height > 0)
+            Raster.forPanel(bar, c.output_pixels(primary_head, bar))
+        else
+            null;
+        const panel_dirty = bar_dirty or !std.meta.eql(self.panel_raster, panel_raster);
         const menu_head = self.menuHead();
         const menu = within(menu_head.box, panel.menu_x, panel.menu_y, panel.menu_width, panel.menu_height);
-        const raster: ?Raster = if (panel.menu_physical_raster and host.menu_paint_physical != null and
+        const raster: ?Raster = if (panel.menu_retained) self.menu_raster else if (panel.menu_physical_raster and host.menu_paint_physical != null and
             menu_head.box.width > 0 and menu_head.box.height > 0 and menu_head.pixels.width > 0 and menu_head.pixels.height > 0)
             Raster.forMenu(menu, c.output_pixels(menu_head, menu))
         else
             null;
-        const menu_dirty = bar_dirty or !std.meta.eql(self.menu_raster, raster);
-        if (bar_dirty) {
-            try paintView(&self.panel, bar, host.panel_paint.?, host.context);
+        const menu_dirty = !panel.menu_retained and (bar_dirty or !std.meta.eql(self.menu_raster, raster));
+        if (panel_dirty) {
+            if (panel_raster) |density| {
+                try paintPhysical(&self.panel, bar, density, host.panel_paint_physical.?, host.context);
+            } else try paintView(&self.panel, bar, host.panel_paint.?, host.context);
+            self.panel_raster = panel_raster;
         } else c.rediwm_node_set_position(nodeOf(&self.panel), bar.x, bar.y);
         if (menu_dirty) {
             if (raster) |density| {
-                try paintPhysicalMenu(&self.menu, menu, density, host);
+                try paintPhysical(&self.menu, menu, density, host.menu_paint_physical.?, host.context);
             } else try paintView(&self.menu, menu, host.menu_paint.?, host.context);
             self.menu_raster = raster;
             self.menu_retired = false;
-        } else c.rediwm_node_set_position(nodeOf(&self.menu), menu.x, menu.y);
-        if (bar_dirty) self.panel_visible = panel.width > 0 and panel.height > 0;
+            if (self.menu_tip.buffer != null) try self.paintMenuTip(menu_head, within(menu_head.box, panel.tip_x, panel.tip_y, panel.tip_width, panel.tip_height));
+        }
+        const moved = self.placeMenu(&panel, menu);
+        if (panel_dirty) self.panel_visible = panel.width > 0 and panel.height > 0;
         if (dirty) {
             try paintView(&self.view, server.logical, host.paint.?, host.context);
         } else c.rediwm_node_set_position(nodeOf(&self.view), server.logical.x, server.logical.y);
         if (server.causal_origin != null) {
             self.repaint_detail = panel.repaint_detail;
-            if (menu_dirty) self.repaint_detail |= Origin.detailBit(.panel);
+            if (panel_dirty or menu_dirty or moved) self.repaint_detail |= Origin.detailBit(.panel);
             if (dirty) self.repaint_detail |= Origin.detailBit(.desktop);
             if (osd_dirty) self.repaint_detail |= Origin.detailBit(.osd);
             if (tooltip_dirty) self.repaint_detail |= Origin.detailBit(.tooltip);
         }
-        return dirty or menu_dirty or osd_dirty or tooltip_dirty;
+        const changed = dirty or panel_dirty or menu_dirty or moved or osd_dirty or tooltip_dirty;
+        if (panel_dirty or menu_dirty) @import("native_state_note.zig").windows(server);
+        try self.paceAnimation(delay, changed);
+        return changed;
+    }
+
+    /// A step that asks for the next one within a frame is an animation, and
+    /// if it changed something its clock is the primary display showing the
+    /// result, at whatever rate it has. Like a client's frame callback, that
+    /// needs a frame even when the pixels came out the same. The timer is
+    /// then only a way out when no frame comes, as with the display off.
+    fn paceAnimation(self: *Shell, delay: c_int, changed: bool) error{Failed}!void {
+        const server = self.server;
+        const short = delay > 0 and delay <= frame_delay;
+        self.frame_awaited = changed and short and !server.capture_suspended;
+        // The caller repaints, and that frame carries this.
+        if (self.frame_awaited) server.frame_pending |= 1;
+        if (self.frame_awaited and self.frames_shown) {
+            if (c.wl_event_source_timer_update(self.timer, frame_timeout) < 0) return error.Failed;
+        } else if (short and server.idle_probe != null) server.idle_short_arms +|= 1;
+    }
+
+    /// Slides and fades the menu's finished picture; its pixels are kept.
+    fn placeMenu(self: *Shell, panel: *const c.struct_panel_box, menu: Box) bool {
+        const at: @TypeOf(self.menu_at) = .{
+            .x = panel.menu_dx,
+            .y = panel.menu_dy,
+            .fade = panel.menu_fade,
+            .retained = panel.menu_retained,
+        };
+        const opacity = 1 - std.math.clamp(at.fade, 0, 1);
+        c.rediwm_node_set_position(nodeOf(&self.menu), menu.x + at.x, menu.y + at.y);
+        c.rediwm_buffer_set_opacity(self.menu.buffer, opacity);
+        for ([_]*View{ &self.menu, &self.menu_tip, &self.scrim }) |view| view.passive = panel.menu_retained;
+        if (self.menu_tip.buffer != null) {
+            const primary = self.menuHead().box;
+            c.rediwm_node_set_position(nodeOf(&self.menu_tip), primary.x + panel.tip_x + panel.menu_dx, primary.y + panel.tip_y + panel.menu_dy);
+            c.rediwm_buffer_set_opacity(self.menu_tip.buffer, opacity);
+            self.menu_tip_visible = panel.tip_width > 0 and panel.tip_height > 0;
+        }
+        defer self.menu_at = at;
+        return !std.meta.eql(self.menu_at, at);
+    }
+
+    fn paintMenuTip(self: *Shell, head: *const c.struct_output_head, box: Box) error{Failed}!void {
+        if (box.width <= 0 or box.height <= 0) return;
+        const raster = Raster.forMenu(box, c.output_pixels(head, box)) orelse return;
+        try paintPhysical(&self.menu_tip, box, raster, self.host.menu_tip_paint.?, self.host.context);
     }
 
     fn dispatch(self: *Shell, wake: bool, origin: Origin.Site) void {
@@ -248,6 +328,7 @@ const Shell = struct {
         const area = self.server.heads[0].box;
         c.rediwm_node_set_position(nodeOf(&self.scrim), area.x, area.y);
         c.rediwm_buffer_set_dest_size(self.scrim.buffer, area.width, area.height);
+        c.rediwm_buffer_set_opacity(self.scrim.buffer, 1 - std.math.clamp(self.menu_at.fade, 0, 1));
         show(nodeOf(&self.scrim), true);
     }
 
@@ -274,18 +355,62 @@ const Shell = struct {
         const covered = self.panelCovered();
         const visible = self.panel_visible and self.server.locker == null and !covered;
         self.host.panel_visibility.?(self.host.context, visible);
+        const previous_panel = nodeOf(&self.panel).enabled;
         show(nodeOf(&self.panel), visible);
+        if (previous_panel != nodeOf(&self.panel).enabled) @import("native_state_note.zig").windows(self.server);
         self.orderScrim(visible);
         const menu_visible = if (self.host.menu_visible) |present| present(self.host.context) else self.host.menu_open.?(self.host.context);
-        show(nodeOf(&self.menu), !self.menu_retired and self.server.locker == null and (visible or self.capturePickerOpen() or self.xdgMenuHead() != null) and menu_visible);
+        const menu_shown = !self.menu_retired and self.server.locker == null and (visible or self.capturePickerOpen() or self.xdgMenuHead() != null) and menu_visible;
+        const previous_menu = nodeOf(&self.menu).enabled;
+        show(nodeOf(&self.menu), menu_shown);
+        if (previous_menu != nodeOf(&self.menu).enabled) @import("native_state_note.zig").windows(self.server);
+        const switcher_valid = if (self.switcher.buffer != null) if (self.server.switcher_valid) |check| self.server.seat != null and check(self.server.seat) else false else false;
+        if (!switcher_valid or self.server.locker != null) self.switcher_visible = false;
+        // Never leave two preview decks bound to the same source. Retire
+        // the outgoing consumer before another can borrow its buffers.
+        if (!self.switcher_visible) self.switcher_previews.clear();
+        self.syncStartPreviews(menu_shown and visible and !self.switcher_visible and !self.menu_at.retained);
+        if (self.menu_tip.buffer != null) show(nodeOf(&self.menu_tip), self.menu_tip_visible and nodeOf(&self.menu).enabled);
         if (self.server.locker != null) self.osd_visible = false;
         if (self.osd.buffer != null) show(nodeOf(&self.osd), self.osd_visible and self.server.locker == null);
         if (self.tooltip.buffer != null) show(nodeOf(&self.tooltip), self.tooltip_visible and self.server.locker == null and self.host.tooltip_visible.?(self.host.context));
         if (self.switcher.buffer != null) {
-            const valid = if (self.server.switcher_valid) |check| self.server.seat != null and check(self.server.seat) else false;
-            if (!valid or self.server.locker != null) self.switcher_visible = false;
             show(nodeOf(&self.switcher), self.switcher_visible);
+            if (self.switcher_visible) self.switcher_previews.sync(self.server, switcher_valid, self.preview_requests[0..self.preview_count]);
         }
+    }
+
+    // The backing menu occupies actual logical scene coordinates, including
+    // its output offset. The host may supply only the exact retained raster's
+    // Start image slots, relative to that menu. Recheck bounds here before
+    // any source is bound by the shared Deck.
+    fn syncStartPreviews(self: *Shell, visible: bool) void {
+        const server = self.server;
+        const read = self.host.menu_preview_cards orelse return self.start_previews.clear();
+        if (!previews.allowed(server, visible) or self.menu.buffer == null or self.capturePickerOpen() or self.xdgMenuHead() != null or server.head_count == 0) return self.start_previews.clear();
+        var width: c_int = 0;
+        var height: c_int = 0;
+        c.rediwm_buffer_size(self.menu.buffer, &width, &height);
+        if (width <= 0 or height <= 0) return self.start_previews.clear();
+        const node = nodeOf(&self.menu);
+        const head = server.heads[0].box;
+        const local_x = std.math.cast(c_int, @as(i64, node.x) - head.x) orelse return self.start_previews.clear();
+        const local_y = std.math.cast(c_int, @as(i64, node.y) - head.y) orelse return self.start_previews.clear();
+        if (local_x < 0 or local_y < 0 or @as(i64, local_x) + width > head.width or @as(i64, local_y) + height > head.height) return self.start_previews.clear();
+        var rows: [previews.max_cards]c.struct_desktop_preview_card = undefined;
+        const count = read(self.host.context, local_x, local_y, width, height, &rows, rows.len);
+        if (count > rows.len) return self.start_previews.clear();
+        var requests: [previews.max_cards]previews.Request = undefined;
+        var used: usize = 0;
+        for (rows[0..count]) |row| {
+            if (row.id == 0 or row.x < 0 or row.y < 0 or row.width <= 0 or row.height <= 0 or
+                @as(i64, row.x) + row.width > width or @as(i64, row.y) + row.height > height) continue;
+            const x = std.math.cast(i32, @as(i64, node.x) + row.x) orelse continue;
+            const y = std.math.cast(i32, @as(i64, node.y) + row.y) orelse continue;
+            requests[used] = .{ .id = row.id, .box = .{ .x = x, .y = y, .width = row.width, .height = row.height } };
+            used += 1;
+        }
+        self.start_previews.sync(server, true, requests[0..used]);
     }
 
     fn destroy(self: *Shell) void {
@@ -302,15 +427,38 @@ const Shell = struct {
             self.host.stop.?(self.host.context);
             server.desktop_input = null;
         }
+        self.switcher_previews.deinit();
+        self.start_previews.deinit();
         server.osd_view = null;
         server.tooltip_view = null;
-        for ([_]*View{ &self.prompt, &self.switcher, &self.tooltip, &self.osd, &self.menu, &self.scrim, &self.panel, &self.view }) |view| {
+        for ([_]*View{ &self.prompt, &self.switcher, &self.tooltip, &self.osd, &self.menu_tip, &self.menu, &self.scrim, &self.panel, &self.view }) |view| {
             if (view.buffer != null) c.rediwm_node_destroy(nodeOf(view));
         }
         alloc.destroy(self);
         server.desktop = null;
     }
 };
+
+/// Inspection only: a model open flag without a live enabled menu node
+/// cannot satisfy a menu wait. No presentation or repaint is requested.
+pub fn panelViewVisible(server: *const Server) bool {
+    const shell = of(server) orelse return false;
+    if (shell.panel.buffer == null or server.locker != null) return false;
+    return nodeOf(&shell.panel).enabled;
+}
+
+pub fn menuViewVisible(server: *const Server) bool {
+    const shell = of(server) orelse return false;
+    if (shell.menu.buffer == null or shell.menu_retired or server.locker != null) return false;
+    return nodeOf(&shell.menu).enabled;
+}
+
+/// Read the applied logical bounds only for a live menu scene leaf.
+pub fn menuViewBox(server: *const Server) ?Box {
+    const shell = of(server) orelse return null;
+    if (!menuViewVisible(server) or shell.menu.outputs == 0) return null;
+    return shell.menu.box;
+}
 
 fn of(server: *const Server) ?*Shell {
     return @ptrCast(@alignCast(server.desktop));
@@ -350,10 +498,10 @@ fn paintView(view: *View, box: Box, paint: Paint, context: ?*anyopaque) error{Fa
     c.rediwm_buffer_set_dest_size(view.buffer, box.width, box.height);
 }
 
-fn paintPhysicalMenu(view: *View, box: Box, raster: Raster, host: *const Host) error{Failed}!void {
+fn paintPhysical(view: *View, box: Box, raster: Raster, paint: PhysicalPaint, context: ?*anyopaque) error{Failed}!void {
     const image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, raster.width, raster.height, null, 0) orelse return error.Failed;
     defer _ = c.pixman_image_unref(image);
-    if (!host.menu_paint_physical.?(host.context, c.pixman_image_get_data(image), raster.width, raster.height, raster.scale)) return error.Failed;
+    if (!paint(context, c.pixman_image_get_data(image), raster.width, raster.height, raster.scale)) return error.Failed;
     c.rediwm_node_set_position(nodeOf(view), box.x, box.y);
     c.replace_image(view, image);
     view.physical_raster = true;
@@ -385,6 +533,15 @@ export fn desktop_switcher_draw(server: *Server, box: Box, rows: [*c]const c.str
         return false;
     };
     shell.switcher_visible = true;
+    shell.preview_count = if (count <= previews.max_cards) count else 0;
+    for (0..shell.preview_count) |i| {
+        shell.preview_requests[i] = .{ .id = rows[i].id, .box = .{
+            .x = c.rediwm_node_coordinate(@as(i64, box.x) + switcher_layout.margin + @as(i64, @intCast(i)) * switcher_layout.stride + 8),
+            .y = c.rediwm_node_coordinate(@as(i64, box.y) + switcher_layout.card_top + 8),
+            .width = 208,
+            .height = 140,
+        } };
+    }
     show(nodeOf(&shell.switcher), true);
     return true;
 }
@@ -392,6 +549,8 @@ export fn desktop_switcher_draw(server: *Server, box: Box, rows: [*c]const c.str
 export fn desktop_switcher_hide(server: *Server) void {
     const shell = of(server) orelse return;
     shell.switcher_visible = false;
+    shell.preview_count = 0;
+    shell.switcher_previews.clear();
     if (shell.switcher.buffer != null) show(nodeOf(&shell.switcher), false);
 }
 
@@ -403,6 +562,7 @@ fn paintPrompt(data: ?*anyopaque, pixels: [*c]u32) callconv(.c) bool {
 fn deadline(data: ?*anyopaque) callconv(.c) c_int {
     const shell: *Shell = @ptrCast(@alignCast(data.?));
     if (shell.server.idle_probe != null) shell.server.idle_shell_timers +|= 1;
+    if (shell.frame_awaited) shell.frames_shown = false;
     shell.dispatch(false, .shell_deadline);
     return 0;
 }
@@ -431,6 +591,17 @@ export fn desktop_changed(server: *Server) void {
     if (shell.idle != null) return;
     shell.idle = c.wl_event_loop_add_idle(c.wl_display_get_event_loop(server.display), idleReady, shell);
     if (shell.idle == null) fail(server);
+}
+
+// A display shows a new frame. The primary one is the clock of every shell
+// animation; nothing wakes unless an animation waits for it.
+export fn desktop_animation_presented(server: *Server, head: c_uint) void {
+    const shell = of(server) orelse return;
+    if (head != 0) return;
+    shell.frames_shown = true;
+    if (!shell.frame_awaited or server.failed != 0) return;
+    shell.frame_awaited = false;
+    desktop_changed(server);
 }
 
 export fn desktop_motion(server: *Server, layout_x: f64, layout_y: f64, inside: bool) void {
@@ -485,6 +656,16 @@ export fn desktop_panel_motion(server: *Server, x: f64, y: f64, inside: bool) bo
     return hit;
 }
 
+// Classify only the actual retained scene leaf. This does not ask the
+// shell to update layout, set hover, or schedule a repaint.
+export fn desktop_scene_hit_kind(server: *const Server, view: *const View) c.enum_desktop_scene_hit_kind {
+    const shell = of(server) orelse return c.DESKTOP_HIT_OTHER;
+    if (view == &shell.view) return c.DESKTOP_HIT_BACKGROUND;
+    if (view == &shell.panel) return c.DESKTOP_HIT_PANEL;
+    if (view == &shell.menu) return c.DESKTOP_HIT_MENU;
+    return c.DESKTOP_HIT_OTHER;
+}
+
 // Select a visible window beneath the trusted picker, not beneath unrelated
 // panels, layers or windows. Return only a stable map token and logical bounds.
 export fn desktop_capture_window_at(server: *Server, head: u32, revision: u64, x: c_int, y: c_int, out: *c.struct_desktop_capture_window) bool {
@@ -497,7 +678,7 @@ export fn desktop_capture_window_at(server: *Server, head: u32, revision: u64, x
     var link: *c.struct_wl_list = server.stack.prev;
     while (link != &server.stack) : (link = link.prev) {
         const view: *View = @fieldParentPtr("link", link);
-        if (view.outputs == 0 or view == &shell.menu or view == &shell.scrim or view == &shell.osd or view == &shell.tooltip) continue;
+        if (view.outputs == 0 or view == &shell.menu or view == &shell.menu_tip or view == &shell.scrim or view == &shell.osd or view == &shell.tooltip) continue;
         if (!c.rediwm_snap_contains(view.box, px, py)) continue;
         const surface: *c.struct_surface = view.surface orelse return false;
         const root: *c.struct_surface = surface.root orelse return false;
@@ -515,7 +696,9 @@ export fn desktop_capture_window_at(server: *Server, head: u32, revision: u64, x
 export fn desktop_capture_picker_retire(server: *Server) void {
     const shell = of(server) orelse return;
     shell.menu_retired = true;
+    shell.start_previews.clear();
     if (shell.menu.buffer != null) show(nodeOf(&shell.menu), false);
+    if (shell.menu_tip.buffer != null) show(nodeOf(&shell.menu_tip), false);
     if (shell.tooltip.buffer != null) show(nodeOf(&shell.tooltip), false);
     @import("native_repaint_origin.zig").emit(server, .shell_desktop_capture_picker_retire);
 }

@@ -10,6 +10,7 @@ Tests:
 6. Clicking taskbar/window/<id> restores and focuses the window.
 7. Clicking window/<id>/close closes the window and verifies disappearance via wait_for conditions.
 """
+from wayland_test_socket import wayland_display_name
 import os
 from pathlib import Path
 import subprocess
@@ -61,7 +62,7 @@ def run():
                 print("PASS: get_widget_tree('taskbar') exposes virtual start, clock, and tray hotspots", flush=True)
 
                 # 3. Launch a client window
-                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                display = wayland_display_name(tmp)
                 env = dict(
                     os.environ,
                     XDG_RUNTIME_DIR=str(tmp),

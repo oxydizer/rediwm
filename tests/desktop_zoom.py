@@ -3,6 +3,7 @@
 Set REDIWM_TEST_RENDERER=gles2 for GPU integration.
 Creates its own Wayland runtime and clients; never connects to the host desktop.
 """
+from wayland_test_socket import wayland_display_name
 import os
 from pathlib import Path
 import re
@@ -126,7 +127,7 @@ off = true
                     return ((x-c["x"])*c["zoom_percent"]/100, (y-c["y"])*c["zoom_percent"]/100)
 
                 empty_output = screenshot("empty-output")
-                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                display = wayland_display_name(tmp)
                 env = dict(os.environ, **private, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display,
                            REDIWM_TEST_DECORATION="server")
                 env.pop("REDIWM_SOCKET", None)

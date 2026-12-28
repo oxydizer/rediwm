@@ -56,12 +56,7 @@ struct wlr_render_pass *rediwm_scene_pass_begin(struct rediwm_scene_renderer *,
 // rediwm_edges_snap in scene_graph.h) and scales the radii and border; nothing
 // is rounded here, so a fractional radius or border is drawn as given.
 enum { REDIWM_PASS_POLY_MAX = 16 };
-struct rediwm_pass_sector {
-  float center[2]; // device pixels from the shape box's corner
-  float radii[2]; // inner, outer; outer 0 disables the sector
-  float axis[2]; // unit direction of the sector's center line
-  float half_angle[2]; // cosine, sine of half its span (0 < span <= pi)
-};
+#include "scene_sector_device.h"
 struct rediwm_pass_shape {
   struct wlr_box box;
   // Top-left, top-right, bottom-right, bottom-left. A radius larger than half

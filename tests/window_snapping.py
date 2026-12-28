@@ -6,6 +6,7 @@ Headless, one 1280x720 output, the zoom_client.c toplevel with server-side
 decorations. Geometry is checked in layout space through window_debug's
 chrome box and the camera offset.
 """
+from wayland_test_socket import wayland_display_name
 import os
 from pathlib import Path
 import subprocess
@@ -104,7 +105,7 @@ window_gap = {GAP}
         try:
             with IPCClient(tmp, timeout=15) as ipc:
                 ipc.wait_for("wallpaper_presented", timeout_ms=10000)
-                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                display = wayland_display_name(tmp)
                 env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display, REDIWM_TEST_DECORATION="server")
                 env["REDIWM_TEST_XDG_VERSION"] = "7"
                 client_log = tmp / "xdg-client.log"

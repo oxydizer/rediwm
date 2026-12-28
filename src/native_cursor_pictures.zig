@@ -15,32 +15,22 @@ pub const Picture = struct {
     image: *c.pixman_image_t,
     source: c.struct_cursor_picture,
 
-    fn pixels(self: *const Picture, length: c_int) i32 {
-        return @intFromFloat(@round(@as(f64, @floatFromInt(length)) * self.source.density));
-    }
-
     /// Relative to `area`, which `density` stretches to an output's pixels.
     /// The size never depends on the position, so moving uploads nothing new.
     pub fn place(self: *const Picture, revision: u64, seat: *const c.struct_seat, area: Box, density: ?Box) c.struct_direct_cursor {
         const span = density orelse area;
         if (area.width <= 0 or area.height <= 0) return .{};
-        const box: Box = .{
-            .x = anchor(seat.x, area.x, area.width, span.width) - self.pixels(self.source.hotspot_x),
-            .y = anchor(seat.y, area.y, area.height, span.height) - self.pixels(self.source.hotspot_y),
-            .width = @max(1, self.pixels(self.source.width)),
-            .height = @max(1, self.pixels(self.source.height)),
-        };
+        const geometry = @import("native_cursor_geometry.zig");
+        const horizontal = geometry.axisAtDensity(c.wl_fixed_to_int(seat.x), area.x, area.width, span.width, self.source.hotspot_x, self.source.width, self.source.density);
+        const vertical = geometry.axisAtDensity(c.wl_fixed_to_int(seat.y), area.y, area.height, span.height, self.source.hotspot_y, self.source.height, self.source.density);
+        const box: Box = .{ .x = horizontal.origin, .y = vertical.origin, .width = horizontal.size, .height = vertical.size };
+        if (box.width <= 0 or box.height <= 0) return .{};
         if (box.x >= span.width or box.y >= span.height or box.x <= -box.width or box.y <= -box.height) return .{};
         return .{
             .image = self.image,
             .stamp = .{ .position = box, .revision = revision },
             .source = .{ .width = self.source.width, .height = self.source.height },
         };
-    }
-
-    fn anchor(at: c.wl_fixed_t, origin: i32, length: i32, span: i32) i32 {
-        const offset: f64 = @floatFromInt(@as(i64, c.wl_fixed_to_int(at)) - origin);
-        return c.rediwm_node_coordinate(@intFromFloat(@round(offset * @as(f64, @floatFromInt(span)) / @as(f64, @floatFromInt(length)))));
     }
 };
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise remembered screenshot destination preference in a private session."""
 
+from wayland_test_socket import wayland_display_name
 import base64
 from io import BytesIO
 import os
@@ -114,7 +115,7 @@ def session(runtime, home, config, expected, toggle):
             ipc.wait_for_frame()
 
             shots = home / "Pictures" / "Screenshots"
-            display = next(p.name for p in runtime.glob("wayland-*") if not p.name.endswith(".lock"))
+            display = wayland_display_name(runtime)
             env = dict(os.environ, HOME=str(home), XDG_RUNTIME_DIR=str(runtime), WAYLAND_DISPLAY=display)
 
             def clipboard(expected_size):

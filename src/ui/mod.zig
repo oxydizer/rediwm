@@ -4,6 +4,7 @@ pub const layout = @import("layout.zig");
 pub const measure = @import("measure.zig");
 pub const arrange = @import("arrange.zig");
 pub const paint = @import("paint.zig");
+pub const decoration_policy = @import("decoration_policy.zig");
 pub const window_chrome = @import("window_chrome.zig");
 pub const chrome_rail = @import("chrome_rail.zig");
 pub const chrome_frame = @import("chrome_frame.zig");

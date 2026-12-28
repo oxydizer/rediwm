@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Render real single-pixel buffers in an isolated headless compositor."""
+from wayland_test_socket import wayland_display_name
 import os
 from pathlib import Path
 import subprocess
@@ -123,7 +124,7 @@ def run():
         client_log = tmp / "client.log"
         try:
             socket_path = wait_for(lambda: next(tmp.glob("rediwm-*.sock"), None), "IPC unavailable")
-            display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+            display = wayland_display_name(tmp)
             with client_log.open("w") as output:
                 client = subprocess.Popen([str(tmp / "client")], stdin=subprocess.PIPE,
                                           stdout=output, stderr=output, text=True,

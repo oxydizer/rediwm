@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Integration tests for night light and display gamma support in rediwm."""
+from wayland_test_socket import wayland_display_name
 import json
 import os
 from pathlib import Path
@@ -430,7 +431,7 @@ GAMMA_CLIENT = shutil.which("wlsunset") or shutil.which("gammastep")
 
 
 def gamma_client(tmp, temperature, stderr):
-    display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+    display = wayland_display_name(tmp)
     if Path(GAMMA_CLIENT).name == "wlsunset":
         args = ["-o", "HEADLESS-1", "-S", "06:00", "-s", "18:00",
                 "-t", str(temperature), "-T", str(temperature + 1)]

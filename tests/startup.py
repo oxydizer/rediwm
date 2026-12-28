@@ -3,6 +3,7 @@
 wallpaper decode are still running, then publication updates an open menu.
 Run after zig build.
 """
+from wayland_test_socket import wayland_socket
 from pathlib import Path
 import json
 import re
@@ -261,7 +262,7 @@ def test_stalled_wayland_client_recovers():
             with IPCClient(socket_path=tmp, timeout=10) as client:
                 # Each wl_display.sync produces callback.done + delete_id,
                 # 24 bytes total. Withhold reads to exercise backpressure.
-                display = next(p for p in tmp.glob("wayland-*") if p.is_socket())
+                display = wayland_socket(tmp)
                 with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as peer:
                     peer.settimeout(5)
                     peer.connect(str(display))

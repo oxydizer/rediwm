@@ -6,12 +6,12 @@ const App = @import("app.zig").App;
 const sessions = @import("sessions.zig");
 const menus = @import("menus.zig");
 
-fn selectedId(self: *const App) u32 {
+pub fn selectedId(self: *const App) u32 {
     return if (self.selected < self.tabs.items.len) self.tabs.items[self.selected].id else 0;
 }
 
 /// The tabs as both strips list them: the titlebar's and the window's own.
-fn tabList(self: *const App, storage: *[sessions.max_tabs]ui.client_tabs.Tab) []const ui.client_tabs.Tab {
+pub fn tabList(self: *const App, storage: *[sessions.max_tabs]ui.client_tabs.Tab) []const ui.client_tabs.Tab {
     for (self.tabs.items, 0..) |*tab, i| storage[i] = .{ .id = tab.id, .title = tab.name(), .attention = tab.completion_attention, .attention_kind = tab.completion_result, .progress = tab.progress };
     return storage[0..self.tabs.items.len];
 }
@@ -54,9 +54,9 @@ const TitlebarTabs = struct {
     }
 };
 
-pub fn publishTitlebarTabs(self: *App, tabs: *ui.client_tabs) void {
+pub fn publishTitlebarTabs(self: *App, tabs: *ui.client_tabs, server_tabs: bool) void {
     tabs.reserveCycleShortcut(self.tabs.items.len >= 2);
-    if (!self.strip_in_titlebar or selectedId(self) == 0) return tabs.publish(&.{}, 0, false);
+    if (!server_tabs or selectedId(self) == 0) return tabs.publish(&.{}, 0, false);
     var storage: [sessions.max_tabs]ui.client_tabs.Tab = undefined;
     tabs.publish(tabList(self, &storage), selectedId(self), true);
 }
@@ -66,16 +66,21 @@ pub fn inset(self: *const App) f64 {
 }
 
 pub fn hasSpinner(self: *App) bool {
-    if (self.strip_in_titlebar) return false;
+    if (self.strip_in_titlebar and self.header_width == 0) return false;
     for (self.tabs.items) |tab| {
         if (tab.progress.state != .indeterminate) continue;
         var storage: [sessions.max_tabs]ui.client_tabs.Tab = undefined;
-        return self.strip.hasSpinner(@floatFromInt(self.w), tabList(self, &storage), selectedId(self));
+        return if (self.header_width > 0) self.header_strip.hasSpinner(self.header_width, tabList(self, &storage), selectedId(self)) else self.strip.hasSpinner(@floatFromInt(self.w), tabList(self, &storage), selectedId(self));
     }
     return false;
 }
 
 pub fn damageStrip(self: *App) void {
+    if (self.header_width > 0) {
+        self.header_dirty = true;
+        self.dirty = true;
+        return;
+    }
     if (self.strip_in_titlebar) return;
     self.damage.add(.{ .x = 0, .y = 0, .w = self.w, .h = @intFromFloat(@ceil(inset(self))) });
     self.dirty = true;
@@ -91,6 +96,20 @@ pub fn motion(self: *App, old_y: f64) void {
         const point: ?[2]f64 = if (self.pointer_hover and !self.menu.isOpen() and overStrip(self, self.mouse_y)) .{ self.mouse_x, self.mouse_y } else null;
         if (self.strip.motion(@floatFromInt(self.w), tabList(self, &storage), selectedId(self), point)) self.damageStrip();
     }
+}
+
+pub fn headerAction(self: *App, action: ui.tab_strip.Action) void {
+    if (self.closing or self.close_dialog.target != null) return;
+    if (action == .none) return;
+    @import("find.zig").interrupt(self);
+    @import("hints.zig").close(self);
+    if (action == .leading) {
+        menus.toggleTitlebar(self, action.leading.x + ui.decoration_policy.header_tabs_left);
+        return;
+    }
+    if (self.menu.isOpen()) return menus.dismiss(self);
+    self.cancelDrag();
+    act(self, action);
 }
 
 fn act(self: *App, action: ui.tab_strip.Action) void {

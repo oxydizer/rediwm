@@ -15,6 +15,7 @@ first argument): the same code with miniaudio's null device, paced like
 hardware, so nothing reaches host audio. Files starts it as its sibling
 `rediwm-player`, as installed. Pass --keep-shots DIR to keep screenshots.
 """
+from wayland_test_socket import wayland_display_name
 import shutil
 import os
 from pathlib import Path
@@ -143,7 +144,7 @@ def run():
                     snap = ui.client_snapshot(win)
                     return next(c for c in snap["player_controls"] if c["id"] == control_id)
 
-                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                display = wayland_display_name(tmp)
                 files = start("rediwm-files", str(music), WAYLAND_DISPLAY=display)
                 win = ui.client_window(app_id="rediwm-files")
                 ui.client_focus(win)

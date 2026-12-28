@@ -1,6 +1,7 @@
 """Connect real clients through private wp_security_context listeners."""
 import os
 from pathlib import Path
+import select
 import subprocess
 
 from seat import Observer
@@ -71,6 +72,26 @@ def exercise(root, launch, child, out):
     clipboard_broker.stdin.write("exit\n")
     clipboard_broker.stdin.flush()
     assert clipboard_broker.wait(timeout=5) == 0
+    # xdg-foreign crosses versions and the sandbox border: a portal's file
+    # dialog is not sandboxed, the app that asked for it may be.
+    for app_display, exported, imported in ((child, 1, 2), (private, 2, 1)):
+        app = Observer(launch([fixture, "xdg-foreign", str(exported)], WAYLAND_DISPLAY=app_display))
+        while not app.pending.endswith(b"\n"):
+            assert select.select([app.process.stdout], [], [], 4)[0], app.process.poll()
+            chunk = os.read(app.process.stdout.fileno(), 4096)
+            assert chunk, app.process.poll()
+            app.pending += chunk
+        handle = app.pending.decode().strip()
+        assert len(handle) == 32, handle
+        dialog = Observer(launch([fixture, "xdg-foreign", str(imported), handle], WAYLAND_DISPLAY=child))
+        dialog.expect("parented")
+        for peer in (app, dialog):  # the export ends, then both windows
+            peer.process.stdin.write("\n")
+            peer.process.stdin.flush()
+        dialog.expect("revoked")
+        app.process.stdin.write("\n")
+        app.process.stdin.flush()
+        assert app.process.wait(timeout=5) == 0 and dialog.process.wait(timeout=5) == 0
     observers = [Observer(launch([listener], WAYLAND_DISPLAY=name)) for name in (child, allowed)]
     for observer in observers:
         observer.expect("watching")
@@ -113,7 +134,6 @@ def exercise(root, launch, child, out):
 
 def exercise_lock(root, launch, child, out, ipc, identity, reports, palette):
     from desktop_zoom import wait_for
-    import select
     fixture = root / "registry/fixture"
     ipc.wait_for("window_geometry_settled", window_id=identity)
     box = ipc.get_window_debug(identity)["client_box"]

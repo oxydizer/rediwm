@@ -80,21 +80,7 @@ pub fn buildTimeoutDiagnostic(mgr: *WaitManager, entry: *WaitEntry, buf: []u8) [
             .control_center_closed => return "Timeout: control center not closed",
             .power_menu_opened => return "Timeout: power menu not open",
             .power_menu_closed => return "Timeout: power menu not closed",
-            .window_mapped => |args| {
-                if (args.id) |id| {
-                    return std.fmt.bufPrint(buf, "Timeout: window {d} not mapped after {d}ms", .{ id, entry.timeout_ms }) catch "Timeout";
-                }
-                return "Timeout: window not mapped";
-            },
-            .window_closed => |args| {
-                return std.fmt.bufPrint(buf, "Timeout: window {d} still open after {d}ms", .{ args.id, entry.timeout_ms }) catch "Timeout";
-            },
-            .window_focused => |args| {
-                if (args.id) |id| {
-                    return std.fmt.bufPrint(buf, "Timeout: window {d} not focused after {d}ms", .{ id, entry.timeout_ms }) catch "Timeout";
-                }
-                return "Timeout: focus not cleared";
-            },
+            .window_mapped, .window_closed, .window_focused => return @import("protocol_wait.zig").windowTimeout(cond, entry.timeout_ms, buf),
             .window_geometry_settled => |args| {
                 return std.fmt.bufPrint(buf, "Timeout: window {d} geometry not settled after {d}ms", .{ args.id, entry.timeout_ms }) catch "Timeout";
             },
