@@ -1,5 +1,6 @@
 //! Shared native scene/seat workspace membership. Numbered workspaces are
 //! fixed stacking views in this increment, synchronized across outputs.
+const ring = @import("workspace_cycle.zig");
 const c = @import("native_scene");
 const Surface = c.struct_surface;
 const Server = c.struct_server;
@@ -16,7 +17,7 @@ pub fn active(server: *const Server) u32 {
 }
 
 pub fn bit(id: u32) u32 {
-    return @as(u32, 1) << @intCast(normalize(id) - 1);
+    return ring.bit(normalize(id));
 }
 
 pub fn owner(surface: *const Surface) *const Surface {
@@ -38,12 +39,7 @@ pub fn visible(surface: *const Surface) bool {
 }
 
 pub fn nextExisting(server: *const Server, forward: bool) u32 {
-    const from = active(server) - 1;
-    const existing = server.workspace_existing | bit(active(server));
-    for (1..count + 1) |step| {
-        const offset: u32 = @intCast(step);
-        const index = if (forward) (from + offset) % count else (from + count - offset) % count;
-        if (existing & bit(index + 1) != 0) return index + 1;
-    }
-    return active(server);
+    comptime @import("std").debug.assert(count == ring.count);
+    const current = active(server);
+    return ring.next(current, server.workspace_existing | bit(current), forward) orelse unreachable;
 }

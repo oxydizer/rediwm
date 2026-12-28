@@ -543,14 +543,10 @@ pub fn finishTransitions(server: *Server) void {
 pub fn cycle(self: *Self, server: *Server, forward: bool) void {
     const output = server.getDefaultOutput() orelse return;
     if (!self.active or output.workspace_id == 0) return;
-    const current: usize = output.workspace_id - 1;
-    for (1..count + 1) |step| {
-        const index = if (forward) (current + step) % count else (current + count - step) % count;
-        if (self.slots[index].exists) {
-            self.switchTo(server, @intCast(index + 1));
-            return;
-        }
-    }
+    const ring = @import("workspace_cycle.zig");
+    comptime std.debug.assert(count == ring.count);
+    const id = ring.next(output.workspace_id, ring.numbered(&self.slots), forward) orelse return;
+    self.switchTo(server, @intCast(id));
 }
 
 fn root(top: *Top) *Top {

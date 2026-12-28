@@ -216,6 +216,9 @@ test "workspace worker reads an explicit regular file off-thread and yields one 
     var plan = try completion.take(&admission, lease);
     defer plan.deinit();
     try t.expectError(error.ImportCancelled, completion.take(&admission, lease));
+    const ring = @import("workspace_cycle.zig");
+    try t.expectEqual(@as(u32, 2), ring.next(1, plan.existing, true).?);
+    try t.expectEqual(@as(u32, 1), ring.next(2, plan.existing, true).?);
     const identity: @import("config").workspace_layout.WindowIdentity = .{ .app_id = "editor", .backend = "xdg", .title = "", .instance = "" };
     try t.expectEqual(model.Claim{ .claimed = .{ .workspace = 2, .order = 1 } }, plan.claim(lease, 99, identity));
     try t.expectEqual(model.Claim.already_claimed, plan.claim(lease, 99, identity));
