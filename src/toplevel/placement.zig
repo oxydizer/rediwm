@@ -191,7 +191,17 @@ pub fn pickInitialPlacement(
 pub fn setupInitialRestoreGeometry(toplevel: *Toplevel, output: *Output) void {
     const rw: i32 = @intCast(toplevel.open_rules.width orelse 640);
     const rh: i32 = @intCast(toplevel.open_rules.height orelse 480);
-    const geom = pickInitialPlacement(toplevel.server, output, toplevel.open_rules, toplevel.parentWindow(), toplevel.isModal(), rw, rh);
+    const decorated = toplevel.hasWindowedDecorations();
+    const border = if (decorated) chrome.frameBorder() else 0;
+    const rail = if (decorated) toplevel.railWidth() else 0;
+    const sizes = @import("desktop_model").initial_placement.placementSizes(.{ .width = rw, .height = rh }, .{
+        .horizontal = 2 * border + rail,
+        .title = if (decorated) toplevel.windowedTitleHeight() else 0,
+        .footer = border,
+    });
+    const at = pickInitialPlacement(toplevel.server, output, toplevel.open_rules, toplevel.parentWindow(), toplevel.isModal(), sizes.outer.width, sizes.outer.height);
+    // Classic stores the frame origin alongside the client dimensions.
+    const geom: RestoreGeometry = .{ .x = at.x, .y = at.y, .width = sizes.client.width, .height = sizes.client.height };
     if (toplevel.maximize_restore == null) toplevel.maximize_restore = geom;
     if (toplevel.fullscreen_restore == null) toplevel.fullscreen_restore = geom;
 }

@@ -34,11 +34,11 @@ fn bounded(value: i32) i32 {
 }
 
 /// The size with its frame, no larger than any window can be.
-fn framed(frame: model.frame_placement.Insets, width: i32, height: i32) policy.Size {
-    return .{
-        .width = @min(width, c.MAX_SIDE) + frame.horizontal,
-        .height = @min(height, c.MAX_SIDE) + frame.title + frame.footer,
-    };
+fn framed(frame: model.frame_placement.Insets, width: i32, height: i32) policy.PlacementSizes {
+    return policy.placementSizes(.{
+        .width = @min(width, c.MAX_SIDE),
+        .height = @min(height, c.MAX_SIDE),
+    }, frame);
 }
 
 /// The output a rule names, else the one under the pointer, else the first.
@@ -101,7 +101,7 @@ fn pick(surface: *Surface, size: policy.Size) policy.Point {
         const area = c.output_area(owner, false);
         const low = .{ .x = float(area.x), .y = float(area.y) };
         const high = .{ .x = float(area.x) + float(area.width), .y = float(area.y) + float(area.height) };
-        return policy.modal(corner, framed(frame, client.width, client.height), size, low, high);
+        return policy.modal(corner, framed(frame, client.width, client.height).outer, size, low, high);
     }
     return policy.cascade(.{ .x = usable.x, .y = usable.y }, cascadeCount(surface));
 }
@@ -122,11 +122,12 @@ pub fn place(surface: *Surface) void {
         .width = if (rules.width != 0) @intCast(@min(rules.width, c.MAX_SIDE)) else default_restore.width,
         .height = if (rules.height != 0) @intCast(@min(rules.height, c.MAX_SIDE)) else default_restore.height,
     } else .{ .width = client.width, .height = client.height };
-    const corner = pick(surface, framed(frame, size.width, size.height));
+    const sizes = framed(frame, size.width, size.height);
+    const corner = pick(surface, sizes.outer);
     const x = corner.x + @divTrunc(frame.horizontal, 2);
     const y = corner.y + frame.title;
     if (covered) {
-        surface.restore = .{ .x = x, .y = y, .width = size.width, .height = size.height };
+        surface.restore = .{ .x = x, .y = y, .width = sizes.client.width, .height = sizes.client.height };
         return;
     }
     surface.restore = .{};
