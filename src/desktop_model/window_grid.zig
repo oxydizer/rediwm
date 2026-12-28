@@ -160,14 +160,15 @@ pub fn Grid(comptime Slot: type) type {
     };
 }
 
-/// The nearest workspace that exists before or after `own`, without wrapping;
-/// `slots` have an `exists`, and workspace 1 is the first.
-pub fn neighborWorkspace(slots: anytype, own: u8, forward: bool) ?u8 {
+/// The nearest numbered workspace that exists before or after the one holding
+/// slot `own`, without wrapping. `slots` have an `exists`; the first `count`
+/// are workspaces 1 to `count`, and slot `count + n` is a zone of workspace n.
+pub fn neighborWorkspace(slots: anytype, count: u8, own: u8, forward: bool) ?u8 {
     if (own == 0) return null;
-    const current: usize = own - 1;
-    for (1..slots.len) |distance| {
+    const current: usize = (own - 1) % count;
+    for (1..count) |distance| {
         const index = if (forward) current + distance else current -% distance;
-        if (index >= slots.len) return null;
+        if (index >= count) return null;
         if (slots[index].exists) return @intCast(index + 1);
     }
     return null;
@@ -225,8 +226,17 @@ test "a grid opens with its center under the pointer, or as near as the screen a
 
 test "workspace steps skip missing ones and stop at the ends" {
     const slots = [_]struct { exists: bool }{ .{ .exists = true }, .{ .exists = false }, .{ .exists = true } };
-    try std.testing.expectEqual(@as(?u8, 3), neighborWorkspace(&slots, 1, true));
-    try std.testing.expectEqual(@as(?u8, 1), neighborWorkspace(&slots, 3, false));
-    try std.testing.expectEqual(@as(?u8, null), neighborWorkspace(&slots, 3, true));
-    try std.testing.expectEqual(@as(?u8, null), neighborWorkspace(&slots, 1, false));
+    try std.testing.expectEqual(@as(?u8, 3), neighborWorkspace(&slots, 3, 1, true));
+    try std.testing.expectEqual(@as(?u8, 1), neighborWorkspace(&slots, 3, 3, false));
+    try std.testing.expectEqual(@as(?u8, null), neighborWorkspace(&slots, 3, 3, true));
+    try std.testing.expectEqual(@as(?u8, null), neighborWorkspace(&slots, 3, 1, false));
+}
+
+test "workspace steps pass over zones and start from a zone's own workspace" {
+    // Workspaces 1 and 2 of three, both split: slots 4 and 5 are their zones.
+    const slots = [_]struct { exists: bool }{ .{ .exists = true }, .{ .exists = true }, .{ .exists = false }, .{ .exists = true }, .{ .exists = true }, .{ .exists = false } };
+    try std.testing.expectEqual(@as(?u8, null), neighborWorkspace(&slots, 3, 2, true));
+    try std.testing.expectEqual(@as(?u8, 2), neighborWorkspace(&slots, 3, 4, true));
+    try std.testing.expectEqual(@as(?u8, null), neighborWorkspace(&slots, 3, 4, false));
+    try std.testing.expectEqual(@as(?u8, 1), neighborWorkspace(&slots, 3, 5, false));
 }

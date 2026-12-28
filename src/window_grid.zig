@@ -345,7 +345,7 @@ fn runAction(server: *Server, target: *Toplevel, chosen: Action) void {
 
 fn neighborWorkspace(server: *Server, target: *Toplevel, forward: bool) ?u8 {
     const spaces = &server.world.workspaces;
-    return if (spaces.active) model.neighborWorkspace(&spaces.slots, target.workspace_id, forward) else null;
+    return if (spaces.active) model.neighborWorkspace(&spaces.slots, @import("workspaces.zig").count, target.workspace_id, forward) else null;
 }
 
 fn actionFace(server: *Server, target: *Toplevel, slot: Slot) Face {

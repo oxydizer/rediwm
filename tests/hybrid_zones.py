@@ -73,6 +73,29 @@ def zone_wallpapers(s, w, top, seam):
     check(ZONE_A_COLOR, DESKTOP_COLOR)
 
 
+def check_grid_workspaces(s, sidebar, header):
+    """The window grid's workspace cells pass over the zones of workspace 1."""
+    def grid(window, digit):
+        s.ipc.focus_window(window)
+        s.settle_all()
+        s.chord("g")
+        s.ipc.key_press("5")  # The page with the workspace cells.
+        s.ipc.key_press(digit)
+        s.settle_all()
+
+    mover = s.launch("zone-mover")
+    assert s.window(mover)["workspace_id"] == 2
+    grid(mover, "6")
+    assert s.window(mover)["workspace_id"] == 2, "Workspace 2 is the last one"
+    grid(mover, "4")
+    wait_for(lambda: s.window(mover)["workspace_id"] == 1, "previous workspace")
+    assert s.window(sidebar)["zone"] == "first"
+    # The grid takes the window under the pointer before the focused one.
+    s.ipc.move_cursor(*header)
+    grid(sidebar, "6")
+    wait_for(lambda: s.window(sidebar)["workspace_id"] == 2, "next workspace from zone A")
+
+
 def run(tmp):
     build_client(tmp)
     config = BASE.format(mode="tiling") + MOTION_OFF + "[desktop]\nenabled = true\n"
@@ -280,6 +303,7 @@ def run(tmp):
         ui.click("zone_arrangement", fraction=.1)
         wait_for(lambda: not s.workspace(2).get("zones"), "merge")
         assert s.workspace(1)["zones"]["first"]["zoom"] == 75
+        check_grid_workspaces(s, sidebar, (w // 2, top + 16))
     finally:
         s.stop()
 
