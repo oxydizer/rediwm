@@ -9,6 +9,7 @@ pub const media_keys = @import("media_keys.zig");
 pub const paired_presentation = @import("paired_presentation.zig");
 pub const resize = @import("resize.zig");
 pub const stacking = @import("stacking.zig");
+pub const strip_motion = @import("strip_motion.zig");
 pub const switcher_keys = @import("switcher_keys.zig");
 pub const tab_group = @import("tab_group.zig");
 pub const tab_landing = @import("tab_landing.zig");
@@ -29,6 +30,7 @@ test {
     _ = paired_presentation;
     _ = resize;
     _ = stacking;
+    _ = strip_motion;
     _ = switcher_keys;
     _ = tab_group;
     _ = tab_landing;

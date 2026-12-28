@@ -11,6 +11,7 @@ const Server = @import("Server.zig");
 const Output = @import("Output.zig");
 const scroll = @import("scroll_layout.zig");
 const scroll_tiling = @import("scroll_tiling.zig");
+const strip_motion = @import("desktop_model").strip_motion;
 const workspaces = @import("workspaces.zig");
 const rubberBand = @import("camera.zig").rubberBand;
 
@@ -42,9 +43,6 @@ pub const Motion = struct {
     }
 };
 
-/// How far a release carries the view, in seconds of its speed: about what
-/// a deceleration of 0.997 per millisecond covers.
-const projection_s = 0.3;
 /// Drag-edge scrolling at the very edge of the display.
 const edge_speed = 1600;
 /// Two fingers that sent nothing for this long have lifted: their stop
@@ -113,7 +111,7 @@ pub fn workspaceAt(server: *Server, x: f64, y: f64) ?u8 {
 /// strip, as a view change: content follows the fingers.
 pub fn along(server: *Server, id: u8, dx: f64, dy: f64) f64 {
     const scale = if (@import("hybrid_zones.zig").settings(&server.world.workspaces, id)) |zone| @as(f64, @floatFromInt(zone.zoom)) / 100 else 1;
-    return -(if (stripOf(server, id).direction == .horizontal) dx else dy) / scale;
+    return strip_motion.viewDelta(stripOf(server, id).direction == .horizontal, dx, dy, scale);
 }
 
 pub fn begin(server: *Server, id: u8, source: Source) void {
@@ -156,12 +154,10 @@ pub fn end(server: *Server, id: u8, canceled: bool) void {
     motion.source = .none;
     const strip = stripOf(server, id);
     const velocity: f64 = if (canceled) 0 else motion.velocity.velocity(anim.nowMs());
-    const snap = strip.snapView(strip.view + velocity * projection_s, scroll_tiling.center(server)) orelse {
-        settle(server, id, std.math.clamp(strip.view, 0, strip.maxView()), 0);
-        return;
-    };
-    focusShown(server, id, snap);
-    settle(server, id, snap.view, velocity);
+    const center = scroll_tiling.center(server);
+    const released = strip_motion.release(strip, velocity, center);
+    if (strip_motion.focusAfter(strip, scroll_tiling.focusKey(server, id), released, center)) |key| focusSettled(server, id, key);
+    settle(server, id, released.target, released.velocity);
 }
 
 fn settle(server: *Server, id: u8, target: f64, velocity: f64) void {
@@ -181,18 +177,8 @@ fn settle(server: *Server, id: u8, target: f64, velocity: f64) void {
     motion.snap.retargetWith(anim.nowMs(), @floatCast(target), anim.curveFor(.camera_pan), @floatCast(velocity));
 }
 
-/// Keeps focus when its column shows at the settled view; otherwise focuses
-/// the member of the settled column nearest it. Centering always, focus
-/// must be a column the settled view centers, or the next reveal would
-/// move the view again.
-fn focusShown(server: *Server, id: u8, snap: scroll.Snap) void {
-    const strip = stripOf(server, id);
-    const focused = scroll_tiling.focusKey(server, id);
-    if (focused) |key| if (strip.locate(key)) |at| {
-        const center = scroll_tiling.center(server);
-        if (if (center == .always) strip.revealView(key, center) == snap.view else strip.columnCovers(at.column, snap.view)) return;
-    };
-    const key = strip.memberNear(snap.column, if (focused) |k| strip.rectangle(k) else null) orelse return;
+/// Focuses the member a release settled on, without revealing it.
+fn focusSettled(server: *Server, id: u8, key: scroll.Key) void {
     const top = scroll_tiling.windowFor(server, id, key) orelse return;
     const motion = motionOf(server, id);
     motion.focusing = true;

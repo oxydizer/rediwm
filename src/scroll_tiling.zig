@@ -206,7 +206,7 @@ fn showColumnWith(server: *Server, id: u8, key: scroll.Key, centering: scroll.Ce
     const previous = strip.view;
     var changed = false;
     if (scroll_motion.settlingTo(server, id)) |target| {
-        if (target <= strip.maxView() and strip.columnCovers(at.column, target)) return false;
+        if (@import("desktop_model").strip_motion.endsShowing(strip, at.column, target)) return false;
         scroll_motion.stopSnap(server, id);
         strip.view = std.math.clamp(target, 0, strip.maxView());
         changed = true;
