@@ -429,6 +429,14 @@ pub const Manager = struct {
         return self.findToast(id);
     }
 
+    fn applyPreviewTransition(self: *Manager, transition: center_model.Preview.Transition, now_ms: i64) void {
+        switch (transition) {
+            .keep => {},
+            .fold => self.preview.beginFold(now_ms, false),
+            .clear => self.clearPreview(),
+        }
+    }
+
     fn clearPreview(self: *Manager) void {
         if (self.visiblePreview()) |toast| {
             if (self.server.input.hovered_toast == toast) self.server.input.clearToastHover();
@@ -517,22 +525,14 @@ pub const Manager = struct {
         if (self.preview.id != null and self.centerOpen()) self.clearPreview();
         const reduced = anim.reducedMotion() or !anim.enabled();
         if (self.visiblePreview()) |toast| {
-            if (toast.hovered and self.preview.phase == .showing) {
-                self.preview.deadline_ms = now_ms + preview_hold_ms;
-            }
+            if (toast.hovered) self.preview.hold(now_ms, preview_hold_ms);
         }
-        if (self.preview.phase == .folding and (reduced or now_ms -| self.preview.fold_started_ms >= center_model.Preview.fold_ms)) {
-            self.clearPreview();
-        } else if (self.preview.phase == .showing and now_ms >= self.preview.deadline_ms) {
-            if (reduced) self.clearPreview() else self.preview.beginFold(now_ms, false);
-        }
+        self.applyPreviewTransition(self.preview.due(now_ms, reduced), now_ms);
 
         // Check auto-expiry
         for (self.toasts.items) |toast| {
             if (!toast.paused and !toast.closing and toast.expire_at_ms != null and now_ms >= toast.expire_at_ms.?) {
-                if (self.preview.id == toast.id and self.preview.phase == .showing) {
-                    if (reduced) self.clearPreview() else self.preview.beginFold(now_ms, false);
-                }
+                self.applyPreviewTransition(self.preview.onExpiry(toast.id, reduced), now_ms);
                 toast.beginClose(now_ms, 1); // 1 = expired
             }
         }
@@ -542,9 +542,11 @@ pub const Manager = struct {
         var removed_any = false;
         while (i < self.toasts.items.len) {
             const toast = self.toasts.items[i];
-            if (toast.closing and (self.preview.id != toast.id or
-                (self.preview.phase != .folding and toast.finishedClosing(now_ms))))
-            {
+            if (toast.closing and switch (self.preview.retirement(toast.id)) {
+                .remove => true,
+                .wait_for_fold => false,
+                .check_close => toast.finishedClosing(now_ms),
+            }) {
                 if (self.preview.id == toast.id) self.clearPreview();
                 _ = self.toasts.orderedRemove(i);
                 removed_any = true;

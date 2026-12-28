@@ -110,24 +110,44 @@ pub const Preview = struct {
         self.fold_started_ms = now_ms;
     }
 
+    /// Hosts with a live hover or scene node need the old ID until they
+    /// finish detaching it. Plan the change without clearing that ID.
+    pub const Transition = enum { keep, fold, clear };
+
+    pub fn due(self: Preview, now_ms: i64, reduced_motion: bool) Transition {
+        return switch (self.phase) {
+            .idle => .keep,
+            .showing => if (now_ms < self.deadline_ms) .keep else if (reduced_motion) .clear else .fold,
+            .folding => if (reduced_motion or now_ms -| self.fold_started_ms >= fold_ms) .clear else .keep,
+        };
+    }
+
+    pub fn hold(self: *Preview, now_ms: i64, hold_ms: u32) void {
+        if (self.phase == .showing) self.deadline_ms = now_ms + hold_ms;
+    }
+
+    /// Record expiry can precede the presentation deadline.
+    pub fn onExpiry(self: Preview, record_id: u32, reduced_motion: bool) Transition {
+        if (self.id != record_id or self.phase != .showing) return .keep;
+        return if (reduced_motion) .clear else .fold;
+    }
+
+    pub const Retirement = enum { remove, wait_for_fold, check_close };
+
+    pub fn retirement(self: Preview, record_id: u32) Retirement {
+        if (self.id != record_id) return .remove;
+        return if (self.phase == .folding) .wait_for_fold else .check_close;
+    }
+
     /// True only when presentation state changes. Showing cards do not
     /// need a continuous frame loop; arm a timer for deadline_ms instead.
     pub fn advance(self: *Preview, now_ms: i64, reduced_motion: bool) bool {
-        switch (self.phase) {
-            .idle => return false,
-            .showing => {
-                if (now_ms < self.deadline_ms) return false;
-                self.beginFold(now_ms, reduced_motion);
-                return true;
-            },
-            .folding => {
-                if (reduced_motion or now_ms -| self.fold_started_ms >= fold_ms) {
-                    self.clear();
-                    return true;
-                }
-                return false;
-            },
+        switch (self.due(now_ms, reduced_motion)) {
+            .keep => return false,
+            .fold => self.beginFold(now_ms, false),
+            .clear => self.clear(),
         }
+        return true;
     }
 
     pub fn needsAnimation(self: *const Preview) bool {
@@ -215,4 +235,24 @@ test "new preview interrupts fold, suppressed notification stays silent, reduced
     p.show(4, 30, 10, true);
     p.clear();
     try std.testing.expectEqual(@as(?u32, null), p.id);
+}
+
+test "hover extends only showing previews and expiry keeps the ID until host cleanup" {
+    var preview: Preview = .{};
+    preview.show(7, 0, 5000, true);
+    preview.hold(4999, 5000);
+    try std.testing.expect(preview.due(5000, false) == .keep);
+    try std.testing.expect(preview.onExpiry(8, true) == .keep);
+    try std.testing.expect(preview.onExpiry(7, true) == .clear);
+    try std.testing.expect(preview.id == 7);
+    try std.testing.expect(preview.retirement(7) == .check_close);
+    try std.testing.expect(preview.onExpiry(7, false) == .fold);
+    preview.beginFold(5000, false);
+    preview.hold(5110, 5000);
+    try std.testing.expectEqual(@as(i64, 9999), preview.deadline_ms);
+    try std.testing.expect(preview.retirement(7) == .wait_for_fold);
+    try std.testing.expect(preview.retirement(8) == .remove);
+    try std.testing.expect(preview.due(5179, false) == .keep);
+    try std.testing.expect(preview.due(5180, false) == .clear);
+    try std.testing.expect(preview.id == 7);
 }
