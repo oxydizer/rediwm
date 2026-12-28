@@ -179,30 +179,19 @@ pub export fn window_layout_action(target: ?*Surface, action: c_int) bool {
     if (!entry.valid) return false;
     const key: layout.Key = .{ .id = surface.map_id };
     if (entry.tree.rectangle(key) == null) return false;
-    switch (action) {
-        c.SHORTCUT_LAYOUT_ROTATE => {
-            if (entry.tree.splitFor(key, null) == null) return false;
-            entry.tree.rotate(key);
-        },
-        c.SHORTCUT_LAYOUT_SWAP_LEFT, c.SHORTCUT_LAYOUT_SWAP_RIGHT, c.SHORTCUT_LAYOUT_SWAP_UP, c.SHORTCUT_LAYOUT_SWAP_DOWN => {
-            const direction: layout.Direction = switch (action) {
-                c.SHORTCUT_LAYOUT_SWAP_LEFT => .left,
-                c.SHORTCUT_LAYOUT_SWAP_RIGHT => .right,
-                c.SHORTCUT_LAYOUT_SWAP_UP => .up,
-                else => .down,
-            };
-            const other = entry.tree.neighbor(key, direction) orelse return false;
-            entry.tree.swap(key, other);
-        },
-        c.SHORTCUT_LAYOUT_RESIZE_LEFT, c.SHORTCUT_LAYOUT_RESIZE_RIGHT, c.SHORTCUT_LAYOUT_RESIZE_UP, c.SHORTCUT_LAYOUT_RESIZE_DOWN => {
-            const horizontal = action == c.SHORTCUT_LAYOUT_RESIZE_LEFT or action == c.SHORTCUT_LAYOUT_RESIZE_RIGHT;
-            const split = entry.tree.splitFor(key, if (horizontal) .horizontal else .vertical) orelse return false;
-            if (split.span <= 0) return false;
-            const delta: f64 = if (action == c.SHORTCUT_LAYOUT_RESIZE_LEFT or action == c.SHORTCUT_LAYOUT_RESIZE_UP) -32 else 32;
-            entry.tree.setRatio(key, split.axis, split.ratio + delta / @as(f64, @floatFromInt(split.span)));
-        },
+    const edit: layout.Tree.Edit = switch (action) {
+        c.SHORTCUT_LAYOUT_ROTATE => .rotate,
+        c.SHORTCUT_LAYOUT_SWAP_LEFT => .{ .swap = .left },
+        c.SHORTCUT_LAYOUT_SWAP_RIGHT => .{ .swap = .right },
+        c.SHORTCUT_LAYOUT_SWAP_UP => .{ .swap = .up },
+        c.SHORTCUT_LAYOUT_SWAP_DOWN => .{ .swap = .down },
+        c.SHORTCUT_LAYOUT_RESIZE_LEFT => .{ .resize = .left },
+        c.SHORTCUT_LAYOUT_RESIZE_RIGHT => .{ .resize = .right },
+        c.SHORTCUT_LAYOUT_RESIZE_UP => .{ .resize = .up },
+        c.SHORTCUT_LAYOUT_RESIZE_DOWN => .{ .resize = .down },
         else => return false,
-    }
+    };
+    if (!entry.tree.edit(key, edit)) return false;
     entry.tree.arrange(entry.members.items, entry.usable, entry.gap);
     @import("native_repaint_origin.zig").emit(server, .auto_layout_window_layout_action);
     return true;

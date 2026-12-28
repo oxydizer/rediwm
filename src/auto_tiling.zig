@@ -357,31 +357,20 @@ pub fn execute(server: *Server, target: ?*Top, action: @import("config").keybind
             manager.schedule(server);
             return;
         }
-        switch (action) {
-            .toggle_split => {
-                if (tree.splitFor(key(top), null) == null) return;
-                tree.rotate(key(top));
-            },
-            .swap_left, .swap_right, .swap_up, .swap_down => {
-                const direction: layout.Direction = switch (action) {
-                    .swap_left => .left,
-                    .swap_right => .right,
-                    .swap_up => .up,
-                    else => .down,
-                };
-                const other = tree.neighbor(key(top), direction) orelse return;
-                tree.swap(key(top), other);
-            },
-            .resize_split_left, .resize_split_right, .resize_split_up, .resize_split_down => {
-                const horizontal = action == .resize_split_left or action == .resize_split_right;
-                const split = tree.splitFor(key(top), if (horizontal) .horizontal else .vertical) orelse return;
-                const delta: f64 = if (action == .resize_split_left or action == .resize_split_up) -32 else 32;
-                tree.setRatio(key(top), split.axis, split.ratio + delta / @as(f64, @floatFromInt(split.span)));
-            },
-            // Strip actions; a split workspace has no columns.
+        const edit: layout.Tree.Edit = switch (action) {
+            .toggle_split => .rotate,
+            .swap_left => .{ .swap = .left },
+            .swap_right => .{ .swap = .right },
+            .swap_up => .{ .swap = .up },
+            .swap_down => .{ .swap = .down },
+            .resize_split_left => .{ .resize = .left },
+            .resize_split_right => .{ .resize = .right },
+            .resize_split_up => .{ .resize = .up },
+            .resize_split_down => .{ .resize = .down },
             .consume_left, .consume_right, .cycle_column_width => return,
             else => unreachable,
-        }
+        };
+        if (!tree.edit(key(top), edit)) return;
     }
     manager.schedule(server);
 }

@@ -337,6 +337,30 @@ pub const Tree = struct {
         allocator.destroy(node);
         return first_removed orelse second_removed;
     }
+    pub const Edit = union(enum) { rotate, swap: Direction, resize: Direction };
+
+    /// Mutate the split tree only. Hosts own eligibility, undo and reflow.
+    pub fn edit(tree: *Tree, key: Key, action: Edit) bool {
+        switch (action) {
+            .rotate => {
+                if (tree.splitFor(key, null) == null) return false;
+                tree.rotate(key);
+            },
+            .swap => |direction| {
+                const other = tree.neighbor(key, direction) orelse return false;
+                tree.swap(key, other);
+            },
+            .resize => |direction| {
+                const horizontal = direction == .left or direction == .right;
+                const split = tree.splitFor(key, if (horizontal) .horizontal else .vertical) orelse return false;
+                if (split.span <= 0) return false;
+                const delta: f64 = if (direction == .left or direction == .up) -32 else 32;
+                tree.setRatio(key, split.axis, split.ratio + delta / @as(f64, @floatFromInt(split.span)));
+            },
+        }
+        return true;
+    }
+
     pub fn swap(tree: *Tree, first_key: Key, second_key: Key) void {
         const root = tree.root orelse return;
         const one = root.find(first_key) orelse return;
@@ -645,4 +669,27 @@ test "client constraints, shared leaves and frame limits drive split geometry" {
     const huge = Member.fromClient(.{ .key = client.key, .min_width = limit, .max_height = limit }, frame);
     try testing.expectEqual(limit, huge.min_width);
     try testing.expectEqual(limit, huge.max_height);
+}
+
+test "split edits reject absent targets and change only the requested divider" {
+    var tree: Tree = .{};
+    defer tree.deinit(testing.allocator);
+    const left: Key = .{ .id = 1 };
+    const right: Key = .{ .id = 2 };
+    const members = [_]Member{ .{ .key = left }, .{ .key = right } };
+    try tree.sync(testing.allocator, members[0..1], screen, 8);
+    try testing.expect(!tree.edit(left, .rotate));
+    try tree.sync(testing.allocator, &members, screen, 8);
+    const start = tree.rectangle(left).?;
+    try testing.expect(!tree.edit(left, .{ .swap = .left }));
+    try testing.expect(!tree.edit(left, .{ .resize = .up }));
+    try testing.expect(tree.edit(left, .{ .resize = .right }));
+    tree.arrange(&members, screen, 8);
+    try testing.expectEqual(start.width + 32, tree.rectangle(left).?.width);
+    try testing.expect(tree.edit(left, .{ .swap = .right }));
+    tree.arrange(&members, screen, 8);
+    try testing.expect(tree.rectangle(left).?.x > tree.rectangle(right).?.x);
+    try testing.expect(tree.edit(left, .rotate));
+    tree.arrange(&members, screen, 8);
+    try testing.expect(tree.rectangle(left).?.y > tree.rectangle(right).?.y);
 }
