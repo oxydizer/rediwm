@@ -9,6 +9,7 @@ const chrome = @import("../chrome.zig");
 const chrome_tabs = @import("../chrome_tabs.zig");
 const max_tabs = @import("ui").tab_strip.max_tabs;
 const title_tabs = @import("ui").widgets.title_tabs;
+const group_policy = @import("../desktop_model/tab_group.zig");
 const TabGroup = @import("../TabGroup.zig");
 const TitlebarTabs = @import("../TitlebarTabs.zig");
 
@@ -177,12 +178,7 @@ pub fn stepTab(toplevel: *Toplevel, forward: bool) void {
     if (toplevel.tab_group != null) {
         var storage: [max_tabs]chrome_tabs.Tab = undefined;
         const strip = toplevel.tabStrip(&storage);
-        const count = strip.tabs.len;
-        if (count < 2) return;
-        const current = for (strip.tabs, 0..) |tab, i| {
-            if (tab.active) break i;
-        } else return;
-        const next = if (forward) (current + 1) % count else (current + count - 1) % count;
+        const next = group_policy.step(strip.tabs, forward) orelse return;
         return selectTab(toplevel, strip.tabs[next].id);
     }
     if (toplevel.titlebar_tabs) |published| if (published.active()) published.step(forward);
@@ -197,8 +193,7 @@ pub fn tabCycleLeavesSegment(toplevel: *Toplevel, forward: bool) bool {
     const published = toplevel.titlebar_tabs orelse return false;
     const items = published.items.items;
     if (items.len == 0) return true;
-    const edge = if (forward) items[items.len - 1] else items[0];
-    return edge.id == published.selectedId();
+    return group_policy.leavesSegment(items, forward, published.selectedId());
 }
 
 /// A left press on a tab of a published strip. Whether it is a click or a
