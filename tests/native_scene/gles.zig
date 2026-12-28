@@ -84,7 +84,7 @@ fn void4(comptime name: []const u8, comptime A: type) void {
     }.f, .{ .name = name });
 }
 comptime {
-    for (.{ "glEnableVertexAttribArray", "glUseProgram", "glCompileShader", "glLinkProgram" }) |name| void1(name, I);
+    for (.{ "glEnableVertexAttribArray", "glCompileShader", "glLinkProgram" }) |name| void1(name, I);
     for (.{ "glBlendFunc", "glAttachShader", "glDetachShader" }) |name| void2(name, I, I);
     void2("glUniform1i", I, I);
 }
@@ -101,6 +101,17 @@ export fn glTexParameteri(target: I, pname: I, value: I) void {
 // Opt-in assertion of the actual shaped shader inputs, not fake pixels.
 var shape_probe = false;
 var shape_use: f32 = 0;
+// Loose GL uniforms belong to the linked program, not the context. A
+// program starts at zero and switching back preserves its cached value.
+var shape_program: usize = 0;
+var shape_use_by_program: [256]f32 = @splat(0);
+export fn glUseProgram(program: I) void {
+    call("glUseProgram", .{program});
+    if (shape_probe) {
+        shape_program = @intCast(program);
+        shape_use = shape_use_by_program[shape_program];
+    }
+}
 var shape_origin: [2]f32 = .{ 0, 0 };
 var shape_size: [2]f32 = .{ 0, 0 };
 var shape_radii: [4]f32 = @splat(0);
@@ -118,7 +129,10 @@ const shape_location = struct {
 };
 export fn glUniform1f(location: I, value: F) void {
     call("glUniform1f", .{ location, value });
-    if (shape_probe and location == shape_location.use) shape_use = value;
+    if (shape_probe and location == shape_location.use) {
+        shape_use = value;
+        shape_use_by_program[shape_program] = value;
+    }
     if (shape_probe and location == shape_location.npoly) shape_npoly = value;
 }
 export fn glUniform2f(location: I, x: F, y: F) void {
@@ -314,6 +328,7 @@ export fn glDeleteShader(name: u32) void {
 export fn glCreateProgram() u32 {
     var name: [1]u32 = undefined;
     generate(.program, 1, &name);
+    if (shape_probe) shape_use_by_program[name[0]] = 0;
     return name[0];
 }
 export fn glDeleteProgram(name: u32) void {
@@ -1268,9 +1283,19 @@ test "flat annular sector reaches native GLES POLY uniforms" {
     try std.testing.expectEqualDeep([8]f32{ 20, 20, 6, 17, 0, -1, 0.8, 0.6 }, shape_poly);
     try std.testing.expectEqualDeep([2]f32{ 0, 1 }, shape_sector_map);
     try std.testing.expectEqualDeep([2]f32{ 4, 5 }, shape_origin);
+    try std.testing.expectEqual(@as(f32, 1), shape_use);
+    const sector_program = shape_program;
+    const sector_clip = draw.frame_clip;
     draw.frame_clip = .{};
     try expect(c.gles_frame(&server));
+    try expect(shape_program != sector_program);
     try std.testing.expectEqual(@as(f32, 0), shape_use);
+    // The original program can reuse its cached enabled uniform, even
+    // though the intervening ordinary program correctly used zero.
+    draw.frame_clip = sector_clip;
+    try expect(c.gles_frame(&server));
+    try std.testing.expectEqual(sector_program, shape_program);
+    try std.testing.expectEqual(@as(f32, 1), shape_use);
 }
 
 test "resampled client GLES draw scopes bilinear and restores exact copy filter" {
