@@ -1,7 +1,7 @@
 // Global undo state for spatial operations (Super + Z).
 // Plain window state and owned split snapshots; no compositor dependency.
 const std = @import("std");
-const Layout = @import("snap.zig").Layout;
+const Layout = @import("snap_model.zig").Layout;
 
 pub const Kind = enum { move, resize, window_zoom, pan, camera_zoom, focus, workspace_layout };
 
@@ -36,10 +36,10 @@ pub const LayoutSnapshot = struct {
         auto_restore: ?Geometry,
         tile_restore: ?Geometry,
         reinsert: ?@import("auto_layout.zig").Placement,
-        strip_slot: ?@import("snap.zig").Tile = null,
+        strip_slot: ?@import("snap_model.zig").Tile = null,
         strip_column_return: ?@import("scroll_quarter_restore.zig").Saved = null,
         /// Hidden behind the front of a tab group: it had no layout of its
-        /// own, the front held the group's (`layout_undo.find`).
+        /// own, the front held the group's (`desktop_model.layout_undo.target`).
         group_hidden: bool = false,
     };
 

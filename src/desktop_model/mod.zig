@@ -5,6 +5,7 @@ pub const focus_order = @import("focus_order.zig");
 pub const frame_placement = @import("frame_placement.zig");
 pub const geometry = @import("geometry.zig");
 pub const initial_placement = @import("initial_placement.zig");
+pub const layout_undo = @import("layout_undo.zig");
 pub const media_keys = @import("media_keys.zig");
 pub const paired_presentation = @import("paired_presentation.zig");
 pub const resize = @import("resize.zig");
@@ -27,6 +28,7 @@ test {
     _ = frame_placement;
     _ = geometry;
     _ = initial_placement;
+    _ = layout_undo;
     _ = media_keys;
     _ = paired_presentation;
     _ = resize;

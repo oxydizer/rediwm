@@ -8,6 +8,7 @@ const tiling = @import("auto_tiling.zig");
 const undo = @import("undo.zig");
 const gpa = @import("main.zig").gpa;
 const TabGroup = @import("TabGroup.zig");
+const model = @import("desktop_model").layout_undo;
 pub const Snapshot = undo.LayoutSnapshot;
 
 pub fn capture(server: *Server, ids: []const u8) ?*Snapshot {
@@ -115,24 +116,31 @@ pub fn commitGesture(server: *Server, resized: ?Resize) bool {
     return true;
 }
 
-/// The window a saved entry restores. A tab group's layout belongs to the
-/// group, not to a member: switching the front hands the tile key on
-/// (`TabGroup.handOver`), so what was saved for the member then in front
-/// applies to whichever member is in front now, and a member that was
-/// hidden then has nothing to restore.
 fn find(server: *Server, saved: Snapshot.Window) ?*Top {
-    if (saved.group_hidden) return null;
-    const top = findSaved(server, saved) orelse return null;
-    if (TabGroup.hidden(top)) return top.tab_group.?.front;
-    return top;
+    return model.target(.{ .id = saved.id, .order = saved.order, .group_hidden = saved.group_hidden }, Live{ .server = server });
 }
 
-fn findSaved(server: *Server, saved: Snapshot.Window) ?*Top {
-    if (server.findToplevelById(saved.id)) |top| return top;
-    // Placeholder replacement hands its insertion identity to the real client.
-    var iterator = server.world.toplevels.iterator(.forward);
-    while (iterator.next()) |top| if (top.workspace_order == saved.order) return top;
-    return null;
+const Live = struct {
+    server: *Server,
+
+    pub const Window = *Top;
+
+    pub fn byId(live: Live, id: u64) ?*Top {
+        return live.server.findToplevelById(id);
+    }
+    pub fn byOrder(live: Live, order: u64) ?*Top {
+        var iterator = live.server.world.toplevels.iterator(.forward);
+        while (iterator.next()) |top| if (top.workspace_order == order) return top;
+        return null;
+    }
+    /// Switching the front hands the tile key on (`TabGroup.handOver`).
+    pub fn front(_: Live, top: *Top) *Top {
+        return if (TabGroup.hidden(top)) top.tab_group.?.front else top;
+    }
+};
+
+fn stateOf(top: *const Top) model.State {
+    return .{ .minimized = top.minimized, .fullscreen = top.fullscreen, .maximized = top.maximized };
 }
 
 pub fn replaced(server: *Server, old: u64, new: u64) void {
@@ -159,8 +167,10 @@ fn changed(server: *Server, snapshot: *Snapshot) bool {
     }
     for (snapshot.windows.items) |saved| {
         const top = find(server, saved) orelse continue;
-        if (top.workspace_id != saved.workspace or top.auto_float != saved.floating or top.auto_float_override != saved.floating_override or !top.layout().eql(saved.layout)) return true;
-        if (saved.layout == .floating and !top.minimized and !top.fullscreen and !std.meta.eql(geometry(top), saved.geometry)) return true;
+        const before: model.Membership = .{ .workspace = saved.workspace, .floating = saved.floating, .floating_override = saved.floating_override };
+        const now: model.Membership = .{ .workspace = top.workspace_id, .floating = top.auto_float, .floating_override = top.auto_float_override };
+        if (model.moved(before, saved.layout, now, top.layout())) return true;
+        if (model.ownsGeometry(saved.layout, stateOf(top)) and !std.meta.eql(geometry(top), saved.geometry)) return true;
     }
     return false;
 }
@@ -251,7 +261,7 @@ pub fn apply(server: *Server, snapshot: *Snapshot) bool {
     for (snapshot.windows.items) |saved| {
         const top = find(server, saved) orelse continue;
         top.finishMoveAnimation();
-        if (saved.pane_transfer and saved.layout != .maximized and top.maximized and !top.fullscreen) top.setMaximized(false);
+        if (model.leavesMaximized(saved.layout, saved.pane_transfer, stateOf(top))) top.setMaximized(false);
         top.clearAutoTile(false);
         top.workspace_id = saved.workspace;
         top.auto_float = saved.floating;
@@ -259,19 +269,15 @@ pub fn apply(server: *Server, snapshot: *Snapshot) bool {
         top.auto_restore = saved.auto_restore;
         top.auto_reinsert = saved.reinsert;
         top.auto_seen = null;
-        // Forced layouts still belong to the workspace's current output after
-        // undoing a transfer or after output migration.
-        if (workspaces.outputFor(top)) |output| {
-            if (top.fullscreen) {
-                top.setFullscreenOn(output);
-            } else if (top.maximized or (saved.pane_transfer and saved.layout == .maximized)) {
+        if (workspaces.outputFor(top)) |output| switch (model.forced(saved.layout, saved.pane_transfer, stateOf(top))) {
+            .none => {},
+            .fullscreen => top.setFullscreenOn(output),
+            .maximized => {
                 top.setMaximizedOn(output);
                 if (saved.pane_transfer) top.maximize_restore = saved.maximize_restore;
-            }
-        }
-        // Lifecycle overrides remain live: undo does not unminimize or leave
-        // fullscreen/maximize merely because another tile was rearranged.
-        if (!top.minimized and !top.fullscreen and !top.maximized and saved.layout != .maximized) {
+            },
+        };
+        if (model.restores(saved.layout, stateOf(top))) {
             if (saved.layout == .tiled) {
                 if (workspaces.outputFor(top)) |output| top.setTiledOn(output, saved.layout.tiled);
             } else top.applyLayout(saved.layout);
@@ -283,13 +289,8 @@ pub fn apply(server: *Server, snapshot: *Snapshot) bool {
                 top.strip_column_return = saved.strip_column_return;
             }
             if (saved.layout == .floating) {
-                var floating = saved.geometry;
-                const limits = top.sizeConstraints();
-                floating.width = @max(floating.width, @max(1, limits.min_width));
-                floating.height = @max(floating.height, @max(1, limits.min_height));
-                if (limits.max_width > 0) floating.width = @min(floating.width, limits.max_width);
-                if (limits.max_height > 0) floating.height = @min(floating.height, limits.max_height);
-                top.restoreGeometryNow(floating);
+                const size = model.restoredSize(saved.geometry.width, saved.geometry.height, top.sizeConstraints());
+                top.restoreGeometryNow(.{ .x = saved.geometry.x, .y = saved.geometry.y, .width = size.width, .height = size.height });
             }
         }
         top.tile_restore = saved.tile_restore;
