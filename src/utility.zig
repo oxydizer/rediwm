@@ -12,6 +12,7 @@ const cairo = ui.cairo;
 const a = std.heap.c_allocator;
 const wake = @import("platform").wake;
 
+pub const Menu = @import("utility_menu.zig");
 pub const Rect = cairo.Rect;
 pub fn eq(first: []const u8, second: []const u8) bool {
     return std.mem.eql(u8, first, second);
@@ -98,6 +99,7 @@ pub const Panel = struct {
     edited: ?usize = null,
     status: Text = .{},
     status_inset: f32 = 0,
+    copy: ?[]const u8 = null,
     focus_after: ?[]const u8 = null,
     w: f32 = 0,
     h: f32 = 0,
@@ -120,7 +122,7 @@ pub const Panel = struct {
 
     pub fn report(self: *Panel, comptime Model: type, err: anyerror) void {
         const reason: []const u8 = switch (err) {
-            error.ExpectedRegularFile => tr("Choose a regular music file."),
+            error.ExpectedRegularFile => tr("Choose a regular file."),
             error.AccessDenied, error.PermissionDenied => tr("Permission denied"),
             error.NoSpaceLeft => tr("Not enough disk space"),
             error.CannotConnect => tr("Could not connect"),
@@ -160,6 +162,18 @@ pub const Panel = struct {
             .radius = ui.theme.global.field_radius,
             .selected = options.selected,
         } });
+    }
+
+    /// Virtual lists supply only the visible rows. The ordinary scroll
+    /// container owns the gutter, thumb, feedback, paging and pointer grab.
+    pub fn listBar(self: *Panel, name: []const u8, area: Rect, state: ui.layout.ScrollState) void {
+        self.add(area, name, .{ .scroll_container = state });
+        const node = &self.widgets[self.count - 1];
+        node.direction = .column;
+        node.kind.scroll_container = state;
+        ui.arrange.rearrange(node);
+        if (state.drag.active) self.input.scroll_drag = node;
+        if (state.thumb_hover) self.input.thumb_hover = node;
     }
 
     pub fn visual(self: *Panel, area: Rect, kind: ui.layout.WidgetKind) void {
@@ -295,6 +309,7 @@ pub const Panel = struct {
         var saved: Text = .{};
         const old = if (self.editing()) |node| node.kind.text_input else null;
         if (self.input.focused) |node| saved.set(node.name.?) catch {};
+        if (@hasDecl(@TypeOf(model.*), "captureBars")) model.captureBars(self);
         self.input.reset();
         self.root.children = &.{};
         _ = self.arena.reset(.retain_capacity);
@@ -353,6 +368,7 @@ pub fn Window(comptime Model: type) type {
         const Self = @This();
         model: *Model,
         panel: Panel = .{},
+        menu: ?Menu = null,
         w: i32 = Model.options.default_width,
         h: i32 = Model.options.default_height,
         scale: i32 = 1,
@@ -409,6 +425,7 @@ pub fn Window(comptime Model: type) type {
             self.rebuild();
         }
         pub fn resize(self: *Self, w: i32, h: i32) void {
+            self.menu = null;
             self.w = w;
             self.h = h;
             self.rebuild();
@@ -417,6 +434,10 @@ pub fn Window(comptime Model: type) type {
             self.px = -1;
             self.py = -1;
             const input = &self.panel.input;
+            if (input.scroll_drag) |node| {
+                ui.widgets.scroll_container.endDrag(node);
+                input.scroll_drag = null;
+            }
             if (input.pressed) |node| ui.input.setButtonOrRowState(node, .idle);
             input.pressed = null;
             if (input.slider_drag) |node| {
@@ -456,7 +477,16 @@ pub fn Window(comptime Model: type) type {
             const old_y = self.py;
             self.px = @floatCast(x);
             self.py = @floatCast(y);
+            if (self.menu) |*menu| {
+                const over = menu.row.contains(x, y);
+                if (menu.hovered != over) {
+                    menu.hovered = over;
+                    self.damage.add(.around(@floatCast(menu.row.x), @floatCast(menu.row.y), @floatCast(menu.row.w), @floatCast(menu.row.h)));
+                }
+                return;
+            }
             input.pointerMotion(&self.panel.root, self.px, self.py);
+            if (@hasDecl(Model, "updateBars") and input.scroll_drag != null and self.model.updateBars(&self.panel)) return self.rebuild();
             if (input.slider_drag) |node| {
                 self.damageNode(node);
                 self.damageNode(&self.panel.widgets[node.kind.slider.id + 1]);
@@ -469,10 +499,21 @@ pub fn Window(comptime Model: type) type {
             for (self.panel.root.children) |*node| self.damage.addProximity(bounds(node), old_x, old_y, x, y);
         }
         pub fn handleButton(self: *Self, code: u32, pressed: bool) void {
-            if (code != 0x110) return;
             const panel = &self.panel;
+            if (self.menu) |menu| {
+                if (pressed) self.closeMenu(code == 0x110 and menu.row.contains(self.px, self.py));
+                return;
+            }
+            if (@hasDecl(Model, "context") and code == 0x111 and pressed and ui.input.openSelect(&panel.root) == null) {
+                const id = panel.hit(self.px, self.py) orelse return;
+                const action = self.model.context(id) orelse return;
+                self.menu = Menu.open(action, self.px, self.py, panel.w, panel.h);
+                return self.invalidate();
+            }
+            if (code != 0x110) return;
             if (pressed) {
                 panel.input.pointerButtonDown(&panel.root, self.px, self.py);
+                if (@hasDecl(Model, "updateBars") and self.model.updateBars(panel)) return self.rebuild();
             } else {
                 const source = if (panel.input.pressed) |node| node.name else null;
                 panel.input.pointerButtonUp(&panel.root, self.px, self.py);
@@ -487,7 +528,14 @@ pub fn Window(comptime Model: type) type {
             }
             self.flush();
         }
+        fn closeMenu(self: *Self, activate: bool) void {
+            const action = self.menu.?.action;
+            self.menu = null;
+            if (activate) self.model.action(&self.panel, action.id) catch |err| self.panel.report(Model, err);
+            self.rebuild();
+        }
         pub fn handleAxis(self: *Self, _: f64, dy: f64) void {
+            if (self.menu != null) return;
             if (ui.input.openSelect(&self.panel.root)) |node| {
                 ui.widgets.select.scroll(node, @floatCast(dy));
                 return self.invalidate();
@@ -512,6 +560,10 @@ pub fn Window(comptime Model: type) type {
             panel.clicked = null;
             self.applyEdit();
             if (clicked) |id| self.model.action(panel, panel.widgets[id].name.?) catch |err| panel.report(Model, err);
+            if (panel.copy) |bytes| {
+                self.copyText(bytes);
+                panel.copy = null;
+            }
             if (@hasField(Model, "closed")) self.closed = self.model.closed;
             if (clicked != null or edited != null) self.rebuild() else self.invalidate();
         }
@@ -539,6 +591,8 @@ pub fn Window(comptime Model: type) type {
             const input = &panel.input;
             defer self.invalidate();
             if (self.ctrl and (sym == c.XKB_KEY_q or sym == c.XKB_KEY_w)) return self.requestClose();
+            if (self.menu != null) return self.closeMenu(sym == c.XKB_KEY_Return);
+            if (@hasDecl(Model, "shortcut") and ui.input.openSelect(&panel.root) == null and self.model.shortcut(panel, sym, self.ctrl)) return self.rebuild();
             if (sym == c.XKB_KEY_Tab or sym == c.XKB_KEY_ISO_Left_Tab) {
                 _ = input.focusNext(&panel.root, self.shift or sym == c.XKB_KEY_ISO_Left_Tab);
                 return;
@@ -649,13 +703,15 @@ pub fn Window(comptime Model: type) type {
             return true;
         }
         pub fn pollFds(self: *Self, fds: []c.struct_pollfd) usize {
+            if (@hasDecl(Model, "holdUpdates") and self.model.holdUpdates(&self.panel)) return 0;
             return if (@hasDecl(Model, "pollFds")) self.model.pollFds(fds) else 0;
         }
         pub fn pollReady(self: *Self, fds: []const c.struct_pollfd) void {
             if (@hasDecl(Model, "pollReady") and self.model.pollReady(&self.panel, fds)) self.rebuild();
         }
         pub fn timeoutMs(self: *Self, now: i64) ?i64 {
-            var timeout = if (@hasDecl(Model, "timeoutMs")) self.model.timeoutMs(now) else @as(?i64, null);
+            const hold = @hasDecl(Model, "holdUpdates") and self.model.holdUpdates(&self.panel);
+            var timeout = if (@hasDecl(Model, "timeoutMs") and !hold) self.model.timeoutMs(now) else @as(?i64, null);
             if (self.bars.deadline) |deadline| {
                 const wait = @max(0, deadline - now);
                 timeout = @min(timeout orelse wait, wait);
@@ -686,9 +742,12 @@ pub fn Window(comptime Model: type) type {
             c.cairo_set_operator(cr, c.CAIRO_OPERATOR_OVER);
             if (@hasDecl(Model, "paint")) self.model.paint(&self.panel, cr);
             self.panel.draw(cr);
+            if (self.menu) |menu| menu.draw(cr);
         }
         pub fn inspectionSnapshot(self: *Self, allocator: std.mem.Allocator, titlebar: i32, _: u32, _: u32) !inspect.Snapshot {
-            return inspect.Snapshot.widgets(self, allocator, titlebar, self.panel.root.children);
+            var result = try inspect.Snapshot.widgets(self, allocator, titlebar, self.panel.root.children);
+            if (self.menu) |menu| result.menu = try menu.snapshot(allocator, titlebar);
+            return result;
         }
     };
 }

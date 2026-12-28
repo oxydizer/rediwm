@@ -275,6 +275,10 @@ msgstr ""
 msgid "Aborted"
 msgstr ""
 
+#: src/logs/view.zig
+msgid "Absolute file path"
+msgstr ""
+
 #: src/files/app_search_filter_ui.zig
 msgid "Absolute folder path"
 msgstr ""
@@ -495,12 +499,24 @@ msgstr ""
 msgid "All Applications"
 msgstr ""
 
+#: src/logs/view.zig
+msgid "All apps"
+msgstr ""
+
 #: src/files/app_chooser.zig
 msgid "All files"
 msgstr ""
 
 #: src/delete_dialog.zig
 msgid "All items in Trash"
+msgstr ""
+
+#: src/logs/journal.zig
+msgid "All levels"
+msgstr ""
+
+#: src/logs/journal.zig
+msgid "All logs"
 msgstr ""
 
 #: src/control_center/sections/firewall.zig
@@ -511,12 +527,16 @@ msgstr ""
 msgid "All networks"
 msgstr ""
 
-#: src/system_monitor/app.zig
+#: src/logs/view.zig
 msgid "All processes"
 msgstr ""
 
 #: src/files/app_menu.zig
 msgid "All subfolders"
+msgstr ""
+
+#: src/logs/view.zig
+msgid "All times"
 msgstr ""
 
 #: src/theme_editor/app_view.zig
@@ -1172,6 +1192,10 @@ msgstr ""
 msgid "Best"
 msgstr ""
 
+#: src/logs/view.zig
+msgid "Best effort. Review before sharing."
+msgstr ""
+
 #: src/files/git_ops.zig
 msgid "Binary files cannot be compared"
 msgstr ""
@@ -1816,6 +1840,10 @@ msgstr ""
 msgid "Choose a path without quotes, backslashes or control characters."
 msgstr ""
 
+#: src/utility.zig
+msgid "Choose a regular file."
+msgstr ""
+
 #: src/share_picker/app.zig
 msgid "Choose a source. Escape cancels."
 msgstr ""
@@ -2334,6 +2362,10 @@ msgstr ""
 msgid "Copy diagnostic report"
 msgstr ""
 
+#: src/logs/view.zig
+msgid "Copy entry"
+msgstr ""
+
 #: src/files/app_transfers.zig
 msgid "Copy failed"
 msgstr ""
@@ -2440,6 +2472,10 @@ msgstr ""
 
 #: src/printing/admin.zig
 msgid "Could not clear the canonical default override."
+msgstr ""
+
+#: src/utility.zig
+msgid "Could not connect"
 msgstr ""
 
 #: src/files/app_torrents.zig
@@ -2618,6 +2654,10 @@ msgstr ""
 msgid "Could not open link"
 msgstr ""
 
+#: src/logs/app.zig
+msgid "Could not open logs"
+msgstr ""
+
 #: src/files/app_places.zig
 msgid "Could not open new window"
 msgstr ""
@@ -2746,6 +2786,10 @@ msgstr ""
 msgid "Could not read recent files"
 msgstr ""
 
+#: src/logs/app.zig
+msgid "Could not read saved filters"
+msgstr ""
+
 #: src/files/appimage.zig
 msgid "Could not read the AppImage's application details"
 msgstr ""
@@ -2764,6 +2808,10 @@ msgstr ""
 
 #: src/files/client_dnd.zig
 msgid "Could not read the dropped items"
+msgstr ""
+
+#: src/logs/app.zig
+msgid "Could not read the journal"
 msgstr ""
 
 #: src/files/git_ops.zig
@@ -3150,6 +3198,10 @@ msgstr ""
 msgid "Currency"
 msgstr ""
 
+#: src/logs/view.zig
+msgid "Current boot"
+msgstr ""
+
 #: src/control_center/sections/appearance_rows.zig
 msgid "Current font"
 msgstr ""
@@ -3270,6 +3322,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "Date position"
+msgstr ""
+
+#: src/logs/journal.zig
+msgid "Debug"
 msgstr ""
 
 #: src/control_center/sections/shortcut_catalog.zig
@@ -3992,6 +4048,10 @@ msgstr ""
 msgid "Enter an IPv6 prefix length from 1 to 128."
 msgstr ""
 
+#: src/logs/app.zig
+msgid "Enter an absolute file path"
+msgstr ""
+
 #: src/control_center/sections/printers.zig
 msgid "Enter an account permitted to administer the local CUPS server."
 msgstr ""
@@ -4054,6 +4114,14 @@ msgstr ""
 
 #: src/polkit/dialog.zig
 msgid "Enter your response"
+msgstr ""
+
+#: src/logs/app.zig
+msgid "Entry copied"
+msgstr ""
+
+#: src/logs/view.zig
+msgid "Entry details"
 msgstr ""
 
 #: src/files/app_torrent_rows.zig
@@ -4122,6 +4190,18 @@ msgstr ""
 
 #: src/control_center/sections/display_rendering.zig
 msgid "Experimental"
+msgstr ""
+
+#: src/logs/view.zig
+msgid "Export"
+msgstr ""
+
+#: src/logs/view.zig
+msgid "Export .txt"
+msgstr ""
+
+#: src/logs/app.zig
+msgid "Exported to {path}"
 msgstr ""
 
 #: src/calculator/model.zig
@@ -4252,6 +4332,10 @@ msgstr ""
 msgid "File no longer exists in the archive"
 msgstr ""
 
+#: src/utility.zig
+msgid "File not found"
+msgstr ""
+
 #: src/pdf/app_document.zig
 msgid "File not found."
 msgstr ""
@@ -4320,12 +4404,20 @@ msgstr ""
 msgid "Filesystem"
 msgstr ""
 
+#: src/logs/app.zig
+msgid "Filter saved"
+msgstr ""
+
 #: src/editor/app.zig
 msgid "Find"
 msgstr ""
 
 #: src/control_center/sections/shortcut_catalog.zig
 msgid "Find and insert emoji in the focused application."
+msgstr ""
+
+#: src/logs/view.zig
+msgid "Find app…"
 msgstr ""
 
 #: src/control_center/sections/printers_add.zig
@@ -4566,6 +4658,10 @@ msgstr ""
 
 #: src/control_center/sections/power.zig
 msgid "Follow lid action"
+msgstr ""
+
+#: src/logs/view.zig
+msgid "Follow live"
 msgstr ""
 
 #: src/control_center/sections/appearance_colors.zig
@@ -4916,6 +5012,10 @@ msgstr ""
 msgid "Home"
 msgstr ""
 
+#: src/logs/app.zig
+msgid "Home directory unavailable"
+msgstr ""
+
 #: src/control_center/sections/firewall_cards.zig
 msgid "Home networks also get the rules marked \"home networks only\", such as sharing and device discovery. New networks are Public."
 msgstr ""
@@ -5108,6 +5208,10 @@ msgstr ""
 msgid "Increase the focused window's size."
 msgstr ""
 
+#: src/logs/journal.zig
+msgid "Info"
+msgstr ""
+
 #: src/control_center/sections/region.zig
 msgid "Inherited from login ({locale})"
 msgstr ""
@@ -5244,6 +5348,10 @@ msgstr ""
 msgid "Invalid printer administration reply."
 msgstr ""
 
+#: src/logs/app.zig
+msgid "Invalid regular expression"
+msgstr ""
+
 #: src/printing/admin.zig
 msgid "Invalid service-manager reply."
 msgstr ""
@@ -5372,6 +5480,10 @@ msgstr ""
 msgid "Keep zoom"
 msgstr ""
 
+#: src/logs/journal.zig
+msgid "Kernel"
+msgstr ""
+
 #: src/control_center/presentation.zig
 msgid "Keyboard Shortcuts"
 msgstr ""
@@ -5406,6 +5518,10 @@ msgstr ""
 
 #: src/control_center/sections/appearance_sections.zig
 msgid "LEFT"
+msgstr ""
+
+#: src/logs/view.zig
+msgid "LEVEL"
 msgstr ""
 
 #: src/control_center/sections/keys_forms.zig
@@ -5458,6 +5574,10 @@ msgstr ""
 
 #: src/files/app_search_filter_ui.zig
 msgid "Last day"
+msgstr ""
+
+#: src/logs/view.zig
+msgid "Last hour"
 msgstr ""
 
 #: src/control_center/sections/printers_details.zig
@@ -5802,6 +5922,10 @@ msgstr ""
 msgid "MAC address"
 msgstr ""
 
+#: src/logs/view.zig
+msgid "MESSAGE"
+msgstr ""
+
 #: src/control_center/sections/network_editor.zig
 msgid "MTU"
 msgstr ""
@@ -5944,6 +6068,10 @@ msgstr ""
 
 #: src/files/app_paint.zig
 msgid "Merge"
+msgstr ""
+
+#: src/utility.zig
+msgid "Message too long"
 msgstr ""
 
 #: src/files/app_torrent_rows.zig
@@ -6256,6 +6384,10 @@ msgstr ""
 
 #: src/files/app_requests.zig
 msgid "Name cannot be empty"
+msgstr ""
+
+#: src/logs/view.zig
+msgid "Name this filter"
 msgstr ""
 
 #: src/files/app_menu.zig
@@ -6614,6 +6746,10 @@ msgstr ""
 msgid "No matching emoji"
 msgstr ""
 
+#: src/logs/view.zig
+msgid "No matching entries"
+msgstr ""
+
 #: src/files/app_paint.zig
 msgid "No matching items"
 msgstr ""
@@ -6690,6 +6826,10 @@ msgstr ""
 msgid "No program is listening."
 msgstr ""
 
+#: src/logs/view.zig
+msgid "No readable entries for this boot"
+msgstr ""
+
 #: src/files/app_paint.zig
 msgid "No recent files"
 msgstr ""
@@ -6700,6 +6840,10 @@ msgstr ""
 
 #: src/control_center/sections/firewall_rules.zig
 msgid "No rules. Incoming connections follow the default: {policy}."
+msgstr ""
+
+#: src/logs/view.zig
+msgid "No saved filters"
 msgstr ""
 
 #: src/control_center/sections/users.zig
@@ -6842,6 +6986,10 @@ msgstr ""
 msgid "Not connected"
 msgstr ""
 
+#: src/utility.zig
+msgid "Not enough disk space"
+msgstr ""
+
 #: src/files/archive.zig
 msgid "Not enough free disk space to safely extract this archive"
 msgstr ""
@@ -6952,6 +7100,10 @@ msgstr ""
 
 #: src/control_center/sections/appearance_rows.zig
 msgid "OK"
+msgstr ""
+
+#: src/logs/journal.zig
+msgid "OS updates"
 msgstr ""
 
 #: src/start_menu/emoji_view.zig
@@ -7301,6 +7453,10 @@ msgstr ""
 
 #: src/start_menu/clipboard_view.zig
 msgid "PNG image"
+msgstr ""
+
+#: src/logs/view.zig
+msgid "PROCESS"
 msgstr ""
 
 #: src/control_center/sections/appearance_sections.zig
@@ -7800,6 +7956,14 @@ msgstr ""
 msgid "Previous account"
 msgstr ""
 
+#: src/logs/view.zig
+msgid "Previous boot"
+msgstr ""
+
+#: src/logs/app.zig
+msgid "Previous boot unavailable"
+msgstr ""
+
 #: src/rediterm/find.zig
 msgid "Previous match"
 msgstr ""
@@ -8228,6 +8392,10 @@ msgstr ""
 msgid "Red"
 msgstr ""
 
+#: src/logs/view.zig
+msgid "Redact sensitive data"
+msgstr ""
+
 #: src/control_center/sections/firewall.zig
 msgid "RediWM (nftables)"
 msgstr ""
@@ -8276,6 +8444,10 @@ msgstr ""
 msgid "Refresh rate"
 msgstr ""
 
+#: src/logs/view.zig
+msgid "Regex"
+msgstr ""
+
 #: src/control_center/sections/region.zig
 msgid "Region"
 msgstr ""
@@ -8300,6 +8472,10 @@ msgstr ""
 msgid "Relief"
 msgstr ""
 
+#: src/logs/view.zig
+msgid "Reload"
+msgstr ""
+
 #: src/clock/paint.zig
 msgid "Remaining"
 msgstr ""
@@ -8318,6 +8494,10 @@ msgstr ""
 
 #: src/clock/menus.zig
 msgid "Remove a city before adding another"
+msgstr ""
+
+#: src/logs/app.zig
+msgid "Remove a saved filter first"
 msgstr ""
 
 #: src/start_menu/emoji_view.zig
@@ -8710,7 +8890,7 @@ msgstr ""
 msgid "Run"
 msgstr ""
 
-#: src/system_monitor/app_table.zig
+#: src/logs/view.zig
 msgid "Running"
 msgstr ""
 
@@ -8720,6 +8900,10 @@ msgstr ""
 
 #: src/files/git.zig
 msgid "Runs its own programs"
+msgstr ""
+
+#: src/logs/view.zig
+msgid "SAVED FILTERS"
 msgstr ""
 
 #: src/control_center/sections/display.zig
@@ -8732,6 +8916,10 @@ msgstr ""
 
 #: src/control_center/sections/sound.zig
 msgid "SOUND"
+msgstr ""
+
+#: src/logs/view.zig
+msgid "SOURCES"
 msgstr ""
 
 #: src/video/chooser.zig
@@ -8812,6 +9000,10 @@ msgstr ""
 
 #: src/control_center/sections/printers_details.zig
 msgid "Save display name"
+msgstr ""
+
+#: src/logs/view.zig
+msgid "Save filter"
 msgstr ""
 
 #: src/control_center/sections/users.zig
@@ -9096,6 +9288,10 @@ msgstr ""
 
 #: src/control_center/sections/input_sources.zig
 msgid "Search layouts or languages…"
+msgstr ""
+
+#: src/logs/view.zig
+msgid "Search messages…   Ctrl+F"
 msgstr ""
 
 #: src/system_monitor/app.zig
@@ -9428,6 +9624,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "Show mounted removable storage"
+msgstr ""
+
+#: src/logs/app.zig
+msgid "Show only this process"
 msgstr ""
 
 #: src/control_center/sections/region.zig
@@ -10106,6 +10306,10 @@ msgstr ""
 msgid "TEMP"
 msgstr ""
 
+#: src/logs/view.zig
+msgid "TIME"
+msgstr ""
+
 #: src/theme_editor/app_view.zig
 msgid "TOML"
 msgstr ""
@@ -10382,6 +10586,10 @@ msgstr ""
 msgid "The current printer resolution is unavailable."
 msgstr ""
 
+#: src/utility.zig
+msgid "The destination already exists"
+msgstr ""
+
 #: src/files/app_requests.zig
 msgid "The destination folder is unavailable"
 msgstr ""
@@ -10596,6 +10804,10 @@ msgstr ""
 
 #: src/capture/recording.zig
 msgid "The screen recorder did not save a video."
+msgstr ""
+
+#: src/utility.zig
+msgid "The selected drive is no longer available"
 msgstr ""
 
 #: src/files/git_ops.zig
@@ -11358,6 +11570,10 @@ msgstr ""
 msgid "Use a .png filename to save a PNG copy."
 msgstr ""
 
+#: src/logs/app.zig
+msgid "Use a filter name of 1 to 128 bytes"
+msgstr ""
+
 #: src/control_center/sections/keys.zig
 msgid "Use at most 512 bytes without line breaks or control characters."
 msgstr ""
@@ -11569,6 +11785,10 @@ msgstr ""
 
 #: src/control_center/sections/power.zig
 msgid "Warn when battery reaches"
+msgstr ""
+
+#: src/logs/journal.zig
+msgid "Warning"
 msgstr ""
 
 #: src/control_center/sections/appearance_sections.zig
@@ -11931,6 +12151,10 @@ msgstr ""
 msgid "Your language, regional formats and calendar preferences."
 msgstr ""
 
+#: src/logs/journal.zig
+msgid "Your logs"
+msgstr ""
+
 #: src/editor/app_paint.zig
 msgid "Your unsaved changes will be lost if you discard them."
 msgstr ""
@@ -11985,6 +12209,10 @@ msgstr ""
 
 #: src/control_center/sections/appearance.zig
 msgid "Zoom the desktop to the selected window's level; fade windows passed by the camera."
+msgstr ""
+
+#: src/logs/journal.zig
+msgid "[Binary message]"
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -12301,6 +12529,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "ipv4 ipv6 static dhcp gateway mtu metered forget saved network"
+msgstr ""
+
+#: src/logs/app.zig
+msgid "journalctl is unavailable"
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -12967,6 +13199,12 @@ msgstr ""
 msgid "{count} could not be restored"
 msgstr ""
 
+#: src/logs/view.zig
+msgid "{count} entry"
+msgid_plural "{count} entries"
+msgstr[0] ""
+msgstr[1] ""
+
 #: src/files/app_quit.zig
 msgid "{count} file operation is still running."
 msgid_plural "{count} file operations are still running."
@@ -13047,6 +13285,10 @@ msgstr[1] ""
 
 #: src/files/app_archive_create.zig
 msgid "{count} selected items"
+msgstr ""
+
+#: src/logs/view.zig
+msgid "{count} skipped"
 msgstr ""
 
 #: src/notifications/center_view.zig
@@ -13215,6 +13457,10 @@ msgid_plural "{n} threads"
 msgstr[0] ""
 msgstr[1] ""
 
+#: src/logs/view.zig
+msgid "{process}     PID {pid}     {source}     {timestamp}"
+msgstr ""
+
 #: src/control_center/sections/input_sources.zig
 msgid "{shown} of {total} layouts; type to narrow the list."
 msgstr ""
@@ -13321,6 +13567,11 @@ msgctxt "desktop:Comment"
 msgid "RediWM Wayland compositor"
 msgstr ""
 
+#: data/rediwm-logs.desktop
+msgctxt "desktop:Comment"
+msgid "Search, follow and export system and application logs"
+msgstr ""
+
 #: data/rediwm-calculator.desktop
 msgctxt "desktop:Comment"
 msgid "Simple arithmetic calculator"
@@ -13369,6 +13620,11 @@ msgstr ""
 #: data/rediwm-files.desktop
 msgctxt "desktop:Keywords"
 msgid "files;folder;browser;explorer;manager;"
+msgstr ""
+
+#: data/rediwm-logs.desktop
+msgctxt "desktop:Keywords"
+msgid "logs;journal;kernel;diagnostics;events;"
 msgstr ""
 
 #: data/rediwm-settings.desktop
@@ -13434,6 +13690,11 @@ msgstr ""
 #: data/rediwm-pdf.desktop
 msgctxt "desktop:Name"
 msgid "PDF Viewer"
+msgstr ""
+
+#: data/rediwm-logs.desktop
+msgctxt "desktop:Name"
+msgid "RediLogs"
 msgstr ""
 
 #: data/rediwm-terminal.desktop

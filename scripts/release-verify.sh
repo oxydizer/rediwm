@@ -60,7 +60,9 @@ for bin in $programs; do
 done
 [ -f /usr/local/share/applications/rediwm-transfers.desktop ] || die "the torrent handler is missing"
 [ -f /usr/local/share/applications/rediwm-calculator.desktop ] || die "the Calculator launcher is missing"
+[ -f /usr/local/share/applications/rediwm-logs.desktop ] || die "the RediLogs launcher is missing"
 [ -f /usr/local/share/icons/hicolor/scalable/apps/rediwm-calculator.svg ] || die "the Calculator icon is missing"
+[ -f /usr/local/share/icons/hicolor/256x256/apps/rediwm-logs.png ] || die "the RediLogs icon is missing"
 [ -f /usr/local/share/applications/rediwm-clock.desktop ] || die "the Clock launcher is missing"
 [ -f /usr/local/share/icons/hicolor/scalable/apps/rediwm-clock.svg ] || die "the Clock icon is missing"
 [ -f /usr/local/share/applications/rediwm-terminal.desktop ] || die "the RediTerm launcher is missing"
