@@ -350,7 +350,7 @@ fn power(self: *Host, a: A) !settings.Power {
 // ----- actions -----
 
 /// Report actual native placement; saved Scrolling can temporarily fall
-/// back when no usable head remains. Canvas requires a single managed Pixman output.
+/// back when no usable head remains. Canvas requires a single composed output on a qualified backend.
 pub fn effectiveMode(self: *Host) config.loader.DesktopMode {
     return if (native.desktop_layout_canvas(self.server)) .canvas else if (native.desktop_layout_scrolling(self.server)) .scrolling else if (native.desktop_layout_enabled(self.server)) .tiling else .classic;
 }

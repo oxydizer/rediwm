@@ -1,4 +1,4 @@
-//! Bounded native Canvas presentation on a single Pixman output. Window
+//! Bounded native Canvas presentation on a single composed output. Window
 //! positions remain world coordinates. The same projected scene edges drive
 //! scanout and inverse Wayland input; shell/layer/lock leaves stay fixed.
 const std = @import("std");
@@ -13,8 +13,19 @@ const f = @import("native_output_geometry.zig");
 
 pub export fn desktop_canvas_available(raw: *anyopaque) bool {
     const server: *Server = @ptrCast(@alignCast(raw));
-    return std.mem.eql(u8, @import("native_options").renderer_name, "pixman") and
-        server.head_count == 1 and server.backend != null and !server.backend.*.single_nested_output;
+    if (server.head_count != 1 or server.backend == null or server.backend.*.single_nested_output) return false;
+    if (std.mem.eql(u8, @import("native_options").renderer_name, "pixman")) return true;
+    if (@hasDecl(c, "gles_start")) {
+        // Qualify the actual offscreen GLES composition path, which reads
+        // back into CPU scanout. Direct client/overlay/primary GPU planes
+        // remain out of scope even if a particular transaction would compose.
+        // Keep rotated, fractional/high-scale, and HDR outputs unqualified.
+        if (server.graphics == null or server.heads[0].mode.scale != c.SCALE_UNIT or
+            server.heads[0].mode.transform != c.WL_OUTPUT_TRANSFORM_NORMAL or server.heads[0].hdr_white != 0) return false;
+        const composed = server.backend.*.canvas_composed_only orelse return false;
+        return composed(server);
+    }
+    return false;
 }
 
 pub export fn desktop_layout_canvas(raw: *anyopaque) bool {
@@ -100,6 +111,16 @@ fn compatible(server: *Server) bool {
     var surfaces = wl.Surfaces.init(&server.surfaces);
     while (surfaces.next()) |surface| {
         if (surface.base == null) continue;
+        if (@hasDecl(c, "gles_start")) {
+            // Actual composited CPU-backed client uploads are qualified.
+            // An imported DMA-BUF has independent source lifetime/transform
+            // and is not admitted at a nonidentity camera yet.
+            if (surface.visual.buffer != null and surface.visual.buffer.*.image != null) {
+                if (@import("native_gles_image.zig").attachment(surface.visual.buffer.*.image)) |texture| {
+                    if (texture.buffer != null) return false;
+                }
+            }
+        }
         if (surface.constraint != null or surface.popup.parent != null or (surface.ime_role and surface.ime_visible)) return false;
         if (surface.xwindow != null and surface.visual.buffer != null and surface.visual.buffer.*.image != null) return false;
         if (surface.map_id != 0 and (surface.maximized or surface.fullscreen or surface.tile != 0)) return false;

@@ -97,14 +97,18 @@ fn runtimeInfo(self: Desktop) p.Response {
     const host = self.host;
     const scene = self.scene;
     const built = @import("native_options").renderer_name;
-    const actual = if (scene.graphics == null) "pixman" else if (@import("native_options").vulkan) "vulkan" else "gles2";
+    const graphics_live = if (@hasDecl(c, "gles_start")) blk: {
+        const graphics = @import("native_gles.zig").Graphics.from(scene.graphics) orelse break :blk false;
+        break :blk !graphics.disabled;
+    } else scene.graphics != null;
+    const actual = if (!graphics_live) "pixman" else if (@import("native_options").vulkan) "vulkan" else "gles2";
     return .{ .ok = .{ .runtime_info = .{
         .compositor = "rediwm-clint",
         .wlroots_version = "none",
         .backend = if (host.managed_seat) "drm" else if (scene.backend != null and scene.backend.*.single_nested_output) "wayland" else "headless",
         .renderer = actual,
         .renderer_setting = if (std.mem.eql(u8, built, "gles")) "gles2" else built,
-        .renderer_fallback = scene.graphics == null and !std.mem.eql(u8, built, "pixman"),
+        .renderer_fallback = !graphics_live and !std.mem.eql(u8, built, "pixman"),
         .outputs_count = scene.head_count,
         .audio_available = host.audio.manager != null,
         .session_id = if (host.ipc) |ipc| &ipc.session_id else "",

@@ -295,7 +295,7 @@ and per-workspace floating/default/split layout changes use the native layout
 engine. Temporary gaps, floating and workspace toggles, and supported split
 rotation/swap/resize operations use the same native policy. Persistent mode
 and gap edits now use the serialized native configuration lane. Bounded
-per-output Scrolling and single-output Pixman Canvas support are qualified below.
+per-output Scrolling and bounded single-output Pixman/offscreen GLES Canvas support are qualified below.
 
 The compatibility index records the newly routed commands, but remains a
 static dependency index: neither a recognized request name nor a successful
@@ -544,7 +544,8 @@ remain outstanding.
 
 ## Bounded single-output native Canvas
 
-Canvas qualifies ordinary XDG windows on one managed Pixman output. A shared
+Canvas qualifies ordinary XDG windows on one managed Pixman output, or one
+managed scale-one, upright SDR GLES output with CPU scanout. A shared
 Camera projects live scene leaves while shell and layers remain screen-fixed.
 The scene projection and inverse hit coordinates agree for root and child
 surfaces. Normal IPC exposes get/set/reset camera and pointer-anchored zoom only
@@ -555,6 +556,59 @@ The private fixture `tests/native_scene/ipc_canvas.py` covers panning a real
 client off and back onscreen, 70% zoom, actual Wayland pointer and click
 coordinates, fixed taskbar, maximization safety reset, return to Classic,
 persistence, and presented RGB samples from clipped root and child surfaces.
-Incompatible states reset or refuse the transform. GPU/multi-output projection,
-complex popups/cover/constraints/IME, gestures, keyboard panning, animations and
-transformed isolated window capture remain unqualified.
+Incompatible states reset or refuse the transform. GPU direct/overlay scanout,
+multi-output projection, Vulkan, fractional/rotated/HDR GLES outputs, imported
+DMA-BUF clients, complex popups/cover/constraints/IME, gestures, keyboard
+panning, animations and transformed isolated window capture remain
+unqualified. Pixman availability is unchanged.
+
+### Real composed GLES Canvas qualification
+
+GLES shares the native projected scene and cropped source/target geometry;
+its existing texture mapping samples the resulting clipped source rectangle.
+There is no second layout or input hit-test. The managed KMS backend proves
+that its live single output has *no* GPU scanout controller; merely having
+DMA-BUF import formats is not sufficient to qualify direct/overlay scanout.
+Even a disabled direct GPU controller is excluded. Nonidentity Canvas also
+rejects imported client textures. If a later offscreen frame fails, the
+existing Pixman fallback remains valid for this composition; runtime IPC
+now identifies the actual fallback rather than reporting GLES as active.
+
+The extended real private fixture tests root and child RGB pixels at 70%
+zoom and with both upper and left clipping (including the still-visible
+child sliver), actual Wayland inverse pointer entry/motion and button
+events, stationary taskbar, safe camera reset, persistence, and rejection
+of two outputs and scale 1.25 for GLES. Two actual GLES renderers passed:
+Mesa surfaceless EGL/llvmpipe, and **NVIDIA GeForce RTX 3070 Ti Laptop GPU**
+selected by the exact render node **/dev/dri/renderD129**. Both render into
+the private offscreen framebuffer and read it back into the CPU scanout
+image of the simulated KMS fixture. The NVIDIA driver advertised 48
+RGB DMA-BUF layouts, but the simulated DRM intentionally reports no
+framebuffer modifier support and never opens a physical KMS card or input
+device. Compositor runtime and renderer logs confirm GLES was active with
+no Pixman fallback. This is real hardware GPU offscreen composition, not
+a physical scanout or hardware overlay qualification.
+
+Reproduce from the checkout with the pinned Zig and home-backed scratch:
+
+```sh
+export PATH="$HOME/.local/opt/zig-0.17.0:$PATH"
+export TMPDIR="$HOME/.cache/rediwm-canvas-gpu-tmp"
+mkdir -p "$TMPDIR"
+zig build -j1 -Dnative-desktop=gles -Dnative-kms=true -Dnative-xwayland=true \
+  -Dnative-apps=true -Dnative-test-waits=true -Dnative-test-input=true \
+  -Dnative-test-capture=true test-native-ipc-read native-settings-app
+export PYTHONPATH="$PWD/tests" REDIWM_TEST_BACKEND=clint REDIWM_TEST_RENDERER=gles2
+export REDIWM_CANVAS_TEST_CAPTURE=1
+REDIWM_TEST_CLINT_SOFTWARE_GLES=1 python tests/native_scene/ipc_canvas.py
+# Explicit optional hardware offscreen run on this development machine.
+REDIWM_TEST_CLINT_EGL_DEVICE=/dev/dri/renderD129 \
+  REDIWM_TEST_CLINT_EGL_EXPECT="NVIDIA GeForce RTX 3070 Ti Laptop GPU" \
+  python tests/native_scene/ipc_canvas.py
+```
+
+Software qualification pins the locally installed Mesa EGL vendor manifest
+to prevent GLVND from choosing a hardware vendor. The hardware path only
+accepts an explicit character render node, never a card node, and asserts
+the named renderer/device and refusal of direct KMS graphics. It must be
+opted into separately from the software fixture.

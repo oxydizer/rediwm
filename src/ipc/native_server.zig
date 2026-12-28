@@ -513,7 +513,7 @@ pub const Client = struct {
                 var reasons: std.ArrayList([]const u8) = .empty;
                 try reasons.append(arena, "Clint: partial Classic IPC parity; unsupported commands and options are refused");
                 try reasons.append(arena, "window event stream; ordinary waits cover mapping/focus/settled geometry and native shell state; presentation waits require private qualification");
-                try reasons.append(arena, "desktop modes: Classic, Tiling, per-output Scrolling (focus-driven strips with synchronized workspaces), and bounded single-output Pixman Canvas (ordinary XDG clients); mixed workspace layouts and scrolling gestures unavailable");
+                try reasons.append(arena, "desktop modes: Classic, Tiling, per-output Scrolling (focus-driven strips with synchronized workspaces), and bounded single-output Canvas (Pixman or composed-only GLES, ordinary XDG clients); mixed workspace layouts and scrolling gestures unavailable");
                 try reasons.append(arena, "geometry: settled floating XDG windows only");
                 if (port.shell_action != null) try reasons.append(arena, "shell: no distinct launcher; launch_app URI parameters and temporary floating-app rule changes unsupported; wallpaper persistence only");
                 if (port.test_motion == null) try reasons.append(arena, "synthetic input unavailable outside private qualification");

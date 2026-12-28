@@ -11,13 +11,23 @@ from desktop_zoom import build_client, wait_for
 from xwayland_support import wayland_display_name
 
 
+def renderer():
+    return os.environ.get("REDIWM_TEST_RENDERER", "pixman")
+
+
+def assert_renderer(ipc):
+    runtime = ipc.query("get_runtime_info")
+    assert runtime["renderer"] == renderer(), runtime
+    assert not runtime["renderer_fallback"], runtime
+
+
 def run():
     capture = os.environ.get("REDIWM_CANVAS_TEST_CAPTURE") == "1"
     with tempfile.TemporaryDirectory(prefix="clint-canvas-") as directory:
         tmp = Path(directory)
         config = ('[compositor]\nxwayland = false\ndesktop_mode = "classic"\n'
                   'camera_zoom_min = 0.25\ninactive_dim = false\n')
-        proc, log = spawn_compositor(tmp, renderer="pixman", outputs="1", config_content=config,
+        proc, log = spawn_compositor(tmp, renderer=renderer(), outputs="1", config_content=config,
                                      env_extra={"REDIWM_IPC_AUTOMATION": "1" if capture else "0"})
         client = None
         try:
@@ -35,9 +45,10 @@ def run():
                     proc.inject_input("b", 272, 1)
                     proc.inject_input("b", 272, 0)
 
+                assert_renderer(ipc)
                 assert camera()["max_x"] == 0
                 caps = set(ipc.get_capabilities())
-                assert {"set_camera", "set_zoom", "reset_camera"} <= caps
+                assert {"set_camera", "set_zoom", "reset_camera"} <= caps, (caps, ipc.query("get_runtime_info"), ipc.query("get_settings_state"))
                 if not capture:
                     assert not ({"click", "key", "screenshot"} & caps)
                 click_widget("taskbar/workspaces")
@@ -105,9 +116,21 @@ def run():
                     sample("zoom", [(project(250,60), (255,0,0)),
                                     (project(250,200), (0,0,255)),
                                     (project(120,90), (0,255,0))])
+                    # Clip the transformed root at both top and left while
+                    # retaining a sliver of the child. Wrong UV remapping
+                    # (stretching visible pixels from the original source)
+                    # changes at least one of these three colors.
+                    ipc.action("set_camera", {"x":1550, "y":190})
+                    cam = camera()
+                    sample("clipped-child", [(project(170,110), (255,0,0)),
+                                             (project(120,110), (0,255,0)),
+                                             (project(250,145), (0,0,255))])
+                    pointer(*project(120,110), "child", 20,30)
+                    pointer(*project(250,145), "main", 250,145)
                     ipc.action("set_camera", {"x":1600, "y":230})
                     cam = camera()
                     sample("clipped", [(project(250,200), (0,0,255))])
+                    assert_renderer(ipc)
                 ipc.action("maximize_window", {"id":wid})
                 wait_for(lambda: camera()["zoom_percent"] == 100 and camera()["x"] == 0,
                          "cover did not force identity camera")
@@ -128,7 +151,9 @@ def run():
                 ipc.action("set_desktop_mode", {"mode":"canvas"})
                 assert tomllib.loads((tmp/"rediwm-config.toml").read_text())["compositor"]["desktop_mode"] == "canvas"
                 assert camera()["max_x"] > 0
+                assert_renderer(ipc)
         except BaseException:
+            print((tmp / "compositor.log").read_text(errors="replace"))
             if (tmp / "client.log").exists():
                 print((tmp / "client.log").read_text()[:3000])
             raise
@@ -138,17 +163,33 @@ def run():
             stop_process(proc)
             log.close()
         assert proc.returncode == 0
+        if renderer() == "gles2":
+            evidence = (tmp / "compositor.log").read_text(errors="replace")
+            device = os.environ.get("REDIWM_TEST_CLINT_EGL_DEVICE")
+            if device:
+                expected = os.environ["REDIWM_TEST_CLINT_EGL_EXPECT"]
+                assert f"native GLES renderer: {expected}" in evidence, evidence
+                assert f"native DMA-BUF: {Path(device).resolve()}," in evidence, evidence
+                assert "native KMS GPU head=0 unavailable: DRM framebuffer modifiers unsupported" in evidence, evidence
+                print(f"PASS: native offscreen EGL renderer {expected} on {device}, simulated CPU scanout")
+            else:
+                assert "native GLES renderer: llvmpipe" in evidence, evidence
+                assert "native KMS GPU head=0 unavailable: no renderer DMA-BUF formats" in evidence, evidence
+                print("PASS: native surfaceless EGL llvmpipe composed Canvas with real presented pixel and input proof" if capture else
+                      "PASS: native surfaceless EGL llvmpipe Canvas input proof")
+            assert "using Pixman" not in evidence, evidence
 
 
-def multihead_boundary():
-    with tempfile.TemporaryDirectory(prefix="clint-canvas-multi-") as directory:
+def unavailable_boundary(outputs="2", scale="1"):
+    with tempfile.TemporaryDirectory(prefix="clint-canvas-unsupported-") as directory:
         tmp = Path(directory)
-        proc, log = spawn_compositor(tmp, renderer="pixman", outputs="2",
+        proc, log = spawn_compositor(tmp, renderer=renderer(), outputs=outputs, scale=scale,
                                      config_content='[compositor]\nxwayland = false\ndesktop_mode = "canvas"\n',
                                      env_extra={"REDIWM_IPC_AUTOMATION": "0"})
         try:
             with IPCClient(tmp, timeout=20) as ipc:
-                assert len(ipc.get_outputs()) == 2
+                assert_renderer(ipc)
+                assert len(ipc.get_outputs()) == int(outputs)
                 assert not ({"set_camera", "set_zoom", "reset_camera"} & set(ipc.get_capabilities()))
                 assert ipc.query("get_camera")["max_x"] == 0
                 assert ipc.query("get_settings_state")["temporary_mode"] == "classic"
@@ -158,7 +199,7 @@ def multihead_boundary():
                     except IPCError as error:
                         assert str(error) == "Unsupported", error
                     else:
-                        raise AssertionError("unqualified multiple-output Canvas was accepted")
+                        raise AssertionError("unqualified output layout Canvas was accepted")
         finally:
             stop_process(proc)
             log.close()
@@ -167,4 +208,6 @@ def multihead_boundary():
 
 if __name__ == "__main__":
     run()
-    multihead_boundary()
+    unavailable_boundary()
+    if renderer() == "gles2":
+        unavailable_boundary(outputs="1", scale="1.25")

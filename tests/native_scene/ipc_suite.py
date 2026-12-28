@@ -5,11 +5,13 @@ scanout completion thread acknowledges only flips actually requested by Clint.
 Never fall back to the host compositor or a real input/DRM device.
 """
 import os
+import json
 from pathlib import Path
 import shlex
 import re
 import socket
 import struct
+import stat
 import subprocess
 import tempfile
 import tomllib
@@ -79,10 +81,20 @@ class FixtureProcess(subprocess.Popen):
 
 
 def spawn(tmp, env, log, *, scale, outputs, renderer, binary=None, start_new_session=False, session_bus=None):
-    # Only the actual Pixman native build is supported in this first adapter.
-    # Do not impersonate a GLES2 or Vulkan run.
-    if renderer != "pixman":
-        raise ValueError("Clint IPC fixture currently requires REDIWM_TEST_RENDERER=pixman")
+    # GLES is admitted only as an explicitly software-rendered surfaceless
+    # EGL context. The KMS interposer still owns simulated scanout and never
+    # receives a physical GPU render node. Do not impersonate Vulkan.
+    software_gles = renderer == "gles2" and env.get("REDIWM_TEST_CLINT_SOFTWARE_GLES") == "1"
+    render_node = env.get("REDIWM_TEST_CLINT_EGL_DEVICE") if renderer == "gles2" else None
+    if software_gles and render_node:
+        raise ValueError("Choose software GLES or one exact offscreen render node, not both")
+    if render_node:
+        device = Path(render_node).resolve(strict=True)
+        if device.parent != Path("/dev/dri") or not re.fullmatch(r"renderD[0-9]+", device.name) or not stat.S_ISCHR(device.stat().st_mode):
+            raise ValueError("Offscreen GLES requires an exact character render node, not a KMS card")
+        render_node = str(device)
+    if renderer != "pixman" and not (software_gles or render_node):
+        raise ValueError("Clint IPC fixture requires Pixman or explicitly qualified offscreen GLES2")
     if binary is not None:
         binary = Path(binary)
         if binary.name != "rediwm-native-desktop":
@@ -117,6 +129,33 @@ def spawn(tmp, env, log, *, scale, outputs, renderer, binary=None, start_new_ses
                  "WLR_RENDERER", "WLR_HEADLESS_OUTPUTS", "XDG_SESSION_ID",
                  "REDIWM_NATIVE_BENCH_FD"):
         env.pop(name, None)
+    if render_node:
+        # Only EGL may open this exact render node. The KMS fixture still
+        # owns its simulated card and all input, and no GPU scanout node is
+        # passed to the GBM interposer.
+        for name in ("LIBGL_ALWAYS_SOFTWARE", "GALLIUM_DRIVER", "MESA_LOADER_DRIVER_OVERRIDE",
+                     "DRI_PRIME", "EGL_DEVICE_ID", "__GLX_VENDOR_LIBRARY_NAME",
+                     "__EGL_VENDOR_LIBRARY_FILENAMES", "__EGL_VENDOR_LIBRARY_DIRS", "GBM_BACKEND"):
+            env.pop(name, None)
+        env.update(REDIWM_RENDER_DRM_DEVICE=render_node, EGL_PLATFORM="surfaceless")
+    if software_gles:
+        # GLVND can select the proprietary NVIDIA EGL vendor *before*
+        # Mesa's software-rendering environment variables have any effect.
+        # Pin the installed Mesa manifest, not an inherited GPU vendor.
+        candidates = (Path("/usr/share/glvnd/egl_vendor.d/50_mesa.json"),
+                      Path("/etc/glvnd/egl_vendor.d/50_mesa.json"))
+        mesa = next((p for p in candidates if p.is_file() and
+                     Path(json.loads(p.read_text())["ICD"]["library_path"]).name.startswith("libEGL_mesa.so")), None)
+        if mesa is None:
+            raise ValueError("Software GLES qualification requires the installed Mesa EGL vendor manifest")
+        env.update(LIBGL_ALWAYS_SOFTWARE="1", GALLIUM_DRIVER="llvmpipe",
+                   EGL_PLATFORM="surfaceless")
+        # Never inherit an explicit driver or GPU selector from the login.
+        for name in ("MESA_LOADER_DRIVER_OVERRIDE", "DRI_PRIME", "EGL_DEVICE_ID",
+                     "__GLX_VENDOR_LIBRARY_NAME", "__EGL_VENDOR_LIBRARY_FILENAMES",
+                     "__EGL_VENDOR_LIBRARY_DIRS", "GBM_BACKEND"):
+            env.pop(name, None)
+        env["__EGL_VENDOR_LIBRARY_FILENAMES"] = str(mesa)
     # The fixture must be selected explicitly and may never acquire real DRM.
     stack = ExitStack()
     try:

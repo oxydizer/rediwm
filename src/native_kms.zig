@@ -717,6 +717,15 @@ fn causalTransaction(server: [*c]Server, ready_ns: u64) callconv(.c) void {
     kms.causal_latest_transaction_ns = ready_ns;
 }
 
+fn canvasComposedOnly(server: [*c]Server) callconv(.c) bool {
+    const kms = backend(server);
+    // Do not infer direct scanout from a driver's advertised import
+    // formats. A controller may lack the required DRM target/modifiers.
+    // Conversely, even a currently disabled GPU controller is unqualified.
+    return kms.session != null and kms.fd >= 0 and !kms.away and kms.count == 1 and
+        kms.outputs[0].gpu == null and kms.outputs[0].hdr == null;
+}
+
 fn renderDirect(server: [*c]Server) callconv(.c) bool {
     const kms = backend(server);
     var direct = kms.count != 0 and kms.fd >= 0;
@@ -1010,6 +1019,7 @@ export fn run_kms(fd: c_int, path: ?[*:0]const u8, socket: [*c]const u8, host: *
         .paint_cursor = paintCursor,
         .outputs = listOutputs,
         .apply_outputs = if (path != null) applyOutputs else null,
+        .canvas_composed_only = canvasComposedOnly,
     };
     const result = c.run_server(socket, &native);
     if (kms.fd >= 0) _ = c.close(kms.fd);
