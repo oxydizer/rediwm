@@ -19,9 +19,65 @@ pub const Member = struct {
     /// Where a new member goes: this placed leaf is split. Without one, or when
     /// it has no tile, the member splits the leaf admitted before it.
     anchor: ?Key = null,
+
+    pub const Frame = struct {
+        control_min_width: i32,
+        horizontal: i32,
+        vertical: i32,
+    };
+
+    /// Convert client constraints to outer tile limits exactly once. A host
+    /// with no frame information keeps its supplied upper bounds verbatim.
+    pub fn fromClient(client: Member, frame: ?Frame) Member {
+        var tile = client;
+        tile.min_width = @max(1, client.min_width);
+        tile.min_height = @max(1, client.min_height);
+        const edges = frame orelse return tile;
+        if (edges.control_min_width > tile.min_width and
+            (client.max_width == 0 or edges.control_min_width <= client.max_width))
+            tile.min_width = edges.control_min_width;
+        tile.min_width +|= edges.horizontal;
+        tile.min_height +|= edges.vertical;
+        tile.max_width = if (client.max_width > 0) client.max_width +| edges.horizontal else 0;
+        tile.max_height = if (client.max_height > 0) client.max_height +| edges.vertical else 0;
+        return tile;
+    }
+
+    /// Windows sharing one leaf retain its original key and insertion anchor.
+    /// Zero maxima impose no bound. A later cover supersedes an earlier one.
+    pub fn merge(existing: *Member, member: Member) void {
+        existing.active = existing.active or member.active;
+        if (member.cover != .none) existing.cover = member.cover;
+        existing.order = @min(existing.order, member.order);
+        existing.min_width = @max(existing.min_width, member.min_width);
+        existing.min_height = @max(existing.min_height, member.min_height);
+        existing.max_width = boundedMin(existing.max_width, member.max_width);
+        existing.max_height = boundedMin(existing.max_height, member.max_height);
+    }
+
+    fn boundedMin(first: i32, second: i32) i32 {
+        return if (first == 0) second else if (second == 0) first else @min(first, second);
+    }
 };
 pub const Axis = enum { horizontal, vertical };
-pub const Direction = enum { left, right, up, down };
+pub const Direction = enum {
+    left,
+    right,
+    up,
+    down,
+
+    pub fn axis(self: Direction) Axis {
+        return if (self == .left or self == .right) .horizontal else .vertical;
+    }
+
+    pub fn backward(self: Direction) bool {
+        return self == .left or self == .up;
+    }
+
+    pub fn stepPixels(self: Direction) i32 {
+        return if (self.backward()) -32 else 32;
+    }
+};
 pub const Placement = struct { anchor: Key, axis: Axis, ratio: f64 = 0.5, before: bool = false };
 pub const Split = struct { axis: Axis, ratio: f64, span: i32 };
 const Size = struct { width: i32 = 0, height: i32 = 0 };
@@ -227,6 +283,14 @@ pub const Tree = struct {
         return null;
     }
 
+    /// Resolve pixel motion from the supplied split snapshot. Drag callers
+    /// keep the press-time ratio while keyboard steps use the current one.
+    pub fn moveDivider(tree: *Tree, key: Key, split: Split, pixels: f64) bool {
+        if (split.span <= 0) return false;
+        tree.setRatio(key, split.axis, split.ratio + pixels / @as(f64, @floatFromInt(split.span)));
+        return true;
+    }
+
     pub fn setRatio(tree: *Tree, key: Key, axis: Axis, ratio: f64) void {
         if (!std.math.isFinite(ratio)) return;
         const node = (tree.root orelse return).splitFor(key, axis) orelse return;
@@ -298,6 +362,27 @@ pub const Tree = struct {
         allocator.destroy(node);
         return first_removed orelse second_removed;
     }
+    pub const Edit = union(enum) { rotate, swap: Direction, resize: Direction };
+
+    /// Mutate the split tree only. Hosts own eligibility, undo and reflow.
+    pub fn edit(tree: *Tree, key: Key, action: Edit) bool {
+        switch (action) {
+            .rotate => {
+                if (tree.splitFor(key, null) == null) return false;
+                tree.rotate(key);
+            },
+            .swap => |direction| {
+                const other = tree.neighbor(key, direction) orelse return false;
+                tree.swap(key, other);
+            },
+            .resize => |direction| {
+                const split = tree.splitFor(key, direction.axis()) orelse return false;
+                return tree.moveDivider(key, split, @floatFromInt(direction.stepPixels()));
+            },
+        }
+        return true;
+    }
+
     pub fn swap(tree: *Tree, first_key: Key, second_key: Key) void {
         const root = tree.root orelse return;
         const one = root.find(first_key) orelse return;
@@ -576,4 +661,72 @@ test "snapshot allocation failures leave a live layout intact" {
         }
     };
     try testing.checkAllAllocationFailures(testing.allocator, Case.run, .{});
+}
+
+test "client constraints, shared leaves and frame limits drive split geometry" {
+    const frame: Member.Frame = .{ .horizontal = 8, .vertical = 24, .control_min_width = 160 };
+    const client: Member = .{ .key = .{ .id = 1 }, .min_width = 0, .min_height = -1, .max_width = 140, .order = 9, .active = false };
+    const bare = Member.fromClient(client, null);
+    try testing.expectEqual(@as(i32, 1), bare.min_width);
+    try testing.expectEqual(@as(i32, 1), bare.min_height);
+    try testing.expectEqual(@as(i32, 140), bare.max_width);
+    var group = Member.fromClient(client, frame);
+    try testing.expectEqual(@as(i32, 9), group.min_width);
+    try testing.expectEqual(@as(i32, 148), group.max_width);
+    try testing.expectEqual(@as(i32, 0), group.max_height);
+    group.merge(Member.fromClient(.{ .key = client.key, .order = 3, .min_width = 100, .max_height = 240 }, null));
+    try testing.expect(group.active and group.order == 3);
+    try testing.expectEqual(@as(i32, 100), group.min_width);
+    var tree: Tree = .{};
+    defer tree.deinit(testing.allocator);
+    const peer = Member.fromClient(.{ .key = .{ .id = 2 } }, frame);
+    try testing.expectEqual(@as(i32, 168), peer.min_width);
+    try testing.expectEqual(@as(i32, 25), peer.min_height);
+    const members = [_]Member{ group, peer };
+    try tree.sync(testing.allocator, &members, screen, 8);
+    const rect = tree.rectangle(group.key).?;
+    try testing.expectEqual(@as(i32, 148), rect.width);
+    try testing.expectEqual(@as(i32, 240), rect.height);
+    const limit = std.math.maxInt(i32);
+    const huge = Member.fromClient(.{ .key = client.key, .min_width = limit, .max_height = limit }, frame);
+    try testing.expectEqual(limit, huge.min_width);
+    try testing.expectEqual(limit, huge.max_height);
+}
+
+test "split edits reject absent targets and change only the requested divider" {
+    var tree: Tree = .{};
+    defer tree.deinit(testing.allocator);
+    const left: Key = .{ .id = 1 };
+    const right: Key = .{ .id = 2 };
+    const members = [_]Member{ .{ .key = left }, .{ .key = right } };
+    try tree.sync(testing.allocator, members[0..1], screen, 8);
+    try testing.expect(!tree.edit(left, .rotate));
+    try tree.sync(testing.allocator, &members, screen, 8);
+    const start = tree.rectangle(left).?;
+    try testing.expect(!tree.edit(left, .{ .swap = .left }));
+    try testing.expect(!tree.edit(left, .{ .resize = .up }));
+    try testing.expect(tree.edit(left, .{ .resize = .right }));
+    tree.arrange(&members, screen, 8);
+    try testing.expectEqual(start.width + 32, tree.rectangle(left).?.width);
+    try testing.expect(tree.edit(left, .{ .swap = .right }));
+    tree.arrange(&members, screen, 8);
+    try testing.expect(tree.rectangle(left).?.x > tree.rectangle(right).?.x);
+    try testing.expect(tree.edit(left, .rotate));
+    tree.arrange(&members, screen, 8);
+    try testing.expect(tree.rectangle(left).?.y > tree.rectangle(right).?.y);
+}
+
+test "divider drags use the original split even after intermediate arrangements" {
+    var tree: Tree = .{};
+    defer tree.deinit(testing.allocator);
+    const members = [_]Member{ .{ .key = .{ .id = 1 } }, .{ .key = .{ .id = 2 } } };
+    const key = members[0].key;
+    try tree.sync(testing.allocator, &members, screen, 8);
+    const split = tree.splitFor(key, .horizontal).?;
+    const start = tree.rectangle(key).?.width;
+    for ([_]i32{ 16, 32, -32, 0 }) |pixels| {
+        try testing.expect(tree.moveDivider(key, split, @floatFromInt(pixels)));
+        tree.arrange(&members, screen, 8);
+        try testing.expectEqual(start + pixels, tree.rectangle(key).?.width);
+    }
 }

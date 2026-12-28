@@ -169,8 +169,8 @@ pub fn motion(input: *Input) void {
     if (session.kind == .resize and session.strip != null) return resizeStrip(input, session, top, dx, dy);
     if (session.kind == .resize) {
         const tree = &input.server.world.workspaces.tiler.trees[session.workspace - 1];
-        if (session.horizontal) |split| tree.setRatio(tiling.key(top), .horizontal, split.ratio + dx / @as(f64, @floatFromInt(split.span)));
-        if (session.vertical) |split| tree.setRatio(tiling.key(top), .vertical, split.ratio + dy / @as(f64, @floatFromInt(split.span)));
+        if (session.horizontal) |split| _ = tree.moveDivider(tiling.key(top), split, dx);
+        if (session.vertical) |split| _ = tree.moveDivider(tiling.key(top), split, dy);
         input.server.world.workspaces.tiler.schedule(input.server);
         return;
     }

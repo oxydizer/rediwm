@@ -20,30 +20,7 @@ pub const State = struct {
     cover: layout.Cover,
 };
 
-/// What decides whether a window floats, strongest first: this window's own
-/// choice beats rules for its app, a hand-written rule beats the choice
-/// saved for the app, and that beats the `floating_apps` patterns.
-pub const Floating = struct {
-    /// The welcome chooser stays usable while switching into tiling mode.
-    welcome: bool = false,
-    /// Super+Ctrl+V or the window menu, for this window only.
-    override: ?bool = null,
-    /// Dialogs and size-constrained windows (`auto_float`).
-    dialog: bool = false,
-    /// `[[window_rules]]`.
-    rule: ?bool = null,
-    /// "Always float/tile this app" (`app_float.zig`).
-    saved: ?bool = null,
-
-    pub fn decide(self: Floating, glob: anytype) bool {
-        if (self.welcome) return true;
-        if (self.override) |value| return value;
-        if (self.dialog) return true;
-        if (self.rule) |value| return value;
-        if (self.saved) |value| return value;
-        return glob.matches();
-    }
-};
+pub const Floating = @import("desktop_model/floating.zig");
 
 pub fn isFloating(top: *const Top) bool {
     const facts: Floating = .{
@@ -52,16 +29,17 @@ pub fn isFloating(top: *const Top) bool {
         .dialog = top.auto_float,
         .rule = top.live_rules.floating,
     };
-    if (facts.welcome or facts.override != null or facts.dialog or facts.rule != null) return facts.decide(GlobMatch{ .top = top });
-    var with_saved = facts;
-    with_saved.saved = savedChoice(top);
-    return with_saved.decide(GlobMatch{ .top = top });
+    return facts.decide(AppPolicy{ .top = top });
 }
 
-const GlobMatch = struct {
+const AppPolicy = struct {
     top: *const Top,
 
-    fn matches(self: GlobMatch) bool {
+    pub fn saved(self: AppPolicy) ?bool {
+        return savedChoice(self.top);
+    }
+
+    pub fn matches(self: AppPolicy) bool {
         for (self.top.server.config.compositor.floating_apps) |pattern| {
             if (@import("config").window_rules.matchGlob(pattern, self.top.appId())) return true;
         }
@@ -142,32 +120,21 @@ fn state(top: *Top) State {
 
 fn layoutMember(top: *Top, tile_state: State, active: bool, cover: layout.Cover) layout.Member {
     const limits = tile_state.constraints;
-    const min_width = if (limits.control_min_width > limits.min_width and
-        (limits.max_width == 0 or limits.control_min_width <= limits.max_width))
-        limits.control_min_width
-    else
-        limits.min_width;
-    return .{
+    return layout.Member.fromClient(.{
         .key = key(top),
         .order = top.workspace_order,
         .active = active,
         .cover = cover,
-        .min_width = @max(1, min_width) +| tile_state.horizontal,
-        .min_height = @max(1, limits.min_height) +| tile_state.vertical,
-        .max_width = if (limits.max_width > 0) limits.max_width +| tile_state.horizontal else 0,
-        .max_height = if (limits.max_height > 0) limits.max_height +| tile_state.vertical else 0,
+        .min_width = limits.min_width,
+        .min_height = limits.min_height,
+        .max_width = limits.max_width,
+        .max_height = limits.max_height,
         .anchor = anchorOf(top),
-    };
-}
-
-fn mergeMember(existing: *layout.Member, member: layout.Member) void {
-    existing.active = existing.active or member.active;
-    if (member.cover != .none) existing.cover = member.cover;
-    existing.order = @min(existing.order, member.order);
-    existing.min_width = @max(existing.min_width, member.min_width);
-    existing.min_height = @max(existing.min_height, member.min_height);
-    existing.max_width = boundedMin(existing.max_width, member.max_width);
-    existing.max_height = boundedMin(existing.max_height, member.max_height);
+    }, .{
+        .control_min_width = limits.control_min_width,
+        .horizontal = tile_state.horizontal,
+        .vertical = tile_state.vertical,
+    });
 }
 
 fn floatsBySize(top: *const Top, constraints: @import("resize.zig").SizeConstraints) bool {
@@ -285,7 +252,7 @@ pub const Manager = struct {
                 const existing = for (members.items) |*candidate| {
                     if (std.meta.eql(candidate.key, member.key)) break candidate;
                 } else null;
-                if (existing) |shared| mergeMember(shared, member) else if (!tile_state.excluded) try members.append(gpa, member);
+                if (existing) |shared| shared.merge(member) else if (!tile_state.excluded) try members.append(gpa, member);
             }
             for (members.items) |*member| {
                 // Conflicting size limits have no valid tile. Keep the window
@@ -352,8 +319,19 @@ fn anchorOf(top: *Top) ?layout.Key {
     return key(other);
 }
 
-fn boundedMin(first: i32, second: i32) i32 {
-    return if (first == 0) second else if (second == 0) first else @min(first, second);
+pub fn editFor(action: @import("config").keybinds.TilingAction) ?layout.Tree.Edit {
+    return switch (action) {
+        .toggle_split => .rotate,
+        .swap_left => .{ .swap = .left },
+        .swap_right => .{ .swap = .right },
+        .swap_up => .{ .swap = .up },
+        .swap_down => .{ .swap = .down },
+        .resize_split_left => .{ .resize = .left },
+        .resize_split_right => .{ .resize = .right },
+        .resize_split_up => .{ .resize = .up },
+        .resize_split_down => .{ .resize = .down },
+        .consume_left, .consume_right, .cycle_column_width, .toggle_floating, .toggle_workspace_tiling, .always_float_app, .always_tile_app, .forget_app_floating => null,
+    };
 }
 
 pub fn execute(server: *Server, target: ?*Top, action: @import("config").keybinds.TilingAction) void {
@@ -397,31 +375,8 @@ pub fn execute(server: *Server, target: ?*Top, action: @import("config").keybind
             manager.schedule(server);
             return;
         }
-        switch (action) {
-            .toggle_split => {
-                if (tree.splitFor(key(top), null) == null) return;
-                tree.rotate(key(top));
-            },
-            .swap_left, .swap_right, .swap_up, .swap_down => {
-                const direction: layout.Direction = switch (action) {
-                    .swap_left => .left,
-                    .swap_right => .right,
-                    .swap_up => .up,
-                    else => .down,
-                };
-                const other = tree.neighbor(key(top), direction) orelse return;
-                tree.swap(key(top), other);
-            },
-            .resize_split_left, .resize_split_right, .resize_split_up, .resize_split_down => {
-                const horizontal = action == .resize_split_left or action == .resize_split_right;
-                const split = tree.splitFor(key(top), if (horizontal) .horizontal else .vertical) orelse return;
-                const delta: f64 = if (action == .resize_split_left or action == .resize_split_up) -32 else 32;
-                tree.setRatio(key(top), split.axis, split.ratio + delta / @as(f64, @floatFromInt(split.span)));
-            },
-            // Strip actions; a split workspace has no columns.
-            .consume_left, .consume_right, .cycle_column_width => return,
-            else => unreachable,
-        }
+        const edit = editFor(action) orelse return;
+        if (!tree.edit(key(top), edit)) return;
     }
     manager.schedule(server);
 }
@@ -699,30 +654,4 @@ pub fn commitDrop(top: *Top, drop: Drop, prepared: *PreparedDrop) void {
     }
     if (drop.workspace != top.workspace_id) server.world.workspaces.moveTo(top, drop.workspace);
     server.world.workspaces.tiler.schedule(server);
-}
-
-test "floating precedence: window, dialog, rule, saved choice, patterns" {
-    const Glob = struct {
-        value: bool,
-        fn matches(self: @This()) bool {
-            return self.value;
-        }
-    };
-    const glob: Glob = .{ .value = true };
-    const no_glob: Glob = .{ .value = false };
-    // The window's own choice wins over everything below it.
-    try std.testing.expect(!(Floating{ .override = false, .dialog = true, .rule = true, .saved = true }).decide(glob));
-    try std.testing.expect((Floating{ .override = true, .rule = false, .saved = false }).decide(no_glob));
-    // Dialogs float whatever the rules or the saved choice say.
-    try std.testing.expect((Floating{ .dialog = true, .rule = false, .saved = false }).decide(no_glob));
-    // A rule beats the saved choice.
-    try std.testing.expect(!(Floating{ .rule = false, .saved = true }).decide(glob));
-    try std.testing.expect((Floating{ .rule = true, .saved = false }).decide(no_glob));
-    // A saved choice beats the patterns, both ways.
-    try std.testing.expect((Floating{ .saved = true }).decide(no_glob));
-    try std.testing.expect(!(Floating{ .saved = false }).decide(glob));
-    // Nothing else: the patterns decide.
-    try std.testing.expect((Floating{}).decide(glob));
-    try std.testing.expect(!(Floating{}).decide(no_glob));
-    try std.testing.expect((Floating{ .welcome = true, .override = false }).decide(no_glob));
 }

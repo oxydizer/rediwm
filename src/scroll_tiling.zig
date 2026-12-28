@@ -492,25 +492,14 @@ pub fn snapDrop(strip: *const scroll.Strip, moving_key: scroll.Key, tile: @impor
     };
 }
 
-pub const Arrow = enum { left, right, up, down };
+pub const Arrow = @import("auto_layout.zig").Direction;
 
 /// An arrow as a strip step. On a vertical strip Up/Down move along it and
 /// Left/Right within a row, so each arrow still points where focus goes.
 pub fn stepFor(dir: scroll.Direction, arrow: Arrow) scroll.Step {
-    return switch (dir) {
-        .horizontal => switch (arrow) {
-            .left => .previous_column,
-            .right => .next_column,
-            .up => .previous_member,
-            .down => .next_member,
-        },
-        .vertical => switch (arrow) {
-            .up => .previous_column,
-            .down => .next_column,
-            .left => .previous_member,
-            .right => .next_member,
-        },
-    };
+    if (along(dir, arrow.axis() == .horizontal))
+        return if (arrow.backward()) .previous_column else .next_column;
+    return if (arrow.backward()) .previous_member else .next_member;
 }
 
 /// Navigate the strip on the focused window's workspace. With no window
@@ -578,28 +567,29 @@ pub fn windowFor(server: *Server, id: u8, key: scroll.Key) ?*Top {
 pub fn execute(server: *Server, top: *Top, action: keybinds.TilingAction) !bool {
     const strip = &server.world.workspaces.tiler.strips[top.workspace_id - 1];
     const key = tiling.key(top);
-    switch (action) {
-        .swap_left, .swap_right, .swap_up, .swap_down => {
-            const side: scroll.Side = if (action == .swap_left or action == .swap_up) .before else .after;
-            if (along(strip.direction, action == .swap_left or action == .swap_right))
+    if (tiling.editFor(action)) |edit| switch (edit) {
+        .swap => |arrow| {
+            const side: scroll.Side = if (arrow.backward()) .before else .after;
+            if (along(strip.direction, arrow.axis() == .horizontal))
                 _ = strip.moveColumn(key, side)
             else
                 _ = strip.moveInColumn(key, side);
         },
-        .resize_split_left, .resize_split_right, .resize_split_up, .resize_split_down => {
-            const pixels: i32 = if (action == .resize_split_left or action == .resize_split_up) -32 else 32;
-            if (along(strip.direction, action == .resize_split_left or action == .resize_split_right))
-                strip.stepWidth(key, pixels)
+        .resize => |arrow| {
+            if (along(strip.direction, arrow.axis() == .horizontal))
+                strip.stepWidth(key, arrow.stepPixels())
             else
-                strip.stepWeight(key, pixels);
+                strip.stepWeight(key, arrow.stepPixels());
         },
+        .rotate => return false,
+    } else switch (action) {
         .consume_left => _ = try strip.consume(gpa, key, .before),
         .consume_right => _ = try strip.consume(gpa, key, .after),
         .cycle_column_width => {
             var buffer: [@import("config").loader.max_column_widths]f64 = undefined;
             strip.cycleWidth(key, presets(server, &buffer));
         },
-        .toggle_split, .toggle_floating, .toggle_workspace_tiling, .always_float_app, .always_tile_app, .forget_app_floating => return false,
+        else => return false,
     }
     return true;
 }
