@@ -12,6 +12,106 @@ pub const Sector = struct {
     arc: SectorSpec,
 };
 
+pub const page_size = 8;
+
+pub fn slotCount(total: usize, page: usize) usize {
+    return @min(page_size, total -| (page *| page_size));
+}
+
+pub fn slotAngle(group: usize, slots: usize) f64 {
+    return @as(f64, @floatFromInt(group % page_size)) * (2 * std.math.pi) / @as(f64, @floatFromInt(slots));
+}
+
+pub fn stackDepth(member: usize, count: usize, front: usize) usize {
+    return (member + count - front) % count;
+}
+
+/// The hub appears first and is the last thing to fade on close.
+pub fn hubFade(appear: f64) f32 {
+    return @floatCast(std.math.clamp(appear / 0.3, 0, 1));
+}
+
+pub const inSector = contains;
+
+pub const CardPlacement = struct {
+    sector: Sector,
+    depth: f64,
+    progress: f64,
+};
+
+/// One sampled circular presentation. Both the scene writer and hit test use
+/// the same state and sector geometry. A future backend may retain this value
+/// with its published scene revision instead of sampling a different clock.
+pub const Frame = struct {
+    size: i32,
+    page: usize,
+    slots: usize,
+    arc: f64,
+    selected_group: usize,
+    rotation: f64,
+    expand: f64,
+    growth: f64,
+
+    pub fn init(size: i32, group_count: usize, page: usize, selected_group: usize, rotation: f64, expand: f64, appear: f64) Frame {
+        const slots = slotCount(group_count, page);
+        return .{
+            .size = size,
+            .page = page,
+            .slots = slots,
+            .arc = span(slots),
+            .selected_group = selected_group,
+            .rotation = rotation,
+            .expand = expand,
+            .growth = cardGrowth(appear),
+        };
+    }
+
+    /// Hidden groups and the fourth or later card in a stack are absent
+    /// from both paint and input even if their old tree still exists.
+    pub fn place(self: Frame, group: usize, depth: f64) ?CardPlacement {
+        if (self.slots == 0 or group / page_size != self.page or group % page_size >= self.slots or !(depth < 3)) return null;
+        const angle = slotAngle(group, self.slots) - self.rotation;
+        const progress = if (group == self.selected_group) self.expand else 0;
+        return .{
+            .sector = makeSector(self.size, angle, self.arc, depth, progress, self.growth),
+            .depth = depth,
+            .progress = progress,
+        };
+    }
+};
+
+/// The hub appears first, before the card grows out of it. Preserve Classic's
+/// existing opening/closing curve and sampling cadence.
+pub fn cardGrowth(appear: f64) f64 {
+    return std.math.clamp((appear - 0.15) / 0.85, 0, 1);
+}
+
+/// The exact analytic sector written to the projection clip also owns the
+/// selection boundary. Keep Classic's angular tolerance at the radial edges.
+pub fn contains(sector: Sector, lx: f64, ly: f64) bool {
+    const dx = lx - @as(f64, @floatFromInt(sector.x)) - sector.arc.center[0];
+    const dy = ly - @as(f64, @floatFromInt(sector.y)) - sector.arc.center[1];
+    const radius = @sqrt(dx * dx + dy * dy);
+    if (radius < sector.arc.radii[0] or radius > sector.arc.radii[1] or radius == 0) return false;
+    const dot = (dx / radius) * sector.arc.axis[0] + (dy / radius) * sector.arc.axis[1];
+    return dot >= sector.arc.half_angle[0] - 1e-9;
+}
+
+/// Stable input identity for overlapping sectors: frontmost depth wins;
+/// coincident depth keeps the original MRU order, exactly as Classic.
+pub const Hit = struct {
+    index: ?usize = null,
+    depth: f64 = std.math.inf(f64),
+
+    pub fn consider(self: *Hit, frame: Frame, group: usize, depth: f64, index: usize, lx: f64, ly: f64) void {
+        if (depth >= self.depth) return;
+        const card = frame.place(group, depth) orelse return;
+        if (!contains(card.sector, lx, ly)) return;
+        self.index = index;
+        self.depth = depth;
+    }
+};
+
 pub fn diameter(width: i32, height: i32) i32 {
     return @min(720, width - 32, height - 32);
 }
@@ -88,43 +188,6 @@ pub fn previewHeight(sector: Sector, aspect: f64) f64 {
 
 test {
     _ = @import("layout_tests.zig");
-}
-
-pub const page_size = 8;
-
-pub fn slotCount(total: usize, page: usize) usize {
-    return @min(page_size, total - page * page_size);
-}
-
-pub fn slotAngle(group: usize, slots: usize) f64 {
-    return @as(f64, @floatFromInt(group % page_size)) * (2 * std.math.pi) / @as(f64, @floatFromInt(slots));
-}
-
-pub fn stackDepth(member: usize, count: usize, front: usize) usize {
-    return (member + count - front) % count;
-}
-
-/// 0 while the hub is still fading in (or has already faded past, on close)
-/// and windows have not started growing; 1 once they should be fully grown.
-/// The 0.15 head start is the "hub appears first" beat the cards wait out.
-pub fn cardGrowth(appear: f64) f64 {
-    return std.math.clamp((appear - 0.15) / 0.85, 0, 1);
-}
-
-/// The hub, its icon, the badge and the backdrop disc fade in over the first
-/// third of `appear` and are the last things to fade out on close, so cards
-/// visibly grow out of the hub both ways.
-pub fn hubFade(appear: f64) f32 {
-    return @floatCast(std.math.clamp(appear / 0.3, 0, 1));
-}
-
-pub fn inSector(sector: Sector, lx: f64, ly: f64) bool {
-    const dx = lx - @as(f64, @floatFromInt(sector.x)) - sector.arc.center[0];
-    const dy = ly - @as(f64, @floatFromInt(sector.y)) - sector.arc.center[1];
-    const radius = @sqrt(dx * dx + dy * dy);
-    if (radius < sector.arc.radii[0] or radius > sector.arc.radii[1] or radius == 0) return false;
-    const dot = (dx / radius) * sector.arc.axis[0] + (dy / radius) * sector.arc.axis[1];
-    return dot >= sector.arc.half_angle[0] - 1e-9;
 }
 
 test "Classic circle paging, stack order, opening stages and sector hit" {
