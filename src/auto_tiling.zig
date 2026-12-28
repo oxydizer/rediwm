@@ -120,32 +120,21 @@ fn state(top: *Top) State {
 
 fn layoutMember(top: *Top, tile_state: State, active: bool, cover: layout.Cover) layout.Member {
     const limits = tile_state.constraints;
-    const min_width = if (limits.control_min_width > limits.min_width and
-        (limits.max_width == 0 or limits.control_min_width <= limits.max_width))
-        limits.control_min_width
-    else
-        limits.min_width;
-    return .{
+    return layout.Member.fromClient(.{
         .key = key(top),
         .order = top.workspace_order,
         .active = active,
         .cover = cover,
-        .min_width = @max(1, min_width) +| tile_state.horizontal,
-        .min_height = @max(1, limits.min_height) +| tile_state.vertical,
-        .max_width = if (limits.max_width > 0) limits.max_width +| tile_state.horizontal else 0,
-        .max_height = if (limits.max_height > 0) limits.max_height +| tile_state.vertical else 0,
+        .min_width = limits.min_width,
+        .min_height = limits.min_height,
+        .max_width = limits.max_width,
+        .max_height = limits.max_height,
         .anchor = anchorOf(top),
-    };
-}
-
-fn mergeMember(existing: *layout.Member, member: layout.Member) void {
-    existing.active = existing.active or member.active;
-    if (member.cover != .none) existing.cover = member.cover;
-    existing.order = @min(existing.order, member.order);
-    existing.min_width = @max(existing.min_width, member.min_width);
-    existing.min_height = @max(existing.min_height, member.min_height);
-    existing.max_width = boundedMin(existing.max_width, member.max_width);
-    existing.max_height = boundedMin(existing.max_height, member.max_height);
+    }, .{
+        .control_min_width = limits.control_min_width,
+        .horizontal = tile_state.horizontal,
+        .vertical = tile_state.vertical,
+    });
 }
 
 fn floatsBySize(top: *const Top, constraints: @import("resize.zig").SizeConstraints) bool {
@@ -263,7 +252,7 @@ pub const Manager = struct {
                 const existing = for (members.items) |*candidate| {
                     if (std.meta.eql(candidate.key, member.key)) break candidate;
                 } else null;
-                if (existing) |shared| mergeMember(shared, member) else if (!tile_state.excluded) try members.append(gpa, member);
+                if (existing) |shared| shared.merge(member) else if (!tile_state.excluded) try members.append(gpa, member);
             }
             for (members.items) |*member| {
                 // Conflicting size limits have no valid tile. Keep the window
@@ -328,10 +317,6 @@ fn anchorOf(top: *Top) ?layout.Key {
     const other = top.server.findToplevelById(top.auto_anchor orelse return null) orelse return null;
     if (other == top or other.workspace_id != top.workspace_id) return null;
     return key(other);
-}
-
-fn boundedMin(first: i32, second: i32) i32 {
-    return if (first == 0) second else if (second == 0) first else @min(first, second);
 }
 
 pub fn execute(server: *Server, target: ?*Top, action: @import("config").keybinds.TilingAction) void {

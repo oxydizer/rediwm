@@ -19,6 +19,45 @@ pub const Member = struct {
     /// Where a new member goes: this placed leaf is split. Without one, or when
     /// it has no tile, the member splits the leaf admitted before it.
     anchor: ?Key = null,
+
+    pub const Frame = struct {
+        control_min_width: i32,
+        horizontal: i32,
+        vertical: i32,
+    };
+
+    /// Convert client constraints to outer tile limits exactly once. A host
+    /// with no frame information keeps its supplied upper bounds verbatim.
+    pub fn fromClient(client: Member, frame: ?Frame) Member {
+        var tile = client;
+        tile.min_width = @max(1, client.min_width);
+        tile.min_height = @max(1, client.min_height);
+        const edges = frame orelse return tile;
+        if (edges.control_min_width > tile.min_width and
+            (client.max_width == 0 or edges.control_min_width <= client.max_width))
+            tile.min_width = edges.control_min_width;
+        tile.min_width +|= edges.horizontal;
+        tile.min_height +|= edges.vertical;
+        tile.max_width = if (client.max_width > 0) client.max_width +| edges.horizontal else 0;
+        tile.max_height = if (client.max_height > 0) client.max_height +| edges.vertical else 0;
+        return tile;
+    }
+
+    /// Windows sharing one leaf retain its original key and insertion anchor.
+    /// Zero maxima impose no bound. A later cover supersedes an earlier one.
+    pub fn merge(existing: *Member, member: Member) void {
+        existing.active = existing.active or member.active;
+        if (member.cover != .none) existing.cover = member.cover;
+        existing.order = @min(existing.order, member.order);
+        existing.min_width = @max(existing.min_width, member.min_width);
+        existing.min_height = @max(existing.min_height, member.min_height);
+        existing.max_width = boundedMin(existing.max_width, member.max_width);
+        existing.max_height = boundedMin(existing.max_height, member.max_height);
+    }
+
+    fn boundedMin(first: i32, second: i32) i32 {
+        return if (first == 0) second else if (second == 0) first else @min(first, second);
+    }
 };
 pub const Axis = enum { horizontal, vertical };
 pub const Direction = enum { left, right, up, down };
@@ -576,4 +615,34 @@ test "snapshot allocation failures leave a live layout intact" {
         }
     };
     try testing.checkAllAllocationFailures(testing.allocator, Case.run, .{});
+}
+
+test "client constraints, shared leaves and frame limits drive split geometry" {
+    const frame: Member.Frame = .{ .horizontal = 8, .vertical = 24, .control_min_width = 160 };
+    const client: Member = .{ .key = .{ .id = 1 }, .min_width = 0, .min_height = -1, .max_width = 140, .order = 9, .active = false };
+    const bare = Member.fromClient(client, null);
+    try testing.expectEqual(@as(i32, 1), bare.min_width);
+    try testing.expectEqual(@as(i32, 1), bare.min_height);
+    try testing.expectEqual(@as(i32, 140), bare.max_width);
+    var group = Member.fromClient(client, frame);
+    try testing.expectEqual(@as(i32, 9), group.min_width);
+    try testing.expectEqual(@as(i32, 148), group.max_width);
+    try testing.expectEqual(@as(i32, 0), group.max_height);
+    group.merge(Member.fromClient(.{ .key = client.key, .order = 3, .min_width = 100, .max_height = 240 }, null));
+    try testing.expect(group.active and group.order == 3);
+    try testing.expectEqual(@as(i32, 100), group.min_width);
+    var tree: Tree = .{};
+    defer tree.deinit(testing.allocator);
+    const peer = Member.fromClient(.{ .key = .{ .id = 2 } }, frame);
+    try testing.expectEqual(@as(i32, 168), peer.min_width);
+    try testing.expectEqual(@as(i32, 25), peer.min_height);
+    const members = [_]Member{ group, peer };
+    try tree.sync(testing.allocator, &members, screen, 8);
+    const rect = tree.rectangle(group.key).?;
+    try testing.expectEqual(@as(i32, 148), rect.width);
+    try testing.expectEqual(@as(i32, 240), rect.height);
+    const limit = std.math.maxInt(i32);
+    const huge = Member.fromClient(.{ .key = client.key, .min_width = limit, .max_height = limit }, frame);
+    try testing.expectEqual(limit, huge.min_width);
+    try testing.expectEqual(limit, huge.max_height);
 }
