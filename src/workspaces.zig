@@ -564,15 +564,9 @@ pub fn cycle(self: *Self, server: *Server, forward: bool) void {
     self.switchTo(server, id);
 }
 
-fn root(top: *Top) *Top {
-    var result = top;
-    for (0..32) |_| {
-        result = result.parentWindow() orelse return result;
-    }
-    return result;
-}
+const transfer_policy = @import("desktop_model/workspace_transfer.zig");
 
-const TransferView = enum { select, keep, keep_and_maximize };
+const TransferView = transfer_policy.View;
 
 pub fn moveTo(self: *Self, top: *Top, id: u8) void {
     self.transfer(top, id, true, .select);
@@ -590,7 +584,7 @@ pub fn placed(self: *Self, top: *Top, output: *Output) void {
 fn transfer(self: *Self, top: *Top, id: u8, translate: bool, view: TransferView) void {
     const server = top.server;
     if (!self.active or id == 0 or id > slot_count or server.locker != null or server.polkit_dialog != null) return;
-    const leader = root(top);
+    const leader = transfer_policy.root(top);
     if (leader.workspace_id == id) return;
     var transaction = @import("layout_undo.zig").Transaction.begin(server, &.{ leader.workspace_id, id });
     defer transaction.finish();
@@ -600,17 +594,18 @@ fn transfer(self: *Self, top: *Top, id: u8, translate: bool, view: TransferView)
     if (slot.output == null) slot.output = source orelse server.getDefaultOutput();
     const destination = slot.output orelse return;
     slot.box = destination.usableBox();
-    const carry_strip = self.layoutOf(id) == .scrolling and @import("scroll_tiling.zig").isMember(leader);
+    const carry_strip = transfer_policy.carryStrip(self.layoutOf(id) == .scrolling, leader, @import("scroll_tiling.zig").isMember);
     var tops = server.world.toplevels.iterator(.forward);
     while (tops.next()) |member| {
-        const owner = root(member);
+        const owner = transfer_policy.root(member);
         if (owner != leader) continue;
         member.workspace_id = id;
         // Joins beside the destination's focused window, as a new one would.
         member.auto_anchor = slot.focus;
-        if (carry_strip and ((!member.maximized and !member.fullscreen) or member.scroll_cover)) continue;
-        if (source) |out| {
-            if (translate and out != destination) _ = member.moveFromUsableToOutput(out.usableBox(), destination);
+        switch (transfer_policy.movement(member, carry_strip, translate, source, destination)) {
+            .strip => continue,
+            .translate_then_fit => _ = member.moveFromUsableToOutput(source.?.usableBox(), destination),
+            .fit => {},
         }
         fit(member, destination);
     }
@@ -650,35 +645,27 @@ pub fn clearFocus(server: *Server) void {
     server.input.seat.keyboardNotifyClearFocus();
 }
 
+fn hasZones(top: *Top) bool {
+    return zones.settings(&top.server.world.workspaces, top.workspace_id) != null;
+}
+
 fn fit(top: *Top, output: *Output) void {
-    if (top.fullscreen) {
-        top.setFullscreenOn(output);
-    } else if (top.maximized) {
-        top.setMaximizedOn(output);
-    } else if (top.tile) |tile| {
-        top.setTiledOn(output, tile);
-    } else if (zones.settings(&top.server.world.workspaces, top.workspace_id) != null) {
-        zones.fitWindow(top, false);
-    } else {
-        _ = top.moveFromUsableToOutput(output.usableBox(), output);
+    switch (transfer_policy.fit(top, hasZones)) {
+        .fullscreen => top.setFullscreenOn(output),
+        .maximized => top.setMaximizedOn(output),
+        .tiled => top.setTiledOn(output, top.tile.?),
+        .zone => zones.fitWindow(top, false),
+        .floating => _ = top.moveFromUsableToOutput(output.usableBox(), output),
     }
     top.finishMoveAnimation();
 }
 
 pub fn classicWindowReachable(top: *const Top, output: *Output) bool {
-    const usable = output.usableBox();
-    // Leave a grab area available even on windows that straddle two outputs.
-    const x: i64 = top.x;
-    const y: i64 = top.y;
-    const strip = @min(top.chrome_height, @max(top.titlebarHeight(), 24));
-    const overlap_x = @min(x + top.chrome_width, @as(i64, usable.x) + usable.width) - @max(x, usable.x);
-    const overlap_y = @min(y + strip, @as(i64, usable.y) + usable.height) - @max(y, usable.y);
-    return overlap_x >= @min(32, top.chrome_width) and overlap_y >= @min(12, strip);
+    return transfer_policy.reachable(top, output.usableBox());
 }
 
 pub fn keepClassicWindowVisible(top: *Top) void {
-    if (top.server.world.workspaces.mode != .classic or !top.in_world or
-        top.layout() != .floating or top.fullscreen or top.chrome_width <= 0 or top.chrome_height <= 0) return;
+    if (!transfer_policy.needsCheck(top.server.world.workspaces.mode == .classic, top)) return;
     var outputs = top.server.outputs.iterator(.forward);
     while (outputs.next()) |output| {
         if (output.isAvailable() and classicWindowReachable(top, output)) return;
