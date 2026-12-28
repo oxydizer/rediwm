@@ -1,7 +1,7 @@
 //! Clint's half of rediwm-settings, as `ipc/settings_state.zig` is the
 //! wlroots compositor's: `get_settings_state` and `settings_action`. The types
 //! and the rules are in `ipc/protocol_settings.zig`; the pages belong to
-//! Settings. What this desktop does not have (zones, Panorama, scrolling,
+//! Settings. What this desktop does not have (zones, Panorama, multimonitor scrolling,
 //! automatic power actions) is left at the state's defaults, and an action
 //! for it answers `Unsupported`.
 const std = @import("std");
@@ -318,10 +318,10 @@ fn workspaces(self: *Host, a: A, primary: ?[]const u8, active: *u8) !settings.Wo
         item.* = .{
             .exists = exists,
             .output = if (exists) primary else null,
-            .layout = if (now.split_mode and now.floating & bit == 0) .split else .floating,
+            .layout = if (now.split_mode and now.floating & bit == 0) (if (now.scroll_mode) .scrolling else .split) else .floating,
         };
     }
-    return .{ .active = now.split_mode, .default_layout = if (now.split_mode) .split else .floating, .items = items };
+    return .{ .active = now.split_mode, .default_layout = if (now.split_mode) (if (now.scroll_mode) .scrolling else .split) else .floating, .last_tiled = self.last_native_tiled, .items = items };
 }
 
 fn power(self: *Host, a: A) !settings.Power {
@@ -344,10 +344,10 @@ fn power(self: *Host, a: A) !settings.Power {
 
 // ----- actions -----
 
-/// The split mode, or windows that overlap. Canvas and Scrolling fall back to
-/// the latter, which `temporary_mode` tells Settings.
+/// Report actual native placement; saved Scrolling can temporarily fall
+/// back to split with multiple outputs and Canvas remains unavailable.
 pub fn effectiveMode(self: *Host) config.loader.DesktopMode {
-    return if (native.desktop_layout_enabled(self.server)) .tiling else .classic;
+    return if (native.desktop_layout_scrolling(self.server)) .scrolling else if (native.desktop_layout_enabled(self.server)) .tiling else .classic;
 }
 
 fn action(context: *anyopaque, caller: Ipc.Caller, change: settings.Action) !?void {
@@ -395,13 +395,11 @@ fn action(context: *anyopaque, caller: Ipc.Caller, change: settings.Action) !?vo
             }
             if (!restored) return error.DeviceNotRestored;
         },
-        .desktop_mode => |mode| switch (mode) {
-            .classic, .tiling => self.setNativeLayout(mode == .tiling),
-            .canvas, .scrolling => return error.Unsupported,
-        },
+        .desktop_mode => |mode| try self.setNativeMode(mode),
         .workspace_layout => |choice| {
             if (choice.workspace == 0 or choice.workspace > workspace_count) return error.InvalidRequest;
-            if (choice.layout == .scrolling) return error.Unsupported;
+            const scrolling = native.desktop_layout_scrolling(self.server);
+            if ((choice.layout == .scrolling and !scrolling) or (choice.layout == .split and scrolling)) return error.Unsupported;
             if (!native.desktop_layout_workspace_set(self.server, choice.workspace, choice.layout != .floating)) return error.Unavailable;
         },
         .brightness => |level| {

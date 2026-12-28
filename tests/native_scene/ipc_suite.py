@@ -66,6 +66,10 @@ def compile_driver(directory):
 
 
 class FixtureProcess(subprocess.Popen):
+    def inject_input(self, kind, first=0, second=0):
+        """A real native libinput interposer event, not automation IPC."""
+        self.fixture_input.sendall(struct.pack("=iii", ord(kind), first, second))
+
     def wait(self, *args, **kwargs):
         result = super().wait(*args, **kwargs)
         if getattr(self, "fixture", None) is not None:
@@ -143,6 +147,7 @@ def spawn(tmp, env, log, *, scale, outputs, renderer, binary=None, start_new_ses
                                  env=env, pass_fds=fds, stdout=log, stderr=log,
                                  start_new_session=start_new_session)
         process.fixture = stack
+        process.fixture_input = source
         for child in (device, notifications, events, broker):
             child.close()
         # The actual seat owns the test keyboard and pointer, rather than

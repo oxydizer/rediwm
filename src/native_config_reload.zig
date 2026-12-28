@@ -336,7 +336,7 @@ const Load = struct {
         if (self.edit) |edit| {
             // A persistent mode command also replaces a temporary layout, even
             // if the saved mode did not change from its previous value.
-            if (edit == .desktop_mode and edit_matches) host.setNativeLayout(edit.desktop_mode == .tiling);
+            if (edit == .desktop_mode and edit_matches) host.requestNativeMode(edit.desktop_mode);
             // Reselecting the same wallpaper also reloads changed file bytes.
             if (edit == .wallpaper and edit_matches) if (host.app) |*app| app.worker.requestRefresh();
             native.desktop_repaint(host.server);
@@ -345,7 +345,8 @@ const Load = struct {
             state.generation +%= 1;
             state.last_reload_error = null;
         }
-        if (self.caller) |caller| if (host.ipc) |ipc| ipc.reply(caller, if (edit_matches) {} else error.PreferenceChanged);
+        const mode_applied = if (self.edit) |edit| edit != .desktop_mode or live.effectiveMode(host) == edit.desktop_mode else true;
+        if (self.caller) |caller| if (host.ipc) |ipc| ipc.reply(caller, if (edit_matches and mode_applied) {} else error.PreferenceChanged);
     }
 
     pub fn deinit(self: *Load) void {
@@ -395,7 +396,7 @@ pub fn apply(self: *Host, loaded: loader.Config, look: ?theme_settings.ThemeUpda
     state.saved_mode = now.compositor.desktop_mode;
     const effective = live.effectiveMode(self);
     if (state.saved_mode != had_mode) {
-        native.desktop_layout_set(self.server, state.saved_mode == .tiling);
+        self.requestNativeMode(state.saved_mode);
         now.compositor.desktop_mode = live.effectiveMode(self);
     } else now.compositor.desktop_mode = effective;
 
@@ -420,7 +421,9 @@ pub fn apply(self: *Host, loaded: loader.Config, look: ?theme_settings.ThemeUpda
     const new_cursor = session.cursorSelection(self.env, now);
     if (region_changed or old_cursor.size != new_cursor.size or !textEql(old_cursor.name, new_cursor.name))
         updateChildEnv(self) catch |err| log.warn("launch environment: {t}", .{err});
-    if (old.compositor.windowGap() != now.compositor.windowGap()) native.desktop_repaint(self.server);
+    if (old.compositor.windowGap() != now.compositor.windowGap() or
+        old.compositor.scroll_center != now.compositor.scroll_center or
+        old.compositor.scroll_column_width != now.compositor.scroll_column_width) native.desktop_repaint(self.server);
     native.desktop_window_rules_refresh(self.server);
     if (self.ipc) |ipc| {
         ipc.checkAllowances();

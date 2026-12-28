@@ -203,7 +203,7 @@ pub fn shellShortcut(context: ?*anyopaque, action: c_int) callconv(.c) bool {
             const enabled = !native.desktop_layout_enabled(self.server);
             self.bar.dismiss();
             self.shell_ime.retire(&self.bar, &self.app.?);
-            self.setNativeLayout(enabled);
+            self.requestNativeMode(if (!enabled) .classic else if (self.last_native_tiled == .scrolling and native.desktop_layout_scroll_available(self.server)) .scrolling else .tiling);
         },
         native.SHORTCUT_POWER => {
             const was_open = self.bar.power_menu.open;

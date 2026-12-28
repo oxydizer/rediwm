@@ -83,7 +83,7 @@ pub fn query(context: *anyopaque, a: A, request: p.Request) !p.Response {
                     .focused_window_id = focus,
                     .outputs = try self.outputs(a),
                     .workspaces = try self.workspaces(a),
-                    // Clint has fixed stacking views and no pannable camera.
+                    // Canvas camera is unavailable; Scrolling uses the actual workspace strip view above.
                     .camera = .{ .x = 0, .y = 0, .max_x = 0, .max_y = 0 },
                     .shell = self.shellSnapshot(),
                 },
@@ -159,10 +159,8 @@ pub fn windowAction(context: *anyopaque, a: A, action: p.Action) !p.Response {
     }
     if (action == .set_desktop_mode) {
         const args = action.set_desktop_mode;
-        // The native settings path currently supports only temporary
-        // Classic and split tiling modes. Never pretend to persist a mode.
-        if (args.persist or (args.mode != .classic and args.mode != .tiling)) return error.Unsupported;
-        host.setNativeLayout(args.mode == .tiling);
+        if (args.persist) return error.Unsupported;
+        try host.setNativeMode(args.mode);
         host.bar.dirty = true;
         @import("native_repaint_origin.zig").emit(scene, .auto_layout_desktop_layout_workspace_toggle);
         @import("native_state_note.zig").changed(scene);
@@ -186,7 +184,8 @@ pub fn windowAction(context: *anyopaque, a: A, action: p.Action) !p.Response {
     if (action == .set_workspace_layout) {
         const args = action.set_workspace_layout;
         if (args.workspace == 0 or args.workspace > workspace.count) return error.InvalidWorkspace;
-        if (args.layout == .scrolling) return error.Unsupported;
+        const scrolling = c.desktop_layout_scrolling(scene);
+        if ((args.layout == .scrolling and !scrolling) or (args.layout == .split and scrolling)) return error.Unsupported;
         if (!scene.automatic_layout) return error.WorkspaceModeRequired;
         if (!c.desktop_layout_workspace_set(scene, args.workspace, args.layout != .floating)) return error.Unavailable;
         return .{ .ok = .handled };
@@ -270,6 +269,9 @@ pub fn windowAction(context: *anyopaque, a: A, action: p.Action) !p.Response {
                     .resize_split_right => c.SHORTCUT_LAYOUT_RESIZE_RIGHT,
                     .resize_split_up => c.SHORTCUT_LAYOUT_RESIZE_UP,
                     .resize_split_down => c.SHORTCUT_LAYOUT_RESIZE_DOWN,
+                    .consume_left => if (c.desktop_layout_scrolling(scene)) c.SHORTCUT_SCROLL_CONSUME_LEFT else return error.Unsupported,
+                    .consume_right => if (c.desktop_layout_scrolling(scene)) c.SHORTCUT_SCROLL_CONSUME_RIGHT else return error.Unsupported,
+                    .cycle_column_width => if (c.desktop_layout_scrolling(scene)) c.SHORTCUT_SCROLL_CYCLE_WIDTH else return error.Unsupported,
                     else => return error.Unsupported,
                 };
                 if (!c.window_layout_action(surface, shortcut)) return error.WindowUnavailable;
@@ -527,19 +529,35 @@ pub fn workspaces(self: Desktop, a: A) ![]const p.WorkspaceData {
         const bit = workspace.bit(@intCast(i));
         if (now.existing & bit == 0) continue;
         const split = now.split_mode and now.floating & bit == 0;
+        const strip = @import("native_auto_layout.zig").stripOf(self.scene, @intCast(i));
+        const columns = if (strip) |value| try stripColumns(a, value) else &.{};
         result[n] = .{
             .id = i,
             .name = try std.fmt.allocPrint(a, "{d}", .{i}),
             .output = main,
             .is_visible = main != null and now.current == i,
             .is_focused = main != null and now.current == i,
-            .layout = if (split) "split" else "floating",
+            .layout = if (split) (if (now.scroll_mode) "scrolling" else "split") else "floating",
+            .columns = columns,
+            .view = if (strip) |value| value.view else 0,
+            .direction = if (strip) |value| @tagName(value.direction) else null,
             .automatic = split,
             .window_gap = if (self.host.preferences) |*prefs| prefs.compositor.windowGap() else if (now.enabled) 8 else 0,
         };
         n += 1;
     }
     return result[0..n];
+}
+
+fn stripColumns(a: A, strip: *const @import("scroll_layout.zig").Strip) ![]const @import("config").workspace_layout.Column {
+    const types = @import("config").workspace_layout;
+    const columns = try a.alloc(types.Column, strip.columns.items.len);
+    for (columns, strip.columns.items) |*out, column| {
+        const members = try a.alloc(types.ColumnMember, column.cells.items.len);
+        for (members, column.cells.items) |*item, cell| item.* = .{ .id = cell.member.key.id, .weight = cell.weight };
+        out.* = .{ .width = column.width, .members = members };
+    }
+    return columns;
 }
 
 fn shellSnapshot(self: Desktop) p.ShellStateData {

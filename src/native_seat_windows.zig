@@ -253,6 +253,24 @@ fn onOutput(seat: *Seat, box: c.struct_rediwm_snap) bool {
 pub fn directional(seat: *Seat, direction: snap.Direction) bool {
     const selected: *Surface = seat.selected orelse return false;
     if (!present(selected) or !c.window_visible(selected)) return false;
+    if (@import("native_auto_layout.zig").stripOf(seat.server, workspace.active(seat.server))) |strip| {
+        const key: @import("scroll_layout.zig").Key = .{ .id = workspace.owner(selected).map_id };
+        if (strip.contains(key)) {
+            const horizontal = direction == .left or direction == .right;
+            const previous = direction == .left or direction == .up;
+            const step: @import("scroll_layout.zig").Step = if (horizontal == (strip.direction == .horizontal))
+                (if (previous) .previous_column else .next_column)
+            else
+                (if (previous) .previous_member else .next_member);
+            const next = strip.neighbor(key, step) orelse return true;
+            var tiles = wl.Surfaces.init(&seat.server.*.surfaces);
+            while (tiles.next()) |surface| if (surface.map_id == next.id and present(surface) and c.window_visible(surface)) {
+                seat_activate_window(seat, surface);
+                break;
+            };
+            return true;
+        }
+    }
     const origin = c.window_bounds(selected);
     var best: ?*Surface = null;
     var best_score: u128 = 0;
@@ -434,7 +452,7 @@ export fn desktop_workspace_cycle(server: *c.struct_server, forward: bool) bool 
 
 export fn desktop_workspace_state(server: *c.struct_server, state: *c.struct_desktop_workspace_state) void {
     const id = workspace.active(server);
-    state.* = .{ .enabled = server.workspace_enabled, .split_mode = server.automatic_layout, .split_active = server.automatic_layout and server.automatic_suspended & workspace.bit(id) == 0, .current = id, .existing = server.workspace_existing | workspace.bit(id), .occupied = 0, .floating = server.automatic_suspended };
+    state.* = .{ .enabled = server.workspace_enabled, .split_mode = server.automatic_layout, .scroll_mode = c.desktop_layout_scrolling(server), .scroll_available = c.desktop_layout_scroll_available(server), .split_active = server.automatic_layout and server.automatic_suspended & workspace.bit(id) == 0, .current = id, .existing = server.workspace_existing | workspace.bit(id), .occupied = 0, .floating = server.automatic_suspended };
     var windows = wl.Surfaces.init(&server.surfaces);
     while (windows.next()) |surface| {
         if (surface.owner != null or !presentAny(surface)) continue;

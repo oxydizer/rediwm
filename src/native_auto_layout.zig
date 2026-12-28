@@ -1,8 +1,9 @@
-//! Automatic split placement for the opt-in desktop. Policy is shared with
+//! Automatic split and bounded Scrolling placement for the native desktop. Policy is shared with
 //! the wlroots compositor; only membership and XDG configure transport differ.
 const std = @import("std");
 const c = @import("native_scene");
 const layout = @import("auto_layout.zig");
+const scrolling = @import("native_scrolling_layout.zig");
 const workspace = @import("native_workspace.zig");
 const wl = @import("native_resource.zig");
 const isWindow = @import("native_surface_role.zig").isWindow;
@@ -11,11 +12,15 @@ const Surface = c.struct_surface;
 const note = @import("native_state_note.zig").changed;
 const alloc = std.heap.c_allocator;
 const max_members = 256;
+// A peer may advertise INT_MAX as a minimum size. The shared strip sums
+// logical columns; keep its admitted dimensions below a bounded extent.
+const max_scroll_dimension = 32768;
 const all_edges = c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT | c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT |
     c.XDG_TOPLEVEL_RESIZE_EDGE_TOP | c.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM;
 
 const Entry = struct {
     tree: layout.Tree = .{},
+    scroll: scrolling.Entry = .{},
     members: std.ArrayList(layout.Member) = .empty,
     usable: layout.Box = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
     gap: u32 = 0,
@@ -24,6 +29,7 @@ const Entry = struct {
 
     fn deinit(self: *Entry) void {
         self.tree.deinit(alloc);
+        self.scroll.deinit();
         self.members.deinit(alloc);
         self.* = .{};
     }
@@ -80,11 +86,42 @@ pub export fn desktop_layout_enabled(raw: *anyopaque) bool {
 
 pub export fn desktop_layout_set(raw: *anyopaque, enabled: bool) void {
     const server: *Server = @ptrCast(@alignCast(raw));
-    if (server.automatic_layout == enabled) return;
+    if (server.automatic_layout == enabled and !server.automatic_scrolling) return;
     server.automatic_layout = enabled;
+    server.automatic_scrolling = false;
     note(server);
     // Reconciliation happens in the next real scene pass, not a private
     // renderer timer or a second recursive repaint.
+}
+
+/// The initial strip is qualified on exactly one output. A hotplug that
+/// adds a head falls back to split placement until one remains, so offscreen
+/// strip members cannot spill onto an unrelated connector.
+pub export fn desktop_layout_scroll_available(raw: *anyopaque) bool {
+    const server: *Server = @ptrCast(@alignCast(raw));
+    return server.head_count == 1;
+}
+
+pub export fn desktop_layout_scrolling(raw: *anyopaque) bool {
+    const server: *Server = @ptrCast(@alignCast(raw));
+    return server.automatic_layout and server.automatic_scrolling and server.head_count == 1;
+}
+
+pub export fn desktop_layout_set_scrolling(raw: *anyopaque) void {
+    const server: *Server = @ptrCast(@alignCast(raw));
+    if (server.automatic_layout and server.automatic_scrolling) return;
+    server.automatic_layout = true;
+    server.automatic_scrolling = true;
+    note(server);
+}
+
+pub fn stripOf(server: *Server, id: u32) ?*const @import("scroll_layout.zig").Strip {
+    if (!desktop_layout_scrolling(server) or id == 0 or id > workspace.count or
+        server.automatic_suspended & workspace.bit(id) != 0) return null;
+    const raw = server.automatic_layout_state orelse return null;
+    const current: *State = @ptrCast(@alignCast(raw));
+    const entry = &current.trees[id - 1][0].scroll;
+    return if (entry.valid and entry.identity == server.heads[0].mode.identity) &entry.strip else null;
 }
 
 fn mapped(surface: *const Surface) bool {
@@ -160,8 +197,13 @@ pub export fn window_layout_action(target: ?*Surface, action: c_int) bool {
     const slot = workspace.active(server) - 1;
     if (server.automatic_suspended & workspace.bit(slot + 1) != 0) return false;
     const entry = &current.trees[slot][headFor(server, surface)];
-    if (!entry.valid) return false;
     const key: layout.Key = .{ .id = surface.map_id };
+    if (desktop_layout_scrolling(server)) {
+        if (!entry.scroll.action(server, key, action)) return false;
+        @import("native_repaint_origin.zig").emit(server, .auto_layout_window_layout_action);
+        return true;
+    }
+    if (!entry.valid) return false;
     if (entry.tree.rectangle(key) == null) return false;
     switch (action) {
         c.SHORTCUT_LAYOUT_ROTATE => {
@@ -255,6 +297,7 @@ pub export fn desktop_layout_sync(server: *Server) void {
         const head = &server.heads[index];
         const area = if (head.usable.width > 0) head.usable else if (index == 0 and server.work_area.width > 0) server.work_area else head.box;
         if (area.width <= 0 or area.height <= 0) continue;
+        const is_scroll = desktop_layout_scrolling(server);
         const usable: layout.Box = .{ .x = area.x, .y = area.y, .width = area.width, .height = area.height };
         var members: [max_members]layout.Member = undefined;
         var count: usize = 0;
@@ -262,6 +305,12 @@ pub export fn desktop_layout_sync(server: *Server) void {
         while (surfaces.next()) |surface| {
             if (!eligible(surface) or !workspace.visible(surface) or headFor(server, surface) != index) continue;
             const candidate = member(surface);
+            if (is_scroll and (candidate.min_width > max_scroll_dimension or candidate.min_height > max_scroll_dimension or
+                usable.width > max_scroll_dimension or usable.height > max_scroll_dimension))
+            {
+                clear(surface);
+                continue;
+            }
             // Keep the oldest bounded set even if the surface list is in a
             // different creation order. Overflow remains a floating window.
             if (count == members.len) {
@@ -277,11 +326,14 @@ pub export fn desktop_layout_sync(server: *Server) void {
         }
         std.mem.sort(layout.Member, members[0..count], {}, before);
         const entry = &current.trees[active - 1][index];
-        if (!entry.sync(members[0..count], usable, gap, head.mode.identity)) continue;
+        if (is_scroll) {
+            if (!entry.scroll.sync(server, members[0..count], usable, gap, head.mode.identity)) continue;
+        } else if (!entry.sync(members[0..count], usable, gap, head.mode.identity)) continue;
         surfaces = wl.Surfaces.init(&server.surfaces);
         while (surfaces.next()) |surface| {
             if (!eligible(surface) or !workspace.visible(surface) or headFor(server, surface) != index) continue;
-            const rect = entry.tree.rectangle(.{ .id = surface.map_id }) orelse {
+            const key: layout.Key = .{ .id = surface.map_id };
+            const rect = (if (is_scroll) entry.scroll.strip.rectangle(key) else entry.tree.rectangle(key)) orelse {
                 // Preserve the last tile intent during temporary covers;
                 // the covered window does not occupy a split rectangle.
                 if (!surface.minimized and !covered(surface)) clear(surface);

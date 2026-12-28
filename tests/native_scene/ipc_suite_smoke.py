@@ -272,7 +272,7 @@ def check_normal_window_events(tmp, ipc, stream, initial, clients, env):
     wait_for(lambda: any(w["id"] == 1 and w["layout"] == "split" for w in ipc.get_workspaces()), "default split did not apply")
     ipc.action("set_desktop_mode", {"mode": "classic", "persist": False})
     wait_for(lambda: all(w["placement"] == "floating" for w in ipc.get_windows()), "return to Classic did not restore floating placement")
-    for params in ({"mode": "scrolling", "persist": False}, {"mode": "canvas", "persist": True}):
+    for params in ({"mode": "canvas", "persist": False}, {"mode": "canvas", "persist": True}):
         try:
             ipc.action("set_desktop_mode", params)
         except IPCError as error:

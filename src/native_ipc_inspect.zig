@@ -68,7 +68,8 @@ pub fn hit(host: *Host, scene: *Server, a: A, args: @FieldType(p.Request, "hit_t
                     Bar.wired_id => "taskbar/wired",
                     Bar.source_id => "taskbar/input_source",
                     Bar.transfer_id => "taskbar/transfers",
-                    Bar.capture_id, Bar.capture_folder_id, Bar.capture_dismiss_id, Bar.workspace_id => null,
+                    Bar.workspace_id => "taskbar/workspaces",
+                    Bar.capture_id, Bar.capture_folder_id, Bar.capture_dismiss_id => null,
                     else => try std.fmt.allocPrint(a, "taskbar/window/{d}", .{id}),
                 };
             }
@@ -104,6 +105,36 @@ pub fn widgets(host: *Host, scene: *Server, a: A, name: []const u8) !p.WidgetTre
     var nodes: std.ArrayList(p.WidgetNodeData) = .empty;
     try nodes.append(a, .{ .id = 1, .role = "taskbar", .name = "taskbar", .path = "taskbar", .box = .{ .x = 0, .y = 0, .width = bar.box.width, .height = bar.box.height }, .global_box = bar.box });
     try widget(a, &nodes, bar.box, "start", "button", bar.start_button_box, "Start");
+    const workspace_button = host.bar.outputBox(host.bar.workspace_box);
+    try widget(a, &nodes, bar.box, "workspaces", "button", .{
+        .x = head.box.x + workspace_button.x,
+        .y = head.box.y + workspace_button.y,
+        .width = workspace_button.width,
+        .height = workspace_button.height,
+    }, null);
+    const menu = &host.bar.workspace_menu;
+    if (menu.open) {
+        const ids = @import("taskbar/native_workspace_menu.zig");
+        for (1..c.NATIVE_WORKSPACE_COUNT + 1) |number| {
+            const bounds = menu.cellGlobal(@intCast(number));
+            try widget(a, &nodes, bar.box, try std.fmt.allocPrint(a, "workspaces/{d}", .{number}), "button", .{
+                .x = head.box.x + bounds.x,
+                .y = head.box.y + bounds.y,
+                .width = bounds.width,
+                .height = bounds.height,
+            }, null);
+        }
+        for ([_]u32{ ids.classic_id, ids.tiling_id, ids.floating_id, ids.scrolling_id }, [_][]const u8{ "classic", "tiling", "floating", "scrolling" }) |id, mode| {
+            if (id == ids.floating_id and !menu.state.split_mode or id == ids.scrolling_id and !menu.state.scroll_available) continue;
+            const bounds = menu.cellGlobal(id);
+            try widget(a, &nodes, bar.box, try std.fmt.allocPrint(a, "workspaces/{s}", .{mode}), "button", .{
+                .x = head.box.x + bounds.x,
+                .y = head.box.y + bounds.y,
+                .width = bounds.width,
+                .height = bounds.height,
+            }, null);
+        }
+    }
     for (bar.right_items) |item| {
         if (!item.visible or std.mem.eql(u8, item.name, "capture")) continue; // union of several distinct controls
         if (item.box) |box| try widget(a, &nodes, bar.box, item.name, if (std.mem.eql(u8, item.name, "clock")) "text" else "button", box, null);

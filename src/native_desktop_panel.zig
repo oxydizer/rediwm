@@ -202,10 +202,24 @@ pub fn panelButton(context: ?*anyopaque, code: u32, pressed: bool) callconv(.c) 
 }
 
 pub fn setNativeLayout(self: *Host, enabled: bool) void {
-    native.desktop_layout_set(self.server, enabled);
-    // Choose the configured profile for this session without changing
-    // the user's installed default desktop preferences.
-    if (self.preferences) |*prefs| prefs.compositor.desktop_mode = if (enabled) .tiling else .classic;
+    self.requestNativeMode(if (enabled) .tiling else .classic);
+}
+
+pub fn requestNativeMode(self: *Host, mode: @import("config").loader.DesktopMode) void {
+    if (mode == .tiling or mode == .scrolling) self.last_native_tiled = mode;
+    switch (mode) {
+        .scrolling => native.desktop_layout_set_scrolling(self.server),
+        .tiling => native.desktop_layout_set(self.server, true),
+        .canvas, .classic => native.desktop_layout_set(self.server, false),
+    }
+    // Canvas is not implemented. A saved scrolling preference may temporarily
+    // use split during a multi-output session and return when one head remains.
+    if (self.preferences) |*prefs| prefs.compositor.desktop_mode = @import("native_settings.zig").effectiveMode(self);
+}
+
+pub fn setNativeMode(self: *Host, mode: @import("config").loader.DesktopMode) !void {
+    if (mode == .canvas or (mode == .scrolling and !native.desktop_layout_scroll_available(self.server))) return error.Unsupported;
+    self.requestNativeMode(mode);
 }
 
 pub fn runWorkspaceSelection(self: *Host) void {
@@ -219,6 +233,7 @@ pub fn runWorkspaceSelection(self: *Host) void {
     switch (id) {
         menu.classic_id => self.setNativeLayout(false),
         menu.tiling_id => self.setNativeLayout(true),
+        menu.scrolling_id => self.setNativeMode(.scrolling) catch {},
         menu.floating_id => _ = native.desktop_layout_workspace_toggle(self.server),
         else => _ = native.desktop_workspace_select(self.server, id),
     }

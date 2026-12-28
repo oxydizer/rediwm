@@ -510,7 +510,13 @@ def check_workspaces(clint, ui):
     wait(lambda: clint.state()["temporary_mode"] is None, "saved mode is in effect")
     clint.edit('desktop_mode = "classic"', 'desktop_mode = "tiling"')
     wait(lambda: clint.state()["workspaces"]["active"], "split windows from the file")
-    for action in ({"desktop_mode": "scrolling"}, {"desktop_mode": "canvas"}, {"toggle_panorama": {}},
+    if len([output for output in clint.state()["outputs"] if output["enabled"]]) == 1:
+        assert clint.ask({"desktop_mode": "scrolling"}) is None
+        assert clint.state()["workspaces"]["default_layout"] == "scrolling"
+        assert clint.ask({"desktop_mode": "tiling"}) is None
+    else:
+        assert clint.ask({"desktop_mode": "scrolling"}) == "Unsupported"
+    for action in ({"desktop_mode": "canvas"}, {"toggle_panorama": {}},
                    {"zone_arrangement": {"workspace": 1, "choice": 0}}):
         assert clint.ask(action) == "Unsupported", action
 

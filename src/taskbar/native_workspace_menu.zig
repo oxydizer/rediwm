@@ -15,6 +15,7 @@ const height: f32 = 260;
 pub const classic_id = native.NATIVE_WORKSPACE_COUNT + 1;
 pub const tiling_id = classic_id + 1;
 pub const floating_id = tiling_id + 1;
+pub const scrolling_id = floating_id + 1;
 const pitch: f32 = 41;
 const cell: f32 = 35;
 const top: f32 = 42;
@@ -32,7 +33,7 @@ fn clampId(id: u32) u32 {
 }
 
 fn cellRect(id: u32) Rect {
-    if (id >= classic_id) return .{ .x = 15 + @as(f32, @floatFromInt(id - classic_id)) * 108, .y = 218, .w = 102, .h = 30 };
+    if (id >= classic_id) return .{ .x = 15 + @as(f32, @floatFromInt(id - classic_id)) * 81, .y = 218, .w = 77, .h = 30 };
     const index = clampId(id) - 1;
     return .{
         .x = 15 + @as(f32, @floatFromInt(index % columns)) * pitch,
@@ -52,11 +53,19 @@ pub fn dismiss(self: *Menu) void {
     self.pressed = null;
 }
 
+fn enabled(self: *const Menu, id: u32) bool {
+    return switch (id) {
+        floating_id => self.state.split_mode,
+        scrolling_id => self.state.scroll_available,
+        else => true,
+    };
+}
+
 pub fn layout(self: *Menu, work: Box, anchor: Box, state: native.struct_desktop_workspace_state) void {
-    if (self.state.current != state.current or self.state.split_mode != state.split_mode or self.state.split_active != state.split_active) {
+    if (self.state.current != state.current or self.state.split_mode != state.split_mode or self.state.split_active != state.split_active or self.state.scroll_mode != state.scroll_mode or self.state.scroll_available != state.scroll_available) {
         self.pressed = null;
         self.hover = null;
-        if (!state.split_mode and self.focus == floating_id) self.focus = tiling_id;
+        if ((!state.split_mode and self.focus == floating_id) or (!state.scroll_available and self.focus == scrolling_id)) self.focus = tiling_id;
     }
     self.state = state;
     const previous = self.box;
@@ -94,8 +103,9 @@ pub fn motion(self: *Menu, x: f64, y: f64, inside: bool) bool {
     if (self.open and inside and self.box.contains(x, y)) {
         const lx = (x - @as(f64, @floatFromInt(self.box.x))) / self.factor;
         const ly = (y - @as(f64, @floatFromInt(self.box.y))) / self.factor;
-        for (1..@as(usize, if (self.state.split_mode) floating_id else tiling_id) + 1) |n| {
+        for (1..@as(usize, scrolling_id) + 1) |n| {
             const id: u32 = @intCast(n);
+            if (!self.enabled(id)) continue;
             const rect = cellRect(id);
             if (lx >= rect.x and lx < rect.x + rect.w and ly >= rect.y and ly < rect.y + rect.h) {
                 next = id;
@@ -122,7 +132,7 @@ pub fn button(self: *Menu, pressed: bool) ?u32 {
 
 pub fn key(self: *Menu, sym: u32, shift: bool) ?u32 {
     if (!self.open) return null;
-    const last: u32 = if (self.state.split_mode) floating_id else tiling_id;
+    const last: u32 = if (self.state.scroll_available) scrolling_id else if (self.state.split_mode) floating_id else tiling_id;
     if (sym == c.XKB_KEY_Home or sym == c.XKB_KEY_End) {
         self.focus = if (sym == c.XKB_KEY_Home) 1 else native.NATIVE_WORKSPACE_COUNT;
         return null;
@@ -130,12 +140,19 @@ pub fn key(self: *Menu, sym: u32, shift: bool) ?u32 {
     if (sym == c.XKB_KEY_Tab or sym == c.XKB_KEY_ISO_Left_Tab) {
         const backward = shift or sym == c.XKB_KEY_ISO_Left_Tab;
         self.focus = if (backward) (if (self.focus <= 1) last else self.focus - 1) else (if (self.focus >= last) 1 else self.focus + 1);
+        if (!self.enabled(self.focus)) self.focus = if (backward) self.focus - 1 else self.focus + 1;
         return null;
     }
     if (self.focus >= classic_id) {
         switch (sym) {
-            c.XKB_KEY_Left => self.focus = if (self.focus == classic_id) last else self.focus - 1,
-            c.XKB_KEY_Right => self.focus = if (self.focus == last) classic_id else self.focus + 1,
+            c.XKB_KEY_Left => {
+                self.focus = if (self.focus == classic_id) last else self.focus - 1;
+                if (!self.enabled(self.focus)) self.focus -= 1;
+            },
+            c.XKB_KEY_Right => {
+                self.focus = if (self.focus == last) classic_id else self.focus + 1;
+                if (!self.enabled(self.focus)) self.focus += 1;
+            },
             c.XKB_KEY_Up, c.XKB_KEY_Down => self.focus = clampId(self.state.current),
             c.XKB_KEY_Return, c.XKB_KEY_KP_Enter, c.XKB_KEY_space => return self.focus,
             c.XKB_KEY_Escape => self.dismiss(),
@@ -181,16 +198,17 @@ pub fn paint(self: *Menu, ptr: [*c]u32) bool {
         });
         if (occupied) renderer.fillRect(rect.x + rect.w / 2 - 2, rect.y + rect.h - 5, 4, 4, .{ .color = if (current) palette.window_fg else palette.accent, .radius = 2 });
     }
-    for ([_]u32{ classic_id, tiling_id, floating_id }, [_][]const u8{ i18n.tr("Classic"), i18n.tr("Tiling"), i18n.tr("Floating") }) |id, label| {
-        const enabled = id != floating_id or self.state.split_mode;
+    for ([_]u32{ classic_id, tiling_id, floating_id, scrolling_id }, [_][]const u8{ i18n.tr("Classic"), i18n.tr("Tiling"), i18n.tr("Floating"), i18n.tr("Scrolling") }) |id, label| {
+        const available = self.enabled(id);
         const selected = switch (id) {
             classic_id => !self.state.split_mode,
-            tiling_id => self.state.split_mode,
+            tiling_id => self.state.split_mode and !self.state.scroll_mode,
+            scrolling_id => self.state.scroll_mode,
             else => self.state.split_mode and !self.state.split_active,
         };
         ui.widgets.button.paint(&renderer, cellRect(id), .{ .variant = if (selected) .primary else .ghost, .size = .sm, .label = label }, .{
             .focused = self.focus == id,
-            .pointer = if (!enabled) .disabled else if (self.pressed == id) .press else if (self.hover == id) .hover else .idle,
+            .pointer = if (!available) .disabled else if (self.pressed == id) .press else if (self.hover == id) .hover else .idle,
         });
     }
     return true;

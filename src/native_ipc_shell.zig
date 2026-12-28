@@ -92,7 +92,7 @@ pub fn action(context: *anyopaque, caller: Caller, request: p.Action) !?void {
             break :blk .{ .wallpaper = args.path };
         },
         .set_desktop_mode => |args| blk: {
-            if (!args.persist or (args.mode != .classic and args.mode != .tiling)) return error.Unsupported;
+            if (!args.persist or args.mode == .canvas or (args.mode == .scrolling and !native.desktop_layout_scroll_available(host.server))) return error.Unsupported;
             break :blk .{ .desktop_mode = args.mode };
         },
         .set_window_gap => |args| blk: {

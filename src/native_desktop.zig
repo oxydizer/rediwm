@@ -124,6 +124,7 @@ pub const Host = struct {
     bar: Bar = .{},
     notifications: @import("notifications/native_manager.zig").Manager = .{ .allocator = a, .locked = true },
     preferences: ?config.loader.Config = null,
+    last_native_tiled: config.loader.DesktopMode = .tiling,
     config_reload: @import("native_config_reload.zig").State = .{},
     /// rediwm-settings' connection to this desktop.
     ipc: ?*@import("ipc/native_server.zig") = null,
@@ -301,9 +302,7 @@ pub const Host = struct {
         self.bar.init(self.io, self.env, if (self.preferences) |*prefs| prefs else null);
         // Private physical A/B only; the normal native desktop uses a
         // static charging icon and has no decoration-only deadline.
-        self.bar.configureBatteryDiagnostic(self.env.getPosix("REDIWM_NATIVE_BATTERY_DIAGNOSTIC"), self.managed_seat and self.supervised_session,
-            std.mem.eql(u8, self.env.getPosix("REDIWM_NATIVE_DRAG_BENCH") orelse "", "1"),
-            std.mem.eql(u8, self.env.getPosix("REDIWM_NATIVE_ORIGIN_PROBE") orelse "", "1"));
+        self.bar.configureBatteryDiagnostic(self.env.getPosix("REDIWM_NATIVE_BATTERY_DIAGNOSTIC"), self.managed_seat and self.supervised_session, std.mem.eql(u8, self.env.getPosix("REDIWM_NATIVE_DRAG_BENCH") orelse "", "1"), std.mem.eql(u8, self.env.getPosix("REDIWM_NATIVE_ORIGIN_PROBE") orelse "", "1"));
         self.bar.capture_history = &self.screenshot.history;
         self.bar.recording = &self.recording;
         self.bar.power_menu.allow_lock = auth_enabled;
@@ -392,8 +391,7 @@ pub const Host = struct {
         // Only an authenticated, seat-managed backend participates in
         // system sleep. Never claim inhibitors from a nested desktop.
         const fixture_policy = @import("session/launch_policy.zig");
-        const fixture_no_login = fixture_policy.fixtureDisablesService(
-            self.env, "REDIWM_TEST_NO_LOGIN_MANAGER", self.verifiedLogin() or !fixture_policy.simulatedKmsFixture(self.env));
+        const fixture_no_login = fixture_policy.fixtureDisablesService(self.env, "REDIWM_TEST_NO_LOGIN_MANAGER", self.verifiedLogin() or !fixture_policy.simulatedKmsFixture(self.env));
         if (auth_enabled and self.managed_seat and !fixture_no_login) {
             self.power = .{
                 .allocator = a,
@@ -446,11 +444,8 @@ pub const Host = struct {
             return -1;
         };
         if (self.preferences) |*prefs| {
-            // Native automatic split layout is available; scrolling and
-            // canvas remain separate, not aliases for a different policy.
             self.config_reload.saved_mode = prefs.compositor.desktop_mode;
-            native.desktop_layout_set(self.server, prefs.compositor.desktop_mode == .tiling);
-            if (prefs.compositor.desktop_mode == .scrolling) prefs.compositor.desktop_mode = .classic;
+            self.requestNativeMode(prefs.compositor.desktop_mode);
         }
         const reload = @import("native_config_reload.zig");
         reload.start(self) catch |err| std.log.warn("saved settings are not followed: {t}", .{err});
@@ -500,6 +495,28 @@ pub const Host = struct {
     fn windowGap(context: ?*anyopaque) callconv(.c) u32 {
         const self = from(context);
         return if (self.preferences) |*prefs| prefs.compositor.windowGap() else if (native.desktop_layout_enabled(self.server)) 8 else 0;
+    }
+
+    fn scrollPreferences(context: ?*anyopaque, output: [*c]const u8, result: [*c]native.struct_desktop_scroll_preferences) callconv(.c) void {
+        const self = from(context);
+        const prefs = if (self.preferences) |*value| value else return;
+        result.*.width = prefs.compositor.scroll_column_width;
+        result.*.width_count = @min(prefs.compositor.scroll_column_width_count, result.*.widths.len);
+        for (result.*.widths[0..result.*.width_count], prefs.compositor.scroll_column_widths[0..result.*.width_count]) |*out, value| out.* = value;
+        result.*.center = switch (prefs.compositor.scroll_center) {
+            .never => native.DESKTOP_SCROLL_NEVER,
+            .on_overflow => native.DESKTOP_SCROLL_OVERFLOW,
+            .always => native.DESKTOP_SCROLL_ALWAYS,
+        };
+        if (output != null) for (prefs.outputs) |saved| {
+            if (!std.mem.eql(u8, saved.name, std.mem.span(output))) continue;
+            result.*.direction = switch (saved.scroll_direction) {
+                .auto => native.DESKTOP_SCROLL_AUTO,
+                .horizontal => native.DESKTOP_SCROLL_HORIZONTAL,
+                .vertical => native.DESKTOP_SCROLL_VERTICAL,
+            };
+            break;
+        };
     }
 
     fn snapToEdges(context: ?*anyopaque) callconv(.c) bool {
@@ -558,6 +575,8 @@ pub const Host = struct {
     const panelScroll = panel_callbacks.panelScroll;
     const panelButton = panel_callbacks.panelButton;
     pub const setNativeLayout = panel_callbacks.setNativeLayout;
+    pub const requestNativeMode = panel_callbacks.requestNativeMode;
+    pub const setNativeMode = panel_callbacks.setNativeMode;
     pub const runWorkspaceSelection = panel_callbacks.runWorkspaceSelection;
     pub const runTransferIntent = panel_callbacks.runTransferIntent;
     pub const runPowerSelection = panel_callbacks.runPowerSelection;
@@ -748,6 +767,7 @@ pub fn main(init: std.process.Init) u8 {
         .modifiers = Host.modifiers,
         .repeat = Host.repeatInfo,
         .window_gap = Host.windowGap,
+        .scroll_preferences = Host.scrollPreferences,
         .snap_to_edges = Host.snapToEdges,
         .float_app = Host.floatApp,
         .window_rules = Host.windowRules,
