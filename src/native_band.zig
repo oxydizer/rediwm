@@ -467,11 +467,14 @@ pub fn sync(s: *Surface) bool {
     }
     const box: Box = .{ .x = client.x - d, .y = client.y - d, .width = client.width + 2 * d, .height = client.height + 2 * d };
     const scale = frameScale(s.server, box, f.scale);
-    // Appearance follows acquired placement, not a pending resize/drop
-    // intent. The stricter floating() predicate is for input authority.
+    // Classic's windowed frame policy includes tiled and automatic layout
+    // placements. Only the committed maximized or fullscreen state is square.
+    // Keep the current CSD rim adapter concentric with the client's header
+    // until decoration negotiation can transfer the entire frame to the host.
     const ack = s.window.ack;
-    const rounded = placement == null and !ack.rim.fixed and ack.state == 0 and ack.tiled_edges == 0;
-    const radius = if (rounded) band_raster.concentricRadius(client.width, client.height, d, tokens.radius) else 0;
+    const frame_state = ui.window_shape.FrameState.fromFlags(ack.state == c.XDG_TOPLEVEL_STATE_MAXIMIZED, ack.state == c.XDG_TOPLEVEL_STATE_FULLSCREEN);
+    const client_radius = frame_state.cornerRadius(tokens.radius, 1);
+    const radius = band_raster.concentricRadius(client.width, client.height, d, client_radius);
     const redraw = f.clip.radii[0] != radius or f.box.width != box.width or f.box.height != box.height or scale != f.scale or !std.meta.eql(f.cached, st);
     if (f.map_id != s.map_id or redraw) {
         f.pressed = null;

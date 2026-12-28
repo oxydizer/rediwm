@@ -96,62 +96,26 @@ pub fn owner(toplevel: *Toplevel) ?*Toplevel {
     return toplevel.parentWindow();
 }
 
+fn frameState(toplevel: *const Toplevel) window_shape.FrameState {
+    return window_shape.FrameState.fromFlags(toplevel.isMaximized(), toplevel.isFullscreen());
+}
+
 pub fn cornerRadius(toplevel: *const Toplevel) f32 {
-    return if (toplevel.isMaximized() or toplevel.isFullscreen()) 0 else chrome.frameRadius() * toplevel.chromeDensity();
+    return frameState(toplevel).cornerRadius(chrome.frameRadius(), toplevel.chromeDensity());
 }
 
-/// The window's polygon outline for a frame of `width` x `height` (the theme's
-/// `window_shape`), or null for the rounded rectangle: maximized and fullscreen
-/// windows are square, and an outline that does not parse or cannot be drawn is
-/// ignored (the theme loader refuses one that does not parse).
+/// Classic and native presenters share the frame policy and outline cache.
+/// The actual polygon renderer capability remains a presenter decision.
 pub fn shapePolygon(toplevel: *const Toplevel, width: i32, height: i32) ?window_shape.Resolved {
-    if (!chrome.polygons or toplevel.isMaximized() or toplevel.isFullscreen() or width <= 0 or height <= 0) return null;
-    const density = toplevel.chromeDensity();
-    const text = theme.global.window_shape;
-    // Every client commit asks several times (insets, clip, plate, shadow), nearly
-    // always for the frame it asked for last: parse the theme's text once, and
-    // keep the last frame's answer.
-    const cache = &shape_cache;
-    if (text.len > cache.text.len) {
-        const outline = (window_shape.parse(text) catch return null) orelse return null;
-        return window_shape.resolveFitting(outline, @floatFromInt(width), @floatFromInt(height), density);
-    }
-    if (!cache.parsed or !std.mem.eql(u8, cache.text[0..cache.len], text)) {
-        cache.outline = window_shape.parse(text) catch null;
-        @memcpy(cache.text[0..text.len], text);
-        cache.len = text.len;
-        cache.parsed = true;
-        cache.width = 0;
-    }
-    const outline = cache.outline orelse return null;
-    if (cache.width != width or cache.height != height or cache.density != density) {
-        cache.resolved = window_shape.resolveFitting(outline, @floatFromInt(width), @floatFromInt(height), density);
-        cache.width = width;
-        cache.height = height;
-        cache.density = density;
-    }
-    return cache.resolved;
+    return shape_cache.frame(frameState(toplevel), chrome.polygons, theme.global.window_shape, width, height, toplevel.chromeDensity());
 }
 
-/// The theme's outline as last parsed, and its polygon for the last frame asked
-/// about (`width` 0: none yet). Main thread only, like every caller.
-var shape_cache: struct {
-    text: [256]u8 = undefined,
-    len: usize = 0,
-    parsed: bool = false,
-    outline: ?window_shape.Outline = null,
-    width: i32 = 0,
-    height: i32 = 0,
-    density: f32 = 0,
-    resolved: ?window_shape.Resolved = null,
-} = .{};
+var shape_cache: window_shape.FrameOutlineCache = .{};
 
 /// What the window's polygon depends on beyond its size, for memos: the outline's
 /// text and the density its px coordinates scale with. 0 without a polygon.
 pub fn shapeKey(toplevel: *const Toplevel) u64 {
-    if (theme.global.window_shape.len == 0) return 0;
-    const density: u32 = @bitCast(toplevel.chromeDensity());
-    return std.hash.Wyhash.hash(density, theme.global.window_shape) | 1;
+    return window_shape.frameOutlineKey(theme.global.window_shape, toplevel.chromeDensity());
 }
 
 /// How far the titlebar's icon and controls keep in from the left and right of a
