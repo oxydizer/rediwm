@@ -1067,6 +1067,28 @@ Keyboard layouts and input methods: `python3 tests/input_sources.py` starts
 its own `dbus-run-session` with a fake Fcitx5 controller; it never reaches the
 host's Fcitx. Layout labels need libxkbregistry.
 
+## RediDrop
+
+After a Debug build, run these checks with Python 3.11 or newer.
+
+```sh
+python3 tests/redidrop.py
+python3 tests/redidrop_ui.py
+REDIWM_TEST_LIGHT=1 REDIWM_TEST_SCALE=1.5 python3 tests/redidrop_ui.py
+```
+
+The transport checks use separate identities and loopback networking.
+They cover discovery, pairing, transfer contents, changed files, revocation,
+interrupted uploads and conflicting inbox names. Add `--browser` for the
+mobile page with Playwright and Chromium, or `--expiry` to wait for the
+real ten-minute invitation deadline.
+
+The UI test needs Pillow with WebP, wl-clipboard, ZXingReader and
+dbus-run-session. It launches a private compositor, sends from Files,
+checks direct drops and queue selection, pastes images and text, scans the
+actual invitation and verifies revocation. Set `REDIWM_TEST_BIN_DIR` to
+test another build.
+
 ## Isolation and harness
 
 - Use a private headless compositor, temporary home/XDG directories and private

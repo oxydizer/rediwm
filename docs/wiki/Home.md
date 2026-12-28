@@ -26,6 +26,7 @@ no waybar/greeter/launcher/notification daemon to wire up.
 | `rediwm-msg` | IPC command line client |
 | `rediwm-dm` | optional login manager (only with `--dm`, never enabled for you) |
 | `rediwm-files` | file manager |
+| `rediwm-drop` | RediDrop shares files and clipboard items with nearby computers and phone browsers |
 | `rediwm-images` | image viewer |
 | `rediwm-pdf` | sandboxed PDF viewer |
 | `rediwm-player` | background audio player (MP3, FLAC, WAV), started from Files; plays through the folder, controlled from Files, the volume popup, media keys or any MPRIS client |

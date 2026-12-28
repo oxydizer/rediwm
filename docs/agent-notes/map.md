@@ -94,6 +94,7 @@ reaches libtorrent only through `files/torrent/bridge.h`.
 | `rediwm-calculator` | `src/calculator_main.zig` | `calculator/` (window from `app_kit/window.zig`) |
 | `rediwm-widget-factory` | `src/widget_factory_main.zig` | `widget_factory/` (every control in every state; `gallery.zig` + `pages.zig` reusable by a theme editor) |
 | `rediwm-theme-editor` | `src/theme_editor_main.zig` | `theme_editor/` (theme packs: `draft`, `material`, `items`, `panel`, `toml_view` depend only on `ui`; `packs` and `preview_session` add `config`/`platform`) |
+| `rediwm-drop` | `src/drop_main.zig` | `drop/app.zig` and `drop/view.zig` use `utility.zig` on the app kit. Discovery and queue state live in `drop/transport.zig`, the native transfer and phone endpoints in `drop/` and the Files chooser client in `files/chooser_client.zig`. |
 | `rediwm-clock` | `src/clock_main.zig` | `clock/` (app kit window, `world.zig`, `timezone.zig`, `stopwatch.zig` and the session alarm and timer owner in `alert_service.zig`) |
 | `rediwm-terminal` | `src/rediterm_main.zig` | RediTerm: `rediterm/` (`app.zig`, `input.zig`) in the app kit's window, on the Files terminal engine (`files/terminal/`: `engine.c`, `paint.zig`) and its `rediwm-files-terminal` helper |
 | `rediwm-share-picker` | `src/share_picker_main.zig` | `share_picker/` |

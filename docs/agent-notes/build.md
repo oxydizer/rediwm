@@ -27,6 +27,13 @@ wlroots bindings in `src/wlr/AGENTS.md`.
 * `std.os.linux.*` return `-errno` in `usize` (`std.os.linux.errno`);
   `std.posix.system.*` are libc (`std.posix.errno`).
 
+## RediDrop
+
+`zig build drop` builds the standalone app. RediDrop links GnuTLS,
+libmicrohttpd with TLS support and libqrencode. Only the app imports
+the `c_drop` translation of `src/c/drop.h`. Install Files and its scope
+helper alongside RediDrop for the file chooser and inbox.
+
 ## Image decoding
 
 * **SVGs** go through `ui/svg.zig`. Zig builds the small static library in
