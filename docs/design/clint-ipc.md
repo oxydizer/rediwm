@@ -399,9 +399,8 @@ theme-pack catalog. Touchscreen discovery uses the same device enumeration,
 persistent IDs and output mapping as native Settings; devices absent from
 that backend are not fabricated. These service reads and mutations are
 session-lock and IPC sandbox-grant gated; queued read snapshots also retain
-the transport's existing authorization fence. Touchscreen mapping changes, system
-service controls, sounds and night-light are not implied by these command
-routes.
+the transport's existing authorization fence. System service controls, sounds
+and night-light are not implied by these command routes.
 
 The device-free service IPC smoke test runs the actual native compositor
 with the existing simulated KMS seat, private PipeWire/Pulse server and
@@ -438,6 +437,28 @@ fallback, including when an external file changes after validation.
 `persist=false` wallpaper remains explicitly unsupported rather than making
 an unrequested permanent edit. Theme installation/removal and temporary
 appearance overrides are not included.
+
+Persistent `set_accent_color` shares the checked appearance transaction:
+the requested color is serialized by the same writer as Classic, both the
+candidate config and effective palette are validated, and only then does
+the atomic replacement occur. A higher-precedence external REDIWM_THEME
+accent is refused as `AccentOverridden` rather than saving a setting that
+could not become effective; the overlay is never rewritten. Temporary
+accent-only changes remain explicitly unsupported.
+
+`set_touch_mapping` accepts exactly one connected touchscreen with a
+stable persistent identity. It prepares a checked config candidate through
+the shared input-device patcher, preserves unrelated records, and applies
+the normal native input reload. Explicit absent connector names suspend
+the touchscreen instead of guessing another display, and `auto` removes
+only its output assignment. The reply acknowledges the validated config;
+the existing seat refresh applies its real mapping, which
+`get_touchscreens` reports separately. Unknown/unplugged or ambiguous
+identities and invalid connector names are refused. The private KMS
+fixture adds a synthetic touchscreen to the actual libinput interposer,
+assigns it across the two simulated displays, observes absent-output
+suspension and auto recovery, and verifies competing-save failure and
+unplug rejection.
 
 The private wallpaper IPC fixture applies a disposable theme, verifies
 personal accent and external theme overlay preservation, updates and

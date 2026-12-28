@@ -91,6 +91,29 @@ pub fn action(context: *anyopaque, caller: Caller, request: p.Action) !?void {
             if (host.app == null) return error.Unavailable;
             break :blk .{ .wallpaper = args.path };
         },
+        .set_accent_color => |args| blk: {
+            if (!args.persist) return error.Unsupported;
+            for (args.color) |component| if (!std.math.isFinite(component) or component < 0 or component > 1) return error.InvalidColor;
+            break :blk .{ .accent = args.color };
+        },
+        .set_touch_mapping => |args| blk: {
+            const a = std.heap.c_allocator;
+            var arena = std.heap.ArenaAllocator.init(a);
+            defer arena.deinit();
+            var state: @import("ipc/protocol_settings.zig").State = .{};
+            try @import("native_settings.zig").devices(host, arena.allocator(), &state);
+            var found = false;
+            for (state.touchscreens) |screen| {
+                const id = screen.persistent_id orelse continue;
+                if (!std.mem.eql(u8, id, args.id)) continue;
+                if (found) return error.AmbiguousTouchIdentity;
+                found = true;
+            }
+            if (!found) return error.UnknownTouchscreen;
+            const output: ?[]const u8 = if (std.mem.eql(u8, args.output, "auto")) null else args.output;
+            if (output) |name| if (!@import("config").input_device.validOutput(name)) return error.InvalidValue;
+            break :blk .{ .touch_mapping = .{ .id = args.id, .output = output } };
+        },
         .set_desktop_mode => |args| blk: {
             if (!args.persist or (args.mode == .canvas and !native.desktop_canvas_available(host.server)) or (args.mode == .scrolling and !native.desktop_layout_scroll_available(host.server))) return error.Unsupported;
             break :blk .{ .desktop_mode = args.mode };

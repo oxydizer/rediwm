@@ -185,10 +185,16 @@ pub const Edit = union(enum) {
     floating_apps: []const []const u8,
     wallpaper: []const u8,
     theme_base: []const u8,
+    accent: [4]f32,
+    touch_mapping: struct { id: []const u8, output: ?[]const u8 },
 
     fn own(self: Edit, mem: std.mem.Allocator) !Edit {
         if (self == .wallpaper) return .{ .wallpaper = try mem.dupe(u8, self.wallpaper) };
         if (self == .theme_base) return .{ .theme_base = try mem.dupe(u8, self.theme_base) };
+        if (self == .touch_mapping) return .{ .touch_mapping = .{
+            .id = try mem.dupe(u8, self.touch_mapping.id),
+            .output = if (self.touch_mapping.output) |name| try mem.dupe(u8, name) else null,
+        } };
         if (self != .floating_apps) return self;
         const apps = try mem.alloc([]const u8, self.floating_apps.len);
         for (apps, self.floating_apps) |*dest, source| dest.* = try mem.dupe(u8, source);
@@ -197,7 +203,7 @@ pub const Edit = union(enum) {
 
     fn save(self: Edit, io: std.Io, path: []const u8) !void {
         switch (self) {
-            .wallpaper, .theme_base => unreachable, // appearance validates a whole candidate first
+            .wallpaper, .theme_base, .accent, .touch_mapping => unreachable, // validate a whole candidate first
             inline else => |value, tag| try config.setting_save.saveCompositor(a, io, path, @tagName(tag), value),
         }
     }
@@ -209,6 +215,11 @@ pub const Edit = union(enum) {
             .window_gap => |gap| prefs.window_gap == gap,
             .wallpaper => |path| textEql(path, prefs.wallpaper),
             .theme_base => |id| textEql(id, loaded.theme_base) and loaded.theme_pack != null,
+            .accent => |color| accentMatches(color, loaded.theme.accent),
+            .touch_mapping => |mapping| blk: {
+                const output = config.input_device.findOutput(loaded.input_devices, mapping.id);
+                break :blk if (mapping.output) |name| output != null and textEql(name, output.?) else output == null;
+            },
             .floating_apps => |apps| blk: {
                 if (apps.len != prefs.floating_apps.len) break :blk false;
                 for (apps, prefs.floating_apps) |one, two| if (!textEql(one, two)) break :blk false;
@@ -217,6 +228,14 @@ pub const Edit = union(enum) {
         };
     }
 };
+
+fn accentMatches(requested: [4]f32, effective: [4]f32) bool {
+    for (requested[0..3], effective[0..3]) |want, actual| {
+        // The shared config writer serializes RGB channels to 8-bit values.
+        if (@abs(@round(want * 255) / 255 - actual) > 0.000001) return false;
+    }
+    return @abs(requested[3] - effective[3]) <= 0.000001;
+}
 
 pub fn editForClient(self: *Host, caller: Caller, edit: Edit) !void {
     if (self.config_reload.path.len == 0) return error.Unavailable;
@@ -258,7 +277,7 @@ const Load = struct {
     /// requested image (including the same isolated foreign-file decoder as
     /// the desktop worker) and construct the effective palette before writing.
     /// Do not save then try to undo a malformed or unrenderable selection.
-    fn prepareAppearance(self: *Load, io: std.Io, edit: Edit) !loader.Config {
+    fn prepareCheckedEdit(self: *Load, io: std.Io, edit: Edit) !loader.Config {
         const mem = self.arena.allocator();
         const original = try std.Io.Dir.cwd().readFileAlloc(io, self.path, mem, .limited(1 << 20));
         const candidate = switch (edit) {
@@ -267,11 +286,13 @@ const Load = struct {
                 break :blk try config.setting_save.withThemeBase(mem, original, id);
             },
             .wallpaper => |path| try config.setting_save.withCompositor(mem, original, "wallpaper", path),
+            .accent => |color| try config.setting_save.withAccent(mem, original, color),
+            .touch_mapping => |mapping| try config.setting_save.withTouchOutput(mem, original, mapping.id, mapping.output),
             else => unreachable,
         };
         var loaded = try loader.loadFromBytes(a, candidate, self.path, self.env, io);
         errdefer loaded.deinit();
-        if (!edit.matches(&loaded)) return error.PreferenceChanged;
+        if (!edit.matches(&loaded)) return if (edit == .accent) error.AccentOverridden else error.PreferenceChanged;
         if (edit == .wallpaper) {
             const resolved = @import("wallpaper_selection.zig").resolve(mem, io, &loaded) catch return error.InvalidWallpaper;
             const stat = std.Io.Dir.cwd().statFile(io, resolved, .{}) catch return error.InvalidWallpaper;
@@ -281,6 +302,7 @@ const Load = struct {
         }
         const look = readLook(self.env, io, candidate) orelse return error.AppearanceUnavailable;
         errdefer look.deinit();
+        if (edit == .accent and !accentMatches(edit.accent, look.value.accent)) return error.AccentOverridden;
         try config.setting_save.writeChecked(a, io, self.path, candidate, original);
         self.look = look;
         return loaded;
@@ -292,8 +314,8 @@ const Load = struct {
         if (self.theme_changed) std.Io.Dir.cwd().setTimestamps(io, self.path, .{ .modify_timestamp = .now }) catch |err|
             log.warn("could not signal a theme update: {t}", .{err});
         if (self.edit) |edit| {
-            if (edit == .wallpaper or edit == .theme_base) {
-                self.result = self.prepareAppearance(io, edit);
+            if (edit == .wallpaper or edit == .theme_base or edit == .accent or edit == .touch_mapping) {
+                self.result = self.prepareCheckedEdit(io, edit);
                 return;
             }
             edit.save(io, self.path) catch |err| {

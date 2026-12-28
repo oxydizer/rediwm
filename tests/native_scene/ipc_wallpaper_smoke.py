@@ -49,7 +49,7 @@ def main():
                                      env_extra=env)
         try:
             with IPCClient(root, timeout=15) as ipc:
-                assert {"get_wallpaper", "set_wallpaper", "theme.apply"} <= set(ipc.query("capabilities"))
+                assert {"get_wallpaper", "set_wallpaper", "theme.apply", "set_accent_color"} <= set(ipc.query("capabilities"))
 
                 def expect(configured, displayed, width, height, failed):
                     def matches():
@@ -101,6 +101,22 @@ def main():
                 assert_color(look["tokens"], "app_bg", "426784")
                 assert_color(look["tokens"], "window_fg", "abcdef")
                 expect(first, first, 31, 23, False)
+                ipc.action("set_accent_color", {"color": "#224488"})
+                assert_color(ipc.query("get_theme")["tokens"], "accent", "224488")
+                assert tomllib.loads(target.read_text())["theme"]["accent"].startswith("rgba(34,68,136,")
+                assert (root / "private-theme-override.toml").read_text() == '[theme]\nwindow_fg = "#abcdef"\n'
+                refuse("set_accent_color", {"color": "#112233", "persist": False}, "Unsupported")
+                # An external overlay takes precedence; reject a masked save
+                # rather than silently changing a file without changing pixels.
+                override = root / "private-theme-override.toml"
+                override.write_text('[theme]\nwindow_fg = "#abcdef"\naccent = "#8899aa"\n')
+                ipc.action("reload_config")
+                assert_color(ipc.query("get_theme")["tokens"], "accent", "8899aa")
+                refuse("set_accent_color", {"color": "#334455"}, "AccentOverridden")
+                assert 'accent = "#8899aa"' in override.read_text()
+                override.write_text('[theme]\nwindow_fg = "#abcdef"\n')
+                ipc.action("reload_config")
+                assert_color(ipc.query("get_theme")["tokens"], "accent", "224488")
                 refuse("set_wallpaper", {"path": str(invalid)}, "InvalidWallpaper")
                 refuse("set_wallpaper", {"path": str(root / "missing.png")}, "InvalidWallpaper")
                 refuse("set_wallpaper", {"path": str(root)}, "InvalidWallpaper")
@@ -112,6 +128,7 @@ def main():
                 try:
                     refuse("set_wallpaper", {"path": str(different_name_same_pixels)}, "PathAlreadyExists")
                     refuse("theme.apply", {"id": "redi-mocha"}, "PathAlreadyExists")
+                    refuse("set_accent_color", {"color": "#556677"}, "PathAlreadyExists")
                     assert reservation.read_bytes() == b"reservation from another writer"
                 finally:
                     reservation.unlink()
@@ -133,7 +150,7 @@ def main():
                 expect(invalid, fallback, 17, 19, True)
                 replace(first)
                 expect(first, first, 31, 23, False)
-                print("PASS: persisted theme and wallpaper mutations, personal/overlay preservation, unchanged config/appearance on rejected changes, and external wallpaper fallback")
+                print("PASS: persisted theme, accent and wallpaper mutations, personal/overlay preservation, unchanged config/appearance on rejected changes, and external wallpaper fallback")
         finally:
             stop_process(proc)
             log.close()
