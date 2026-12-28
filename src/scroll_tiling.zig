@@ -447,60 +447,11 @@ pub fn focusChanged(top: *Top, previous: ?u64) void {
     if (focusedCover(top.server, previous) != coveringWindow(top)) restack(top.server, top.workspace_id);
 }
 
-// The move removes `moving_key` before insertion, so it cannot anchor either drop.
-pub fn snapDrop(strip: *const scroll.Strip, moving_key: scroll.Key, tile: @import("snap.zig").Tile) struct { column: scroll.Drop, join: ?scroll.Drop } {
-    const left = tile == .left or tile == .top_left or tile == .bottom_left;
-    const top = tile == .top_left or tile == .top_right;
-    const quarter = tile != .left and tile != .right;
-    const horizontal = strip.direction == .horizontal;
-    const before = if (horizontal or !quarter) left else top;
-    const above = if (horizontal) top else left;
-    const box = strip.viewport;
-    const axes = scroll.Axes.of(strip.direction);
-    const main_quarter: i64 = if (before) 1 else 3;
-    const cross_quarter: i64 = if (above) 1 else 3;
-    const target_main = @as(i64, axes.main(box)) * 4 + @as(i64, axes.mainLen(box)) * main_quarter;
-    const across = @as(i64, axes.cross(box)) * 4 + @as(i64, axes.crossLen(box)) * cross_quarter;
-
-    var anchor: ?scroll.Key = null;
-    var best_main: u64 = std.math.maxInt(u64);
-    var best_cross: u64 = std.math.maxInt(u64);
-    for (strip.columns.items) |column| {
-        for (column.cells.items) |cell| {
-            if (!cell.member.active or cell.member.cover != .none or std.meta.eql(cell.member.key, moving_key)) continue;
-            const rect = cell.rect orelse continue;
-            const main = @as(i64, axes.main(rect));
-            const end = main + axes.mainLen(rect);
-            const start_view = @as(i64, axes.main(box));
-            if (end <= start_view or main >= start_view + axes.mainLen(box)) continue;
-            // Both halves use the first visible column. The right half inserts after it.
-            if (!quarter) return .{
-                .column = .{ .column = .{ .anchor = cell.member.key, .side = if (left) .before else .after } },
-                .join = null,
-            };
-            const main_distance = @abs(main * 4 + @max(0, axes.mainLen(rect)) * @as(i64, 2) - target_main);
-            const cross_distance = @abs(@as(i64, axes.cross(rect)) * 4 + @as(i64, axes.crossLen(rect)) * 2 - across);
-            if (main_distance > best_main or (main_distance == best_main and cross_distance >= best_cross)) continue;
-            best_main = main_distance;
-            best_cross = cross_distance;
-            anchor = cell.member.key;
-        }
-    }
-    return .{
-        .column = .{ .column = .{ .anchor = anchor, .side = if (before) .before else .after } },
-        .join = if (quarter) if (anchor) |key| .{ .join = .{ .anchor = key, .side = if (above) .before else .after } } else null else null,
-    };
-}
-
-pub const Arrow = @import("auto_layout.zig").Direction;
-
-/// An arrow as a strip step. On a vertical strip Up/Down move along it and
-/// Left/Right within a row, so each arrow still points where focus goes.
-pub fn stepFor(dir: scroll.Direction, arrow: Arrow) scroll.Step {
-    if (along(dir, arrow.axis() == .horizontal))
-        return if (arrow.backward()) .previous_column else .next_column;
-    return if (arrow.backward()) .previous_member else .next_member;
-}
+const targets = @import("scroll_targets.zig");
+pub const snapDrop = targets.snapDrop;
+pub const Arrow = targets.Arrow;
+pub const stepFor = targets.stepFor;
+const along = targets.along;
 
 /// Navigate the strip on the focused window's workspace. With no window
 /// focused, carry on from the last focus on the strip under the pointer.
@@ -594,20 +545,6 @@ pub fn execute(server: *Server, top: *Top, action: keybinds.TilingAction) !bool 
     return true;
 }
 
-/// Whether a horizontal (Left/Right) or vertical arrow acts along the strip.
-fn along(dir: scroll.Direction, horizontal_arrow: bool) bool {
-    return horizontal_arrow == (dir == .horizontal);
-}
-
-test "arrows follow the strip's axis" {
-    try std.testing.expectEqual(scroll.Step.next_column, stepFor(.horizontal, .right));
-    try std.testing.expectEqual(scroll.Step.previous_member, stepFor(.horizontal, .up));
-    try std.testing.expectEqual(scroll.Step.next_column, stepFor(.vertical, .down));
-    try std.testing.expectEqual(scroll.Step.previous_member, stepFor(.vertical, .left));
-    try std.testing.expect(along(.horizontal, true) and !along(.horizontal, false));
-    try std.testing.expect(along(.vertical, false) and !along(.vertical, true));
-}
-
 test "auto scrolls along the longer side" {
     const landscape: scroll.Box = .{ .x = 0, .y = 0, .width = 1920, .height = 1080 };
     const portrait: scroll.Box = .{ .x = 1920, .y = 0, .width = 1080, .height = 1920 };
@@ -616,34 +553,4 @@ test "auto scrolls along the longer side" {
     try std.testing.expectEqual(scroll.Direction.horizontal, resolve(.auto, .{ .x = 0, .y = 0, .width = 900, .height = 900 }));
     try std.testing.expectEqual(scroll.Direction.horizontal, resolve(.horizontal, portrait));
     try std.testing.expectEqual(scroll.Direction.vertical, resolve(.vertical, landscape));
-}
-
-test "a half snap can unstack the leading member onto the right" {
-    const a = std.testing.allocator;
-    const first: scroll.Member = .{ .key = .{ .id = 1 } };
-    const departing: scroll.Member = .{ .key = .{ .id = 2 } };
-    var strip: scroll.Strip = .{};
-    defer strip.deinit(a);
-
-    // The top window B and the lower window A share the left column.
-    try strip.insertColumn(a, departing, 0, 0.5);
-    try std.testing.expect(try strip.insertDrop(a, first, .{ .join = .{
-        .anchor = departing.key,
-        .side = .after,
-    } }, 0.5));
-    strip.arrange(.{ .x = 0, .y = 0, .width = 1280, .height = 672 }, 8, .horizontal);
-
-    const target = snapDrop(&strip, departing.key, .right);
-    const mirror = snapDrop(&strip, departing.key, .left);
-    try std.testing.expectEqual(first.key, target.column.column.anchor.?);
-    try std.testing.expectEqual(first.key, mirror.column.column.anchor.?);
-    try std.testing.expectEqual(scroll.Side.before, mirror.column.column.side);
-    const quarter = snapDrop(&strip, departing.key, .bottom_left);
-    try std.testing.expectEqual(first.key, quarter.join.?.join.anchor);
-    strip.remove(a, departing.key);
-    try std.testing.expect(try strip.insertDrop(a, departing, target.column, 0.5));
-    try strip.rearrange(a);
-    try std.testing.expectEqual(@as(usize, 0), strip.locate(first.key).?.column);
-    try std.testing.expectEqual(@as(usize, 1), strip.locate(departing.key).?.column);
-    try std.testing.expectEqual(strip.rectangle(first.key).?.height, strip.rectangle(departing.key).?.height);
 }
