@@ -538,3 +538,58 @@ test "rounded straight rim has no transparent sampling seam at fractional output
         }
     }
 }
+
+// The linked 125% transaction fixture places a six-logical-pixel rim at
+// x=10, which snaps to physical [13,20). Its raster is eight pixels wide.
+// Predict the actual composited colors independently of the scene adapter:
+// bilinear samples at (x + .5) * 8/7 - .5, followed by OVER on black.
+test "fractional rim reference preserves fully covered color and sampled edges" {
+    const t = std.testing;
+    const memo: Memo = .{
+        .width = 20,
+        .height = 20,
+        .scale = 1.25,
+        .radius = 0,
+        .shape = 0,
+        .ring = 2,
+        .border = 6,
+        .fill = .{ 0, 1, 0, 1 },
+        .hover_color = @splat(0),
+        .active_color = @splat(0),
+        .rest_relief = .flat,
+        .hover_relief = .flat,
+        .relief_depth = 0,
+        .light_angle = 0,
+        .relief_dark = @splat(0),
+        .relief_light = @splat(0),
+        .hover = null,
+        .pressed = null,
+        .active = null,
+        .disabled = null,
+        .disabled_color = @splat(0),
+    };
+    const box = nativeRimStrips(20, 20, 6, 0)[2];
+    var pixels: [8 * 10]u32 = undefined;
+    paintNativeRim(&pixels, 8, 10, memo, box, .{
+        .backing = 0,
+        .outer = 1,
+        .inner = 1,
+        .outer_color = .{ 1, 0, 0, 1 },
+        .inner_color = .{ 0, 0, 1, 1 },
+    });
+    const row = pixels[5 * 8 .. 6 * 8];
+    const expected = [_]u32{ 0xffee000d, 0xff0c00b1, 0xff001653, 0xff009e00, 0xff00ff00, 0xff006900, 0xff000500 };
+    for (expected, 0..) |want, i| {
+        const pos = (@as(f32, @floatFromInt(i)) + 0.5) * (8.0 / 7.0) - 0.5;
+        const left: usize = @intFromFloat(@floor(pos));
+        const right = @min(left + 1, 7);
+        const fraction = pos - @floor(pos);
+        for ([_]u5{ 0, 8, 16 }) |shift| {
+            const a: f32 = @floatFromInt((row[left] >> shift) & 255);
+            const b: f32 = @floatFromInt((row[right] >> shift) & 255);
+            const got: i32 = @intFromFloat(@round(a * (1 - fraction) + b * fraction));
+            const reference: i32 = @intCast((want >> shift) & 255);
+            try t.expect(@abs(got - reference) <= 2);
+        }
+    }
+}

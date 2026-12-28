@@ -781,6 +781,17 @@ test "acquired Buttons rim stays painted until the next border configure is acqu
     try scaledWindow(.buttons);
 }
 
+// Compare independently calculated bilinear coverage at 125% rather than
+// treating a resampled device texel as an exact source pixel. A tolerance
+// of two channel values covers Pixman fixed-point rounding only.
+fn expectColorNear(want: u32, got: u32, tolerance: u32) !void {
+    for ([_]u5{ 0, 8, 16, 24 }) |shift| {
+        const a: i32 = @intCast((want >> shift) & 255);
+        const b: i32 = @intCast((got >> shift) & 255);
+        try expect(@abs(a - b) <= tolerance);
+    }
+}
+
 fn scaledWindow(which: enum { preview, controls, themed_controls, sculpted_controls, maximized, tiled, buttons, reach }) !void {
     const Box = c.struct_rediwm_snap;
     const Policy = struct {
@@ -952,10 +963,12 @@ fn scaledWindow(which: enum { preview, controls, themed_controls, sculpted_contr
         try expect(data[row] == 0xffff0000 and data[row + right] == 0xffff0000 and data[row + 8] == 0xffffffff);
         try commitFixed(surface, w, 8, false);
         _ = try Policy.frame(server);
-        try expect(data[row + 8] == 0xff00ff00 and data[row + 10] == 0xffffffff);
+        try expect(data[row + 7] == 0xff00ff00 and data[row + 10] == 0xffffffff);
+        try expectColorNear(0xff00b300, data[row + 8], 2);
         fixtureStyle(6, 0xffffff00);
         _ = try Policy.frame(server);
-        try expect(surface.serials.size == 0 and data[row + 8] == 0xffffff00);
+        try expect(surface.serials.size == 0 and data[row + 7] == 0xffffff00);
+        try expectColorNear(0xffb3b300, data[row + 8], 2);
         fixtureBand(false);
         _ = try Policy.frame(server);
         try expect(data[row] == 0xffff0000);
@@ -978,17 +991,18 @@ fn scaledWindow(which: enum { preview, controls, themed_controls, sculpted_contr
         c.rediwm_node_set_position(&surface.tree.*.node, 16, 16);
         _ = try Policy.frame(server);
         const row = 25 * stride;
-        const old_outer = data[row + 18];
-        const old_inner = data[row + 19];
+        const old_outer = data[row + 16];
+        const old_inner = data[row + 17];
         const old_edge = data[row + 13];
-        try expect(old_outer == old_inner);
+        try expectColorNear(0xff4f4f4f, old_outer, 2);
+        try std.testing.expectEqual(@as(u32, 0xff808080), old_inner);
         fixtureSculpt(true);
         _ = try Policy.frame(server);
         // Raised left edge is dark on the outside, bright on the inside.
-        try expect((data[row + 18] & 255) < (old_outer & 255));
-        try expect((data[row + 19] & 255) > (old_inner & 255));
-        const sculpted = data[row + 18];
-        const sculpted_inner = data[row + 19];
+        try expect((data[row + 16] & 255) < (old_outer & 255));
+        try expect((data[row + 17] & 255) > (old_inner & 255));
+        const sculpted = data[row + 16];
+        const sculpted_inner = data[row + 17];
         try expect(data[row + 20] == 0xffffffff);
         try expect((try Policy.frame(server)).width == 0);
         fixtureHover(12, 20, true);
@@ -998,7 +1012,7 @@ fn scaledWindow(which: enum { preview, controls, themed_controls, sculpted_contr
         try expect((lit >> 16 & 255) > (old_edge >> 16 & 255));
         // Inside edge lies beyond the light depth: inset switches the old
         // raised highlight to shadow, independent of the red edge light.
-        try expect((data[row + 19] & 255) < (sculpted_inner & 255));
+        try expect((data[row + 17] & 255) < (sculpted_inner & 255));
         try expect(data[row + 20] == 0xffffffff);
         try expect(!fixtureHoverNeedsFrame(server));
         try expect((try Policy.frame(server)).width == 0);
@@ -1011,7 +1025,7 @@ fn scaledWindow(which: enum { preview, controls, themed_controls, sculpted_contr
         try expect(!fixtureHoverNeedsFrame(server));
         fixtureHover(0, 0, false);
         _ = try Policy.frame(server);
-        try expect(data[row + 13] == old_edge and data[row + 18] == sculpted and data[row + 19] == sculpted_inner);
+        try expect(data[row + 13] == old_edge and data[row + 16] == sculpted and data[row + 17] == sculpted_inner);
         try expect((try Policy.frame(server)).width == 0);
         return;
     }
@@ -1028,8 +1042,10 @@ fn scaledWindow(which: enum { preview, controls, themed_controls, sculpted_contr
         const row = 25 * stride;
         // 80%-opaque chrome backing with 6%-alpha decoration is visibly
         // stronger than the old 6%-only white over black. The client stays white.
-        try std.testing.expectEqual(@as(u32, 0xff17191b), data[row + 18]);
-        try std.testing.expectEqual(@as(u32, 0xff080a0c), data[row + 15]);
+        try std.testing.expectEqual(@as(u32, 0xff17191b), data[row + 17]);
+        try expectColorNear(0xff0e1012, data[row + 18], 2);
+        try expectColorNear(0xff090b0d, data[row + 15], 2);
+        const opposite = data[row + 31];
         try std.testing.expectEqual(@as(u32, 0xffffffff), data[row + 20]);
         try expect(bandHit(server, 12, 20) == 3);
         try expect((try Policy.frame(server)).width == 0);
@@ -1038,8 +1054,9 @@ fn scaledWindow(which: enum { preview, controls, themed_controls, sculpted_contr
         try expect(fixtureHoverNeedsFrame(server));
         try expect((try Policy.frame(server)).width != 0);
         try expect(!fixtureHoverNeedsFrame(server));
-        const hovered = data[row + 18];
-        try expect((hovered & 0x0000ff00) > (data[row + 31] & 0x0000ff00));
+        const hovered = data[row + 17];
+        try expect((hovered & 0x0000ff00) > (0xff17191b & 0x0000ff00));
+        try expect(data[row + 31] == opposite);
         try expect((try Policy.frame(server)).width == 0);
         fixtureHover(12, 20.5, true); // same retained segment
         try expect(!fixtureHoverNeedsFrame(server));
@@ -1047,10 +1064,10 @@ fn scaledWindow(which: enum { preview, controls, themed_controls, sculpted_contr
         fixturePressed(server, 12, 20, true);
         fixtureHover(0, 0, false);
         _ = try Policy.frame(server);
-        try expect((data[row + 18] & 0x0000ff00) > (hovered & 0x0000ff00)); // Classic uses stronger pressed ink
+        try expect((data[row + 17] & 0x0000ff00) > (hovered & 0x0000ff00)); // Classic uses stronger pressed ink
         fixturePressed(server, 12, 20, false);
         try expect((try Policy.frame(server)).width != 0);
-        try std.testing.expectEqual(@as(u32, 0xff17191b), data[row + 18]);
+        try std.testing.expectEqual(@as(u32, 0xff17191b), data[row + 17]);
         // A cancelled/non-primary press or an inactive parent keyboard
         // makes the pointer ineligible while held. Restoring eligibility
         // at the same coordinates must ask for a frame once, not wait
@@ -1066,7 +1083,7 @@ fn scaledWindow(which: enum { preview, controls, themed_controls, sculpted_contr
         fixtureHover(12, 20, true);
         try expect(fixtureHoverNeedsFrame(server));
         _ = try Policy.frame(server);
-        try std.testing.expectEqual(hovered, data[row + 18]);
+        try std.testing.expectEqual(hovered, data[row + 17]);
         try expect(!fixtureHoverNeedsFrame(server));
         fixtureHover(0, 0, false);
         _ = try Policy.frame(server);
@@ -1093,9 +1110,10 @@ fn scaledWindow(which: enum { preview, controls, themed_controls, sculpted_contr
         // Classic's inner blue ring precedes its green control band.
         // A quarter-scaled coverage sample need not have full alpha.
         const row = 25 * stride;
-        try expect(data[row + 13] == 0xffff0000);
+        try expectColorNear(0xffee000d, data[row + 13], 2);
         try expect((data[row + 15] & 255) > (data[row + 15] >> 16 & 255));
-        try expect(data[row + 18] == 0xff00ff00);
+        try expect(data[row + 17] == 0xff00ff00);
+        try expectColorNear(0xff006900, data[row + 18], 2);
         try expect(data[row + 20] == 0xffffffff);
         try expect(bandHit(server, 10, 20) == 3 and bandHit(server, 15.99, 20) == 3 and bandHit(server, 16, 20) == -1);
         try expect(bandHit(server, 10, 10) == 0);
