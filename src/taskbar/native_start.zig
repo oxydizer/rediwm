@@ -6,6 +6,8 @@ const ui = @import("ui");
 const c = @import("c_gfx");
 const native = @import("c_native");
 const groups = @import("native_start_windows.zig");
+const band = @import("../start_menu/preview_band_shared.zig");
+const preview_geometry = @import("../switcher/preview_geometry.zig");
 const i18n = @import("i18n");
 const view = @import("../start_menu/menu_view.zig");
 const size = @import("../start_menu/size.zig");
@@ -67,6 +69,13 @@ drill_picks: []const groups.Pick = &.{},
 window_counts: [][]const u8 = &.{},
 tree_generation: u64 = 0,
 painted_generation: u64 = 0,
+band_hover: ?band.Target = null,
+band_press: ?struct { target: band.Target, generation: u64 } = null,
+band_capture: bool = false,
+painted_preview_box: Box = .{},
+painted_preview_revision: ?u64 = null,
+painted_preview_count: usize = 0,
+painted_previews: [preview_geometry.max_cards]PaintedPreview = undefined,
 
 pub fn init(self: *Start, io: std.Io, env: std.process.Environ) void {
     self.io = io;
@@ -107,6 +116,8 @@ pub fn show(self: *Start, app: *App) void {
 }
 
 pub fn showMode(self: *Start, app: *App, mode: Mode) void {
+    self.resetBand(true);
+    self.painted_preview_count = 0;
     self.window_snapshot.clear();
     self.drill = null;
     self.drill_picks = &.{};
@@ -141,6 +152,8 @@ pub fn showMode(self: *Start, app: *App, mode: Mode) void {
 }
 
 pub fn dismiss(self: *Start) void {
+    self.resetBand(true);
+    self.painted_preview_count = 0;
     if (self.open) self.ime_epoch +%= 1;
     _ = self.dispatcher.setPreedit("", 0);
     self.dispatcher.caret.place = null;
@@ -269,6 +282,7 @@ pub fn layout(self: *Start, work: Box, anchor: Box, output: Box) void {
     const width = next.width;
     const height = next.height;
     const changed_size = self.box.width != width or self.box.height != height;
+    if (!std.meta.eql(self.box, next)) self.resetBand(false);
     self.box = next;
     if (!changed_size and !self.rebuild and self.root != null) return;
     self.buildTree() catch |err| {
@@ -335,6 +349,7 @@ fn drillIndex(self: *const Start) ?usize {
 }
 
 fn drillChanged(self: *Start) void {
+    self.resetBand(false);
     // Retire a composed search edit when replacing its widget with a drill.
     self.ime_epoch +%= 1;
     _ = self.dispatcher.setPreedit("", 0);
@@ -379,8 +394,8 @@ fn drillFocusClick(ctx: ?*anyopaque, index: usize) void {
 fn drillActionClick(ctx: ?*anyopaque, index: usize) void {
     if (index == 0) callbackOwner(ctx).pending = .drill_new;
 }
-// No unsupported controls are shown: native close/float/preview parity is
-// separate from the focus chooser, and the shared view hides those buttons.
+// The remaining native close/float row buttons are not implemented here.
+// The shared preview rim has its own validated window command path.
 fn unavailableDrillControl(_: ?*anyopaque, _: usize) void {}
 
 const drill_model = @import("../start_menu/drill_model.zig");
@@ -408,7 +423,10 @@ fn drillSpec(self: *Start, mem: std.mem.Allocator) !?view.windows_view.Spec {
     var used: usize = 0;
     for (self.window_snapshot.rows) |row| {
         if (!row.matches(entry)) continue;
-        picks[used] = .{ .id = row.id, .app_id = try mem.dupe(u8, row.app_id) };
+        const mask = if (self.window_server) |server| if (self.window_snapshot.revision) |revision|
+            native.desktop_launcher_band_mask(server, row.id, row.app_id.ptr, row.app_id.len, revision)
+        else 0 else 0;
+        picks[used] = .{ .id = row.id, .app_id = try mem.dupe(u8, row.app_id), .band_mask = mask };
         var detail: [96]u8 = undefined;
         windows[used] = .{
             .id = row.id,
@@ -429,6 +447,7 @@ fn drillSpec(self: *Start, mem: std.mem.Allocator) !?view.windows_view.Spec {
         .actions = actions,
         .selected = position,
         .preview_columns = if (self.mode == .launcher) 2 else 1,
+        .preview_band = .{ .owner = self, .paint = paintBand },
         .callbacks = .{
             .back = drillBackClick,
             .focus = drillFocusClick,
@@ -509,6 +528,8 @@ fn itemFor(self: *Start, index: usize) view.Item {
 }
 
 fn buildTree(self: *Start) !void {
+    self.resetBand(false);
+    self.painted_preview_count = 0;
     const old_scroll: f32 = if (self.reset_scroll) 0 else if (self.resultsWidget()) |list| Scroll.restingOffset(list) else 0;
     self.dispatcher.reset();
     self.root = null;
@@ -705,9 +726,107 @@ pub fn paintAtScale(self: *Start, ptr: [*c]u32, width: i32, height: i32, scale: 
     const old = ui.input.active_dispatcher;
     ui.input.active_dispatcher = &self.dispatcher;
     defer ui.input.active_dispatcher = old;
+    self.updateBandHover();
     ui.paint.paintTree(root, &renderer);
     self.painted_generation = self.tree_generation;
+    self.collectPaintedPreviews();
     return true;
+}
+
+const PaintedPreview = struct {
+    pick: usize,
+    card: native.struct_desktop_preview_card,
+};
+
+fn widgetRect(widget: *const Widget, inset: i32) ?preview_geometry.Rect {
+    return preview_geometry.inwardRect(widget.computed_x, widget.computed_y, widget.computed_width, widget.computed_height, inset);
+}
+
+// Use only the retained central image child. The whole card must be within
+// the scroll viewport until native preview clips can independently retain
+// the overlay chrome. No full card can spill across a rounded rim, caption,
+// action buttons, scrollbar, or another card.
+fn previewSlot(row: *Widget, viewport: preview_geometry.Rect) ?preview_geometry.Rect {
+    const whole = widgetRect(row, 0) orelse return null;
+    if (!preview_geometry.contains(viewport, whole)) return null;
+    const image = findNamed(row, "preview_image") orelse return null;
+    const caption = findNamed(row, "preview_caption") orelse return null;
+    const controls = findNamed(row, "preview_controls") orelse return null;
+    const radius = if (row.kind.row.background) |style| style.radius else 0;
+    if (!std.math.isFinite(radius) or radius < 0 or radius > 32768) return null;
+    // Round corners need an inward rectangle, not just a nominal edge hit.
+    const inset: i32 = @max(band.width + 2, @as(i32, @intFromFloat(@ceil(radius))) + 2);
+    const interior = widgetRect(row, inset) orelse return null;
+    const region = preview_geometry.intersection(interior, widgetRect(image, 2) orelse return null) orelse return null;
+    if (!preview_geometry.contains(viewport, region) or
+        preview_geometry.intersection(region, widgetRect(caption, 0) orelse return null) != null or
+        preview_geometry.intersection(region, widgetRect(controls, 0) orelse return null) != null) return null;
+    return region;
+}
+
+// Record exact logical slots only after the backing panel has actually
+// painted. Scroll can move current widgets before that raster is replaced;
+// the scene consumes this immutable painted geometry, not speculative layout.
+fn collectPaintedPreviews(self: *Start) void {
+    self.painted_preview_count = 0;
+    self.painted_preview_box = self.box;
+    self.painted_preview_revision = self.window_snapshot.revision;
+    if (!self.open or self.drill == null) return;
+    const list = self.resultsWidget() orelse return;
+    var viewport = widgetRect(list, 0) orelse return;
+    if (Scroll.geometry(list)) |bar| {
+        const right = @floor(bar.track.x);
+        if (!std.math.isFinite(right) or right <= @as(f32, @floatFromInt(viewport.x))) return;
+        if (right < @as(f32, @floatFromInt(@as(i64, viewport.x) + viewport.width))) {
+            viewport.width = @as(i32, @intFromFloat(right)) - viewport.x;
+        }
+    }
+    var cards: view.windows_view.CardIterator = .{ .lines = list.children };
+    while (cards.next()) |row| {
+        if (self.painted_preview_count == self.painted_previews.len) break;
+        const index = view.windows_view.cardIndex(row) orelse continue;
+        if (index >= self.drill_picks.len) continue;
+        const region = previewSlot(row, viewport) orelse continue;
+        const id = self.drill_picks[index].id;
+        if (id == 0) continue;
+        for (self.painted_previews[0..self.painted_preview_count]) |previous| {
+            const p = previous.card;
+            if (p.id == id or preview_geometry.intersection(region, .{ .x = p.x, .y = p.y, .width = p.width, .height = p.height }) != null) break;
+        } else {
+            self.painted_previews[self.painted_preview_count] = .{
+                .pick = index,
+                .card = .{ .id = id, .x = region.x, .y = region.y, .width = region.width, .height = region.height },
+            };
+            self.painted_preview_count += 1;
+        }
+    }
+}
+
+/// Private shell-order callback, not IPC. Copy only map IDs and bounded
+/// geometry after rechecking the painted generation, exact raw identity,
+/// current window revision, and live seat protection.
+pub fn previewCards(self: *const Start, expected: Box, out: []native.struct_desktop_preview_card) usize {
+    if (!self.open or self.drill == null or self.rebuild or self.painted_generation != self.tree_generation or
+        !std.meta.eql(expected, self.box) or !std.meta.eql(expected, self.painted_preview_box)) return 0;
+    const revision = self.window_snapshot.revision orelse return 0;
+    if (self.painted_preview_revision != revision) return 0;
+    const server = self.window_server orelse return 0;
+    const result_index = self.drillIndex() orelse return 0;
+    const entry = self.model.results[result_index].app_entry orelse return 0;
+    var count: usize = 0;
+    for (self.painted_previews[0..self.painted_preview_count]) |painted| {
+        if (count == out.len) break;
+        if (painted.pick >= self.drill_picks.len) continue;
+        const pick = self.drill_picks[painted.pick];
+        if (pick.id != painted.card.id) continue;
+        const found = for (self.window_snapshot.rows) |row| {
+            if (row.id == pick.id and std.mem.eql(u8, row.app_id, pick.app_id) and row.matches(entry)) break true;
+        } else false;
+        if (!found or !native.desktop_launcher_preview_valid(server, pick.id, pick.app_id.ptr, pick.app_id.len, revision)) continue;
+        out[count] = painted.card;
+        count += 1;
+    }
+    return count;
 }
 
 fn localPoint(self: *const Start, x: f64, y: f64) ?[2]f32 {
@@ -749,6 +868,7 @@ pub fn motion(self: *Start, x: f64, y: f64, inside: bool) bool {
         self.dispatcher.setHovered(null);
     }
     self.updateHover(root);
+    self.updateBandHover();
     self.noteActivity();
     return true;
 }
@@ -763,6 +883,8 @@ pub fn scroll(self: *Start, delta: f32) bool {
     // immediate scroll changed the offset.
     _ = self.dispatcher.scrollWheel(root, point[0], point[1], delta, null);
     if (Scroll.restingOffset(viewport) == before) return false;
+    self.band_press = null;
+    self.updateBandHover();
     self.dispatcher.pointerMotion(root, point[0], point[1]);
     self.updateHover(root);
     self.noteActivity();
@@ -818,7 +940,105 @@ fn apply(self: *Start, app: *App) void {
     }
 }
 
+const BandHit = struct { target: band.Target, available: bool };
+
+fn maskAllows(mask: u32, slot: band.Slot) bool {
+    return mask & (@as(u32, 1) << @intCast(@intFromEnum(slot))) != 0;
+}
+
+fn resetBand(self: *Start, retire_capture: bool) void {
+    self.band_hover = null;
+    self.band_press = null;
+    // A rebuilt tree must still consume the release owned by an old rim.
+    if (retire_capture) self.band_capture = false;
+}
+
+fn bandHit(self: *Start) ?BandHit {
+    if (!self.open or self.drill == null) return null;
+    const point = self.pointer orelse return null;
+    const root = if (self.root) |*root| root else return null;
+    // Exactly the same picker as Classic: viewport clipping and children
+    // such as the scrollbar take priority over the row's rim.
+    const row = ui.input.hitTest(root, point[0], point[1]) orelse return null;
+    const index = view.windows_view.cardIndex(row) orelse return null;
+    if (index >= self.drill_picks.len) return null;
+    const pick = self.drill_picks[index];
+    if (pick.band_mask == 0) return null;
+    const w: i32 = @intFromFloat(@floor(row.computed_width));
+    const h: i32 = @intFromFloat(@floor(row.computed_height));
+    const radius = if (row.kind.row.background) |style| style.radius else 0;
+    const slot = band.slotAt(w, h, radius, point[0] - row.computed_x, point[1] - row.computed_y) orelse return null;
+    return .{ .target = .{ .id = pick.id, .slot = slot }, .available = maskAllows(pick.band_mask, slot) };
+}
+
+fn updateBandHover(self: *Start) void {
+    const hover: ?band.Target = if (self.bandHit()) |hit| if (hit.available) hit.target else null else null;
+    if (self.band_press) |press| {
+        if (!std.meta.eql(hover, @as(?band.Target, press.target)) or press.generation != self.tree_generation) self.band_press = null;
+    }
+    self.band_hover = hover;
+}
+
+fn paintBand(owner: ?*anyopaque, row: *const Widget, renderer: *ui.paint.Renderer) void {
+    const self: *Start = @ptrCast(@alignCast(owner orelse return));
+    const index = view.windows_view.cardIndex(row) orelse return;
+    if (index >= self.drill_picks.len or self.drill_picks[index].band_mask == 0) return;
+    const id = self.drill_picks[index].id;
+    const hovered = if (self.band_hover) |target| if (target.id == id) target.slot else null else null;
+    band.paint(row, renderer, hovered);
+}
+
+fn pressBand(self: *Start) bool {
+    const hit = self.bandHit() orelse return false;
+    // Disabled segments consume the click, as do stale painted rims.
+    self.band_capture = true;
+    self.band_press = if (hit.available and !self.rebuild and self.painted_generation == self.tree_generation)
+        .{ .target = hit.target, .generation = self.tree_generation }
+    else null;
+    self.updateBandHover();
+    return true;
+}
+
+fn releaseBand(self: *Start) bool {
+    if (!self.band_capture) return false;
+    self.band_capture = false;
+    const held = self.band_press;
+    self.band_press = null;
+    const press = held orelse return true;
+    if (press.generation != self.tree_generation) return true;
+    const hit = self.bandHit() orelse return true;
+    if (!hit.available or !std.meta.eql(hit.target, press.target) or !self.actionCurrent(false)) return true;
+    const server = self.window_server orelse return true;
+    const revision = self.window_snapshot.revision orelse return true;
+    const result_index = self.drillIndex() orelse return true;
+    const entry = self.model.results[result_index].app_entry orelse return true;
+    const pick = for (self.drill_picks) |candidate| {
+        if (candidate.id == press.target.id) break candidate;
+    } else return true;
+    const found = for (self.window_snapshot.rows) |row| {
+        if (row.id == pick.id and std.mem.eql(u8, row.app_id, pick.app_id) and row.matches(entry)) break true;
+    } else false;
+    if (!found) return true;
+    // The command may synchronously republish the menu or retire the tree.
+    // The scene receives only this owned local identity for the call.
+    var raw: [1024]u8 = undefined;
+    const length = pick.app_id.len;
+    if (length == 0 or length > raw.len) return true;
+    @memcpy(raw[0..length], pick.app_id);
+    if (native.desktop_launcher_band_action(server, pick.id, &raw, length, revision, @intFromEnum(press.target.slot)) and self.open) {
+        self.rebuild = true;
+        self.ensure_selection = true;
+    }
+    return true;
+}
+
 pub fn button(self: *Start, app: *App, pressed: bool) void {
+    // This route is invoked only for the primary panel gesture. Never send
+    // an owned rim release through the generic row focus dispatcher.
+    if (if (pressed) self.pressBand() else self.releaseBand()) {
+        self.noteActivity();
+        return;
+    }
     const root = if (self.root) |*root| root else return;
     const point = self.pointer orelse {
         if (!pressed) self.dismiss();
@@ -844,6 +1064,7 @@ fn navigate(self: *Start, delta: isize) void {
 }
 
 pub fn key(self: *Start, app: *App, sym: u32, text: []const u8, ctrl: bool, shift: bool) void {
+    self.band_press = null;
     const root = if (self.root) |*root| root else return;
     self.noteActivity();
     if (!ctrl and !shift and self.drill != null and self.drillKey(app, sym)) return;
@@ -1363,6 +1584,54 @@ test "native Start view opens running app choices instead of launching and retai
     try t.expectEqual(@as(usize, 2), menu.drill_picks.len);
     try t.expectEqual(@as(u64, 23), menu.drill_picks[0].id);
     try t.expectEqual(@as(u64, 42), menu.drill_picks[1].id);
+    // Exercise the real retained card hit path. A source fixture supplies
+    // only availability; it never calls the privileged window action.
+    const viewport = menu.resultsWidget().?;
+    var cards: view.windows_view.CardIterator = .{ .lines = viewport.children };
+    const first = cards.next().?;
+    // Actual retained row geometry, not a hand-written card size: paint the
+    // backing panel and require a central, viewport-contained image slot.
+    const pixels = try mem.alloc(u32, @intCast(menu.box.width * menu.box.height));
+    try t.expect(menu.paint(pixels.ptr));
+    try t.expect(menu.painted_preview_count > 0);
+    const painted = menu.painted_previews[0];
+    try t.expectEqual(menu.drill_picks[painted.pick].id, painted.card.id);
+    const captured = preview_geometry.Rect{ .x = painted.card.x, .y = painted.card.y, .width = painted.card.width, .height = painted.card.height };
+    const image_rect = widgetRect(findNamed(first, "preview_image").?, 0).?;
+    const caption_rect = widgetRect(findNamed(first, "preview_caption").?, 0).?;
+    const controls_rect = widgetRect(findNamed(first, "preview_controls").?, 0).?;
+    try t.expect(preview_geometry.contains(image_rect, captured));
+    try t.expect(preview_geometry.intersection(caption_rect, captured) == null);
+    try t.expect(preview_geometry.intersection(controls_rect, captured) == null);
+    const row_box = widgetRect(first, 0).?;
+    try t.expect(previewSlot(first, .{ .x = row_box.x, .y = row_box.y + 1, .width = row_box.width, .height = row_box.height }) == null);
+    var requests: [preview_geometry.max_cards]native.struct_desktop_preview_card = undefined;
+    // The UI-only fixture must not manufacture a private scene lease.
+    try t.expectEqual(@as(usize, 0), menu.previewCards(menu.box, &requests));
+    const x = first.computed_x + first.computed_width / 2;
+    const y = first.computed_y + 2;
+    menu.pointer = .{ x, y };
+    menu.painted_generation = menu.tree_generation;
+    const eligible: u32 = @as(u32, 1) << 31;
+    const top: u32 = @as(u32, 1) << @intFromEnum(band.Slot.top);
+    @constCast(menu.drill_picks)[0].band_mask = eligible; // disabled segment
+    try t.expect(menu.pressBand());
+    try t.expect(menu.band_capture and menu.band_press == null);
+    try t.expect(menu.releaseBand()); // must not fall through to card focus
+    @constCast(menu.drill_picks)[0].band_mask = eligible | top;
+    try t.expect(menu.pressBand());
+    try t.expect(menu.band_press != null and menu.band_press.?.target.slot == .top);
+    menu.pointer = null;
+    menu.updateBandHover();
+    try t.expect(menu.band_press == null and menu.releaseBand());
+    menu.pointer = .{ x, y };
+    try t.expect(menu.pressBand());
+    try t.expect(menu.band_press != null);
+    // Rebuilding invalidates the action, but still owns the release.
+    menu.resetBand(false);
+    try t.expect(menu.band_capture and menu.band_press == null);
+    try t.expect(menu.releaseBand());
+    menu.pointer = null;
     try t.expect(findNamed(&menu.root.?, "window_close") == null);
     try t.expect(findNamed(&menu.root.?, "drill_window_action") != null);
     const inspected = menu.snapshot(mem).?;

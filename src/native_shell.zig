@@ -7,6 +7,8 @@ const isWindow = @import("native_surface_role.zig").isWindow;
 const windows = @import("native_shell_windows.zig");
 const Origin = @import("native_repaint_origin.zig");
 const Raster = @import("native_shell_raster.zig").Raster;
+const previews = @import("native_preview.zig");
+const switcher_layout = @import("switcher/linear_layout.zig");
 const alloc = std.heap.c_allocator;
 const Server = c.struct_server;
 const Host = c.struct_desktop_host;
@@ -29,6 +31,10 @@ const Shell = struct {
     menu: View = .{},
     switcher: View = .{},
     switcher_visible: bool = false,
+    switcher_previews: previews.Deck = .{},
+    start_previews: previews.Deck = .{},
+    preview_requests: [previews.max_cards]previews.Request = @splat(.{}),
+    preview_count: usize = 0,
     osd: View = .{},
     osd_visible: bool = false,
     tooltip: View = .{},
@@ -294,17 +300,56 @@ const Shell = struct {
         if (previous_panel != nodeOf(&self.panel).enabled) @import("native_state_note.zig").windows(self.server);
         self.orderScrim(visible);
         const menu_visible = if (self.host.menu_visible) |present| present(self.host.context) else self.host.menu_open.?(self.host.context);
+        const menu_shown = !self.menu_retired and self.server.locker == null and (visible or self.capturePickerOpen() or self.xdgMenuHead() != null) and menu_visible;
         const previous_menu = nodeOf(&self.menu).enabled;
-        show(nodeOf(&self.menu), !self.menu_retired and self.server.locker == null and (visible or self.capturePickerOpen() or self.xdgMenuHead() != null) and menu_visible);
+        show(nodeOf(&self.menu), menu_shown);
         if (previous_menu != nodeOf(&self.menu).enabled) @import("native_state_note.zig").windows(self.server);
+        const switcher_valid = if (self.switcher.buffer != null) if (self.server.switcher_valid) |check| self.server.seat != null and check(self.server.seat) else false else false;
+        if (!switcher_valid or self.server.locker != null) self.switcher_visible = false;
+        // Never leave two preview decks bound to the same source. Retire
+        // the outgoing consumer before another can borrow its buffers.
+        if (!self.switcher_visible) self.switcher_previews.clear();
+        self.syncStartPreviews(menu_shown and visible and !self.switcher_visible);
         if (self.server.locker != null) self.osd_visible = false;
         if (self.osd.buffer != null) show(nodeOf(&self.osd), self.osd_visible and self.server.locker == null);
         if (self.tooltip.buffer != null) show(nodeOf(&self.tooltip), self.tooltip_visible and self.server.locker == null and self.host.tooltip_visible.?(self.host.context));
         if (self.switcher.buffer != null) {
-            const valid = if (self.server.switcher_valid) |check| self.server.seat != null and check(self.server.seat) else false;
-            if (!valid or self.server.locker != null) self.switcher_visible = false;
             show(nodeOf(&self.switcher), self.switcher_visible);
+            if (self.switcher_visible) self.switcher_previews.sync(self.server, switcher_valid, self.preview_requests[0..self.preview_count]);
         }
+    }
+
+    // The backing menu occupies actual logical scene coordinates, including
+    // its output offset. The host may supply only the exact retained raster's
+    // Start image slots, relative to that menu. Recheck bounds here before
+    // any source is bound by the shared Deck.
+    fn syncStartPreviews(self: *Shell, visible: bool) void {
+        const server = self.server;
+        const read = self.host.menu_preview_cards orelse return self.start_previews.clear();
+        if (!previews.allowed(server, visible) or self.menu.buffer == null or self.capturePickerOpen() or self.xdgMenuHead() != null or server.head_count == 0) return self.start_previews.clear();
+        var width: c_int = 0;
+        var height: c_int = 0;
+        c.rediwm_buffer_size(self.menu.buffer, &width, &height);
+        if (width <= 0 or height <= 0) return self.start_previews.clear();
+        const node = nodeOf(&self.menu);
+        const head = server.heads[0].box;
+        const local_x = std.math.cast(c_int, @as(i64, node.x) - head.x) orelse return self.start_previews.clear();
+        const local_y = std.math.cast(c_int, @as(i64, node.y) - head.y) orelse return self.start_previews.clear();
+        if (local_x < 0 or local_y < 0 or @as(i64, local_x) + width > head.width or @as(i64, local_y) + height > head.height) return self.start_previews.clear();
+        var rows: [previews.max_cards]c.struct_desktop_preview_card = undefined;
+        const count = read(self.host.context, local_x, local_y, width, height, &rows, rows.len);
+        if (count > rows.len) return self.start_previews.clear();
+        var requests: [previews.max_cards]previews.Request = undefined;
+        var used: usize = 0;
+        for (rows[0..count]) |row| {
+            if (row.id == 0 or row.x < 0 or row.y < 0 or row.width <= 0 or row.height <= 0 or
+                @as(i64, row.x) + row.width > width or @as(i64, row.y) + row.height > height) continue;
+            const x = std.math.cast(i32, @as(i64, node.x) + row.x) orelse continue;
+            const y = std.math.cast(i32, @as(i64, node.y) + row.y) orelse continue;
+            requests[used] = .{ .id = row.id, .box = .{ .x = x, .y = y, .width = row.width, .height = row.height } };
+            used += 1;
+        }
+        self.start_previews.sync(server, true, requests[0..used]);
     }
 
     fn destroy(self: *Shell) void {
@@ -321,6 +366,8 @@ const Shell = struct {
             self.host.stop.?(self.host.context);
             server.desktop_input = null;
         }
+        self.switcher_previews.deinit();
+        self.start_previews.deinit();
         server.osd_view = null;
         server.tooltip_view = null;
         for ([_]*View{ &self.prompt, &self.switcher, &self.tooltip, &self.osd, &self.menu, &self.scrim, &self.panel, &self.view }) |view| {
@@ -425,6 +472,14 @@ export fn desktop_switcher_draw(server: *Server, box: Box, rows: [*c]const c.str
         return false;
     };
     shell.switcher_visible = true;
+    shell.preview_count = if (count <= previews.max_cards) count else 0;
+    for (0..shell.preview_count) |i| {
+        shell.preview_requests[i] = .{ .id = rows[i].id, .box = .{
+            .x = c.rediwm_node_coordinate(@as(i64, box.x) + switcher_layout.margin + @as(i64, @intCast(i)) * switcher_layout.stride + 8),
+            .y = c.rediwm_node_coordinate(@as(i64, box.y) + switcher_layout.card_top + 8),
+            .width = 208, .height = 140,
+        } };
+    }
     show(nodeOf(&shell.switcher), true);
     return true;
 }
@@ -432,6 +487,8 @@ export fn desktop_switcher_draw(server: *Server, box: Box, rows: [*c]const c.str
 export fn desktop_switcher_hide(server: *Server) void {
     const shell = of(server) orelse return;
     shell.switcher_visible = false;
+    shell.preview_count = 0;
+    shell.switcher_previews.clear();
     if (shell.switcher.buffer != null) show(nodeOf(&shell.switcher), false);
 }
 
@@ -471,6 +528,17 @@ export fn desktop_changed(server: *Server) void {
     if (shell.idle != null) return;
     shell.idle = c.wl_event_loop_add_idle(c.wl_display_get_event_loop(server.display), idleReady, shell);
     if (shell.idle == null) fail(server);
+}
+
+// Presentation is an observation, not a second scheduler. Only a visible
+// primary-output animation that has finite work may wake the existing shell
+// idle. No buffer submission or repaint is forced by the backend.
+export fn desktop_animation_presented(server: *Server, head: c_uint) void {
+    if (head != 0 or server.failed != 0 or server.locker != null) return;
+    const shell = of(server) orelse return;
+    if (!shell.osd_visible or shell.osd.buffer == null or !nodeOf(&shell.osd).enabled) return;
+    const sample = shell.host.visual_frame orelse return;
+    if (sample(shell.host.context, c.frame_time_ns())) desktop_changed(server);
 }
 
 export fn desktop_motion(server: *Server, layout_x: f64, layout_y: f64, inside: bool) void {
@@ -565,6 +633,7 @@ export fn desktop_capture_window_at(server: *Server, head: u32, revision: u64, x
 export fn desktop_capture_picker_retire(server: *Server) void {
     const shell = of(server) orelse return;
     shell.menu_retired = true;
+    shell.start_previews.clear();
     if (shell.menu.buffer != null) show(nodeOf(&shell.menu), false);
     if (shell.tooltip.buffer != null) show(nodeOf(&shell.tooltip), false);
     @import("native_repaint_origin.zig").emit(server, .shell_desktop_capture_picker_retire);

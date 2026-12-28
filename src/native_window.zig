@@ -1068,12 +1068,20 @@ export fn window_tile_step(target: ?*Surface, action: c_int) bool {
     return true;
 }
 
-pub fn bandTile(s: *Surface, tile: snap.Tile) void {
-    if (s.owner != null or s.fullscreen or s.minimized or s.top == null or s.root == null or s.server.*.locker != null) return;
+/// Same actual constraints for the visible control band and Start's preview
+/// band. No preview-specific placement math or configure path.
+pub fn bandTileAvailable(s: *Surface, tile: snap.Tile) bool {
+    if (s.owner != null or s.fullscreen or s.minimized or s.top == null or s.root == null or s.server.*.locker != null) return false;
     const restore = s.tile == @as(u32, @backingInt(tile)) + 1 and !s.maximized;
     const box = band.inset(s, snap.tileRect(Box, manualArea(s), tile, windowGap(s)));
     const limits = s.window.limits;
-    if (!restore and (!validRestoreSize(box) or box.width < limits.min_width or box.height < limits.min_height or (limits.max_width != 0 and box.width > limits.max_width) or (limits.max_height != 0 and box.height > limits.max_height))) return;
+    return restore or (validRestoreSize(box) and box.width >= limits.min_width and box.height >= limits.min_height and
+        (limits.max_width == 0 or box.width <= limits.max_width) and (limits.max_height == 0 or box.height <= limits.max_height));
+}
+
+pub fn bandTile(s: *Surface, tile: snap.Tile) void {
+    if (!bandTileAvailable(s, tile)) return;
+    const restore = s.tile == @as(u32, @backingInt(tile)) + 1 and !s.maximized;
     applyLayout(s, if (restore) .floating else .{ .tiled = tile });
 }
 

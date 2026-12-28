@@ -21,6 +21,7 @@ pub fn create(display: *wl.Display, setup: Setup, primary: bool, paths: []const 
     const self = try a.create(Client);
     errdefer a.destroy(self);
     self.* = .{ .display = display, .app = try app_mod.App.init(setup.io) };
+    self.header_icon = @import("../client_header_icon.zig").Icon.init(setup.io, setup.environ, "rediwm-editor");
     self.app.environ = setup.environ;
     self.app.loadPreferences();
     self.app.join();
@@ -201,6 +202,7 @@ pub fn destroy(self: *Client) void {
     self.surface.destroy();
     if (self.registry) |registry| registry.destroy();
     self.buffers.deinit();
+    self.header_icon.deinit();
     self.app.deinit();
     self.clipboard.deinit();
     self.compose.deinit();

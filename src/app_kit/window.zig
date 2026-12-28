@@ -114,13 +114,17 @@ const a = std.heap.c_allocator;
 // A window with no server-side decorations must draw its own titlebar so it
 // stays usable (movable, closable) on compositors that don't implement
 // zxdg-decoration, e.g. GNOME/Mutter.
-pub const CSD_TITLEBAR_H: i32 = 32;
+pub fn csdTitlebarHeight() i32 {
+    return ui.decoration_policy.headerHeight(.client_side, false);
+}
 
 const DecorationMode = @import("ui").decoration_policy.Mode;
 
 pub const Options = struct {
     /// xdg app id; also names the desktop entry the shell matches.
     app_id: [:0]const u8,
+    header_icon_context: ?*anyopaque = null,
+    header_icon: ?*const fn (?*anyopaque, f64) ui.tab_strip.Leading = null,
     /// First size when the compositor leaves it to us, shrunk to fit the output.
     default_width: i32 = 640,
     default_height: i32 = 480,
@@ -196,6 +200,7 @@ pub fn Host(comptime App: type) type {
         system_bell: ?*xdg.SystemBellV1 = null,
         text_input: if (has_text_input) text_input.TextInput(App) else void = if (has_text_input) .{} else {},
         clipboard_revision: u64 = 0,
+        minimum_header_sent: i32 = -1,
         minimum_sent: [2]i32 = .{ 0, 0 },
         /// The title last sent, to resend only a changed one.
         title: ?[:0]u8 = null,
@@ -401,7 +406,7 @@ pub fn Host(comptime App: type) type {
         }
 
         pub fn titlebarHeight(self: *const Client) i32 {
-            return if (self.wantsCsd()) CSD_TITLEBAR_H else 0;
+            return ui.decoration_policy.headerHeight(self.decoration_mode, false);
         }
 
         pub fn serverTabs(self: *const Client) bool {
@@ -627,15 +632,15 @@ pub fn Host(comptime App: type) type {
         fn sendMinimumSize(self: *Client) void {
             const size: [2]i32 = if (@hasDecl(App, "minimumSize")) self.app.minimumSize() else .{ self.options.min_width, self.options.min_height };
             self.minimum_sent = size;
-            self.xdg_toplevel.setMinSize(size[0], size[1] + self.titlebarHeight());
+            self.minimum_header_sent = self.titlebarHeight();
+            self.xdg_toplevel.setMinSize(size[0], size[1] + self.minimum_header_sent);
         }
 
         pub fn syncRequests(self: *Client) void {
-            if (@hasDecl(App, "minimumSize")) {
-                if (!std.meta.eql(self.minimum_sent, self.app.minimumSize())) {
-                    self.sendMinimumSize();
-                    self.surface.commit();
-                }
+            const desired_minimum: [2]i32 = if (@hasDecl(App, "minimumSize")) self.app.minimumSize() else .{ self.options.min_width, self.options.min_height };
+            if (!std.meta.eql(self.minimum_sent, desired_minimum) or self.minimum_header_sent != self.titlebarHeight()) {
+                self.sendMinimumSize();
+                self.surface.commit();
             }
             if (@hasDecl(App, "inhibitShortcuts")) {
                 const wanted = self.app.inhibitShortcuts();
@@ -818,7 +823,7 @@ pub fn Host(comptime App: type) type {
             // Real min size is set from xdgToplevelEvent once the decoration mode
             // (and thus titlebar height) is known; this is just a safe pre-configure
             // default sized for the worst case (self-decorated).
-            self.xdg_toplevel.setMinSize(options.min_width, options.min_height + CSD_TITLEBAR_H);
+            self.xdg_toplevel.setMinSize(options.min_width, options.min_height + csdTitlebarHeight());
 
             // Prefer server-side decorations; the compositor may still tell us via
             // decorationEvent to self-decorate (e.g. it has no SSD implementation),

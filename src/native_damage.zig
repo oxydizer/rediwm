@@ -205,6 +205,9 @@ const State = struct {
         if (view.surface != null) {
             state.color = view.surface.*.color;
             state.matrix = view.surface.*.source_matrix;
+        } else if (view.preview_source != null) {
+            state.color = view.preview_source.*.color;
+            state.matrix = view.preview_matrix;
         }
         return state;
     }
@@ -282,5 +285,9 @@ pub export fn frame_damage(server: *Server) Box {
 }
 
 pub export fn draw_intersects(draw: *const Draw, area: Box) bool {
+    if (draw.view != null and draw.view.*.preview_layer) {
+        const view = draw.view;
+        if (view.*.preview_source == null or view.*.buffer.*.image == null or view.*.buffer.*.image != view.*.preview_source.*.visual.buffer.*.image) return false;
+    }
     return damage_local(draw.target, area).width > 0;
 }

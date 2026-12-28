@@ -2318,6 +2318,30 @@ test "launcher snapshots stable owner roots across workspaces and only activates
     const different = rows[2].id;
     // Invalid or lost authority cannot focus, restore, raise or switch.
     const raises = calls.count(.window_raise);
+    // A regular launcher action is not a completed physical preview rim
+    // gesture. Even an eligible-looking minimized card may not restore.
+    const bottom: u32 = 7; // ui.window_chrome.Slot.bottom
+    try expect(c.desktop_launcher_action_allowed(&server, false));
+    try expect(c.desktop_launcher_preview_valid(&server, first, app, app.len, revision));
+    try expect(c.desktop_launcher_preview_valid(&server, second, app, app.len, revision)); // another workspace
+    try expect(!c.desktop_launcher_preview_valid(&server, first, app, app.len, revision - 1));
+    try expect(!c.desktop_launcher_preview_valid(&server, different, app, app.len, revision));
+    server.capture_suspended = true;
+    try expect(!c.desktop_launcher_preview_valid(&server, first, app, app.len, revision));
+    server.capture_suspended = false;
+    try expect(!seat.notification_dispatch);
+    try expect(!c.desktop_launcher_band_action(&server, first, app, app.len, revision, bottom));
+    try t.expectEqual(@as(u32, 0), c.desktop_launcher_band_mask(&server, first, app, app.len, revision - 1));
+    try t.expectEqual(@as(u32, 0), c.desktop_launcher_band_mask(&server, different, app, app.len, revision));
+    // Even within the bounded gesture fence, stale rows and wrong raw app
+    // identities cannot reach the native command path.
+    seat.notification_dispatch = true;
+    try expect(!c.desktop_launcher_band_action(&server, first, app, app.len, revision - 1, bottom));
+    try expect(!seat.notification_dispatch);
+    seat.notification_dispatch = true;
+    try expect(!c.desktop_launcher_band_action(&server, different, app, app.len, revision, bottom));
+    try expect(!seat.notification_dispatch);
+    try expect(surfaces[0].minimized);
     try expect(!c.desktop_launcher_activate(&server, second, app, app.len, revision - 1, false));
     try expect(!c.desktop_launcher_activate(&server, different, app, app.len, revision, false));
     try expect(!c.desktop_launcher_activate(&server, surfaces[5].map_id, app, app.len, revision, false));
@@ -2998,4 +3022,163 @@ test "physical panel completion alone holds a scoped notification action grant" 
     c.seat_button(seat, null, 0, 7, 273, 0);
     c.seat_button(seat, null, 0, 8, 272, 0);
     try expect(notification_grants == 1 and !seat.notification_dispatch and !seat.notification_press);
+}
+
+
+test "wire receipt distinguishes normal Alt release handoff from early switcher acceptance" {
+    const Fixture = struct {
+        var mods: u32 = 0;
+        var len: usize = 0;
+        var wire: [128]trace.KeyboardReceipt = undefined;
+        // This synthetic bit is independent of SWITCHER_ALT/CTRL.
+        const shift_mask: u32 = 0x80;
+        fn observe(event: trace.KeyboardReceipt) void {
+            if (len >= wire.len) return;
+            wire[len] = event;
+            len += 1;
+        }
+        fn modifiers(_: ?*anyopaque, depressed: u32, _: u32, _: u32, _: u32) callconv(.c) void {
+            mods = depressed;
+        }
+        fn held(_: ?*anyopaque) callconv(.c) u32 {
+            return mods;
+        }
+        fn paint(_: ?*anyopaque, _: [*c]const c.struct_desktop_window, _: usize, _: usize, _: usize, _: i32, _: i32, _: [*c]u32) callconv(.c) bool {
+            return true;
+        }
+        fn key(seat: *Seat, code: u32, down: bool) void {
+            c.seat_keyboard_events.key.?(seat, null, 0, 1, code, @intFromBool(down));
+        }
+        fn mod(seat: *Seat, mask: u32) void {
+            c.seat_keyboard_events.modifiers.?(seat, null, 0, mask, 0, 0, 0);
+        }
+        fn enter(slot: usize) ?trace.KeyboardReceipt {
+            for (wire[0..len]) |event| if (event.slot == slot and event.opcode == c.WL_KEYBOARD_ENTER) return event;
+            return null;
+        }
+        fn countKey(slot: usize, code: u32, down: bool) usize {
+            var count: usize = 0;
+            for (wire[0..len]) |event| {
+                if (event.slot == slot and event.opcode == c.WL_KEYBOARD_KEY and event.code == code and event.state == @intFromBool(down)) count += 1;
+            }
+            return count;
+        }
+    };
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    var host = Host.table;
+    host.modifiers = Fixture.modifiers;
+    host.switcher_modifiers = Fixture.held;
+    host.switcher_paint = Fixture.paint;
+    server.desktop_input = &host;
+    seat.active = true;
+    seat.inside = true;
+    seat.keymap = std.c.dup(0);
+    try expect(seat.keymap >= 0);
+    seat.selected = &surfaces[0];
+    seat.focus = &surfaces[0];
+    seat.hover = &surfaces[0];
+    server.head_count = 1;
+    server.heads[0].box = .{ .width = 1280, .height = 800 };
+    server.heads[0].global = @ptrCast(&opaque_slot);
+    surfaces[1].owner = null;
+    surfaces[2].lock_head = null;
+    surfaces[2].minimized = true;
+    surfaces[5].map_id = 0;
+    surfaces[0].focus_order = 10;
+    surfaces[1].focus_order = 9; // distinct Wayland client, next MRU
+    surfaces[2].focus_order = 4;
+    popup = null;
+    modal = null;
+    exclusive = null;
+    menu = false;
+    panel = false;
+    under = 0;
+    inside_target = true;
+    locks_key = false;
+    seat.observed |= c.WL_SEAT_CAPABILITY_KEYBOARD;
+    device(1, 0);
+    device(1, 1);
+    try expect(slots[14].requests != null and slots[15].requests != null);
+    const saved = trace.keyboard_receipt;
+    defer trace.keyboard_receipt = saved;
+    trace.keyboard_receipt = Fixture.observe;
+    Fixture.len = 0;
+    Fixture.mods = 0;
+    shortcut = c.SHORTCUT_NONE;
+    Fixture.key(seat, 42, true);
+    Fixture.mod(seat, Fixture.shift_mask);
+    Fixture.key(seat, 56, true);
+    Fixture.mod(seat, c.SWITCHER_ALT | Fixture.shift_mask);
+    shortcut = c.SHORTCUT_NEXT;
+    Fixture.key(seat, 15, true);
+    Fixture.key(seat, 15, false);
+    try expect(seat.switcher.count == 3 and seat.focus == &surfaces[0]);
+    shortcut = c.SHORTCUT_NONE;
+    Fixture.key(seat, 56, false);
+    Fixture.mod(seat, Fixture.shift_mask);
+    try expect(seat.focus == &surfaces[1]);
+    const destination = Fixture.enter(15) orelse return error.MissingDestinationEnter;
+    try expect(destination.shift and !destination.alt and !destination.tab);
+    try expect(Fixture.countKey(14, 56, true) == 1 and Fixture.countKey(14, 56, false) == 1);
+    try expect(Fixture.countKey(14, 15, true) == 0 and Fixture.countKey(15, 15, true) == 0);
+    try expect(Fixture.countKey(15, 56, true) == 0 and Fixture.countKey(15, 56, false) == 0);
+    var step: u8 = 0;
+    for (Fixture.wire[0..Fixture.len]) |event| {
+        if (step == 0 and event.slot == 14 and event.opcode == c.WL_KEYBOARD_KEY and event.code == 56 and event.state == 0) step = 1
+        else if (step == 1 and event.slot == 14 and event.opcode == c.WL_KEYBOARD_MODIFIERS and event.depressed == Fixture.shift_mask) step = 2
+        else if (step == 2 and event.slot == 14 and event.opcode == c.WL_KEYBOARD_LEAVE) step = 3
+        else if (step == 3 and event.slot == 15 and event.opcode == c.WL_KEYBOARD_ENTER) step = 4
+        else if (step == 4 and event.slot == 15 and event.opcode == c.WL_KEYBOARD_MODIFIERS and event.depressed == Fixture.shift_mask) step = 5;
+    }
+    try expect(step == 5);
+    Fixture.key(seat, 42, false);
+    Fixture.mod(seat, 0);
+    try expect(Fixture.countKey(15, 42, false) == 1 and seat.keys.size == 0);
+
+    // Observed current behavior, not a proposed policy: accepting Return
+    // while Alt is held hands the already-delivered Alt to the next client.
+    // This fixture exposes the distinction; never suppress just the release.
+    Fixture.len = 0;
+    surfaces[1].focus_order = 11;
+    shortcut = c.SHORTCUT_NONE;
+    Fixture.key(seat, 56, true);
+    Fixture.mod(seat, c.SWITCHER_ALT);
+    shortcut = c.SHORTCUT_NEXT;
+    Fixture.key(seat, 15, true);
+    Fixture.key(seat, 15, false);
+    try expect(seat.switcher.count == 3);
+    shortcut = c.SHORTCUT_NONE;
+    Fixture.key(seat, 28, true);
+    Fixture.key(seat, 28, false);
+    try expect(seat.focus == &surfaces[0]);
+    const early = Fixture.enter(14) orelse return error.MissingEarlyEnter;
+    try expect(early.alt and !early.tab);
+    Fixture.key(seat, 56, false);
+    Fixture.mod(seat, 0);
+    try expect(Fixture.countKey(14, 56, false) == 1 and seat.keys.size == 0);
+
+    // Escape cancellation keeps the origin's real modifier pair and never
+    // enters the selected card. A parent keyboard leave also retires it.
+    Fixture.len = 0;
+    Fixture.key(seat, 56, true);
+    Fixture.mod(seat, c.SWITCHER_ALT);
+    shortcut = c.SHORTCUT_NEXT;
+    Fixture.key(seat, 15, true);
+    Fixture.key(seat, 15, false);
+    shortcut = c.SHORTCUT_NONE;
+    Fixture.key(seat, 1, true);
+    Fixture.key(seat, 1, false);
+    Fixture.key(seat, 56, false);
+    Fixture.mod(seat, 0);
+    try expect(seat.focus == &surfaces[0] and Fixture.enter(15) == null);
+    try expect(Fixture.countKey(14, 56, true) == 1 and Fixture.countKey(14, 56, false) == 1);
+    Fixture.key(seat, 56, true);
+    Fixture.mod(seat, c.SWITCHER_ALT);
+    shortcut = c.SHORTCUT_NEXT;
+    Fixture.key(seat, 15, true);
+    try expect(seat.switcher.count == 3);
+    c.seat_keyboard_events.leave.?(seat, null, 0, null);
+    try expect(seat.switcher.count == 0 and seat.keys.size == 0 and seat.focus == null and Fixture.enter(15) == null);
+    shortcut = c.SHORTCUT_NONE;
 }

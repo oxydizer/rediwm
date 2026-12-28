@@ -801,7 +801,22 @@ addition to the D-Bus dispatcher's correlation. It resolves the unique
 owner, confirms the owner-change AddMatch, rechecks owner identity, resolves
 the exact selected session path, confirms selected state/lock/removal and
 sleep/shutdown subscriptions, and only then submits typed Id/User/Active/
-Remote/LockedHint property requests addressed directly to that unique name.
+Remote/LockedHint/Seat property requests addressed directly to that unique name.
+The required login1 Seat variant contains a name and object path. This
+private Linux slice supports canonical alphanumeric seat names beginning
+with "seat" and requires the matching login1 seat path. Empty or escaped
+names fail closed. The synthetic input fixture matches that owned name
+against its independent active seat registration before sealing and again
+on each scripted edge. Device identity, generation and the existing
+physical-device filter must also match. This is a rejection boundary.
+Neither seat metadata nor an echoed challenge can confirm input.
+
+The installed relay stays null. Still required are an authenticated
+supervisor-to-compositor handoff tied to the current publication, direct
+local seat enrollment under that lease, exclusive routing before any
+client delivery, and independently proven clean retirement. No live
+keyboard data, login credentials or service activation are needed for
+these private tests.
 A final owner recheck closes the initial lookup/subscription race. An
 unconfirmed or failed subscription, stale/malformed reply or disconnect
 cannot establish a complete observation. The pending path is borrowed

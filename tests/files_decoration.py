@@ -21,8 +21,8 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# Must match CSD_TITLEBAR_H in src/files/main.zig.
-CSD_TITLEBAR_H = 32
+# Explicit theme metric for both CSD and SSD.
+CSD_TITLEBAR_H = 46
 
 def wait_for(pred, msg, timeout=10):
     start = time.monotonic()
@@ -51,7 +51,7 @@ def run():
             PATH=os.environ.get('PATH', ''),
         )
         config_path = tmp / 'rediwm-config.toml'
-        config_path.write_text('')
+        config_path.write_text('[theme]\nchrome_height = 46\n')
         env['REDIWM_CONFIG'] = str(config_path)
         env.pop('WAYLAND_DISPLAY', None)
         env.pop('REDIWM_SOCKET', None)
@@ -149,7 +149,7 @@ def run():
 
             # The central 16x16 of the actual close glyph must be inked,
             # not a uniform body-background fill. Tabs likewise contain ink.
-            wait_for(lambda: len(set(header_sample(win["width"] - 24, 16))) > 1,
+            wait_for(lambda: len(set(header_sample(win["width"] - CSD_TITLEBAR_H // 2 - 8, 16))) > 1,
                      "CSD close glyph is invisible")
             first_tabs = wait_for(lambda: (pixels if len(set(pixels := header_sample(32, 400))) > 1 else None),
                                   "CSD tab strip is invisible")
@@ -162,7 +162,7 @@ def run():
             # Drag the titlebar body (clear of the close button) and confirm
             # the window actually moves: proves the CSD titlebar forwards
             # xdg_toplevel.move() to the compositor on press.
-            drag_from_x = win['x'] + win['width'] - 55
+            drag_from_x = win['x'] + win['width'] - CSD_TITLEBAR_H - 24
             drag_from_y = win['y'] + 16
             request({"version": 1, "command": 'drag', "params": {
                 'from_x': drag_from_x, 'from_y': drag_from_y,
@@ -183,8 +183,8 @@ def run():
             action("key", {"keycode": 17, "pressed": False})
             action("key", {"keycode": 29, "pressed": False})
             # Click the client's close button with no compositor offset.
-            close_x = win['x'] + win['width'] - 17
-            close_y = win['y'] + 16
+            close_x = win['x'] + win['width'] - CSD_TITLEBAR_H // 2
+            close_y = win['y'] + CSD_TITLEBAR_H // 2
             click(close_x, close_y)
             wait_for(lambda: find_window() is None, 'CSD close button did not close the window')
             print('Verified CSD close button closes the window.')

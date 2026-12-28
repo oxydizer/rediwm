@@ -122,6 +122,8 @@ fn destroyed(listener: *wl.Listener(*wlr.KeyboardShortcutsInhibitorV1), wlr_inhi
 
 fn keyboardFocusChanged(listener: *wl.Listener(*wlr.Seat.event.KeyboardFocusChange), event: *wlr.Seat.event.KeyboardFocusChange) void {
     const self: *Self = @fieldParentPtr("keyboard_focus", listener);
+    if (event.new_surface != null and event.seat == self.input.seat)
+        self.input.server.prompt_capture.lose(.focus);
     if (self.revoked) |inhibitor| {
         if (event.new_surface != inhibitor.surface) self.revoked = null;
     }

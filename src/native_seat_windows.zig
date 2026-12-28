@@ -28,7 +28,7 @@ pub fn repaintActivation(seat: *Seat) void {
 }
 
 pub fn presentAny(surface: *Surface) bool {
-    return surface.map_id != 0 and isWindow(surface) and surface.base != null and surface.visual.buffer.*.image != null;
+    return @import("native_surface_role.zig").presentAny(surface);
 }
 
 pub fn present(surface: *Surface) bool {
@@ -392,6 +392,46 @@ export fn desktop_launcher_activate(server: *c.struct_server, id: u64, app_id: [
     if (!workspace.visible(live)) return false;
     seat_activate_window(seat, lastActive(seat, live));
     return true;
+}
+
+// Internal launcher host only. Query and command both re-resolve the exact
+// map ID and raw app identity against the current reported revision.
+fn launcherBandTarget(server: *c.struct_server, id: u64, app_id: [*c]const u8, length: usize, revision: u64) ?*Surface {
+    _ = launcherFront(server) orelse return null;
+    if (id == 0 or app_id == null or length == 0 or length > 1024 or revision != server.windows_revision) return null;
+    return launcherTarget(server, id, app_id[0..length]);
+}
+
+// Read-only shell preview lease. No pointer or activation token is minted.
+export fn desktop_launcher_preview_valid(server: *c.struct_server, id: u64, app_id: [*c]const u8, length: usize, revision: u64) bool {
+    const seat = launcherFront(server) orelse return false;
+    if (!seat.desktop_focus or server.guard_view != null or seat.transfer != null or seat.grab.target != null or
+        seat.switcher.count != 0 or seat.switcher_pointer_grab or c.popup_grab(server) != null or
+        (server.layer_count != 0 and c.layer_keyboard(server) != null)) return false;
+    return launcherBandTarget(server, id, app_id, length, revision) != null;
+}
+
+export fn desktop_launcher_band_mask(server: *c.struct_server, id: u64, app_id: [*c]const u8, length: usize, revision: u64) u32 {
+    const target = launcherBandTarget(server, id, app_id, length, revision) orelse return 0;
+    return @import("native_band.zig").previewMask(target);
+}
+
+export fn desktop_launcher_band_action(server: *c.struct_server, id: u64, app_id: [*c]const u8, length: usize, revision: u64, slot: u32) bool {
+    if (!desktop_launcher_action_allowed(server, false)) return false;
+    const seat = launcherFront(server) orelse return false;
+    // The physical first-primary / last-release panel gesture fence is
+    // already minted only by shellButton. No held keyboard/chord, synthetic
+    // or touch-emulated event can authorize this privileged preview action.
+    if (!seat.notification_dispatch) return false;
+    seat.notification_dispatch = false; // One control command per completed gesture.
+    const target = launcherBandTarget(server, id, app_id, length, revision) orelse return false;
+    const band = @import("native_band.zig");
+    if (!band.previewAvailable(target, slot)) return false;
+    if (target.minimized) {
+        // The shared slot policy above admits only bottom for this case.
+        return desktop_launcher_activate(server, id, app_id, length, revision, false);
+    }
+    return band.previewRun(target, slot);
 }
 
 fn allowed(seat: *Seat) bool {

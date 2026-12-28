@@ -1351,6 +1351,31 @@ test "125 percent native rim joins the actual CSD rounded contour without coveri
     var sy: c.wl_fixed_t = undefined;
     try expect(c.surface_at(server, 36 * 256, 32 * 256, &sx, &sy) == surface);
     try expect((try Policy.frame(server)).width == 0);
+
+    // Change only the background twice at each phase: a straight opaque
+    // rim's last device pixel must be identical with both backgrounds.
+    // The genuine client alpha hole must still reveal the new background.
+    for (0..4) |phase| {
+        const y: i32 = 20 + @as(i32, @intCast(phase));
+        c.rediwm_node_set_position(&surface.tree.*.node, 20, y);
+        const client = c.window_bounds(surface);
+        const target = c.output_pixels(&server.heads[0], client);
+        const sample_x: usize = @intCast(target.x + @divTrunc(target.width, 2));
+        const sample_y: usize = @intCast(target.y - 1);
+        var before: u32 = 0;
+        for ([_]u32{ 0xff123456, 0xffefc9a3 }, 0..) |color, i| {
+            const next_background = c.pixman_image_create_bits(c.PIXMAN_x8r8g8b8, 100, 80, null, 0).?;
+            @memset(c.pixman_image_get_data(next_background)[0..8000], color);
+            c.replace_image(&back, next_background);
+            _ = c.pixman_image_unref(next_background);
+            server.full_repaint = true;
+            _ = try Policy.frame(server);
+            const current = Policy.at(server, sample_x, sample_y);
+            if (i == 0) before = current else try expect(current == before);
+            try expect(Policy.at(server, sample_x, @intCast(target.y + @divTrunc(target.height, 2))) == color);
+        }
+        try expect((try Policy.frame(server)).width == 0);
+    }
 }
 
 test "floating frame, client and subsurface share rounded pixel coverage, input and damage" {

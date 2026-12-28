@@ -97,7 +97,7 @@ fn selected(self: *const Client) u32 {
 fn width(self: *Client) f64 {
     const h = self.titlebarHeight();
     self.csd_tabs.fitHeight(h);
-    const controls_left = @as(f64, @floatFromInt(@max(0, self.app.w - @min(h, 32))));
+    const controls_left = @as(f64, @floatFromInt(@max(0, self.app.w - h)));
     return policy.headerTabsWidth(self.app.w, controls_left);
 }
 
@@ -122,14 +122,11 @@ pub fn paintLocal(self: *Client, cr: *c.cairo_t) bool {
         trace(self, "paint count={d} width={d:.1} height={d} fits=0 painted=0", .{ tabs.len, w, header_h });
         return false;
     }
-    c.cairo_save(cr);
-    defer c.cairo_restore(cr);
-    c.cairo_translate(cr, header_left, 0);
-    var receipt: @import("ui").tab_strip.Painted = undefined;
-    const painted = self.csd_tabs.paintRecorded(cr, w, tabs, selected(self), .{ .icon = .more }, &receipt);
+    const receipt = self.csd_tabs.paintHeader(cr, w, header_h, tabs, selected(self), self.header_icon.leading(@import("ui").cairo.scaleOf(cr)));
+    const painted = receipt != null;
     trace(self, "paint count={d} width={d:.1} height={d} fits=1 painted={d}", .{ tabs.len, w, header_h, @intFromBool(painted) });
     if (!painted) return false;
-    self.csd_painted = receipt;
+    self.csd_painted = receipt.?;
     return true;
 }
 

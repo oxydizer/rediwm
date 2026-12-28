@@ -182,7 +182,8 @@ const Highlight = struct {
     // Only repaint strips that actually show the changed segments.
     fn forSide(self: Highlight, side: usize, frame: Box, st: Style) Highlight {
         if (!installed and !fixture) return .{};
-        const slots = band_raster.stripSlots(band_raster.edges[side]);
+        const edge = if (side < 4) side else if (side < 6) 0 else 1;
+        const slots = band_raster.stripSlots(band_raster.edges[edge]);
         var result: Highlight = .{};
         inline for (.{ "active", "hovered", "pressed" }) |field| {
             if (@field(self, field)) |slot| for (slots) |shown| {
@@ -193,7 +194,7 @@ const Highlight = struct {
             const d: f32 = @floatFromInt(st.depth());
             const w: f32 = @floatFromInt(frame.width);
             const h: f32 = @floatFromInt(frame.height);
-            const distance = switch (side) {
+            const distance = switch (edge) {
                 0 => @max(0, p.y - d),
                 1 => @max(0, h - d - p.y),
                 2 => @max(0, p.x - d),
@@ -228,7 +229,7 @@ fn activeSlot(s: *const Surface) ?chrome.Slot {
 const attachment_type = c.struct_rediwm_attachment_type{ .name = "control band", .destroy = destroy };
 const Frame = struct {
     attachment: c.struct_rediwm_attachment = .{},
-    sides: [4]View = @splat(.{}),
+    sides: [8]View = @splat(.{}),
     strips: [2]View = @splat(.{}),
     strip_colors: ?StripColors = null,
     visual_only: bool = false,
@@ -238,7 +239,7 @@ const Frame = struct {
     pressed: ?chrome.Slot = null,
     hovered: ?chrome.Slot = null,
     glow: ?border_glow.Probe = null,
-    painted: [4]Highlight = @splat(.{}),
+    painted: [8]Highlight = @splat(.{}),
     map_id: u64 = 0,
     clip: c.struct_rediwm_clip = .{},
 
@@ -318,6 +319,11 @@ fn paint(v: *View, box: ui.window_chrome.Rect, st: Style, frame: Box, scale: f32
         .light = st.glow,
         .probe = highlight.glow,
     });
+    // Like the physical shell/pair rasters, sample the complete image.
+    // Clamp bilinear reconstruction at each disjoint piece's texture edge.
+    c.pixman_image_set_repeat(image, c.PIXMAN_REPEAT_PAD);
+    _ = c.pixman_image_set_filter(image, c.PIXMAN_FILTER_BILINEAR, null, 0);
+    v.physical_raster = true;
     c.replace_image(v, image);
     c.rediwm_buffer_set_source(v.buffer, .{ .width = @floatFromInt(width), .height = @floatFromInt(height) });
     c.rediwm_buffer_set_dest_size(v.buffer, box.w, box.h);
@@ -475,6 +481,10 @@ pub fn sync(s: *Surface) bool {
     const x = box.x - s.tree.*.node.x;
     const y = box.y - s.tree.*.node.y;
     for (&f.sides, band_raster.nativeRimStrips(box.width, box.height, d, radius), 0..) |*v, b, i| {
+        if (b.w <= 0 or b.h <= 0) {
+            if (v.buffer != null) c.rediwm_node_set_enabled(&v.buffer.*.node, false);
+            continue;
+        }
         if (v.buffer == null) {
             v.buffer = c.rediwm_buffer_create_bound(s.tree, null, null) orelse {
                 f.hide();
@@ -550,7 +560,9 @@ pub fn displayedFrame(s: *Surface) ?AppliedFrame {
     const f = Frame.find(s) orelse return null;
     const st = f.cached orelse return null;
     if (f.map_id != s.map_id or !s.tree.*.node.enabled) return null;
-    for (&f.sides) |*view| {
+    const radius: f32 = @floatCast(f.clip.radii[0]);
+    for (&f.sides, band_raster.nativeRimStrips(f.box.width, f.box.height, st.depth(), radius)) |*view, b| {
+        if (b.w <= 0 or b.h <= 0) continue;
         const buffer = view.buffer orelse return null;
         if (!buffer.*.node.enabled or buffer.*.image == null) return null;
     }
@@ -775,12 +787,61 @@ pub fn release(s: *Surface, x: f64, y: f64, click: bool) void {
     if (!click or c.window_modal(s) != s) return;
     const current = hit(s.server, x, y) orelse return;
     if (current.surface != s or current.slot != slot or current.resize_edges != 0) return;
-    switch (slot) {
-        .center => return,
-        .bottom => c.window_minimize(s),
-        .top => _ = c.window_toggle_mode(s, false),
-        inline else => |edge| @import("native_window.zig").bandTile(s, @field(@import("snap_model.zig").Tile, @tagName(edge))),
+    runControl(s, slot);
+}
+
+const control_policy = @import("start_menu/preview_band_policy.zig");
+
+/// The ordinary on-window click and the Start preview use one native
+/// command runner. The trusted launcher handles restore through seat focus.
+fn runControl(s: *Surface, slot: chrome.Slot) void {
+    switch (control_policy.intent(s.minimized, slot) orelse return) {
+        .restore => {},
+        .minimize => c.window_minimize(s),
+        .maximize => _ = c.window_toggle_mode(s, false),
+        .tile => @import("native_window.zig").bandTile(s, control_policy.tileFor(slot, @import("snap_model.zig").Tile).?),
     }
+}
+
+/// Bit 31 is decoration eligibility, low bits are the real available
+/// control slots. Inactive workspaces keep the rim, but do not expose a
+/// command that requires a visible scene root. A minimized card can restore
+/// via the established launcher activation (including another workspace).
+pub fn previewMask(s: *Surface) u32 {
+    if (comptime !installed) return 0;
+    if (style(s) == null or s.owner != null or s.server.*.head_count == 0) return 0;
+    var mask: u32 = @as(u32, 1) << 31;
+    if (s.minimized) return mask | slotBit(.bottom);
+    if (s.root != s or !@import("native_workspace.zig").visible(s) or c.window_modal(s) != s) return mask;
+    const limits = s.window.limits;
+    const fixed = limits.min_width > 0 and limits.min_height > 0 and limits.min_width == limits.max_width and limits.min_height == limits.max_height;
+    for (std.enums.values(chrome.Slot)) |slot| {
+        const allow = switch (control_policy.intent(false, slot) orelse continue) {
+            .restore => false,
+            .minimize => true,
+            .maximize => !fixed,
+            .tile => !fixed and @import("native_window.zig").bandTileAvailable(s, control_policy.tileFor(slot, @import("snap_model.zig").Tile).?),
+        };
+        if (allow) mask |= slotBit(slot);
+    }
+    return mask;
+}
+
+fn slotBit(slot: chrome.Slot) u32 {
+    return @as(u32, 1) << @intCast(@intFromEnum(slot));
+}
+
+pub fn previewAvailable(s: *Surface, raw: u32) bool {
+    if (comptime !installed) return false;
+    if (raw >= std.enums.values(chrome.Slot).len) return false;
+    return previewMask(s) & slotBit(@enumFromInt(raw)) != 0;
+}
+
+pub fn previewRun(s: *Surface, raw: u32) bool {
+    if (comptime !installed) return false;
+    if (!previewAvailable(s, raw) or s.minimized) return false;
+    runControl(s, @enumFromInt(raw));
+    return true;
 }
 
 // The renderer and Classic painter must belong to the exact same Zig

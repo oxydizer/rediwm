@@ -54,10 +54,15 @@ pub fn tooltipVisible(context: ?*anyopaque) callconv(.c) bool {
 pub fn osdStep(context: ?*anyopaque, box: [*c]native.struct_osd_box, delay: [*c]c_int) callconv(.c) bool {
     const self = from(context);
     const room = if (self.bar.visible) self.bar.work else self.bar.output;
-    const changed = self.osd.step(room, ui.anim.nowMs(), @ptrCast(delay));
+    const changed = self.osd.stepWithFrames(room, @import("platform").clock.monotonicMs(), self.vblank_animations, @ptrCast(delay));
     const bounds = self.osd.box;
     box.* = .{ .x = bounds.x, .y = bounds.y, .width = bounds.width, .height = bounds.height };
     return changed;
+}
+
+pub fn visualFrame(context: ?*anyopaque, start_ns: u64) callconv(.c) bool {
+    const self = from(context);
+    return self.vblank_animations and self.osd.framePresented(start_ns);
 }
 
 pub fn osdPaint(context: ?*anyopaque, pixels: [*c]u32) callconv(.c) bool {
@@ -120,6 +125,12 @@ pub fn menuVisible(context: ?*anyopaque) callconv(.c) bool {
     if (self.bar.picker.open and !self.pickerStillValid()) return false;
     if (self.bar.window_menu.xdg and self.bar.window_menu.open and !self.bar.window_menu.valid(self.server)) return false;
     return self.bar.menuVisible();
+}
+
+pub fn menuPreviewCards(context: ?*anyopaque, x: c_int, y: c_int, width: c_int, height: c_int, out: [*c]native.struct_desktop_preview_card, capacity: usize) callconv(.c) usize {
+    const self = from(context);
+    if (out == null or capacity == 0 or self.bar.activeMenu() != .start or !self.bar.menuVisible()) return 0;
+    return self.bar.start.previewCards(.{ .x = x, .y = y, .width = width, .height = height }, out[0..@min(capacity, self.bar.start.painted_previews.len)]);
 }
 
 pub fn menuScrim(context: ?*anyopaque) callconv(.c) u32 {
@@ -185,7 +196,7 @@ pub fn panelButton(context: ?*anyopaque, code: u32, pressed: bool) callconv(.c) 
     if (self.bar.audio_feedback) {
         self.bar.audio_feedback = false;
         if (@import("taskbar/native_osd.zig").audioState(&self.audio.snapshot, false)) |feedback|
-            self.osd.show(feedback, ui.anim.nowMs());
+            self.osd.show(feedback, @import("platform").clock.monotonicMs());
     }
     if (self.bar.picker.takePreference()) |desired| self.queueCapturePreference(desired) catch |err| self.capturePreferenceSaved(desired, err);
     if (self.bar.picker.take()) |target| {

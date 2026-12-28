@@ -38,7 +38,6 @@ pub const Offer = struct {
 // A window with no server-side decorations must draw its own titlebar so it
 // stays usable (movable, closable) on compositors that don't implement
 // zxdg-decoration, e.g. GNOME/Mutter. See plan-file-manager.md section 1.
-pub const CSD_TITLEBAR_H: i32 = 32;
 
 pub const DecorationMode = @import("ui").decoration_policy.Mode;
 

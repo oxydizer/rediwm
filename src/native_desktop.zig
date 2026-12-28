@@ -84,7 +84,7 @@ const NativeBrightness = backlight.For(Host, struct {
         }
         if (kind == .keyboard) return;
         if (level) |confirmed| {
-            if (request == .steps and allowed(host)) host.osd.show(.{ .kind = .brightness, .level = confirmed }, ui.anim.nowMs());
+            if (request == .steps and allowed(host)) host.osd.show(.{ .kind = .brightness, .level = confirmed }, @import("platform").clock.monotonicMs());
         }
         if (request != .query and level == null and allowed(host)) {
             _ = host.notifications.postNotification(@import("i18n").tr("Power"), 0, "", @import("i18n").tr("Brightness could not be changed. Check backlight support and permissions."), "", &.{}, 1, false, true, 4000, "", null) catch return;
@@ -184,6 +184,7 @@ pub const Host = struct {
     keyboard_brightness: NativeBrightness = .{ .kind = .keyboard },
     power_policy: @import("native_power_policy.zig") = .{},
     osd: @import("taskbar/native_osd.zig") = .{},
+    vblank_animations: bool = false,
     tooltip: @import("taskbar/native_tooltip.zig") = .{},
     media: @import("media/native_service.zig") = .{},
     screenshot: @import("native_screenshot_host.zig").Manager = .{},
@@ -573,6 +574,7 @@ pub const Host = struct {
     const tooltipVisible = panel_callbacks.tooltipVisible;
     const osdStep = panel_callbacks.osdStep;
     const osdPaint = panel_callbacks.osdPaint;
+    const visualFrame = panel_callbacks.visualFrame;
     const panelVisibility = panel_callbacks.panelVisibility;
     pub const menuOpen = panel_callbacks.menuOpen;
     pub const menuVisible = panel_callbacks.menuVisible;
@@ -711,7 +713,7 @@ pub fn main(init: std.process.Init) u8 {
         std.fmt.bufPrintSentinel(&name, "native-session-{d}", .{@import("c").getpid()}, 0) catch return 1
     else
         std.mem.span(args[args.len - 1]);
-    var host = Host{ .startup = .init(env), .io = init.io, .env = env, .socket = socket, .managed_seat = managed, .supervised_session = supervised };
+    var host = Host{ .startup = .init(env), .io = init.io, .env = env, .socket = socket, .managed_seat = managed, .supervised_session = supervised, .vblank_animations = managed or inherited };
     host.xserver.launch.glamor = x11 == .gl;
     if (env.getPosix("REDIWM_NATIVE_BENCH_FD")) |value| {
         // Only a deliberately isolated supervised KMS launch may opt in.
@@ -813,8 +815,10 @@ pub fn main(init: std.process.Init) u8 {
         .menu_scrim = Host.menuScrim,
         .menu_paint = Host.menuPaint,
         .menu_paint_physical = Host.menuPaintPhysical,
+        .menu_preview_cards = panel_callbacks.menuPreviewCards,
         .osd_step = Host.osdStep,
         .osd_paint = Host.osdPaint,
+        .visual_frame = Host.visualFrame,
         .tooltip_step = Host.tooltipStep,
         .tooltip_paint = Host.tooltipPaint,
         .tooltip_visible = Host.tooltipVisible,

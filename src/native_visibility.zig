@@ -61,6 +61,7 @@ pub export fn cull_covered(server: *c.struct_server) void {
             continue;
         }
         draw.view.*.visible_outputs |= bit(draw.head);
+        if (draw.view.*.preview_source) |source| source.*.preview_visible_outputs |= bit(draw.head);
         // If region allocation fails, draw every remaining lower layer.
         if (valid and covers(draw.view)) {
             const shape = draw.frame_clip;

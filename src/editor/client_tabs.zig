@@ -119,14 +119,8 @@ fn localWidth(self: *const Client) f64 {
 
 pub fn paintLocal(self: *Client, cr: *@import("c_gfx").cairo_t) ?Strip.Painted {
     if (!localWanted(self)) return null;
-    const c = @import("c_gfx");
     var list: [max_tabs]ClientTabs.Tab = undefined;
-    var receipt: Strip.Painted = undefined;
-    c.cairo_save(cr);
-    defer c.cairo_restore(cr);
-    c.cairo_translate(cr, left, 0);
-    if (!self.header_tabs.paintRecorded(cr, localWidth(self), self.app.stripTabs(&list), selected(self), .{ .icon = .more }, &receipt)) return null;
-    return receipt;
+    return self.header_tabs.paintHeader(cr, localWidth(self), self.titlebarHeight(), self.app.stripTabs(&list), selected(self), self.header_icon.leading(ui.cairo.scaleOf(cr)));
 }
 
 // A stale receipt cannot select a moved or closed document, or turn a tab

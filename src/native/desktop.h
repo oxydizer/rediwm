@@ -124,6 +124,9 @@ enum desktop_switcher_modifier { SWITCHER_ALT = 1, SWITCHER_CTRL = 2 };
 
 enum startup_step { STARTUP_SEAT_OPEN, STARTUP_SEAT_ACTIVE, STARTUP_FIRST_FRAME, STARTUP_WALLPAPER, STARTUP_SESSION_READY };
 
+/* Only internal shell consumers use this metadata; no pixels or client IPC. */
+struct desktop_preview_card { uint64_t id; int32_t x, y, width, height; };
+
 struct desktop_host {
   void *context;
   /* Optional. May come again when a session returns. */
@@ -224,9 +227,14 @@ struct desktop_host {
   bool (*menu_paint)(void *context, uint32_t *pixels);
   /* Optional physical-density menu image. Layout and pointer coordinates remain logical. */
   bool (*menu_paint_physical)(void *context, uint32_t *pixels, int width, int height, float scale);
+  /* Start/Launcher only: return retained painted card slots relative to the menu. */
+  size_t (*menu_preview_cards)(void *context, int x, int y, int width, int height,
+                               struct desktop_preview_card *out, size_t capacity);
   /* Optional independent noninteractive on-screen feedback. */
   bool (*osd_step)(void *context, struct osd_box *box, int *delay);
   bool (*osd_paint)(void *context, uint32_t *pixels);
+  /* Optional visual sample on a confirmed primary-output presentation. */
+  bool (*visual_frame)(void *context, uint64_t start_ns);
   /* Independent noninteractive tooltip, with immediate validity check. */
   bool (*tooltip_step)(void *context, struct osd_box *box, uint32_t *head, int *delay);
   bool (*tooltip_paint)(void *context, uint32_t *pixels);
@@ -387,3 +395,15 @@ bool desktop_launcher_action_allowed(void *server, bool keyboard);
  * displayed revision, exact raw app ID and current seat before switching. */
 bool desktop_launcher_activate(void *server, uint64_t id, const uint8_t *app_id,
                                size_t length, uint64_t revision, bool keyboard);
+
+/* Private Start/Launcher rim host. Bit 31 means decorated, low bits use
+ * ui.window_chrome.Slot. The action requires an actual physical primary
+ * panel release and revalidates identity, revision and availability. */
+uint32_t desktop_launcher_band_mask(void *server, uint64_t id, const uint8_t *app_id,
+                                    size_t length, uint64_t revision);
+bool desktop_launcher_band_action(void *server, uint64_t id, const uint8_t *app_id,
+                                   size_t length, uint64_t revision, uint32_t slot);
+/* Revalidate a Start preview's exact window mapping, app identity and current
+ * revision against the active, unprotected shell seat. Read-only. */
+bool desktop_launcher_preview_valid(void *server, uint64_t id, const uint8_t *app_id,
+                                    size_t length, uint64_t revision);

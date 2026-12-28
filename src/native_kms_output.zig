@@ -872,6 +872,7 @@ pub const Controller = struct {
         c.complete_frames(server, self.index, true);
         self.frame_receipt.presented(server);
         self.frame_receipt = .{};
+        c.desktop_animation_presented(server, self.index);
         if (self.timing.availability_enabled) self.timing.last_callback_done_ns = nowNs();
     }
 
