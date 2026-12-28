@@ -60,7 +60,24 @@ pub const Member = struct {
     }
 };
 pub const Axis = enum { horizontal, vertical };
-pub const Direction = enum { left, right, up, down };
+pub const Direction = enum {
+    left,
+    right,
+    up,
+    down,
+
+    pub fn axis(self: Direction) Axis {
+        return if (self == .left or self == .right) .horizontal else .vertical;
+    }
+
+    pub fn backward(self: Direction) bool {
+        return self == .left or self == .up;
+    }
+
+    pub fn stepPixels(self: Direction) i32 {
+        return if (self.backward()) -32 else 32;
+    }
+};
 pub const Placement = struct { anchor: Key, axis: Axis, ratio: f64 = 0.5, before: bool = false };
 pub const Split = struct { axis: Axis, ratio: f64, span: i32 };
 const Size = struct { width: i32 = 0, height: i32 = 0 };
@@ -266,6 +283,14 @@ pub const Tree = struct {
         return null;
     }
 
+    /// Resolve pixel motion from the supplied split snapshot. Drag callers
+    /// keep the press-time ratio while keyboard steps use the current one.
+    pub fn moveDivider(tree: *Tree, key: Key, split: Split, pixels: f64) bool {
+        if (split.span <= 0) return false;
+        tree.setRatio(key, split.axis, split.ratio + pixels / @as(f64, @floatFromInt(split.span)));
+        return true;
+    }
+
     pub fn setRatio(tree: *Tree, key: Key, axis: Axis, ratio: f64) void {
         if (!std.math.isFinite(ratio)) return;
         const node = (tree.root orelse return).splitFor(key, axis) orelse return;
@@ -337,6 +362,27 @@ pub const Tree = struct {
         allocator.destroy(node);
         return first_removed orelse second_removed;
     }
+    pub const Edit = union(enum) { rotate, swap: Direction, resize: Direction };
+
+    /// Mutate the split tree only. Hosts own eligibility, undo and reflow.
+    pub fn edit(tree: *Tree, key: Key, action: Edit) bool {
+        switch (action) {
+            .rotate => {
+                if (tree.splitFor(key, null) == null) return false;
+                tree.rotate(key);
+            },
+            .swap => |direction| {
+                const other = tree.neighbor(key, direction) orelse return false;
+                tree.swap(key, other);
+            },
+            .resize => |direction| {
+                const split = tree.splitFor(key, direction.axis()) orelse return false;
+                return tree.moveDivider(key, split, @floatFromInt(direction.stepPixels()));
+            },
+        }
+        return true;
+    }
+
     pub fn swap(tree: *Tree, first_key: Key, second_key: Key) void {
         const root = tree.root orelse return;
         const one = root.find(first_key) orelse return;
@@ -645,4 +691,42 @@ test "client constraints, shared leaves and frame limits drive split geometry" {
     const huge = Member.fromClient(.{ .key = client.key, .min_width = limit, .max_height = limit }, frame);
     try testing.expectEqual(limit, huge.min_width);
     try testing.expectEqual(limit, huge.max_height);
+}
+
+test "split edits reject absent targets and change only the requested divider" {
+    var tree: Tree = .{};
+    defer tree.deinit(testing.allocator);
+    const left: Key = .{ .id = 1 };
+    const right: Key = .{ .id = 2 };
+    const members = [_]Member{ .{ .key = left }, .{ .key = right } };
+    try tree.sync(testing.allocator, members[0..1], screen, 8);
+    try testing.expect(!tree.edit(left, .rotate));
+    try tree.sync(testing.allocator, &members, screen, 8);
+    const start = tree.rectangle(left).?;
+    try testing.expect(!tree.edit(left, .{ .swap = .left }));
+    try testing.expect(!tree.edit(left, .{ .resize = .up }));
+    try testing.expect(tree.edit(left, .{ .resize = .right }));
+    tree.arrange(&members, screen, 8);
+    try testing.expectEqual(start.width + 32, tree.rectangle(left).?.width);
+    try testing.expect(tree.edit(left, .{ .swap = .right }));
+    tree.arrange(&members, screen, 8);
+    try testing.expect(tree.rectangle(left).?.x > tree.rectangle(right).?.x);
+    try testing.expect(tree.edit(left, .rotate));
+    tree.arrange(&members, screen, 8);
+    try testing.expect(tree.rectangle(left).?.y > tree.rectangle(right).?.y);
+}
+
+test "divider drags use the original split even after intermediate arrangements" {
+    var tree: Tree = .{};
+    defer tree.deinit(testing.allocator);
+    const members = [_]Member{ .{ .key = .{ .id = 1 } }, .{ .key = .{ .id = 2 } } };
+    const key = members[0].key;
+    try tree.sync(testing.allocator, &members, screen, 8);
+    const split = tree.splitFor(key, .horizontal).?;
+    const start = tree.rectangle(key).?.width;
+    for ([_]i32{ 16, 32, -32, 0 }) |pixels| {
+        try testing.expect(tree.moveDivider(key, split, @floatFromInt(pixels)));
+        tree.arrange(&members, screen, 8);
+        try testing.expectEqual(start + pixels, tree.rectangle(key).?.width);
+    }
 }
