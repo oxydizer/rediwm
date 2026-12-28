@@ -182,7 +182,7 @@ const Highlight = struct {
     // Only repaint strips that actually show the changed segments.
     fn forSide(self: Highlight, side: usize, frame: Box, st: Style) Highlight {
         if (!installed and !fixture) return .{};
-        const edge = if (side < 4) side else if (side < 6) 0 else 1;
+        const edge: usize = if (side < 4) side else if (side < 6) 0 else 1;
         const slots = band_raster.stripSlots(band_raster.edges[edge]);
         var result: Highlight = .{};
         inline for (.{ "active", "hovered", "pressed" }) |field| {
