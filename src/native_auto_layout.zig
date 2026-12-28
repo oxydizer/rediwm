@@ -5,6 +5,8 @@ const c = @import("native_scene");
 const layout = @import("auto_layout.zig");
 const membership = @import("tiling_membership.zig");
 const Floating = @import("desktop_model").floating;
+const tile_drag = @import("desktop_model").tile_drag;
+const unsnap_px = @import("snap_model.zig").unsnap_px;
 const frameInsets = @import("native_placement.zig").frameInsets;
 const workspace = @import("native_workspace.zig");
 const wl = @import("native_resource.zig");
@@ -57,6 +59,18 @@ const Entry = struct {
 
 const State = struct {
     trees: [workspace.count][c.MAX_HEADS]Entry = @splat(@splat(.{})),
+    drag: ?Drag = null,
+};
+
+/// A held divider: where it was at the press, and the tree to go back to.
+const Drag = struct {
+    key: layout.Key,
+    slot: usize,
+    head: usize,
+    identity: u32,
+    splits: tile_drag.Splits,
+    snapshot: layout.Tree,
+    moved: bool = false,
 };
 
 fn state(server: *Server) ?*State {
@@ -70,6 +84,7 @@ fn state(server: *Server) ?*State {
 pub export fn desktop_layout_finish(server: *Server) void {
     const raw = server.automatic_layout_state orelse return;
     const current: *State = @ptrCast(@alignCast(raw));
+    if (current.drag) |*drag| drag.snapshot.deinit(alloc);
     for (&current.trees) |*group| for (group) |*entry| entry.deinit();
     alloc.destroy(current);
     server.automatic_layout_state = null;
@@ -193,23 +208,83 @@ fn editFor(action: c_int) ?layout.Tree.Edit {
     };
 }
 
-pub export fn window_layout_action(target: ?*Surface, action: c_int) bool {
-    const surface = target orelse return false;
+const Tile = struct { state: *State, slot: usize, head: usize, entry: *Entry, key: layout.Key };
+
+/// The window's place in a live split tree, if it has a tile there now.
+fn tileOf(surface: *Surface) ?Tile {
     const server: *Server = surface.server;
     if (!server.automatic_layout or server.locker != null or !eligible(surface) or !workspace.visible(surface) or
-        surface.minimized or covered(surface) or server.head_count == 0) return false;
-    desktop_layout_sync(server);
-    const current = state(server) orelse return false;
+        surface.minimized or covered(surface) or server.head_count == 0) return null;
+    const current = state(server) orelse return null;
     const slot = workspace.active(server) - 1;
-    if (server.automatic_suspended & workspace.bit(slot + 1) != 0) return false;
-    const entry = &current.trees[slot][headFor(server, surface)];
-    if (!entry.valid) return false;
+    if (server.automatic_suspended & workspace.bit(slot + 1) != 0) return null;
+    const head = headFor(server, surface);
+    const entry = &current.trees[slot][head];
     const key: layout.Key = .{ .id = surface.map_id };
-    if (entry.tree.rectangle(key) == null) return false;
-    if (!entry.tree.edit(key, editFor(action) orelse return false)) return false;
+    if (!entry.valid or entry.tree.rectangle(key) == null) return null;
+    return .{ .state = current, .slot = slot, .head = head, .entry = entry, .key = key };
+}
+
+fn rearrange(server: *Server, entry: *Entry) void {
     entry.tree.arrange(entry.members.items, entry.usable, entry.gap);
     @import("native_repaint_origin.zig").emit(server, .auto_layout_window_layout_action);
+}
+
+pub export fn window_layout_action(target: ?*Surface, action: c_int) bool {
+    const surface = target orelse return false;
+    const edit = editFor(action) orelse return false;
+    if (!surface.server.*.automatic_layout) return false;
+    desktop_layout_sync(surface.server);
+    const tile = tileOf(surface) orelse return false;
+    if (!tile.entry.tree.edit(tile.key, edit)) return false;
+    rearrange(surface.server, tile.entry);
     return true;
+}
+
+/// Hold the dividers behind `edges` of a tile. The next scene pass sends
+/// what a drag changes, one configure per window, like any other reflow.
+pub export fn window_divider_begin(surface: *Surface, edges: u32) bool {
+    const server: *Server = surface.server;
+    window_divider_end(server, true);
+    if (surface.automatic_box.width == 0) return false;
+    desktop_layout_sync(server);
+    const tile = tileOf(surface) orelse return false;
+    const splits = tile_drag.Splits.hold(&tile.entry.tree, tile.key, .{
+        .left = edges & c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT != 0,
+        .right = edges & c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT != 0,
+        .top = edges & c.XDG_TOPLEVEL_RESIZE_EDGE_TOP != 0,
+        .bottom = edges & c.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM != 0,
+    }) orelse return false;
+    const snapshot = tile.entry.tree.clone(alloc) catch return false;
+    tile.state.drag = .{ .key = tile.key, .slot = tile.slot, .head = tile.head, .identity = tile.entry.identity, .splits = splits, .snapshot = snapshot };
+    return true;
+}
+
+/// `dx` and `dy` are the whole motion since the press. False once the tile
+/// is gone: closed, covered, floated, or on another workspace.
+pub export fn window_divider_drag(surface: *Surface, dx: f64, dy: f64) bool {
+    const tile = tileOf(surface) orelse return false;
+    const drag = if (tile.state.drag) |*held| held else return false;
+    if (!std.meta.eql(drag.key, tile.key) or drag.slot != tile.slot or drag.head != tile.head or drag.identity != tile.entry.identity) return false;
+    if (!drag.moved and !tile_drag.passes(dx, dy, unsnap_px)) return true;
+    drag.moved = true;
+    drag.splits.drag(&tile.entry.tree, tile.key, dx, dy);
+    rearrange(surface.server, tile.entry);
+    return true;
+}
+
+pub export fn window_divider_end(server: *Server, cancel: bool) void {
+    const raw = server.automatic_layout_state orelse return;
+    const current: *State = @ptrCast(@alignCast(raw));
+    var drag = current.drag orelse return;
+    current.drag = null;
+    const entry = &current.trees[drag.slot][drag.head];
+    if (!cancel or !drag.moved or entry.identity != drag.identity) return drag.snapshot.deinit(alloc);
+    entry.tree.deinit(alloc);
+    entry.tree = drag.snapshot;
+    // The next pass drops members that closed meanwhile.
+    entry.valid = false;
+    @import("native_repaint_origin.zig").emit(server, .auto_layout_window_layout_action);
 }
 
 fn headFor(server: *Server, surface: *Surface) usize {

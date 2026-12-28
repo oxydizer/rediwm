@@ -72,6 +72,10 @@ bool window_toggle_mode(struct surface *surface, bool fullscreen);
 bool window_tile_step(struct surface *surface, int action);
 bool window_toggle_floating(struct surface *);
 bool window_layout_action(struct surface *, int action);
+/* One divider drag at a time, between tiles of the automatic layout. */
+bool window_divider_begin(struct surface *, uint32_t edges);
+bool window_divider_drag(struct surface *, double dx, double dy);
+void window_divider_end(struct server *, bool cancel);
 bool window_auto_place(struct surface *, struct rediwm_snap box, uint32_t edges);
 bool window_take_configure(struct surface *, uint32_t serial);
 void window_ack(struct wl_client *client, struct wl_resource *resource, uint32_t serial);

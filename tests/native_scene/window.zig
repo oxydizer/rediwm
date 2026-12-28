@@ -931,3 +931,56 @@ test "fixed-size windows and saved choices float, tiles respect client limits" {
     try expect(windows[0].automatic_box.width == 388);
     windows[0].app_id = null;
 }
+
+test "a divider drag resizes both tiles from the press, and cancel or a lost tile restores it" {
+    const right = c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT;
+    var server: c.struct_server = .{ .head_count = 1, .workspace_enabled = true, .workspace_id = 1 };
+    c.wl_list_init(&server.surfaces);
+    c.wl_list_init(&server.popups);
+    server.heads[0].box = .{ .width = 800, .height = 600 };
+    var trees: [2]c.struct_rediwm_tree = @splat(.{});
+    var windows: [2]c.struct_surface = @splat(.{});
+    for (&windows, &trees, 0..) |*s, *tree, i| {
+        s.* = .{ .server = &server, .tree = tree, .base = h.entries[1 + i * 2].handle(), .role = h.entries[1 + i * 2].handle(), .top = h.entries[2 + i * 2].handle(), .map_id = i + 1, .workspace_id = 1, .phase = c.ACKED };
+        s.root = s;
+        s.window.geometry = .{ .width = 320, .height = 240 };
+        c.wl_list_insert(&server.surfaces, &s.link);
+    }
+    defer for (&windows) |*s| c.wl_array_release(&s.serials);
+    defer c.desktop_layout_finish(&server);
+    try expect(!c.window_divider_begin(&windows[0], right));
+    c.desktop_layout_set(&server, true);
+    c.desktop_layout_sync(&server);
+    const first = windows[0].automatic_box;
+    try expect(first.width == 388);
+    // No divider on that axis, so nothing is held.
+    try expect(!c.window_divider_begin(&windows[0], c.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM));
+    try expect(c.window_divider_begin(&windows[0], right));
+    try expect(c.window_divider_drag(&windows[0], 11, 0));
+    c.desktop_layout_sync(&server);
+    try expect(std.meta.eql(windows[0].automatic_box, first) and entries(&windows[0]).len == 1);
+    // Whole motion since the press, so steps do not add up. Both windows
+    // are asked once per pass.
+    try expect(c.window_divider_drag(&windows[0], 90, 0));
+    try expect(c.window_divider_drag(&windows[0], 40, 0));
+    c.desktop_layout_sync(&server);
+    try expect(windows[0].automatic_box.width == 428 and windows[1].automatic_box.x == 444 and windows[1].automatic_box.width == 348);
+    try expect(entries(&windows[0]).len == 2 and entries(&windows[1]).len == 2 and entries(&windows[1])[1].box.width == 348);
+    c.window_divider_end(&server, true);
+    c.desktop_layout_sync(&server);
+    try expect(std.meta.eql(windows[0].automatic_box, first));
+    try expect(!c.window_divider_drag(&windows[0], 40, 0));
+    // A released drag stays, and stops at the neighbor's minimum.
+    windows[1].window.limits.min_width = 300;
+    try expect(c.window_divider_begin(&windows[0], right));
+    try expect(c.window_divider_drag(&windows[0], 500, 0));
+    c.window_divider_end(&server, false);
+    c.desktop_layout_sync(&server);
+    try expect(windows[0].automatic_box.width == 476 and windows[1].automatic_box.width == 300);
+    // A tile that is covered meanwhile ends the drag.
+    try expect(c.window_divider_begin(&windows[0], right));
+    windows[0].maximized = true;
+    try expect(!c.window_divider_drag(&windows[0], 60, 0));
+    windows[0].maximized = false;
+    c.window_divider_end(&server, true);
+}

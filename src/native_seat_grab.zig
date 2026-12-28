@@ -55,6 +55,10 @@ pub fn update(seat: *Seat) void {
     const dx = c.wl_fixed_to_double(seat.x) - c.wl_fixed_to_double(seat.press_x);
     const dy = c.wl_fixed_to_double(seat.y) - c.wl_fixed_to_double(seat.press_y);
     if (grab.interactive and (dx != 0 or dy != 0)) grab.moved = true;
+    if (grab.divider) {
+        if (!c.window_divider_drag(surface, dx, dy)) end(seat, true);
+        return;
+    }
     if (grab.restore_mode) {
         var x = c.wl_fixed_to_double(seat.x);
         var y = c.wl_fixed_to_double(seat.y);
@@ -103,7 +107,9 @@ pub fn previewTarget(raw: [*c]c.struct_server, result: [*c]c.struct_edge_snap) c
 // A disappearing role cannot leave a drop lease pointing into freed memory.
 pub fn forget(raw: [*c]Seat, surface: [*c]Surface) callconv(.c) void {
     const seat: *Seat = raw orelse return;
-    if (seat.grab.target == surface) seat.grab = .{};
+    if (seat.grab.target != surface) return;
+    if (seat.grab.divider) c.window_divider_end(seat.server, true);
+    seat.grab = .{};
 }
 
 pub fn end(seat: *Seat, cancel: bool) void {
@@ -113,6 +119,8 @@ pub fn end(seat: *Seat, cancel: bool) void {
     var target: c.struct_edge_snap = .{};
     const drop = !cancel and visible.kind != 0 and candidate(seat, &target) and std.meta.eql(visible, target);
     seat.grab = .{};
+    // Its window may be gone already; the layout still holds the split.
+    if (grab.divider) return c.window_divider_end(server, cancel or grab.target == null);
     if (grab.target == null) return;
     if (grab.restore_mode) {
         if (grab.restore_started) c.window_drag_restore_end(grab.target, cancel);
@@ -136,17 +144,26 @@ pub fn begin(raw: [*c]Surface, binding: [*c]c.struct_wl_resource, event: u32, ed
     const surface: *Surface = raw;
     const seat: *Seat = surface.server.*.seat;
     const restore_mode = fixedLayout(surface);
-    if (restore_mode and (edges != 0 or !c.window_drag_restore_can(surface))) return;
+    const divider = edges != 0 and surface.automatic_box.width != 0;
+    if (restore_mode and !divider and (edges != 0 or !c.window_drag_restore_can(surface))) return;
     if (c.wl_resource_get_user_data(binding) != @as(?*anyopaque, seat) or seat.buttons == 0 or event != seat.press_serial or
         seat.hover == null or seat.hover.*.root != raw or !focus.mapped(surface)) return;
     const box = c.window_bounds(surface);
     if (box.width < 1 or box.height < 1 or box.width > c.MAX_SIDE or box.height > c.MAX_SIDE) return;
+    if (divider) return beginDivider(seat, surface, edges);
     startGrab(seat, surface, box, edges, restore_mode, true);
+}
+
+/// Any press that reaches an automatic tile's edge can hold its divider: a
+/// client's own grip here, a rim or a modifier drag in a host that has them.
+pub fn beginDivider(seat: *Seat, surface: *Surface, edges: u32) void {
+    if (!c.window_divider_begin(surface, edges)) return;
+    startGrab(seat, surface, c.window_bounds(surface), edges, false, true);
 }
 
 fn startGrab(seat: *Seat, surface: *Surface, box: Box, edges: u32, restore_mode: bool, interactive: bool) void {
     seat.press_serial = 0;
-    seat.grab = .{ .target = surface, .initial = box, .edges = edges, .restore_mode = restore_mode, .interactive = interactive, .seam = .{ .has_previous = interactive, .previous_x = c.wl_fixed_to_double(seat.press_x), .previous_y = c.wl_fixed_to_double(seat.press_y) } };
+    seat.grab = .{ .target = surface, .initial = box, .edges = edges, .restore_mode = restore_mode, .interactive = interactive, .divider = edges != 0 and surface.automatic_box.width != 0, .seam = .{ .has_previous = interactive, .previous_x = c.wl_fixed_to_double(seat.press_x), .previous_y = c.wl_fixed_to_double(seat.press_y) } };
     focus.hover(seat, null);
     c.pointer_sync(seat);
     c.window_raise(surface);
