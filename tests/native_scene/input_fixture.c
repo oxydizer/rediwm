@@ -85,6 +85,9 @@ enum libinput_event_type libinput_event_get_type(struct libinput_event *event) {
     case 'G': return LIBINPUT_EVENT_GESTURE_SWIPE_BEGIN;
     case 'g': return LIBINPUT_EVENT_GESTURE_SWIPE_UPDATE;
     case 'E': return LIBINPUT_EVENT_GESTURE_SWIPE_END;
+    case 'P': return LIBINPUT_EVENT_GESTURE_PINCH_BEGIN;
+    case 'q': return LIBINPUT_EVENT_GESTURE_PINCH_UPDATE;
+    case 'Q': return LIBINPUT_EVENT_GESTURE_PINCH_END;
     default: abort();
   }
 }
@@ -132,7 +135,7 @@ struct libinput_device *libinput_event_get_device(struct libinput_event *event) 
       assert(event->first >= 0 && event->first < 4);
       return (struct libinput_device *)&app_devices[event->first];
     case 'k': return (struct libinput_device *)&app_devices[KEYBOARD];
-    case 'G': case 'g': case 'E': return (struct libinput_device *)&app_devices[TOUCHPAD];
+    case 'G': case 'g': case 'E': case 'P': case 'q': case 'Q': return (struct libinput_device *)&app_devices[TOUCHPAD];
     case 'd': case 'u': return (struct libinput_device *)&app_devices[TOUCHSCREEN];
     default: return (struct libinput_device *)&app_devices[MOUSE];
   }
@@ -329,6 +332,7 @@ struct libinput_event_pointer *libinput_event_get_pointer_event(struct libinput_
 
 #define EVENT(field) (((struct libinput_event *)event)->field)
 int libinput_event_gesture_get_finger_count(struct libinput_event_gesture *event) { return EVENT(first); }
+double libinput_event_gesture_get_scale(struct libinput_event_gesture *event) { return EVENT(first) / 1000.0; }
 double libinput_event_gesture_get_dx(struct libinput_event_gesture *event) { return EVENT(first); }
 double libinput_event_gesture_get_dy(struct libinput_event_gesture *event) { return EVENT(second); }
 int libinput_event_gesture_get_cancelled(struct libinput_event_gesture *event) { return EVENT(first); }

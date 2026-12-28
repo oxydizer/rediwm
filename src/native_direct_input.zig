@@ -14,7 +14,9 @@ const ButtonLease = @import("native_test_button_lease.zig").Lease;
 const HeldKeys = @import("native_held_keys.zig").For(?*c.struct_libinput_device);
 const keyboard_group = @import("native_keyboard_group.zig");
 const switcher = @import("native_switcher.zig");
-const Swipe = @import("native_navigation.zig").Swipe;
+const navigation = @import("native_navigation.zig");
+const Navigation = union(enum) { swipe: navigation.Swipe, pinch: navigation.Pinch };
+const NavigationEnd = enum { cancel, finish, invalid, retire };
 const alloc = std.heap.c_allocator;
 const Seat = c.struct_seat;
 const Server = c.struct_server;
@@ -58,8 +60,8 @@ const Input = struct {
     keyboards: i32 = 0,
     pointers: i32 = 0,
     touches: i32 = 0,
-    swipe: ?Swipe = null,
-    swipe_device: ?*c.struct_libinput_device = null,
+    navigation: ?Navigation = null,
+    navigation_device: ?*c.struct_libinput_device = null,
     // Every keyboard, and the keys down on it whoever consumed them.
     held: HeldKeys = .{},
     // Keys that asked for a console, until each is up again.
@@ -511,37 +513,53 @@ const Input = struct {
         } else handlers.motion.?(target, null, time, id, x, y);
     }
 
-    fn endSwipe(self: *Input, canceled: bool) void {
-        const swipe = self.swipe orelse return;
-        self.swipe = null;
-        self.swipe_device = null;
-        if (canceled) swipe.cancel(self.seat);
+    fn endNavigation(self: *Input, reason: NavigationEnd) void {
+        const active = self.navigation orelse return;
+        self.navigation = null;
+        self.navigation_device = null;
+        switch (active) {
+            .swipe => |swipe| if (reason == .cancel) swipe.cancel(self.seat),
+            .pinch => |pinch| switch (reason) {
+                .cancel, .finish => pinch.finish(self.seat, reason == .cancel),
+                .invalid, .retire => pinch.retire(self.seat, reason == .invalid),
+            },
+        }
     }
 
     fn gesture(self: *Input, device: ?*c.struct_libinput_device, event: ?*c.struct_libinput_event_gesture, kind: EventType) void {
         const source = device orelse return;
         c.idle_activity(self.seat);
-        if (kind == c.LIBINPUT_EVENT_GESTURE_SWIPE_BEGIN) {
-            self.endSwipe(true);
-            if (c.libinput_event_gesture_get_finger_count(event) != 3 or c.libinput_device_has_capability(source, c.LIBINPUT_DEVICE_CAP_GESTURE) == 0 or
+        const pinch = kind == c.LIBINPUT_EVENT_GESTURE_PINCH_BEGIN or kind == c.LIBINPUT_EVENT_GESTURE_PINCH_UPDATE or kind == c.LIBINPUT_EVENT_GESTURE_PINCH_END;
+        if (kind == c.LIBINPUT_EVENT_GESTURE_SWIPE_BEGIN or kind == c.LIBINPUT_EVENT_GESTURE_PINCH_BEGIN) {
+            self.endNavigation(.cancel);
+            const fingers = c.libinput_event_gesture_get_finger_count(event);
+            if ((if (pinch) fingers < 2 else fingers != 3) or c.libinput_device_has_capability(source, c.LIBINPUT_DEVICE_CAP_GESTURE) == 0 or
                 !strict_dwt.physical(c, source, "ID_INPUT_TOUCHPAD") or strict_dwt.physical(c, source, "ID_INPUT_POINTINGSTICK")) return;
             if (self.physical.getPtr(source)) |physical| {
-                if (pointer_devices.strictEnabled(&self.pointer_settings,source) and self.typing(physical.seat, c.libinput_event_gesture_get_time_usec(event))) return;
+                if (pointer_devices.strictEnabled(&self.pointer_settings, source) and self.typing(physical.seat, c.libinput_event_gesture_get_time_usec(event))) return;
             }
-            self.swipe = Swipe.begin(self.seat);
-            if (self.swipe != null) self.swipe_device = source;
+            self.navigation = if (pinch)
+                .{ .pinch = navigation.Pinch.begin(self.seat) orelse return }
+            else
+                .{ .swipe = navigation.Swipe.begin(self.seat) orelse return };
+            self.navigation_device = source;
             return;
         }
-        if (self.swipe_device != source) return;
-        if (kind == c.LIBINPUT_EVENT_GESTURE_SWIPE_END) {
-            self.endSwipe(c.libinput_event_gesture_get_cancelled(event) != 0);
+        if (self.navigation_device != source) return;
+        const active = if (self.navigation) |*value| value else return;
+        if (pinch != (active.* == .pinch)) return;
+        if (kind == c.LIBINPUT_EVENT_GESTURE_SWIPE_END or kind == c.LIBINPUT_EVENT_GESTURE_PINCH_END) {
+            self.endNavigation(if (c.libinput_event_gesture_get_cancelled(event) != 0) .cancel else .finish);
             return;
         }
         if (self.physical.getPtr(source)) |physical| {
-            if (pointer_devices.strictEnabled(&self.pointer_settings,source) and self.typing(physical.seat, c.libinput_event_gesture_get_time_usec(event))) return self.endSwipe(true);
+            if (pointer_devices.strictEnabled(&self.pointer_settings, source) and self.typing(physical.seat, c.libinput_event_gesture_get_time_usec(event))) return self.endNavigation(.cancel);
         }
-        const swipe = self.swipe orelse return;
-        if (!swipe.update(self.seat,c.libinput_event_gesture_get_dx(event),c.libinput_event_gesture_get_dy(event))) self.endSwipe(false);
+        const ok = switch (active.*) {
+            .swipe => |swipe| swipe.update(self.seat, c.libinput_event_gesture_get_dx(event), c.libinput_event_gesture_get_dy(event)),
+            .pinch => |*state| state.update(self.seat, c.libinput_event_gesture_get_scale(event)),
+        };
+        if (!ok) self.endNavigation(.invalid);
     }
 
     fn handle(self: *Input, event: ?*c.struct_libinput_event) bool {
@@ -550,11 +568,12 @@ const Input = struct {
         const kind = c.libinput_event_get_type(event);
         switch (kind) {
             c.LIBINPUT_EVENT_KEYBOARD_KEY, c.LIBINPUT_EVENT_POINTER_BUTTON, c.LIBINPUT_EVENT_TOUCH_DOWN, c.LIBINPUT_EVENT_DEVICE_REMOVED,
-            c.LIBINPUT_EVENT_GESTURE_PINCH_BEGIN, c.LIBINPUT_EVENT_GESTURE_HOLD_BEGIN => self.endSwipe(true),
+            c.LIBINPUT_EVENT_GESTURE_HOLD_BEGIN => self.endNavigation(.cancel),
             else => {},
         }
         switch (kind) {
-            c.LIBINPUT_EVENT_GESTURE_SWIPE_BEGIN, c.LIBINPUT_EVENT_GESTURE_SWIPE_UPDATE, c.LIBINPUT_EVENT_GESTURE_SWIPE_END =>
+            c.LIBINPUT_EVENT_GESTURE_SWIPE_BEGIN, c.LIBINPUT_EVENT_GESTURE_SWIPE_UPDATE, c.LIBINPUT_EVENT_GESTURE_SWIPE_END,
+            c.LIBINPUT_EVENT_GESTURE_PINCH_BEGIN, c.LIBINPUT_EVENT_GESTURE_PINCH_UPDATE, c.LIBINPUT_EVENT_GESTURE_PINCH_END =>
                 self.gesture(c.libinput_event_get_device(event),c.libinput_event_get_gesture_event(event), kind),
             c.LIBINPUT_EVENT_DEVICE_ADDED, c.LIBINPUT_EVENT_DEVICE_REMOVED => return self.changeDevice(c.libinput_event_get_device(event), kind == c.LIBINPUT_EVENT_DEVICE_ADDED),
             c.LIBINPUT_EVENT_KEYBOARD_KEY => self.key(c.libinput_event_get_device(event), c.libinput_event_get_keyboard_event(event)),
@@ -886,7 +905,7 @@ export fn direct_input_relocated(handle: ?*c.struct_direct_input) void {
     const seat = input.seat;
     cancelTestButton(input, null, false);
     input.cancelTestKeys(null, false);
-    input.endSwipe(false);
+    input.endNavigation(.retire);
     if (input.touches != 0) input.cancelTouch();
     if (input.pointers == 0 and input.touches == 0) return;
     input.motion.valid = false;
@@ -938,16 +957,16 @@ export fn direct_input_probe_poll(handle: ?*c.struct_direct_input, timeout_ms: c
     return true;
 }
 
-fn retireSwipe(owner: ?*anyopaque) callconv(.c) void {
+fn retireNavigation(owner: ?*anyopaque) callconv(.c) void {
     const input: *Input = @ptrCast(@alignCast(owner orelse return));
-    input.endSwipe(false);
+    input.endNavigation(.retire);
 }
 
 export fn direct_input_stop(handle: ?*c.struct_direct_input) void {
     const input: *Input = @ptrCast(@alignCast(handle orelse return));
     if (input.seat.server.*.direct_input_owner == @as(?*anyopaque, @ptrCast(input))) {
         input.seat.server.*.direct_input_owner = null;
-        input.seat.server.*.cancel_native_swipe = null;
+        input.seat.server.*.cancel_native_navigation = null;
         input.seat.server.*.change_keyboard_group = null;
         input.seat.server.*.refresh_pointer_settings = null;
         input.seat.server.*.refresh_keyboard = null;
@@ -955,7 +974,7 @@ export fn direct_input_stop(handle: ?*c.struct_direct_input) void {
         input.seat.server.*.cancel_test_buttons = null;
         input.seat.server.*.input_devices = null;
     }
-    input.endSwipe(false);
+    input.endNavigation(.retire);
     cancelTestButton(input, null, false);
     input.cancelTestKeys(null, true);
     if (input.events) |events| _ = c.wl_event_source_remove(events);
@@ -987,7 +1006,7 @@ export fn direct_input_start(server: *Server, session: ?*c.struct_libseat) ?*c.s
     c.direct_touches_init(&input.touch_settings, host);
     if (host != null and input.start(host)) {
         server.direct_input_owner = input;
-        server.cancel_native_swipe = retireSwipe;
+        server.cancel_native_navigation = retireNavigation;
         server.change_keyboard_group = setKeyboardGroup;
         server.refresh_pointer_settings = refreshPointerSettings;
         server.refresh_keyboard = refreshKeyboard;

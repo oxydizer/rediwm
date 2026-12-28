@@ -373,7 +373,7 @@ fn allowed(seat: *Seat) bool {
 }
 
 fn retireSelection(seat: *Seat) void {
-    if (seat.server.*.cancel_native_swipe) |cancel| cancel(seat.server.*.direct_input_owner);
+    if (seat.server.*.cancel_native_navigation) |cancel| cancel(seat.server.*.direct_input_owner);
     seat.server.*.pending_focus = 0;
     seat.selection_generation +%= 1;
     seat.activation = .{};

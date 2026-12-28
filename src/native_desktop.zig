@@ -527,6 +527,11 @@ pub const Host = struct {
         return prefs.input.pan_speed;
     }
 
+    fn canvasPinchEnabled(context: ?*anyopaque) callconv(.c) bool {
+        const self = from(context);
+        return if (self.preferences) |*prefs| prefs.input.canvas_pinch_zoom else true;
+    }
+
     fn snapToEdges(context: ?*anyopaque) callconv(.c) bool {
         const self = from(context);
         return if (self.preferences) |*prefs| prefs.compositor.snap_to_edges else true;
@@ -777,6 +782,7 @@ pub fn main(init: std.process.Init) u8 {
         .window_gap = Host.windowGap,
         .scroll_preferences = Host.scrollPreferences,
         .gesture_speed = Host.gestureSpeed,
+        .canvas_pinch_enabled = Host.canvasPinchEnabled,
         .snap_to_edges = Host.snapToEdges,
         .float_app = Host.floatApp,
         .window_rules = Host.windowRules,

@@ -140,6 +140,9 @@ pub fn windowAction(context: *anyopaque, a: A, action: p.Action) !p.Response {
     if (!windows_api.ipcReady(seat)) return error.Busy;
     if (scene.head_count == 0 or scene.capture_suspended) return error.Unavailable;
     const canvas = @import("native_canvas.zig");
+    if (action == .set_camera or action == .set_zoom or action == .reset_camera) {
+        if (canvas.retireNavigation(scene)) c.repaint(scene);
+    }
     switch (action) {
         .set_camera => |args| try canvas.pan(scene, @floatFromInt(args.x), @floatFromInt(args.y)),
         .set_zoom => |args| try canvas.zoom(scene, args.percent),

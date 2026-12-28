@@ -169,6 +169,7 @@ struct desktop_host {
   uint32_t (*window_gap)(void *context);
   void (*scroll_preferences)(void *context, const char *output, struct desktop_scroll_preferences *out);
   double (*gesture_speed)(void *context, bool canvas);
+  bool (*canvas_pinch_enabled)(void *context);
   bool (*snap_to_edges)(void *context);
   bool (*float_app)(void *context, const char *app_id);
   uint32_t (*window_rules)(void *context, const char *app_id, const char *title, bool dialog);

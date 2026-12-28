@@ -181,6 +181,113 @@ def run():
                 barrier(100,90)
                 assert camera()==disabled, "disabled Canvas swipe was consumed"
                 assert disabled["zoom_percent"] == 85
+
+                # Pinch uses genuine touchpad begin/update/end, with a fixed
+                # world anchor on the empty Canvas. It is independent of the
+                # three-finger pan preference just disabled above.
+                ipc.action("set_zoom", {"percent":100})
+                ipc.action("set_camera", {"x":1100,"y":0})
+                barrier(100,100)
+                pinch_start = camera()
+                proc.inject_input("P",2,0)
+                proc.inject_input("q",730,0)
+                wait_for(lambda: camera()["zoom_percent"] == 73, "in-flight pinch must be continuous")
+                live = camera()
+                assert abs(live["x"]-(1200-100/.73)) < 2,live
+                assert abs(live["y"]-(100-100/.73)) < 2,live
+                assert window()["x"] == win["x"] and window()["y"] == win["y"]
+                assert shell() == before
+                def pinch_point(x,y):
+                    cam_now = camera()
+                    zoom = cam_now["zoom_percent"]/100
+                    return round((win["x"]+x-cam_now["x"])*zoom), round((win["y"]+y-cam_now["y"])*zoom)
+                if capture:
+                    sample("pinch-live", [(pinch_point(250,60),(255,0,0)),
+                                          (pinch_point(250,200),(0,0,255)),
+                                          (pinch_point(120,90),(0,255,0))])
+                pointer(*pinch_point(120,90), "child",20,10)
+                proc.inject_input("q",820,0)
+                wait_for(lambda: camera()["zoom_percent"] == 82, "libinput pinch scale must be relative to begin")
+                live = camera()
+                assert abs(live["x"]-(1200-100/.82))<2 and abs(live["y"]-(100-100/.82))<2,live
+                proc.inject_input("Q",1,0)
+                wait_for(lambda: camera()==pinch_start, "canceled pinch must restore initial camera")
+                barrier(100,100)
+                proc.inject_input("P",2,0)
+                proc.inject_input("q",730,0)
+                wait_for(lambda: camera()["zoom_percent"]==73,"second pinch not applied")
+                proc.inject_input("Q",0,0)
+                wait_for(lambda: camera()["zoom_percent"]==70,"pinch release must snap to nearest step")
+                settled = camera()
+                assert abs(settled["x"]-(1200-100/.7))<2,settled
+                pointer(*pinch_point(250,180),"main",250,180)
+                # Classic leaves pinches beginning over clients to the client;
+                # Clint will not hijack them to move the desktop.
+                proc.inject_input("P",2,0)
+                proc.inject_input("q",500,0)
+                proc.inject_input("Q",0,0)
+                barrier(100,100)
+                assert camera()==settled, "client-owned pinch changed the Canvas"
+                proc.inject_input("P",1,0)
+                proc.inject_input("q",500,0)
+                proc.inject_input("Q",0,0)
+                barrier(90,100)
+                assert camera()==settled, "one-finger pinch was accepted"
+                proc.inject_input("P",2,0)
+                proc.inject_input("q",10,0)
+                wait_for(lambda: camera()["zoom_percent"]==25, "pinch must clamp to configured floor")
+                proc.inject_input("Q",1,0)
+                wait_for(lambda: camera()==settled, "clamped canceled pinch lost start view")
+                # Device removal cancels the active lease, then an old event
+                # cannot change the surviving camera.
+                proc.inject_input("P",2,0)
+                proc.inject_input("q",800,0)
+                wait_for(lambda: camera()["zoom_percent"]==56,"active pinch before device removal")
+                proc.inject_input("r",2,0)
+                wait_for(lambda: camera()==settled,"touchpad removal did not cancel pinch")
+                proc.inject_input("q",400,0)
+                proc.inject_input("Q",0,0)
+                barrier(100,100)
+                assert camera()==settled,"stale pinch after touchpad removal"
+                proc.inject_input("a",2,0)
+
+                # A semantic camera command takes ownership, rather than
+                # allowing later input from the previous pinch to overwrite it.
+                proc.inject_input("P",2,0)
+                proc.inject_input("q",800,0)
+                wait_for(lambda: camera()["zoom_percent"]==56,"active pinch before IPC retirement")
+                ipc.action("set_zoom",{"percent":85})
+                proc.inject_input("q",400,0)
+                proc.inject_input("Q",0,0)
+                barrier(100,100)
+                assert camera()["zoom_percent"]==85,"stale pinch overwrote semantic zoom"
+                ipc.action("set_camera", {"x":1100,"y":0})
+                barrier(100,100)
+                proc.inject_input("P",2,0)
+                proc.inject_input("q",800,0)
+                wait_for(lambda: camera()["zoom_percent"]==68,"pinch before output unplug")
+                proc.fixture_monitor.sendall(b"0")
+                wait_for(lambda: not any(h["enabled"] for h in ipc.get_outputs()), "output not disconnected")
+                assert camera()["max_x"]==0
+                proc.fixture_monitor.sendall(b"1")
+                wait_for(lambda: camera()["max_x"]>0 and any(h["enabled"] for h in ipc.get_outputs()), "output not restored")
+                reconnected = camera()
+                proc.inject_input("q",400,0)
+                proc.inject_input("Q",0,0)
+                barrier(100,100)
+                assert camera()==reconnected and camera()["zoom_percent"] in (55,60,70,85,100,25), "stale pinch after output reconnect"
+                config_path.write_text(config_path.read_text()+"\ncanvas_pinch_zoom = false\n")
+                ipc.reload_config()
+                disabled_pinch = camera()
+                proc.inject_input("P",2,0)
+                proc.inject_input("q",500,0)
+                proc.inject_input("Q",0,0)
+                barrier(90,100)
+                assert camera()==disabled_pinch,"disabled Canvas pinch changed view"
+                key(66)
+                wait_for(lambda: camera()["zoom_percent"]==100,"keyboard reset after pinch opt-out")
+                key(65)
+                wait_for(lambda: camera()["zoom_percent"]==85,"keyboard zoom after pinch opt-out")
                 ipc.action("maximize_window", {"id":wid})
                 wait_for(lambda: camera()["zoom_percent"] == 100 and camera()["x"] == 0,
                          "cover did not force identity camera")

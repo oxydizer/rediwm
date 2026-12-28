@@ -605,7 +605,7 @@ coordinates, fixed taskbar, maximization safety reset, return to Classic,
 persistence, and presented RGB samples from clipped root and child surfaces.
 Incompatible states reset or refuse the transform. GPU direct/overlay scanout,
 multi-output projection, fractional/rotated/HDR GPU outputs, imported
-DMA-BUF clients, complex popups/cover/constraints/IME, pinch, momentum,
+DMA-BUF clients, complex popups/cover/constraints/IME, momentum,
 animations and transformed isolated window capture remain unqualified.
 Configured Canvas pan, camera zoom and camera reset shortcuts use the ordinary
 native keyboard route. A three-finger libinput swipe pans from the starting
@@ -613,7 +613,30 @@ view while preserving world geometry, honors the configured pan speed and
 `canvas_three_finger_pan` opt-out, supports cancellation, and uses the same
 camera guard as IPC. The fixture checks actual keyboard and swipe navigation,
 real inverse Wayland coordinates after a swipe, two-finger rejection and
-disabled swipe behavior. Pixman availability is unchanged.
+disabled swipe behavior.
+
+A physical libinput pinch of two or more fingers beginning on empty Canvas
+uses the same shared Camera.placeZoom geometry as Classic. Its fixed starting
+pointer/world anchor stays consistent with live client and child-surface
+projection; the reported scale is continuous during the gesture, relative to
+its beginning, bounded by the configured zoom floor and 100%. A normal release
+snaps immediately to the nearest configured zoom step; cancellation restores
+the starting camera. Panning with three fingers and pinching have separate
+configuration switches: `[input] canvas_pinch_zoom = false` disables
+empty-Canvas pinch (also honored by Classic's ordinary Canvas pinch).
+Client-surface pinches are not taken by the compositor; client gesture
+protocol forwarding is not implemented by this native increment. The lease
+is retired by conflicting camera requests, keys, mode/configuration changes,
+device/output removal or seat reset. No momentum or spring animation is
+claimed.
+
+The Pixman-via-simulated-KMS fixture checks in-flight RGB root/subsurface
+pixels, inverse child pointer position, absolute scale updates, discrete
+settling, exact cancel, zoom floor, client and one-finger refusal, opt-out,
+physical touchpad removal, complete output unplug/reconnect with stale-event
+exclusion, and semantic zoom retirement. It retains the
+existing keyboard and three-finger regression checks. Pixman availability
+is unchanged.
 
 ### Real composed GLES Canvas qualification
 

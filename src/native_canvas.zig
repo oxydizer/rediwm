@@ -39,7 +39,7 @@ pub export fn desktop_layout_canvas(raw: *anyopaque) bool {
 pub export fn desktop_layout_set_canvas(raw: *anyopaque) void {
     const server: *Server = @ptrCast(@alignCast(raw));
     if (server.canvas_requested) return;
-    if (server.cancel_native_swipe) |cancel| cancel(server.direct_input_owner);
+    if (server.cancel_native_navigation) |cancel| cancel(server.direct_input_owner);
     server.automatic_layout = false;
     server.automatic_scrolling = false;
     server.canvas_requested = true;
@@ -185,6 +185,80 @@ pub fn swipeOffset(server: *Server) ?Offset {
     check(server) catch return null;
     const cam = current(server);
     return .{ .x = cam.offset_x, .y = cam.offset_y, .zoom = cam.zoom() };
+}
+
+/// Continuous pinch uses the Classic camera model: the world coordinate
+/// beneath the pointer at begin stays under that original anchor. Gesture
+/// scale is absolute relative to begin, never multiplied cumulatively.
+pub const Pinch = struct {
+    start: camera.Camera,
+    last: camera.Camera,
+    anchor: camera.Vec,
+    world: camera.Vec,
+    steps: camera.DesktopSteps,
+
+    pub fn begin(server: *Server, anchor: camera.Vec) ?Pinch {
+        check(server) catch return null;
+        const cam = current(server);
+        return .{ .start = cam, .last = cam, .anchor = anchor, .world = cam.toWorld(bounds(server), anchor.x, anchor.y), .steps = camera.desktop_steps };
+    }
+
+    fn matches(self: Pinch, server: *Server) bool {
+        return std.meta.eql(current(server), self.last);
+    }
+
+    fn usable(self: Pinch, server: *Server) bool {
+        check(server) catch return false;
+        return self.matches(server) and std.mem.eql(u8, self.steps.items(), camera.desktop_steps.items());
+    }
+
+    pub fn update(self: *Pinch, server: *Server, scale: f64) bool {
+        if (!std.math.isFinite(scale) or scale <= 0 or !self.usable(server)) return false;
+        const zoom_value = camera.clampZoom(self.start.zoom() * scale);
+        var cam = self.last;
+        cam.zoom_index = camera.nearestIndex(zoom_value);
+        cam.placeZoom(bounds(server), zoom_value, self.world, self.anchor);
+        store(server, cam);
+        self.last = current(server);
+        changed(server);
+        return true;
+    }
+
+    pub fn finish(self: Pinch, server: *Server, canceled: bool) bool {
+        if (!self.usable(server)) return false;
+        var cam = if (canceled) self.start else self.last;
+        if (!canceled) {
+            cam.zoom_index = camera.nearestIndex(cam.zoom());
+            cam.placeZoom(bounds(server), camera.zoomAtIndex(cam.zoom_index), self.world, self.anchor);
+        }
+        cam.clamp(bounds(server));
+        store(server, cam);
+        changed(server);
+        return true;
+    }
+
+    /// A topology/mode/input reset can retire the lease while the scene is
+    /// being rebuilt. Settle only the last camera we own; do not reenter
+    /// layout or undo another command. Lock/incompatible states reset in
+    /// prepare() before any projection can be published.
+    pub fn abandon(self: Pinch, server: *Server, redraw: bool) void {
+        if (!self.matches(server)) return;
+        if (!compatible(server)) {
+            reset(server);
+            return;
+        }
+        var cam = current(server);
+        cam.setZoom(bounds(server), camera.nearestIndex(cam.zoom()), self.anchor);
+        store(server, cam);
+        if (redraw) changed(server);
+    }
+};
+
+pub fn retireNavigation(raw: *anyopaque) bool {
+    const server: *Server = @ptrCast(@alignCast(raw));
+    const before = current(server);
+    if (server.cancel_native_navigation) |cancel| cancel(server.direct_input_owner);
+    return !std.meta.eql(before, current(server));
 }
 
 pub fn shortcut(server: *Server, code: c_int) bool {

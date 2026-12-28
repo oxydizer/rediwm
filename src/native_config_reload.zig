@@ -413,9 +413,11 @@ pub fn apply(self: *Host, loaded: loader.Config, look: ?theme_settings.ThemeUpda
     // Compared with the defaults, which is what no file means.
     var old = self.preferences orelse loader.Config{ .arena = .init(a) };
     const had_mode = state.saved_mode;
+    const settled_camera = @import("native_canvas.zig").retireNavigation(self.server);
     self.preferences = loaded;
     const now = &self.preferences.?;
     @import("camera.zig").configureZoom(now.compositor);
+    if (settled_camera) native.desktop_repaint(self.server);
     state.saved_mode = now.compositor.desktop_mode;
     const effective = live.effectiveMode(self);
     if (state.saved_mode != had_mode) {
