@@ -21,7 +21,10 @@ pub fn inwardRect(x: f32, y: f32, w: f32, h: f32, inset: i32) ?Rect {
     const right = @floor(x + w);
     const bottom = @floor(y + h);
     for ([_]f32{ left, top, right, bottom }) |edge| {
-        if (!std.math.isFinite(edge) or edge < -2147483000 or edge > 2147483000) return null;
+        // Widen the f32 coordinate before comparing with exact integer bounds.
+        // At this magnitude f32 cannot represent every integer.
+        const wide: f64 = edge;
+        if (!std.math.isFinite(edge) or wide < -2147483000 or wide > 2147483000) return null;
     }
     const l = @as(i64, @intFromFloat(left)) + inset;
     const t = @as(i64, @intFromFloat(top)) + inset;
@@ -58,6 +61,10 @@ test "inward preview slot and full visibility preserve fractional card edges" {
     try t.expect(!contains(.{ .x = 0, .y = 14, .width = 40, .height = 40 }, slot));
     try t.expect(!contains(.{ .x = 0, .y = 0, .width = 33, .height = 40 }, slot));
     try t.expect(inwardRect(0, 0, 3, 3, 2) == null);
+    try t.expect(inwardRect(2147483648.0, 0, 256, 20, 0) == null);
+    try t.expect(inwardRect(-2147483648.0, 0, 256, 20, 0) == null);
+    try t.expect(inwardRect(2147482880.0, 0, 256, 20, 0) == null);
+    try t.expectEqual(Rect{ .x = 2147482624, .y = 0, .width = 256, .height = 20 }, inwardRect(2147482624.0, 0, 256, 20, 0).?);
 }
 
 /// Size a Classic linear preview within its existing 208x140 logical slot.
