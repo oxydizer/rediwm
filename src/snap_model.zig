@@ -6,6 +6,17 @@ pub const unsnap_px = 12;
 
 pub const Tile = enum { left, right, top_left, top_right, bottom_left, bottom_right };
 
+pub fn tiledEdges(comptime Edges: type, tile: Tile) Edges {
+    return switch (tile) {
+        .left => .{ .top = true, .bottom = true, .left = true },
+        .right => .{ .top = true, .bottom = true, .right = true },
+        .top_left => .{ .top = true, .left = true },
+        .top_right => .{ .top = true, .right = true },
+        .bottom_left => .{ .bottom = true, .left = true },
+        .bottom_right => .{ .bottom = true, .right = true },
+    };
+}
+
 /// What releasing a dragged window at the pointer does.
 pub const Target = union(enum) {
     maximize,
@@ -282,4 +293,15 @@ test "shared snap model keeps classic edge and corner rules" {
     try t.expectEqual(@as(i32, 16), cornerLength(tiny));
     try t.expectEqualDeep(@as(?Target, .{ .tile = .top_left }), targetAt(1.5, 1, tiny, tiny, .{}));
     try t.expectEqualDeep(@as(?Target, null), targetAt(0, 0, @as(Box, .{ .width = 0, .height = 0 }), @as(Box, .{ .width = 0, .height = 0 }), .{}));
+}
+
+test "half and quarter tiles report the matching outer edges" {
+    const Edges = struct { left: bool = false, right: bool = false, top: bool = false, bottom: bool = false };
+    for ([_]Tile{ .left, .right, .top_left, .top_right, .bottom_left, .bottom_right }) |tile| {
+        const edges = tiledEdges(Edges, tile);
+        try std.testing.expectEqual(tile == .left or tile == .top_left or tile == .bottom_left, edges.left);
+        try std.testing.expectEqual(!edges.left, edges.right);
+        try std.testing.expectEqual(tile != .bottom_left and tile != .bottom_right, edges.top);
+        try std.testing.expectEqual(tile != .top_left and tile != .top_right, edges.bottom);
+    }
 }
