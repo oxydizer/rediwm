@@ -30,7 +30,8 @@ Wayland PID comes from peer credentials. Xwayland's bridge PID is omitted.
 Output zero owns the bar. Workspaces switch together and use the primary
 head name. Without that head no slot reports focus or visibility. The
 fixed view has zero camera range. Classic-only fields such as tiling
-trees, scrolling columns and scanout diagnostics keep schema defaults.
+trees and scanout diagnostics keep schema defaults in the initial fixed-view implementation.
+The native Scrolling strip below now supplies live column and viewport readback.
 Start text is withheld. Session ID lasts for one IPC server. The sequence
 counts emitted Settings changes and cannot fence window mutations.
 
@@ -292,8 +293,9 @@ no late configure can silently override an acknowledged move. Unreachable
 positions are fitted to the current work area. Temporary Classic/split mode
 and per-workspace floating/default/split layout changes use the native layout
 engine. Temporary gaps, floating and workspace toggles, and supported split
-rotation/swap/resize operations use the same native policy. Persistent changes,
-Canvas and Scrolling modes remain unsupported.
+rotation/swap/resize operations use the same native policy. Persistent mode
+and gap edits now use the serialized native configuration lane. Canvas remains
+unsupported; single-output Scrolling is qualified below.
 
 The compatibility index records the newly routed commands, but remains a
 static dependency index: neither a recognized request name nor a successful
@@ -506,3 +508,22 @@ ext-image-copy-capture sessions before and after disconnect on a single
 output, including visible indicator checks. Ordinary metadata/counter routes
 also work with automation disabled; the existing lock and IPC sandbox grant
 checks remain in force.
+
+## Single-output native Scrolling
+
+Clint uses Classic's shared scrolling strip geometry, configured horizontal or
+vertical direction, centering, gaps, width presets and actual XDG configure/ack
+geometry. The taskbar selector, native Settings, keyboard shortcuts and semantic
+IPC select the same layout. Focus reveals offscreen columns, and the existing
+tiling actions can swap, resize, consume, expel and toggle floating windows.
+Workspace strips retain their own state; a persistent mode edit replaces the
+previous temporary layout. IPC reports actual columns and strip view, not a
+fabricated Canvas camera.
+
+The private simulated-KMS fixture `tests/native_scene/ipc_scrolling.py` exercises
+four actual clients in both directions, stable workspace-menu widget identity,
+real interposed keyboard focus, width changes, stack membership, workspace
+isolation, Classic/Tiling transitions and persisted TOML. Two-output Scrolling
+requests fail closed and an existing saved Scrolling preference falls back to
+split; multi-output clipping, mixed workspace layouts, Canvas, gestures,
+animations and physical/Xwayland qualification remain outstanding.
