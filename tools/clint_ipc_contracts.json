@@ -3,6 +3,7 @@
   "source_checkpoint": "51380c21 plus native semantic window and workspace IPC",
   "commands": {
     "version": "present",
+    "capabilities": "present",
     "windows": "present",
     "focused_window": "present",
     "focus_window": "partial",

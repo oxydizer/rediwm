@@ -1,5 +1,5 @@
 //! The IPC socket of the native desktop: IPC v1 as `server.zig` speaks it, for
-//! Settings and read-only desktop snapshots. Every other command is refused by name,
+//! Settings, desktop snapshots and semantic actions. Missing commands are refused by name,
 //! so a client knows it asked the wrong compositor and does not wait.
 //!
 //! The socket guards, envelope, types and serializer are the shared ones.
@@ -374,10 +374,40 @@ pub const Client = struct {
         if (response) |found| try protocol.stringifyResponseWithId(envelope.id, found, self.writer());
     }
 
+    // Report only real routes, never the entire Classic command registry.
+    // Optional fixture-only actions depend on this connection's actual port
+    // and cannot be advertised to a sandboxed caller.
+    fn capabilities(self: *Client, arena: std.mem.Allocator) !protocol.Response {
+        const port = &self.server.port;
+        var names: std.ArrayList([]const u8) = .empty;
+        try names.appendSlice(arena, &.{ "version", "capabilities", "windows", "focused_window", "outputs", "workspaces", "get_state", "get_shell_state", "get_window_debug", "get_settings_state", "settings_action", "spawn" });
+        if (port.window_action != null) {
+            try names.appendSlice(arena, &.{ "focus_window", "close_window", "maximize_window", "minimize_window", "restore_window", "fullscreen_window", "switch_workspace", "move_to_workspace" });
+        }
+        if (self.sandbox == null) {
+            if (port.test_motion != null) {
+                if (port.window_action == null) try names.append(arena, "focus_window");
+                try names.appendSlice(arena, &.{ "move_cursor", "move_cursor_relative" });
+            }
+            if (port.test_key != null) try names.append(arena, "key");
+            if (port.test_button != null) try names.append(arena, "pointer_button");
+            if (port.test_click != null) try names.append(arena, "click");
+            if (port.observer != null) {
+                try names.appendSlice(arena, &.{ "wait_for", "wait_for_frame" });
+                if (port.test_capture != null) try names.append(arena, "screenshot");
+            }
+        }
+        return .{ .ok = .{ .capabilities = try names.toOwnedSlice(arena) } };
+    }
+
     fn answer(self: *Client, arena: std.mem.Allocator, id: ?protocol.RequestId, request: protocol.Request) !?protocol.Response {
         const port = &self.server.port;
         if (port.locked(port.context)) return error.SessionLocked;
         switch (request) {
+            .capabilities => {
+                if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) return error.PermissionDenied;
+                return try self.capabilities(arena);
+            },
             .version, .windows, .focused_window, .outputs, .workspaces, .get_state, .get_shell_state, .get_window_debug => {
                 if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) return error.PermissionDenied;
                 const response = try port.query(port.context, arena, request);

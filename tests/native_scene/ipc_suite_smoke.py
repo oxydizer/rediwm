@@ -157,6 +157,10 @@ def run(outputs):
             assert wayland_display_name(tmp) == "native-ipc-suite"
             with IPCClient(tmp, timeout=15) as ipc:
                 assert ipc.get_version() == "0.1.0"
+                caps = ipc.get_capabilities()
+                assert len(caps) == len(set(caps)), caps
+                assert {"focus_window", "close_window", "wait_for", "move_cursor", "screenshot"} <= set(caps), caps
+                assert "get_widget_tree" not in caps and "event_stream" not in caps, caps
                 check_empty_desktop(ipc)
                 heads = ipc.get_outputs()
                 assert len(heads) == outputs, heads
@@ -192,6 +196,9 @@ def run_semantic_only():
             build_client(tmp)
             env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=wayland_display_name(tmp))
             with IPCClient(tmp, timeout=15) as ipc:
+                caps = ipc.get_capabilities()
+                assert {"capabilities", "focus_window", "close_window", "move_to_workspace"} <= set(caps), caps
+                assert not ({"wait_for", "wait_for_frame", "click", "key", "move_cursor", "screenshot"} & set(caps)), caps
                 for command, operation in (("move_cursor", lambda: ipc.move_cursor(1, 2)),
                                            ("wait_for", lambda: ipc.wait_for("window_mapped", app_id="never"))):
                     try:

@@ -278,6 +278,10 @@ with their root. The native keyboard move retains its separate stay-on-source
 behavior and destination focus memory. These are native fixed-view semantics, not a claim of Classic's
 per-output or canvas geometry parity.
 
+The capabilities query reports only implemented routes, including private
+fixture routes solely when configured. The limited settings event filter is
+not advertised as an unrestricted Classic event stream.
+
 The compatibility index records the newly routed commands, but remains a
 static dependency index: neither a recognized request name nor a successful
 acknowledgment proves all Classic integration tests pass.
