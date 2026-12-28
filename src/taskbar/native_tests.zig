@@ -101,7 +101,13 @@ test "native network view opens the shared Settings page even without NetworkMan
     const Page = @import("../ipc/protocol_settings.zig").Page;
     const Popup = @import("native_network.zig");
     const keys = @import("c_gfx");
+    // A retained network chip requires a manager object even if its service
+    // is unavailable. Closing prevents any system bus connection in this fixture.
+    const manager = try t.allocator.create(@import("../network/manager.zig").Manager);
+    defer t.allocator.destroy(manager);
+    manager.* = .{ .port = undefined, .closing = true };
     var bar: Bar = .{ .output = .{ .width = 960, .height = 700 }, .visible = true };
+    bar.network.manager = manager;
     defer bar.deinit();
     var app: @import("../desktop/app.zig").App = .{ .worker = undefined };
     const Opened = struct {
@@ -116,8 +122,11 @@ test "native network view opens the shared Settings page even without NetworkMan
     var opened: Opened = .{};
     bar.settings_app = .{ .context = &opened, .open = Opened.open };
     bar.network_presence = .{ .wifi = true, .wired = true };
+    bar.sections.setVisible(.wifi, true);
     bar.sections.setVisible(.wired, true);
     bar.arrange();
+    try t.expect(bar.wifi_box.width > 0 and bar.wired_box.width > 0);
+    try t.expect(manager.conn == null and !manager.available);
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     for ([_]Popup.Mode{ .wifi, .wired }, 0..) |mode, i| {

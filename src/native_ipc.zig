@@ -880,10 +880,18 @@ test "native read IPC Settings waits and shell state track actual mapped topleve
 
     try t.expect(matches(host, .control_center_opened));
     try t.expect(!matches(host, .control_center_closed));
-    const state = (try query(host, a, .{ .get_shell_state = .{} })).ok.shell_state.control_center.?;
-    try t.expectEqualStrings("open", state.state);
-    try t.expectEqual(p.RectData{ .x = -1000, .y = 48, .width = 960, .height = 640 }, state.box);
-    try t.expect(state.is_settled);
+    // Set the theme input explicitly: a configured titlebar height changes
+    // the body in logical pixels, not the outer box.
+    const theme = @import("ui").theme;
+    const saved_chrome_height = theme.global.chrome_height;
+    defer theme.global.chrome_height = saved_chrome_height;
+    for ([_]i32{ 32, 46, 64 }) |height| {
+        theme.global.chrome_height = @floatFromInt(height);
+        const state = (try query(host, a, .{ .get_shell_state = .{} })).ok.shell_state.control_center.?;
+        try t.expectEqualStrings("open", state.state);
+        try t.expectEqual(p.RectData{ .x = -1000, .y = 16 + height, .width = 960, .height = 672 - height }, state.box);
+        try t.expect(state.is_settled);
+    }
     surface.pending_window.ack.serial = 9;
     try t.expect(!settingsState(scene).?.is_settled);
     surface.pending_window.ack.serial = 0;
