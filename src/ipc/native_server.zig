@@ -30,6 +30,7 @@ pub const Port = struct {
     service_query: ?*const fn (*anyopaque, std.mem.Allocator, protocol.Request) anyerror!protocol.Response = null,
     service_action: ?*const fn (*anyopaque, std.mem.Allocator, protocol.Action) anyerror!protocol.Response = null,
     window_action: ?*const fn (*anyopaque, std.mem.Allocator, protocol.Action) anyerror!protocol.Response = null,
+    canvas_available: ?*const fn (*anyopaque) bool = null,
     shell_action: ?*const fn (*anyopaque, Caller, protocol.Action) anyerror!?void = null,
     // Dedicated simulated-input host, never enabled in a regular binary.
     test_motion: ?*const fn (*anyopaque, u64, std.mem.Allocator, protocol.Action) anyerror!protocol.Response = null,
@@ -410,6 +411,7 @@ pub const Client = struct {
             try names.appendSlice(arena, &.{ "get_notifications", "get_theme", "theme.list", "get_touchscreens", "get_wallpaper" });
         if (port.service_action != null)
             try names.appendSlice(arena, &.{ "get_audio_state", "set_master_volume", "toggle_mute", "set_app_volume", "set_app_mute", "dismiss_notification", "invoke_notification_action", "set_dnd", "clear_notifications" });
+        if (port.canvas_available) |available| if (available(port.context)) try names.appendSlice(arena, &.{ "set_camera", "set_zoom", "reset_camera" });
         if (port.window_action != null) {
             try names.appendSlice(arena, &.{ "focus_window", "close_window", "maximize_window", "minimize_window", "restore_window", "fullscreen_window", "switch_workspace", "move_to_workspace", "move_window_to", "set_desktop_mode", "set_workspace_layout", "set_window_gap", "tiling_action", "set_window_size", "set_always_on_top", "switch_layout", "switch_input_source", "set_output_config", "get_panel_stats", "reset_panel_stats" });
         }
@@ -511,7 +513,7 @@ pub const Client = struct {
                 var reasons: std.ArrayList([]const u8) = .empty;
                 try reasons.append(arena, "Clint: partial Classic IPC parity; unsupported commands and options are refused");
                 try reasons.append(arena, "window event stream; ordinary waits cover mapping/focus/settled geometry and native shell state; presentation waits require private qualification");
-                try reasons.append(arena, "desktop modes: Classic, Tiling and single-output Scrolling (focus-driven strips); Canvas, mixed workspace layouts, and scrolling gestures not supported");
+                try reasons.append(arena, "desktop modes: Classic, Tiling, single-output Scrolling (focus-driven strips), and bounded single-output Pixman Canvas (ordinary XDG clients); mixed workspace layouts and scrolling gestures unavailable");
                 try reasons.append(arena, "geometry: settled floating XDG windows only");
                 if (port.shell_action != null) try reasons.append(arena, "shell: no distinct launcher; launch_app URI parameters and temporary floating-app rule changes unsupported; wallpaper persistence only");
                 if (port.test_motion == null) try reasons.append(arena, "synthetic input unavailable outside private qualification");
@@ -561,7 +563,7 @@ pub const Client = struct {
                 },
                 .wait_for => |params| return Wait.begin(self, id, params),
                 .wait_for_frame => |params| return Wait.beginFrame(self, id, params),
-                .focus_window, .close_window, .maximize_window, .minimize_window, .restore_window, .fullscreen_window, .switch_workspace, .move_to_workspace, .move_window_to, .set_desktop_mode, .set_workspace_layout, .set_window_gap, .tiling_action, .set_window_size, .set_always_on_top, .switch_layout, .switch_input_source, .get_camera, .get_panel_stats, .reset_panel_stats => {
+                .focus_window, .close_window, .maximize_window, .minimize_window, .restore_window, .fullscreen_window, .switch_workspace, .move_to_workspace, .move_window_to, .set_desktop_mode, .set_workspace_layout, .set_window_gap, .tiling_action, .set_window_size, .set_always_on_top, .switch_layout, .switch_input_source, .get_camera, .set_camera, .set_zoom, .reset_camera, .get_panel_stats, .reset_panel_stats => {
                     // Preserve the qualification-only focus adapter and its stricter
                     // simulated-seat admission when a private fixture supplied it.
                     if (action == .focus_window) if (port.test_motion) |move| {
@@ -778,6 +780,7 @@ test "native read IPC desktop envelopes, access checks and queued lock" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     var server: Server = undefined;
+    server.port.canvas_available = null;
     server.port.shell_action = null;
     server.port.test_capture = null;
     server.port.test_capture_close = null;
@@ -1167,6 +1170,7 @@ test "native read IPC window waits own envelopes, timeout, revoke and disconnect
     const loop = try wl.EventLoop.create();
     defer loop.destroy();
     var server: Server = undefined;
+    server.port.canvas_available = null;
     server.port.shell_action = null;
     server.port.test_capture = null;
     server.port.test_capture_close = null;
@@ -1285,6 +1289,7 @@ test "native read IPC frame waits match a new presented ticket and exact output"
     const loop = try wl.EventLoop.create();
     defer loop.destroy();
     var server: Server = undefined;
+    server.port.canvas_available = null;
     server.port.shell_action = null;
     server.port.test_capture = null;
     server.port.test_capture_close = null;
@@ -1422,6 +1427,7 @@ test "native read IPC motion is absent by default and authorization precedes dis
     };
     var fixture: Fixture = .{};
     var server: Server = undefined;
+    server.port.canvas_available = null;
     server.port.shell_action = null;
     server.port.test_capture = null;
     server.port.test_capture_close = null;
@@ -1489,6 +1495,7 @@ test "native read IPC private key authority uses caller identity and revokes bef
     };
     var fixture: Fixture = .{};
     var server: Server = undefined;
+    server.port.canvas_available = null;
     server.port.shell_action = null;
     server.port.test_capture = null;
     server.port.test_capture_close = null;
@@ -1549,6 +1556,7 @@ test "native read IPC screenshot replies fence the captured epoch and layout" {
     const loop = try wl.EventLoop.create();
     defer loop.destroy();
     var server: Server = undefined;
+    server.port.canvas_available = null;
     server.port.shell_action = null;
     server.clients = .empty;
     defer server.clients.deinit(a);
@@ -1641,6 +1649,7 @@ test "native read IPC semantic window actions authorize ordinary callers without
     };
     var fixture: Fixture = .{};
     var server: Server = undefined;
+    server.port.canvas_available = null;
     server.port.shell_action = null;
     server.port.context = &fixture;
     server.port.locked = Fixture.locked;
@@ -1701,6 +1710,7 @@ test "native read IPC desktop service queries and mutations require the lock and
     };
     var fixture: Fixture = .{};
     var server: Server = undefined;
+    server.port.canvas_available = null;
     server.port.context = &fixture;
     server.port.locked = Fixture.locked;
     server.port.allowed = Fixture.allowed;

@@ -122,8 +122,9 @@ fn applyOffset(surface: *Surface, update: *const Update) void {
         x = @as(i64, node.x) + update.dx;
         y = @as(i64, node.y) + update.dy;
         if (surface.top != null and surface.map_id == 0 and server.head_count != 0) {
-            x += server.heads[0].box.x;
-            y += server.heads[0].box.y;
+            const position = @import("native_canvas.zig").origin(server, server.heads[0].box.x, server.heads[0].box.y);
+            x += @as(i64, @intFromFloat(@round(position.x)));
+            y += @as(i64, @intFromFloat(@round(position.y)));
         }
     }
     c.rediwm_node_set_position(node, c.rediwm_node_coordinate(x), c.rediwm_node_coordinate(y));

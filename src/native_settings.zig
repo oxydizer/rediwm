@@ -65,6 +65,7 @@ pub fn start(self: *Host) !void {
         .service_query = @import("native_ipc_services.zig").query,
         .service_action = @import("native_ipc_services.zig").action,
         .window_action = @import("native_ipc.zig").windowAction,
+        .canvas_available = canvasAvailable,
         .shell_action = @import("native_ipc_shell.zig").action,
         .state = state,
         .action = action,
@@ -106,6 +107,10 @@ pub fn stateChanged(context: ?*anyopaque) callconv(.c) void {
 
 pub fn windowWaitChanged(context: ?*anyopaque) callconv(.c) void {
     if (from(context).ipc) |ipc| ipc.windowsChanged();
+}
+
+fn canvasAvailable(context: *anyopaque) bool {
+    return native.desktop_canvas_available(from(context).server);
 }
 
 fn locked(context: *anyopaque) bool {
@@ -345,9 +350,9 @@ fn power(self: *Host, a: A) !settings.Power {
 // ----- actions -----
 
 /// Report actual native placement; saved Scrolling can temporarily fall
-/// back to split with multiple outputs and Canvas remains unavailable.
+/// back to split with multiple outputs. Canvas requires a single managed Pixman output.
 pub fn effectiveMode(self: *Host) config.loader.DesktopMode {
-    return if (native.desktop_layout_scrolling(self.server)) .scrolling else if (native.desktop_layout_enabled(self.server)) .tiling else .classic;
+    return if (native.desktop_layout_canvas(self.server)) .canvas else if (native.desktop_layout_scrolling(self.server)) .scrolling else if (native.desktop_layout_enabled(self.server)) .tiling else .classic;
 }
 
 fn action(context: *anyopaque, caller: Ipc.Caller, change: settings.Action) !?void {

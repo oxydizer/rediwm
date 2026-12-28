@@ -124,8 +124,8 @@ pub fn widgets(host: *Host, scene: *Server, a: A, name: []const u8) !p.WidgetTre
                 .height = bounds.height,
             }, null);
         }
-        for ([_]u32{ ids.classic_id, ids.tiling_id, ids.floating_id, ids.scrolling_id }, [_][]const u8{ "classic", "tiling", "floating", "scrolling" }) |id, mode| {
-            if (id == ids.floating_id and !menu.state.split_mode or id == ids.scrolling_id and !menu.state.scroll_available) continue;
+        for ([_]u32{ ids.classic_id, ids.tiling_id, ids.floating_id, ids.scrolling_id, ids.canvas_id }, [_][]const u8{ "classic", "tiling", "floating", "scrolling", "canvas" }) |id, mode| {
+            if (id == ids.floating_id and !menu.state.split_mode or id == ids.scrolling_id and !menu.state.scroll_available or id == ids.canvas_id and !menu.state.canvas_available) continue;
             const bounds = menu.cellGlobal(id);
             try widget(a, &nodes, bar.box, try std.fmt.allocPrint(a, "workspaces/{s}", .{mode}), "button", .{
                 .x = head.box.x + bounds.x,

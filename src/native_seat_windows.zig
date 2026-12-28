@@ -18,6 +18,7 @@ pub export fn seat_activate_window(seat: *Seat, surface: *Surface) void {
     c.window_raise(target);
     seat.server.*.desktop_selected = false;
     seat.selected = target;
+    @import("native_canvas.zig").revealWindow(seat.server, @constCast(workspace.owner(target)));
     @import("native_repaint_origin.zig").emit(seat.server, .seat_windows_seat_activate_window);
 }
 
@@ -452,7 +453,7 @@ export fn desktop_workspace_cycle(server: *c.struct_server, forward: bool) bool 
 
 export fn desktop_workspace_state(server: *c.struct_server, state: *c.struct_desktop_workspace_state) void {
     const id = workspace.active(server);
-    state.* = .{ .enabled = server.workspace_enabled, .split_mode = server.automatic_layout, .scroll_mode = c.desktop_layout_scrolling(server), .scroll_available = c.desktop_layout_scroll_available(server), .split_active = server.automatic_layout and server.automatic_suspended & workspace.bit(id) == 0, .current = id, .existing = server.workspace_existing | workspace.bit(id), .occupied = 0, .floating = server.automatic_suspended };
+    state.* = .{ .enabled = server.workspace_enabled, .split_mode = server.automatic_layout, .scroll_mode = c.desktop_layout_scrolling(server), .scroll_available = c.desktop_layout_scroll_available(server), .canvas_mode = c.desktop_layout_canvas(server), .canvas_available = c.desktop_canvas_available(server), .split_active = server.automatic_layout and server.automatic_suspended & workspace.bit(id) == 0, .current = id, .existing = server.workspace_existing | workspace.bit(id), .occupied = 0, .floating = server.automatic_suspended };
     var windows = wl.Surfaces.init(&server.surfaces);
     while (windows.next()) |surface| {
         if (surface.owner != null or !presentAny(surface)) continue;

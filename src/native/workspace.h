@@ -4,7 +4,7 @@
 
 enum { NATIVE_WORKSPACE_COUNT = 32 };
 struct desktop_workspace_state {
-  bool enabled, split_mode, split_active, scroll_mode, scroll_available;
+  bool enabled, split_mode, split_active, scroll_mode, scroll_available, canvas_mode, canvas_available;
   uint32_t current, existing, occupied, floating;
 };
 bool desktop_workspace_select(void *server, uint32_t id);
@@ -18,6 +18,9 @@ void desktop_layout_set(void *server, bool enabled);
 void desktop_layout_set_scrolling(void *server);
 bool desktop_layout_scrolling(void *server);
 bool desktop_layout_scroll_available(void *server);
+bool desktop_canvas_available(void *server);
+bool desktop_layout_canvas(void *server);
+void desktop_layout_set_canvas(void *server);
 
 bool desktop_layout_workspace_toggle(void *server);
 // False: split mode is off, or the session is locked.

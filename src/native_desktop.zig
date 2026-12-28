@@ -444,6 +444,7 @@ pub const Host = struct {
             return -1;
         };
         if (self.preferences) |*prefs| {
+            @import("camera.zig").configureZoom(prefs.compositor);
             self.config_reload.saved_mode = prefs.compositor.desktop_mode;
             self.requestNativeMode(prefs.compositor.desktop_mode);
         }

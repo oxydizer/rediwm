@@ -513,10 +513,13 @@ def check_workspaces(clint, ui):
     if len([output for output in clint.state()["outputs"] if output["enabled"]]) == 1:
         assert clint.ask({"desktop_mode": "scrolling"}) is None
         assert clint.state()["workspaces"]["default_layout"] == "scrolling"
+        assert clint.ask({"desktop_mode": "canvas"}) is None
+        assert clint.state()["temporary_mode"] == "canvas"
         assert clint.ask({"desktop_mode": "tiling"}) is None
     else:
         assert clint.ask({"desktop_mode": "scrolling"}) == "Unsupported"
-    for action in ({"desktop_mode": "canvas"}, {"toggle_panorama": {}},
+        assert clint.ask({"desktop_mode": "canvas"}) == "Unsupported"
+    for action in ({"toggle_panorama": {}},
                    {"zone_arrangement": {"workspace": 1, "choice": 0}}):
         assert clint.ask(action) == "Unsupported", action
 

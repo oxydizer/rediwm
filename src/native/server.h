@@ -85,7 +85,9 @@ struct server {
   bool (*snap_preview_target)(struct server *, struct edge_snap *);
   const struct desktop_host *desktop_input;
   bool desktop_selected;
-  bool workspace_enabled, automatic_layout, automatic_scrolling;
+  bool workspace_enabled, automatic_layout, automatic_scrolling, canvas_requested;
+  double canvas_x, canvas_y, canvas_zoom;
+  uint32_t canvas_index;
   void *automatic_layout_state;
   uint32_t workspace_id, workspace_existing, automatic_suspended;
   uint64_t workspace_focus[NATIVE_WORKSPACE_COUNT];

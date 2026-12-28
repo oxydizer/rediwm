@@ -47,6 +47,7 @@ pub const Source = struct {
     pub fn locate(self: *const Source) ?View {
         if (!allowed(self.server) or self.epoch != self.server.capture_epoch) return null;
         const view: View = if (self.window != 0) window: {
+            if (@import("native_canvas.zig").transformed(self.server)) return null;
             const surface = self.findWindow() orelse return null;
             break :window .{ .box = c.window_bounds(surface), .head = surface.visual.primary, .window = surface };
         } else output: {

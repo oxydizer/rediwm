@@ -83,8 +83,8 @@ pub fn query(context: *anyopaque, a: A, request: p.Request) !p.Response {
                     .focused_window_id = focus,
                     .outputs = try self.outputs(a),
                     .workspaces = try self.workspaces(a),
-                    // Canvas camera is unavailable; Scrolling uses the actual workspace strip view above.
-                    .camera = .{ .x = 0, .y = 0, .max_x = 0, .max_y = 0 },
+                    // Camera is distinct from each Scrolling strip's viewport.
+                    .camera = @import("native_canvas.zig").data(self.scene),
                     .shell = self.shellSnapshot(),
                 },
             },
@@ -124,11 +124,22 @@ pub fn windowAction(context: *anyopaque, a: A, action: p.Action) !p.Response {
         const stats = try @import("native_shell.zig").panelStats(scene, action == .reset_panel_stats);
         return if (action == .get_panel_stats) .{ .ok = .{ .panel_stats = stats } } else .{ .ok = .handled };
     }
-    if (action == .get_camera) return .{ .ok = .{ .camera = .{ .x = 0, .y = 0, .max_x = 0, .max_y = 0 } } };
+    if (action == .get_camera) {
+        const cam = @import("native_canvas.zig").data(scene);
+        return .{ .ok = .{ .camera = .{ .x = cam.x, .y = cam.y, .max_x = cam.max_x, .max_y = cam.max_y, .zoom_percent = cam.zoom_percent } } };
+    }
     const seat = scene.seat orelse return error.Unavailable;
     const windows_api = @import("native_seat_windows.zig");
     if (!windows_api.ipcReady(seat)) return error.Busy;
     if (scene.head_count == 0 or scene.capture_suspended) return error.Unavailable;
+    const canvas = @import("native_canvas.zig");
+    switch (action) {
+        .set_camera => |args| try canvas.pan(scene, @floatFromInt(args.x), @floatFromInt(args.y)),
+        .set_zoom => |args| try canvas.zoom(scene, args.percent),
+        .reset_camera => try canvas.resetForClient(scene),
+        else => {},
+    }
+    if (action == .set_camera or action == .set_zoom or action == .reset_camera) return .{ .ok = .handled };
     if (action == .switch_layout or action == .switch_input_source) {
         const sources = &host.sources;
         if (action == .switch_layout) {
@@ -333,6 +344,9 @@ fn moveFloating(scene: *c.struct_server, surface: *c.struct_surface, a: A, args:
         const area = geometry.usableArea(scene, target);
         x = fitAxis(@as(i64, box.x) - source.x + area.x, area.x, area.width, box.width);
         y = fitAxis(@as(i64, box.y) - source.y + area.y, area.y, area.height, box.height);
+    } else if (@import("native_canvas.zig").worldBox(scene)) |area| {
+        x = fitAxis(x, area.x, area.width, box.width);
+        y = fitAxis(y, area.y, area.height, box.height);
     } else {
         const visible = for (scene.heads[0..scene.head_count]) |*head| {
             if (reachable(x, y, box, geometry.usableArea(scene, head))) break true;

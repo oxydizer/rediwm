@@ -29,6 +29,7 @@ fn contained(inner: Box, outer: Box) bool {
 fn locate(server: *Server, request: Request) ?View {
     if (!active(server) or request.layout_revision != server.capture_layout_revision) return null;
     if (request.window != 0) {
+        if (@import("native_canvas.zig").transformed(server)) return null;
         // Window capture is isolated content, never a crop of the desktop.
         if (request.x != 0 or request.y != 0 or request.width != 0 or request.height != 0) return null;
         var surfaces = wl.Surfaces.init(&server.surfaces);

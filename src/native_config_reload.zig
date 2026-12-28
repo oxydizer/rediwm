@@ -393,6 +393,7 @@ pub fn apply(self: *Host, loaded: loader.Config, look: ?theme_settings.ThemeUpda
     const had_mode = state.saved_mode;
     self.preferences = loaded;
     const now = &self.preferences.?;
+    @import("camera.zig").configureZoom(now.compositor);
     state.saved_mode = now.compositor.desktop_mode;
     const effective = live.effectiveMode(self);
     if (state.saved_mode != had_mode) {

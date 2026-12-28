@@ -210,15 +210,16 @@ pub fn requestNativeMode(self: *Host, mode: @import("config").loader.DesktopMode
     switch (mode) {
         .scrolling => native.desktop_layout_set_scrolling(self.server),
         .tiling => native.desktop_layout_set(self.server, true),
-        .canvas, .classic => native.desktop_layout_set(self.server, false),
+        .canvas => native.desktop_layout_set_canvas(self.server),
+        .classic => native.desktop_layout_set(self.server, false),
     }
-    // Canvas is not implemented. A saved scrolling preference may temporarily
-    // use split during a multi-output session and return when one head remains.
+    // Saved native modes may temporarily fall back on unqualified output
+    // configurations; effectiveMode reports what actually runs.
     if (self.preferences) |*prefs| prefs.compositor.desktop_mode = @import("native_settings.zig").effectiveMode(self);
 }
 
 pub fn setNativeMode(self: *Host, mode: @import("config").loader.DesktopMode) !void {
-    if (mode == .canvas or (mode == .scrolling and !native.desktop_layout_scroll_available(self.server))) return error.Unsupported;
+    if ((mode == .canvas and !native.desktop_canvas_available(self.server)) or (mode == .scrolling and !native.desktop_layout_scroll_available(self.server))) return error.Unsupported;
     self.requestNativeMode(mode);
 }
 
@@ -234,6 +235,7 @@ pub fn runWorkspaceSelection(self: *Host) void {
         menu.classic_id => self.setNativeLayout(false),
         menu.tiling_id => self.setNativeLayout(true),
         menu.scrolling_id => self.setNativeMode(.scrolling) catch {},
+        menu.canvas_id => self.setNativeMode(.canvas) catch {},
         menu.floating_id => _ = native.desktop_layout_workspace_toggle(self.server),
         else => _ = native.desktop_workspace_select(self.server, id),
     }

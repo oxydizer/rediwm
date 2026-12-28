@@ -32,7 +32,7 @@ pub fn settingsPanel(host: *Host) ?p.PanelStateData {
     var surfaces = @import("native_resource.zig").Surfaces.init(&scene.surfaces);
     while (surfaces.next()) |surface| {
         if (!settingsSurface(surface)) continue;
-        const bounds = c.window_bounds(surface);
+        const bounds = @import("native_canvas.zig").displayBox(surface, c.window_bounds(surface));
         return .{
             .state = if (surface.minimized) "minimized" else "open",
             .is_settled = @import("native_ipc.zig").geometrySettled(scene, surface),
@@ -92,7 +92,7 @@ pub fn action(context: *anyopaque, caller: Caller, request: p.Action) !?void {
             break :blk .{ .wallpaper = args.path };
         },
         .set_desktop_mode => |args| blk: {
-            if (!args.persist or args.mode == .canvas or (args.mode == .scrolling and !native.desktop_layout_scroll_available(host.server))) return error.Unsupported;
+            if (!args.persist or (args.mode == .canvas and !native.desktop_canvas_available(host.server)) or (args.mode == .scrolling and !native.desktop_layout_scroll_available(host.server))) return error.Unsupported;
             break :blk .{ .desktop_mode = args.mode };
         },
         .set_window_gap => |args| blk: {

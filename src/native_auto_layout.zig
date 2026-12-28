@@ -86,7 +86,8 @@ pub export fn desktop_layout_enabled(raw: *anyopaque) bool {
 
 pub export fn desktop_layout_set(raw: *anyopaque, enabled: bool) void {
     const server: *Server = @ptrCast(@alignCast(raw));
-    if (server.automatic_layout == enabled and !server.automatic_scrolling) return;
+    if (server.automatic_layout == enabled and !server.automatic_scrolling and !server.canvas_requested) return;
+    @import("native_canvas.zig").leave(server);
     server.automatic_layout = enabled;
     server.automatic_scrolling = false;
     note(server);
@@ -109,7 +110,8 @@ pub export fn desktop_layout_scrolling(raw: *anyopaque) bool {
 
 pub export fn desktop_layout_set_scrolling(raw: *anyopaque) void {
     const server: *Server = @ptrCast(@alignCast(raw));
-    if (server.automatic_layout and server.automatic_scrolling) return;
+    if (server.automatic_layout and server.automatic_scrolling and !server.canvas_requested) return;
+    @import("native_canvas.zig").leave(server);
     server.automatic_layout = true;
     server.automatic_scrolling = true;
     note(server);

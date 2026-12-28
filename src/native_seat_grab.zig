@@ -52,8 +52,9 @@ fn resized(initial: Box, edges: u32, limits: c.struct_size_limits, dx: f64, dy: 
 pub fn update(seat: *Seat) void {
     const grab = &seat.grab;
     const surface: *Surface = grab.target;
-    const dx = c.wl_fixed_to_double(seat.x) - c.wl_fixed_to_double(seat.press_x);
-    const dy = c.wl_fixed_to_double(seat.y) - c.wl_fixed_to_double(seat.press_y);
+    const scale = @import("native_canvas.zig").scaleFor(surface);
+    const dx = (c.wl_fixed_to_double(seat.x) - c.wl_fixed_to_double(seat.press_x)) / scale;
+    const dy = (c.wl_fixed_to_double(seat.y) - c.wl_fixed_to_double(seat.press_y)) / scale;
     if (grab.interactive and (dx != 0 or dy != 0)) grab.moved = true;
     if (grab.restore_mode) {
         const x = c.wl_fixed_to_double(seat.x);
@@ -79,6 +80,7 @@ pub fn update(seat: *Seat) void {
 fn candidate(seat: *Seat, result: *c.struct_edge_snap) bool {
     const grab = &seat.grab;
     const s: *Surface = grab.target orelse return false;
+    if (@import("native_canvas.zig").transformed(seat.server)) return false;
     if (!seat.active or !seat.inside or !grab.interactive or !grab.moved or grab.edges != 0 or seat.transfer != null or c.popup_grab(seat.server) != null or
         seat.xdg_menu_target != 0 or seat.xdg_menu_opener_grab or
         (grab.restore_mode and (!grab.restore_started or !s.drag_restore.held or s.drag_restore.pending))) return false;
