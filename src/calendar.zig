@@ -226,29 +226,7 @@ pub const Calendar = struct {
             tokens.text_secondary = tokens.window_fg;
             tokens.faint = tokens.window_dim;
         } else {
-            const fill = [4]f32{ tokens.window_bg[0], tokens.window_bg[1], tokens.window_bg[2], tokens.calendar_opacity };
-            renderer.fillRect(0, 0, 368, body_height, .{ .color = fill, .radius = tokens.calendar_radius, .border_width = 1, .border_color = tokens.calendar_border });
-            // The pointer joins the bottom border and points toward the clock.
-            for (0..@intCast(buf.height)) |iy| {
-                const y = (@as(f32, @floatFromInt(iy)) + 0.5) / renderer.scale;
-                if (y < body_height - 1) continue;
-                for (0..@intCast(buf.width)) |ix| {
-                    const x = (@as(f32, @floatFromInt(ix)) + 0.5) / renderer.scale;
-                    const distance = (@abs(x - tip) + y - body_height - 16) / @sqrt(@as(f32, 2));
-                    const coverage = std.math.clamp(0.5 - distance * renderer.scale, 0, 1);
-                    if (coverage == 0) continue;
-                    const inner = std.math.clamp((-distance - 1) * renderer.scale + 0.5, 0, 1);
-                    const border_mix = tokens.calendar_border[3] * (1 - inner);
-                    const alpha = (fill[3] + (1 - fill[3]) * border_mix) * coverage;
-                    var pixel: u32 = @as(u32, @intFromFloat(@round(alpha * 255))) << 24;
-                    for (0..3) |channel| {
-                        const value = fill[channel] + (tokens.calendar_border[channel] - fill[channel]) * border_mix;
-                        pixel |= @as(u32, @intFromFloat(@round(value * alpha * 255))) << @as(u5, @intCast(16 - channel * 8));
-                    }
-                    buf.pixels[iy * @as(usize, @intCast(buf.width)) + ix] = pixel;
-                }
-            }
-            if (self.output.server.config.compositor.taskbar_position == .top) buf.flipVertical();
+            @import("popup_background.zig").paintCalendar(&renderer, body_height, 16, tip, self.output.server.config.compositor.taskbar_position == .top);
         }
         view.draw(self, &renderer, glyphs, prefs, locale, geometry, tokens);
         self.publishForeground(buf, glyphs, @max(1, width), @max(1, height), scale);

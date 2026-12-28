@@ -41,6 +41,51 @@ pub fn panelTip(anchor_x: i32, anchor_w: i32, left: i32, factor: f32, logical_wi
     return std.math.clamp(@as(f32, @floatFromInt(anchor_x + @divTrunc(anchor_w, 2) - left)) / factor, 24, logical_width - 24);
 }
 
+/// Start's tail is a picture of its own: one row over the panel's edge, its
+/// tip over the middle of the button at `button_x` but clear of the corners.
+pub const start_tail: i32 = 16;
+
+pub fn startTail(panel: anytype, button_x: i32, button_width: i32, radius: f32, top: bool) @TypeOf(panel) {
+    const margin: i32 = @as(i32, @intFromFloat(@ceil(radius))) + start_tail;
+    const tip = std.math.clamp(button_x + @divTrunc(button_width, 2), panel.x + margin, @max(panel.x + margin, panel.x + panel.width - margin));
+    return .{
+        .x = tip - start_tail - 1,
+        .y = if (top) panel.y - start_tail else panel.y + panel.height - 1,
+        .width = 2 * start_tail + 2,
+        .height = start_tail + 1,
+    };
+}
+
+/// The volume panel keeps 8 px from the taskbar and its button, and 12 px
+/// from the other edges. `bounds` is what the panel is fitted and kept in,
+/// `free` the display without the taskbar. Null when there is no room.
+pub const volume_gap: i32 = 8;
+pub const volume_margin: i32 = 12;
+
+pub fn VolumePanel(comptime Box: type) type {
+    return struct { box: Box, tip: f32, factor: f32 };
+}
+
+pub fn volumePanel(bounds: anytype, free: @TypeOf(bounds), anchor: @TypeOf(bounds), position: anytype, width: f32, logical_height: f32) ?VolumePanel(@TypeOf(bounds)) {
+    const side = position == .left or position == .right;
+    const top = position == .top;
+    const available = if (side) bounds.height else if (top) bounds.y + bounds.height - (anchor.y + anchor.height) else anchor.y - bounds.y;
+    if (available <= volume_gap + volume_margin or bounds.width <= 2 * volume_margin) return null;
+    const factor = @min(1, @min(@as(f32, @floatFromInt(bounds.width - 2 * volume_margin)) / width, @as(f32, @floatFromInt(available - volume_gap - volume_margin)) / logical_height));
+    const w: i32 = @intFromFloat(@max(1, @floor(width * factor)));
+    const h: i32 = @intFromFloat(@max(1, @floor(logical_height * factor)));
+    const center = anchor.x + @divTrunc(anchor.width, 2);
+    const left = std.math.clamp(center - @divTrunc(w, 2), bounds.x + volume_margin, bounds.x + bounds.width - w - volume_margin);
+    const inset_y = taskbarPopupY(free, position, h, volume_gap);
+    const y = if (top) @max(inset_y, anchor.y + anchor.height + volume_gap) else @min(inset_y, anchor.y - h - volume_gap);
+    return .{
+        .box = sideTaskbarPopup(free, position, anchor.y + @divTrunc(anchor.height, 2), w, h, volume_gap) orelse
+            .{ .x = left, .y = y, .width = w, .height = h },
+        .tip = std.math.clamp(@as(f32, @floatFromInt(center - left)) / factor, 24, width - 24),
+        .factor = factor,
+    };
+}
+
 pub fn slideOffset(progress: f32, slide_distance: f32) i32 {
     const clamped = std.math.clamp(progress, 0, 1);
     return @intFromFloat(@round((1 - clamped) * slide_distance));

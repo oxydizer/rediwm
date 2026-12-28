@@ -46,17 +46,6 @@ pub const PanelBuffer = struct {
 
     /// Flip a freshly painted background before adding upright panel content.
     /// Used to point taskbar popups toward either screen edge.
-    pub fn flipVertical(self: *PanelBuffer) void {
-        std.debug.assert(self.base.n_locks == 0);
-        const width: usize = @intCast(self.width);
-        const height: usize = @intCast(self.height);
-        for (0..height / 2) |y| {
-            for (0..width) |x| {
-                std.mem.swap(u32, &self.pixels[y * width + x], &self.pixels[(height - 1 - y) * width + x]);
-            }
-        }
-    }
-
     /// A small cleared buffer that bypasses the pool: creating it doesn't
     /// occupy the panels' pooled slots, and
     /// dropping it frees it. For tiny rasters redrawn per frame, like a caret.
