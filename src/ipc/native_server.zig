@@ -141,10 +141,10 @@ fn removeStale(path: []const u8) void {
 pub fn changed(self: *Server) void {
     // Even a complete lock/unlock between writable notifications revokes
     // the remainder of a queued snapshot. Never splice a truncated JSON line.
-    if (self.port.locked(self.port.context)) {
-        for (self.clients.items) |client| {
-            if (client.snapshot) client.revoked = true;
-        }
+    for (self.clients.items) |client| {
+        if (!client.snapshot) continue;
+        if (self.port.locked(self.port.context)) client.revoked = true;
+        if (client.sandbox) |peer| if (!self.port.allowed(self.port.context, peer)) { client.revoked = true; };
     }
     if (self.note != null) return;
     for (self.clients.items) |client| {
@@ -381,6 +381,7 @@ pub const Client = struct {
         if (self.output.items.len == 0) return;
         // A slow peer must not drain queued window metadata after locking.
         if (!self.validReply() or self.revoked or (self.snapshot and self.server.port.locked(self.server.port.context))) return error.Closed;
+        if (self.snapshot) if (self.sandbox) |peer| if (!self.server.port.allowed(self.server.port.context, peer)) return error.Closed;
         const sent = c.send(self.fd, self.output.items.ptr, self.output.items.len, std.posix.MSG.NOSIGNAL);
         if (sent < 0) return switch (std.posix.errno(sent)) {
             .AGAIN, .INTR => {},
@@ -806,6 +807,10 @@ test "native read IPC desktop envelopes, access checks and queued lock" {
     client.sandbox = null;
     try client.handle(arena.allocator(), request);
     try std.testing.expect(std.mem.indexOf(u8, client.output.items, "sample.app") != null);
+    // A queued snapshot cannot drain after the peer loses its IPC grant.
+    client.sandbox = .{};
+    try std.testing.expectError(error.Closed, client.flush());
+    client.sandbox = null;
     locked = true;
     try std.testing.expectError(error.Closed, client.flush());
     try std.testing.expectError(error.SessionLocked, client.answer(arena.allocator(), null, .focused_window));

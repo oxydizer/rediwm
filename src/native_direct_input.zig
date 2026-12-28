@@ -940,6 +940,7 @@ export fn direct_input_test_scroll(handle: ?*c.struct_direct_input, caller: u64,
     const fixed_y = c.wl_fixed_from_double(dy);
     if (!ending and fixed_x == 0 and fixed_y == 0) return 0;
     const scope = scrollScope(input);
+    if (finger and !wire.supportsFinger(scope)) return -1;
     if (finger and !ending) {
         input.test_scroll = .{ .owner = caller, .scope = scope };
         server.cancel_test_scroll = cancelScrollCallback;

@@ -10,9 +10,11 @@ const geometry = @import("ipc/motion_geometry.zig");
 const Point = geometry.Point;
 
 pub fn fixture(host: *Host) bool {
-    return host.managed_seat and !host.verifiedLogin() and
-        host.preferences != null and host.preferences.?.ipc.automation and
-        launch_policy.simulatedKmsFixture(host.env);
+    if (!@import("native_options").kms or !host.managed_seat or host.verifiedLogin() or
+        host.preferences == null or !host.preferences.?.ipc.automation or !launch_policy.simulatedKmsFixture(host.env)) return false;
+    const scene: *Server = @ptrCast(@alignCast(host.server));
+    const verified = scene.test_fixture_card orelse return false;
+    return verified(scene);
 }
 
 /// New IPC routes are exercised only by ipc-suite, whose KMS interposer
@@ -473,11 +475,12 @@ pub fn buttonClose(context: *anyopaque, caller: u64) void {
 }
 
 pub fn revokeInvalid(host: *Host) void {
-    if (fixture(host)) return;
     const scene: *Server = @ptrCast(@alignCast(host.server));
-    if (scene.cancel_test_buttons) |cancel| cancel(scene.direct_input_owner, false);
-    if (scene.cancel_test_keys) |cancel| cancel(scene.direct_input_owner, false);
-    if (scene.cancel_test_scroll) |cancel| cancel(scene.direct_input_owner, false);
+    if (!fixture(host)) {
+        if (scene.cancel_test_buttons) |cancel| cancel(scene.direct_input_owner, false);
+        if (scene.cancel_test_keys) |cancel| cancel(scene.direct_input_owner, false);
+    }
+    if (!isolatedFixture(host)) if (scene.cancel_test_scroll) |cancel| cancel(scene.direct_input_owner, false);
 }
 
 pub fn keyClose(context: *anyopaque, caller: u64) void {
@@ -486,6 +489,7 @@ pub fn keyClose(context: *anyopaque, caller: u64) void {
     const scene: *Server = @ptrCast(@alignCast(host.server));
     const input: *c.struct_direct_input = @ptrCast(scene.direct_input_owner orelse return);
     c.direct_input_test_key_close(input, caller);
+    // The IPC teardown invokes this per caller, including a scroll-only peer.
     c.direct_input_test_scroll_close(input, caller);
 }
 

@@ -69,6 +69,8 @@ struct server {
                            pixman_image_t *, struct rediwm_snap, int, int);
   /* Private simulated KMS only: read an already presented software front.
    * No render, flip, capture request, client buffer or real DRM access. */
+  /* Private qualification: revalidate the actual managed fake-card FD. */
+  bool (*test_fixture_card)(struct server *);
   bool (*test_sample_presented)(struct server *, unsigned head, int x, int y,
                                 uint32_t width, uint32_t height, uint32_t *pixels,
                                 size_t capacity, uint64_t epoch, uint64_t layout);

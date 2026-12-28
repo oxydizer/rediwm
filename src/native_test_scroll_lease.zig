@@ -10,6 +10,13 @@ pub const Scope = struct {
     panel: bool,
 };
 
+/// Until the shell exposes a stable panel-owner generation, a finger lease
+/// may bind only a mapped root with a stable map ID. Wheel events stay
+/// stateless; no delayed finger stop may target a different panel/client.
+pub fn supportsFinger(scope: Scope) bool {
+    return !scope.panel and scope.target != 0 and scope.mapping != 0;
+}
+
 pub const Lease = struct {
     owner: u64,
     scope: Scope,
@@ -44,4 +51,9 @@ test "private scroll lease retires on hover mapping, panel, epoch or layout chan
     var panel = scope;
     panel.panel = true;
     try t.expect(!lease.matches(panel));
+    try t.expect(supportsFinger(scope));
+    try t.expect(!supportsFinger(panel));
+    var unmapped = scope;
+    unmapped.mapping = 0;
+    try t.expect(!supportsFinger(unmapped));
 }

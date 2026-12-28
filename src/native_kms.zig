@@ -384,6 +384,7 @@ pub const Kms = struct {
         if (self.events == null or (server.seat == null and !c.seat_init(server))) return false;
         if (!self.started and !c.text_init_direct(server.seat orelse return false)) return false;
         server.publish = publish;
+        server.test_fixture_card = if (fixtureCard(self)) fixtureCardLive else null;
         server.test_sample_presented = if (sampleFixture(self)) samplePresented else null;
         if (self.availability_enabled) {
             server.causal_repaint = causalRepaint;
@@ -468,6 +469,7 @@ pub const Kms = struct {
         if (self.fd < 0) return;
         const server = self.server;
         server.capture_suspended = true;
+        server.test_fixture_card = null;
         server.test_sample_presented = null;
         if (server.clipboard_access_changed) |notify| notify(server.seat);
         server.idle_probe = null;
@@ -700,17 +702,27 @@ pub const Kms = struct {
 // Real DRM devices are character devices, never AF_UNIX SEQPACKET
 // sockets. Verify the actual managed backend FD, not just a test variable.
 // The ipc-suite interposer duplicates its private socketpair as the card.
-fn sampleFixture(kms: *const Kms) bool {
+fn fixtureCard(kms: *const Kms) bool {
     if (kms.session == null or kms.fd < 0) return false;
     const backend_name = std.c.getenv("LIBSEAT_BACKEND") orelse return false;
-    const scenario = std.c.getenv("REDIWM_TEST_KMS_CASE") orelse return false;
-    if (!std.mem.eql(u8, std.mem.span(backend_name), "fixture") or !std.mem.eql(u8, std.mem.span(scenario), "ipc-suite")) return false;
+    if (!std.mem.eql(u8, std.mem.span(backend_name), "fixture")) return false;
     var kind: c_int = 0;
     var len: c.socklen_t = @sizeOf(c_int);
     if (c.getsockopt(kms.fd, c.SOL_SOCKET, c.SO_TYPE, &kind, &len) != 0 or len != @sizeOf(c_int) or kind != c.SOCK_SEQPACKET) return false;
     var address: c.struct_sockaddr_storage = std.mem.zeroes(c.struct_sockaddr_storage);
     len = @sizeOf(c.struct_sockaddr_storage);
-    return c.getsockname(kms.fd, @ptrCast(&address), &len) == 0 and address.ss_family == c.AF_UNIX;
+    if (c.getsockname(kms.fd, @ptrCast(&address), &len) != 0 or address.ss_family != c.AF_UNIX) return false;
+    len = @sizeOf(c.struct_sockaddr_storage);
+    return c.getpeername(kms.fd, @ptrCast(&address), &len) == 0 and address.ss_family == c.AF_UNIX;
+}
+
+fn fixtureCardLive(server: [*c]Server) callconv(.c) bool {
+    return fixtureCard(backend(server));
+}
+
+fn sampleFixture(kms: *const Kms) bool {
+    const scenario = std.c.getenv("REDIWM_TEST_KMS_CASE") orelse return false;
+    return std.mem.eql(u8, std.mem.span(scenario), "ipc-suite") and fixtureCard(kms);
 }
 
 fn samplePresented(raw: [*c]Server, head: c_uint, x: c_int, y: c_int, width: u32, height: u32, pixels: [*c]u32, capacity: usize, epoch: u64, layout: u64) callconv(.c) bool {

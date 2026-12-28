@@ -434,9 +434,13 @@ pub fn ipcMove(server: *Server, id: u64, x: i32, y: i32, output: ?[]const u8) !v
         if (!reachable) next = ipcOffset(next, source, source);
     }
     if (s.automatic_box.width == 0 and next.x == old.x and next.y == old.y and (!server.automatic_layout or s.automatic_floating)) return;
-    const automatic = ipcLeaveAutomatic(s);
+    if (s.automatic_box.width != 0) {
+        const before = s.serials.size;
+        window_resize(s, next, 0, false);
+        if (s.serials.size == before) return error.OutOfMemory;
+    }
+    _ = ipcLeaveAutomatic(s);
     ipcPosition(s, next.x, next.y);
-    if (automatic) window_resize(s, next, 0, false);
     if (output != null) {
         const dx = @as(i64, next.x) - old.x;
         const dy = @as(i64, next.y) - old.y;
@@ -461,8 +465,10 @@ pub fn ipcResize(server: *Server, id: u64, width: i32, height: i32) !void {
     const max_h: i32 = if (limits.max_height <= 0) c.MAX_SIDE else @min(c.MAX_SIDE, limits.max_height);
     box.width = std.math.clamp(width, std.math.clamp(limits.min_width, 1, max_w), max_w);
     box.height = std.math.clamp(height, std.math.clamp(limits.min_height, 1, max_h), max_h);
-    _ = ipcLeaveAutomatic(s);
+    const before = s.serials.size;
     window_resize(s, box, 0, false);
+    if (s.serials.size == before) return error.OutOfMemory;
+    _ = ipcLeaveAutomatic(s);
     // Applied bounds remain unchanged until the actual client commit.
 }
 
