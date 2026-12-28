@@ -602,8 +602,15 @@ test "modal ownership rejects cycles, orders transients and restores focus" {
     try expect(c.window_owner(child) == parent);
     parent.window.geometry = .{ .x = 70, .y = 10, .width = 80, .height = 60 };
     dialog.window.geometry = .{ .x = 2, .y = 1, .width = 30, .height = 20 };
+    // Classic centers a dialog only while it holds its owner.
+    server.head_count = 1;
+    c.window_place_dialog(dialog);
+    try expect(dialog.tree.*.node.x == 98 and dialog.tree.*.node.y == 39);
+    dialog.modal = true;
     c.window_place_dialog(dialog);
     try expect(dialog.tree.*.node.x == 68 and dialog.tree.*.node.y == 29 and server.pending_focus == 2);
+    dialog.modal = false;
+    server.head_count = 0;
     c.window_raise(dialog);
     try expect(parent.tree.*.node.link.next == &dialog.tree.*.node.link);
     try expect(dialog.tree.*.node.link.next == &child.tree.*.node.link);

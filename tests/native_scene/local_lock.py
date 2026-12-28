@@ -4,6 +4,7 @@ import socket
 import subprocess
 
 from desktop_zoom import wait_for
+from fixture_placement import place
 from seat import Observer
 from supervised import acknowledge
 from wlr_protocols import compile_fixture
@@ -29,6 +30,8 @@ def exercise(root, launch, executable, parent, ipc, app, out):
     for scenario in (1, 2, 0):
         background = "f0e0cc" if scenario == 2 else "193857"
         config.write_text(f'[theme]\nlock_bg = "#{background}"\n[keybinds]\n"ctrl+alt+l" = "lock_screen"\n')
+        with config.open("a") as settings:
+            place(settings, "sample", 40, 40)
         reports, endpoint = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
         with reports, endpoint:
             reports.settimeout(6)

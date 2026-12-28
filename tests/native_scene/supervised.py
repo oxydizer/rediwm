@@ -3,6 +3,7 @@ import json
 import os
 import signal
 from desktop_zoom import wait_for
+from fixture_placement import place
 from seat import Observer
 
 
@@ -32,6 +33,8 @@ def exercise(root, launch, desktop, parent, ipc, app, out):
     supervisor = desktop.with_name("rediwm-native-session")
     config = root / "native-session.toml"
     config.write_text('[theme]\nlock_bg = "#142b55"\n[keybinds]\n"ctrl+alt+l" = "lock_screen"\n')
+    with config.open("a") as settings:
+        place(settings, "sample", 40, 40)
     state = root / "private-session"
     process = launch([supervisor, parent], REDIWM_CONFIG=str(config), XDG_STATE_HOME=str(state),
                      DBUS_SESSION_BUS_ADDRESS=f"unix:path={root}/no-user-bus")

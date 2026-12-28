@@ -15,6 +15,7 @@ pub const SettingsPortal = @import("session/native_settings_portal.zig");
 const desktop = @import("desktop/app.zig");
 const watcher = @import("desktop/watcher.zig");
 const desktop_host = @import("desktop/host.zig");
+const app_float = @import("app_float.zig");
 const a = std.heap.c_allocator;
 pub const gpa = @import("memory").gpa;
 
@@ -542,10 +543,26 @@ pub const Host = struct {
         return false;
     }
 
+    fn floatChoice(context: ?*anyopaque, app_id: [*c]const u8) callconv(.c) c_int {
+        const self = from(context);
+        if (app_id == null) return 0;
+        const floats = app_float.lookup(.{ .io = self.io, .environ = self.env }, std.mem.span(app_id)) orelse return 0;
+        return if (floats) 1 else -1;
+    }
+
     fn windowRules(context: ?*anyopaque, app_id: [*c]const u8, title: [*c]const u8, dialog: bool) callconv(.c) u32 {
         const self = from(context);
         const rules: []const config.window_rules.WindowRule = if (self.preferences) |*prefs| prefs.window_rules else &.{};
         return windowRuleFlags(rules, .{
+            .app_id = if (app_id == null) "" else std.mem.span(app_id),
+            .title = if (title == null) "" else std.mem.span(title),
+            .dialog = dialog,
+        });
+    }
+
+    fn windowOpenRules(context: ?*anyopaque, app_id: [*c]const u8, title: [*c]const u8, dialog: bool, out: [*c]native.struct_window_open_rules) callconv(.c) void {
+        const self = from(context);
+        out.* = openRules(if (self.preferences) |*prefs| prefs.window_rules else &.{}, .{
             .app_id = if (app_id == null) "" else std.mem.span(app_id),
             .title = if (title == null) "" else std.mem.span(title),
             .dialog = dialog,
@@ -731,6 +748,7 @@ pub fn main(init: std.process.Init) u8 {
     defer @import("cursor_theme.zig").deinit(a);
     defer host.properties.finish();
     host.preferences = native_session.loadPreferences(env, init.io);
+    app_float.preload(.{ .io = init.io, .environ = env });
     defer if (host.preferences) |*prefs| prefs.deinit();
     defer @import("native_config_reload.zig").deinit(&host);
     native_session.applyRegion(env, if (host.preferences) |*prefs| prefs else null);
@@ -780,7 +798,9 @@ pub fn main(init: std.process.Init) u8 {
         .window_gap = Host.windowGap,
         .snap_to_edges = Host.snapToEdges,
         .float_app = Host.floatApp,
+        .float_choice = Host.floatChoice,
         .window_rules = Host.windowRules,
+        .window_open_rules = Host.windowOpenRules,
         .shortcut = Host.shortcut,
         .switcher_modifiers = keyboard_input.switcherModifiers,
         .move_modifier = keyboard_input.moveModifier,
@@ -939,4 +959,41 @@ fn notificationActivationToken(context: ?*anyopaque) ?[]const u8 {
     const self: *Host = @ptrCast(@alignCast(context orelse return null));
     if (!native.desktop_notification_activation_token(self.server, &self.transfer_token, self.transfer_token.len)) return null;
     return std.mem.sliceTo(&self.transfer_token, 0);
+}
+
+fn openRules(rules: []const config.window_rules.WindowRule, identity: config.window_rules.WindowIdentity) native.struct_window_open_rules {
+    const ids = @import("session/settings_ids.zig");
+    const wanted = config.window_rules.OpenRules.fromResolved(config.window_rules.resolve(rules, identity));
+    const state = struct {
+        fn of(value: ?bool) i8 {
+            return if (value) |on| (if (on) 1 else -1) else 0;
+        }
+    }.of;
+    var out: native.struct_window_open_rules = .{
+        // Settings opens in the middle, unless a rule places it.
+        .center = wanted.center orelse (std.mem.eql(u8, identity.app_id, ids.settings) or std.mem.eql(u8, identity.app_id, ids.welcome)),
+        .has_x = wanted.x != null,
+        .has_y = wanted.y != null,
+        .x = wanted.x orelse 0,
+        .y = wanted.y orelse 0,
+        .width = wanted.width orelse 0,
+        .height = wanted.height orelse 0,
+        .maximized = state(wanted.maximized),
+        .fullscreen = state(wanted.fullscreen),
+    };
+    // A longer name cannot be one of ours, so it counts as no output rule.
+    if (wanted.getOutput()) |name| if (name.len < out.output.len) @memcpy(out.output[0..name.len], name);
+    return out;
+}
+
+test "native window rules carry open-time position, size, output and state" {
+    const t = std.testing;
+    const rules = [_]config.window_rules.WindowRule{.{ .app_id = &.{"tool"}, .output = "DP-2", .x = -5, .width = 900, .maximized = false, .fullscreen = true }};
+    const out = openRules(&rules, .{ .app_id = "tool", .title = "" });
+    try t.expectEqualStrings("DP-2", std.mem.sliceTo(&out.output, 0));
+    try t.expect(out.has_x and !out.has_y and !out.center and out.x == -5 and out.width == 900 and out.height == 0);
+    try t.expect(out.maximized == -1 and out.fullscreen == 1);
+    try t.expect(openRules(&.{}, .{ .app_id = "rediwm-settings", .title = "" }).center);
+    const placed = [_]config.window_rules.WindowRule{.{ .app_id = &.{"rediwm-settings"}, .center = false }};
+    try t.expect(!openRules(&placed, .{ .app_id = "rediwm-settings", .title = "" }).center);
 }

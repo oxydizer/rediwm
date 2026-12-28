@@ -186,6 +186,10 @@ pub fn update(seat: *Seat) void {
     const dy = c.wl_fixed_to_double(seat.y) - c.wl_fixed_to_double(seat.press_y);
     if (grab.interactive and (dx != 0 or dy != 0)) grab.moved = true;
     if (grab.peer != null) return updatePair(seat, dx);
+    if (grab.divider) {
+        if (!c.window_divider_drag(surface, dx, dy)) end(seat, true);
+        return;
+    }
     if (grab.restore_mode) {
         var x = c.wl_fixed_to_double(seat.x);
         var y = c.wl_fixed_to_double(seat.y);
@@ -235,7 +239,9 @@ pub fn previewTarget(raw: [*c]c.struct_server, result: [*c]c.struct_edge_snap) c
 pub fn forget(raw: [*c]Seat, surface: [*c]Surface) callconv(.c) void {
     const seat: *Seat = raw orelse return;
     if (seat.grab.peer != null and (seat.grab.target == surface or seat.grab.peer == surface)) return finishPair(seat, true, surface);
-    if (seat.grab.target == surface) seat.grab = .{};
+    if (seat.grab.target != surface) return;
+    if (seat.grab.divider) c.window_divider_end(seat.server, true);
+    seat.grab = .{};
 }
 
 pub fn end(seat: *Seat, cancel: bool) void {
@@ -249,6 +255,8 @@ pub fn end(seat: *Seat, cancel: bool) void {
     var target: c.struct_edge_snap = .{};
     const drop = !cancel and visible.kind != 0 and candidate(seat, &target) and std.meta.eql(visible, target);
     seat.grab = .{};
+    // Its window may be gone already; the layout still holds the split.
+    if (grab.divider) return c.window_divider_end(server, cancel or grab.target == null);
     if (grab.target == null) return;
     defer @import("native_state_note.zig").windows(server);
     const trace = @import("native_cursor_trace.zig");
@@ -281,6 +289,13 @@ pub fn beginSuperMove(seat: *Seat, surface: *Surface) bool {
     if (restore_mode and !c.window_drag_restore_can(surface)) return false;
     const box = c.window_bounds(surface);
     if (box.width < 1 or box.height < 1 or box.width > c.MAX_SIDE or box.height > c.MAX_SIDE) return false;
+    claimSuper(seat, surface);
+    startGrab(seat, surface, box, 0, restore_mode, true, null, false);
+    focus.sync(seat);
+    return true;
+}
+
+fn claimSuper(seat: *Seat, surface: *Surface) void {
     seat.band_buttons = true;
     seat.buttons = 1;
     seat.menu_press_serial = 0;
@@ -290,8 +305,32 @@ pub fn beginSuperMove(seat: *Seat, surface: *Surface) bool {
     seat.desktop_grab = false;
     seat.server.*.desktop_selected = false;
     seat.selected = surface;
-    startGrab(seat, surface, box, 0, restore_mode, true, null);
+}
+
+fn automatic(surface: *Surface) bool {
+    const server = surface.server;
+    return surface.automatic_box.width > 0 and surface.automatic_box.height > 0 and
+        surface.tile == 0 and !surface.maximized and !surface.fullscreen and !surface.minimized and
+        server.*.locker == null and !server.*.capture_suspended and server.*.failed == 0 and !presentation.active(server);
+}
+
+pub fn beginSuperDivider(seat: *Seat, surface: *Surface) bool {
+    if (!automatic(surface) or seat.grab.peer != null) return false;
+    const box = surface.automatic_box;
+    const q = resize.selectEdgesFromQuadrant(c.wl_fixed_to_double(seat.x), c.wl_fixed_to_double(seat.y), box.x, box.y, box.width, box.height);
+    const edges = (if (q.left) @as(u32, c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT) else c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT) |
+        (if (q.top) @as(u32, c.XDG_TOPLEVEL_RESIZE_EDGE_TOP) else c.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM);
+    // Even an outside edge without a movable split consumes the chord.
+    claimSuper(seat, surface);
+    _ = beginDivider(seat, surface, edges);
     focus.sync(seat);
+    return true;
+}
+
+fn beginDivider(seat: *Seat, surface: *Surface, edges: u32) bool {
+    if (!seat.active or !seat.inside or seat.buttons == 0 or seat.grab.target != null or
+        seat.grab.peer != null or !automatic(surface) or !c.window_divider_begin(surface, edges)) return false;
+    startGrab(seat, surface, c.window_bounds(surface), edges, false, true, null, true);
     return true;
 }
 
@@ -310,12 +349,16 @@ pub fn begin(raw: [*c]Surface, binding: [*c]c.struct_wl_resource, event: u32, ed
     if (seat.hover == null or seat.hover.*.root != raw or !focus.mapped(surface)) return traceRefusedMove(edges, "pointer-owner");
     const box = c.window_bounds(surface);
     if (box.width < 1 or box.height < 1 or box.width > c.MAX_SIDE or box.height > c.MAX_SIDE) return traceRefusedMove(edges, "geometry");
-    const pair = if (restore_mode and edges != 0) peerFor(surface, edges) orelse return else null;
-    startGrab(seat, surface, box, edges, restore_mode and pair == null, true, pair);
+    const pair = if (restore_mode and edges != 0) peerFor(surface, edges) else null;
+    if (restore_mode and edges != 0 and pair == null) {
+        _ = beginDivider(seat, surface, edges);
+        return;
+    }
+    startGrab(seat, surface, box, edges, restore_mode and pair == null, true, pair, false);
 }
 
 pub fn acceptsBandResize(target: band.Hit) bool {
-    return target.resize_edges != 0 and (!fixedLayout(target.surface) or peerFor(target.surface, target.resize_edges) != null);
+    return target.resize_edges != 0 and (!fixedLayout(target.surface) or peerFor(target.surface, target.resize_edges) != null or automatic(target.surface));
 }
 
 pub fn beginBand(seat: *Seat, target: band.Hit) void {
@@ -326,26 +369,24 @@ pub fn beginBand(seat: *Seat, target: band.Hit) void {
     seat.server.*.desktop_selected = false;
     seat.selected = s;
     if (target.resize_edges != 0) {
-        // Buttons rims transfer no client input serial. A fixed placement
-        // may resize only as a settled, complementary manual half pair.
-        // Other fixed edges still select/raise without a tile command.
+        // A settled manual half pair takes priority over a layout split.
         const pair = if (fixedLayout(s)) peerFor(s, target.resize_edges) orelse {
-            c.window_raise(s);
+            if (!beginDivider(seat, s, target.resize_edges)) c.window_raise(s);
             focus.sync(seat);
             return;
         } else null;
-        startGrab(seat, s, c.window_bounds(s), target.resize_edges, false, true, pair);
+        startGrab(seat, s, c.window_bounds(s), target.resize_edges, false, true, pair, false);
     } else {
-        startGrab(seat, s, c.window_bounds(s), 0, fixedLayout(s), true, null);
+        startGrab(seat, s, c.window_bounds(s), 0, fixedLayout(s), true, null, false);
         band.mark(s, target.slot);
     }
     focus.sync(seat);
 }
 
-fn startGrab(seat: *Seat, surface: *Surface, box: Box, edges: u32, restore_mode: bool, interactive: bool, pair: ?Pair) void {
+fn startGrab(seat: *Seat, surface: *Surface, box: Box, edges: u32, restore_mode: bool, interactive: bool, pair: ?Pair, divider: bool) void {
     band.mark(surface, null);
     seat.press_serial = 0;
-    seat.grab = .{ .target = surface, .initial = box, .edges = edges, .restore_mode = restore_mode, .interactive = interactive, .seam = .{ .has_previous = interactive, .previous_x = c.wl_fixed_to_double(seat.press_x), .previous_y = c.wl_fixed_to_double(seat.press_y) } };
+    seat.grab = .{ .target = surface, .initial = box, .edges = edges, .restore_mode = restore_mode, .interactive = interactive, .divider = divider, .seam = .{ .has_previous = interactive, .previous_x = c.wl_fixed_to_double(seat.press_x), .previous_y = c.wl_fixed_to_double(seat.press_y) } };
     if (pair) |p| {
         seat.grab.peer = p.peer;
         seat.grab.half = p.half;
@@ -400,7 +441,7 @@ pub fn benchmark(raw: [*c]c.struct_server, target: [*c]Surface, id: u64, action:
             seat.y = py;
             seat.press_x = px;
             seat.press_y = py;
-            startGrab(seat, surface, box, edges, false, false, null);
+            startGrab(seat, surface, box, edges, false, false, null, false);
             return true;
         }
         if (seat.grab.target != target or seat.grab.edges != edges or seat.grab.initial.x != 128 or seat.grab.initial.y != 128) return false;
@@ -422,7 +463,7 @@ pub fn benchmark(raw: [*c]c.struct_server, target: [*c]Surface, id: u64, action:
         seat.y = py;
         seat.press_x = px;
         seat.press_y = py;
-        startGrab(seat, surface, box, 0, false, false, null);
+        startGrab(seat, surface, box, 0, false, false, null, false);
         return true;
     }
     if (action != 2 or seat.grab.target != target or seat.grab.edges != 0) return false;

@@ -234,12 +234,12 @@ pub fn bandTarget(seat: *Seat) ?grab.band.Hit {
     return bandCandidate(seat);
 }
 
-// Classic's Super+left gesture precedes client pointer delivery. Only a
+// Classic's Super gestures precede client pointer delivery. Only a
 // selectable, visible actual window under the pointer may be moved. Preserve
 // lock, popup, shell and constraints. Native currently exposes idle (not
 // keyboard-shortcuts) inhibition; conservatively use the same inhibit
 // guard as the existing native window-menu route.
-fn superMoveTarget(seat: *Seat) ?*Surface {
+fn superGrabTarget(seat: *Seat) ?*Surface {
     const server: *Server = seat.server;
     if (!seat.active or !seat.inside or seat.buttons != 0 or seat.grab.target != null or
         seat.inhibited or seat.touch.emulating or seat.transfer != null or seat.panel_hover or seat.panel_grab or seat.desktop_grab or
@@ -324,8 +324,15 @@ pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32
         }
         return;
     };
-    if (pressed and code == 0x110) {
-        if (superMoveTarget(seat)) |target| if (grab.beginSuperMove(seat, target)) return;
+    // Direct hardware dispatch marks the press. Nested dispatch supplies
+    // the parent pointer. Private test clicks have neither provenance.
+    const divider_press = code == 0x111 and (pointer != null or seat.notification_hardware);
+    if (pressed and (code == 0x110 or divider_press)) {
+        if (superGrabTarget(seat)) |target| {
+            if (code == 0x110) {
+                if (grab.beginSuperMove(seat, target)) return;
+            } else if (grab.beginSuperDivider(seat, target)) return;
+        }
     }
     const completed_press = seat.menu_press_serial;
     var raise: ?*Surface = null;
