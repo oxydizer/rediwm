@@ -1,5 +1,6 @@
 //! Native taskbar pointer dispatch and menu transitions.
 
+const ui = @import("ui");
 const native = @import("c_native");
 const start_button = @import("start_button.zig");
 const Bar = @import("native.zig");
@@ -51,6 +52,18 @@ fn targetInside(self: *const Bar, x: f64, y: f64) u64 {
 }
 
 pub fn motion(self: *Bar, server: *anyopaque, x: f64, y: f64, inside: bool, changed: *bool) bool {
+    const hit = menuMotion(self, server, x, y, inside, changed);
+    if (!inside) self.chip_preview.pressed = 0;
+    const free = inside and self.activeMenu() == .none;
+    const over = free and !hit and self.chip_preview.contains(x, y);
+    const chip = if (free and hit) for (self.chips.items) |item| {
+        if (item.id == self.hover) break item.id;
+    } else 0 else 0;
+    if (self.chip_preview.motion(self, server, chip, over, ui.anim.nowMs())) changed.* = true;
+    return hit or over;
+}
+
+fn menuMotion(self: *Bar, server: *anyopaque, x: f64, y: f64, inside: bool, changed: *bool) bool {
     const menu = self.activeMenu();
     if (menu == .window_menu and self.window_menu.xdg) {
         changed.* = self.window_menu.motion(x, y, inside) or self.hover != 0;
@@ -79,6 +92,10 @@ pub fn motion(self: *Bar, server: *anyopaque, x: f64, y: f64, inside: bool, chan
 }
 
 pub fn button(self: *Bar, server: *anyopaque, code: u32, pressed: bool, app: *@import("../desktop/app.zig").App) u64 {
+    if (self.chip_preview.button(self, server, code == 0x110, pressed)) {
+        self.pressed = 0;
+        return 0;
+    }
     const menu = self.activeMenu();
     if (menu == .picker or menu == .emoji) {
         if (menu == .picker) {

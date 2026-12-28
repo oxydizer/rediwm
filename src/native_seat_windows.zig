@@ -404,11 +404,46 @@ fn launcherBandTarget(server: *c.struct_server, id: u64, app_id: [*c]const u8, l
 
 // Read-only shell preview lease. No pointer or activation token is minted.
 export fn desktop_launcher_preview_valid(server: *c.struct_server, id: u64, app_id: [*c]const u8, length: usize, revision: u64) bool {
-    const seat = launcherFront(server) orelse return false;
-    if (!seat.desktop_focus or server.guard_view != null or seat.transfer != null or seat.grab.target != null or
-        seat.switcher.count != 0 or seat.switcher_pointer_grab or c.popup_grab(server) != null or
-        (server.layer_count != 0 and c.layer_keyboard(server) != null)) return false;
+    const seat = previewSeat(server) orelse return false;
+    if (!seat.desktop_focus) return false;
     return launcherBandTarget(server, id, app_id, length, revision) != null;
+}
+
+/// No window content for the shell while anything else owns the input.
+fn previewSeat(server: *c.struct_server) ?*Seat {
+    const seat = launcherFront(server) orelse return null;
+    if (server.guard_view != null or seat.transfer != null or seat.grab.target != null or
+        seat.switcher.count != 0 or seat.switcher_pointer_grab or c.popup_grab(server) != null or
+        (server.layer_count != 0 and c.layer_keyboard(server) != null)) return null;
+    return seat;
+}
+
+// The taskbar lists the windows of this workspace, minimized ones too. Its
+// previews work while a client has the keyboard, unlike Start's.
+fn chipPreviewTarget(server: *c.struct_server, id: u64) ?*Surface {
+    if (id == 0) return null;
+    var surfaces = wl.Surfaces.init(&server.surfaces);
+    while (surfaces.next()) |surface| {
+        if (surface.map_id == id) return if (present(surface) and surface.owner == null) surface else null;
+    }
+    return null;
+}
+
+export fn desktop_chip_preview_source(server: *c.struct_server, id: u64, width: *c_int, height: *c_int) bool {
+    _ = previewSeat(server) orelse return false;
+    const target = chipPreviewTarget(server, id) orelse return false;
+    const size = @import("native_preview.zig").contentSize(target) orelse return false;
+    width.* = size.width;
+    height.* = size.height;
+    return true;
+}
+
+export fn desktop_chip_preview_activate(server: *c.struct_server, id: u64) bool {
+    const seat = previewSeat(server) orelse return false;
+    if (seat.buttons != 0) return false;
+    const target = chipPreviewTarget(server, id) orelse return false;
+    seat_activate_window(seat, lastActive(seat, target));
+    return true;
 }
 
 export fn desktop_launcher_band_mask(server: *c.struct_server, id: u64, app_id: [*c]const u8, length: usize, revision: u64) u32 {

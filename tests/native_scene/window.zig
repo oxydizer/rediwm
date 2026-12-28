@@ -1010,3 +1010,112 @@ test "paired half intent retains tiled flags, outer anchors, restore and settled
     c.window_configure(&windows[0]);
     try expect(windows[0].manual_half.output_id == 0);
 }
+
+test "fixed-size windows and saved choices float, tiles respect client limits" {
+    const Choice = struct {
+        fn saved(_: ?*anyopaque, id: [*c]const u8) callconv(.c) c_int {
+            return if (id[0] == 'f') 1 else if (id[0] == 't') -1 else 0;
+        }
+        fn pattern(_: ?*anyopaque, id: [*c]const u8) callconv(.c) bool {
+            return id[0] == 't';
+        }
+    };
+    const host: c.struct_desktop_host = .{ .float_choice = Choice.saved, .float_app = Choice.pattern };
+    var server: c.struct_server = .{ .head_count = 1, .desktop_input = &host, .workspace_enabled = true, .workspace_id = 1 };
+    c.wl_list_init(&server.surfaces);
+    c.wl_list_init(&server.popups);
+    server.heads[0].box = .{ .width = 800, .height = 600 };
+    var trees: [2]c.struct_rediwm_tree = @splat(.{});
+    var windows: [2]c.struct_surface = @splat(.{});
+    for (&windows, &trees, 0..) |*s, *tree, i| {
+        s.* = .{ .server = &server, .tree = tree, .base = h.entries[1 + i * 2].handle(), .role = h.entries[1 + i * 2].handle(), .top = h.entries[2 + i * 2].handle(), .map_id = i + 1, .workspace_id = 1, .phase = c.ACKED };
+        s.root = s;
+        s.window.geometry = .{ .width = 320, .height = 240 };
+        c.wl_list_insert(&server.surfaces, &s.link);
+    }
+    defer for (&windows) |*s| c.wl_array_release(&s.serials);
+    defer c.desktop_layout_finish(&server);
+    c.desktop_layout_set(&server, true);
+    // A minimum over half the screen is met, and its neighbor gives way.
+    windows[0].window.limits = .{ .min_width = 500 };
+    c.desktop_layout_sync(&server);
+    try expect(windows[0].automatic_box.width == 500 and windows[1].automatic_box.width == 276);
+    try expect(entries(&windows[0])[0].box.width == 500);
+    // Nor is any Wayland window made narrower than its controls.
+    windows[0].window.limits = .{ .min_width = 690 };
+    c.desktop_layout_sync(&server);
+    try expect(windows[0].automatic_box.width == 784 and windows[1].automatic_box.width == 0);
+    // A fixed-size window floats, also against an explicit choice.
+    windows[0].window.limits = .{ .min_width = 320, .min_height = 240, .max_width = 320, .max_height = 240 };
+    c.desktop_layout_sync(&server);
+    try expect(windows[0].automatic_box.width == 0 and windows[1].automatic_box.width == 784);
+    try expect(!c.window_toggle_floating(&windows[0]) and !windows[0].automatic_override);
+    windows[0].window.limits = .{};
+    // The saved choice counts below a rule and above the patterns.
+    var floats = "floats".*;
+    var tiles = "tiles".*;
+    windows[0].app_id = &floats;
+    c.desktop_layout_sync(&server);
+    try expect(windows[0].automatic_box.width == 0);
+    windows[0].window_rules = c.DESKTOP_RULE_TILE;
+    c.desktop_layout_sync(&server);
+    try expect(windows[0].automatic_box.width == 388);
+    windows[0].window_rules = 0;
+    windows[0].app_id = &tiles;
+    c.desktop_layout_sync(&server);
+    try expect(windows[0].automatic_box.width == 388);
+    windows[0].app_id = null;
+}
+
+test "a divider drag resizes both tiles from the press, and cancel or a lost tile restores it" {
+    const right = c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT;
+    var server: c.struct_server = .{ .head_count = 1, .workspace_enabled = true, .workspace_id = 1 };
+    c.wl_list_init(&server.surfaces);
+    c.wl_list_init(&server.popups);
+    server.heads[0].box = .{ .width = 800, .height = 600 };
+    var trees: [2]c.struct_rediwm_tree = @splat(.{});
+    var windows: [2]c.struct_surface = @splat(.{});
+    for (&windows, &trees, 0..) |*s, *tree, i| {
+        s.* = .{ .server = &server, .tree = tree, .base = h.entries[1 + i * 2].handle(), .role = h.entries[1 + i * 2].handle(), .top = h.entries[2 + i * 2].handle(), .map_id = i + 1, .workspace_id = 1, .phase = c.ACKED };
+        s.root = s;
+        s.window.geometry = .{ .width = 320, .height = 240 };
+        c.wl_list_insert(&server.surfaces, &s.link);
+    }
+    defer for (&windows) |*s| c.wl_array_release(&s.serials);
+    defer c.desktop_layout_finish(&server);
+    try expect(!c.window_divider_begin(&windows[0], right));
+    c.desktop_layout_set(&server, true);
+    c.desktop_layout_sync(&server);
+    const first = windows[0].automatic_box;
+    try expect(first.width == 388);
+    // No divider on that axis, so nothing is held.
+    try expect(!c.window_divider_begin(&windows[0], c.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM));
+    try expect(c.window_divider_begin(&windows[0], right));
+    try expect(c.window_divider_drag(&windows[0], 11, 0));
+    c.desktop_layout_sync(&server);
+    try expect(std.meta.eql(windows[0].automatic_box, first) and entries(&windows[0]).len == 1);
+    // Whole motion since the press, so steps do not add up. Both windows
+    // are asked once per pass.
+    try expect(c.window_divider_drag(&windows[0], 90, 0));
+    try expect(c.window_divider_drag(&windows[0], 40, 0));
+    c.desktop_layout_sync(&server);
+    try expect(windows[0].automatic_box.width == 428 and windows[1].automatic_box.x == 444 and windows[1].automatic_box.width == 348);
+    try expect(entries(&windows[0]).len == 2 and entries(&windows[1]).len == 2 and entries(&windows[1])[1].box.width == 348);
+    c.window_divider_end(&server, true);
+    c.desktop_layout_sync(&server);
+    try expect(std.meta.eql(windows[0].automatic_box, first));
+    try expect(!c.window_divider_drag(&windows[0], 40, 0));
+    // A released drag stays, and stops at the neighbor's minimum.
+    windows[1].window.limits.min_width = 300;
+    try expect(c.window_divider_begin(&windows[0], right));
+    try expect(c.window_divider_drag(&windows[0], 500, 0));
+    c.window_divider_end(&server, false);
+    c.desktop_layout_sync(&server);
+    try expect(windows[0].automatic_box.width == 476 and windows[1].automatic_box.width == 300);
+    // A tile that is covered meanwhile ends the drag.
+    try expect(c.window_divider_begin(&windows[0], right));
+    windows[0].maximized = true;
+    try expect(!c.window_divider_drag(&windows[0], 60, 0));
+    windows[0].maximized = false;
+    c.window_divider_end(&server, true);
+}

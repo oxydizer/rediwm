@@ -27,7 +27,7 @@ const Layer = struct {
     crop: geometry.Source,
 };
 
-fn contentSize(s: *Surface) ?geometry.Size {
+pub fn contentSize(s: *Surface) ?geometry.Size {
     if (s.base == null or s.visual.buffer == null) return null;
     const b = s.visual.buffer;
     if (b.*.image == null or b.*.transform != c.WL_OUTPUT_TRANSFORM_NORMAL) return null;

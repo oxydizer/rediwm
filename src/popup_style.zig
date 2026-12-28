@@ -93,8 +93,6 @@ pub fn configureGlass(effect: *?*glass.Effect, engine: ?*glass.Engine, node: *sn
 
 pub fn background(renderer: *ui.paint.Renderer, buf: *PanelBuffer, width: f32, height: f32, tail: f32, tip: f32, top: bool, surface: Surface) void {
     const palette = renderer.palette.?;
-    var popup_bg = palette.popup_bg orelse palette.window_bg;
-    if (palette.popup_bg == null) popup_bg[3] = 1;
     const border = palette.popup_border orelse palette.border_hover;
     if (surface.material) {
         // The material behind the buffer is the background: only the edge
@@ -105,11 +103,7 @@ pub fn background(renderer: *ui.paint.Renderer, buf: *PanelBuffer, width: f32, h
         return;
     }
     if (surface.projected) {
-        // One opacity for the whole surface, never the theme's on top of it:
-        // the beam shows through, the text above stays opaque.
-        popup_bg[3] = surface.alpha;
-        renderer.fillRect(0, 0, width, height, .{ .color = popup_bg, .radius = palette.popup_radius, .border_width = 1, .border_color = border });
-        renderer.fillRect(1, 1, width - 2, height - 2, .{ .color = .{ 0, 0, 0, 0 }, .radius = @max(0, palette.popup_radius - 1), .border_width = 1, .border_color = .{ border[0], border[1], border[2], border[3] * 0.18 } });
+        @import("taskbar/preview_frame.zig").paintBody(renderer, width, height, surface.alpha);
         return;
     }
     // Everything below draws through the renderer, into this same buffer.

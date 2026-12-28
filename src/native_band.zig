@@ -43,7 +43,16 @@ const Style = struct {
 };
 
 fn style(s: *Surface) ?Style {
-    if (s.top == null or s.fullscreen or s.xwayland) return null;
+    return if (s.fullscreen) null else nonFullscreenStyle(s);
+}
+
+/// Query future floating geometry without changing the live fullscreen rim.
+pub fn restoreDepth(s: *Surface) i32 {
+    return (nonFullscreenStyle(s) orelse return 0).depth();
+}
+
+fn nonFullscreenStyle(s: *Surface) ?Style {
+    if (s.top == null or s.xwayland) return null;
     if (fixture and root.fixture_band) return .{
         .outer = 1,
         .band = root.fixtureWidth(s),

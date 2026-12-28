@@ -13,6 +13,7 @@ import sys
 import tempfile
 import time
 
+from fixture_placement import scanout
 import orientation
 import settings_app
 from seat import Observer, exercise_constraints
@@ -99,7 +100,7 @@ class Scanout:
             events = initial.events + trailing.splitlines()
             assert not any(line.startswith("output-enter") for line in events), events
             drain()
-        client = Observer(launch([OUT / "native-scene/client", "dual"], env=env))
+        client = Observer(launch([OUT / "native-scene/client", "dual", "native.fixture.seam", "SHM sample"], env=env))
         client.expect("mapped")
         modes = [line for line in client.events if line.startswith("mode ")]
         configured = self.scenario == "settings"
@@ -572,14 +573,14 @@ class Scanout:
         # Finish the worker's initial wallpaper before holding a flip.
         front = self.settle(front)
         visible = self.image(front)
-        first = Observer(launch([OUT / "native-scene/client", "base"], env=env))
+        first = Observer(launch([OUT / "native-scene/client", "base", "native.fixture.base", "SHM sample"], env=env))
         first.expect("mapped")
         queued = self.event("queued")
         assert front != queued and self.pixel(queued, 2, 1) == 0xff000203, (front, queued, hex(self.pixel(queued, 2, 1)))
         pending = self.image(queued)
         first.process.stdin.write("f")
         first.process.stdin.flush()
-        overlay = Observer(launch([OUT / "native-scene/client", "overlay"], env=env))
+        overlay = Observer(launch([OUT / "native-scene/client", "overlay", "native.fixture.overlay", "SHM sample"], env=env))
         overlay.expect("mapped")
         overlay.process.stdin.write("f")
         overlay.process.stdin.flush()
@@ -706,6 +707,8 @@ def run(binary, directory, scenario, driver, editor):
                    TMPDIR=str(root), WAYLAND_DISPLAY=child)
 
         disable_clock(root, env)
+        with Path(env["REDIWM_CONFIG"]).open("a") as settings:
+            scanout(settings, scenario)
         # All geometry-oriented fixtures use flat motion for exact pixel
         # placement. Exercise the configurable curve in its own lane.
         if scenario != "input":

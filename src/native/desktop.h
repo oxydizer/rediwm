@@ -30,8 +30,19 @@ struct panel_box {
 
 struct osd_box { int x, y, width, height; };
 
+enum { NATIVE_POINTER_ID_CAPACITY = 80, NATIVE_OUTPUT_NAME_CAPACITY = 48 };
+
 /* Resolved live Wayland window rules. No client-side pin request. */
 enum desktop_window_rule { DESKTOP_RULE_PINNED = 1, DESKTOP_RULE_FLOAT = 2, DESKTOP_RULE_TILE = 4, DESKTOP_RULE_FOCUS = 8, DESKTOP_RULE_NO_FOCUS = 16 };
+
+/* What the rules say about a window's opening, fixed at its first commit. */
+struct window_open_rules {
+  char output[NATIVE_OUTPUT_NAME_CAPACITY]; /* empty: no rule */
+  bool center, has_x, has_y;
+  int32_t x, y; /* from the output's usable area */
+  uint32_t width, height; /* zero: no rule */
+  int8_t maximized, fullscreen; /* 1 open so, -1 never, 0 as the client asks */
+};
 
 struct desktop_window {
   uint64_t id;
@@ -93,7 +104,6 @@ struct cursor_picture {
 
 // Fixed-size, owned key with room for pointer-v1: and a SHA-256 hex digest.
 // An empty key deliberately inherits the global defaults.
-enum { NATIVE_POINTER_ID_CAPACITY = 80, NATIVE_OUTPUT_NAME_CAPACITY = 48 };
 struct pointer_info {
   char id[NATIVE_POINTER_ID_CAPACITY];
   bool touchpad;
@@ -182,7 +192,10 @@ struct desktop_host {
   uint32_t (*window_gap)(void *context);
   bool (*snap_to_edges)(void *context);
   bool (*float_app)(void *context, const char *app_id);
+  /* The user's saved choice for the app: 1 floats, -1 tiles, 0 none. */
+  int (*float_choice)(void *context, const char *app_id);
   uint32_t (*window_rules)(void *context, const char *app_id, const char *title, bool dialog);
+  void (*window_open_rules)(void *context, const char *app_id, const char *title, bool dialog, struct window_open_rules *out);
   int (*shortcut)(void *context, uint32_t key);
   /* Genuine depressed Alt/Ctrl, not IME virtual echo or latched modifiers. */
   uint32_t (*switcher_modifiers)(void *context);
@@ -235,6 +248,12 @@ struct desktop_host {
   /* Start/Launcher only: return retained painted card slots relative to the menu. */
   size_t (*menu_preview_cards)(void *context, int x, int y, int width, int height,
                                struct desktop_preview_card *out, size_t capacity);
+  /* Optional live preview of one taskbar window, on the primary output. The
+   * host paints the panel; the shell binds the window's retained pictures
+   * inside the card, both in output coordinates. */
+  bool (*chip_preview_step)(void *context, struct osd_box *box, int *delay);
+  bool (*chip_preview_paint)(void *context, uint32_t *pixels, int width, int height, float scale);
+  bool (*chip_preview_card)(void *context, struct desktop_preview_card *out);
   /* Optional independent noninteractive on-screen feedback. */
   bool (*osd_step)(void *context, struct osd_box *box, int *delay);
   bool (*osd_paint)(void *context, uint32_t *pixels);
@@ -407,6 +426,11 @@ uint32_t desktop_launcher_band_mask(void *server, uint64_t id, const uint8_t *ap
                                     size_t length, uint64_t revision);
 bool desktop_launcher_band_action(void *server, uint64_t id, const uint8_t *app_id,
                                    size_t length, uint64_t revision, uint32_t slot);
+/* Whether the seat lets the taskbar show this listed window now, and the
+ * size of its picture. Read-only: no pointer or activation token is minted. */
+bool desktop_chip_preview_source(void *server, uint64_t id, int *width, int *height);
+/* Focus a previewed window, restoring it first. Never minimizes. */
+bool desktop_chip_preview_activate(void *server, uint64_t id);
 /* Revalidate a Start preview's exact window mapping, app identity and current
  * revision against the active, unprotected shell seat. Read-only. */
 bool desktop_launcher_preview_valid(void *server, uint64_t id, const uint8_t *app_id,

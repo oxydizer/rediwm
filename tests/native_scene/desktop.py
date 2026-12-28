@@ -98,6 +98,8 @@ def check(binary, path, env, launch, send, expect):
             file.write('[theme]\nbase = "native-wallpaper-fixture"\n')
         else:
             raise AssertionError(f"unknown wallpaper case {case}")
+        # Exercise the cascade while comparing the raw 4x3 SHM pixels.
+        file.write('[[window_rules]]\napp_id = "sample"\ndecorations = "client"\n')
     if "--session" in sys.argv:
         from supervised import ready_socket
         env["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={root}/no-user-bus"
@@ -134,9 +136,12 @@ def check(binary, path, env, launch, send, expect):
     wait_for(lambda: exposed() == empty.tobytes(), "removed desktop entry stayed visible", timeout=5)
     client = launch("client", "mapped", "base")
     expected = empty[:]
-    for y in range(2):
-        for x in range(3):
-            expected[y * width + x] = 0xff000000 | ((y + 1) << 8) | (x + 1)
+    # The first window opens at the start of Classic's cascade, whatever
+    # offset its client attached the buffer with.
+    cascade = 50
+    for y in range(3):
+        for x in range(4):
+            expected[(y + cascade) * width + x + cascade] = 0xff000000 | (y << 8) | x
     wait_for(lambda: exposed() == expected.tobytes(), "client did not cover desktop", timeout=3)
     send(client, "u")
     expect(client, "unmapped")

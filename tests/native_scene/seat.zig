@@ -280,6 +280,10 @@ export fn surface_local(_: [*c]Surface, x: Fixed, y: Fixed, _: bool, sx: *Fixed,
     sy.* = y;
     return true;
 }
+export fn rediwm_buffer_size(_: [*c]c.struct_rediwm_buffer, width: *c_int, height: *c_int) void {
+    width.* = 100;
+    height.* = 80;
+}
 var resize_fixture_bounds: ?c.struct_rediwm_snap = null;
 export fn window_bounds(surface: [*c]Surface) c.struct_rediwm_snap {
     if (resize_fixture_bounds) |box| return box;
@@ -419,6 +423,24 @@ export fn window_drag_restore_end(_: [*c]Surface, cancel: bool) void {
     restore_cancelled = cancel;
 }
 
+var divider_allowed = true;
+var divider_held = false;
+var divider_steps: usize = 0;
+var divider_cancelled = false;
+var divider_ends: usize = 0;
+export fn window_divider_begin(_: *Surface, _: u32) bool {
+    divider_held = divider_allowed;
+    return divider_held;
+}
+export fn window_divider_drag(_: *Surface, _: f64, _: f64) bool {
+    divider_steps += 1;
+    return divider_held;
+}
+export fn window_divider_end(_: *Server, cancel: bool) void {
+    divider_held = false;
+    divider_cancelled = cancel;
+    divider_ends += 1;
+}
 export fn window_resize(surface: [*c]Surface, box: c.struct_rediwm_snap, edges: u32, active: bool) void {
     log(.window_resize, .{ index(surface), box.x, box.y, box.width, box.height, edges, active });
 }
@@ -3181,4 +3203,153 @@ test "wire receipt distinguishes normal Alt release handoff from early switcher 
     c.seat_keyboard_events.leave.?(seat, null, 0, null);
     try expect(seat.switcher.count == 0 and seat.keys.size == 0 and seat.focus == null and Fixture.enter(15) == null);
     shortcut = c.SHORTCUT_NONE;
+}
+
+test "an automatic tile's edge holds its divider, never the window's own resize" {
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    seat.active = true;
+    locks_key = false;
+    seat.inside = true;
+    popup = null;
+    panel = false;
+    under = 0;
+    defer under = null;
+    menu = false;
+    exclusive = null;
+    modal = null;
+    inside_target = true;
+    surfaces[0].automatic_box = .{ .width = 388, .height = 584 };
+    const binding = &slots[8].resource;
+    const edge = c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT;
+    seat.x = 10 * 256;
+    seat.y = 10 * 256;
+    const End = enum { refused, release, tile_lost, window_gone };
+    for (std.enums.values(End), 200..) |how, press| {
+        errdefer std.debug.print("{t}\n", .{how});
+        divider_allowed = how != .refused;
+        divider_steps = 0;
+        divider_ends = 0;
+        seat.hover = &surfaces[0];
+        seat.buttons = 1;
+        seat.press_serial = @intCast(press);
+        seat.press_x = seat.x;
+        seat.press_y = seat.y;
+        server.begin_grab.?(&surfaces[0], binding, @intCast(press), edge);
+        try expect((seat.grab.target != null) == (how != .refused) and seat.grab.divider == (how != .refused));
+        if (how == .refused) continue;
+        try expect(seat.grab.edges == edge and !seat.grab.restore_mode);
+        c.seat_motion(seat, null, 1, seat.x + 20 * 256, seat.y);
+        try expect(divider_steps >= 2 and seat.grab.requested.width == 0);
+        switch (how) {
+            .refused => unreachable,
+            .release => c.seat_button(seat, null, 2, 2, 272, c.WL_POINTER_BUTTON_STATE_RELEASED),
+            .tile_lost => {
+                divider_held = false;
+                c.seat_motion(seat, null, 3, seat.x + 256, seat.y);
+            },
+            .window_gone => server.forget_grab.?(seat, &surfaces[0]),
+        }
+        try expect(divider_ends == 1 and divider_cancelled == (how != .release) and seat.grab.target == null);
+        seat.buttons = 0;
+    }
+    surfaces[0].automatic_box = .{};
+}
+
+test "automatic divider accepts the physical Super quadrant and painted rim without a client serial" {
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    seat.active = true;
+    seat.inside = true;
+    locks_key = false;
+    popup = null;
+    panel = false;
+    under = 0;
+    defer under = null;
+    menu = false;
+    exclusive = null;
+    modal = null;
+    inside_target = true;
+    move_modifier = true;
+    defer move_modifier = false;
+    seat.hover = &surfaces[0];
+    seat.x = 10 * 256;
+    seat.y = 10 * 256;
+    surfaces[0].automatic_box = .{ .width = 388, .height = 584 };
+    divider_allowed = true;
+    divider_ends = 0;
+    RimProbe.button(seat, 0x111, true);
+    try expect(!seat.band_buttons and !seat.grab.divider);
+    RimProbe.button(seat, 0x111, false);
+    seat.hover = &surfaces[0];
+    seat.notification_hardware = true;
+    RimProbe.button(seat, 0x111, true);
+    seat.notification_hardware = false;
+    try expect(seat.band_buttons and seat.buttons == 1 and seat.press_serial == 0);
+    try expect(seat.grab.divider and seat.grab.peer == null and seat.grab.edges == c.XDG_TOPLEVEL_RESIZE_EDGE_TOP_LEFT);
+    RimProbe.button(seat, 0x111, false);
+    try expect(!seat.band_buttons and seat.buttons == 0 and divider_ends == 1 and !divider_cancelled);
+
+    under = null;
+    seat.hover = null;
+    RimProbe.enabled = true;
+    defer RimProbe.enabled = false;
+    RimProbe.resize_edges = c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT;
+    defer RimProbe.resize_edges = 0;
+    RimProbe.button(seat, 272, true);
+    try expect(seat.band_buttons and seat.grab.divider and seat.grab.peer == null and seat.press_serial == 0);
+    try expect(seat.grab.edges == RimProbe.resize_edges);
+    RimProbe.button(seat, 272, false);
+    try expect(!seat.band_buttons and seat.buttons == 0 and divider_ends == 2 and !divider_cancelled);
+}
+
+test "a taskbar preview shows and focuses only this workspace's windows while the shell owns the input" {
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    popup = null;
+    exclusive = null;
+    modal = null;
+    under = null;
+    panel = false;
+    menu = false;
+    seat.active = true;
+    // A client has the keyboard: the desktop does not have to.
+    seat.desktop_focus = false;
+    seat.keymap = 0;
+    defer seat.keymap = -1;
+    server.workspace_enabled = true;
+    server.workspace_id = 1;
+    surfaces[0].workspace_id = 1;
+    surfaces[0].minimized = true;
+    surfaces[1].owner = null;
+    surfaces[1].workspace_id = 2;
+    const id = surfaces[0].map_id;
+    var width: c_int = 0;
+    var height: c_int = 0;
+    try expect(c.desktop_chip_preview_source(&server, id, &width, &height) and width > 0 and height > 0);
+    try expect(!c.desktop_chip_preview_source(&server, surfaces[1].map_id, &width, &height));
+    try expect(!c.desktop_chip_preview_source(&server, 0, &width, &height));
+    const Owner = enum { capture, drag, switcher, popup, held };
+    for (std.enums.values(Owner)) |owner| {
+        errdefer std.debug.print("{t}\n", .{owner});
+        switch (owner) {
+            .capture => server.capture_suspended = true,
+            .drag => seat.grab.target = &surfaces[2],
+            .switcher => seat.switcher.count = 1,
+            .popup => popup = 4,
+            .held => seat.buttons = 1,
+        }
+        // A held button only delays the focus.
+        try expect(c.desktop_chip_preview_source(&server, id, &width, &height) == (owner == .held));
+        try expect(!c.desktop_chip_preview_activate(&server, id) and surfaces[0].minimized);
+        server.capture_suspended = false;
+        seat.grab.target = null;
+        seat.switcher.count = 0;
+        popup = null;
+        seat.buttons = 0;
+    }
+    try expect(c.desktop_chip_preview_activate(&server, id));
+    try expect(!surfaces[0].minimized and seat.selected == &surfaces[0]);
+    // Again on the focused window: unlike its chip, never a minimize.
+    try expect(c.desktop_chip_preview_activate(&server, id) and !surfaces[0].minimized);
 }

@@ -95,3 +95,9 @@ export fn fixturePairFrame(s: *@import("native_scene").struct_surface, out: *@im
     out.* = frame.box;
     return true;
 }
+
+// The first commit of a toplevel, up to its first configure.
+export fn test_window_open(surface: *@import("native_scene").struct_surface) void {
+    @import("native_placement.zig").open(surface);
+    @import("native_scene").window_configure(surface);
+}

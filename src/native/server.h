@@ -7,6 +7,7 @@
 #include "color.h"
 #include "lock.h"
 #include "capture.h"
+#include "desktop.h"
 #include "workspace.h"
 #include <stdbool.h>
 #include <wayland-server-core.h>
@@ -328,6 +329,7 @@ struct surface {
   uint32_t automatic_edges, automatic_output;
   bool automatic_floating, automatic_override;
   uint32_t window_rules, open_focus_rule;
+  struct window_open_rules open_rules;
   bool maximized, fullscreen, minimized;
   uint32_t tile; /* 0 is floating; otherwise snap_model.Tile + 1 */
   struct output_head *fullscreen_head;
