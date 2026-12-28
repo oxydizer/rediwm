@@ -28,7 +28,11 @@ pub fn query(context: *anyopaque, a: A, request: p.Request) !p.Response {
     if (request == .get_input_state) {
         if (!@import("native_options").kms) return error.Unsupported;
         const owner = self.scene.direct_input_owner orelse return error.Unavailable;
-        return .{ .ok = .{ .input_state = try @import("native_direct_input.zig").inspectInput(owner, a) } };
+        var state = try @import("native_direct_input.zig").inspectInput(owner, a);
+        const cursor = @import("native_cursor_theme.zig").shown(host);
+        state.cursor_theme = cursor.name;
+        state.cursor_size = cursor.size;
+        return .{ .ok = .{ .input_state = state } };
     }
     if (request == .get_layer_surfaces) return .{ .ok = .{ .layer_surfaces = try inspect.layers(self.scene, a) } };
     if (request == .get_scene_tree) return .{ .ok = .{ .scene_tree = try inspect.sceneTree(self.scene, a, request.get_scene_tree.max_depth) } };

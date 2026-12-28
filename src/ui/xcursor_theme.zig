@@ -25,6 +25,8 @@ pub const Options = struct {
     path: []const u8 = default_path,
     home: []const u8 = "",
     size: u32 = 24,
+    // Explicit live requests may decline the implicit system fallback.
+    include_default_fallback: bool = true,
 
     pub fn environment() Options {
         return .{
@@ -59,7 +61,7 @@ pub fn init(a: Allocator, options: Options) !Theme {
         search.root_count += 1;
     }
     try search.visit(options.name);
-    try search.visit(system_theme);
+    if (options.include_default_fallback) try search.visit(system_theme);
     return theme;
 }
 

@@ -59,7 +59,7 @@ pub fn inputSettings(context: ?*anyopaque, result: [*c]native.struct_input_setti
         @ptrCast(config.keymap.compile(a, input) catch return false);
     if (self.cursor_theme == null) {
         var options = ui.xcursor.Theme.Options.environment();
-        const cursor = @import("native_session.zig").cursorSelection(self.env, if (self.preferences) |*prefs| prefs else null);
+        const cursor = @import("native_cursor_theme.zig").loaded(self);
         options.name = cursor.name;
         options.size = cursor.size;
         self.cursor_theme = ui.xcursor.Theme.init(a, options) catch null;

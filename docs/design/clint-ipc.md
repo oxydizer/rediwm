@@ -558,6 +558,28 @@ assigns it across the two simulated displays, observes absent-output
 suspension and auto recovery, and verifies competing-save failure and
 unplug rejection.
 
+`set_cursor_theme` changes the live Xcursor theme and size through the same
+loader and seat refresh config reload uses. It does not write the config
+file. `get_input_state` reports that live name and size. `get_settings_state`
+keeps the saved selection. A name the loader cannot turn into a default
+cursor, a name that cannot fit the Classic theme buffer, or a size outside
+1..256 is refused and the previous theme stays installed. The seat must be
+able to refresh immediately; a held key returns Busy and does not swap.
+Hyprcursor ids are refused rather than recorded, so picker and reload
+fallback for a native cursor are not available. An unchanged selection does
+not reload unless `force` is set. New clients inherit the resolved theme
+through the existing child environment update. This is partial: no Hyprcursor
+raster, no config write, and no `[ipc] automation` gate.
+
+The isolated fixture is `tests/native_scene/ipc_cursor_theme_smoke.py`. It
+runs the native desktop with a private cursor path. After the seat refresh
+the compositor logs the installed image size, hotspot and first pixel; the
+fixture checks that record, the live input state and the untouched config.
+A broken or missing theme is refused even when the system default is installed;
+explicit inheritance remains supported. An unusable name, an out-of-range size,
+a held key and a Hyprcursor id leave the file and the live theme unchanged.
+A changed saved selection supersedes the live request.
+
 The private wallpaper IPC fixture applies a disposable theme, verifies
 personal accent and external theme overlay preservation, updates and
 resets wallpaper, and proves invalid paths, malformed image files,

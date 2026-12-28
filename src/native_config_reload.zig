@@ -537,10 +537,16 @@ fn applyInput(self: *Host, old: *const loader.Config, now: *const loader.Config)
     const before = session.cursorSelection(self.env, old);
     const after = session.cursorSelection(self.env, now);
     const cursor_changed = before.size != after.size or !textEql(before.name, after.name);
-    if (cursor_changed) if (self.cursor_theme) |theme| {
-        self.config_reload.retired_cursors.append(a, theme) catch return;
-        self.cursor_theme = null;
-    };
+    if (cursor_changed) {
+        // The file wins. Drop a live request only after the old theme can be retired.
+        if (self.cursor_theme) |theme| {
+            self.config_reload.retired_cursors.append(a, theme) catch return;
+            self.cursor_theme = null;
+        }
+        if (self.cursor_request) |name| a.free(name);
+        self.cursor_request = null;
+        self.cursor_request_size = 0;
+    }
     if (cursor_changed or old.input.key_repeat_rate != now.input.key_repeat_rate or old.input.key_repeat_delay != now.input.key_repeat_delay or
         !config.keymap.namesEqual(old.input, now.input) or !textEql(old.input.xkb_labels, now.input.xkb_labels))
         self.keyboard_refresh_pending = true;
@@ -563,11 +569,13 @@ fn retireCursors(state: *State) void {
 
 /// What the session itself put there (Xwayland's DISPLAY) stays; the region
 /// and the cursor are worked out again from the inherited environment.
-fn updateChildEnv(self: *Host) !void {
+pub fn updateChildEnv(self: *Host) !void {
     const app = if (self.app) |*value| value else return;
     var current = try app.worker.cloneChildEnv();
     defer current.deinit();
-    var next = try session.childEnvironment(self.env, &self.preferences.?, self.socket, self.managed_seat, self.app_scopes != null);
+    const prefs = &self.preferences.?;
+    const cursor = @import("native_cursor_theme.zig").loaded(self);
+    var next = try session.childEnvironmentUsing(self.env, prefs, self.socket, self.managed_seat, self.app_scopes != null, cursor);
     errdefer next.deinit();
     inline for (.{ "DISPLAY", "XAUTHORITY" }) |name| {
         if (current.get(name)) |value| try next.put(name, value);

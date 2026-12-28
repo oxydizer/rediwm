@@ -82,6 +82,10 @@ pub fn action(context: *anyopaque, caller: Caller, request: p.Action) !?void {
     }
     _ = try @import("native_ipc.zig").windowEpoch(host);
     if (!@import("native_seat_windows.zig").ipcReady(scene.seat.?)) return error.Busy;
+    if (request == .set_cursor_theme) {
+        try @import("native_cursor_theme.zig").apply(host, request.set_cursor_theme);
+        return {};
+    }
     const config_reload = @import("native_config_reload.zig");
     const edit: ?config_reload.Edit = switch (request) {
         .theme_apply => |args| if (@import("config").theme_pack.validId(args.id)) .{ .theme_base = args.id } else return error.ThemeNotFound,

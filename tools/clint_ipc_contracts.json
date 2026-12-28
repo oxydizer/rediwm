@@ -105,7 +105,8 @@
     "get_sounds": "present",
     "play_sound": "partial",
     "get_text_input": "partial",
-    "get_processes": "partial"
+    "get_processes": "partial",
+    "set_cursor_theme": "partial"
   },
   "wait_predicates": [
     "window_mapped",

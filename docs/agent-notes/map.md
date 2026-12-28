@@ -26,6 +26,7 @@ The rules for splitting are in the root [AGENTS.md](../../AGENTS.md).
 
 The native desktop host in `native_desktop.zig` owns the application, services
 and lifecycle. Its callback groups are in `native_desktop_*.zig`.
+Live `set_cursor_theme` uses `native_cursor_theme.zig`.
 Native KMS overlay probes (`native_kms_overlay_probe.zig`) and live overlay
 state (`native_kms_overlay.zig`) share plane operations in `native_kms_plane.zig`.
 `native_kms_promotion.zig` prepares and submits live overlay frames.

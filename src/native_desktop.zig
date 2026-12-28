@@ -138,6 +138,10 @@ pub const Host = struct {
     accel_profile: config.types.AccelProfile = .flat,
     accel_curve: config.types.AccelCurve = undefined,
     cursor_theme: ?ui.xcursor.Theme = null,
+    /// Live `set_cursor_theme` request. Null keeps the saved selection.
+    /// The bytes belong to the process allocator.
+    cursor_request: ?[]u8 = null,
+    cursor_request_size: u32 = 0,
     io: std.Io,
     env: std.process.Environ,
     socket: []const u8,
@@ -643,6 +647,8 @@ pub const Host = struct {
         self.audio.deinit();
         self.bar.deinit();
         self.stopIcons();
+        if (self.cursor_request) |name| a.free(name);
+        self.cursor_request = null;
         if (self.cursor_theme) |*theme| theme.deinit();
         const worker = app.worker;
         app.deinit();
