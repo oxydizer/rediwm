@@ -151,16 +151,69 @@ const Layer = struct {
     }
 };
 
+/// Retained single-pixel textures for an ordinary resize. They sit below
+/// the client, inside the same clipped frame. No node exists until there is
+/// an uncovered strip. A matching commit only disables the nodes.
+const BackingLayer = struct {
+    node: ?*sn.Buffer = null,
+    color: ?[3]f32 = null,
+
+    fn hide(layer: *BackingLayer) void {
+        if (layer.node) |node| node.node.setEnabled(false);
+    }
+
+    fn sync(layer: *BackingLayer, top: *Top, gap: ?paired.Rect) !void {
+        const rect = gap orelse return layer.hide();
+        const bg = theme.global.window_bg;
+        const rgb: [3]f32 = .{ bg[0], bg[1], bg[2] };
+        if (layer.node == null) {
+            const node = try top.frame_tree.createSceneBuffer(null);
+            node.point_accepts_input = inert;
+            node.node.placeBelow(&top.content_tree.node);
+            layer.node = node;
+        }
+        const node = layer.node.?;
+        if (layer.color == null or !std.meta.eql(layer.color.?, rgb)) {
+            const pixel = try PanelBuffer.createUnpooled(1, 1, 1);
+            defer pixel.base.drop();
+            pixel.pixels[0] = (col.Straight{ .r = rgb[0], .g = rgb[1], .b = rgb[2], .a = 1 }).argb();
+            node.setBuffer(&pixel.base);
+            layer.color = rgb;
+        }
+        // Preserve the window's own fade/opacity, not the wallpaper's.
+        node.setOpacity(top.shape_opacity);
+        place(node, top.clientLeft() + rect.x, top.titlebarHeight() + rect.y, rect.width, rect.height);
+    }
+};
+
 pub const Fill = struct {
     horizontal: Layer = .{},
     vertical: Layer = .{},
+    backing_right: BackingLayer = .{},
+    backing_bottom: BackingLayer = .{},
     automatic: ?Pending = null,
 
-    fn hide(fill: *Fill) void {
+    fn hidePair(fill: *Fill) void {
         fill.horizontal.hide();
         fill.vertical.hide();
     }
+
+    fn hideBacking(fill: *Fill) void {
+        fill.backing_right.hide();
+        fill.backing_bottom.hide();
+    }
+
+    fn hide(fill: *Fill) void {
+        fill.hidePair();
+        fill.hideBacking();
+    }
 };
+
+/// Used when a transition is interrupted or a surface unmaps, before a
+/// close snapshot or a new placement can retain obsolete backing geometry.
+pub fn clearBacking(top: *Top) void {
+    top.paired_resize_fill.hideBacking();
+}
 
 const texture_width = 128;
 
@@ -204,10 +257,33 @@ fn place(node: *sn.Buffer, x: i32, y: i32, width: i32, height: i32) void {
 
 pub fn syncFill(top: *Top, committed: Box) !void {
     const fill = &top.paired_resize_fill;
-    const view = presentation(top) orelse return fill.hide();
-    const geometry = paired.fill(view.directions, .{ .width = view.size.width, .height = view.size.height }, .{ .width = committed.width, .height = committed.height });
-    try syncLayer(top, &fill.horizontal, geometry.horizontal);
-    try syncLayer(top, &fill.vertical, geometry.vertical);
+    if (presentation(top)) |view| {
+        // Keep the existing paired presentation and gradient unchanged.
+        fill.hideBacking();
+        const geometry = paired.fill(view.directions, .{ .width = view.size.width, .height = view.size.height }, .{ .width = committed.width, .height = committed.height });
+        try syncLayer(top, &fill.horizontal, geometry.horizontal);
+        try syncLayer(top, &fill.vertical, geometry.vertical);
+        return;
+    }
+    fill.hidePair();
+    // Only ordinary size transitions of mapped, server-decorated XDG
+    // windows are eligible. The client's own transparent pixels, parked
+    // rails and full-screen surfaces retain their existing presentation.
+    if (!top.in_world or top.closing or top.backend_gone or top.backend != .xdg or
+        !top.hasServerDecorations() or top.isFullscreen() or top.rail.parked or top.rail.park.active() or
+        top.rail.outer != 0 or !top.content_tree.node.enabled or
+        (top.size_w.settle_ms == 0 and top.size_h.settle_ms == 0))
+    {
+        return fill.hideBacking();
+    }
+    const displayed: paired.Size = .{
+        .width = top.chrome_width - top.horizontalFrame(),
+        .height = top.chrome_height - top.titlebarHeight() - top.footerHeight(),
+    };
+    const gaps = paired.trailingGaps(displayed, .{ .width = committed.width, .height = committed.height });
+    errdefer fill.hideBacking();
+    try fill.backing_right.sync(top, gaps.right);
+    try fill.backing_bottom.sync(top, gaps.bottom);
 }
 
 fn syncLayer(top: *Top, layer: *Layer, requested: ?paired.Strips) !void {

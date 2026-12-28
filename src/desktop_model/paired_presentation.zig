@@ -93,6 +93,23 @@ pub fn fill(directions: Directions, desired: Size, committed: Size) Fill {
     };
 }
 
+/// Opaque backing for an ordinary size transition, with the old client
+/// anchored at the top-left. Only the exposed target region is returned.
+/// Never cover the client's own transparent pixels or feather over its ink.
+pub const BackingGaps = struct {
+    right: ?Rect = null,
+    bottom: ?Rect = null,
+};
+
+pub fn trailingGaps(displayed: Size, committed: Size) BackingGaps {
+    if (displayed.width <= 0 or displayed.height <= 0 or committed.width <= 0 or committed.height <= 0) return .{};
+    const geometry = fill(.{ .width = .right, .height = .bottom }, displayed, committed);
+    return .{
+        .right = if (geometry.horizontal) |strip| strip.gap else null,
+        .bottom = if (geometry.vertical) |strip| strip.gap else null,
+    };
+}
+
 pub const Retained = struct {
     /// In the old committed client geometry (not a texture pixel rect).
     source: Rect,
@@ -294,4 +311,28 @@ test "two-axis corner belongs to vertical strip and inverse map stays within ret
     try std.testing.expectEqual(@as(f64, 0.25), point.x);
     try std.testing.expectEqual(@as(f64, 0.5), point.y);
     try std.testing.expect(retained(d, .{ .width = 0, .height = 30 }, committed) == null);
+}
+
+test "ordinary backing covers exactly the exposed pixels, not retained content" {
+    const t = std.testing;
+    for (0..21) |wanted_w| for (0..17) |wanted_h| for (0..21) |old_w| for (0..17) |old_h| {
+        const displayed: Size = .{ .width = @intCast(wanted_w), .height = @intCast(wanted_h) };
+        const committed: Size = .{ .width = @intCast(old_w), .height = @intCast(old_h) };
+        const gap = trailingGaps(displayed, committed);
+        if (wanted_w == 0 or wanted_h == 0 or old_w == 0 or old_h == 0) {
+            try t.expectEqual(BackingGaps{}, gap);
+            continue;
+        }
+        const target: Rect = .{ .x = 0, .y = 0, .width = displayed.width, .height = displayed.height };
+        const client: Rect = .{ .x = 0, .y = 0, .width = committed.width, .height = committed.height };
+        var area: usize = 0;
+        for ([_]?Rect{ gap.right, gap.bottom }) |maybe| if (maybe) |rect| {
+            try t.expect(target.containsRect(rect));
+            try t.expect(client.intersection(rect) == null);
+            area += @intCast(rect.width * rect.height);
+        };
+        if (gap.right != null and gap.bottom != null) try t.expect(gap.right.?.intersection(gap.bottom.?) == null);
+        try t.expectEqual(wanted_w * wanted_h - @min(old_w, wanted_w) * @min(old_h, wanted_h), area);
+        if (wanted_w <= old_w and wanted_h <= old_h) try t.expectEqual(BackingGaps{}, gap);
+    };
 }

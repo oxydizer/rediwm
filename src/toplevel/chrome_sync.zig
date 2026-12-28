@@ -153,9 +153,12 @@ pub fn clearChromeCache(toplevel: *Toplevel) void {
 pub fn syncChrome(toplevel: *Toplevel, rebuild_shadow: bool, now_ms: i64) !void {
     defer if (toplevel.server.input.grabbed_toplevel == toplevel) toplevel.server.input.updateGrabBorderGlow();
     const geometry_box = toplevel.clientGeometry();
-    if (geometry_box.width <= 0 or geometry_box.height <= 0) return;
-    defer toplevel.syncSidebarGlass(geometry_box.width, geometry_box.height);
     const paired = @import("paired_resize.zig");
+    if (geometry_box.width <= 0 or geometry_box.height <= 0) {
+        paired.clearBacking(toplevel);
+        return;
+    }
+    defer toplevel.syncSidebarGlass(geometry_box.width, geometry_box.height);
     const offset = paired.contentOffset(toplevel, geometry_box);
     defer paired.syncFill(toplevel, geometry_box) catch {};
 
