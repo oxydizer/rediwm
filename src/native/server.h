@@ -211,6 +211,11 @@ struct scene_view {
   bool physical_raster;
   struct wl_list link;
   struct surface *surface;
+  // Shell preview leaves are not client surfaces. The retained preview slot
+  // owns a source-destroy listener and its own committed-image reference.
+  bool preview_layer;
+  struct surface *preview_source;
+  pixman_transform_t preview_matrix;
   struct rediwm_buffer *buffer;
   struct rediwm_item item;
   /* Optional clip owned by a compositor leaf's presenter; never a client
@@ -257,6 +262,8 @@ struct surface {
   struct server *server;
   struct wl_list link, frames, committed_frames, submitted_frames;
   unsigned submitted_head;
+  // Preview-only frame pacing; never advertised as output membership.
+  uint32_t preview_visible_outputs;
   struct scene_view visual;
   struct wl_list pending_feedback, feedback;
   struct wl_list children, pending_link, placements;

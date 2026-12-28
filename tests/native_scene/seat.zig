@@ -2322,6 +2322,13 @@ test "launcher snapshots stable owner roots across workspaces and only activates
     // gesture. Even an eligible-looking minimized card may not restore.
     const bottom: u32 = 7; // ui.window_chrome.Slot.bottom
     try expect(c.desktop_launcher_action_allowed(&server, false));
+    try expect(c.desktop_launcher_preview_valid(&server, first, app, app.len, revision));
+    try expect(c.desktop_launcher_preview_valid(&server, second, app, app.len, revision)); // another workspace
+    try expect(!c.desktop_launcher_preview_valid(&server, first, app, app.len, revision - 1));
+    try expect(!c.desktop_launcher_preview_valid(&server, different, app, app.len, revision));
+    server.capture_suspended = true;
+    try expect(!c.desktop_launcher_preview_valid(&server, first, app, app.len, revision));
+    server.capture_suspended = false;
     try expect(!seat.notification_dispatch);
     try expect(!c.desktop_launcher_band_action(&server, first, app, app.len, revision, bottom));
     try t.expectEqual(@as(u32, 0), c.desktop_launcher_band_mask(&server, first, app, app.len, revision - 1));

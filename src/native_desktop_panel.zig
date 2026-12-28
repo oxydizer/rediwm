@@ -122,6 +122,12 @@ pub fn menuVisible(context: ?*anyopaque) callconv(.c) bool {
     return self.bar.menuVisible();
 }
 
+pub fn menuPreviewCards(context: ?*anyopaque, x: c_int, y: c_int, width: c_int, height: c_int, out: [*c]native.struct_desktop_preview_card, capacity: usize) callconv(.c) usize {
+    const self = from(context);
+    if (out == null or capacity == 0 or self.bar.activeMenu() != .start or !self.bar.menuVisible()) return 0;
+    return self.bar.start.previewCards(.{ .x = x, .y = y, .width = width, .height = height }, out[0..@min(capacity, self.bar.start.painted_previews.len)]);
+}
+
 pub fn menuScrim(context: ?*anyopaque) callconv(.c) u32 {
     if (!from(context).bar.power_menu.open) return 0;
     return @import("taskbar/types.zig").Color.fromRgba(ui.theme.global.power_menu_backdrop).argb();

@@ -6,11 +6,72 @@ pub const Rect = struct { x: i32, y: i32, width: i32, height: i32 };
 pub const Source = struct { x: f64, y: f64, width: f64, height: f64 };
 pub const Placement = struct { left: i32, top: i32, right: i32, bottom: i32, crop: Source };
 pub const Fitted = struct { width: i32, height: i32, aspect: f32 };
+pub const max_cards = 8;
+pub const max_depth = 8;
+pub const max_layers = 32;
+
+/// Integer coverage wholly inside a laid-out logical widget, as Classic's
+/// preview cards already use. Reject malformed dimensions rather than
+/// constructing a preview which can escape the retained panel.
+pub fn inwardRect(x: f32, y: f32, w: f32, h: f32, inset: i32) ?Rect {
+    if (!std.math.isFinite(x) or !std.math.isFinite(y) or
+        !std.math.isFinite(w) or !std.math.isFinite(h) or w <= 0 or h <= 0 or inset < 0) return null;
+    const left = @ceil(x);
+    const top = @ceil(y);
+    const right = @floor(x + w);
+    const bottom = @floor(y + h);
+    for ([_]f32{ left, top, right, bottom }) |edge| {
+        if (!std.math.isFinite(edge) or edge < -2147483000 or edge > 2147483000) return null;
+    }
+    const l = @as(i64, @intFromFloat(left)) + inset;
+    const t = @as(i64, @intFromFloat(top)) + inset;
+    const width = @as(i64, @intFromFloat(right)) - l - inset;
+    const height = @as(i64, @intFromFloat(bottom)) - t - inset;
+    if (width <= 0 or height <= 0) return null;
+    return .{
+        .x = std.math.cast(i32, l) orelse return null,
+        .y = std.math.cast(i32, t) orelse return null,
+        .width = std.math.cast(i32, width) orelse return null,
+        .height = std.math.cast(i32, height) orelse return null,
+    };
+}
+
+pub fn intersection(a: Rect, b: Rect) ?Rect {
+    if (a.width <= 0 or a.height <= 0 or b.width <= 0 or b.height <= 0) return null;
+    const x = @max(a.x, b.x);
+    const y = @max(a.y, b.y);
+    const right = @min(@as(i64, a.x) + a.width, @as(i64, b.x) + b.width);
+    const bottom = @min(@as(i64, a.y) + a.height, @as(i64, b.y) + b.height);
+    if (right <= x or bottom <= y) return null;
+    return .{ .x = x, .y = y, .width = @intCast(right - x), .height = @intCast(bottom - y) };
+}
+
+pub fn contains(outer: Rect, inner: Rect) bool {
+    return if (intersection(outer, inner)) |clipped| std.meta.eql(inner, clipped) else false;
+}
+
+test "inward preview slot and full visibility preserve fractional card edges" {
+    const t = std.testing;
+    const slot = inwardRect(6.25, 10.25, 30.5, 28.5, 2).?;
+    try t.expectEqual(Rect{ .x = 9, .y = 13, .width = 25, .height = 23 }, slot);
+    try t.expect(contains(.{ .x = 0, .y = 0, .width = 40, .height = 40 }, slot));
+    try t.expect(!contains(.{ .x = 0, .y = 14, .width = 40, .height = 40 }, slot));
+    try t.expect(!contains(.{ .x = 0, .y = 0, .width = 33, .height = 40 }, slot));
+    try t.expect(inwardRect(0, 0, 3, 3, 2) == null);
+}
 
 /// Size a Classic linear preview within its existing 208x140 logical slot.
 pub fn fit(sw: f32, sh: f32) ?Fitted {
-    if (!std.math.isFinite(sw) or !std.math.isFinite(sh) or sw <= 0 or sh <= 0) return null;
-    const factor = @min(208 / sw, 140 / sh);
+    return fitWithin(sw, sh, 208, 140);
+}
+
+/// The same aspect-preserving fit for other live preview consumers.
+pub fn fitWithin(sw: f32, sh: f32, max_w: i32, max_h: i32) ?Fitted {
+    if (!std.math.isFinite(sw) or !std.math.isFinite(sh) or sw <= 0 or sh <= 0 or max_w <= 0 or max_h <= 0) return null;
+    // Shell preview boxes are at most a few thousand pixels. The bound also
+    // prevents f32 rounding above the i32 conversion range.
+    if (max_w > 32768 or max_h > 32768) return null;
+    const factor = @min(@as(f32, @floatFromInt(max_w)) / sw, @as(f32, @floatFromInt(max_h)) / sh);
     const aspect = sw / sh;
     if (!std.math.isFinite(factor) or !std.math.isFinite(aspect)) return null;
     return .{
@@ -56,6 +117,8 @@ test "Classic linear preview fit preserves 208 by 140 bounds and aspect" {
     try t.expectEqual(Fitted{ .width = 140, .height = 140, .aspect = 1 }, fit(128, 128).?);
     try t.expect(fit(0, 100) == null);
     try t.expect(fit(std.math.inf(f32), 100) == null);
+    try t.expectEqual(Fitted{ .width = 120, .height = 60, .aspect = 2 }, fitWithin(400, 200, 120, 100).?);
+    try t.expect(fitWithin(100, 100, 0, 100) == null);
 }
 
 test "Classic thumbnail crops negative subsurface offset and viewport source" {

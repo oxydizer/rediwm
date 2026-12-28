@@ -286,7 +286,7 @@ fn windowCard(a: Allocator, owner: ?*anyopaque, spec: Spec, window: Window, inde
         .underlay = spec.preview_band,
         .children = try a.dupe(Widget, &.{
             .{ .name = "preview_controls", .kind = .container, .direction = .row, .gap = control_gap, .height = .{ .fixed = control_size }, .children = try controls.toOwnedSlice(a) },
-            .{ .kind = .container, .direction = .row, .@"align" = .center, .justify = .center, .height = .{ .flex = 1 }, .children = try a.dupe(Widget, &.{
+            .{ .name = "preview_image", .kind = .container, .direction = .row, .@"align" = .center, .justify = .center, .height = .{ .flex = 1 }, .children = try a.dupe(Widget, &.{
                 .{ .kind = .{ .icon = .{ .id = spec.fallback_icon, .color = theme.dim } }, .width = .{ .fixed = 27 }, .height = .{ .fixed = 27 } },
             }) },
             .{ .name = "preview_caption", .kind = .container, .direction = .column, .@"align" = .stretch, .height = .{ .fixed = 34 }, .children = try a.dupe(Widget, &.{

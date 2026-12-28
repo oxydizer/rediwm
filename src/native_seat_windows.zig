@@ -28,7 +28,7 @@ pub fn repaintActivation(seat: *Seat) void {
 }
 
 pub fn presentAny(surface: *Surface) bool {
-    return surface.map_id != 0 and isWindow(surface) and surface.base != null and surface.visual.buffer.*.image != null;
+    return @import("native_surface_role.zig").presentAny(surface);
 }
 
 pub fn present(surface: *Surface) bool {
@@ -400,6 +400,15 @@ fn launcherBandTarget(server: *c.struct_server, id: u64, app_id: [*c]const u8, l
     _ = launcherFront(server) orelse return null;
     if (id == 0 or app_id == null or length == 0 or length > 1024 or revision != server.windows_revision) return null;
     return launcherTarget(server, id, app_id[0..length]);
+}
+
+// Read-only shell preview lease. No pointer or activation token is minted.
+export fn desktop_launcher_preview_valid(server: *c.struct_server, id: u64, app_id: [*c]const u8, length: usize, revision: u64) bool {
+    const seat = launcherFront(server) orelse return false;
+    if (!seat.desktop_focus or server.guard_view != null or seat.transfer != null or seat.grab.target != null or
+        seat.switcher.count != 0 or seat.switcher_pointer_grab or c.popup_grab(server) != null or
+        (server.layer_count != 0 and c.layer_keyboard(server) != null)) return false;
+    return launcherBandTarget(server, id, app_id, length, revision) != null;
 }
 
 export fn desktop_launcher_band_mask(server: *c.struct_server, id: u64, app_id: [*c]const u8, length: usize, revision: u64) u32 {

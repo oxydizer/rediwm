@@ -7,6 +7,7 @@ const c = @import("c_gfx");
 const native = @import("c_native");
 const groups = @import("native_start_windows.zig");
 const band = @import("../start_menu/preview_band_shared.zig");
+const preview_geometry = @import("../switcher/preview_geometry.zig");
 const i18n = @import("i18n");
 const view = @import("../start_menu/menu_view.zig");
 const size = @import("../start_menu/size.zig");
@@ -71,6 +72,10 @@ painted_generation: u64 = 0,
 band_hover: ?band.Target = null,
 band_press: ?struct { target: band.Target, generation: u64 } = null,
 band_capture: bool = false,
+painted_preview_box: Box = .{},
+painted_preview_revision: ?u64 = null,
+painted_preview_count: usize = 0,
+painted_previews: [preview_geometry.max_cards]PaintedPreview = undefined,
 
 pub fn init(self: *Start, io: std.Io, env: std.process.Environ) void {
     self.io = io;
@@ -112,6 +117,7 @@ pub fn show(self: *Start, app: *App) void {
 
 pub fn showMode(self: *Start, app: *App, mode: Mode) void {
     self.resetBand(true);
+    self.painted_preview_count = 0;
     self.window_snapshot.clear();
     self.drill = null;
     self.drill_picks = &.{};
@@ -147,6 +153,7 @@ pub fn showMode(self: *Start, app: *App, mode: Mode) void {
 
 pub fn dismiss(self: *Start) void {
     self.resetBand(true);
+    self.painted_preview_count = 0;
     if (self.open) self.ime_epoch +%= 1;
     _ = self.dispatcher.setPreedit("", 0);
     self.dispatcher.caret.place = null;
@@ -522,6 +529,7 @@ fn itemFor(self: *Start, index: usize) view.Item {
 
 fn buildTree(self: *Start) !void {
     self.resetBand(false);
+    self.painted_preview_count = 0;
     const old_scroll: f32 = if (self.reset_scroll) 0 else if (self.resultsWidget()) |list| Scroll.restingOffset(list) else 0;
     self.dispatcher.reset();
     self.root = null;
@@ -721,7 +729,104 @@ pub fn paintAtScale(self: *Start, ptr: [*c]u32, width: i32, height: i32, scale: 
     self.updateBandHover();
     ui.paint.paintTree(root, &renderer);
     self.painted_generation = self.tree_generation;
+    self.collectPaintedPreviews();
     return true;
+}
+
+const PaintedPreview = struct {
+    pick: usize,
+    card: native.struct_desktop_preview_card,
+};
+
+fn widgetRect(widget: *const Widget, inset: i32) ?preview_geometry.Rect {
+    return preview_geometry.inwardRect(widget.computed_x, widget.computed_y, widget.computed_width, widget.computed_height, inset);
+}
+
+// Use only the retained central image child. The whole card must be within
+// the scroll viewport until native preview clips can independently retain
+// the overlay chrome. No full card can spill across a rounded rim, caption,
+// action buttons, scrollbar, or another card.
+fn previewSlot(row: *Widget, viewport: preview_geometry.Rect) ?preview_geometry.Rect {
+    const whole = widgetRect(row, 0) orelse return null;
+    if (!preview_geometry.contains(viewport, whole)) return null;
+    const image = findNamed(row, "preview_image") orelse return null;
+    const caption = findNamed(row, "preview_caption") orelse return null;
+    const controls = findNamed(row, "preview_controls") orelse return null;
+    const radius = if (row.kind.row.background) |style| style.radius else 0;
+    if (!std.math.isFinite(radius) or radius < 0 or radius > 32768) return null;
+    // Round corners need an inward rectangle, not just a nominal edge hit.
+    const inset: i32 = @max(band.width + 2, @as(i32, @intFromFloat(@ceil(radius))) + 2);
+    const interior = widgetRect(row, inset) orelse return null;
+    const region = preview_geometry.intersection(interior, widgetRect(image, 2) orelse return null) orelse return null;
+    if (!preview_geometry.contains(viewport, region) or
+        preview_geometry.intersection(region, widgetRect(caption, 0) orelse return null) != null or
+        preview_geometry.intersection(region, widgetRect(controls, 0) orelse return null) != null) return null;
+    return region;
+}
+
+// Record exact logical slots only after the backing panel has actually
+// painted. Scroll can move current widgets before that raster is replaced;
+// the scene consumes this immutable painted geometry, not speculative layout.
+fn collectPaintedPreviews(self: *Start) void {
+    self.painted_preview_count = 0;
+    self.painted_preview_box = self.box;
+    self.painted_preview_revision = self.window_snapshot.revision;
+    if (!self.open or self.drill == null) return;
+    const list = self.resultsWidget() orelse return;
+    var viewport = widgetRect(list, 0) orelse return;
+    if (Scroll.geometry(list)) |bar| {
+        const right = @floor(bar.track.x);
+        if (!std.math.isFinite(right) or right <= @as(f32, @floatFromInt(viewport.x))) return;
+        if (right < @as(f32, @floatFromInt(@as(i64, viewport.x) + viewport.width))) {
+            viewport.width = @as(i32, @intFromFloat(right)) - viewport.x;
+        }
+    }
+    var cards: view.windows_view.CardIterator = .{ .lines = list.children };
+    while (cards.next()) |row| {
+        if (self.painted_preview_count == self.painted_previews.len) break;
+        const index = view.windows_view.cardIndex(row) orelse continue;
+        if (index >= self.drill_picks.len) continue;
+        const region = previewSlot(row, viewport) orelse continue;
+        const id = self.drill_picks[index].id;
+        if (id == 0) continue;
+        for (self.painted_previews[0..self.painted_preview_count]) |previous| {
+            const p = previous.card;
+            if (p.id == id or preview_geometry.intersection(region, .{ .x = p.x, .y = p.y, .width = p.width, .height = p.height }) != null) break;
+        } else {
+            self.painted_previews[self.painted_preview_count] = .{
+                .pick = index,
+                .card = .{ .id = id, .x = region.x, .y = region.y, .width = region.width, .height = region.height },
+            };
+            self.painted_preview_count += 1;
+        }
+    }
+}
+
+/// Private shell-order callback, not IPC. Copy only map IDs and bounded
+/// geometry after rechecking the painted generation, exact raw identity,
+/// current window revision, and live seat protection.
+pub fn previewCards(self: *const Start, expected: Box, out: []native.struct_desktop_preview_card) usize {
+    if (!self.open or self.drill == null or self.rebuild or self.painted_generation != self.tree_generation or
+        !std.meta.eql(expected, self.box) or !std.meta.eql(expected, self.painted_preview_box)) return 0;
+    const revision = self.window_snapshot.revision orelse return 0;
+    if (self.painted_preview_revision != revision) return 0;
+    const server = self.window_server orelse return 0;
+    const result_index = self.drillIndex() orelse return 0;
+    const entry = self.model.results[result_index].app_entry orelse return 0;
+    var count: usize = 0;
+    for (self.painted_previews[0..self.painted_preview_count]) |painted| {
+        if (count == out.len) break;
+        if (painted.pick >= self.drill_picks.len) continue;
+        const pick = self.drill_picks[painted.pick];
+        if (pick.id != painted.card.id) continue;
+        const found = for (self.window_snapshot.rows) |row| {
+            if (row.id == pick.id and std.mem.eql(u8, row.app_id, pick.app_id) and row.matches(entry)) break true;
+        } else false;
+        if (!found or !native.desktop_launcher_preview_valid(server, pick.id, pick.app_id.ptr, pick.app_id.len, revision)) continue;
+        out[count] = painted.card;
+        count += 1;
+    }
+    return count;
 }
 
 fn localPoint(self: *const Start, x: f64, y: f64) ?[2]f32 {
@@ -1484,6 +1589,25 @@ test "native Start view opens running app choices instead of launching and retai
     const viewport = menu.resultsWidget().?;
     var cards: view.windows_view.CardIterator = .{ .lines = viewport.children };
     const first = cards.next().?;
+    // Actual retained row geometry, not a hand-written card size: paint the
+    // backing panel and require a central, viewport-contained image slot.
+    const pixels = try mem.alloc(u32, @intCast(menu.box.width * menu.box.height));
+    try t.expect(menu.paint(pixels.ptr));
+    try t.expect(menu.painted_preview_count > 0);
+    const painted = menu.painted_previews[0];
+    try t.expectEqual(menu.drill_picks[painted.pick].id, painted.card.id);
+    const captured = preview_geometry.Rect{ .x = painted.card.x, .y = painted.card.y, .width = painted.card.width, .height = painted.card.height };
+    const image_rect = widgetRect(findNamed(first, "preview_image").?, 0).?;
+    const caption_rect = widgetRect(findNamed(first, "preview_caption").?, 0).?;
+    const controls_rect = widgetRect(findNamed(first, "preview_controls").?, 0).?;
+    try t.expect(preview_geometry.contains(image_rect, captured));
+    try t.expect(preview_geometry.intersection(caption_rect, captured) == null);
+    try t.expect(preview_geometry.intersection(controls_rect, captured) == null);
+    const row_box = widgetRect(first, 0).?;
+    try t.expect(previewSlot(first, .{ .x = row_box.x, .y = row_box.y + 1, .width = row_box.width, .height = row_box.height }) == null);
+    var requests: [preview_geometry.max_cards]native.struct_desktop_preview_card = undefined;
+    // The UI-only fixture must not manufacture a private scene lease.
+    try t.expectEqual(@as(usize, 0), menu.previewCards(menu.box, &requests));
     const x = first.computed_x + first.computed_width / 2;
     const y = first.computed_y + 2;
     menu.pointer = .{ x, y };

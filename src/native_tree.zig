@@ -137,7 +137,7 @@ pub export fn scene_view_at(server: *Server, x: Fixed, y: Fixed, sx: *Fixed, sy:
     var link: *c.struct_wl_list = server.stack.prev;
     while (link != &server.stack) : (link = link.prev) {
         const view: *View = @fieldParentPtr("link", link);
-        if (view.outputs == 0 or view == @as(?*View, server.osd_view) or view == @as(?*View, server.tooltip_view) or @import("native_snap_preview.zig").owns(server, view) or (pair.active(server) and band.isFeather(view))) continue;
+        if (view.preview_layer or view.outputs == 0 or view == @as(?*View, server.osd_view) or view == @as(?*View, server.tooltip_view) or @import("native_snap_preview.zig").owns(server, view) or (pair.active(server) and band.isFeather(view))) continue;
         if (!@import("native_frame_clip.zig").supported(view.item.clip)) continue;
         const surface: *Surface = view.surface orelse {
             // A compositor-owned leaf blocks everything beneath it.

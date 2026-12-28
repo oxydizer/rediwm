@@ -810,6 +810,7 @@ pub fn main(init: std.process.Init) u8 {
         .menu_scrim = Host.menuScrim,
         .menu_paint = Host.menuPaint,
         .menu_paint_physical = Host.menuPaintPhysical,
+        .menu_preview_cards = panel_callbacks.menuPreviewCards,
         .osd_step = Host.osdStep,
         .osd_paint = Host.osdPaint,
         .tooltip_step = Host.tooltipStep,

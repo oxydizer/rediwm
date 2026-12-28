@@ -57,10 +57,12 @@ fn layoutView(server: *Server, view: *View) bool {
 }
 
 pub fn composite(view: *View, target: ?*Image, source: Box, destination: Box, shape: frame_clip.Shape) bool {
+    if (view.preview_layer and (view.preview_source == null or view.buffer.*.image == null or view.buffer.*.image != view.preview_source.*.visual.buffer.*.image)) return true;
     if (@hasDecl(c, "gpu_materialize")) {
         if (!c.gpu_materialize(view.buffer.*.image)) return false;
     }
-    const image = c.color_software(view) orelse return false;
+    const preview = view.preview_source;
+    const image = c.color_software(if (preview != null) &preview.*.visual else view) orelse return false;
     const matrix = if (view.surface != null) &view.surface.*.source_matrix else null;
     var mask = view.mask;
     const generated = !frame_clip.filled(shape, destination);
@@ -68,6 +70,14 @@ pub fn composite(view: *View, target: ?*Image, source: Box, destination: Box, sh
     defer if (generated) {
         _ = c.pixman_image_unref(mask);
     };
+    if (preview != null) {
+        // The ordinary window and preview share a Pixman image. Use the
+        // preview's own crop transform for this draw and always restore the
+        // source's matrix, including failure paths and equal-size draws.
+        if (c.pixman_image_set_transform(image, &view.preview_matrix) == 0) return false;
+        defer _ = c.pixman_image_set_transform(image, &preview.*.source_matrix);
+        return c.output_blit(image, mask, target, &view.preview_matrix, source, destination);
+    }
     if (view.physical_raster)
         return @import("native_shell_raster.zig").blit(image, mask, target, source, destination, view.item.width, view.item.height);
     return c.output_blit(image, mask, target, matrix, source, destination);
@@ -114,6 +124,7 @@ pub export fn software_frame(server: *Server) void {
 pub export fn render_layout_scene(server: *Server) bool {
     var surfaces = wl.Surfaces.init(&server.surfaces);
     while (surfaces.next()) |surface| {
+        surface.preview_visible_outputs = 0;
         if (surface.root != null) continue;
         surface.visual.visible_outputs = 0;
         c.output_membership(&surface.visual, 0);

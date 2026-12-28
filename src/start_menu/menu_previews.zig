@@ -176,21 +176,17 @@ fn noInput(_: *sn.Buffer, _: *f64, _: *f64) callconv(.c) bool {
     return false;
 }
 
+const preview_geometry = @import("../switcher/preview_geometry.zig");
+
 fn boxOf(widget: *const Widget, inset: i32) wlr.Box {
-    const x: i32 = @intFromFloat(@ceil(widget.computed_x));
-    const y: i32 = @intFromFloat(@ceil(widget.computed_y));
-    const r: i32 = @intFromFloat(@floor(widget.computed_x + widget.computed_width));
-    const b: i32 = @intFromFloat(@floor(widget.computed_y + widget.computed_height));
-    return .{ .x = x + inset, .y = y + inset, .width = r - x - inset * 2, .height = b - y - inset * 2 };
+    const rect = preview_geometry.inwardRect(widget.computed_x, widget.computed_y, widget.computed_width, widget.computed_height, inset) orelse return .{ .x = 0, .y = 0, .width = 0, .height = 0 };
+    return .{ .x = rect.x, .y = rect.y, .width = rect.width, .height = rect.height };
 }
 
 fn intersection(a: wlr.Box, b: wlr.Box) ?wlr.Box {
-    const x = @max(a.x, b.x);
-    const y = @max(a.y, b.y);
-    const r = @min(a.x + a.width, b.x + b.width);
-    const bottom = @min(a.y + a.height, b.y + b.height);
-    if (r <= x or bottom <= y) return null;
-    return .{ .x = x, .y = y, .width = r - x, .height = bottom - y };
+    const rect = preview_geometry.intersection(.{ .x = a.x, .y = a.y, .width = a.width, .height = a.height },
+        .{ .x = b.x, .y = b.y, .width = b.width, .height = b.height }) orelse return null;
+    return .{ .x = rect.x, .y = rect.y, .width = rect.width, .height = rect.height };
 }
 
 fn aspectFit(w: i32, h: i32, max_w: i32, max_h: i32) wlr.Box {
