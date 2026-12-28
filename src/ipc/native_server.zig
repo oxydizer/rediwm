@@ -57,7 +57,7 @@ pub const Port = struct {
     /// Null: `reply` follows.
     action: *const fn (*anyopaque, Caller, settings.Action) anyerror!?void,
     spawn: *const fn (*anyopaque, []const []const u8) anyerror!void,
-    open_menu: *const fn (*anyopaque, bool) anyerror!void,
+    open_menu: *const fn (*anyopaque, ?u64, bool) anyerror!void,
     /// The connection ended, and with it whatever it was previewing.
     gone: *const fn (*anyopaque, u64) void,
 };
@@ -603,8 +603,7 @@ pub const Client = struct {
                     self.server.changed();
                 },
                 .spawn => |command| try port.spawn(port.context, command.argv),
-                .open_launcher => try port.open_menu(port.context, true),
-                .open_start_menu => try port.open_menu(port.context, false),
+                .open_launcher, .open_start_menu => try port.open_menu(port.context, if (self.sandbox == null) self.id else null, action == .open_launcher),
                 else => return error.Unsupported,
             },
             else => return error.Unsupported,
@@ -649,7 +648,7 @@ test "native settings IPC answers later, refuses while locked and tells subscrib
             return null;
         }
         fn spawn(_: *anyopaque, _: []const []const u8) anyerror!void {}
-        fn openMenu(context: *anyopaque, launcher: bool) anyerror!void {
+        fn openMenu(context: *anyopaque, _: ?u64, launcher: bool) anyerror!void {
             const self = from(context);
             self.menu = launcher;
             self.opens += 1;

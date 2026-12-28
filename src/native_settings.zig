@@ -171,9 +171,17 @@ fn spawn(context: *anyopaque, argv: []const []const u8) !void {
     if (!app.worker.launchShortcut(.argv, joined, 0)) return error.Unavailable;
 }
 
-fn openMenu(context: *anyopaque, launcher: bool) !void {
+fn openMenu(context: *anyopaque, caller: ?u64, launcher: bool) !void {
     const self = from(context);
     if (locked(context)) return error.SessionLocked;
+    if (kms and @import("native_options").test_input) {
+        const scene: *@import("native_scene").struct_server = @ptrCast(@alignCast(self.server));
+        if (scene.cancel_test_buttons != null or scene.cancel_test_scroll != null) return error.Busy;
+        if (scene.cancel_test_keys != null) {
+            const menu = self.bar.activeMenu();
+            if (launcher or (menu != .none and menu != .start) or !@import("native_ipc.zig").ownedStartKey(self, caller)) return error.Busy;
+        }
+    }
     if (!native.desktop_open_start_menu(self.server, launcher)) return error.Unavailable;
 }
 

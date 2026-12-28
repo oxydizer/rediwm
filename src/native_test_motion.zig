@@ -150,7 +150,7 @@ pub fn dispatch(context: *anyopaque, caller: u64, allocator: std.mem.Allocator, 
         return .{ .ok = .handled };
     }
     if (action == .open_power_menu or action == .close_panel) {
-        try @import("native_ipc.zig").shellPanel(context, action);
+        try @import("native_ipc.zig").shellPanel(context, caller, action);
         return .{ .ok = .handled };
     }
     if (action == .close_window) {

@@ -86,6 +86,35 @@ def run():
 
                 check_menu("open_start_menu")
                 check_menu("open_launcher")
+                # The empty shell's own synthetic plain key may cross a
+                # Start close/reopen. A second caller must never borrow it,
+                # nor open the Launcher while this key remains held.
+                ipc.open_start_menu()
+                wait_for(lambda: opened("start_menu"), "owned Start")
+                ipc.key(30, True)
+                try:
+                    with IPCClient(tmp) as foreign:
+                        for operation in (foreign.open_start_menu, lambda: foreign.close_panel("start_menu")):
+                            try:
+                                operation()
+                            except IPCError as error:
+                                assert str(error) == "Busy", error
+                            else:
+                                raise AssertionError("foreign caller took Start key lease")
+                    try:
+                        ipc.action("open_launcher")
+                    except IPCError as error:
+                        assert str(error) == "Busy", error
+                    else:
+                        raise AssertionError("held Start key admitted Launcher")
+                    ipc.close_panel("start_menu")
+                    wait_for(lambda: closed("start_menu"), "owner closed Start")
+                    ipc.open_start_menu()
+                    wait_for(lambda: opened("start_menu"), "owner reopened Start")
+                finally:
+                    ipc.key(30, False)
+                ipc.close_panel("start_menu")
+                wait_for(lambda: closed("start_menu"), "owner retired Start")
                 clock = next(item for item in bar["right_items"] if item["name"] == "clock")["box"]
                 ipc.move_cursor(clock["x"] + clock["width"] // 2 - primary["x"],
                                  clock["y"] + clock["height"] // 2 - primary["y"], output=primary["name"])

@@ -533,16 +533,38 @@ pub fn settingsPanel(context: *anyopaque, action: p.Action) !void {
         else => return error.Unsupported,
     }
 }
+/// Only a verified private fixture caller can retain a single shell-owned
+/// unmodified key over a Start close/reopen. No client or physical chord,
+/// pointer/scroll lease, or unrelated menu may cross that lifetime boundary.
+pub fn ownedStartKey(host: *Host, caller: ?u64) bool {
+    if (!@import("native_options").kms or !@import("native_options").test_input) return false;
+    if (!@import("native_test_motion.zig").isolatedFixture(host)) return false;
+    _ = epoch(host) catch return false;
+    const owner = caller orelse return false;
+    const scene: *c.struct_server = @ptrCast(@alignCast(host.server));
+    const seat = @import("native_seat.zig").shellMenuSeat(scene) orelse return false;
+    if (scene.cancel_test_keys == null or scene.cancel_test_buttons != null or scene.cancel_test_scroll != null or
+        seat.focus != null or seat.selected != null or seat.depressed != 0 or seat.latched != 0) return false;
+    const input: *c.struct_direct_input = @ptrCast(scene.direct_input_owner orelse return false);
+    var keys: [1]u32 = undefined;
+    var button: u32 = 0;
+    return c.direct_input_test_held(input, owner, &keys, keys.len, &button) == 1 and button == 0;
+}
+
 /// Private shell menu actions use the ordinary seat ownership guard and
 /// actual model/keyboard path. Opening the power menu never selects an action.
-pub fn shellPanel(context: *anyopaque, action: p.Action) !void {
+pub fn shellPanel(context: *anyopaque, caller: u64, action: p.Action) !void {
     if (!@import("native_options").kms or !@import("native_options").test_input) return error.Unsupported;
     const host = Host.from(context);
     if (!@import("native_test_motion.zig").isolatedFixture(host)) return error.PermissionDenied;
     _ = try epoch(host);
     const scene: *c.struct_server = @ptrCast(@alignCast(host.server));
     const seat = @import("native_seat.zig").shellMenuSeat(scene) orelse return error.Busy;
-    if (scene.cancel_test_keys != null or scene.cancel_test_buttons != null) return error.Busy;
+    if (scene.cancel_test_buttons != null or scene.cancel_test_scroll != null) return error.Busy;
+    if (scene.cancel_test_keys != null) {
+        const closing_start = action == .close_panel and std.mem.eql(u8, action.close_panel.panel, "start_menu") and host.bar.activeMenu() == .start;
+        if (!closing_start or !ownedStartKey(host, caller)) return error.Busy;
+    }
     const app = if (host.app) |*value| value else return error.Unavailable;
     switch (action) {
         .open_power_menu => {
