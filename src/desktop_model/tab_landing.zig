@@ -58,3 +58,27 @@ pub fn across(comptime Tabs: type, shown: []const Tabs.Segment, member_slots: []
     }
     return .{ .index = result.index, .action = .{ .join = index } };
 }
+
+test "shared edges prefer the first segment and removal shifts later slots" {
+    const expect = @import("std").testing.expect;
+    const Tabs = struct {
+        pub const max_members = 3;
+        pub const Segment = struct { start: usize, len: usize, owner: u32 };
+        pub fn snapToBoundary(to: usize, _: []const Segment, _: u32) usize {
+            return to;
+        }
+        pub fn snapToEdge(to: usize, _: []const Segment, _: usize) usize {
+            return to;
+        }
+    };
+    const shown = [_]Tabs.Segment{
+        .{ .start = 0, .len = 1, .owner = 1 },
+        .{ .start = 1, .len = 2, .owner = 1 },
+    };
+    const hit = boundary(Tabs, &shown, 1, 1).hit.?;
+    try expect(hit.segment == 0 and hit.index == 1);
+    const slots = [_]usize{ 0, 2 };
+    const moved = across(Tabs, &shown, &slots, 3, 0, 0, .{ .window = 0 }, 3).?;
+    try expect(moved.index == 0 and moved.action.window == 1);
+    try expect(across(Tabs, &shown, &slots, 3, 1, 2, .{ .tab = 2 }, 3) == null);
+}

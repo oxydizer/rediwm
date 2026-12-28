@@ -624,12 +624,12 @@ pub fn processClientButton(
                 return;
             }
             if (button == btn_left and chrome_hit == .resize and
-                @import("../tiling_grab.zig").beginSeam(input, res.toplevel, chrome_hit.resize.toWlr(), button)) return;
+                @import("../tiling_grab.zig").beginSeam(input, res.toplevel, wlr.Edges.fromModel(chrome_hit.resize), button)) return;
             if (!res.toplevel.rail.parked) input.server.world.focus(res.toplevel);
             if (button == btn_left and @import("../toplevel/rail.zig").press(res.toplevel, res.sx, res.sy)) return;
             if (button == btn_left) {
                 if (chrome_hit == .resize) {
-                    input.startResize(res.toplevel, chrome_hit.resize.toWlr(), device, button);
+                    input.startResize(res.toplevel, wlr.Edges.fromModel(chrome_hit.resize), device, button);
                     return;
                 }
                 if (chrome_hit == .title and input.titleDoubleClick(res.toplevel, time_msec)) {
@@ -700,7 +700,7 @@ pub fn processClientButton(
         if (button == btn_left) top.beginMove() else {
             const local = top.frameLocal(input.cursor.x, input.cursor.y);
             const edges = resize.selectEdgesFromQuadrant(local.x, local.y, 0, 0, top.chrome_width, top.chrome_height);
-            input.startResize(top, edges.toWlr(), device, button);
+            input.startResize(top, wlr.Edges.fromModel(edges), device, button);
         }
         return;
     }
@@ -739,7 +739,7 @@ pub fn processClientButton(
                             res.toplevel.chrome_width,
                             res.toplevel.chrome_height,
                         );
-                        input.startResize(res.toplevel, edges.toWlr(), device, button);
+                        input.startResize(res.toplevel, wlr.Edges.fromModel(edges), device, button);
                     }
                 }
             }

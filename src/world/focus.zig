@@ -139,7 +139,7 @@ pub fn modalHolder(world: *World, owner: *Toplevel) *Toplevel {
     return focus_order.holder(Stack{ .world = world }, owner);
 }
 
-const focus_order = @import("../desktop_model/focus_order.zig");
+const focus_order = @import("desktop_model").focus_order;
 const Stack = struct {
     world: *World,
 

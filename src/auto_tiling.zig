@@ -21,7 +21,7 @@ pub const State = struct {
     cover: layout.Cover,
 };
 
-pub const Floating = @import("desktop_model/floating.zig");
+pub const Floating = @import("desktop_model").floating;
 
 pub fn isFloating(top: *const Top) bool {
     const facts: Floating = .{

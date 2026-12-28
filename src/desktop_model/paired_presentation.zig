@@ -2,7 +2,7 @@
 //! acquired buffer is still a different size. All units are logical; these
 //! calculations neither acknowledge a configure nor own a scene or input.
 const std = @import("std");
-pub const Rect = struct { x: i32, y: i32, width: i32, height: i32 };
+pub const Rect = @import("geometry.zig").Rect;
 
 pub const Edge = enum {
     left,
@@ -93,6 +93,38 @@ pub fn fill(directions: Directions, desired: Size, committed: Size) Fill {
     };
 }
 
+pub const Retained = struct {
+    /// In the old committed client geometry (not a texture pixel rect).
+    source: Rect,
+    /// In the desired client geometry. Both extents are identical.
+    destination: Rect,
+
+    /// Inverse translation for a visible retained pixel only. This is
+    /// geometry, not input eligibility, region checks or serial authority.
+    pub fn mapPoint(self: Retained, x: f64, y: f64) ?struct { x: f64, y: f64 } {
+        if (!self.destination.containsPoint(x, y)) return null;
+        return .{
+            .x = x - @as(f64, @floatFromInt(self.destination.x)) + @as(f64, @floatFromInt(self.source.x)),
+            .y = y - @as(f64, @floatFromInt(self.destination.y)) + @as(f64, @floatFromInt(self.source.y)),
+        };
+    }
+};
+
+/// Intersect the translated old client rect with the desired client area.
+/// The old pixels are not stretched. A host must still intersect its actual
+/// surface/subsurface input regions and obey buffer acquisition and clipping.
+pub fn retained(directions: Directions, desired: Size, committed: Size) ?Retained {
+    if (desired.width <= 0 or desired.height <= 0 or committed.width <= 0 or committed.height <= 0) return null;
+    const offset = contentOffset(directions, desired, committed);
+    const target: Rect = .{ .x = 0, .y = 0, .width = desired.width, .height = desired.height };
+    const translated: Rect = .{ .x = offset.x, .y = offset.y, .width = committed.width, .height = committed.height };
+    const visible = target.intersection(translated) orelse return null;
+    return .{
+        .source = .{ .x = visible.x - offset.x, .y = visible.y - offset.y, .width = visible.width, .height = visible.height },
+        .destination = visible,
+    };
+}
+
 test "the missing strip follows the committed content on either side" {
     try std.testing.expectEqual(Bands{ .gap_x = 100, .gap_width = 20, .feather_x = 94, .feather_width = 6 }, bands(false, 120, 100).?);
     try std.testing.expectEqual(Bands{ .gap_x = 0, .gap_width = 20, .feather_x = 20, .feather_width = 6 }, bands(true, 120, 100).?);
@@ -174,4 +206,92 @@ test "Classic old and shared strips/offsets are identical at all four densities"
             };
         }
     };
+}
+
+test "one desired divider keeps both outer anchors with either paused side" {
+    const left_rim = 2;
+    const right_rim = 6;
+    const left_x = -137;
+    const y = 23;
+    const old_left_width = 388;
+    const old_right_width = 388;
+    const gap = 8;
+    const old_right_x = left_x + old_left_width + gap;
+    const old_right_end = old_right_x + old_right_width;
+    const height = 560;
+    const scales = [_]f64{ 1, 1.25, 1.5, 2 };
+    for ([_]i32{ -92, -54, 54, 92 }) |delta| {
+        const left = Rect{ .x = left_x, .y = y, .width = old_left_width + delta, .height = height };
+        const right = Rect{ .x = old_right_x + delta, .y = y, .width = old_right_width - delta, .height = height };
+        try std.testing.expectEqual(@as(i64, gap), right.x - left.right());
+        try std.testing.expectEqual(@as(i64, old_right_end), right.right());
+        // Test the paused growing client and the still-old shrinking one,
+        // then independently replace the shrinking client with its new ACK.
+        for ([_]Rect{ left, right }, [_]i32{ left_rim, right_rim }, [_]i32{ old_left_width, old_right_width }, [_]Edge{ .right, .left }) |outer, rim, old_width, edge| {
+            const desired: Size = .{ .width = outer.width - 2 * rim, .height = height - 2 * rim };
+            const before: Size = .{ .width = old_width - 2 * rim, .height = desired.height };
+            const dir = Directions.fromEdge(edge);
+            const pixels = retained(dir, desired, before).?;
+            const client_origin = Offset{ .x = outer.x + rim, .y = y + rim };
+            const actual: Rect = .{ .x = 0, .y = 0, .width = before.width, .height = before.height };
+            const target: Rect = .{ .x = 0, .y = 0, .width = desired.width, .height = desired.height };
+            try std.testing.expect(actual.containsRect(pixels.source) and target.containsRect(pixels.destination));
+            try std.testing.expectEqual(pixels.source.width, pixels.destination.width);
+            try std.testing.expectEqual(pixels.source.height, pixels.destination.height);
+            if (edge == .right) {
+                try std.testing.expectEqual(@as(i32, 0), pixels.destination.x);
+                try std.testing.expectEqual(@as(i32, 0), pixels.source.x);
+            } else {
+                try std.testing.expectEqual(target.right(), pixels.destination.right());
+                try std.testing.expectEqual(actual.right(), pixels.source.right());
+            }
+            const mapped = pixels.mapPoint(@as(f64, @floatFromInt(pixels.destination.x)) + 0.25, 0.25).?;
+            try std.testing.expectEqual(@as(f64, @floatFromInt(pixels.source.x)) + 0.25, mapped.x);
+            try std.testing.expect(pixels.mapPoint(@floatFromInt(pixels.destination.right()), 0.25) == null);
+            const layer = fill(dir, desired, before).horizontal;
+            if (desired.width > before.width) {
+                const b = layer.?;
+                try std.testing.expect(target.containsRect(b.gap) and pixels.destination.containsRect(b.feather));
+                try std.testing.expect(b.gap.intersection(pixels.destination) == null);
+                try std.testing.expectEqual(@as(i32, 6), b.feather.width);
+                try std.testing.expect(pixels.mapPoint(@as(f64, @floatFromInt(b.gap.x)) + 0.25, 0.25) == null);
+                for (scales) |scale| {
+                    const body = projected(pixels.destination, client_origin, scale);
+                    const missing = projected(b.gap, client_origin, scale);
+                    const client = projected(target, client_origin, scale);
+                    try std.testing.expectEqual(client.width, body.width + missing.width);
+                    try std.testing.expect(if (edge == .left) missing.right() == body.x else body.right() == missing.x);
+                }
+            } else try std.testing.expect(layer == null);
+            // Matching acquired size replaces only this client's strips.
+            const settled = retained(dir, desired, desired).?;
+            try std.testing.expectEqual(target, settled.source);
+            try std.testing.expectEqual(target, settled.destination);
+            try std.testing.expect(fill(dir, desired, desired).horizontal == null);
+        }
+        for (scales) |scale| {
+            const physical_left = projected(left, .{}, scale);
+            const physical_right = projected(right, .{}, scale);
+            // Gap measured from common snapped logical endpoints.
+            try std.testing.expectEqual(@as(i64, @intFromFloat(@round(@as(f64, @floatFromInt(right.x)) * scale) - @round(@as(f64, @floatFromInt(left.right())) * scale))), physical_right.x - physical_left.right());
+        }
+    }
+}
+
+test "two-axis corner belongs to vertical strip and inverse map stays within retained content" {
+    const d = Directions{ .width = .left, .height = .top };
+    const desired = Size{ .width = 20, .height = 30 };
+    const committed = Size{ .width = 18, .height = 24 };
+    const b = fill(d, desired, committed);
+    try std.testing.expectEqual(Rect{ .x = 0, .y = 6, .width = 2, .height = 24 }, b.horizontal.?.gap);
+    try std.testing.expectEqual(Rect{ .x = 0, .y = 0, .width = 20, .height = 6 }, b.vertical.?.gap);
+    try std.testing.expect(b.horizontal.?.gap.intersection(b.vertical.?.gap) == null);
+    const visible = retained(d, desired, committed).?;
+    try std.testing.expectEqual(Rect{ .x = 2, .y = 6, .width = 18, .height = 24 }, visible.destination);
+    try std.testing.expectEqual(Rect{ .x = 0, .y = 0, .width = 18, .height = 24 }, visible.source);
+    try std.testing.expect(visible.mapPoint(1.75, 6) == null and visible.mapPoint(2, 5.75) == null and visible.mapPoint(20, 10) == null);
+    const point = visible.mapPoint(2.25, 6.5).?;
+    try std.testing.expectEqual(@as(f64, 0.25), point.x);
+    try std.testing.expectEqual(@as(f64, 0.5), point.y);
+    try std.testing.expect(retained(d, .{ .width = 0, .height = 30 }, committed) == null);
 }

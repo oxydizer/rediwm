@@ -1,6 +1,6 @@
 //! Toplevel layout: maximize, fullscreen, tiling and snapping.
 
-const placement = @import("../desktop_model/frame_placement.zig");
+const placement = @import("desktop_model").frame_placement;
 const std = @import("std");
 const Toplevel = @import("../Toplevel.zig");
 const wlr = @import("wlroots");

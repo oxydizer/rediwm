@@ -3,6 +3,7 @@
 //! only so Zig's method-call sugar works on them (an alias to the
 //! translate-c type directly can't carry extra pub fns); the comptime
 //! asserts below keep that redeclaration honest against the real header.
+const model = @import("desktop_model").geometry;
 const c = @import("c.zig").c;
 const assertFieldOffset = @import("signal.zig").assertFieldOffset;
 const assertSameLayout = @import("signal.zig").assertSameLayout;
@@ -12,6 +13,14 @@ pub const Box = extern struct {
     y: c_int,
     width: c_int,
     height: c_int,
+
+    pub fn toModel(self: Box) model.Rect {
+        return .{ .x = self.x, .y = self.y, .width = self.width, .height = self.height };
+    }
+
+    pub fn fromModel(self: model.Rect) Box {
+        return .{ .x = self.x, .y = self.y, .width = self.width, .height = self.height };
+    }
 
     pub fn closestPoint(box: *const Box, x: f64, y: f64, dest_x: *f64, dest_y: *f64) void {
         c.wlr_box_closest_point(@ptrCast(box), x, y, dest_x, dest_y);
@@ -55,6 +64,14 @@ pub const FBox = extern struct {
     y: f64,
     width: f64,
     height: f64,
+
+    pub fn toModel(self: FBox) model.FRect {
+        return .{ .x = self.x, .y = self.y, .width = self.width, .height = self.height };
+    }
+
+    pub fn fromModel(self: model.FRect) FBox {
+        return .{ .x = self.x, .y = self.y, .width = self.width, .height = self.height };
+    }
 
     pub fn empty(box: ?*const FBox) bool {
         return c.wlr_fbox_empty(@ptrCast(box));

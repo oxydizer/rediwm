@@ -6,7 +6,7 @@ const Server = @import("Server.zig");
 const Top = @import("Toplevel.zig");
 
 pub fn visible(top: *Top) bool {
-    return @import("desktop_model/workspace_visibility.zig").withOwners(top, @import("workspaces.zig").visible);
+    return @import("desktop_model").workspace_visibility.withOwners(top, @import("workspaces.zig").visible);
 }
 
 /// Reapplies every window's visibility after an owner was minimized, restored

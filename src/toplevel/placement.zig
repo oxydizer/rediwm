@@ -167,7 +167,7 @@ pub fn pickInitialPlacement(
     const zones = @import("../hybrid_zones.zig");
     const id = if (parent) |owner| owner.workspace_id else zones.active(&server.world.workspaces, output.workspace_id);
     const usable = if (zones.view(output, id)) |view_zone| view_zone.logical else output.usableBox();
-    const policy = @import("../desktop_model/initial_placement.zig");
+    const policy = @import("desktop_model").initial_placement;
     const size: policy.Size = .{ .width = w, .height = h };
     const origin: policy.Point = if (policy.explicit(usable, size, open_rules.center orelse false, open_rules.x, open_rules.y)) |at| blk: {
         const point = server.world.toWorld(@floatFromInt(at.x), @floatFromInt(at.y));

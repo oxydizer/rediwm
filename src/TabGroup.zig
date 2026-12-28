@@ -9,7 +9,7 @@
 //! ids pack the member's slot (`toplevel/tabs.zig`, `tabOwner`). The group
 //! is one window to the user: its place, layout, float choice and Always on
 //! Top go with the front (`handOver`).
-const group_policy = @import("desktop_model/tab_group.zig");
+const group_policy = @import("desktop_model").tab_group;
 const std = @import("std");
 const wl = @import("wayland").server.wl;
 const Output = @import("Output.zig");

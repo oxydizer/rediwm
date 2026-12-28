@@ -94,7 +94,7 @@ pub fn tiles(self: *const Self, id: u8) bool {
     return self.layoutOf(id) != .floating;
 }
 
-const workspace_visibility = @import("desktop_model/workspace_visibility.zig");
+const workspace_visibility = @import("desktop_model").workspace_visibility;
 const Visibility = struct {
     pub const hidden = @import("TabGroup.zig").hidden;
     pub const owner = zones.owner;
@@ -388,7 +388,7 @@ fn announceMode(server: *Server) void {
     server.settingsChanged();
 }
 
-const selection_policy = @import("desktop_model/workspace_selection.zig");
+const selection_policy = @import("desktop_model").workspace_selection;
 
 fn initializeSlot(slot: *Workspace, output: *Output) void {
     slot.* = .{ .exists = true, .output = output, .box = output.usableBox() };
@@ -525,12 +525,12 @@ pub fn finishTransitions(server: *Server) void {
 pub fn cycle(self: *Self, server: *Server, forward: bool) void {
     const output = server.getDefaultOutput() orelse return;
     if (!self.active or output.workspace_id == 0) return;
-    const cycle_policy = @import("desktop_model/workspace_cycle.zig");
+    const cycle_policy = @import("desktop_model").workspace_cycle;
     const id = cycle_policy.next(self.slots[0..count], output.workspace_id, forward) orelse return;
     self.switchTo(server, id);
 }
 
-const transfer_policy = @import("desktop_model/workspace_transfer.zig");
+const transfer_policy = @import("desktop_model").workspace_transfer;
 
 const TransferView = transfer_policy.View;
 

@@ -1,48 +1,7 @@
 const std = @import("std");
-const wlr = @import("wlroots");
+pub const Edges = @import("desktop_model").geometry.Edges;
 
-pub const Edges = struct {
-    top: bool = false,
-    bottom: bool = false,
-    left: bool = false,
-    right: bool = false,
-
-    pub fn isNone(self: Edges) bool {
-        return !self.top and !self.bottom and !self.left and !self.right;
-    }
-
-    pub fn fromWlr(wlr_edges: wlr.Edges) Edges {
-        return .{
-            .top = wlr_edges.top,
-            .bottom = wlr_edges.bottom,
-            .left = wlr_edges.left,
-            .right = wlr_edges.right,
-        };
-    }
-
-    pub fn toWlr(self: Edges) wlr.Edges {
-        return .{
-            .top = self.top,
-            .bottom = self.bottom,
-            .left = self.left,
-            .right = self.right,
-        };
-    }
-
-    pub fn cursorName(self: Edges) [*:0]const u8 {
-        if (self.top and self.left) return "nw-resize";
-        if (self.top and self.right) return "ne-resize";
-        if (self.bottom and self.left) return "sw-resize";
-        if (self.bottom and self.right) return "se-resize";
-        if (self.top) return "n-resize";
-        if (self.bottom) return "s-resize";
-        if (self.left) return "w-resize";
-        if (self.right) return "e-resize";
-        return "default";
-    }
-};
-
-const geometry = @import("desktop_model/resize.zig").Geometry(Edges);
+const geometry = @import("desktop_model").resize.Geometry(Edges);
 pub const ResizeSnapshot = geometry.ResizeSnapshot;
 pub const createSnapshot = geometry.createSnapshot;
 pub const SizeConstraints = geometry.SizeConstraints;

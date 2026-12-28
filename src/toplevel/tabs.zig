@@ -9,8 +9,8 @@ const chrome = @import("../chrome.zig");
 const chrome_tabs = @import("../chrome_tabs.zig");
 const max_tabs = @import("ui").tab_strip.max_tabs;
 const title_tabs = @import("ui").widgets.title_tabs;
-const landing_policy = @import("../desktop_model/tab_landing.zig");
-const group_policy = @import("../desktop_model/tab_group.zig");
+const landing_policy = @import("desktop_model").tab_landing;
+const group_policy = @import("desktop_model").tab_group;
 const TabGroup = @import("../TabGroup.zig");
 const TitlebarTabs = @import("../TitlebarTabs.zig");
 

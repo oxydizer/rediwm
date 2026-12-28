@@ -5,7 +5,7 @@
 //! Order is reconciled when something changes, never per frame. Focus and
 //! MRU order are separate and untouched. Plan and evidence:
 //! docs/plans/always-on-top.md.
-const stacking = @import("desktop_model/stacking.zig");
+const stacking = @import("desktop_model").stacking;
 const Toplevel = @import("Toplevel.zig");
 const Server = @import("Server.zig");
 const sn = @import("node.zig");

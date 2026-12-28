@@ -12,7 +12,7 @@ const scroll = @import("../scroll_layout.zig");
 const Seam = @import("../scroll_resize_seam.zig").Seam;
 const auto = @import("../auto_layout.zig");
 
-const paired = @import("../desktop_model/paired_presentation.zig");
+const paired = @import("desktop_model").paired_presentation;
 const Edge = paired.Edge;
 pub const Directions = paired.Directions;
 
