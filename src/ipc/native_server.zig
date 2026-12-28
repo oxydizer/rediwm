@@ -391,10 +391,10 @@ pub const Client = struct {
     fn capabilities(self: *Client, arena: std.mem.Allocator) !protocol.Response {
         const port = &self.server.port;
         var names: std.ArrayList([]const u8) = .empty;
-        try names.appendSlice(arena, &.{ "version", "capabilities", "windows", "focused_window", "outputs", "workspaces", "get_state", "get_shell_state", "get_window_debug", "get_settings_state", "settings_action", "spawn" });
+        try names.appendSlice(arena, &.{ "version", "capabilities", "describe_ipc", "get_runtime_info", "get_camera", "get_keyboard_layouts", "get_input_sources", "windows", "focused_window", "outputs", "workspaces", "get_state", "get_shell_state", "get_window_debug", "get_settings_state", "settings_action", "spawn" });
         if (port.desktop_events) try names.append(arena, "event_stream");
         if (port.window_action != null) {
-            try names.appendSlice(arena, &.{ "focus_window", "close_window", "maximize_window", "minimize_window", "restore_window", "fullscreen_window", "switch_workspace", "move_to_workspace", "move_window_to", "set_desktop_mode", "set_workspace_layout", "set_window_gap", "tiling_action" });
+            try names.appendSlice(arena, &.{ "focus_window", "close_window", "maximize_window", "minimize_window", "restore_window", "fullscreen_window", "switch_workspace", "move_to_workspace", "move_window_to", "set_desktop_mode", "set_workspace_layout", "set_window_gap", "tiling_action", "set_window_size", "set_always_on_top", "switch_layout", "switch_input_source", "set_output_config" });
         }
         if (self.sandbox == null) {
             if (port.test_motion != null) {
@@ -474,7 +474,36 @@ pub const Client = struct {
                 if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) return error.PermissionDenied;
                 return try self.capabilities(arena);
             },
-            .version, .windows, .focused_window, .outputs, .workspaces, .get_state, .get_shell_state, .get_window_debug => {
+            .describe_ipc => {
+                if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) return error.PermissionDenied;
+                const capabilities_response = try self.capabilities(arena);
+                const names = capabilities_response.ok.capabilities;
+                const info = try port.query(port.context, arena, .get_runtime_info);
+                if (info != .ok or info.ok != .runtime_info) return error.Unavailable;
+                const runtime = info.ok.runtime_info;
+                var commands: std.ArrayList(protocol.CommandDesc) = .empty;
+                for (&protocol.commands.descriptions) |desc| {
+                    for (names) |name| if (std.mem.eql(u8, name, desc.name)) {
+                        try commands.append(arena, desc);
+                        break;
+                    };
+                }
+                var reasons: std.ArrayList([]const u8) = .empty;
+                try reasons.append(arena, "Clint: partial Classic IPC parity; unsupported commands and options are refused");
+                try reasons.append(arena, "window event stream: window lifecycle/focus/geometry only");
+                try reasons.append(arena, "desktop modes: temporary Classic/Tiling only; Canvas/Scrolling not supported");
+                try reasons.append(arena, "geometry: settled floating XDG windows only");
+                if (port.test_motion == null) try reasons.append(arena, "synthetic input unavailable outside private qualification");
+                return .{ .ok = .{ .describe_ipc = .{
+                    .backend = runtime.backend,
+                    .renderer = runtime.renderer,
+                    .renderer_setting = runtime.renderer_setting,
+                    .renderer_fallback = runtime.renderer_fallback,
+                    .commands = try commands.toOwnedSlice(arena),
+                    .unavailable_reasons = try reasons.toOwnedSlice(arena),
+                } } };
+            },
+            .version, .windows, .focused_window, .outputs, .workspaces, .get_state, .get_shell_state, .get_window_debug, .get_runtime_info, .get_keyboard_layouts, .get_input_sources => {
                 if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) return error.PermissionDenied;
                 const response = try port.query(port.context, arena, request);
                 self.snapshot = true;
@@ -486,7 +515,7 @@ pub const Client = struct {
             .action => |action| switch (action) {
                 .wait_for => |params| return Wait.begin(self, id, params),
                 .wait_for_frame => |params| return Wait.beginFrame(self, id, params),
-                .focus_window, .close_window, .maximize_window, .minimize_window, .restore_window, .fullscreen_window, .switch_workspace, .move_to_workspace, .move_window_to, .set_desktop_mode, .set_workspace_layout, .set_window_gap, .tiling_action => {
+                .focus_window, .close_window, .maximize_window, .minimize_window, .restore_window, .fullscreen_window, .switch_workspace, .move_to_workspace, .move_window_to, .set_desktop_mode, .set_workspace_layout, .set_window_gap, .tiling_action, .set_window_size, .set_always_on_top, .switch_layout, .switch_input_source, .get_camera => {
                     // Preserve the qualification-only focus adapter and its stricter
                     // simulated-seat admission when a private fixture supplied it.
                     if (action == .focus_window) if (port.test_motion) |move| {
@@ -522,6 +551,13 @@ pub const Client = struct {
                     const key = port.test_key orelse return error.Unsupported;
                     if (self.sandbox != null) return error.PermissionDenied;
                     return try key(port.context, self.id, args);
+                },
+                .set_output_config => |patch| {
+                    if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) return error.PermissionDenied;
+                    if (port.window_action == null) return error.Unsupported;
+                    const done = try port.action(port.context, .{ .client = self.id, .request = id }, .{ .output = patch });
+                    _ = done orelse return null;
+                    self.server.changed();
                 },
                 .settings_action => |change| {
                     const done = port.action(port.context, .{ .client = self.id, .request = id }, change) catch |err| {

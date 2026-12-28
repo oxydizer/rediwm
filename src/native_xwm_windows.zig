@@ -59,6 +59,7 @@ const Window = struct {
         surface.automatic_output = 0;
         surface.automatic_override = false;
         surface.automatic_floating = false;
+        surface.window_rules = 0;
         c.rediwm_node_set_enabled(&surface.tree.*.node, false);
         c.desktop_windows_changed(surface.server);
         @import("native_repaint_origin.zig").emit(surface.server, .xwm_windows_detach);

@@ -16,6 +16,29 @@ pub fn query(context: *anyopaque, a: A, request: p.Request) !p.Response {
     const host = Host.from(context);
     const self = Desktop{ .host = host, .scene = @ptrCast(@alignCast(host.server)) };
     if (self.scene.locker != null) return error.SessionLocked;
+    if (request == .get_runtime_info) return self.runtimeInfo();
+    if (request == .get_keyboard_layouts) {
+        const sources = &host.sources;
+        const names = try a.alloc([]const u8, sources.layout_count);
+        for (names, 0..) |*name, index| name.* = if (index < sources.list.len) sources.list[index].name else sources.layouts[index].layout;
+        return .{ .ok = .{ .keyboard_layouts = .{ .names = names, .current_idx = sources.group } } };
+    }
+    if (request == .get_input_sources) {
+        const sources = &host.sources;
+        const entries = try a.alloc(p.InputSourceData, sources.list.len);
+        for (entries, sources.list) |*entry, source| entry.* = .{
+            .kind = @tagName(source.kind),
+            .id = source.id,
+            .name = source.name,
+            .label = source.label,
+        };
+        return .{ .ok = .{ .input_sources = .{
+            .sources = entries,
+            .active = if (sources.activeIndex()) |index| @intCast(index) else null,
+            .active_layout = sources.group,
+            .fcitx_running = if (sources.client) |client| client.running() else false,
+        } } };
+    }
     if (request == .get_window_debug) return self.windowDebug(a, request.get_window_debug.id);
     if (request == .get_shell_state) {
         if (self.scene.head_count == 0) return .{ .err = "NoOutput" };
@@ -52,16 +75,66 @@ pub fn query(context: *anyopaque, a: A, request: p.Request) !p.Response {
     return @import("ipc/desktop_queries.zig").answer(self, a, request);
 }
 
+fn runtimeInfo(self: Desktop) p.Response {
+    const host = self.host;
+    const scene = self.scene;
+    const built = @import("native_options").renderer_name;
+    const actual = if (scene.graphics == null) "pixman" else if (@import("native_options").vulkan) "vulkan" else "gles2";
+    return .{ .ok = .{ .runtime_info = .{
+        .compositor = "rediwm-clint",
+        .wlroots_version = "none",
+        .backend = if (host.managed_seat) "drm" else if (scene.backend != null and scene.backend.*.single_nested_output) "wayland" else "headless",
+        .renderer = actual,
+        .renderer_setting = if (std.mem.eql(u8, built, "gles")) "gles2" else built,
+        .renderer_fallback = scene.graphics == null and !std.mem.eql(u8, built, "pixman"),
+        .outputs_count = scene.head_count,
+        .audio_available = host.audio.manager != null,
+        .session_id = if (host.ipc) |ipc| &ipc.session_id else "",
+        .xwayland_enabled = scene.xwayland != null,
+        .xwayland_scale = scene.x11_scale,
+        .nested = !host.managed_seat and scene.backend != null and scene.backend.*.single_nested_output,
+    } } };
+}
+
 // Semantic window commands reuse the actual native scene and seat policy.
 // No virtual input, automation flag, or invented acknowledgement is needed.
 pub fn windowAction(context: *anyopaque, a: A, action: p.Action) !p.Response {
     const host = Host.from(context);
     const scene: *c.struct_server = @ptrCast(@alignCast(host.server));
     if (host.session_locked or scene.locker != null) return error.SessionLocked;
+    if (action == .get_camera) return .{ .ok = .{ .camera = .{ .x = 0, .y = 0, .max_x = 0, .max_y = 0 } } };
     const seat = scene.seat orelse return error.Unavailable;
     const windows_api = @import("native_seat_windows.zig");
     if (!windows_api.ipcReady(seat)) return error.Busy;
     if (scene.head_count == 0 or scene.capture_suspended) return error.Unavailable;
+    if (action == .switch_layout or action == .switch_input_source) {
+        const sources = &host.sources;
+        if (action == .switch_layout) {
+            if (sources.layout_count == 0) return error.NoKeyboard;
+            if (!sources.managed or !sources.can_change) return error.Unavailable;
+            const current = sources.group orelse return error.NoKeyboard;
+            const index: u32 = switch (action.switch_layout) {
+                .next => @intCast((current + 1) % sources.layout_count),
+                .prev => @intCast((current + sources.layout_count - 1) % sources.layout_count),
+                .index => |value| value,
+            };
+            if (index >= sources.layout_count) return error.InvalidLayout;
+            const port = sources.port orelse return error.Unavailable;
+            if (index != current and !port.change_group(port.context, index)) return error.Unavailable;
+        } else {
+            const changed = switch (action.switch_input_source) {
+                .next => sources.cycle(true),
+                .prev => sources.cycle(false),
+                .index => |index| blk: {
+                    if (index >= sources.list.len) return error.InvalidInputSource;
+                    if (sources.activeIndex() == index) break :blk true;
+                    break :blk sources.select(index);
+                },
+            };
+            if (!changed) return error.Unavailable;
+        }
+        return .{ .ok = .handled };
+    }
     if (action == .set_desktop_mode) {
         const args = action.set_desktop_mode;
         // The native settings path currently supports only temporary
@@ -111,6 +184,8 @@ pub fn windowAction(context: *anyopaque, a: A, action: p.Action) !p.Response {
         .fullscreen_window => |args| args.id,
         .move_to_workspace => |args| args.id,
         .move_window_to => |args| args.id,
+        .set_window_size => |args| args.id,
+        .set_always_on_top => |args| args.id,
         .tiling_action => |args| args.id orelse if (scene.focused_window != 0) scene.focused_window else return error.NoFocusedWindow,
         else => return error.Unsupported,
     };
@@ -144,6 +219,19 @@ pub fn windowAction(context: *anyopaque, a: A, action: p.Action) !p.Response {
             if (!c.window_toggle_mode(surface, true)) return error.WindowUnavailable;
         },
         .move_window_to => |args| return moveFloating(scene, surface, a, args),
+        .set_always_on_top => |args| @import("native_window_rules.zig").setPinned(surface, args.enabled),
+        .set_window_size => |args| {
+            if (args.width <= 0 or args.height <= 0 or args.width > c.MAX_SIDE or args.height > c.MAX_SIDE) return error.InvalidCoordinates;
+            if (surface.xwayland or surface.maximized or surface.fullscreen or surface.tile != 0 or surface.automatic_box.width != 0) return error.Unsupported;
+            if (!movable(scene, surface)) return error.Busy;
+            const limits = surface.window.limits;
+            if (args.width < limits.min_width or args.height < limits.min_height or
+                (limits.max_width != 0 and args.width > limits.max_width) or (limits.max_height != 0 and args.height > limits.max_height)) return error.InvalidCoordinates;
+            var box = c.window_bounds(surface);
+            box.width = args.width;
+            box.height = args.height;
+            c.window_resize(surface, box, 0, false);
+        },
         .tiling_action => |args| {
             if (!scene.automatic_layout) return error.WorkspaceModeRequired;
             if (!workspace.visible(surface) or surface.minimized) return error.WindowNotVisible;
@@ -260,6 +348,7 @@ fn row(self: Desktop, s: *c.struct_surface) ?p.WindowData {
         .is_maximized = s.maximized,
         .workspace_id = if (self.scene.workspace_enabled) workspace.slot(s) else 1,
         .is_modal = s.modal,
+        .is_always_on_top = @import("native_window_rules.zig").alwaysOnTop(s),
         .parent_id = if (s.owner != null and s.owner.*.map_id != 0) s.owner.*.map_id else null,
         .placement = if (s.fullscreen) "fullscreen" else if (s.maximized) "maximized" else if (s.tile != 0) "manual" else if (s.automatic_box.width != 0) "automatic" else "floating",
         .floating_override = if (s.automatic_override) s.automatic_floating else null,

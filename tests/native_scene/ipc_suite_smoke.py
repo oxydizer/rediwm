@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import sys
 import tempfile
+import tomllib
 import subprocess
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -212,16 +213,16 @@ def check_normal_window_events(tmp, ipc, stream, initial, clients, env):
     def window(wid):
         return next(row for row in ipc.get_windows() if row["id"] == wid)
 
-    def move(params):
+    def settled_action(command, params):
         def attempt():
             try:
-                ipc.action("move_window_to", params)
+                ipc.action(command, params)
                 return True
             except IPCError as error:
                 if str(error) != "Busy":
                     raise
                 return False
-        wait_for(attempt, "floating placement never became ready")
+        wait_for(attempt, f"{command} never became ready")
 
     # Focus ordering and coordinate/output placement must reach native state;
     # a second filtered subscription must not receive the other window's move.
@@ -234,11 +235,21 @@ def check_normal_window_events(tmp, ipc, stream, initial, clients, env):
         filtered.query("event_stream", {"events": ["window_changed", "window_moved"], "window_id": b})
         snap = json.loads(filtered.reader.readline())["StateSnapshot"]
         assert {w["id"] for w in snap["windows"]} == {a, b}
-        move({"id": a, "x": 90, "y": 120})
+        settled_action("set_window_size", {"id": a, "width": 520, "height": 300})
+        wait_for(lambda: (window(a)["width"], window(a)["height"]) == (520, 300), "native size configure did not commit")
+        ipc.action("set_always_on_top", {"id": a, "enabled": True})
+        event(stream, "WindowChanged", lambda v: v["window"]["id"] == a and v["window"].get("is_always_on_top"))
+        ipc.focus_window(b)
+        wait_for(lambda: (ipc.get_focused_window() or {}).get("id") == b, "pin incorrectly stole keyboard focus")
+        assert window(a).get("is_always_on_top")
+        ipc.action("set_always_on_top", {"id": a, "enabled": False})
+        wait_for(lambda: not window(a).get("is_always_on_top"), "unpin did not apply")
+        ipc.focus_window(a)
+        settled_action("move_window_to", {"id": a, "x": 90, "y": 120})
         event(stream, "WindowMoved", lambda v: v["id"] == a and (v["x"], v["y"]) == (90, 120))
         assert (window(a)["x"], window(a)["y"]) == (90, 120)
         target = next(head for head in ipc.get_outputs() if head["name"] == "NATIVE-2")
-        move({"id": b, "output": "NATIVE-2"})
+        settled_action("move_window_to", {"id": b, "output": "NATIVE-2"})
         event(stream, "WindowMoved", lambda v: v["id"] == b)
         moved = event(filtered, "WindowMoved", primary=False, only=b)
         assert moved["id"] == b
@@ -282,7 +293,7 @@ def run_semantic_only():
     with tempfile.TemporaryDirectory(prefix="clint-ipc-normal-") as directory:
         tmp = Path(directory)
         process, log = spawn_compositor(tmp, renderer="pixman", outputs="2",
-                                       config_content="[compositor]\nxwayland = false\n",
+                                       config_content='[compositor]\nxwayland = false\n[input]\nxkb_layout = "us,de"\n',
                                        env_extra={"REDIWM_IPC_AUTOMATION": "0"})
         clients = []
         try:
@@ -290,7 +301,22 @@ def run_semantic_only():
             env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=wayland_display_name(tmp))
             with IPCClient(tmp, timeout=15) as ipc:
                 caps = ipc.get_capabilities()
-                assert {"capabilities", "focus_window", "close_window", "move_to_workspace"} <= set(caps), caps
+                assert {"capabilities", "describe_ipc", "get_runtime_info", "get_keyboard_layouts", "get_input_sources",
+                        "focus_window", "close_window", "move_to_workspace", "set_window_size", "set_always_on_top",
+                        "set_output_config"} <= set(caps), caps
+                desc = ipc.query("describe_ipc")
+                runtime = ipc.query("get_runtime_info")
+                assert desc["renderer"] == runtime["renderer"] == "pixman"
+                assert runtime["wlroots_version"] == "none" and runtime["compositor"] == "rediwm-clint"
+                assert {c["name"] for c in desc["commands"]} == set(caps), desc
+                assert ipc.action("get_camera")["zoom_percent"] == 100
+                layouts = ipc.query("get_keyboard_layouts")
+                sources = ipc.query("get_input_sources")
+                assert len(layouts["names"]) == 2 and [r["id"] for r in sources["sources"][:2]] == ["us", "de"], (layouts, sources)
+                ipc.action("switch_layout", {"layout": 1})
+                wait_for(lambda: ipc.query("get_keyboard_layouts")["current_idx"] == 1, "keyboard group did not switch")
+                ipc.action("switch_input_source", {"source": 0})
+                wait_for(lambda: ipc.query("get_input_sources")["active"] == 0, "input source did not switch")
                 assert not ({"wait_for", "wait_for_frame", "click", "key", "move_cursor", "screenshot"} & set(caps)), caps
                 for command, operation in (("move_cursor", lambda: ipc.move_cursor(1, 2)),
                                            ("wait_for", lambda: ipc.wait_for("window_mapped", app_id="never"))):

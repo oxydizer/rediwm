@@ -297,3 +297,17 @@ Canvas and Scrolling modes remain unsupported.
 The compatibility index records the newly routed commands, but remains a
 static dependency index: neither a recognized request name nor a successful
 acknowledgment proves all Classic integration tests pass.
+
+### Native controls and discovery
+
+Window sizing sends a real XDG configure and reports the subsequently committed
+geometry. Per-window Always on Top uses the native scene stacking policy; a
+runtime pin override survives title/app-ID rule refresh and is cleared at
+unmap. Tab groups and fixed-layout or Xwayland resize are still outside this
+contract. Display configuration reuses the native Settings output transaction,
+including save/readback and rollback on failure. Keyboard-layout and source
+queries enumerate the actual native model, and selection uses the native
+seat's admission policy. The fixed camera query returns the non-pannable,
+100-percent viewport. Runtime and discovery report Clint, the active renderer,
+and the implemented command schemas rather than claiming wlroots or all of
+Classic's commands.
