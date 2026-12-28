@@ -97,7 +97,7 @@ pub export fn surface_local(surface: *Surface, x: Fixed, y: Fixed, grabbed: bool
     return true;
 }
 
-pub export fn surface_at(server: *Server, x: Fixed, y: Fixed, sx: *Fixed, sy: *Fixed) ?*Surface {
+pub fn viewAt(server: *Server, x: Fixed, y: Fixed, sx: *Fixed, sy: *Fixed) ?*View {
     const px = c.wl_fixed_to_double(x);
     const py = c.wl_fixed_to_double(y);
     if (!c.output_contains(server, px, py)) return null;
@@ -107,14 +107,18 @@ pub export fn surface_at(server: *Server, x: Fixed, y: Fixed, sx: *Fixed, sy: *F
         if (view.outputs == 0 or view == @as(?*View, server.osd_view) or view == @as(?*View, server.tooltip_view) or view == @as(?*View, server.snap_preview_view)) continue;
         const surface: *Surface = view.surface orelse {
             // A compositor-owned leaf blocks everything beneath it.
-            if (c.rediwm_snap_contains(view.box, px, py)) return null;
+            if (c.rediwm_snap_contains(view.box, px, py)) return view;
             continue;
         };
         if (server.drag_icon != null and surface.root == server.drag_icon) continue;
         if (surface.root != null and (!workspace.visible(surface.root) or (surface.root.*.ime_role and !surface.root.*.ime_visible))) continue;
-        if (surface_local(surface, x, y, false, sx, sy)) return surface;
+        if (surface_local(surface, x, y, false, sx, sy)) return view;
     }
     return null;
+}
+
+pub export fn surface_at(server: *Server, x: Fixed, y: Fixed, sx: *Fixed, sy: *Fixed) ?*Surface {
+    return if (viewAt(server, x, y, sx, sy)) |view| view.surface else null;
 }
 
 pub export fn map_content(surface: *Surface) void {

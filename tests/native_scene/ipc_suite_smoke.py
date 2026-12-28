@@ -156,7 +156,7 @@ def run(outputs):
                 caps = ipc.get_capabilities()
                 assert len(caps) == len(set(caps)), caps
                 assert {"focus_window", "close_window", "wait_for", "move_cursor", "screenshot"} <= set(caps), caps
-                assert "get_widget_tree" not in caps and "event_stream" in caps, caps
+                assert "get_widget_tree" in caps and "event_stream" in caps, caps
                 check_empty_desktop(ipc)
                 heads = ipc.get_outputs()
                 assert len(heads) == outputs, heads

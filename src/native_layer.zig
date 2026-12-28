@@ -140,6 +140,7 @@ export fn layer_forget(s: *Surface) void {
     const layer: *Layer = s.layer;
     c.wl_resource_set_user_data(layer.role, null);
     s.server.*.layer_count -= 1;
+    if (layer.namespace_name != null) alloc.free(std.mem.span(@as([*:0]u8, @ptrCast(layer.namespace_name))));
     alloc.destroy(layer);
     s.layer = null;
     layer_arrange(s.server, false);
@@ -213,15 +214,22 @@ fn popup(_: Client, r: R, resource: R) callconv(.c) void {
     c.popup_attach(child, wl.owner(Surface, r).?);
 }
 const requests = c.struct_zwlr_layer_surface_v1_interface{ .set_size = size, .set_anchor = anchor, .set_exclusive_zone = zone, .set_margin = margin, .set_keyboard_interactivity = keyboard, .get_popup = popup, .ack_configure = ack, .destroy = wl.destroy_request, .set_layer = setLevel, .set_exclusive_edge = edge };
-fn getLayer(client: Client, shell: R, id: u32, base: R, output: R, level: u32, _: [*c]const u8) callconv(.c) void {
+fn getLayer(client: Client, shell: R, id: u32, base: R, output: R, level: u32, namespace: [*c]const u8) callconv(.c) void {
     const s = wl.owner(Surface, base).?;
     if (s.constructed or s.role != null or s.was_child or s.lock_role or s.cursor_role or s.drag_role) return c.wl_resource_post_error(shell, c.ZWLR_LAYER_SHELL_V1_ERROR_ROLE, "surface already has role");
     if (s.committed or s.attached) return c.wl_resource_post_error(shell, c.ZWLR_LAYER_SHELL_V1_ERROR_ALREADY_CONSTRUCTED, "initial commit required");
     if (level > overlay) return c.wl_resource_post_error(shell, c.ZWLR_LAYER_SHELL_V1_ERROR_INVALID_LAYER, "invalid layer");
     const layer = alloc.create(Layer) catch return c.wl_client_post_no_memory(client);
-    layer.* = .{ .initial_level = level, .pending = .{ .level = level } };
+    const name = alloc.dupeSentinel(u8, std.mem.span(@as([*:0]const u8, @ptrCast(namespace))), 0) catch {
+        alloc.destroy(layer);
+        return c.wl_client_post_no_memory(client);
+    };
+    layer.* = .{ .initial_level = level, .pending = .{ .level = level }, .namespace_name = name.ptr };
     layer.role = wl.create_version(client, id, @intCast(c.wl_resource_get_version(shell)), &c.zwlr_layer_surface_v1_interface, &requests, s, gone);
-    if (layer.role == null) return alloc.destroy(layer);
+    if (layer.role == null) {
+        alloc.free(name);
+        return alloc.destroy(layer);
+    }
     const server: *Server = s.server;
     server.layer_count += 1;
     s.layer = layer;

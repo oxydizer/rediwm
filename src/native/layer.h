@@ -22,6 +22,7 @@ struct layer_state {
 
 struct layer {
   struct wl_resource *role;
+  char *namespace_name;
   struct output_head *head;
   struct layer_state current, pending;
   uint32_t initial_level;

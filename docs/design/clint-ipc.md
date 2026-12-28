@@ -322,3 +322,56 @@ same generation and queued-response lock fencing, deadlines and disconnect
 cleanup; they do not create a frame or send input. Wallpaper/presentation
 waits and screenshots retain their private qualification gate and recheck it
 on delivery. Sandboxed callers still cannot subscribe to a wait lease.
+
+## Native inspection and scoped fixture commands
+
+The native `hit_test` uses exactly the input resolver's projected view stack,
+including actual surface coordinate transforms and input regions. It does not
+report clients through compositor occlusions. The painted shell leaf identifies
+the desktop, taskbar, panel and switcher; the taskbar uses the same pure hit-ID
+routine as real pointer motion (including the Start button's shape). Unknown
+compositor surfaces are explicitly reported as such, not invented widgets.
+Coordinates are layout-global unless an explicit output name is supplied.
+
+`get_widget_tree` exposes only the real visible native taskbar, Start button,
+painted right-hand controls and window chips; unsupported panels return
+Unsupported. The capture union box is deliberately not treated as a single
+interactive widget. `list_panels` lists the native taskbar, Start, Power and
+embedded Settings states from the existing shell snapshot rather than
+claiming arbitrary panels. `get_scene_tree` traverses the actual native node
+hierarchy (relative node coordinates, node type, enabled flag and child
+counts), with logical buffer/rectangle extents, depth and a 4096-node/64-depth
+hard traversal bound. It does not reconstruct Classic-only semantic nodes.
+`get_layer_surfaces` retains the protocol-supplied namespace for the role's
+lifetime and reports its committed level, output, exclusive zone, keyboard
+interactivity, mapping status and real mapped extent; roles with no output
+are omitted. Disconnect retires the row. `get_input_state` reads the managed
+direct seat's XKB state and physical/test key ledgers, pointer/focus/grab, and
+private button lease. It returns Unavailable for nested/unmanaged keyboards or
+physical button holds whose identities are not tracked; it does not invent
+cursor theme/shape or physical button codes. The standard native read IPC
+permissions apply, including denial while locked.
+
+The new mutation commands never use a production input device. All are
+bound only to the existing simulated-KMS private test fixture with automation
+enabled, existing sandbox exclusion, session/seat/lock checks, and lease
+cancellation. `key_press` resolves an XKB name using the active keymap;
+`type_text` preflights a bounded printable ASCII string and resolves each
+key and optional Shift from that keymap. Unicode/IME, composing or concurrent
+physical/leased chords are explicitly unsupported. Widget hover/click
+resolves the actual visible taskbar node, verifies topmost hit and live
+native panel hover after warp, and refuses open-menu/occluded/stale/held
+input states. Clicks use primary button, or secondary on chips and middle on
+volume; they use the actual seat click path. Continuous `scroll` sends one
+bounded axis frame through the actual pointer listener, not a fabricated
+libinput event. Finger streams are not admitted. `drag` validates both
+points, performs a bounded immediate press/motion/release under the existing
+private button lease, and cancels on invalidation. It is not Classic's timed,
+multi-step asynchronous drag.
+
+These are partial contracts, not desktop parity. Client semantic snapshots,
+arbitrary panel controls, sample_pixels, dump_buffer, crop/window/cursor
+screenshot variants, performance stats and production synthetic input remain
+unsupported. The device-free socket proof is
+`REDIWM_TEST_BACKEND=clint REDIWM_TEST_RENDERER=pixman python tests/native_scene/ipc_inspection_parity.py`
+against the actual native desktop binary built with private test options.

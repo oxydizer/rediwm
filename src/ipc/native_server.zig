@@ -392,7 +392,7 @@ pub const Client = struct {
     fn capabilities(self: *Client, arena: std.mem.Allocator) !protocol.Response {
         const port = &self.server.port;
         var names: std.ArrayList([]const u8) = .empty;
-        try names.appendSlice(arena, &.{ "version", "capabilities", "describe_ipc", "get_runtime_info", "get_camera", "get_keyboard_layouts", "get_input_sources", "windows", "focused_window", "outputs", "workspaces", "get_state", "get_shell_state", "get_window_debug", "get_settings_state", "settings_action", "spawn" });
+        try names.appendSlice(arena, &.{ "version", "capabilities", "describe_ipc", "get_runtime_info", "get_camera", "get_keyboard_layouts", "get_input_sources", "windows", "focused_window", "outputs", "workspaces", "get_state", "get_shell_state", "hit_test", "get_scene_tree", "get_layer_surfaces", "get_input_state", "get_widget_tree", "list_panels", "get_window_debug", "get_settings_state", "settings_action", "spawn" });
         if (port.desktop_events) try names.append(arena, "event_stream");
         if (port.shell_action != null) try names.appendSlice(arena, &.{ "reload_config", "get_config_status", "open_start_menu", "open_control_center", "open_power_menu", "open_appearance", "close_panel", "launch_app", "set_floating_apps" });
         if (port.window_action != null) {
@@ -401,7 +401,7 @@ pub const Client = struct {
         if (self.sandbox == null) {
             if (port.test_motion != null) {
                 if (port.window_action == null) try names.append(arena, "focus_window");
-                try names.appendSlice(arena, &.{ "move_cursor", "move_cursor_relative" });
+                try names.appendSlice(arena, &.{ "move_cursor", "move_cursor_relative", "key_press", "type_text", "click_widget", "hover_widget", "scroll", "drag" });
             }
             if (port.test_key != null) try names.append(arena, "key");
             if (port.test_button != null) try names.append(arena, "pointer_button");
@@ -509,7 +509,7 @@ pub const Client = struct {
                     .unavailable_reasons = try reasons.toOwnedSlice(arena),
                 } } };
             },
-            .version, .windows, .focused_window, .outputs, .workspaces, .get_state, .get_shell_state, .get_window_debug, .get_runtime_info, .get_keyboard_layouts, .get_input_sources => {
+            .version, .windows, .focused_window, .outputs, .workspaces, .get_state, .get_shell_state, .hit_test, .get_scene_tree, .get_layer_surfaces, .get_input_state, .get_widget_tree, .list_panels, .get_window_debug, .get_runtime_info, .get_keyboard_layouts, .get_input_sources => {
                 if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) return error.PermissionDenied;
                 const response = try port.query(port.context, arena, request);
                 self.snapshot = true;
@@ -550,7 +550,7 @@ pub const Client = struct {
                     const perform = port.window_action orelse return error.Unsupported;
                     return try perform(port.context, arena, action);
                 },
-                .move_cursor, .move_cursor_relative => {
+                .move_cursor, .move_cursor_relative, .key_press, .type_text, .click_widget, .hover_widget, .scroll, .drag => {
                     const move = port.test_motion orelse return error.Unsupported;
                     if (self.sandbox != null) return error.PermissionDenied;
                     return try move(port.context, self.id, arena, action);

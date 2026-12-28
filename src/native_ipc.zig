@@ -15,8 +15,19 @@ scene: *c.struct_server,
 pub fn query(context: *anyopaque, a: A, request: p.Request) !p.Response {
     const host = Host.from(context);
     const self = Desktop{ .host = host, .scene = @ptrCast(@alignCast(host.server)) };
-    if (self.scene.locker != null) return error.SessionLocked;
+    if (host.session_locked or self.scene.locker != null) return error.SessionLocked;
     if (request == .get_config_status) return @import("native_ipc_shell.zig").configStatus(host);
+    const inspect = @import("native_ipc_inspect.zig");
+    if (request == .get_input_state) {
+        if (!@import("native_options").kms) return error.Unsupported;
+        const owner = self.scene.direct_input_owner orelse return error.Unavailable;
+        return .{ .ok = .{ .input_state = try @import("native_direct_input.zig").inspectInput(owner, a) } };
+    }
+    if (request == .get_layer_surfaces) return .{ .ok = .{ .layer_surfaces = try inspect.layers(self.scene, a) } };
+    if (request == .get_scene_tree) return .{ .ok = .{ .scene_tree = try inspect.sceneTree(self.scene, a, request.get_scene_tree.max_depth) } };
+    if (request == .hit_test) return .{ .ok = .{ .hit_test = try inspect.hit(host, self.scene, a, request.hit_test) } };
+    if (request == .get_widget_tree) return .{ .ok = .{ .widget_tree = try inspect.widgets(host, self.scene, a, request.get_widget_tree.panel) } };
+    if (request == .list_panels) return .{ .ok = .{ .list_panels = try inspect.panels(host, self.scene, a) } };
     if (request == .get_runtime_info) return self.runtimeInfo();
     if (request == .get_keyboard_layouts) {
         const sources = &host.sources;

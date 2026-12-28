@@ -18,19 +18,8 @@ const source_id = Bar.source_id;
 const transfer_id = Bar.transfer_id;
 const workspace_id = Bar.workspace_id;
 
-pub fn motion(self: *Bar, server: *anyopaque, x: f64, y: f64, inside: bool, changed: *bool) bool {
-    const menu = self.activeMenu();
-    if (menu == .window_menu and self.window_menu.xdg) {
-        changed.* = self.window_menu.motion(x, y, inside) or self.hover != 0;
-        self.hover = 0;
-        self.dirty = self.dirty or changed.*;
-        return inside;
-    }
-    if (menu == .picker) {
-        changed.* = self.picker.motion(x, y, inside, server);
-        self.dirty = self.dirty or changed.*;
-        return inside;
-    }
+/// Pure counterpart to the native motion dispatch; retains exact hit shapes and priority.
+pub fn hitId(self: *const Bar, x: f64, y: f64, inside: bool) u64 {
     const hit = inside and self.box.contains(x, y);
     const local_x = x - @as(f64, @floatFromInt(self.box.x));
     const local_y = y - @as(f64, @floatFromInt(self.box.y));
@@ -55,6 +44,24 @@ pub fn motion(self: *Bar, server: *anyopaque, x: f64, y: f64, inside: bool, chan
     if (hit and self.wifi_box.contains(local_x, local_y)) id = wifi_id;
     if (hit and self.wired_box.contains(local_x, local_y)) id = wired_id;
     if (hit and self.source_box.contains(local_x, local_y)) id = source_id;
+    return id;
+}
+
+pub fn motion(self: *Bar, server: *anyopaque, x: f64, y: f64, inside: bool, changed: *bool) bool {
+    const menu = self.activeMenu();
+    if (menu == .window_menu and self.window_menu.xdg) {
+        changed.* = self.window_menu.motion(x, y, inside) or self.hover != 0;
+        self.hover = 0;
+        self.dirty = self.dirty or changed.*;
+        return inside;
+    }
+    if (menu == .picker) {
+        changed.* = self.picker.motion(x, y, inside, server);
+        self.dirty = self.dirty or changed.*;
+        return inside;
+    }
+    const hit = inside and self.box.contains(x, y);
+    const id = hitId(self, x, y, inside);
     const tray_changed = self.tray.motion(x, y, self.box, inside and (menu == .none or menu == .tray));
     const notices_changed = self.notices.motion(x, y, inside and menu.allowsNotices());
     const menu_changed = switch (menu) {

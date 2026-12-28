@@ -41,6 +41,68 @@ pub fn dispatch(context: *anyopaque, caller: u64, allocator: std.mem.Allocator, 
             else => error.Busy,
         };
     }
+    if (action == .click_widget or action == .hover_widget) {
+        const inspect = @import("native_ipc_inspect.zig");
+        if (host.bar.activeMenu() != .none or host.bar.notices.pointer != null) return error.Busy;
+        const path = if (action == .click_widget) action.click_widget.path else action.hover_widget.path;
+        const at = if (action == .click_widget) action.click_widget.at else action.hover_widget.at;
+        if (!std.math.isFinite(at.x) or !std.math.isFinite(at.y) or at.x < 0 or at.y < 0 or at.x >= 1 or at.y >= 1) return error.InvalidCoordinates;
+        // Only explicitly identified real interactive taskbar controls.
+        const tree = try inspect.widgets(host, scene, allocator, "taskbar");
+        const node = for (tree.widgets[1..]) |entry| {
+            if (entry.path != null and std.mem.eql(u8, entry.path.?, path)) break entry;
+        } else return error.UnknownWidget;
+        if (node.is_disabled or !node.visible or !(std.mem.eql(u8, node.role, "button") or std.mem.eql(u8, node.role, "chip"))) return error.Unsupported;
+        const box = node.global_box orelse return error.UnknownWidget;
+        const x = box.x + @as(i32, @intFromFloat(at.x * @as(f64, @floatFromInt(box.width))));
+        const y = box.y + @as(i32, @intFromFloat(at.y * @as(f64, @floatFromInt(box.height))));
+        const target = try inspect.hit(host, scene, allocator, .{ .x = x, .y = y });
+        if (target.widget == null or !std.mem.eql(u8, target.widget.?, path)) return error.WidgetOccluded;
+        const owner = scene.direct_input_owner orelse return error.Unavailable;
+        const inputs = try @import("native_direct_input.zig").inspectInput(owner, allocator);
+        if (inputs.has_active_sequence) return error.Busy;
+        const input: *c.struct_direct_input = @ptrCast(owner);
+        if (c.direct_input_test_warp(input, caller, @floatFromInt(x), @floatFromInt(y)) != 0) return error.Unavailable;
+        _ = try @import("native_ipc.zig").epoch(host);
+        const now = try inspect.hit(host, scene, allocator, .{ .x = x, .y = y });
+        if (!seat.*.panel_hover or seat.*.hover != null or now.widget == null or !std.mem.eql(u8, now.widget.?, path)) return error.WidgetOccluded;
+        if (action == .click_widget) {
+            const code = action.click_widget.button orelse 0x110;
+            if (code != 0x110 and !(code == 0x111 and std.mem.eql(u8, node.role, "chip")) and !(code == 0x112 and std.mem.eql(u8, path, "taskbar/volume"))) return error.InvalidButton;
+            if (c.direct_input_test_click(input, caller, code) != 0) return error.Unavailable;
+        }
+        const result = p.WidgetPointResult{ .point = .{ .x = x, .y = y }, .x = x, .y = y };
+        return .{ .ok = if (action == .click_widget) .{ .click_widget = result } else .{ .hover_widget = result } };
+    }
+    if (action == .scroll) {
+        if (action.scroll.finger) return error.Unsupported;
+        const owner = scene.direct_input_owner orelse return error.Unavailable;
+        try @import("native_direct_input.zig").inspectScroll(owner, action.scroll.dx, action.scroll.dy);
+        return .{ .ok = .handled };
+    }
+    if (action == .drag) {
+        const args = action.drag;
+        const start = try absolute(scene, .{ .x = args.from_x, .y = args.from_y, .output = args.output });
+        const end = try absolute(scene, .{ .x = args.to_x, .y = args.to_y, .output = args.output });
+        if (args.button < 0x110 or args.button > 0x117) return error.InvalidButton;
+        const owner = scene.direct_input_owner orelse return error.Unavailable;
+        const state = try @import("native_direct_input.zig").inspectInput(owner, allocator);
+        if (state.has_active_sequence) return error.Busy;
+        const input: *c.struct_direct_input = @ptrCast(owner);
+        if (c.direct_input_test_warp(input, caller, start.x, start.y) != 0 or c.wl_fixed_to_double(seat.*.x) != start.x or c.wl_fixed_to_double(seat.*.y) != start.y) return error.Unavailable;
+        if (c.direct_input_test_button(input, caller, args.button, true) != 0) return error.Unavailable;
+        errdefer c.direct_input_test_button_close(input, caller);
+        _ = try @import("native_ipc.zig").epoch(host);
+        if (c.direct_input_test_warp(input, caller, end.x, end.y) != 0 or c.wl_fixed_to_double(seat.*.x) != end.x or c.wl_fixed_to_double(seat.*.y) != end.y) return error.Unavailable;
+        _ = try @import("native_ipc.zig").epoch(host);
+        if (c.direct_input_test_button(input, caller, args.button, false) != 0) return error.Unavailable;
+        return .{ .ok = .handled };
+    }
+    if (action == .key_press or action == .type_text) {
+        const owner = scene.direct_input_owner orelse return error.Unavailable;
+        try @import("native_direct_input.zig").inspectType(owner, caller, if (action == .key_press) action.key_press.key else action.type_text.text, action == .key_press);
+        return .{ .ok = .handled };
+    }
     const point: Point = switch (action) {
         .move_cursor => |args| absolute(scene, args) catch |err| return .{ .err = switch (err) {
             error.UnknownOutput => try std.fmt.allocPrint(allocator, "UnknownOutput: {s}", .{args.output.?}),

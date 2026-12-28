@@ -55,7 +55,19 @@
     "open_appearance": "partial",
     "close_panel": "present",
     "launch_app": "partial",
-    "set_floating_apps": "partial"
+    "set_floating_apps": "partial",
+    "hit_test": "partial",
+    "get_input_state": "partial",
+    "get_scene_tree": "partial",
+    "get_layer_surfaces": "partial",
+    "get_widget_tree": "partial",
+    "list_panels": "partial",
+    "key_press": "fixture_only",
+    "type_text": "fixture_only",
+    "click_widget": "fixture_only",
+    "hover_widget": "fixture_only",
+    "scroll": "fixture_only",
+    "drag": "fixture_only"
   },
   "wait_predicates": [
     "window_mapped",

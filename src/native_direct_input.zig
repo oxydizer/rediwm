@@ -1000,3 +1000,121 @@ export fn direct_cursor_paint(cursor: *const Cursor, target: ?*c.pixman_image_t)
     }
     return c.output_blit(cursor.image, cursor.mask, target, cursor.matrix, cursor.source, cursor.stamp.position);
 }
+
+// Read the managed seat's own XKB and input ledger rather than guessing
+// modifiers from the client's forwarded keys. Nested seats and physical
+// button identities without a native ledger are deliberately unsupported.
+pub fn inspectInput(handle: *anyopaque, arena: std.mem.Allocator) !@import("ipc/protocol.zig").InputStateResult {
+    const input: *Input = @ptrCast(@alignCast(handle));
+    const seat = input.seat;
+    const state = input.state orelse return error.Unavailable;
+    if (!seat.active or (seat.buttons != 0 and input.test_button == null)) return error.Unavailable;
+    var codes: HeldKeys.Codes = input.test_keys.keys;
+    var keyboards = input.held.keyboards.valueIterator();
+    while (keyboards.next()) |keys| codes.setUnion(keys.*);
+    var held: std.ArrayList(u32) = .empty;
+    var iter = codes.iterator(.{});
+    while (iter.next()) |code| try held.append(arena, @intCast(code));
+    const buttons = try arena.alloc(u32, if (input.test_button != null) 1 else 0);
+    if (input.test_button) |lease| buttons[0] = lease.code;
+    const hovered = if (seat.hover != null) seat.hover.*.root else null;
+    const focused = if (seat.focus != null) seat.focus.*.root else null;
+    return .{
+        .pointer_x = c.wl_fixed_to_double(seat.x),
+        .pointer_y = c.wl_fixed_to_double(seat.y),
+        .pointer_focused_window_id = if (hovered != null and hovered.*.map_id != 0) hovered.*.map_id else null,
+        .keyboard_focused_window_id = if (focused != null and focused.*.map_id != 0) focused.*.map_id else null,
+        .modifiers = .{
+            .ctrl = c.xkb_state_mod_name_is_active(state, "Control", c.XKB_STATE_MODS_EFFECTIVE) > 0,
+            .alt = c.xkb_state_mod_name_is_active(state, "Mod1", c.XKB_STATE_MODS_EFFECTIVE) > 0,
+            .shift = c.xkb_state_mod_name_is_active(state, "Shift", c.XKB_STATE_MODS_EFFECTIVE) > 0,
+            .super = c.xkb_state_mod_name_is_active(state, "Mod4", c.XKB_STATE_MODS_EFFECTIVE) > 0,
+            .caps_lock = c.xkb_state_mod_name_is_active(state, "Lock", c.XKB_STATE_MODS_LOCKED) > 0,
+        },
+        .held_buttons = buttons,
+        .held_keys = try held.toOwnedSlice(arena),
+        .cursor_mode = if (seat.grab.target != null) (if (seat.grab.edges != 0) "resize" else "move") else "passthrough",
+        .cursor_source = if (seat.cursor.hidden) "hidden" else if (seat.cursor.image != null) "client" else "default",
+        .cursor_name = null,
+        .grabbed_window_id = if (seat.grab.target != null and seat.grab.target.*.map_id != 0) seat.grab.target.*.map_id else null,
+        .has_active_sequence = seat.buttons != 0 or input.test_keys.owner != null or input.held.any() or c.touch_active(&seat.touch),
+    };
+}
+
+const Stroke = struct { code: u32, shifted: bool };
+fn findStroke(state: *c.struct_xkb_state, symbol: u32, shifted: bool) ?Stroke {
+    const keymap = c.xkb_state_get_keymap(state);
+    const low = @max(9, c.xkb_keymap_min_keycode(keymap));
+    const high = @min(key_count + 7, c.xkb_keymap_max_keycode(keymap));
+    if (low > high) return null;
+    for (low..high + 1) |code| {
+        if (c.xkb_state_key_get_one_sym(state, @intCast(code)) == symbol)
+            return .{ .code = @intCast(code - 8), .shifted = shifted };
+    }
+    return null;
+}
+
+// Private fixture entry. Resolve the entire bounded sequence under the actual
+// active keymap before pressing anything. No clipboard or IME injection.
+pub fn inspectType(handle: *anyopaque, caller: u64, text: []const u8, key_name: bool) !void {
+    const input: *Input = @ptrCast(@alignCast(handle));
+    if (text.len == 0 or text.len > 256) return error.InvalidKey;
+    const state = input.state orelse return error.Unavailable;
+    if (input.held.any() or input.test_keys.owner != null or input.test_button != null or input.seat.buttons != 0 or c.touch_active(&input.seat.touch)) return error.Busy;
+    if (c.xkb_state_serialize_mods(state, c.XKB_STATE_MODS_EFFECTIVE) != 0) return error.Busy;
+    const keymap = c.xkb_state_get_keymap(state);
+    const shifted = c.xkb_state_new(keymap) orelse return error.Unavailable;
+    defer c.xkb_state_unref(shifted);
+    _ = c.xkb_state_update_mask(shifted, 0, 0, 0, 0, 0, input.seat.group);
+    const shift = findStroke(state, c.XKB_KEY_Shift_L, false) orelse return error.Unsupported;
+    _ = c.xkb_state_update_key(shifted, shift.code + 8, c.XKB_KEY_DOWN);
+    var strokes: [256]Stroke = undefined;
+    var n: usize = 0;
+    if (key_name) {
+        if (std.mem.indexOfScalar(u8, text, 0) != null) return error.InvalidKey;
+        var terminated: [257]u8 = undefined;
+        @memcpy(terminated[0..text.len], text);
+        terminated[text.len] = 0;
+        const symbol = c.xkb_keysym_from_name(@ptrCast(&terminated), c.XKB_KEYSYM_CASE_INSENSITIVE);
+        if (symbol == c.XKB_KEY_NoSymbol) return error.InvalidKey;
+        strokes[0] = findStroke(state, symbol, false) orelse findStroke(shifted, symbol, true) orelse return error.InvalidKey;
+        n = 1;
+    } else {
+        for (text) |byte| {
+            // Text semantics are limited to printable ASCII until the native
+            // IME/compose path offers a reliable fixture transaction.
+            if (byte < 32 or byte > 126) return error.InvalidKey;
+            strokes[n] = findStroke(state, byte, false) orelse findStroke(shifted, byte, true) orelse return error.InvalidKey;
+            n += 1;
+        }
+    }
+    errdefer input.cancelTestKeys(caller, input.seat.server.*.locker != null or input.seat.server.*.capture_suspended);
+    for (strokes[0..n]) |stroke| {
+        if (stroke.shifted) try input.testKey(caller, shift.code, true);
+        try input.testKey(caller, stroke.code, true);
+        try input.testKey(caller, stroke.code, false);
+        if (stroke.shifted) try input.testKey(caller, shift.code, false);
+    }
+}
+
+// One continuous, fixture-only scroll frame through the actual native seat
+// listener. Finger streams require their own cancellable ownership and are
+// intentionally not synthesized by this bounded operation.
+pub fn inspectScroll(handle: *anyopaque, dx: f64, dy: f64) !void {
+    const input: *Input = @ptrCast(@alignCast(handle));
+    if (!std.math.isFinite(dx) or !std.math.isFinite(dy) or @abs(dx) > 4096 or @abs(dy) > 4096 or (dx == 0 and dy == 0)) return error.InvalidCoordinates;
+    const seat = input.seat;
+    const server: *Server = seat.server;
+    if (server.failed != 0 or server.capture_suspended or server.locker != null or server.publish == null or server.head_count == 0 or !seat.active or !seat.inside or input.pointers == 0) return error.Unavailable;
+    if (input.held.any() or input.test_keys.owner != null or input.test_button != null or seat.buttons != 0 or c.touch_active(&seat.touch)) return error.Busy;
+    if (seat.hover == null) {
+        const host: *const c.struct_desktop_host = server.desktop_input orelse return error.Unavailable;
+        if (!seat.panel_hover or host.menu_open == null or !host.menu_open.?(host.context)) return error.Unavailable;
+    }
+    const time: u32 = @truncate(@import("platform").clock.monotonicNs() / std.time.ns_per_ms);
+    const handlers = &c.seat_pointer_events;
+    handlers.axis_source.?(seat, null, c.WL_POINTER_AXIS_SOURCE_CONTINUOUS);
+    if (dy != 0) handlers.axis.?(seat, null, time, c.WL_POINTER_AXIS_VERTICAL_SCROLL, c.wl_fixed_from_double(dy));
+    if (dx != 0) handlers.axis.?(seat, null, time, c.WL_POINTER_AXIS_HORIZONTAL_SCROLL, c.wl_fixed_from_double(dx));
+    handlers.frame.?(seat, null);
+}

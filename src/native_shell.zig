@@ -496,3 +496,14 @@ export fn desktop_capture_picker_retire(server: *Server) void {
     if (shell.tooltip.buffer != null) show(nodeOf(&shell.tooltip), false);
     @import("native_repaint_origin.zig").emit(server, .shell_desktop_capture_picker_retire);
 }
+
+// Identify only compositor leaves actually owned by this Shell. Callers
+// must obtain the hit from the shared native scene resolver first.
+pub fn inspectionRole(server: *const Server, view: *const View) []const u8 {
+    const shell = of(server) orelse return "compositor";
+    if (view == &shell.view) return "desktop";
+    if (view == &shell.panel) return "taskbar";
+    if (view == &shell.menu) return "panel";
+    if (view == &shell.switcher) return "switcher";
+    return "compositor";
+}
