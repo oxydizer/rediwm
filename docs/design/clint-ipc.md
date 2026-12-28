@@ -407,3 +407,15 @@ private D-Bus notification bus. It verifies master and stream volume/mute
 via server readback, notification action emission, history closure, DND
 and clearing, and the real theme/touchscreen query wire formats. It does
 not touch physical audio, input devices or the login's notification bus.
+
+Wallpaper readback now tracks the configured selection and worker-resolved
+source, the actual successfully decoded image's source path/dimensions, and
+whether the requested source failed and the default was selected instead.
+The source travels with the immutable worker snapshot and is copied with
+the installed image metadata. Even equal image pixels can have different
+source paths. The query does not resolve files on the compositor thread.
+Reloaded configuration is distinguished from the last loaded image; a
+successful image readback is not a physical scanout/presentation receipt.
+The private IPC fixture separately checks valid image provenance, a new
+name with identical pixels, invalid-image fallback, and recovery.
+Persistent wallpaper changes are still outside this route.

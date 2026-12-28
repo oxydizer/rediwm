@@ -24,6 +24,7 @@ pub fn query(context: *anyopaque, a: A, request: p.Request) !p.Response {
     switch (request) {
         .get_notifications => return .{ .ok = .{ .notifications = try notificationData(try notifications(host), a) } },
         .get_theme => return themeData(host, a),
+        .get_wallpaper => return wallpaperData(host),
         .theme_list => {
             const prefs = if (host.preferences) |*value| value else return error.Unavailable;
             const packs = try @import("config").theme_pack.list(a, host.io, host.env, prefs.path);
@@ -49,6 +50,27 @@ pub fn query(context: *anyopaque, a: A, request: p.Request) !p.Response {
         },
         else => return error.Unsupported,
     }
+}
+
+fn wallpaperData(host: *Host) !p.Response {
+    const prefs = if (host.preferences) |*value| value else return error.Unavailable;
+    const app = if (host.app) |*value| value else return error.Unavailable;
+    const configured = prefs.compositor.wallpaper;
+    const status = app.wallpaper_status;
+    const current = if (status) |info|
+        (if (info.configured) |saved| std.mem.eql(u8, configured, saved) else false) and
+            (if (info.theme_base) |saved| std.mem.eql(u8, prefs.theme_base, saved) else false)
+    else
+        false;
+    return .{ .ok = .{ .wallpaper = .{
+        .configured = configured,
+        .resolved_path = if (current) status.?.requested else null,
+        .displayed_path = if (app.wallpaper != null and app.wallpaper_painted_revision == app.wallpaper_revision) (if (status) |info| info.loaded else null) else null,
+        .loading = !current and !(if (status) |info| info.configured == null and info.failed else false),
+        .failed = if (status) |info| info.failed and (current or info.configured == null) else false,
+        .width = if (app.wallpaper) |image| @intCast(image.w) else null,
+        .height = if (app.wallpaper) |image| @intCast(image.h) else null,
+    } } };
 }
 
 fn themeData(host: *Host, a: A) !p.Response {

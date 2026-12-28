@@ -398,7 +398,7 @@ pub const Client = struct {
         if (port.desktop_events) try names.append(arena, "event_stream");
         if (port.shell_action != null) try names.appendSlice(arena, &.{ "reload_config", "get_config_status", "open_start_menu", "open_control_center", "open_power_menu", "open_appearance", "close_panel", "launch_app", "set_floating_apps" });
         if (port.service_query != null)
-            try names.appendSlice(arena, &.{ "get_notifications", "get_theme", "theme.list", "get_touchscreens" });
+            try names.appendSlice(arena, &.{ "get_notifications", "get_theme", "theme.list", "get_touchscreens", "get_wallpaper" });
         if (port.service_action != null)
             try names.appendSlice(arena, &.{ "get_audio_state", "set_master_volume", "toggle_mute", "set_app_volume", "set_app_mute", "dismiss_notification", "invoke_notification_action", "set_dnd", "clear_notifications" });
         if (port.window_action != null) {
@@ -526,7 +526,7 @@ pub const Client = struct {
                 if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) return error.PermissionDenied;
                 return try port.query(port.context, arena, request);
             },
-            .get_notifications, .get_theme, .theme_list, .get_touchscreens => {
+            .get_notifications, .get_theme, .theme_list, .get_touchscreens, .get_wallpaper => {
                 if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) return error.PermissionDenied;
                 const service = port.service_query orelse return error.Unsupported;
                 const response = try service(port.context, arena, request);
@@ -1669,9 +1669,19 @@ test "native read IPC desktop service queries and mutations require the lock and
     server.port.service_action = Fixture.action;
     var client: Client = .{ .id = 1, .server = &server, .source = undefined, .fd = -1, .sandbox = null };
     const requests = [_]protocol.Request{
-        .get_notifications,                                                 .get_theme,                                                  .theme_list,                                                                          .get_touchscreens,
-        .{ .action = .get_audio_state },                                    .{ .action = .{ .set_master_volume = .{ .volume = 0.3 } } }, .{ .action = .toggle_mute },                                                          .{ .action = .{ .set_app_volume = .{ .index = 1, .volume = 0.3 } } },
-        .{ .action = .{ .set_app_mute = .{ .index = 1, .muted = true } } }, .{ .action = .{ .dismiss_notification = .{ .id = 1 } } },    .{ .action = .{ .invoke_notification_action = .{ .id = 1, .action_key = "open" } } }, .{ .action = .{ .set_dnd = .{ .enabled = true } } },
+        .get_notifications,
+        .get_theme,
+        .theme_list,
+        .get_touchscreens,
+        .get_wallpaper,
+        .{ .action = .get_audio_state },
+        .{ .action = .{ .set_master_volume = .{ .volume = 0.3 } } },
+        .{ .action = .toggle_mute },
+        .{ .action = .{ .set_app_volume = .{ .index = 1, .volume = 0.3 } } },
+        .{ .action = .{ .set_app_mute = .{ .index = 1, .muted = true } } },
+        .{ .action = .{ .dismiss_notification = .{ .id = 1 } } },
+        .{ .action = .{ .invoke_notification_action = .{ .id = 1, .action_key = "open" } } },
+        .{ .action = .{ .set_dnd = .{ .enabled = true } } },
         .{ .action = .clear_notifications },
     };
     for (requests, 0..) |request, i| {
@@ -1683,7 +1693,7 @@ test "native read IPC desktop service queries and mutations require the lock and
         try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, request));
         fixture.grant = true;
         try t.expect((try client.answer(t.allocator, null, request)).?.ok == .handled);
-        try t.expectEqual(i < 5, client.snapshot);
+        try t.expectEqual(i < 6, client.snapshot);
         fixture.grant = false;
         client.sandbox = null;
         try t.expect((try client.answer(t.allocator, null, request)).?.ok == .handled);

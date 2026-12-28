@@ -80,7 +80,8 @@
     "clear_notifications": "partial",
     "get_touchscreens": "partial",
     "get_theme": "present",
-    "theme.list": "present"
+    "theme.list": "present",
+    "get_wallpaper": "partial"
   },
   "wait_predicates": [
     "window_mapped",

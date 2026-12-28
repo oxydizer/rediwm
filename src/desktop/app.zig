@@ -61,6 +61,9 @@ pub const App = struct {
     wallpaper: ?@import("wallpaper.zig").Image = null,
     /// Bumped whenever `wallpaper` changes to a different image.
     wallpaper_revision: u64 = 0,
+    wallpaper_painted_revision: ?u64 = null,
+    wallpaper_status: ?@import("native_wallpaper.zig").Status = null,
+    wallpaper_status_memory: ?std.heap.ArenaAllocator = null,
     notes: @import("notes.zig").Board = .{},
     icon_only: bool = false,
     /// `bottom_exclusion` from the desktop config, which beats the host's.
@@ -214,6 +217,7 @@ pub const App = struct {
         self.deletion.deinit();
         self.rename_editor.deinit();
         if (self.wallpaper) |wallpaper| a.free(wallpaper.pixels);
+        if (self.wallpaper_status_memory) |*memory| memory.deinit();
         for (self.icons.items) |*icon| {
             icon.name_cache.deinit();
             icon.raster.deinit();
@@ -305,6 +309,21 @@ pub const App = struct {
                 var owned = wallpaper;
                 owned.pixels = a.dupe(u32, wallpaper.pixels) catch return;
                 self.wallpaper = owned;
+            }
+        }
+        // Different sources can decode to identical pixels. Always replace
+        // metadata even when the image revision did not change.
+        if (snap.native_wallpaper_status) |status| {
+            var memory = std.heap.ArenaAllocator.init(a);
+            if (status.copy(memory.allocator())) |owned| {
+                if (self.wallpaper_status_memory) |*previous| previous.deinit();
+                self.wallpaper_status_memory = memory;
+                self.wallpaper_status = owned;
+            } else |_| {
+                memory.deinit();
+                if (self.wallpaper_status_memory) |*previous| previous.deinit();
+                self.wallpaper_status_memory = null;
+                self.wallpaper_status = null;
             }
         }
         self.bottom_config = snap.bottom;
