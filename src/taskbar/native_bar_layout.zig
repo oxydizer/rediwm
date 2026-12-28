@@ -226,7 +226,7 @@ pub fn layoutMenu(self: *Bar) void {
         self.notices.layout(self.work, notice_anchor);
     } else self.notices.box = .{};
     const transfer_anchor = self.outputBox(self.transfer_box);
-    if (self.transfer_model) |model| self.transfers.layout(self.work, transfer_anchor, model, self.transfer_epoch) else self.transfers.dismiss();
+    if (self.transfer_model) |model| self.transfers.layout(self.work, transfer_anchor, self.position, model, self.transfer_epoch) else self.transfers.dismiss();
     self.power_menu.layout(self.output);
     self.emoji.layout(self.output);
     const clock_anchor = self.outputBox(self.clock_box);

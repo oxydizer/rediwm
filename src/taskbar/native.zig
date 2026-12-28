@@ -526,6 +526,8 @@ pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u
         self.dirty = true;
         if (origin_probe) detail |= Origin.detailBit(.panel_calendar);
     }
+    // Without a detail bit of its own, the fade reports no origin.
+    if (self.network.tick(delay)) self.dirty = true;
     if (self.volume.tick(delay)) {
         self.dirty = true;
         if (origin_probe) detail |= Origin.detailBit(.panel_volume);

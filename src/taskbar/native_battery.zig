@@ -8,6 +8,7 @@ const view = @import("../battery_view.zig");
 const profiles = @import("../power_profiles.zig");
 const Profile = profiles.Profile;
 const Box = @import("native.zig").Box;
+const placement = @import("native_popup.zig");
 const Position = @import("config").types.TaskbarPosition;
 const Inspection = ui.client_inspection;
 const Popup = @This();
@@ -94,19 +95,7 @@ pub fn layout(self: *Popup, work: Box, anchor: Box, position: Position) void {
     self.factor = @min(1, @min(@as(f32, @floatFromInt(@max(1, work.width - 24))) / width, @as(f32, @floatFromInt(@max(1, work.height - 24))) / h_logical));
     const w: i32 = @max(1, @as(i32, @intFromFloat(@round(width * self.factor))));
     const h: i32 = @max(1, @as(i32, @intFromFloat(@round(h_logical * self.factor))));
-    const ax = anchor.x + @divTrunc(anchor.width, 2);
-    const ay = anchor.y + @divTrunc(anchor.height, 2);
-    const x = switch (position) {
-        .left => work.x + 12,
-        .right => work.x + work.width - w - 12,
-        else => ax - @divTrunc(w, 2),
-    };
-    const y = switch (position) {
-        .top => work.y + 12,
-        .bottom => work.y + work.height - h - 12,
-        else => ay - @divTrunc(h, 2),
-    };
-    self.box = .{ .x = std.math.clamp(x, work.x, work.x + @max(0, work.width - w)), .y = std.math.clamp(y, work.y, work.y + @max(0, work.height - h)), .width = w, .height = h };
+    self.box = placement.place(work, anchor, position, w, h, .halves);
     // A press made against old geometry must not select a different row.
     if (!std.meta.eql(previous, self.box)) self.pressed = null;
     if (self.pointer) |point| _ = self.motion(point[0], point[1], true);
@@ -259,6 +248,10 @@ test "native battery profile rows authorize stable private-bus selection only on
     popup.show();
     const work: Box = .{ .width = 900, .height = 650 };
     const anchor: Box = .{ .x = 200, .y = 620, .width = 60, .height = 30 };
+    // Near the corner of the display the panel stays 12 px off its edge.
+    popup.layout(work, .{ .x = 860, .y = 620, .width = 30, .height = 30 }, .bottom);
+    try t.expectEqual(work.width - 12, popup.box.x + popup.box.width);
+    try t.expectEqual(work.height - 12, popup.box.y + popup.box.height);
     popup.layout(work, anchor, .bottom);
     const pixels = try t.allocator.alloc(u32, @intCast(popup.box.width * popup.box.height));
     defer t.allocator.free(pixels);

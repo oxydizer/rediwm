@@ -8,15 +8,19 @@ const secure = @import("../network/secure_allocator.zig").allocator;
 const i18n = @import("i18n");
 const c = @import("c_gfx");
 const Box = @import("native.zig").Box;
+const placement = @import("native_popup.zig");
+const model = @import("../network/popup_model.zig");
 const Inspection = ui.client_inspection;
 const widgets = ui.widgets;
 const Rect = widgets.field.Rect;
 const Secret = widgets.secret_input.Input;
 const cards = @import("../popup_cards.zig");
 const Popup = @This();
-const width: f32 = 420;
-const header: f32 = 70;
-const row_h: f32 = 64;
+const width = model.width;
+const header = model.header;
+const row_h = model.row_height;
+/// Below the list. Classic has its Network Settings button there (`model.footer`).
+const bottom_inset: f32 = 12;
 
 pub const Mode = enum { wifi, wired };
 const Selection = struct {
@@ -93,6 +97,9 @@ security_open: bool = false,
 revealed: bool = false,
 autojoin: bool = true,
 error_message: []const u8 = "",
+/// The scan map beside the title, and how opaque it is.
+sonar: model.Sonar = .{},
+sonar_opacity: f32 = 0,
 
 /// Use the same private-nested-bus rule as MPRIS; the default system bus is
 /// reserved for direct, managed hardware sessions.
@@ -122,6 +129,20 @@ pub fn dismiss(self: *Popup) void {
     self.pointer_global = null;
     self.hit_count = 0;
     self.scroll_y = 0;
+    self.sonar = .{};
+    self.sonar_opacity = 0;
+}
+
+/// Fades the scan map out once a scan ends. Only that asks for frames: the
+/// map stands still while the scan runs.
+pub fn tick(self: *Popup, delay: *c_int) bool {
+    if (!self.open or self.mode != .wifi) return false;
+    const available = self.wifiEnabled();
+    const opacity = self.sonar.sample(available, available and self.manager.?.searching(), ui.anim.nowMs());
+    const next = if (self.sonar.shown) opacity else 0;
+    if (self.sonar.fading()) delay.* = if (delay.* <= 0) 16 else @min(delay.*, 16);
+    defer self.sonar_opacity = next;
+    return self.sonar_opacity != next;
 }
 
 fn clearForm(self: *Popup) void {
@@ -198,15 +219,16 @@ fn usable(self: *const Popup) bool {
     return self.live() and self.wifiEnabled() and !self.manager.?.busy;
 }
 
+fn formOf(net: network.Network) model.Form {
+    return .{ .security = net.security, .connected = net.connected, .saved = net.saved.len != 0 };
+}
+
 fn needsPassword(net: network.Network) bool {
-    return !net.connected and (net.security == .personal or net.security == .sae);
+    return model.needsPassword(false, .open, formOf(net));
 }
 
 fn formHeight(self: *const Popup) f32 {
-    if (self.hidden) return 48 + 32 + 70 + 64 + @as(f32, if (self.security == .open) 0 else 72) + @as(f32, if (self.security_open) 102 else 0);
-    const net = self.selected orelse return 0;
-    if (net.connected or (net.security == .unsupported and net.saved.len == 0)) return 48;
-    return 48 + @as(f32, if (needsPassword(net)) 72 else 0) + @as(f32, if (net.saved.len == 0) 32 else 0);
+    return model.formHeight(self.hidden, self.security, self.security_open, if (self.selected) |net| formOf(net) else null);
 }
 
 fn preparePassword(self: *Popup) void {
@@ -235,8 +257,8 @@ fn addJoinForm(self: *Popup, y: f32, need_password: bool, saved: bool) void {
         self.add(.autojoin, rect(28, form_y, 230, 28), self.usable());
         form_y += 32;
     }
-    self.add(.join, rect(196, form_y + 4, 96, 34), self.usable() and (!need_password or self.password != null));
-    self.add(.cancel, rect(306, form_y + 4, 86, 34), true);
+    self.add(.join, rect(196, form_y, 96, 34), self.usable() and (!need_password or self.password != null));
+    self.add(.cancel, rect(306, form_y, 86, 34), true);
 }
 
 fn status(self: *const Popup) []const u8 {
@@ -246,7 +268,7 @@ fn status(self: *const Popup) []const u8 {
 }
 
 fn viewport(self: *const Popup) Rect {
-    return .{ .x = 12, .y = header, .w = width - 24, .h = @max(0, self.height - header - self.status_h - 12) };
+    return .{ .x = 12, .y = header, .w = width - 24, .h = @max(0, self.height - header - self.status_h - bottom_inset) };
 }
 
 fn rect(x: f32, y: f32, w: f32, h: f32) Rect {
@@ -272,29 +294,22 @@ pub fn layout(self: *Popup, work: Box, anchor: Box, position: config.types.Taskb
     const count = if (self.mode == .wifi)
         if (self.wifiEnabled()) m.?.count else 0
     else if (m) |backend| backend.ethernet_count else 0;
-    self.content = @max(110, @as(f32, @floatFromInt(count)) * row_h + self.formHeight() +
-        @as(f32, if (self.mode == .wifi and self.wifiEnabled()) 58 + (if (count == 0) row_h else 0) else 0));
-    self.status_h = if (self.status().len != 0) 40 else 0;
-    const available_w: f32 = @floatFromInt(@max(1, work.width - 24));
-    const available_h: f32 = @floatFromInt(@max(1, work.height - 24));
-    self.factor = @min(1, @min(available_w / width, available_h / 200));
-    self.height = @min(header + self.content + self.status_h + 12, available_h / self.factor);
+    const has_status = self.status().len != 0;
+    const metrics = model.metrics(work.width, work.height, 0, self.mode == .wifi and self.wifiEnabled(), count, self.formHeight(), 0, has_status, self.scroll_y);
+    self.factor = metrics.factor;
+    if (self.mode == .wifi) {
+        self.content = metrics.content_height;
+        self.status_h = metrics.status_height;
+    } else {
+        // Classic has no Ethernet panel to follow.
+        self.content = @max(110, @as(f32, @floatFromInt(count)) * row_h);
+        self.status_h = if (has_status) 40 else 0;
+    }
+    self.height = @min(header + self.content + self.status_h + bottom_inset, @as(f32, @floatFromInt(@max(1, work.height - 24))) / self.factor);
     self.scroll_y = std.math.clamp(self.scroll_y, 0, @max(0, self.content - self.viewport().h));
     const w: i32 = @max(1, @as(i32, @intFromFloat(@round(width * self.factor))));
     const h: i32 = @max(1, @as(i32, @intFromFloat(@round(self.height * self.factor))));
-    const ax = anchor.x + @divTrunc(anchor.width, 2);
-    const ay = anchor.y + @divTrunc(anchor.height, 2);
-    const x = switch (position) {
-        .left => work.x + 12,
-        .right => work.x + work.width - w - 12,
-        else => ax - @divTrunc(w, 2),
-    };
-    const y = switch (position) {
-        .top => work.y + 12,
-        .bottom => work.y + work.height - h - 12,
-        else => ay - @divTrunc(h, 2),
-    };
-    self.box = .{ .x = std.math.clamp(x, work.x, work.x + @max(0, work.width - w)), .y = std.math.clamp(y, work.y, work.y + @max(0, work.height - h)), .width = w, .height = h };
+    self.box = placement.place(work, anchor, position, w, h, .difference);
     if (!std.meta.eql(old_box, self.box)) self.pressed = null;
     self.rebasePointer();
     if (self.mode == .wifi) {
@@ -612,7 +627,7 @@ pub fn paint(self: *Popup, ptr: [*c]u32) bool {
     r.fillRect(0, 0, width, self.height, .{ .color = palette.popup_bg orelse palette.window_bg, .radius = palette.calendar_radius, .border_width = 1, .border_color = palette.border });
     label(&r, rect(24, 14, 180, 42), if (self.mode == .wifi) i18n.tr("Wi-Fi") else i18n.tr("Ethernet"), 23, palette.window_fg, true);
     const m = self.manager;
-    if (self.mode == .wifi and self.wifiEnabled() and m.?.searching()) {
+    if (self.mode == .wifi and self.wifiEnabled() and self.sonar_opacity > 0) {
         // Sonar writes premultiplied pixels into a transparent layer.
         // Use its settled map on service updates without a sweep timer.
         const sonar = @import("../network/sonar.zig");
@@ -620,6 +635,9 @@ pub fn paint(self: *Popup, ptr: [*c]u32) bool {
         var layer: [side * side]u32 = @splat(0);
         var map = ui.paint.Renderer.init(&layer, side, side, side / sonar.size);
         sonar.paint(&map, m.?.networks[0..m.?.count], null);
+        if (self.sonar_opacity < 1) for (&layer) |*pixel| {
+            for (std.mem.asBytes(pixel)) |*channel| channel.* = @intFromFloat(@round(@as(f32, @floatFromInt(channel.*)) * self.sonar_opacity));
+        };
         const inset = (sonar.size - side) / 2;
         r.drawImageSmooth(100 + inset, 8 + inset, side, side, 0, .{ .pixels = &layer, .width = side, .height = side });
     }
@@ -657,7 +675,7 @@ pub fn paint(self: *Popup, ptr: [*c]u32) bool {
                 if (net.connected or selected) r.fillRect(19, bounds.y + 16, 3, row_h - 32, .{ .color = palette.accent, .radius = 1 });
                 @import("../network/row_view.zig").wifi(&r, net, bounds.y, selected, card_t);
                 if (selected and net.security == .unsupported and net.saved.len == 0)
-                    label(&r, rect(28, bounds.y + row_h + 3, 364, 40), i18n.tr("Configure this network with a network tool"), 12, palette.window_dim, false);
+                    label(&r, rect(28, bounds.y + row_h + 4, 364, 48), i18n.tr("Configure this network with a network tool"), 12, palette.window_dim, false);
             },
             .hidden => widgets.button.paint(&r, bounds, .{ .variant = .ghost, .label = i18n.tr("Join Hidden Network"), .leading_icon = .plus, .trailing_icon = if (self.hidden) .chevron_up else .chevron_down }, self.buttonLook(entry)),
             .ssid => if (self.name) |*input| {
@@ -792,10 +810,29 @@ test "native network view confirms stable identity, masks credentials, and sends
         const center: usize = @intCast(35 * popup.box.width + 127);
         try t.expect(popup.paint(raster.ptr));
         const idle = raster[center];
+        // The map stands still during a scan, then fades over 300 ms.
+        const clock = ui.anim.override_ms;
+        defer ui.anim.override_ms = clock;
+        ui.anim.override_ms = 1000;
+        var delay: c_int = 0;
         m.scanning = true;
+        try t.expect(popup.tick(&delay) and !popup.tick(&delay));
+        try t.expectEqual(@as(c_int, 0), delay);
         try t.expect(popup.paint(raster.ptr));
-        try t.expect(idle != raster[center]);
+        const scanning = raster[center];
+        try t.expect(idle != scanning);
         m.scanning = false;
+        try t.expect(!popup.tick(&delay));
+        try t.expectEqual(@as(c_int, 16), delay);
+        ui.anim.override_ms = 1150;
+        try t.expect(popup.tick(&delay));
+        try t.expectEqual(@as(f32, 0.5), popup.sonar_opacity);
+        try t.expect(popup.paint(raster.ptr));
+        try t.expect(raster[center] != idle and raster[center] != scanning);
+        ui.anim.override_ms = 1300;
+        delay = 0;
+        try t.expect(popup.tick(&delay) and !popup.tick(&delay));
+        try t.expectEqual(@as(c_int, 0), delay);
         try t.expect(popup.paint(raster.ptr));
         try t.expectEqual(idle, raster[center]);
     }
@@ -935,6 +972,70 @@ test "native network view confirms stable identity, masks credentials, and sends
     try t.expectEqualStrings("ooo", wired_request.headers.signature);
     try t.expectEqualStrings("/", try wired_request.body.objectPath());
     try t.expectEqualStrings("/device/eth", try wired_request.body.objectPath());
+}
+
+test "native network view opens and sizes its forms as Classic does" {
+    const t = std.testing;
+    const m = try t.allocator.create(network.Manager);
+    defer t.allocator.destroy(m);
+    m.* = .{ .port = undefined, .available = true, .enabled = true, .hardware = true, .count = 1 };
+    m.device.set("/device/wifi");
+    const net: network.Network = .{ .path = .init("/ap/1"), .ssid = .init("Fixture"), .security = .personal };
+    m.networks[0] = net;
+    var bar: @import("native.zig") = .{ .output = .{ .x = 0, .y = 0, .width = 1000, .height = 900 } };
+    defer bar.deinit();
+    bar.network_presence = .{ .wifi = true };
+    bar.network.manager = m;
+    bar.network.open = true;
+    for (std.enums.values(config.types.TaskbarPosition)) |position| {
+        bar.position = position;
+        bar.arrange();
+        const box = bar.network.box;
+        const work = bar.work;
+        const button_box = bar.outputBox(bar.wifi_box);
+        try t.expect(box.width == 420);
+        switch (position) {
+            .top => try t.expectEqual(work.y + 12, box.y),
+            .bottom => try t.expectEqual(work.y + work.height - 12, box.y + box.height),
+            .left => try t.expectEqual(work.x + 12, box.x),
+            .right => try t.expectEqual(work.x + work.width - 12, box.x + box.width),
+        }
+        if (position.vertical()) {
+            try t.expectEqual(std.math.clamp(button_box.y + @divTrunc(button_box.height, 2) - @divTrunc(box.height, 2), work.y, work.y + work.height - box.height), box.y);
+        } else {
+            // The button is near the corner; the panel stays off the edge.
+            try t.expect(button_box.x + 210 > work.width - 12);
+            try t.expectEqual(work.x + work.width - 12, box.x + box.width);
+        }
+    }
+    // Every form fits the height Classic gives it.
+    const popup = &bar.network;
+    var saved = net;
+    saved.saved.set("/profile/1");
+    var connected = saved;
+    connected.connected = true;
+    var unsupported = net;
+    unsupported.security = .unsupported;
+    var open = net;
+    open.security = .open;
+    const closed = popup.content;
+    for ([_]network.Network{ net, saved, connected, unsupported, open }, [_]f32{ 144, 144, 44, 60, 76 }) |shown, height| {
+        m.networks[0] = shown;
+        popup.selected = shown;
+        bar.arrange();
+        try t.expectEqual(height, popup.content - closed);
+        const form = header - popup.scroll_y + row_h;
+        for (popup.hits[0..popup.hit_count]) |entry| switch (entry.action) {
+            .password, .autojoin, .join, .cancel, .disconnect => try t.expect(entry.rect.y >= form and entry.rect.y + entry.rect.h <= form + height),
+            else => {},
+        };
+    }
+    popup.selected = null;
+    popup.hidden = true;
+    bar.arrange();
+    try t.expectEqual(@as(f32, 292), popup.content - closed);
+    for (popup.hits[0..popup.hit_count]) |entry| try t.expect(entry.rect.y + entry.rect.h <= header - popup.scroll_y + popup.content);
+    popup.hidden = false;
 }
 
 test "native network view arranges and paints wired cards on all taskbar edges" {
