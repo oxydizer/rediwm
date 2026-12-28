@@ -8,6 +8,7 @@ const Output = @import("../Output.zig");
 const gpa = @import("../main.zig").gpa;
 const log = std.log.scoped(.keyboard);
 const keybinds = @import("config").keybinds;
+const media_keys = @import("../desktop_model/media_keys.zig");
 const switcher_keys = @import("../desktop_model/switcher_keys.zig");
 const Keyboard = @import("../Keyboard.zig");
 const shell_text_input = @import("../input/shell_text_input.zig");
@@ -163,13 +164,7 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
     {
         const mods = wlr_keyboard.getModifiers();
         const syms = keyboard.bindingSyms(keycode);
-        var configured = false;
-        for (syms) |sym| {
-            if (server.config.lookupKeybind(mods, sym) != null) {
-                configured = true;
-                break;
-            }
-        }
+        const configured = media_keys.configured(&server.config, mods, syms);
         if (mediaCandidate(syms, configured, keyboard.shortcut_consumed[event_keycode] or
             keyboard.menu_consumed[event_keycode] or keyboard.popup_consumed[event_keycode] or
             keyboard.switcher_consumed[event_keycode] or keyboard.screenshot_consumed[event_keycode] or
@@ -791,17 +786,11 @@ test "native media routing respects lock inhibitor virtual input and modifiers" 
 }
 
 fn consumeMediaOwned(owned: *bool, state: wl.Keyboard.KeyState) bool {
-    if (!owned.*) return false;
-    if (state == .released) owned.* = false;
-    return true;
+    return media_keys.consume(owned, state == .released);
 }
 
 fn mediaCandidate(syms: []const xkb.Keysym, configured: bool, other_owner: bool) ?@import("media").Action {
-    if (configured or other_owner) return null;
-    for (syms) |sym| {
-        if (mediaAction(sym)) |action| return action;
-    }
-    return null;
+    return media_keys.candidate(@import("media").Action, syms, configured, other_owner, mediaAction);
 }
 
 test "media ownership survives repeat and release across routing changes" {
