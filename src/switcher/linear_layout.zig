@@ -1,6 +1,6 @@
 // Logical linear window-card metrics, shared by Classic and Clint.
 // Clint's initial keyboard-only viewport keeps whole cards visible without
-// animations; Classic retains its existing fractional scrolling/clip path.
+// animations; Classic uses the fractional scrolling/clip policy below.
 const std = @import("std");
 
 pub const card_width = 224;
@@ -49,4 +49,58 @@ test "linear switcher viewport bounds whole cards and keeps selection visible" {
         try std.testing.expect(v.width <= max_width and v.first <= selected and selected < v.first + v.count);
         try std.testing.expectEqual(v.width - margin, v.x(v.count - 1) + card_width);
     }
+}
+
+/// Classic's fractional viewport: unlike the provisional whole-card viewport,
+/// the selection stays centered and adjacent cards can be partly visible.
+pub fn surfaceWidth(work_width: i32) i32 {
+    return @min(max_width, work_width - 2 * margin);
+}
+
+pub fn cardBaseX(width: i32, index: usize) i32 {
+    return @divTrunc(width - card_width, 2) + @as(i32, @intCast(index * stride));
+}
+
+pub fn clipPlacement(source: anytype, x: i32, y: i32, w: i32, h: i32, width: i32) ?struct { crop: @TypeOf(source), x: i32, y: i32, width: i32, height: i32 } {
+    const left = @max(x, margin);
+    const right = @min(x + w, width - margin);
+    if (right <= left) return null;
+    var crop = source;
+    crop.x += source.width * @as(f64, @floatFromInt(left - x)) / @as(f64, @floatFromInt(w));
+    crop.width = source.width * @as(f64, @floatFromInt(right - left)) / @as(f64, @floatFromInt(w));
+    return .{ .crop = crop, .x = left, .y = y, .width = right - left, .height = h };
+}
+
+/// Hit testing samples the continuous animation, not the rounded draw offset.
+pub fn hit(width: i32, total: usize, offset: f64, lx: f64, ly: f64) ?usize {
+    if (ly < card_top or ly >= card_top + card_height) return null;
+    for (0..total) |i| {
+        const card_x: f64 = @floatFromInt(cardBaseX(width, i));
+        const left = @max(card_x - offset, margin);
+        const right = @min(card_x - offset + card_width, @as(f64, @floatFromInt(width - margin)));
+        if (lx >= left and lx < right) return i;
+    }
+    return null;
+}
+
+pub fn fit(sw: f32, sh: f32) struct { aspect: f64, width: i32, height: i32 } {
+    const factor = @min(208 / sw, 140 / sh);
+    return .{ .aspect = sw / sh, .width = @max(1, @as(i32, @intFromFloat(@round(sw * factor)))), .height = @max(1, @as(i32, @intFromFloat(@round(sh * factor)))) };
+}
+
+test "Classic partial-card visibility, continuous hits and native aspect" {
+    const FBox = struct { x: f64, y: f64, width: f64, height: f64 };
+    const source: FBox = .{ .x = 20, .y = 30, .width = 448, .height = 440 };
+    const clipped = clipPlacement(source, -10, 28, 224, 220, 500).?;
+    try std.testing.expectEqual(@as(i32, 16), clipped.x);
+    try std.testing.expectEqual(@as(i32, 198), clipped.width);
+    try std.testing.expectEqual(@as(f64, 72), clipped.crop.x);
+    try std.testing.expectEqual(@as(f64, 396), clipped.crop.width);
+    try std.testing.expect(clipPlacement(source, 484, 28, 224, 220, 500) == null);
+    try std.testing.expectEqual(@as(?usize, 0), hit(500, 2, 0.5, 137.5, 28));
+    try std.testing.expectEqual(@as(?usize, null), hit(500, 2, 0.5, 361.5, 28));
+    try std.testing.expectEqual(@as(?usize, null), hit(500, 2, 0.5, 137.5, 248));
+    const thumbnail = fit(1920, 1080);
+    try std.testing.expectEqual(@as(i32, 208), thumbnail.width);
+    try std.testing.expectEqual(@as(i32, 117), thumbnail.height);
 }

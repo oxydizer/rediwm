@@ -183,21 +183,15 @@ fn quad(self: *const Switcher, index: usize, position: f64, focus: f64) layout.Q
 /// The width the row opens around: the selected card's, blended between the
 /// two cards the scroll is between.
 fn focusWidth(self: *const Switcher, position: f64) f64 {
-    if (self.cards.items.len == 0) return self.cover.stage.card_width;
-    const last = self.cards.items.len - 1;
-    const clamped = std.math.clamp(position, 0, @as(f64, @floatFromInt(last)));
-    const below: usize = @intFromFloat(@floor(clamped));
-    const above = @min(below + 1, last);
-    const fraction = clamped - @floor(clamped);
-    const below_width = size(self, &self.cards.items[below]).width;
-    const above_width = size(self, &self.cards.items[above]).width;
-    return below_width + (above_width - below_width) * fraction;
+    const bracket = layout.focusBracket(self.cards.items.len, position) orelse return self.cover.stage.card_width;
+    const below_width = size(self, &self.cards.items[bracket.below]).width;
+    const above_width = size(self, &self.cards.items[bracket.above]).width;
+    return bracket.blend(below_width, above_width);
 }
 
 fn size(self: *const Switcher, card: *const Switcher.Card) layout.Size {
     const stack = &card.content;
-    if (card.pw == 0 or stack.width <= 0 or stack.height <= 0) return layout.fit(self.cover.stage, 16, 10);
-    return layout.fit(self.cover.stage, @floatFromInt(stack.width), @floatFromInt(stack.height));
+    return layout.previewSize(self.cover.stage, card.pw != 0, stack.width, stack.height);
 }
 
 /// The card under a layout point: nearest the selection first, as drawn.
@@ -280,32 +274,14 @@ pub fn tick(self: *Switcher, output: *Output, now: i64) bool {
 /// window's own bounds like the scene cuts a real one.
 fn placeContent(card: *Switcher.Card, w: i32, h: i32) void {
     const stack = &card.content;
-    const fx = f(w) / f(stack.width);
-    const fy = f(h) / f(stack.height);
     for (stack.active()) |layer| {
-        const x1 = @max(layer.x, 0);
-        const y1 = @max(layer.y, 0);
-        const x2 = @min(layer.x + layer.width, stack.width);
-        const y2 = @min(layer.y + layer.height, stack.height);
-        const left: i32 = @intFromFloat(@round(f(x1) * fx));
-        const top: i32 = @intFromFloat(@round(f(y1) * fy));
-        const right: i32 = @intFromFloat(@round(f(x2) * fx));
-        const bottom: i32 = @intFromFloat(@round(f(y2) * fy));
-        if (right <= left or bottom <= top) {
+        const at = @import("preview.zig").placement(stack, layer, w, h) orelse {
             layer.node.node.setEnabled(false);
             continue;
-        }
-        const lw = f(layer.width);
-        const lh = f(layer.height);
-        const crop: wlr.FBox = .{
-            .x = layer.source.x + layer.source.width * f(x1 - layer.x) / lw,
-            .y = layer.source.y + layer.source.height * f(y1 - layer.y) / lh,
-            .width = layer.source.width * f(x2 - x1) / lw,
-            .height = layer.source.height * f(y2 - y1) / lh,
         };
-        layer.node.setSourceBox(&crop);
-        layer.node.setDestSize(right - left, bottom - top);
-        layer.node.node.setPosition(left, top);
+        layer.node.setSourceBox(&at.crop);
+        layer.node.setDestSize(at.right - at.left, at.bottom - at.top);
+        layer.node.node.setPosition(at.left, at.top);
         layer.node.node.setEnabled(true);
     }
 }

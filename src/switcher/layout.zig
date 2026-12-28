@@ -89,3 +89,52 @@ pub fn previewHeight(sector: Sector, aspect: f64) f64 {
 test {
     _ = @import("layout_tests.zig");
 }
+
+pub const page_size = 8;
+
+pub fn slotCount(total: usize, page: usize) usize {
+    return @min(page_size, total - page * page_size);
+}
+
+pub fn slotAngle(group: usize, slots: usize) f64 {
+    return @as(f64, @floatFromInt(group % page_size)) * (2 * std.math.pi) / @as(f64, @floatFromInt(slots));
+}
+
+pub fn stackDepth(member: usize, count: usize, front: usize) usize {
+    return (member + count - front) % count;
+}
+
+/// 0 while the hub is still fading in (or has already faded past, on close)
+/// and windows have not started growing; 1 once they should be fully grown.
+/// The 0.15 head start is the "hub appears first" beat the cards wait out.
+pub fn cardGrowth(appear: f64) f64 {
+    return std.math.clamp((appear - 0.15) / 0.85, 0, 1);
+}
+
+/// The hub, its icon, the badge and the backdrop disc fade in over the first
+/// third of `appear` and are the last things to fade out on close, so cards
+/// visibly grow out of the hub both ways.
+pub fn hubFade(appear: f64) f32 {
+    return @floatCast(std.math.clamp(appear / 0.3, 0, 1));
+}
+
+pub fn inSector(sector: Sector, lx: f64, ly: f64) bool {
+    const dx = lx - @as(f64, @floatFromInt(sector.x)) - sector.arc.center[0];
+    const dy = ly - @as(f64, @floatFromInt(sector.y)) - sector.arc.center[1];
+    const radius = @sqrt(dx * dx + dy * dy);
+    if (radius < sector.arc.radii[0] or radius > sector.arc.radii[1] or radius == 0) return false;
+    const dot = (dx / radius) * sector.arc.axis[0] + (dy / radius) * sector.arc.axis[1];
+    return dot >= sector.arc.half_angle[0] - 1e-9;
+}
+
+test "Classic circle paging, stack order, opening stages and sector hit" {
+    try std.testing.expectEqual(@as(usize, 8), slotCount(10, 0));
+    try std.testing.expectEqual(@as(usize, 2), slotCount(10, 1));
+    try std.testing.expectEqual(@as(f64, std.math.pi), slotAngle(9, 2));
+    try std.testing.expectEqual(@as(usize, 2), stackDepth(0, 3, 1));
+    try std.testing.expectEqual(@as(f64, 0), cardGrowth(0.15));
+    try std.testing.expectEqual(@as(f32, 1), hubFade(0.3));
+    const sector = makeSector(720, 0, span(8), 0, 0, 1);
+    try std.testing.expect(inSector(sector, 360, 100));
+    try std.testing.expect(!inSector(sector, 360, 360));
+}

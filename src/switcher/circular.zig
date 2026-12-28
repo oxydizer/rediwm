@@ -21,7 +21,7 @@ const i18n = @import("i18n");
 const gpa = @import("../main.zig").gpa;
 pub const layout = @import("layout.zig");
 const tau = 2 * std.math.pi;
-const page_size = 8;
+const page_size = layout.page_size;
 
 const Group = struct { first: usize, front: usize, count: usize = 0, members: std.ArrayList(usize) = .empty };
 pub const State = struct {
@@ -148,20 +148,6 @@ pub fn beginClose(self: *Switcher, now: i64) void {
     self.hovered = null;
 }
 
-/// 0 while the hub is still fading in (or has already faded past, on close)
-/// and windows have not started growing; 1 once they should be fully grown.
-/// The 0.15 head start is the "hub appears first" beat the cards wait out.
-fn cardGrowth(appear: f64) f64 {
-    return std.math.clamp((appear - 0.15) / 0.85, 0, 1);
-}
-
-/// The hub, its icon, the badge and the backdrop disc fade in over the first
-/// third of `appear` and are the last things to fade out on close, so cards
-/// visibly grow out of the hub both ways.
-fn hubFade(appear: f64) f32 {
-    return @floatCast(std.math.clamp(appear / 0.3, 0, 1));
-}
-
 fn groupFor(self: *Switcher, server: *Server, raw: []const u8, index: usize) !usize {
     const identity = @import("../start_menu/applications.zig").appIdentity;
     const app = identity(raw);
@@ -222,8 +208,8 @@ pub fn select(self: *Switcher, opening: bool) void {
         }
     }
     const page = card.group / page_size;
-    const slots = @min(page_size, self.circle.groups.items.len - page * page_size);
-    const target: f32 = @floatCast(@as(f64, @floatFromInt(card.group % page_size)) * tau / @as(f64, @floatFromInt(slots)));
+    const slots = layout.slotCount(self.circle.groups.items.len, page);
+    const target: f32 = @floatCast(layout.slotAngle(card.group, slots));
     if (opening or page != self.circle.page) {
         self.scroll = .{ .to = target };
     } else {
@@ -250,7 +236,7 @@ pub fn select(self: *Switcher, opening: bool) void {
 fn stackDepth(self: *const Switcher, card: *const Switcher.Card) usize {
     const group = self.circle.groups.items[card.group];
     const front = self.cards.items[group.front];
-    return (card.member + group.count - front.member) % group.count;
+    return layout.stackDepth(card.member, group.count, front.member);
 }
 
 /// Pure geometry hit test mirroring `tick`'s placement math (without
@@ -260,36 +246,27 @@ fn stackDepth(self: *const Switcher, card: *const Switcher.Card) usize {
 /// group's stack (`depth`'s raise-to-top order in `select`), since a deeper
 /// member's sector mostly sits behind the one in front of it.
 pub fn hit(self: *Switcher, now: i64, lx: f64, ly: f64) ?usize {
-    const slots = @min(page_size, self.circle.groups.items.len - self.circle.page * page_size);
+    const slots = layout.slotCount(self.circle.groups.items.len, self.circle.page);
     if (slots == 0) return null;
     const arc = layout.span(slots);
     const rotation: f64 = self.scroll.value(now);
     const selected_group = self.cards.items[self.selected].group;
     const expand: f64 = @floatCast(self.circle.expand.value(now));
-    const growth = cardGrowth(self.circle.appear.value(now));
+    const growth = layout.cardGrowth(self.circle.appear.value(now));
     var best: ?usize = null;
     var best_depth: f64 = std.math.inf(f64);
     for (self.cards.items, 0..) |*card, i| {
         const depth: f64 = card.stack.value(now);
         if (card.group / page_size != self.circle.page or depth >= 3 or depth >= best_depth) continue;
-        const angle = @as(f64, @floatFromInt(card.group % page_size)) * tau / @as(f64, @floatFromInt(slots)) - rotation;
+        const angle = layout.slotAngle(card.group, slots) - rotation;
         const progress = if (card.group == selected_group) expand else 0;
         const sector = layout.makeSector(self.width, angle, arc, depth, progress, growth);
-        if (inSector(sector, lx, ly)) {
+        if (layout.inSector(sector, lx, ly)) {
             best = i;
             best_depth = depth;
         }
     }
     return best;
-}
-
-fn inSector(sector: layout.Sector, lx: f64, ly: f64) bool {
-    const dx = lx - @as(f64, @floatFromInt(sector.x)) - sector.arc.center[0];
-    const dy = ly - @as(f64, @floatFromInt(sector.y)) - sector.arc.center[1];
-    const radius = @sqrt(dx * dx + dy * dy);
-    if (radius < sector.arc.radii[0] or radius > sector.arc.radii[1] or radius == 0) return false;
-    const dot = (dx / radius) * sector.arc.axis[0] + (dy / radius) * sector.arc.axis[1];
-    return dot >= sector.arc.half_angle[0] - 1e-9;
 }
 
 pub fn tick(self: *Switcher, output: *Output, now: i64) bool {
@@ -303,10 +280,10 @@ pub fn tick(self: *Switcher, output: *Output, now: i64) bool {
     const box = output.usableBox();
     self.tree.?.node.setPosition(box.x + @divTrunc(box.width - self.width, 2), box.y + @divTrunc(box.height - self.width, 2));
     const appear: f64 = self.circle.appear.value(now);
-    const growth = cardGrowth(appear);
-    const fade = hubFade(appear);
+    const growth = layout.cardGrowth(appear);
+    const fade = layout.hubFade(appear);
     if (self.background) |background| background.setOpacity(theme.global.window_bg[3] * fade);
-    const slots = @min(page_size, self.circle.groups.items.len - self.circle.page * page_size);
+    const slots = layout.slotCount(self.circle.groups.items.len, self.circle.page);
     const arc = layout.span(slots);
     const rotation: f64 = self.scroll.value(now);
     const selected_group = self.cards.items[self.selected].group;
@@ -323,7 +300,7 @@ pub fn tick(self: *Switcher, output: *Output, now: i64) bool {
         const visible = card.group / page_size == self.circle.page and depth < 3;
         card.tree.?.node.setEnabled(visible);
         if (!visible) continue;
-        const angle = @as(f64, @floatFromInt(card.group % page_size)) * tau / @as(f64, @floatFromInt(slots)) - rotation;
+        const angle = layout.slotAngle(card.group, slots) - rotation;
         const progress = if (card.group == selected_group) expand else 0;
         const sector = layout.makeSector(self.width, angle, arc, depth, progress, growth);
         placeCard(self, card, sector, depth, progress, hover);
@@ -499,13 +476,13 @@ fn paintHub(self: *Switcher, server: *Server) !void {
 /// the angle can change every frame, on
 /// pointer motion alone, independently of anything that invalidates that key.
 fn updateArrow(self: *Switcher, now: i64) void {
-    const slots = @min(page_size, self.circle.groups.items.len - self.circle.page * page_size);
+    const slots = layout.slotCount(self.circle.groups.items.len, self.circle.page);
     const rotation: f64 = self.scroll.value(now);
     const target: f64 = blk: {
         const h = self.hovered orelse break :blk 0;
         const card = self.cards.items[h];
         if (card.group / page_size != self.circle.page or slots == 0) break :blk 0;
-        break :blk @as(f64, @floatFromInt(card.group % page_size)) * tau / @as(f64, @floatFromInt(slots)) - rotation;
+        break :blk layout.slotAngle(card.group, slots) - rotation;
     };
     // Cross the twelve-o'clock seam by the shorter arc, same trick `select`
     // uses for the wheel's own rotation.
