@@ -10,11 +10,10 @@ const xdg = @import("../xdg.zig");
 /// Explicit window rules take precedence. RediWM clients negotiate their
 /// own frames even when the user forces a mode for other applications.
 pub fn decorationPolicy(toplevel: *const Toplevel) @import("config").window_rules.DecorationMode {
-    if (toplevel.live_rules.decorations) |rule| return rule;
+    const explicit = toplevel.live_rules.decorations;
     const policy = toplevel.server.config.compositor.other_app_chrome;
-    if (policy == .automatic) return .auto;
-    if (toplevel.backend == .xdg and std.mem.startsWith(u8, toplevel.appId(), "rediwm-")) return .auto;
-    return if (policy == .always) .server else .client;
+    const rediwm_xdg = explicit == null and policy != .automatic and toplevel.backend == .xdg and std.mem.startsWith(u8, toplevel.appId(), "rediwm-");
+    return @import("config").window_rules.decorationPolicy(explicit, policy, rediwm_xdg);
 }
 
 /// The client's preference before window rules or the global override.
@@ -51,11 +50,11 @@ pub fn hasWindowedDecorations(toplevel: *const Toplevel) bool {
             // KDE defines using both protocols as undefined; prefer XDG
             // and its configure/ack synchronization when available.
             if (toplevel.decoration) |decoration| {
-                break :blk decoration.decoration.current.mode == .server_side;
+                break :blk @import("config").window_rules.xdgServerDecorations(.auto, decoration.decoration.current.mode == .server_side);
             }
-            if (toplevel.kde_decoration) |decoration| break :blk decoration.current == .server;
+            if (toplevel.kde_decoration) |decoration| break :blk @import("config").window_rules.xdgServerDecorations(.auto, decoration.current == .server);
             // No protocol to negotiate with. Only an explicit override adds a frame.
-            break :blk toplevel.decorationPolicy() == .server;
+            break :blk @import("config").window_rules.xdgServerDecorations(toplevel.decorationPolicy(), null);
         },
         .xwayland => |*adapter| adapter.serverDecorations(),
         .placeholder => true,
@@ -65,7 +64,7 @@ pub fn hasWindowedDecorations(toplevel: *const Toplevel) bool {
 /// A borderless workspace changes frame geometry without renegotiating
 /// client-side decorations, which could put another titlebar in the window.
 fn windowChromeEnabled(toplevel: *const Toplevel) bool {
-    return toplevel.server.config.compositor.workspace_window_chrome or !toplevel.server.world.workspaces.active;
+    return @import("config").window_rules.workspaceChromeEnabled(toplevel.server.config.compositor.workspace_window_chrome, toplevel.server.world.workspaces.active);
 }
 
 pub fn chromeDensity(toplevel: *const Toplevel) f32 {
@@ -79,8 +78,7 @@ pub fn chromeDensity(toplevel: *const Toplevel) f32 {
 /// the app already supplies its own header. Explicit server rules and
 /// compositor titlebar tabs keep the full frame.
 pub fn borderOnlyChrome(top: *const Toplevel) bool {
-    return chrome.controlBand() > 0 and top.live_rules.decorations == null and
-        top.decorationPolicy() == .server and !top.requestsServerDecorations() and !top.hasTabStrip();
+    return @import("config").window_rules.borderOnlyChrome(chrome.controlBand(), top.live_rules.decorations, top.decorationPolicy(), top.requestsServerDecorations(), top.hasTabStrip());
 }
 
 pub fn titlebarHeight(toplevel: *const Toplevel) i32 {
@@ -182,12 +180,17 @@ pub fn railWidth(top: *const Toplevel) i32 {
     return @max(1, band - chrome.frameBorder()) + (if (top.sideTabs()) top.rail.extra else 0);
 }
 
+pub fn frameInsets(top: *const Toplevel) @import("ui").window_chrome.FrameInsets {
+    if (!top.hasServerDecorations()) return .{};
+    return @import("ui").window_chrome.FrameInsets.classic(chrome.frameBorder(), top.titlebarHeight(), top.footerHeight(), top.railWidth(), top.verticalChrome() and std.mem.eql(u8, theme.global.chrome_position, "left"));
+}
+
 pub fn horizontalFrame(top: *const Toplevel) i32 {
-    return if (top.hasServerDecorations()) 2 * chrome.frameBorder() + top.railWidth() else 0;
+    return frameInsets(top).horizontal();
 }
 
 pub fn clientLeft(top: *const Toplevel) i32 {
-    return top.borderWidth() + if (top.verticalChrome() and std.mem.eql(u8, theme.global.chrome_position, "left")) top.railWidth() else @as(i32, 0);
+    return frameInsets(top).left;
 }
 
 pub fn railLayout(top: *const Toplevel) rail_widget.Layout {

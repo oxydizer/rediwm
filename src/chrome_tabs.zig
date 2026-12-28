@@ -20,9 +20,5 @@ pub const layoutHash = title_tabs.layoutHash;
 /// The shared strip painter (`ui/widgets/title_tabs_paint.zig`) over the
 /// titlebar's retained pixels; `clip` limits it to the damaged part.
 pub fn paint(pixels: []u32, width: i32, height: i32, logical_width: i32, density: f32, scale: f32, strip: Strip, icon: ?icon_service.Entry, clip: ?chrome.Rect) void {
-    var renderer = ui.Renderer.init(pixels, width, height, scale);
-    if (clip) |area| renderer.damage_clip = .{ .x = @floatFromInt(area.x), .y = @floatFromInt(area.y), .w = @floatFromInt(area.w), .h = @floatFromInt(area.h) };
-    title_tabs.paint(&renderer, logical_width, density, strip, .{
-        .image = if (icon) |image| .{ .pixels = image.pixels, .width = image.size, .height = image.size } else null,
-    });
+    @import("ui").chrome_raster.paintTabs(pixels, width, height, logical_width, density, scale, strip, icon, clip);
 }
