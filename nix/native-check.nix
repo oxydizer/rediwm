@@ -212,6 +212,9 @@ stdenv.mkDerivation {
       REDIWM_TEST_BACKEND=clint REDIWM_TEST_RENDERER=pixman \
         REDIWM_TEST_CLINT_BINARY="$PWD/zig-out/native-settings-ci/bin/rediwm-native-desktop" \
         python3 tests/native_scene/ipc_gestures.py
+      REDIWM_TEST_BACKEND=clint REDIWM_TEST_RENDERER=pixman \
+        REDIWM_TEST_CLINT_BINARY="$PWD/zig-out/native-settings-ci/bin/rediwm-native-desktop" \
+        python3 tests/native_scene/ipc_cursor_theme_smoke.py
     fi
 
     if [ "$lane" = gles ] || [ "$lane" = vulkan ]; then
