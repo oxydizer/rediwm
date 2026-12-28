@@ -888,6 +888,14 @@ def check_preview(clint):
         assert clint.state()["key_repeat_rate"] == 44
     wait(lambda: clint.state()["key_repeat_rate"] == 33, "preview gone with its client")
     assert clint.config.read_text() == before
+    # The explicit reload dispatches through the genuine config worker and
+    # replies only when the saved file has been reapplied.
+    old = clint.ipc.get_config()
+    clint.ipc.action("reload_config")
+    reloaded = clint.ipc.get_config()
+    assert reloaded["generation"] > old["generation"], reloaded
+    assert reloaded["last_reload_result"] == "ok" and reloaded["last_reload_error"] is None, reloaded
+    assert clint.config.read_text() == before and clint.state()["key_repeat_rate"] == 33
 
 
 def check_nonsense(clint, server):
@@ -896,9 +904,20 @@ def check_nonsense(clint, server):
     for action in actions:
         clint.ask(action)
     assert clint.ask({"cursor_theme": {"xcursor": "default", "hyprcursor": "a-theme"}}) == "Unsupported"
-    for command in ("get_scene_tree", "quit", "reload_config", "get_input_state"):
+    for command in ("quit", "no_such_ipc_command"):
         reply = clint.ipc.send_raw(json.dumps({"version": 1, "id": 3, "command": command}))
         assert "Err" in reply, (command, reply)
+    # These formerly unsupported commands now inspect the live native scene
+    # and direct seat. Depth zero must expose only the real root, while the
+    # complete query must include real mapped buffers and a consistent count.
+    root = clint.ipc.get_scene_tree(0)
+    assert len(root["nodes"]) == 1 and root["nodes"][0]["role"] == "root", root
+    scene = clint.ipc.get_scene_tree(8)
+    assert scene["total_nodes"] == root["total_nodes"] and scene["total_nodes"] >= len(scene["nodes"]) > 1, scene
+    assert any(n["enabled"] and n["node_type"] == "buffer" and n["box"] and n["box"]["width"] > 0 for n in scene["nodes"]), scene
+    state = clint.ipc.get_input_state()
+    assert state["held_keys"] == [] and state["held_buttons"] == [] and not state["has_active_sequence"], state
+    assert state["cursor_mode"] == "passthrough" and isinstance(state["pointer_x"], (int, float)) and isinstance(state["pointer_y"], (int, float)), state
     # Shell state is now a real read-only query, even outside the private
     # simulated-input capability. Check the actual visible taskbar instead
     # of treating the implemented command as unsupported.
@@ -942,7 +961,8 @@ def check_lock(clint, launch, env, locker):
         assert reply == {"id": "locked", "Err": "SessionLocked"}, reply
     before = clint.config.read_bytes()
     for request in ({"command": "windows"}, {"command": "focused_window"}, {"command": "get_settings_state"},
-                    {"command": "get_shell_state"},
+                    {"command": "get_shell_state"}, {"command": "get_scene_tree"},
+                    {"command": "get_input_state"}, {"command": "reload_config"},
                     {"command": "move_cursor", "params": {"x": 0, "y": 0}},
                     {"command": "screenshot", "params": {}},
                     {"command": "key", "params": {"keycode": KEY_ALT, "pressed": True}},
