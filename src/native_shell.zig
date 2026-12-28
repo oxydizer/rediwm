@@ -7,6 +7,8 @@ const isWindow = @import("native_surface_role.zig").isWindow;
 const windows = @import("native_shell_windows.zig");
 const Origin = @import("native_repaint_origin.zig");
 const Raster = @import("native_shell_raster.zig").Raster;
+const previews = @import("native_preview.zig");
+const switcher_layout = @import("switcher/linear_layout.zig");
 const alloc = std.heap.c_allocator;
 const Server = c.struct_server;
 const Host = c.struct_desktop_host;
@@ -29,6 +31,9 @@ const Shell = struct {
     menu: View = .{},
     switcher: View = .{},
     switcher_visible: bool = false,
+    switcher_previews: previews.Deck = .{},
+    preview_requests: [previews.max_cards]previews.Request = @splat(.{}),
+    preview_count: usize = 0,
     osd: View = .{},
     osd_visible: bool = false,
     tooltip: View = .{},
@@ -297,6 +302,8 @@ const Shell = struct {
             const valid = if (self.server.switcher_valid) |check| self.server.seat != null and check(self.server.seat) else false;
             if (!valid or self.server.locker != null) self.switcher_visible = false;
             show(nodeOf(&self.switcher), self.switcher_visible);
+            if (self.switcher_visible) self.switcher_previews.sync(self.server, valid, self.preview_requests[0..self.preview_count])
+            else self.switcher_previews.clear();
         }
     }
 
@@ -314,6 +321,7 @@ const Shell = struct {
             self.host.stop.?(self.host.context);
             server.desktop_input = null;
         }
+        self.switcher_previews.deinit();
         server.osd_view = null;
         server.tooltip_view = null;
         for ([_]*View{ &self.prompt, &self.switcher, &self.tooltip, &self.osd, &self.menu, &self.scrim, &self.panel, &self.view }) |view| {
@@ -397,6 +405,14 @@ export fn desktop_switcher_draw(server: *Server, box: Box, rows: [*c]const c.str
         return false;
     };
     shell.switcher_visible = true;
+    shell.preview_count = if (count <= previews.max_cards) count else 0;
+    for (0..shell.preview_count) |i| {
+        shell.preview_requests[i] = .{ .id = rows[i].id, .box = .{
+            .x = c.rediwm_node_coordinate(@as(i64, box.x) + switcher_layout.margin + @as(i64, @intCast(i)) * switcher_layout.stride + 8),
+            .y = c.rediwm_node_coordinate(@as(i64, box.y) + switcher_layout.card_top + 8),
+            .width = 208, .height = 140,
+        } };
+    }
     show(nodeOf(&shell.switcher), true);
     return true;
 }
@@ -404,6 +420,8 @@ export fn desktop_switcher_draw(server: *Server, box: Box, rows: [*c]const c.str
 export fn desktop_switcher_hide(server: *Server) void {
     const shell = of(server) orelse return;
     shell.switcher_visible = false;
+    shell.preview_count = 0;
+    shell.switcher_previews.clear();
     if (shell.switcher.buffer != null) show(nodeOf(&shell.switcher), false);
 }
 

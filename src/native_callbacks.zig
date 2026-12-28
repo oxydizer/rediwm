@@ -30,9 +30,14 @@ export fn discard_frames(frames: *List) void {
 
 // The output that paces a surface's next callbacks, as a bit.
 fn headBit(surface: *Surface) u32 {
-    if ((surface.root == null and surface.cursor_commit == null) or c.wl_list_empty(&surface.committed_frames) != 0) return 0;
+    if ((surface.root == null and surface.cursor_commit == null and surface.preview_visible_outputs == 0) or c.wl_list_empty(&surface.committed_frames) != 0) return 0;
     // Preserve callback order if a window moves between controllers.
     if (c.wl_list_empty(&surface.submitted_frames) == 0) return 0;
+    // An actually visible preview may pace a covered/minimized source. A
+    // visible ordinary window remains authoritative. The submission path
+    // and completion fence are exactly the existing ones.
+    if (surface.visual.visible_outputs == 0 and surface.preview_visible_outputs != 0)
+        return bitOf(@intCast(@ctz(surface.preview_visible_outputs)));
     return bitOf(c.pacing_head(&surface.visual));
 }
 

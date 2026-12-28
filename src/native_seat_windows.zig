@@ -28,7 +28,7 @@ pub fn repaintActivation(seat: *Seat) void {
 }
 
 pub fn presentAny(surface: *Surface) bool {
-    return surface.map_id != 0 and isWindow(surface) and surface.base != null and surface.visual.buffer.*.image != null;
+    return @import("native_surface_role.zig").presentAny(surface);
 }
 
 pub fn present(surface: *Surface) bool {

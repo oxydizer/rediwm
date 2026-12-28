@@ -20,8 +20,8 @@ extern fn rediwm_switcher_preview_get_surface(preview: *sn.Buffer) ?*wlr.Surface
 pub const getSurface = rediwm_switcher_preview_get_surface;
 
 /// A client that nests deeper or stacks more than this shows its first layers.
-const max_depth = 8;
-const max_layers = 32;
+const max_depth = geometry.max_depth;
+const max_layers = geometry.max_layers;
 
 /// One surface of a window, shown by its own node: the toplevel's surface or a
 /// mapped subsurface. Browsers of the Firefox family, video players and GTK's

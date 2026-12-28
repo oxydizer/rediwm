@@ -849,8 +849,9 @@ test "native switcher scene follows secondary origin above fullscreen and retire
     server.heads[1].global = @ptrCast(&word);
     server.heads[1].index = 1;
     server.heads[1].box = .{ .x = -600, .width = 600, .height = 400 };
-    // Synthetic seat identity: only the fixture validity callback sees it.
-    server.seat = @ptrCast(@alignCast(&word));
+    // Real seat storage is required for the preview's active-seat gate.
+    var seat: c.struct_seat = .{ .active = true };
+    server.seat = &seat;
     defer server.seat = null;
     server.switcher_valid = Fixture.valid;
     Fixture.active = true;
@@ -861,6 +862,69 @@ test "native switcher scene follows secondary origin above fullscreen and retire
     c.desktop_order(&server);
     const node: *c.struct_rediwm_node = @fieldParentPtr("link", @as(*c.struct_wl_list, server.scene.*.tree.children.prev));
     try expect(node.enabled and node.x == -428 and node.y == 58 and Fixture.paint_count == 1 and switcher_pixel == 0xff336699);
+    // Unlike the other fake shell windows, this root has a real retained
+    // committed image and an actual scene node. It is minimized and its
+    // normal scene tree is disabled, so no screenshot could find its pixels.
+    var root: Surface = .{ .server = &server, .map_id = 7, .base = surfaces[0].base, .top = surfaces[0].top, .minimized = true };
+    root.tree = c.rediwm_tree_create(&server.scene.*.tree) orelse return error.OutOfMemory;
+    c.wl_list_init(&root.children);
+    c.wl_list_insert(server.surfaces.prev, &root.link);
+    var root_alive = true;
+    defer if (root_alive) {
+        c.wl_list_remove(&root.link);
+        c.rediwm_node_destroy(&root.tree.*.node);
+    };
+    root.visual.buffer = c.rediwm_buffer_create_bound(root.tree, null, null) orelse return error.OutOfMemory;
+    const content = c.pixman_image_create_bits(c.PIXMAN_x8r8g8b8, 200, 100, null, 0) orelse return error.OutOfMemory;
+    defer _ = c.pixman_image_unref(content);
+    c.pixman_image_get_data(content)[0] = 0xff123456;
+    c.rediwm_buffer_set_image(root.visual.buffer, content);
+    c.rediwm_buffer_set_source(root.visual.buffer, .{ .width = 200, .height = 100 });
+    c.rediwm_buffer_set_dest_size(root.visual.buffer, 200, 100);
+    var child: Surface = .{ .server = &server, .base = root.base, .subsurface = root.base, .parent = &root };
+    c.wl_list_init(&child.children);
+    child.tree = c.rediwm_tree_create(root.tree) orelse return error.OutOfMemory;
+    c.wl_list_insert(root.children.prev, &child.pending_link);
+    child.visual.buffer = c.rediwm_buffer_create_bound(child.tree, null, null) orelse return error.OutOfMemory;
+    const child_content = c.pixman_image_create_bits(c.PIXMAN_x8r8g8b8, 80, 30, null, 0) orelse return error.OutOfMemory;
+    defer _ = c.pixman_image_unref(child_content);
+    c.rediwm_buffer_set_image(child.visual.buffer, child_content);
+    c.rediwm_buffer_set_source(child.visual.buffer, .{ .width = 80, .height = 30 });
+    c.rediwm_buffer_set_dest_size(child.visual.buffer, 80, 30);
+    c.rediwm_node_set_position(&child.tree.*.node, -20, 10);
+    c.rediwm_node_set_enabled(&root.tree.*.node, false);
+    c.desktop_order(&server);
+    const preview_root_node: *c.struct_rediwm_node = @fieldParentPtr("link", @as(*c.struct_wl_list, server.scene.*.tree.children.prev));
+    const preview_root: *c.struct_rediwm_tree = c.rediwm_tree_from_node(preview_root_node) orelse return error.NoPreviewTree;
+    const leaf: *c.struct_rediwm_node = @fieldParentPtr("link", @as(*c.struct_wl_list, preview_root.children.next));
+    const child_leaf: *c.struct_rediwm_node = @fieldParentPtr("link", @as(*c.struct_wl_list, preview_root.children.prev));
+    const child_live: *c.struct_scene_view = @ptrCast(@alignCast(child_leaf.data.?));
+    const live: *c.struct_scene_view = @ptrCast(@alignCast(leaf.data.?));
+    try expect(live.preview_layer and live.preview_source == &root and live.surface == null);
+    try expect(leaf.enabled and live.buffer.*.image == content and live.buffer.*.dst_width == 208 and live.buffer.*.dst_height == 104);
+    try expect(!root.tree.*.node.enabled and c.pixman_image_get_data(live.buffer.*.image)[0] == 0xff123456);
+    try expect(child_leaf != leaf and child_live.preview_source == &child and child_live.surface == null);
+    try expect(child_live.buffer.*.image == child_content and child_live.buffer.*.src_box.x == 20 and child_live.buffer.*.src_box.width == 60);
+    try expect(child_leaf.x == leaf.x and child_leaf.y == leaf.y + 10);
+    const next_content = c.pixman_image_create_bits(c.PIXMAN_x8r8g8b8, 200, 100, null, 0) orelse return error.OutOfMemory;
+    defer _ = c.pixman_image_unref(next_content);
+    c.rediwm_buffer_set_image(root.visual.buffer, next_content);
+    root.visual.image_serial += 1;
+    c.desktop_order(&server);
+    try expect(live.buffer.*.image == next_content);
+    server.capture_suspended = true;
+    c.desktop_order(&server);
+    try expect(!preview_root.node.enabled and !leaf.enabled and live.buffer.*.image == null and live.preview_source == null);
+    try expect(!child_leaf.enabled and child_live.buffer.*.image == null and child_live.preview_source == null);
+    server.capture_suspended = false;
+    c.desktop_order(&server);
+    try expect(leaf.enabled and live.buffer.*.image == next_content);
+    // Source destruction retires the binding even before another order pass.
+    c.wl_list_remove(&root.link);
+    c.rediwm_node_destroy(&root.tree.*.node);
+    root_alive = false;
+    try expect(!leaf.enabled and live.buffer.*.image == null and live.preview_source == null);
+    try expect(!child_leaf.enabled and child_live.buffer.*.image == null and child_live.preview_source == null);
     fullscreen = true;
     c.desktop_order(&server);
     try expect(node.enabled and Fixture.paint_count == 1);

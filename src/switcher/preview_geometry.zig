@@ -6,11 +6,21 @@ pub const Rect = struct { x: i32, y: i32, width: i32, height: i32 };
 pub const Source = struct { x: f64, y: f64, width: f64, height: f64 };
 pub const Placement = struct { left: i32, top: i32, right: i32, bottom: i32, crop: Source };
 pub const Fitted = struct { width: i32, height: i32, aspect: f32 };
+pub const max_depth = 8;
+pub const max_layers = 32;
 
 /// Size a Classic linear preview within its existing 208x140 logical slot.
 pub fn fit(sw: f32, sh: f32) ?Fitted {
-    if (!std.math.isFinite(sw) or !std.math.isFinite(sh) or sw <= 0 or sh <= 0) return null;
-    const factor = @min(208 / sw, 140 / sh);
+    return fitWithin(sw, sh, 208, 140);
+}
+
+/// The same aspect-preserving fit for other live preview consumers.
+pub fn fitWithin(sw: f32, sh: f32, max_w: i32, max_h: i32) ?Fitted {
+    if (!std.math.isFinite(sw) or !std.math.isFinite(sh) or sw <= 0 or sh <= 0 or max_w <= 0 or max_h <= 0) return null;
+    // Shell preview boxes are at most a few thousand pixels. The bound also
+    // prevents f32 rounding above the i32 conversion range.
+    if (max_w > 32768 or max_h > 32768) return null;
+    const factor = @min(@as(f32, @floatFromInt(max_w)) / sw, @as(f32, @floatFromInt(max_h)) / sh);
     const aspect = sw / sh;
     if (!std.math.isFinite(factor) or !std.math.isFinite(aspect)) return null;
     return .{
@@ -56,6 +66,8 @@ test "Classic linear preview fit preserves 208 by 140 bounds and aspect" {
     try t.expectEqual(Fitted{ .width = 140, .height = 140, .aspect = 1 }, fit(128, 128).?);
     try t.expect(fit(0, 100) == null);
     try t.expect(fit(std.math.inf(f32), 100) == null);
+    try t.expectEqual(Fitted{ .width = 120, .height = 60, .aspect = 2 }, fitWithin(400, 200, 120, 100).?);
+    try t.expect(fitWithin(100, 100, 0, 100) == null);
 }
 
 test "Classic thumbnail crops negative subsurface offset and viewport source" {

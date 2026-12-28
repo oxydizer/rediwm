@@ -1,0 +1,255 @@
+//! Bounded live preview leaves shared by shell consumers. The source's
+//! committed image is retained, not copied or read back from the GPU. A leaf
+//! has its own crop, position and sampling matrix; it never becomes a client
+//! surface or participates in pointer focus, preferred scale or output enter.
+const std = @import("std");
+const c = @import("native_scene");
+const wl = @import("native_resource.zig");
+const geometry = @import("switcher/preview_geometry.zig");
+const role = @import("native_surface_role.zig");
+const alloc = std.heap.c_allocator;
+const Surface = c.struct_surface;
+const Server = c.struct_server;
+const View = c.struct_scene_view;
+const Node = c.struct_rediwm_node;
+const Box = c.struct_rediwm_snap;
+pub const max_cards = 8;
+const max_layers = geometry.max_layers;
+
+pub const Request = struct {
+    id: u64 = 0,
+    box: Box = .{},
+};
+
+const Layer = struct {
+    source: *Surface,
+    box: geometry.Rect,
+    crop: geometry.Source,
+};
+
+fn contentSize(s: *Surface) ?geometry.Size {
+    if (s.base == null or s.visual.buffer == null) return null;
+    const b = s.visual.buffer;
+    if (b.*.image == null or b.*.transform != c.WL_OUTPUT_TRANSFORM_NORMAL) return null;
+    var width: c_int = 0;
+    var height: c_int = 0;
+    c.rediwm_buffer_size(b, &width, &height);
+    if (width <= 0 or height <= 0) return null;
+    return .{ .width = width, .height = height };
+}
+
+fn layerAt(source: *Surface, x: i64, y: i64) ?Layer {
+    const size = contentSize(source) orelse return null;
+    const src = source.visual.buffer.*.src_box;
+    return .{ .source = source, .box = .{
+        .x = std.math.cast(i32, x) orelse return null,
+        .y = std.math.cast(i32, y) orelse return null,
+        .width = size.width,
+        .height = size.height,
+    }, .crop = .{ .x = src.x, .y = src.y, .width = src.width, .height = src.height } };
+}
+
+// Use the applied tree's own stacking order, not the visible output stack
+// (which excludes minimized/covered windows). Only real attached
+// subsurfaces are traversed. A popup, chrome, shell or input-method node is
+// never eligible merely because it is geometrically inside the window.
+fn collect(source: *Surface, x: i64, y: i64, depth: usize, layers: *[max_layers]Layer, used: *usize) void {
+    if (source.tree == null or used.* == layers.len) return;
+    var nodes = wl.Iterator(Node, "link").init(&source.tree.*.children);
+    while (nodes.next()) |node| {
+        if (used.* == layers.len) break;
+        if (node == &source.visual.buffer.*.node) {
+            if (layerAt(source, x + node.x, y + node.y)) |layer| {
+                layers[used.*] = layer;
+                used.* += 1;
+            }
+        } else if (depth < geometry.max_depth and node.type == c.REDIWM_NODE_TREE and node.enabled) {
+            var children = wl.Iterator(Surface, "pending_link").init(&source.children);
+            while (children.next()) |child| {
+                if (child.tree == null or child.subsurface == null or child.parent != source or node != &child.tree.*.node) continue;
+                // Do not descend through an unmapped parent.
+                if (contentSize(child) != null) collect(child, x + node.x, y + node.y, depth + 1, layers, used);
+                break;
+            }
+        }
+    }
+}
+
+fn find(server: *Server, id: u64) ?*Surface {
+    if (id == 0) return null;
+    var surfaces = wl.Surfaces.init(&server.surfaces);
+    while (surfaces.next()) |s| if (s.map_id == id and role.presentAny(s)) return s;
+    return null;
+}
+
+const Slot = struct {
+    view: View = .{ .preview_layer = true },
+    gone: c.struct_wl_listener = .{ .notify = sourceGone },
+    source_serial: u64 = 0,
+
+    fn clear(self: *Slot) void {
+        if (self.view.preview_source != null) {
+            self.view.preview_source.*.preview_visible_outputs = 0;
+            c.wl_list_remove(&self.gone.link);
+            self.view.preview_source = null;
+        }
+        self.source_serial = 0;
+        if (self.view.mask) |mask| _ = c.pixman_image_unref(mask);
+        self.view.mask = null;
+        c.rediwm_node_set_enabled(&self.view.buffer.*.node, false);
+        c.rediwm_buffer_set_image(self.view.buffer, null);
+    }
+
+    fn sourceGone(raw: [*c]c.struct_wl_listener, _: ?*anyopaque) callconv(.c) void {
+        const listener: *c.struct_wl_listener = raw;
+        const self: *Slot = @fieldParentPtr("gone", listener);
+        self.clear();
+    }
+
+    fn bind(self: *Slot, layer: Layer, at: geometry.Placement, x: i32, y: i32) bool {
+        const source = layer.source;
+        const b = source.visual.buffer;
+        const width = at.right - at.left;
+        const height = at.bottom - at.top;
+        // Pixman's software path maps local preview coordinates to the same
+        // crop as GLES/Vulkan. The original image's transform is restored
+        // after every preview draw.
+        var mapping: c.pixman_f_transform_t = undefined;
+        c.pixman_f_transform_init_scale(&mapping, at.crop.width / @as(f64, @floatFromInt(width)), at.crop.height / @as(f64, @floatFromInt(height)));
+        mapping.m[0][2] = at.crop.x;
+        mapping.m[1][2] = at.crop.y;
+        if (c.pixman_transform_from_pixman_f_transform(&self.view.preview_matrix, &mapping) == 0) return false;
+        if (self.view.preview_source != source) {
+            self.clear();
+            self.view.preview_source = source;
+            c.wl_signal_add(&b.*.node.events.destroy, &self.gone);
+        }
+        const dst = self.view.buffer;
+        if (dst.*.image != b.*.image) {
+            c.rediwm_buffer_set_image(dst, b.*.image);
+        } else if (self.source_serial != source.visual.image_serial) {
+            c.rediwm_buffer_damage(dst, null);
+        }
+        self.source_serial = source.visual.image_serial;
+        if (self.view.mask != source.visual.mask) {
+            if (self.view.mask) |mask| _ = c.pixman_image_unref(mask);
+            self.view.mask = if (source.visual.mask) |mask| c.pixman_image_ref(mask) else null;
+        }
+        c.rediwm_buffer_set_alpha_multiplier(dst, b.*.alpha_multiplier);
+        c.rediwm_buffer_set_opacity(dst, b.*.opacity);
+        c.rediwm_buffer_set_source(dst, .{ .x = at.crop.x, .y = at.crop.y, .width = at.crop.width, .height = at.crop.height });
+        c.rediwm_buffer_set_dest_size(dst, width, height);
+        c.rediwm_node_set_position(&dst.*.node, c.rediwm_node_coordinate(@as(i64, x) + at.left), c.rediwm_node_coordinate(@as(i64, y) + at.top));
+        c.rediwm_node_set_enabled(&dst.*.node, true);
+        c.rediwm_node_raise_to_top(&dst.*.node);
+        return true;
+    }
+};
+
+// The shell consumer must first validate its own lease (the switcher
+// already verifies its active seat, workspace, layout and originating focus).
+// Headless scene builds deliberately have only an opaque seat pointer.
+pub fn allowed(server: *const Server, lease_valid: bool) bool {
+    return lease_valid and server.failed == 0 and !server.capture_suspended and server.locker == null and server.guard_view == null and server.seat != null;
+}
+
+pub const Deck = struct {
+    // One disabled tree is pruned by the normal scene walker when closed.
+    root: ?*c.struct_rediwm_tree = null,
+    active: usize = 0,
+    slots: [max_cards * max_layers]?*Slot = @splat(null),
+
+    fn slot(self: *Deck, server: *Server, index: usize) ?*Slot {
+        if (self.slots[index]) |existing| return existing;
+        const parent = self.root orelse blk: {
+            const tree: *c.struct_rediwm_tree = c.rediwm_tree_create(&server.scene.*.tree) orelse return null;
+            c.rediwm_node_set_enabled(&tree.node, false);
+            self.root = tree;
+            break :blk tree;
+        };
+        const result = alloc.create(Slot) catch return null;
+        result.* = .{};
+        result.view.buffer = c.rediwm_buffer_create_bound(parent, null, null) orelse {
+            alloc.destroy(result);
+            return null;
+        };
+        result.view.buffer.*.node.data = &result.view;
+        c.rediwm_buffer_set_filter(result.view.buffer, c.REDIWM_FILTER_BILINEAR);
+        c.rediwm_node_set_enabled(&result.view.buffer.*.node, false);
+        self.slots[index] = result;
+        return result;
+    }
+
+    fn releaseFrom(self: *Deck, first: usize) void {
+        if (first < self.active) for (self.slots[first..self.active]) |maybe| {
+            const item = maybe orelse break;
+            item.clear();
+        };
+    }
+
+    pub fn clear(self: *Deck) void {
+        self.releaseFrom(0);
+        self.active = 0;
+        if (self.root) |root| c.rediwm_node_set_enabled(&root.node, false);
+    }
+
+    pub fn deinit(self: *Deck) void {
+        self.clear();
+        for (&self.slots) |*maybe| {
+            const item = maybe.* orelse break;
+            c.rediwm_node_destroy(&item.view.buffer.*.node);
+            alloc.destroy(item);
+            maybe.* = null;
+        }
+        if (self.root) |root| c.rediwm_node_destroy(&root.node);
+        self.root = null;
+    }
+
+    // Call from the existing shell ordering pass after placing the backing
+    // panel. None of these leaves own a refresh timer or request a frame.
+    pub fn sync(self: *Deck, server: *Server, lease_valid: bool, requests: []const Request) void {
+        if (!allowed(server, lease_valid) or requests.len > max_cards) return self.clear();
+        var next: usize = 0;
+        for (requests) |request| {
+            const root = find(server, request.id) orelse continue;
+            const size = contentSize(root) orelse continue;
+            const fitted = geometry.fitWithin(@floatFromInt(size.width), @floatFromInt(size.height), request.box.width, request.box.height) orelse continue;
+            const x = c.rediwm_node_coordinate(@as(i64, request.box.x) + @divTrunc(request.box.width - fitted.width, 2));
+            const y = c.rediwm_node_coordinate(@as(i64, request.box.y) + @divTrunc(request.box.height - fitted.height, 2));
+            var layers: [max_layers]Layer = undefined;
+            var used: usize = 0;
+            collect(root, -@as(i64, root.visual.buffer.*.node.x), -@as(i64, root.visual.buffer.*.node.y), 0, &layers, &used);
+            const first = next;
+            var failed = false;
+            for (layers[0..used]) |layer| {
+                const at = geometry.placement(size, layer.box, layer.crop, .{ .width = fitted.width, .height = fitted.height }) orelse continue;
+                const item = self.slot(server, next) orelse { failed = true; break; };
+                if (!item.bind(layer, at, x, y)) { failed = true; break; }
+                next += 1;
+            }
+            // A failed bind does not leave a partial window's content under
+            // the next card. Retire its layers and retain the ordinary icon.
+            if (failed) {
+                for (self.slots[first..next]) |item| if (item) |slot_item| slot_item.clear();
+                next = first;
+            }
+        }
+        self.releaseFrom(next);
+        self.active = next;
+        if (self.root) |root| {
+            c.rediwm_node_set_enabled(&root.node, next != 0);
+            if (next != 0) c.rediwm_node_raise_to_top(&root.node);
+        }
+    }
+};
+
+test "preview protection gate rejects unavailable seat, revoked lease and capture fence" {
+    var server: Server = .{};
+    try std.testing.expect(!allowed(&server, true));
+    var identity: u64 = 0;
+    server.seat = @ptrCast(&identity); // never dereferenced by this gate
+    try std.testing.expect(allowed(&server, true));
+    try std.testing.expect(!allowed(&server, false));
+    server.capture_suspended = true;
+    try std.testing.expect(!allowed(&server, true));
+}

@@ -295,8 +295,9 @@ fn plan(gpu: *Graphics, server: *c.struct_server, items: []const c.struct_scene_
     for (items, 0..) |*item, i| {
         // One device allocation per texture plus the target and staging buffer.
         if (i + 2 >= gpu.limits.maxMemoryAllocationCount) return error.Vulkan;
+        if (!c.draw_intersects(item, frame.damage)) continue;
         const image = item.view.*.buffer.*.image;
-        if (attachment(image) != null or !c.draw_intersects(item, frame.damage) or (i < gpu.used and gpu.draws[i].source == image)) continue;
+        if (attachment(image) != null or (i < gpu.used and gpu.draws[i].source == image)) continue;
         bytes += @as(u64, side(c.pixman_image_get_width(image))) * side(c.pixman_image_get_height(image)) * 4;
     }
     frame.readback_at = bytes;

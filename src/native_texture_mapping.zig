@@ -16,7 +16,7 @@ pub fn map(draw: *const c.struct_scene_draw, inverted: bool) ?Mapping {
     const width: f64 = @floatFromInt(c.pixman_image_get_width(view.buffer.*.image));
     const height: f64 = @floatFromInt(c.pixman_image_get_height(view.buffer.*.image));
     var result: Mapping = undefined;
-    const client = view.surface != null and content.filter_mode == c.REDIWM_FILTER_BILINEAR;
+    const client = (view.surface != null or view.preview_source != null) and content.filter_mode == c.REDIWM_FILTER_BILINEAR;
     var edges: sampling.Edges = undefined;
     for (corners, 0..) |corner, i| {
         const x = (layout.x + corner[0] * layout.width) / float(view.item.width);
