@@ -90,6 +90,7 @@
     "match_window_rules": "present",
     "get_window_rules": "partial",
     "get_capture_state": "partial",
+    "stop_all_capture": "partial",
     "get_performance_stats": "partial",
     "reset_performance_stats": "partial",
     "get_panel_stats": "partial",

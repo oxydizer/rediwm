@@ -182,6 +182,17 @@ fn volumeValid(volume: f32) bool {
 pub fn action(context: *anyopaque, a: A, act: p.Action) !p.Response {
     const host = try unlocked(context);
     switch (act) {
+        .stop_all_capture => {
+            const scene: *@import("native_scene").struct_server = @ptrCast(@alignCast(host.server));
+            if (!scene.presentation_available or scene.desktop_input == null) return error.Unsupported;
+            // Retire the owned recorder before stopping external copy roles.
+            // The native capture epoch rejects old sources and unpublished
+            // frame tickets. No unrelated Wayland connection is destroyed.
+            host.recording.stop();
+            host.screenshot.retire();
+            @import("c_native").desktop_stop_capture(host.server);
+            return .{ .ok = .handled };
+        },
         .play_sound => |args| {
             // Never spawn a player when the native sound manager was not
             // admitted (for example a nested session with inherited host

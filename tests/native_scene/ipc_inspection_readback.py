@@ -45,10 +45,11 @@ opacity = 0.8
         proc, log = spawn_compositor(tmp, outputs=outputs, renderer="pixman",
                                      config_content=config, env_extra={"REDIWM_IPC_AUTOMATION": str(int(automation))})
         client = None
+        second_client = None
         try:
             with IPCClient(tmp, timeout=15) as ipc:
                 caps = set(ipc.get_capabilities())
-                assert {"get_window_rules", "match_window_rules", "get_capture_state",
+                assert {"get_window_rules", "match_window_rules", "get_capture_state", "stop_all_capture",
                         "get_panel_stats", "reset_panel_stats"} <= caps
                 assert ("sample_pixels" in caps) == automation
                 result = ipc.query("match_window_rules", {"app_id": "rule-fixture", "backend": "xdg"})
@@ -157,9 +158,45 @@ opacity = 0.8
                             client.stdin.write("end_window_capture\n")
                             client.stdin.flush()
                             wait_for(lambda: not ipc.query("get_capture_state")["active_sessions"], "capture role destroyed")
+                    # Start a second actual capture role on a separate client.
+                    # The first output capture is still active.
+                    second_log = tmp / "capture-second.log"
+                    with second_log.open("w") as output2:
+                        second_client = subprocess.Popen([str(directory / "client")],
+                            env=dict(env, CAPTURE_APP_ID="stop-window-fixture"),
+                            stdin=subprocess.PIPE, stdout=output2, stderr=output2, text=True)
+                    ipc.wait_for("window_mapped", app_id="stop-window-fixture")
+                    second_client.stdin.write("window_capture\n")
+                    second_client.stdin.flush()
+                    wait_for(lambda: ipc.query("get_capture_state")["active_sessions"] == 2,
+                             "two actual capture sessions")
+                    wait_for(lambda: "ready " in second_log.read_text(), "second capture completed")
+                    ipc.action("stop_all_capture")
+                    wait_for(lambda: "stopped" in (tmp / "capture.log").read_text()
+                             and "stopped" in second_log.read_text(), "both capture roles stopped")
+                    state = ipc.query("get_capture_state")
+                    assert state["active_sessions"] == 0 and state["sessions"] == [] and state["indicator"] is None, state
+                    assert {w["app_id"] for w in ipc.get_windows()} >= {"rule-fixture", "stop-window-fixture"}
+                    assert client.poll() is None and second_client.poll() is None
+                    # An ordinary fresh authorized source can capture again.
+                    client.stdin.write("end_window_capture\n")
+                    client.stdin.flush()
+                    wait_for(lambda: (tmp / "capture.log").read_text().count("ended window capture") >= 2,
+                             "retired source destroyed")
+                    client.stdin.write("capture\n")
+                    client.stdin.flush()
+                    wait_for(lambda: (tmp / "capture.log").read_text().count("ready ") >= 3,
+                             "fresh post-stop capture")
+                    assert ipc.query("get_capture_state")["active_sessions"] == 1
+                    ipc.action("stop_all_capture")
+                    wait_for(lambda: (tmp / "capture.log").read_text().count("stopped") >= 2,
+                             "fresh capture stopped")
+                    assert ipc.query("get_capture_state")["active_sessions"] == 0
+                    stop_process(second_client)
+                    second_client = None
                     stop_process(client)
                     client = None
-                    wait_for(lambda: not ipc.query("get_capture_state")["active_sessions"], "capture client disconnected")
+                    wait_for(lambda: not ipc.query("get_capture_state")["active_sessions"], "capture clients disconnected")
                 # Real ext-session-lock is independent of IPC automation. A
                 # locked session refuses both reading and resetting counters.
                 lock_dir = tmp / "lock-client"
@@ -171,6 +208,7 @@ opacity = 0.8
                     Observer(locker).expect("locked")
                     denied(ipc.get_perf, "SessionLocked")
                     denied(ipc.reset_perf, "SessionLocked")
+                    denied(lambda: ipc.action("stop_all_capture"), "SessionLocked")
                     locker.stdin.write(b"unlock\n")
                     locker.stdin.flush()
                     assert locker.wait(timeout=5) == 0
@@ -189,6 +227,8 @@ opacity = 0.8
                 print((tmp / "capture.log").read_text(errors="replace"))
             raise
         finally:
+            if second_client is not None:
+                stop_process(second_client)
             if client is not None:
                 stop_process(client)
             stop_process(proc)

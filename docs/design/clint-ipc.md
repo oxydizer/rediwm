@@ -526,6 +526,19 @@ the one-shot screenshot/fixture sample, invent a pending recorder session,
 expose pixels, or claim a last-failure field that native capture does not
 currently maintain globally.
 
+`stop_all_capture` uses the native capture authority, not synthetic clicks.
+It stops the shell-managed recorder (including pending preparation), retires
+a pending shell screenshot, stops existing image-copy roles and invalidates
+old source descriptors and staged presentation tickets through the capture
+epoch. Native clients receive the protocol stopped event and retain their
+unrelated windows, unlike Classic's disconnect fallback. A fresh authorized
+source can capture again; this does not disable future capture or revoke
+already saved files. A pre-stop image already handed to the disk worker may
+finish saving. Unsupported backends, locked sessions, and ungranted sandbox
+peers are refused. The real simulated output and window capture fixture checks
+two concurrent sessions, both stopped events, indicator retirement, an
+unchanged mapped window, and fresh post-stop capture with automation off and on.
+
 `get_panel_stats` counts successful native compositor menu paint callbacks,
 their measured monotonic duration and actual Pixman allocation bytes (stride
 times height); it does not count taskbar, client Settings windows, desktop,
