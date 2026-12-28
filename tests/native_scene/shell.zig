@@ -148,6 +148,9 @@ const App = struct {
     };
 };
 
+export fn frame_time_ns() u64 {
+    return 0;
+}
 export fn foreign_sync(_: *Server) void {
     log(.foreign, .{});
 }

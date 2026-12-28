@@ -3123,15 +3123,15 @@ test "wire receipt distinguishes normal Alt release handoff from early switcher 
     try expect(Fixture.countKey(14, 56, true) == 1 and Fixture.countKey(14, 56, false) == 1);
     try expect(Fixture.countKey(14, 15, true) == 0 and Fixture.countKey(15, 15, true) == 0);
     try expect(Fixture.countKey(15, 56, true) == 0 and Fixture.countKey(15, 56, false) == 0);
-    var step: u8 = 0;
+    var reached: u8 = 0;
     for (Fixture.wire[0..Fixture.len]) |event| {
-        if (step == 0 and event.slot == 14 and event.opcode == c.WL_KEYBOARD_KEY and event.code == 56 and event.state == 0) step = 1
-        else if (step == 1 and event.slot == 14 and event.opcode == c.WL_KEYBOARD_MODIFIERS and event.depressed == Fixture.shift_mask) step = 2
-        else if (step == 2 and event.slot == 14 and event.opcode == c.WL_KEYBOARD_LEAVE) step = 3
-        else if (step == 3 and event.slot == 15 and event.opcode == c.WL_KEYBOARD_ENTER) step = 4
-        else if (step == 4 and event.slot == 15 and event.opcode == c.WL_KEYBOARD_MODIFIERS and event.depressed == Fixture.shift_mask) step = 5;
+        if (reached == 0 and event.slot == 14 and event.opcode == c.WL_KEYBOARD_KEY and event.code == 56 and event.state == 0) reached = 1
+        else if (reached == 1 and event.slot == 14 and event.opcode == c.WL_KEYBOARD_MODIFIERS and event.depressed == Fixture.shift_mask) reached = 2
+        else if (reached == 2 and event.slot == 14 and event.opcode == c.WL_KEYBOARD_LEAVE) reached = 3
+        else if (reached == 3 and event.slot == 15 and event.opcode == c.WL_KEYBOARD_ENTER) reached = 4
+        else if (reached == 4 and event.slot == 15 and event.opcode == c.WL_KEYBOARD_MODIFIERS and event.depressed == Fixture.shift_mask) reached = 5;
     }
-    try expect(step == 5);
+    try expect(reached == 5);
     Fixture.key(seat, 42, false);
     Fixture.mod(seat, 0);
     try expect(Fixture.countKey(15, 42, false) == 1 and seat.keys.size == 0);
