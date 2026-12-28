@@ -115,6 +115,11 @@ pub fn viewAt(server: *Server, x: Fixed, y: Fixed, sx: *Fixed, sy: *Fixed) ?*Vie
         };
         if (server.drag_icon != null and surface.root == server.drag_icon) continue;
         if (surface.root != null and (!workspace.visible(surface.root) or (surface.root.*.ime_role and !surface.root.*.ime_visible))) continue;
+        // Rendering uses the same output-membership clip. A strip whose
+        // tile lies across another connector cannot intercept its pointer.
+        if (surface.root != null) if (@import("native_auto_layout.zig").stripHead(server, surface.root)) |head| {
+            if (!c.rediwm_snap_contains(server.heads[head].box, px, py)) continue;
+        };
         if (surface_local(surface, x, y, false, sx, sy)) return view;
     }
     return null;

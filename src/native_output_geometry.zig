@@ -13,11 +13,15 @@ fn overlap(a: i64, length: i64, b: i64, size: i64) u64 {
 export fn output_intersections(server: *Server, view: *c.struct_scene_view) u32 {
     // Retain the last physical anchor while every head is disconnected.
     if (server.head_count == 0) return 0;
+    const strip_head = if (view.surface != null and view.surface.*.root != null)
+        @import("native_auto_layout.zig").stripHead(server, view.surface.*.root)
+    else null;
     const box = view.box;
     var largest: u64 = 0;
     var mask: u32 = 0;
-    view.primary = 0;
+    view.primary = @intCast(strip_head orelse 0);
     for (server.heads[0..server.head_count], 0..) |*head, i| {
+        if (strip_head) |owner| if (i != owner) continue;
         const h = head.box;
         const area = overlap(box.x, box.width, h.x, h.width) * overlap(box.y, box.height, h.y, h.height);
         if (area == 0) continue;

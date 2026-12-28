@@ -1,4 +1,4 @@
-//! Clint's bounded, single-output adapter to the shared Scrolling strip.
+//! Clint's per-output adapter to the shared Scrolling strip.
 //! The strip owns membership, dimensions, and view; the native configure
 //! queue applies rectangles to real clients. Nothing invents a Canvas camera.
 const std = @import("std");
@@ -24,10 +24,11 @@ pub const Entry = struct {
         self.* = .{};
     }
 
-    pub fn sync(self: *Entry, server: *c.struct_server, members: []const scroll.Member, area: scroll.Box, gap: u32, identity: u32) bool {
+    pub fn sync(self: *Entry, server: *c.struct_server, members: []const scroll.Member, area: scroll.Box, gap: u32, head: *const c.struct_output_head) bool {
+        const identity = head.mode.identity;
         if (self.identity != identity) self.deinit();
         var prefs: c.struct_desktop_scroll_preferences = .{ .width = 0.5, .widths = .{ 1.0 / 3.0, 0.5, 2.0 / 3.0, 1, 0, 0, 0, 0 }, .width_count = 4, .center = c.DESKTOP_SCROLL_OVERFLOW, .direction = c.DESKTOP_SCROLL_AUTO };
-        if (server.desktop_input) |host| if (host.*.scroll_preferences) |read| read(host.*.context, &server.heads[0].mode.name, &prefs);
+        if (server.desktop_input) |host| if (host.*.scroll_preferences) |read| read(host.*.context, &head.mode.name, &prefs);
         const options: scroll.Options = .{
             .width = scroll.clampFraction(prefs.width),
             .direction = switch (prefs.direction) {

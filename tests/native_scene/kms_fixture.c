@@ -89,7 +89,9 @@ drmModeResPtr drmModeGetResources(int fd) {
   configured = !strcmp(scenario, "settings");
   ipc_suite = !strcmp(scenario, "ipc-suite");
   settings_app = !strncmp(scenario, "settings-", 9) || ipc_suite;
-  if (ipc_suite) {
+  static bool ipc_initialized;
+  if (ipc_suite && !ipc_initialized) {
+    ipc_initialized = true;
     const char *requested = getenv("REDIWM_TEST_IPC_OUTPUTS");
     assert(requested && (!strcmp(requested, "1") || !strcmp(requested, "2")));
     connected = atoi(requested);

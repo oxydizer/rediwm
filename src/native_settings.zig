@@ -1,7 +1,7 @@
 //! Clint's half of rediwm-settings, as `ipc/settings_state.zig` is the
 //! wlroots compositor's: `get_settings_state` and `settings_action`. The types
 //! and the rules are in `ipc/protocol_settings.zig`; the pages belong to
-//! Settings. What this desktop does not have (zones, Panorama, multimonitor scrolling,
+//! Settings. What this desktop does not have (zones, Panorama,
 //! automatic power actions) is left at the state's defaults, and an action
 //! for it answers `Unsupported`.
 const std = @import("std");
@@ -350,7 +350,7 @@ fn power(self: *Host, a: A) !settings.Power {
 // ----- actions -----
 
 /// Report actual native placement; saved Scrolling can temporarily fall
-/// back to split with multiple outputs. Canvas requires a single managed Pixman output.
+/// back when no usable head remains. Canvas requires a single managed Pixman output.
 pub fn effectiveMode(self: *Host) config.loader.DesktopMode {
     return if (native.desktop_layout_canvas(self.server)) .canvas else if (native.desktop_layout_scrolling(self.server)) .scrolling else if (native.desktop_layout_enabled(self.server)) .tiling else .classic;
 }

@@ -167,25 +167,127 @@ def run(direction):
         assert proc.returncode == 0, proc.returncode
 
 
-def multihead_boundary():
+def multihead_strips():
+    capture = os.environ.get("REDIWM_SCROLL_TEST_CAPTURE") == "1"
     with tempfile.TemporaryDirectory(prefix="clint-scroll-multi-") as directory:
         tmp = Path(directory)
-        proc, log = spawn_compositor(tmp, renderer="pixman", outputs="2",
-                                     config_content='[compositor]\nxwayland = false\ndesktop_mode = "scrolling"\n',
-                                     env_extra={"REDIWM_IPC_AUTOMATION": "0"})
+        config = ('[compositor]\nxwayland = false\ndesktop_mode = "scrolling"\n'
+                  'scroll_column_width = 0.5\nscroll_center = "never"\n'
+                  '[[outputs]]\nname = "NATIVE-1"\nscroll_direction = "horizontal"\n'
+                  '[[outputs]]\nname = "NATIVE-2"\nscale = 1.25\nscroll_direction = "vertical"\n'
+                  '[keybinds.workspace]\n"F8" = "focus_right"\n')
+        proc, log = spawn_compositor(tmp, renderer="pixman", outputs="2", config_content=config,
+                                     env_extra={"REDIWM_IPC_AUTOMATION": "1" if capture else "0"})
+        clients = []
         try:
-            with IPCClient(tmp, timeout=15) as ipc:
-                assert len(ipc.get_outputs()) == 2
-                assert ipc.query("get_settings_state")["temporary_mode"] == "tiling"
-                assert next(w for w in ipc.get_workspaces() if w["is_focused"])["layout"] == "split"
-                for persist in (True, False):
-                    try:
-                        ipc.action("set_desktop_mode", {"mode": "scrolling", "persist": persist})
-                    except IPCError as error:
-                        assert str(error) == "Unsupported", error
-                    else:
-                        raise AssertionError("unqualified two-output scrolling was accepted")
+            build_client(tmp)
+            env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=wayland_display_name(tmp))
+            with IPCClient(tmp, timeout=20) as ipc:
+                def add(name):
+                    clients.append(subprocess.Popen([str(tmp / "client"), "--app-id", name, "--title", name],
+                                                    env=dict(env, REDIWM_TEST_FILL="ffb837ed" if name.startswith("left-") else "ff39c481", REDIWM_TEST_NO_CHILD="1"), stdout=subprocess.DEVNULL))
+                    ipc.wait_for("window_mapped", app_id=name)
+                    wid = next(w["id"] for w in ipc.get_windows() if w["app_id"] == name)
+                    ipc.wait_for("window_geometry_settled", window_id=wid)
+                    return wid
+                def current():
+                    return next(w for w in ipc.get_workspaces() if w["is_focused"])
+                def strips():
+                    return {s["output"]:s for s in current().get("output_strips", [])}
+                def ids(output):
+                    return [m["id"] for col in strips()[output]["columns"] for m in col["members"]]
+                def rows():
+                    return {w["id"]:w for w in ipc.get_windows()}
+                def focus(wid):
+                    ipc.focus_window(wid)
+                    ipc.wait_for("window_focused", window_id=wid)
+                    ipc.wait_for("window_geometry_settled", window_id=wid)
+                heads = {head["name"]:head for head in ipc.get_outputs()}
+                first, second = heads["NATIVE-1"], heads["NATIVE-2"]
+                assert first["logical_width"] != second["logical_width"], heads
+                assert current()["layout"] == "scrolling"
+                assert strips()["NATIVE-1"]["direction"] == "horizontal"
+                assert strips()["NATIVE-2"]["direction"] == "vertical"
+                left = [add(f"left-{i}") for i in range(4)]
+                right = [add(f"right-{i}") for i in range(3)]
+                first_flip = len(proc.fixture_displays.events)
+                for wid in right:
+                    ipc.wait_for("window_geometry_settled", window_id=wid)
+                    ipc.action("move_window_to", {"id":wid,"output":"NATIVE-2"})
+                    ipc.wait_for("window_geometry_settled", window_id=wid)
+                wait_for(lambda: ids("NATIVE-1") == left and ids("NATIVE-2") == right, "ownership transfer failed")
+                wait_for(lambda: {n // 10 for event,n in proc.fixture_displays.events[first_flip:] if event=="queued"} == {0,1}, "both heads did not request fresh page flips")
+                def pixel(head, point, label):
+                    from PIL import Image
+                    path = tmp / (label + ".png")
+                    ipc.screenshot(str(path), output=head["name"])
+                    with Image.open(path) as img:
+                        x = round((point[0]-head["x"])*img.width/head["logical_width"])
+                        y = round((point[1]-head["y"])*img.height/head["logical_height"])
+                        return img.convert("RGB").getpixel((x,y))
+                def check_pixel(wid, head, color, label):
+                    box=rows()[wid]
+                    x=(max(box["x"],head["x"])+min(box["x"]+box["width"],head["x"]+head["logical_width"]))//2
+                    y=(max(box["y"],head["y"])+min(box["y"]+box["height"],head["y"]+head["logical_height"]))//2
+                    observed=pixel(head,(x,y),label)
+                    assert all(abs(a-b)<8 for a,b in zip(observed,color)), (observed,color,box,head)
+                if capture:
+                    focus(left[0])
+                    check_pixel(left[0],first,(184,55,237),"left-after-transfer")
+                    focus(right[-1])
+                    check_pixel(right[-1],second,(57,196,129),"right-after-transfer")
+
+                focus(left[0])
+                wait_for(lambda: strips()["NATIVE-1"]["view"] == 0, "first strip did not reveal leading tile")
+                trailing = rows()[left[-1]]
+                assert trailing["x"] >= first["x"] + first["logical_width"], trailing
+                assert ipc.get_window_debug(left[-1])["outputs"] == []
+                # An offscreen left tile physically overlaps the right display,
+                # but must not win its hit test or send wl_output.enter there.
+                point_x = max(second["x"] + 5, trailing["x"] + 5)
+                point_y = max(second["y"] + 5, trailing["y"] + 5)
+                assert point_x < second["x"]+second["logical_width"], (point_x,second,trailing)
+                hit = ipc.hit_test(point_x,point_y)
+                assert hit.get("window_id") != left[-1], hit
+                if capture:
+                    observed = pixel(second,(point_x,point_y),"no-left-overflow")
+                    assert observed != (184,55,237), observed
+                right_saved = strips()["NATIVE-2"]["view"]
+                focus(left[-1])
+                assert strips()["NATIVE-1"]["view"] > 0
+                assert strips()["NATIVE-2"]["view"] == right_saved
+                right_before = strips()["NATIVE-1"]["view"]
+                focus(right[0])
+                assert strips()["NATIVE-1"]["view"] == right_before
+                focus(right[-1])
+                assert strips()["NATIVE-2"]["view"] > 0
+                assert strips()["NATIVE-1"]["view"] == right_before
+                focus(left[-1])
+                proc.inject_input("k",66,1)
+                proc.inject_input("k",66,0)
+                wait_for(lambda: any(w["is_focused"] and w["id"] in right for w in rows().values()), "keyboard did not cross output at strip boundary")
+                # Workspace state is synchronized globally, but each numbered
+                # workspace has a separate strip per output.
+                retained = {key:ids(key) for key in strips()}
+                ipc.action("switch_workspace", {"workspace":2})
+                fresh = add("workspace-two")
+                assert set(sum([ids(key) for key in strips()],[])) == {fresh}
+                ipc.action("switch_workspace", {"workspace":1})
+                wait_for(lambda: {key:ids(key) for key in strips()} == retained,"workspace strips not retained")
+                # Hotplug the second connector through the private monitor.
+                proc.fixture_monitor.sendall(b"1")
+                wait_for(lambda: len([h for h in ipc.get_outputs() if h["enabled"]]) == 1, "second connector not removed")
+                assert current()["layout"] == "scrolling"
+                wait_for(lambda: {m["id"] for col in current()["columns"] for m in col["members"]} == set(left+right), "removed head windows orphaned")
+                proc.fixture_monitor.sendall(b"2")
+                wait_for(lambda: len([h for h in ipc.get_outputs() if h["enabled"]]) == 2, "second connector not restored")
+                wait_for(lambda: set(sum([ids(key) for key in strips()],[])) == set(left+right), "windows disappeared on reconnect")
+        except BaseException:
+            print((tmp / "compositor.log").read_text(errors="replace")[-6000:])
+            raise
         finally:
+            for peer in clients:
+                stop_process(peer)
             stop_process(proc)
             log.close()
         assert proc.returncode == 0, proc.returncode
@@ -195,4 +297,4 @@ if __name__ == "__main__":
     assert os.environ.get("REDIWM_TEST_BACKEND") == "clint"
     run("horizontal")
     run("vertical")
-    multihead_boundary()
+    multihead_strips()

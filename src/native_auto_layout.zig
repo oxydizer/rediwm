@@ -95,17 +95,15 @@ pub export fn desktop_layout_set(raw: *anyopaque, enabled: bool) void {
     // renderer timer or a second recursive repaint.
 }
 
-/// The initial strip is qualified on exactly one output. A hotplug that
-/// adds a head falls back to split placement until one remains, so offscreen
-/// strip members cannot spill onto an unrelated connector.
+/// A strip belongs to one physical output identity, within a shared workspace.
 pub export fn desktop_layout_scroll_available(raw: *anyopaque) bool {
     const server: *Server = @ptrCast(@alignCast(raw));
-    return server.head_count == 1;
+    return server.head_count > 0 and server.head_count <= c.MAX_HEADS;
 }
 
 pub export fn desktop_layout_scrolling(raw: *anyopaque) bool {
     const server: *Server = @ptrCast(@alignCast(raw));
-    return server.automatic_layout and server.automatic_scrolling and server.head_count == 1;
+    return server.automatic_layout and server.automatic_scrolling and desktop_layout_scroll_available(raw);
 }
 
 pub export fn desktop_layout_set_scrolling(raw: *anyopaque) void {
@@ -117,13 +115,31 @@ pub export fn desktop_layout_set_scrolling(raw: *anyopaque) void {
     note(server);
 }
 
-pub fn stripOf(server: *Server, id: u32) ?*const @import("scroll_layout.zig").Strip {
-    if (!desktop_layout_scrolling(server) or id == 0 or id > workspace.count or
+pub fn stripOf(server: *Server, id: u32, head: usize) ?*const @import("scroll_layout.zig").Strip {
+    if (!desktop_layout_scrolling(server) or id == 0 or id > workspace.count or head >= server.head_count or
         server.automatic_suspended & workspace.bit(id) != 0) return null;
     const raw = server.automatic_layout_state orelse return null;
     const current: *State = @ptrCast(@alignCast(raw));
-    const entry = &current.trees[id - 1][0].scroll;
-    return if (entry.valid and entry.identity == server.heads[0].mode.identity) &entry.strip else null;
+    for (&current.trees[id - 1]) |*entry| {
+        if (entry.scroll.valid and entry.scroll.identity == server.heads[head].mode.identity) return &entry.scroll.strip;
+    }
+    return null;
+}
+
+// Entries are keyed by stable connector identity, independently of slot
+// order. Removed heads are recyclable, never copied onto a different head.
+fn scrollEntry(row: *[c.MAX_HEADS]Entry, server: *Server, identity: u32) ?*scrolling.Entry {
+    for (row) |*entry| if (entry.scroll.identity == identity and entry.scroll.valid) return &entry.scroll;
+    for (row) |*entry| {
+        const live = for (server.heads[0..server.head_count]) |head| {
+            if (head.mode.identity == entry.scroll.identity) break true;
+        } else false;
+        if (!entry.scroll.valid or !live) {
+            entry.scroll.deinit();
+            return &entry.scroll;
+        }
+    }
+    return null;
 }
 
 fn mapped(surface: *const Surface) bool {
@@ -201,7 +217,8 @@ pub export fn window_layout_action(target: ?*Surface, action: c_int) bool {
     const entry = &current.trees[slot][headFor(server, surface)];
     const key: layout.Key = .{ .id = surface.map_id };
     if (desktop_layout_scrolling(server)) {
-        if (!entry.scroll.action(server, key, action)) return false;
+        const scroll = scrollEntry(&current.trees[slot], server, server.heads[headFor(server, surface)].mode.identity) orelse return false;
+        if (!scroll.action(server, key, action)) return false;
         @import("native_repaint_origin.zig").emit(server, .auto_layout_window_layout_action);
         return true;
     }
@@ -236,11 +253,30 @@ pub export fn window_layout_action(target: ?*Surface, action: c_int) bool {
     return true;
 }
 
-fn headFor(server: *Server, surface: *Surface) usize {
+pub fn headFor(server: *Server, surface: *const Surface) usize {
     if (surface.automatic_output != 0) for (server.heads[0..server.head_count], 0..) |head, index| {
         if (head.mode.identity == surface.automatic_output) return index;
     };
     return if (surface.visual.primary < server.head_count) surface.visual.primary else 0;
+}
+
+/// Clip every projected leaf of an admitted strip owner to its physical head.
+pub fn stripHead(server: *Server, surface: *const Surface) ?usize {
+    const root = workspace.owner(surface);
+    if (!desktop_layout_scrolling(server) or root.automatic_box.width == 0 or root.automatic_output == 0 or covered(@constCast(root))) return null;
+    for (server.heads[0..server.head_count], 0..) |head, index| {
+        if (head.mode.identity == root.automatic_output) return index;
+    }
+    return null;
+}
+
+pub fn transfer(server: *Server, surface: *Surface, index: usize) bool {
+    if (!desktop_layout_scrolling(server) or index >= server.head_count or !eligible(surface) or covered(surface) or surface.minimized or !workspace.visible(surface) or surface.automatic_box.width == 0) return false;
+    if (server.heads[index].mode.identity == surface.automatic_output) return true;
+    surface.automatic_output = server.heads[index].mode.identity;
+    @import("native_repaint_origin.zig").emit(server, .auto_layout_window_layout_action);
+    note(server);
+    return true;
 }
 
 fn clear(surface: *Surface) void {
@@ -291,7 +327,13 @@ pub export fn desktop_layout_sync(server: *Server) void {
     var surfaces = wl.Surfaces.init(&server.surfaces);
     while (surfaces.next()) |surface| {
         if (!mapped(surface) or !workspace.visible(surface)) continue;
-        if (!eligible(surface)) clear(surface);
+        if (!eligible(surface)) {
+            clear(surface);
+        } else if (desktop_layout_scrolling(server)) {
+            // Pin every candidate before arranging the first strip. Its
+            // offscreen geometry can never nominate a different connector.
+            surface.automatic_output = server.heads[headFor(server, surface)].mode.identity;
+        }
     }
     const host = server.desktop_input;
     const gap = if (host != null and host.*.window_gap != null) host.*.window_gap.?(host.*.context) else 8;
@@ -328,14 +370,15 @@ pub export fn desktop_layout_sync(server: *Server) void {
         }
         std.mem.sort(layout.Member, members[0..count], {}, before);
         const entry = &current.trees[active - 1][index];
-        if (is_scroll) {
-            if (!entry.scroll.sync(server, members[0..count], usable, gap, head.mode.identity)) continue;
+        const strip = if (is_scroll) scrollEntry(&current.trees[active - 1], server, head.mode.identity) orelse continue else null;
+        if (strip) |scroll| {
+            if (!scroll.sync(server, members[0..count], usable, gap, head)) continue;
         } else if (!entry.sync(members[0..count], usable, gap, head.mode.identity)) continue;
         surfaces = wl.Surfaces.init(&server.surfaces);
         while (surfaces.next()) |surface| {
             if (!eligible(surface) or !workspace.visible(surface) or headFor(server, surface) != index) continue;
             const key: layout.Key = .{ .id = surface.map_id };
-            const rect = (if (is_scroll) entry.scroll.strip.rectangle(key) else entry.tree.rectangle(key)) orelse {
+            const rect = (if (strip) |scroll| scroll.strip.rectangle(key) else entry.tree.rectangle(key)) orelse {
                 // Preserve the last tile intent during temporary covers;
                 // the covered window does not occupy a split rectangle.
                 if (!surface.minimized and !covered(surface)) clear(surface);

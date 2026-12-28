@@ -295,7 +295,7 @@ and per-workspace floating/default/split layout changes use the native layout
 engine. Temporary gaps, floating and workspace toggles, and supported split
 rotation/swap/resize operations use the same native policy. Persistent mode
 and gap edits now use the serialized native configuration lane. Bounded
-single-output Scrolling and Pixman Canvas support are qualified below.
+per-output Scrolling and single-output Pixman Canvas support are qualified below.
 
 The compatibility index records the newly routed commands, but remains a
 static dependency index: neither a recognized request name nor a successful
@@ -509,7 +509,7 @@ output, including visible indicator checks. Ordinary metadata/counter routes
 also work with automation disabled; the existing lock and IPC sandbox grant
 checks remain in force.
 
-## Single-output native Scrolling
+## Per-output native Scrolling
 
 Clint uses Classic's shared scrolling strip geometry, configured horizontal or
 vertical direction, centering, gaps, width presets and actual XDG configure/ack
@@ -523,10 +523,24 @@ fabricated Canvas camera.
 The private simulated-KMS fixture `tests/native_scene/ipc_scrolling.py` exercises
 four actual clients in both directions, stable workspace-menu widget identity,
 real interposed keyboard focus, width changes, stack membership, workspace
-isolation, Classic/Tiling transitions and persisted TOML. Two-output Scrolling
-requests fail closed and an existing saved Scrolling preference falls back to
-split; multi-output clipping, mixed workspace layouts, gestures,
-animations and physical/Xwayland qualification remain outstanding.
+isolation, Classic/Tiling transitions and persisted TOML. With multiple
+outputs, each numbered workspace owns an independent shared strip per
+connector identity. Offscreen tiles and their transient groups are clipped to
+their owner's output for rendering, Wayland membership and hit testing.
+Workspace switching stays synchronized across outputs. The legacy primary
+strip fields remain intact; multi-output workspace readback additionally
+includes `output_strips` (output name, columns, view, direction). A semantic
+`move_window_to` with only `id` and `output` transfers an ordinary settled XDG
+tile, and keyboard directional focus can move to the most recent eligible
+window on the adjacent head at a strip boundary.
+
+The same fixture now exercises two displays with differing scales and
+orthogonal directions, independent views, tile transfer, offscreen exclusion,
+keyboard focus across displays, synchronized workspace switching and private
+DRM monitor unplug/reconnect. Both output page-flip queues must advance after
+transfer. Independent active workspaces, drag-to-monitor, mixed workspace
+layouts, scrolling gestures/animations, and physical/Xwayland qualification
+remain outstanding.
 
 ## Bounded single-output native Canvas
 

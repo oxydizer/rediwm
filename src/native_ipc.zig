@@ -323,6 +323,15 @@ fn reachable(x: i64, y: i64, box: c.struct_rediwm_snap, area: c.struct_rediwm_sn
 }
 
 fn moveFloating(scene: *c.struct_server, surface: *c.struct_surface, a: A, args: p.MoveWindowToParams) !p.Response {
+    if (surface.automatic_box.width != 0 and @import("native_auto_layout.zig").desktop_layout_scrolling(scene)) {
+        const name = args.output orelse return error.Unsupported;
+        if (surface.owner != null or surface.xwayland or !geometrySettled(scene, surface)) return error.Busy;
+        const target = for (scene.heads[0..scene.head_count], 0..) |head, index| {
+            if (std.mem.eql(u8, name, std.mem.sliceTo(&head.mode.name, 0))) break index;
+        } else return .{ .err = try std.fmt.allocPrint(a, "UnknownOutput: {s}", .{name}) };
+        if (!@import("native_auto_layout.zig").transfer(scene, surface, target)) return error.Unsupported;
+        return .{ .ok = .handled };
+    }
     if (surface.owner != null or surface.xwayland or surface.maximized or surface.fullscreen or surface.tile != 0 or surface.automatic_box.width != 0) return error.Unsupported;
     if (!movable(scene, surface)) return error.Busy;
     // Do not detach a dialog or alter half a group if one member is busy.
@@ -543,9 +552,15 @@ pub fn workspaces(self: Desktop, a: A) ![]const p.WorkspaceData {
         const bit = workspace.bit(@intCast(i));
         if (now.existing & bit == 0) continue;
         const split = now.split_mode and now.floating & bit == 0;
-        const strip = @import("native_auto_layout.zig").stripOf(self.scene, @intCast(i));
+        const strip = @import("native_auto_layout.zig").stripOf(self.scene, @intCast(i), 0);
         const columns = if (strip) |value| try stripColumns(a, value) else &.{};
+        var strips: std.ArrayList(p.WorkspaceData.OutputStrip) = .empty;
+        for (0..self.scene.head_count) |head| {
+            const value = @import("native_auto_layout.zig").stripOf(self.scene, @intCast(i), head) orelse continue;
+            try strips.append(a, .{ .output = headName(self.scene, @intCast(head)).?, .columns = try stripColumns(a,value), .view = value.view, .direction = @tagName(value.direction) });
+        }
         result[n] = .{
+            .output_strips = if (strips.items.len > 1) strips.items else null,
             .id = i,
             .name = try std.fmt.allocPrint(a, "{d}", .{i}),
             .output = main,

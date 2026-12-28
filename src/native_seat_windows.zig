@@ -240,9 +240,11 @@ pub fn cycle(seat: *Seat, direction: enum { forward, backward }) void {
     if (target != selected) seat_activate_window(seat, target);
 }
 
-fn onOutput(seat: *Seat, box: c.struct_rediwm_snap) bool {
+fn onOutput(seat: *Seat, surface: *Surface, box: c.struct_rediwm_snap) bool {
     if (box.width <= 0 or box.height <= 0) return false;
-    for (seat.server.*.heads[0..seat.server.*.head_count]) |head| {
+    const strip_head = @import("native_auto_layout.zig").stripHead(seat.server, surface);
+    for (seat.server.*.heads[0..seat.server.*.head_count], 0..) |head, index| {
+        if (strip_head) |owner| if (index != owner) continue;
         const h = head.box;
         if (h.width <= 0 or h.height <= 0) continue;
         if (@as(i64, box.x) < @as(i64, h.x) + h.width and @as(i64, h.x) < @as(i64, box.x) + box.width and
@@ -254,7 +256,7 @@ fn onOutput(seat: *Seat, box: c.struct_rediwm_snap) bool {
 pub fn directional(seat: *Seat, direction: snap.Direction) bool {
     const selected: *Surface = seat.selected orelse return false;
     if (!present(selected) or !c.window_visible(selected)) return false;
-    if (@import("native_auto_layout.zig").stripOf(seat.server, workspace.active(seat.server))) |strip| {
+    if (@import("native_auto_layout.zig").stripOf(seat.server, workspace.active(seat.server), @import("native_auto_layout.zig").headFor(seat.server, workspace.owner(selected)))) |strip| {
         const key: @import("scroll_layout.zig").Key = .{ .id = workspace.owner(selected).map_id };
         if (strip.contains(key)) {
             const horizontal = direction == .left or direction == .right;
@@ -263,7 +265,7 @@ pub fn directional(seat: *Seat, direction: snap.Direction) bool {
                 (if (previous) .previous_column else .next_column)
             else
                 (if (previous) .previous_member else .next_member);
-            const next = strip.neighbor(key, step) orelse return true;
+            const next = strip.neighbor(key, step) orelse return neighboringHead(seat, selected, direction);
             var tiles = wl.Surfaces.init(&seat.server.*.surfaces);
             while (tiles.next()) |surface| if (surface.map_id == next.id and present(surface) and c.window_visible(surface)) {
                 seat_activate_window(seat, surface);
@@ -279,7 +281,7 @@ pub fn directional(seat: *Seat, direction: snap.Direction) bool {
     while (surfaces.next()) |surface| {
         if (surface == selected or !present(surface) or surface.lock_head != null or surface.layer != null or surface.popup.parent != null or surface.ime_role or !c.window_visible(surface) or c.window_modal(surface) != surface) continue;
         const box = c.window_bounds(surface);
-        if (!onOutput(seat, box)) continue;
+        if (!onOutput(seat, surface, box)) continue;
         const dx = 2 * (@as(i64, box.x) - origin.x) + @as(i64, box.width) - origin.width;
         const dy = 2 * (@as(i64, box.y) - origin.y) + @as(i64, box.height) - origin.height;
         const score = snap.directionalScore(dx, dy, direction) orelse continue;
@@ -289,6 +291,34 @@ pub fn directional(seat: *Seat, direction: snap.Direction) bool {
         }
     }
     if (best) |target| seat_activate_window(seat, target);
+    return true;
+}
+
+fn neighboringHead(seat: *Seat, selected: *Surface, direction: snap.Direction) bool {
+    const server: *c.struct_server = seat.server;
+    const layout = @import("native_auto_layout.zig");
+    const source = layout.headFor(server, workspace.owner(selected));
+    const origin = server.heads[source].box;
+    var target: ?usize = null;
+    var best: u128 = 0;
+    for (server.heads[0..server.head_count], 0..) |head, index| {
+        if (index == source) continue;
+        const dx = 2 * (@as(i64, head.box.x) - origin.x) + @as(i64, head.box.width) - origin.width;
+        const dy = 2 * (@as(i64, head.box.y) - origin.y) + @as(i64, head.box.height) - origin.height;
+        const score = snap.directionalScore(dx, dy, direction) orelse continue;
+        if (target == null or score < best) {
+            target = index;
+            best = score;
+        }
+    }
+    const destination = target orelse return true;
+    var choice: ?*Surface = null;
+    var surfaces = wl.Surfaces.init(&server.surfaces);
+    while (surfaces.next()) |surface| {
+        if (!present(surface) or !c.window_visible(surface) or c.window_modal(surface) != surface or layout.headFor(server, workspace.owner(surface)) != destination) continue;
+        if (choice == null or surface.focus_order > choice.?.focus_order) choice = surface;
+    }
+    if (choice) |surface| seat_activate_window(seat, surface);
     return true;
 }
 
