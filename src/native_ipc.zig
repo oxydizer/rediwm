@@ -62,6 +62,40 @@ pub fn windowAction(context: *anyopaque, a: A, action: p.Action) !p.Response {
     const windows_api = @import("native_seat_windows.zig");
     if (!windows_api.ipcReady(seat)) return error.Busy;
     if (scene.head_count == 0 or scene.capture_suspended) return error.Unavailable;
+    if (action == .set_desktop_mode) {
+        const args = action.set_desktop_mode;
+        // The native settings path currently supports only temporary
+        // Classic and split tiling modes. Never pretend to persist a mode.
+        if (args.persist or (args.mode != .classic and args.mode != .tiling)) return error.Unsupported;
+        host.setNativeLayout(args.mode == .tiling);
+        host.bar.dirty = true;
+        @import("native_repaint_origin.zig").emit(scene, .auto_layout_desktop_layout_workspace_toggle);
+        @import("native_state_note.zig").changed(scene);
+        return .{ .ok = .handled };
+    }
+    if (action == .set_window_gap) {
+        const args = action.set_window_gap;
+        if (args.gap > 512) return error.InvalidGap;
+        if (args.persist) return error.Unsupported;
+        const prefs = if (host.preferences) |*value| value else return error.Unavailable;
+        prefs.compositor.window_gap = args.gap;
+        @import("native_repaint_origin.zig").emit(scene, .auto_layout_desktop_layout_workspace_toggle);
+        @import("native_state_note.zig").changed(scene);
+        return .{ .ok = .handled };
+    }
+    if (action == .tiling_action and action.tiling_action.action == .toggle_workspace_tiling) {
+        if (!scene.automatic_layout) return error.WorkspaceModeRequired;
+        if (!c.desktop_layout_workspace_set(scene, workspace.active(scene), scene.automatic_suspended & workspace.bit(workspace.active(scene)) != 0)) return error.Unavailable;
+        return .{ .ok = .handled };
+    }
+    if (action == .set_workspace_layout) {
+        const args = action.set_workspace_layout;
+        if (args.workspace == 0 or args.workspace > workspace.count) return error.InvalidWorkspace;
+        if (args.layout == .scrolling) return error.Unsupported;
+        if (!scene.automatic_layout) return error.WorkspaceModeRequired;
+        if (!c.desktop_layout_workspace_set(scene, args.workspace, args.layout != .floating)) return error.Unavailable;
+        return .{ .ok = .handled };
+    }
     if (action == .switch_workspace) {
         const id = action.switch_workspace.workspace;
         if (id == 0 or id > workspace.count) return error.InvalidWorkspace;
@@ -76,13 +110,15 @@ pub fn windowAction(context: *anyopaque, a: A, action: p.Action) !p.Response {
         .restore_window => |args| args.id,
         .fullscreen_window => |args| args.id,
         .move_to_workspace => |args| args.id,
+        .move_window_to => |args| args.id,
+        .tiling_action => |args| args.id orelse if (scene.focused_window != 0) scene.focused_window else return error.NoFocusedWindow,
         else => return error.Unsupported,
     };
     var it = @import("native_resource.zig").Surfaces.init(&scene.surfaces);
     const surface = while (it.next()) |s| {
         if (s.map_id == id and windows_api.presentAny(s)) break s;
     } else {
-        return .{ .err = if (action == .focus_window or action == .close_window) try std.fmt.allocPrint(a, "UnknownWindow: {d}", .{id}) else "UnknownWindow" };
+        return .{ .err = if (action == .focus_window or action == .close_window or action == .move_window_to) try std.fmt.allocPrint(a, "UnknownWindow: {d}", .{id}) else "UnknownWindow" };
     };
     switch (action) {
         .focus_window => if (c.seat_focus_window_id(seat, id) != 1) return error.Busy,
@@ -107,6 +143,28 @@ pub fn windowAction(context: *anyopaque, a: A, action: p.Action) !p.Response {
             if (args.output != null) return error.Unsupported;
             if (!c.window_toggle_mode(surface, true)) return error.WindowUnavailable;
         },
+        .move_window_to => |args| return moveFloating(scene, surface, a, args),
+        .tiling_action => |args| {
+            if (!scene.automatic_layout) return error.WorkspaceModeRequired;
+            if (!workspace.visible(surface) or surface.minimized) return error.WindowNotVisible;
+            if (args.action == .toggle_floating) {
+                if (!c.window_toggle_floating(surface)) return error.WindowUnavailable;
+            } else {
+                const shortcut: c_int = switch (args.action) {
+                    .toggle_split => c.SHORTCUT_LAYOUT_ROTATE,
+                    .swap_left => c.SHORTCUT_LAYOUT_SWAP_LEFT,
+                    .swap_right => c.SHORTCUT_LAYOUT_SWAP_RIGHT,
+                    .swap_up => c.SHORTCUT_LAYOUT_SWAP_UP,
+                    .swap_down => c.SHORTCUT_LAYOUT_SWAP_DOWN,
+                    .resize_split_left => c.SHORTCUT_LAYOUT_RESIZE_LEFT,
+                    .resize_split_right => c.SHORTCUT_LAYOUT_RESIZE_RIGHT,
+                    .resize_split_up => c.SHORTCUT_LAYOUT_RESIZE_UP,
+                    .resize_split_down => c.SHORTCUT_LAYOUT_RESIZE_DOWN,
+                    else => return error.Unsupported,
+                };
+                if (!c.window_layout_action(surface, shortcut)) return error.WindowUnavailable;
+            }
+        },
         .move_to_workspace => |args| {
             if (args.workspace == 0 or args.workspace > workspace.count) return error.InvalidWorkspace;
             // Classic IPC moves and follows; the native keyboard shortcut
@@ -118,6 +176,70 @@ pub fn windowAction(context: *anyopaque, a: A, action: p.Action) !p.Response {
         },
         else => unreachable,
     }
+    return .{ .ok = .handled };
+}
+
+// Coordinate moves are deliberately limited to settled, visible floating
+// XDG groups. An outstanding size configure can reposition a later commit;
+// reject it before touching any member. Xwayland and fixed layout movement
+// need their own configure/restore transactions rather than a scene-only move.
+fn movable(scene: *c.struct_server, s: *c.struct_surface) bool {
+    return !s.xwayland and s.tree != null and c.window_visible(s) and !s.maximized and !s.fullscreen and
+        s.tile == 0 and s.automatic_box.width == 0 and geometrySettled(scene, s);
+}
+
+fn fitAxis(value: i64, start: i32, length: i32, size: i32) i32 {
+    return c.rediwm_node_coordinate(std.math.clamp(value, @as(i64, start), @as(i64, start) + @max(0, @as(i64, length) - size)));
+}
+
+fn reachable(x: i64, y: i64, box: c.struct_rediwm_snap, area: c.struct_rediwm_snap) bool {
+    const overlap_x = @min(x + box.width, @as(i64, area.x) + area.width) - @max(x, area.x);
+    const strip = @min(box.height, 24);
+    const overlap_y = @min(y + strip, @as(i64, area.y) + area.height) - @max(y, area.y);
+    return overlap_x >= @min(32, box.width) and overlap_y >= @min(12, strip);
+}
+
+fn moveFloating(scene: *c.struct_server, surface: *c.struct_surface, a: A, args: p.MoveWindowToParams) !p.Response {
+    if (surface.owner != null or surface.xwayland or surface.maximized or surface.fullscreen or surface.tile != 0 or surface.automatic_box.width != 0) return error.Unsupported;
+    if (!movable(scene, surface)) return error.Busy;
+    // Do not detach a dialog or alter half a group if one member is busy.
+    var members = @import("native_resource.zig").Surfaces.init(&scene.surfaces);
+    while (members.next()) |member| {
+        if (member == surface or member.map_id == 0 or workspace.owner(member) != surface) continue;
+        if (!movable(scene, member)) return error.Busy;
+    }
+    const geometry = @import("native_output_geometry.zig");
+    const box = c.window_bounds(surface);
+    if (box.width <= 0 or box.height <= 0) return error.WindowUnavailable;
+    const source = c.output_area(surface, false);
+    var x: i64 = args.x;
+    var y: i64 = args.y;
+    if (args.output) |name| {
+        const target = for (scene.heads[0..scene.head_count]) |*head| {
+            if (std.mem.eql(u8, name, std.mem.sliceTo(&head.mode.name, 0))) break head;
+        } else return .{ .err = try std.fmt.allocPrint(a, "UnknownOutput: {s}", .{name}) };
+        const area = geometry.usableArea(scene, target);
+        x = fitAxis(@as(i64, box.x) - source.x + area.x, area.x, area.width, box.width);
+        y = fitAxis(@as(i64, box.y) - source.y + area.y, area.y, area.height, box.height);
+    } else {
+        const visible = for (scene.heads[0..scene.head_count]) |*head| {
+            if (reachable(x, y, box, geometry.usableArea(scene, head))) break true;
+        } else false;
+        if (!visible) {
+            x = fitAxis(x, source.x, source.width, box.width);
+            y = fitAxis(y, source.y, source.height, box.height);
+        }
+    }
+    const dx = x - box.x;
+    const dy = y - box.y;
+    members = @import("native_resource.zig").Surfaces.init(&scene.surfaces);
+    while (members.next()) |member| {
+        if (member.map_id == 0 or workspace.owner(member) != surface) continue;
+        const node = &member.tree.*.node;
+        c.rediwm_node_set_position(node, c.rediwm_node_coordinate(node.x + dx), c.rediwm_node_coordinate(node.y + dy));
+    }
+    @import("native_repaint_origin.zig").emit(scene, .seat_grab_move_to);
+    c.desktop_windows_changed(scene);
     return .{ .ok = .handled };
 }
 

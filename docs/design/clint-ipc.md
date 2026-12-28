@@ -279,8 +279,20 @@ behavior and destination focus memory. These are native fixed-view semantics, no
 per-output or canvas geometry parity.
 
 The capabilities query reports only implemented routes, including private
-fixture routes solely when configured. The limited settings event filter is
-not advertised as an unrestricted Classic event stream.
+fixture routes solely when configured. The event stream is partial: clients
+receive an initial state snapshot and coalesced window lifecycle, focus and
+geometry changes (optionally filtered by window ID). Settings-only subscribers
+retain their existing behavior. Other event families and output filters are
+explicitly unsupported; desktop streams disconnect on lock and must reconnect.
+
+The coordinate move route supports settled, visible floating XDG owner groups
+and named live outputs. It refuses busy, fixed-layout and Xwayland windows;
+no late configure can silently override an acknowledged move. Unreachable
+positions are fitted to the current work area. Temporary Classic/split mode
+and per-workspace floating/default/split layout changes use the native layout
+engine. Temporary gaps, floating and workspace toggles, and supported split
+rotation/swap/resize operations use the same native policy. Persistent changes,
+Canvas and Scrolling modes remain unsupported.
 
 The compatibility index records the newly routed commands, but remains a
 static dependency index: neither a recognized request name nor a successful

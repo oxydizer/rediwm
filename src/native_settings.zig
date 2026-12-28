@@ -41,6 +41,7 @@ const pointer_settings = if (kms) .{
 pub fn start(self: *Host) !void {
     self.ipc = try Ipc.create(self.loop, self.env, self.socket, .{
         .context = self,
+        .desktop_events = true,
         .observer = if (@import("native_options").test_waits and self.preferences != null and self.preferences.?.ipc.automation)
             .{ .epoch = @import("native_ipc.zig").epoch, .matches = @import("native_ipc.zig").matches, .frame_layout = @import("native_ipc.zig").frameLayout, .output_exists = @import("native_ipc.zig").outputExists }
         else

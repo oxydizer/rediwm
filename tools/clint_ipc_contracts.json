@@ -17,6 +17,7 @@
     "get_settings_state": "present",
     "settings_action": "partial",
     "event_stream_filtered": "partial",
+    "event_stream": "partial",
     "spawn": "present",
     "wait_for": "partial",
     "wait_for_frame": "fixture_only",
@@ -30,7 +31,12 @@
     "restore_window": "partial",
     "fullscreen_window": "partial",
     "switch_workspace": "partial",
-    "move_to_workspace": "partial"
+    "move_to_workspace": "partial",
+    "move_window_to": "partial",
+    "set_desktop_mode": "partial",
+    "set_workspace_layout": "partial",
+    "set_window_gap": "partial",
+    "tiling_action": "partial"
   },
   "wait_predicates": [
     "window_mapped",

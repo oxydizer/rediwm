@@ -1,5 +1,6 @@
 """Prove that a Classic test's public launch/client helpers drive Clint."""
 import os
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -160,7 +161,7 @@ def run(outputs):
                 caps = ipc.get_capabilities()
                 assert len(caps) == len(set(caps)), caps
                 assert {"focus_window", "close_window", "wait_for", "move_cursor", "screenshot"} <= set(caps), caps
-                assert "get_widget_tree" not in caps and "event_stream" not in caps, caps
+                assert "get_widget_tree" not in caps and "event_stream" in caps, caps
                 check_empty_desktop(ipc)
                 heads = ipc.get_outputs()
                 assert len(heads) == outputs, heads
@@ -183,12 +184,104 @@ def run(outputs):
             log.close()
         assert process.returncode == 0, process.returncode
 
+def check_normal_window_events(tmp, ipc, stream, initial, clients, env):
+    from desktop_zoom import wait_for
+    last_seq = initial["seq"]
+
+    def event(peer, name, predicate=lambda _: True, *, primary=True, only=None):
+        nonlocal last_seq
+        for _ in range(128):
+            msg = json.loads(peer.reader.readline())
+            tag, value = next(iter(msg.items()))
+            if primary:
+                assert value["seq"] > last_seq and value["session_id"] == initial["session_id"], msg
+                last_seq = value["seq"]
+            if only is not None and tag in ("WindowChanged", "WindowMoved", "WindowOpened", "WindowClosed"):
+                assert value.get("window", {}).get("id", value.get("id")) == only, msg
+            if tag == name and predicate(value):
+                return value
+        raise AssertionError(f"missing event {name}")
+
+    ids = {}
+    for name in ("focus-fixture-a", "focus-fixture-b"):
+        clients.append(subprocess.Popen([str(tmp / "client"), "--app-id", name, "--title", name], env=env))
+        opened = event(stream, "WindowOpened", lambda v: v["window"]["app_id"] == name)
+        ids[name] = opened["window"]["id"]
+    a, b = ids["focus-fixture-a"], ids["focus-fixture-b"]
+
+    def window(wid):
+        return next(row for row in ipc.get_windows() if row["id"] == wid)
+
+    def move(params):
+        def attempt():
+            try:
+                ipc.action("move_window_to", params)
+                return True
+            except IPCError as error:
+                if str(error) != "Busy":
+                    raise
+                return False
+        wait_for(attempt, "floating placement never became ready")
+
+    # Focus ordering and coordinate/output placement must reach native state;
+    # a second filtered subscription must not receive the other window's move.
+    ipc.focus_window(b)
+    wait_for(lambda: (ipc.get_focused_window() or {}).get("id") == b, "ordinary IPC focus of second window failed")
+    ipc.focus_window(a)
+    event(stream, "WindowFocused", lambda v: v["id"] == a)
+    wait_for(lambda: (ipc.get_focused_window() or {}).get("id") == a, "ordinary IPC focus failed")
+    with IPCClient(tmp, timeout=10) as filtered:
+        filtered.query("event_stream", {"events": ["window_changed", "window_moved"], "window_id": b})
+        snap = json.loads(filtered.reader.readline())["StateSnapshot"]
+        assert {w["id"] for w in snap["windows"]} == {a, b}
+        move({"id": a, "x": 90, "y": 120})
+        event(stream, "WindowMoved", lambda v: v["id"] == a and (v["x"], v["y"]) == (90, 120))
+        assert (window(a)["x"], window(a)["y"]) == (90, 120)
+        target = next(head for head in ipc.get_outputs() if head["name"] == "NATIVE-2")
+        move({"id": b, "output": "NATIVE-2"})
+        event(stream, "WindowMoved", lambda v: v["id"] == b)
+        moved = event(filtered, "WindowMoved", primary=False, only=b)
+        assert moved["id"] == b
+        assert target["x"] <= window(b)["x"] < target["x"] + target["logical_width"]
+
+    # The supported modes really change native workspace state.
+    ipc.action("set_desktop_mode", {"mode": "tiling", "persist": False})
+    wait_for(lambda: any(w["id"] == 1 and w["layout"] == "split" for w in ipc.get_workspaces()), "tiling did not apply")
+    wait_for(lambda: all(w["placement"] == "automatic" for w in ipc.get_windows()), "native split never arranged windows")
+    ipc.action("set_window_gap", {"gap": 19, "persist": False})
+    wait_for(lambda: any(w["id"] == 1 and w["window_gap"] == 19 for w in ipc.get_workspaces()), "gap did not apply")
+    ipc.action("tiling_action", {"id": a, "action": "toggle_floating"})
+    wait_for(lambda: window(a)["placement"] == "floating", "native window did not float")
+    ipc.action("tiling_action", {"id": a, "action": "toggle_floating"})
+    wait_for(lambda: window(a)["placement"] == "automatic", "native window did not rejoin split")
+    ipc.action("tiling_action", {"action": "toggle_workspace_tiling"})
+    wait_for(lambda: any(w["id"] == 1 and w["layout"] == "floating" for w in ipc.get_workspaces()), "workspace toggle did not apply")
+    ipc.action("tiling_action", {"action": "toggle_workspace_tiling"})
+    wait_for(lambda: any(w["id"] == 1 and w["layout"] == "split" for w in ipc.get_workspaces()), "workspace toggle did not restore split")
+    ipc.action("set_workspace_layout", {"workspace": 1, "layout": "floating"})
+    wait_for(lambda: any(w["id"] == 1 and w["layout"] == "floating" for w in ipc.get_workspaces()), "floating layout did not apply")
+    ipc.action("set_workspace_layout", {"workspace": 1, "layout": "default"})
+    wait_for(lambda: any(w["id"] == 1 and w["layout"] == "split" for w in ipc.get_workspaces()), "default split did not apply")
+    ipc.action("set_desktop_mode", {"mode": "classic", "persist": False})
+    wait_for(lambda: all(w["placement"] == "floating" for w in ipc.get_windows()), "return to Classic did not restore floating placement")
+    for params in ({"mode": "scrolling", "persist": False}, {"mode": "tiling", "persist": True}):
+        try:
+            ipc.action("set_desktop_mode", params)
+        except IPCError as error:
+            assert str(error) == "Unsupported", error
+        else:
+            raise AssertionError("unsupported desktop mode acknowledged")
+    check_window_actions(ipc, ids, automation=False)
+    closed = {event(stream, "WindowClosed")["id"] for _ in range(2)}
+    assert closed == {a, b}, closed
+
+
 def run_semantic_only():
     """Production semantic IPC must work with the automation switch off."""
     from desktop_zoom import build_client, wait_for
     with tempfile.TemporaryDirectory(prefix="clint-ipc-normal-") as directory:
         tmp = Path(directory)
-        process, log = spawn_compositor(tmp, renderer="pixman",
+        process, log = spawn_compositor(tmp, renderer="pixman", outputs="2",
                                        config_content="[compositor]\nxwayland = false\n",
                                        env_extra={"REDIWM_IPC_AUTOMATION": "0"})
         clients = []
@@ -207,13 +300,13 @@ def run_semantic_only():
                         assert str(error) == "Unsupported", error
                     else:
                         raise AssertionError(f"{command} available without automation")
-                for name in ("focus-fixture-a", "focus-fixture-b"):
-                    clients.append(subprocess.Popen([str(tmp / "client"), "--app-id", name, "--title", name], env=env))
-                    wait_for(lambda: any(w["app_id"] == name for w in ipc.get_windows()), f"{name} not mapped")
-                ids = {window["app_id"]: window["id"] for window in ipc.get_windows()}
-                ipc.focus_window(ids["focus-fixture-a"])
-                wait_for(lambda: (ipc.get_focused_window() or {}).get("id") == ids["focus-fixture-a"], "ordinary IPC focus failed")
-                check_window_actions(ipc, ids, automation=False)
+                with IPCClient(tmp, timeout=10) as stream:
+                    stream.query("event_stream")
+                    initial = json.loads(stream.reader.readline())["StateSnapshot"]
+                    assert initial["windows"] == [] and len(initial["outputs"]) == 2, initial
+                    assert initial["session_id"]
+                    check_normal_window_events(tmp, ipc, stream, initial, clients, env)
+
         except BaseException:
             print((tmp / "compositor.log").read_text(errors="replace"))
             raise
@@ -230,4 +323,4 @@ if __name__ == "__main__":
     for count in (1, 2):
         run(count)
     run_semantic_only()
-    print("PASS: shared IPC launcher against actual one- and two-output Clint; semantic-only production route")
+    print("PASS: real Clint semantic IPC, geometry, layouts, tiling controls and window event streams with automation off")

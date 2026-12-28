@@ -10,6 +10,7 @@ const wl = @import("wayland").server.wl;
 const platform = @import("platform");
 const protocol = @import("protocol.zig");
 const settings = @import("protocol_settings.zig");
+const streams = @import("native_events.zig");
 const socket = @import("socket.zig");
 const log = std.log.scoped(.ipc);
 const c = std.posix.system;
@@ -24,6 +25,7 @@ pub const max_capture_inline = max_backlog - 16 * 1024;
 pub const Port = struct {
     context: *anyopaque,
     observer: ?Observer = null,
+    desktop_events: bool = false,
     // Normal semantic window commands, distinct from simulated input.
     window_action: ?*const fn (*anyopaque, std.mem.Allocator, protocol.Action) anyerror!protocol.Response = null,
     // Dedicated simulated-input host, never enabled in a regular binary.
@@ -71,6 +73,7 @@ next_client: u64 = 1,
 seq: u64 = 1,
 session_id: [32]u8,
 note: ?*wl.EventSource = null,
+window_note: ?*wl.EventSource = null,
 wait_note: ?*wl.EventSource = null,
 pending: usize = 0,
 frame_pending: usize = 0,
@@ -101,6 +104,8 @@ pub fn create(loop: *wl.EventLoop, env: std.process.Environ, display: []const u8
 pub fn destroy(self: *Server) void {
     if (self.wait_note) |source| source.remove();
     if (self.note) |source| source.remove();
+    if (self.window_note) |source| source.remove();
+    self.window_note = null;
     self.note = null;
     self.source.remove();
     while (self.clients.items.len > 0) self.clients.items[0].destroy();
@@ -128,9 +133,10 @@ pub fn changed(self: *Server) void {
     // the remainder of a queued snapshot. Never splice a truncated JSON line.
     if (self.port.locked(self.port.context)) {
         for (self.clients.items) |client| {
-            if (client.snapshot) client.revoked = true;
+            if (client.snapshot or client.stream != null) client.revoked = true;
         }
     }
+    self.queueWindowEvents();
     if (self.note != null) return;
     for (self.clients.items) |client| {
         if (client.subscribed) break;
@@ -247,6 +253,7 @@ pub const Client = struct {
     input: std.ArrayList(u8) = .empty,
     output: std.ArrayList(u8) = .empty,
     subscribed: bool = false,
+    stream: ?streams.Stream = null,
     snapshot: bool = false,
     revoked: bool = false,
     closing: bool = false,
@@ -284,6 +291,7 @@ pub const Client = struct {
             break;
         };
         self.cancelWaits();
+        if (self.stream) |*stream| stream.deinit(a);
         self.source.remove();
         socket.closeFd(self.fd);
         self.input.deinit(a);
@@ -327,6 +335,9 @@ pub const Client = struct {
         if (self.output.items.len == 0) return;
         // A slow peer must not drain queued window metadata after locking.
         if (!self.validReply() or self.revoked or (self.snapshot and self.server.port.locked(self.server.port.context))) return error.Closed;
+        if (self.stream != null) if (self.sandbox) |peer| {
+            if (!self.server.port.allowed(self.server.port.context, peer)) return error.Closed;
+        };
         const sent = c.send(self.fd, self.output.items.ptr, self.output.items.len, std.posix.MSG.NOSIGNAL);
         if (sent < 0) return switch (std.posix.errno(sent)) {
             .AGAIN, .INTR => {},
@@ -381,8 +392,9 @@ pub const Client = struct {
         const port = &self.server.port;
         var names: std.ArrayList([]const u8) = .empty;
         try names.appendSlice(arena, &.{ "version", "capabilities", "windows", "focused_window", "outputs", "workspaces", "get_state", "get_shell_state", "get_window_debug", "get_settings_state", "settings_action", "spawn" });
+        if (port.desktop_events) try names.append(arena, "event_stream");
         if (port.window_action != null) {
-            try names.appendSlice(arena, &.{ "focus_window", "close_window", "maximize_window", "minimize_window", "restore_window", "fullscreen_window", "switch_workspace", "move_to_workspace" });
+            try names.appendSlice(arena, &.{ "focus_window", "close_window", "maximize_window", "minimize_window", "restore_window", "fullscreen_window", "switch_workspace", "move_to_workspace", "move_window_to", "set_desktop_mode", "set_workspace_layout", "set_window_gap", "tiling_action" });
         }
         if (self.sandbox == null) {
             if (port.test_motion != null) {
@@ -400,6 +412,60 @@ pub const Client = struct {
         return .{ .ok = .{ .capabilities = try names.toOwnedSlice(arena) } };
     }
 
+    fn subscribeDesktop(self: *Client, arena: std.mem.Allocator, id: ?protocol.RequestId, filter: protocol.EventFilter) !?protocol.Response {
+        const port = &self.server.port;
+        if (filter.output != null) return error.Unsupported;
+        if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) return error.PermissionDenied;
+        var settings_only = false;
+        var selected = streams.Filter.empty;
+        if (filter.events) |events| {
+            if (events.len == 0) return error.Unsupported;
+            for (events) |name| {
+                if (std.mem.eql(u8, name, "settings_changed")) {
+                    settings_only = true;
+                } else {
+                    selected.insert(std.meta.stringToEnum(streams.Kind, name) orelse return error.Unsupported);
+                }
+            }
+        } else selected = streams.Filter.full;
+        if (selected.count() == 0) {
+            // Preserve the existing Settings-only stream without window data.
+            if (!settings_only) return error.Unsupported;
+            if (self.stream) |*previous| previous.deinit(a);
+            self.stream = null;
+            self.subscribed = true;
+            return .{ .ok = .handled };
+        }
+        if (!port.desktop_events) return error.Unsupported;
+        const result = try port.query(port.context, arena, .get_state);
+        if (result != .ok or result.ok != .state) return error.Unavailable;
+        const snap = result.ok.state;
+        var next: streams.Stream = .{ .filter = selected, .window_id = filter.window_id };
+        errdefer next.deinit(a);
+        try next.seed(a, snap.windows, snap.focused_window_id);
+        // The acknowledgement and initial snapshot are one queued transaction,
+        // rolled back on error rather than releasing a partially encoded line.
+        const before = self.output.items.len;
+        errdefer self.output.shrinkRetainingCapacity(before);
+        try protocol.stringifyResponseWithId(id, .{ .ok = .handled }, self.writer());
+        try protocol.stringifyEvent(.{ .state_snapshot = .{
+            .seq = self.server.seq,
+            .session_id = &self.server.session_id,
+            .windows = snap.windows,
+            .outputs = snap.outputs,
+            .workspaces = snap.workspaces,
+            .focused_window_id = snap.focused_window_id,
+            .camera = snap.camera,
+            .shell = snap.shell,
+        } }, self.writer());
+        if (self.output.items.len > max_backlog) return error.EventSnapshotTooLarge;
+        if (self.stream) |*previous| previous.deinit(a);
+        self.stream = next;
+        self.snapshot = true;
+        self.subscribed = settings_only;
+        return null;
+    }
+
     fn answer(self: *Client, arena: std.mem.Allocator, id: ?protocol.RequestId, request: protocol.Request) !?protocol.Response {
         const port = &self.server.port;
         if (port.locked(port.context)) return error.SessionLocked;
@@ -415,16 +481,12 @@ pub const Client = struct {
                 return response;
             },
             .get_settings_state => return .{ .ok = .{ .settings_state = try port.state(port.context, arena) } },
-            .event_stream_filtered => |filter| {
-                const events = filter.events orelse return error.Unsupported;
-                if (events.len == 0) return error.Unsupported;
-                for (events) |name| if (!std.mem.eql(u8, name, "settings_changed")) return error.Unsupported;
-                self.subscribed = true;
-            },
+            .event_stream => return self.subscribeDesktop(arena, id, .{}),
+            .event_stream_filtered => |filter| return self.subscribeDesktop(arena, id, filter),
             .action => |action| switch (action) {
                 .wait_for => |params| return Wait.begin(self, id, params),
                 .wait_for_frame => |params| return Wait.beginFrame(self, id, params),
-                .focus_window, .close_window, .maximize_window, .minimize_window, .restore_window, .fullscreen_window, .switch_workspace, .move_to_workspace => {
+                .focus_window, .close_window, .maximize_window, .minimize_window, .restore_window, .fullscreen_window, .switch_workspace, .move_to_workspace, .move_window_to, .set_desktop_mode, .set_workspace_layout, .set_window_gap, .tiling_action => {
                     // Preserve the qualification-only focus adapter and its stricter
                     // simulated-seat admission when a private fixture supplied it.
                     if (action == .focus_window) if (port.test_motion) |move| {
@@ -522,6 +584,7 @@ test "native settings IPC answers later, refuses while locked and tells subscrib
     defer loop.destroy();
     const server = try create(loop, .{ .block = .{ .slice = &values } }, "native-test", .{
         .context = &desktop,
+        .desktop_events = true,
         .locked = Desktop.locked,
         .allowed = Desktop.allowed,
         .state = Desktop.state,
@@ -561,6 +624,20 @@ test "native settings IPC answers later, refuses while locked and tells subscrib
     const note = try peer.hear();
     try t.expectEqual(@as(usize, 1), std.mem.count(u8, note, "SettingsChanged"));
     try t.expect(std.mem.indexOf(u8, note, "\"locked\":false") != null);
+    var event_peer: Peer = .{ .fd = c.socket(std.posix.AF.UNIX, std.posix.SOCK.STREAM | std.posix.SOCK.CLOEXEC, 0), .loop = loop };
+    defer socket.closeFd(event_peer.fd);
+    try t.expectEqual(@as(c_int, 0), std.c.connect(event_peer.fd, @ptrCast(&addr), @sizeOf(std.posix.sockaddr.un)));
+    const initial = try event_peer.ask("{\"version\":1,\"command\":\"event_stream\"}\n");
+    try t.expect(std.mem.indexOf(u8, initial, "StateSnapshot") != null);
+    try t.expectEqual(@as(usize, 2), server.clients.items.len);
+    desktop.is_locked = true;
+    server.windowsChanged();
+    desktop.is_locked = false;
+    // Even if lock and unlock both happen before the event idle fires, the
+    // subscriber is revoked, while the settings-only peer stays connected.
+    for (0..4) |_| try loop.dispatch(0);
+    try t.expectEqual(@as(usize, 1), server.clients.items.len);
+    try t.expectEqualStrings("", try event_peer.hear());
 
     const query = "{\"version\":1,\"id\":7,\"command\":\"settings_action\",\"params\":{\"action\":{\"query_brightness\":{}}}}\n";
     try t.expectEqualStrings("", try peer.ask(query));
@@ -574,7 +651,7 @@ test "native settings IPC answers later, refuses while locked and tells subscrib
     // An answer for someone who left goes nowhere.
     socket.closeFd(peer.fd);
     for (0..4) |_| try loop.dispatch(0);
-    try t.expectEqual(@as(u32, 1), desktop.ended);
+    try t.expectEqual(@as(u32, 2), desktop.ended);
     server.reply(desktop.waiting.?, {});
 }
 
@@ -582,6 +659,16 @@ const TestView = struct {
     const sample: protocol.WindowData = .{ .id = 42, .app_id = "sample.app", .title = "Sample", .is_focused = true, .is_minimized = false, .is_maximized = false, .x = -10, .y = 0, .width = 20, .height = 15 };
 
     fn query(_: *anyopaque, arena: std.mem.Allocator, request: protocol.Request) anyerror!protocol.Response {
+        if (request == .get_state) return .{ .ok = .{ .state = .{
+            .seq = 1,
+            .session_id = "fixture",
+            .windows = &.{sample},
+            .outputs = &.{},
+            .workspaces = &.{},
+            .focused_window_id = sample.id,
+            .camera = .{ .x = 0, .y = 0, .max_x = 0, .max_y = 0 },
+            .shell = .{},
+        } } };
         return @import("desktop_queries.zig").answer(TestView{}, arena, request);
     }
     pub fn windows(_: TestView, _: std.mem.Allocator) ![]const protocol.WindowData {
@@ -623,6 +710,7 @@ test "native read IPC desktop envelopes, access checks and queued lock" {
         }
     }.check;
     server.port.query = TestView.query;
+    server.port.desktop_events = false;
     var client: Client = .{ .id = 1, .server = &server, .fd = -1, .source = undefined, .sandbox = null };
     defer client.output.deinit(a);
     const request = "{\"version\":1,\"id\":3,\"command\":\"windows\"}";
@@ -648,6 +736,58 @@ test "native read IPC desktop envelopes, access checks and queued lock" {
     try std.testing.expectError(error.Closed, client.flush());
 }
 
+// Desktop subscriptions are independent of the private automation observer.
+// Query at idle, after map/unmap and focus changes have finished dispatching.
+fn queueWindowEvents(self: *Server) void {
+    for (self.clients.items) |client| {
+        if (client.stream != null) break;
+    } else return;
+    if (self.port.locked(self.port.context)) {
+        for (self.clients.items) |client| if (client.stream != null) {
+            client.revoked = true;
+        };
+    }
+    if (self.window_note == null) self.window_note = self.loop.addIdle(*Server, tellWindows, self) catch null;
+}
+
+fn tellWindows(self: *Server) void {
+    self.window_note = null;
+    const locked = self.port.locked(self.port.context);
+    var arena = std.heap.ArenaAllocator.init(a);
+    defer arena.deinit();
+    // A lock transition revokes the entire window stream, including a queued
+    // event for a slow reader. The peer must reconnect for a fresh snapshot.
+    const result: ?protocol.Response = if (locked) null else self.port.query(self.port.context, arena.allocator(), .windows) catch null;
+    var i = self.clients.items.len;
+    while (i > 0) {
+        i -= 1;
+        const client = self.clients.items[i];
+        const stream = if (client.stream) |*active| active else continue;
+        const permitted = if (client.sandbox) |peer| self.port.allowed(self.port.context, peer) else true;
+        if (locked or client.revoked or !permitted or result == null or result.? != .ok or result.?.ok != .windows) {
+            client.destroy();
+            continue;
+        }
+        const wins = result.?.ok.windows;
+        const focus = for (wins) |win| {
+            if (win.is_focused) break win.id;
+        } else null;
+        const before = client.output.items.len;
+        stream.publish(a, wins, focus, &self.seq, &self.session_id, client.writer()) catch {
+            client.destroy();
+            continue;
+        };
+        if (client.output.items.len > max_backlog) {
+            client.destroy();
+            continue;
+        }
+        if (client.output.items.len != before) {
+            client.snapshot = true;
+            client.interest();
+        }
+    }
+}
+
 // Private qualification only. One deadline per pending request, no tick or
 // repaint. Window removal signals before clearing map_id, so read after dispatch.
 const nowMs = platform.clock.monotonicMs;
@@ -660,6 +800,7 @@ pub const Observer = struct {
 };
 
 pub fn windowsChanged(self: *Server) void {
+    self.queueWindowEvents();
     if (self.port.observer == null) return;
     for (self.clients.items) |client| {
         if (!client.validReply()) client.revoked = true;
@@ -1386,4 +1527,8 @@ test "native read IPC semantic window actions authorize ordinary callers without
     }
     try t.expectEqual(actions.len * 2, fixture.calls);
     try t.expectError(error.Unsupported, client.answer(t.allocator, null, .{ .action = .{ .move_cursor = .{ .x = 1, .y = 2 } } }));
+}
+
+test {
+    _ = streams;
 }
