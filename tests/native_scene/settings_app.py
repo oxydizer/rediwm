@@ -33,6 +33,12 @@ reduced_motion = "on"
 [power]
 charge_limit = 90
 """
+# A frame would take a pixel from each side of the window's tile.
+FRAMELESS = """
+[[window_rules]]
+app_id = "rediwm-settings"
+decorations = "client"
+"""
 
 
 WINDOW_WAITS = os.environ.get("REDIWM_TEST_WINDOW_WAITS") == "1"
@@ -63,15 +69,14 @@ def prepare(directory, env):
     config = Path(env["REDIWM_CONFIG"])
     text = config.read_text()
     assert text.startswith("[compositor]\n") and "\n[input]\n" in text, text
-    # One window fills the display above the taskbar, so a widget's place in
-    # the window is its place on the screen.
+    # One window fills the display above the taskbar.
     text = text.replace("[compositor]\n", '[compositor]\ndesktop_mode = "tiling"\nwindow_gap = 0\n')
     if WINDOW_WAITS:
         from PIL import Image
         wallpaper = directory / "ipc-wallpaper.png"
         Image.new("RGB", (16, 16), (42, 83, 129)).save(wallpaper)
         text = text.replace("[compositor]\n", f'[compositor]\nwallpaper = "{wallpaper}"\n')
-    config.write_text(text + CONFIG + ("\n[ipc]\nautomation = true\n" if WINDOW_WAITS or MOTION_IPC or SCREENSHOT_IPC else ""))
+    config.write_text(text + CONFIG + ("\n[ipc]\nautomation = true\n" if WINDOW_WAITS or MOTION_IPC or SCREENSHOT_IPC else "") + FRAMELESS)
 
 
 def laptop(root, driver, env):
@@ -134,6 +139,7 @@ class Settings:
     """The Settings window: its widget tree, and real pointer and key events."""
 
     def __init__(self, path, source, launch, command, env):
+        self.compositor = path
         self.path = path.with_name("settings." + path.name)
         self.source = source
         self.motion_client = None
@@ -149,6 +155,19 @@ class Settings:
     def fills(self, width):
         """Settled at the size of the display, so its boxes are where they will stay."""
         wait(lambda: (self.settled() or {}).get("width") == width, f"Settings {width} wide", 30)
+
+    def floats(self):
+        """Settled at its own size, which is narrower than the display."""
+        wait(lambda: 0 < (self.settled() or {}).get("width", 0) < 1280, "Settings floats", 30)
+
+    def on_screen(self, x, y):
+        """A place in the window's content, where Clint shows it now."""
+        def window():
+            with IPCClient(self.compositor) as ipc:
+                shown = next(w for w in ipc.get_windows() if w["pid"] == self.process.pid)
+            return shown if shown["width"] == self.tree().get("width") else None
+        shown = wait(window, "Clint and Settings agree on the size")
+        return shown["x"] + x, shown["y"] + TITLEBAR + y
 
     def takes_input(self):
         self.click("settings_search")
@@ -194,7 +213,7 @@ class Settings:
             if widget["visible"] and not widget["clipped"]:
                 return widget
             view = self.widget("nav" if role == "row" else "settings_content", "scroll_container")["box"]
-            self.inject("p", view["x"] + 6, TITLEBAR + view["y"] + view["height"] // 2)
+            self.inject("p", *self.on_screen(view["x"] + 6, view["y"] + view["height"] // 2))
             below = widget["box"]["y"] + widget["box"]["height"] - view["y"] - view["height"]
             # Below the view, or under its upper edge, which can cover a little more.
             above = min(0, widget["box"]["y"] - view["y"])
@@ -205,7 +224,7 @@ class Settings:
 
     def point(self, name, role=None, fraction=.5):
         box = self.reveal(name, role)["box"]
-        return round(box["x"] + box["width"] * fraction), TITLEBAR + round(box["y"] + box["height"] / 2)
+        return self.on_screen(round(box["x"] + box["width"] * fraction), round(box["y"] + box["height"] / 2))
 
     def click(self, name, role=None, fraction=.5):
         x, y = self.point(name, role, fraction)
@@ -532,7 +551,7 @@ def check_pointer_requests(clint, ui, record):
     # Never under a held button. Hold it where it clicks nothing: Settings must
     # not save while this test edits the file.
     view = ui.widget("settings_content", "scroll_container")["box"]
-    ui.inject("p", view["x"] + 6, TITLEBAR + view["y"] + 6)
+    ui.inject("p", *ui.on_screen(view["x"] + 6, view["y"] + 6))
     ui.inject("b", LEFT, 1)
     wait(lambda: clint.ask({"pointer": {"id": mouse["id"], "values": {"pointer_speed": 0}}}) == "Busy", "a held button refuses")
     # Nor its undo. Settings asks for that once, so the release does it.
@@ -570,16 +589,19 @@ def check_workspaces(clint, ui):
     ui.click("desktop_mode", fraction=1 / 8)
     wait(lambda: not clint.state()["workspaces"]["active"], "Classic from the page")
     assert clint.saved()["compositor"]["desktop_mode"] == "classic"
+    ui.floats()
     ui.click("desktop_mode", fraction=5 / 8)
     wait(lambda: clint.state()["workspaces"]["active"], "Tiling from the page")
     assert clint.state()["temporary_mode"] is None
-    wait(ui.settled, "Desktop page")
+    ui.fills(1280)
     # The active workspace, floating for now: only Clint knows, nothing is saved.
     before = clint.config.read_bytes()
     ui.choose("workspace_layout", "Floating")
     wait(lambda: clint.state()["workspaces"]["items"][0]["layout"] == "floating", "layout from the page")
+    ui.floats()
     ui.choose("workspace_layout", "Automatic")
     wait(lambda: clint.state()["workspaces"]["items"][0]["layout"] == "split", "back to split")
+    ui.fills(1280)
     assert clint.ask({"workspace_layout": {"workspace": 2, "layout": "floating"}}) is None
     assert clint.state()["workspaces"]["items"][1]["layout"] == "floating"
     assert clint.state()["workspaces"]["items"][0]["layout"] == "split"
@@ -601,6 +623,7 @@ def check_workspaces(clint, ui):
     wait(lambda: clint.state()["temporary_mode"] is None, "saved mode is in effect")
     clint.edit('desktop_mode = "classic"', 'desktop_mode = "tiling"')
     wait(lambda: clint.state()["workspaces"]["active"], "split windows from the file")
+    ui.fills(1280)
     for action in ({"desktop_mode": "scrolling"}, {"desktop_mode": "canvas"}, {"toggle_panorama": {}},
                    {"zone_arrangement": {"workspace": 1, "choice": 0}}):
         assert clint.ask(action) == "Unsupported", action
