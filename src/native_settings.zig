@@ -73,6 +73,7 @@ pub fn start(self: *Host) !void {
         .service_action = @import("native_ipc_services.zig").action,
         .window_action = @import("native_ipc.zig").windowAction,
         .canvas_available = canvasAvailable,
+        .window_zoom_available = @import("native_ipc_windows.zig").zoomAvailable,
         .shell_action = @import("native_ipc_shell.zig").action,
         .state = state,
         .action = action,

@@ -134,6 +134,14 @@ fn compatible(server: *Server) bool {
     return true;
 }
 
+pub fn prepareWindow(server: *Server, surface: *Surface, can_zoom: *?bool) void {
+    if (can_zoom.* == null) can_zoom.* = windowZoomAvailable(server) and compatible(server);
+    if (!can_zoom.*.? or !@import("native_window_management.zig").independent(surface)) {
+        surface.window_zoom = 0;
+        c.desktop_windows_changed(server);
+    }
+}
+
 pub fn prepare(server: *Server) void {
     if (!transformed(server)) return;
     if (!compatible(server)) return reset(server);
@@ -303,13 +311,53 @@ pub fn resetForClient(server: *Server) !void {
     changed(server);
 }
 
+pub fn windowZoomAvailable(server: *Server) bool {
+    if (@hasDecl(c, "gles_start") or @hasDecl(c, "vulkan_start")) return false;
+    return desktop_canvas_available(server) and server.heads[0].mode.scale == c.SCALE_UNIT and
+        server.heads[0].mode.transform == c.WL_OUTPUT_TRANSFORM_NORMAL and server.heads[0].hdr_white == 0;
+}
+
+fn windowScale(surface: *Surface) f64 {
+    return if (surface.window_zoom == 0) 1 else @as(f64, @floatFromInt(surface.window_zoom)) / 100;
+}
+
+fn anchored(start: i32, anchor: f64, ratio: f64, origin_px: i32, length: i32, size: i32) i32 {
+    const next: i64 = @intFromFloat(@round(anchor + (@as(f64, @floatFromInt(start)) - anchor) * ratio));
+    return c.rediwm_node_coordinate(std.math.clamp(next, @as(i64, origin_px), @as(i64, origin_px) + @max(0, length - size)));
+}
+
+pub fn zoomWindow(server: *Server, surface: *Surface, percent: u8) !void {
+    try check(server);
+    if (retireNavigation(server)) c.repaint(server);
+    const world = worldBox(server) orelse return error.Unsupported;
+    const box = c.window_bounds(surface);
+    const seat = server.seat;
+    const point = if (seat.*.inside)
+        current(server).toWorld(bounds(server), c.wl_fixed_to_double(seat.*.x), c.wl_fixed_to_double(seat.*.y))
+    else
+        camera.Vec{ .x = @floatFromInt(box.x), .y = @floatFromInt(box.y) };
+    const ratio = @as(f64, @floatFromInt(percent)) / 100 / windowScale(surface);
+    if (ratio == 1) return;
+    var placed = box;
+    placed.x = anchored(box.x, point.x, ratio, world.x, world.width, box.width);
+    placed.y = anchored(box.y, point.y, ratio, world.y, world.height, box.height);
+    server.window_undo = .{};
+    surface.window_zoom = if (percent == 100) 0 else percent;
+    @import("native_window_management.zig").position(surface, placed);
+    c.desktop_windows_changed(server);
+    changed(server);
+}
+
 pub fn transform(server: *Server, root: ?*Surface) c.struct_rediwm_xform {
     const identity: c.struct_rediwm_xform = .{ .scale = 1 };
     const owner = root orelse return identity;
-    if (!transformed(server) or !isWindow(owner) or !desktop_layout_canvas(server)) return identity;
+    if ((!transformed(server) and owner.window_zoom == 0) or !isWindow(owner) or !desktop_layout_canvas(server)) return identity;
     const cam = current(server);
     const area = bounds(server);
-    return c.rediwm_xform_camera(cam.zoom(), cam.offset_x, cam.offset_y, area.origin_x, area.origin_y);
+    const camera_transform = c.rediwm_xform_camera(cam.zoom(), cam.offset_x, cam.offset_y, area.origin_x, area.origin_y);
+    if (owner.window_zoom == 0) return camera_transform;
+    const box = c.window_bounds(owner);
+    return c.rediwm_xform_scale_about(camera_transform, windowScale(owner), box.x, box.y);
 }
 
 pub fn displayBox(surface: *Surface, box: Box) Box {
@@ -350,7 +398,18 @@ pub fn revealWindow(server: *Server, surface: *Surface) void {
     const usable = f.usableArea(server, &server.heads[0]);
     const area = bounds(server);
     var cam = current(server);
-    const offset = camera.focusOffset(cam, area, .{ .x = @floatFromInt(box.x), .y = @floatFromInt(box.y) }, .{ .x = @floatFromInt(box.width), .y = @floatFromInt(box.height) }, .{ .x = @floatFromInt(usable.x), .y = @floatFromInt(usable.y) }, .{ .x = @floatFromInt(usable.width), .y = @floatFromInt(usable.height) }, .mostly_visible) orelse return;
+    // Camera policy takes world extents. The unscaled client can overlap
+    // the viewport even when every displayed pixel is outside it.
+    const scale = windowScale(surface);
+    const offset = camera.focusOffset(
+        cam,
+        area,
+        .{ .x = @floatFromInt(box.x), .y = @floatFromInt(box.y) },
+        .{ .x = @as(f64, @floatFromInt(box.width)) * scale, .y = @as(f64, @floatFromInt(box.height)) * scale },
+        .{ .x = @floatFromInt(usable.x), .y = @floatFromInt(usable.y) },
+        .{ .x = @floatFromInt(usable.width), .y = @floatFromInt(usable.height) },
+        .mostly_visible,
+    ) orelse return;
     cam.offset_x = offset.x;
     cam.offset_y = offset.y;
     store(server, cam);

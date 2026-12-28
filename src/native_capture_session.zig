@@ -49,6 +49,7 @@ pub const Source = struct {
         const view: View = if (self.window != 0) window: {
             if (@import("native_canvas.zig").transformed(self.server)) return null;
             const surface = self.findWindow() orelse return null;
+            if (surface.window_zoom != 0) return null;
             break :window .{ .box = c.window_bounds(surface), .head = surface.visual.primary, .window = surface };
         } else output: {
             const head = self.head orelse return null;

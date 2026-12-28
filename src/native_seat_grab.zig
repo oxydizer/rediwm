@@ -4,18 +4,14 @@ const std = @import("std");
 const c = @import("native_scene");
 const resize = @import("resize.zig");
 const snap = @import("snap_model.zig");
+const management = @import("native_window_management.zig");
 const focus = @import("native_seat_focus.zig");
 const Seat = c.struct_seat;
 const Surface = c.struct_surface;
 const Box = c.struct_rediwm_snap;
 
 fn moveTo(surface: *Surface, box: Box) void {
-    const geometry = surface.window.geometry;
-    c.rediwm_node_set_position(
-        &surface.tree.*.node,
-        c.rediwm_node_coordinate(@as(i64, box.x) - geometry.x),
-        c.rediwm_node_coordinate(@as(i64, box.y) - geometry.y),
-    );
+    management.position(surface, box);
     @import("native_repaint_origin.zig").emit(surface.server, .seat_grab_move_to);
 }
 
@@ -80,7 +76,7 @@ pub fn update(seat: *Seat) void {
 fn candidate(seat: *Seat, result: *c.struct_edge_snap) bool {
     const grab = &seat.grab;
     const s: *Surface = grab.target orelse return false;
-    if (@import("native_canvas.zig").transformed(seat.server)) return false;
+    if (s.window_zoom != 0 or @import("native_canvas.zig").transformed(seat.server)) return false;
     if (!seat.active or !seat.inside or !grab.interactive or !grab.moved or grab.edges != 0 or seat.transfer != null or c.popup_grab(seat.server) != null or
         seat.xdg_menu_target != 0 or seat.xdg_menu_opener_grab or
         (grab.restore_mode and (!grab.restore_started or !s.drag_restore.held or s.drag_restore.pending))) return false;
@@ -118,6 +114,9 @@ pub fn end(seat: *Seat, cancel: bool) void {
     } else if (cancel) {
         return moveTo(grab.target, grab.initial);
     }
+    if (!cancel and !drop and grab.interactive and !grab.restore_mode and grab.moved) {
+        management.record(grab.target, grab.initial, if (grab.edges == 0) c.window_bounds(grab.target) else grab.requested);
+    }
     if (drop) _ = c.window_edge_drop(grab.target, c.wl_fixed_to_double(seat.x), c.wl_fixed_to_double(seat.y), &target, if (grab.restore_mode) null else &grab.initial);
     // Retire the preview even while the size configure awaits its client.
     if (visible.kind != 0) @import("native_repaint_origin.zig").emit(server, .seat_grab_move_to);
@@ -132,6 +131,7 @@ fn fixedLayout(surface: *const Surface) bool {
 pub fn begin(raw: [*c]Surface, binding: [*c]c.struct_wl_resource, event: u32, edges: u32) callconv(.c) void {
     const surface: *Surface = raw;
     const seat: *Seat = surface.server.*.seat;
+    if (edges != 0 and (surface.tab_peer != 0 or surface.window_zoom != 0)) return;
     const restore_mode = fixedLayout(surface);
     if (restore_mode and (edges != 0 or !c.window_drag_restore_can(surface))) return;
     if (c.wl_resource_get_user_data(binding) != @as(?*anyopaque, seat) or seat.buttons == 0 or event != seat.press_serial or

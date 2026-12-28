@@ -11,6 +11,7 @@ const Surface = c.struct_surface;
 
 pub export fn seat_activate_window(seat: *Seat, surface: *Surface) void {
     if (!workspace.visible(surface)) return;
+    @import("native_window_management.zig").activate(surface);
     var owner: ?*Surface = surface;
     while (owner) |window| : (owner = window.owner) window.minimized = false;
     c.window_refresh(seat.server);
@@ -175,8 +176,10 @@ pub fn showMenu(raw: [*c]Surface, client: ?*c.struct_wl_client, binding: wl.Reso
     // Client coordinates are local to the actual root surface, not the
     // window geometry or taskbar output. Reject arbitrary off-surface anchors.
     const node = &surface.tree.*.node;
-    const px: f64 = @floatFromInt(@as(i64, node.x) + x);
-    const py: f64 = @floatFromInt(@as(i64, node.y) + y);
+    var px: f64 = undefined;
+    var py: f64 = undefined;
+    c.rediwm_xform_point(@import("native_canvas.zig").transform(server, surface),
+        @floatFromInt(@as(i64, node.x) + x), @floatFromInt(@as(i64, node.y) + y), &px, &py);
     if (!c.rediwm_snap_contains(surface.visual.box, px, py)) return;
     for (server.heads[0..server.head_count], 0..) |*head, index| {
         if (head.global == null or !c.rediwm_snap_contains(head.box, px, py)) continue;
@@ -451,6 +454,9 @@ pub fn moveWindowTo(seat: *Seat, target: *Surface, id: u32) bool {
     server.*.workspace_id = active;
     server.*.workspace_existing |= workspace.bit(previous) | workspace.bit(id);
     root.workspace_id = id;
+    if (root.tab_peer != 0) {
+        if (@import("native_window_management.zig").find(server, root.tab_peer)) |peer| peer.workspace_id = id;
+    }
     if (moving_selection or saved_focus_moved) {
         server.*.workspace_focus[previous - 1] = 0;
         server.*.workspace_focus[id - 1] = if (moving_selection) selected.?.map_id else saved_focus;

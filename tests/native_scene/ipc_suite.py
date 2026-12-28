@@ -215,6 +215,7 @@ def spawn(tmp, env, log, *, scale, outputs, renderer, binary=None, start_new_ses
                                  start_new_session=start_new_session)
         process.fixture = stack
         process.fixture_input = source
+        process.fixture_seat = commands
         process.fixture_monitor = monitor
         process.fixture_displays = flips
         for child in (device, notifications, events, broker):

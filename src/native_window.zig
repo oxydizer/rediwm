@@ -207,7 +207,8 @@ fn resize(_: Client, r: R, seat: R, serial: u32, edges: u32) callconv(.c) void {
 }
 export fn window_close(target: ?*Surface) void {
     const s = target orelse return;
-    if (s.root == null) return;
+    // A back tab is mapped even though its scene tree is disabled.
+    if (s.root == null and !(s.tab_hidden and s.map_id != 0 and s.base != null)) return;
     if (s.top != null) c.xdg_toplevel_send_close(s.top);
     if (xwayland and s.xwindow != null) c.xwm_close(s);
 }

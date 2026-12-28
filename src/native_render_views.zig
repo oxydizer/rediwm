@@ -26,7 +26,7 @@ fn layoutView(server: *Server, view: *View) bool {
             .width = head.box.x + head.box.width - x,
             .height = head.box.y + head.box.height - y,
         };
-        const scaled_canvas = server.canvas_requested and server.canvas_zoom > 0 and server.canvas_zoom != 1;
+        const scaled_canvas = server.canvas_requested and view.item.scale != 1;
         var source: c.struct_surface_layout = .{
             .width = @floatFromInt(if (scaled_canvas) view.item.width else box.width),
             .height = @floatFromInt(if (scaled_canvas) view.item.height else box.height),
@@ -88,7 +88,7 @@ pub export fn software_frame(server: *Server) void {
     for (draws[0..count]) |*draw| {
         if (!c.draw_intersects(draw, area)) continue;
         const layout = &draw.source;
-        const scaled_canvas = server.canvas_requested and server.canvas_zoom > 0 and server.canvas_zoom != 1;
+        const scaled_canvas = server.canvas_requested and draw.view.*.item.scale != 1;
         // Keep ordinary output replays and the existing non-Canvas path
         // on the integer C boundary. Only scaled Canvas requires a precise
         // fractional source crop; its destination remains rounded once.

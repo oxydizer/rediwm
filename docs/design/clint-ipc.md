@@ -351,14 +351,74 @@ acknowledgment proves all Classic integration tests pass.
 Window sizing sends a real XDG configure and reports the subsequently committed
 geometry. Per-window Always on Top uses the native scene stacking policy; a
 runtime pin override survives title/app-ID rule refresh and is cleared at
-unmap. Tab groups and fixed-layout or Xwayland resize are still outside this
-contract. Display configuration reuses the native Settings output transaction,
+unmap. Fixed-layout and Xwayland resize remain outside this contract.
+Display configuration reuses the native Settings output transaction,
 including save/readback and rollback on failure. Keyboard-layout and source
 queries enumerate the actual native model, and selection uses the native
 seat's admission policy. The fixed camera query returns the non-pannable,
 100-percent viewport. Runtime and discovery report Clint, the active renderer,
 and the implemented command schemas rather than claiming wlroots or all of
 Classic's commands.
+
+### Floating XDG pairs, geometry undo and window zoom
+
+These four v1 actions use the ordinary session IPC grant. The lock, live
+sandbox allowance, active seat and grab checks apply with automation off.
+The private test build adds pixel and pointer evidence. All four commands
+remain partial in `tools/clint_ipc_contracts.json`.
+
+* In Classic mode on one output, `tab_group_join` takes two settled, visible,
+  independent floating XDG windows on the same workspace with the same
+  committed client size and pin state. Resize and wait for
+  `window_geometry_settled` first if their sizes differ. The `into` window
+  keeps its place and stays in front. Both map IDs remain in `windows` with
+  `tab_group_front` and zero-based `tab_group_index`. A repeated join can
+  change the order. A third member returns `TabGroupFull`.
+* Each client retains its own taskbar entry and decorations. Use either
+  entry, `focus_window` or `restore_window` to switch. Only the front can
+  receive input or appear on the output. Moving the front carries its peer,
+  including to another workspace. `tab_group_leave` separates either member
+  in place. Closing addresses one client. The pair dissolves on unmap,
+  incompatible client size or placement, or a change to an automatic or
+  Canvas layout. There is no combined titlebar, client tab publication,
+  drag between strips or group resize.
+* `undo` consumes one successful floating XDG move or resize in Classic or
+  Canvas, including a move to a named output. Only independent, unzoomed
+  windows qualify. It preserves focus. A pending configure returns `Busy`.
+  Wait for settled geometry after a resize and after undoing one. A lost
+  mapping, changed workspace, output layout, lock or seat epoch, or a
+  different committed box invalidates the saved operation. Empty history
+  returns `NothingToUndo`. Focus, zoom, camera, grouped and tiled edits
+  have no undo history.
+* `set_window_zoom` accepts the configured subset of v1's 55%, 70% and 85%
+  steps and a 100% reset on a single unit-scale, unrotated SDR Pixman
+  Canvas output. The cursor anchors the change within world bounds.
+  Window rows and debug data retain unscaled logical sizes and report
+  `zoom_percent`. The root and subsurfaces share the window transform
+  followed by the camera transform. Input inverts those same projected
+  edges. Leaving Canvas or losing compatible scene state clears the scale.
+  Reset before interactive resize or isolated window capture. Output
+  capture uses the composed image.
+
+The private `ipc_windows.py` fixture uses three XDG client implementations,
+a Wayland session lock and the simulated libseat disable/enable path.
+`ipc_suite_smoke.py` checks named-output undo with automation disabled.
+These checks exercise simulated KMS only. To reproduce the Pixman checks
+from `nix/native-check.nix` with Zig 0.17.0, run
+
+```sh
+export TMPDIR="$HOME/.cache/rediwm-window-tests"
+mkdir -p "$TMPDIR"
+zig build -j1 -Dnative-desktop=pixman -Dnative-kms=true -Dnative-apps=true \
+  -Dnative-test-waits=true -Dnative-test-input=true -Dnative-test-capture=true \
+  -Doptimize=ReleaseSafe -Dcpu=baseline --prefix zig-out/native-settings-ci \
+  test-native-ipc-read test-native-suite native-settings-app
+export PYTHONPATH="$PWD/tests" REDIWM_TEST_BACKEND=clint REDIWM_TEST_RENDERER=pixman
+export REDIWM_TEST_CLINT_BINARY="$PWD/zig-out/native-settings-ci/bin/rediwm-native-desktop"
+for suite in ipc_suite_smoke ipc_dump_buffer ipc_windows ipc_canvas ipc_scrolling; do
+  REDIWM_CANVAS_TEST_CAPTURE=1 python3 "tests/native_scene/$suite.py" || exit 1
+done
+```
 
 ## Ordinary window observation waits
 

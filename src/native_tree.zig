@@ -86,7 +86,12 @@ pub export fn tree_stack(server: *Server) void {
     @import("native_canvas.zig").prepare(server);
     c.wl_list_init(&server.stack);
     var surfaces = wl.Surfaces.init(&server.surfaces);
-    while (surfaces.next()) |surface| surface.root = null;
+    var can_zoom: ?bool = null;
+    while (surfaces.next()) |surface| {
+        if (surface.map_id != 0) @import("native_window_management.zig").prepare(server, surface);
+        if (surface.window_zoom != 0) @import("native_canvas.zig").prepareWindow(server, surface, &can_zoom);
+        surface.root = null;
+    }
     c.rediwm_node_for_each_buffer(&server.scene.*.tree.node, collect, server);
 }
 

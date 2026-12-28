@@ -23,6 +23,7 @@ fn resetRole(surface: *Surface) void {
     const server = surface.server;
     if (server.*.forget_grab) |forget| forget(server.*.seat, surface);
     c.popup_close_children(surface);
+    @import("native_window_management.zig").unmap(surface);
     c.window_unparent(surface);
     c.wl_array_release(&surface.serials);
     c.wl_array_init(&surface.serials);

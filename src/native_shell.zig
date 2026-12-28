@@ -500,7 +500,7 @@ export fn desktop_capture_window_at(server: *Server, head: u32, revision: u64, x
         if (!c.rediwm_snap_contains(view.box, px, py)) continue;
         const surface: *c.struct_surface = view.surface orelse return false;
         const root: *c.struct_surface = surface.root orelse return false;
-        if (!isWindow(root) or !c.window_visible(root) or root.map_id == 0) return false;
+        if (!isWindow(root) or !c.window_visible(root) or root.map_id == 0 or root.window_zoom != 0) return false;
         const bounds = c.window_bounds(root);
         out.* = .{ .id = root.map_id, .x = bounds.x - area.x, .y = bounds.y - area.y, .width = bounds.width, .height = bounds.height };
         return true;

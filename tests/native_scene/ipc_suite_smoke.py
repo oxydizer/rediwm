@@ -246,11 +246,19 @@ def check_normal_window_events(tmp, ipc, stream, initial, clients, env):
         event(stream, "WindowMoved", lambda v: v["id"] == a and (v["x"], v["y"]) == (90, 120))
         assert (window(a)["x"], window(a)["y"]) == (90, 120)
         target = next(head for head in ipc.get_outputs() if head["name"] == "NATIVE-2")
+        original = ipc.get_window_debug(b)
         settled_action("move_window_to", {"id": b, "output": "NATIVE-2"})
         event(stream, "WindowMoved", lambda v: v["id"] == b)
         moved = event(filtered, "WindowMoved", primary=False, only=b)
         assert moved["id"] == b
         assert target["x"] <= window(b)["x"] < target["x"] + target["logical_width"]
+        assert ipc.get_window_debug(b)["outputs"] == ["NATIVE-2"]
+        settled_action("undo", {})
+        ipc.wait_for("window_geometry_settled", window_id=b)
+        restored = ipc.get_window_debug(b)
+        assert restored["client_box"] == original["client_box"] and restored["outputs"] == original["outputs"]
+        assert ipc.get_focused_window()["id"] == a
+        assert "set_window_zoom" not in ipc.get_capabilities()
 
     # The supported modes really change native workspace state.
     ipc.action("set_desktop_mode", {"mode": "tiling", "persist": False})

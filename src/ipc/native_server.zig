@@ -30,6 +30,7 @@ pub const Port = struct {
     service_query: ?*const fn (*anyopaque, std.mem.Allocator, protocol.Request) anyerror!protocol.Response = null,
     service_action: ?*const fn (*anyopaque, std.mem.Allocator, protocol.Action) anyerror!protocol.Response = null,
     window_action: ?*const fn (*anyopaque, std.mem.Allocator, protocol.Action) anyerror!protocol.Response = null,
+    window_zoom_available: ?*const fn (*anyopaque) bool = null,
     canvas_available: ?*const fn (*anyopaque) bool = null,
     shell_action: ?*const fn (*anyopaque, Caller, protocol.Action) anyerror!?void = null,
     // Dedicated simulated-input host, never enabled in a regular binary.
@@ -461,7 +462,8 @@ pub const Client = struct {
         const canvas = if (port.canvas_available) |available| available(port.context) else false;
         if (canvas) try names.appendSlice(arena, &.{ "set_camera", "set_zoom", "reset_camera" });
         if (port.window_action != null) {
-            try names.appendSlice(arena, &.{ "focus_window", "close_window", "maximize_window", "minimize_window", "restore_window", "fullscreen_window", "switch_workspace", "move_to_workspace", "move_window_to", "set_desktop_mode", "set_workspace_layout", "set_window_gap", "tiling_action", "set_window_size", "set_always_on_top", "switch_layout", "switch_input_source", "set_output_config", "get_panel_stats", "reset_panel_stats", "get_performance_stats", "reset_performance_stats" });
+            if (port.window_zoom_available) |available| if (available(port.context)) try names.append(arena, "set_window_zoom");
+            try names.appendSlice(arena, &.{ "focus_window", "close_window", "maximize_window", "minimize_window", "restore_window", "fullscreen_window", "switch_workspace", "move_to_workspace", "move_window_to", "set_desktop_mode", "set_workspace_layout", "set_window_gap", "tiling_action", "set_window_size", "tab_group_join", "tab_group_leave", "undo", "set_always_on_top", "switch_layout", "switch_input_source", "set_output_config", "get_panel_stats", "reset_panel_stats", "get_performance_stats", "reset_performance_stats" });
         }
         if (self.sandbox == null) {
             if (port.test_gestures) |gestures| {
@@ -562,7 +564,17 @@ pub const Client = struct {
                 var commands: std.ArrayList(protocol.CommandDesc) = .empty;
                 for (&protocol.commands.descriptions) |desc| {
                     for (names) |name| if (std.mem.eql(u8, name, desc.name)) {
-                        try commands.append(arena, desc);
+                        // Keep the shared wire schema and describe only the
+                        // native operations that the caller can perform.
+                        var entry = desc;
+                        if (protocol.commands.lookup(.action, name)) |tag| entry.description = switch (tag) {
+                            .undo => "Undo one floating XDG move or resize in Classic or Canvas",
+                            .tab_group_join => "Pair two equal-size floating XDG windows on one Classic output. Switch with focus or the taskbar",
+                            .tab_group_leave => "Separate either window from its pair in place",
+                            .set_window_zoom => "Scale one floating window on unit-scale Pixman Canvas. Use configured 55, 70 or 85 percent, or 100 to reset",
+                            else => desc.description,
+                        };
+                        try commands.append(arena, entry);
                         break;
                     };
                 }
@@ -633,7 +645,7 @@ pub const Client = struct {
                 },
                 .wait_for => |params| return Wait.begin(self, id, params),
                 .wait_for_frame => |params| return Wait.beginFrame(self, id, params),
-                .focus_window, .close_window, .maximize_window, .minimize_window, .restore_window, .fullscreen_window, .switch_workspace, .move_to_workspace, .move_window_to, .set_desktop_mode, .set_workspace_layout, .set_window_gap, .tiling_action, .set_window_size, .set_always_on_top, .switch_layout, .switch_input_source, .get_camera, .set_camera, .set_zoom, .reset_camera, .get_panel_stats, .reset_panel_stats, .get_performance_stats, .reset_performance_stats => {
+                .focus_window, .close_window, .maximize_window, .minimize_window, .restore_window, .fullscreen_window, .switch_workspace, .move_to_workspace, .move_window_to, .set_desktop_mode, .set_workspace_layout, .set_window_gap, .tiling_action, .set_window_size, .tab_group_join, .tab_group_leave, .undo, .set_window_zoom, .set_always_on_top, .switch_layout, .switch_input_source, .get_camera, .set_camera, .set_zoom, .reset_camera, .get_panel_stats, .reset_panel_stats, .get_performance_stats, .reset_performance_stats => {
                     // Preserve the qualification-only focus adapter and its stricter
                     // simulated-seat admission when a private fixture supplied it.
                     if (action == .focus_window) if (port.test_motion) |move| {
@@ -1811,12 +1823,15 @@ test "native read IPC semantic window actions authorize ordinary callers without
     server.port.allowed = Fixture.allowed;
     server.port.test_motion = null;
     server.port.window_action = Fixture.action;
+    server.port.window_zoom_available = null;
     var client: Client = .{ .id = 1, .server = &server, .source = undefined, .fd = -1, .sandbox = null };
     const actions = [_]protocol.Action{
         .{ .focus_window = .{ .id = 7 } },            .{ .close_window = .{ .id = 7 } },
         .{ .maximize_window = .{ .id = 7 } },         .{ .minimize_window = .{ .id = 7 } },
         .{ .restore_window = .{ .id = 7 } },          .{ .fullscreen_window = .{ .id = 7 } },
         .{ .switch_workspace = .{ .workspace = 2 } }, .{ .move_to_workspace = .{ .id = 7, .workspace = 2 } },
+        .{ .tab_group_join = .{ .id = 7, .into = 8 } }, .{ .tab_group_leave = .{ .id = 7 } },
+        .undo, .{ .set_window_zoom = .{ .id = 7, .percent = 70 } },
     };
     for (actions) |action| {
         const request: protocol.Request = .{ .action = action };
@@ -1828,6 +1843,7 @@ test "native read IPC semantic window actions authorize ordinary callers without
         fixture.grant = true;
         try t.expect((try client.answer(t.allocator, null, request)).?.ok == .handled);
         fixture.grant = false;
+        try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, request));
         client.sandbox = null;
         try t.expect((try client.answer(t.allocator, null, request)).?.ok == .handled);
     }

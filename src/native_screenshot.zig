@@ -35,7 +35,7 @@ fn locate(server: *Server, request: Request) ?View {
         var surfaces = wl.Surfaces.init(&server.surfaces);
         while (surfaces.next()) |surface| {
             if (surface.map_id != request.window or surface.root != surface or !isWindow(surface)) continue;
-            if (!c.window_visible(surface) or surface.visual.outputs == 0 or surface.visual.primary >= server.head_count) return null;
+            if (surface.window_zoom != 0 or !c.window_visible(surface) or surface.visual.outputs == 0 or surface.visual.primary >= server.head_count) return null;
             const head = &server.heads[surface.visual.primary];
             if (head.global == null) return null;
             const box = c.window_bounds(surface);

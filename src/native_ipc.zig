@@ -254,175 +254,7 @@ pub fn windowAction(context: *anyopaque, a: A, action: p.Action) !p.Response {
         if (!c.desktop_workspace_select(scene, id)) return error.Busy;
         return .{ .ok = .handled };
     }
-    const id = switch (action) {
-        .focus_window => |args| args.id,
-        .close_window => |args| args.id orelse if (scene.focused_window != 0) scene.focused_window else return error.NoFocusedWindow,
-        .maximize_window => |args| args.id,
-        .minimize_window => |args| args.id,
-        .restore_window => |args| args.id,
-        .fullscreen_window => |args| args.id,
-        .move_to_workspace => |args| args.id,
-        .move_window_to => |args| args.id,
-        .set_window_size => |args| args.id,
-        .set_always_on_top => |args| args.id,
-        .tiling_action => |args| args.id orelse if (scene.focused_window != 0) scene.focused_window else return error.NoFocusedWindow,
-        else => return error.Unsupported,
-    };
-    var it = @import("native_resource.zig").Surfaces.init(&scene.surfaces);
-    const surface = while (it.next()) |s| {
-        if (s.map_id == id and windows_api.presentAny(s)) break s;
-    } else {
-        return .{ .err = if (action == .focus_window or action == .close_window or action == .move_window_to) try std.fmt.allocPrint(a, "UnknownWindow: {d}", .{id}) else "UnknownWindow" };
-    };
-    switch (action) {
-        .focus_window => if (c.seat_focus_window_id(seat, id) != 1) return error.Busy,
-        .close_window => c.window_close(surface),
-        .maximize_window => if (!surface.maximized and !c.window_toggle_mode(surface, false)) return error.WindowUnavailable,
-        .minimize_window => {
-            if (scene.desktop_input == null) return error.Unavailable;
-            c.window_minimize(surface);
-        },
-        .restore_window => {
-            if (surface.minimized or @as(*const c.struct_surface, workspace.owner(surface)).minimized) {
-                if (c.seat_focus_window_id(seat, id) != 1) return error.Busy;
-            } else if (surface.maximized) {
-                if (!c.window_toggle_mode(surface, false)) return error.WindowUnavailable;
-            } else if (surface.fullscreen) {
-                if (!c.window_toggle_mode(surface, true)) return error.WindowUnavailable;
-            }
-        },
-        .fullscreen_window => |args| {
-            // Classic ignores the optional output. Clint must not claim to
-            // implement an explicit monitor selection that it cannot honor.
-            if (args.output != null) return error.Unsupported;
-            if (!c.window_toggle_mode(surface, true)) return error.WindowUnavailable;
-        },
-        .move_window_to => |args| return moveFloating(scene, surface, a, args),
-        .set_always_on_top => |args| @import("native_window_rules.zig").setPinned(surface, args.enabled),
-        .set_window_size => |args| {
-            if (args.width <= 0 or args.height <= 0 or args.width > c.MAX_SIDE or args.height > c.MAX_SIDE) return error.InvalidCoordinates;
-            if (surface.xwayland or surface.maximized or surface.fullscreen or surface.tile != 0 or surface.automatic_box.width != 0) return error.Unsupported;
-            if (!movable(scene, surface)) return error.Busy;
-            const limits = surface.window.limits;
-            if (args.width < limits.min_width or args.height < limits.min_height or
-                (limits.max_width != 0 and args.width > limits.max_width) or (limits.max_height != 0 and args.height > limits.max_height)) return error.InvalidCoordinates;
-            var box = c.window_bounds(surface);
-            box.width = args.width;
-            box.height = args.height;
-            c.window_resize(surface, box, 0, false);
-        },
-        .tiling_action => |args| {
-            if (!scene.automatic_layout) return error.WorkspaceModeRequired;
-            if (!workspace.visible(surface) or surface.minimized) return error.WindowNotVisible;
-            if (args.action == .toggle_floating) {
-                if (!c.window_toggle_floating(surface)) return error.WindowUnavailable;
-            } else {
-                const shortcut: c_int = switch (args.action) {
-                    .toggle_split => c.SHORTCUT_LAYOUT_ROTATE,
-                    .swap_left => c.SHORTCUT_LAYOUT_SWAP_LEFT,
-                    .swap_right => c.SHORTCUT_LAYOUT_SWAP_RIGHT,
-                    .swap_up => c.SHORTCUT_LAYOUT_SWAP_UP,
-                    .swap_down => c.SHORTCUT_LAYOUT_SWAP_DOWN,
-                    .resize_split_left => c.SHORTCUT_LAYOUT_RESIZE_LEFT,
-                    .resize_split_right => c.SHORTCUT_LAYOUT_RESIZE_RIGHT,
-                    .resize_split_up => c.SHORTCUT_LAYOUT_RESIZE_UP,
-                    .resize_split_down => c.SHORTCUT_LAYOUT_RESIZE_DOWN,
-                    .consume_left => if (c.desktop_layout_scrolling(scene)) c.SHORTCUT_SCROLL_CONSUME_LEFT else return error.Unsupported,
-                    .consume_right => if (c.desktop_layout_scrolling(scene)) c.SHORTCUT_SCROLL_CONSUME_RIGHT else return error.Unsupported,
-                    .cycle_column_width => if (c.desktop_layout_scrolling(scene)) c.SHORTCUT_SCROLL_CYCLE_WIDTH else return error.Unsupported,
-                    else => return error.Unsupported,
-                };
-                if (!c.window_layout_action(surface, shortcut)) return error.WindowUnavailable;
-            }
-        },
-        .move_to_workspace => |args| {
-            if (args.workspace == 0 or args.workspace > workspace.count) return error.InvalidWorkspace;
-            // Classic IPC moves and follows; the native keyboard shortcut
-            // keeps its separate no-follow behavior.
-            if (workspace.slot(surface) != args.workspace) {
-                if (!windows_api.moveWindowTo(seat, surface, args.workspace)) return error.Busy;
-                if (c.seat_focus_window_id(seat, id) != 1) return error.Busy;
-            }
-        },
-        else => unreachable,
-    }
-    return .{ .ok = .handled };
-}
-
-// Coordinate moves are deliberately limited to settled, visible floating
-// XDG groups. An outstanding size configure can reposition a later commit;
-// reject it before touching any member. Xwayland and fixed layout movement
-// need their own configure/restore transactions rather than a scene-only move.
-fn movable(scene: *c.struct_server, s: *c.struct_surface) bool {
-    return !s.xwayland and s.tree != null and c.window_visible(s) and !s.maximized and !s.fullscreen and
-        s.tile == 0 and s.automatic_box.width == 0 and geometrySettled(scene, s);
-}
-
-fn fitAxis(value: i64, start: i32, length: i32, size: i32) i32 {
-    return c.rediwm_node_coordinate(std.math.clamp(value, @as(i64, start), @as(i64, start) + @max(0, @as(i64, length) - size)));
-}
-
-fn reachable(x: i64, y: i64, box: c.struct_rediwm_snap, area: c.struct_rediwm_snap) bool {
-    const overlap_x = @min(x + box.width, @as(i64, area.x) + area.width) - @max(x, area.x);
-    const strip = @min(box.height, 24);
-    const overlap_y = @min(y + strip, @as(i64, area.y) + area.height) - @max(y, area.y);
-    return overlap_x >= @min(32, box.width) and overlap_y >= @min(12, strip);
-}
-
-fn moveFloating(scene: *c.struct_server, surface: *c.struct_surface, a: A, args: p.MoveWindowToParams) !p.Response {
-    if (surface.automatic_box.width != 0 and @import("native_auto_layout.zig").desktop_layout_scrolling(scene)) {
-        const name = args.output orelse return error.Unsupported;
-        if (surface.owner != null or surface.xwayland or !geometrySettled(scene, surface)) return error.Busy;
-        const target = for (scene.heads[0..scene.head_count], 0..) |head, index| {
-            if (std.mem.eql(u8, name, std.mem.sliceTo(&head.mode.name, 0))) break index;
-        } else return .{ .err = try std.fmt.allocPrint(a, "UnknownOutput: {s}", .{name}) };
-        if (!@import("native_auto_layout.zig").transfer(scene, surface, target)) return error.Unsupported;
-        return .{ .ok = .handled };
-    }
-    if (surface.owner != null or surface.xwayland or surface.maximized or surface.fullscreen or surface.tile != 0 or surface.automatic_box.width != 0) return error.Unsupported;
-    if (!movable(scene, surface)) return error.Busy;
-    // Do not detach a dialog or alter half a group if one member is busy.
-    var members = @import("native_resource.zig").Surfaces.init(&scene.surfaces);
-    while (members.next()) |member| {
-        if (member == surface or member.map_id == 0 or workspace.owner(member) != surface) continue;
-        if (!movable(scene, member)) return error.Busy;
-    }
-    const geometry = @import("native_output_geometry.zig");
-    const box = c.window_bounds(surface);
-    if (box.width <= 0 or box.height <= 0) return error.WindowUnavailable;
-    const source = c.output_area(surface, false);
-    var x: i64 = args.x;
-    var y: i64 = args.y;
-    if (args.output) |name| {
-        const target = for (scene.heads[0..scene.head_count]) |*head| {
-            if (std.mem.eql(u8, name, std.mem.sliceTo(&head.mode.name, 0))) break head;
-        } else return .{ .err = try std.fmt.allocPrint(a, "UnknownOutput: {s}", .{name}) };
-        const area = geometry.usableArea(scene, target);
-        x = fitAxis(@as(i64, box.x) - source.x + area.x, area.x, area.width, box.width);
-        y = fitAxis(@as(i64, box.y) - source.y + area.y, area.y, area.height, box.height);
-    } else if (@import("native_canvas.zig").worldBox(scene)) |area| {
-        x = fitAxis(x, area.x, area.width, box.width);
-        y = fitAxis(y, area.y, area.height, box.height);
-    } else {
-        const visible = for (scene.heads[0..scene.head_count]) |*head| {
-            if (reachable(x, y, box, geometry.usableArea(scene, head))) break true;
-        } else false;
-        if (!visible) {
-            x = fitAxis(x, source.x, source.width, box.width);
-            y = fitAxis(y, source.y, source.height, box.height);
-        }
-    }
-    const dx = x - box.x;
-    const dy = y - box.y;
-    members = @import("native_resource.zig").Surfaces.init(&scene.surfaces);
-    while (members.next()) |member| {
-        if (member.map_id == 0 or workspace.owner(member) != surface) continue;
-        const node = &member.tree.*.node;
-        c.rediwm_node_set_position(node, c.rediwm_node_coordinate(node.x + dx), c.rediwm_node_coordinate(node.y + dy));
-    }
-    @import("native_repaint_origin.zig").emit(scene, .seat_grab_move_to);
-    c.desktop_windows_changed(scene);
-    return .{ .ok = .handled };
+    return @import("native_ipc_windows.zig").perform(scene, a, action);
 }
 
 fn row(self: Desktop, s: *c.struct_surface) ?p.WindowData {
@@ -439,6 +271,9 @@ fn row(self: Desktop, s: *c.struct_surface) ?p.WindowData {
         .pid = if (pid > 0) pid else null,
         .is_focused = self.scene.focused_window == s.map_id and workspace.visible(s) and !s.minimized,
         .is_minimized = s.minimized,
+        .tab_group_front = if (s.tab_peer == 0) null else if (s.tab_hidden) s.tab_peer else s.map_id,
+        .tab_group_index = if (s.tab_peer == 0) null else @intFromBool(s.tab_second),
+        .zoom_percent = if (s.window_zoom == 0) 100 else s.window_zoom,
         .is_maximized = s.maximized,
         .workspace_id = if (self.scene.workspace_enabled) workspace.slot(s) else 1,
         .is_modal = s.modal,
@@ -516,7 +351,7 @@ fn windowDebug(self: Desktop, a: A, id: u64) !p.Response {
             .maximized = s.maximized,
             .fullscreen = s.fullscreen,
             .is_resizing = seat != null and seat.*.grab.target == s and seat.*.grab.edges != 0,
-            .zoom_percent = 100,
+            .zoom_percent = row_data.zoom_percent,
             .source_box = .{ .x = crop.x, .y = crop.y, .width = crop.width, .height = crop.height },
             .buffer_width = c.pixman_image_get_width(image),
             .buffer_height = c.pixman_image_get_height(image),
@@ -790,16 +625,7 @@ pub fn epoch(context: *anyopaque) !u64 {
     return generation;
 }
 
-pub fn geometrySettled(scene: *const c.struct_server, s: *c.struct_surface) bool {
-    if (scene.seat != null and scene.seat.*.grab.target == s) return false;
-    if (s.drag_restore.pending or s.drag_restore.held or c.tree_geometry_pending(s)) return false;
-    if (s.xwayland) {
-        if (@hasDecl(c, "xwm_geometry_settled")) return c.xwm_geometry_settled(s);
-        return false;
-    }
-    if (s.top == null or s.serials.size != 0 or s.pending_window.ack.serial != 0) return false;
-    return s.debug_configure_serial != 0 and s.debug_applied_ack_serial == s.debug_configure_serial;
-}
+pub const geometrySettled = @import("native_window_management.zig").geometrySettled;
 
 pub fn matches(context: *anyopaque, condition: p.WaitCondition) bool {
     const host = Host.from(context);
