@@ -2,6 +2,7 @@
 """Integration tests for global spatial undo (Super + Z).
 Modeled on tests/desktop_zoom.py (headless backend, real zoom_client.c window, IPC socket).
 """
+from wayland_test_socket import wayland_display_name
 import json
 import os
 from pathlib import Path
@@ -254,11 +255,7 @@ def run():
 
                 # ── 5. Click window A then window B, Super + Z, assert A is focused again ──
                 print("Testing: Focus change & Super + Z undo...")
-                display = next(
-                    p.name
-                    for p in tmp.glob("wayland-*")
-                    if not p.name.endswith(".lock")
-                )
+                display = wayland_display_name(tmp)
                 other_client = subprocess.Popen(
                     [str(tmp / "client")],
                     env=dict(env, WAYLAND_DISPLAY=display),

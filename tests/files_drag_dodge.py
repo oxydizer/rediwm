@@ -13,6 +13,7 @@ unreliable):
   browser drop onto the part of a real Brave upload page that Files covered
           (not run by default: needs Brave, or REDIWM_TEST_BRAVE=/path)
 """
+from wayland_test_socket import wayland_display_name
 import os
 from pathlib import Path
 import shutil
@@ -45,7 +46,7 @@ def run(scenario):
         peers = []
         try:
             with IPCClient(tmp).connect() as ipc:
-                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                display = wayland_display_name(tmp)
                 env = dict(os.environ, HOME=str(home), XDG_RUNTIME_DIR=str(tmp),
                            XDG_STATE_HOME=str(tmp / "state"), XDG_CONFIG_HOME=str(tmp / "config"),
                            REDIWM_CONFIG=str(tmp / "rediwm-config.toml"), WAYLAND_DISPLAY=display,

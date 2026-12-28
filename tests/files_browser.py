@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Headless integration test for rediwm-files (Part 1 read-only browser)."""
+from wayland_test_socket import wayland_display_name
 import json
 import os
 from pathlib import Path
@@ -108,7 +109,7 @@ def run(button_order):
                 res = request({'version': 1, 'command': 'windows'})
                 return res.get('Windows', [])
 
-            display = next(p.name for p in tmp.glob('wayland-*') if not p.name.endswith('.lock'))
+            display = wayland_display_name(tmp)
 
             client = start('rediwm-files', ['.'], cwd=browse_dir, WAYLAND_DISPLAY=display)
 

@@ -6,6 +6,7 @@ re-raster every chip. Checks the raster counts and that the skipped chips'
 pixels really are unchanged, plus the kernel uevent socket behind the battery
 indicator.
 """
+from wayland_test_socket import wayland_display_name
 import argparse
 import os
 from pathlib import Path
@@ -35,7 +36,7 @@ def run(scale):
             with IPCClient(tmp) as ipc:
                 ipc.wait_for('wallpaper_presented', timeout_ms=10000)
                 assert uevent_sockets(proc.pid), 'no power_supply uevent socket'
-                display = next(p.name for p in tmp.glob('wayland-*') if not p.name.endswith('.lock'))
+                display = wayland_display_name(tmp)
                 env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display)
                 live = tmp / 'live'
                 live.write_text('ff2255dd 400 260 alpha 0')

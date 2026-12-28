@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Mixed output density, real client buffers, shell rasters, reload and override."""
+from wayland_test_socket import wayland_display_name
 import os
 from pathlib import Path
 import subprocess
@@ -104,7 +105,7 @@ def run_case(binary, override='auto'):
                 if override != 'auto':
                     print(f'output-scale: global override passed ({override}x)')
                     return
-                display = next(p.name for p in tmp.glob('wayland-*') if not p.name.endswith('.lock'))
+                display = wayland_display_name(tmp)
                 client_log = (tmp / 'client.log').open('w')
                 client = subprocess.Popen([str(binary)], env=dict(os.environ, XDG_RUNTIME_DIR=str(tmp),
                                           WAYLAND_DISPLAY=display), stdout=client_log, stderr=client_log)

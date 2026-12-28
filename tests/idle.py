@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Integration tests for ext-idle-notify-v1, idle-inhibit-v1, and display blanking/wake."""
+from wayland_test_socket import wayland_display_name
 import json
 import os
 from pathlib import Path
@@ -132,7 +133,7 @@ def run():
         client_log = tmp / "client.log"
         try:
             socket_path = wait_for(lambda: next(tmp.glob("rediwm-*.sock"), None), "IPC unavailable")
-            display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+            display = wayland_display_name(tmp)
             with client_log.open("w") as output:
                 client = subprocess.Popen([str(tmp / "client")], stdin=subprocess.PIPE,
                                           stdout=output, stderr=output, text=True,

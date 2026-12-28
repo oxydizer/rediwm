@@ -11,6 +11,7 @@ REDIWM_FILES_FORCE_CSD makes the client skip decoration negotiation, like an
 application using GTK header bars. The compositor must leave that window
 unframed, and its own titlebar must still support dragging and closing.
 """
+from wayland_test_socket import wayland_display_name
 import json
 import os
 from pathlib import Path
@@ -99,7 +100,7 @@ def run():
                         return w
                 return None
 
-            display = next(p.name for p in tmp.glob('wayland-*') if not p.name.endswith('.lock'))
+            display = wayland_display_name(tmp)
 
             # --- Baseline: normal SSD window, and the negative control ---
             baseline = start('rediwm-files', [str(browse_dir)], WAYLAND_DISPLAY=display)

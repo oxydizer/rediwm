@@ -16,6 +16,7 @@ Memory thresholds are opt-in and machine-specific. Scene counts must return to
 the warmed baseline. Applications must exit on close (no background daemon).
 """
 
+from wayland_test_socket import wayland_display_name
 import argparse
 from collections import Counter
 import hashlib
@@ -224,7 +225,7 @@ def run(args, tmp, report):
         with IPCClient(tmp, timeout=20) as ipc, (tmp / "app.log").open("w") as app_log:
             ipc.wait_for("wallpaper_presented", timeout_ms=15000)
             ipc.wait_for("catalog_published", timeout_ms=15000)
-            display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+            display = wayland_display_name(tmp)
             app_env = dict(os.environ, **env, WAYLAND_DISPLAY=display,
                            REDIWM_CONFIG=str(tmp / "rediwm-config.toml"))
             app_env.pop("REDIWM_SOCKET", None)

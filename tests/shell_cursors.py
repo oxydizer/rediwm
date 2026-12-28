@@ -2,6 +2,7 @@
 """Cursors over compositor-drawn UI: the text cursor over shell text fields,
 the grab cursor while a window moves, the crosshair while picking a
 screenshot region, and the arrow everywhere else."""
+from wayland_test_socket import wayland_display_name
 from pathlib import Path
 import subprocess
 import tempfile
@@ -41,7 +42,7 @@ def run():
                          .get("target_type") != "start_menu", "start menu did not close")
 
                 # Titlebar drag: grabbing while held, arrow again on release.
-                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                display = wayland_display_name(tmp)
                 client = subprocess.Popen([str(tmp / "client"), "--app-id", "mover"],
                                           env={"XDG_RUNTIME_DIR": str(tmp), "WAYLAND_DISPLAY": display},
                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

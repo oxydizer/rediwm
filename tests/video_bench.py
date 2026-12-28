@@ -4,6 +4,7 @@
 --live-output shows temporary fullscreen windows on the named DRM connector.
 --headless is a smoke test. Each interval sleeps between counter snapshots.
 """
+from wayland_test_socket import wayland_display_name
 import argparse
 from bisect import bisect_left
 from contextlib import contextmanager
@@ -346,7 +347,7 @@ def session(args, directory):
                                      env_extra={**private, "WLR_RENDER_DRM_DEVICE": str(args.render_node)})
         try:
             with IPCClient(directory) as ipc:
-                env["WAYLAND_DISPLAY"] = next(p.name for p in directory.glob("wayland-*") if p.is_socket())
+                env["WAYLAND_DISPLAY"] = wayland_display_name(directory)
                 yield ipc, "HEADLESS-1", env
         finally:
             stop_process(proc)

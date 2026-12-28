@@ -1,4 +1,5 @@
 """Interactive corner feedback checks, called by the Blackout visual suite."""
+from wayland_test_socket import wayland_display_name
 import os
 import subprocess
 import time
@@ -14,7 +15,7 @@ def check_narrow(ipc, scale, tmp, capture, crop):
     # Files has a 360 px minimum. Use the existing resizable xdg fixture to
     # exercise smaller frames.
     build_client(tmp)
-    display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+    display = wayland_display_name(tmp)
     client = subprocess.Popen([str(tmp / "client"), "--app-id", "blackout-narrow", "--title", "Narrow"],
         env=dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display,
                  REDIWM_TEST_DECORATION="server", REDIWM_TEST_RESIZE="1"),

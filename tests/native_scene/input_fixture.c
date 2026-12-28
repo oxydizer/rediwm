@@ -101,7 +101,11 @@ struct app_device {
 static struct app_device app_devices[] = {
   [KEYBOARD] = {.name = "Fixture keyboard", .sysname = "event0"},
   [MOUSE] = {.name = "Fixture mouse", .sysname = "event1"},
-  [TOUCHPAD] = {.name = "Fixture touchpad", .sysname = "event2", .dwt = 1, .map = LIBINPUT_CONFIG_TAP_MAP_LRM},
+  [TOUCHPAD] = {.name = "Fixture touchpad", .sysname = "event2", .dwt = 1, .map = LIBINPUT_CONFIG_TAP_MAP_LRM,
+#ifdef REDIWM_LIBINPUT_133
+    .fingers = LIBINPUT_CONFIG_MULTI_FINGER_DRAG_SINGLE_FINGER_ONLY,
+#endif
+  },
   [TOUCHSCREEN] = {.name = "Fixture touchscreen", .sysname = "event3"},
 };
 static struct app_device *app(struct libinput_device *device) {
@@ -217,7 +221,7 @@ enum libinput_config_multi_finger_drag_state libinput_device_config_tap_get_mult
 }
 
 enum libinput_config_multi_finger_drag_state libinput_device_config_tap_get_default_multi_finger_drag_enabled(struct libinput_device *device) {
-  if (app(device)) return LIBINPUT_CONFIG_MULTI_FINGER_DRAG_DISABLED;
+  if (app(device)) return LIBINPUT_CONFIG_MULTI_FINGER_DRAG_SINGLE_FINGER_ONLY;
   return libinput_device_config_tap_get_multi_finger_drag_enabled(device);
 }
 

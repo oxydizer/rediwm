@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Classic: an internal output seam resists a dragged window, not the pointer."""
+from wayland_test_socket import wayland_display_name
 import os
 from pathlib import Path
 import subprocess
@@ -47,7 +48,7 @@ def run():
                 assert left["x"] < 0 and seam == left["x"] + left["logical_width"]
                 assert left["scale"] != right["scale"], (left, right)
                 y = min(left["logical_height"], right["logical_height"]) // 2
-                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                display = wayland_display_name(tmp)
                 client = subprocess.Popen(
                     [str(tmp / "client")],
                     env=dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display,

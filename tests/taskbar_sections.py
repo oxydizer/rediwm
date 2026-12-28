@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Taskbar sections, live settings, input, legacy config and persistence."""
+from wayland_test_socket import find_wayland_display_name
 import os
 import sys
 from pathlib import Path
@@ -132,7 +133,7 @@ def run():
             with IPCClient(tmp) as ipc:
                 ipc.wait_for('wallpaper_presented', timeout_ms=10000)
                 ui = UIDriver(ipc)
-                display = wait_for(lambda: next((p.name for p in tmp.glob('wayland-*') if not p.name.endswith('.lock')), None), 'display')
+                display = wait_for(lambda: find_wayland_display_name(tmp), 'display')
                 for index in range(2):
                     clients.append(subprocess.Popen([str(tmp / 'client'), '--app-id', f'taskbar.section.{index}'],
                         env=dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display),
@@ -437,8 +438,7 @@ def check_side_taskbar():
                 width, height = output['logical_width'], output['logical_height']
                 bar = taskbar()['box']
                 assert bar['x'] == 0 and bar['width'] == 196 and 0 < bar['height'] < height, bar
-                display = wait_for(lambda: next((path.name for path in tmp.glob('wayland-*')
-                                                 if not path.name.endswith('.lock')), None), 'display')
+                display = wait_for(lambda: find_wayland_display_name(tmp), 'display')
                 for index in range(10):
                     clients.append(subprocess.Popen(
                         [str(tmp / 'client'), '--app-id', f'taskbar.side.{index}'],

@@ -5,6 +5,7 @@ Run optimized builds with the same REDIWM_TEST_RENDERER and REDIWM_TEST_SCALE.
 CPU percentages use /proc process ticks (100% = one core); frame timers are
 wall time. Headless pacing and software rendering differ from a real desktop.
 """
+from wayland_test_socket import find_wayland_display_name
 import argparse
 import json
 import math
@@ -54,7 +55,7 @@ def run(args):
         try:
             compositor = start(args.bin_dir / "rediwm", "compositor")
             socket = wait_for(lambda: next(tmp.glob("rediwm-*.sock"), None), "IPC unavailable")
-            display = wait_for(lambda: next((p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock")), None), "display unavailable")
+            display = wait_for(lambda: find_wayland_display_name(tmp), "display unavailable")
             with IPCClient(socket) as ipc:
                 ipc.action('wait_for', {"condition": "wallpaper_presented", "timeout_ms": 10000})
                 wait_for(lambda: (tmp / "config/rediwm-desktop/layout.toml").exists(), "desktop never saved its layout")

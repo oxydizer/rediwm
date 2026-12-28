@@ -9,6 +9,7 @@ wl-clipboard:
 
 REDIWM_TORRENT_SHOTS=<directory> keeps review pictures.
 """
+from wayland_test_socket import wayland_display_name
 import http.server
 import json
 import os
@@ -105,7 +106,7 @@ def run():
         processes = []
         try:
             with IPCClient(tmp, timeout=15) as ipc:
-                display = next(p.name for p in tmp.glob('wayland-*') if not p.name.endswith('.lock'))
+                display = wayland_display_name(tmp)
                 env = dict(os.environ, HOME=str(home), XDG_RUNTIME_DIR=str(tmp), XDG_DATA_HOME=str(tmp / 'data'),
                            XDG_STATE_HOME=str(tmp / 'state'), XDG_CONFIG_HOME=str(tmp / 'config'),
                            REDIWM_CONFIG=str(tmp / 'rediwm-config.toml'), WAYLAND_DISPLAY=display,

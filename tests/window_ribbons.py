@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Optional window effects: move glow, minimize and resize ribbons. Private GLES session."""
+from wayland_test_socket import find_wayland_display_name
 import os
 import signal
 from pathlib import Path
@@ -470,8 +471,7 @@ def run():
                         if out["x"] <= x < out["x"] + out["logical_width"] and out["y"] <= y < out["y"] + out["logical_height"]:
                             return ipc.move_cursor(round(x - out["x"]), round(y - out["y"]), output=out["name"])
                     raise AssertionError(("pointer outside layout", x, y))
-                display = wait_for(lambda: next((p.name for p in tmp.glob("wayland-*")
-                                                 if not p.name.endswith(".lock")), None), "display unavailable")
+                display = wait_for(lambda: find_wayland_display_name(tmp), "display unavailable")
                 client = subprocess.Popen([str(tmp / "client")], env=dict(os.environ,
                     XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display, REDIWM_TEST_DECORATION="server"),
                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

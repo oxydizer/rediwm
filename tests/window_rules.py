@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Integration tests for [[window_rules]] configuration and IPC."""
+from wayland_test_socket import find_wayland_display_name
 import json
 import os
 from pathlib import Path
@@ -207,10 +208,7 @@ def run():
         try:
             ipc = wait_for(lambda: next(tmp.glob("rediwm-*.sock"), None), "IPC unavailable")
             display = wait_for(
-                lambda: next(
-                    (p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock")),
-                    None,
-                ),
+                lambda: find_wayland_display_name(tmp),
                 "Wayland display unavailable",
             )
 

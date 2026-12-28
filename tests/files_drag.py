@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Drag selected files to a native GTK peer or a real browser upload target."""
+from wayland_test_socket import wayland_display_name
 import os
 from pathlib import Path
 import shutil
@@ -34,7 +35,7 @@ def run(browser=False, select=False, list_view=False):
         try:
             with IPCClient(tmp).connect() as ipc:
                 ui = UIDriver(ipc)
-                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                display = wayland_display_name(tmp)
                 env = dict(os.environ, HOME=str(home), XDG_RUNTIME_DIR=str(tmp),
                            XDG_STATE_HOME=str(tmp / "state"), XDG_DATA_HOME=str(tmp / "data"), XDG_CONFIG_HOME=str(tmp / "config"),
                            REDIWM_CONFIG=str(tmp / "rediwm-config.toml"), WAYLAND_DISPLAY=display,
@@ -185,7 +186,7 @@ def run_pin():
         try:
             with IPCClient(tmp).connect() as ipc:
                 ui = UIDriver(ipc)
-                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                display = wayland_display_name(tmp)
                 env = dict(os.environ, HOME=str(home), XDG_RUNTIME_DIR=str(tmp),
                            XDG_STATE_HOME=str(tmp / "state"), XDG_DATA_HOME=str(tmp / "data"), XDG_CONFIG_HOME=str(tmp / "config"),
                            REDIWM_CONFIG=str(tmp / "rediwm-config.toml"), WAYLAND_DISPLAY=display,
@@ -461,7 +462,7 @@ def run_trash():
         try:
             with IPCClient(tmp).connect() as ipc:
                 ui = UIDriver(ipc)
-                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                display = wayland_display_name(tmp)
                 env = dict(os.environ, HOME=str(home), XDG_RUNTIME_DIR=str(tmp),
                            XDG_STATE_HOME=str(tmp / "state"), XDG_DATA_HOME=str(tmp / "data"), XDG_CONFIG_HOME=str(tmp / "config"),
                            REDIWM_CONFIG=str(tmp / "rediwm-config.toml"), WAYLAND_DISPLAY=display,
@@ -581,7 +582,7 @@ def run_transfer(same_window=False, copy=False, list_view=False, folder=True, ct
         try:
             with IPCClient(tmp).connect() as ipc:
                 ui = UIDriver(ipc)
-                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                display = wayland_display_name(tmp)
                 env = dict(os.environ, HOME=str(home), XDG_RUNTIME_DIR=str(tmp),
                            XDG_STATE_HOME=str(tmp / "state"), XDG_DATA_HOME=str(tmp / "data"), XDG_CONFIG_HOME=str(tmp / "config"),
                            XDG_CACHE_HOME=str(tmp / "cache"),
@@ -772,7 +773,7 @@ def run_archive_sidebar():
             with IPCClient(tmp).connect() as ipc:
                 ui = UIDriver(ipc)
                 ipc.require_renderer()
-                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                display = wayland_display_name(tmp)
                 env = dict(os.environ, HOME=str(home), XDG_RUNTIME_DIR=str(tmp),
                            XDG_STATE_HOME=str(tmp / "state"), XDG_DATA_HOME=str(tmp / "data"),
                            XDG_CONFIG_HOME=str(tmp / "config"), WAYLAND_DISPLAY=display,

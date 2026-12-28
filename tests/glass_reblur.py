@@ -14,6 +14,7 @@ clients repaint with full damage every frame:
 Counts come from `glass_reblurs` in the performance stats. Runs at scales 1 and
 1.5 on GLES2; never connects to the host desktop.
 """
+from wayland_test_socket import wayland_display_name
 import os
 from pathlib import Path
 import subprocess
@@ -44,7 +45,7 @@ def run(scale, sidebar=False):
         try:
             with IPCClient(tmp) as ipc:
                 ipc.wait_for("wallpaper_presented", timeout_ms=10000)
-                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                display = wayland_display_name(tmp)
 
                 def start(name, color):
                     live = tmp / f"{name}.live"

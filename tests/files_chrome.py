@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise Files chrome in a headless session, optionally saving window crops."""
 
+from wayland_test_socket import wayland_display_name
 import argparse
 import os
 from pathlib import Path
@@ -53,7 +54,7 @@ def run(binaries, screenshots, vertical=False):
         client = None
         try:
             with IPCClient(tmp, timeout=12) as ipc:
-                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                display = wayland_display_name(tmp)
                 client = subprocess.Popen([str(binaries / "rediwm-files"), str(ordinary)],
                                           env=dict(env, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display))
 

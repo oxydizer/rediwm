@@ -6,6 +6,8 @@ import socket
 import subprocess
 import time
 
+from wayland_test_socket import wayland_display_name
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -71,15 +73,6 @@ def ipc_connect(tmp):
     sock.settimeout(10)
     sock.connect(str(path))
     return sock, sock.makefile("r")
-
-
-def wayland_display_name(tmp):
-    pattern = "native-*" if os.environ.get("REDIWM_TEST_BACKEND") == "clint" else "wayland-*"
-    path = wait_for(
-        lambda: next((p for p in tmp.glob(pattern) if p.is_socket()), None),
-        "Wayland socket did not appear",
-    )
-    return path.name
 
 
 def request(sock, reader, value):

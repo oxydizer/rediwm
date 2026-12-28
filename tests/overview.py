@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Live spread overview: overlapping/minimized windows, balanced rows and restoration."""
+from wayland_test_socket import wayland_display_name
 import os
 from pathlib import Path
 import subprocess
@@ -79,7 +80,7 @@ def run():
             with IPCClient(tmp) as ipc:
                 ipc.wait_for("wallpaper_presented", timeout_ms=10000)
                 clock = int(time.monotonic() * 1000) + 2000
-                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                display = wayland_display_name(tmp)
                 outputs = ipc.get_outputs()
                 output = outputs[0]
 

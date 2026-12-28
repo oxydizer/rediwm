@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise Arctic Blue's wallpaper through theme selection and the output pass."""
 
+from wayland_test_socket import wayland_display_name
 import os
 from pathlib import Path
 import subprocess
@@ -58,7 +59,7 @@ def run(tmp):
             assert not changes(initial, drifted, sky), "sky moved with the fog"
 
             build_client(tmp)
-            display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+            display = wayland_display_name(tmp)
             client = subprocess.Popen(
                 [str(tmp / "client"), "--app-id", "arctic-drag", "--title", "Arctic drag"],
                 env=dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display,
