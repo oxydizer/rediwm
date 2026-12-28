@@ -246,27 +246,23 @@ fn stackDepth(self: *const Switcher, card: *const Switcher.Card) usize {
 /// group's stack (`depth`'s raise-to-top order in `select`), since a deeper
 /// member's sector mostly sits behind the one in front of it.
 pub fn hit(self: *Switcher, now: i64, lx: f64, ly: f64) ?usize {
-    const slots = layout.slotCount(self.circle.groups.items.len, self.circle.page);
-    if (slots == 0) return null;
-    const arc = layout.span(slots);
-    const rotation: f64 = self.scroll.value(now);
-    const selected_group = self.cards.items[self.selected].group;
-    const expand: f64 = @floatCast(self.circle.expand.value(now));
-    const growth = layout.cardGrowth(self.circle.appear.value(now));
-    var best: ?usize = null;
-    var best_depth: f64 = std.math.inf(f64);
-    for (self.cards.items, 0..) |*card, i| {
-        const depth: f64 = card.stack.value(now);
-        if (card.group / page_size != self.circle.page or depth >= 3 or depth >= best_depth) continue;
-        const angle = layout.slotAngle(card.group, slots) - rotation;
-        const progress = if (card.group == selected_group) expand else 0;
-        const sector = layout.makeSector(self.width, angle, arc, depth, progress, growth);
-        if (layout.inSector(sector, lx, ly)) {
-            best = i;
-            best_depth = depth;
-        }
-    }
-    return best;
+    const frame = sampleFrame(self, now, self.circle.appear.value(now)) orelse return null;
+    var best: layout.Hit = .{};
+    for (self.cards.items, 0..) |*card, i| best.consider(frame, card.group, card.stack.value(now), i, lx, ly);
+    return best.index;
+}
+
+fn sampleFrame(self: *const Switcher, now: i64, appear: f64) ?layout.Frame {
+    if (self.selected >= self.cards.items.len) return null;
+    return layout.Frame.init(
+        self.width,
+        self.circle.groups.items.len,
+        self.circle.page,
+        self.cards.items[self.selected].group,
+        self.scroll.value(now),
+        self.circle.expand.value(now),
+        appear,
+    );
 }
 
 pub fn tick(self: *Switcher, output: *Output, now: i64) bool {
@@ -280,14 +276,9 @@ pub fn tick(self: *Switcher, output: *Output, now: i64) bool {
     const box = output.usableBox();
     self.tree.?.node.setPosition(box.x + @divTrunc(box.width - self.width, 2), box.y + @divTrunc(box.height - self.width, 2));
     const appear: f64 = self.circle.appear.value(now);
-    const growth = layout.cardGrowth(appear);
+    const frame = sampleFrame(self, now, appear) orelse return false;
     const fade = layout.hubFade(appear);
     if (self.background) |background| background.setOpacity(theme.global.window_bg[3] * fade);
-    const slots = layout.slotCount(self.circle.groups.items.len, self.circle.page);
-    const arc = layout.span(slots);
-    const rotation: f64 = self.scroll.value(now);
-    const selected_group = self.cards.items[self.selected].group;
-    const expand: f64 = @floatCast(self.circle.expand.value(now));
     var stack_settled = true;
     var hover_settled = true;
     for (self.cards.items, 0..) |*card, i| {
@@ -297,13 +288,11 @@ pub fn tick(self: *Switcher, output: *Output, now: i64) bool {
         hover_settled = hover_settled and card.hover.settled(now);
         const depth: f64 = card.stack.value(now);
         stack_settled = stack_settled and card.stack.settled(now);
-        const visible = card.group / page_size == self.circle.page and depth < 3;
-        card.tree.?.node.setEnabled(visible);
-        if (!visible) continue;
-        const angle = layout.slotAngle(card.group, slots) - rotation;
-        const progress = if (card.group == selected_group) expand else 0;
-        const sector = layout.makeSector(self.width, angle, arc, depth, progress, growth);
-        placeCard(self, card, sector, depth, progress, hover);
+        const placement = frame.place(card.group, depth);
+        card.tree.?.node.setEnabled(placement != null);
+        const at = placement orelse continue;
+        const sector = at.sector;
+        placeCard(self, card, sector, at.depth, at.progress, hover);
         if (card.id == self.cards.items[self.selected].id) {
             self.refreshIcon(card);
             updateBadge(self, card, sector) catch |err| std.log.warn("circular switcher badge: {}", .{err});
