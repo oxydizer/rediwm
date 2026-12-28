@@ -156,6 +156,8 @@ def ordinary_backing():
     """A delayed XDG resize shows an opaque matte only outside committed ink."""
     from PIL import Image
 
+    # Three colors that share no channel, so each sample names its source.
+    fill, backing = 0xff2468ac, 0xff36a45c
     with tempfile.TemporaryDirectory(prefix="rediwm-ordinary-backing-") as directory:
         tmp = Path(directory)
         build_client(tmp)
@@ -170,6 +172,9 @@ enabled = false
 [animations]
 enabled = true
 reduced_motion = "off"
+[theme]
+window_bg = "#{backing & 0xffffff:06x}"
+shadow = "#00000000"
 ''', scale="1")
         ipc = session.ipc
         paused = None
@@ -178,10 +183,18 @@ reduced_motion = "off"
             sample = ipc.sample_pixels(round(x), round(y), 1, 1)
             return sample.get("SamplePixels", sample)["pixels"][0]
 
+        def sample():
+            return {name: pixel(*point) for name, point in points.items()}
+
+        def check(stage, expected):
+            got = sample()
+            assert got == expected, (stage, {
+                name: f"{points[name]} got {got[name]:08x}, expected {color:08x}" for name, color in expected.items()})
+
         try:
             wallpaper_color = pixel(32, 32)
             wid = session.launch("ordinary-backing", REDIWM_TEST_NO_CHILD="1",
-                                 REDIWM_TEST_FILL="ff2468ac")
+                                 REDIWM_TEST_FILL=f"{fill:08x}")
             ipc.focus_window(wid)
             ipc.action("move_window_to", {"id": wid, "x": 100, "y": 100})
             ipc.move_cursor(8, 300)
@@ -190,15 +203,13 @@ reduced_motion = "off"
             assert start["decoration_mode"] == "server", start
             client = start["client_box"]
             frame = start["chrome_box"]
-            retained_point = (client["x"] + client["width"] // 2,
-                              client["y"] + client["height"] // 2)
-            original = pixel(*retained_point)
-            assert original != wallpaper_color
-            right_point = (client["x"] + client["width"] + 32, retained_point[1])
-            bottom_point = (retained_point[0], client["y"] + client["height"] + 24)
-            corner_point = (right_point[0], bottom_point[1])
-            for point in (right_point, bottom_point, corner_point):
-                assert pixel(*point) == wallpaper_color, point
+            x = client["x"] + client["width"] // 2
+            y = client["y"] + client["height"] // 2
+            right, bottom = client["x"] + client["width"] + 32, client["y"] + client["height"] + 40
+            points = {"outside": (32, 32), "retained": (x, y), "right": (right, y), "bottom": (x, bottom), "corner": (right, bottom)}
+            exposed = ("right", "bottom", "corner")
+            assert wallpaper_color not in (fill, backing), f"{wallpaper_color:08x}"
+            check("before", {"outside": wallpaper_color, "retained": fill, **dict.fromkeys(exposed, wallpaper_color)})
 
             child = session.clients["ordinary-backing"]
             child.send_signal(signal.SIGSTOP)
@@ -215,17 +226,18 @@ reduced_motion = "off"
             wait_for(grows, "frame grows while the client is paused")
             ipc.wait_for_frame()
             assert ipc.get_window_debug(wid)["client_box"] == client
-            assert pixel(*retained_point) == original, "backing must not change retained pixels"
-            for point in (right_point, bottom_point, corner_point):
-                assert pixel(*point) != wallpaper_color, ("wallpaper through resize", point)
-            assert pixel(32, 32) == wallpaper_color, "outside the window remains transparent"
+            check("paused", {"outside": wallpaper_color, "retained": fill, **dict.fromkeys(exposed, backing)})
 
             child.send_signal(signal.SIGCONT)
             paused = None
             session.settled(wid)
             ipc.wait_for_frame()
-            for point in (retained_point, right_point, bottom_point, corner_point):
-                wait_for(lambda: pixel(*point) == original, "client replaces temporary backing")
+            settled = {"outside": wallpaper_color, "retained": fill, **dict.fromkeys(exposed, fill)}
+            try:
+                wait_for(lambda: sample() == settled, "client replaces temporary backing")
+            except AssertionError:
+                check("settled", settled)
+                raise
             print("PASS: ordinary resize with paused client, only exposed strips backed")
         except Exception:
             session.dump_log()
