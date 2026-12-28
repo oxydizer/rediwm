@@ -94,15 +94,31 @@ pub fn tiles(self: *const Self, id: u8) bool {
     return self.layoutOf(id) != .floating;
 }
 
+const workspace_visibility = @import("desktop_model/workspace_visibility.zig");
+const Visibility = struct {
+    pub const hidden = @import("TabGroup.zig").hidden;
+    pub const owner = zones.owner;
+
+    pub fn active(top: *const Top) bool {
+        return top.server.world.workspaces.active;
+    }
+
+    pub fn assigned(top: *const Top) ?*Output {
+        return top.server.world.workspaces.slots[top.workspace_id - 1].output;
+    }
+
+    pub fn panoramaOutput(top: *const Top) ?*Output {
+        return top.server.world.panorama.output;
+    }
+
+    pub fn sidePane(top: *const Top) bool {
+        const panorama = @import("world/panorama.zig");
+        return panorama.side(panorama.membership(top));
+    }
+};
+
 pub fn visible(top: *const Top) bool {
-    // A window behind another tab of its group is not shown or listed anywhere.
-    if (@import("TabGroup.zig").hidden(top)) return false;
-    const self = &top.server.world.workspaces;
-    const panorama = @import("world/panorama.zig");
-    if (!self.active) return true;
-    if (top.workspace_id == 0 or top.workspace_id > slot_count) return false;
-    const output = self.slots[top.workspace_id - 1].output orelse return false;
-    return output.isLogicallyEnabled() and (output.workspace_id == top.workspace_id or (top.server.world.panorama.output != output and output.workspace_id == zones.owner(top.workspace_id)) or panorama.side(panorama.membership(top)));
+    return workspace_visibility.onWorkspace(top, slot_count, Visibility);
 }
 
 pub fn outputFor(top: *const Top) ?*Output {
@@ -616,22 +632,16 @@ pub fn focusFallback(server: *Server, workspace: ?u8) void {
     const applying = server.undo.applying;
     server.undo.applying = true;
     defer server.undo.applying = applying;
-    // `window_visibility.visible` also rules out a dialog hidden with its minimized
-    // owner: focusing it would restore the owner.
-    if (workspace) |id| if (id != 0) if (server.world.workspaces.slots[id - 1].focus) |remembered| {
-        if (server.findToplevelById(remembered)) |top| if (top.workspace_id == id and !top.rail.parked and @import("window_visibility.zig").visible(top)) {
-            server.world.focus(top);
-            return;
-        };
-    };
-    var tops = server.world.toplevels.iterator(.forward);
-    while (tops.next()) |top| {
-        if (top.rail.parked or !@import("window_visibility.zig").visible(top)) continue;
-        if (workspace) |id| if (top.workspace_id != id) continue;
+    if (workspace_visibility.fallback(*Top, &server.world.toplevels, workspace, server, rememberedWindow, @import("window_visibility.zig").visible)) |top| {
         server.world.focus(top);
         return;
     }
     clearFocus(server);
+}
+
+fn rememberedWindow(server: *Server, id: u8) ?*Top {
+    const remembered = server.world.workspaces.slots[id - 1].focus orelse return null;
+    return server.findToplevelById(remembered);
 }
 
 pub fn clearFocus(server: *Server) void {

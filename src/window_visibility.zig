@@ -6,13 +6,7 @@ const Server = @import("Server.zig");
 const Top = @import("Toplevel.zig");
 
 pub fn visible(top: *Top) bool {
-    var next: ?*Top = top;
-    var depth: usize = 0;
-    while (next) |ancestor| : (depth += 1) {
-        if (depth == 32 or ancestor.minimized or !@import("workspaces.zig").visible(ancestor)) return false;
-        next = ancestor.parentWindow();
-    }
-    return true;
+    return @import("desktop_model/workspace_visibility.zig").withOwners(top, @import("workspaces.zig").visible);
 }
 
 /// Reapplies every window's visibility after an owner was minimized, restored
