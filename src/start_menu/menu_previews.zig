@@ -90,7 +90,7 @@ pub const Previews = struct {
             return self.clear();
         const scroll = menu.resultsScroll() orelse return self.clear();
         const inset = @import("menu_preview_band.zig").width;
-        var viewport = boxOf(scroll, 0);
+        var viewport = boxOf(scroll, 0) orelse return self.clear();
         if (ui.widgets.scroll_container.geometry(scroll)) |bar|
             viewport.width = @min(viewport.width, @as(i32, @intFromFloat(@floor(bar.track.x))) - viewport.x);
         if (viewport.width <= 0 or viewport.height <= 0) return self.clear();
@@ -111,7 +111,7 @@ pub const Previews = struct {
         while (cards.next()) |row| {
             const index = windows_view.cardIndex(row) orelse continue;
             if (index >= menu.drill_windows.len) continue;
-            const box = boxOf(row, inset);
+            const box = boxOf(row, inset) orelse continue;
             const clip = intersection(box, viewport) orelse continue;
             if (visible_count == visible.len) break;
             visible[visible_count] = .{ .id = menu.drill_windows[index], .row = row, .box = box, .clip = clip };
@@ -177,12 +177,16 @@ fn noInput(_: *sn.Buffer, _: *f64, _: *f64) callconv(.c) bool {
     return false;
 }
 
-fn boxOf(widget: *const Widget, inset: i32) wlr.Box {
-    return geometry.boxOf(wlr.Box, widget, inset);
+fn boxOf(widget: *const Widget, inset: i32) ?wlr.Box {
+    const box = geometry.inwardRect(widget.computed_x, widget.computed_y, widget.computed_width, widget.computed_height, inset) orelse return null;
+    return .fromModel(box);
 }
-const intersection = geometry.intersection;
+fn intersection(a: wlr.Box, b: wlr.Box) ?wlr.Box {
+    const clipped = geometry.intersection(a.toModel(), b.toModel()) orelse return null;
+    return .fromModel(clipped);
+}
 fn aspectFit(w: i32, h: i32, max_w: i32, max_h: i32) wlr.Box {
-    return geometry.aspectFit(wlr.Box, w, h, max_w, max_h);
+    return .fromModel(geometry.aspectFit(w, h, max_w, max_h));
 }
 
 fn placeClipped(node: *sn.Buffer, card: wlr.Box, dst: wlr.Box, viewport: wlr.Box) bool {
@@ -190,7 +194,7 @@ fn placeClipped(node: *sn.Buffer, card: wlr.Box, dst: wlr.Box, viewport: wlr.Box
         node.node.setEnabled(false);
         return false;
     };
-    const clip = geometry.revealClip(dst, visible);
+    const clip: ?wlr.Box = if (geometry.revealClip(dst.toModel(), visible.toModel())) |clipped| .fromModel(clipped) else null;
     const x = dst.x - card.x;
     const y = dst.y - card.y;
     if (node.node.x != x or node.node.y != y) node.node.setPosition(x, y);

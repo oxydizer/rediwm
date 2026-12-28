@@ -84,8 +84,8 @@ pub fn hit(width: i32, total: usize, offset: f64, lx: f64, ly: f64) ?usize {
 }
 
 pub fn fit(sw: f32, sh: f32) struct { aspect: f64, width: i32, height: i32 } {
-    const factor = @min(208 / sw, 140 / sh);
-    return .{ .aspect = sw / sh, .width = @max(1, @as(i32, @intFromFloat(@round(sw * factor)))), .height = @max(1, @as(i32, @intFromFloat(@round(sh * factor)))) };
+    const fitted = @import("preview_geometry.zig").fit(sw, sh) orelse return .{ .aspect = 1, .width = 0, .height = 0 };
+    return .{ .aspect = fitted.aspect, .width = fitted.width, .height = fitted.height };
 }
 
 test "Classic partial-card visibility, continuous hits and native aspect" {
@@ -103,4 +103,17 @@ test "Classic partial-card visibility, continuous hits and native aspect" {
     const thumbnail = fit(1920, 1080);
     try std.testing.expectEqual(@as(i32, 208), thumbnail.width);
     try std.testing.expectEqual(@as(i32, 117), thumbnail.height);
+}
+
+test "shared linear fit matches Classic floating point dimensions and aspect" {
+    for (1..129) |w| for (1..129) |h| {
+        const sw: f32 = @floatFromInt(w);
+        const sh: f32 = @floatFromInt(h);
+        const factor = @min(208 / sw, 140 / sh);
+        const aspect: f64 = sw / sh;
+        const got = fit(sw, sh);
+        try std.testing.expectEqual(aspect, got.aspect);
+        try std.testing.expectEqual(@max(1, @as(i32, @intFromFloat(@round(sw * factor)))), got.width);
+        try std.testing.expectEqual(@max(1, @as(i32, @intFromFloat(@round(sh * factor)))), got.height);
+    };
 }
