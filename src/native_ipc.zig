@@ -655,13 +655,21 @@ test "native read IPC scene snapshots follow head removal and fractional scale" 
     try t.expect((try query(host, a, .focused_window)).ok.focused_window == null);
 }
 
-pub fn epoch(context: *anyopaque) !u64 {
+/// The ordinary window observations share the seat/lock generation fence
+/// but don't require any synthetic input or capture authorization.
+pub fn windowEpoch(context: *anyopaque) !u64 {
     const host = Host.from(context);
     const scene: *c.struct_server = @ptrCast(@alignCast(host.server));
     if (host.session_locked or scene.locker != null) return error.SessionLocked;
-    if (host.preferences == null or !host.preferences.?.ipc.automation) return error.AutomationDisabled;
     if (scene.capture_suspended or scene.head_count == 0 or scene.seat == null or !scene.seat.*.active or scene.publish == null) return error.Unavailable;
     return scene.capture_epoch;
+}
+
+pub fn epoch(context: *anyopaque) !u64 {
+    const generation = try windowEpoch(context);
+    const host = Host.from(context);
+    if (host.preferences == null or !host.preferences.?.ipc.automation) return error.AutomationDisabled;
+    return generation;
 }
 
 fn geometrySettled(scene: *const c.struct_server, s: *c.struct_surface) bool {

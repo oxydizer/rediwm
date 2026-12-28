@@ -404,9 +404,12 @@ pub const Client = struct {
             if (port.test_key != null) try names.append(arena, "key");
             if (port.test_button != null) try names.append(arena, "pointer_button");
             if (port.test_click != null) try names.append(arena, "click");
-            if (port.observer != null) {
-                try names.appendSlice(arena, &.{ "wait_for", "wait_for_frame" });
-                if (port.test_capture != null) try names.append(arena, "screenshot");
+            if (port.observer) |observer| {
+                try names.append(arena, "wait_for");
+                if (observer.frame_layout != null) {
+                    try names.append(arena, "wait_for_frame");
+                    if (port.test_capture != null) try names.append(arena, "screenshot");
+                }
             }
         }
         return .{ .ok = .{ .capabilities = try names.toOwnedSlice(arena) } };
@@ -490,7 +493,7 @@ pub const Client = struct {
                 }
                 var reasons: std.ArrayList([]const u8) = .empty;
                 try reasons.append(arena, "Clint: partial Classic IPC parity; unsupported commands and options are refused");
-                try reasons.append(arena, "window event stream: window lifecycle/focus/geometry only");
+                try reasons.append(arena, "window event stream and ordinary waits: mapped/closed/focused/settled geometry only; presentation waits require private qualification");
                 try reasons.append(arena, "desktop modes: temporary Classic/Tiling only; Canvas/Scrolling not supported");
                 try reasons.append(arena, "geometry: settled floating XDG windows only");
                 if (port.test_motion == null) try reasons.append(arena, "synthetic input unavailable outside private qualification");
@@ -824,8 +827,9 @@ fn tellWindows(self: *Server) void {
     }
 }
 
-// Private qualification only. One deadline per pending request, no tick or
-// repaint. Window removal signals before clearing map_id, so read after dispatch.
+// Window observation is ordinary IPC. Pixel/presentation proof is still
+// private qualification only. One deadline per request, no tick or repaint.
+// Window removal signals before clearing map_id, so read after dispatch.
 const nowMs = platform.clock.monotonicMs;
 pub const Observer = struct {
     epoch: *const fn (*anyopaque) anyerror!u64,
@@ -996,6 +1000,11 @@ const Wait = struct {
         if (self.layout) |layout| {
             const generation = observer.frame_layout orelse return error.Unsupported;
             if (try generation(port.context) != layout) return error.Unavailable;
+        } else if (self.condition == .wallpaper_presented) {
+            // Wallpaper is a private presentation proof even without a frame
+            // correlation ticket. Recheck automation on every observation.
+            const generation = observer.frame_layout orelse return error.Unsupported;
+            _ = try generation(port.context);
         }
     }
 

@@ -83,7 +83,7 @@ def check_focus(tmp, ipc):
             stop_process(client)
 
 
-def check_window_actions(ipc, ids, *, automation=True):
+def check_window_actions(ipc, ids):
     """Use real native mapped toplevels and shared v1 semantic actions."""
     from desktop_zoom import wait_for
     a, b = ids["focus-fixture-a"], ids["focus-fixture-b"]
@@ -92,16 +92,10 @@ def check_window_actions(ipc, ids, *, automation=True):
         return next(row for row in ipc.get_windows() if row["id"] == wid)
 
     def focused(wid):
-        if automation:
-            assert ipc.wait_for("window_focused", window_id=wid)["condition"] == "window_focused"
-        else:
-            wait_for(lambda: (ipc.get_focused_window() or {}).get("id") == wid, "semantic focus failed")
+        assert ipc.wait_for("window_focused", window_id=wid)["condition"] == "window_focused"
 
     def closed(wid):
-        if automation:
-            assert ipc.wait_for("window_closed", window_id=wid)["condition"] == "window_closed"
-        else:
-            wait_for(lambda: all(row["id"] != wid for row in ipc.get_windows()), "semantic close failed")
+        assert ipc.wait_for("window_closed", window_id=wid)["condition"] == "window_closed"
 
     ipc.action("maximize_window", {"id": a})
     wait_for(lambda: window(a)["is_maximized"], "maximize did not reach native window")
@@ -208,6 +202,7 @@ def check_normal_window_events(tmp, ipc, stream, initial, clients, env):
         clients.append(subprocess.Popen([str(tmp / "client"), "--app-id", name, "--title", name], env=env))
         opened = event(stream, "WindowOpened", lambda v: v["window"]["app_id"] == name)
         ids[name] = opened["window"]["id"]
+        assert ipc.wait_for("window_mapped", window_id=ids[name])["condition"] == "window_mapped"
     a, b = ids["focus-fixture-a"], ids["focus-fixture-b"]
 
     def window(wid):
@@ -236,6 +231,7 @@ def check_normal_window_events(tmp, ipc, stream, initial, clients, env):
         snap = json.loads(filtered.reader.readline())["StateSnapshot"]
         assert {w["id"] for w in snap["windows"]} == {a, b}
         settled_action("set_window_size", {"id": a, "width": 520, "height": 300})
+        assert ipc.wait_for("window_geometry_settled", window_id=a)["condition"] == "window_geometry_settled"
         wait_for(lambda: (window(a)["width"], window(a)["height"]) == (520, 300), "native size configure did not commit")
         ipc.action("set_always_on_top", {"id": a, "enabled": True})
         event(stream, "WindowChanged", lambda v: v["window"]["id"] == a and v["window"].get("is_always_on_top"))
@@ -246,6 +242,7 @@ def check_normal_window_events(tmp, ipc, stream, initial, clients, env):
         wait_for(lambda: not window(a).get("is_always_on_top"), "unpin did not apply")
         ipc.focus_window(a)
         settled_action("move_window_to", {"id": a, "x": 90, "y": 120})
+        assert ipc.wait_for("window_geometry_settled", window_id=a)["condition"] == "window_geometry_settled"
         event(stream, "WindowMoved", lambda v: v["id"] == a and (v["x"], v["y"]) == (90, 120))
         assert (window(a)["x"], window(a)["y"]) == (90, 120)
         target = next(head for head in ipc.get_outputs() if head["name"] == "NATIVE-2")
@@ -282,7 +279,7 @@ def check_normal_window_events(tmp, ipc, stream, initial, clients, env):
             assert str(error) == "Unsupported", error
         else:
             raise AssertionError("unsupported desktop mode acknowledged")
-    check_window_actions(ipc, ids, automation=False)
+    check_window_actions(ipc, ids)
     closed = {event(stream, "WindowClosed")["id"] for _ in range(2)}
     assert closed == {a, b}, closed
 
@@ -317,9 +314,11 @@ def run_semantic_only():
                 wait_for(lambda: ipc.query("get_keyboard_layouts")["current_idx"] == 1, "keyboard group did not switch")
                 ipc.action("switch_input_source", {"source": 0})
                 wait_for(lambda: ipc.query("get_input_sources")["active"] == 0, "input source did not switch")
-                assert not ({"wait_for", "wait_for_frame", "click", "key", "move_cursor", "screenshot"} & set(caps)), caps
+                assert "wait_for" in caps
+                assert not ({"wait_for_frame", "click", "key", "move_cursor", "screenshot"} & set(caps)), caps
                 for command, operation in (("move_cursor", lambda: ipc.move_cursor(1, 2)),
-                                           ("wait_for", lambda: ipc.wait_for("window_mapped", app_id="never"))):
+                                           ("wait_for_frame", lambda: ipc.wait_for_frame(timeout_ms=50)),
+                                           ("wallpaper wait", lambda: ipc.wait_for("wallpaper_presented", timeout_ms=50))):
                     try:
                         operation()
                     except IPCError as error:

@@ -69,14 +69,15 @@ the native desktop and Settings installed together). It shares the empty
 desktop contract with Classic's `tests/ipc_automation.py`, then checks
 Settings identity, simultaneous connections, lock, disconnect and unmap.
 
-## Private window waits
+## Window waits
 
+The four ordinary window predicates now work with automation disabled.
 Only a qualification build with `-Dnative-test-waits=true` and
-`[ipc] automation = true` at startup accepts these waits. The existing
-session socket admits same-UID peers in the private runtime directory.
-Sandboxed callers cannot use the observer, even with an IPC grant.
-Turning automation off revokes pending waits. Enabling it after a
-disabled start requires a restart.
+`[ipc] automation = true` at startup admits private presentation waits.
+The existing session socket admits same-UID peers in the private runtime
+directory. Sandboxed callers cannot use the observer, even with an IPC
+grant. Turning automation off revokes private pending presentation waits;
+enabling it after a disabled start requires a restart.
 
 The v1 `wait_for` subset uses the Classic parser, result and timeout text.
 
@@ -311,3 +312,13 @@ seat's admission policy. The fixed camera query returns the non-pannable,
 100-percent viewport. Runtime and discovery report Clint, the active renderer,
 and the implemented command schemas rather than claiming wlroots or all of
 Classic's commands.
+
+## Ordinary window observation waits
+
+The normal process now admits the four window observation predicates
+(mapped, closed, focused and geometry settled) without the automation
+setting or private test flags. These observe live window/seat state with the
+same generation and queued-response lock fencing, deadlines and disconnect
+cleanup; they do not create a frame or send input. Wallpaper/presentation
+waits and screenshots retain their private qualification gate and recheck it
+on delivery. Sandboxed callers still cannot subscribe to a wait lease.

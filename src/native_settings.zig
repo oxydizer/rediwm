@@ -42,10 +42,12 @@ pub fn start(self: *Host) !void {
     self.ipc = try Ipc.create(self.loop, self.env, self.socket, .{
         .context = self,
         .desktop_events = true,
-        .observer = if (@import("native_options").test_waits and self.preferences != null and self.preferences.?.ipc.automation)
-            .{ .epoch = @import("native_ipc.zig").epoch, .matches = @import("native_ipc.zig").matches, .frame_layout = @import("native_ipc.zig").frameLayout, .output_exists = @import("native_ipc.zig").outputExists }
-        else
-            null,
+        .observer = .{
+            .epoch = @import("native_ipc.zig").windowEpoch,
+            .matches = @import("native_ipc.zig").matches,
+            .frame_layout = if (@import("native_options").test_waits and self.preferences != null and self.preferences.?.ipc.automation) @import("native_ipc.zig").frameLayout else null,
+            .output_exists = @import("native_ipc.zig").outputExists,
+        },
         .test_motion = if (@import("native_options").test_input and kms and @import("native_test_motion.zig").fixture(self)) @import("native_test_motion.zig").dispatch else null,
         .test_capture = if (@import("native_test_screenshot.zig").enabled(self)) @import("native_test_screenshot.zig").Manager.request else null,
         .test_capture_close = if (@import("native_test_screenshot.zig").enabled(self)) @import("native_test_screenshot.zig").Manager.close else null,
