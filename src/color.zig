@@ -46,8 +46,7 @@ pub const Straight = struct {
     /// Packs into a premultiplied 0xAARRGGBB pixel, clamping alpha before
     /// it scales the color channels.
     pub fn argb(color: Straight) u32 {
-        const alpha = clamp01(color.a);
-        return pack(alpha, color.r * alpha, color.g * alpha, color.b * alpha);
+        return @import("ui").blend.argbFromStraight(color.toRgba());
     }
 };
 
@@ -69,7 +68,7 @@ pub const Premul = struct {
     }
 
     pub fn argb(color: Premul) u32 {
-        return pack(color.rgba[3], color.rgba[0], color.rgba[1], color.rgba[2]);
+        return @import("ui").blend.argbFromPremul(color.rgba);
     }
 
     pub fn renderColor(color: Premul) wlr.RenderPass.Color {
@@ -83,21 +82,6 @@ pub fn createRect(tree: *sn.Tree, width: c_int, height: c_int, color: Premul) !*
 
 pub fn setRect(rect: *sn.Rect, color: Premul) void {
     rect.setColor(&color.rgba);
-}
-
-// Rounds rather than truncates: `lerp` at t == 1 returns its endpoint only to
-// within a ULP, and truncating turned interpolated fills one level darker
-// than their endpoints (visible in chrome corner arcs).
-fn pack(a: f32, r: f32, g: f32, b: f32) u32 {
-    return (byte(a) << 24) | (byte(r) << 16) | (byte(g) << 8) | byte(b);
-}
-
-fn byte(value: f32) u32 {
-    return @intFromFloat(@round(clamp01(value) * 255.0));
-}
-
-fn clamp01(value: f32) f32 {
-    return std.math.clamp(value, 0, 1);
 }
 
 fn hexChannel(comptime digits: []const u8) f32 {
