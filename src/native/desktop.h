@@ -211,6 +211,8 @@ struct desktop_host {
   /* Optional independent noninteractive on-screen feedback. */
   bool (*osd_step)(void *context, struct osd_box *box, int *delay);
   bool (*osd_paint)(void *context, uint32_t *pixels);
+  /* Optional visual sample on a confirmed primary-output presentation. */
+  bool (*visual_frame)(void *context, uint64_t start_ns);
   /* Independent noninteractive tooltip, with immediate validity check. */
   bool (*tooltip_step)(void *context, struct osd_box *box, uint32_t *head, int *delay);
   bool (*tooltip_paint)(void *context, uint32_t *pixels);

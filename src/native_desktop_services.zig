@@ -90,7 +90,7 @@ pub fn profileFailed(context: *anyopaque, message: []const u8) void {
 pub fn profileAnnounced(context: *anyopaque, profile: @import("power_profiles.zig").Profile) void {
     const self = from(context);
     if (self.network_private or (self.managed_seat and native.desktop_hardware_active(self.server))) {
-        self.osd.show(.{ .kind = .power_profile, .profile = profile }, ui.anim.nowMs());
+        self.osd.show(.{ .kind = .power_profile, .profile = profile }, @import("platform").clock.monotonicMs());
         notificationChanged(context);
     }
 }
@@ -183,7 +183,7 @@ pub fn audioKey(context: ?*anyopaque, code: u32) callconv(.c) bool {
     const hardware = @import("audio/native_service.zig").keyAction(action) orelse return false;
     if (!self.audio.hardware(hardware)) return false;
     if (@import("taskbar/native_osd.zig").audioState(&self.audio.snapshot, hardware == .mic_mute)) |feedback|
-        self.osd.show(feedback, ui.anim.nowMs());
+        self.osd.show(feedback, @import("platform").clock.monotonicMs());
     return true;
 }
 

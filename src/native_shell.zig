@@ -433,6 +433,17 @@ export fn desktop_changed(server: *Server) void {
     if (shell.idle == null) fail(server);
 }
 
+// Presentation is an observation, not a second scheduler. Only a visible
+// primary-output animation that has finite work may wake the existing shell
+// idle. No buffer submission or repaint is forced by the backend.
+export fn desktop_animation_presented(server: *Server, head: c_uint) void {
+    if (head != 0 or server.failed != 0 or server.locker != null) return;
+    const shell = of(server) orelse return;
+    if (!shell.osd_visible or shell.osd.buffer == null or !nodeOf(&shell.osd).enabled) return;
+    const sample = shell.host.visual_frame orelse return;
+    if (sample(shell.host.context, c.frame_time_ns())) desktop_changed(server);
+}
+
 export fn desktop_motion(server: *Server, layout_x: f64, layout_y: f64, inside: bool) void {
     const shell = of(server) orelse return;
     const x = layout_x - @as(f64, @floatFromInt(server.logical.x));

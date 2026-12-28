@@ -381,6 +381,7 @@ struct desktop_host;
 bool desktop_configure(struct server *server, const struct desktop_host *host);
 void desktop_motion(struct server *server, double x, double y, bool inside);
 void desktop_changed(struct server *server);
+void desktop_animation_presented(struct server *server, unsigned head);
 void desktop_finish(struct server *server);
 
 void desktop_windows_changed(struct server *server);
