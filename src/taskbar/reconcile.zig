@@ -62,99 +62,44 @@ pub fn updateIcon(server: *Server, held: *?icon_service.Entry, lookup: icon_serv
     held.* = new_icon;
 }
 
-// `world.toplevels` is the focus/raise stack (front = topmost), which
-// reorders on every click. Chips must not visually shuffle when a window is
-// merely focused or minimized, so we walk a copy sorted by each toplevel's
-// stable creation-order `id` instead — the on-screen chip order then only
-// changes when a window actually opens or closes.
-pub fn taskbarOrderLessThan(_: void, left: *Toplevel, right: *Toplevel) bool {
-    return left.id < right.id;
-}
+const list_policy = @import("window_list.zig");
+const Strip = @import("../scroll_layout.zig").Strip;
+const WindowList = list_policy.Policy(Taskbar, Toplevel, Strip, struct {
+    pub const key = @import("../auto_tiling.zig").key;
+    pub const visible = @import("../workspaces.zig").visible;
 
-/// Returns a window's position in the taskbar-owned order, if present.
-pub fn chipOrderIndex(order: []const u64, id: u64) ?usize {
-    return std.mem.indexOfScalar(u64, order, id);
-}
-
-/// Moves an existing chip to another position without changing the relative
-/// order of the other chips. Returns false for invalid or unchanged moves.
-pub fn moveChipOrder(order: []u64, from: usize, to: usize) bool {
-    if (from >= order.len or to >= order.len or from == to) return false;
-
-    const id = order[from];
-    if (from < to) {
-        var i = from;
-        while (i < to) : (i += 1) {
-            order[i] = order[i + 1];
-        }
-    } else {
-        var i = from;
-        while (i > to) {
-            order[i] = order[i - 1];
-            i -= 1;
-        }
+    pub fn scoped(bar: *const Taskbar) bool {
+        return bar.server.world.workspaces.active;
     }
-    order[to] = id;
-    return true;
-}
 
-fn chipOrderLessThan(order: []const u64, left: *Toplevel, right: *Toplevel) bool {
-    const a_index = chipOrderIndex(order, left.id) orelse return taskbarOrderLessThan({}, left, right);
-    const b_index = chipOrderIndex(order, right.id) orelse return taskbarOrderLessThan({}, left, right);
-    return a_index < b_index;
-}
-
-const StripOrder = struct {
-    strip: *const @import("../scroll_layout.zig").Strip,
-    chips: []const u64,
-};
-
-// Strip members follow their columns and cells. Floating chips follow their saved order.
-fn stripOrderLessThan(order: StripOrder, left: *Toplevel, right: *Toplevel) bool {
-    const tiling = @import("../auto_tiling.zig");
-    const b_at = order.strip.locate(tiling.key(right));
-    if (order.strip.locate(tiling.key(left))) |a_at| {
-        const b_loc = b_at orelse return true;
-        return if (a_at.column == b_loc.column) a_at.cell < b_loc.cell else a_at.column < b_loc.column;
+    pub fn sameOutput(bar: *const Taskbar, top: *Toplevel) bool {
+        return top.currentOutput() == Output.fromWlr(bar.wlr_output);
     }
-    if (b_at != null) return false;
 
-    // A window may lack a saved position if reserving chip order failed.
-    const a_index = chipOrderIndex(order.chips, left.id) orelse std.math.maxInt(usize);
-    const b_index = chipOrderIndex(order.chips, right.id) orelse std.math.maxInt(usize);
-    if (a_index != b_index) return a_index < b_index;
-    if (taskbarOrderLessThan({}, left, right)) return true;
-    if (taskbarOrderLessThan({}, right, left)) return false;
-    return left.id < right.id;
-}
+    pub fn skipped(top: *Toplevel) bool {
+        return top.live_rules.skip_taskbar orelse false;
+    }
 
-/// Whether the bar has a chip for `toplevel` (when it shows windows at all).
-pub fn lists(bar: *const Taskbar, toplevel: *Toplevel) bool {
-    return @import("../workspaces.zig").visible(toplevel) and
-        !(bar.server.world.workspaces.active and toplevel.currentOutput() != Output.fromWlr(bar.wlr_output)) and
-        !(toplevel.live_rules.skip_taskbar orelse false);
-}
+    pub fn chips(bar: *const Taskbar) []const u64 {
+        return bar.chip_order.items;
+    }
 
-/// Puts windows in chip order, left to right: a scrolling workspace's strip
-/// order, else the order the user dragged chips into. Whatever else lists
-/// windows by the taskbar (the cover-flow switcher in scrolling mode) sorts
-/// with this too, so the two always agree. `by_chip_order` is false while the
-/// saved order could not take every window.
-pub fn sortWindows(bar: *const Taskbar, items: []*Toplevel, by_chip_order: bool) void {
-    std.mem.sort(*Toplevel, items, {}, taskbarOrderLessThan);
-    const strip = if (Output.fromWlr(bar.wlr_output)) |out|
-        if (@import("../scroll_tiling.zig").scrolling(bar.server, out.workspace_id))
-            &bar.server.world.workspaces.tiler.strips[out.workspace_id - 1]
+    pub fn stripFor(bar: *const Taskbar) ?*const Strip {
+        return if (Output.fromWlr(bar.wlr_output)) |out|
+            if (@import("../scroll_tiling.zig").scrolling(bar.server, out.workspace_id))
+                &bar.server.world.workspaces.tiler.strips[out.workspace_id - 1]
+            else
+                null
         else
-            null
-    else
-        null;
-    if (strip) |found| {
-        std.mem.sort(*Toplevel, items, StripOrder{ .strip = found, .chips = bar.chip_order.items }, stripOrderLessThan);
-    } else if (by_chip_order) {
-        std.mem.sort(*Toplevel, items, bar.chip_order.items, chipOrderLessThan);
+            null;
     }
-}
+});
+
+pub const taskbarOrderLessThan = WindowList.taskbarOrderLessThan;
+pub const chipOrderIndex = list_policy.chipOrderIndex;
+pub const moveChipOrder = list_policy.moveChipOrder;
+pub const lists = WindowList.lists;
+pub const sortWindows = WindowList.sortWindows;
 
 fn discardChip(bar: *Taskbar, chip: *ChipState) void {
     if (bar.hover_target == .chip and bar.hover_target.chip == chip.toplevel) bar.hover_target = .none;
