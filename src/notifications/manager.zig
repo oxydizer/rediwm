@@ -100,6 +100,9 @@ pub const Manager = struct {
         try @import("../session/file_manager_service.zig").register(conn, self.server);
         try @import("../session/screensaver_service.zig").register(conn, self.server);
         self.file_chooser = try @import("../session/file_chooser.zig").Manager.create(self.server, conn);
+        // IdleManager outlives this connection; no callback may retain it
+        // beyond connection destruction.
+        if (self.server.idle) |idle| conn.on_disconnect = .{ .owner = idle, .callback = @import("../session/screensaver_service.zig").stop };
 
         _ = try conn.hello(self, onHello);
     }
@@ -122,6 +125,9 @@ pub const Manager = struct {
         self.history.deinit(self.allocator);
 
         if (self.conn) |conn| {
+            // Server teardown destroys IdleManager next; its own destructor
+            // releases inhibitors without arming another timeout.
+            conn.on_disconnect = null;
             conn.destroy();
             self.conn = null;
         }
