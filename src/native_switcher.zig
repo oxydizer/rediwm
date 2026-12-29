@@ -323,6 +323,34 @@ fn flowReady(server: *Server, row: *Flow) bool {
         !server.capture_suspended and server.guard_view == null and server.locker == null and server.failed == 0;
 }
 
+// Only Cover Flow follows the scrolling strip in Classic. Query the real
+// strip on the chosen head and the live native chip snapshot. Do not change
+// the existing native member/owner/minimized policy, or manufacture saved
+// chip positions. A dialog keeps its map ID and gets its owner's strip key.
+fn orderScrollingFlow(server: *Server, state: *Switcher) void {
+    const layouts = @import("native_auto_layout.zig");
+    if (!server.workspace_enabled or !server.automatic_layout or
+        layouts.kindOf(server, state.workspace) != .scrolling) return;
+    const strip = layouts.stripOf(server, state.workspace, server.heads[state.head].mode.identity) orelse return;
+    const order = @import("switcher/cover_flow_order.zig");
+    var records: [64]order.Window = undefined;
+    var items: [64]*order.Window = undefined;
+    var live: [64]c.struct_desktop_window = undefined;
+    var chips: [64]u64 = undefined;
+    const chip_count = c.desktop_windows(server, &live, live.len);
+    if (state.count > records.len or chip_count > live.len) return;
+    for (live[0..chip_count], 0..) |chip, i| chips[i] = chip.id;
+    for (state.ids[0..state.count], 0..) |id, i| {
+        const window = find(server, id) orelse return;
+        const owner = workspace.owner(window);
+        records[i] = .{ .id = id, .strip_key = .{ .id = if (owner.tile_key != 0) owner.tile_key else owner.map_id } };
+        items[i] = &records[i];
+    }
+    const selected = order.reorder(items[0..state.count], strip, chips[0..chip_count], state.ids[state.selected]) orelse return;
+    for (items[0..state.count], 0..) |item, i| state.ids[i] = item.id;
+    state.selected = @intCast(selected);
+}
+
 fn drawFlow(seat: *Seat, opening: bool, reverse: bool) bool {
     const state = &seat.switcher;
     const server: *Server = seat.server;
@@ -337,6 +365,7 @@ fn drawFlow(seat: *Seat, opening: bool, reverse: bool) bool {
     var radius: f32 = 0;
     if (!style(host.context, &now, &frame.backing, &frame.shade, &accent, &radius)) return false;
     if (opening) {
+        orderScrollingFlow(server, state);
         const row = alloc.create(Flow) catch return false;
         row.* = .{ .renderer = server.graphics, .scroll = .{ .to = @floatFromInt(state.selected) } };
         state.flow = row;
@@ -652,6 +681,9 @@ pub fn step(seat: *Seat, reverse: bool) bool {
     }
     if (!drawFlow(seat, true, reverse)) {
         releaseFlow(seat);
+        // An unsuccessful Cover Flow opening must leave the original MRU
+        // snapshot intact for the linear/circular fallback.
+        seat.switcher.ids = state.ids;
         seat.switcher.selected = state.selected;
     }
     if (seat.switcher.flow == null and !drawCircle(seat, true, reverse, true)) {
