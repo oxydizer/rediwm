@@ -90,7 +90,17 @@ pub fn select(setting: RenderingBackend, force_gles: bool, backend: *wlr.Backend
 }
 
 pub fn available(server: *Server) bool {
-    if (server.vulkan_available) |supported| return supported;
+    const flag = server.environ.getPosix("REDIWM_DISABLE_VULKAN_AVAILABILITY_PROBE");
+    switch (@import("vulkan_probe_policy.zig").choose(server.vulkan_available, server.renderer.isGles2(), flag)) {
+        .cached => return server.vulkan_available.?,
+        .skip => {
+            std.log.info("Vulkan availability probe disabled (issue #925); active renderer remains GLES2", .{});
+            server.vulkan_availability_probe_suppressed = true;
+            server.vulkan_available = false;
+            return false;
+        },
+        .probe => {},
+    }
     server.vulkan_available = rediwm_vulkan_available(server.renderer.getDrmFd(), server.allocator);
     return server.vulkan_available.?;
 }

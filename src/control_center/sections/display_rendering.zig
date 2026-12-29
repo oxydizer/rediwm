@@ -26,7 +26,12 @@ pub const Section = struct {
                 .name = "renderer_vulkan",
                 .title = i18n.tr("Vulkan"),
                 .badge = i18n.tr("Experimental"),
-                .description = if (available) i18n.tr("Modern graphics interface for current hardware.") else i18n.tr("Not available on this system"),
+                .description = if (server.vulkan_availability_probe_suppressed)
+                    "Availability probe disabled (issue #925 diagnostic)"
+                else if (available)
+                    i18n.tr("Modern graphics interface for current hardware.")
+                else
+                    i18n.tr("Not available on this system"),
                 .active_label = if (std.mem.eql(u8, active, "vulkan")) in_use else "",
                 .enabled = available,
             },
