@@ -570,8 +570,11 @@ pub fn sync(s: *Surface) bool {
     if (f.map_id != s.map_id or redraw) {
         f.pressed = null;
         f.hovered = null;
-        f.control = null;
         f.glow = null;
+    }
+    if (f.map_id != s.map_id) {
+        f.control = null;
+        f.title.hide();
     }
     const x = box.x - s.tree.*.node.x;
     const y = box.y - s.tree.*.node.y;
@@ -599,11 +602,14 @@ pub fn sync(s: *Surface) bool {
         c.rediwm_node_set_enabled(&v.buffer.*.node, true);
     }
     if (tokens.header > 0) {
-        if (installed and !f.title.sync(s, titleFrame(box, tokens, scale), x, y, f.control, &f.sides[0])) {
+        if (installed and !f.title.sync(s, titleFrame(box, tokens, scale), x, y, &f.sides[0])) {
             f.hide();
             return placement == null;
         }
-    } else f.title.hide();
+    } else {
+        f.control = null;
+        f.title.hide();
+    }
     f.clip = @import("native_frame_clip.zig").resolve(box, radius);
     f.map_id = s.map_id;
     f.box = box;
@@ -863,7 +869,10 @@ pub fn refreshHighlights(server: *c.struct_server) void {
         const over = hoveredControl(s, target);
         if (installed and over != f.control and st.header > 0) {
             f.control = over;
-            _ = f.title.sync(s, titleFrame(f.box, st, f.scale), f.box.x - s.tree.*.node.x, f.box.y - s.tree.*.node.y, over, &f.sides[0]);
+            // The shell steps the rest of the way (`stepControls`).
+            f.title.hover(over, f.scale);
+            if (f.title.gliding) c.desktop_changed(server);
+            _ = f.title.sync(s, titleFrame(f.box, st, f.scale), f.box.x - s.tree.*.node.x, f.box.y - s.tree.*.node.y, &f.sides[0]);
         }
         const state = highlights(s, f);
         const radius: f32 = @floatCast(f.clip.radii[0]);
@@ -874,6 +883,21 @@ pub fn refreshHighlights(server: *c.struct_server) void {
             if (paint(v, b, st, f.box, f.scale, shown, radius)) f.painted[i] = shown;
         }
     }
+}
+
+pub const Step = struct { changed: bool = false, active: bool = false };
+
+/// Moves every hover chip that is under way; the next layout paints it.
+pub fn stepControls(server: *c.struct_server) Step {
+    var result: Step = .{};
+    if (!installed) return result;
+    var it = Surfaces.init(&server.surfaces);
+    while (it.next()) |s| {
+        const f = Frame.find(s) orelse continue;
+        if (f.title.step(f.scale)) result.changed = true;
+        if (f.title.gliding) result.active = true;
+    }
+    return result;
 }
 
 // The fixed 64-bit provenance table has no spare Site; tag band-only

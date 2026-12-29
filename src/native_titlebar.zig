@@ -78,6 +78,7 @@ const Canvas = struct {
 };
 
 const Key = struct { memo: Memo, title: u64, frame: Frame };
+const Chip = struct { pos: f32 = 0, alpha: f32 = 0 };
 /// The part of the raster inside the rim, in its device pixels.
 const Cut = struct { x: i32, y: i32, width: i32, height: i32 };
 
@@ -85,23 +86,48 @@ pub const Titlebar = struct {
     view: View = .{},
     painted: ?Key = null,
     /// The whole bar. At a fractional scale a move changes only the cut.
-    pixels: []u32 = &.{},
+    canvas: ?Canvas = null,
     cut: ?Cut = null,
+    glide: chrome.ChipGlide = .{},
+    gliding: bool = false,
+    /// What the glide's last changed sample shows.
+    chip: Chip = .{},
 
     pub fn deinit(self: *Titlebar) void {
         self.painted = null;
         self.cut = null;
-        alloc.free(self.pixels);
-        self.pixels = &.{};
+        if (self.canvas) |canvas| alloc.free(canvas.pixels);
+        self.canvas = null;
     }
 
     pub fn hide(self: *Titlebar) void {
         self.deinit();
+        self.glide = .{};
+        self.gliding = false;
+        self.chip = .{};
         if (self.view.buffer != null) c.rediwm_node_set_enabled(&self.view.buffer.*.node, false);
     }
 
+    /// Sends the chip to `hovered`, or fades it out. `sync` paints it.
+    pub fn hover(self: *Titlebar, hovered: ?Kind, scale: f32) void {
+        self.glide.retarget(ui.anim.nowMs(), hovered);
+        self.gliding = true;
+        _ = self.step(scale);
+    }
+
+    /// Takes the glide's next sample. Whether the picture changed.
+    pub fn step(self: *Titlebar, scale: f32) bool {
+        if (!self.gliding) return false;
+        const now = ui.anim.nowMs();
+        self.gliding = !self.glide.settled(now);
+        if (!self.glide.sample(now, scale)) return false;
+        const alpha = self.glide.alpha.value(now);
+        self.chip = .{ .pos = if (alpha > 0) self.glide.pos.value(now) else 0, .alpha = alpha };
+        return true;
+    }
+
     /// `below` is the rim's lowest leaf. False if nothing could be painted.
-    pub fn sync(self: *Titlebar, s: *Surface, frame: Frame, x: i32, y: i32, hovered: ?Kind, below: *View) bool {
+    pub fn sync(self: *Titlebar, s: *Surface, frame: Frame, x: i32, y: i32, below: *View) bool {
         const box: chrome.Rect = .{ .x = frame.depth, .y = frame.depth, .w = frame.width - 2 * frame.depth, .h = frame.header };
         if (box.w <= 0 or box.h <= 0) {
             self.hide();
@@ -119,8 +145,8 @@ pub const Titlebar = struct {
             .maximized = s.window.ack.state == c.XDG_TOPLEVEL_STATE_MAXIMIZED,
             .title = title,
             .scale = frame.scale,
-            .chip_pos = if (hovered) |kind| chrome.controlSlot(kind) else 0,
-            .chip_alpha = if (hovered != null) 1 else 0,
+            .chip_pos = self.chip.pos,
+            .chip_alpha = self.chip.alpha,
             .icon = icon(s, device(metrics.iconSize(), frame.scale)),
             .controls = !frame.border_controls,
         };
@@ -128,19 +154,32 @@ pub const Titlebar = struct {
         const key: Key = .{ .memo = .capture(frame.width, s.title, state), .title = std.hash.Wyhash.hash(0, title), .frame = frame };
         const current = if (self.painted) |old| old.memo.eql(key.memo) and old.title == key.title and std.meta.eql(old.frame, key.frame) else false;
         if (!current) {
-            self.deinit();
-            self.pixels = paint(frame, state) orelse return false;
+            const buttons_only = if (self.painted) |old| old.memo.stableEql(key.memo) and old.title == key.title and std.meta.eql(old.frame, key.frame) else false;
+            if (!buttons_only or !self.repaintButtons(frame, state)) {
+                self.deinit();
+                self.canvas = paint(frame, state) orelse return false;
+            }
             self.painted = key;
+            self.cut = null;
         }
         const part = cutFor(s, frame, box, x, y);
         if (self.cut == null or !std.meta.eql(self.cut.?, part)) {
-            if (!publish(v, self.pixels, device(frame.width, frame.scale), part)) return false;
+            if (!publish(v, self.canvas.?, part)) return false;
             self.cut = part;
         }
         c.rediwm_node_place_below(&v.buffer.*.node, &below.buffer.*.node);
         c.rediwm_node_set_position(&v.buffer.*.node, x + box.x, y + box.y);
         c.rediwm_buffer_set_dest_size(v.buffer, box.w, box.h);
         c.rediwm_node_set_enabled(&v.buffer.*.node, true);
+        return true;
+    }
+
+    /// Classic's partial repaint: the bar's end, where every button is.
+    fn repaintButtons(self: *Titlebar, frame: Frame, state: State) bool {
+        const previous = self.canvas orelse return false;
+        self.canvas.?.state = state;
+        raster.paintUpdated(&self.canvas.?, previous, state, false, &plate, alloc) catch return false;
+        if (frame.border_controls) if (control(frame, .close)) |button| paintClose(&self.canvas.?, button, state);
         return true;
     }
 };
@@ -190,7 +229,7 @@ fn icon(s: *Surface, pixels: i32) ?raster.Icon {
 }
 
 /// The whole bar, as Classic paints it.
-fn paint(frame: Frame, state: State) ?[]u32 {
+fn paint(frame: Frame, state: State) ?Canvas {
     const width = device(frame.width, frame.scale);
     const height = device(frame.depth + frame.header, frame.scale);
     if (width > c.MAX_SIDE or height > c.MAX_SIDE) return null;
@@ -201,21 +240,20 @@ fn paint(frame: Frame, state: State) ?[]u32 {
         return null;
     };
     if (frame.border_controls) if (control(frame, .close)) |button| paintClose(&canvas, button, state);
-    return pixels;
+    return canvas;
 }
 
 /// Only what is inside the rim: the rim paints its own backing, and
 /// translucent chrome must not add up.
-fn publish(v: *View, pixels: []const u32, width: i32, part: Cut) bool {
-    const height = @divExact(@as(i32, @intCast(pixels.len)), width);
+fn publish(v: *View, canvas: Canvas, part: Cut) bool {
     const image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, part.width, part.height, null, 0) orelse return false;
     defer _ = c.pixman_image_unref(image);
     const out = c.pixman_image_get_data(image);
     const stride: usize = @intCast(@divTrunc(c.pixman_image_get_stride(image), 4));
     for (0..@intCast(part.height)) |row| {
-        const from: usize = @intCast(@min(part.y + @as(i32, @intCast(row)), height - 1) * width);
+        const from: usize = @intCast(@min(part.y + @as(i32, @intCast(row)), canvas.height - 1) * canvas.width);
         for (0..@intCast(part.width)) |column|
-            out[row * stride + column] = pixels[from + @as(usize, @intCast(@min(part.x + @as(i32, @intCast(column)), width - 1)))];
+            out[row * stride + column] = canvas.pixels[from + @as(usize, @intCast(@min(part.x + @as(i32, @intCast(column)), canvas.width - 1)))];
     }
     c.pixman_image_set_repeat(image, c.PIXMAN_REPEAT_PAD);
     _ = c.pixman_image_set_filter(image, c.PIXMAN_FILTER_BILINEAR, null, 0);

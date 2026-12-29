@@ -2,6 +2,7 @@
 //! and app dialogs. No compositor or Wayland dependencies.
 const std = @import("std");
 const theme = @import("theme.zig");
+const anim = @import("anim.zig");
 const sdf = @import("sdf.zig");
 const sdRoundedBox = sdf.sdRoundedBox;
 pub const title_inset: i32 = 18;
@@ -25,6 +26,39 @@ pub fn controlSlot(kind: ControlKind) f32 {
         .close => 2,
     };
 }
+
+/// The hover chip's motion, on the slot axis of `controlSlot`.
+pub const ChipGlide = struct {
+    pos: anim.Anim = .{},
+    alpha: anim.Anim = .{ .property = .opacity },
+
+    /// The chip fades in where the pointer lands, then glides to whichever
+    /// button the pointer visits next; leaving every button only fades it,
+    /// in place.
+    pub fn retarget(self: *ChipGlide, now_ms: i64, control: ?ControlKind) void {
+        const fade = anim.curveFor(.titlebar_chip_fade);
+        const slot = controlSlot(control orelse return self.alpha.retargetTo(now_ms, 0, fade));
+        if (self.alpha.value(now_ms) <= 0.01) {
+            self.pos.cancel(slot);
+        } else {
+            self.pos.retargetTo(now_ms, slot, anim.curveFor(.titlebar_chip));
+        }
+        self.alpha.retargetTo(now_ms, 1, fade);
+    }
+
+    /// Whether the picture changed since the last sample.
+    pub fn sample(self: *ChipGlide, now_ms: i64, scale: f32) bool {
+        // Both samplers must run: they track their own last value. One slot
+        // is roughly 32 logical px, a button's pitch.
+        const moved = self.pos.sampleChanged(now_ms, anim.rasterPixelQuantum(scale) / 32);
+        const faded = self.alpha.sampleChanged(now_ms, anim.rasterAlphaQuantum());
+        return moved or faded;
+    }
+
+    pub fn settled(self: *const ChipGlide, now_ms: i64) bool {
+        return self.pos.settled(now_ms) and self.alpha.settled(now_ms);
+    }
+};
 
 /// Position and tint follow one continuous slot coordinate, regardless
 /// of whether the three button rectangles run horizontally or vertically.

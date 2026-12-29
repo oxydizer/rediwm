@@ -127,6 +127,8 @@ const Shell = struct {
         const dirty = host.step.?(host.context, server.logical.width, server.logical.height, wake, &delay);
         if (panel_delay > 0 and (delay == 0 or delay > panel_delay)) delay = panel_delay;
         const chip_dirty = self.stepChipPreview(primary, &delay);
+        const controls = @import("native_band.zig").stepControls(server);
+        if (controls.active and (delay == 0 or delay > frame_delay)) delay = frame_delay;
         var osd_dirty = false;
         if (self.osd.buffer != null) {
             var osd: c.struct_osd_box = .{};
@@ -203,10 +205,11 @@ const Shell = struct {
             self.repaint_detail = panel.repaint_detail;
             if (panel_dirty or menu_dirty or chip_dirty or moved) self.repaint_detail |= Origin.detailBit(.panel);
             if (dirty) self.repaint_detail |= Origin.detailBit(.desktop);
+            if (controls.changed) self.repaint_detail |= Origin.detailBit(.band_visual);
             if (osd_dirty) self.repaint_detail |= Origin.detailBit(.osd);
             if (tooltip_dirty) self.repaint_detail |= Origin.detailBit(.tooltip);
         }
-        const changed = dirty or panel_dirty or menu_dirty or chip_dirty or moved or osd_dirty or tooltip_dirty;
+        const changed = dirty or panel_dirty or menu_dirty or chip_dirty or controls.changed or moved or osd_dirty or tooltip_dirty;
         if (panel_dirty or menu_dirty) @import("native_state_note.zig").windows(server);
         try self.paceAnimation(delay, changed);
         return changed;

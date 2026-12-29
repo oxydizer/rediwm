@@ -4,6 +4,7 @@ from pathlib import Path
 import sys
 import tempfile
 import subprocess
+import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from ipc_client import IPCClient, IPCError, spawn_compositor, stop_process
@@ -374,9 +375,30 @@ def check_titlebar(tmp, ipc):
         boxes = buttons()
         idle = {kind: pixels(box) for kind, box in boxes.items()}
         assert all(len(set(shot)) > 1 for shot in idle.values()), "a titlebar button has no glyph"
+        lit = {}
         for kind, box in boxes.items():
             ipc.move_cursor(*center(box))
             wait_for(lambda: pixels(box) != idle[kind], f"{kind} does not light under the pointer")
+            time.sleep(0.6)  # the fade and glide take a quarter second
+            lit[kind] = pixels(box)
+        ipc.move_cursor(1200, 600)
+        wait_for(lambda: {kind: pixels(box) for kind, box in boxes.items()} == idle, "a button stayed lit")
+
+        # The highlight glides along the buttons: on its way between the outer
+        # ones it lights the middle one, which the pointer never touches.
+        def glides(source, target):
+            ipc.move_cursor(*center(boxes[source]))
+            wait_for(lambda: pixels(boxes[source]) == lit[source], f"{source} did not light")
+            ipc.move_cursor(*center(boxes[target]))
+            passed = False
+            deadline = time.monotonic() + 5
+            while pixels(boxes[target]) != lit[target]:
+                assert time.monotonic() < deadline, f"{target} did not light"
+                passed = passed or pixels(boxes["maximize"]) != idle["maximize"]
+            wait_for(lambda: pixels(boxes[source]) == idle[source] and pixels(boxes["maximize"]) == idle["maximize"], "the highlight left a trace")
+            return passed
+        # A slow screenshot can miss a pass of a quarter second.
+        assert any([glides("minimize", "close"), glides("close", "minimize"), glides("minimize", "close")]), "the highlight jumped"
         ipc.move_cursor(1200, 600)
         wait_for(lambda: {kind: pixels(box) for kind, box in boxes.items()} == idle, "a button stayed lit")
 

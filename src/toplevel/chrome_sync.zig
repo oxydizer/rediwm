@@ -192,7 +192,7 @@ pub fn syncChrome(toplevel: *Toplevel, rebuild_shadow: bool, now_ms: i64) !void 
         toplevel.hovered = false;
         toplevel.hovered_control = null;
         toplevel.hover_anim.cancel(0);
-        toplevel.resetChip();
+        toplevel.chip = .{};
         toplevel.last_painted_hover = 0;
         toplevel.syncBorders(animated.w, animated.h);
         toplevel.applyShape();
@@ -220,7 +220,7 @@ pub fn syncChrome(toplevel: *Toplevel, rebuild_shadow: bool, now_ms: i64) !void 
         .missing => fallbackIcon(geometry.devicePixels(icon_side, toplevel.render_scale)),
     };
     const hover = toplevel.hover_anim.value(now_ms);
-    const chip_alpha = if (chrome.border_controls) 0 else toplevel.chip_alpha.value(now_ms);
+    const chip_alpha = if (chrome.border_controls) 0 else toplevel.chip.alpha.value(now_ms);
     // Only a window with published tabs has a strip. Others skip the 4 KiB scratch, which
     // ReleaseSafe would fill on every client commit.
     const tab_storage = if (toplevel.hasTabStrip()) try gpa.create([@import("ui").tab_strip.max_tabs]@import("../chrome_tabs.zig").Tab) else null;
@@ -237,7 +237,7 @@ pub fn syncChrome(toplevel: *Toplevel, rebuild_shadow: bool, now_ms: i64) !void 
         .scale = toplevel.render_scale,
         .hover = hover,
         // An invisible chip has no position: keeps the raster memo stable.
-        .chip_pos = if (chip_alpha > 0) toplevel.chip_pos.value(now_ms) else 0,
+        .chip_pos = if (chip_alpha > 0) toplevel.chip.pos.value(now_ms) else 0,
         .chip_alpha = chip_alpha,
         .icon = icon,
         .controls = !chrome.border_controls,

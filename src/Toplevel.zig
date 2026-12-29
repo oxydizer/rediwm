@@ -265,8 +265,7 @@ band_pressed: ?@import("ui").window_chrome.Slot = null,
 band_hover_disabled: bool = false,
 hover_anim: anim.Anim = .{},
 // Window-button hover chip: slot coordinate (chrome.controlSlot) and opacity.
-chip_pos: anim.Anim = .{},
-chip_alpha: anim.Anim = .{ .property = .opacity },
+chip: @import("ui").window_chrome.ChipGlide = .{},
 last_painted_hover: f32 = 0,
 last_border_only_chrome: bool = false,
 /// Edge highlight near the pointer (`setGlow`): `glow_anim` is its strength,
@@ -582,17 +581,11 @@ pub const dimAnimating = toplevel_appearance.dimAnimating;
 pub const applyOpacity = toplevel_appearance.applyOpacity;
 pub const setStripDropFade = toplevel_appearance.setStripDropFade;
 pub const applyHover = toplevel_appearance.applyHover;
-pub const retargetChip = toplevel_appearance.retargetChip;
-pub const resetChip = toplevel_appearance.resetChip;
 pub const glowProbe = toplevel_appearance.glowProbe;
 pub const setGlow = toplevel_appearance.setGlow;
 pub const tickGlow = toplevel_appearance.tickGlow;
 pub const tickHover = toplevel_appearance.tickHover;
 pub const nowMs = toplevel_appearance.nowMs;
-
-// Roughly one button pitch in logical px: converts the glide's pixel quantum
-// into slot units.
-pub const chip_slot_px: f32 = 32;
 
 // toplevel/chrome_actions.zig
 pub const controlAt = toplevel_chrome_actions.controlAt;

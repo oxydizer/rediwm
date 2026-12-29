@@ -13,7 +13,6 @@ const anim = @import("ui").anim;
 const border_glow = @import("ui").border_glow;
 const window_shape = @import("ui").window_shape;
 const log = std.log.scoped(.toplevel);
-const chip_slot_px = Toplevel.chip_slot_px;
 
 pub fn detachInput(toplevel: *Toplevel) void {
     @import("../effects/window_minimize.zig").cancelFor(toplevel.server, toplevel.id);
@@ -28,7 +27,7 @@ pub fn detachInput(toplevel: *Toplevel) void {
     toplevel.hovered = false;
     toplevel.hovered_control = null;
     toplevel.hover_anim.cancel(0);
-    toplevel.resetChip();
+    toplevel.chip = .{};
     toplevel.last_painted_hover = 0;
 }
 
@@ -129,7 +128,7 @@ pub fn applyHover(toplevel: *Toplevel, hovered: bool, control: ?chrome.ControlKi
         toplevel.server.scheduleFrames();
     }
     if (control_changed) {
-        toplevel.retargetChip(control);
+        toplevel.chip.retarget(nowMs(), control);
         toplevel.server.scheduleFrames();
     }
     if (control_changed or !hover_changed) {
@@ -137,28 +136,6 @@ pub fn applyHover(toplevel: *Toplevel, hovered: bool, control: ?chrome.ControlKi
             log.err("applyHover: could not update window decoration: {}", .{err});
         };
     }
-}
-
-/// The chip fades in where the pointer lands, then glides to whichever button
-/// the pointer visits next; leaving every button only fades it, in place.
-pub fn retargetChip(toplevel: *Toplevel, control: ?chrome.ControlKind) void {
-    const now_ms = nowMs();
-    const kind = control orelse {
-        toplevel.chip_alpha.retargetTo(now_ms, 0, anim.curveFor(.titlebar_chip_fade));
-        return;
-    };
-    const slot = chrome.controlSlot(kind);
-    if (toplevel.chip_alpha.value(now_ms) <= 0.01) {
-        toplevel.chip_pos.cancel(slot);
-    } else {
-        toplevel.chip_pos.retargetTo(now_ms, slot, anim.curveFor(.titlebar_chip));
-    }
-    toplevel.chip_alpha.retargetTo(now_ms, 1, anim.curveFor(.titlebar_chip_fade));
-}
-
-pub fn resetChip(toplevel: *Toplevel) void {
-    toplevel.chip_pos.cancel(0);
-    toplevel.chip_alpha.cancel(0);
 }
 
 /// The pointer's place relative to this window's frame, or null away from it
@@ -223,20 +200,19 @@ pub fn tickHover(toplevel: *Toplevel, now_ms: i64) bool {
     const corners = toplevel.tickCornerAccents(now_ms);
     // Every sampler must run each frame (they track their own last value).
     const border = toplevel.hover_anim.sampleChanged(now_ms, anim.rasterAlphaQuantum());
-    const glide = toplevel.chip_pos.sampleChanged(now_ms, anim.rasterPixelQuantum(toplevel.render_scale) / chip_slot_px);
-    const fade = toplevel.chip_alpha.sampleChanged(now_ms, anim.rasterAlphaQuantum());
+    const chip = toplevel.chip.sample(now_ms, toplevel.render_scale);
     const ring = @import("ui").widgets.progress_ring;
     const spinner = if (toplevel.cached_titlebar) |buffer|
         buffer.tabs_spinning and toplevel.frame_tree.node.enabled and anim.enabled() and !anim.reducedMotion()
     else
         false;
     const spinner_changed = spinner and toplevel.cached_titlebar.?.state.tabs.spinner_phase != ring.frame(now_ms);
-    if (border or glide or fade or spinner_changed) {
+    if (border or chip or spinner_changed) {
         toplevel.syncChrome(false, now_ms) catch |err| {
             log.err("tickHover: could not update window decoration: {}", .{err});
         };
     }
-    return rail_active or spinner or corners or !toplevel.hover_anim.settled(now_ms) or !toplevel.chip_pos.settled(now_ms) or !toplevel.chip_alpha.settled(now_ms);
+    return rail_active or spinner or corners or !toplevel.hover_anim.settled(now_ms) or !toplevel.chip.settled(now_ms);
 }
 
 pub fn nowMs() i64 {
