@@ -170,6 +170,7 @@ pub const Host = struct {
     session_clients: native_session.Clients = .{},
     settings_portal: SettingsPortal.Service = .{},
     app_float_jobs: AppFloatJobs = .{},
+    keep_awake: @import("native_keep_awake.zig") = .{},
     xserver: @import("native_xserver.zig") = .{},
     power: ?PowerLink = null,
     power_actions: ?NativePower = null,
@@ -490,6 +491,7 @@ pub const Host = struct {
             self.power_policy.start(self);
         }
         // Begin before activation publication or autostart can launch a client.
+        self.keep_awake.start(self) catch |err| std.log.warn("apps cannot keep the session awake: {t}", .{err});
         self.settings_portal.start(self.verifiedLogin(), self.loop, self.io, self.env, if (self.preferences) |*prefs| prefs.compositor.dark_mode else false, session_callbacks.chooserHost(self), session_callbacks.folderHost(self)) catch |err|
             std.log.warn("native Settings portal unavailable: {t}", .{err});
     }
@@ -726,6 +728,7 @@ pub const Host = struct {
         self.session_clients.deinit();
         self.settings_portal.deinit();
         self.app_float_jobs.finish(self);
+        self.keep_awake.deinit();
         if (@import("native_options").xwayland) self.xserver.deinit();
         if (self.power_actions) |*actions| actions.deinit();
         self.power_policy.deinit();

@@ -212,11 +212,21 @@ fn systemIcon(cfg: theme.Config, io: std.Io, builtin: Builtin, trash_full: bool,
     return icons.get(cfg, io, appearance.name, size) orelse builtinIcon(appearance.glyph, size);
 }
 
+const proxy_retry_ms = 2000;
+
 pub const Worker = struct {
     io: std.Io,
     environ: std.process.Environ,
     child_env: std.process.Environ.Map,
     pending_child_env: ?std.process.Environ.Map = null,
+    /// Only with `initNative`: the host's environment without the system
+    /// proxy, which `child_env` has as well. The classic host adds it itself.
+    session_env: ?std.process.Environ.Map = null,
+    proxy: @import("../network/proxy.zig").Config = .{},
+    /// The saved proxy is to be read before the next program starts.
+    proxy_stale: std.atomic.Value(bool) = .init(false),
+    /// Only on the worker: when reading it failed. The last good one stays.
+    proxy_failed_at: ?i64 = null,
     /// Copies, moves, duplicates and trash, done by the Files I/O service on
     /// a thread of their own (`transfers.zig`).
     transfers: @import("transfers.zig").Transfers = undefined,
@@ -302,6 +312,10 @@ pub const Worker = struct {
             };
         }
         errdefer if (self.trash_monitor) |monitor| monitor.stop();
+        if (native_host) {
+            self.session_env = try child_env.clone(a);
+            self.proxy_stale.store(true, .release);
+        }
         self.thread = try std.Thread.spawn(.{}, run, .{self});
         return self;
     }
@@ -349,6 +363,7 @@ pub const Worker = struct {
             a.free(self.theme_cfg.override_root);
         }
         self.child_env.deinit();
+        if (self.session_env) |*env| env.deinit();
         for (self.theme_cfg.base_dirs) |base_dir| a.free(base_dir);
         a.free(self.theme_cfg.base_dirs);
         a.free(self.dir);
@@ -448,7 +463,42 @@ pub const Worker = struct {
     pub fn cloneChildEnv(self: *Worker) !std.process.Environ.Map {
         _ = c.pthread_mutex_lock(&self.mutex);
         defer _ = c.pthread_mutex_unlock(&self.mutex);
-        return (if (self.pending_child_env) |*next| next else &self.child_env).clone(a);
+        if (self.pending_child_env) |*next| return next.clone(a);
+        return (if (self.session_env) |*env| env else &self.child_env).clone(a);
+    }
+
+    /// The saved proxy changed; programs started from now on get the new one.
+    pub fn refreshProxy(self: *Worker) void {
+        self.proxy_stale.store(true, .release);
+        signal(self.wake_worker);
+    }
+
+    /// Reads the saved proxy, on this thread: the helper can take a while.
+    /// After a failure the next launch tries again, but not every one: with a
+    /// service that hangs each would wait for it.
+    fn updateProxy(self: *Worker, launching: bool) void {
+        const retry = if (self.proxy_failed_at) |at| launching and platform.clock.monotonicMs() - at >= proxy_retry_ms else false;
+        if (!self.proxy_stale.swap(false, .acq_rel) and !retry) return;
+        self.proxy_failed_at = null;
+        const saved = @import("../settings_bridge.zig").load(self.io) catch |err| {
+            std.log.warn("system proxy not read, keeping the last one: {t}", .{err});
+            self.proxy_failed_at = platform.clock.monotonicMs();
+            return;
+        };
+        self.proxy = saved orelse .{};
+        self.applyProxy() catch |err| std.log.warn("system proxy for new apps: {t}", .{err});
+    }
+
+    /// Always from the host's environment, so a proxy turned off leaves
+    /// nothing behind and what the session inherited is back.
+    fn applyProxy(self: *Worker) !void {
+        var next = if (self.session_env) |*env| try env.clone(a) else return;
+        errdefer next.deinit();
+        try @import("../network/proxy.zig").environment(&next, &self.proxy);
+        _ = c.pthread_mutex_lock(&self.mutex);
+        defer _ = c.pthread_mutex_unlock(&self.mutex);
+        self.child_env.deinit();
+        self.child_env = next;
     }
 
     pub fn takeVolumeCapacityResult(self: *Worker) ?VolumeCapacityResult {
@@ -947,14 +997,19 @@ pub const Worker = struct {
                 watch = watcher.add(self.dir, .listing) orelse platform.watch.none;
             }
             _ = c.pthread_mutex_lock(&self.mutex);
+            const replaced = self.pending_child_env != null;
             if (self.pending_child_env) |env| {
-                self.child_env.deinit();
-                self.child_env = env;
+                const current = if (self.session_env) |*session| session else &self.child_env;
+                current.deinit();
+                current.* = env;
                 self.pending_child_env = null;
             }
             const commands = self.commands;
             self.commands = .empty;
             _ = c.pthread_mutex_unlock(&self.mutex);
+            if (replaced) self.applyProxy() catch |err| std.log.warn("launch environment: {t}", .{err});
+            // Nothing starts with a proxy that is known to be out of date.
+            if (commands.items.len != 0) self.updateProxy(true);
             var cmds = commands;
             for (cmds.items) |cmd| {
                 self.executeCommand(cmd) catch |err| {
@@ -997,6 +1052,7 @@ pub const Worker = struct {
                     if (old) |previous| previous.destroy();
                 } else |err| std.log.warn("desktop scan: {}", .{err});
             }
+            self.updateProxy(false);
             var fds = [_]c.struct_pollfd{
                 .{ .fd = self.wake_worker, .events = c.POLLIN, .revents = 0 },
                 .{ .fd = watcher.fd, .events = c.POLLIN, .revents = 0 },

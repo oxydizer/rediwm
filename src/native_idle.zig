@@ -103,7 +103,7 @@ pub export fn idle_activity(seat: *Seat) void {
 pub export fn idle_sync(seat: *Seat) void {
     if (seat.server.*.publish == null) return;
     var inhibitors = wl.Iterator(Inhibitor, "link").init(&seat.inhibitors);
-    const inhibited = while (inhibitors.next()) |inhibitor| {
+    const inhibited = seat.held_awake or while (inhibitors.next()) |inhibitor| {
         if (inhibitor.effective()) break true;
     } else false;
     if (seat.inhibited == inhibited) return;
@@ -113,6 +113,16 @@ pub export fn idle_sync(seat: *Seat) void {
     while (watches.next()) |watch| {
         if (!watch.input_only) watch.reset(now, inhibited);
     }
+}
+
+export fn desktop_keep_awake(server: *c.struct_server, awake: bool) void {
+    const seat: *Seat = server.seat orelse return;
+    seat.held_awake = awake;
+    idle_sync(seat);
+}
+
+export fn desktop_note_activity(server: *c.struct_server) void {
+    if (@as(?*Seat, server.seat)) |seat| idle_activity(seat);
 }
 
 const notification: c.struct_ext_idle_notification_v1_interface = .{ .destroy = wl.destroy_request };

@@ -3,6 +3,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import shutil
 import socket
 import struct
 import subprocess
@@ -24,6 +25,7 @@ LEFT = 0x110
 KEY_ESCAPE, KEY_DOWN, KEY_UP, KEY_ENTER, KEY_BACKSPACE = 1, 108, 103, 28, 14
 KEY_1, KEY_2, KEY_SUPER, KEY_ALT, KEY_TAB = 2, 3, 125, 56, 15
 LIMIT = "charge_control_end_threshold"
+INHERITED_PROXY = "http://inherited.test:1"
 TITLEBAR = 32  # app_kit's, above the content that the widget tree describes
 # Continues the harness's [input] section.
 CONFIG = """pointer_speed = 0.25
@@ -60,12 +62,50 @@ def completed(ipc, request_id, condition):
     assert reply["id"] == request_id and reply["Ok"]["WaitFor"]["condition"] == condition, reply
 
 
+# In place of rediwm-gsettings, which would need GTK's schemas. Storing takes
+# its time, so whoever reads before it is done gets the old setting.
+HELPER = """#!%s
+import os, sys, time
+store = %r
+if os.path.exists(store + ".broken"):
+    sys.exit(1)
+if sys.argv[1] == "read-proxy":
+    print(open(store).read() if os.path.exists(store) else "{}")
+elif sys.argv[1] == "write-proxy":
+    text = sys.stdin.read()
+    time.sleep(.5)
+    with open(store + ".new", "w") as file:
+        file.write(text)
+    os.rename(store + ".new", store)
+"""
+
+
+def stage(root, binary):
+    """The programs beside a helper of ours. They find each other by the
+    folder they really are in, so a link to these two would not do."""
+    folder = root / "prefix/bin"
+    folder.mkdir(parents=True)
+    for other in binary.parent.parent.iterdir():
+        if other.name != "bin":
+            (folder.parent / other.name).symlink_to(other)
+    for program in binary.parent.iterdir():
+        if program.name in (binary.name, "rediwm-settings"):
+            shutil.copy2(program, folder)
+        elif program.name != "rediwm-gsettings":
+            (folder / program.name).symlink_to(program)
+    helper = folder / "rediwm-gsettings"
+    helper.write_text(HELPER % (sys.executable, str(root / "proxy.json")))
+    helper.chmod(0o755)
+    return folder / binary.name
+
+
 def prepare(directory, env):
     # Settings' own socket has a longer name. In a deep build directory it
     # would not fit into a socket address (108 bytes).
     runtime = directory.parent / "r"
     runtime.mkdir(mode=0o700, exist_ok=True)
     env["XDG_RUNTIME_DIR"] = str(runtime)
+    env["HTTP_PROXY"] = INHERITED_PROXY
     config = Path(env["REDIWM_CONFIG"])
     text = config.read_text()
     assert text.startswith("[compositor]\n") and "\n[input]\n" in text, text
@@ -1099,6 +1139,87 @@ def check_charge_limit(clint, ui, root):
     wait(lambda: firmware() == 60, "saved")
 
 
+def check_proxy(clint, ui, root):
+    """Apps started from now on use the proxy that Settings stored."""
+    made = root / "environment"
+    script = ("import json, os, sys; open(sys.argv[1] + '.new', 'w').write(json.dumps(dict(os.environ))); "
+              "os.rename(sys.argv[1] + '.new', sys.argv[1])")
+
+    def started():
+        made.unlink(missing_ok=True)
+        clint.ipc.request(raw_cmd={"version": 1, "id": 5, "command": "spawn",
+                                   "params": {"argv": [sys.executable, "-c", script, str(made)]}})
+        wait(made.exists, "a new app")
+        env = json.loads(made.read_text())
+        return {name: value for name, value in env.items() if name.lower().endswith("_proxy")}
+
+    inherited = {"HTTP_PROXY": INHERITED_PROXY}
+    assert started() == inherited
+    ui.page("network")
+    ui.choose("proxy_mode", "Manual")
+    ui.click("proxy_http_host")
+    for code in (30, 52, 48):  # a.b
+        ui.key(code)
+    ui.click("proxy_http_port")
+    for code in (4, 2, 3, 9):  # 3128
+        ui.key(code)
+    ui.click("proxy_apply")
+    manual = {"http_proxy": "http://a.b:3128", "HTTP_PROXY": "http://a.b:3128"}
+    wait(lambda: started() == manual, "the proxy in new apps")
+    # A save makes a new environment, which has it too.
+    rate = clint.state()["key_repeat_rate"]
+    clint.edit(f"key_repeat_rate = {rate}", f"key_repeat_rate = {rate + 1}")
+    wait(lambda: clint.state()["key_repeat_rate"] == rate + 1, "file applied")
+    assert started() == manual
+    clint.edit(f"key_repeat_rate = {rate + 1}", f"key_repeat_rate = {rate}")
+    wait(lambda: clint.state()["key_repeat_rate"] == rate, "file applied")
+    # A helper that fails says nothing about the proxy: the last one stays.
+    broken = root / "proxy.json.broken"
+    broken.touch()
+    assert clint.ask({"proxy_changed": {}}) is None
+    assert started() == manual
+    ui.choose("proxy_mode", "Off")
+    ui.click("proxy_apply")
+    says = lambda text: any((widget.get("label") or "").startswith(text) for widget in ui.tree()["widgets"])
+    wait(lambda: says("Could not save the proxy"), "Settings says that it is not saved")
+    assert not says("Applied") and started() == manual
+    broken.unlink()
+    ui.click("proxy_apply")
+    wait(lambda: says("Applied"), "saved")
+    wait(lambda: started() == inherited, "no proxy but the one of the session")
+
+
+def check_closing(clint, ui, root, again):
+    """Closing right after two changes: both are stored in order, Clint hears of
+    the last one, and the next window opens after that and shows it."""
+    ui.page("network")
+    ui.choose("proxy_mode", "Manual")
+    wait(lambda: ui.settled() and ui.find("proxy_http_host"), "manual proxy")
+    ui.click("proxy_apply")
+    ui.click("proxy_http_host")
+    ui.key(107)  # End
+    ui.key(46)  # a.bc
+    ui.click("proxy_apply")
+    old = ui.process
+    ui.inject("k", KEY_ALT, 1)
+    ui.key(62)  # Alt+F4 closes the window
+    ui.inject("k", KEY_ALT, 0)
+    time.sleep(.3)
+    assert old.poll() is None, "it did not stay to store them"
+    ui = again()
+    assert old.poll() is not None, "two Settings at once"
+    made = root / "environment"
+    script = "import os, sys; open(sys.argv[1] + '.new', 'w').write(os.environ.get('http_proxy', '')); os.rename(sys.argv[1] + '.new', sys.argv[1])"
+    made.unlink(missing_ok=True)
+    clint.ipc.request(raw_cmd={"version": 1, "id": 5, "command": "spawn", "params": {"argv": [sys.executable, "-c", script, str(made)]}})
+    wait(made.exists, "a new app")
+    assert made.read_text() == "http://a.bc:3128", made.read_text()
+    ui.page("network")
+    wait(lambda: ui.settled() and ui.find("proxy_mode"), "proxy page")
+    assert ui.chosen("proxy_mode") == "Manual"
+    return ui
+
+
 def check_preview(clint):
     before = clint.config.read_text()
     with IPCClient(clint.path) as other:
@@ -1297,7 +1418,8 @@ def check(root, env, binary, server, control, storage, source, commands, launch,
             pending(abandoned, "gone", {"window_mapped": {"app_id": "rediwm-settings"}})
         pending(clint.ipc, "map", {"window_mapped": {"app_id": "rediwm-settings"}})
         pending(clint.ipc, 42, {"window_mapped": {}})
-    ui = Settings(path, source, launch, [binary.parent / "rediwm-settings", "--page", "displays"], env)
+    command = [binary.parent / "rediwm-settings", "--page", "displays"]
+    ui = Settings(path, source, launch, command, env)
     # The standalone app shares the real Network page with Classic, even
     # when no NetworkManager service is present in this fixture.
     ui.page("network")
@@ -1362,6 +1484,7 @@ def check(root, env, binary, server, control, storage, source, commands, launch,
     check_live_look(clint, ui, displays, storage)
     check_spawn(clint, root)
     check_charge_limit(clint, ui, root)
+    check_proxy(clint, ui, root)
     check_preview(clint)
     check_explicit_reload(clint, Path(env["XDG_RUNTIME_DIR"]))
     check_preview_theme(clint, displays, storage)
@@ -1373,6 +1496,8 @@ def check(root, env, binary, server, control, storage, source, commands, launch,
     check_new_windows(clint, ui, launch, env, root)
     check_nonsense(clint, server)
     check_lock(clint, launch, env, locker)
+    ui = check_closing(clint, ui, root, lambda: Settings(path, source, launch, command, env))
+    window = wait(lambda: next((w for w in clint.ipc.get_windows() if w["app_id"] == "rediwm-settings" and w["pid"] == ui.process.pid), None), "reopened Settings identity")
     check_idle(server, displays)
     assert ui.settled(), "Settings is still there"
     if WINDOW_WAITS:

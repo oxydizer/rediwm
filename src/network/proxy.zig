@@ -58,6 +58,36 @@ pub fn ignoreEntries(list: []const u8) std.mem.TokenIterator(u8, .any) {
     return std.mem.tokenizeAny(u8, list, ", ");
 }
 
+/// Whether `saved` is what storing `config` leaves. A script address stays
+/// when another mode is chosen, and the ignore list is stored entry by entry.
+pub fn same(config: *const Config, saved: *const Config) bool {
+    if (config.mode != saved.mode) return false;
+    if (config.pac.len != 0 and !std.mem.eql(u8, config.pac.slice(), saved.pac.slice())) return false;
+    inline for (.{ "http", "https", "socks" }) |name| {
+        const one = @field(config, name);
+        const two = @field(saved, name);
+        if (one.port != two.port or !std.mem.eql(u8, one.host.slice(), two.host.slice())) return false;
+    }
+    var wanted = ignoreEntries(config.ignore.slice());
+    var found = ignoreEntries(saved.ignore.slice());
+    while (wanted.next()) |entry| if (!std.mem.eql(u8, entry, found.next() orelse return false)) return false;
+    return found.next() == null;
+}
+
+test "a saved proxy is compared by what counts" {
+    var config: Config = .{ .mode = .manual, .http = .{ .host = Text(128).init("proxy.example"), .port = 3128 } };
+    config.ignore.set("localhost, ::1");
+    var saved = config;
+    saved.ignore.set("localhost ::1");
+    saved.pac.set("http://wpad.example/old");
+    try std.testing.expect(same(&config, &saved));
+    saved.http.port = 3129;
+    try std.testing.expect(!same(&config, &saved));
+    saved.http.port = 3128;
+    saved.ignore.set("localhost");
+    try std.testing.expect(!same(&config, &saved));
+}
+
 fn endpointUrl(buffer: []u8, scheme: []const u8, endpoint: Endpoint) ![]const u8 {
     const v6 = std.mem.indexOfScalar(u8, endpoint.host.slice(), ':') != null;
     return std.fmt.bufPrint(buffer, "{s}://{s}{s}{s}:{d}", .{ scheme, if (v6) "[" else "", endpoint.host.slice(), if (v6) "]" else "", endpoint.port });

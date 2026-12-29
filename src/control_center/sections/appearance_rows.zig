@@ -549,9 +549,12 @@ pub fn buildChromeRow(out: *Section, tokens: theme.Theme) void {
             .width = .{ .fixed = segmented_width },
         },
     };
+    const visibility_detail = i18n.tr("When window controls are on the left or right");
     out.titlebar_visibility_label = .{
         labelWidget(i18n.tr("Titlebar visibility")),
-        panel.description(i18n.tr("When window controls are on the left or right")),
+        // Keep the English line break consistent across frame widths without
+        // changing the translation key or dictating other languages’ breaks.
+        panel.description(if (std.mem.eql(u8, visibility_detail, "When window controls are on the left or right")) "When window controls\nare on the left or right" else visibility_detail),
     };
     out.titlebar_visibility_children = .{
         .{ .kind = .container, .direction = .column, .gap = 2, .children = &out.titlebar_visibility_label },
@@ -596,14 +599,10 @@ pub fn buildChromeRow(out: *Section, tokens: theme.Theme) void {
         labelWidget(i18n.tr("Other applications")),
         .{
             .name = "other_app_chrome",
-            // Border fixes the value; a select can show that, disabled.
-            .kind = if (out.cc.server.config.compositor.window_controls == .border) .{ .select = .{
+            .kind = .{ .segmented = .{
                 .labels = panel.translatedLabels(&.{ i18n.msg("Automatic"), i18n.msg("Always"), i18n.msg("Never") }),
                 .selected = @backingInt(out.cc.server.config.compositor.otherAppChrome()),
-                .disabled = true,
-            } } else .{ .segmented = .{
-                .labels = panel.translatedLabels(&.{ i18n.msg("Automatic"), i18n.msg("Always"), i18n.msg("Never") }),
-                .selected = @backingInt(out.cc.server.config.compositor.other_app_chrome),
+                .disabled_options = if (out.cc.server.config.compositor.window_controls == .border) &.{ 0, 2 } else &.{},
                 .owner = out,
                 .on_change = &appearance_chrome.ChromeSetting("other_app_chrome").changed,
             } },
