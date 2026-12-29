@@ -94,6 +94,8 @@ fn anchorFacts(window: *Window, top: *Window) stacking.AnchorFacts {
 /// The window and the dialogs that were pinned only through it go right under
 /// the active window; `reconcile` has the last word.
 fn demote(surface: *Surface) void {
+    // The headless scene has no seat.
+    if (comptime !@hasDecl(c, "seat_init")) return;
     const server: *Server = surface.server;
     // The selection: a shell menu takes the keyboard from the active window.
     const seat: *c.struct_seat = server.seat orelse return;
