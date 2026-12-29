@@ -87,8 +87,13 @@ fn collect(raw: [*c]c.struct_rediwm_buffer, x: c_int, y: c_int, data: ?*anyopaqu
         opacity *= @import("ui").widgets.title_tabs_paint.joining_opacity;
     };
     c.rediwm_item_set_buffer(item, buffer, opacity);
-    const frame: ?*Surface = if (locked or view.preview_layer) null else if (view.surface) |s| s.*.root else if (band.frameLeaf(view)) windowOf(server, buffer) else null;
+    const shadow = !locked and view.passive and band.shadowLeaf(view);
+    const frame: ?*Surface = if (locked or view.preview_layer) null else if (view.surface) |s| s.*.root else if (shadow or band.frameLeaf(view)) windowOf(server, buffer) else null;
     @import("native_inactive.zig").apply(view, frame);
+    if (shadow) {
+        item.content.dim_brightness = 0;
+        item.content.dim_saturation = 0;
+    }
     item.edges = c.rediwm_xform_rect(.{ .scale = item.scale }, x, y, item.width, item.height);
     view.box = c.rediwm_edges_snap(item.edges);
     c.wl_list_insert(server.stack.prev, &view.link);
