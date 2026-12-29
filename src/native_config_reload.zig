@@ -308,7 +308,8 @@ pub fn apply(self: *Host, loaded: loader.Config, look: ?theme_settings.ThemeUpda
     if (region_changed or old_cursor.size != new_cursor.size or !textEql(old_cursor.name, new_cursor.name))
         updateChildEnv(self) catch |err| log.warn("launch environment: {t}", .{err});
     // Each repaint works out the rims and decoration modes again.
-    if (old.window_rules.len != 0 or now.window_rules.len != 0 or old.compositor.windowGap() != now.compositor.windowGap() or old.compositor.window_controls != now.compositor.window_controls or
+    if (old.compositor.inactive_dim != now.compositor.inactive_dim or old.compositor.inactive_dim_amount != now.compositor.inactive_dim_amount or
+        old.compositor.inactive_opacity != now.compositor.inactive_opacity or old.window_rules.len != 0 or now.window_rules.len != 0 or old.compositor.windowGap() != now.compositor.windowGap() or old.compositor.window_controls != now.compositor.window_controls or
         old.compositor.otherAppChrome() != now.compositor.otherAppChrome()) native.desktop_repaint(self.server);
     native.desktop_window_rules_refresh(self.server);
     if (self.ipc) |ipc| {

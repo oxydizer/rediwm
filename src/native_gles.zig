@@ -235,7 +235,7 @@ pub const Graphics = struct {
     };
 
     // Draw one view into the current target.
-    fn paint(self: *Graphics, draw: *const Draw, normal_scene: bool) bool {
+    pub fn paint(self: *Graphics, draw: *const Draw, normal_scene: bool) bool {
         const view: *const c.struct_scene_view = draw.view;
         var color: [4]f32 = undefined;
         const convert = c.color_uniforms(view, &color, self.hdr_white);
@@ -313,6 +313,7 @@ pub const Graphics = struct {
             }
         }
         c.uniform_1f(program, program.loc.alpha, view.item.content.opacity);
+        c.uniform_2f(program, program.loc.dim, view.item.content.dim_brightness, view.item.content.dim_saturation);
         c.uniform_1f(program, program.loc.@"opaque", if (c.pixman_image_get_format(image) == c.PIXMAN_x8r8g8b8) 1 else 0);
         self.recordRead(image);
         c.glDrawArrays(c.GL_TRIANGLE_STRIP, 0, 4);
@@ -383,6 +384,7 @@ pub const Graphics = struct {
         c.uniform_2f(program, program.loc.size, dst[2], dst[3]);
         c.uniform_4fv(program, program.loc.radii, 1, &radii);
         c.uniform_1f(program, program.loc.alpha, draw.view.*.item.content.opacity);
+        c.uniform_2f(program, program.loc.dim, draw.view.*.item.content.dim_brightness, draw.view.*.item.content.dim_saturation);
         c.uniform_1f(program, program.loc.saturation, draw.backdrop.saturation);
         c.uniform_4fv(program, program.loc.bmap, 1, &map);
         c.uniform_1f(program, program.loc.mode, 3);
@@ -760,6 +762,7 @@ fn captureQuad(self: *Graphics, name: c.GLuint, box: Box, solid: bool) void {
     c.uniform_4fv(program, program.loc.coords, 2, &uv);
     c.uniform_4fv(program, program.loc.dst, 1, &dst);
     c.uniform_1f(program, program.loc.alpha, 1);
+    c.uniform_2f(program, program.loc.dim, 0, 0);
     c.uniform_1f(program, program.loc.use_shape, 0);
     c.uniform_1f(program, program.loc.@"opaque", if (solid) 1 else 0);
     c.glDrawArrays(c.GL_TRIANGLE_STRIP, 0, 4);

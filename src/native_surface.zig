@@ -238,6 +238,7 @@ export fn resource_gone(resource: Resource) void {
     c.rediwm_node_destroy(&surface.tree.*.node);
     c.pixman_region32_fini(&surface.input);
     c.pixman_region32_fini(&surface.pending_input);
+    @import("native_inactive.zig").retire(surface);
     alloc.destroy(surface);
 }
 

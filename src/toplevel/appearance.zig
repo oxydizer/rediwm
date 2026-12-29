@@ -1,5 +1,6 @@
 //! Toplevel appearance: opacity, dimming, hover, glow and the title chip.
 
+const appearance = @import("../window_appearance.zig");
 const std = @import("std");
 const Toplevel = @import("../Toplevel.zig");
 const glass = @import("../glass.zig");
@@ -34,8 +35,7 @@ pub fn detachInput(toplevel: *Toplevel) void {
 /// Blend the temporary taskbar preview over the configured window opacity.
 pub fn effectiveOpacity(toplevel: *Toplevel, now_ms: i64) f32 {
     const focused = @import("../config_runtime/actions.zig").focusedToplevel(toplevel.server);
-    const inactive = std.math.clamp(toplevel.server.config.compositor.inactive_opacity, 0, 1);
-    const normal = (toplevel.live_rules.opacity orelse 1) * (if (toplevel == focused) @as(f32, 1) else inactive);
+    const normal = appearance.opacity(toplevel.live_rules.opacity, toplevel.server.config.compositor.inactive_opacity, toplevel == focused);
     const mix = toplevel.peek_mix.value(now_ms);
     const overview = &toplevel.server.world.overview;
     const spread = if (overview.contains(toplevel.id)) @as(f32, @floatCast(overview.amount(now_ms))) else 0;
@@ -48,7 +48,7 @@ pub fn effectiveOpacity(toplevel: *Toplevel, now_ms: i64) f32 {
 /// the window is fullscreen (a video on another output stays as it is) or leaving.
 pub fn dimTarget(toplevel: *Toplevel) f32 {
     const config = &toplevel.server.config.compositor;
-    if (!config.inactive_dim or config.inactive_dim_amount <= 0 or toplevel.closing or toplevel.isFullscreen()) return 0;
+    if (!appearance.eligible(config.inactive_dim, config.inactive_dim_amount, toplevel.closing, toplevel.isFullscreen())) return 0;
     return if (toplevel == @import("../config_runtime/actions.zig").focusedToplevel(toplevel.server)) 0 else 1;
 }
 
@@ -61,9 +61,7 @@ pub fn applyDim(toplevel: *Toplevel, now_ms: i64) void {
     if (toplevel.dim_anim.to != target) toplevel.dim_anim.retargetTo(now_ms, target, anim.curveFor(.window_dim));
     const overview = &toplevel.server.world.overview;
     const spread = if (overview.contains(toplevel.id)) @as(f32, @floatCast(overview.amount(now_ms))) else 0;
-    const level = toplevel.dim_anim.value(now_ms) * (1 - toplevel.peek_mix.value(now_ms)) * (1 - spread);
-    // Whole levels of an 8-bit channel: a finer step shows nothing and would only repaint.
-    const amount = std.math.clamp(@round(level * toplevel.server.config.compositor.inactive_dim_amount * 255) / 255, 0, 1);
+    const amount = appearance.dim(toplevel.dim_anim.value(now_ms), toplevel.peek_mix.value(now_ms), spread, toplevel.server.config.compositor.inactive_dim_amount);
     if (amount == toplevel.dim_shown) return;
     if (!projection.setTreeDim(&toplevel.frame_tree.node, amount, amount)) {
         log.warn("could not dim window {d} by {d}", .{ toplevel.id, amount });

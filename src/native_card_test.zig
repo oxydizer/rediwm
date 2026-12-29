@@ -7,6 +7,7 @@ const Card = @import("native_preview.zig").RetainedCard;
 const assert = std.debug.assert;
 comptime {
     _ = @import("native_conversion.zig");
+    _ = @import("native_output_geometry.zig");
 }
 
 fn image(s: *c.struct_surface, color: u32) void {
@@ -60,6 +61,46 @@ export fn replay() void {
     c.wl_list_insert(server.surfaces.prev, &root.link);
     root.tree = c.rediwm_tree_create(&server.scene.*.tree);
     image(&root, 0xffff0000);
+    // 32 logical pixels at 1.5x. The shared shaped program must
+    // grade this draw without leaking its uniforms into previews.
+    const v = &root.visual;
+    v.item.width = 32;
+    v.item.height = 32;
+    v.item.content.src_box = .{ .width = 32, .height = 32 };
+    const appearance = @import("native_inactive.zig");
+    root.appearance_id = root.map_id;
+    root.frame_opacity = 0.5;
+    root.frame_dim = 0.2;
+    v.item.content.opacity = 1;
+    appearance.apply(v, &root);
+    assert(v.item.content.opacity == 0.5);
+    const draw: c.struct_scene_draw = .{ .view = v, .source = .{ .width = 32, .height = 32 }, .target = .{ .width = 48, .height = 48 } };
+    c.glScissor(0, 0, 96, 96);
+    c.glClearColor(0, 0, 0, 0);
+    c.glClear(c.GL_COLOR_BUFFER_BIT);
+    assert(g.paint(&draw, true));
+    var rgba: [4]u8 = undefined;
+    c.glReadPixels(30, 30, 1, 1, c.GL_RGBA, c.GL_UNSIGNED_BYTE, &rgba);
+    std.debug.print("inactive GLES {any}\n", .{rgba});
+    assert(std.mem.eql(u8, &rgba, &.{ 86, 4, 4, 128 }));
+    const dst = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 48, 48, null, 0);
+    defer _ = c.pixman_image_unref(dst);
+    const mask = c.pixman_image_create_solid_fill(&.{ .alpha = 32768 });
+    defer _ = c.pixman_image_unref(mask);
+    assert(@import("native_grade.zig").blit(v, v.buffer.*.image, mask, dst, .{ .width = 32, .height = 32 }, .{ .width = 48, .height = 48 }));
+    const argb = c.pixman_image_get_data(dst)[30 * 48 + 30];
+    std.debug.print("inactive Pixman {x}\n", .{argb});
+    assert(argb == 0x80560404);
+    var popup: c.struct_surface = .{ .parent = &root };
+    popup.visual.surface = &popup;
+    popup.visual.item.content.opacity = 1;
+    appearance.apply(&popup.visual, &root);
+    assert(popup.visual.item.content.opacity == 1 and popup.visual.item.content.dim_brightness == 0);
+    v.preview_layer = true;
+    v.item.content.opacity = 1;
+    appearance.apply(v, &root);
+    assert(v.item.content.opacity == 1 and v.item.content.dim_brightness == 0);
+    v.preview_layer = false;
     var child: c.struct_surface = .{ .server = &server, .base = root.base, .subsurface = root.base, .parent = &root };
     c.wl_list_init(&child.children);
     c.wl_list_insert(root.children.prev, &child.pending_link);
@@ -164,5 +205,8 @@ export fn draw_intersects(_: *const c.struct_scene_draw, _: c.struct_rediwm_snap
     @trap();
 }
 export fn full_frame(_: *const c.struct_server) c.struct_rediwm_snap {
+    @trap();
+}
+export fn dma_hold_sampled(_: *c.struct_server, _: c_int, _: [*c]const ?*c.pixman_image_t, _: usize) bool {
     @trap();
 }

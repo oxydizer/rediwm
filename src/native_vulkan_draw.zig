@@ -188,6 +188,7 @@ const Frame = struct {
         var params: Shaped = .{
             .target = .{ @floatFromInt(self.box.width), @floatFromInt(self.box.height) },
             .alpha = view.item.content.opacity,
+            .dim = @import("native_inactive.zig").uniform(&view.item.content),
             .@"opaque" = if (c.pixman_image_get_format(pixels) == c.PIXMAN_x8r8g8b8) 1 else 0,
         };
         const convert = c.color_uniforms(view, &params.source_color, gpu.hdr_white);
@@ -349,6 +350,7 @@ const Frame = struct {
             .size = dst[2..4].*,
             .radii = @splat(frame_clip.radius(item.backdrop.radius, box)),
             .alpha = item.view.*.item.content.opacity,
+            .dim = @import("native_inactive.zig").uniform(&item.view.*.item.content),
             .saturation = item.backdrop.saturation,
             .bmap = .{ dst[0] - backdrop.number(region.x), dst[1] - backdrop.number(region.y), 1 / w, 1 / h },
             .mode = 3,

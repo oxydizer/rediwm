@@ -318,6 +318,7 @@ fn activeSlot(s: *const Surface) ?chrome.Slot {
 const attachment_type = c.struct_rediwm_attachment_type{ .name = "control band", .destroy = destroy };
 const Frame = struct {
     attachment: c.struct_rediwm_attachment = .{},
+    shadow: if (installed) @import("native_shadow.zig") else void = if (installed) .{} else {},
     sides: [8]View = @splat(.{}),
     strips: [2]View = @splat(.{}),
     title: titlebar.Titlebar = .{},
@@ -347,6 +348,7 @@ const Frame = struct {
         return f;
     }
     fn hide(f: *Frame) void {
+        if (installed) f.shadow.hide();
         f.pressed = null;
         f.pressed_tile = null;
         f.hovered = null;
@@ -510,6 +512,20 @@ fn frameOf(view: *const View) ?*const Frame {
     return @fieldParentPtr("attachment", @as(*c.struct_rediwm_attachment, item));
 }
 
+pub fn shadowLeaf(view: *const View) bool {
+    if (!installed) return false;
+    const f = frameOf(view) orelse return false;
+    for (&f.shadow.views) |*v| if (v == view) return true;
+    return false;
+}
+
+pub fn frameLeaf(view: *const View) bool {
+    if (!installed and !fixture) return false;
+    const f = frameOf(view) orelse return false;
+    for (&f.sides) |*side| if (side == view) return true;
+    return view == &f.title.view;
+}
+
 pub fn rimHit(view: *const View, x: f64, y: f64) bool {
     const f = frameOf(view) orelse return true;
     const st = f.cached orelse return true;
@@ -622,6 +638,7 @@ pub fn sync(s: *Surface) bool {
         f.title.hide();
     }
     f.clip = @import("native_frame_clip.zig").resolve(box, radius);
+    if (installed) f.shadow.sync(s.tree, box, radius, scale, ack.state == c.XDG_TOPLEVEL_STATE_MAXIMIZED or ack.state == c.XDG_TOPLEVEL_STATE_FULLSCREEN);
     f.map_id = s.map_id;
     f.box = box;
     f.scale = scale;

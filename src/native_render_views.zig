@@ -71,10 +71,9 @@ pub fn composite(view: *View, target: ?*Image, source: Box, destination: Box, sh
     }
     const preview = view.preview_source;
     const image = c.color_software(if (preview != null) &preview.*.visual else view) orelse return false;
-    const matrix = if (view.surface != null) &view.surface.*.source_matrix else null;
     var mask = view.mask;
     const generated = !frame_clip.filled(shape, destination);
-    const fade = !generated and mask == null and view.item.content.opacity < 1;
+    const fade = !generated and view.item.content.opacity < 1 and (mask == null or view.item.content.opacity != view.buffer.*.alpha_multiplier);
     if (generated) mask = frame_clip.newMask(shape, destination, view.item.content.opacity) orelse return false else if (fade) mask = solid(view.item.content.opacity) orelse return false;
     defer if (generated or fade) {
         _ = c.pixman_image_unref(mask);
@@ -87,9 +86,7 @@ pub fn composite(view: *View, target: ?*Image, source: Box, destination: Box, sh
         defer _ = c.pixman_image_set_transform(image, &preview.*.source_matrix);
         return c.output_blit(image, mask, target, &view.preview_matrix, source, destination);
     }
-    if (view.physical_raster)
-        return @import("native_shell_raster.zig").blit(image, mask, target, source, destination, view.item.width, view.item.height);
-    return c.output_blit(image, mask, target, matrix, source, destination);
+    return @import("native_grade.zig").blit(view, image, mask, target, source, destination);
 }
 
 fn solid(opacity: f32) ?*Image {
