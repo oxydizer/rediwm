@@ -339,10 +339,10 @@ def run(scale, external_theme=False):
                         assert ui.scroll_into_view("titlebar_visibility")["selected_index"] == 1
                         for index, mode in ((0, "always_visible"), (2, "hidden"), (1, "on_hover")):
                             slider("titlebar_visibility", (index + .5) / 3)
-                            saved = tomllib.loads((tmp / "rediwm-config.toml").read_text())
-                            assert saved["compositor"]["titlebar_visibility"] == mode
-                            current = next(w for w in ipc.get_windows() if w["id"] == settings["id"])
-                            assert (current["height"] > settings["height"]) == (mode == "always_visible"), (mode, current)
+                            wait_for(lambda: tomllib.loads((tmp / "rediwm-config.toml").read_text())["compositor"].get("titlebar_visibility") == mode,
+                                     f"Titlebar visibility {mode} did not persist")
+                            wait_for(lambda: (next(w for w in ipc.get_windows() if w["id"] == settings["id"])["height"] > settings["height"]) == (mode == "always_visible"),
+                                     f"Titlebar visibility {mode} did not update Settings geometry")
                 for fraction, placement in ((.83, "side"), (.5, "top"), (.17, "follow")):
                     slider("tab_position", fraction)
                     wait_for(lambda: tomllib.loads(theme_path.read_text())["theme"].get("tab_position", "follow") == placement,
