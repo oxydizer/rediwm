@@ -526,6 +526,7 @@ const Input = struct {
             else => {
                 if (self.kinetic != null and kind == c.LIBINPUT_EVENT_POINTER_SCROLL_FINGER)
                     return self.kineticScroll(event, axes, kinetic_sample);
+                if (kind == c.LIBINPUT_EVENT_POINTER_SCROLL_WHEEL and titleWheel(seat, device, event)) return;
                 return scroll(seat, event, kind, axes);
             },
         };
@@ -858,6 +859,16 @@ const Input = struct {
             if (c.libinput_device_has_capability(device, capability) != 0) return heard(host.*.context, added);
     }
 };
+
+fn titleWheel(seat: *Seat, device: ?*c.struct_libinput_device, event: ?*c.struct_libinput_event_pointer) bool {
+    if (comptime !@hasDecl(@import("root"), "Host")) return false;
+    const axis = c.LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL;
+    if (c.libinput_event_pointer_has_axis(event, axis) == 0) return false;
+    const steps = c.libinput_event_pointer_get_scroll_value_v120(event, axis);
+    // The wheel's physical direction, even where scrolling is inverted.
+    const inverted = c.libinput_device_config_scroll_get_natural_scroll_enabled(device) != 0;
+    return @import("native_title_wheel.zig").turn(seat, c.libinput_event_pointer_get_time(event), if (inverted) -steps else steps);
+}
 
 fn scroll(seat: *Seat, event: ?*c.struct_libinput_event_pointer, kind: EventType, axes: [2]bool) void {
     const time = c.libinput_event_pointer_get_time(event);
