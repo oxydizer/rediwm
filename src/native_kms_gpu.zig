@@ -391,6 +391,12 @@ const Gpu = struct {
         return focused != 0 and drawRoot(view) == focused and view.surface.*.root.*.fullscreen;
     }
 
+    fn opaqueCoverage(view: *const c.struct_scene_view) @import("native_opaque.zig").Coverage {
+        if (view.surface == null or view != &view.surface.*.visual) return .empty;
+        const surface = view.surface;
+        return @import("native_opaque.zig").coverage(surface.*.opaque_region, surface.*.client_width, surface.*.client_height);
+    }
+
     fn drawFingerprint(draw: *const c.struct_scene_draw, hash: *std.hash.Wyhash) void {
         const view: *const c.struct_scene_view = draw.view;
         const valid = view.buffer != null and view.buffer.*.image != null;
@@ -401,6 +407,7 @@ const Gpu = struct {
         // report budget. Deduplicate categorical admission facts instead.
         inline for (.{ drawRoot(view), view.item.kind, pixel, content.transform, view.mask != null, @import("native_frame_clip.zig").active(draw.frame_clip), @import("native_inactive.zig").directAllowed(content) }) |field| hash.update(std.mem.asBytes(&field));
         hash.update(reason);
+        hash.update(@tagName(opaqueCoverage(view)));
     }
 
     fn printDraw(self: *Gpu, draw: *const c.struct_scene_draw, ordinal: usize, count: usize, candidate_draw: bool) void {
@@ -416,12 +423,18 @@ const Gpu = struct {
         const is_fullscreen = root != 0 and view.surface.*.root.*.fullscreen;
         var conversion: [4]f32 = undefined;
         const converted = valid and c.color_uniforms(view, &conversion, 0);
-        // No DMA-BUF query/import here: report that only if admission reaches it.
-        std.debug.print("clint-scanout-draw head={d} report={d} count={d} index={d} candidate={d} root={d} kind={d} fullscreen={d} target={d},{d},{d},{d} logical={d}x{d} source={d},{d},{d},{d} crop={d},{d},{d},{d} buffer={d}x{d} pixel_format={x} coverage={s} mask={} clip={} opaque_undimmed={} transform={d} conversion={}\n", .{
+        // Only a live client visual contains its original DMA texture or SHM
+        // snapshot, never an unrelated shell image's destroy-data. This reads
+        // retained metadata only; no DMA import, KMS query, or eligibility change.
+        const layout = if (valid and candidate_draw and view.surface != null and view == &view.surface.*.visual) c.dma_scanout(view.buffer.*.image) else null;
+        const drm_format: u32 = if (layout) |dma| dma.format else 0;
+        const modifier: u64 = if (layout) |dma| dma.modifier else 0;
+        std.debug.print("clint-scanout-draw head={d} report={d} count={d} index={d} candidate={d} root={d} kind={d} fullscreen={d} target={d},{d},{d},{d} logical={d}x{d} source={d},{d},{d},{d} crop={d},{d},{d},{d} buffer={d}x{d} pixel_format={x} coverage={s} mask={} clip={} opaque_undimmed={} transform={d} conversion={} opaque_region={s} dma_format={x} dma_modifier={x}\n", .{
             self.head,         self.admission_draw_history.emitted, count,             ordinal,                                                  @intFromBool(candidate_draw),                          root,              view.item.kind, @intFromBool(is_fullscreen),
             draw.target.x,     draw.target.y,                       draw.target.width, draw.target.height,                                       view.item.width,                                       view.item.height,  draw.source.x,  draw.source.y,
             draw.source.width, draw.source.height,                  crop.x,            crop.y,                                                   crop.width,                                            crop.height,       width,          height,
-            pixel,             reason,                              view.mask != null, @import("native_frame_clip.zig").active(draw.frame_clip), @import("native_inactive.zig").directAllowed(content), content.transform, converted,
+            pixel,             reason,                              view.mask != null, @import("native_frame_clip.zig").active(draw.frame_clip), @import("native_inactive.zig").directAllowed(content), content.transform, converted,      @tagName(opaqueCoverage(view)),
+            drm_format,        modifier,
         });
     }
 
