@@ -378,6 +378,7 @@ pub fn Host(comptime App: type) type {
                         if (self.keyboard) |k| k.setListener(*Client, keyboardEvent, self);
                     }
                     if (!ev.capabilities.keyboard) {
+                        if (@hasDecl(App, "interruptAxisGesture")) self.app.interruptAxisGesture();
                         if (self.keyboard) |k| k.release();
                         self.keyboard = null;
                     }
@@ -495,6 +496,8 @@ pub fn Host(comptime App: type) type {
                 .button => |ev| {
                     if (!self.inside) return;
                     self.input_serial = ev.serial;
+                    // The optional observer also sees chrome-owned clicks.
+                    if (@hasDecl(App, "interruptAxisGesture")) self.app.interruptAxisGesture();
                     self.handlePointerButton(ev.button, ev.state == .pressed);
                     self.syncClipboard();
                     if (has_primary) self.syncPrimary();
@@ -502,6 +505,7 @@ pub fn Host(comptime App: type) type {
                 .axis => |ev| if (@hasDecl(App, "handleAxis")) {
                     if (!self.inside) return;
                     const value = ev.value.toDouble();
+                    if (@hasDecl(App, "handleAxisTime")) self.app.handleAxisTime(ev.time);
                     if (has_header_tabs and header_tabs.scroll(self, self.pointer_x, self.pointer_y, if (ev.axis == .vertical_scroll) value else 0)) return;
                     if (ev.axis == .vertical_scroll) self.app.handleAxis(0, value) else self.app.handleAxis(value, 0);
                 },
@@ -509,7 +513,13 @@ pub fn Host(comptime App: type) type {
                     if (self.inside) self.app.handleAxisSource(ev.axis_source);
                 },
                 .axis_stop => |ev| if (@hasDecl(App, "handleAxisStop")) {
-                    if (self.inside) self.app.handleAxisStop(ev.axis == .horizontal_scroll);
+                    if (self.inside) {
+                        if (@hasDecl(App, "handleAxisTime")) self.app.handleAxisTime(ev.time);
+                        self.app.handleAxisStop(ev.axis == .horizontal_scroll);
+                    }
+                },
+                .frame => if (@hasDecl(App, "handleAxisFrame")) {
+                    if (self.inside) self.app.handleAxisFrame();
                 },
                 else => {},
             }

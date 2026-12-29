@@ -14,6 +14,10 @@ const ControlCenter = @import("ControlCenter.zig");
 const instance = @import("instance.zig");
 const Widget = ui.layout.Widget;
 const ModifierMask = @import("config").keybinds.ModifierMask;
+const kinetic = @import("touchpad_gesture.zig");
+const physics = @import("../native_touchpad_physics.zig");
+const clock = @import("platform").clock;
+const log_kinetic = std.log.scoped(.settings_touchpad);
 
 pub const App = struct {
     w: i32,
@@ -39,17 +43,25 @@ pub const App = struct {
     /// Maximized, tiled or fullscreen: the size is not ours to choose.
     placed: bool = false,
     axis_source: ?@import("wayland").client.wl.Pointer.AxisSource = null,
+    momentum_path: ?[]const u8 = null,
+    momentum_tried: bool = false,
+    momentum_api: ?physics.Api = null,
+    momentum: kinetic.Gesture = .{},
+    momentum_event_time: ?u32 = null,
+    momentum_time_conflict: bool = false,
 
     pub fn getTitle(self: *App) [*:0]const u8 {
         return if (self.cc.is_welcome) i18n.trZ("Welcome to RediWM") else i18n.trZ("RediWM Settings");
     }
 
     pub fn requestClose(self: *App) void {
+        self.interruptAxisGesture();
         self.cc.close();
     }
 
     pub fn setSuspended(self: *App, suspended: bool) void {
         if (self.suspended == suspended) return;
+        self.interruptAxisGesture();
         self.suspended = suspended;
         self.cc.window.suspended = suspended;
         self.dirty = true;
@@ -57,6 +69,7 @@ pub const App = struct {
     }
 
     pub fn themeChanged(self: *App) void {
+        self.interruptAxisGesture();
         self.cc.requestRepaint();
         self.cc.refresh();
     }
@@ -66,6 +79,7 @@ pub const App = struct {
     }
 
     pub fn resize(self: *App, width: i32, height: i32) void {
+        self.interruptAxisGesture();
         const least = self.minimumSize();
         self.w = @max(width, least[0]);
         self.h = @max(height, least[1]);
@@ -73,6 +87,7 @@ pub const App = struct {
     }
 
     pub fn cancelDrag(self: *App) void {
+        self.interruptAxisGesture();
         // Focus left with a button down: commit what the drag chose so far.
         if (self.cc.pointer_down) panel.pointerButtonUp(self.cc, self.px, self.py);
         self.px = -1;
@@ -81,12 +96,14 @@ pub const App = struct {
     }
 
     pub fn handleMotion(self: *App, x: f64, y: f64) void {
+        self.interruptAxisGesture();
         self.px = x;
         self.py = y;
         panel.pointerMotion(self.cc, x, y);
     }
 
     pub fn handleButton(self: *App, button: u32, pressed: bool) void {
+        self.interruptAxisGesture();
         const left = 0x110;
         if (button != left) return;
         if (pressed) panel.pointerButtonDown(self.cc, self.px, self.py, self.shift) else panel.pointerButtonUp(self.cc, self.px, self.py);
@@ -94,11 +111,133 @@ pub const App = struct {
 
     pub fn handleAxisSource(self: *App, source: @import("wayland").client.wl.Pointer.AxisSource) void {
         self.axis_source = source;
+        if (self.momentum_api) |*api| self.momentum.axisSource(api, source == .finger);
     }
 
-    pub fn handleAxis(self: *App, _: f64, dy: f64) void {
+    pub fn handleAxis(self: *App, dx: f64, dy: f64) void {
+        const before = if (self.momentum_api != null and dy != 0) self.momentumScope() else null;
         const notch = self.axis_source == null or self.axis_source.? == .wheel;
+        // Never delay, reshape or replace the active scroll event.
         panel.scrollWheel(self.cc, self.px, self.py, @floatCast(dy), notch);
+        if (self.momentum_api) |*api| {
+            if (dx != 0) self.momentum.axis(api, true, dx, null);
+            if (dy != 0) {
+                const after = self.momentumScope();
+                self.momentum.axis(api, false, dy, if (before != null and after != null)
+                    .{ .before = before.?, .after = after.? }
+                else
+                    null);
+            }
+        }
+    }
+
+    pub fn handleAxisStop(self: *App, horizontal: bool) void {
+        if (self.momentum_api) |*api| self.momentum.stop(api, horizontal);
+    }
+
+    pub fn handleAxisTime(self: *App, time: u32) void {
+        if (self.momentum_api == null) return;
+        if (self.momentum_event_time) |previous| {
+            if (previous != time) self.momentum_time_conflict = true;
+        } else self.momentum_event_time = time;
+    }
+
+    pub fn handleAxisFrame(self: *App) void {
+        defer {
+            self.momentum_event_time = null;
+            self.momentum_time_conflict = false;
+        }
+        if (self.momentum_api) |*api| {
+            const current = if (self.momentum.scope != null) self.momentumScope() else null;
+            // The negotiated physical Clint path sends libinput's monotonic
+            // millisecond timestamp. Receipt times can bunch queued frames.
+            const event_ns = if (!self.momentum_time_conflict and self.momentum_event_time != null)
+                kinetic.eventTimeNs(clock.monotonicNs(), self.momentum_event_time.?) orelse 0
+            else
+                0;
+            self.momentum.frame(api, event_ns, current);
+        }
+    }
+
+    pub fn interruptAxisGesture(self: *App) void {
+        if (self.momentum_api) |*api| self.momentum.interrupt(api);
+    }
+
+    pub fn deinitMomentum(self: *App) void {
+        if (self.momentum_api) |*api| api.deinit();
+        self.momentum_api = null;
+    }
+
+    fn momentumAllowed(self: *const App) bool {
+        return self.server.state.touchpad_client_momentum and self.server.link.connected() and
+            self.server.locker == null;
+    }
+
+    fn initMomentum(self: *App) void {
+        if (self.momentum_tried or self.cc.is_welcome or !self.momentumAllowed()) return;
+        const path = self.momentum_path orelse return;
+        self.momentum_tried = true;
+        self.momentum_api = physics.Api.open(path) catch |err| {
+            log_kinetic.warn("disabled: {t}", .{err});
+            return;
+        };
+        log_kinetic.info("enabled: Settings General page content only", .{});
+    }
+
+    /// One known retained vertical viewport, not an arbitrary scroll action
+    /// or a hit target which might be a selector, slider, menu or other app.
+    fn momentumScope(self: *App) ?kinetic.Scope {
+        const cc = self.cc;
+        if (!self.momentumAllowed() or !self.focused or self.suspended or self.closed or
+            self.ctrl or self.shift or self.alt or anim.reducedMotion() or cc.closed or
+            cc.is_welcome or cc.page != .general or cc.built_page != .general or
+            cc.refresh_pending or cc.layout_pending or cc.pending_page != null or
+            cc.root.measured_scale != cc.window.scale or
+            cc.search.active or cc.search.expanded or cc.search.pending_result != null or
+            cc.pointer_down or cc.scroll_gliding or cc.appearance.item_drag != null or
+            ui.input.current.scroll_drag != null or ui.input.current.pressed != null or
+            ui.input.openSelect(&cc.root) != null or !std.math.isFinite(self.px) or !std.math.isFinite(self.py))
+            return null;
+        const target = &cc.body_children[1];
+        if (target.kind != .scroll_container or target.direction != .column or
+            target.kind.scroll_container.drag.active or target.kind.scroll_container.glide.active()) return null;
+        const x: f32 = @floatCast(self.px);
+        const y: f32 = @floatCast(self.py);
+        if (!target.contains(x, y)) return null;
+        const bar = ui.widgets.scroll_container.geometry(target) orelse return null;
+        if (bar.track.contains(x, y)) return null;
+        const hit = ui.input.hitTestWithScrollAncestor(&cc.root, x, y);
+        if (hit.scroll_ancestor != target) return null;
+        return .{ .viewport = @intFromPtr(target), .generation = cc.content_generation, .x = self.px, .y = self.py, .offset = target.kind.scroll_container.scroll_offset };
+    }
+
+    fn stepMomentum(self: *App) void {
+        const api = if (self.momentum_api) |*value| value else return;
+        // An idle opt-in adds no hit-test or timer work.
+        if (self.momentum.scope == null and !self.momentum.coast) return;
+        const current = self.momentumScope();
+        if (self.momentum.scope != null and (current == null or !self.momentum.scope.?.matches(current.?))) {
+            self.momentum.interrupt(api);
+            return;
+        }
+        const delta = self.momentum.tick(api, clock.monotonicNs(), current) orelse return;
+        if (delta == 0) return;
+        // The lease has just validated the exact content viewport and offset.
+        // Unlike normal scroll dispatch, this cannot invoke a menu or callback.
+        const viewport = &self.cc.body_children[1];
+        const old = viewport.kind.scroll_container.scroll_offset;
+        ui.widgets.scroll_container.scrollBy(viewport, @floatCast(delta));
+        const moved = viewport.kind.scroll_container.scroll_offset != old;
+        if (!moved) {
+            self.momentum.interrupt(api);
+            return;
+        }
+        if (self.momentum.coast) {
+            self.momentum.scope = self.momentumScope();
+            if (self.momentum.scope == null) self.momentum.interrupt(api);
+        }
+        self.cc.requestWidgetRepaint();
+        self.cc.scheduleFrame();
     }
 
     pub fn cursorName(self: *App) [*:0]const u8 {
@@ -107,6 +246,7 @@ pub const App = struct {
     }
 
     pub fn handleKey(self: *App, sym: u32, text: []const u8) void {
+        self.interruptAxisGesture();
         const cc = self.cc;
         // The recorder took it (`keyEvent`).
         if (self.recorded) {
@@ -161,6 +301,7 @@ pub const App = struct {
     }
 
     pub fn keyEvent(self: *App, event: app_kit.window.KeyEvent) void {
+        self.interruptAxisGesture();
         const cc = self.cc;
         if (cc.page != .shortcuts or cc.shortcuts.editing == null) return;
         // The host delivers this key after the recorder; Escape may end it here.
@@ -180,6 +321,7 @@ pub const App = struct {
 
     /// A modifier pressed after the main key still joins the shortcut.
     pub fn modifiersChanged(self: *App, state: *c.xkb_state) void {
+        self.interruptAxisGesture();
         const cc = self.cc;
         if (cc.page != .shortcuts or cc.shortcuts.editing == null) return;
         cc.shortcuts.modifiers(cc, @bitCast(c.xkb_state_serialize_mods(state, c.XKB_STATE_MODS_EFFECTIVE)));
@@ -199,6 +341,7 @@ pub const App = struct {
     }
 
     pub fn pasteText(self: *App, bytes: []const u8) void {
+        self.interruptAxisGesture();
         self.cc.pasted(bytes);
     }
 
@@ -225,12 +368,14 @@ pub const App = struct {
     }
 
     pub fn commitComposition(self: *App, text: []const u8) void {
+        self.interruptAxisGesture();
         if (text.len == 0 or !std.unicode.utf8ValidateSlice(text)) return;
         for (text) |byte| if (byte < 32 or byte == 127) return;
         _ = self.cc.selectKey(.{ .char = text }, false);
     }
 
     pub fn setPreedit(self: *App, preedit: Preedit) void {
+        self.interruptAxisGesture();
         const cursor: i32 = if (preedit.cursor) |range| @intCast(range[0]) else -1;
         if (ui.input.current.setPreedit(preedit.text, cursor)) self.cc.requestWidgetRepaint();
     }
@@ -259,6 +404,7 @@ pub const App = struct {
             if (!self.placed) self.resize(size[0], size[1]);
         }
         if (cc.closed) {
+            self.interruptAxisGesture();
             self.closed = true;
             return;
         }
@@ -267,12 +413,17 @@ pub const App = struct {
             cc.frame_wanted = false;
             self.animating = cc.tick(now);
         }
+        self.initMomentum();
+        self.stepMomentum();
         if (cc.dirty or !cc.unshown.isEmpty()) self.dirty = true;
         @import("slider_live.zig").applyPreview(cc, now);
     }
 
     pub fn timeoutMs(self: *App, now: i64) ?i64 {
-        return @import("slider_live.zig").timeoutMs(self.cc, now);
+        const slider = @import("slider_live.zig").timeoutMs(self.cc, now);
+        const coast = self.momentum.timeoutMs(clock.monotonicNs());
+        if (coast) |delay| return @min(slider orelse delay, delay);
+        return slider;
     }
 
     pub fn frameDamage(self: *App) ui.repaint.Region {

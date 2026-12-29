@@ -48,6 +48,8 @@ pub fn main(init: std.process.Init) !void {
     cc.relayout();
     request.show(cc);
     var app: App = .{ .w = size[0], .h = size[1], .server = server, .cc = cc, .single = &single };
+    app.momentum_path = environ.getPosix("REDIWM_NATIVE_TOUCHPAD_PHYSICS");
+    defer app.deinitMomentum();
     try app_kit.window.run(App, &app, init, .{
         .app_id = if (welcome) "rediwm-welcome" else "rediwm-settings",
         .default_width = size[0],
