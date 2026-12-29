@@ -4,6 +4,7 @@ const std = @import("std");
 const c = @import("native_scene");
 const wl = @import("native_resource.zig");
 const tree = @import("native_tree.zig");
+const opaque_state = @import("native_opaque.zig");
 const alloc = std.heap.c_allocator;
 const Surface = c.struct_surface;
 const Server = c.struct_server;
@@ -62,6 +63,7 @@ fn discard(dropped: ?*Update) void {
     if (update.image) |image| _ = c.pixman_image_unref(image);
     rules_drop(update.rules);
     c.pixman_region32_fini(&update.input);
+    opaque_state.drop(update.opaque_region);
     alloc.destroy(update);
 }
 
@@ -221,6 +223,8 @@ fn apply(surface: *Surface, update: *Update) bool {
         commit(surface, if (update.attached) update.dx else 0, if (update.attached) update.dy else 0);
     };
     applyInput(surface, update);
+    if (opaque_state.replace(&surface.opaque_region, update.opaque_region)) dirty = true;
+    update.opaque_region = null;
     append_list(&surface.committed_frames, &update.frames);
     c.discard_feedback(&surface.feedback);
     append_list(&surface.feedback, &update.feedback);
@@ -358,6 +362,10 @@ fn capture(surface: *Surface, dirty: bool) ?*Update {
 pub export fn tree_commit(surface: *Surface, dirty: bool) void {
     const update = capture(surface, dirty) orelse return c.wl_resource_post_no_memory(surface.base);
     if (!c.resolve_geometry(surface, update) or !c.lock_validate(surface, update)) return discard(update);
+    update.opaque_region = opaque_state.clone(surface.pending_opaque_region) catch {
+        discard(update);
+        return c.wl_resource_post_no_memory(surface.base);
+    };
     if ((update.limited and c.pixman_region32_copy(&update.input, &surface.pending_input) == 0) or
         !captureChildren(surface, update))
     {

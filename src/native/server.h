@@ -244,6 +244,7 @@ struct update {
   struct rediwm_source_box source;
   enum wl_output_transform transform;
   pixman_region32_t input;
+  pixman_region32_t *opaque_region; /* owned snapshot of the committed opaque-region request */
   int width, height;
   int client_width, client_height;
   int32_t buffer_scale;
@@ -434,6 +435,7 @@ struct surface {
   uint64_t constraint_generation;
   struct pointer_rules *pointer_rules, *pending_rules;
   pixman_region32_t input, pending_input;
+  pixman_region32_t *opaque_region, *pending_opaque_region; /* owned; NULL means empty */
   bool limited, pending_limited;
 };
 

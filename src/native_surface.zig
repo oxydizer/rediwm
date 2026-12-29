@@ -4,6 +4,7 @@ const std = @import("std");
 const c = @import("native_scene");
 const wl = @import("native_resource.zig");
 const callbacks = @import("native_callbacks.zig");
+const opaque_state = @import("native_opaque.zig");
 const alloc = std.heap.c_allocator;
 const Client = wl.Client;
 const Resource = wl.Resource;
@@ -238,6 +239,8 @@ export fn resource_gone(resource: Resource) void {
     c.rediwm_node_destroy(&surface.tree.*.node);
     c.pixman_region32_fini(&surface.input);
     c.pixman_region32_fini(&surface.pending_input);
+    opaque_state.drop(surface.opaque_region);
+    opaque_state.drop(surface.pending_opaque_region);
     @import("native_inactive.zig").retire(surface);
     alloc.destroy(surface);
 }
@@ -252,7 +255,12 @@ fn destroySurface(client: Client, resource: Resource) callconv(.c) void {
 
 // Derive damage from the committed images, independently of client hints.
 fn ignoreDamage(_: Client, _: Resource, _: i32, _: i32, _: i32, _: i32) callconv(.c) void {}
-fn ignoreOpaque(_: Client, _: Resource, _: Resource) callconv(.c) void {}
+fn setOpaque(client: Client, resource: Resource, region: Resource) callconv(.c) void {
+    const surface = from(resource);
+    const requested = if (region != null) wl.owner(Region, region) else null;
+    const owned = opaque_state.clone(requested) catch return c.wl_client_post_no_memory(client);
+    _ = opaque_state.replace(&surface.pending_opaque_region, owned);
+}
 
 fn setInput(client: Client, resource: Resource, region: Resource) callconv(.c) void {
     const surface = from(resource);
@@ -297,7 +305,7 @@ const surface_requests: c.struct_wl_surface_interface = .{
     .set_buffer_scale = setScale,
     .set_buffer_transform = setTransform,
     .damage_buffer = ignoreDamage,
-    .set_opaque_region = ignoreOpaque,
+    .set_opaque_region = setOpaque,
     .set_input_region = setInput,
     .commit = commit,
 };
