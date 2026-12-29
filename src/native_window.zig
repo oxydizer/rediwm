@@ -1141,6 +1141,44 @@ fn applyLayout(s: *Surface, next: snap.Layout) void {
     window_configure(s);
 }
 
+/// For undo and saved layouts: the window becomes a floating one in `box`.
+pub fn restoreFloating(s: *Surface, box: Box) void {
+    if (s.top == null or s.xwayland) return;
+    interruptRestoreDrag(s);
+    const free = s.tile == 0 and s.automatic_box.width == 0 and !s.maximized and !s.fullscreen;
+    const at = window_bounds(s);
+    s.tile = 0;
+    s.manual_half = .{};
+    s.manual_snap_output = 0;
+    s.automatic_box = .{};
+    s.automatic_edges = 0;
+    s.automatic_output = 0;
+    s.restore = box;
+    // Only the place changes: the client has nothing to answer.
+    if (free and s.serials.size == 0 and at.width == box.width and at.height == box.height) return ipcPosition(s, box.x, box.y);
+    window_configure(s);
+}
+
+/// As `restoreFloating`, snapped to `tile` on the display `output`. `floating`
+/// is where it goes when it leaves the tile, if known.
+pub fn restoreTile(s: *Surface, tile: snap.Tile, floating: Box, output: u64) void {
+    if (s.top == null or s.xwayland) return;
+    if (validRestoreSize(floating)) s.restore = floating;
+    s.manual_snap_output = output;
+    applyLayout(s, .{ .tiled = tile });
+}
+
+/// Leaves a snapped place for the split layout, which sends the new size.
+pub fn restoreAutomatic(s: *Surface, floating: Box) void {
+    if (s.top == null or s.xwayland) return;
+    if (s.automatic_box.width != 0) return;
+    interruptRestoreDrag(s);
+    s.tile = 0;
+    s.manual_half = .{};
+    s.manual_snap_output = 0;
+    if (validRestoreSize(floating)) s.restore = floating;
+}
+
 fn mode(s: *Surface, full: bool, enabled: bool) void {
     if ((if (full) s.fullscreen else s.maximized) != enabled) interruptRestoreDrag(s);
     // Capture floating bounds once across bursts of mode requests.

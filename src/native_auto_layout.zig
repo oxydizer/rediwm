@@ -17,6 +17,13 @@ const Surface = c.struct_surface;
 const note = @import("native_state_note.zig").changed;
 const alloc = std.heap.c_allocator;
 const max_members = 256;
+/// Records layout changes for Super+Z, in the whole desktop only.
+pub const Change = if (@hasDecl(@import("root"), "Host")) @import("native_layout_undo.zig").Transaction else struct {
+    pub fn start(_: *Server, _: []const u32) @This() {
+        return .{};
+    }
+    pub fn end(_: *@This()) void {}
+};
 const all_edges = c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT | c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT |
     c.XDG_TOPLEVEL_RESIZE_EDGE_TOP | c.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM;
 
@@ -101,12 +108,47 @@ pub export fn desktop_layout_set(raw: *anyopaque, enabled: bool) void {
     const server: *Server = @ptrCast(@alignCast(raw));
     if (server.automatic_layout == enabled) return;
     server.automatic_layout = enabled;
+    if (comptime @hasDecl(@import("root"), "Host")) @import("native_layout_undo.zig").clear(server);
     note(server);
     // Reconciliation happens in the next real scene pass, not a private
     // renderer timer or a second recursive repaint.
 }
 
 /// Members of a tab group hand their place in the tree on with it.
+pub fn keyOf(surface: *Surface) layout.Key {
+    return .{ .id = leaf(surface) };
+}
+
+fn entryOf(server: *Server, id: u32, identity: u64) ?*Entry {
+    const current: *State = @ptrCast(@alignCast(server.automatic_layout_state orelse return null));
+    for (server.heads[0..server.head_count], 0..) |*head, index| {
+        if (head.mode.identity == identity) return &current.trees[id - 1][index];
+    }
+    return null;
+}
+
+/// The split tree of workspace `id` on the display `identity`. The next scene
+/// pass changes it, so it is only good until then.
+pub fn treeOf(server: *Server, id: u32, identity: u64) ?*const layout.Tree {
+    const entry = entryOf(server, id, identity) orelse return null;
+    return if (entry.identity == identity) &entry.tree else null;
+}
+
+pub fn copyTree(server: *Server, id: u32, identity: u64, allocator: std.mem.Allocator) !layout.Tree {
+    return if (treeOf(server, id, identity)) |tree| tree.clone(allocator) else .{};
+}
+
+/// Takes `tree`, made with `c_allocator`, unless that display is gone. The
+/// next scene pass drops members that are no longer there and admits new ones.
+pub fn replaceTree(server: *Server, id: u32, identity: u64, tree: *layout.Tree) void {
+    const entry = entryOf(server, id, identity) orelse return;
+    entry.tree.deinit(alloc);
+    entry.tree = tree.*;
+    tree.* = .{};
+    entry.identity = @intCast(identity);
+    entry.valid = false;
+}
+
 fn leaf(surface: *Surface) u64 {
     if (surface.tile_key == 0) surface.tile_key = surface.map_id;
     return surface.tile_key;
@@ -176,6 +218,8 @@ pub export fn window_toggle_floating(target: ?*Surface) bool {
     const surface = requested;
     const server: *Server = surface.server;
     if (!server.automatic_layout or server.locker != null or !mapped(surface) or !workspace.visible(surface) or surface.minimized or covered(surface)) return false;
+    var change = Change.start(server, &.{workspace.slot(surface)});
+    defer change.end();
     const was_floating = floating(surface) or surface.tile != 0;
     surface.automatic_floating = !was_floating;
     surface.automatic_override = true;
@@ -202,6 +246,8 @@ pub export fn desktop_layout_workspace_set(raw: *anyopaque, id: u32, split: bool
     _ = state(server) orelse return false;
     const bit = workspace.bit(id);
     if ((server.automatic_suspended & bit == 0) == split) return true;
+    var change = Change.start(server, &.{id});
+    defer change.end();
     server.automatic_suspended ^= bit;
     @import("native_repaint_origin.zig").emit(server, .auto_layout_desktop_layout_workspace_toggle);
     note(server);
@@ -251,6 +297,8 @@ pub export fn window_layout_action(target: ?*Surface, action: c_int) bool {
     if (!surface.server.*.automatic_layout) return false;
     desktop_layout_sync(surface.server);
     const tile = tileOf(surface) orelse return false;
+    var change = Change.start(surface.server, &.{@as(u32, @intCast(tile.slot + 1))});
+    defer change.end();
     if (!tile.entry.tree.edit(tile.key, edit)) return false;
     rearrange(surface.server, tile.entry);
     return true;

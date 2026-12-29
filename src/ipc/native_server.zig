@@ -21,7 +21,7 @@ const max_request = 64 * 1024;
 const max_backlog = 512 * 1024;
 pub const max_capture_inline = max_backlog - 16 * 1024;
 
-const window_commands = [_][]const u8{ "focus_window", "close_window", "minimize_window", "restore_window", "maximize_window", "fullscreen_window", "switch_workspace", "move_to_workspace", "move_window_to", "set_window_size", "set_workspace_layout", "tiling_action", "tab_group_join", "tab_group_leave" };
+const window_commands = [_][]const u8{ "focus_window", "close_window", "minimize_window", "restore_window", "maximize_window", "fullscreen_window", "switch_workspace", "move_to_workspace", "move_window_to", "set_window_size", "set_workspace_layout", "tiling_action", "tab_group_join", "tab_group_leave", "undo" };
 const events = @import("native_events.zig");
 const drag_sequence = @import("native_drag_sequence.zig");
 pub const DragPort = struct {
@@ -546,7 +546,7 @@ pub const Client = struct {
         try missing.append(arena, "event_stream: only settings_changed, config_loaded and the window events, asked for by name");
         try missing.append(arena, "get_window_rules: Wayland windows only");
         if (port.observer == null) try missing.append(arena, "wait_for: only window_mapped, window_closed, window_focused and window_geometry_settled");
-        try missing.append(arena, "scrolling layout and its tiling actions");
+        try missing.append(arena, "scrolling layout and its tiling actions; undo covers window moves, sizes and layout, not focus");
         if (port.audio == null) try missing.append(arena, "audio unavailable");
         if (port.test_motion == null or self.sandbox != null) try missing.append(arena, "synthetic input, screenshots, pixel reads, temporary desktop modes and power menu commands exist only in private test builds");
         return .{ .ok = .{ .describe_ipc = .{
@@ -716,7 +716,7 @@ pub const Client = struct {
                         return try panel(port.context, self.id, arena, action);
                     } else return error.Unsupported;
                 },
-                .focus_window, .close_window, .minimize_window, .restore_window, .maximize_window, .fullscreen_window, .switch_workspace, .move_to_workspace, .move_window_to, .set_window_size, .set_workspace_layout, .tiling_action, .tab_group_join, .tab_group_leave => {
+                .focus_window, .close_window, .minimize_window, .restore_window, .maximize_window, .fullscreen_window, .switch_workspace, .move_to_workspace, .move_window_to, .set_window_size, .set_workspace_layout, .tiling_action, .tab_group_join, .tab_group_leave, .undo => {
                     if (port.test_motion) |move| {
                         if (self.sandbox != null) return error.PermissionDenied;
                         return try move(port.context, self.id, arena, action);

@@ -53,7 +53,7 @@ class ClintClient(IPCClient):
                 if params.get("pressed") is False and str(error) in ("KeyNotHeld", "ButtonNotHeld"):
                     return None
                 raise
-        # Clint has no undo. The only use here is to switch a tab back.
+        # Clint undoes no focus change. The only use here is to switch a tab back.
         shown = next(w for w in self.get_windows() if w.get("tab_group_front") == w["id"])
         hidden = next(w for w in self.get_windows() if w["is_minimized"] and w.get("tab_group_front") == shown["id"])
         return super().action("restore_window", {"id": hidden["id"]})

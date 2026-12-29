@@ -100,6 +100,7 @@ struct server {
   bool desktop_selected;
   bool workspace_enabled, automatic_layout;
   void *automatic_layout_state;
+  void *layout_undo; /* native_layout_undo.zig */
   uint32_t workspace_id, workspace_existing, automatic_suspended;
   uint64_t workspace_focus[NATIVE_WORKSPACE_COUNT];
   bool workspace_desktop[NATIVE_WORKSPACE_COUNT];

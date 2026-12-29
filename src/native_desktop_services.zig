@@ -178,6 +178,11 @@ pub fn audioKey(context: ?*anyopaque, code: u32) callconv(.c) bool {
     };
     const route = config.keybinds.routes.resolve(action);
     switch (route) {
+        .undo => {
+            // The user's while they drag or have a menu open, but no app's.
+            undoLast(self) catch {};
+            return true;
+        },
         .input_source => |cycle| {
             self.updateSourceAuthorization();
             return self.sources.cycle(cycle == .next);
@@ -209,6 +214,14 @@ pub fn audioKey(context: ?*anyopaque, code: u32) callconv(.c) bool {
         },
         else => return false,
     }
+}
+
+/// Undoes the last layout change and shows what came back, or that nothing did.
+pub fn undoLast(self: *Host) !void {
+    const server: *@import("native_scene").struct_server = @ptrCast(@alignCast(self.server));
+    _ = try @import("native_seat_windows.zig").freeSeat(server);
+    const undone = @import("native_layout_undo.zig").run(server);
+    self.osd.show(.{ .kind = .undo, .undo_change = undone }, @import("platform").clock.monotonicMs());
 }
 
 pub fn mediaKey(context: ?*anyopaque, code: u32) callconv(.c) bool {

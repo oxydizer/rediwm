@@ -3,7 +3,9 @@
 const std = @import("std");
 const c = @import("native_scene");
 const p = @import("ipc/protocol.zig");
+const workspace = @import("native_workspace.zig");
 const windows = @import("native_seat_windows.zig");
+const Change = @import("native_layout_undo.zig").Transaction;
 const groups = @import("native_tab_group.zig");
 const Host = @import("native_desktop.zig").Host;
 const Server = c.struct_server;
@@ -38,7 +40,7 @@ pub fn perform(scene: *Server, allocator: std.mem.Allocator, action: p.Action) !
 /// A tab behind the front of its group has no place, size or state of its own,
 /// so a command for one would act on nothing or pull it out of step.
 fn shown(scene: *Server, id: u64) !void {
-    const owner = @import("native_workspace.zig").owner(try windows.ipcWindow(scene, id));
+    const owner = workspace.owner(try windows.ipcWindow(scene, id));
     if (owner.tab_hidden) return error.WindowNotVisible;
 }
 
@@ -66,10 +68,15 @@ fn run(scene: *Server, action: p.Action) !void {
         .move_to_workspace => |args| try windows.ipcMoveWorkspace(scene, args.id, args.workspace),
         .move_window_to => |args| {
             try windows.ipcMutationAllowed(scene);
+            var change = Change.start(scene, &.{workspace.slot(try windows.ipcWindow(scene, args.id))});
+            defer change.end();
             try @import("native_window.zig").ipcMove(scene, args.id, args.x, args.y, args.output);
         },
         .set_window_size => |args| {
             try windows.ipcMutationAllowed(scene);
+            var change = Change.start(scene, &.{workspace.slot(try windows.ipcWindow(scene, args.id))});
+            defer change.end();
+            change.resized = .{ .id = args.id, .width = args.width, .height = args.height };
             try @import("native_window.zig").ipcResize(scene, args.id, args.width, args.height);
         },
         .set_workspace_layout => |args| try windows.ipcSetWorkspaceLayout(scene, args.workspace, if (args.layout) |layout| switch (layout) {
@@ -107,6 +114,10 @@ fn run(scene: *Server, action: p.Action) !void {
             const member = try windows.ipcWindow(scene, args.id);
             if (member.tab_group == null) return error.NotInTabGroup;
             groups.detach(member);
+        },
+        .undo => {
+            const host = scene.desktop_input orelse return error.Unavailable;
+            try @import("native_desktop_services.zig").undoLast(Host.from(host.*.context));
         },
         else => return error.Unsupported,
     }

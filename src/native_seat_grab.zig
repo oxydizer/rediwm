@@ -8,6 +8,7 @@ const snap = @import("snap_model.zig");
 const focus = @import("native_seat_focus.zig");
 const tabs = @import("native_tab_drag.zig");
 const root = @import("root");
+const layout_undo = @import("native_layout_undo.zig");
 pub const band = if (@hasDecl(root, "seat_band_fixture")) root.seat_band_fixture else @import("native_band.zig");
 const Seat = c.struct_seat;
 const Surface = c.struct_surface;
@@ -242,12 +243,15 @@ pub fn forget(raw: [*c]Seat, surface: [*c]Surface) callconv(.c) void {
     const seat: *Seat = raw orelse return;
     if (seat.grab.peer != null and (seat.grab.target == surface or seat.grab.peer == surface)) return finishPair(seat, true, surface);
     if (seat.grab.target != surface) return;
+    if (comptime @hasDecl(root, "Host")) layout_undo.gestureEnd(seat.server, null, true, null);
     if (seat.grab.divider) c.window_divider_end(seat.server, true);
     seat.grab = .{};
 }
 
 pub fn end(seat: *Seat, cancel: bool) void {
     if (comptime @hasDecl(root, "Host")) if (cancel) tabs.cancel(seat.server);
+    const held = seat.grab;
+    defer if (comptime @hasDecl(root, "Host")) layout_undo.gestureEnd(seat.server, held.target, cancel, if (held.edges != 0 and !held.divider and held.requested.width != 0) held.requested else null);
     if (seat.grab.peer != null) {
         if (validatePair(seat)) finishPair(seat, cancel, null);
         return;
@@ -439,6 +443,7 @@ fn titlePress(seat: *Seat, s: *Surface, part: @FieldType(band.Hit, "title"), cod
 }
 
 fn startGrab(seat: *Seat, surface: *Surface, box: Box, edges: u32, restore_mode: bool, interactive: bool, pair: ?Pair, divider: bool) void {
+    if (comptime @hasDecl(root, "Host")) if (interactive) layout_undo.gestureBegin(seat.server, surface, edges != 0, pair != null);
     band.mark(surface, null);
     seat.press_serial = 0;
     seat.grab = .{ .target = surface, .initial = box, .edges = edges, .restore_mode = restore_mode, .interactive = interactive, .divider = divider, .seam = .{ .has_previous = interactive, .previous_x = c.wl_fixed_to_double(seat.press_x), .previous_y = c.wl_fixed_to_double(seat.press_y) } };
