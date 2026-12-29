@@ -5,6 +5,7 @@ const c = @import("native_scene");
 const p = @import("ipc/protocol.zig");
 const Host = @import("native_desktop.zig").Host;
 const settings = @import("native_settings.zig");
+const window_rules = @import("config").window_rules;
 const workspace = @import("native_workspace.zig");
 const A = std.mem.Allocator;
 const Desktop = @This();
@@ -49,6 +50,8 @@ pub fn query(context: *anyopaque, a: A, request: p.Request) !p.Response {
     if (request == .get_layer_surfaces) return self.layerSurfaces(a);
     if (request == .list_panels) return @import("native_list_panels.zig").query(host, self.scene, a);
     if (request == .hit_test) return self.hitTest(a, request.hit_test);
+    if (request == .get_window_rules) return self.windowRules(a, request.get_window_rules.id);
+    if (request == .match_window_rules) return @import("ipc/window_rule_snapshot.zig").match(ruleList(host), request.match_window_rules, a);
     if (request == .get_window_debug) return self.windowDebug(a, request.get_window_debug.id);
     if (request == .get_shell_state) {
         if (self.scene.head_count == 0) return .{ .err = "NoOutput" };
@@ -316,6 +319,56 @@ fn surfaceColor(surface: *const c.struct_surface, root: bool) p.WindowDebugResul
         },
         .primaries = if (!color.tagged) null else if (color.wide) "bt2020" else "srgb",
     };
+}
+
+fn ruleList(host: *Host) []const window_rules.WindowRule {
+    return if (host.preferences) |*prefs| prefs.window_rules else &.{};
+}
+
+/// Rules apply to Wayland windows here, so an X11 window has no answer rather
+/// than one that was never used. `live` is what is in effect now; what Clint
+/// does not apply (opacity, hiding from the taskbar, depth) is left out.
+fn windowRules(self: Desktop, a: A, id: u64) !p.Response {
+    const snapshot = @import("ipc/window_rule_snapshot.zig");
+    var it = @import("native_resource.zig").Surfaces.init(&self.scene.surfaces);
+    while (it.next()) |s| {
+        if (id == 0 or s.map_id != id or !@import("native_seat_windows.zig").presentAny(s)) continue;
+        if (s.top == null or s.xwayland) return error.Unsupported;
+        const resolved = window_rules.resolve(ruleList(self.host), .{
+            .app_id = if (s.app_id != null) std.mem.span(s.app_id) else "",
+            .title = if (s.title != null) std.mem.span(s.title) else "",
+            .dialog = s.owner != null,
+        });
+        const opening = try a.create(window_rules.OpenRules);
+        opening.* = .fromResolved(resolved);
+        var open = snapshot.open(opening);
+        open.depth = null;
+        var live = snapshot.live(.fromResolved(resolved), null);
+        live.opacity = null;
+        live.skip_taskbar = null;
+        live.floating = if (s.window_rules & c.DESKTOP_RULE_FLOAT != 0) true else if (s.window_rules & c.DESKTOP_RULE_TILE != 0) false else null;
+        if (live.always_on_top != null) live.always_on_top = s.window_rules & c.DESKTOP_RULE_PINNED != 0;
+        return .{ .ok = .{ .window_rules = .{
+            .window_id = id,
+            .matched_rules = try snapshot.numbers(resolved.matched_rules, a),
+            .open = open,
+            .live = live,
+            .resolved_before_app_id = s.app_id == null,
+        } } };
+    }
+    return .{ .err = try std.fmt.allocPrint(a, "UnknownWindow: {d}", .{id}) };
+}
+
+/// Not the user's own hand, so without the sound of a volume key.
+pub fn audio(context: *anyopaque, action: p.Action) !void {
+    const manager = Host.from(context).audio.manager orelse return error.Unsupported;
+    switch (action) {
+        .set_master_volume => |args| manager.setMasterVolume(args.volume),
+        .toggle_mute => manager.toggleMasterMute(),
+        .set_app_volume => |args| manager.setSinkInputVolume(args.index, args.volume),
+        .set_app_mute => |args| manager.setSinkInputMute(args.index, args.muted),
+        else => return error.Unsupported,
+    }
 }
 
 fn windowDebug(self: Desktop, a: A, id: u64) !p.Response {
