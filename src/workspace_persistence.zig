@@ -64,9 +64,9 @@ pub fn snapshot(server: *Server, allocator: std.mem.Allocator) ![]u8 {
         for (tops.items[0..index]) |previous| if (std.mem.eql(u8, top.appId(), previous.appId()) and std.mem.eql(u8, top.backendName(), previous.backendName())) {
             ordinal += 1;
         };
+        // No title: it can name a document, a page or a person.
         try windows.append(a, .{
             .app_id = top.appId(),
-            .title = top.title(),
             .backend = top.backendName(),
             .instance = top.x11Instance() orelse "",
             .ordinal = ordinal,
@@ -214,7 +214,6 @@ pub const Restore = struct {
         const index = switch (format.claimWindow(windows, self.matches, top.id, .{
             .app_id = top.appId(),
             .backend = top.backendName(),
-            .title = top.title(),
             .instance = top.x11Instance() orelse "",
         })) {
             .already_claimed => return,
