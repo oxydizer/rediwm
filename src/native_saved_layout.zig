@@ -1,8 +1,8 @@
 //! `save_layout` and `restore_layout` in Clint, in Classic's files and format.
 //!
 //! The layout is read and applied on the event loop; only bytes and a path go
-//! to the disk worker. Titles are left empty: they can name documents and web
-//! pages, and only tell two windows of one app apart. Tab groups are not
+//! to the disk worker. Titles are left empty, as in Classic: they can name
+//! documents and web pages. Tab groups are not
 //! saved, as in Classic, so a group is its front window here. The format has
 //! one split tree for a workspace: with several displays it is that of the
 //! first one with tiles, and windows elsewhere keep their display.
@@ -232,7 +232,7 @@ fn applyWorkspaces(server: *Server, seat: *c.struct_seat, bytes: []const u8) !vo
     @memset(matches, null);
     var surfaces = wl.Surfaces.init(&server.surfaces);
     while (next(&surfaces)) |surface| {
-        _ = format.claimWindow(saved.windows, matches, surface.map_id, .{ .app_id = text(surface.app_id), .backend = backend(surface), .title = text(surface.title), .instance = "" });
+        _ = format.claimWindow(saved.windows, matches, surface.map_id, .{ .app_id = text(surface.app_id), .backend = backend(surface), .instance = "" });
     }
     // Everything that can fail comes before the first change.
     const trees = try a.alloc(auto.Tree, saved.workspaces.len);
