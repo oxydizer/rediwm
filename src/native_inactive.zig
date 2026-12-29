@@ -63,7 +63,7 @@ pub fn sample(server: *Server) void {
         if (s.dim_target != target) {
             if (s.dim_motion == null) {
                 if (alloc.create(ui.anim.Anim)) |motion| {
-                    motion.* = .{ .to = s.dim_target };
+                    motion.* = .{ .to = s.dim_target, .property = .opacity };
                     s.dim_motion = motion;
                 } else |_| {}
             }
@@ -110,4 +110,12 @@ pub fn apply(view: *c.struct_scene_view, owner: ?*Surface) void {
     content.opacity *= s.frame_opacity;
     content.dim_brightness = s.frame_dim;
     content.dim_saturation = s.frame_dim;
+}
+
+pub fn directAllowed(content: *const c.struct_rediwm_content) bool {
+    return content.opacity == 1 and content.dim_brightness == 0 and content.dim_saturation == 0;
+}
+
+pub fn uniform(content: *const c.struct_rediwm_content) [2]f32 {
+    return .{ content.dim_brightness, content.dim_saturation };
 }

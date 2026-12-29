@@ -39,9 +39,24 @@ pub fn main() void {
     parent.map_id = 3;
     inactive.sample(&server);
     assert(parent.frame_dim == 0 and parent.frame_opacity == 0.5);
+    const anim = @import("ui").anim;
+    anim.setEnabled(true);
+    anim.setReducedMotion(true);
     seat.focus = &parent;
     inactive.sample(&server);
     assert(parent.frame_opacity == 1 and dialog.frame_opacity == 0.375);
+    const fade: *anim.Anim = @ptrCast(@alignCast(dialog.dim_motion.?));
+    assert(!fade.settled(fade.start_ms + 1));
+    assert(fade.settled(fade.start_ms + anim.reduced_opacity_ms));
+    var content: c.struct_rediwm_content = .{ .opacity = 1 };
+    assert(inactive.directAllowed(&content));
+    content.dim_brightness = 0.125;
+    assert(!inactive.directAllowed(&content));
+    content.dim_saturation = 0.25;
+    if (@hasDecl(c, "struct_shaped_uniforms")) {
+        const params: c.struct_shaped_uniforms = .{ .dim = inactive.uniform(&content) };
+        assert(params.dim[0] == 0.125 and params.dim[1] == 0.25);
+    }
     server.locker = @ptrCast(&token);
     inactive.sample(&server);
     assert(parent.appearance_id == 0 and dialog.appearance_id == 0 and dialog.dim_motion == null);
