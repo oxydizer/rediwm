@@ -132,6 +132,13 @@ pub fn pointerButtonDownWithMods(self: *Dispatcher, root: *Widget, x: f32, y: f3
     const target = findInteractive(result.widget);
     if (target == null or target.?.kind != .text_input) self.text_clicks.reset();
     if (target) |w| {
+        if (w.kind == .segmented) {
+            const data = w.kind.segmented;
+            if (data.disabled_options.len > 0 and (!data.hasChoice() or !data.optionEnabled(segmented_widget.indexAt(w, x) orelse return))) {
+                self.pressed = null;
+                return;
+            }
+        }
         if (std.meta.activeTag(w.kind) == .slider) {
             if (w.kind.slider.disabled) return;
             self.setFocused(w);

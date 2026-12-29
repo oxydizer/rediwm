@@ -8,6 +8,7 @@ const battery = @import("../taskbar/battery.zig");
 const BatteryRate = @import("../taskbar/battery_rate.zig");
 const cfg = @import("config").power;
 const Profile = @import("../power_profiles.zig").Profile;
+const PowerMode = @import("power_mode.zig");
 const Self = @This();
 
 server: ?*Server = null,
@@ -18,9 +19,7 @@ source: ?cfg.Source = null,
 effective: cfg.Profile = .{},
 initialized: bool = false,
 deferred_source: bool = false,
-pending_mode: ?Profile = null,
-saver_active: bool = false,
-saver_restore: ?Profile = null,
+mode: PowerMode = .{},
 critical_notified: bool = false,
 lid_action: ?@import("config").types.LidAction = null,
 lid_handling: bool = false,
@@ -168,44 +167,23 @@ fn apply(self: *Self, changed: bool) void {
     if (next.dim_after_seconds > 0 and (activate or changed or old.dim_after_seconds != next.dim_after_seconds) and server.brightness.level == null) server.brightness.query(server);
     if (server.idle) |idle| idle.armNextTimeout();
     if (self.source != null and (changed or activate or next.mode != old.mode)) {
-        const restore = if (server.power_profiles) |manager| (if (manager.active == .power_saver) self.saver_restore else null) else null;
-        self.saver_active = false;
-        self.saver_restore = null;
-        self.pending_mode = mode(next.mode) orelse restore;
+        self.mode.follow(next.mode, .of(server.power_profiles));
     }
     if (server.power) |power| power.syncInhibitors();
     Output.applyLid(server);
 }
 
-fn mode(value: cfg.Mode) ?Profile {
-    return switch (value) {
-        .unchanged => null,
-        .power_saver => .power_saver,
-        .balanced => .balanced,
-        .performance => .performance,
-    };
-}
-
 pub fn serviceReady(self: *Self) void {
     if (!self.enabled()) return;
-    const wanted = self.pending_mode orelse return;
-    const manager = self.server.?.power_profiles orelse return;
-    if (!manager.isAvailable()) return;
-    self.pending_mode = null;
-    if (!manager.supports(wanted)) {
-        self.failed(i18n.tr("The configured power mode is unavailable."));
-        return;
-    }
-    manager.selectAuto(wanted);
+    self.mode.send(self.server.?.power_profiles) catch self.failed(i18n.tr("The configured power mode is unavailable."));
 }
 
 pub fn manualMode(self: *Self) void {
-    self.pending_mode = null;
-    self.saver_restore = null;
+    self.mode.manual();
 }
 
 pub fn confirmedMode(self: *Self, profile: Profile) void {
-    if (profile != .power_saver) self.saver_restore = null;
+    self.mode.confirmed(profile);
     self.refreshSettings();
 }
 
@@ -225,24 +203,7 @@ fn batteryActions(self: *Self) void {
     const config = server.config.power;
     const percent = self.state.percent orelse return;
     const draining = self.state.discharging and !self.state.charging;
-    const low = draining and config.power_saver_percent > 0 and percent <= config.power_saver_percent;
-    const recovered = !draining or config.power_saver_percent == 0 or percent > @min(100, config.power_saver_percent + 5);
-    if (low and !self.saver_active) {
-        self.saver_active = true;
-        self.saver_restore = mode(self.effective.mode) orelse (if (server.power_profiles) |manager| manager.active else null);
-        self.pending_mode = .power_saver;
-    } else if (recovered and self.saver_active) {
-        self.saver_active = false;
-        if (self.pending_mode == .power_saver) {
-            // Recovery can precede service startup: cancel the stale request.
-            self.pending_mode = self.saver_restore;
-        } else if (self.saver_restore) |restore| {
-            if (server.power_profiles) |manager| if (manager.active == .power_saver or manager.pending_sets > 0) {
-                self.pending_mode = mode(self.effective.mode) orelse restore;
-            };
-        }
-        self.saver_restore = null;
-    }
+    self.mode.level(self.state, config.power_saver_percent, self.effective.mode, .of(server.power_profiles));
     const critical = draining and config.critical_percent > 0 and percent <= config.critical_percent;
     if (!critical) {
         if (!draining or config.critical_percent == 0 or percent > @min(100, config.critical_percent + 3)) self.critical_notified = false;

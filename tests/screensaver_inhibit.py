@@ -84,6 +84,27 @@ def main():
                 other.close_sync(None)
                 wait_for(lambda: state()['inhibitor_count'] == 0, 'departed client kept its inhibitors')
                 assert state()['is_inhibited'] is False
+
+                # Losing the service name voids all still-held cookies, even
+                # while those clients remain connected. The former service's
+                # unique name cannot create a fresh inhibitor afterwards.
+                owner, = call(conn, BUS, '/org/freedesktop/DBus', BUS, 'GetNameOwner', '(s)', (NAME,))
+                saver(conn, 'Inhibit', '(ss)', ('brave', 'Playing video'))
+                assert state()['inhibitor_count'] == 1
+                replacement = connect()
+                try:
+                    assert call(replacement, BUS, '/org/freedesktop/DBus', BUS, 'RequestName', '(su)', (NAME, 7)) == (1,)
+                    wait_for(lambda: state()['inhibitor_count'] == 0, 'losing name kept inhibitors')
+                    assert state()['is_inhibited'] is False
+                    try:
+                        call(conn, owner, PATH, NAME, 'Inhibit', '(ss)', ('brave', 'Not the owner'))
+                    except GLib.Error as err:
+                        assert Gio.DBusError.get_remote_error(err) == 'org.freedesktop.DBus.Error.NotSupported', err
+                    else:
+                        raise AssertionError('former service still accepted inhibitors')
+                    assert state()['inhibitor_count'] == 0
+                finally:
+                    replacement.close_sync(None)
         finally:
             stop_process(proc)
             log.close()

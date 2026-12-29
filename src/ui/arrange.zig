@@ -153,8 +153,11 @@ fn arrangeFlexChildren(widget: *Widget, inner_x: f32, inner_y: f32, inner_w: f32
 
     for (widget.children, 0..) |*child, i| {
         const child_main = finalMainSize(child, dir, main_size, flex_unit);
-        const child_cross = crossSize(child, dir, widget.@"align", cross_size);
-        const cross_off = crossOffset(widget.@"align", cross_size, child_cross);
+        // A stacked setting label keeps its full width for wrapping, but
+        // the control still ends at the right-hand Settings column.
+        const align_mode: Align = if (widget.setting_row and dir == .column and count == 2 and i == 1) .end else widget.@"align";
+        const child_cross = crossSize(child, dir, align_mode, cross_size);
+        const cross_off = crossOffset(align_mode, cross_size, child_cross);
         place(child, dir, inner_x, inner_y, pen, cross_off, child_main, child_cross);
         pen += child_main;
         if (i + 1 < count) pen += item_gap;
@@ -328,8 +331,35 @@ test "a setting row caps a wide control, then restores its preferred width" {
     try std.testing.expect(narrow.computed_x + narrow.computed_width <= 240.5);
     try std.testing.expect(readout.computed_x + readout.computed_width <= narrow.computed_x + narrow.computed_width + 0.5);
 
+    // When the control fits, but the label cannot sit beside it, the
+    // stacked control is still right-aligned, not anchored under the label.
+    measure(&row, 340, 120);
+    arrange(&row, 0, 0, 340, row.computed_height);
+    try std.testing.expectEqual(Direction.column, row.direction);
+    try std.testing.expectApproxEqAbs(@as(f32, 340), row.children[1].computed_x + row.children[1].computed_width, 0.5);
+
     measure(&row, 640, 120);
     arrange(&row, 0, 0, 640, row.computed_height);
     try std.testing.expect(row.children[1].max_width == null);
     try std.testing.expectApproxEqAbs(@as(f32, 281), row.children[1].computed_width, 0.5);
+}
+
+test "described setting remains inline across narrow frame metric differences" {
+    var labels = [_]Widget{
+        .{ .kind = .{ .text = .{ .content = "Titlebar visibility", .font_size = 14, .color = .{ 1, 1, 1, 1 }, .wrap = true } } },
+        .{ .kind = .{ .text = .{ .content = "When window controls are on the left or right", .font_size = 12, .color = .{ 1, 1, 1, 1 }, .wrap = true } } },
+    };
+    var children = [_]Widget{
+        .{ .kind = .container, .direction = .column, .gap = 2, .width = .{ .flex = 1 }, .children = &labels },
+        .{ .kind = .container, .width = .{ .fixed = 280 }, .height = .{ .fixed = 32 } },
+    };
+    var row = Widget{ .kind = .container, .setting_row = true, .gap = 8, .justify = .space_between, .children = &children };
+    row.linkParents();
+    for ([_]f32{ 416, 408 }) |width| {
+        measure(&row, width, 100);
+        arrange(&row, 0, 0, width, row.computed_height);
+        try std.testing.expectEqual(Direction.row, row.direction);
+        try std.testing.expectApproxEqAbs(width, children[1].computed_x + children[1].computed_width, 0.5);
+        try std.testing.expect(labels[1].computed_width <= children[0].computed_width);
+    }
 }

@@ -109,7 +109,7 @@ set --
 for name in $cursor_themes; do
     set -- "$@" "$release_dir/share/icons/$name"
 done
-cp -a "$@" "$cursor_stage/"
+cp -a --no-preserve=ownership "$@" "$cursor_stage/"
 for name in $cursor_themes; do
     chmod -R u=rwX,go=rX "$cursor_stage/$name"
 done

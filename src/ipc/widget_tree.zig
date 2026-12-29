@@ -68,6 +68,9 @@ fn describe(w: *ui.layout.Widget, node: *protocol.WidgetNodeData, allocator: std
         },
         .segmented => |seg| {
             node.selected_index = seg.selected;
+            node.options = seg.labels;
+            node.disabled_options = seg.disabled_options;
+            node.is_disabled = !seg.hasChoice();
         },
         .swatch => |swatch| {
             node.selected = swatch.selected;
