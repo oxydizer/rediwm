@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from ipc_client import IPCClient, IPCError, spawn_compositor, stop_process
 from ipc_automation import check_empty_desktop
 from xwayland_support import wayland_display_name
-from PIL import Image
+from PIL import Image, ImageChops
 
 
 def check_focus(tmp, ipc):
@@ -417,6 +417,101 @@ def check_titlebar(tmp, ipc):
         ipc.reload_config()
 
 
+def check_titlebar_icon(tmp, ipc):
+    """The app icon opens the window menu, below it and for its own window."""
+    from desktop_zoom import build_client, wait_for
+    build_client(tmp)
+    path = tmp / "rediwm-config.toml"
+    original = path.read_text()
+    env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=wayland_display_name(tmp), REDIWM_TEST_DECORATION="server")
+    clients, ids = [], {}
+    # The shared menu's rows: 32 px each, with a separator before Close.
+    width, height = 216, 115
+    rows = {"minimize": 22, "maximize": 54, "close": 93}
+
+    def window(name):
+        return next(w for w in ipc.get_windows() if w["id"] == ids[name])
+
+    def chrome(name):
+        return ipc.get_window_debug(ids[name])["chrome_box"]
+
+    def icon(name):
+        # 15 px in and 20 px large with the default theme's 46 px bar.
+        return chrome(name)["x"] + 25, chrome(name)["y"] + 23
+
+    def picture():
+        shot = tmp / "icon-menu.png"
+        shot.unlink(missing_ok=True)
+        ipc.screenshot(str(shot))
+        with Image.open(shot) as image:
+            return image.convert("RGB")
+
+    def open_menu(name):
+        """Presses the icon; returns where the menu appeared."""
+        # Raise it first, so that only the menu changes the picture.
+        ipc.focus_window(ids[name])
+        wait_for(lambda: window(name)["is_focused"], f"{name} was not focused")
+        x, y = icon(name)
+        ipc.move_cursor(x, y)
+        area = x - 40, y + 23, x + 300, y + 200
+        wait_for(lambda: picture().crop(area).tobytes() == picture().crop(area).tobytes(), "the window did not settle")
+        before = picture().crop(area)
+        ipc.click()
+
+        def shown():
+            box = ImageChops.difference(before, picture().crop(area)).getbbox()
+            return box and box[2] - box[0] >= width and box[3] - box[1] >= 100 and box
+        wait_for(shown, "the icon did not open the window menu")
+        box = shown()
+        assert box[2] - box[0] == width and box[0] + area[0] == x - 10, (box, area)
+        return x - 10, area[1] + box[3] - height
+
+    def choose(name, action):
+        x, y = open_menu(name)
+        ipc.click_at(x + 60, y + rows[action])
+
+    try:
+        path.write_text(original.replace('window_controls = "border"', 'window_controls = "buttons"')
+                        .replace('other_app_chrome = "always"', 'other_app_chrome = "automatic"'))
+        ipc.reload_config()
+        for name in ("icon-below", "icon-above"):
+            clients.append(subprocess.Popen([str(tmp / "client"), "--app-id", name, "--title", name], env=env))
+            assert ipc.wait_for("window_mapped", app_id=name)["condition"] == "window_mapped"
+            ids[name] = next(w["id"] for w in ipc.get_windows() if w["app_id"] == name)
+            wait_for(lambda: ipc.get_window_debug(ids[name])["titlebar_height"] == 46, f"{name} has no titlebar")
+        start = chrome("icon-above")
+        grip = start["x"] + start["width"] // 3, start["y"] + 23
+        ipc.drag(*grip, grip[0] + 160, grip[1] + 120)
+        wait_for(lambda: chrome("icon-above")["x"] == start["x"] + 160, "the window did not move")
+
+        # A second press closes the menu: neither a double-click nor a move.
+        placed = {name: chrome(name) for name in ids}
+        open_menu("icon-below")
+        assert window("icon-below")["is_focused"], "the menu's window is not focused"
+        ipc.click_at(*icon("icon-below"))
+        open_menu("icon-below")
+        ipc.click_at(1200, 600)
+        assert placed == {name: chrome(name) for name in ids}, "opening the menu moved a window"
+
+        choose("icon-below", "maximize")
+        wait_for(lambda: window("icon-below")["is_maximized"] and chrome("icon-below")["width"] == 1280, "the menu did not maximize")
+        choose("icon-below", "maximize")  # now Restore
+        wait_for(lambda: chrome("icon-below") == placed["icon-below"], "the menu did not restore")
+        choose("icon-below", "minimize")
+        wait_for(lambda: window("icon-below")["is_minimized"], "the menu did not minimize")
+        ipc.action("restore_window", {"id": ids["icon-below"]})
+        wait_for(lambda: window("icon-below")["is_focused"], "the window did not come back")
+        choose("icon-below", "close")
+        assert clients[0].wait(timeout=5) == 0
+        assert clients[1].poll() is None and not window("icon-above")["is_minimized"], "the menu acted on another window"
+        print("PASS: the titlebar icon opens the window menu, whose actions reach their own window")
+    finally:
+        for client in clients:
+            stop_process(client)
+        path.write_text(original)
+        ipc.reload_config()
+
+
 def check_titlebar_halves(tmp, ipc):
     """Dragged by their titlebars onto the edges, two halves share one seam."""
     from desktop_zoom import build_client, wait_for
@@ -523,6 +618,7 @@ def run(outputs):
                     check_decorations(tmp, ipc)
                     check_titlebar(tmp, ipc)
                     check_titlebar_halves(tmp, ipc)
+                    check_titlebar_icon(tmp, ipc)
         except BaseException:
             print((tmp / "compositor.log").read_text(errors="replace"))
             raise

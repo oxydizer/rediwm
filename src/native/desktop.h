@@ -132,7 +132,8 @@ struct x11_settings {
   size_t length;
 };
 
-struct desktop_window_menu_geometry { uint32_t head; int32_t x, y, width, height; };
+/* The work area. The menu opens below an anchor of anchor_height, or above it. */
+struct desktop_window_menu_geometry { uint32_t head; int32_t x, y, width, height, anchor_height; };
 
 enum desktop_switcher_modifier { SWITCHER_ALT = 1, SWITCHER_CTRL = 2 };
 

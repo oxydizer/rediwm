@@ -387,7 +387,7 @@ pub fn beginBand(seat: *Seat, target: band.Hit) void {
 const TitlePress = struct { id: u64, x: c.wl_fixed_t, y: c.wl_fixed_t, ns: u64 };
 var title_press: ?TitlePress = null;
 
-/// Buttons act on the press, as in Classic. False: the press may move the window.
+/// Buttons and the icon act on the press, as in Classic. False: the press may move the window.
 fn titlePress(seat: *Seat, s: *Surface, part: @FieldType(band.Hit, "title")) bool {
     switch (part orelse return false) {
         .control => |kind| {
@@ -398,6 +398,14 @@ fn titlePress(seat: *Seat, s: *Surface, part: @FieldType(band.Hit, "title")) boo
                 .maximize => _ = c.window_toggle_mode(s, false),
                 .minimize => c.window_minimize(s),
             }
+            return true;
+        },
+        .icon => |box| {
+            title_press = null;
+            c.window_raise(s);
+            // The menu belongs to the focused window.
+            focus.sync(seat);
+            @import("native_seat_windows.zig").showIconMenu(seat, s, box);
             return true;
         },
         .title => {

@@ -90,7 +90,7 @@ pub fn showWindowMenu(context: ?*anyopaque, id: u64, x: i32, y: i32, raw: [*c]co
     const self = from(context);
     const bar = &self.bar;
     const geom: *const native.struct_desktop_window_menu_geometry = raw orelse return false;
-    if (bar.menuOpen() or !bar.window_menu.show(self.server, id, .{ .x = x, .y = y }, .{ .x = geom.x, .y = geom.y, .width = geom.width, .height = geom.height }, geom.head)) return false;
+    if (bar.menuOpen() or !bar.window_menu.show(self.server, id, .{ .x = x, .y = y, .height = geom.anchor_height }, .{ .x = geom.x, .y = geom.y, .width = geom.width, .height = geom.height }, geom.head)) return false;
     self.text_paste.cancel();
     bar.layoutMenu();
     bar.dirty = true;

@@ -25,7 +25,7 @@ const pair = @import("native_pair_presentation.zig");
 // The standalone servers have no fonts or icons, and so no titlebar.
 const titlebar = if (installed) @import("native_titlebar.zig") else struct {
     pub const Kind = enum { minimize, maximize, close };
-    pub const Part = union(enum) { control: Kind, title };
+    pub const Part = union(enum) { control: Kind, icon: Box, title };
     pub const Titlebar = struct {
         view: View = .{},
         fn hide(_: *@This()) void {}
@@ -763,10 +763,14 @@ pub fn hit(server: *c.struct_server, x: f64, y: f64) ?Hit {
             if (flags != 0) return .{ .surface = s, .slot = .center, .resize_edges = flags, .outer_reach = true };
             continue;
         }
-        // Classic's order: buttons, resize edges, band, then the bar itself.
+        // Classic's order: buttons, icon, resize edges, band, then the bar itself.
         const in_title = st.header > 0 and fy < @as(f64, @floatFromInt(st.depth() + st.header));
         if (installed and in_title) if (titlebar.controlAt(titleFrame(b, st, f.scale), fx, fy)) |kind|
             return .{ .surface = s, .slot = .center, .title = .{ .control = kind } };
+        if (installed and in_title) {
+            const icon = titlebar.iconRect();
+            if (icon.contains(fx, fy)) return .{ .surface = s, .slot = .center, .title = .{ .icon = .{ .x = b.x + icon.x, .y = b.y + icon.y, .width = icon.w, .height = icon.h } } };
+        }
         const slot = chrome.bandSlotAt(b.width, b.height, st.depth(), fx, fy);
         if (st.band == 0) {
             const flags = resizeFlags(fx, fy, b, st, false);
@@ -836,7 +840,7 @@ fn hoveredControl(s: *const Surface, target: ?Hit) ?titlebar.Kind {
     if (over.surface != s) return null;
     return switch (over.title orelse return null) {
         .control => |kind| kind,
-        .title => null,
+        .icon, .title => null,
     };
 }
 

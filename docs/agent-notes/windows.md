@@ -76,7 +76,9 @@ output placement, drags or Xwayland. General rules remain in
   one). `src/native_titlebar.zig` paints Classic's shared raster. RediWM apps
   are told to keep their own header, because Clint cannot take over their
   tabs, and so is every client while titlebars are at the side. An explicit
-  `server` rule is passed on as it is.
+  `server` rule is passed on as it is. The app icon opens the taskbar's
+  window menu under the lease of `xdg_toplevel.show_window_menu`
+  (`native_seat_windows.showIconMenu`).
 * `Toplevel.decorationPolicy` chooses what to offer. XDG and KDE change
   frame geometry on the client commit. With neither protocol, `"always"`
   adds a frame immediately, even if the client draws its own titlebar.

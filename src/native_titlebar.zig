@@ -12,7 +12,8 @@ const View = c.struct_scene_view;
 const alloc = std.heap.c_allocator;
 
 pub const Kind = chrome.ControlKind;
-pub const Part = union(enum) { control: Kind, title };
+/// `icon` carries its box in layout coordinates.
+pub const Part = union(enum) { control: Kind, icon: c.struct_rediwm_snap, title };
 const metrics: chrome.Metrics = .{};
 const State = raster.State(raster.Icon);
 const Memo = raster.Memo(raster.Icon, chrome.frameBorder);
@@ -56,6 +57,11 @@ pub fn controlAt(frame: Frame, x: f64, y: f64) ?Kind {
         if (control(frame, kind)) |box| if (box.contains(x, y)) return kind;
     }
     return null;
+}
+
+/// The app icon in the frame, as `paintFull` draws it.
+pub fn iconRect() chrome.Rect {
+    return raster.iconRect(0, metrics);
 }
 
 /// What `paintFull` draws into and keeps for its own partial repaints.
