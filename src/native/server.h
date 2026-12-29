@@ -104,7 +104,8 @@ struct server {
   unsigned head_count, layer_count;
   struct graphics *graphics;
   struct desktop *desktop;
-  struct scene_view *guard_view;
+  struct scene_view *guard_view; /* the first display's */
+  struct scene_view *guard_views[MAX_HEADS];
   const struct tab_host *tab_host;
   struct scene_view *osd_view; // noninteractive, never a pointer target
   struct scene_view *tooltip_view; // noninteractive, never a pointer target

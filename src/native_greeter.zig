@@ -78,6 +78,8 @@ const Screen = struct {
             .io = self.io,
             .locale = ui.compose.localeFromEnviron(self.env),
             .clock_24h = if (self.preferences) |*prefs| prefs.region.clock_24h else (config.loader.RegionConfig{}).clock_24h,
+            .loop = loop,
+            .reveal = @import("greeter_options").reveal,
             .owner = self,
             .changed = changed,
             .quiet = quiet,
@@ -126,7 +128,20 @@ const Screen = struct {
         const self = from(context);
         if (code > std.math.maxInt(u32) - 8) return;
         const login = self.login orelse return;
-        login.key(self.xkb_state orelse return, code + 8);
+        login.press(self.xkb_state orelse return, code + 8);
+    }
+
+    fn keyReleased(context: ?*anyopaque, code: u32) callconv(.c) void {
+        if (code > std.math.maxInt(u32) - 8) return;
+        if (from(context).login) |login| login.release(code + 8);
+    }
+
+    fn repeat(context: ?*anyopaque, rate: c_int, delay: c_int) callconv(.c) void {
+        if (from(context).login) |login| login.setRepeat(rate, delay);
+    }
+
+    fn click(context: ?*anyopaque, x: f64, y: f64, width: c_int, height: c_int) callconv(.c) void {
+        if (from(context).login) |login| login.click(@floatCast(x), @floatCast(y), @floatFromInt(width), @floatFromInt(height));
     }
 
     // The keyboard is gone: another session is in front, or the device is.
@@ -136,6 +151,8 @@ const Screen = struct {
 
     fn keymap(context: ?*anyopaque, fd: c_int, size: u32) callconv(.c) void {
         const self = from(context);
+        // A held key and the state it repeats with go together.
+        if (self.login) |login| login.dropKeys();
         if (self.xkb_state) |state| gfx.xkb_state_unref(state);
         self.xkb_state = null;
         if (size == 0 or fd < 0) return;
@@ -178,6 +195,17 @@ const Screen = struct {
             .hotspot_y = @intCast(frame.hotspot_y),
         };
         return true;
+    }
+
+    /// The greeter's own configuration, for every device alike.
+    fn pointerSettings(context: ?*anyopaque, _: [*c]const u8, touchpad: bool, result: [*c]native.struct_pointer_settings) callconv(.c) void {
+        const input = if (from(context).preferences) |*prefs| prefs.input else config.loader.InputConfig{};
+        const effective = config.input_device.resolve(input, &.{}, null, touchpad);
+        result.* = std.mem.zeroes(native.struct_pointer_settings);
+        result.*.speed = effective.pointer_speed;
+        result.*.natural_scroll = effective.natural_scroll;
+        result.*.left_handed = effective.left_handed;
+        result.*.tap = effective.tap_to_click;
     }
 
     fn output(self: *const Screen, name: [*c]const u8) config.loader.OutputConfig {
@@ -225,9 +253,6 @@ const Nothing = struct {
     fn pointerInfo(_: ?*anyopaque, _: ?*anyopaque, result: [*c]native.struct_pointer_info) callconv(.c) void {
         result.* = std.mem.zeroes(native.struct_pointer_info);
     }
-    fn pointerSettings(_: ?*anyopaque, _: [*c]const u8, _: bool, result: [*c]native.struct_pointer_settings) callconv(.c) void {
-        result.* = std.mem.zeroes(native.struct_pointer_settings);
-    }
     fn pointerMultiplier(_: ?*anyopaque, _: f64, _: f64) callconv(.c) f64 {
         return 1;
     }
@@ -242,7 +267,6 @@ const Nothing = struct {
     }
     fn motion(_: ?*anyopaque, _: f64, _: f64, _: bool) callconv(.c) void {}
     fn button(_: ?*anyopaque, _: u32, _: bool) callconv(.c) void {}
-    fn repeat(_: ?*anyopaque, _: c_int, _: c_int) callconv(.c) void {}
     fn windowGap(_: ?*anyopaque) callconv(.c) u32 {
         return 0;
     }
@@ -271,6 +295,9 @@ const callbacks: native.struct_desktop_host = .{
     .session_ready = Nothing.sessionReady,
     .announce_lock = Nothing.announceLock,
     .guard_key = Screen.key,
+    .guard_key_released = Screen.keyReleased,
+    .guard_press = Screen.click,
+    .guard_every_display = true,
     .guard_paint_physical = Screen.paint,
     .guard_clear = Screen.clear,
     .lock_covered = Screen.covered,
@@ -282,7 +309,7 @@ const callbacks: native.struct_desktop_host = .{
     .output_scale = Screen.outputScale,
     .input_settings = Screen.inputSettings,
     .pointer_info = Nothing.pointerInfo,
-    .pointer_settings = Nothing.pointerSettings,
+    .pointer_settings = Screen.pointerSettings,
     .pointer_multiplier = Nothing.pointerMultiplier,
     .touch_info = Nothing.touchInfo,
     .touch_output = Nothing.touchOutput,
@@ -291,7 +318,7 @@ const callbacks: native.struct_desktop_host = .{
     .button = Nothing.button,
     .keymap = Screen.keymap,
     .modifiers = Screen.modifiers,
-    .repeat = Nothing.repeat,
+    .repeat = Screen.repeat,
     .window_gap = Nothing.windowGap,
     .shortcut = Nothing.shortcut,
     .key = Nothing.key,

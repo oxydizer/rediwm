@@ -1,13 +1,14 @@
 //! The state of Clint's login screen: what was typed, where the focus is and
 //! what rediwm-dm said. The look, the focus order and the meaning of every key
-//! are the classic screen's (`login_screen_*.zig`), the conversation is
-//! `greeter.zig`. Keyboard only for now.
+//! or click are the classic screen's (`login_screen_*.zig`), the conversation is
+//! `greeter.zig`. All displays show the same screen, with one focus.
 const std = @import("std");
 const c = @import("c");
 const gfx = @import("c_gfx");
 const ui = @import("ui");
 const i18n = @import("i18n");
 const Keysym = @import("xkbcommon").Keysym;
+const wl = @import("wayland").server.wl;
 const anim = ui.anim;
 const text_field = ui.widgets.field;
 const screen_paint = @import("login_screen_paint.zig");
@@ -16,7 +17,8 @@ const login_appearance = @import("login_appearance.zig");
 const greeter_mod = @import("greeter.zig");
 const png = @import("../png.zig");
 const Greeter = greeter_mod.Greeter;
-const Geometry = @import("login_screen_layout.zig").Geometry(text_field.Rect, 0);
+const layout = @import("login_screen_layout.zig");
+const Geometry = layout.Geometry(text_field.Rect, 0);
 const a = std.heap.page_allocator;
 const Login = @This();
 
@@ -25,6 +27,9 @@ pub const Options = struct {
     io: std.Io,
     locale: []const u8,
     clock_24h: bool,
+    loop: *wl.EventLoop,
+    /// Whether the renderer can forget a password that was shown.
+    reveal: bool,
     owner: *anyopaque,
     /// The picture is not current any more.
     changed: *const fn (owner: *anyopaque) void,
@@ -37,6 +42,10 @@ pub const Options = struct {
 /// Leaves room for the longest text of one key or Compose sequence.
 const scratch_bytes = 64;
 const retry_ms = 1500;
+/// rediwm-dm let go, but a display never showed the last picture.
+const leave_ms = 500;
+/// Not one of the screen's.
+const no_focus: u8 = 255;
 
 options: Options,
 password: [512:0]u8 = @splat(0),
@@ -49,12 +58,20 @@ caps: bool = false,
 status: []const u8 = "",
 retry_at: i64 = 0,
 minute: i64 = 0,
+key_repeat: ui.key_repeat.KeyRepeat = .{},
+repeat_state: ?*gfx.xkb_state = null,
+repeat_timer: *wl.EventSource = undefined,
+leave_timer: *wl.EventSource = undefined,
 default_theme: ui.theme.Theme,
 appearance: ?login_appearance.Saved = null,
 avatar: ?png.Image = null,
 /// rediwm-dm starts the session. Only the wallpaper is left.
 leaving: enum { no, painting, shown } = .no,
 released: bool = false,
+/// A shown password was hidden: the displays draw twice, because each has a
+/// second picture with it. The first of them has no focus ring, or it would
+/// not differ from the next.
+scrubbing: bool = false,
 
 pub fn create(options: Options) !*Login {
     const self = try a.create(Login);
@@ -62,6 +79,9 @@ pub fn create(options: Options) !*Login {
     if (c.mlock(self, @sizeOf(Login)) != 0) return error.SecretStorageUnavailable;
     self.* = .{ .options = options, .default_theme = ui.theme.global };
     self.input.storage = self.password[0 .. self.password.len - 1];
+    self.repeat_timer = try options.loop.addTimer(*Login, repeatDue, self);
+    errdefer self.repeat_timer.remove();
+    self.leave_timer = try options.loop.addTimer(*Login, leaveDue, self);
     options.greeter.owner = self;
     options.greeter.notify = event;
     self.minute = currentMinute();
@@ -72,6 +92,9 @@ pub fn create(options: Options) !*Login {
 
 pub fn destroy(self: *Login) void {
     self.options.greeter.notify = null;
+    self.dropKeys();
+    self.repeat_timer.remove();
+    self.leave_timer.remove();
     self.clear();
     self.compose.deinit();
     self.dropAccount();
@@ -86,22 +109,39 @@ fn clear(self: *Login) void {
     std.crypto.secureZero(u8, &self.scratch);
     self.input.len = 0;
     self.input.cursor = 0;
+    self.hide();
+}
+
+fn hide(self: *Login) void {
+    if (self.reveal) self.scrubbing = true;
     self.reveal = false;
 }
 
 /// The keyboard went away. Whoever comes back starts with an empty field, and
-/// an unanswered question is given up.
+/// a sign-in that has not led to a session is given up.
 pub fn abandon(self: *Login) void {
-    self.clear();
+    self.dropKeys();
     self.focus = 0;
+    self.giveUp();
+    if (self.leaving == .no) self.changed();
+}
+
+fn giveUp(self: *Login) void {
+    self.clear();
     if (self.leaving != .no) return;
-    if (self.prompting()) self.options.greeter.cancel();
-    if (!self.busy()) self.status = self.idleStatus();
-    self.changed();
+    switch (self.options.greeter.phase) {
+        .prompting, .authenticating => {
+            self.options.greeter.abandon();
+            self.status = i18n.tr("Sign-in canceled");
+        },
+        .idle => self.status = self.idleStatus(),
+        // Its answer is on the way, or the session is.
+        .canceling, .starting, .done => {},
+    }
 }
 
 fn changed(self: *Login) void {
-    self.options.changed(self.options.owner);
+    (if (self.scrubbing) self.options.quiet else self.options.changed)(self.options.owner);
 }
 
 fn busy(self: *const Login) bool {
@@ -129,8 +169,88 @@ fn held(state: *gfx.xkb_state, name: [*:0]const u8) bool {
     return gfx.xkb_state_mod_name_is_active(state, name, gfx.XKB_STATE_MODS_EFFECTIVE) > 0;
 }
 
-/// A press. `code` is an XKB keycode.
-pub fn key(self: *Login, state: *gfx.xkb_state, code: u32) void {
+pub fn setRepeat(self: *Login, rate: i32, delay_ms: i32) void {
+    self.key_repeat.setInfo(rate, delay_ms);
+}
+
+/// No key is held any more, or it means something else now.
+pub fn dropKeys(self: *Login) void {
+    self.key_repeat.stop();
+    if (self.repeat_state) |state| gfx.xkb_state_unref(state);
+    self.repeat_state = null;
+    self.scheduleRepeat();
+}
+
+/// `code` is an XKB keycode, here and below.
+pub fn press(self: *Login, state: *gfx.xkb_state, code: u32) void {
+    if (self.repeat_state == null) self.repeat_state = gfx.xkb_state_ref(state);
+    self.key(state, code);
+    const repeats = gfx.xkb_keymap_key_repeats(gfx.xkb_state_get_keymap(state), code) != 0;
+    self.key_repeat.press(code, repeats, self.keyRepeats(state, code), ui.key_repeat.nowMs());
+    self.scheduleRepeat();
+}
+
+pub fn release(self: *Login, code: u32) void {
+    self.key_repeat.release(code);
+    self.scheduleRepeat();
+}
+
+/// By the classic rule: typing, the caret, and stepping through the choices.
+fn keyRepeats(self: *Login, state: *gfx.xkb_state, code: u32) bool {
+    if (self.leaving != .no) return false;
+    const sym = gfx.xkb_state_key_get_one_sym(state, code);
+    defer std.crypto.secureZero(u8, &self.scratch);
+    const length = gfx.xkb_state_key_get_utf8(state, code, &self.scratch, self.scratch.len);
+    const typed: []const u8 = if (length > 0 and length < self.scratch.len) self.scratch[0..@intCast(length)] else "";
+    const sideways = sym == gfx.XKB_KEY_Left or sym == gfx.XKB_KEY_Right;
+    const editing = ui.key_repeat.editingKey(sideways or sym == gfx.XKB_KEY_BackSpace or sym == gfx.XKB_KEY_Delete, typed);
+    return policy.repeats(self.focus, self.busy(), self.focus == 0 and editing, sideways);
+}
+
+fn repeatDue(self: *Login) c_int {
+    const state = self.repeat_state orelse return 0;
+    if (self.key_repeat.due(ui.key_repeat.nowMs())) |code| {
+        // What the key did may have changed what it would do now.
+        if (self.keyRepeats(state, code)) self.key(state, code) else self.key_repeat.stop();
+    }
+    self.scheduleRepeat();
+    return 0;
+}
+
+fn scheduleRepeat(self: *Login) void {
+    // Zero turns the timer off.
+    const wait = self.key_repeat.timeoutMs(ui.key_repeat.nowMs());
+    self.repeat_timer.timerUpdate(if (wait) |ms| @intCast(@max(1, ms)) else 0) catch {};
+}
+
+/// A primary press or tap, in the units of a display of this size.
+pub fn click(self: *Login, x: f32, y: f32, width: f32, height: f32) void {
+    if (self.leaving != .no) return;
+    const geo = Geometry.init(width, height);
+    const eye = text_field.arrange(geo.field(), layout.fieldOptions(text_field.Options), ui.theme.shellPalette()).trailing.?;
+    const greeter = self.options.greeter;
+    if (geo.fieldHit(x, y, eye.x)) |target| {
+        self.focus = target;
+        if (target != 0) self.activate(target);
+    }
+    if (!self.busy()) {
+        if (geo.accountHit(x, y, greeter.users.len)) |delta| {
+            self.focus = policy.focus_account;
+            self.choose(policy.focus_account, delta);
+        }
+        if (geo.sessionHit(x, y, greeter.sessions.len)) {
+            self.focus = policy.focus_session;
+            self.choose(policy.focus_session, 1);
+        }
+    }
+    if (geo.powerHit(x, y)) |target| {
+        self.focus = target;
+        self.activate(target);
+    }
+    self.changed();
+}
+
+fn key(self: *Login, state: *gfx.xkb_state, code: u32) void {
     if (self.leaving != .no) return;
     const sym = gfx.xkb_state_key_get_one_sym(state, code);
     defer std.crypto.secureZero(u8, &self.scratch);
@@ -164,12 +284,10 @@ fn apply(self: *Login, action: policy.Action, typed: []const u8) void {
     switch (action) {
         .none => {},
         .escape => {
-            self.clear();
             self.focus = 0;
-            if (self.prompting()) {
-                self.options.greeter.cancel();
-                self.status = i18n.tr("Sign-in canceled");
-            } else if (!self.busy()) self.status = self.idleStatus();
+            // Also while the password is being checked, unlike the classic
+            // screen: the answer to it then starts nothing.
+            self.giveUp();
         },
         .focus => |backward| {
             var order: [7]u8 = undefined;
@@ -196,7 +314,9 @@ fn apply(self: *Login, action: policy.Action, typed: []const u8) void {
 fn activate(self: *Login, target: u8) void {
     switch (target) {
         0, 2 => self.submit(),
-        1 => self.reveal = !self.reveal,
+        1 => if (self.reveal) self.hide() else {
+            self.reveal = self.options.reveal;
+        },
         // Nothing is started from here yet, not even the power commands.
         3, 4 => self.status = i18n.tr("Power service unavailable"),
         policy.focus_account, policy.focus_session => self.choose(target, 1),
@@ -244,7 +364,7 @@ fn event(owner: ?*anyopaque, what: greeter_mod.Event) void {
         .prompt => |prompt| {
             self.clear();
             self.status = prompt.text;
-            self.reveal = prompt.visible;
+            self.reveal = prompt.visible and self.options.reveal;
             self.focus = 0;
         },
         .rejected => {
@@ -263,6 +383,7 @@ fn event(owner: ?*anyopaque, what: greeter_mod.Event) void {
         },
         .released => {
             self.released = true;
+            self.leave_timer.timerUpdate(leave_ms) catch {};
             return self.finish();
         },
         // The connection is inherited and never reopened: rediwm-dm starts a
@@ -277,7 +398,11 @@ fn event(owner: ?*anyopaque, what: greeter_mod.Event) void {
 
 /// Every display shows the picture that `quiet` asked for.
 pub fn shown(self: *Login) void {
-    if (self.leaving != .painting) return;
+    if (self.leaving != .painting) {
+        if (!self.scrubbing) return;
+        self.scrubbing = false;
+        return self.changed();
+    }
     self.leaving = .shown;
     self.options.greeter.reportQuiet();
     self.finish();
@@ -285,6 +410,11 @@ pub fn shown(self: *Login) void {
 
 fn finish(self: *Login) void {
     if (self.leaving == .shown and self.released) self.options.leave(self.options.owner);
+}
+
+fn leaveDue(self: *Login) c_int {
+    self.options.leave(self.options.owner);
+    return 0;
 }
 
 fn currentMinute() i64 {
@@ -359,7 +489,7 @@ pub fn paint(self: *Login, pixels: []u32, width: i32, height: i32, scale: f32) v
         .name = if (user) |shown_user| shown_user.real else "",
         .user = if (user) |shown_user| shown_user.name else "",
         .avatar_image = borrowed(self.avatar),
-        .focus = self.focus,
+        .focus = if (self.scrubbing) no_focus else self.focus,
         .busy = self.busy(),
         .prompting = self.prompting(),
         .reveal = self.reveal,

@@ -28,6 +28,14 @@ comptime {
     _ = windows;
 }
 
+/// The lock's screen on one display.
+const Prompt = struct {
+    view: View = .{},
+    box: Box = .{},
+    raster: ?Raster = null,
+    dirty: bool = false,
+};
+
 const Shell = struct {
     server: *Server,
     host: *const Host,
@@ -59,10 +67,7 @@ const Shell = struct {
     tooltip_visible: bool = false,
     scrim: View = .{},
     scrim_color: u32 = 0,
-    prompt: View = .{},
-    prompt_box: Box = .{},
-    prompt_raster: ?Raster = null,
-    prompt_dirty: bool = false,
+    prompts: [c.MAX_HEADS]Prompt = @splat(.{}),
     foreign_revision: u64 = 0,
     panel_visible: bool = false,
     menu_retired: bool = false,
@@ -338,35 +343,46 @@ const Shell = struct {
         }
     }
 
-    fn hidePrompt(self: *Shell) void {
-        if (self.prompt.buffer != null) c.rediwm_node_set_enabled(nodeOf(&self.prompt), false);
-        self.server.guard_view = null;
+    fn hidePrompt(self: *Shell, head: usize) void {
+        const prompt = &self.prompts[head];
+        if (prompt.view.buffer != null) c.rediwm_node_set_enabled(nodeOf(&prompt.view), false);
+        self.server.guard_views[head] = null;
+        if (head == 0) self.server.guard_view = null;
     }
 
     // A missing prompt (including allocation failure) leaves the opaque guard
     // in place. No ordinary desktop buffer is admitted to the locked scene.
-    fn orderPrompt(self: *Shell) void {
+    fn orderPrompts(self: *Shell) void {
         const server = self.server;
-        if (!builtinLock(server) or (self.host.guard_paint == null and self.host.guard_paint_physical == null) or server.head_count == 0) return self.hidePrompt();
-        if (self.prompt.buffer == null and !self.addView(&self.prompt)) return;
-        const head = &server.heads[0];
+        const host = self.host;
+        const wanted = builtinLock(server) and (host.guard_paint != null or host.guard_paint_physical != null);
+        const shown = if (!wanted) 0 else if (host.guard_every_display) server.head_count else @min(server.head_count, 1);
+        for (0..self.prompts.len) |i| if (i < shown) self.orderPrompt(i) else self.hidePrompt(i);
+    }
+
+    fn orderPrompt(self: *Shell, index: usize) void {
+        const server = self.server;
+        const prompt = &self.prompts[index];
+        if (prompt.view.buffer == null and !self.addView(&prompt.view)) return;
+        const head = &server.heads[index];
         const area = head.box;
         const raster: ?Raster = if (self.host.guard_paint_physical != null and head.pixels.width > 0 and head.pixels.height > 0)
             Raster.forMenu(area, c.output_pixels(head, area)) orelse .{ .width = area.width, .height = area.height, .scale = 1 }
         else
             null;
-        if (server.guard_view != null and !self.prompt_dirty and std.meta.eql(self.prompt_box, area) and std.meta.eql(self.prompt_raster, raster)) return;
-        self.prompt_box = area;
-        self.prompt_raster = raster;
+        if (server.guard_views[index] != null and !prompt.dirty and std.meta.eql(prompt.box, area) and std.meta.eql(prompt.raster, raster)) return;
+        prompt.box = area;
+        prompt.raster = raster;
         (if (raster) |density|
-            paintPhysical(&self.prompt, area, density, self.host.guard_paint_physical.?, self.host.context)
+            paintPhysical(&prompt.view, area, density, self.host.guard_paint_physical.?, self.host.context)
         else
-            paintView(&self.prompt, area, paintPrompt, self)) catch return self.hidePrompt();
+            paintView(&prompt.view, area, paintPrompt, self)) catch return self.hidePrompt(index);
         // It can show a password, and the memory goes back to everyone.
-        c.pixman_image_set_destroy_function(self.prompt.buffer.*.image, wipe, null);
-        self.prompt_dirty = false;
-        server.guard_view = &self.prompt;
-        c.rediwm_node_set_enabled(nodeOf(&self.prompt), true);
+        c.pixman_image_set_destroy_function(prompt.view.buffer.*.image, wipe, null);
+        prompt.dirty = false;
+        server.guard_views[index] = &prompt.view;
+        if (index == 0) server.guard_view = &prompt.view;
+        c.rediwm_node_set_enabled(nodeOf(&prompt.view), true);
     }
 
     // The panel gives way to a fullscreen window that is topmost on its output.
@@ -429,7 +445,7 @@ const Shell = struct {
     }
 
     fn order(self: *Shell) void {
-        self.orderPrompt();
+        self.orderPrompts();
         if (self.server.layer_count != 0) c.rediwm_node_lower_to_bottom(nodeOf(&self.view));
         const covered = self.panelCovered();
         const visible = self.panel_visible and self.server.locker == null and !covered;
@@ -547,7 +563,8 @@ const Shell = struct {
         self.chip_previews.deinit();
         server.osd_view = null;
         server.tooltip_view = null;
-        for ([_]*View{ &self.prompt, &self.switcher_label, &self.switcher_row, &self.switcher_hub, &self.switcher, &self.tooltip, &self.osd, &self.chip_preview, &self.menu_tip, &self.menu, &self.scrim, &self.panel, &self.view }) |view| {
+        for (&self.prompts) |*prompt| if (prompt.view.buffer != null) c.rediwm_node_destroy(nodeOf(&prompt.view));
+        for ([_]*View{ &self.switcher_label, &self.switcher_row, &self.switcher_hub, &self.switcher, &self.tooltip, &self.osd, &self.chip_preview, &self.menu_tip, &self.menu, &self.scrim, &self.panel, &self.view }) |view| {
             if (view.buffer != null) c.rediwm_node_destroy(nodeOf(view));
         }
         alloc.destroy(self);
@@ -773,7 +790,7 @@ fn wipe(raw: ?*c.pixman_image_t, _: ?*anyopaque) callconv(.c) void {
 
 fn paintPrompt(data: ?*anyopaque, pixels: [*c]u32) callconv(.c) bool {
     const shell: *Shell = @ptrCast(@alignCast(data.?));
-    return shell.host.guard_paint.?(shell.host.context, pixels, shell.prompt_box.width, shell.prompt_box.height);
+    return shell.host.guard_paint.?(shell.host.context, pixels, shell.prompts[0].box.width, shell.prompts[0].box.height);
 }
 
 fn deadline(data: ?*anyopaque) callconv(.c) c_int {
@@ -857,7 +874,7 @@ export fn desktop_finish(server: *Server) void {
 export fn desktop_guard_changed(server: *Server) void {
     const shell = of(server) orelse return;
     if (!builtinLock(server)) return;
-    shell.prompt_dirty = true;
+    for (&shell.prompts) |*prompt| prompt.dirty = true;
     @import("native_repaint_origin.zig").emit(server, .shell_desktop_guard_changed);
 }
 

@@ -151,7 +151,11 @@ export fn lock_key(server: *Server, code: u32, pressed: bool) bool {
     const guard = server.locker;
     if (guard == null or guard.*.client != null) return false;
     const host = server.desktop_input;
-    if (!pressed or host == null or host.*.guard_key == null) return true;
+    if (host == null or host.*.guard_key == null) return true;
+    if (!pressed) {
+        if (host.*.guard_key_released) |released| released(host.*.context, code);
+        return true;
+    }
     if (guard.*.origin == c.LOCK_CLIENT) {
         guard.*.origin = c.LOCK_BUILTIN;
         @import("native_repaint_origin.zig").emit(server, .lock_lock_key);
@@ -169,7 +173,7 @@ export fn desktop_lock_pending(server: *Server) bool {
     return lock_ticket(server) != 0;
 }
 /// The cover has a picture that matters: `lock_covered` comes again once every
-/// display shows it.
+/// display shows it. Without a display it waits for one.
 export fn desktop_guard_present(server: *Server) void {
     const guard = server.locker;
     if (guard == null or guard.*.origin != c.LOCK_BUILTIN or guard.*.client != null) return;
@@ -177,7 +181,24 @@ export fn desktop_guard_present(server: *Server) void {
     guard.*.covered = false;
     guard.*.epoch = server.lock_epoch;
     c.desktop_guard_changed(server);
-    if (server.head_count == 0) lock_presented(server, lock_ticket(server));
+}
+
+/// A primary press or tap at a point of the layout. True: it was the cover's.
+export fn lock_press(server: *Server, x: f64, y: f64) bool {
+    const guard = server.locker;
+    if (guard == null or guard.*.origin != c.LOCK_BUILTIN or guard.*.client != null) return false;
+    const host = server.desktop_input orelse return false;
+    const press = host.*.guard_press orelse return false;
+    for (server.heads[0..server.head_count], server.guard_views[0..server.head_count]) |*head, view| {
+        const box = head.box;
+        const left: f64 = @floatFromInt(box.x);
+        const top: f64 = @floatFromInt(box.y);
+        // Only where a screen is shown.
+        if (view == null or x < left or y < top or x >= left + @as(f64, @floatFromInt(box.width)) or y >= top + @as(f64, @floatFromInt(box.height))) continue;
+        press(host.*.context, x - left, y - top, @intCast(box.width), @intCast(box.height));
+        break;
+    }
+    return true;
 }
 export fn desktop_request_cover(server: *Server) void {
     @import("native_repaint_origin.zig").emit(server, .lock_desktop_request_cover);

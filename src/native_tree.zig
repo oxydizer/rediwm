@@ -61,6 +61,11 @@ pub export fn tree_init(surface: *Surface) bool {
     return true;
 }
 
+fn guards(server: *const Server, view: *const View) bool {
+    for (server.guard_views) |guard| if (guard == view) return true;
+    return false;
+}
+
 // The lock guard and its own surfaces are the only leaves shown while locked.
 fn collect(raw: [*c]c.struct_rediwm_buffer, x: c_int, y: c_int, data: ?*anyopaque) callconv(.c) void {
     const server: *Server = @ptrCast(@alignCast(data.?));
@@ -76,7 +81,7 @@ fn collect(raw: [*c]c.struct_rediwm_buffer, x: c_int, y: c_int, data: ?*anyopaqu
         if (!locked and owner != null and (owner.?.lock_role or !workspace.visible(owner.?))) return;
         surface.*.root = owner;
         if (owner) |root_surface| view.item.clip = @import("native_band.zig").groupClip(root_surface, view);
-    } else if (locked and view != @as(?*View, server.guard_view)) return;
+    } else if (locked and !guards(server, view)) return;
     if (!locked and view.surface == null) view.item.clip = if (view.shell_clip != null) view.shell_clip else @import("native_band.zig").rimClip(view);
     const item = &view.item;
     item.kind = if (view.surface != null) c.REDIWM_ITEM_SURFACE else c.REDIWM_ITEM_BUFFER;

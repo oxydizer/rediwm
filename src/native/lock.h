@@ -17,6 +17,7 @@ struct lock {
 };
 
 bool lock_key(struct server *, uint32_t code, bool pressed);
+bool lock_press(struct server *, double x, double y);
 void lock_local(struct server *);
 bool lock_init(struct server *);
 bool lock_validate(struct surface *, const struct update *);

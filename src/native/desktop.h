@@ -206,6 +206,13 @@ struct desktop_host {
   bool startup_locked;
   bool (*session_ready)(void *context);
   void (*guard_key)(void *context, uint32_t code);
+  /* Optional. */
+  void (*guard_key_released)(void *context, uint32_t code);
+  /* Optional. A primary press or tap on the cover, in the units of a display
+   * of this size. */
+  void (*guard_press)(void *context, double x, double y, int width, int height);
+  /* Paint the cover's screen on every display, not only on the first. */
+  bool guard_every_display;
   bool (*guard_paint)(void *context, uint32_t *pixels, int width, int height);
   /* Instead of guard_paint: in the display's own pixels. */
   bool (*guard_paint_physical)(void *context, uint32_t *pixels, int width, int height, float scale);

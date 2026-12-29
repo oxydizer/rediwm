@@ -19,12 +19,13 @@ import time
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent)]
-from settings_app import Displays, KEYBOARD, PITCH, SEGMENT, wait
+from settings_app import Displays, KEYBOARD, MOUSE, PITCH, SEGMENT, TOUCHSCREEN, wait
 
 ESCAPE, BACKSPACE, TAB, ENTER, SHIFT, RIGHT = 1, 14, 15, 28, 42, 106
 CODES = {letter: code for row, first in (("qwertyuiop", 16), ("asdfghjkl", 30), ("zxcvbnm", 44))
          for code, letter in enumerate(row, first)}
 WIDTH, HEIGHT = 1280, 800
+SIZES = (WIDTH, HEIGHT), (1024, 768)  # side by side, the first at the left
 
 
 class Service:
@@ -85,8 +86,15 @@ class Greeter:
         self.displays.start()
         self.service = Service(service)
         self.seen("enabled", 2)
-        self.source.sendall(struct.pack("=iii", ord("a"), KEYBOARD, 0))
+        self.plug(KEYBOARD)
         time.sleep(.3)
+
+    def send(self, kind, first, second=0):
+        self.source.sendall(struct.pack("=iii", ord(kind), first, second))
+
+    def plug(self, *devices):
+        for device in devices:
+            self.send("a", device)
 
     def seen(self, action, count=1):
         wait(lambda: self.alive() and self.displays.count(action) >= count, action)
@@ -97,7 +105,29 @@ class Greeter:
 
     def key(self, code):
         for pressed in (1, 0):
-            self.source.sendall(struct.pack("=iii", ord("k"), code, pressed))
+            self.send("k", code, pressed)
+
+    def click(self, x, y, display=0, touch=False):
+        """A point of one display's login panel, in the units of its design."""
+        scale, left, top = panel(display)
+        place = int(left + x * scale) + display * WIDTH, int(top + y * scale)
+        if touch:
+            self.send("d", *place)
+            self.send("u", 0)
+        else:
+            self.send("p", *place)
+            for pressed in (1, 0):
+                self.send("b", 0x110, pressed)
+
+    def leave_seat(self):
+        self.back = self.displays.count("enabled") + 2
+        self.commands.sendall(b"d")
+        assert self.commands.recv(32) == b"paused"
+
+    def return_seat(self):
+        self.commands.sendall(b"e")
+        # The devices report themselves again.
+        self.seen("enabled", self.back)
 
     def type(self, text):
         for letter in text:
@@ -105,16 +135,26 @@ class Greeter:
         # Keys still on their way would count for whatever comes next.
         self.settled()
 
-    def settled(self):
-        """The first display's picture, once nothing more is drawn."""
+    def settled(self, display=0):
+        """A display's picture, once nothing more is drawn."""
         before = None
         while before != (before := len(self.displays.events)):
             time.sleep(.25)
         self.alive()
-        slot = next(value for action, value in reversed(self.displays.events)
-                    if action in ("queued", "enabled") and value > 10) % 10
-        data = os.pread(self.storage.fileno(), HEIGHT * PITCH, (slot - 1) * SEGMENT)
-        return [data[y * PITCH:y * PITCH + WIDTH * 4] for y in range(HEIGHT)]
+        return self.buffers(display)[0]
+
+    def buffers(self, display=0):
+        """What a display shows, and the picture before it, which stays in memory."""
+        slots = []
+        for action, value in reversed(self.displays.events):
+            if action in ("queued", "enabled") and (value > 10) == (display == 0) and value % 10 not in slots:
+                slots.append(value % 10)
+        width, height = SIZES[display]
+        pictures = []
+        for slot in slots[:2]:
+            data = os.pread(self.storage.fileno(), height * PITCH, (slot - 1) * SEGMENT)
+            pictures.append([data[y * PITCH:y * PITCH + width * 4] for y in range(height)])
+        return pictures
 
     def ended(self):
         assert self.process.wait(timeout=6) == 0, self.log.read_text()
@@ -123,19 +163,27 @@ class Greeter:
         assert "panic" not in text and "leak" not in text, text
 
 
-# The classic geometry on 1280x800: 0.85 of the 600x900 canvas's 8/9.
-SCALE = .85 * 800 / 900
-LEFT, TOP = (WIDTH - 390 * SCALE) / 2, (HEIGHT - 670 * SCALE) / 2 - 20 * SCALE
+def panel(display):
+    """The classic geometry: 0.85 of a 600x900 canvas that fits the height."""
+    width, height = SIZES[display]
+    scale = .85 * height / 900
+    return scale, (width - 390 * scale) / 2, (height - 670 * scale) / 2 - 20 * scale
 
 
 def part(picture, x, y, w, h):
     """A part of the login panel, in the units of its design."""
-    x, y, w, h = LEFT + x * SCALE, TOP + y * SCALE, w * SCALE, h * SCALE
+    scale, left, top = panel(0 if len(picture) == HEIGHT else 1)
+    x, y, w, h = left + x * scale, top + y * scale, w * scale, h * scale
     return [row[int(x) * 4:int(x + w) * 4] for row in picture[int(y):int(y + h)]]
 
 
 def field(picture):
     return part(picture, 0, 430, 390, 56)
+
+
+def typed(picture):
+    """The field without its frame, which shows the focus."""
+    return part(picture, 60, 440, 250, 36)
 
 
 def png(path, picture):
@@ -196,12 +244,8 @@ def check_login(binary, driver, root, pictures):
 
     # Another session in front: an empty field afterwards.
     greeter.type("half")
-    count = greeter.displays.count("enabled")
-    greeter.commands.sendall(b"d")
-    assert greeter.commands.recv(32) == b"paused"
-    greeter.commands.sendall(b"e")
-    greeter.seen("enabled", count + 2)
-    greeter.source.sendall(struct.pack("=iii", ord("a"), KEYBOARD, 0))
+    greeter.leave_seat()
+    greeter.return_seat()
     assert field(greeter.settled()) == field(empty), "typed text survived the switch"
     key(ENTER)
     assert service.quiet(), "typed text was sent after the switch"
@@ -246,14 +290,10 @@ def check_login(binary, driver, root, pictures):
     service.write(type="question", kind="visible", text="Code:")
     greeter.settled()
     greeter.type("code")
-    count = greeter.displays.count("enabled")
-    greeter.commands.sendall(b"d")
-    assert greeter.commands.recv(32) == b"paused"
+    greeter.leave_seat()
     assert service.read() == {"type": "cancel"}
     service.write(type="ok")
-    greeter.commands.sendall(b"e")
-    greeter.seen("enabled", count + 2)
-    greeter.source.sendall(struct.pack("=iii", ord("a"), KEYBOARD, 0))
+    greeter.return_seat()
     assert field(greeter.settled()) == field(empty)
 
     # The other session, a code that may be seen, and in.
@@ -297,6 +337,179 @@ def check_login(binary, driver, root, pictures):
     assert not list((root / "runtime").iterdir())
 
 
+def check_given_up(binary, driver, root):
+    """Whoever leaves during the check is not signed in, whatever its result."""
+    greeter = Greeter(binary, driver, root)
+    service, key = greeter.service, greeter.key
+    empty = field(greeter.settled())
+
+    def by_escape(late):
+        key(ESCAPE)
+        assert service.quiet(), "a cancel that could be taken for the due answer"
+        late()
+
+    def by_seat(late):
+        greeter.leave_seat()
+        assert service.quiet(), "a cancel that could be taken for the due answer"
+        late()
+
+    def by_unplugging(late):
+        greeter.send("r", KEYBOARD)
+        assert service.quiet(), "a cancel that could be taken for the due answer"
+        late()
+
+    ask = lambda kind="secret": service.write(type="question", kind=kind, text="Password:")
+    for give_up in (by_escape, by_seat, by_unplugging):
+        for result in ("question", "ok", "denied"):
+            greeter.type("right")
+            key(ENTER)
+            assert service.read()["type"] == "login"
+            if result != "question":
+                ask()
+                assert service.read() == {"type": "answer", "response": "right"}
+            greeter.settled()
+            give_up(ask if result == "question" else lambda: service.write(type=result, text="no"))
+            answer = service.read()
+            assert answer == {"type": "cancel"}, (give_up.__name__, result, answer)
+            service.write(type="ok")
+            assert service.quiet(), "it went on after the cancellation"
+            if give_up is by_seat:
+                greeter.return_seat()
+            if give_up is by_unplugging:
+                greeter.plug(KEYBOARD)
+            assert field(greeter.settled()) == empty, (give_up.__name__, result)
+
+    # A shown password leaves the screen, and the picture before it as well.
+    greeter.type("xyz")
+    key(TAB)
+    dots = typed(greeter.settled())
+    key(ENTER)
+    assert typed(greeter.settled()) != dots
+    key(ENTER)
+    greeter.settled()
+    assert [typed(picture) == dots for picture in greeter.buffers()] == [True, True], "still in the other buffer"
+    assert len({str(typed(picture)) for picture in greeter.buffers(1)}) == 1, "still in the second display's"
+    key(ESCAPE)
+
+    # In `canceling` only one answer makes sense. Anything else: no guessing.
+    greeter.type("right")
+    key(ENTER)
+    assert service.read()["type"] == "login"
+    ask()
+    service.read()
+    ask("visible")
+    greeter.settled()
+    key(ESCAPE)
+    assert service.read() == {"type": "cancel"}
+    service.write(type="denied", text="no")
+    greeter.ended()
+
+
+def check_never_shown(binary, driver, root):
+    """Accepted, but nobody can see it: no claim that a display shows anything."""
+    for name in ("seat", "displays"):
+        greeter = Greeter(binary, driver, Path(f"{root}-{name}"))
+        service = greeter.service
+        greeter.type("right")
+        greeter.key(ENTER)
+        assert service.read()["type"] == "login"
+        service.write(type="ok")
+        assert service.read()["type"] == "start"
+        if name == "seat":
+            greeter.leave_seat()
+        else:
+            greeter.kept[0].sendall(b"0")
+            greeter.seen("disabled", 2)
+            time.sleep(.3)
+        service.write(type="ok")
+        assert service.quiet(1), ("reported without a display", name)
+        service.sock.close()
+        assert greeter.process.wait(timeout=3) == 0, greeter.log.read_text()
+
+
+def check_input(binary, driver, root, pictures):
+    """Pointer, touch and held keys, on two displays with one focus."""
+    greeter = Greeter(binary, driver, root)
+    greeter.plug(MOUSE, TOUCHSCREEN)
+    service, key, click = greeter.service, greeter.key, greeter.click
+    accounts = [entry.pw_name for entry in sorted(pwd.getpwall(), key=lambda entry: entry.pw_uid)
+                if 1000 <= entry.pw_uid <= 60000 and not entry.pw_shell.endswith(("nologin", "false"))]
+    greeter.send("p", 5, 5)
+    greeter.settled()
+    second = greeter.settled(1)
+    if pictures:
+        png(pictures / "greeter-second.png", second)
+    greeter.type("xyz")
+    assert field(greeter.settled(1)) != field(second), "the second display does not follow"
+    key(TAB)  # Without the caret.
+    dots = typed(greeter.settled())
+
+    # The eye, by pointer on the second display and by touch on the first.
+    click(370, 458, display=1)
+    shown = typed(greeter.settled())
+    assert shown != dots, "the eye does nothing"
+    click(370, 458, touch=True)
+    assert typed(greeter.settled()) == dots, "a tap does nothing"
+    # What was typed belongs to an account.
+    if len(accounts) > 1:
+        click(195 + 110, 270)
+        assert typed(greeter.settled()) != dots
+        click(200, 458)
+        greeter.type("abc")
+    # Log In, on the second display.
+    click(195, 534, display=1)
+    assert service.read() == {"type": "login", "user": accounts[1 % len(accounts)]}
+    service.write(type="question", kind="secret", text="Password:")
+    assert service.read() == {"type": "answer", "response": "abc" if len(accounts) > 1 else "xyz"}
+    # Nothing there can be pressed twice.
+    click(195, 534)
+    assert service.quiet()
+    service.write(type="denied", text="no")
+    assert service.read() == {"type": "cancel"}
+    service.write(type="ok")
+    time.sleep(1.6)
+    greeter.send("p", 5, 5)
+    click(200, 458)
+    greeter.send("p", 5, 5)
+    blank = field(greeter.settled())
+
+    # A held key repeats until it is let go.
+    greeter.type("a")
+    one = field(greeter.settled())
+    key(BACKSPACE)
+    greeter.send("k", CODES["a"], 1)
+    time.sleep(1.2)
+    greeter.send("k", CODES["a"], 0)
+    many = field(greeter.settled())
+    time.sleep(.5)
+    assert field(greeter.settled()) == many != one, "no repeat, or no end"
+    greeter.send("k", BACKSPACE, 1)
+    time.sleep(3)
+    greeter.send("k", BACKSPACE, 0)
+    assert field(greeter.settled()) == blank
+    # Held while the seat goes: nothing is typed for whoever comes back.
+    greeter.send("k", CODES["a"], 1)
+    time.sleep(.8)
+    greeter.leave_seat()
+    greeter.return_seat()
+    time.sleep(1)
+    assert field(greeter.settled()) == blank, "still repeating"
+
+    # A display goes, and comes back.
+    for connected in b"1", b"2":
+        greeter.type("half")
+        assert field(greeter.settled()) != blank
+        count = len(greeter.displays.events)
+        greeter.kept[0].sendall(connected)
+        wait(lambda: len(greeter.displays.events) > count, "the change")
+        assert field(greeter.settled()) == blank, "typed text survived a change of displays"
+        key(ENTER)
+        assert service.quiet()
+    assert field(greeter.settled(1)) == field(second), "no screen on the display that came back"
+    service.sock.close()
+    greeter.ended()
+
+
 def check_lost_service(binary, driver, root):
     """Without its service it cannot let anyone in, so it ends."""
     greeter = Greeter(binary, driver, root)
@@ -326,6 +539,9 @@ def main():
         subprocess.run(["cc", "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror", *flags, HERE / "kms_fixture.c",
                         HERE / "input_fixture.c", HERE / "gamma_fixture.c", "-o", driver, "-ldl", "-lgbm"], check=True)
         check_login(binary, driver, tmp / "login", args.pictures)
+        check_given_up(binary, driver, tmp / "given-up")
+        check_never_shown(binary, driver, tmp / "never-shown")
+        check_input(binary, driver, tmp / "input", args.pictures)
         check_lost_service(binary, driver, tmp / "lost")
     print(f"{binary}: signed in through a simulated rediwm-dm, and nothing typed was kept or shown")
 

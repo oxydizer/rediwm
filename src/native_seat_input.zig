@@ -290,6 +290,9 @@ pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32
         seat.start_tap = 0;
         windows.clearMenuSerial(seat);
         if (comptime installed) TabGroup.noteInput(seat.hover);
+        // The lock's own screen. Its release finds no button held, below.
+        if (code == 0x110 and seat.inside and seat.buttons == 0 and
+            c.lock_press(seat.server, c.wl_fixed_to_double(seat.x), c.wl_fixed_to_double(seat.y))) return;
     }
     // Ownership survives Escape, unmap and lock, even if the grab no
     // longer has a target. Ending the grab may synchronously repick a

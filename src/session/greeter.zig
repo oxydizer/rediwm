@@ -66,6 +66,8 @@ pub const Greeter = struct {
     /// The first answer, typed before the daemon asks for it.
     pending: [512]u8 = @splat(0),
     pending_len: ?usize = null,
+    /// Given up while an answer was due (`abandon`).
+    abandoned: bool = false,
     message: [256]u8 = @splat(0),
     owner: ?*anyopaque = null,
     notify: ?*const fn (owner: ?*anyopaque, event: Event) void = null,
@@ -154,6 +156,7 @@ pub const Greeter = struct {
         if (first.len > self.pending.len) return error.TooLong;
         @memcpy(self.pending[0..first.len], first);
         self.pending_len = first.len;
+        self.abandoned = false;
         self.phase = .authenticating;
         self.send(.{ .login = user.name }) catch |err| {
             self.clearPending();
@@ -180,6 +183,22 @@ pub const Greeter = struct {
         self.send(.cancel) catch self.disconnect();
     }
 
+    /// Gives up a sign-in at any point before the session is asked for. While
+    /// the daemon still owes an answer, a cancel now could not be told from it:
+    /// "accepted" and "canceled" are both `ok`. It answers each request exactly
+    /// once, so the cancel follows that answer, whatever it is, and no session
+    /// is asked for. After `start` there is nothing left to cancel.
+    pub fn abandon(self: *Greeter) void {
+        switch (self.phase) {
+            .prompting => self.cancel(),
+            .authenticating => {
+                self.clearPending();
+                self.abandoned = true;
+            },
+            else => {},
+        }
+    }
+
     /// Adopts an already connected daemon peer (tests or manual adoption).
     pub fn adopt(self: *Greeter, fd: c_int) !void {
         self.disconnect();
@@ -196,6 +215,7 @@ pub const Greeter = struct {
         self.source = null;
         if (self.client) |*client| client.close();
         self.client = null;
+        self.abandoned = false;
         if (self.phase != .done) self.phase = .idle;
         self.clearPending();
     }
@@ -266,8 +286,16 @@ pub const Greeter = struct {
             self.ready_pending = false;
             return null;
         }
+        if (self.abandoned) {
+            self.abandoned = false;
+            self.phase = .canceling;
+            self.send(.cancel) catch return self.failSend();
+            return null;
+        }
         switch (self.phase) {
+            // Nothing else was due, so nothing else can be meant.
             .canceling => {
+                if (response != .ok) return self.failSend();
                 self.phase = .idle;
                 return .canceled;
             },
