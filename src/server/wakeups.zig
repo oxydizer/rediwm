@@ -26,6 +26,7 @@ pub fn handleAudioWake(fd: c_int, mask: wl.EventMask, server: *Server) c_int {
     var buf: [8]u8 = undefined;
     _ = std.posix.system.read(fd, &buf, buf.len);
     @import("../osd.zig").refreshAudio(server);
+    @import("../audio/sounds.zig").audioChanged(server);
     var iterator = server.outputs.iterator(.forward);
     while (iterator.next()) |output| {
         if (output.taskbar) |bar| bar.markDirty(Taskbar.paint_audio);
@@ -47,6 +48,8 @@ pub fn handleBatteryUevent(fd: c_int, mask: wl.EventMask, server: *Server) c_int
 /// Uses the same snapshots as the badge, without another timer or sysfs read.
 pub fn updateBatteryWarning(server: *Server, state: battery_mod.State) void {
     if (server.greeter_mode) return;
+    var warned = false;
+    defer @import("../audio/sounds.zig").batteryChanged(server, state, warned);
     const manager = server.notifications orelse return;
     switch (server.battery_warning.update(state)) {
         .none => {},
@@ -75,6 +78,7 @@ pub fn updateBatteryWarning(server: *Server, state: battery_mod.State) void {
                 server.battery_warning.notified = false;
                 break :blk null;
             };
+            warned = server.battery_warning_id != null;
         },
     }
 }

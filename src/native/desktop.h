@@ -228,6 +228,9 @@ struct desktop_host {
   /* Hardware audio and backlight keys may be handled even while a shell menu has focus. */
   bool (*audio_key)(void *context, uint32_t key);
   bool (*media_key)(void *context, uint32_t key);
+  /* An app rang the bell; hardware was plugged in or out during this session. */
+  void (*system_bell)(void *context);
+  void (*device_changed)(void *context, bool plugged);
   bool (*emoji_open)(void *context, const struct emoji_target *target);
   bool (*capture_open)(void *context, uint32_t head, bool picker);
   bool (*recording_toggle)(void *context, uint32_t head, bool allow_open);

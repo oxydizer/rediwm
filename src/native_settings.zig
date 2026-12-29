@@ -66,6 +66,7 @@ pub fn start(self: *Host) !void {
         .reload_config = reload.reloadForClient,
         .config_loaded = reload.configLoaded,
         .state = state,
+        .sound = @import("native_sounds.zig").request,
         .action = action,
         .spawn = spawn,
         .open_menu = openMenu,
@@ -445,6 +446,11 @@ fn action(context: *anyopaque, caller: Ipc.Caller, change: settings.Action) !?vo
             if (choice.workspace == 0 or choice.workspace > workspace_count) return error.InvalidRequest;
             if (choice.layout == .scrolling) return error.Unsupported;
             if (!native.desktop_layout_workspace_set(self.server, choice.workspace, choice.layout != .floating)) return error.Unavailable;
+        },
+        .volume_moved => self.sounds.volumeAsked(),
+        .preview_sound => |name| {
+            try @import("native_sounds.zig").request(self, caller, .{ .preview = name });
+            return null;
         },
         .brightness => |level| {
             if (!std.math.isFinite(level) or level < 0.01 or level > 1) return error.InvalidRequest;

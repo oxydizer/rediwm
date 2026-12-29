@@ -58,6 +58,8 @@ const Input = struct {
     arrow_revision: u64 = 0,
     pictures: @import("native_cursor_pictures.zig") = .{},
     keyboards: i32 = 0,
+    /// The devices present at the start have all been read.
+    listed: bool = false,
     pointers: i32 = 0,
     touches: i32 = 0,
     // Every keyboard, and the keys down on it whoever consumed them.
@@ -552,7 +554,12 @@ const Input = struct {
         if (self.test_scroll != null) cancelTestScroll(self, null, false);
         const kind = c.libinput_event_get_type(event);
         switch (kind) {
-            c.LIBINPUT_EVENT_DEVICE_ADDED, c.LIBINPUT_EVENT_DEVICE_REMOVED => return self.changeDevice(c.libinput_event_get_device(event), kind == c.LIBINPUT_EVENT_DEVICE_ADDED),
+            c.LIBINPUT_EVENT_DEVICE_ADDED, c.LIBINPUT_EVENT_DEVICE_REMOVED => {
+                const device = c.libinput_event_get_device(event);
+                const added = kind == c.LIBINPUT_EVENT_DEVICE_ADDED;
+                if (!self.changeDevice(device, added)) return false;
+                if (self.listed) self.tellDesktop(device, added);
+            },
             c.LIBINPUT_EVENT_KEYBOARD_KEY => self.key(c.libinput_event_get_device(event), c.libinput_event_get_keyboard_event(event)),
             c.LIBINPUT_EVENT_POINTER_MOTION,
             c.LIBINPUT_EVENT_POINTER_MOTION_ABSOLUTE,
@@ -599,7 +606,18 @@ const Input = struct {
         self.seat.cursor.local = true;
         const server: *Server = self.seat.server;
         self.events = c.wl_event_loop_add_fd(c.wl_display_get_event_loop(server.display), c.libinput_get_fd(self.context), c.WL_EVENT_READABLE, dispatch, self);
-        return self.events != null and self.process();
+        if (self.events == null or !self.process()) return false;
+        self.listed = true;
+        return true;
+    }
+
+    /// Hardware a person plugs in, not a lid switch. Observes only.
+    fn tellDesktop(self: *Input, device: ?*c.struct_libinput_device, added: bool) void {
+        const host = self.seat.server.*.desktop_input;
+        if (host == null) return;
+        const heard = host.*.device_changed orelse return;
+        inline for (.{ c.LIBINPUT_DEVICE_CAP_KEYBOARD, c.LIBINPUT_DEVICE_CAP_POINTER, c.LIBINPUT_DEVICE_CAP_TOUCH, c.LIBINPUT_DEVICE_CAP_TABLET_TOOL, c.LIBINPUT_DEVICE_CAP_TABLET_PAD }) |capability|
+            if (c.libinput_device_has_capability(device, capability) != 0) return heard(host.*.context, added);
     }
 };
 

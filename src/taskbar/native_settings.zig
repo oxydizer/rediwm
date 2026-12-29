@@ -291,6 +291,7 @@ fn rebuild(self: *Settings, preserve_scroll: bool, preserve_focus: bool) void {
         break :blk focus_buffer[0..name.len];
     } else "";
     self.dispatcher.reset();
+    tree.sound.service = self.service;
     sound_section.build(&tree.sound, if (self.service) |svc| svc.manager else null);
     self.audio_generation = if (self.service) |svc| svc.snapshot.generation else null;
     self.brightness_state = self.brightnessState();

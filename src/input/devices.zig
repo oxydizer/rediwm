@@ -14,6 +14,12 @@ var virtual_pointer_tag: u8 = 0;
 pub fn newInput(listener: *wl.Listener(*wlr.InputDevice), device: *wlr.InputDevice) void {
     const input: *Input = @fieldParentPtr("new_input", listener);
     input.addDevice(device);
+    if (heard(device)) input.server.sounds.deviceChanged(true);
+}
+
+/// Hardware a person plugs in: not a virtual device, nor a lid switch.
+pub fn heard(device: *wlr.InputDevice) bool {
+    return device.isLibinput() and device.type != .@"switch";
 }
 
 /// wayvnc, KDE Connect and similar remote-input clients. Their pointer shares

@@ -54,6 +54,8 @@ pub const Port = struct {
     allowed: *const fn (*anyopaque, socket.SandboxCaller) bool,
     query: *const fn (*anyopaque, std.mem.Allocator, protocol.Request) anyerror!protocol.Response,
     state: *const fn (*anyopaque, std.mem.Allocator) anyerror!settings.State,
+    /// Answered with `respond`, after the worker looked the sounds up.
+    sound: ?*const fn (*anyopaque, Caller, SoundRequest) anyerror!void = null,
     /// Null: `reply` follows.
     action: *const fn (*anyopaque, Caller, settings.Action) anyerror!?void,
     spawn: *const fn (*anyopaque, []const []const u8) anyerror!void,
@@ -61,6 +63,8 @@ pub const Port = struct {
     /// The connection ended, and with it whatever it was previewing.
     gone: *const fn (*anyopaque, u64) void,
 };
+
+pub const SoundRequest = union(enum) { inspect, play: []const u8, preview: []const u8 };
 
 /// Whom to answer later. `request` borrows the request's memory: `own` it.
 pub const Caller = struct {
@@ -200,9 +204,17 @@ pub fn configLoaded(self: *Server) void {
 
 /// The answer to an action that returned null.
 pub fn reply(self: *Server, caller: Caller, result: anyerror!void) void {
+    self.respond(caller, if (result) |_| .{ .ok = .handled } else |err| .{ .err = @errorName(err) });
+}
+
+/// The session may have locked, or the caller lost its allowance, since it asked.
+pub fn respond(self: *Server, caller: Caller, answer: protocol.Response) void {
     const client = self.find(caller.client) orelse return;
-    const locked = self.port.locked(self.port.context);
-    const response: protocol.Response = if (locked) .{ .err = "SessionLocked" } else if (result) |_| .{ .ok = .handled } else |err| .{ .err = @errorName(err) };
+    var response = answer;
+    if (client.sandbox) |peer| if (!self.port.allowed(self.port.context, peer)) {
+        response = .{ .err = "PermissionDenied" };
+    };
+    if (self.port.locked(self.port.context)) response = .{ .err = "SessionLocked" };
     protocol.stringifyResponseWithId(caller.request, response, client.writer()) catch return client.destroy();
     client.interest();
 }
@@ -431,6 +443,13 @@ pub const Client = struct {
         if (response) |found| try protocol.stringifyResponseWithId(envelope.id, found, self.writer());
     }
 
+    fn sound(self: *Client, id: ?protocol.RequestId, wanted: SoundRequest) !void {
+        const port = &self.server.port;
+        const request = port.sound orelse return error.Unsupported;
+        if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) return error.PermissionDenied;
+        try request(port.context, .{ .client = self.id, .request = id }, wanted);
+    }
+
     fn answer(self: *Client, arena: std.mem.Allocator, id: ?protocol.RequestId, request: protocol.Request) !?protocol.Response {
         const port = &self.server.port;
         if (port.locked(port.context)) return error.SessionLocked;
@@ -476,6 +495,10 @@ pub const Client = struct {
                 self.hit_epoch = epoch;
                 self.hit_layout = layout;
                 return response;
+            },
+            .get_sounds => {
+                try self.sound(id, .inspect);
+                return null;
             },
             .get_settings_state => return .{ .ok = .{ .settings_state = try port.state(port.context, arena) } },
             .event_stream_filtered => |filter| {
@@ -591,6 +614,10 @@ pub const Client = struct {
                     if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) return error.PermissionDenied;
                     const reload = port.reload_config orelse return error.Unsupported;
                     try reload(port.context, .{ .client = self.id, .request = id });
+                    return null;
+                },
+                .play_sound => |args| {
+                    try self.sound(id, .{ .play = args.event });
                     return null;
                 },
                 .settings_action => |change| {

@@ -328,7 +328,7 @@ pub fn runPowerSelection(self: *Host) void {
         .lock_screen => if (auth_enabled) {
             _ = native.desktop_lock_pending(self.server);
         },
-        .quit => native.desktop_session_quit(self.server),
+        .quit => @import("native_sounds.zig").quit(self),
         .reboot, .poweroff, .@"suspend" => if (self.power_actions) |*power| {
             const kind: @import("session/power.zig").Kind = switch (action) {
                 .reboot => .reboot,

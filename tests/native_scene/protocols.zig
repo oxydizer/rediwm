@@ -636,6 +636,30 @@ test "modal ownership rejects cycles, orders transients and restores focus" {
     try expect(child.tree.*.node.enabled);
 }
 
+test "the system bell reaches the desktop unless the session is locked" {
+    globals = 0;
+    const Heard = struct {
+        var count: u32 = 0;
+        fn ring(_: ?*anyopaque) callconv(.c) void {
+            count += 1;
+        }
+    };
+    const host: c.struct_desktop_host = .{ .system_bell = Heard.ring };
+    var server: c.struct_server = .{};
+    try expect(c.init_system_bell(&server));
+    bindings[0].?(null, &server, 1, 0);
+    const ring = entries[0].requests(c.struct_xdg_system_bell_v1_interface).ring.?;
+    ring(null, entries[0].handle(), null);
+    try expect(Heard.count == 0);
+    server.desktop_input = &host;
+    ring(null, entries[0].handle(), null);
+    try expect(Heard.count == 1);
+    var lock: u32 = 0;
+    server.locker = @ptrCast(@alignCast(&lock));
+    ring(null, entries[0].handle(), null);
+    try expect(Heard.count == 1);
+}
+
 test "decoration objects are unique, validated and never outlive their toplevel" {
     globals = 0;
     errors = 0;

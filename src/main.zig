@@ -83,6 +83,7 @@ pub fn main(init: std.process.Init) void {
             log.err("compositor failed to start: {s}", .{@errorName(err)});
             std.process.exit(1);
         };
+        restarted = true;
         switch (next) {
             .quit => return,
             .retry_gles, .retry_gles_locked => continue,
@@ -101,10 +102,27 @@ pub fn main(init: std.process.Init) void {
             continue;
         };
         @import("session/activation.zig").setSessionFdInheritance(init.minimal.environ, true);
-        const result = std.c.execve(executable.ptr, argv.ptr, init.minimal.environ.block.slice.ptr);
+        const environ = restartedEnviron(init.minimal.environ);
+        const result = std.c.execve(executable.ptr, argv.ptr, environ.slice.ptr);
         @import("session/activation.zig").setSessionFdInheritance(init.minimal.environ, false);
         log.err("restart execve failed ({t}); restoring the current compositor", .{std.posix.errno(result)});
     }
+}
+
+/// This process already ran a compositor, so the next one is no login.
+var restarted = false;
+
+/// The user has just signed in: not a nested session, nor a compositor that
+/// was started again after a crash or an update.
+pub fn isFreshLogin(environ: std.process.Environ) bool {
+    return !restarted and @import("session/launch_policy.zig").freshLogin(environ);
+}
+
+/// For exec, which must work even without memory for the marker.
+fn restartedEnviron(environ: std.process.Environ) std.process.Environ.Block {
+    var map = environ.createMap(std.heap.c_allocator) catch return environ.block;
+    map.put(@import("session/launch_policy.zig").restarted_env, "1") catch return environ.block;
+    return map.createPosixBlock(std.heap.c_allocator, .{}) catch environ.block;
 }
 
 extern "c" fn setenv(name: [*:0]const u8, value: [*:0]const u8, overwrite: c_int) c_int;
@@ -154,6 +172,8 @@ fn start(init: std.process.Init, mode: Next) !Next {
         log.warn("start config disk worker: {s}", .{@errorName(err)});
         break :blk null;
     };
+    if (!greeter) @import("audio/sounds.zig").start(&server) catch |err|
+        log.warn("event sounds are off: {s}", .{@errorName(err)});
     if (!greeter) server.layout_jobs = @import("config_runtime/layout_jobs.zig").Worker.start(&server) catch |err| blk: {
         log.warn("start named-layout worker: {s}", .{@errorName(err)});
         break :blk null;

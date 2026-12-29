@@ -93,6 +93,7 @@ pub fn handleSessionActive(listener: *wl.Listener(void)) void {
     @import("../storage/session_owner.zig").configure(server, server.config.automount_removable);
     if (session.active) {
         log.info("session became active (VT switch back)", .{});
+        server.sounds.consoleResumed();
         server.reactivateSession();
         @import("../session/greeter_ready.zig").check(server);
         server.startup_tasks.onSessionActive();

@@ -172,8 +172,8 @@ These work without opening Settings.
 | --- | --- |
 | `get_services` | system services, raw systemd state, `activation_us`, total `boot_us`. First calls may say `loading`/`analyzing`, unknown times are null |
 | `set_service_mode` | `service`, `mode`: `on`, `disabled`, `on-demand`. Changes boot policy only, doesn't start or stop the unit. `on-demand` needs an existing activation trigger and disables boot enablement. `deferred` returns `UnsupportedServiceMode`. Static and masked units are read-only |
-| `get_sounds` | theme and events, with enabled/available flags and resolved files |
-| `play_sound` | `event` from `get_sounds`. Plays with `paplay` from `PATH`, returns the PID, not "finished" |
+| `get_sounds` | theme and events, with enabled/available flags and resolved files. `bell` stands for the standard `bell-window-system` and `bell-terminal` |
+| `play_sound` | `event` from `get_sounds`. Plays with `paplay` from `PATH`, returns the PID, not "finished". At most four sounds play at once, then `SoundPlayersBusy` |
 | `get_settings_state` | what the Settings window shows and the config file does not hold: displays and modes, input devices, workspaces and zones, power, brightness. `rediwm-settings` uses it; fields may change between versions |
 | `settings_action` | `action`: one of the changes in `src/ipc/protocol_settings.zig` that Settings asks the compositor for |
 | `get_wallpaper` | selection, resolved and displayed paths, dimensions, loading and fallback status |

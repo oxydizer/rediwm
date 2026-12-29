@@ -171,7 +171,7 @@ layer_surfaces: wl.list.Head(@import("LayerSurface.zig"), .link) = undefined,
 input: Input,
 activation: @import("input/activation.zig") = .{},
 extra_protocols: ?*@import("extra_protocols.zig").Protocols = null,
-last_system_bell_ms: ?i64 = null,
+sounds: @import("audio/event_sounds.zig") = .{},
 /// wp_fifo_v1 (`fifo.zig`); null in the greeter.
 fifo: ?*@import("fifo.zig").Manager = null,
 commit_timing: ?*@import("commit_timing.zig") = null,

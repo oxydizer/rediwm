@@ -91,6 +91,7 @@ fn refreshSettings(input: *Input) void {
 
 fn handleDestroy(listener: *wl.Listener(*wlr.InputDevice), _: *wlr.InputDevice) void {
     const pointer: *Pointer = @fieldParentPtr("destroy", listener);
+    if (@import("input/devices.zig").heard(pointer.device)) pointer.input.server.sounds.deviceChanged(false);
     if (pointer.input.zoom_device == pointer.device) {
         pointer.input.zoom_scroll.reset();
         pointer.input.zoom_device = null;

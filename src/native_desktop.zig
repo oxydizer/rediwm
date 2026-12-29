@@ -174,6 +174,7 @@ pub const Host = struct {
     power: ?PowerLink = null,
     power_actions: ?NativePower = null,
     audio: @import("audio/native_service.zig") = .{},
+    sounds: @import("audio/event_sounds.zig") = .{},
     battery: @import("session/native_battery.zig") = .{},
     power_profiles: ?*@import("power_profiles.zig").Manager = null,
     battery_warning: @import("taskbar/battery.zig").Warning = .{},
@@ -352,6 +353,8 @@ pub const Host = struct {
         self.notifications.context = self;
         self.notifications.changed = notificationChanged;
         self.notifications.activation_token = notificationActivationToken;
+        self.notifications.heard = @import("native_sounds.zig").notificationHeard;
+        @import("native_sounds.zig").start(self) catch |err| std.log.warn("event sounds are off: {t}", .{err});
         self.bar.notices.manager = &self.notifications;
         var external_daemon = false;
         if (self.preferences) |*prefs| {
@@ -410,6 +413,7 @@ pub const Host = struct {
         self.bar.volume.media_service = &self.media;
         self.audio.context = self;
         self.audio.changed = audioChanged;
+        self.audio.asked = @import("native_sounds.zig").volumeAsked;
         self.audio.start(a, self.loop, self.env, self.managed_seat, self.verifiedLogin()) catch |err|
             std.log.warn("native audio unavailable: {t}", .{err});
         self.media.context = self;
@@ -652,6 +656,7 @@ pub const Host = struct {
         if (@import("native_options").test_capture) @import("native_test_screenshot.zig").Manager.deinit(self);
         if (self.ipc) |ipc| ipc.destroy();
         self.ipc = null;
+        self.sounds.deinit();
         self.properties.retire();
         self.text_paste.cancel();
         self.clipboard_writers.cancel();
@@ -853,6 +858,8 @@ pub fn main(init: std.process.Init) u8 {
         .ime_key = Host.imeKey,
         .audio_key = Host.audioKey,
         .media_key = Host.mediaKey,
+        .system_bell = @import("native_sounds.zig").systemBell,
+        .device_changed = @import("native_sounds.zig").deviceChanged,
         .emoji_open = Host.emojiOpen,
         .capture_open = Host.captureOpen,
         .recording_toggle = Host.recordingToggle,

@@ -415,6 +415,12 @@ pub const Manager = struct {
         }
     }
 
+    /// Only for a notification that is on screen: not one that rules, do not
+    /// disturb or a game sent straight to the history.
+    pub fn sound(self: *Manager, id: u32, notice: @import("../audio/sound_policy.zig").Notice) void {
+        if (self.findToast(id) != null) self.server.sounds.notificationShown(notice);
+    }
+
     pub fn findToast(self: *Manager, id: u32) ?*Toast {
         for (self.toasts.items) |toast| {
             if (toast.id == id) return toast;

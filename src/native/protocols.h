@@ -16,6 +16,7 @@
 #include "ext-foreign-list-server.h"
 #include "xdg-server.h"
 #include "server-decoration-server.h"
+#include "system-bell-server.h"
 #include "xdg-decoration-server.h"
 #include "xdg-dialog-server.h"
 #include "titlebar-tabs-server.h"

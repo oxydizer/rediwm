@@ -213,6 +213,11 @@ pub const Action = union(enum) {
     treble: f32,
     /// Of the default output, also while its volume is 0.
     balance: f32,
+    /// The user moved the output volume in Settings, which changes it at the
+    /// sound server itself. The compositor cannot tell that from another program.
+    volume_moved,
+    /// Play a sound of the catalog by name, also one that is turned off.
+    preview_sound: []const u8,
     /// The proxy preference was written: new apps start with it.
     proxy_changed,
     /// The active theme's files were replaced.

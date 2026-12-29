@@ -257,6 +257,7 @@ fn handleDestroy(listener: *wl.Listener(*wlr.InputDevice), _: *wlr.InputDevice) 
     const self = tracked.owner;
     // Its up events will never arrive.
     self.cancelDevicePoints(tracked.device);
+    if (@import("devices.zig").heard(tracked.device)) self.input.server.sounds.deviceChanged(false);
     release(tracked);
     self.input.updateCapabilities();
     refreshSettings(self);

@@ -43,15 +43,7 @@ fn changed(server: *Server, surface: *wlr.Surface) callconv(.c) void {
     if (Toplevel.fromSurface(server, surface)) |top| top.handleIdentityChanged();
 }
 fn ring(server: *Server) callconv(.c) void {
-    // Limit all clients together, including requests for an unavailable bell.
-    const now = std.Io.Clock.awake.now(server.io).toMilliseconds();
-    if (server.last_system_bell_ms) |last| {
-        if (now - last < 250) return;
-    }
-    server.last_system_bell_ms = now;
-    var arena = std.heap.ArenaAllocator.init(@import("main.zig").gpa);
-    defer arena.deinit();
-    _ = @import("audio/sounds.zig").play(server, arena.allocator(), "bell") catch return;
+    server.sounds.ringBell();
 }
 pub fn tag(surface: ?*wlr.Surface, description: bool) ?[]const u8 {
     const value = rediwm_surface_tag(surface, description) orelse return null;

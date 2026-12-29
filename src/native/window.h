@@ -98,6 +98,7 @@ void window_send_close(struct surface *);
 void window_take_place(struct surface *, struct surface *from);
 void window_put(struct surface *, int32_t x, int32_t y);
 bool init_xdg_foreign(struct server *);
+bool init_system_bell(struct server *);
 struct surface *window_owner(struct surface *);
 struct surface *window_modal(struct surface *);
 bool window_visible(struct surface *);

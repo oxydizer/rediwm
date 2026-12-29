@@ -455,6 +455,7 @@ pub fn scrollVolume(bar: *Taskbar, sx: f64, sy: f64, delta_px: f32, notch: bool)
     const mgr = bar.server.audio orelse return true;
     // Natural convention: scrolling up (negative delta) raises volume.
     const direction: f32 = if (delta_px < 0) 1 else -1;
+    bar.server.sounds.volumeAsked();
     mgr.setMasterVolume(std.math.clamp(mgr.getMasterVolume() + direction * volume_scroll_step, 0, 1));
     bar.tray_dirty[@backingInt(TrayKind.volume)] = true;
     bar.markDirty(paint_tray);

@@ -128,6 +128,7 @@ fn launch(self: *Startup) c_int {
         self.fail(err);
         return 0;
     };
+    server.sounds.sessionReady(@import("../main.zig").isFreshLogin(server.environ));
     @import("settings_app.zig").welcomeOnce(server);
     server.spawnAutostart();
     startup.markSessionClientsStarted();

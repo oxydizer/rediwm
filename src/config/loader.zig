@@ -405,6 +405,9 @@ pub const CompositorConfig = struct {
     sound_theme: []const u8 = "freedesktop",
     sound_enabled: bool = true,
     sound_disabled_events: []const []const u8 = &.{},
+    /// Sounds for what happens on the desktop. The bell and `play_sound`
+    /// need only `sound_enabled`.
+    automatic_sounds: bool = false,
     /// What closing the laptop lid does; see `input/lid.zig`.
     lid_close: LidAction = .display_off,
     /// Lock before the system sleeps, however sleep was requested; logind

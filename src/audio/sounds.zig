@@ -1,124 +1,65 @@
-//! On-demand desktop event sounds. No connection, thread or timer at idle.
-//! Uses installed stereo sound themes and paplay; never invokes a shell.
+//! Classic's event sounds: what the shared service (`event_sounds.zig`) needs
+//! from the compositor, and the two IPC commands.
 const std = @import("std");
 const Server = @import("../Server.zig");
+const Client = @import("../ipc/server.zig").Client;
 const protocol = @import("../ipc/protocol.zig");
-const config = @import("config");
+const catalog = @import("sound_catalog.zig");
+const Service = @import("event_sounds.zig");
+const save_jobs = @import("../config_runtime/save_jobs.zig");
 
-pub const events = [_][]const u8{
-    "bell",          "dialog-information",  "dialog-warning",      "dialog-error",
-    "message",       "message-new-instant", "message-new-email",   "complete",
-    "service-login", "service-logout",      "desktop-login",       "desktop-logout",
-    "device-added",  "device-removed",      "power-plug",          "power-unplug",
-    "battery-low",   "battery-caution",     "audio-volume-change", "window-attention",
-};
-const player = "paplay";
-
-fn validName(name: []const u8) bool {
-    if (name.len == 0 or name.len > 128 or std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) return false;
-    for (name) |char| if (!std.ascii.isAlphanumeric(char) and char != '-' and char != '_' and char != '.') return false;
-    return true;
-}
-/// The player on `PATH` (the session's, so ports under /usr/local count).
-fn playerPath(server: *Server, a: std.mem.Allocator) !?[]u8 {
-    return config.app_theme.executable(a, server.io, server.environ, player);
-}
-fn exists(server: *Server, path: []const u8) bool {
-    const stat = std.Io.Dir.cwd().statFile(server.io, path, .{}) catch return false;
-    return stat.kind == .file;
-}
-fn roots(server: *Server, a: std.mem.Allocator) ![]const []const u8 {
-    var result: std.ArrayList([]const u8) = .empty;
-    if (server.environ.getPosix("XDG_DATA_HOME")) |data| {
-        if (std.fs.path.isAbsolute(data)) try result.append(a, data);
-    } else {
-        if (server.environ.getPosix("HOME")) |home| try result.append(a, try std.fmt.allocPrint(a, "{s}/.local/share", .{home})) else {}
-    }
-    const dirs = server.environ.getPosix("XDG_DATA_DIRS") orelse "/usr/local/share:/usr/share";
-    var parts = std.mem.splitScalar(u8, dirs, ':');
-    while (parts.next()) |dir| if (std.fs.path.isAbsolute(dir)) {
-        try result.append(a, dir);
-    };
-    return result.items;
-}
-
-const Match = struct { path: ?[]const u8 = null, disabled: bool = false };
-fn lookup(server: *Server, a: std.mem.Allocator, dirs: []const []const u8, theme_name: []const u8, event: []const u8, depth: u8, budget: *usize) !Match {
-    if (depth > 8 or budget.* == 0 or !validName(theme_name)) return .{};
-    budget.* -= 1;
-    // A .disabled marker is authoritative and stops inherited fallbacks.
-    for (dirs) |dir| for ([_][]const u8{ "stereo/", "" }) |sub| {
-        const base = try std.fmt.allocPrint(a, "{s}/sounds/{s}/{s}{s}", .{ dir, theme_name, sub, event });
-        const disabled = try std.fmt.allocPrint(a, "{s}.disabled", .{base});
-        if (exists(server, disabled)) return .{ .disabled = true };
-        for ([_][]const u8{ ".oga", ".ogg", ".wav" }) |ext| {
-            const path = try std.fmt.allocPrint(a, "{s}{s}", .{ base, ext });
-            if (exists(server, path)) return .{ .path = path };
-        }
-    };
-    for (dirs) |dir| {
-        const index = try std.fmt.allocPrint(a, "{s}/sounds/{s}/index.theme", .{ dir, theme_name });
-        const contents = std.Io.Dir.cwd().readFileAlloc(server.io, index, a, .limited(65536)) catch continue;
-        var pairs = @import("key_file").entries(contents, "Sound Theme");
-        while (pairs.next()) |pair| {
-            if (!std.mem.eql(u8, pair.key, "Inherits")) continue;
-            var parents = std.mem.tokenizeAny(u8, pair.value, ",; ");
-            while (parents.next()) |parent| {
-                const result = try lookup(server, a, dirs, parent, event, depth + 1, budget);
-                if (result.path != null or result.disabled) return result;
-            }
-        }
-        break;
-    }
-    return .{};
-}
-
-fn resolveEvent(server: *Server, a: std.mem.Allocator, dirs: []const []const u8, event: []const u8) !Match {
-    const theme = server.config.compositor.sound_theme;
-    var budget: usize = 32;
-    const match = try lookup(server, a, dirs, theme, event, 0, &budget);
-    if (match.path != null or match.disabled or std.mem.eql(u8, theme, "freedesktop")) return match;
-    return lookup(server, a, dirs, "freedesktop", event, 0, &budget);
-}
-
-fn eventEnabled(server: *Server, event: []const u8) bool {
-    const cfg = server.config.compositor;
-    if (!cfg.sound_enabled) return false;
-    for (cfg.sound_disabled_events) |disabled| {
-        if (std.mem.eql(u8, disabled, event)) return false;
-    }
-    return true;
-}
-
-pub fn inspect(server: *Server, a: std.mem.Allocator) !protocol.SoundsResult {
-    const cfg = server.config.compositor;
-    const dirs = try roots(server, a);
-    const rows = try a.alloc(protocol.SoundEventData, events.len);
-    for (events, rows) |event, *row| {
-        const match = try resolveEvent(server, a, dirs, event);
-        row.* = .{ .name = event, .enabled = eventEnabled(server, event) and !match.disabled, .available = match.path != null, .path = match.path };
-    }
-    return .{ .theme = cfg.sound_theme, .enabled = cfg.sound_enabled, .player_available = (try playerPath(server, a)) != null, .events = rows };
-}
-
-pub fn play(server: *Server, a: std.mem.Allocator, event: []const u8) !?std.posix.pid_t {
-    for (events) |name| {
-        if (std.mem.eql(u8, name, event)) break;
-    } else return error.UnknownSoundEvent;
-    const player_path = try playerPath(server, a) orelse return error.SoundPlayerUnavailable;
-    if (!eventEnabled(server, event)) return error.SoundEventDisabled;
-    const match = try resolveEvent(server, a, try roots(server, a), event);
-    if (match.disabled) return error.SoundEventDisabled;
-    const path = match.path orelse return error.SoundEventUnavailable;
-    const manager = server.services orelse return error.SoundPlayerUnavailable;
-    var env = try server.environ.createMap(a);
-    defer env.deinit();
-    try server.applyChildEnv(&env);
-    var child = try std.process.spawn(server.io, .{
-        .argv = &.{ player_path, "--client-name=RediWM", "--property=media.role=event", "--", path },
-        .environ_map = &env,
+pub fn start(server: *Server) !void {
+    try server.sounds.start(server.io, server.environ, server.wl_server.getEventLoop(), .{
+        .context = server,
+        .prefs = prefs,
+        .automatic = automatic,
+        .blocked = blocked,
     });
-    errdefer child.kill(server.io);
-    if (child.id) |pid| try manager.trackChild(pid);
-    return child.id;
+}
+
+fn from(context: *anyopaque) *Server {
+    return @ptrCast(@alignCast(context));
+}
+
+fn prefs(context: *anyopaque) catalog.Prefs {
+    const server = from(context);
+    return .of(&server.config.compositor, @import("i18n").chosen(server.config.region.language, server.environ));
+}
+
+fn automatic(context: *anyopaque) bool {
+    return from(context).config.compositor.automatic_sounds;
+}
+
+fn blocked(context: *anyopaque) bool {
+    const server = from(context);
+    return server.greeter_mode or server.locker != null or server.polkit_dialog != null or server.shutting_down or server.restart_requested;
+}
+
+/// The default output changed, or something else did: called for every
+/// message from the sound server.
+pub fn audioChanged(server: *Server) void {
+    const state = @import("../hardware_keys.zig").audioState(server, false);
+    server.sounds.volumeConfirmed(if (state) |found| found.level else null, if (state) |found| found.active else false);
+}
+
+pub fn batteryChanged(server: *Server, state: @import("../taskbar/battery.zig").State, warned: bool) void {
+    if (state.valid) server.sounds.powerChanged(state.present, state.external_power, warned);
+}
+
+pub const Request = union(enum) { inspect, play: []const u8, preview: []const u8 };
+
+/// Answered later, from the worker's result.
+pub fn request(server: *Server, client: ?*Client, id: ?protocol.RequestId, wanted: Request) protocol.Response {
+    const caller = client orelse return .{ .err = "ClientRequired" };
+    const reply: Service.Reply = .{ .context = server, .client = caller.id, .request = id, .send = answer };
+    (switch (wanted) {
+        .inspect => server.sounds.inspect(reply),
+        .play => |name| server.sounds.play(name, reply),
+        .preview => |name| server.sounds.preview(name, reply),
+    }) catch |err| return .{ .err = @errorName(err) };
+    return .{ .ok = .async_pending };
+}
+
+fn answer(context: *anyopaque, client: u64, id: ?protocol.RequestId, response: protocol.Response) void {
+    save_jobs.sendResponse(from(context), .{ .client_id = client, .request_id = id }, response);
 }

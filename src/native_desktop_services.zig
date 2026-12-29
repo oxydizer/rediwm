@@ -126,6 +126,8 @@ pub fn batteryChanged(context: *anyopaque, state: @import("taskbar/battery.zig")
     @import("native_settings.zig").changed(self);
     _ = self.bar.applyBattery(state);
     const i18n = @import("i18n");
+    var warned = false;
+    defer if (state.valid) self.sounds.powerChanged(state.present, state.external_power, warned);
     switch (self.battery_warning.update(state)) {
         .none => {},
         .clear => {
@@ -139,6 +141,7 @@ pub fn batteryChanged(context: *anyopaque, state: @import("taskbar/battery.zig")
                 self.battery_warning.notified = false;
                 break :blk null;
             };
+            warned = self.battery_warning_id != null;
         },
     }
     if (self.app) |*app| watcher.Worker.signal(app.worker.wake_main);
@@ -148,6 +151,7 @@ pub fn audioChanged(context: ?*anyopaque) void {
     const self = from(context);
     @import("native_settings.zig").audioChanged(self);
     self.osd.refreshAudio(&self.audio.snapshot);
+    @import("native_sounds.zig").audioChanged(self);
     self.bar.dirty = true;
     if (self.app) |*app| watcher.Worker.signal(app.worker.wake_main);
 }

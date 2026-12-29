@@ -121,11 +121,16 @@ pub fn ownReply(a: std.mem.Allocator, reply: Reply) !Reply {
 }
 
 pub fn sendReply(server: *Server, reply: Reply, result: anyerror!void) void {
+    sendResponse(server, reply, if (result) |_| .{ .ok = .handled } else |err| .{ .err = @errorName(err) });
+}
+
+/// The session may have locked, or the caller lost its allowance, since it asked.
+pub fn sendResponse(server: *Server, reply: Reply, answer: protocol.Response) void {
     // Only the compositor answers IPC clients.
     if (service_host.in_settings) return;
     const ipc = server.ipc orelse return;
     const client = ipc.findClientById(reply.client_id) orelse return;
-    var response: protocol.Response = if (result) |_| .{ .ok = .handled } else |err| .{ .err = @errorName(err) };
+    var response = answer;
     if (server.locker != null) response = .{ .err = "SessionLocked" };
     if (client.sandbox) |sandbox| {
         if (!server.config.sandboxAllowGroups(sandbox.app_id, sandbox.engine).contains(.ipc))

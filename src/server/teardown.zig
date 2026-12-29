@@ -17,6 +17,7 @@ pub fn deinit(server: *Server) void {
         server.config_disk = null;
         disk.destroy();
     }
+    server.sounds.deinit();
     defer server.window_sizes.deinit();
     defer server.desktop_state_writes.finish(server.io);
     if (server.usesVulkan()) server.renderer_lost.link.remove();

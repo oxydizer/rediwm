@@ -127,7 +127,7 @@ def spawn(tmp, env, log, *, scale, outputs, renderer, binary=None, start_new_ses
         storage.truncate(4 * (8 << 20))
         driver = compile_driver(tmp)
         env.update(XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY="native-ipc-suite",
-                   LD_PRELOAD=str(driver), LIBSEAT_BACKEND="fixture",
+                   LD_PRELOAD=" ".join([str(driver), env.get("REDIWM_TEST_PRELOAD", "")]).strip(), LIBSEAT_BACKEND="fixture",
                    REDIWM_TEST_KMS_CASE="ipc-suite", REDIWM_TEST_IPC_OUTPUTS=outputs,
                    REDIWM_TEST_SCANOUT_FD=str(storage.fileno()),
                    REDIWM_TEST_DRM_FD=str(device.fileno()),
@@ -143,6 +143,7 @@ def spawn(tmp, env, log, *, scale, outputs, renderer, binary=None, start_new_ses
                                  env=env, pass_fds=fds, stdout=log, stderr=log,
                                  start_new_session=start_new_session)
         process.fixture = stack
+        process.input_events = source
         for child in (device, notifications, events, broker):
             child.close()
         # The actual seat owns the test keyboard and pointer, rather than

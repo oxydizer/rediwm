@@ -63,6 +63,7 @@ pub fn acknowledged(context: *anyopaque, result: session_activation.Readiness.Fa
     result catch return native.desktop_session_failed(self.server);
     std.log.info("native session ready on {s}", .{self.socket});
     self.startup.reached(.session_ready);
+    self.sounds.sessionReady(self.verifiedLogin() and @import("session/launch_policy.zig").freshLogin(self.env));
     self.session_clients.start(self.verifiedLogin(), if (self.preferences) |*prefs| prefs else null, self.app.?.worker, self.loop, self.env);
     if (self.benchmark_fd) |fd| {
         self.benchmark_source = self.loop.addFd(*Host, fd, .{ .readable = true }, benchmarkFd, self) catch blk: {
