@@ -41,8 +41,13 @@ const pointer_settings = if (kms) .{
 pub fn start(self: *Host) !void {
     self.ipc = try Ipc.create(self.loop, self.env, self.socket, .{
         .context = self,
+        .observer = if (@import("native_options").test_waits and self.preferences != null and self.preferences.?.ipc.automation)
+            .{ .epoch = @import("native_ipc.zig").epoch, .matches = @import("native_ipc.zig").matches, .frame_layout = @import("native_ipc.zig").frameLayout, .output_exists = @import("native_ipc.zig").outputExists }
+        else
+            null,
         .locked = locked,
         .allowed = allowed,
+        .query = @import("native_ipc.zig").query,
         .state = state,
         .action = action,
         .spawn = spawn,
@@ -73,9 +78,14 @@ fn bassState(self: *Host) settings.Bass {
 pub fn stateChanged(context: ?*anyopaque) callconv(.c) void {
     const self = from(context);
     changed(self);
+    windowWaitChanged(context);
     // `step` tries a waiting input change again.
     if (self.pointer_refresh_pending or self.keyboard_refresh_pending) if (self.app) |*app|
         @import("desktop/watcher.zig").Worker.signal(app.worker.wake_main);
+}
+
+pub fn windowWaitChanged(context: ?*anyopaque) callconv(.c) void {
+    if (from(context).ipc) |ipc| ipc.windowsChanged();
 }
 
 fn locked(context: *anyopaque) bool {
@@ -181,7 +191,7 @@ pub fn nameOf(info: *const native.struct_desktop_output_info) []const u8 {
     return std.mem.sliceTo(&info.name, 0);
 }
 
-fn outputs(self: *Host, a: A) ![]const settings.Output {
+pub fn outputs(self: *Host, a: A) ![]const settings.Output {
     const found = try list(self, a);
     const result = try a.alloc(settings.Output, found.len);
     for (found, result) |*info, *output| {

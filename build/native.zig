@@ -8,6 +8,7 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
     const b = ctx.b;
     const auth = b.option(bool, "native-auth", "Enable local PAM unlock for the native desktop") orelse false;
     const options = b.addOptions();
+    options.addOption(bool, "test_waits", b.option(bool, "native-test-waits", "Enable private window wait qualification with [ipc] automation") orelse false);
     options.addOption(bool, "auth", auth);
     if (auth) support.addSessionAuth(b, module, sysconfdir);
     options.addOption(bool, "kms", kms);
@@ -207,6 +208,7 @@ fn addDesktopTests(b: *std.Build, module: *std.Build.Module) void {
         .{ .name = "test-native-shortcuts", .description = "Exercise configured native compositor shortcut policy", .filters = &.{ "native shortcut mapping", "native shortcut launch" } },
         .{ .name = "test-native-switcher", .description = "Exercise native MRU switcher card raster and shared linear layout", .filters = &.{ "native visual switcher", "linear switcher viewport" } },
         .{ .name = "test-native-window-rules", .description = "Exercise shared native Wayland live window-rule resolution", .filters = &.{"native window rules"} },
+        .{ .name = "test-native-ipc-read", .description = "Check desktop IPC envelopes and native scene snapshots without a socket", .filters = &.{"native read IPC"} },
         .{ .name = "test-native-settings-ipc", .description = "Exercise Clint's IPC transport, output plans and pointer rollback for rediwm-settings", .filters = &.{ "native settings IPC", "native output change", "native config preview", "native held keys", "native console keys", "native KMS refusals", "native KMS last display", "a refused pointer change" } },
         .{ .name = "test-native-snap-model", .description = "Exercise shared window geometry and keyboard transitions", .filters = &.{"shared snap model"} },
         .{ .name = "test-native-shell-ime", .description = "Exercise native shell text-field composition and lifetime", .filters = &.{"native shell IME"} },

@@ -103,6 +103,7 @@ pub fn focus(seat: *Seat, target: ?*Surface) void {
             if (wl.owns(resource, seat.focus)) c.wl_keyboard_send_leave(resource, leave, seat.focus.*.base);
         }
         seat.focus = target;
+        @import("native_state_note.zig").windows(seat.server);
         windows.clearMenuSerial(seat);
         windows.dismissXdgMenu(seat);
         c.seat_reset_serials(seat);

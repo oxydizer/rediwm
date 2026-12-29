@@ -134,9 +134,7 @@ pub fn handleRequest(
             }
             return .{ .ok = .{ .touchscreens = try list.toOwnedSlice(allocator) } };
         },
-        .version => {
-            return .{ .ok = .{ .version = "0.1.0" } };
-        },
+        .version, .windows, .focused_window, .outputs, .workspaces => return @import("desktop_queries.zig").answer(Desktop{ .server = server }, allocator, request),
         .capabilities => {
             const caps = &protocol.commands.capabilities;
             return .{ .ok = .{ .capabilities = caps } };
@@ -161,36 +159,6 @@ pub fn handleRequest(
                 .commands = commands,
                 .unavailable_reasons = try unavailable.toOwnedSlice(allocator),
             } } };
-        },
-        .windows => {
-            var list = std.ArrayList(protocol.WindowData).empty;
-            var iterator = server.world.toplevels.iterator(.forward);
-            while (iterator.next()) |toplevel| {
-                const win = makeWindowData(server, toplevel);
-                try list.append(allocator, win);
-            }
-            const wins = try list.toOwnedSlice(allocator);
-            return .{ .ok = .{ .windows = wins } };
-        },
-        .outputs => {
-            var list = std.ArrayList(protocol.OutputData).empty;
-            var iterator = server.outputs.iterator(.forward);
-            while (iterator.next()) |output| {
-                const out = makeOutputData(server, output);
-                try list.append(allocator, out);
-            }
-            const outs = try list.toOwnedSlice(allocator);
-            return .{ .ok = .{ .outputs = outs } };
-        },
-        .focused_window => {
-            if (findFocusedToplevel(server)) |toplevel| {
-                return .{ .ok = .{ .focused_window = makeWindowData(server, toplevel) } };
-            } else {
-                return .{ .ok = .{ .focused_window = null } };
-            }
-        },
-        .workspaces => {
-            return .{ .ok = .{ .workspaces = try server.world.workspaces.data(server, allocator) } };
         },
         .event_stream => {
             return .{ .ok = .handled };
@@ -569,3 +537,30 @@ pub fn inputSourcesData(server: *Server, allocator: std.mem.Allocator) !protocol
         .fcitx_running = manager.fcitxRunning(),
     };
 }
+
+const Desktop = struct {
+    server: *Server,
+
+    pub fn windows(self: Desktop, a: std.mem.Allocator) ![]const protocol.WindowData {
+        var list = std.ArrayList(protocol.WindowData).empty;
+        var it = self.server.world.toplevels.iterator(.forward);
+        while (it.next()) |top| try list.append(a, makeWindowData(self.server, top));
+        return list.toOwnedSlice(a);
+    }
+
+    pub fn focused(self: Desktop) !?protocol.WindowData {
+        const top = findFocusedToplevel(self.server) orelse return null;
+        return makeWindowData(self.server, top);
+    }
+
+    pub fn outputs(self: Desktop, a: std.mem.Allocator) ![]const protocol.OutputData {
+        var list = std.ArrayList(protocol.OutputData).empty;
+        var it = self.server.outputs.iterator(.forward);
+        while (it.next()) |out| try list.append(a, makeOutputData(self.server, out));
+        return list.toOwnedSlice(a);
+    }
+
+    pub fn workspaces(self: Desktop, a: std.mem.Allocator) ![]const protocol.WorkspaceData {
+        return self.server.world.workspaces.data(self.server, a);
+    }
+};
