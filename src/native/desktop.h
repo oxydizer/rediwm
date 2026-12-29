@@ -134,6 +134,9 @@ struct x11_settings {
 
 struct desktop_window_menu_geometry { uint32_t head; int32_t x, y, width, height; };
 
+enum desktop_switcher_navigation {
+  SWITCHER_STAY, SWITCHER_DISMISS, SWITCHER_ACCEPT, SWITCHER_LEFT, SWITCHER_RIGHT
+};
 enum desktop_switcher_modifier { SWITCHER_ALT = 1, SWITCHER_CTRL = 2 };
 
 enum startup_step { STARTUP_SEAT_OPEN, STARTUP_SEAT_ACTIVE, STARTUP_FIRST_FRAME, STARTUP_WALLPAPER, STARTUP_SESSION_READY };
@@ -199,6 +202,7 @@ struct desktop_host {
   int (*shortcut)(void *context, uint32_t key);
   /* Genuine depressed Alt/Ctrl, not IME virtual echo or latched modifiers. */
   uint32_t (*switcher_modifiers)(void *context);
+  int (*switcher_navigation)(void *context, uint32_t key);
   /* Actual keymap Logo modifier, for compositor-owned window moves. */
   bool (*move_modifier)(void *context);
   /* Synchronous borrowed labels; no client image or preview capture. */

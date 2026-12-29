@@ -773,10 +773,18 @@ fn dispatchKey(seat: *Seat, time: u32, code: u32, state: u32) void {
             return;
         }
         if (!valid_switcher) return; // Never redirect an ordinary retiring overlay key.
-        if (code == 1) switcher.dismiss(seat) else if (code == 28 or code == 96) switcher.accept(seat) else if (code == 105 or shortcut == c.SHORTCUT_PREVIOUS) {
-            _ = switcher.step(seat, true);
-        } else if (code == 106 or shortcut == c.SHORTCUT_NEXT) {
-            _ = switcher.step(seat, false);
+        // Configured cycling wins over navigation, as in Classic. The
+        // physical key was already marked above, including unknown symbols.
+        if (shortcut == c.SHORTCUT_PREVIOUS or shortcut == c.SHORTCUT_NEXT) {
+            _ = switcher.step(seat, shortcut == c.SHORTCUT_PREVIOUS);
+        } else if (shell.switcher_navigation) |navigation| {
+            switch (navigation(shell.context, code)) {
+                c.SWITCHER_DISMISS => switcher.dismiss(seat),
+                c.SWITCHER_ACCEPT => switcher.accept(seat),
+                c.SWITCHER_LEFT => _ = switcher.step(seat, true),
+                c.SWITCHER_RIGHT => _ = switcher.step(seat, false),
+                else => {},
+            }
         }
         focus.sync(seat);
         return;

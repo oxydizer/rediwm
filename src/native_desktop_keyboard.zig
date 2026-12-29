@@ -446,6 +446,43 @@ pub fn moveModifier(context: ?*anyopaque) callconv(.c) bool {
     return c.xkb_state_mod_name_is_active(state, "Mod4", c.XKB_STATE_MODS_EFFECTIVE) > 0;
 }
 
+// Only the open linear row uses this route. Classic's above-Tab and
+// Up/Down actions belong to circular groups, never to the flat MRU list.
+fn linearNavigation(symbol: u32, code: u32, shift: bool) c_int {
+    const Sym = enum(u32) {
+        Escape = c.XKB_KEY_Escape,
+        Return = c.XKB_KEY_Return,
+        Left = c.XKB_KEY_Left,
+        Right = c.XKB_KEY_Right,
+        Up = c.XKB_KEY_Up,
+        Down = c.XKB_KEY_Down,
+        _,
+    };
+    const sym: Sym = if (symbol == c.XKB_KEY_KP_Enter) .Return else @enumFromInt(symbol);
+    const nav = @import("desktop_model").switcher_keys.navigation(Sym, sym, code, shift);
+    if (nav.dismiss) return native.SWITCHER_DISMISS;
+    if (nav.accept) return native.SWITCHER_ACCEPT;
+    if (nav.row) |reverse| return if (reverse) native.SWITCHER_LEFT else native.SWITCHER_RIGHT;
+    return native.SWITCHER_STAY;
+}
+
+pub fn switcherNavigation(context: ?*anyopaque, code: u32) callconv(.c) c_int {
+    if (code > std.math.maxInt(u32) - 8) return native.SWITCHER_STAY;
+    const self = from(context);
+    const state = self.keys.xkb_state orelse return native.SWITCHER_STAY;
+    const sym = c.xkb_state_key_get_one_sym(state, code + 8);
+    return linearNavigation(sym, code, self.target.shift);
+}
+
+test "native visual switcher follows the translated symbol rather than the hardware position" {
+    try std.testing.expectEqual(native.SWITCHER_STAY, linearNavigation(c.XKB_KEY_a, 105, false));
+    try std.testing.expectEqual(native.SWITCHER_LEFT, linearNavigation(c.XKB_KEY_Left, 30, false));
+    try std.testing.expectEqual(native.SWITCHER_RIGHT, linearNavigation(c.XKB_KEY_Right, 41, true));
+    try std.testing.expectEqual(native.SWITCHER_STAY, linearNavigation(c.XKB_KEY_Down, 41, false));
+    try std.testing.expectEqual(native.SWITCHER_ACCEPT, linearNavigation(c.XKB_KEY_KP_Enter, 96, false));
+    try std.testing.expectEqual(native.SWITCHER_DISMISS, linearNavigation(c.XKB_KEY_Escape, 31, false));
+}
+
 pub fn switcherModifiers(context: ?*anyopaque) callconv(.c) u32 {
     const state = from(context).keys.xkb_state orelse return 0;
     var result: u32 = 0;

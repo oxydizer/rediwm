@@ -1739,6 +1739,15 @@ test "one window menu retains XDG focus, genuine pointer authority, output and a
 }
 
 var switcher_draw_count: usize = 0;
+fn switcherNavigation(_: ?*anyopaque, code: u32) callconv(.c) c_int {
+    return switch (code) {
+        1 => c.SWITCHER_DISMISS,
+        28, 96 => c.SWITCHER_ACCEPT,
+        30 => c.SWITCHER_LEFT,
+        31 => c.SWITCHER_RIGHT,
+        else => c.SWITCHER_STAY,
+    };
+}
 var switcher_hide_count: usize = 0;
 var switcher_box: c.struct_rediwm_snap = .{};
 var switcher_selection: usize = 0;
@@ -1790,6 +1799,7 @@ test "native visual switcher freezes MRU, pairs keys and accepts only opener mod
     var host = Host.table;
     host.modifiers = Fixture.modifiers;
     host.switcher_modifiers = Fixture.held;
+    host.switcher_navigation = switcherNavigation;
     host.switcher_paint = Fixture.paint;
     host.audio_key = Fixture.audio;
     host.media_key = Fixture.media;
@@ -1874,6 +1884,16 @@ test "native visual switcher freezes MRU, pairs keys and accepts only opener mod
     events.key.?(seat, null, 13, 13, 15, c.WL_KEYBOARD_KEY_STATE_PRESSED);
     events.key.?(seat, null, 14, 14, 15, c.WL_KEYBOARD_KEY_STATE_RELEASED);
     shortcut = c.SHORTCUT_NONE;
+    // Remapped arrows change only the frozen choice. The physical
+    // Left position is now inert and every release stays with the shell.
+    const before_nav = switcher_selection;
+    for ([_]u32{ 105, 30, 31 }) |code| {
+        events.key.?(seat, null, 15, 15, code, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+        try expect(switcher_selection == (if (code == 30) (before_nav + 2) % 3 else before_nav));
+        try expect(seat.focus == &surfaces[2] and seat.keys.size == 0);
+        events.key.?(seat, null, 15, 15, code, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+        for (seat.switcher_keys) |word| try expect(word == 0);
+    }
     events.key.?(seat, null, 15, 15, 1, c.WL_KEYBOARD_KEY_STATE_PRESSED);
     events.key.?(seat, null, 16, 16, 1, c.WL_KEYBOARD_KEY_STATE_RELEASED);
     try expect(seat.switcher.count == 0 and seat.selected == &surfaces[2]);
@@ -3091,6 +3111,7 @@ test "wire receipt distinguishes normal Alt release handoff from early switcher 
     var host = Host.table;
     host.modifiers = Fixture.modifiers;
     host.switcher_modifiers = Fixture.held;
+    host.switcher_navigation = switcherNavigation;
     host.switcher_paint = Fixture.paint;
     server.desktop_input = &host;
     seat.active = true;
