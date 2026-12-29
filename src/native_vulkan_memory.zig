@@ -85,10 +85,11 @@ pub fn resizeTarget(gpu: *Graphics, linear: bool, width: u32, height: u32) Fault
         width > limits.maxViewportDimensions[0] or height > limits.maxViewportDimensions[1]) return error.Vulkan;
     c.vkDestroyFramebuffer(gpu.device, frame.*, null);
     frame.* = null;
-    const usage: c.VkImageUsageFlags = if (linear)
+    var usage: c.VkImageUsageFlags = if (linear)
         c.VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | c.VK_IMAGE_USAGE_SAMPLED_BIT
     else
         c.VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | c.VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    if (linear and gpu.fp16_copied) usage |= c.VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
     try picture.create(gpu, width, height, if (linear) vulkan.linear_format else vulkan.pixel_format, usage);
     const info: c.VkFramebufferCreateInfo = .{
         .sType = c.VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
@@ -100,6 +101,40 @@ pub fn resizeTarget(gpu: *Graphics, linear: bool, width: u32, height: u32) Fault
         .layers = 1,
     };
     try check(c.vkCreateFramebuffer(gpu.device, &info, null, frame), "vkCreateFramebuffer");
+}
+
+/// Makes room for a blur of `width` by `height` in the scene's color format.
+/// The caller has waited for the last frame.
+pub fn prepareBlur(gpu: *Graphics, linear: bool, width: u32, height: u32) Fault!void {
+    const blur = &gpu.blurs[@intFromBool(linear)];
+    const format = if (linear) vulkan.linear_format else vulkan.pixel_format;
+    if (blur.step == null) try gpu.renderPass(format, true, .blur, &blur.step);
+    if (blur.resumed == null) try gpu.renderPass(format, linear, .resumed, &blur.resumed);
+    if (blur.pipeline == null) try gpu.buildPipeline(blur.step, c.SHADER_BLUR, 0, false, &blur.pipeline);
+    if (linear and !gpu.fp16_copied) {
+        // `resizeTarget` makes it again, now with the right to copy.
+        gpu.fp16_copied = true;
+        gpu.fp16.drop(gpu.device);
+    }
+    const wide = @max(width, blur.pictures[0].width);
+    const high = @max(height, blur.pictures[0].height);
+    for (&blur.pictures, &blur.frames) |*picture, *frame| {
+        if (try picture.fits(gpu, wide, high)) continue;
+        if (wide > gpu.limits.maxFramebufferWidth or high > gpu.limits.maxFramebufferHeight) return error.Vulkan;
+        if (frame.* != null) c.vkDestroyFramebuffer(gpu.device, frame.*, null);
+        frame.* = null;
+        try picture.create(gpu, wide, high, format, c.VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | c.VK_IMAGE_USAGE_SAMPLED_BIT | c.VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+        const info: c.VkFramebufferCreateInfo = .{
+            .sType = c.VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
+            .renderPass = blur.step,
+            .attachmentCount = 1,
+            .pAttachments = &picture.view,
+            .width = wide,
+            .height = high,
+            .layers = 1,
+        };
+        try check(c.vkCreateFramebuffer(gpu.device, &info, null, frame), "vkCreateFramebuffer");
+    }
 }
 
 fn allocate(gpu: *Graphics, requirements: c.VkMemoryRequirements, flags: c.VkMemoryPropertyFlags, allocation: *c.VkDeviceMemory) Fault!void {

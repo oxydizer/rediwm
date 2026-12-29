@@ -4,6 +4,7 @@ const std = @import("std");
 const c = @import("native_scene");
 const mapping = @import("native_texture_mapping.zig");
 const frame_clip = @import("native_frame_clip.zig");
+const backdrop = @import("native_backdrop.zig");
 const vulkan = @import("native_vulkan.zig");
 const memory = @import("native_vulkan_memory.zig");
 const dma = @import("native_vulkan_dma.zig");
@@ -16,6 +17,7 @@ const Box = c.struct_rediwm_snap;
 const Pixels = ?*c.pixman_image_t;
 const Shaped = c.struct_shaped_uniforms;
 const Encode = c.struct_encode_uniforms;
+const BlurStep = c.struct_blur_uniforms;
 
 pub fn attachment(image: Pixels) ?*c.struct_texture {
     return @ptrCast(@alignCast(c.pixman_image_get_destroy_data(image)));
@@ -127,6 +129,8 @@ const Frame = struct {
     readback_at: u64,
     // The next upload.
     offset: u64 = 0,
+    // Uniform blocks before the uploads: the draws', then three for each blur.
+    blocks: usize = 0,
 
     fn bindDraw(self: *Frame, gpu: *Graphics, slot: *Slot, item: *const c.struct_scene_draw, uniforms: u64) Fault!void {
         const view: *const c.struct_scene_view = item.view;
@@ -183,7 +187,128 @@ const Frame = struct {
         }
     }
 
-    fn drawViews(self: *const Frame, gpu: *Graphics, render: *const c.VkRenderPassBeginInfo, count: usize) void {
+    // Draws the views, and in between takes each blur from what is below it.
+    fn drawScene(self: *Frame, gpu: *Graphics, server: *const c.struct_server, items: []const c.struct_scene_draw, render: *c.VkRenderPassBeginInfo, scene: c.VkImage) Fault!void {
+        var from: usize = 0;
+        var sets: ?[2]c.VkDescriptorSet = null;
+        for (items, 0..) |*item, i| {
+            if (item.backdrop.sigma <= 0 or gpu.blur_failed or !c.draw_intersects(item, self.damage)) continue;
+            const plan_ = backdrop.Plan.init(server, item, self.box, self.box) orelse continue;
+            self.drawViews(gpu, render, from, i, if (sets) |*bound| bound else null);
+            sets = try self.takeBlur(gpu, item, plan_, scene);
+            render.renderPass = gpu.blurs[@intFromBool(self.hdr)].resumed;
+            from = i;
+        }
+        self.drawViews(gpu, render, from, items.len, if (sets) |*bound| bound else null);
+    }
+
+    fn nextBlock(self: *Frame) u64 {
+        defer self.blocks += 1;
+        return self.uniforms_at + self.blocks * self.stride;
+    }
+
+    // Copies `plan`'s pixels out of the scene, blurs them along rows and then
+    // along columns. Returns what draws them back through the view's shape.
+    fn takeBlur(self: *Frame, gpu: *Graphics, item: *const c.struct_scene_draw, plan_: backdrop.Plan, scene: c.VkImage) Fault![2]c.VkDescriptorSet {
+        const blur = &gpu.blurs[@intFromBool(self.hdr)];
+        const commands = gpu.commands;
+        const region = plan_.region;
+        const valid = plan_.valid;
+        const x = valid.x - region.x;
+        const y = valid.y - region.y;
+        const width: i32 = @intCast(blur.pictures[0].width);
+        const height: i32 = @intCast(blur.pictures[0].height);
+        var barrier: c.VkImageMemoryBarrier = .{
+            .sType = c.VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+            .srcAccessMask = c.VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+            .dstAccessMask = c.VK_ACCESS_TRANSFER_READ_BIT,
+            .oldLayout = c.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            .newLayout = c.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            .image = scene,
+            .srcQueueFamilyIndex = c.VK_QUEUE_FAMILY_IGNORED,
+            .dstQueueFamilyIndex = c.VK_QUEUE_FAMILY_IGNORED,
+            .subresourceRange = memory.color_range,
+        };
+        const all = c.VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+        // An ordinary frame already ends its pass ready to be copied.
+        if (self.hdr) imageBarrier(commands, all, c.VK_PIPELINE_STAGE_TRANSFER_BIT, &barrier);
+        barrier.srcAccessMask = 0;
+        barrier.dstAccessMask = c.VK_ACCESS_TRANSFER_WRITE_BIT;
+        barrier.oldLayout = c.VK_IMAGE_LAYOUT_UNDEFINED;
+        barrier.newLayout = c.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        barrier.image = blur.pictures[0].handle;
+        imageBarrier(commands, all, c.VK_PIPELINE_STAGE_TRANSFER_BIT, &barrier);
+        const copy: c.VkImageCopy = .{
+            .srcSubresource = memory.color_layers,
+            .srcOffset = .{ .x = valid.x, .y = valid.y },
+            .dstSubresource = memory.color_layers,
+            .dstOffset = .{ .x = x, .y = y },
+            .extent = .{ .width = side(valid.width), .height = side(valid.height), .depth = 1 },
+        };
+        c.vkCmdCopyImage(commands, scene, c.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, barrier.image, barrier.newLayout, 1, &copy);
+        barrier.srcAccessMask = c.VK_ACCESS_TRANSFER_WRITE_BIT;
+        barrier.dstAccessMask = c.VK_ACCESS_SHADER_READ_BIT;
+        barrier.oldLayout = barrier.newLayout;
+        barrier.newLayout = c.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        imageBarrier(commands, c.VK_PIPELINE_STAGE_TRANSFER_BIT, c.VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, &barrier);
+        const w = backdrop.number(width);
+        const h = backdrop.number(height);
+        for (0..2) |i| {
+            const params: BlurStep = .{
+                .step_uv = if (i == 0) .{ 1 / w, 0 } else .{ 0, 1 / h },
+                .src_scale = .{ backdrop.number(region.width) / w, backdrop.number(region.height) / h },
+                .sigma = item.backdrop.sigma,
+                .limits = plan_.limits(x, y, width, height, i == 1),
+            };
+            const block = self.nextBlock();
+            store(gpu, block, &params);
+            var sets: [2]c.VkDescriptorSet = undefined;
+            try bindSets(gpu, &sets, blur.pictures[i].view, block, @sizeOf(BlurStep));
+            const area: c.VkRect2D = .{ .extent = .{ .width = side(region.width), .height = side(region.height) } };
+            const clear: c.VkClearValue = .{ .color = .{ .float32 = .{ 0, 0, 0, 1 } } };
+            const render: c.VkRenderPassBeginInfo = .{
+                .sType = c.VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
+                .renderPass = blur.step,
+                .framebuffer = blur.frames[1 - i],
+                .renderArea = area,
+                .clearValueCount = 1,
+                .pClearValues = &clear,
+            };
+            const viewport: c.VkViewport = .{ .width = backdrop.number(region.width), .height = backdrop.number(region.height), .maxDepth = 1 };
+            const start: u64 = 0;
+            c.vkCmdBeginRenderPass(commands, &render, c.VK_SUBPASS_CONTENTS_INLINE);
+            c.vkCmdSetViewport(commands, 0, 1, &viewport);
+            c.vkCmdSetScissor(commands, 0, 1, &area);
+            c.vkCmdBindVertexBuffers(commands, 0, 1, &gpu.staging, &start);
+            c.vkCmdBindPipeline(commands, c.VK_PIPELINE_BIND_POINT_GRAPHICS, blur.pipeline);
+            drawQuad(gpu, &sets);
+            c.vkCmdEndRenderPass(commands);
+        }
+        var box = item.target;
+        box.x -= self.box.x;
+        box.y -= self.box.y;
+        const dst = [4]f32{ backdrop.number(box.x), backdrop.number(box.y), backdrop.number(box.width), backdrop.number(box.height) };
+        const params: Shaped = .{
+            .target = .{ @floatFromInt(self.box.width), @floatFromInt(self.box.height) },
+            .dst = dst,
+            .use_shape = 1,
+            .origin = dst[0..2].*,
+            .size = dst[2..4].*,
+            .radii = @splat(frame_clip.radius(item.backdrop.radius, box)),
+            .alpha = item.view.*.item.content.opacity,
+            .saturation = item.backdrop.saturation,
+            .bmap = .{ dst[0] - backdrop.number(region.x), dst[1] - backdrop.number(region.y), 1 / w, 1 / h },
+            .mode = 3,
+        };
+        const block = self.nextBlock();
+        store(gpu, block, &params);
+        var sets: [2]c.VkDescriptorSet = undefined;
+        try bindSets(gpu, &sets, blur.pictures[0].view, block, @sizeOf(Shaped));
+        return sets;
+    }
+
+    // `blurred` is drawn first, below the view that shows it.
+    fn drawViews(self: *const Frame, gpu: *Graphics, render: *const c.VkRenderPassBeginInfo, from: usize, to: usize, blurred: ?*const [2]c.VkDescriptorSet) void {
         const commands = gpu.commands;
         c.vkCmdBeginRenderPass(commands, render, c.VK_SUBPASS_CONTENTS_INLINE);
         const viewport: c.VkViewport = .{ .width = @floatFromInt(self.box.width), .height = @floatFromInt(self.box.height), .maxDepth = 1 };
@@ -192,7 +317,12 @@ const Frame = struct {
         const start: u64 = 0;
         c.vkCmdBindVertexBuffers(commands, 0, 1, &gpu.staging, &start);
         var bound: c.VkPipeline = null;
-        for (gpu.draws[0..count]) |*slot| {
+        if (blurred) |sets| {
+            bound = if (self.hdr) gpu.linear else gpu.pipeline;
+            c.vkCmdBindPipeline(commands, c.VK_PIPELINE_BIND_POINT_GRAPHICS, bound);
+            drawQuad(gpu, sets);
+        }
+        for (gpu.draws[from..to]) |*slot| {
             if (slot.pipeline == null) continue;
             if (bound != slot.pipeline) {
                 bound = slot.pipeline;
@@ -283,14 +413,17 @@ fn plan(gpu: *Graphics, server: *c.struct_server, items: []const c.struct_scene_
     const hdr = gpu.hdr_white > 0;
     var frame: Frame = .{
         .box = box,
-        .damage = if (output != null) box else server.damage,
+        .damage = if (output != null) box else backdrop.expand(server, server.damage, null),
         .hdr = hdr,
         .encode_at = start,
         .uniforms_at = start + if (hdr) std.mem.alignForward(u64, @sizeOf(Encode), alignment) else 0,
         .stride = std.mem.alignForward(u64, @sizeOf(Shaped), alignment),
         .readback_at = undefined,
     };
-    frame.offset = frame.uniforms_at + items.len * frame.stride;
+    frame.blocks = items.len;
+    const blurs = countBlurs(gpu, server, items, &frame);
+    if (blurs != 0 and hdr) _ = try selectPipeline(gpu, false, false);
+    frame.offset = frame.uniforms_at + (items.len + 3 * blurs) * frame.stride;
     var bytes = frame.offset;
     for (items, 0..) |*item, i| {
         // One device allocation per texture plus the target and staging buffer.
@@ -302,17 +435,41 @@ fn plan(gpu: *Graphics, server: *c.struct_server, items: []const c.struct_scene_
     }
     frame.readback_at = bytes;
     const readback = if (output != null) 0 else @as(u64, side(frame.damage.width)) * side(frame.damage.height) * 4;
-    try memory.reserve(gpu, items.len + 1, bytes + readback);
+    try memory.reserve(gpu, items.len + 1 + 3 * blurs, bytes + readback);
     return frame;
+}
+
+// The blurs in this frame, with room made for the largest. Without that room
+// the frame shows none, and the surfaces learn it from `gpu_backdrops`.
+fn countBlurs(gpu: *Graphics, server: *const c.struct_server, items: []const c.struct_scene_draw, frame: *const Frame) usize {
+    if (gpu.blur_failed) return 0;
+    var count: usize = 0;
+    var width: i32 = 0;
+    var height: i32 = 0;
+    for (items) |*item| {
+        if (item.backdrop.sigma <= 0 or !c.draw_intersects(item, frame.damage)) continue;
+        const plan_ = backdrop.Plan.init(server, item, frame.box, frame.box) orelse continue;
+        count += 1;
+        width = @max(width, plan_.region.width);
+        height = @max(height, plan_.region.height);
+    }
+    if (count == 0) return 0;
+    memory.prepareBlur(gpu, frame.hdr, side(width), side(height)) catch {
+        gpu.blur_failed = true;
+        return 0;
+    };
+    return count;
 }
 
 pub fn compose(gpu: *Graphics, server: *c.struct_server, output: ?*Imported, head: c_uint) Fault!void {
     try gpu.wait();
     const box = if (output != null) server.heads[head].pixels else c.full_frame(server);
     if (output == null) try memory.resizeTarget(gpu, false, side(box.width), side(box.height));
-    if (gpu.hdr_white > 0) try memory.resizeTarget(gpu, true, side(box.width), side(box.height));
     const items = drawItems(server);
+    if (gpu.hdr_white > 0) try memory.resizeTarget(gpu, true, side(box.width), side(box.height));
     var frame = try plan(gpu, server, items, output, box);
+    // The first blur in HDR needs another image to blend in.
+    if (gpu.hdr_white > 0 and gpu.fp16.width == 0) try memory.resizeTarget(gpu, true, side(box.width), side(box.height));
     store(gpu, 0, &c.positions);
     try begin(gpu);
     try frame.bindDraws(gpu, items);
@@ -333,7 +490,7 @@ pub fn compose(gpu: *Graphics, server: *c.struct_server, output: ?*Imported, hea
         .clearValueCount = 1,
         .pClearValues = &clear,
     };
-    frame.drawViews(gpu, &render, items.len);
+    try frame.drawScene(gpu, server, items, &render, if (frame.hdr) gpu.fp16.handle else if (output) |target| target.picture.handle else gpu.target.handle);
     if (frame.hdr) try frame.encodeHdr(gpu, &render, output.?);
     for (gpu.reads[0..gpu.read_count]) |image| dma.transfer(gpu, image, false, c.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, c.VK_ACCESS_SHADER_READ_BIT);
     const target = output orelse return frame.copyToOutput(gpu, server);

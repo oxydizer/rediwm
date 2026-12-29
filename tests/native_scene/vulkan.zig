@@ -531,6 +531,15 @@ export fn vkCmdCopyImageToBuffer(_: Handle, image: Handle, layout: u32, buffer: 
     readback = .{ .offset = @intCast(copy.bufferOffset), .bytes = @as(usize, copy.imageExtent.width) * copy.imageExtent.height * 4 };
     if (readback.?.offset + readback.?.bytes > staging_size) problem("readback past {d}", staging_size);
 }
+var blur_draws: usize = 0;
+export fn vkCmdCopyImage(_: Handle, source: Handle, from: u32, destination: Handle, to: u32, count: u32, copy: *const c.VkImageCopy) void {
+    known(.image, source);
+    known(.image, destination);
+    log(.command, .{ number(source), from, number(destination), to, count });
+    walk(copy.*);
+    if (copy.srcOffset.x < 0 or copy.srcOffset.y < 0 or copy.dstOffset.x < 0 or copy.dstOffset.y < 0) problem("copy from {d}", copy.srcOffset.x);
+    blur_draws += 1;
+}
 export fn vkCmdBeginRenderPass(_: Handle, info: *const c.VkRenderPassBeginInfo, contents: u32) void {
     known(.pass, info.renderPass);
     known(.framebuffer, info.framebuffer);
@@ -642,6 +651,7 @@ const Scene = struct {
     views: [9]c.struct_scene_view = @splat(.{}),
     draws: [9]c.struct_scene_draw = undefined,
     target: ?*c.struct_gpu_image = null,
+    blurs: bool = false,
     target_hdr: bool = false,
 
     fn importImage(self: *Scene, format: u32, target: bool) ?*c.struct_gpu_image {
@@ -705,6 +715,7 @@ const Scene = struct {
                 .source = .{ .x = @floatFromInt(below(3)), .y = 1, .width = 7.5, .height = 6, .dest_width = 5, .dest_height = 6 },
                 .target = .{ .x = @intCast(below(40)), .y = @intCast(below(20)), .width = @intCast(1 + below(20)), .height = 9 },
             };
+            if (self.blurs and chance(3)) self.draws[i].backdrop = .{ .sigma = @floatFromInt(1 + below(9)), .saturation = 1.6, .radius = 3 };
         }
         self.server.draws = .{ .data = &self.draws, .size = count * @sizeOf(c.struct_scene_draw), .alloc = @sizeOf(@TypeOf(self.draws)) };
         const width = c.pixman_image_get_width(self.server.output);
@@ -794,14 +805,14 @@ fn configure() void {
     staging_size = 0;
 }
 
-test "the Vulkan renderer drives its driver like the recording" {
-    defer objects.deinit(std.testing.allocator);
+fn replay(blurs: bool) !void {
+    defer objects.clearAndFree(std.testing.allocator);
     trace.reset();
     prng = .init(541);
     const descriptor = nextDescriptor();
     for (0..400) |session| {
         configure();
-        var scene: Scene = .{};
+        var scene: Scene = .{ .blurs = blurs };
         const server = &scene.server;
         server.output = newOutput();
         for (server.heads[0..2], 0..) |*head, i| {
@@ -821,6 +832,17 @@ test "the Vulkan renderer drives its driver like the recording" {
             return error.Leaked;
         }
     }
+}
+
+test "the Vulkan renderer drives its driver like the recording" {
+    try replay(false);
     try calls.expectComplete();
     try std.testing.expectEqual(recorded, trace.hash);
+}
+
+// The driver fails at random here too: a blur that cannot be made leaves the
+// frame without one, and leaves nothing behind.
+test "blurs release everything when the driver fails" {
+    try replay(true);
+    try std.testing.expect(blur_draws > 1000);
 }

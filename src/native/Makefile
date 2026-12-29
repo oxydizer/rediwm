@@ -218,9 +218,10 @@ test-vulkan: $(out)/vulkan.zig
 	zig test $(ZIG_FLAGS) -lc --dep native_scene --dep desktop_model -Mroot=../../tests/native_scene/vulkan.zig -Mnative_scene=$< $(out)/vulkan-test.o $(shell pkg-config --libs wayland-client wayland-server pixman-1) -Mdesktop_model=../desktop_model/mod.zig
 
 # Unlike the recordings above, these draw on the installed driver.
-.PHONY: test-gles-backdrop
+.PHONY: test-gles-backdrop test-vulkan-backdrop
 test-gles-backdrop: driver_libs := egl glesv2 gbm libdrm
-test-gles-backdrop: test-%-backdrop: test-%
+test-vulkan-backdrop: driver_libs := vulkan gbm libdrm
+test-gles-backdrop test-vulkan-backdrop: test-%-backdrop: test-%
 	zig test $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../../tests/native_scene/backdrop_pixels.zig -Mnative_scene=$(out)/$*.zig $(out)/$*-test.o $(shell pkg-config --libs wayland-client wayland-server pixman-1 $(driver_libs))
 
 # A stand-in Xwayland reports what it inherits. No display is opened.
