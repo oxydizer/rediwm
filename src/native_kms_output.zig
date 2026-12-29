@@ -739,6 +739,7 @@ pub const Controller = struct {
             return true;
         }
         c.submit_frames(server, self.index);
+        if (server.switcher_frame) |row| row(server.seat, c.ROW_SUBMITTED, self.index);
         const capture_started = if (self.timing.target_enabled) nowNs() else 0;
         self.capture_ticket = if (has_gpu and self.live.active) 0 else self.stageCapture(&cursor);
         if (self.timing.target_enabled) {

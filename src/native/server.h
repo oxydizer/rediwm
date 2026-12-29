@@ -9,6 +9,11 @@
 #include "capture.h"
 #include "desktop.h"
 #include "../scene_card_projection.h"
+enum row_stage {
+    ROW_DRAWN, /* the frame has the last row; on every head */
+    ROW_SUBMITTED, /* the display was given the drawn frame */
+    ROW_SHOWN, /* the display shows the submitted frame */
+};
 struct native_card_row {
     struct card_geometry cards[64];
     uint64_t ids[64];
@@ -147,8 +152,8 @@ struct server {
   bool (*switcher_row)(struct server *, const struct native_card_row *);
   // Set while a row shows. A window in it may have new content.
   void (*switcher_refresh)(struct seat *);
-  // The frame with the last row was handed to the display.
-  void (*switcher_presented)(struct seat *);
+  // Where the frame with a row is: the pointer sees only a row on the display.
+  void (*switcher_frame)(struct seat *, enum row_stage, unsigned head);
   // The renderer failed: the row must go before anything is shown.
   void (*switcher_lost)(struct seat *);
   bool (*switcher_tick)(struct seat *);

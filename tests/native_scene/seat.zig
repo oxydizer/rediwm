@@ -2120,7 +2120,7 @@ test "native visual switcher freezes MRU, pairs keys and accepts only opener mod
     seat.y = c.wl_fixed_from_double((original.left_top + original.left_bottom) / 2);
     c.seat_button(seat, null, 40, 40, 272, 1);
     try expect(seat.switcher.flow == null and seat.switcher.count == 0 and seat.selected == &surfaces[2]);
-    try expect(server.switcher_presented == null and server.switcher_refresh == null and server.switcher_lost == null);
+    try expect(server.switcher_frame == null and server.switcher_refresh == null and server.switcher_lost == null);
     c.seat_button(seat, null, 40, 40, 272, 0);
 
     // The same place takes its window once the frame is out. A later frame
@@ -2134,13 +2134,23 @@ test "native visual switcher freezes MRU, pairs keys and accepts only opener mod
     events.key.?(seat, null, 40, 40, 15, 0);
     Row.now += 2000;
     if (server.switcher_tick) |tick| try expect(tick(seat));
-    server.switcher_presented.?(seat);
+    const rowFrame = server.switcher_frame.?;
+    const row_head = seat.switcher.head;
+    rowFrame(seat, c.ROW_DRAWN, 0);
+    rowFrame(seat, c.ROW_SUBMITTED, row_head);
+    rowFrame(seat, c.ROW_SHOWN, row_head);
     try expect(std.meta.eql(original, Row.snapshot.cards[1]));
     events.key.?(seat, null, 40, 40, 15, 1);
     events.key.?(seat, null, 40, 40, 15, 0);
     Row.now += 2000;
     if (server.switcher_tick) |tick| try expect(tick(seat));
     try expect(!std.meta.eql(original, Row.snapshot.cards[1]));
+    // Drawn but not submitted while the earlier frame flips, then submitted
+    // but not flipped, except on another display: still the row on show.
+    rowFrame(seat, c.ROW_DRAWN, 0);
+    rowFrame(seat, c.ROW_SHOWN, row_head);
+    rowFrame(seat, c.ROW_SUBMITTED, row_head);
+    rowFrame(seat, c.ROW_SHOWN, 1 - row_head);
     seat.x = c.wl_fixed_from_double((original.left + original.right) / 2);
     seat.y = c.wl_fixed_from_double((original.left_top + original.left_bottom) / 2);
     c.seat_button(seat, null, 40, 40, 272, 1);

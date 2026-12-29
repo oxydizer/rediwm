@@ -788,6 +788,7 @@ export fn desktop_changed(server: *Server) void {
 // animation; nothing wakes unless an animation waits for it.
 export fn desktop_animation_presented(server: *Server, head: c_uint) void {
     const shell = of(server) orelse return;
+    if (server.switcher_frame) |row| row(server.seat, c.ROW_SHOWN, head);
     if (head != 0) return;
     shell.frames_shown = true;
     if (!shell.frame_awaited or server.failed != 0) return;

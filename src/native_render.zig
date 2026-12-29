@@ -94,10 +94,8 @@ fn render(data: ?*anyopaque) callconv(.c) void {
     }
     // A callback, cursor, capture or lock can still need publication.
     if (server.failed != 0) return;
-    if (server.publish.?(server)) {
-        if (server.switcher_presented) |presented| presented(server.seat);
-        return c.schedule_callbacks(server);
-    }
+    if (server.switcher_frame) |row| row(server.seat, c.ROW_DRAWN, 0);
+    if (server.publish.?(server)) return c.schedule_callbacks(server);
     perror("publish native output");
     c.desktop_session_failed(server);
 }

@@ -242,7 +242,10 @@ const Flow = struct {
     appear: anim.Anim = .{},
     /// The last row that was drawn, and what it drew.
     staged: Quads = .{},
-    /// The row the display was given last: the pointer sees no other.
+    /// The row in the last frame, in the frame the display was given, and on
+    /// the display: the pointer sees no other than that.
+    drawn: Quads = .{},
+    submitted: Quads = .{},
     shown: Quads = .{},
     hovered: ?usize = null,
     content: u64 = 0,
@@ -271,7 +274,7 @@ fn releaseFlow(seat: *Seat) void {
     seat.switcher.flow = null;
     const server: *Server = seat.server;
     server.switcher_refresh = null;
-    server.switcher_presented = null;
+    server.switcher_frame = null;
     server.switcher_lost = null;
 }
 
@@ -301,8 +304,14 @@ fn refresh(raw: [*c]Seat) callconv(.c) void {
     if (!drawFlow(seat, false, false)) _ = fallback(seat);
 }
 
-fn wasPresented(raw: [*c]Seat) callconv(.c) void {
-    if (flow(&@as(*Seat, raw).switcher)) |row| row.shown = row.staged;
+fn advanced(raw: [*c]Seat, stage: c.enum_row_stage, head: c_uint) callconv(.c) void {
+    const state = &@as(*Seat, raw).switcher;
+    const row = flow(state) orelse return;
+    if (stage == c.ROW_DRAWN) {
+        row.drawn = row.staged;
+    } else if (head == state.head) {
+        if (stage == c.ROW_SUBMITTED) row.submitted = row.drawn else row.shown = row.submitted;
+    }
 }
 
 fn lost(raw: [*c]Seat) callconv(.c) void {
@@ -397,7 +406,7 @@ fn drawFlow(seat: *Seat, opening: bool, reverse: bool) bool {
     if (!present(server, &frame)) return false;
     row.* = pending;
     server.switcher_refresh = refresh;
-    server.switcher_presented = wasPresented;
+    server.switcher_frame = advanced;
     server.switcher_lost = lost;
     server.switcher_tick = if (!row.scroll.settled(now) or !row.appear.settled(now)) tick else null;
     server.switcher_fallback = fallback;
