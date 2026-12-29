@@ -255,6 +255,13 @@ fn place(node: *sn.Buffer, x: i32, y: i32, width: i32, height: i32) void {
     node.node.setEnabled(true);
 }
 
+/// Whether the window fills a rectangle of ours. One that draws its own
+/// titlebar does while it is snapped, maximized or tiled. Floating, its
+/// shadow and corners are its own, and nothing may show behind them.
+fn framed(top: *const Top) bool {
+    return top.hasServerDecorations() or top.tile_target != null or top.maximize_target != null or top.auto_target != null;
+}
+
 pub fn syncFill(top: *Top, committed: Box) !void {
     const fill = &top.paired_resize_fill;
     if (presentation(top)) |view| {
@@ -266,11 +273,11 @@ pub fn syncFill(top: *Top, committed: Box) !void {
         return;
     }
     fill.hidePair();
-    // Only ordinary size transitions of mapped, server-decorated XDG
-    // windows are eligible. The client's own transparent pixels, parked
+    // Only ordinary size transitions of mapped XDG windows with a frame of
+    // ours are eligible. The client's own transparent pixels, parked
     // rails and full-screen surfaces retain their existing presentation.
     if (!top.in_world or top.closing or top.backend_gone or top.backend != .xdg or
-        !top.hasServerDecorations() or top.isFullscreen() or top.rail.parked or top.rail.park.active() or
+        !framed(top) or top.isFullscreen() or top.rail.parked or top.rail.park.active() or
         top.rail.outer != 0 or !top.content_tree.node.enabled or
         (top.size_w.settle_ms == 0 and top.size_h.settle_ms == 0))
     {

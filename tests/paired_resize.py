@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import signal
 import tempfile
+import time
 
 from desktop_zoom import build_client, wait_for
 from scrolling import BASE, MOTION_OFF, Session
@@ -152,18 +153,45 @@ def scenario(mode, grow_first, vertical=False):
                 session.stop()
 
 
-def ordinary_backing():
-    """A delayed XDG resize shows an opaque matte only outside committed ink."""
+MATTE = 0xff36a45c  # the theme's window color, which backs a gap
+
+
+class Samples:
+    """Named points of the screen, compared with exact colors."""
+
+    def __init__(self, ipc, **points):
+        self.ipc = ipc
+        self.points = points
+
+    def pixel(self, x, y):
+        sample = self.ipc.sample_pixels(round(x), round(y), 1, 1)
+        return sample.get("SamplePixels", sample)["pixels"][0]
+
+    def read(self):
+        return {name: self.pixel(*point) for name, point in self.points.items()}
+
+    def check(self, stage, expected):
+        """Every point is read before one is judged, so a failure shows all."""
+        got = self.read()
+        assert got == expected, (stage, {
+            name: f"{self.points[name]} got {got[name]:08x}, expected {color:08x}" for name, color in expected.items()})
+
+    def settle(self, stage, expected):
+        try:
+            wait_for(lambda: self.read() == expected, stage)
+        except AssertionError:
+            self.check(stage, expected)
+            raise
+
+
+def matte_session(tmp, extra=""):
+    """A plain wallpaper, a plain matte and no shadow."""
     from PIL import Image
 
-    # Three colors that share no channel, so each sample names its source.
-    fill, backing = 0xff2468ac, 0xff36a45c
-    with tempfile.TemporaryDirectory(prefix="rediwm-ordinary-backing-") as directory:
-        tmp = Path(directory)
-        build_client(tmp)
-        wallpaper = tmp / "matte-test.png"
-        Image.new("RGB", (8, 8), (255, 0, 255)).save(wallpaper)
-        session = Session(tmp, BASE.format(mode="classic") + f'''wallpaper = "{wallpaper}"
+    build_client(tmp)
+    wallpaper = tmp / "matte-test.png"
+    Image.new("RGB", (8, 8), (255, 0, 255)).save(wallpaper)
+    return Session(tmp, BASE.format(mode="classic") + f'''wallpaper = "{wallpaper}"
 window_controls = "buttons"
 inactive_dim = false
 focus_zoom = "keep"
@@ -173,26 +201,20 @@ enabled = false
 enabled = true
 reduced_motion = "off"
 [theme]
-window_bg = "#{backing & 0xffffff:06x}"
+window_bg = "#{MATTE & 0xffffff:06x}"
 shadow = "#00000000"
-''', scale="1")
+{extra}''', scale="1")
+
+
+def ordinary_backing():
+    """A delayed XDG resize shows an opaque matte only outside committed ink."""
+    fill = 0xff2468ac
+    with tempfile.TemporaryDirectory(prefix="rediwm-ordinary-backing-") as directory:
+        session = matte_session(Path(directory))
         ipc = session.ipc
         paused = None
-
-        def pixel(x, y):
-            sample = ipc.sample_pixels(round(x), round(y), 1, 1)
-            return sample.get("SamplePixels", sample)["pixels"][0]
-
-        def sample():
-            return {name: pixel(*point) for name, point in points.items()}
-
-        def check(stage, expected):
-            got = sample()
-            assert got == expected, (stage, {
-                name: f"{points[name]} got {got[name]:08x}, expected {color:08x}" for name, color in expected.items()})
-
         try:
-            wallpaper_color = pixel(32, 32)
+            wallpaper_color = Samples(ipc).pixel(32, 32)
             wid = session.launch("ordinary-backing", REDIWM_TEST_NO_CHILD="1",
                                  REDIWM_TEST_FILL=f"{fill:08x}")
             ipc.focus_window(wid)
@@ -206,10 +228,10 @@ shadow = "#00000000"
             x = client["x"] + client["width"] // 2
             y = client["y"] + client["height"] // 2
             right, bottom = client["x"] + client["width"] + 32, client["y"] + client["height"] + 40
-            points = {"outside": (32, 32), "retained": (x, y), "right": (right, y), "bottom": (x, bottom), "corner": (right, bottom)}
+            screen = Samples(ipc, outside=(32, 32), retained=(x, y), right=(right, y), bottom=(x, bottom), corner=(right, bottom))
             exposed = ("right", "bottom", "corner")
-            assert wallpaper_color not in (fill, backing), f"{wallpaper_color:08x}"
-            check("before", {"outside": wallpaper_color, "retained": fill, **dict.fromkeys(exposed, wallpaper_color)})
+            assert wallpaper_color not in (fill, MATTE), f"{wallpaper_color:08x}"
+            screen.check("before", {"outside": wallpaper_color, "retained": fill, **dict.fromkeys(exposed, wallpaper_color)})
 
             child = session.clients["ordinary-backing"]
             child.send_signal(signal.SIGSTOP)
@@ -226,19 +248,93 @@ shadow = "#00000000"
             wait_for(grows, "frame grows while the client is paused")
             ipc.wait_for_frame()
             assert ipc.get_window_debug(wid)["client_box"] == client
-            check("paused", {"outside": wallpaper_color, "retained": fill, **dict.fromkeys(exposed, backing)})
+            screen.check("paused", {"outside": wallpaper_color, "retained": fill, **dict.fromkeys(exposed, MATTE)})
 
             child.send_signal(signal.SIGCONT)
             paused = None
             session.settled(wid)
             ipc.wait_for_frame()
-            settled = {"outside": wallpaper_color, "retained": fill, **dict.fromkeys(exposed, fill)}
-            try:
-                wait_for(lambda: sample() == settled, "client replaces temporary backing")
-            except AssertionError:
-                check("settled", settled)
-                raise
+            screen.settle("client replaces temporary backing",
+                          {"outside": wallpaper_color, "retained": fill, **dict.fromkeys(exposed, fill)})
             print("PASS: ordinary resize with paused client, only exposed strips backed")
+        except Exception:
+            session.dump_log()
+            raise
+        finally:
+            if paused is not None:
+                paused.send_signal(signal.SIGCONT)
+            session.stop()
+
+
+def snapped_backing(decoration):
+    """A quarter tile back to its half, with a client that is late to grow."""
+    with tempfile.TemporaryDirectory(prefix="rediwm-snapped-backing-") as directory:
+        session = matte_session(Path(directory), '''[keybinds]
+"Super+F9" = "tile_up"
+"Super+F10" = "tile_down"
+"Super+F11" = "tile_left"
+''')
+        session.env["REDIWM_TEST_DECORATION"] = decoration
+        ipc = session.ipc
+        paused = None
+        try:
+            wallpaper_color = Samples(ipc).pixel(32, 32)
+            # Half transparent, so what is behind the client shows through it.
+            wid = session.launch("snapped-backing", REDIWM_TEST_NO_CHILD="1", REDIWM_TEST_FILL="80102040")
+            ipc.focus_window(wid)
+            ipc.move_cursor(1270, 300)
+            child = session.clients["snapped-backing"]
+            shown = lambda: ipc.get_window_debug(wid)["chrome_box"]
+
+            def snap(key, height):
+                session.chord(key)
+                wait_for(lambda: height(shown()["height"]), f"frame after {key}")
+                ipc.wait_for_frame()
+
+            snap("F11", lambda h: h > 600)
+            session.settled(wid)
+            half = shown()
+            for quarter, back in (("F9", "F10"), ("F10", "F9")):
+                snap(quarter, lambda h: h < 400)
+                session.settled(wid)
+                debug = ipc.get_window_debug(wid)
+                assert debug["decoration_mode"] == decoration, debug
+                kept = debug["client_box"]["height"]
+                small = debug["chrome_box"]["height"]
+                top = half["y"] + debug["client_box"]["y"] - debug["chrome_box"]["y"]
+                x, right = half["x"] + half["width"] // 2, half["x"] + half["width"]
+                screen = Samples(ipc, retained=(x, top + kept - 40), first=(x, top + kept + 2),
+                                 last=(x, half["y"] + half["height"] - 6), corner=(right - 6, half["y"] + half["height"] - 6),
+                                 beside=(right + 20, top + kept + 40), below=(x, half["y"] + half["height"] + 3))
+                gap, outside = ("first", "last", "corner"), dict.fromkeys(("beside", "below"), wallpaper_color)
+
+                child.send_signal(signal.SIGSTOP)
+                paused = child
+                os.waitid(os.P_PID, child.pid, os.WSTOPPED)
+                snap(back, lambda h: h == half["height"])
+                seen = screen.read()["retained"]
+                assert seen not in (wallpaper_color, MATTE), f"{seen:08x}"
+                late = {"retained": seen, **dict.fromkeys(gap, MATTE), **outside}
+                screen.check(f"{decoration} {quarter}: the frame is back, the client late", late)
+                # Well after the animation, with no commit and nothing acknowledged.
+                time.sleep(1)
+                assert ipc.get_window_debug(wid)["client_box"]["height"] == kept
+                screen.check(f"{decoration} {quarter}: still late", late)
+                # A newer target takes the gap away while the client still waits.
+                snap(quarter, lambda h: h == small)
+                if quarter == "F9":
+                    screen.check(f"{decoration} {quarter}: back to the quarter",
+                                 {"retained": seen, **dict.fromkeys(gap, wallpaper_color), **outside})
+                snap(back, lambda h: h == half["height"])
+                screen.check(f"{decoration} {quarter}: the half again", late)
+
+                child.send_signal(signal.SIGCONT)
+                paused = None
+                session.settled(wid)
+                # The same blend over the wallpaper everywhere: no matte behind it.
+                screen.settle(f"{decoration} {quarter}: the client fills its half",
+                              {"retained": seen, **dict.fromkeys(gap, seen), **outside})
+            print(f"PASS: quarter to half with a late client, {decoration} decorations, only the gap backed")
         except Exception:
             session.dump_log()
             raise
@@ -250,12 +346,15 @@ shadow = "#00000000"
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", choices=("all", "classic", "tiling", "ordinary"), default="all")
+    parser.add_argument("--mode", choices=("all", "classic", "tiling", "ordinary", "snap"), default="all")
     args = parser.parse_args()
-    if args.mode != "ordinary":
+    if args.mode not in ("ordinary", "snap"):
         for mode in ("classic", "tiling") if args.mode == "all" else (args.mode,):
             for vertical in (False, True) if mode == "tiling" else (False,):
                 for grow_first in (True, False):
                     scenario(mode, grow_first, vertical)
     if args.mode in ("all", "classic", "ordinary"):
         ordinary_backing()
+    if args.mode in ("all", "classic", "snap"):
+        for decoration in ("server", "client"):
+            snapped_backing(decoration)
