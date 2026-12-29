@@ -19,4 +19,5 @@ bool gles_read_target(struct server *, struct gpu_image *, pixman_image_t *);
 // Private resize benchmark; no queries in the normal render path.
 bool gles_resize_timer_start(struct server *);
 void gles_resize_timer_stop(struct server *);
+bool gpu_backdrops(const struct graphics *);
 void gles_finish(struct graphics *graphics);

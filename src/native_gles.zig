@@ -6,6 +6,7 @@ const builtin = @import("builtin");
 const c = @import("native_scene");
 const mapping = @import("native_texture_mapping.zig");
 const frame_clip = @import("native_frame_clip.zig");
+const backdrop = @import("native_backdrop.zig");
 const timing = @import("native_gles_timing.zig");
 const upload_probe = @import("native_upload_probe.zig");
 const retired = @import("native_gles_retired.zig");
@@ -33,6 +34,14 @@ pub const Graphics = struct {
     linear_color: Program = .{},
     sectors: [4]Program = @splat(.{}),
     encode: Program = .{},
+    // The texture that `drawArea` draws into, and the two a blur goes through.
+    scene: c.GLuint = 0,
+    blur: Program = .{},
+    blur_failed: bool = false,
+    blurred: [2]c.GLuint = @splat(0),
+    blur_width: c_int = 0,
+    blur_height: c_int = 0,
+    blur_linear: bool = false,
     linear_texture: c.GLuint = 0,
     linear_width: c_int = 0,
     linear_height: c_int = 0,
@@ -174,7 +183,10 @@ pub const Graphics = struct {
         return true;
     }
 
-    fn drawArea(self: *Graphics, server: *Server, area: Box, head: ?*const Head) bool {
+    // The caller has attached `scene`.
+    fn drawArea(self: *Graphics, server: *Server, scene: c.GLuint, wanted: Box, head: ?*const Head) bool {
+        self.scene = scene;
+        const area = backdrop.expand(server, wanted, head);
         c.glViewport(0, 0, self.width, self.height);
         c.glEnable(c.GL_SCISSOR_TEST);
         c.glScissor(area.x, area.y, area.width, area.height);
@@ -197,8 +209,104 @@ pub const Graphics = struct {
                 local.target.y -= output.pixels.y;
                 local.frame_clip = frame_clip.translate(draw.frame_clip, output.pixels.x, output.pixels.y);
             }
-            if (c.draw_intersects(&local, area) and !self.paint(&local, true)) return false;
+            if (!c.draw_intersects(&local, area)) continue;
+            if (local.backdrop.sigma > 0) {
+                const origin: Box = if (head) |output| output.pixels else .{};
+                if (!self.paintBackdrop(server, &local, origin, area)) return false;
+            }
+            if (!self.paint(&local, true)) return false;
         }
+        return true;
+    }
+
+    // A renderer that cannot blur still draws the frame. The surface paints its
+    // own background once it sees that (`gpu_backdrops`).
+    fn paintBackdrop(self: *Graphics, server: *const Server, draw: *const Draw, origin: Box, area: Box) bool {
+        const plan = backdrop.Plan.init(server, draw, origin, .{ .width = self.width, .height = self.height }) orelse return true;
+        if (self.blur_failed) return true;
+        const blurred = self.takeBlur(plan, draw.backdrop.sigma);
+        if (!blurred) self.blur_failed = true;
+        if (!attach(self.scene)) return false;
+        c.glViewport(0, 0, self.width, self.height);
+        c.glScissor(area.x, area.y, area.width, area.height);
+        c.glEnable(c.GL_BLEND);
+        if (!blurred) return true;
+        const linear = self.hdr_white != 0;
+        const program = if (linear) &self.linear else &self.shaped;
+        if (program.id == 0 and !c.scene_program_build(program, 0, c.SHADER_SHAPED, if (linear) c.SHADER_LINEAR else 0, false, report)) return false;
+        const box = draw.target;
+        c.glUseProgram(program.id);
+        c.glBindTexture(c.GL_TEXTURE_2D, self.blurred[1]);
+        const dst = [4]f32{ float(box.x), float(box.y), float(box.width), float(box.height) };
+        const map = [4]f32{ float(box.x - plan.region.x), float(box.y - plan.region.y), 1 / float(self.blur_width), 1 / float(self.blur_height) };
+        const radii: [4]f32 = @splat(frame_clip.radius(draw.backdrop.radius, box));
+        c.uniform_2f(program, program.loc.target, float(self.width), float(self.height));
+        c.uniform_4fv(program, program.loc.dst, 1, &dst);
+        c.uniform_1f(program, program.loc.use_shape, 1);
+        c.uniform_2f(program, program.loc.origin, dst[0], dst[1]);
+        c.uniform_2f(program, program.loc.size, dst[2], dst[3]);
+        c.uniform_4fv(program, program.loc.radii, 1, &radii);
+        c.uniform_1f(program, program.loc.alpha, draw.view.*.item.content.opacity);
+        c.uniform_1f(program, program.loc.saturation, draw.backdrop.saturation);
+        c.uniform_4fv(program, program.loc.bmap, 1, &map);
+        c.uniform_1f(program, program.loc.mode, 3);
+        c.glDrawArrays(c.GL_TRIANGLE_STRIP, 0, 4);
+        // Every other draw of this program is a plain texture.
+        c.uniform_1f(program, program.loc.mode, 0);
+        return true;
+    }
+
+    // What `scene` holds now, blurred along rows and then along columns.
+    fn takeBlur(self: *Graphics, plan: backdrop.Plan, sigma: f32) bool {
+        const program = &self.blur;
+        if (program.id == 0 and !c.scene_program_build(program, 0, c.SHADER_BLUR, 0, false, report)) return false;
+        if (!self.resizeBlur(plan.region.width, plan.region.height)) return false;
+        const at: Box = .{ .x = plan.valid.x - plan.region.x, .y = plan.valid.y - plan.region.y };
+        c.glDisable(c.GL_BLEND);
+        c.glScissor(0, 0, plan.region.width, plan.region.height);
+        c.glUseProgram(program.id);
+        c.uniform_1f(program, program.loc.sigma, sigma);
+        // The viewport puts the whole scene around the region, so that a
+        // texel lands on its own place.
+        if (!attach(self.blurred[0])) return false;
+        c.glViewport(-plan.region.x, -plan.region.y, self.width, self.height);
+        c.glBindTexture(c.GL_TEXTURE_2D, self.scene);
+        images.sampling();
+        var limits = plan.limits(plan.valid.x, plan.valid.y, self.width, self.height, false);
+        c.uniform_2f(program, program.loc.src_scale, 1, 1);
+        c.uniform_2f(program, program.loc.step_uv, 1 / float(self.width), 0);
+        c.uniform_4fv(program, program.loc.limits, 1, &limits);
+        c.glDrawArrays(c.GL_TRIANGLE_STRIP, 0, 4);
+        if (!attach(self.blurred[1])) return false;
+        c.glViewport(0, 0, plan.region.width, plan.region.height);
+        c.glBindTexture(c.GL_TEXTURE_2D, self.blurred[0]);
+        limits = plan.limits(0, at.y, self.blur_width, self.blur_height, true);
+        c.uniform_2f(program, program.loc.src_scale, float(plan.region.width) / float(self.blur_width), float(plan.region.height) / float(self.blur_height));
+        c.uniform_2f(program, program.loc.step_uv, 0, 1 / float(self.blur_height));
+        c.uniform_4fv(program, program.loc.limits, 1, &limits);
+        c.glDrawArrays(c.GL_TRIANGLE_STRIP, 0, 4);
+        return true;
+    }
+
+    // Grows with the largest blur; its color format follows the scene's.
+    fn resizeBlur(self: *Graphics, width: c_int, height: c_int) bool {
+        const linear = self.hdr_white != 0;
+        if (self.blurred[0] == 0) c.glGenTextures(2, &self.blurred);
+        if (self.blur_linear == linear and self.blur_width >= width and self.blur_height >= height) return true;
+        const wide = @max(self.blur_width, width);
+        const high = @max(self.blur_height, height);
+        self.blur_width = 0;
+        self.blur_height = 0;
+        const half_float = 0x140b;
+        for (self.blurred) |texture| {
+            c.glBindTexture(c.GL_TEXTURE_2D, texture);
+            images.sampling();
+            c.glTexImage2D(c.GL_TEXTURE_2D, 0, if (linear) c.GL_RGBA16F_EXT else c.GL_RGBA, wide, high, 0, c.GL_RGBA, if (linear) half_float else c.GL_UNSIGNED_BYTE, null);
+        }
+        if (c.glGetError() != c.GL_NO_ERROR) return false;
+        self.blur_width = wide;
+        self.blur_height = high;
+        self.blur_linear = linear;
         return true;
     }
 
@@ -219,7 +327,7 @@ pub const Graphics = struct {
         const encode = &self.encode;
         if (encode.id == 0 and !c.scene_program_build(encode, 0, c.SHADER_ENCODE, 0, false, report)) return false;
         if (!self.resizeLinear() or !attach(self.linear_texture) or
-            !self.drawArea(server, .{ .width = self.width, .height = self.height }, head) or !attach(destination)) return false;
+            !self.drawArea(server, self.linear_texture, .{ .width = self.width, .height = self.height }, head) or !attach(destination)) return false;
         const identity = [9]f32{ 1, 0, 0, 0, 1, 0, 0, 0, 1 };
         c.glDisable(c.GL_BLEND);
         c.glUseProgram(encode.id);
@@ -274,6 +382,8 @@ export fn gles_finish(graphics: ?*c.struct_graphics) void {
         if (self.context) |context| {
             if (c.eglGetCurrentContext() == context) {
                 for ([_]*const Program{ &self.shaped, &self.converted, &self.linear, &self.linear_color, &self.encode }) |program| c.glDeleteProgram(program.id);
+                if (self.blur.id != 0) c.glDeleteProgram(self.blur.id);
+                if (self.blurred[0] != 0) c.glDeleteTextures(2, &self.blurred);
                 for (&self.sectors) |*program| if (program.id != 0) c.glDeleteProgram(program.id);
                 c.glDeleteTextures(1, &self.linear_texture);
                 c.glDeleteFramebuffers(1, &self.framebuffer);
@@ -374,6 +484,11 @@ export fn gles_resize_timer_stop(server: *Server) void {
     if (self.resize_timer) |*timer| timer.stop();
 }
 
+export fn gpu_backdrops(graphics: ?*const c.struct_graphics) bool {
+    const self: *const Graphics = @ptrCast(@alignCast(graphics orelse return false));
+    return !self.disabled and !self.blur_failed;
+}
+
 export fn gpu_formats(graphics: ?*c.struct_graphics) ?*c.struct_dma_formats {
     const self = Graphics.from(graphics) orelse return null;
     return if (self.disabled) null else self.formats;
@@ -393,7 +508,7 @@ export fn gpu_render(server: *Server, image: ?*c.struct_gpu_image, index: c_uint
     defer self.endReads();
     self.beginPass(.primary);
     const ok = attach(target.name) and
-        (if (hdr_white != 0) self.hdrFrame(server, head, target.name) else self.drawArea(server, repair, head));
+        (if (hdr_white != 0) self.hdrFrame(server, head, target.name) else self.drawArea(server, target.name, repair, head));
     self.endPass();
     self.hdr_white = 0;
     if (!ok or !self.publishFence(server, target)) c.glFinish();
@@ -675,7 +790,7 @@ export fn gles_frame(server: *Server) bool {
     if (self.disabled) return false;
     const output = server.output;
     if (self.resize(c.pixman_image_get_width(output), c.pixman_image_get_height(output)) and
-        self.drawArea(server, server.damage, null) and readPixels(output, server.damage, self)) return true;
+        self.drawArea(server, self.color, server.damage, null) and readPixels(output, server.damage, self)) return true;
     c.glDisable(c.GL_SCISSOR_TEST);
     server.damage = c.full_frame(server);
     c.glFinish();

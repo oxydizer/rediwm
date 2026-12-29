@@ -158,7 +158,10 @@ var scissor_box: [4]I = @splat(0);
 var clear_clip: [4]I = @splat(0);
 var draw_clip: [4]I = @splat(0);
 var scissor_enabled = false;
+// Only a blur's first step moves the viewport out of the picture.
+var blur_draws: usize = 0;
 export fn glViewport(x: I, y: I, w: I, h: I) void {
+    if (x != 0 or y != 0) blur_draws += 1;
     viewport_box = .{ x, y, w, h };
     call("glViewport", .{ x, y, w, h });
 }
@@ -602,6 +605,7 @@ const Scene = struct {
     views: [6]c.struct_scene_view = @splat(.{}),
     draws: [6]c.struct_scene_draw = undefined,
     target: ?*c.struct_gpu_image = null,
+    blurs: bool = false,
 
     fn importImage(self: *Scene, target: bool) ?*c.struct_gpu_image {
         const formats = [_]u32{ c.DRM_FORMAT_XRGB8888, c.DRM_FORMAT_ARGB8888, c.DRM_FORMAT_XRGB2101010 };
@@ -658,6 +662,7 @@ const Scene = struct {
                 .source = .{ .x = @floatFromInt(below(3)), .y = 1, .width = 7.5, .height = 6, .dest_width = 5, .dest_height = 6 },
                 .target = .{ .x = @intCast(below(40)), .y = @intCast(below(20)), .width = @intCast(1 + below(20)), .height = 9 },
             };
+            if (self.blurs and chance(3)) self.draws[i].backdrop = .{ .sigma = @floatFromInt(1 + below(9)), .saturation = 1.6, .radius = 3 };
         }
         self.server.draws = .{ .data = &self.draws, .size = count * @sizeOf(c.struct_scene_draw), .alloc = @sizeOf(@TypeOf(self.draws)) };
         const width = c.pixman_image_get_width(self.server.output);
@@ -730,7 +735,7 @@ fn configure() void {
     node_path = if (chance(10)) "/tmp" else "/dev/null";
 }
 
-test "the GLES renderer drives its driver like the recording" {
+fn replay(blurs: bool) !void {
     trace.reset();
     prng = .init(541);
     const descriptor = nextDescriptor();
@@ -738,7 +743,7 @@ test "the GLES renderer drives its driver like the recording" {
         configure();
         pending_error = 0;
         next_name = 1;
-        var scene: Scene = .{};
+        var scene: Scene = .{ .blurs = blurs };
         const server = &scene.server;
         server.output = newOutput();
         for (server.heads[0..2], 0..) |*head, i| {
@@ -759,8 +764,19 @@ test "the GLES renderer drives its driver like the recording" {
         };
         try expect(current == null and row_length == 0 and nextDescriptor() == descriptor);
     }
+}
+
+test "the GLES renderer drives its driver like the recording" {
+    try replay(false);
     try calls.expectComplete();
     try std.testing.expectEqual(recorded, trace.hash);
+}
+
+// The driver fails at random here too: a blur that cannot be made leaves the
+// frame without one, and leaves nothing behind.
+test "blurs release everything when the driver fails" {
+    try replay(true);
+    try std.testing.expect(blur_draws > 1000);
 }
 
 test "window-only GPU target clears transparent and avoids readback or background" {
