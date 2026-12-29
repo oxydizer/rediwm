@@ -104,6 +104,39 @@ pub const Graphics = struct {
         return true;
     }
 
+    // Requires a private unpublished row target, never a desktop/output
+    // framebuffer. The scene owner may publish it only on success. A late
+    // refusal clears even cards which were already composed this frame.
+    pub fn stageRow(self: *Graphics, retained: *@import("native_preview.zig").RetainedCard, server: *Server, lease: *const bool, frame: *const c.struct_native_card_row, scale: f64, ox: f64, oy: f64, output: c.GLuint) bool {
+        if (self.disabled or self.context == null or self.context != c.eglGetCurrentContext() or output == 0 or
+            self.width <= 0 or self.height <= 0 or self.width > 4096 or self.height > 4096 or
+            self.card_target.fbo == output or self.hdr_white != 0) return false;
+        c.glBindFramebuffer(c.GL_FRAMEBUFFER, output);
+        if (c.glCheckFramebufferStatus(c.GL_FRAMEBUFFER) != c.GL_FRAMEBUFFER_COMPLETE) return false;
+        const area: Box = .{ .width = self.width, .height = self.height };
+        c.glEnable(c.GL_SCISSOR_TEST);
+        c.glScissor(0, 0, self.width, self.height);
+        c.glClearColor(frame.shade[0], frame.shade[1], frame.shade[2], frame.shade[3]);
+        c.glClear(c.GL_COLOR_BUFFER_BIT);
+        var complete = false;
+        defer {
+            if (!complete) {
+                retained.deck.clear();
+                c.card_retire(&self.card_target);
+                c.glClearColor(0, 0, 0, 0);
+                c.glClear(c.GL_COLOR_BUFFER_BIT);
+            }
+            c.glClearColor(0, 0, 0, 1);
+        }
+        if (frame.used > frame.order.len or !@import("native_preview.zig").allowed(server, lease.*) or
+            !server.seat.*.active or server.graphics != @as(?*c.struct_graphics, @ptrCast(self))) return false;
+        for (frame.order[0..frame.used]) |i| {
+            if (i >= frame.cards.len or !self.drawRetained(retained, server, lease, frame.ids[i], &frame.cards[i], frame.backing, scale, ox, oy, output, area)) return false;
+        }
+        complete = c.glGetError() == c.GL_NO_ERROR;
+        return complete;
+    }
+
     pub fn drawRetained(self: *Graphics, retained: *@import("native_preview.zig").RetainedCard, server: *Server, lease: *const bool, id: u64, card: *const c.struct_card_geometry, backing: [4]f32, scale: f64, ox: f64, oy: f64, output: c.GLuint, damage: Box) bool {
         var projected: c.struct_card_projection = undefined;
         if (server.graphics == @as(?*c.struct_graphics, @ptrCast(self)) and self.context != null and self.context == c.eglGetCurrentContext() and

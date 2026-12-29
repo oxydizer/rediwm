@@ -29,7 +29,7 @@ struct native_switcher {
   struct rediwm_snap area, work;
   int32_t offset;
   bool origin_desktop, circle_stale;
-  void *circle;
+  void *circle, *flow;
 };
 
 struct seat {

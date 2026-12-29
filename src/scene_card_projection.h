@@ -82,3 +82,13 @@ static inline bool project_card(const struct card_geometry *c, double scale, str
     };
     return true;
 }
+
+// Deepest first. Equal depths retain the input order on both hosts.
+static inline void card_insert(unsigned char *order, const float *depths,
+        unsigned n, unsigned index) {
+    while (n > 0 && depths[order[n - 1]] < depths[index]) {
+        order[n] = order[n - 1];
+        --n;
+    }
+    order[n] = (unsigned char)index;
+}

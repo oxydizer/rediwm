@@ -59,9 +59,9 @@ pub const Flow = extern struct {
 
 /// The reflection's opacity at the floor, the gap above it and how far down
 /// it fades out, in card heights.
-const reflection = 0.3;
-const reflection_gap = 0.012;
-const reflection_depth = 0.5;
+const reflection = layout.reflection;
+const reflection_gap = layout.reflection_gap;
+const reflection_depth = layout.reflection_depth;
 /// The selected window's icon, title and app below the row.
 const label_width = 640;
 const label_height = 52;
@@ -172,7 +172,7 @@ fn collect(server: *Server, output: *Output, windows: *std.ArrayList(*Toplevel))
 /// One card along: Tab, Shift+Tab, Left and Right. The row wraps.
 pub fn step(self: *Switcher, reverse: bool) void {
     const count = self.cards.items.len;
-    self.selected = if (reverse) (self.selected + count - 1) % count else (self.selected + 1) % count;
+    self.selected = layout.next(self.selected, count, reverse);
     self.scroll.retargetTo(Taskbar.nowMs(), @floatFromInt(self.selected), ui.anim.curveFor(.switcher_scroll));
 }
 
@@ -198,15 +198,9 @@ fn size(self: *const Switcher, card: *const Switcher.Card) layout.Size {
 pub fn hit(self: *const Switcher, now: i64, x: f64, y: f64) ?usize {
     const position: f64 = self.scroll.value(now);
     const focus = focusWidth(self, position);
-    var best: ?usize = null;
-    var best_depth: f32 = std.math.inf(f32);
-    for (0..self.cards.items.len) |i| {
-        const placed = quad(self, i, position, focus);
-        if (placed.opacity <= 0 or !placed.contains(x, y) or placed.depth >= best_depth) continue;
-        best = i;
-        best_depth = placed.depth;
-    }
-    return best;
+    var best: layout.Hit = .{};
+    for (0..self.cards.items.len) |i| best.consider(i, quad(self, i, position, focus), x, y);
+    return best.index;
 }
 
 pub fn tick(self: *Switcher, output: *Output, now: i64) bool {

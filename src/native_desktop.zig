@@ -222,6 +222,20 @@ pub const Host = struct {
     icon_service: ?*@import("icon_service.zig").IconService = null,
     icon_wake: ?*wl.EventSource = null,
 
+    fn switcherFlow(context: ?*anyopaque, now: [*c]i64, backing: [*c]f32, shade: [*c]f32, accent: [*c]f32, radius: [*c]f32) callconv(.c) bool {
+        const prefs = if (from(context).preferences) |*p| p else return false;
+        if (prefs.compositor.switcher_style != .cover_flow) return false;
+        now[0] = ui.anim.nowMs();
+        const palette = ui.theme.shellPalette();
+        const colors = palette.switcherColors();
+        backing[0..4].* = colors.item_bg;
+        shade[0..4].* = colors.bg;
+        shade[3] = @floatCast(prefs.compositor.switcher_opacity * 0.82);
+        accent[0..4].* = .{ palette.accent[0], palette.accent[1], palette.accent[2], 1 };
+        radius[0] = ui.theme.global.radius_lg;
+        return true;
+    }
+
     fn switcherCircle(context: ?*anyopaque, now: [*c]i64, base: [*c]f32, accent: [*c]f32, background: [*c]bool) callconv(.c) bool {
         const prefs = if (from(context).preferences) |*p| p else return false;
         if (prefs.compositor.switcher_style != .circular) return false;
@@ -822,6 +836,7 @@ pub fn main(init: std.process.Init) u8 {
         .window_open_rules = Host.windowOpenRules,
         .shortcut = Host.shortcut,
         .switcher_modifiers = keyboard_input.switcherModifiers,
+        .switcher_flow = Host.switcherFlow,
         .switcher_circle = Host.switcherCircle,
         .switcher_sample = Host.switcherSample,
         .switcher_navigation = keyboard_input.switcherNavigation,

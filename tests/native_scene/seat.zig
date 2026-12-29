@@ -2070,6 +2070,57 @@ test "native visual switcher freezes MRU, pairs keys and accepts only opener mod
     surfaces[0].focus_order = 90;
     surfaces[1].focus_order = 80;
     server.graphics = @ptrCast(&opaque_slot);
+    // Present through a synchronous test sink. A rejected row cannot
+    // replace the last complete hit snapshot or reopen on a later Tab.
+    const Row = struct {
+        var now: i64 = 100;
+        var reject = false;
+        var snapshot: c.struct_native_card_row = .{};
+        fn style(_: ?*anyopaque, time: [*c]i64, _: [*c]f32, _: [*c]f32, accent: [*c]f32, _: [*c]f32) callconv(.c) bool {
+            time[0] = now;
+            accent[0..4].* = @splat(1);
+            return true;
+        }
+        fn present(_: [*c]Server, row: [*c]const c.struct_native_card_row) callconv(.c) bool {
+            if (reject) return false;
+            snapshot = row.*;
+            return true;
+        }
+    };
+    host.switcher_flow = Row.style;
+    server.switcher_row = Row.present;
+    seat.inside = true;
+    seat.x = c.wl_fixed_from_int(-550);
+    seat.y = c.wl_fixed_from_int(400);
+    shortcut = c.SHORTCUT_NEXT;
+    events.key.?(seat, null, 40, 40, 15, 1);
+    events.key.?(seat, null, 40, 40, 15, 0);
+    try expect(seat.switcher.flow != null and Row.snapshot.selected == 1);
+    Row.now += 2000;
+    if (server.switcher_tick) |tick| try expect(tick(seat));
+    try expect(Row.snapshot.used == 3 and Row.snapshot.order[2] == 1 and Row.snapshot.ids[1] == surfaces[0].map_id);
+    Row.reject = true;
+    events.key.?(seat, null, 40, 40, 15, 1);
+    events.key.?(seat, null, 40, 40, 15, 0);
+    try expect(seat.switcher.flow == null and switcher_selection == 2 and seat.switcher.count == 3);
+    shortcut = c.SHORTCUT_NONE;
+    events.key.?(seat, null, 40, 40, 1, 1);
+    events.key.?(seat, null, 40, 40, 1, 0);
+    Row.reject = false;
+    shortcut = c.SHORTCUT_NEXT;
+    events.key.?(seat, null, 40, 40, 15, 1);
+    events.key.?(seat, null, 40, 40, 15, 0);
+    Row.now += 2000;
+    if (server.switcher_tick) |tick| try expect(tick(seat));
+    const original = Row.snapshot.cards[0];
+    seat.x = c.wl_fixed_from_double((original.left + original.right) / 2);
+    seat.y = c.wl_fixed_from_double((original.left_top + original.left_bottom) / 2);
+    c.seat_button(seat, null, 40, 40, 272, 1);
+    try expect(seat.switcher.flow == null and seat.switcher.count == 0 and seat.switcher_pointer_grab and seat.selected == &surfaces[2]);
+    c.seat_button(seat, null, 40, 40, 272, 0);
+    try expect(!seat.switcher_pointer_grab and seat.keys.size == 0);
+    host.switcher_flow = null;
+    server.switcher_row = null;
     server.polar_ready = Ring.ready;
     seat.inside = true;
     seat.x = c.wl_fixed_from_int(-550);

@@ -51,16 +51,13 @@ bool scene_output_render_cards(struct rediwm_output_renderer *r, struct rediwm_s
     // Deepest first, so nearer cards cover the ones behind them; ties keep
     // their order.
     uint8_t order[REDIWM_CARDS_MAX];
+    float depths[REDIWM_CARDS_MAX];
     unsigned n = 0;
     for (unsigned i = 0; i < count; i++) {
         const struct rediwm_card *c = &flow->cards[i];
         if (!(c->opacity > 0) || !(c->right > c->left) || c->capture.width <= 0 || c->capture.height <= 0) continue;
-        unsigned j = n++;
-        while (j > 0 && flow->cards[order[j - 1]].depth < c->depth) {
-            order[j] = order[j - 1];
-            j--;
-        }
-        order[j] = (uint8_t)i;
+        depths[i] = c->depth;
+        card_insert(order, depths, n++, i);
     }
     bool ok = true;
     for (unsigned k = 0; k < n; k++)

@@ -8,6 +8,14 @@
 #include "lock.h"
 #include "capture.h"
 #include "desktop.h"
+#include "../scene_card_projection.h"
+struct native_card_row {
+    struct card_geometry cards[64];
+    uint64_t ids[64];
+    uint8_t order[64];
+    unsigned used, selected;
+    float backing[4], shade[4];
+};
 #include "workspace.h"
 #include <stdbool.h>
 #include <wayland-server-core.h>
@@ -127,6 +135,9 @@ struct server {
   void (*sync_focus)(struct seat *);
   bool (*polar_ready)(struct server *, pixman_image_t *);
   bool (*switcher_fallback)(struct seat *);
+  // Optional atomic presenter: failure publishes nothing. NULL for
+  // renderers without a complete row and same-frame recovery path.
+  bool (*switcher_row)(struct server *, const struct native_card_row *);
   bool (*switcher_tick)(struct seat *);
   bool (*switcher_valid)(struct seat *);
   // Seat-owned IME overlay ordering, absent from headless/nested backends.

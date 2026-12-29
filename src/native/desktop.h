@@ -214,6 +214,7 @@ struct desktop_host {
   int (*shortcut)(void *context, uint32_t key);
   /* Genuine depressed Alt/Ctrl, not IME virtual echo or latched modifiers. */
   uint32_t (*switcher_modifiers)(void *context);
+  bool (*switcher_flow)(void *, int64_t *, float *, float *, float *, float *);
   bool (*switcher_circle)(void *, int64_t *now, float *base, float *accent, bool *background);
   int32_t (*switcher_sample)(void *, uint32_t selected, bool opening, bool *moving);
   int (*switcher_navigation)(void *context, uint32_t key);

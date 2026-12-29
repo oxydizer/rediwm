@@ -140,6 +140,13 @@ export fn desktop_switcher_icon_ready(server: *Server) void {
 }
 
 pub fn motion(seat: *Seat) void {
+    if (flow(&seat.switcher)) |row| {
+        if (row.pick(seat) != row.hovered and seat.server.*.switcher_tick == null) {
+            seat.server.*.switcher_tick = tick;
+            c.desktop_changed(seat.server);
+        }
+        return;
+    }
     const ring = circle(&seat.switcher) orelse return;
     if (ring.closing or hovered(seat, ring) == ring.hovered) return;
     seat.server.*.switcher_tick = tick;
@@ -149,6 +156,7 @@ pub fn motion(seat: *Seat) void {
 pub fn cancel(seat: *Seat) bool {
     if (!active(seat)) return false;
     seat.server.*.switcher_tick = null;
+    releaseFlow(seat);
     releaseCircle(seat);
     seat.switcher = .{};
     c.desktop_switcher_hide(seat.server);
@@ -226,6 +234,110 @@ fn presented(state: *const Switcher) ?Painted {
     } };
 }
 
+const flow_layout = @import("switcher/cover_flow_layout.zig");
+const anim = @import("ui").anim;
+const Flow = struct {
+    scroll: anim.Anim = .{},
+    appear: anim.Anim = .{},
+    quads: [64]flow_layout.Quad = undefined,
+    count: usize = 0,
+    hovered: ?usize = null,
+    renderer: ?*c.struct_graphics,
+
+    fn pick(self: *const Flow, seat: *Seat) ?usize {
+        if (!seat.inside) return null;
+        var best: flow_layout.Hit = .{};
+        for (self.quads[0..self.count], 0..) |q, i| best.consider(i, q, c.wl_fixed_to_double(seat.x), c.wl_fixed_to_double(seat.y));
+        return best.index;
+    }
+};
+
+fn flow(state: *Switcher) ?*Flow {
+    return @ptrCast(@alignCast(state.flow));
+}
+
+fn releaseFlow(seat: *Seat) void {
+    if (flow(&seat.switcher)) |row| alloc.destroy(row);
+    seat.switcher.flow = null;
+}
+
+fn flowReady(server: *Server, row: *Flow) bool {
+    return server.switcher_row != null and server.graphics != null and server.graphics == row.renderer and
+        !server.capture_suspended and server.guard_view == null and server.locker == null and server.failed == 0;
+}
+
+fn drawFlow(seat: *Seat, opening: bool, reverse: bool) bool {
+    const state = &seat.switcher;
+    const server: *Server = seat.server;
+    const present = server.switcher_row orelse return false;
+    const host = focus.hostOf(seat) orelse return false;
+    const style = host.switcher_flow orelse return false;
+    const work = state.work;
+    if (work.width < 480 or work.height < 360 or state.count > 64) return false;
+    var now: i64 = 0;
+    var frame: c.struct_native_card_row = .{};
+    var accent: [4]f32 = undefined;
+    var radius: f32 = 0;
+    if (!style(host.context, &now, &frame.backing, &frame.shade, &accent, &radius)) return false;
+    if (opening) {
+        const row = alloc.create(Flow) catch return false;
+        row.* = .{ .renderer = server.graphics, .scroll = .{ .to = @floatFromInt(state.selected) } };
+        state.flow = row;
+        row.appear.pulseTo(now, 0, 1, anim.curveFor(.switcher_open));
+        state.selected = @intCast(flow_layout.next(state.selected, state.count, reverse));
+    }
+    const row = flow(state) orelse return false;
+    if (!flowReady(server, row)) return false;
+    const target: f32 = @floatFromInt(state.selected);
+    if (row.scroll.to != target) row.scroll.retargetTo(now, target, anim.curveFor(.switcher_scroll));
+    const pos: f64 = row.scroll.value(now);
+    const fade = std.math.clamp(row.appear.value(now), 0, 1);
+    frame.selected = state.selected;
+    frame.shade[3] *= fade;
+    for (0..3) |i| {
+        frame.shade[i] *= frame.shade[3];
+        frame.backing[i] *= frame.backing[3];
+    }
+    const stage = flow_layout.stage(.{ .x = @floatFromInt(work.x), .y = @floatFromInt(work.y), .width = @floatFromInt(work.width), .height = @floatFromInt(work.height) });
+    var sizes: [64]flow_layout.Size = undefined;
+    for (state.ids[0..state.count], 0..) |id, i| {
+        const window = find(server, id) orelse return false;
+        const size = @import("native_preview.zig").contentSize(window) orelse return false;
+        sizes[i] = flow_layout.previewSize(stage, true, size.width, size.height);
+        frame.ids[i] = id;
+    }
+    const bracket = flow_layout.focusBracket(state.count, pos) orelse return false;
+    const width = bracket.blend(sizes[bracket.below].width, sizes[bracket.above].width);
+    var depths: [64]f32 = undefined;
+    var pending = row.*;
+    pending.count = state.count;
+    for (sizes[0..state.count], 0..) |size, i| {
+        const q = flow_layout.place(stage, @as(f64, @floatFromInt(i)) - pos, size, width);
+        pending.quads[i] = q;
+        pending.quads[i].opacity *= fade;
+        if (pending.quads[i].opacity <= 0) continue;
+        frame.cards[i] = .{
+            .left = q.left, .right = q.right, .left_top = q.left_top, .right_top = q.right_top,
+            .left_bottom = q.left_bottom, .right_bottom = q.right_bottom,
+            .width = @intFromFloat(@max(1, @round(size.width))), .height = @intFromFloat(@max(1, @round(size.height))),
+            .vanish = q.vanish, .radius = radius, .opacity = pending.quads[i].opacity, .accent = accent,
+            .reflection = flow_layout.reflection, .reflection_gap = flow_layout.reflection_gap, .reflection_depth = flow_layout.reflection_depth,
+        };
+        depths[i] = q.depth;
+        c.card_insert(&frame.order, &depths, frame.used, @intCast(i));
+        frame.used += 1;
+    }
+    pending.hovered = pending.pick(seat);
+    if (pending.hovered) |i| if (i != state.selected) {
+        frame.cards[i].strength = 1;
+    };
+    if (!present(server, &frame)) return false;
+    row.* = pending;
+    server.switcher_tick = if (!row.scroll.settled(now) or !row.appear.settled(now)) tick else null;
+    server.switcher_fallback = fallback;
+    return true;
+}
+
 const Circle = @import("native_circle.zig");
 const alloc = std.heap.c_allocator;
 fn circle(state: *Switcher) ?*Circle {
@@ -240,11 +352,12 @@ fn releaseCircle(seat: *Seat) void {
 
 fn fallback(raw: [*c]Seat) callconv(.c) bool {
     const seat: *Seat = raw;
-    if (seat.switcher.circle == null) return false;
+    if (seat.switcher.circle == null and seat.switcher.flow == null) return false;
     if (closing(seat)) {
         _ = cancel(seat);
         return false;
     }
+    releaseFlow(seat);
     releaseCircle(seat);
     sample(seat, true);
     if (draw(seat)) return true;
@@ -361,6 +474,10 @@ fn tick(raw: [*c]Seat) callconv(.c) bool {
         if (changed) focus.sync(seat);
         return changed;
     }
+    if (seat.switcher.flow != null) {
+        if (!drawFlow(seat, false, false) and !fallback(seat)) focus.sync(seat);
+        return true;
+    }
     if (seat.switcher.circle != null) {
         if (!drawCircle(seat, false, false, false) and !fallback(seat)) focus.sync(seat);
         return true;
@@ -402,6 +519,13 @@ pub fn step(seat: *Seat, reverse: bool) bool {
         if (!triggerHeld(seat)) return true;
         if (seat.switcher.circle != null) {
             stepCircle(seat, reverse, false);
+            return true;
+        }
+        if (seat.switcher.flow != null) {
+            seat.switcher.selected = @intCast(flow_layout.next(seat.switcher.selected, seat.switcher.count, reverse));
+            if (!drawFlow(seat, false, false)) _ = fallback(seat);
+            if (seat.server.*.switcher_tick != null) c.desktop_changed(seat.server);
+            Origin.emitDetail(seat.server, .seat_windows_seat_activate_window, Origin.detailBit(.desktop));
             return true;
         }
         advance(&seat.switcher, reverse);
@@ -451,7 +575,11 @@ pub fn step(seat: *Seat, reverse: bool) bool {
         _ = cancel(seat);
         return false;
     }
-    if (!drawCircle(seat, true, reverse, true)) {
+    if (!drawFlow(seat, true, reverse)) {
+        releaseFlow(seat);
+        seat.switcher.selected = state.selected;
+    }
+    if (seat.switcher.flow == null and !drawCircle(seat, true, reverse, true)) {
         releaseCircle(seat);
         seat.switcher.selected = state.selected;
         if (state.origin_id != 0) advance(&seat.switcher, reverse);
@@ -491,11 +619,13 @@ pub fn press(seat: *Seat, code: u32) void {
 // The shell clears the stale fence only after rebinding the complete deck.
 fn current(seat: *Seat) bool {
     const server: *Server = seat.server;
+    if (flow(&seat.switcher)) |row| return valid(seat) and flowReady(server,row);
     return valid(seat) and (seat.switcher.circle == null or (!seat.switcher.circle_stale and server.graphics != null and server.polar_ready != null and !server.capture_suspended and server.guard_view == null));
 }
 
 fn pointerTarget(seat: *Seat, code: u32) ?*Surface {
     if (code != 0x110 or !seat.inside or !current(seat)) return null;
+    if (flow(&seat.switcher)) |row| return find(seat.server,seat.switcher.ids[row.pick(seat) orelse return null]);
     if (circle(&seat.switcher)) |ring| {
         const index = ring.pick(c.wl_fixed_to_double(seat.x), c.wl_fixed_to_double(seat.y)) orelse return null;
         return find(seat.server, seat.switcher.ids[index]);
