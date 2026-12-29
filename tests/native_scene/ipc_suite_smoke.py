@@ -417,6 +417,47 @@ def check_titlebar(tmp, ipc):
         ipc.reload_config()
 
 
+def check_titlebar_halves(tmp, ipc):
+    """Dragged by their titlebars onto the edges, two halves share one seam."""
+    from desktop_zoom import build_client, wait_for
+    build_client(tmp)
+    path = tmp / "rediwm-config.toml"
+    original = path.read_text()
+    env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=wayland_display_name(tmp), REDIWM_TEST_DECORATION="server")
+    height, rim = 46, 1
+    clients, ids = [], {}
+
+    def frame(name):
+        debug = ipc.get_window_debug(ids[name])
+        chrome, inner = debug["chrome_box"], debug["client_box"]
+        # The client always fills what the rim and the titlebar leave.
+        settled = inner == {"x": chrome["x"] + rim, "y": chrome["y"] + height,
+                            "width": chrome["width"] - 2 * rim, "height": chrome["height"] - height - rim}
+        return (chrome["x"], chrome["width"]) if settled and debug["titlebar_height"] == height else None
+
+    try:
+        path.write_text(original.replace('window_controls = "border"', 'window_controls = "buttons"')
+                        .replace('other_app_chrome = "always"', 'other_app_chrome = "automatic"'))
+        ipc.reload_config()
+        for name, edge in (("half-left", 0), ("half-right", 1279)):
+            clients.append(subprocess.Popen([str(tmp / "client"), "--app-id", name, "--title", name], env=env))
+            assert ipc.wait_for("window_mapped", app_id=name)["condition"] == "window_mapped"
+            ids[name] = next(window["id"] for window in ipc.get_windows() if window["app_id"] == name)
+            wait_for(lambda: frame(name), f"{name} has no titlebar")
+            box = ipc.get_window_debug(ids[name])["chrome_box"]
+            ipc.drag(box["x"] + box["width"] // 3, box["y"] + height // 2, edge, 300)
+            want = (0, 640) if edge == 0 else (640, 640)
+            wait_for(lambda: frame(name) == want, f"{name} did not snap to its half")
+        ipc.drag(639, 400, 739, 400)
+        wait_for(lambda: (frame("half-left"), frame("half-right")) == ((0, 740), (740, 540)), "the seam did not resize both halves")
+        print("PASS: titled halves snap from the titlebar and share one seam")
+    finally:
+        for client in clients:
+            stop_process(client)
+        path.write_text(original)
+        ipc.reload_config()
+
+
 def run(outputs):
     with tempfile.TemporaryDirectory(prefix="clint-ipc-") as directory:
         tmp = Path(directory)
@@ -481,6 +522,7 @@ def run(outputs):
                     check_border_policy(tmp, ipc)
                     check_decorations(tmp, ipc)
                     check_titlebar(tmp, ipc)
+                    check_titlebar_halves(tmp, ipc)
         except BaseException:
             print((tmp / "compositor.log").read_text(errors="replace"))
             raise

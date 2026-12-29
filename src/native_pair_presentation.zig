@@ -58,10 +58,10 @@ fn samePair(a: Half, b: Half) bool {
 fn desiredClient(half: Half) ?Box {
     const b = half.box;
     const d = half.rim_depth;
-    if (d <= 0 or 2 * @as(i64, d) >= @min(b.width, b.height) or b.width > c.MAX_SIDE or b.height > c.MAX_SIDE) return null;
+    if (d <= 0 or half.header < 0 or 2 * @as(i64, d) >= b.width or 2 * @as(i64, d) + half.header >= b.height or b.width > c.MAX_SIDE or b.height > c.MAX_SIDE) return null;
     const x = std.math.cast(i32, @as(i64, b.x) + d) orelse return null;
-    const y = std.math.cast(i32, @as(i64, b.y) + d) orelse return null;
-    return .{ .x = x, .y = y, .width = b.width - 2 * d, .height = b.height - 2 * d };
+    const y = std.math.cast(i32, @as(i64, b.y) + d + half.header) orelse return null;
+    return .{ .x = x, .y = y, .width = b.width - 2 * d, .height = b.height - 2 * d - half.header };
 }
 
 fn geometry(current: Box, half: Half) ?Plan {
@@ -85,7 +85,7 @@ fn acquiredPolicy(s: *const Surface, half: Half) bool {
     const tiled = (if (half.tile == 1) @as(u32, c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT) else c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT) |
         c.XDG_TOPLEVEL_RESIZE_EDGE_TOP | c.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM;
     return ack.tiled_edges == tiled and (ack.state == 0 or ack.state == c.XDG_TOPLEVEL_STATE_RESIZING) and
-        @as(i64, ack.rim.outer) + ack.rim.band + ack.rim.inner == half.rim_depth;
+        @as(i64, ack.rim.outer) + ack.rim.band + ack.rim.inner == half.rim_depth and ack.rim.header == half.header;
 }
 
 fn eligible(s: *Surface, half: Half) bool {
@@ -164,4 +164,9 @@ test "anchored pair projection preserves acquired bounds and rejects incompatibl
     var shifted = before;
     shifted.x += 1;
     try std.testing.expect(geometry(shifted, half) == null);
+    // A titlebar takes its height from the client only.
+    var titled = half;
+    titled.header = 40;
+    try std.testing.expect(geometry(before, titled) == null);
+    try std.testing.expectEqual(Box{ .x = 456, .y = 54, .width = 328, .height = 508 }, geometry(.{ .x = 410, .y = 54, .width = 374, .height = 508 }, titled).?.client);
 }

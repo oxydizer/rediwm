@@ -72,7 +72,7 @@ struct half_placement {
   struct rediwm_snap area, base, box;
   uint64_t output_id;
   uint32_t tile, workspace, gap;
-  int32_t rim_depth; /* box and base are outer geometry; configure is client geometry */
+  int32_t rim_depth, header; /* box and base are outer geometry; configure is client geometry */
 };
 
 /* A desired two-window presentation is separate from the acquired states.

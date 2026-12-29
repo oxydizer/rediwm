@@ -664,14 +664,13 @@ fn halfGeometry(s: *Surface) ?c.struct_half_placement {
     if (!validRestoreSize(base)) return null;
     const old = s.manual_half;
     const rim = band.snapshot(s);
-    if (rim.header != 0) return null; // Paired halves know the rim only.
-    const rim_depth = band.depth(rim);
     return .{
         .area = area,
         .base = base,
         .box = if (old.output_id == output and old.tile == s.tile and old.workspace == s.workspace_id and old.gap == gap and std.meta.eql(old.area, area)) old.box else base,
         .gap = gap,
-        .rim_depth = rim_depth,
+        .rim_depth = band.depth(rim),
+        .header = rim.header,
         .output_id = output,
         .tile = s.tile,
         .workspace = s.workspace_id,
@@ -683,6 +682,7 @@ fn manualTileBox(s: *Surface, tile: snap.Tile) Box {
         if (s.manual_half.output_id != 0) {
             var prior = s.manual_half;
             prior.rim_depth = half.rim_depth;
+            prior.header = half.header;
             s.manual_half = if (std.meta.eql(prior, half)) half else .{};
         }
         return half.box;
@@ -696,15 +696,19 @@ fn halfEligible(s: *Surface) bool {
         s.phase != c.INITIAL and !s.drag_restore.pending and !s.drag_restore.held;
 }
 
-fn halfClient(box: Box, depth: i32) ?Box {
-    if (depth < 0 or @as(i64, box.width) <= 2 * @as(i64, depth) or @as(i64, box.height) <= 2 * @as(i64, depth)) return null;
-    return .{ .x = c.rediwm_node_coordinate(@as(i64, box.x) + depth), .y = c.rediwm_node_coordinate(@as(i64, box.y) + depth), .width = box.width - 2 * depth, .height = box.height - 2 * depth };
+fn halfClient(box: Box, depth: i32, header: i32) ?Box {
+    if (depth < 0 or header < 0 or @as(i64, box.width) <= 2 * @as(i64, depth) or @as(i64, box.height) <= 2 * @as(i64, depth) + header) return null;
+    return .{ .x = c.rediwm_node_coordinate(@as(i64, box.x) + depth), .y = c.rediwm_node_coordinate(@as(i64, box.y) + depth + header), .width = box.width - 2 * depth, .height = box.height - 2 * depth - header };
+}
+
+fn halfRim(rim: band.Rim, half: c.struct_half_placement) bool {
+    return band.depth(rim) == half.rim_depth and rim.header == half.header;
 }
 
 fn matchingHalf(entry: Entry, half: c.struct_half_placement) bool {
-    const client = halfClient(half.box, half.rim_depth) orelse return false;
+    const client = halfClient(half.box, half.rim_depth, half.header) orelse return false;
     return entry.state == 0 and entry.tiled_edges == tiledEdges(@fromBackingInt(@intCast(half.tile - 1))) and
-        (entry.edges == 0 or entry.edges == innerEdge(@fromBackingInt(@intCast(half.tile - 1)))) and entry.restore_drag == 0 and band.depth(entry.rim) == half.rim_depth and std.meta.eql(entry.box, client);
+        (entry.edges == 0 or entry.edges == innerEdge(@fromBackingInt(@intCast(half.tile - 1)))) and entry.restore_drag == 0 and halfRim(entry.rim, half) and std.meta.eql(entry.box, client);
 }
 
 // Initial grab requires actually settled client geometry and no competing
@@ -712,17 +716,17 @@ fn matchingHalf(entry: Entry, half: c.struct_half_placement) bool {
 export fn window_half_target(s: *Surface, result: *c.struct_half_placement, settled: bool) bool {
     if (!halfEligible(s)) return false;
     const half = halfGeometry(s) orelse return false;
-    const client = halfClient(half.box, half.rim_depth) orelse return false;
+    const client = halfClient(half.box, half.rim_depth, half.header) orelse return false;
     if (settled) {
         // Ordinary buffer commits have no configure serial and retain only
         // the applied mode flags. Match placement against actual geometry.
         const ack = s.window.ack;
         if (s.server.*.locker != null or s.blocked or !c.window_visible(s) or ack.state != 0 or
             ack.tiled_edges != tiledEdges(@fromBackingInt(@intCast(half.tile - 1))) or
-            band.depth(ack.rim) != half.rim_depth or (ack.serial != 0 and !matchingHalf(ack, half)) or !std.meta.eql(window_bounds(s), client)) return false;
+            !halfRim(ack.rim, half) or (ack.serial != 0 and !matchingHalf(ack, half)) or !std.meta.eql(window_bounds(s), client)) return false;
         if (half.rim_depth != 0) {
             const frame = band.appliedFrame(s) orelse return false;
-            if (frame.depth != half.rim_depth or !std.meta.eql(frame.box, half.box)) return false;
+            if (frame.depth != half.rim_depth or frame.header != half.header or !std.meta.eql(frame.box, half.box)) return false;
         }
         if (s.pending_window.ack.serial != 0 and !matchingHalf(s.pending_window.ack, half)) return false;
         for (queue(s)) |entry| if (!matchingHalf(entry, half)) return false;
@@ -740,9 +744,9 @@ export fn window_half_resize(s: *Surface, expected: *const c.struct_half_placeme
     const tile: snap.Tile = @fromBackingInt(@intCast(half.tile - 1));
     if (tile == .left and box.x != half.box.x) return false;
     if (tile == .right and @as(i64, box.x) + box.width != @as(i64, half.box.x) + half.box.width) return false;
-    const client = halfClient(box, half.rim_depth) orelse return false;
+    const client = halfClient(box, half.rim_depth, half.header) orelse return false;
     const rim = band.snapshot(s);
-    if (band.depth(rim) != half.rim_depth) return false;
+    if (!halfRim(rim, half)) return false;
     s.manual_snap_output = half.output_id;
     s.manual_half = half;
     s.manual_half.box = box;
