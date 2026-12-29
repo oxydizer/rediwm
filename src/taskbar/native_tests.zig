@@ -602,6 +602,23 @@ test "native menu slide places every taskbar menu and its tail by Classic's rule
     }
 }
 
+test "native window menu lets the blurred scene through its body, and is solid without one" {
+    const t = std.testing;
+    var menu: @import("native_window_menu.zig") = .{ .open = true, .rows = .init(.{ .tiling = null }), .box = .{ .width = 200, .height = 90 } };
+    var pixels: [200 * 90]u32 = undefined;
+    // Below the last row, inside the border.
+    const bare = 87 * 200 + 100;
+    try t.expectEqual(0, menu.backdrop().sigma);
+    try t.expect(menu.paintAtScale(&pixels, 200, 90, 1));
+    try t.expectEqual(255, pixels[bare] >> 24);
+    menu.frosted = true;
+    const backdrop = menu.backdrop();
+    try t.expectEqual(24, backdrop.sigma);
+    try t.expectEqual(ui.theme.global.popup_radius, backdrop.radius);
+    try t.expect(menu.paintAtScale(&pixels, 200, 90, 1));
+    try t.expectEqual(158, pixels[bare] >> 24); // 0.62
+}
+
 test "native menu slide paints the tail under the panel, over the button" {
     const t = std.testing;
     const saved = ui.theme.global;

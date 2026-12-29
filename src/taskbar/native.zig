@@ -522,6 +522,10 @@ pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u
         self.dirty = true;
     }
     if (self.window_menu.open and !self.window_menu.valid(server)) self.dismiss();
+    if (self.window_menu.open and self.window_menu.frosted != result.backdrops) {
+        self.window_menu.frosted = result.backdrops;
+        self.dirty = true;
+    }
     if (self.revision != revision) {
         self.refreshWindows(server) catch return false;
         self.revision = revision;
@@ -586,6 +590,7 @@ pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u
     result.menu_width = menu.width;
     result.menu_height = menu.height;
     result.menu_physical_raster = self.menuPhysicalRaster();
+    if (self.activeMenu() == .window_menu) result.menu_backdrop = self.window_menu.backdrop();
     result.repaint_detail = detail;
     return self.dirty;
 }

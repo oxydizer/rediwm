@@ -6,6 +6,7 @@ const ui = @import("ui");
 const interaction_surface = ui.interaction_surface;
 const model = @import("window_menu_model.zig");
 const picker_input = @import("picker_input.zig");
+const material = @import("../effects/popup_material.zig");
 const popup_geometry = @import("../popup_geometry.zig");
 const Position = @import("config").types.TaskbarPosition;
 const Box = @import("native.zig").Box;
@@ -26,6 +27,8 @@ selected: ?usize = null,
 pressed: ?usize = null,
 /// Menu-local, from the last motion.
 pointer: ?[2]f32 = null,
+/// The renderer blurs what is below; the menu then only tints it.
+frosted: bool = false,
 glow: [6]interaction_surface.GlowEntry = @splat(.{}),
 
 /// `anchor` is where the pointer opened it from the taskbar at `position`; on
@@ -142,6 +145,11 @@ pub fn key(self: *Menu, server: *anyopaque, sym: u32) void {
     }
 }
 
+pub fn backdrop(self: *const Menu) native.struct_native_backdrop {
+    if (!self.frosted) return .{};
+    return .{ .sigma = material.window_menu.blur, .saturation = material.blur_saturation, .radius = ui.theme.global.popup_radius };
+}
+
 pub fn paint(self: *Menu, pixels: [*c]u32) bool {
     return self.paintAtScale(pixels, self.box.width, self.box.height, 1);
 }
@@ -153,7 +161,7 @@ pub fn paintAtScale(self: *Menu, ptr: [*c]u32, width: i32, height: i32, scale: f
     var renderer = ui.paint.Renderer.init(pixels, width, height, scale);
     renderer.palette = ui.theme.global;
     const menu_width: f32 = @floatFromInt(self.box.width);
-    @import("preview_frame.zig").paintBody(&renderer, menu_width, @floatFromInt(self.box.height), 1);
+    @import("preview_frame.zig").paintBody(&renderer, menu_width, @floatFromInt(self.box.height), if (self.frosted) material.window_menu.tint else 1);
     for (self.rows.slice(), 0..) |action, i| {
         const rect = self.rowRect(i);
         self.glow[i].rect = rect;

@@ -27,6 +27,8 @@ struct panel_box {
   bool menu_retained; /* closing: the last picture moves, nothing is painted */
   int tip_x, tip_y, tip_width, tip_height; /* Start's pointer, over the menu's edge */
   bool repaint_probe; /* input: provenance enabled */
+  bool backdrops; /* input: the renderer can blur what is below the menu */
+  struct native_backdrop menu_backdrop;
   uint32_t repaint_detail; /* opt-in panel-step provenance */
   bool menu_physical_raster; /* opt-in Start/launcher and notifications; logical box unchanged */
 };

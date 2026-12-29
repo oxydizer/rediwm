@@ -114,7 +114,7 @@ const Shell = struct {
             c.foreign_sync(server);
             self.foreign_revision = server.windows_revision;
         }
-        var panel: c.struct_panel_box = .{ .repaint_probe = server.causal_origin != null };
+        var panel: c.struct_panel_box = .{ .repaint_probe = server.causal_origin != null, .backdrops = @import("native_backdrop.zig").backdrop_supported(server) };
         var panel_delay: c_int = 0;
         const primary = server.heads[0].box;
         const bar_dirty = host.panel_step.?(host.context, primary.width, primary.height, server.windows_revision, &panel, &panel_delay);
@@ -196,6 +196,7 @@ const Shell = struct {
             self.menu_retired = false;
             if (self.menu_tip.buffer != null) try self.paintMenuTip(menu_head, within(menu_head.box, panel.tip_x, panel.tip_y, panel.tip_width, panel.tip_height));
         }
+        if (!panel.menu_retained) self.menu.backdrop = panel.menu_backdrop;
         const moved = self.placeMenu(&panel, menu);
         if (panel_dirty) self.panel_visible = panel.width > 0 and panel.height > 0;
         if (dirty) {

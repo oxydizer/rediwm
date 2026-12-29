@@ -1029,14 +1029,14 @@ test "physical Start raster tracks output scale without moving logical geometry 
     try expect(menu.buffer.*.dst_width == 17 and menu.buffer.*.src_box.width == 17);
 }
 
-fn passiveViews() usize {
+fn viewsThat(comptime are: enum { passive, blurred }) usize {
     var count: usize = 0;
     var link = server.scene.*.tree.children.next;
     while (link != &server.scene.*.tree.children) : (link = link.*.next) {
         const node: *c.struct_rediwm_node = @fieldParentPtr("link", @as(*c.struct_wl_list, link));
         if (node.type != c.REDIWM_NODE_BUFFER) continue;
         const view: *c.struct_scene_view = @ptrCast(@alignCast(node.data orelse continue));
-        count += @intFromBool(view.passive);
+        count += @intFromBool(if (are == .passive) view.passive else view.backdrop.sigma > 0);
     }
     return count;
 }
@@ -1082,15 +1082,20 @@ test "shown frames of the primary display drive shell animations, the timer only
         try expect(server.frame_pending == @intFromBool(frame != 10));
         try std.testing.expectEqual(@as(c_int, if (frame == 10) 0 else 100), last_timer_delay);
     }
-    // On its way out the picture is kept and lets clicks through.
+    // On its way out the picture is kept, with the blur behind it, and lets
+    // clicks through.
+    panel.menu_backdrop = .{ .sigma = 24, .saturation = 1.6, .radius = 8 };
+    _ = worker.?(0, 1, sources[1].data);
+    try expect(viewsThat(.blurred) == 1);
+    panel.menu_backdrop = .{};
     panel.menu_retained = true;
     bar_dirty = true;
     _ = worker.?(0, 1, sources[1].data);
     bar_dirty = false;
-    try expect(passiveViews() == 1);
+    try expect(viewsThat(.passive) == 1 and viewsThat(.blurred) == 1);
     panel.menu_retained = false;
     _ = worker.?(0, 1, sources[1].data);
-    try expect(passiveViews() == 0);
+    try expect(viewsThat(.passive) == 0 and viewsThat(.blurred) == 0);
     // Only the finished picture moved, and nothing goes on after the end.
     try expect(calls.count(.menu_paint) == paints);
     c.desktop_animation_presented(&server, 0);
