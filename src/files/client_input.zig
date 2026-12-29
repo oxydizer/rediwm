@@ -22,6 +22,7 @@ pub fn pointerEvent(_: *wl.Pointer, event: wl.Pointer.Event, self: *Client) void
         },
         .leave => |ev| {
             if (ev.surface != self.surface) return;
+            self.momentum.interrupt();
             self.cursor.reset();
             self.inside = false;
             self.left_button_held = false;
@@ -41,6 +42,7 @@ pub fn pointerEvent(_: *wl.Pointer, event: wl.Pointer.Event, self: *Client) void
         },
         .button => |ev| {
             if (!self.inside) return;
+            self.momentum.interrupt();
             self.input_serial = ev.serial;
             if (ev.button == 0x110) {
                 self.left_button_held = ev.state == .pressed;
@@ -55,6 +57,7 @@ pub fn pointerEvent(_: *wl.Pointer, event: wl.Pointer.Event, self: *Client) void
         },
         .axis => |ev| {
             if (!self.inside) return;
+            self.momentum.axis(ev.time, ev.axis == .horizontal_scroll, ev.value.toDouble(), self.axis_source == .finger);
             if (self.axis_source == .finger) {
                 self.finger_navigation.add(
                     ev.axis == .horizontal_scroll,
@@ -69,11 +72,13 @@ pub fn pointerEvent(_: *wl.Pointer, event: wl.Pointer.Event, self: *Client) void
             if (self.pointer.?.getVersion() < 5) self.flushScroll();
         },
         .axis_source => |ev| {
+            self.momentum.axisSource(self.inside and ev.axis_source == .finger);
             if (self.axis_source != ev.axis_source) self.finger_navigation.reset();
             self.axis_source = ev.axis_source;
         },
         .axis_stop => |ev| {
             if (!self.inside) return;
+            self.momentum.stop(ev.time, ev.axis == .horizontal_scroll);
             if (self.axis_source == .finger) {
                 if (ev.axis == .horizontal_scroll) {
                     self.flushScroll();
@@ -98,19 +103,24 @@ pub fn pointerEvent(_: *wl.Pointer, event: wl.Pointer.Event, self: *Client) void
         },
         .axis_discrete => |ev| {
             if (!self.inside) return;
+            self.momentum.interrupt();
             if (ev.axis == .vertical_scroll) self.axis_notches = (self.axis_notches orelse 0) + @as(f64, @floatFromInt(ev.discrete)) else self.horizontal_notches = (self.horizontal_notches orelse 0) + @as(f64, @floatFromInt(ev.discrete));
         },
         .axis_value120 => |ev| {
             if (!self.inside) return;
+            self.momentum.interrupt();
             if (ev.axis == .vertical_scroll) self.axis_notches = (self.axis_notches orelse 0) + @as(f64, @floatFromInt(ev.value120)) / 120.0 else self.horizontal_notches = (self.horizontal_notches orelse 0) + @as(f64, @floatFromInt(ev.value120)) / 120.0;
         },
-        .frame => if (self.inside) self.flushScroll(),
+        .frame => if (self.inside) {
+            self.flushScroll();
+            self.momentum.frame(self);
+        },
     }
 }
 
 pub fn flushScroll(self: *Client) void {
     if (self.axis_source == .finger) {
-        if (self.axis_delta != 0) self.app.handleScroll(self.axis_delta);
+        self.momentum.flushVertical(self, self.axis_delta);
     } else if (self.axis_source == .wheel or self.axis_source == .wheel_tilt) {
         const pixels_per_notch = 100.0;
         const pixels = if (self.axis_notches) |notches| notches * pixels_per_notch else self.axis_delta * (pixels_per_notch / 15.0);
@@ -130,6 +140,7 @@ pub fn flushScroll(self: *Client) void {
 // below is forwarded to the App with the titlebar height subtracted so
 // its hardcoded content-area layout stays oblivious to decorations.
 pub fn handlePointerMotion(self: *Client, x: f64, y: f64) void {
+    self.momentum.interrupt();
     const old_close_hover = self.pointer_y < @as(f64, @floatFromInt(self.titlebarHeight())) and self.pointer_x >= @as(f64, @floatFromInt(self.app.w - self.titlebarHeight()));
     self.pointer_x = x;
     self.pointer_y = y;
@@ -212,6 +223,7 @@ fn keysym(self: *Client, state: *c.xkb_state, keycode: u32) u32 {
 
 /// One press of evdev `key` through the current XKB state.
 pub fn deliverKey(self: *Client, key: u32) void {
+    self.momentum.interrupt();
     const state = self.xkb_state orelse return;
     const sym = keysym(self, state, key + 8);
     var buf: [64]u8 = undefined;
@@ -259,6 +271,7 @@ pub fn keyboardEvent(_: *wl.Keyboard, event: wl.Keyboard.Event, self: *Client) v
         },
         .leave => |ev| {
             if (ev.surface != self.surface) return;
+            self.momentum.interrupt();
             self.focused = false;
             @import("app_chooser_completion.zig").setWindowFocus(&self.app, false);
             self.app.filename.interruptClicks();
@@ -301,6 +314,7 @@ pub fn keyboardEvent(_: *wl.Keyboard, event: wl.Keyboard.Event, self: *Client) v
             self.xkb_state = c.xkb_state_new(keymap);
         },
         .modifiers => |ev| {
+            if (self.focused) self.momentum.interrupt();
             if (self.xkb_state) |state| {
                 _ = c.xkb_state_update_mask(state, ev.mods_depressed, ev.mods_latched, ev.mods_locked, 0, 0, ev.group);
                 self.app.ctrl = c.xkb_state_mod_name_is_active(state, "Control", c.XKB_STATE_MODS_EFFECTIVE) > 0;
@@ -325,6 +339,7 @@ pub fn keyboardEvent(_: *wl.Keyboard, event: wl.Keyboard.Event, self: *Client) v
         .key => |ev| {
             // Keys arrive at every window's keyboard object; the focused one takes them.
             if (!self.focused) return;
+            self.momentum.interrupt();
             self.input_serial = ev.serial;
             if (ev.state == .pressed) {
                 const state = self.xkb_state orelse return;

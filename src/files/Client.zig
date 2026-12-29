@@ -67,6 +67,7 @@ drag_icon: ?DragIcon = null,
 cursor_preferences: ?*@import("wayland").client.rediwm.CursorPreferencesV1 = null,
 drag_hand: @import("../ui/drag_preview.zig").Hand = .right,
 axis_source: wl.Pointer.AxisSource = .wheel,
+momentum: @import("client_momentum.zig").State = .{},
 finger_navigation: @import("ui").trackpad_navigation.Gesture = .{},
 axis_delta: f64 = 0,
 horizontal_delta: f64 = 0,
@@ -169,6 +170,8 @@ pub fn registryEvent(registry: *wl.Registry, event: wl.Registry.Event, self: *Cl
     switch (event) {
         .global => |global| {
             const iface = std.mem.span(global.interface);
+            if (self.app.chooser == null and !self.app.conflict_host)
+                self.momentum.global(self.app.environ.getPosix("REDIWM_NATIVE_TOUCHPAD_PHYSICS"), global.name, iface, global.version);
             self.cursor.bind(registry, global.name, iface, global.version);
             self.tabs.bind(registry, global.name, iface, global.version);
             self.inspection.bind(registry, global.name, iface, global.version);
@@ -207,7 +210,10 @@ pub fn registryEvent(registry: *wl.Registry, event: wl.Registry.Event, self: *Cl
                 self.wm_dialog = registry.bind(global.name, xdg.WmDialogV1, 1) catch null;
             }
         },
-        .global_remove => |ev| self.outputs.remove(ev.name),
+        .global_remove => |ev| {
+            self.momentum.globalRemove(ev.name);
+            self.outputs.remove(ev.name);
+        },
     }
 }
 
@@ -245,11 +251,13 @@ pub fn stepFieldTrace(self: *Client, now: i64) void {
 /// the poll, including file-operation state changes. Only animation and
 /// known deadlines need a timeout; an idle window sleeps.
 pub fn pollTimeout(self: *Client) c_int {
+    const coast = self.momentum.timeoutMs();
     if (self.app.chooser_completion.ranking) return 1;
     if (self.app.folder_dwell.progress != null) return @import("ui").folder_dwell.frame_ms;
-    if (self.app.wheel_glide.active() or self.app.selectionNeedsScroll() or self.app.hover_active or self.app.layout_active or self.app.scroll_appearance.active or self.app.sidebar_scroll_appearance.active or self.app.horizontal_appearance.active or self.app.terminal.active or self.app.terminal.bar.active) return 16;
+    if (self.app.wheel_glide.active() or self.app.selectionNeedsScroll() or self.app.hover_active or self.app.layout_active or self.app.scroll_appearance.active or self.app.sidebar_scroll_appearance.active or self.app.horizontal_appearance.active or self.app.terminal.active or self.app.terminal.bar.active) return @intCast(@min(16, coast orelse 16));
     const now = app_mod.nowMs();
     var deadline: ?i64 = self.app.torrents.retry_at;
+    if (coast) |wait| deadline = earlier(deadline, now + wait);
     if (self.app.hasRunningFolderSize()) deadline = earlier(deadline, now + 33);
     if (self.fieldTraceRect() != null) {
         const period = @import("ui").anim.outline_tick_ms;
