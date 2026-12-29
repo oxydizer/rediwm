@@ -603,9 +603,11 @@ const Input = struct {
         if (self.test_button != null) cancelTestButton(self, null, false);
         if (self.test_scroll != null) cancelTestScroll(self, null, false);
         const kind = c.libinput_event_get_type(event);
-        // Any different physical event revokes the coast; its own input
-        // path is unchanged. An ended/foreign finger sequence is fenced below.
-        if (self.kinetic != null and kind != c.LIBINPUT_EVENT_POINTER_SCROLL_FINGER) {
+        // The deprecated POINTER_AXIS compatibility event accompanies the
+        // modern scroll events. It is already ignored by the dispatcher below;
+        // do not treat it as a separate physical interruption of a finger lease.
+        // All other physical events still revoke the coast as before.
+        if (self.kinetic != null and kind != c.LIBINPUT_EVENT_POINTER_SCROLL_FINGER and kind != c.LIBINPUT_EVENT_POINTER_AXIS) {
             if (kind == c.LIBINPUT_EVENT_POINTER_SCROLL_CONTINUOUS and !self.kinetic_diag_continuous_seen) {
                 self.kinetic_diag_continuous_seen = true;
                 log_kinetic.info("ignored nonfinger continuous scroll", .{});
