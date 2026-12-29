@@ -52,6 +52,8 @@ const Gpu = struct {
     overlay_alpha_transparent: [2]u64 = @splat(0),
     overlay_padding_pixels: [2]u64 = @splat(0),
     clients: [2]Scan = @splat(.{}),
+    admission_draw_hash: ?u64 = null,
+    admission_draw_reports: u8 = 0,
     cursor: ?*Bo = null,
     stamp: c.struct_cursor_stamp = .{},
     cursor_width: u32 = 0,
@@ -382,10 +384,54 @@ const Gpu = struct {
         return pixels;
     }
 
+    // Opt-in and bounded per GPU/head. The real scene remains untouched; the
+    // numbers identify only the first few surviving draws, never client strings.
+    fn reportMultipleDraws(self: *Gpu, items: []const c.struct_scene_draw) void {
+        if (self.admission_draw_reports >= 16) return;
+        var sample: [4]*const c.struct_scene_draw = undefined;
+        var n: usize = 0;
+        var hash = std.hash.Wyhash.init(0);
+        const visibility = @import("native_visibility.zig");
+        for (items) |*draw| {
+            if (draw.head != self.head) continue;
+            const view: *const c.struct_scene_view = draw.view;
+            const root_id: u64 = if (view.surface != null and view.surface.*.root != null) view.surface.*.root.*.map_id else 0;
+            const is_fullscreen = view.surface != null and view.surface.*.fullscreen;
+            const valid = view.buffer != null and view.buffer.*.image != null;
+            const pixel: u32 = if (valid) @intCast(c.pixman_image_get_format(view.buffer.*.image)) else 0;
+            const reason: []const u8 = if (valid) @tagName(visibility.coverageReason(draw)) else "missing_buffer";
+            inline for (.{ root_id, is_fullscreen, view.item.kind, draw.target.x, draw.target.y, draw.target.width, draw.target.height, view.item.width, view.item.height, pixel, draw.source.x, draw.source.y, draw.source.width, draw.source.height, view.item.content.src_box.x, view.item.content.src_box.y, view.item.content.src_box.width, view.item.content.src_box.height }) |field| hash.update(std.mem.asBytes(&field));
+            hash.update(reason);
+            sample[n] = draw;
+            n += 1;
+            if (n == sample.len) break;
+        }
+        const fingerprint = hash.final();
+        if (self.admission_draw_hash == fingerprint) return;
+        self.admission_draw_hash = fingerprint;
+        self.admission_draw_reports += 1;
+        for (sample[0..n], 0..) |draw, i| {
+            const view: *const c.struct_scene_view = draw.view;
+            const root_id: u64 = if (view.surface != null and view.surface.*.root != null) view.surface.*.root.*.map_id else 0;
+            const is_fullscreen = view.surface != null and view.surface.*.fullscreen;
+            const valid = view.buffer != null and view.buffer.*.image != null;
+            const pixel: u32 = if (valid) @intCast(c.pixman_image_get_format(view.buffer.*.image)) else 0;
+            const reason: []const u8 = if (valid) @tagName(visibility.coverageReason(draw)) else "missing_buffer";
+            const crop = view.item.content.src_box;
+            std.debug.print("clint-scanout-draw head={d} report={d} sampled={d} index={d} root={d} kind={d} fullscreen={d} target={d},{d},{d},{d} logical={d}x{d} source={d},{d},{d},{d} crop={d},{d},{d},{d} pixel_format={x} coverage={s}\n", .{
+                self.head,     self.admission_draw_reports, n,                  i,                  root_id,         view.item.kind,   @intFromBool(is_fullscreen),
+                draw.target.x, draw.target.y,               draw.target.width,  draw.target.height, view.item.width, view.item.height, draw.source.x,
+                draw.source.y, draw.source.width,           draw.source.height, crop.x,             crop.y,          crop.width,       crop.height,
+                pixel,         reason,
+            });
+        }
+    }
+
     fn onlyDraw(self: *Gpu, detail: ?*Detail) ?*const c.struct_scene_draw {
         const draws = &self.server.draws;
         const count = draws.size / @sizeOf(c.struct_scene_draw);
         if (count == 0) {
+            if (detail != null) self.admission_draw_hash = null;
             note(detail, .no_draw);
             return null;
         }
@@ -394,12 +440,16 @@ const Gpu = struct {
         for (items[0..count]) |*draw| {
             if (draw.head != self.head) continue;
             if (only != null) {
-                if (detail) |item| item.draws_at_least = 2;
+                if (detail) |item| {
+                    item.draws_at_least = 2;
+                    self.reportMultipleDraws(items[0..count]);
+                }
                 note(detail, .multiple_draws);
                 return null;
             }
             only = draw;
         }
+        if (detail != null) self.admission_draw_hash = null;
         if (only != null) {
             if (detail) |item| item.draws_at_least = 1;
         } else note(detail, .no_draw);
