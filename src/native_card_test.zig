@@ -49,6 +49,50 @@ fn paint(g: *Graphics, card: *Card, server: *c.struct_server, lease: *bool) bool
     }, @splat(0), 1.5, -64, 0, 0, .{ .x = 20, .width = 76, .height = 96 });
 }
 
+fn polygonReplay(g: *Graphics, original: c.struct_scene_draw) void {
+    const ui = @import("ui");
+    const clips = @import("native_frame_clip.zig");
+    var cache: ui.window_shape.FrameOutlineCache = .{};
+    // All four corners inside; a convex-only coverage shortcut would miss the notch.
+    const text = "0 0, -0 0, -0 -0, 0 -0, 0 20, 12 20, 12 12, 0 12";
+    const outline = ui.chrome_frame.Outline.init(9, cache.frame(.windowed, true, text, 32, 32, 1));
+    const poly = outline.polygon.?;
+    const spec: c.struct_rediwm_clip_spec = .{ .width = 32, .height = 32, .radii = outline.radii, .poly_count = @intCast(poly.count), .poly = poly.points };
+    const clip = c.rediwm_clip_resolve(.{ .scale = 1 }, -32, -16, &spec);
+    assert(clips.supported(&clip));
+    assert(c.rediwm_clip_distance(&clip, -26, 0) > 0);
+    assert(c.rediwm_clip_distance(&clip, -16, 0) < 0);
+    for ([_]i32{ 32, 48 }) |side| {
+        const head: c.struct_output_head = .{ .box = .{ .x = -32, .y = -16, .width = 32, .height = 32 }, .pixels = .{ .x = 7, .width = side, .height = side } };
+        var draw = original;
+        draw.target.width = side;
+        draw.target.height = side;
+        draw.frame_clip = clips.translate(clips.physical(&clip, &head), 7, 0);
+        c.glClear(c.GL_COLOR_BUFFER_BIT);
+        assert(g.paint(&draw, true));
+        const y = @divTrunc(side, 2);
+        pixel(6, y, .{ 0, 0, 0, 0 });
+        pixel(y, y, .{ 86, 4, 4, 128 });
+        const box: c.struct_rediwm_snap = .{ .width = side, .height = side };
+        assert(!clips.filled(draw.frame_clip, box));
+        const mask = clips.newMask(draw.frame_clip, box, 0.5).?;
+        defer _ = c.pixman_image_unref(mask);
+        const stride: usize = @intCast(c.pixman_image_get_stride(mask));
+        const data: [*]const u8 = @ptrCast(c.pixman_image_get_data(mask));
+        var pixels: [48 * 48 * 4]u8 = undefined;
+        c.glReadPixels(0, 0, side, side, c.GL_RGBA, c.GL_UNSIGNED_BYTE, &pixels);
+        const n: usize = @intCast(side);
+        const scale = @as(f64, @floatFromInt(side)) / 32;
+        for (0..n) |row| for (0..n) |col| {
+            const x = (@as(f64, @floatFromInt(col)) + 0.5) / scale - 32;
+            const py = (@as(f64, @floatFromInt(row)) + 0.5) / scale - 16;
+            const expected: u8 = if (c.rediwm_clip_distance(&clip, x, py) <= 0) 128 else 0;
+            assert(data[row * stride + col] == expected);
+            assert(pixels[4 * (row * n + col) + 3] == expected);
+        };
+    }
+}
+
 export fn replay() void {
     var g: Graphics = .{ .width = 96, .height = 96, .context = c.eglGetCurrentContext() };
     var seat: c.struct_seat = .{ .active = true };
@@ -91,6 +135,7 @@ export fn replay() void {
     const argb = c.pixman_image_get_data(dst)[30 * 48 + 30];
     std.debug.print("inactive Pixman {x}\n", .{argb});
     assert(argb == 0x80560404);
+    polygonReplay(&g, draw);
     var popup: c.struct_surface = .{ .parent = &root };
     popup.visual.surface = &popup;
     popup.visual.item.content.opacity = 1;
@@ -184,6 +229,7 @@ export fn replay() void {
     pixel(70, 46, .{ 0, 0, 0, 0 });
     c.glDeleteProgram(g.card_program.id);
     c.glDeleteProgram(g.shaped.id);
+    if (g.sectors[0].id != 0) c.glDeleteProgram(g.sectors[0].id);
     assert(c.glGetError() == c.GL_NO_ERROR);
 }
 

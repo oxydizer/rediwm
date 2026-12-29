@@ -287,6 +287,9 @@ struct native_frame_clip {
   float radius;
   struct rediwm_pass_sector sector;
   float sector_height, sector_border, sector_color[4];
+  /* Owned, relative to box. History must not borrow a live frame's points. */
+  int poly_count;
+  float poly[REDIWM_POLY_MAX + 1][2]; /* shader closing vertex */
 };
 
 // A scene leaf contributes one clipped draw per intersected physical

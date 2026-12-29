@@ -325,7 +325,7 @@ test-switcher-composite: $(out)/gles_sources.h $(out)/draw_uniforms.h
 
 .PHONY: test-switcher-retained
 test-switcher-retained: $(out)/gles.zig $(out)/node.o
-	zig build-obj -ffunction-sections -fcompiler-rt -lc --dep native_scene --dep desktop_model -Mroot=../native_card_test.zig -Mnative_scene=$< -Mdesktop_model=../desktop_model/mod.zig -femit-bin=$(out)/card-retained.o
+	zig build-obj -ffunction-sections -fcompiler-rt -lc --dep native_scene --dep ui --dep desktop_model -Mroot=../native_card_test.zig -Mnative_scene=$< $(band_ui_modules) -Mdesktop_model=../desktop_model/mod.zig -femit-bin=$(out)/card-retained.o
 	$(CC) -Wl,--gc-sections -I.. ../../tests/native_scene/card_retained.c $(out)/card-retained.o $(out)/node.o $(shell pkg-config --cflags --libs egl glesv2 wayland-server pixman-1) -lm -o $(out)/card-retained
 	EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1 $(out)/card-retained
 
