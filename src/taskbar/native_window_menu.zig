@@ -150,6 +150,17 @@ pub fn backdrop(self: *const Menu) native.struct_native_backdrop {
     return .{ .sigma = material.window_menu.blur, .saturation = material.blur_saturation, .radius = ui.theme.global.popup_radius };
 }
 
+/// The tint lies under the edge too, as Classic's material does.
+fn paintBackground(self: *const Menu, renderer: *ui.paint.Renderer, width: f32, height: f32) void {
+    const frame = @import("preview_frame.zig");
+    if (!self.frosted) return frame.paintBody(renderer, width, height, 1);
+    const palette = renderer.palette.?;
+    var tint = palette.popup_bg orelse palette.window_bg;
+    tint[3] = material.window_menu.tint;
+    renderer.fillRect(0, 0, width, height, .{ .color = tint, .radius = palette.popup_radius });
+    frame.paintEdge(renderer, width, height, .{ 0, 0, 0, 0 });
+}
+
 pub fn paint(self: *Menu, pixels: [*c]u32) bool {
     return self.paintAtScale(pixels, self.box.width, self.box.height, 1);
 }
@@ -161,7 +172,7 @@ pub fn paintAtScale(self: *Menu, ptr: [*c]u32, width: i32, height: i32, scale: f
     var renderer = ui.paint.Renderer.init(pixels, width, height, scale);
     renderer.palette = ui.theme.global;
     const menu_width: f32 = @floatFromInt(self.box.width);
-    @import("preview_frame.zig").paintBody(&renderer, menu_width, @floatFromInt(self.box.height), if (self.frosted) material.window_menu.tint else 1);
+    self.paintBackground(&renderer, menu_width, @floatFromInt(self.box.height));
     for (self.rows.slice(), 0..) |action, i| {
         const rect = self.rowRect(i);
         self.glow[i].rect = rect;

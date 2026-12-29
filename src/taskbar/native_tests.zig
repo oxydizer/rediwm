@@ -617,6 +617,8 @@ test "native window menu lets the blurred scene through its body, and is solid w
     try t.expectEqual(ui.theme.global.popup_radius, backdrop.radius);
     try t.expect(menu.paintAtScale(&pixels, 200, 90, 1));
     try t.expectEqual(158, pixels[bare] >> 24); // 0.62
+    // The edge adds to the tint instead of replacing it.
+    try t.expect(pixels[89 * 200 + 100] >> 24 > 158);
 }
 
 test "native menu slide paints the tail under the panel, over the button" {
