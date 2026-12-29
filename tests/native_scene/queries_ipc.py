@@ -84,6 +84,14 @@ def check_events(ipc, tmp, env, windows):
     kinds = ["window_opened", "window_changed", "window_closed", "window_moved", "window_focused"]
     refused = raw(ipc, "event_stream", {"events": ["window_opened", "output_added"]})
     assert refused["Err"] == "Unsupported", refused
+    # Mixed: the acknowledgment, the snapshot, the config outcome, then changes.
+    with IPCClient(tmp, timeout=15) as mixed:
+        mixed.sock.sendall(b'{"version":1,"command":"event_stream","params":{"events":["window_focused","config_loaded","settings_changed"]}}\n')
+        lines = Lines(mixed.sock)
+        assert [list(lines.next())[0] for _ in range(3)] == ["Ok", "StateSnapshot", "ConfigLoaded"]
+        for wid in (b, a):
+            raw(ipc, "focus_window", {"id": wid})
+            lines.until("WindowFocused", lambda event: event["id"] == wid)
     raw(ipc, "focus_window", {"id": a})
     wait_for(lambda: ipc.get_focused_window()["id"] == a, "focus before the stream")
     with IPCClient(tmp, timeout=15) as stream, IPCClient(tmp, timeout=15) as closed:
