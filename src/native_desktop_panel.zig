@@ -179,6 +179,23 @@ pub fn panelMotion(context: ?*anyopaque, x: f64, y: f64, inside: bool, changed: 
     return self.bar.motion(self.server, x, y, inside, @ptrCast(changed));
 }
 
+pub fn panelKineticTarget(context: ?*anyopaque, out: [*c]native.struct_desktop_kinetic_target) callconv(.c) bool {
+    const self = from(context);
+    if (out == null or self.bar.activeMenu() != .start or !self.bar.menuVisible()) return false;
+    out.* = self.bar.start.kineticTarget() orelse return false;
+    return true;
+}
+
+pub fn panelKineticScroll(context: ?*anyopaque, target: [*c]const native.struct_desktop_kinetic_target, delta: f64) callconv(.c) bool {
+    const self = from(context);
+    var live: native.struct_desktop_kinetic_target = undefined;
+    if (target == null or !std.math.isFinite(delta) or @abs(delta) > 4096 or
+        !panelKineticTarget(context, &live) or live.popup != target.*.popup or live.tree != target.*.tree or live.offset != target.*.offset) return false;
+    if (!self.bar.start.scroll(@floatCast(delta))) return false;
+    self.bar.dirty = true;
+    return true;
+}
+
 pub fn panelScroll(context: ?*anyopaque, delta: f64, discrete: i32) callconv(.c) bool {
     const self = from(context);
     const menu = self.bar.activeMenu();

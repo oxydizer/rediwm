@@ -141,6 +141,12 @@ enum startup_step { STARTUP_SEAT_OPEN, STARTUP_SEAT_ACTIVE, STARTUP_FIRST_FRAME,
 /* Only internal shell consumers use this metadata; no pixels or client IPC. */
 struct desktop_preview_card { uint64_t id; int32_t x, y, width, height; };
 
+/* The one retained Start results viewport, not a generic client scroll target. */
+struct desktop_kinetic_target {
+  uint64_t popup, tree;
+  double offset;
+};
+
 struct desktop_host {
   void *context;
   /* Optional. May come again when a session returns. */
@@ -265,6 +271,8 @@ struct desktop_host {
   bool (*panel_motion)(void *context, double x, double y, bool inside, bool *changed);
   uint64_t (*panel_button)(void *context, uint32_t code, bool pressed);
   bool (*panel_scroll)(void *context, double delta, int32_t discrete);
+  bool (*panel_kinetic_target)(void *context, struct desktop_kinetic_target *out);
+  bool (*panel_kinetic_scroll)(void *context, const struct desktop_kinetic_target *target, double delta);
   void (*bind)(void *context, void *registry, uint32_t name, const char *interface, uint32_t version);
   void (*attach)(void *context, void *surface);
   void (*unbind)(void *context);

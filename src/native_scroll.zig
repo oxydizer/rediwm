@@ -21,6 +21,7 @@ pub export const seat_pointer_events: c.struct_wl_pointer_listener = .{
 };
 
 pub export fn seat_reset_scroll(s: *Seat) void {
+    if (s.server != null) if (s.server.*.cancel_kinetic_scroll) |cancel| cancel(s.server.*.direct_input_owner);
     s.scrolling = false;
     s.wheel_remainder = @splat(0);
     s.panel_v120 = 0;
