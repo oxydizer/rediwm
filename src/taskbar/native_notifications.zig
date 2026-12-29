@@ -488,7 +488,7 @@ fn clickTest(popup: *Popup, role: Focus, id: ?u64) !void {
     try std.testing.expect(popup.click(false));
 }
 
-test "native notification kinetic list uses logical pixels and retires stale viewport identities" {
+test "native notification center kinetic list uses logical pixels and retires stale viewport identities" {
     const t = std.testing;
     var m: Manager = .{ .allocator = t.allocator };
     defer m.deinit();
