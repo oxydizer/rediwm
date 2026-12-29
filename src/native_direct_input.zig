@@ -90,6 +90,11 @@ const Input = struct {
     coast_ticks: u32 = 0,
     coast_pixels: f64 = 0,
     kinetic_observed: u32 = 0,
+    // Diagnostic proof only: one reason per admitted/raw gesture, bounded per session.
+    kinetic_diag_reported: bool = false,
+    kinetic_diag_budget: u8 = 64,
+    kinetic_diag_continuous_seen: bool = false,
+    kinetic_last_observed_ns: u64 = 0,
     test_button_dispatching: bool = false,
     test_button_reset_pending: bool = false,
     test_dispatching: bool = false,
@@ -468,6 +473,7 @@ const Input = struct {
                     }
                     const frame = Kinetic.Frame.from(physical.finger_axes, values);
                     physical.finger_axes = frame.after;
+                    if (frame.begins()) self.kinetic_diag_reported = false;
                     kinetic_sample = .{ .device = source, .frame = frame, .time_ns = c.libinput_event_pointer_get_time_usec(event) *| 1000 };
                 }
                 const enabled = pointer_devices.strictEnabled(&self.pointer_settings, source);
@@ -484,7 +490,10 @@ const Input = struct {
                                 pad.axis(index, c.libinput_event_pointer_get_scroll_value(event, axis) != 0, blocked);
                         }
                         if (!axes[0] and !axes[1]) {
-                            if (kinetic_sample != null) self.cancelKinetic();
+                            if (kinetic_sample != null) {
+                                self.kineticRefuse("dwt_axis", 0);
+                                self.cancelKinetic();
+                            }
                             return;
                         }
                     },
@@ -596,7 +605,15 @@ const Input = struct {
         const kind = c.libinput_event_get_type(event);
         // Any different physical event revokes the coast; its own input
         // path is unchanged. An ended/foreign finger sequence is fenced below.
-        if (self.kinetic != null and kind != c.LIBINPUT_EVENT_POINTER_SCROLL_FINGER) self.cancelKinetic();
+        if (self.kinetic != null and kind != c.LIBINPUT_EVENT_POINTER_SCROLL_FINGER) {
+            if (kind == c.LIBINPUT_EVENT_POINTER_SCROLL_CONTINUOUS and !self.kinetic_diag_continuous_seen) {
+                self.kinetic_diag_continuous_seen = true;
+                log_kinetic.info("ignored nonfinger continuous scroll", .{});
+            }
+            if (self.kinetic_lease != null and self.kinetic_timer == null)
+                self.kineticRefuse("intervening_physical_event", @intCast(kind));
+            self.cancelKinetic();
+        }
         switch (kind) {
             c.LIBINPUT_EVENT_DEVICE_ADDED, c.LIBINPUT_EVENT_DEVICE_REMOVED => return self.changeDevice(c.libinput_event_get_device(event), kind == c.LIBINPUT_EVENT_DEVICE_ADDED),
             c.LIBINPUT_EVENT_KEYBOARD_KEY => self.key(c.libinput_event_get_device(event), c.libinput_event_get_keyboard_event(event)),
@@ -629,23 +646,58 @@ const Input = struct {
         return true;
     }
 
+    fn kineticRefuse(self: *Input, reason: []const u8, detail: u64) void {
+        if (self.kinetic == null or self.kinetic_diag_reported or self.kinetic_diag_budget == 0) return;
+        self.kinetic_diag_reported = true;
+        self.kinetic_diag_budget -= 1;
+        log_kinetic.info("refuse reason={s} detail={d} observed_frames={d}", .{ reason, detail, self.kinetic_observed });
+    }
+
     fn kineticSnapshot(self: *Input, device: *c.struct_libinput_device) ?KineticSnapshot {
         const seat = self.seat;
         const server: *Server = seat.server;
-        if (self.kinetic == null or !scrollAvailable(self) or !seat.panel_hover or seat.hover != null or
-            seat.buttons != 0 or seat.panel_grab or seat.desktop_grab or seat.grab.target != null or seat.transfer != null or
-            seat.protocols.active != null or c.touch_active(&seat.touch) or seat.depressed != 0 or seat.latched != 0 or
-            self.held.any() or self.test_keys.owner != null or self.test_button != null or self.test_scroll != null or
-            self.test_dispatching or self.test_button_dispatching) return null;
-        const physical = self.physical.get(device) orelse return null;
-        if (physical.pad == null) return null;
+        const reason: ?[]const u8 = if (self.kinetic == null) "disabled" else if
+            (!scrollAvailable(self)) "seat_unavailable" else if (!seat.panel_hover or seat.hover != null) "not_shell_hover" else if
+            (seat.buttons != 0 or seat.panel_grab or seat.desktop_grab or seat.grab.target != null or seat.transfer != null) "active_grab" else if
+            (seat.protocols.active != null or c.touch_active(&seat.touch)) "constraint_or_touch" else if
+            (seat.depressed != 0 or seat.latched != 0 or self.held.any()) "held_key_or_modifier" else if
+            (self.test_keys.owner != null or self.test_button != null or self.test_scroll != null or
+            self.test_dispatching or self.test_button_dispatching) "private_test_input" else null;
+        if (reason) |r| {
+            self.kineticRefuse(r, 0);
+            return null;
+        }
+        const physical = self.physical.get(device) orelse {
+            self.kineticRefuse("unclassified_device", 0);
+            return null;
+        };
+        if (physical.pad == null) {
+            self.kineticRefuse("not_touchpad", 0);
+            return null;
+        }
         if (pointer_devices.strictEnabled(&self.pointer_settings, device) and
-            self.typing(physical.seat, @import("platform").clock.monotonicNs() / 1000)) return null;
-        const host: *const c.struct_desktop_host = server.desktop_input orelse return null;
-        const get = host.panel_kinetic_target orelse return null;
-        if (host.panel_kinetic_scroll == null) return null;
-        var target: c.struct_desktop_kinetic_target = undefined;
-        if (!get(host.context, &target)) return null;
+            self.typing(physical.seat, @import("platform").clock.monotonicNs() / 1000)) {
+            self.kineticRefuse("strict_dwt", 0);
+            return null;
+        }
+        const host: *const c.struct_desktop_host = server.desktop_input orelse {
+            self.kineticRefuse("host_unavailable", 0);
+            return null;
+        };
+        const get = host.panel_kinetic_target orelse {
+            self.kineticRefuse("host_target_unavailable", 0);
+            return null;
+        };
+        if (host.panel_kinetic_scroll == null) {
+            self.kineticRefuse("host_scroll_unavailable", 0);
+            return null;
+        }
+        var target: c.struct_desktop_kinetic_target = .{ .popup = 0, .tree = 0, .offset = 0 };
+        if (!get(host.context, &target)) {
+            // Diagnostic code on refusal only; never used as a target identity.
+            self.kineticRefuse("start_target_unavailable", target.tree);
+            return null;
+        }
         return .{
             .scope = .{ .device = @intFromPtr(device), .epoch = server.capture_epoch, .layout = server.capture_layout_revision,
                 .popup = target.popup, .tree = target.tree, .x = seat.x, .y = seat.y },
@@ -665,6 +717,7 @@ const Input = struct {
             if (self.kinetic) |*api| api.reset(api.state);
         }
         self.kinetic_observed = 0;
+        self.kinetic_last_observed_ns = 0;
     }
 
     fn armKinetic(self: *Input) void {
@@ -682,10 +735,14 @@ const Input = struct {
 
     fn kineticScroll(self: *Input, event: ?*c.struct_libinput_event_pointer, axes: [2]bool, sample: ?KineticSample) void {
         const sc = sample orelse {
+            self.kineticRefuse("unclassified_finger_source", 0);
             self.cancelKinetic();
             return scroll(self.seat, event, c.LIBINPUT_EVENT_POINTER_SCROLL_FINGER, axes);
         };
-        const before = if (sc.frame.admitted(axes)) self.kineticSnapshot(sc.device) else null;
+        const before = if (sc.frame.admitted(axes)) self.kineticSnapshot(sc.device) else blk: {
+            self.kineticRefuse("axis_not_admitted", 0);
+            break :blk null;
+        };
         if (sc.frame.begins()) {
             self.cancelKinetic();
             if (before) |live| {
@@ -693,8 +750,10 @@ const Input = struct {
                 if (self.kinetic) |*api| api.reset(api.state);
             }
         } else if (self.kinetic_lease) |lease| {
-            if (before == null or !lease.matches(before.?.scope) or sc.frame.before == 0 or self.kinetic_timer != null)
+            if (before == null or !lease.matches(before.?.scope) or sc.frame.before == 0 or self.kinetic_timer != null) {
+                self.kineticRefuse("scope_changed_before_live_scroll", 0);
                 self.cancelKinetic();
+            }
         }
         // Original live routing, metadata, axis stop and frame. These calls
         // occur once, synchronously, even when no experimental target exists.
@@ -702,7 +761,10 @@ const Input = struct {
         const lease = self.kinetic_lease orelse return;
         const old = before orelse return self.cancelKinetic();
         const live = self.kineticSnapshot(sc.device) orelse return self.cancelKinetic();
-        if (!lease.matches(old.scope) or !lease.matches(live.scope)) return self.cancelKinetic();
+        if (!lease.matches(old.scope) or !lease.matches(live.scope)) {
+            self.kineticRefuse("scope_changed_after_live_scroll", 0);
+            return self.cancelKinetic();
+        }
         const api = if (self.kinetic) |*value| value else return self.cancelKinetic();
         const dy = live.target.offset - old.target.offset;
         if (dy != 0 and std.math.isFinite(dy)) {
@@ -710,10 +772,20 @@ const Input = struct {
             // pixels it actually moved, once after the entire finger frame.
             api.observe(api.state, sc.time_ns, 0, dy);
             self.kinetic_observed +|= 1;
-        } else if (sc.frame.values[0] != null and sc.frame.values[0].? != 0) return self.cancelKinetic();
+            self.kinetic_last_observed_ns = sc.time_ns;
+        } else if (sc.frame.values[0] != null and sc.frame.values[0].? != 0) {
+            self.kineticRefuse("live_scroll_did_not_move", 0);
+            return self.cancelKinetic();
+        }
         if (sc.frame.ends()) {
-            if (self.kinetic_observed == 0 or api.end(api.state, @import("platform").clock.monotonicNs()) != 1)
-                return self.cancelKinetic();
+            const now = @import("platform").clock.monotonicNs();
+            const status = if (self.kinetic_observed != 0) api.end(api.state, now) else 0;
+            if (self.kinetic_diag_budget != 0 and !self.kinetic_diag_reported) {
+                self.kinetic_diag_reported = true;
+                self.kinetic_diag_budget -= 1;
+                log_kinetic.info("model_end status={d} observed_frames={d} age_ns={d}", .{ status, self.kinetic_observed, now -| self.kinetic_last_observed_ns });
+            }
+            if (status != 1) return self.cancelKinetic();
             self.armKinetic();
         }
     }
@@ -829,6 +901,7 @@ fn kineticTick(context: ?*anyopaque) callconv(.c) c_int {
 
 fn cancelKineticCallback(context: ?*anyopaque) callconv(.c) void {
     const input: *Input = @ptrCast(@alignCast(context orelse return));
+    if (input.kinetic_lease != null and input.kinetic_timer == null) input.kineticRefuse("seat_scroll_reset", 0);
     input.cancelKinetic();
 }
 

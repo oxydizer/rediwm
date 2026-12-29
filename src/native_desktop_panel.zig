@@ -181,8 +181,15 @@ pub fn panelMotion(context: ?*anyopaque, x: f64, y: f64, inside: bool, changed: 
 
 pub fn panelKineticTarget(context: ?*anyopaque, out: [*c]native.struct_desktop_kinetic_target) callconv(.c) bool {
     const self = from(context);
-    if (out == null or self.bar.activeMenu() != .start or !self.bar.menuVisible()) return false;
-    out.* = self.bar.start.kineticTarget() orelse return false;
+    if (out == null) return false;
+    out.* = .{ .popup = 0, .tree = 1, .offset = 0 };
+    if (self.bar.activeMenu() != .start or !self.bar.menuVisible()) return false;
+    var reason: u64 = 0;
+    out.* = self.bar.start.kineticTarget(&reason) orelse {
+        // On false, tree carries only the diagnostic refusal code.
+        out.*.tree = reason;
+        return false;
+    };
     return true;
 }
 
