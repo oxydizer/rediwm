@@ -496,6 +496,9 @@ pub fn applyWindowControls(server: *Server) void {
     server.input.setHover(null, null);
     var toplevels = server.world.toplevels.iterator(.forward);
     while (toplevels.next()) |toplevel| {
+        // Border changes the effective decoration policy, including for
+        // clients that negotiate a mode. Reoffer it before repainting.
+        toplevel.refreshDecorations();
         toplevel.refreshTheme();
         if (toplevel.isMaximized()) {
             if (toplevel.resolveTargetOutput()) |out| toplevel.setMaximizedOn(out);

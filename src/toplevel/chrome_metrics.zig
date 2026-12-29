@@ -10,11 +10,7 @@ const xdg = @import("../xdg.zig");
 /// Explicit window rules take precedence. RediWM clients negotiate their
 /// own frames even when the user forces a mode for other applications.
 pub fn decorationPolicy(toplevel: *const Toplevel) @import("config").window_rules.DecorationMode {
-    if (toplevel.live_rules.decorations) |rule| return rule;
-    const policy = toplevel.server.config.compositor.other_app_chrome;
-    if (policy == .automatic) return .auto;
-    if (toplevel.backend == .xdg and std.mem.startsWith(u8, toplevel.appId(), "rediwm-")) return .auto;
-    return if (policy == .always) .server else .client;
+    return @import("config").chrome_policy.decorationMode(&toplevel.server.config.compositor, toplevel.live_rules.decorations, toplevel.backend == .xdg, toplevel.appId());
 }
 
 /// The client's preference before window rules or the global override.

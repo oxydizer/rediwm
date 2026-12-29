@@ -70,8 +70,10 @@ output placement, drags or Xwayland. General rules remain in
   Wayland server-decoration request gets a frame. Managed X11 windows
   follow their decoration hints. `"always"` and `"never"` override those
   preferences except for RediWM clients (Wayland app IDs starting with
-  `rediwm-`). An explicit `[[window_rules]]` decoration mode takes priority.
-  Fullscreen and workspace chrome visibility still apply.
+  `rediwm-`). Border window controls temporarily force the effective policy
+  to `"always"`; the Settings row shows that value and is disabled. Buttons
+  restore the saved preference. An explicit `[[window_rules]]` decoration
+  mode takes priority. Fullscreen and workspace chrome visibility still apply.
 * `Toplevel.decorationPolicy` chooses what to offer. XDG and KDE change
   frame geometry on the client commit. With neither protocol, `"always"`
   adds a frame immediately, even if the client draws its own titlebar.

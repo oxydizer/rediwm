@@ -99,6 +99,12 @@ pub fn ChromeSetting(comptime key: []const u8) type {
         pub fn changed(owner: ?*anyopaque, _: usize, index: usize) void {
             const self = section(owner);
             const server = self.cc.server;
+            if (comptime std.mem.eql(u8, key, "other_app_chrome")) {
+                if (server.config.compositor.window_controls == .border) {
+                    self.cc.refresh();
+                    return;
+                }
+            }
             const previous = @field(server.config.compositor, key);
             const mode = std.enums.fromInt(@TypeOf(previous), index) orelse return;
             if (mode == previous) return;
