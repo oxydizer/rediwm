@@ -37,6 +37,8 @@ pub const Manager = struct {
     source: Source = null,
     deadline: Source = null,
     ready: c_int = -1,
+    number: [32]u8 = undefined,
+    number_len: usize = 0,
     // Until the X connection takes it over.
     socket: c_int = -1,
 
@@ -182,32 +184,44 @@ fn startupTimeout(data: ?*anyopaque) callconv(.c) c_int {
     return 0;
 }
 
-// Xwayland writes its display number once it accepts connections.
+// Xwayland writes its display number once it accepts connections, and the end
+// of that line on its own, so either may arrive alone. This takes what is there
+// and never waits: more, or an interruption, is another event. `deadline` ends
+// the startup when nothing completes the line.
 fn start(fd: c_int, _: u32, data: ?*anyopaque) callconv(.c) c_int {
     const self = managerOf(data);
-    var number: [32]u8 = undefined;
-    const count = std.c.read(fd, &number, number.len - 1);
+    const complete = while (self.number_len < self.number.len) {
+        const count = std.c.read(fd, self.number[self.number_len..].ptr, self.number.len - self.number_len);
+        if (count < 0) switch (std.c.errno(count)) {
+            .INTR, .AGAIN => return 0,
+            else => break false,
+        };
+        if (count == 0) break false;
+        self.number_len += @intCast(count);
+        // Without a display to publish, any word of it will do.
+        if (!self.server.awaiting_x11 or std.mem.findScalar(u8, self.number[0..self.number_len], '\n') != null) break true;
+    } else false;
     Manager.removeSource(&self.source);
     _ = std.c.close(self.ready);
     self.ready = -1;
-    const text = displayNumber(self.server, &number, count) orelse {
+    const text = if (complete) displayNumber(self.server, self.number[0..self.number_len]) else null;
+    self.connect(text orelse {
         self.disconnect();
         return 0;
-    };
-    self.connect(text) catch self.disconnect();
+    }) catch self.disconnect();
     return 0;
 }
 
 // Only a published display needs a number, and it reaches a file and the
 // environment of every application.
-fn displayNumber(server: *const Server, buffer: *[32]u8, count: isize) ?[:0]const u8 {
-    if (count <= 0 or server.xwayland == null) return null;
+fn displayNumber(server: *const Server, line: []u8) ?[:0]const u8 {
+    if (server.xwayland == null) return null;
     if (!server.awaiting_x11) return "";
-    const length: usize = @intCast(count - 1);
-    if (length == 0 or buffer[length] != '\n') return null;
-    for (buffer[0..length]) |digit| if (!std.ascii.isDigit(digit)) return null;
-    buffer[length] = 0;
-    return buffer[0..length :0];
+    const length = line.len - 1;
+    if (length == 0 or line[length] != '\n') return null;
+    for (line[0..length]) |digit| if (!std.ascii.isDigit(digit)) return null;
+    line[length] = 0;
+    return line[0..length :0];
 }
 
 pub export fn xwm_atom(connection: Connection, name: [*:0]const u8) Atom {
@@ -293,6 +307,9 @@ export fn xwm_init(server: *Server) bool {
     self.gone.notify = disconnected;
     c.wl_client_add_destroy_listener(server.xwayland, &self.gone);
     server.xwayland_shell = c.wl_global_create(server.display, &c.xwayland_shell_v1_interface, 1, server, bindShell);
+    // Ours alone, also when it was handed to us. The other end stays as it is.
+    const flags = std.c.fcntl(self.ready, c.F_GETFL);
+    if (flags < 0 or std.c.fcntl(self.ready, c.F_SETFL, flags | c.O_NONBLOCK) < 0) return false;
     self.source = c.wl_event_loop_add_fd(self.loop(), self.ready, c.WL_EVENT_READABLE, start, self);
     return server.xwayland_shell != null and self.source != null;
 }
