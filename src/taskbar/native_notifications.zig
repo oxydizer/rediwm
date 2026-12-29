@@ -2,6 +2,7 @@
 //! or notification store: only scene bounds, input routing and timed repaint.
 const std = @import("std");
 const ui = @import("ui");
+const native = @import("c_native");
 const view = @import("../notifications/center_view.zig");
 const countdown = @import("../notifications/countdown.zig");
 const Manager = @import("../notifications/native_manager.zig").Manager;
@@ -38,9 +39,15 @@ preview_artwork_size: ?struct { id: u32, pixels: i32 } = null,
 focus: ?Hit = null,
 revision: u64 = 0,
 enabled: bool = false,
+// Separate identities for a center opening and its exact viewport geometry.
+kinetic_opening: u64 = 0,
+kinetic_geometry: u64 = 0,
+kinetic_painted_opening: u64 = 0,
+kinetic_painted_geometry: u64 = 0,
 
 pub fn show(self: *Popup) void {
     if (self.manager == null or !self.enabled or self.manager.?.locked) return;
+    self.kinetic_opening +%= 1;
     self.open = true;
     self.scroll = 0;
     self.focus = null;
@@ -53,6 +60,7 @@ pub fn show(self: *Popup) void {
 
 pub fn dismiss(self: *Popup) void {
     if (!self.open) return;
+    self.kinetic_opening +%= 1;
     self.open = false;
     self.countdown_running = false;
     self.pressed = null;
@@ -100,7 +108,25 @@ pub fn tick(self: *Popup, delay: *c_int) bool {
     return changed;
 }
 
+const KineticGeometry = struct {
+    box: Box,
+    factor: f32,
+    height: f32,
+    footer_height: f32,
+    list_top: f32,
+    content_height: f32,
+};
+
+fn kineticGeometry(self: *const Popup) KineticGeometry {
+    return .{ .box = self.box, .factor = self.factor, .height = self.height,
+        .footer_height = self.footer_height, .list_top = self.list_top, .content_height = self.content_height };
+}
+
 pub fn layout(self: *Popup, work: Box, anchor: Box) void {
+    const prior_geometry = self.kineticGeometry();
+    defer if (!std.meta.eql(prior_geometry, self.kineticGeometry())) {
+        self.kinetic_geometry +%= 1;
+    };
     const previous_box = self.box;
     self.box = .{};
     defer if (!std.meta.eql(previous_box, self.box)) {
@@ -268,6 +294,29 @@ pub fn click(self: *Popup, pressed: bool) bool {
     return true;
 }
 
+/// Kinetic ownership is confined to the actual visible center list. Preview
+/// toasts, headers, footer controls, new history and animated decks are excluded.
+pub fn kineticTarget(self: *Popup, reason: *u64) ?native.struct_desktop_kinetic_target {
+    reason.* = 20;
+    const m = self.manager orelse return null;
+    if (!self.open or !self.enabled or !self.visible() or m.locked or self.pressed != null) return null;
+    reason.* = 21;
+    if (self.kinetic_painted_opening != self.kinetic_opening or
+        self.kinetic_painted_geometry != self.kinetic_geometry or
+        self.paint_revision != m.history_revision or self.center.revision != m.history_revision or
+        self.center.animating()) return null;
+    reason.* = 22;
+    const point = self.pointer orelse return null;
+    if (!contains(self.listClip(), point)) return null;
+    reason.* = 23;
+    if (!std.math.isFinite(self.factor) or self.factor <= 0 or self.maxScroll() <= 0) return null;
+    const offset = @as(f64, self.scroll) * @as(f64, self.factor);
+    if (!std.math.isFinite(offset)) return null;
+    reason.* = 0;
+    return .{ .popup = self.kinetic_opening, .tree = m.history_revision, .geometry = self.kinetic_geometry,
+        .panel = native.REDIWM_KINETIC_PANEL_NOTICES, .offset = offset };
+}
+
 pub fn wheel(self: *Popup, delta: f32) bool {
     if (!self.open) return false;
     const before = self.scroll;
@@ -351,6 +400,8 @@ pub fn paintAtScale(self: *Popup, ptr: [*c]u32, width: i32, height: i32, density
     };
     self.paint_revision = m.history_revision;
     if (self.open) {
+        self.kinetic_painted_opening = self.kinetic_opening;
+        self.kinetic_painted_geometry = self.kinetic_geometry;
         renderer.fillRect(0, 0, panel.width, self.height, .{ .color = colors.popup_bg orelse colors.window_bg, .radius = colors.popup_radius });
         view.paintHeader(self, &renderer);
         renderer.clip = self.listClip();
@@ -435,6 +486,60 @@ fn clickTest(popup: *Popup, role: Focus, id: ?u64) !void {
     try pointAt(popup, role, id);
     try std.testing.expect(popup.click(true));
     try std.testing.expect(popup.click(false));
+}
+
+test "native notification kinetic list uses logical pixels and retires stale viewport identities" {
+    const t = std.testing;
+    var m: Manager = .{ .allocator = t.allocator };
+    defer m.deinit();
+    // Distinct app IDs create separate cards instead of one collapsed deck.
+    for (0..12) |i| {
+        var name: [32]u8 = undefined;
+        const app = try std.fmt.bufPrint(&name, "Kinetic-{d}", .{i});
+        _ = try m.postNotification(app, 0, "", "Test", "Body", &.{}, 1, false, false, -1, app, null);
+    }
+    var popup: Popup = .{ .manager = &m, .enabled = true };
+    const work: Box = .{ .width = 300, .height = 320 };
+    const anchor: Box = .{ .x = 260, .y = 320, .width = 40, .height = 40 };
+    var reason: u64 = 0;
+    try t.expect(popup.kineticTarget(&reason) == null);
+    popup.show();
+    try renderForTest(&popup, work, anchor);
+    popup.pointer = .{ 20, popup.list_top + 10 };
+    const first = popup.kineticTarget(&reason) orelse return error.KineticTargetUnavailable;
+    try t.expect(popup.factor < 1);
+    try t.expectEqual(@as(u32, native.REDIWM_KINETIC_PANEL_NOTICES), first.panel);
+    try t.expect(popup.wheel(24));
+    const moved = popup.kineticTarget(&reason) orelse return error.KineticTargetUnavailable;
+    try t.expectApproxEqAbs(@as(f64, 24), moved.offset - first.offset, 0.01);
+    try t.expectEqual(first.popup, moved.popup);
+    try t.expectEqual(first.tree, moved.tree);
+    try t.expectEqual(first.geometry, moved.geometry);
+    popup.pointer = .{ 20, 1 };
+    try t.expect(popup.kineticTarget(&reason) == null);
+    try t.expectEqual(@as(u64, 22), reason);
+    popup.pointer = .{ 20, popup.list_top + 10 };
+    _ = try m.postNotification("New", 0, "", "New", "Body", &.{}, 1, false, false, -1, "new", null);
+    try t.expect(popup.kineticTarget(&reason) == null);
+    try t.expectEqual(@as(u64, 21), reason);
+    try renderForTest(&popup, work, anchor);
+    popup.pointer = .{ 20, popup.list_top + 10 };
+    const replacement = popup.kineticTarget(&reason) orelse return error.KineticTargetUnavailable;
+    try t.expect(replacement.tree != first.tree);
+    const smaller: Box = .{ .width = 250, .height = 270 };
+    popup.layout(smaller, anchor);
+    try t.expect(popup.kineticTarget(&reason) == null);
+    try renderForTest(&popup, smaller, anchor);
+    popup.pointer = .{ 20, popup.list_top + 10 };
+    const resized = popup.kineticTarget(&reason) orelse return error.KineticTargetUnavailable;
+    try t.expect(resized.geometry != replacement.geometry);
+    popup.dismiss();
+    try t.expect(popup.kineticTarget(&reason) == null);
+    popup.show();
+    try renderForTest(&popup, work, anchor);
+    popup.pointer = .{ 20, popup.list_top + 10 };
+    const reopened = popup.kineticTarget(&reason) orelse return error.KineticTargetUnavailable;
+    try t.expect(reopened.popup != first.popup);
 }
 
 test "native notification center paints shared deck and routes actual actions" {

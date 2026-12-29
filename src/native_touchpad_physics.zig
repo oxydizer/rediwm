@@ -41,6 +41,8 @@ pub const Scope = struct {
     layout: u64,
     popup: u64,
     tree: u64,
+    geometry: u64,
+    panel: u32,
     x: i32,
     y: i32,
 
@@ -109,11 +111,11 @@ test "a raw finger sequence ends only after both axes stop and cannot be partial
     try t.expect(!Frame.from(0, .{ std.math.nan(f64), null }).admitted(.{ true, false }));
 }
 
-test "scope rejects a new device, epoch, layout, popup, tree or pointer location" {
+test "scope rejects a new device, epoch, layout, panel, popup, tree, geometry or pointer location" {
     const t = std.testing;
-    const scope: Scope = .{ .device = 1, .epoch = 2, .layout = 3, .popup = 4, .tree = 5, .x = 6, .y = 7 };
+    const scope: Scope = .{ .device = 1, .epoch = 2, .layout = 3, .popup = 4, .tree = 5, .geometry = 6, .panel = 1, .x = 7, .y = 8 };
     try t.expect(scope.matches(scope));
-    inline for (.{ "device", "epoch", "layout", "popup", "tree", "x", "y" }) |name| {
+    inline for (.{ "device", "epoch", "layout", "popup", "tree", "geometry", "panel", "x", "y" }) |name| {
         var changed = scope;
         @field(changed, name) += 1;
         try t.expect(!scope.matches(changed));

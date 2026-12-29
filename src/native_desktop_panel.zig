@@ -182,10 +182,15 @@ pub fn panelMotion(context: ?*anyopaque, x: f64, y: f64, inside: bool, changed: 
 pub fn panelKineticTarget(context: ?*anyopaque, out: [*c]native.struct_desktop_kinetic_target) callconv(.c) bool {
     const self = from(context);
     if (out == null) return false;
-    out.* = .{ .popup = 0, .tree = 1, .offset = 0 };
-    if (self.bar.activeMenu() != .start or !self.bar.menuVisible()) return false;
-    var reason: u64 = 0;
-    out.* = self.bar.start.kineticTarget(&reason) orelse {
+    out.* = .{ .popup = 0, .tree = 1, .geometry = 0, .panel = 0, .offset = 0 };
+    if (!self.bar.menuVisible()) return false;
+    var reason: u64 = 1;
+    const target = switch (self.bar.activeMenu()) {
+        .start => self.bar.start.kineticTarget(&reason),
+        .notices => self.bar.notices.kineticTarget(&reason),
+        else => null,
+    };
+    out.* = target orelse {
         // On false, tree carries only the diagnostic refusal code.
         out.*.tree = reason;
         return false;
@@ -197,8 +202,15 @@ pub fn panelKineticScroll(context: ?*anyopaque, target: [*c]const native.struct_
     const self = from(context);
     var live: native.struct_desktop_kinetic_target = undefined;
     if (target == null or !std.math.isFinite(delta) or @abs(delta) > 4096 or
-        !panelKineticTarget(context, &live) or live.popup != target.*.popup or live.tree != target.*.tree or live.offset != target.*.offset) return false;
-    if (!self.bar.start.scroll(@floatCast(delta))) return false;
+        !panelKineticTarget(context, &live) or live.panel != target.*.panel or
+        live.popup != target.*.popup or live.tree != target.*.tree or live.geometry != target.*.geometry or
+        live.offset != target.*.offset) return false;
+    const changed = switch (live.panel) {
+        native.REDIWM_KINETIC_PANEL_START => self.bar.start.scroll(@floatCast(delta)),
+        native.REDIWM_KINETIC_PANEL_NOTICES => self.bar.notices.wheel(@floatCast(delta)),
+        else => false,
+    };
+    if (!changed) return false;
     self.bar.dirty = true;
     return true;
 }

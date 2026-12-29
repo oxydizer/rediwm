@@ -694,15 +694,15 @@ const Input = struct {
             self.kineticRefuse("host_scroll_unavailable", 0);
             return null;
         }
-        var target: c.struct_desktop_kinetic_target = .{ .popup = 0, .tree = 0, .offset = 0 };
+        var target: c.struct_desktop_kinetic_target = .{};
         if (!get(host.context, &target)) {
             // Diagnostic code on refusal only; never used as a target identity.
-            self.kineticRefuse("start_target_unavailable", target.tree);
+            self.kineticRefuse("shell_target_unavailable", target.tree);
             return null;
         }
         return .{
             .scope = .{ .device = @intFromPtr(device), .epoch = server.capture_epoch, .layout = server.capture_layout_revision,
-                .popup = target.popup, .tree = target.tree, .x = seat.x, .y = seat.y },
+                .popup = target.popup, .tree = target.tree, .geometry = target.geometry, .panel = target.panel, .x = seat.x, .y = seat.y },
             .target = target,
         };
     }
@@ -732,7 +732,7 @@ const Input = struct {
         self.coast_ticks = 0;
         self.coast_pixels = 0;
         if (c.wl_event_source_timer_update(timer, 16) < 0) return self.cancelKinetic();
-        log_kinetic.info("coast_begin observed_frames={d}", .{self.kinetic_observed});
+        log_kinetic.info("coast_begin observed_frames={d} panel={d}", .{ self.kinetic_observed, if (self.kinetic_lease) |lease| lease.panel else 0 });
     }
 
     fn kineticScroll(self: *Input, event: ?*c.struct_libinput_event_pointer, axes: [2]bool, sample: ?KineticSample) void {
@@ -770,7 +770,7 @@ const Input = struct {
         const api = if (self.kinetic) |*value| value else return self.cancelKinetic();
         const dy = live.target.offset - old.target.offset;
         if (dy != 0 and std.math.isFinite(dy)) {
-            // Start consumes only the vertical axis. Observe the logical
+            // The owned panel consumes only the vertical axis. Observe the logical
             // pixels it actually moved, once after the entire finger frame.
             api.observe(api.state, sc.time_ns, 0, dy);
             self.kinetic_observed +|= 1;
@@ -874,7 +874,7 @@ fn kineticTick(context: ?*anyopaque) callconv(.c) c_int {
     if (dy != 0) {
         const server: *Server = input.seat.server;
         const host: *const c.struct_desktop_host = server.desktop_input;
-        // Directly mutate only the same retained Start viewport. Never
+        // Directly mutate only the same retained shell viewport. Never
         // manufacture a seat axis, frame, input activity, or client event.
         if (!host.panel_kinetic_scroll.?(host.context, &live.target, dy)) {
             input.cancelKinetic();
@@ -1477,7 +1477,7 @@ export fn direct_input_start(server: *Server, session: ?*c.struct_libseat) ?*c.s
             };
             if (input.kinetic != null) {
                 server.cancel_kinetic_scroll = cancelKineticCallback;
-                log_kinetic.info("enabled: physical finger scroll, Start results only", .{});
+                log_kinetic.info("enabled: physical finger scroll, Start results and notification center list", .{});
             }
         }
         return @ptrCast(input);

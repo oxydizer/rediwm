@@ -917,7 +917,7 @@ pub fn kineticTarget(self: *Start, reason: *u64) ?native.struct_desktop_kinetic_
     reason.* = 16;
     if (!Scroll.canScroll(viewport, -1) and !Scroll.canScroll(viewport, 1)) return null;
     reason.* = 0;
-    return .{ .popup = self.ime_epoch, .tree = self.tree_generation, .offset = viewport.kind.scroll_container.scroll_offset };
+    return .{ .popup = self.ime_epoch, .tree = self.tree_generation, .geometry = 0, .panel = native.REDIWM_KINETIC_PANEL_START, .offset = viewport.kind.scroll_container.scroll_offset };
 }
 
 pub fn scroll(self: *Start, delta: f32) bool {

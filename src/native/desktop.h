@@ -141,9 +141,15 @@ enum startup_step { STARTUP_SEAT_OPEN, STARTUP_SEAT_ACTIVE, STARTUP_FIRST_FRAME,
 /* Only internal shell consumers use this metadata; no pixels or client IPC. */
 struct desktop_preview_card { uint64_t id; int32_t x, y, width, height; };
 
-/* The one retained Start results viewport, not a generic client scroll target. */
+/* Explicit retained shell viewports only, never a generic client target. */
+enum desktop_kinetic_panel {
+  REDIWM_KINETIC_PANEL_START = 1,
+  REDIWM_KINETIC_PANEL_NOTICES = 2,
+};
 struct desktop_kinetic_target {
-  uint64_t popup, tree;
+  uint64_t popup, tree, geometry;
+  uint32_t panel;
+  /* Logical pixels, even when a popup uses scaled design coordinates. */
   double offset;
 };
 
