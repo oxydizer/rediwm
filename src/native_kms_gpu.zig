@@ -427,8 +427,8 @@ const Gpu = struct {
         // snapshot, never an unrelated shell image's destroy-data. This reads
         // retained metadata only; no DMA import, KMS query, or eligibility change.
         const layout = if (valid and candidate_draw and view.surface != null and view == &view.surface.*.visual) c.dma_scanout(view.buffer.*.image) else null;
-        const drm_format: u32 = if (layout) |dma| dma.format else 0;
-        const modifier: u64 = if (layout) |dma| dma.modifier else 0;
+        const drm_format: u32 = if (layout) |dma| dma.*.format else 0;
+        const modifier: u64 = if (layout) |dma| dma.*.modifier else 0;
         std.debug.print("clint-scanout-draw head={d} report={d} count={d} index={d} candidate={d} root={d} kind={d} fullscreen={d} target={d},{d},{d},{d} logical={d}x{d} source={d},{d},{d},{d} crop={d},{d},{d},{d} buffer={d}x{d} pixel_format={x} coverage={s} mask={} clip={} opaque_undimmed={} transform={d} conversion={} opaque_region={s} dma_format={x} dma_modifier={x}\n", .{
             self.head,         self.admission_draw_history.emitted, count,             ordinal,                                                  @intFromBool(candidate_draw),                          root,              view.item.kind, @intFromBool(is_fullscreen),
             draw.target.x,     draw.target.y,                       draw.target.width, draw.target.height,                                       view.item.width,                                       view.item.height,  draw.source.x,  draw.source.y,
