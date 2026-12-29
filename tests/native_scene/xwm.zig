@@ -149,6 +149,10 @@ export fn xcb_set_selection_owner(_: Connection, owner: u32, selection: u32, tim
     log(.window, .{ owner, selection, time });
     return cookie_only;
 }
+export fn xcb_kill_client(_: Connection, window: u32) c.xcb_void_cookie_t {
+    log(.close, .{window});
+    return .{};
+}
 export fn xcb_map_window(_: Connection, window: u32) c.xcb_void_cookie_t {
     log(.map, .{window});
     return cookie_only;
@@ -641,6 +645,47 @@ test "the window manager drives X11 and the scene like the recording" {
     }
     try calls.expectComplete();
     try std.testing.expectEqual(recorded, trace.hash);
+}
+
+test "the display number and the end of its line may arrive apart" {
+    trace.reset();
+    prng = .init(7);
+    trouble = 1_000_000_000;
+    missing_atom = 99;
+    broken = false;
+    pending_count = 0;
+    const before = allocations;
+    var state: World = .{};
+    world = &state;
+    const server = &state.server;
+    server.desktop_input = &state.host;
+    server.scene = &state.scene;
+    server.head_count = 1;
+    server.heads[0].mode.scale = 120;
+    c.wl_list_init(&server.surfaces);
+    c.wl_list_init(&state.scene.tree.children);
+    state.host.x11_settings = World.settings;
+    state.host.x11_display = World.display;
+    state.host.start_x11 = World.startX;
+    var pipes: [2]c_int = undefined;
+    try expect(std.c.pipe(&pipes) == 0);
+    ready_pipe = pipes[0];
+    handed_over = false;
+    try expect(c.xwm_init(server));
+    defer {
+        if (server.xwayland) |client| wl_client_destroy(client);
+        c.xwm_finish(server);
+        if (client_socket >= 0) _ = std.c.close(client_socket);
+        trace.dropGlobals();
+        std.debug.assert(allocations == before);
+    }
+    try expect(std.c.write(pipes[1], "42", 2) == 2);
+    World.fire(false);
+    try expect(server.xwayland != null and server.awaiting_x11);
+    try expect(std.c.write(pipes[1], "\n", 1) == 1);
+    _ = std.c.close(pipes[1]);
+    World.fire(false);
+    try expect(server.xwayland != null and !server.awaiting_x11);
 }
 
 fn modeEvent(action: u32, first: u32, second: u32) void {

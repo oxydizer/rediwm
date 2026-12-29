@@ -37,6 +37,8 @@ pub const Manager = struct {
     source: Source = null,
     deadline: Source = null,
     ready: c_int = -1,
+    number: [32]u8 = undefined,
+    number_len: usize = 0,
     // Until the X connection takes it over.
     socket: c_int = -1,
 
@@ -182,15 +184,22 @@ fn startupTimeout(data: ?*anyopaque) callconv(.c) c_int {
     return 0;
 }
 
-// Xwayland writes its display number once it accepts connections.
+// Xwayland writes its display number once it accepts connections, and the end
+// of that line on its own. Either may be read alone. `deadline` ends the wait.
 fn start(fd: c_int, _: u32, data: ?*anyopaque) callconv(.c) c_int {
     const self = managerOf(data);
-    var number: [32]u8 = undefined;
-    const count = std.c.read(fd, &number, number.len - 1);
+    const received = while (true) {
+        const count = std.c.read(fd, self.number[self.number_len..].ptr, self.number.len - self.number_len);
+        if (count <= 0) break false;
+        self.number_len += @intCast(count);
+        if (!self.server.awaiting_x11 or self.number_len == self.number.len or self.number[self.number_len - 1] == '\n') break true;
+        var more: c.struct_pollfd = .{ .fd = fd, .events = c.POLLIN };
+        if (c.poll(&more, 1, 0) == 0) return 0;
+    };
     Manager.removeSource(&self.source);
     _ = std.c.close(self.ready);
     self.ready = -1;
-    const text = displayNumber(self.server, &number, count) orelse {
+    const text = displayNumber(self.server, self.number[0..self.number_len], received) orelse {
         self.disconnect();
         return 0;
     };
@@ -200,14 +209,14 @@ fn start(fd: c_int, _: u32, data: ?*anyopaque) callconv(.c) c_int {
 
 // Only a published display needs a number, and it reaches a file and the
 // environment of every application.
-fn displayNumber(server: *const Server, buffer: *[32]u8, count: isize) ?[:0]const u8 {
-    if (count <= 0 or server.xwayland == null) return null;
+fn displayNumber(server: *const Server, line: []u8, received: bool) ?[:0]const u8 {
+    if (!received or server.xwayland == null) return null;
     if (!server.awaiting_x11) return "";
-    const length: usize = @intCast(count - 1);
-    if (length == 0 or buffer[length] != '\n') return null;
-    for (buffer[0..length]) |digit| if (!std.ascii.isDigit(digit)) return null;
-    buffer[length] = 0;
-    return buffer[0..length :0];
+    const length = line.len - 1;
+    if (length == 0 or line[length] != '\n') return null;
+    for (line[0..length]) |digit| if (!std.ascii.isDigit(digit)) return null;
+    line[length] = 0;
+    return line[0..length :0];
 }
 
 pub export fn xwm_atom(connection: Connection, name: [*:0]const u8) Atom {
