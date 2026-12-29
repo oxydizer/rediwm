@@ -5,6 +5,8 @@
 #include "color-management-server.h"
 #include "single-pixel-buffer-server.h"
 #include "alpha-modifier-server.h"
+#include "tearing-control-server.h"
+#include "content-type-server.h"
 #include "../surface_transform.h"
 #include "viewporter-server.h"
 #include <time.h>

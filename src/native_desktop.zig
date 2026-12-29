@@ -596,6 +596,11 @@ pub const Host = struct {
         };
     }
 
+    fn allowTearing(context: ?*anyopaque) callconv(.c) bool {
+        const self = from(context);
+        return if (self.preferences) |*prefs| prefs.compositor.allow_tearing else false;
+    }
+
     fn snapToEdges(context: ?*anyopaque) callconv(.c) bool {
         const self = from(context);
         return if (self.preferences) |*prefs| prefs.compositor.snap_to_edges else true;
@@ -907,6 +912,7 @@ pub fn main(init: std.process.Init) u8 {
         .window_gap = Host.windowGap,
         .strip_preferences = Host.stripPreferences,
         .snap_to_edges = Host.snapToEdges,
+        .allow_tearing = Host.allowTearing,
         .float_app = Host.floatApp,
         .float_choice = Host.floatChoice,
         .save_float_choice = Host.saveFloatChoice,

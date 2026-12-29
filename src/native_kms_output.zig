@@ -11,6 +11,8 @@ const Fence = @import("native_kms_fence.zig");
 const Frame = @import("native_kms_frame.zig");
 const Gamma = @import("native_kms_gamma.zig");
 const Vrr = @import("native_kms_vrr.zig");
+const native_game = @import("native_game.zig");
+const Backoff = @import("output/tearing_policy.zig").Backoff;
 const dmabuf_sync = @import("platform").dmabuf_sync;
 const nowNs = @import("platform").clock.monotonicNs;
 const Server = c.struct_server;
@@ -236,6 +238,16 @@ pub const Controller = struct {
     move_latency: @import("native_kms_move_latency.zig").Trace = .{},
     move_queue_ns: u64 = 0,
     probe_fences: [2]?c_int = @splat(null),
+    // Drivers may refuse to tear with some buffers, or always.
+    tearing: Backoff = .{},
+    // The queued frame does not wait for the refresh. Whether the picture
+    // tears then, nobody tells.
+    immediate: bool = false,
+    // The game in the last frame, and how many pictures it had made.
+    game: u64 = 0,
+    game_pictures: u64 = 0,
+    hurried: u64 = 0,
+    hurry_refused: u64 = 0,
 
     pub fn samplePresented(self: *Controller, x: i32, y: i32, width: u32, height: u32, result: []u32, epoch: u64, layout: u64) bool {
         const front = self.sample_front orelse return false;
@@ -294,6 +306,10 @@ pub const Controller = struct {
         self.timing.stop();
         self.timing.report(self.index, self.path.connector, nowNs());
         self.timing.started_ns = 0;
+        if (self.hurried != 0 or self.hurry_refused != 0)
+            std.debug.print("clint-async-flips head={d} variable={d} accepted={d} refused={d}\n", .{ self.index, @intFromBool(self.timed_variable), self.hurried, self.hurry_refused });
+        self.hurried = 0;
+        self.hurry_refused = 0;
     }
 
     // Keep the desktop and its capture upright. The rotated source aliases
@@ -497,7 +513,52 @@ pub const Controller = struct {
         return self.tried;
     }
 
+    // As in the classic session (`output/tearing.zig`): the setting, the game
+    // and the driver all have to agree. Only the picture may change with such
+    // a frame, so colors, a rate or the overlay go first, with a refresh. A
+    // capture wants whole pictures.
+    fn mayHurry(self: *Controller) bool {
+        if (!self.kms.async_flips or self.tearing.gaveUp() or self.hdr != null or self.gamma.pending() or self.vrr.next != null) return false;
+        if (has_gpu and self.kms.overlay_live and self.live.active) return false;
+        const server = self.kms.server;
+        const window = native_game.shown(server, self.head()) orelse return false;
+        // Not while a dialog of the game has the keyboard.
+        if (!window.hints.tearing or server.seat.*.focus != window) return false;
+        // Nor for our own animations: they would run as fast as they can.
+        if (window.map_id != self.game or window.pictures == self.game_pictures) return false;
+        const allowed = self.kms.host.allow_tearing orelse return false;
+        if (!allowed(self.kms.host.context)) return false;
+        if (server.capture_suspended or c.desktop_capturing(server) or c.capture_requested(server, self.index)) return false;
+        return self.tearing.paused_until_ns == 0 or !self.tearing.paused(nowNs());
+    }
+
+    // The legacy flip, which the card's capability is about. A refusal costs
+    // this frame nothing but the call: it waits as usual.
+    fn hurry(self: *Controller, fb: u32, busy: *bool) bool {
+        if (!self.mayHurry()) return false;
+        const result = c.drmModePageFlip(self.kms.fd, self.path.crtc, fb, c.DRM_MODE_PAGE_FLIP_EVENT | c.DRM_MODE_PAGE_FLIP_ASYNC, self);
+        if (result == 0) {
+            self.tearing.succeeded();
+            self.hurried +|= 1;
+            return true;
+        }
+        busy.* = result == Frame.busy;
+        // A card that another session has taken says nothing about the driver.
+        if (self.kms.lost()) return false;
+        self.hurry_refused +|= 1;
+        const known = self.tearing.ever_paused;
+        if (self.tearing.failed(nowNs()) != null and !known)
+            std.debug.print("native KMS: {s} refuses frames that do not wait for the refresh, error {d}; {s}\n", .{ std.mem.sliceTo(&self.path.mode.name, 0), -result, if (self.tearing.gaveUp()) "not tried again" else "trying again later" });
+        return false;
+    }
+
     fn pageFlip(self: *Controller, fb: u32) bool {
+        var busy = false;
+        self.immediate = self.hurry(fb, &busy);
+        const game = native_game.shown(self.kms.server, self.head());
+        self.game = if (game) |window| window.map_id else 0;
+        self.game_pictures = if (game) |window| window.pictures else 0;
+        if (self.immediate) return true;
         // Extra ioctl is opt-in and read-only. Never change the actual flip
         // request or wait for a vblank when measuring the next sequence.
         const sample: ?Timing.SequenceSample = if (self.timing.target_enabled) probe: {
@@ -513,7 +574,7 @@ pub const Controller = struct {
         const ok = Frame.flip(self.kms.fd, &self.path, self.route, fb, &self.gamma, &self.vrr, &self.was_busy, self) or ordinary: {
             const result = c.drmModePageFlip(self.kms.fd, self.path.crtc, fb, c.DRM_MODE_PAGE_FLIP_EVENT, self);
             if (result == 0) break :ordinary true;
-            if (result != Frame.busy or !self.was_busy or !self.hold(fb)) break :ordinary false;
+            if (result != Frame.busy or !(self.was_busy or busy) or !self.hold(fb)) break :ordinary false;
             // Not in the controller yet, so there is no refresh to expect.
             if (self.kms.timing_enabled) self.timing.accepted(queued_at);
             if (self.kms.move_probe_enabled) self.move_queue_ns = queued_at;
@@ -895,7 +956,7 @@ pub const Controller = struct {
                 c.output_damage(c.pixman_image_get_data(self.previous), server.output, box, self.pending_damage);
             self.pending_damage = .{};
             if (self.hdr == null) {
-                self.vrr.decide(@import("native_game.zig").shownOn(server, self.head()), nowNs());
+                self.vrr.decide(native_game.shown(server, self.head()) != null, nowNs());
                 if (self.vrr.wake_ns) |at| self.kms.wakeAt(at);
             }
             if (damage.width == 0 and !(has_gpu and self.kms.overlay_live and self.live.active) and !self.gamma.pending() and self.vrr.next == null and !self.hasObligations() and self.keepsFrame(&cursor)) {
@@ -1091,14 +1152,17 @@ pub const Controller = struct {
         }
         const kernel_ns = @as(u64, seconds) * std.time.ns_per_s + ns;
         // The frame that switched the rate belongs to neither: it is reported
-        // as abandoned, just before the marker of the new rate.
+        // as abandoned, just before the marker of the new rate. A frame that did
+        // not wait for a refresh has no deadline to be measured against.
         const switched = self.timed_variable != self.vrr.on;
-        if (self.kms.timing_enabled and !switched) self.timing.presented(self.sequence, kernel_ns, callback_ns);
-        if (self.kms.move_probe_enabled and !switched) self.move_latency.presented(kernel_ns, callback_ns);
+        const immediate = self.immediate;
+        self.immediate = false;
+        if (self.kms.timing_enabled and !switched) if (immediate) self.timing.immediate() else self.timing.presented(self.sequence, kernel_ns, callback_ns);
+        if (self.kms.move_probe_enabled and !switched and !immediate) self.move_latency.presented(kernel_ns, callback_ns);
         const rate = self.path.mode.refresh_mhz;
         // Without a fixed rate there is no interval to announce.
         const interval: u32 = if (rate > 0 and !self.vrr.on) @truncate(1_000_000_000_000 / @as(u64, @intCast(rate))) else 0;
-        const kind: c_int = c.WP_PRESENTATION_FEEDBACK_KIND_VSYNC | if (self.bypass) c.WP_PRESENTATION_FEEDBACK_KIND_ZERO_COPY else 0;
+        const kind: c_int = (if (immediate) 0 else c.WP_PRESENTATION_FEEDBACK_KIND_VSYNC) | if (self.bypass) c.WP_PRESENTATION_FEEDBACK_KIND_ZERO_COPY else 0;
         c.presented(server, &self.feedback, 0, seconds, ns, interval, @intCast(self.sequence >> 32), sequence, @intCast(kind));
         c.capture_presented(server, self.capture_ticket, 0, seconds, ns);
         if (self.gamma_due) {
@@ -1123,9 +1187,10 @@ pub const Controller = struct {
     // Samples at a variable rate say nothing about missed refreshes at a fixed
     // one, so each has counters of its own. No frame is on its way here.
     fn segmentTiming(self: *Controller) void {
+        // Reported with the rate it was measured at.
+        self.reportTiming();
         self.timed_variable = self.vrr.on;
         if (!self.kms.timing_enabled) return;
-        self.reportTiming();
         std.debug.print("clint-refresh-rate head={d} variable={d}\n", .{ self.index, @intFromBool(self.vrr.on) });
         self.startTiming();
         self.kms.timingRestarted();

@@ -228,6 +228,11 @@ struct pacing {
   bool timed, set, wait;
 };
 
+struct surface_hints {
+  bool tearing;
+  uint32_t content; /* enum wp_content_type_v1_type */
+};
+
 struct update {
   struct pacing pacing;
   struct wl_list frames, placements, feedback, queue;
@@ -248,6 +253,7 @@ struct update {
   int client_width, client_height;
   int32_t buffer_scale;
   uint32_t opacity;
+  struct surface_hints hints;
   bool limited, dirty;
 };
 
@@ -428,6 +434,9 @@ struct surface {
   int32_t pending_scale, pending_transform, committed_buffer_scale;
   struct wl_resource *viewport, *alpha_modifier;
   uint32_t opacity, pending_opacity;
+  struct wl_resource *tearing_control, *content_type;
+  struct surface_hints hints, pending_hints;
+  uint64_t pictures; /* new ones so far, on it and its subsurfaces */
   struct surface_layout view;
   bool geometry_dirty;
   struct constraint *constraint;
@@ -496,6 +505,7 @@ struct wl_resource *create_resource(struct wl_client *client, uint32_t id,
                                     const void *requests, void *data, wl_resource_destroy_func_t gone);
 void destroy_request(struct wl_client *client, struct wl_resource *resource);
 bool init_pixels(struct server *server);
+bool init_hints(struct server *server);
 pixman_image_t *snapshot(struct wl_client *client, struct wl_resource *resource);
 void apply_opacity(struct surface *surface, uint32_t opacity);
 

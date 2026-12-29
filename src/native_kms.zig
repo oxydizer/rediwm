@@ -118,6 +118,8 @@ pub const Kms = struct {
     // While the first frame is shown: a refused mode is not a lost session.
     arming: bool = false,
     refusals: Refusals.List = .{},
+    // The card can show a new buffer without waiting for the next refresh.
+    async_flips: bool = false,
 
     pub fn active(self: *Kms) []Controller {
         return self.outputs[0..self.count];
@@ -358,6 +360,8 @@ pub const Kms = struct {
         var monotonic: u64 = 0;
         if (c.drmGetCap(self.fd, c.DRM_CAP_TIMESTAMP_MONOTONIC, &monotonic) != 0 or monotonic == 0 or
             (!server.presentation_available and !c.init_presentation(server, c.CLOCK_MONOTONIC))) return false;
+        var async_flips: u64 = 0;
+        self.async_flips = c.drmGetCap(self.fd, c.DRM_CAP_ASYNC_PAGE_FLIP, &async_flips) == 0 and async_flips != 0;
         self.count = @intCast(found);
         var modes: [c.MAX_HEADS]c.struct_output_mode = undefined;
         for (self.active(), modes[0..self.count], paths[0..self.count], 0..) |*output, *mode, path, i| {

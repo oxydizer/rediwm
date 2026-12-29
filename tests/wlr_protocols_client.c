@@ -54,6 +54,8 @@ static bool bind_xdg_dialog(struct wl_registry *, uint32_t, const char *);
 static int foreign_version;
 static bool dialog_mode;
 static bool extras_mode;
+static bool game_mode;
+static bool bind_game(struct wl_registry *, uint32_t, const char *);
 static const char *hdr_output_name;
 static struct wp_viewporter *hdr_viewporter;
 static struct wp_fractional_scale_manager_v1 *hdr_fractional_manager;
@@ -471,11 +473,12 @@ static const struct wp_color_representation_manager_v1_listener representation_l
   .supported_alpha_mode = alpha_mode, .supported_coefficients_and_ranges = coeff_range, .done = representation_finished,
 };
 static bool bind_extra(struct wl_registry *r, uint32_t name, const char *iface) {
-  if (!extras_mode && !foreign_version && !dialog_mode) return false;
+  if (!extras_mode && !foreign_version && !dialog_mode && !game_mode) return false;
 #define BIND(member, type) if (strcmp(iface, #type) == 0) { member = wl_registry_bind(r, name, &type##_interface, 1);
   BIND(xdg, xdg_wm_base) xdg_wm_base_add_listener(xdg, &xdg_listener, NULL); }
   else if (foreign_version) return bind_xdg_foreign(r, name, iface);
   else if (dialog_mode) return bind_xdg_dialog(r, name, iface);
+  else if (game_mode) return bind_game(r, name, iface);
   else BIND(bell, xdg_system_bell_v1) }
   else BIND(tags, xdg_toplevel_tag_manager_v1) }
   else BIND(content_manager, wp_content_type_manager_v1) }
@@ -533,6 +536,7 @@ static void describe(struct wp_color_management_surface_v1 *color, uint32_t tf, 
 #include "hdr_pattern.c"
 #include "xdg_foreign_client.c"
 #include "xdg_dialog_client.c"
+#include "game_client.c"
 static int run_extras(void) {
   assert(xdg && tags && content_manager && tearing_manager && color_manager && representation_manager && workspace_manager);
   assert(wl_display_roundtrip(display) >= 0);
@@ -600,6 +604,7 @@ int main(int argc, char **argv) {
     foreign_version = atoi(argv[2]);
   }
   dialog_mode = !strcmp(argv[1], "xdg-dialog");
+  game_mode = !strcmp(argv[1], "game");
   dump_versions = dump_registry_mode && argc > 2 && strcmp(argv[2], "--versions") == 0;
   workspace_test_mode = strcmp(argv[1], "workspaces") == 0;
   if (workspace_test_mode && argc > 2) {
@@ -646,6 +651,7 @@ int main(int argc, char **argv) {
     return 0;
   }
   if (hdr_output_name) return run_hdr_pattern();
+  if (game_mode) return run_game();
   if (extras_mode) return run_extras();
   if (strcmp(argv[1], "screencopy") == 0) return run_screencopy();
   if (strcmp(argv[1], "lock") == 0) return run_lock();
