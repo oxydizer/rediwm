@@ -184,6 +184,7 @@ test {
     _ = @import("session/settings_portal.zig");
     _ = @import("night_light/color.zig");
     _ = @import("config").schedule;
+    _ = @import("night_light/plan.zig");
     _ = @import("night_light/solar.zig");
     _ = @import("notifications_tests.zig");
     _ = @import("notifications/center_model.zig");

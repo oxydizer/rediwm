@@ -120,6 +120,11 @@ pub fn powerUnavailable(context: *anyopaque, err: @import("dbus").Connection.Fai
     if (from(context).power_actions) |*actions| actions.unavailable(err);
 }
 
+pub fn systemSleep(context: *anyopaque, starting: bool) void {
+    // The timer does not run during suspend.
+    if (!starting) @import("native_night_light.zig").update(from(context));
+}
+
 pub fn powerSessionResolved(context: *anyopaque) void {
     from(context).brightness.sessionResolved();
     from(context).keyboard_brightness.sessionResolved();

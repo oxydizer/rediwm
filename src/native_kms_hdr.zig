@@ -88,6 +88,10 @@ const Hdr = struct {
             !self.add(request, path.crtc, on_crtc, "ACTIVE", @intFromBool(enabled)) or
             !self.add(request, self.plane, on_plane, "CRTC_ID", route)) return false;
         if (!enabled) return true;
+        // A table of Night Light, or of a session before us, is for SDR.
+        if (property(self.fd, path.crtc, on_crtc, "GAMMA_LUT", null)) |lut| {
+            if (c.drmModeAtomicAddProperty(request, path.crtc, lut.id, 0) < 0) return false;
+        }
         const width: u64 = @intCast(path.mode.width);
         const height: u64 = @intCast(path.mode.height);
         const plane = [_]struct { [*:0]const u8, u64 }{

@@ -1,4 +1,5 @@
 """The real rediwm-settings against Clint, on simulated displays and pointers."""
+import errno
 import fcntl
 import json
 import os
@@ -26,6 +27,15 @@ KEY_ESCAPE, KEY_DOWN, KEY_UP, KEY_ENTER, KEY_BACKSPACE = 1, 108, 103, 28, 14
 KEY_1, KEY_2, KEY_SUPER, KEY_ALT, KEY_TAB = 2, 3, 125, 56, 15
 LIMIT = "charge_control_end_threshold"
 INHERITED_PROXY = "http://inherited.test:1"
+# Files that make the display fixture refuse: an errno, and how many times.
+REFUSE_COLOR, REFUSE_REQUEST, REFUSE_FLIP = "refuse color", "refuse request", "refuse flip"
+REFUSE_VRR, REFUSE_VRR_TEST = "refuse variable refresh", "refuse variable refresh test"
+REFUSE_ATOMIC = "refuse atomic"
+REFUSALS = {"REDIWM_TEST_REFUSE_COLOR": REFUSE_COLOR, "REDIWM_TEST_REFUSE_REQUEST": REFUSE_REQUEST,
+            "REDIWM_TEST_REFUSE_FLIP": REFUSE_FLIP, "REDIWM_TEST_REFUSE_VRR": REFUSE_VRR,
+            "REDIWM_TEST_REFUSE_VRR_TEST": REFUSE_VRR_TEST, "REDIWM_TEST_REFUSE_ATOMIC": REFUSE_ATOMIC}
+KEY_F = 33
+
 TITLEBAR = 32  # app_kit's, above the content that the widget tree describes
 # Continues the harness's [input] section.
 CONFIG = """pointer_speed = 0.25
@@ -535,7 +545,8 @@ def check_pointers(clint, ui):
     assert isinstance(previous_normal, bool), previous_normal
     if previous_normal:
         ui.click("disable_while_typing")
-        wait(lambda: normal_dwt() is False, "normal DWT disabled")
+        # It applies before it is saved; the comparison below needs both.
+        wait(lambda: normal_dwt() is False and clint.saved().get("input_device"), "normal DWT disabled and saved")
     records = clint.saved().get("input_device", [])
     for enabled in (True, False):
         ui.click("strict_disable_while_typing")
@@ -651,7 +662,9 @@ def check_workspaces(clint, ui):
     assert clint.state()["workspaces"]["items"][0]["layout"] == "split"
     assert clint.ask({"workspace_layout": {"workspace": 2, "layout": None}}) is None
     assert clint.state()["workspaces"]["items"][1]["layout"] == "split"
-    assert clint.ask({"workspace_layout": {"workspace": 1, "layout": "scrolling"}}) == "Unsupported"
+    assert clint.ask({"workspace_layout": {"workspace": 1, "layout": "scrolling"}}) is None
+    assert clint.state()["workspaces"]["items"][0]["layout"] == "scrolling"
+    assert clint.ask({"workspace_layout": {"workspace": 1, "layout": None}}) is None
     for workspace in (0, 33, 255):
         assert clint.ask({"workspace_layout": {"workspace": workspace, "layout": "floating"}}), workspace
     # For now, not for good; and an unrelated save does not end it.
@@ -668,7 +681,7 @@ def check_workspaces(clint, ui):
     clint.edit('desktop_mode = "classic"', 'desktop_mode = "tiling"')
     wait(lambda: clint.state()["workspaces"]["active"], "split windows from the file")
     ui.fills(1280)
-    for action in ({"desktop_mode": "scrolling"}, {"desktop_mode": "canvas"}, {"toggle_panorama": {}},
+    for action in ({"desktop_mode": "canvas"}, {"toggle_panorama": {}},
                    {"zone_arrangement": {"workspace": 1, "choice": 0}}):
         assert clint.ask(action) == "Unsupported", action
 
@@ -941,6 +954,45 @@ def check_new_windows(clint, ui, launch, env, directory):
     wait(ui.takes_input, "Settings has the keyboard back")
 
 
+def check_game_rate(clint, ui, displays, server, launch, env, directory):
+    """Automatic, for a game that fills the display without fullscreen, and
+    only while it has the keyboard."""
+    def rate():
+        return next((action for action, value in reversed(displays.events) if value == 1 and action in ("variable", "fixed")), "fixed")
+
+    def other_window():
+        ui.inject("k", KEY_ALT, 1)
+        ui.key(KEY_TAB)
+        ui.inject("k", KEY_ALT, 0)
+
+    base = clint.config.read_text()
+    repeat = clint.state()["key_repeat_rate"] + 1
+    line = next(line for line in base.splitlines() if line.startswith("key_repeat_rate"))
+    clint.write(base.replace(line, f"key_repeat_rate = {repeat}") +
+                '\n[[window_rules]]\napp_id = "test.borderless"\nx = 0\ny = 0\nwidth = 1280\nheight = 800\nfloating = true\ndecorations = "client"\n')
+    wait(lambda: clint.state()["key_repeat_rate"] == repeat, "file applied")
+    assert clint.output("NATIVE-1")["adaptive_sync"] == "auto" and rate() == "fixed"
+    game = Window(directory / "new-windows" / "client", launch, env, directory / "borderless.log", "test.borderless")
+    wait(lambda: rate() == "variable", "a borderless game fills the display")
+    switches = displays.count("variable", "fixed")
+    # A look at another window is too short to switch for.
+    other_window()
+    time.sleep(.2)
+    other_window()
+    time.sleep(.8)
+    assert displays.count("variable", "fixed") == switches and rate() == "variable"
+    other_window()
+    began = time.monotonic()
+    wait(lambda: rate() == "fixed", "the game lost the keyboard")
+    assert time.monotonic() - began > .3, "not at once"
+    check_idle(server, displays)
+    assert displays.count("variable", "fixed") == switches + 1
+    game.close()
+    clint.write(base)
+    ui.fills(1280)
+    wait(ui.takes_input, "Settings has the keyboard back")
+
+
 def check_held_touch(clint, ui, runtime):
     """Assigning a touchscreen to another display ends the contacts it holds."""
     base = clint.config.read_text()
@@ -1089,6 +1141,234 @@ def check_lost_keyboard(clint, ui, runtime):
     finally:
         peer.close()
     ui.fills(1280)
+
+
+def check_night_light(clint, ui, displays, server, commands, root):
+    """The color of the displays, which is in their controllers and in no frame."""
+    WHITE = (65535, 65535, 65535)
+
+    def color(name):
+        # The first controller can only drive the second display.
+        controller = {"NATIVE-1": 1, "NATIVE-2": 0}[name]
+        events = list(displays.events)
+        at = next((i for i in range(len(events) - 5, -1, -1) if events[i] == ("gamma", controller)), None)
+        return WHITE if at is None else tuple(value for _, value in events[at + 1:at + 4])
+
+    def middle():
+        return next(value for action, value in reversed(displays.events) if action == "middle")
+
+    base = clint.config.read_text()
+    warm = lambda name: color(name)[0] == 65535 and color(name)[0] > color(name)[1] > color(name)[2] > 0
+    # On without a word in the file, as in the classic session.
+    assert "night_light" not in base and warm("NATIVE-1") and warm("NATIVE-2")
+    ui.page("displays")
+    ui.click("night_light")
+    wait(lambda: color("NATIVE-1") == color("NATIVE-2") == WHITE, "off")
+    assert clint.saved()["night_light"]["enabled"] is False
+    wait(ui.settled, "Displays page")
+    ui.click("night_light")
+    wait(lambda: warm("NATIVE-1") and warm("NATIVE-2"), "both displays are warm")
+    assert color("NATIVE-1") == color("NATIVE-2") and clint.saved()["night_light"]["enabled"]
+    wait(ui.settled, "Displays page")
+    soft = color("NATIVE-1")
+    on = base + '\n[night_light]\nschedule = "always"\ntemperature = 3400\n'
+    clint.write(on)
+    wait(lambda: color("NATIVE-1")[2] < soft[2] and color("NATIVE-2") == color("NATIVE-1"), "warmer")
+    # A running display is never waited for: each table came with a frame.
+    waited = displays.count("waited")
+    assert displays.count("carried") >= 6 and displays.count("gamma") == waited + displays.count("carried")
+    refuse, before = root / REFUSE_COLOR, color("NATIVE-1")
+    # Busy for two frames, and then the newest color.
+    refuse.write_text(f"{errno.EBUSY} 2 ")
+    clint.write(on.replace("temperature = 3400", "temperature = 3000"))
+    wait(lambda: color("NATIVE-1")[2] < before[2] and color("NATIVE-2") == color("NATIVE-1"), "after two busy frames")
+    # Refused: the frames go on without it, and it is not asked again.
+    refuse.write_text(f"{errno.EINVAL} 2 ")
+    count = displays.count("gamma")
+    clint.write(on.replace("temperature = 3400", "temperature = 2500"))
+    wait(lambda: refuse.read_text().split()[1] == "0", "both displays refused")
+    check_idle(server, displays)
+    assert displays.count("gamma") == count
+    clint.write(on)
+    wait(lambda: color("NATIVE-1") == color("NATIVE-2") == before, "the next color is taken")
+    # No memory for the request: given up as well, and quiet after it.
+    (root / REFUSE_REQUEST).write_text(f"{errno.ENOMEM} 2 ")
+    count = displays.count("gamma")
+    clint.write(on.replace("temperature = 3400", "temperature = 2500"))
+    wait(lambda: (root / REFUSE_REQUEST).read_text().split()[1] == "0", "both displays without memory")
+    check_idle(server, displays)
+    assert displays.count("gamma") == count
+    # At work for the ordinary flip as well: that frame is offered again until
+    # it is taken, and no other goes before it.
+    refuse.write_text(f"{errno.EBUSY} 1 ")
+    (root / REFUSE_FLIP).write_text(f"{errno.EBUSY} 5 ")
+    clint.write(on.replace("temperature = 3400", "temperature = 3000"))
+    wait(lambda: displays.count("flip-busy") == 5, "a frame was offered again")
+    wait(lambda: color("NATIVE-1") == color("NATIVE-2") != before, "and the color came with a later one")
+    clint.write(on)
+    wait(lambda: color("NATIVE-1") == color("NATIVE-2") == before, "the first color again")
+    assert displays.count("waited") == waited
+    # The same color again is no work for the controller, and no timer runs.
+    count = displays.count("gamma")
+    clint.write(on.replace("temperature = 3400", "temperature = 3401"))
+    check_idle(server, displays)
+    assert displays.count("gamma") == count
+    # Saved together with a mode that the driver refuses: the display keeps its
+    # mode, and has the new color. The way back needs no new mode, either.
+    def with_mode(text, width, height):
+        head, name, rest = text.partition('name = "NATIVE-1"\n')
+        entry, rest = (rest.split("\n[", 1) + [""])[:2]
+        entry = [line for line in entry.splitlines() if line.split(" ")[0] not in ("width", "height", "refresh_mhz")]
+        return head + name + "\n".join([*entry, f"width = {width}", f"height = {height}", "refresh_mhz = 60000"]) + "\n[" + rest
+
+    size = lambda: (clint.output("NATIVE-1")["width"], clint.output("NATIVE-1")["height"])
+    refused, was = displays.count("refused"), size()
+    clint.write(with_mode(on, 800, 600).replace("temperature = 3400", "temperature = 2800"))
+    wait(lambda: displays.count("refused") > refused, "the mode is refused")
+    wait(lambda: color("NATIVE-1") == color("NATIVE-2") and color("NATIVE-1")[2] < before[2], "its color is not")
+    assert size() == was
+    clint.write(on)
+    wait(lambda: color("NATIVE-1") == color("NATIVE-2") == before and size() == was, "the previous file")
+    # The way back to neutral is refused, too. The next session still gets it,
+    # because leaving asks once more.
+    refuse.write_text(f"{errno.EINVAL} 2 ")
+    clint.write(base + '\n[night_light]\nschedule = "always"\ntemperature = 6500\n')
+    wait(lambda: refuse.read_text().split()[1] == "0", "neutral refused")
+    check_idle(server, displays)
+    assert color("NATIVE-1") == color("NATIVE-2") == before
+    # A session change takes the card before it says so: we can set nothing
+    # any more. The other session sets its own colors, and ours come back.
+    count = displays.count("gamma")
+    commands.sendall(b"d")
+    assert commands.recv(32) == b"paused"
+    wait(lambda: displays.events[-1] == ("released", 0), "card closed")
+    assert displays.count("gamma") == count + 2 and color("NATIVE-1") == color("NATIVE-2") == WHITE, "only the other session's"
+    clint.write(on)
+    commands.sendall(b"e")
+    wait(lambda: warm("NATIVE-1") and warm("NATIVE-2"), "warm again")
+    # One display is never tinted, and has its own gamma.
+    assert on.count('name = "NATIVE-2"') == 1
+    clint.write(on.replace('name = "NATIVE-2"', 'name = "NATIVE-2"\nnight_light = false'))
+    wait(lambda: color("NATIVE-2") == WHITE, "excluded display")
+    assert warm("NATIVE-1")
+    clint.write(on.replace('name = "NATIVE-2"', 'name = "NATIVE-2"\nnight_light = false\ngamma = 2.0'))
+    wait(lambda: middle() > 45000, "brighter middle tones")
+    assert color("NATIVE-2") == WHITE and warm("NATIVE-1")
+    # A preview follows the slider, and ends with its client.
+    before = color("NATIVE-1")
+    with IPCClient(clint.path) as other:
+        assert clint.ask({"preview": on.replace("temperature = 3400", "temperature = 2000")}, other) is None
+        wait(lambda: color("NATIVE-1")[2] < before[2], "previewed color")
+    wait(lambda: color("NATIVE-1") == before, "saved color")
+    clint.write(base)
+    wait(lambda: color("NATIVE-1") == color("NATIVE-2") == soft, "as at the start")
+    wait(ui.settled, "Displays page")
+
+
+def check_adaptive_sync(clint, ui, displays, server, commands, root):
+    """A variable rate: for a window that fills the display, always, or never."""
+    def rate():
+        return next((action for action, value in reversed(displays.events) if value == 1 and action in ("variable", "fixed")), "fixed")
+
+    def active():
+        return clint.output("NATIVE-1")["adaptive_sync_active"]
+
+    def fullscreen():
+        ui.inject("k", KEY_SUPER, 1)
+        ui.key(KEY_F)
+        ui.inject("k", KEY_SUPER, 0)
+
+    def pick(label):
+        ui.choose("adaptive_sync", label)
+        wait(lambda: clint.saved_output("NATIVE-1").get("adaptive_sync") == label.lower() and
+             ui.settled() and ui.chosen("adaptive_sync") == label, f"{label} saved and shown")
+
+    base = clint.config.read_bytes()
+    first, second = clint.output("NATIVE-1"), clint.output("NATIVE-2")
+    assert first["adaptive_sync"] == "auto" and first["adaptive_sync_supported"] and not second["adaptive_sync_supported"]
+    assert clint.ask({"output": {"output": "NATIVE-2", "adaptive_sync": "always"}}) == "Unsupported"
+    assert rate() == "fixed" and not active()
+    ui.page("displays")
+    if ui.chosen("monitor") != "NATIVE-1":
+        ui.choose("monitor", "NATIVE-1")
+        wait(lambda: ui.settled() and ui.chosen("monitor") == "NATIVE-1", "first display selected")
+    enabled = displays.count("enabled")
+    # Automatic: for as long as the window with the keyboard fills it.
+    fullscreen()
+    wait(lambda: rate() == "variable" and active(), "a window fills the display")
+    fullscreen()
+    # Nothing is touched from here on, so the switch back asks for its own frame.
+    began = time.monotonic()
+    wait(lambda: rate() == "fixed" and not active(), "back on the desktop")
+    assert time.monotonic() - began > .3, "not at once"
+    check_idle(server, displays)
+    pick("Always")
+    wait(lambda: rate() == "variable" and active(), "always")
+    check_idle(server, displays)
+    pick("Off")
+    wait(lambda: rate() == "fixed" and not active(), "off")
+    check_idle(server, displays)
+    left = lambda file: int((root / file).read_text().split()[1])
+    # At work, for the question and for the frame: the next frames ask again.
+    (root / REFUSE_VRR_TEST).write_text(f"{errno.EBUSY} 1 ")
+    (root / REFUSE_VRR).write_text(f"{errno.EBUSY} 1 ")
+    pick("Always")
+    wait(lambda: rate() == "variable" and active(), "after two busy answers")
+    assert left(REFUSE_VRR_TEST) == left(REFUSE_VRR) == 0
+    pick("Off")
+    wait(lambda: rate() == "fixed" and not active(), "off again")
+    # At work for the question and then for the ordinary flip as well: the frame
+    # is offered again until it is taken, and the next one asks once more.
+    (root / REFUSE_VRR_TEST).write_text(f"{errno.EBUSY} 1 ")
+    (root / REFUSE_FLIP).write_text(f"{errno.EBUSY} 4 ")
+    count = displays.count("flip-busy")
+    pick("Always")
+    wait(lambda: rate() == "variable" and active(), "after a frame that had to wait")
+    assert displays.count("flip-busy") == count + 4 and left(REFUSE_VRR_TEST) == left(REFUSE_FLIP) == 0
+    pick("Off")
+    wait(lambda: rate() == "fixed" and not active(), "off once more")
+    # Accepted as a question, refused with the frame: given up, and quiet.
+    (root / REFUSE_VRR).write_text(f"{errno.ENOMEM} 9 ")
+    pick("Always")
+    wait(lambda: left(REFUSE_VRR) == 8, "refused with the frame")
+    check_idle(server, displays)
+    assert left(REFUSE_VRR) == 8 and not active() and not clint.output("NATIVE-1")["adaptive_sync_needs_modeset"]
+    (root / REFUSE_VRR).unlink()
+    pick("Off")
+    # A driver that needs a new mode for it: said once, and the frames go on.
+    (root / REFUSE_VRR_TEST).write_text(f"{errno.EINVAL} 9 ")
+    pick("Always")
+    wait(lambda: clint.output("NATIVE-1")["adaptive_sync_needs_modeset"], "refused")
+    check_idle(server, displays)
+    assert left(REFUSE_VRR_TEST) == 8 and rate() == "fixed" and not active()
+    (root / REFUSE_VRR_TEST).unlink()
+    assert displays.count("enabled") == enabled, "no display went dark for it"
+    pick("Off")
+    # A driver without atomic commits, after a session switch: the setting is
+    # saved for the next mode, and no frame is drawn for it over and over.
+    def switch():
+        commands.sendall(b"d")
+        assert commands.recv(32) == b"paused"
+        commands.sendall(b"e")
+        wait(lambda: displays.count("enabled") >= enabled + 2, "both displays are back")
+        return displays.count("enabled")
+
+    (root / REFUSE_ATOMIC).write_text(f"{errno.EOPNOTSUPP} 1000000 ")
+    enabled = switch()
+    check_idle(server, displays)
+    pick("Always")
+    assert clint.output("NATIVE-1")["adaptive_sync_needs_modeset"]
+    check_idle(server, displays)
+    assert rate() == "fixed" and not active() and displays.count("enabled") == enabled
+    enabled = switch()
+    wait(lambda: rate() == "variable" and active(), "on with the next mode")
+    check_idle(server, displays)
+    (root / REFUSE_ATOMIC).unlink()
+    enabled = switch()
+    wait(lambda: rate() == "variable" and active(), "still on")
+    clint.write(base.decode())
+    wait(lambda: clint.output("NATIVE-1")["adaptive_sync"] == "auto", "as before")
+    wait(ui.settled, "Displays page")
 
 
 def check_spawn(clint, root):
@@ -1486,6 +1766,8 @@ def check(root, env, binary, server, control, storage, source, commands, launch,
     check_workspaces(clint, ui)
     check_outside_changes(clint, ui, displays)
     check_live_look(clint, ui, displays, storage)
+    check_night_light(clint, ui, displays, server, commands, root)
+    check_adaptive_sync(clint, ui, displays, server, commands, root)
     check_spawn(clint, root)
     check_charge_limit(clint, ui, root)
     check_proxy(clint, ui, root)
@@ -1498,6 +1780,7 @@ def check(root, env, binary, server, control, storage, source, commands, launch,
     check_lost_keyboard(clint, ui, path.parent)
     check_held_touch(clint, ui, path.parent)
     check_new_windows(clint, ui, launch, env, root)
+    check_game_rate(clint, ui, displays, server, launch, env, root)
     check_nonsense(clint, server)
     check_lock(clint, launch, env, locker)
     ui = check_closing(clint, ui, root, lambda: Settings(path, source, launch, command, env))
@@ -1514,6 +1797,11 @@ def check(root, env, binary, server, control, storage, source, commands, launch,
     assert (clint.ipc.get_focused_window() or {}).get("id") != window["id"]
     server.terminate()
     assert server.wait(timeout=6) == 0
+    # Whoever comes next does not inherit our colors.
+    events = displays.events
+    for controller in (0, 1):
+        at = max(i for i, event in enumerate(events) if event == ("gamma", controller))
+        assert [value for _, value in events[at + 1:at + 4]] == [65535] * 3 and ("released", 0) in events[at:], "tinted"
     assert not path.exists(), "the socket outlived its compositor"
     assert displays.events[-1] == ("released", 0), displays.events[-4:]
 
