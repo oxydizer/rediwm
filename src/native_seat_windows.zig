@@ -613,6 +613,20 @@ pub fn showWindow(raw: [*c]Seat, surface: [*c]Surface, client: ?*c.struct_wl_cli
     seat_activate_window(seat, surface);
 }
 
+/// What a bar from outside may ask for now, or nothing.
+pub fn askWorkspace(raw: [*c]Seat, id: u32, client: ?*c.struct_wl_client) callconv(.c) c.struct_workspace_request {
+    const seat: *Seat = raw orelse return .{};
+    if (!dockAllowed(seat, client)) return .{};
+    return .{ .id = id, .presses = seat.presses, .lock = seat.server.*.lock_epoch, .selection = seat.selection_generation };
+}
+
+/// The same request later, if nothing happened that makes it another one.
+pub fn showWorkspace(raw: [*c]Seat, request: c.struct_workspace_request, client: ?*c.struct_wl_client) callconv(.c) void {
+    const seat: *Seat = raw orelse return;
+    if (request.id == 0 or request.id > workspace.count or !std.meta.eql(request, askWorkspace(seat, request.id, client))) return;
+    if (workspace.active(seat.server) != request.id) enter(seat, request.id);
+}
+
 fn retireSelection(seat: *Seat) void {
     @import("native_pending_focus.zig").clear(seat.server);
     seat.selection_generation +%= 1;
@@ -711,13 +725,7 @@ export fn desktop_workspace_state(server: *c.struct_server, state: *c.struct_des
     for (1..workspace.count + 1) |each| if (layouts.kindOf(server, @intCast(each)) == .scrolling) {
         scrolling |= workspace.bit(@intCast(each));
     };
-    state.* = .{ .enabled = server.workspace_enabled, .split_mode = server.automatic_layout, .scrolling_mode = server.automatic_scrolling, .split_active = server.automatic_layout and server.automatic_suspended & workspace.bit(id) == 0, .current = id, .existing = server.workspace_existing | workspace.bit(id), .occupied = 0, .floating = server.automatic_suspended, .scrolling = scrolling };
-    var windows = wl.Surfaces.init(&server.surfaces);
-    while (windows.next()) |surface| {
-        if (surface.owner != null or !presentAny(surface)) continue;
-        state.occupied |= workspace.bit(workspace.slot(surface));
-    }
-    state.existing |= state.occupied;
+    state.* = .{ .enabled = server.workspace_enabled, .split_mode = server.automatic_layout, .scrolling_mode = server.automatic_scrolling, .split_active = server.automatic_layout and server.automatic_suspended & workspace.bit(id) == 0, .current = id, .existing = workspace.existing(server), .occupied = workspace.occupied(server), .floating = server.automatic_suspended, .scrolling = scrolling };
 }
 
 // Private fixture IPC adapter. Match the real WM policy without routing an

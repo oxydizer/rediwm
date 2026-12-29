@@ -32,7 +32,10 @@ fn interruptTouch(seat: *Seat, pointer: Pointer) void {
 }
 
 fn count(seat: *Seat, pressed: bool) void {
-    if (pressed) seat.buttons += 1 else seat.buttons -|= 1;
+    if (pressed) {
+        seat.buttons += 1;
+        seat.presses +%= 1;
+    } else seat.buttons -|= 1;
     if (seat.buttons == 0) settled(seat.server);
 }
 

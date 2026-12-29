@@ -106,7 +106,7 @@ const Shell = struct {
         const fd = host.start.?(host.context, loop, server);
         if (fd < 0) return false;
         server.desktop_input = host;
-        if (!c.security_init(server) or !c.foreign_init(server) or !c.foreign_manager_init(server) or !c.lock_init(server) or !c.capture_init(server)) return false;
+        if (!c.security_init(server) or !c.foreign_init(server) or !c.foreign_manager_init(server) or !c.workspace_manager_init(server) or !c.lock_init(server) or !c.capture_init(server)) return false;
         if (xwayland) {
             if ((host.xwayland_fd >= 0 or host.start_x11 != null) and !c.xwm_init(server)) return false;
         }

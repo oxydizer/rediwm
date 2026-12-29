@@ -3,7 +3,9 @@
 const c = @import("native_scene");
 const Surface = c.struct_surface;
 const Server = c.struct_server;
-const isWindow = @import("native_surface_role.zig").isWindow;
+const role = @import("native_surface_role.zig");
+const isWindow = role.isWindow;
+const wl = @import("native_resource.zig");
 
 pub const count = c.NATIVE_WORKSPACE_COUNT;
 
@@ -40,13 +42,28 @@ pub fn visible(surface: *const Surface) bool {
     return slot(surface) == active(surface.server);
 }
 
+/// Workspaces with a window, minimized ones included.
+pub fn occupied(server: *Server) u32 {
+    var found: u32 = 0;
+    var windows = wl.Surfaces.init(&server.surfaces);
+    while (windows.next()) |surface| {
+        if (surface.owner == null and role.presentAny(surface)) found |= bit(slot(surface));
+    }
+    return found;
+}
+
+/// The ones to choose from, on the taskbar, in Settings and in outside bars.
+pub fn existing(server: *Server) u32 {
+    return server.workspace_existing | bit(active(server)) | occupied(server);
+}
+
 pub fn nextExisting(server: *const Server, forward: bool) u32 {
     const from = active(server) - 1;
-    const existing = server.workspace_existing | bit(active(server));
+    const known = server.workspace_existing | bit(active(server));
     for (1..count + 1) |step| {
         const offset: u32 = @intCast(step);
         const index = if (forward) (from + offset) % count else (from + count - offset) % count;
-        if (existing & bit(index + 1) != 0) return index + 1;
+        if (known & bit(index + 1) != 0) return index + 1;
     }
     return active(server);
 }

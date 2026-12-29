@@ -38,7 +38,7 @@ def exercise(root, launch, child, out):
     listener = compile_listener(directory, out)
     control = compile_data_control(directory)
     manager = "wp_security_context_manager_v1"
-    windows = {"ext_foreign_toplevel_list_v1", "zwlr_foreign_toplevel_manager_v1"}
+    windows = {"ext_foreign_toplevel_list_v1", "zwlr_foreign_toplevel_manager_v1", "ext_workspace_manager_v1"}
 
     def registry(display):
         return dump_registry(fixture, dict(PATH=os.environ["PATH"], XDG_RUNTIME_DIR=str(root),

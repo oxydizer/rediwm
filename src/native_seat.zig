@@ -328,6 +328,7 @@ fn resetInput(raw: [*c]Seat) callconv(.c) void {
     c.seat_touch_events.cancel.?(&seat.touch, null);
     // A cancelled rim grab still owns its outstanding physical releases.
     if (!seat.band_buttons) seat.buttons = 0;
+    seat.presses +%= 1;
     seat.press_serial = 0;
     inline for (.{ "panel_hover", "panel_grab", "desktop_grab", "dismiss_grab", "consumed_escape" }) |flag| @field(seat, flag) = false;
     seat.keys.size = 0;
@@ -359,6 +360,8 @@ export fn seat_init(server: *Server) bool {
     server.sync_focus = input.sceneChanged;
     server.dock_allowed = windows.dockAllowed;
     server.show_window = windows.showWindow;
+    server.ask_workspace = windows.askWorkspace;
+    server.show_workspace = windows.showWorkspace;
     server.begin_grab = grab.begin;
     server.snap_preview_target = grab.previewTarget;
     server.forget_grab = grab.forget;

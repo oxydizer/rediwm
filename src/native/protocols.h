@@ -17,6 +17,7 @@
 #include "xdg-output-server.h"
 #include "ext-foreign-list-server.h"
 #include "wlr-foreign-server.h"
+#include "ext-workspace-server.h"
 #include "xdg-server.h"
 #include "server-decoration-server.h"
 #include "system-bell-server.h"

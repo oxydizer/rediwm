@@ -1382,6 +1382,7 @@ class Dock:
             shell = Path(subprocess.check_output(["pkg-config", "--variable=pkgdatadir", "wayland-protocols"], text=True).strip())
             protocols = {"wlr-foreign-toplevel": ROOT / "protocol/wlr-foreign-toplevel-management-unstable-v1.xml",
                          "wlr-layer-shell": ROOT / "protocol/wlr-layer-shell-unstable-v1.xml",
+                         "ext-workspace": shell / "staging/ext-workspace/ext-workspace-v1.xml",
                          "xdg-shell-types": shell / "stable/xdg-shell/xdg-shell.xml"}
             for name, protocol in protocols.items():
                 for mode, suffix in (("client-header", "-client-protocol.h"), ("private-code", ".c")):
@@ -1389,6 +1390,7 @@ class Dock:
             subprocess.run(["cc", "-Wall", "-Wextra", "-Werror", f"-I{directory}", ROOT / "tests/dock_client.c",
                             *(directory / f"{name}.c" for name in protocols), "-lwayland-client", "-o", directory / "dock"], check=True)
         self.states, self.outputs, self.parents, self.events, self.displays = {}, {}, {}, [], set()
+        self.workspaces = {}
         self.process = launch([directory / "dock", *options], env=env)
         self.read()
 
@@ -1426,6 +1428,10 @@ class Dock:
                 self.parents[app] = values[0]
             elif kind == "closed":
                 self.states.pop(app, None)
+            elif kind == "workspace":
+                self.workspaces[app] = values[0] == "active"
+            elif kind == "workspace-removed":
+                del self.workspaces[app]
 
     def ask(self, command="sync"):
         self.process.stdin.write(command + "\n")
@@ -1439,7 +1445,10 @@ class Dock:
         try:
             wait(seen, description, timeout=5)
         except AssertionError as error:
-            raise AssertionError(f"{error}: {self.states} {self.outputs} {self.events[-20:]}") from None
+            raise AssertionError(f"{error}: {self.states} {self.outputs} {self.workspaces} {self.events[-20:]}") from None
+
+    def on(self, workspace):
+        self.until(lambda: [name for name, active in self.workspaces.items() if active] == [workspace], f"on workspace {workspace}")
 
     def shows(self, app, *states):
         self.until(lambda: self.states.get(app) == set(states), f"{app} is {states}")
@@ -1460,7 +1469,7 @@ def check_dock_locked_displays(clint, dock, launch, env, directory, locker, moni
             one.ask()
         counts = len(dock.events), len(late.events)
         steps()
-        for command in (f"activate {settings}", "maximize test.peer", "minimize test.peer", "fullscreen test.peer NATIVE-1", "close test.peer"):
+        for command in (f"activate {settings}", "maximize test.peer", "minimize test.peer", "fullscreen test.peer NATIVE-1", "close test.peer", "workspace 2", "workspace-ask 2"):
             dock.ask(command)
         for one in (dock, late):
             one.ask()
@@ -1473,6 +1482,12 @@ def check_dock_locked_displays(clint, dock, launch, env, directory, locker, moni
     def on(output, *docks):
         for one in docks or (dock, late):
             one.until(lambda: one.outputs.get("test.peer") == {output}, f"on {output} alone")
+
+    def group(*outputs):
+        """The workspaces are on every display there is."""
+        for one in (dock, late):
+            one.until(lambda: one.outputs.get("(group)", set()) == set(outputs), f"workspaces on {outputs}")
+            one.on("1")
 
     def unplugged():
         monitor.sendall(b"1")
@@ -1489,8 +1504,15 @@ def check_dock_locked_displays(clint, dock, launch, env, directory, locker, moni
     dock.ask("fullscreen test.peer NATIVE-2")
     on("NATIVE-2", dock)
     # Bound late, with the window already there.
+    late.ask("workspace-ask 2")
     locked(lambda: late.ask("bind"))
     on("NATIVE-2")
+    group("NATIVE-1", "NATIVE-2")
+    # Asked for while locked, or before that: void.
+    for one in (dock, late):
+        one.ask("workspace-commit")
+        time.sleep(.1)
+    group("NATIVE-1", "NATIVE-2")
 
     # Gone, and back in the same place. One dock drops the old object first.
     def swap():
@@ -1499,6 +1521,7 @@ def check_dock_locked_displays(clint, dock, launch, env, directory, locker, moni
         replugged()
     locked(swap)
     on("NATIVE-1")
+    group("NATIVE-1", "NATIVE-2")
     assert not any(event.startswith("leave test.peer") for event in late.events), "an object the dock gave back"
 
     # The same for one out of view, and with the display still away.
@@ -1508,8 +1531,10 @@ def check_dock_locked_displays(clint, dock, launch, env, directory, locker, moni
     dock.until(lambda: "minimized" in dock.states["test.peer"], "minimized")
     locked(unplugged)
     on("NATIVE-1")
+    group("NATIVE-1")
     # And without a lock.
     replugged()
+    group("NATIVE-1", "NATIVE-2")
     dock.ask("activate test.peer")
     dock.ask("fullscreen test.peer NATIVE-2")
     on("NATIVE-2")
@@ -1541,7 +1566,7 @@ def check_dock_refusals(clint, ui, dock, launch, env, directory, locker, monitor
         """None of these has an effect."""
         dock.ask()
         before = dict(dock.states), focused(), len(dock.events)
-        for command in commands or (f"activate {settings}", "maximize test.peer", "fullscreen test.peer", "minimize test.peer"):
+        for command in commands or (f"activate {settings}", "maximize test.peer", "fullscreen test.peer", "minimize test.peer", "workspace 2"):
             dock.ask(command)
         time.sleep(.2)
         dock.ask()
@@ -1557,7 +1582,15 @@ def check_dock_refusals(clint, ui, dock, launch, env, directory, locker, monitor
     ui.inject("p", x, y)
     ui.inject("b", 0x110, 1)
     nothing("a held button")
+    # What it asked for then does not count later either.
+    dock.ask("workspace-ask 2")
     ui.inject("b", 0x110, 0)
+    nothing("asked under a held button", "workspace-commit")
+    # Nor what it asked for before the user did something else.
+    dock.ask("workspace-ask 2")
+    ui.inject("b", 0x110, 1)
+    ui.inject("b", 0x110, 0)
+    nothing("asked before a click", "workspace-commit")
     dock.ask(f"activate {settings}")
     dock.shows(settings, "activated")
     dock.ask("activate test.peer")
@@ -1616,6 +1649,20 @@ def check_dock_refusals(clint, ui, dock, launch, env, directory, locker, monitor
     other.ask("activate test.peer")
     other.ask("unpanel")
     dock.shows("test.peer", "activated")
+    # A bar that has the keyboard itself may switch as well.
+    prompt()
+    other.ask("workspace 2")
+    dock.on("2")
+    other.ask("workspace 1")
+    dock.on("1")
+    other.ask("unpanel")
+    dock.shows("test.peer", "activated")
+    # An object that is gone asks for nothing.
+    other.ask("workspace-ask 2")
+    other.ask("workspace-destroy 2")
+    nothing("asked through an object that is gone", "sync")
+    other.ask("workspace-commit")
+    nothing("asked through an object that is gone", "sync")
     other.process.stdin.close()
     assert other.process.wait(timeout=5) == 0
 
@@ -1641,10 +1688,46 @@ def check_dock_refusals(clint, ui, dock, launch, env, directory, locker, monitor
     assert broker.stdout.readline().strip() == "listening"
     inside = launch([directory / "dock/dock"], env=dict(env, WAYLAND_DISPLAY=str(private)))
     lines = inside.communicate(timeout=5)[0].splitlines()
-    assert sorted(lines) == ["display NATIVE-1", "display NATIVE-2", "no manager"] and inside.returncode == 0, lines
+    assert sorted(lines) == ["display NATIVE-1", "display NATIVE-2", "no manager", "no workspaces"] and inside.returncode == 0, lines
     broker.stdin.write("exit\n")
     broker.stdin.flush()
     broker.wait(timeout=5)
+
+
+def check_bar(clint, ui, dock):
+    """A bar from outside shows the workspaces and switches between them."""
+    def press(key):
+        ui.inject("k", KEY_SUPER, 1)
+        ui.key(key)
+        ui.inject("k", KEY_SUPER, 0)
+
+    assert dock.outputs["(group)"] == {"NATIVE-1", "NATIVE-2"}, dock.outputs
+    assert {"workspace-id 1 rediwm-workspace-1", "workspace-id 2 rediwm-workspace-2", "in-group 1", "in-group 2"} <= set(dock.events), dock.events
+    assert set(dock.workspaces) == {"1", "2"}, dock.workspaces
+    dock.on("1")
+    press(KEY_2)
+    dock.on("2")
+    # Only the commit counts, and the last of several.
+    dock.ask("workspace-ask 1")
+    time.sleep(.2)
+    dock.on("2")
+    dock.ask("workspace-commit")
+    dock.on("1")
+    dock.ask("workspace-commit")
+    dock.on("1")
+    # The user chose something else in between.
+    dock.ask("workspace-ask 2")
+    press(KEY_2 + 1)
+    dock.on("3")
+    count = len(dock.events)
+    dock.ask("workspace-commit")
+    time.sleep(.2)
+    dock.ask()
+    assert len(dock.events) == count, dock.events[count:]
+    assert set(dock.workspaces) == {"1", "2", "3"}, dock.workspaces
+    dock.ask("workspace 1")
+    dock.on("1")
+    assert sum(event.startswith("workspace-id 1 ") for event in dock.events) == 1, "announced again"
 
 
 def check_dock_x11(clint, ui, dock, launch, env, directory, locker):
@@ -1764,6 +1847,9 @@ def check_dock(clint, ui, launch, env, directory, locker, monitor):
     dock.ask(f"activate {settings}")
     dock.shows(settings, "activated")
 
+    check_bar(clint, ui, dock)
+    dock.ask(f"activate {settings}")
+    dock.shows(settings, "activated")
     check_dock_refusals(clint, ui, dock, launch, env, directory, locker, monitor)
 
     if os.environ.get("REDIWM_TEST_CLINT_XWAYLAND"):
@@ -1784,6 +1870,8 @@ def check_dock(clint, ui, launch, env, directory, locker, monitor):
     peer.wait(timeout=5)
     dock.ask("stop")
     dock.until(lambda: "finished" in dock.events, "no news of new windows")
+    dock.ask("stop-workspaces")
+    dock.until(lambda: "workspaces-finished" in dock.events, "the bar had enough")
     # What it knows already stays usable.
     dock.ask(f"minimize {settings}")
     dock.until(lambda: "minimized" in dock.states[settings], "minimized after the end of the list")

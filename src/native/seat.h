@@ -45,6 +45,7 @@ struct seat {
   bool inside, active, desktop_grab, desktop_focus, panel_hover, panel_grab;
   wl_fixed_t x, y, sx, sy;
   unsigned buttons;
+  uint32_t presses; /* so far, of any button; also moves on with resetInput */
   uint32_t press_serial;
   uint32_t menu_press_serial, menu_release_serial, menu_release_press_serial;
   uint64_t menu_release_target, xdg_menu_target, xdg_menu_layout_revision;
