@@ -231,7 +231,10 @@ fn arrange(seat: *Seat, dx: f64, dy: f64) void {
         if (@abs(dx) < snap.unsnap_px and @abs(dy) < snap.unsnap_px) return;
         grab.restore_started = true;
     }
-    if (comptime @hasDecl(root, "Host")) tabs.windowMoved(seat, surface);
+    if (comptime @hasDecl(root, "Host")) {
+        tabs.windowMoved(seat, surface);
+        @import("native_strip_gesture.zig").dragEdge(seat);
+    }
     var target: c.struct_edge_snap = .{};
     if (!candidate(seat, &target)) target = .{};
     if (!std.meta.eql(target, seat.server.*.snap_preview)) @import("native_repaint_origin.zig").emit(seat.server, .seat_grab_move_to);
@@ -268,7 +271,9 @@ pub fn forget(raw: [*c]Seat, surface: [*c]Surface) callconv(.c) void {
     if (seat.grab.target != surface) return;
     if (comptime @hasDecl(root, "Host")) layout_undo.gestureEnd(seat.server, null, true, null);
     if (seat.grab.divider) c.window_divider_end(seat.server, true);
+    const arranging = seat.grab.arrange;
     seat.grab = .{};
+    if (comptime @hasDecl(root, "Host")) if (arranging) @import("native_strip_gesture.zig").dragEnd(seat.server);
 }
 
 pub fn end(seat: *Seat, cancel: bool) void {
@@ -285,6 +290,8 @@ pub fn end(seat: *Seat, cancel: bool) void {
     var target: c.struct_edge_snap = .{};
     const drop = !cancel and visible.kind != 0 and candidate(seat, &target) and std.meta.eql(visible, target);
     seat.grab = .{};
+    // After the drop: it counts from where the view is now.
+    defer if (comptime @hasDecl(root, "Host")) if (grab.arrange) @import("native_strip_gesture.zig").dragEnd(server);
     // Its window may be gone already; the layout still holds the split.
     if (grab.divider) return c.window_divider_end(server, cancel or grab.target == null);
     if (grab.target == null) return;

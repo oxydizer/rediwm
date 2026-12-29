@@ -5,6 +5,7 @@ const std = @import("std");
 const c = @import("native_scene");
 const isWindow = @import("native_surface_role.zig").isWindow;
 const windows = @import("native_shell_windows.zig");
+const installed = @hasDecl(@import("root"), "Host");
 const Origin = @import("native_repaint_origin.zig");
 const Raster = @import("native_shell_raster.zig").Raster;
 const previews = @import("native_preview.zig");
@@ -227,7 +228,8 @@ const Shell = struct {
             if (osd_dirty) self.repaint_detail |= Origin.detailBit(.osd);
             if (tooltip_dirty) self.repaint_detail |= Origin.detailBit(.tooltip);
         }
-        const changed = slide_dirty or dirty or panel_dirty or menu_dirty or chip_dirty or controls.changed or moved or osd_dirty or tooltip_dirty;
+        const strip_due = if (comptime installed) @import("native_auto_layout.zig").motionDue(server) else false;
+        const changed = slide_dirty or dirty or panel_dirty or menu_dirty or chip_dirty or controls.changed or moved or osd_dirty or tooltip_dirty or strip_due;
         if (panel_dirty or menu_dirty) @import("native_state_note.zig").windows(server);
         try self.paceAnimation(delay, changed);
         return changed;
@@ -792,6 +794,8 @@ export fn desktop_changed(server: *Server) void {
 // A display shows a new frame. The primary one is the clock of every shell
 // animation; nothing wakes unless an animation waits for it.
 export fn desktop_animation_presented(server: *Server, head: c_uint) void {
+    // Each display is the clock of its own strip.
+    if (comptime installed) if (@import("native_auto_layout.zig").motionPresented(server, head)) desktop_changed(server);
     const shell = of(server) orelse return;
     if (server.switcher_frame) |row| row(server.seat, c.ROW_SHOWN, head);
     if (head != 0) return;

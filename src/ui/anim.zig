@@ -635,6 +635,22 @@ pub fn rubber(overshoot: f32, dimension: f32, coefficient: f32) f32 {
     return @floatCast((1.0 - 1.0 / (x * cc / size + 1.0)) * size);
 }
 
+/// Apple-style rubber band in camera-offset space. `dimension` is the
+/// viewport size along that axis (`bounds.width` / `bounds.height`).
+pub fn rubberBand(value: f64, low: f64, high: f64, dimension: f64) f64 {
+    const stiffness: f64 = rubber_c;
+    const span = if (dimension > 0) dimension else 1;
+    if (value < low) {
+        const x = low - value;
+        return low - (1.0 - 1.0 / (x * stiffness / span + 1.0)) * span;
+    }
+    if (value > high) {
+        const x = value - high;
+        return high + (1.0 - 1.0 / (x * stiffness / span + 1.0)) * span;
+    }
+    return value;
+}
+
 pub fn rubberClamp(value: f32, min: f32, max: f32, dimension: f32, coefficient: f32) f32 {
     if (value < min) return min - rubber(min - value, dimension, coefficient);
     if (value > max) return max + rubber(value - max, dimension, coefficient);

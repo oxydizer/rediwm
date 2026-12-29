@@ -151,6 +151,9 @@ class Displays(threading.Thread):
         self.control = control
         self.events = []
         self.sequence = 0
+        # Cleared: the display takes a frame but does not show it yet.
+        self.showing = threading.Event()
+        self.showing.set()
 
     def run(self):
         self.control.settimeout(None)
@@ -163,6 +166,7 @@ class Displays(threading.Thread):
                 return
             action, value = message.split()
             if action == "queued":
+                self.showing.wait()
                 self.sequence += 1
                 seconds, ns = divmod(time.monotonic_ns(), 1_000_000_000)
                 try:

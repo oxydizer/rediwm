@@ -170,6 +170,7 @@ enum desktop_strip_center { STRIP_CENTER_NEVER, STRIP_CENTER_ON_OVERFLOW, STRIP_
 enum desktop_strip_direction { STRIP_AUTO, STRIP_HORIZONTAL, STRIP_VERTICAL };
 struct desktop_strip_preferences {
   double width, widths[8];
+  double pan_speed; /* the view's way for a finger's */
   uint32_t width_count;
   enum desktop_strip_center center;
   enum desktop_strip_direction direction;

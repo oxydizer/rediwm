@@ -4,8 +4,7 @@
 //! far outside the display, and is on that display alone. The view follows the
 //! selected window.
 //!
-//! Not here yet: gestures, gliding (the view jumps), scrolling while a drag
-//! rests near the display's edge, and Classic's Border seams.
+//! Not here yet: Super+Shift+wheel and Classic's Border seams.
 const std = @import("std");
 const c = @import("native_scene");
 const scroll = @import("scroll_layout.zig");
@@ -26,6 +25,12 @@ pub const Entry = struct {
     options: scroll.Options = .{},
     /// The column the view showed last: a new window opens beside it.
     shown: ?scroll.Key = null,
+    motion: @import("native_strip_motion.zig").Motion = .{},
+    /// As the last pass read them.
+    pan_speed: f64 = 1,
+    center: scroll.Center = .on_overflow,
+    /// The view was moved by hand: it glides back.
+    loose: bool = false,
     /// False after an edit: the next pass measures the strip again.
     valid: bool = false,
 
@@ -37,7 +42,10 @@ pub const Entry = struct {
 
     /// `members` in order of mapping. False if out of memory: the strip then
     /// stays as it was.
-    pub fn sync(self: *Entry, members: []scroll.Member, area: scroll.Box, gap: u32, preferences: Preferences, selected: ?scroll.Key) bool {
+    pub fn sync(self: *Entry, members: []scroll.Member, area: scroll.Box, gap: u32, preferences: Preferences, selected: ?scroll.Key, clock: ?i64) bool {
+        // Without a clock every move is at once.
+        const now = clock orelse 0;
+        const fresh = !std.meta.eql(self.area, area);
         if (!self.valid or !std.meta.eql(self.area, area) or self.gap != gap or !std.meta.eql(self.options, preferences.options) or !same(self.members.items, members)) {
             self.valid = false;
             self.members.ensureTotalCapacity(alloc, members.len) catch return false;
@@ -51,12 +59,21 @@ pub const Entry = struct {
             self.options = preferences.options;
             self.valid = true;
         }
+        self.pan_speed = preferences.pan_speed;
+        self.center = preferences.center;
+        self.motion.step(&self.strip, now);
         if (selected) |key| if (self.strip.rectangle(key) != null) {
+            // Another column glides into view. What the strip itself changed,
+            // its size or a window in it, shows at once.
+            const glide = !fresh and self.shown != null and !std.meta.eql(self.shown.?, key);
             self.shown = key;
-            self.strip.reveal(key, preferences.center);
+            self.motion.show(&self.strip, key, preferences.center, clock != null and (glide or self.loose), now);
+            self.loose = self.motion.holds();
+            self.strip.place();
             return true;
         };
-        self.strip.clampView();
+        self.motion.fit(&self.strip);
+        self.loose = self.motion.holds();
         self.strip.place();
         return true;
     }
@@ -71,11 +88,13 @@ fn same(old: []const scroll.Member, new: []const scroll.Member) bool {
 pub const Preferences = struct {
     options: scroll.Options,
     center: scroll.Center,
+    /// How far the view goes for a finger's way.
+    pan_speed: f64 = 1,
     widths: [8]f64 = @splat(0),
     count: usize = 0,
 
     pub fn of(server: *Server, head: *const Head, area: Box) Preferences {
-        var raw: c.struct_desktop_strip_preferences = .{ .width = 0.5, .center = c.STRIP_CENTER_ON_OVERFLOW };
+        var raw: c.struct_desktop_strip_preferences = .{ .width = 0.5, .center = c.STRIP_CENTER_ON_OVERFLOW, .pan_speed = 1 };
         if (server.desktop_input) |host| if (host.*.strip_preferences) |read| read(host.*.context, &head.mode.name, &raw);
         return .{
             .options = .{
@@ -93,6 +112,7 @@ pub const Preferences = struct {
                 c.STRIP_CENTER_ALWAYS => .always,
                 else => .on_overflow,
             },
+            .pan_speed = raw.pan_speed,
             .widths = raw.widths,
             .count = @min(raw.width_count, raw.widths.len),
         };
@@ -163,17 +183,20 @@ test "a new window opens beside the one shown, and an edit is measured again" {
         }
     }.of;
     var members = [_]scroll.Member{ .{ .key = key(1), .order = 1 }, .{ .key = key(2), .order = 2 }, .{ .key = key(3), .order = 3 }, .{ .key = key(4), .order = 4 } };
-    try t.expect(entry.sync(members[0..3], area, 0, preferences, key(1)));
+    try t.expect(entry.sync(members[0..3], area, 0, preferences, key(1), 0));
     try t.expectEqual(@as(f64, 0), entry.strip.view);
-    try t.expect(entry.sync(members[0..4], area, 0, preferences, key(4)));
+    try t.expect(entry.sync(members[0..4], area, 0, preferences, key(4), 0));
     try t.expectEqual(@as(usize, 1), entry.strip.locate(key(4)).?.column);
-    try t.expect(entry.sync(members[0..4], area, 0, preferences, key(3)));
+    // The same strip glides to another column.
+    try t.expect(entry.sync(members[0..4], area, 0, preferences, key(3), 0));
+    try t.expectEqual(@as(?f64, 1000), entry.motion.settlingTo());
+    try t.expect(entry.sync(members[0..4], area, 0, preferences, key(3), 5000));
     try t.expectEqual(@as(f64, 1000), entry.strip.view);
     try t.expect(try targets.act(&entry.strip, t.allocator, key(3), .{ .swap = .left }));
     entry.valid = false;
-    try t.expect(entry.sync(members[0..4], area, 0, preferences, key(3)));
+    try t.expect(entry.sync(members[0..4], area, 0, preferences, key(3), 0));
     try t.expectEqual(@as(usize, 2), entry.strip.locate(key(3)).?.column);
     // Nothing selected: the view stays, within the strip.
-    try t.expect(entry.sync(members[0..2], area, 0, preferences, null));
+    try t.expect(entry.sync(members[0..2], area, 0, preferences, null, 0));
     try t.expectEqual(@as(f64, 0), entry.strip.view);
 }

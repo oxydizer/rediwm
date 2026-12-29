@@ -11,6 +11,7 @@ const membership = @import("tiling_membership.zig");
 const Floating = @import("desktop_model").floating;
 const tile_drag = @import("desktop_model").tile_drag;
 const unsnap_px = @import("snap_model.zig").unsnap_px;
+const anim = @import("ui").anim;
 const frameInsets = @import("native_placement.zig").frameInsets;
 const workspace = @import("native_workspace.zig");
 const wl = @import("native_resource.zig");
@@ -71,9 +72,15 @@ const Entry = struct {
     }
 };
 
+const Gesture = @import("native_strip_gesture.zig").Gesture;
 const State = struct {
     /// Scene passes started from the layout within one another.
     nested: u8 = 0,
+    /// Within the pass that a frame is made from; its time, the same in every
+    /// pass started from it.
+    painting: bool = false,
+    now: i64 = 0,
+    gesture: ?Gesture = null,
     trees: [workspace.count][c.MAX_HEADS]Entry = @splat(@splat(.{})),
     drag: ?Drag = null,
 };
@@ -97,6 +104,14 @@ const Drag = struct {
         }
     }
 };
+
+const installed = @hasDecl(@import("root"), "Host");
+
+/// The clock of the desktop's animations. Scene tools have no desktop, and
+/// nothing in them glides.
+pub fn nowMs() i64 {
+    return if (comptime installed) anim.nowMs() else 0;
+}
 
 fn state(server: *Server) ?*State {
     if (server.automatic_layout_state) |raw| return @ptrCast(@alignCast(raw));
@@ -220,6 +235,48 @@ pub fn treeOf(server: *Server, id: u32, identity: u64) ?*const layout.Tree {
 pub fn stripOf(server: *Server, id: u32, identity: u64) ?*const scroll.Strip {
     const entry = entryOf(server, id, identity) orelse return null;
     return if (entry.identity == identity) &entry.strip.strip else null;
+}
+
+/// The view of a strip, or where it is on its way to.
+pub fn restingView(server: *Server, id: u32, identity: u64) f64 {
+    const entry = entryOf(server, id, identity) orelse return 0;
+    return entry.strip.motion.settlingTo() orelse entry.strip.strip.view;
+}
+
+/// The strip of workspace `id` on the display `identity`, if one shows there.
+pub fn shownStrip(server: *Server, id: u32, identity: u64) ?*strips.Entry {
+    if (!server.automatic_layout or workspace.active(server) != id or kindOf(server, id) != .scrolling) return null;
+    const strip = anyStrip(server, id, identity) orelse return null;
+    return if (strip.valid) strip else null;
+}
+
+pub fn anyStrip(server: *Server, id: u32, identity: u64) ?*strips.Entry {
+    const entry = entryOf(server, id, identity) orelse return null;
+    return if (entry.identity == identity) &entry.strip else null;
+}
+
+/// Where the gesture that moves a strip is kept.
+pub fn gestureSlot(server: *Server) ?*?Gesture {
+    const current: *State = @ptrCast(@alignCast(server.automatic_layout_state orelse return null));
+    return &current.gesture;
+}
+
+/// Whether a strip moves and waits for no frame.
+pub fn motionDue(server: *Server) bool {
+    if (server.locker != null or server.capture_suspended or !server.automatic_layout) return false;
+    for (server.heads[0..server.head_count]) |*head| {
+        if (shownStrip(server, workspace.active(server), head.mode.identity)) |strip| if (strip.motion.due()) return true;
+    }
+    return false;
+}
+
+/// Display `head` shows a new frame, the clock of the strip on it. True if
+/// that moves on.
+pub fn motionPresented(server: *Server, head: usize) bool {
+    if (head >= server.head_count or server.failed != 0) return false;
+    const strip = anyStrip(server, workspace.active(server), server.heads[head].mode.identity) orelse return false;
+    strip.motion.awaited = false;
+    return motionDue(server);
 }
 
 /// As `replaceTree`. The view is navigation, not layout: it stays, unless
@@ -462,11 +519,16 @@ pub fn stripNeighbor(server: *Server, selected: ?*Surface, arrow: targets.Arrow)
     const entry = stripWith(from) orelse return null;
     const strip = &entry.strip.strip;
     const next = strip.neighbor(keyOf(from), targets.stepFor(strip.direction, arrow)) orelse return from;
+    return windowOf(server, next) orelse from;
+}
+
+/// The window that shows for a member of a strip.
+pub fn windowOf(server: *Server, key: layout.Key) ?*Surface {
     var surfaces = wl.Surfaces.init(&server.surfaces);
     while (surfaces.next()) |surface| {
-        if (eligible(surface) and !surface.tab_hidden and workspace.visible(surface) and leaf(surface) == next.id) return surface;
+        if (eligible(surface) and !surface.tab_hidden and workspace.visible(surface) and leaf(surface) == key.id) return surface;
     }
-    return from;
+    return null;
 }
 
 /// Hold the dividers behind `edges` of a tile. The next scene pass sends
@@ -483,13 +545,16 @@ pub export fn window_divider_begin(surface: *Surface, edges: u32) bool {
         .top = edges & c.XDG_TOPLEVEL_RESIZE_EDGE_TOP != 0,
         .bottom = edges & c.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM != 0,
     };
-    tile.state.drag = .{ .key = tile.key, .slot = tile.slot, .head = tile.head, .identity = tile.entry.identity, .held = if (tile.strip) .{ .strip = .{
+    // Made whole before it is stored: an early return would leave a part of it
+    // behind, which the next press would free.
+    const drag: Drag = .{ .key = tile.key, .slot = tile.slot, .head = tile.head, .identity = tile.entry.identity, .held = if (tile.strip) .{ .strip = .{
         .edges = tile_drag.StripEdges.hold(&tile.entry.strip.strip, tile.key, held) orelse return false,
         .snapshot = tile.entry.strip.strip.clone(alloc) catch return false,
     } } else .{ .split = .{
         .splits = tile_drag.Splits.hold(&tile.entry.tree, tile.key, held) orelse return false,
         .snapshot = tile.entry.tree.clone(alloc) catch return false,
     } } };
+    tile.state.drag = drag;
     return true;
 }
 
@@ -772,7 +837,7 @@ fn workArea(server: *Server, head: *const c.struct_output_head) ?c.struct_rediwm
 /// The strip column of the window the user has selected, or of its owner. One
 /// that is about to get the focus counts: the seat picks only from windows
 /// that show.
-fn selectedKey(server: *Server) ?layout.Key {
+pub fn selectedKey(server: *Server) ?layout.Key {
     if (comptime !@hasDecl(c, "seat_init")) return null else {
         const seat = server.seat orelse return null;
         const waits = server.map_focus != 0 and (seat.*.grab.target != null or seat.*.transfer != null);
@@ -814,6 +879,21 @@ pub export fn desktop_layout_sync(server: *Server) void {
     // The pass that called this has collected the scene already. Collect it
     // again in the same dispatch; the second time nothing moves.
     if (moved or bound) again(server);
+}
+
+/// The layout of the frame that is being made. Only here does a strip that
+/// moves ask for the frame after it.
+pub fn paint(server: *Server) void {
+    const raw = server.automatic_layout_state orelse return desktop_layout_sync(server);
+    const current: *State = @ptrCast(@alignCast(raw));
+    const outer = !current.painting;
+    if (outer) current.now = nowMs();
+    current.painting = true;
+    desktop_layout_sync(server);
+    // The desktop may have left its layout meanwhile.
+    if (server.automatic_layout_state) |left| if (outer) {
+        @as(*State, @ptrCast(@alignCast(left))).painting = false;
+    };
 }
 
 /// Collects the scene once more in this dispatch. One pass settles a strip and
@@ -873,8 +953,15 @@ fn arrange(server: *Server) bool {
         if (!mapped(surface) or !workspace.visible(surface)) continue;
         if (!eligible(surface)) clear(surface);
     }
+    // A gesture whose strip was taken away, by a lock for one, ends here, as
+    // do two fingers that went quiet.
+    if (comptime installed) if (current.gesture) |*gesture| {
+        const strip = gesture.strip(server);
+        if (strip == null or strip.?.motion.quiet(nowMs())) @import("native_strip_gesture.zig").end(server.seat, strip == null);
+    };
     const selected = selectedKey(server);
     var moved = false;
+    const now = if (current.painting) current.now else nowMs();
     const host = server.desktop_input;
     const gap = if (host != null and host.*.window_gap != null) host.*.window_gap.?(host.*.context) else 8;
     for (0..server.head_count) |index| {
@@ -906,7 +993,8 @@ fn arrange(server: *Server) bool {
         if (kind == .scrolling) {
             if (entry.identity != head.mode.identity) entry.deinit();
             entry.identity = head.mode.identity;
-            if (!entry.strip.sync(members[0..count], usable, gap, strips.Preferences.of(server, head, area), selected)) continue;
+            if (!entry.strip.sync(members[0..count], usable, gap, strips.Preferences.of(server, head, area), selected, if (installed) now else null)) continue;
+            if (current.painting and entry.strip.motion.placed()) server.frame_pending |= @as(u32, 1) << @intCast(index);
             surfaces = wl.Surfaces.init(&server.surfaces);
             while (surfaces.next()) |surface| {
                 if (!eligible(surface) or !workspace.visible(surface) or headFor(server, surface) != index) continue;

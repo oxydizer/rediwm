@@ -1,0 +1,464 @@
+#!/usr/bin/env python3
+"""Moving a strip in Clint with a touchpad, and its gliding: private libinput
+events and simulated KMS whose page flips are the clock. No host session."""
+import os
+from pathlib import Path
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from desktop_zoom import build_client, wait_for
+from ipc_client import IPCClient, spawn_compositor, stop_process
+from layout_undo import Desk
+from saved_layout import press
+from wayland_test_socket import wayland_display_name
+from wlr_protocols import compile_fixture
+
+GAP = 48
+HOME = GAP
+PAN = 2  # [input] pan_speed: a finger's way counts twice
+CONFIG = """[ipc]
+automation = true
+[compositor]
+desktop_mode = "scrolling"
+xwayland = false
+window_gap = {gap}
+scroll_column_width = 0.6
+[keybinds.workspace]
+"super+left" = "focus_left"
+"super+right" = "focus_right"
+{extra}"""
+LEFT, RIGHT, SUPER, ESCAPE = 105, 106, 125, 1
+
+
+class Pad(Desk):
+    """A desk with a touchpad."""
+
+    def __init__(self, ipc, tmp, process):
+        super().__init__(ipc, tmp)
+        self.process, self.logs = process, {}
+        self.send("a", 2)
+
+    def open(self, name):
+        path = self.tmp / f"{name}.log"
+        env = dict(os.environ, XDG_RUNTIME_DIR=str(self.tmp), WAYLAND_DISPLAY=wayland_display_name(self.tmp), REDIWM_TEST_NO_CHILD="1")
+        with path.open("w") as out:
+            client = subprocess.Popen(["stdbuf", "-oL", str(self.tmp / "client"), "--app-id", name, "--title", name], env=env, stdout=out)
+        wait_for(lambda: any(row["app_id"] == name for row in self.ipc.get_windows()), name)
+        wid = next(row["id"] for row in self.ipc.get_windows() if row["app_id"] == name)
+        self.clients[wid], self.logs[wid] = client, path
+        self.settle()
+        return wid
+
+    def send(self, kind, first=0, second=0):
+        self.process.input_events.sendall(struct.pack("=iii", ord(kind), first, second))
+
+    def swipe(self, *steps, fingers=3, lift=True, cancel=False, pause=0.0, rest=0.0):
+        self.send("s", fingers)
+        for dx, dy in steps:
+            self.send("S", dx, dy)
+            time.sleep(pause)
+        time.sleep(rest)
+        if lift or cancel:
+            self.send("e", int(cancel))
+
+    def x(self, wid):
+        return next(row["x"] for row in self.ipc.get_windows() if row["id"] == wid)
+
+    def focused(self):
+        row = self.ipc.get_focused_window()
+        return row and row["id"]
+
+    def queued(self):
+        return self.process.flips.count("queued")
+
+    def quiet(self):
+        """No frame comes any more, but for the clock in the bar."""
+        self.settle()
+        time.sleep(0.15)
+        before = self.queued()
+        time.sleep(0.6)
+        assert self.queued() - before <= 1, f"{self.queued() - before} late frames"
+
+    def pointer(self):
+        state = self.ipc.get_input_state()
+        return state["pointer_x"], state["pointer_y"]
+
+
+def three(desk):
+    ids = [desk.open(f"pad-{name}") for name in "abcd"]
+    desk.ipc.focus_window(ids[0])
+    desk.ipc.move_cursor(600, 300)
+    desk.quiet()
+    # Where the first column rests: the gap and its own frame.
+    global HOME
+    HOME = desk.x(ids[0])
+    return ids
+
+
+def swipes(desk):
+    a, b, c, d = three(desk)
+    rows = desk.settle()
+    pitch = rows[b]["x"] - rows[a]["x"]
+    assert 0 < pitch - rows[a]["width"] < 2 * GAP and GAP <= rows[a]["x"] < GAP + 8, rows
+    configures = {wid: desk.logs[wid].read_text().count("configure") for wid in (c, d)}
+    at = desk.pointer()
+
+    # 1:1 with the fingers and along the strip only, held where it is.
+    desk.swipe((-25, 40), (-25, -90), lift=False)
+    wait_for(lambda: desk.x(a) == HOME - 50 * PAN, f"the strip follows, not {desk.x(a)}")
+    assert all(desk.settle()[wid]["y"] == rows[wid]["y"] for wid in rows) and desk.focused() == a
+    desk.quiet()
+    # Lifted at rest: back to the nearest edge, the first column.
+    desk.send("e")
+    wait_for(lambda: desk.x(a) == HOME, "back to the edge")
+    desk.quiet()
+    # Farther: the next column, and the focus with it. No window is resized, the
+    # others hear nothing at all, and no client hears of the gesture.
+    desk.swipe(*[(-40, 0)] * 8, rest=0.15)
+    wait_for(lambda: desk.focused() == b and desk.x(b) > 0, f"the second column, not {desk.focused()} {desk.x(b)}")
+    desk.quiet()
+    now = desk.settle()
+    assert 0 <= now[b]["x"] and now[b]["x"] + now[b]["width"] <= 1280 and now[b]["width"] == rows[b]["width"], now
+    assert configures == {wid: desk.logs[wid].read_text().count("configure") for wid in (c, d)}
+    assert desk.pointer() == at and not any("axis" in desk.logs[wid].read_text() for wid in (a, b, c, d))
+
+    # Past the start it gives way, less and less, and springs back.
+    desk.ipc.focus_window(a)
+    desk.quiet()
+    desk.swipe((100, 0), (100, 0), lift=False)
+    wait_for(lambda: HOME < desk.x(a) < HOME + 200 * PAN, f"the rubber band, {desk.x(a)}")
+    desk.quiet()
+    desk.send("e")
+    wait_for(lambda: desk.x(a) == HOME, "it springs back")
+    # A fling goes on by itself, the other way back; a canceled one does not.
+    frames = desk.queued()
+    desk.swipe(*[(-16, 0)] * 8, pause=0.012)
+    wait_for(lambda: desk.settle()[a]["x"] < HOME - 8 * 16 * PAN - 100, f"it goes on, {desk.x(a)}")
+    assert desk.queued() - frames > 12, "a glide has frames"
+    desk.quiet()
+    reached = desk.settle()
+    assert 0 <= reached[desk.focused()]["x"] and reached[desk.focused()]["x"] + reached[a]["width"] <= 1280
+    desk.swipe(*[(16, 0)] * 12, pause=0.012)
+    wait_for(lambda: desk.settle()[a]["x"] == HOME, f"and back, {desk.x(a)}")
+    desk.quiet()
+    desk.swipe(*[(-16, 0)] * 3, pause=0.012, cancel=True)
+    seen = []
+    for _ in range(80):
+        seen.append(desk.x(a))
+        time.sleep(0.01)
+    assert seen[-1] == HOME, (seen, HOME)
+    assert min(seen) >= HOME - 3 * 16 * PAN and desk.focused() == a, seen
+    desk.quiet()
+
+
+def frames(desk):
+    """However many events come, the windows move once per shown frame."""
+    a, *_ = three(desk)
+    showing = desk.process.flips.showing
+    desk.send("s", 3)
+    desk.send("S", -5)
+    wait_for(lambda: desk.x(a) == HOME - 5 * PAN, "it moves")
+    desk.quiet()
+    showing.clear()
+    desk.send("S", -5)
+    wait_for(lambda: desk.x(a) == HOME - 10 * PAN, "the frame that is on its way")
+    for _ in range(20):
+        desk.send("S", -2)
+    time.sleep(0.2)
+    assert desk.x(a) == HOME - 10 * PAN, "no more before it shows"
+    showing.set()
+    wait_for(lambda: desk.x(a) == HOME - 50 * PAN, f"all of it with the next one, {desk.x(a)}")
+    desk.quiet()
+    desk.send("e", 1)
+    wait_for(lambda: desk.x(a) == HOME, "back")
+    desk.quiet()
+
+
+def fingers(desk):
+    """Two fingers: over a window they are the client's, over a gap the strip's."""
+    a, b, c, d = three(desk)
+    rows = desk.settle()
+    heard = lambda wid: desk.logs[wid].read_text().count("axis")
+    y = rows[a]["y"] + rows[a]["height"] // 2
+    desk.ipc.move_cursor(rows[a]["x"] + 200, y)
+    desk.send("f", -30, -10)
+    desk.send("f")
+    wait_for(lambda: heard(a) >= 1, "the client hears it")
+    assert desk.settle() == rows
+    before = heard(a)
+    desk.ipc.move_cursor(rows[a]["x"] + rows[a]["width"] + GAP // 2, y)
+    assert desk.ipc.hit_test(rows[a]["x"] + rows[a]["width"] + GAP // 2, y).get("window_id") is None
+    # Until they lift, also when a window comes under the pointer.
+    for _ in range(4):
+        desk.send("f", -50, 3)
+    wait_for(lambda: desk.x(a) == HOME - 200 * PAN, f"the strip, {desk.x(a)}")
+    time.sleep(0.12)
+    desk.send("f")
+    wait_for(lambda: desk.focused() == b, "the column it shows")
+    desk.quiet()
+    # They are the client's again. A wheel always was.
+    now = desk.settle()
+    desk.ipc.move_cursor(now[b]["x"] + 200, y)
+    desk.send("f", 40, 0)
+    wait_for(lambda: heard(b) >= 1, "the client under the pointer")
+    assert desk.settle() == now and heard(a) == before
+
+
+def others(desk):
+    """What is not a three-finger swipe, or comes at the wrong time, moves nothing."""
+    ids = three(desk)
+    a = ids[0]
+    rows = desk.settle()
+    for count in (2, 4, 5):
+        desk.swipe((-60, 0), (-60, 0), fingers=count)
+    desk.send("S", -80)
+    desk.send("e")
+    time.sleep(0.1)
+    assert desk.settle() == rows
+    # A held button has the pointer.
+    desk.send("b", 0x110, 1)
+    desk.swipe((-60, 0), (-60, 0))
+    time.sleep(0.1)
+    assert desk.settle() == rows
+    desk.send("b", 0x110, 0)
+    # A pinch takes over from a swipe: the strip comes to rest.
+    desk.swipe((-20, 0), lift=False)
+    wait_for(lambda: desk.x(a) == HOME - 20 * PAN, "it follows")
+    time.sleep(0.12)
+    desk.send("i", 2)
+    wait_for(lambda: desk.x(a) == HOME, "it rests")
+    desk.send("S", -80)
+    desk.send("e")
+    desk.quiet()
+    assert desk.settle() == rows
+
+
+def taken(desk):
+    """A workspace switch or a lock ends the gesture, and nothing hidden asks for frames."""
+    a, b, *_ = three(desk)
+    desk.swipe((-30, 0), lift=False)
+    wait_for(lambda: desk.x(a) == HOME - 30 * PAN, "it follows")
+    desk.ipc.action("switch_workspace", {"workspace": 2})
+    desk.quiet()
+    desk.send("S", -300)
+    desk.quiet()
+    desk.ipc.action("switch_workspace", {"workspace": 1})
+    desk.send("S", -300)
+    desk.send("e")
+    wait_for(lambda: desk.x(a) == HOME, f"it came to rest, {desk.x(a)}")
+    desk.quiet()
+
+    # Gliding when it is hidden: at rest when it returns.
+    desk.swipe(*[(-40, 0)] * 8, pause=0.005)
+    desk.ipc.action("switch_workspace", {"workspace": 2})
+    desk.quiet()
+    desk.ipc.action("switch_workspace", {"workspace": 1})
+    desk.quiet()
+    now = desk.settle()
+    assert 0 <= now[desk.focused()]["x"] and now[desk.focused()]["x"] + now[a]["width"] <= 1280, now
+    desk.ipc.focus_window(a)
+    desk.quiet()
+
+    fixture = Path(tempfile.mkdtemp(prefix="strip-lock-"))
+    try:
+        compile_fixture(fixture)
+        desk.swipe((-30, 0), lift=False)
+        wait_for(lambda: desk.x(a) == HOME - 30 * PAN, "it follows")
+        env = dict(os.environ, XDG_RUNTIME_DIR=str(desk.tmp), WAYLAND_DISPLAY=wayland_display_name(desk.tmp))
+        lock = subprocess.Popen([str(fixture / "fixture"), "lock"], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        assert lock.stdout.readline() == "locked\n"
+        for _ in range(5):
+            desk.send("S", -80)
+        time.sleep(0.2)
+        before = desk.queued()
+        time.sleep(0.5)
+        assert desk.queued() - before <= 1, "frames behind the lock"
+        lock.stdin.write("unlock\n")
+        lock.stdin.flush()
+        assert lock.stdout.readline() == "unlocked\n"
+        lock.kill()
+        lock.wait()
+    finally:
+        shutil.rmtree(fixture)
+    desk.send("S", -80)
+    desk.send("e")
+    wait_for(lambda: desk.x(a) == HOME, f"it came to rest, {desk.x(a)}")
+    desk.quiet()
+
+
+def reveal(desk):
+    """The focus brings a column by gliding, not at once, and then rests."""
+    a, b, c, d = three(desk)
+    before = desk.queued()
+    desk.process.flips.showing.clear()
+    press(desk.ipc, RIGHT)
+    wait_for(lambda: desk.focused() == b, "the next column")
+    time.sleep(0.1)
+    assert desk.x(b) + 700 > 1280, "it is on its way"
+    desk.process.flips.showing.set()
+    wait_for(lambda: desk.x(b) + desk.settle()[b]["width"] <= 1280, "it is there")
+    assert desk.queued() - before > 6, desk.queued() - before
+    desk.quiet()
+    rest = desk.settle()
+    # Another key on the way goes on to the last one.
+    for _ in range(3):
+        press(desk.ipc, RIGHT)
+    wait_for(lambda: desk.focused() == d, "the last column")
+    desk.quiet()
+    now = desk.settle()
+    assert now[d]["x"] >= 0 and now[d]["x"] + now[d]["width"] <= 1280 and now != rest
+    desk.ipc.focus_window(a)
+    desk.quiet()
+    assert desk.x(a) == HOME
+
+
+def reduced(desk):
+    """With reduced motion the view jumps; the fingers still move it."""
+    a, b, *_ = three(desk)
+    before = desk.queued()
+    press(desk.ipc, RIGHT)
+    wait_for(lambda: desk.focused() == b, "the next column")
+    row = desk.settle()[b]
+    assert row["x"] >= 0 and row["x"] + row["width"] <= 1280 and desk.queued() - before < 8, desk.queued() - before
+    desk.swipe((25, 0), lift=False)
+    x = row["x"]
+    wait_for(lambda: desk.x(b) == x + 25 * PAN, "1:1")
+    desk.send("e")
+    desk.quiet()
+
+
+def edge(desk):
+    """A column held near the end of the display scrolls the strip under it."""
+    a, b, c, d = three(desk)
+    ipc = desk.ipc
+    row = desk.settle()[a]
+
+    def drag():
+        # The real button and motion: a drag goes on without further events.
+        ipc.move_cursor(row["x"] + 300, row["y"] + 200)
+        ipc.key(SUPER, True)
+        desk.send("b", 0x110, 1)
+        desk.send("m", 40, 0)
+        desk.send("m", 40, 0)
+
+    drag()
+    time.sleep(0.1)
+    assert desk.x(a) == HOME, "not in the middle"
+    x, _ = desk.pointer()
+    desk.send("m", int(1274 - x), 0)
+    wait_for(lambda: desk.x(d) + 40 < 1280, f"it scrolls on by itself, {desk.x(d)}", timeout=10)
+    # At the end of the strip there is nothing left to ask a frame for.
+    time.sleep(0.8)
+    before = desk.queued()
+    time.sleep(0.5)
+    assert desk.queued() - before <= 1, f"{desk.queued() - before} late frames"
+    end = {row["id"]: row for row in ipc.get_windows()}
+    assert end[d]["x"] >= 0 and end[d]["x"] + end[d]["width"] <= 1280, end
+    # Escape: nothing moved, and the view goes back to the window.
+    ipc.key(ESCAPE, True)
+    ipc.key(ESCAPE, False)
+    desk.send("b", 0x110, 0)
+    wait_for(lambda: desk.x(a) == HOME, f"back to it, {desk.x(a)}")
+    ipc.key(SUPER, False)
+    desk.quiet()
+    # Dropped there: it is the last column.
+    drag()
+    x, _ = desk.pointer()
+    desk.send("m", int(1274 - x), 0)
+    wait_for(lambda: desk.x(d) + 40 < 1280, "it scrolls again", timeout=10)
+    time.sleep(0.8)
+    desk.send("b", 0x110, 0)
+    ipc.key(SUPER, False)
+    desk.quiet()
+    done = desk.settle()
+    assert done[a]["x"] > done[d]["x"] and done[a]["x"] + done[a]["width"] <= 1280, done
+
+
+def displays(desk):
+    """A strip that runs down on a scaled display, beside one that runs across:
+    each follows only what is done over it, on its own display's frames."""
+    ipc = desk.ipc
+    wait_for(lambda: len(ipc.get_outputs()) == 2, "two displays")
+    left, right = sorted(ipc.get_outputs(), key=lambda row: row["x"])
+    print([(row["name"], row["x"], row["logical_width"], row["logical_height"], row["scale"]) for row in (left, right)])
+
+    def on(output, name):
+        ipc.move_cursor(200, 200, output=output["name"])
+        return desk.open(name)
+
+    across = [on(left, f"left-{n}") for n in "abc"]
+    down = [on(right, f"right-{n}") for n in "abc"]
+    ipc.focus_window(across[0])
+    desk.quiet()
+    ipc.focus_window(down[0])
+    desk.quiet()
+    rows = desk.settle()
+    assert rows[down[1]]["y"] > rows[down[0]]["y"] and rows[down[1]]["x"] == rows[down[0]]["x"], rows
+    ipc.move_cursor(300, 200, output=right["name"])
+    desk.swipe((-70, -12), (90, -12), lift=False)
+    wait_for(lambda: desk.settle()[down[0]]["y"] == rows[down[0]]["y"] - 24 * PAN, "down the strip, by its own axis")
+    now = desk.settle()
+    assert all(now[wid] == rows[wid] for wid in across), "the other strip rests"
+    time.sleep(0.12)
+    desk.send("e")
+    wait_for(lambda: desk.settle() == rows, "back")
+    desk.quiet()
+    # Farther, and gliding on the second display's own frames.
+    desk.swipe(*[(0, -40)] * 4, rest=0.12)
+    wait_for(lambda: desk.focused() == down[1], f"the next one down, {desk.focused()}")
+    desk.quiet()
+    now = desk.settle()
+    assert now[down[1]]["y"] >= right["y"] and now[down[1]]["y"] + now[down[1]]["height"] <= right["y"] + right["logical_height"], now
+    assert all(now[wid] == rows[wid] for wid in across)
+    ipc.move_cursor(300, 200, output=left["name"])
+    desk.swipe((-30, 0), lift=False)
+    wait_for(lambda: desk.x(across[0]) == rows[across[0]]["x"] - 30 * PAN, "the first strip")
+    assert desk.settle()[down[1]] == now[down[1]]
+    time.sleep(0.12)
+    desk.send("e")
+    desk.quiet()
+
+
+def run(scenario, extra="", outputs="1", gap=GAP):
+    with tempfile.TemporaryDirectory(prefix="clint-pad-") as directory:
+        tmp = Path(directory)
+        build_client(tmp)
+        compositor, log = spawn_compositor(tmp, renderer="pixman", outputs=outputs, config_content=CONFIG.format(gap=gap, extra=extra), env_extra={"REDIWM_IPC_AUTOMATION": "1"})
+        desk = None
+        try:
+            with IPCClient(tmp, timeout=15) as ipc:
+                desk = Pad(ipc, tmp, compositor)
+                scenario(desk)
+        except BaseException:
+            log.flush()
+            sys.stderr.write(Path(log.name).read_text()[-1500:])
+            raise
+        finally:
+            compositor.flips.showing.set()
+            for client in desk.clients.values() if desk else ():
+                client.kill()
+                client.wait()
+            stop_process(compositor)
+            log.close()
+    print(f"PASS: strip gestures, {scenario.__name__}", flush=True)
+
+
+if __name__ == "__main__":
+    os.environ.setdefault("REDIWM_TEST_BACKEND", "clint")
+    two = '''[[outputs]]
+name = "NATIVE-1"
+[[outputs]]
+name = "NATIVE-2"
+scale = 1.25
+scroll_direction = "vertical"
+'''
+    cases = [(swipes,), (frames,), (fingers,), (others,), (taken,), (reveal,), (reduced, '[animations]\nreduced_motion = "on"\n'), (edge,), (displays, two, "2")]
+    for case in cases:
+        if len(sys.argv) < 2 or case[0].__name__ in sys.argv[1:]:
+            run(*case)

@@ -575,6 +575,28 @@ const Input = struct {
         @import("native_repaint_origin.zig").emit(server, .direct_input_pointer);
     }
 
+    fn gesture(self: *Input, device: ?*c.struct_libinput_device, event: ?*c.struct_libinput_event_gesture, kind: EventType) void {
+        const seat = self.seat;
+        const beginning = kind != c.LIBINPUT_EVENT_GESTURE_SWIPE_UPDATE and kind != c.LIBINPUT_EVENT_GESTURE_SWIPE_END;
+        if (beginning) seat.start_tap = 0;
+        if (comptime !@hasDecl(@import("root"), "Host")) return;
+        const strips = @import("native_strip_gesture.zig");
+        switch (kind) {
+            c.LIBINPUT_EVENT_GESTURE_SWIPE_UPDATE => strips.swipeUpdate(seat, c.libinput_event_gesture_get_dx(event), c.libinput_event_gesture_get_dy(event)),
+            c.LIBINPUT_EVENT_GESTURE_SWIPE_END => strips.swipeEnd(seat, c.libinput_event_gesture_get_cancelled(event) != 0),
+            c.LIBINPUT_EVENT_GESTURE_SWIPE_BEGIN => {
+                c.idle_activity(seat);
+                // A palm that rests while its owner types swipes nothing.
+                if (device) |source| if (self.physical.getPtr(source)) |physical| if (physical.pad != null and
+                    pointer_devices.strictEnabled(&self.pointer_settings, source) and self.typing(physical.seat, c.libinput_event_gesture_get_time_usec(event))) return;
+                strips.swipeBegin(seat, c.libinput_event_gesture_get_finger_count(event));
+            },
+            // Another gesture takes over, as in Classic.
+            c.LIBINPUT_EVENT_GESTURE_PINCH_BEGIN => strips.end(seat, false),
+            else => {},
+        }
+    }
+
     fn touch(self: *Input, device: ?*c.struct_libinput_device, event: ?*c.struct_libinput_event_touch, kind: EventType) void {
         const seat = self.seat;
         const target = &seat.touch;
@@ -635,7 +657,12 @@ const Input = struct {
             c.LIBINPUT_EVENT_POINTER_SCROLL_FINGER,
             c.LIBINPUT_EVENT_POINTER_SCROLL_CONTINUOUS,
             => self.pointer(c.libinput_event_get_device(event), c.libinput_event_get_pointer_event(event), kind),
-            c.LIBINPUT_EVENT_GESTURE_SWIPE_BEGIN, c.LIBINPUT_EVENT_GESTURE_PINCH_BEGIN, c.LIBINPUT_EVENT_GESTURE_HOLD_BEGIN => self.seat.start_tap = 0,
+            c.LIBINPUT_EVENT_GESTURE_SWIPE_BEGIN,
+            c.LIBINPUT_EVENT_GESTURE_SWIPE_UPDATE,
+            c.LIBINPUT_EVENT_GESTURE_SWIPE_END,
+            c.LIBINPUT_EVENT_GESTURE_PINCH_BEGIN,
+            c.LIBINPUT_EVENT_GESTURE_HOLD_BEGIN,
+            => self.gesture(c.libinput_event_get_device(event), c.libinput_event_get_gesture_event(event), kind),
             c.LIBINPUT_EVENT_TOUCH_DOWN,
             c.LIBINPUT_EVENT_TOUCH_MOTION,
             c.LIBINPUT_EVENT_TOUCH_UP,
@@ -835,6 +862,16 @@ const Input = struct {
 fn scroll(seat: *Seat, event: ?*c.struct_libinput_event_pointer, kind: EventType, axes: [2]bool) void {
     const time = c.libinput_event_pointer_get_time(event);
     const wheel = kind == c.LIBINPUT_EVENT_POINTER_SCROLL_WHEEL;
+    if (comptime @hasDecl(@import("root"), "Host")) if (kind == c.LIBINPUT_EVENT_POINTER_SCROLL_FINGER) {
+        var way = [2]f64{ 0, 0 };
+        inline for (.{ c.LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL, c.LIBINPUT_POINTER_AXIS_SCROLL_HORIZONTAL }, 0..) |axis, index| {
+            if (axes[index] and c.libinput_event_pointer_has_axis(event, axis) != 0) way[index] = c.libinput_event_pointer_get_scroll_value(event, axis);
+        }
+        if (@import("native_strip_gesture.zig").finger(seat, way[1], way[0])) {
+            if (way[0] != 0 or way[1] != 0) seat.start_tap = 0;
+            return c.idle_activity(seat);
+        }
+    };
     const handlers = &c.seat_pointer_events;
     handlers.axis_source.?(seat, null, switch (kind) {
         c.LIBINPUT_EVENT_POINTER_SCROLL_WHEEL => c.WL_POINTER_AXIS_SOURCE_WHEEL,
