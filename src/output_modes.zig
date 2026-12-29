@@ -2,6 +2,11 @@
 //! backend. Some laptop panels advertise only their native resolution.
 const std = @import("std");
 const wlr = @import("wlroots");
+const log = std.log.scoped(.output_modes);
+
+fn probingDisabled(value: ?[]const u8) bool {
+    return if (value) |setting| std.mem.eql(u8, setting, "1") else false;
+}
 
 pub const Choice = struct {
     width: i32,
@@ -56,6 +61,14 @@ pub fn customChoice(output: *wlr.Output, width: i32, height: i32, refresh: ?i32)
 }
 
 pub fn appendCustom(allocator: std.mem.Allocator, choices: *std.ArrayList(Choice), output: *wlr.Output) !void {
+    if (!output.isDrm()) return;
+    const name = std.mem.span(output.name);
+    const setting = std.c.getenv("REDIWM_DISABLE_CUSTOM_MODE_PROBING");
+    if (probingDisabled(if (setting) |value| std.mem.span(value) else null)) {
+        log.info("{s}: custom mode probing disabled (issue #925)", .{name});
+        return;
+    }
+    log.info("{s}: enumerating custom mode candidates (issue #925)", .{name});
     for (sizes) |size| {
         const candidate = customChoice(output, size[0], size[1], null) orelse continue;
         var present = false;
@@ -70,8 +83,20 @@ pub fn appendCustom(allocator: std.mem.Allocator, choices: *std.ArrayList(Choice
         defer state.finish();
         candidate.setState(&state);
         // Testing does not modeset the display. Never list rejected timings.
-        if (output.testState(&state)) try choices.append(allocator, candidate);
+        log.info("{s}: testing custom mode {d}x{d}@{d} mHz (issue #925)", .{ name, candidate.width, candidate.height, candidate.refresh });
+        const accepted = output.testState(&state);
+        log.info("{s}: custom mode {d}x{d}@{d} mHz accepted={} (issue #925)", .{ name, candidate.width, candidate.height, candidate.refresh, accepted });
+        if (accepted) try choices.append(allocator, candidate);
     }
+    log.info("{s}: custom mode enumeration complete (issue #925)", .{name});
+}
+
+test "only explicit 1 disables custom probing" {
+    try std.testing.expect(!probingDisabled(null));
+    try std.testing.expect(!probingDisabled(""));
+    try std.testing.expect(!probingDisabled("0"));
+    try std.testing.expect(!probingDisabled("true"));
+    try std.testing.expect(probingDisabled("1"));
 }
 
 test "lower resolution candidates preserve panel aspect ratio and never upscale" {
