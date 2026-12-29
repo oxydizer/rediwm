@@ -200,5 +200,5 @@ pub export fn map_content(surface: *Surface) void {
     if (surface.x_unmanaged and surface.workspace_id == 0) surface.workspace_id = if (surface.owner != null) workspace.slot(surface.owner) else workspace.active(server);
     if (!workspace.visible(surface)) enabled = false;
     if (surface.owner != null and !c.window_visible(surface.owner)) enabled = false;
-    c.rediwm_node_set_enabled(&surface.tree.*.node, enabled);
+    c.rediwm_node_set_enabled(&surface.tree.*.node, enabled and !surface.strip_outside);
 }

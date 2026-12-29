@@ -356,7 +356,7 @@ fn workspaces(self: *Host, a: A, primary: ?[]const u8, active: *u8) !settings.Wo
         item.* = .{
             .exists = exists,
             .output = if (exists) primary else null,
-            .layout = if (now.split_mode and now.floating & bit == 0) .split else .floating,
+            .layout = if (!now.split_mode or now.floating & bit != 0) .floating else if (now.scrolling & bit != 0) .scrolling else .split,
         };
     }
     return .{ .active = now.split_mode, .default_layout = if (now.split_mode) .split else .floating, .items = items };
@@ -393,7 +393,8 @@ fn power(self: *Host, a: A) !settings.Power {
 /// The split mode, or windows that overlap. Canvas and Scrolling fall back to
 /// the latter, which `temporary_mode` tells Settings.
 pub fn effectiveMode(self: *Host) config.loader.DesktopMode {
-    return if (native.desktop_layout_enabled(self.server)) .tiling else .classic;
+    if (!native.desktop_layout_enabled(self.server)) return .classic;
+    return if (native.desktop_layout_scrolling(self.server)) .scrolling else .tiling;
 }
 
 fn action(context: *anyopaque, caller: Ipc.Caller, change: settings.Action) !?void {
@@ -442,13 +443,12 @@ fn action(context: *anyopaque, caller: Ipc.Caller, change: settings.Action) !?vo
             if (!restored) return error.DeviceNotRestored;
         },
         .desktop_mode => |mode| switch (mode) {
-            .classic, .tiling => self.setNativeLayout(mode == .tiling),
-            .canvas, .scrolling => return error.Unsupported,
+            .classic, .tiling, .scrolling => self.setNativeMode(mode),
+            .canvas => return error.Unsupported,
         },
         .workspace_layout => |choice| {
             if (choice.workspace == 0 or choice.workspace > workspace_count) return error.InvalidRequest;
-            if (choice.layout == .scrolling) return error.Unsupported;
-            if (!native.desktop_layout_workspace_set(self.server, choice.workspace, choice.layout != .floating)) return error.Unavailable;
+            if (!native.desktop_layout_workspace_set(self.server, choice.workspace, @import("native_window_ipc.zig").layoutCode(choice.layout))) return error.Unavailable;
         },
         .volume_moved => self.sounds.volumeAsked(),
         .preview_sound => |name| {

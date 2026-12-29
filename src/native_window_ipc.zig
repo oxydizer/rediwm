@@ -44,6 +44,15 @@ fn shown(scene: *Server, id: u64) !void {
     if (owner.tab_hidden) return error.WindowNotVisible;
 }
 
+/// Null follows the desktop mode.
+pub fn layoutCode(layout: ?@import("config").workspace_layout.Layout) c.enum_desktop_workspace_layout {
+    return switch (layout orelse return c.WORKSPACE_LAYOUT_MODE) {
+        .floating => c.WORKSPACE_LAYOUT_FLOATING,
+        .split => c.WORKSPACE_LAYOUT_SPLIT,
+        .scrolling => c.WORKSPACE_LAYOUT_SCROLLING,
+    };
+}
+
 fn run(scene: *Server, action: p.Action) !void {
     switch (action) {
         inline .minimize_window, .maximize_window, .fullscreen_window, .move_to_workspace, .move_window_to, .set_window_size => |args| try shown(scene, args.id),
@@ -79,11 +88,7 @@ fn run(scene: *Server, action: p.Action) !void {
             change.resized = .{ .id = args.id, .width = args.width, .height = args.height };
             try @import("native_window.zig").ipcResize(scene, args.id, args.width, args.height);
         },
-        .set_workspace_layout => |args| try windows.ipcSetWorkspaceLayout(scene, args.workspace, if (args.layout) |layout| switch (layout) {
-            .split => true,
-            .floating => false,
-            .scrolling => return error.Unsupported,
-        } else true),
+        .set_workspace_layout => |args| try windows.ipcSetWorkspaceLayout(scene, args.workspace, layoutCode(args.layout)),
         .tiling_action => |args| try windows.ipcTiling(scene, args.id, switch (args.action) {
             .toggle_floating => c.SHORTCUT_LAYOUT_FLOAT,
             .toggle_workspace_tiling => c.SHORTCUT_LAYOUT_WORKSPACE,
@@ -99,7 +104,9 @@ fn run(scene: *Server, action: p.Action) !void {
             .always_float_app => c.SHORTCUT_ALWAYS_FLOAT_APP,
             .always_tile_app => c.SHORTCUT_ALWAYS_TILE_APP,
             .forget_app_floating => c.SHORTCUT_FORGET_APP,
-            .consume_left, .consume_right, .cycle_column_width => return error.Unsupported,
+            .consume_left => c.SHORTCUT_LAYOUT_CONSUME_LEFT,
+            .consume_right => c.SHORTCUT_LAYOUT_CONSUME_RIGHT,
+            .cycle_column_width => c.SHORTCUT_LAYOUT_CYCLE_WIDTH,
         }),
         .tab_group_join => |args| {
             const member = try windows.ipcWindow(scene, args.id);

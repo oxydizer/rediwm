@@ -4,6 +4,9 @@ const std = @import("std");
 const c = @import("native_scene");
 const geometry = @import("native_model_geometry.zig");
 const layout = @import("auto_layout.zig");
+const strips = @import("native_strip.zig");
+const scroll = @import("scroll_layout.zig");
+const targets = @import("scroll_targets.zig");
 const membership = @import("tiling_membership.zig");
 const Floating = @import("desktop_model").floating;
 const tile_drag = @import("desktop_model").tile_drag;
@@ -34,9 +37,12 @@ const Entry = struct {
     gap: u32 = 0,
     identity: u32 = 0,
     valid: bool = false,
+    /// Where the workspace scrolls; the tree is kept for its return.
+    strip: strips.Entry = .{},
 
     fn deinit(self: *Entry) void {
         self.tree.deinit(alloc);
+        self.strip.deinit();
         self.members.deinit(alloc);
         self.* = .{};
     }
@@ -66,6 +72,8 @@ const Entry = struct {
 };
 
 const State = struct {
+    /// Scene passes started from the layout within one another.
+    nested: u8 = 0,
     trees: [workspace.count][c.MAX_HEADS]Entry = @splat(@splat(.{})),
     drag: ?Drag = null,
 };
@@ -114,6 +122,72 @@ pub export fn desktop_layout_set(raw: *anyopaque, enabled: bool) void {
     // renderer timer or a second recursive repaint.
 }
 
+pub const Kind = enum { floating, split, scrolling };
+
+/// How workspace `id` arranges its windows on a tiled desktop.
+pub fn kindOf(server: *const Server, id: u32) Kind {
+    const bit = workspace.bit(id);
+    if (server.automatic_suspended & bit != 0) return .floating;
+    if (server.automatic_strip & bit != 0) return .scrolling;
+    return if (server.automatic_scrolling and server.automatic_split & bit == 0) .scrolling else .split;
+}
+
+/// The layout workspace `id` has of its own; null where it follows the mode.
+pub fn choiceOf(server: *const Server, id: u32) ?Kind {
+    const bit = workspace.bit(id);
+    if (server.automatic_suspended & bit != 0) return .floating;
+    if (server.automatic_strip & bit != 0) return .scrolling;
+    return if (server.automatic_split & bit != 0) .split else null;
+}
+
+pub fn choose(server: *Server, id: u32, choice: ?Kind) void {
+    const bit = workspace.bit(id);
+    server.automatic_suspended &= ~bit;
+    server.automatic_strip &= ~bit;
+    server.automatic_split &= ~bit;
+    switch (choice orelse return) {
+        .floating => server.automatic_suspended |= bit,
+        .scrolling => server.automatic_strip |= bit,
+        .split => server.automatic_split |= bit,
+    }
+}
+
+pub export fn desktop_layout_scrolling(raw: *anyopaque) bool {
+    const server: *Server = @ptrCast(@alignCast(raw));
+    return server.automatic_scrolling;
+}
+
+/// Between the tiled modes, as in Classic: workspaces that follow the mode
+/// change, and entering Scrolling takes their snapped and floating windows in.
+pub export fn desktop_layout_set_scrolling(raw: *anyopaque, scrolling: bool) void {
+    const server: *Server = @ptrCast(@alignCast(raw));
+    if (server.automatic_scrolling == scrolling) return;
+    server.automatic_scrolling = scrolling;
+    if (!server.automatic_layout) return;
+    if (comptime @hasDecl(@import("root"), "Host")) @import("native_layout_undo.zig").clear(server);
+    if (scrolling) {
+        var surfaces = wl.Surfaces.init(&server.surfaces);
+        while (surfaces.next()) |surface| {
+            if (!mapped(surface) or surface.owner != null or choiceOf(server, workspace.slot(surface)) != null) continue;
+            surface.automatic_override = false;
+            surface.automatic_floating = false;
+            release(surface);
+        }
+    }
+    note(server);
+}
+
+/// Lets go of a manual snap, so that the layout can take the window.
+fn release(surface: *Surface) void {
+    if (surface.tile == 0 or surface.maximized or surface.fullscreen) return;
+    surface.automatic_override = false;
+    surface.automatic_floating = false;
+    surface.tile = 0;
+    surface.manual_snap_output = 0;
+    surface.manual_half = .{};
+    if (floating(surface) or neverTiles(surface)) c.window_configure(surface);
+}
+
 /// Members of a tab group hand their place in the tree on with it.
 pub fn keyOf(surface: *Surface) layout.Key {
     return .{ .id = leaf(surface) };
@@ -132,6 +206,23 @@ fn entryOf(server: *Server, id: u32, identity: u64) ?*Entry {
 pub fn treeOf(server: *Server, id: u32, identity: u64) ?*const layout.Tree {
     const entry = entryOf(server, id, identity) orelse return null;
     return if (entry.identity == identity) &entry.tree else null;
+}
+
+pub fn stripOf(server: *Server, id: u32, identity: u64) ?*const scroll.Strip {
+    const entry = entryOf(server, id, identity) orelse return null;
+    return if (entry.identity == identity) &entry.strip.strip else null;
+}
+
+/// As `replaceTree`. The view is navigation, not layout: it stays, unless
+/// `view` brings one along.
+pub fn replaceStrip(server: *Server, id: u32, identity: u64, strip: *scroll.Strip, view: ?f64) void {
+    const entry = entryOf(server, id, identity) orelse return;
+    const at = view orelse entry.strip.strip.view;
+    entry.strip.deinit();
+    entry.strip.strip = strip.*;
+    entry.strip.strip.view = at;
+    strip.* = .{};
+    entry.identity = @intCast(identity);
 }
 
 pub fn copyTree(server: *Server, id: u32, identity: u64, allocator: std.mem.Allocator) !layout.Tree {
@@ -236,19 +327,30 @@ pub export fn desktop_layout_workspace_toggle(raw: *anyopaque) bool {
     if (!server.automatic_layout or server.locker != null) return false;
     _ = state(server) orelse return false;
     const id = workspace.active(server);
-    return desktop_layout_workspace_set(raw, id, server.automatic_suspended & workspace.bit(id) != 0);
+    // Floating, or back to the desktop mode's layout.
+    return desktop_layout_workspace_set(raw, id, if (kindOf(server, id) == .floating) c.WORKSPACE_LAYOUT_MODE else c.WORKSPACE_LAYOUT_FLOATING);
 }
 
-/// Split placement, or floating, for one workspace while split mode is on.
-pub export fn desktop_layout_workspace_set(raw: *anyopaque, id: u32, split: bool) bool {
+/// The layout of one workspace while the desktop is tiled.
+pub export fn desktop_layout_workspace_set(raw: *anyopaque, id: u32, wanted: c.enum_desktop_workspace_layout) bool {
     const server: *Server = @ptrCast(@alignCast(raw));
     if (id == 0 or id > workspace.count or !server.automatic_layout or server.locker != null) return false;
     _ = state(server) orelse return false;
-    const bit = workspace.bit(id);
-    if ((server.automatic_suspended & bit == 0) == split) return true;
+    const choice: ?Kind = switch (wanted) {
+        c.WORKSPACE_LAYOUT_FLOATING => .floating,
+        c.WORKSPACE_LAYOUT_SPLIT => .split,
+        c.WORKSPACE_LAYOUT_SCROLLING => .scrolling,
+        else => null,
+    };
+    if (choiceOf(server, id) == choice) return true;
+    const previous = kindOf(server, id);
     var change = Change.start(server, &.{id});
     defer change.end();
-    server.automatic_suspended ^= bit;
+    choose(server, id, choice);
+    if (previous != .scrolling and kindOf(server, id) == .scrolling) {
+        var surfaces = wl.Surfaces.init(&server.surfaces);
+        while (surfaces.next()) |surface| if (mapped(surface) and surface.owner == null and workspace.slot(surface) == id) release(surface);
+    }
     @import("native_repaint_origin.zig").emit(server, .auto_layout_desktop_layout_workspace_toggle);
     note(server);
     return true;
@@ -278,7 +380,7 @@ fn tileOf(surface: *Surface) ?Tile {
         surface.minimized or covered(surface) or server.head_count == 0) return null;
     const current = state(server) orelse return null;
     const slot = workspace.active(server) - 1;
-    if (server.automatic_suspended & workspace.bit(slot + 1) != 0) return null;
+    if (kindOf(server, slot + 1) != .split) return null;
     const head = headFor(server, surface);
     const entry = &current.trees[slot][head];
     const key: layout.Key = .{ .id = leaf(surface) };
@@ -293,15 +395,61 @@ fn rearrange(server: *Server, entry: *Entry) void {
 
 pub export fn window_layout_action(target: ?*Surface, action: c_int) bool {
     const surface = target orelse return false;
-    const edit = editFor(action) orelse return false;
     if (!surface.server.*.automatic_layout) return false;
     desktop_layout_sync(surface.server);
+    if (kindOf(surface.server, workspace.slot(surface)) == .scrolling) return stripAction(surface, action);
+    const edit = editFor(action) orelse return false;
     const tile = tileOf(surface) orelse return false;
     var change = Change.start(surface.server, &.{@as(u32, @intCast(tile.slot + 1))});
     defer change.end();
     if (!tile.entry.tree.edit(tile.key, edit)) return false;
     rearrange(surface.server, tile.entry);
     return true;
+}
+
+/// The strip that has the window's column, if it shows on this workspace now.
+fn stripWith(surface: *Surface) ?*Entry {
+    const server: *Server = surface.server;
+    if (!server.automatic_layout or server.locker != null or !eligible(surface) or !workspace.visible(surface) or
+        surface.minimized or server.head_count == 0) return null;
+    const id = workspace.active(server);
+    if (kindOf(server, id) != .scrolling) return null;
+    const current = state(server) orelse return null;
+    const entry = &current.trees[id - 1][headFor(server, surface)];
+    return if (entry.strip.valid and entry.strip.strip.rectangle(keyOf(surface)) != null) entry else null;
+}
+
+fn stripAction(surface: *Surface, code: c_int) bool {
+    const server: *Server = surface.server;
+    const entry = stripWith(surface) orelse return false;
+    if (covered(surface)) return false;
+    const head = &server.heads[headFor(server, surface)];
+    const preferences = strips.Preferences.of(server, head, workArea(server, head) orelse return false);
+    const action = strips.actionFor(code, &preferences) orelse return false;
+    var change = Change.start(server, &.{workspace.active(server)});
+    defer change.end();
+    const done = targets.act(&entry.strip.strip, alloc, keyOf(surface), action) catch return false;
+    if (!done) return false;
+    entry.strip.valid = false;
+    @import("native_repaint_origin.zig").emit(server, .auto_layout_window_layout_action);
+    return true;
+}
+
+/// The window an arrow key moves the focus to from `selected` on a scrolling
+/// workspace. Null: it does not scroll, and the arrow goes by position.
+/// The window itself: there is none on that side.
+pub fn stripNeighbor(server: *Server, selected: ?*Surface, arrow: targets.Arrow) ?*Surface {
+    if (!server.automatic_layout or kindOf(server, workspace.active(server)) != .scrolling) return null;
+    desktop_layout_sync(server);
+    const from = @constCast(workspace.owner(selected orelse return null));
+    const entry = stripWith(from) orelse return null;
+    const strip = &entry.strip.strip;
+    const next = strip.neighbor(keyOf(from), targets.stepFor(strip.direction, arrow)) orelse return from;
+    var surfaces = wl.Surfaces.init(&server.surfaces);
+    while (surfaces.next()) |surface| {
+        if (eligible(surface) and !surface.tab_hidden and workspace.visible(surface) and leaf(surface) == next.id) return surface;
+    }
+    return from;
 }
 
 /// Hold the dividers behind `edges` of a tile. The next scene pass sends
@@ -399,14 +547,102 @@ fn member(surface: *Surface) layout.Member {
     });
 }
 
+/// As `member`, but a maximized or fullscreen window keeps its column and
+/// fills the display there. X11 ones cover the strip, as they do split tiles.
+fn stripMember(surface: *Surface) layout.Member {
+    var result = strips.bounded(member(surface));
+    if (surface.minimized or surface.top == null or surface.xwayland) return result;
+    if (surface.fullscreen) result.cover = .fullscreen else if (surface.maximized) result.cover = .maximized;
+    result.active = true;
+    return result;
+}
+
+fn workArea(server: *Server, head: *const c.struct_output_head) ?c.struct_rediwm_snap {
+    const area = if (head.usable.width > 0) head.usable else if (head.index == 0 and server.work_area.width > 0) server.work_area else head.box;
+    return if (area.width <= 0 or area.height <= 0) null else area;
+}
+
+/// The strip column of the window the user has selected, or of its owner. One
+/// that is about to get the focus counts: the seat picks only from windows
+/// that show.
+fn selectedKey(server: *Server) ?layout.Key {
+    if (comptime !@hasDecl(c, "seat_init")) return null else {
+        const seat = server.seat orelse return null;
+        const waits = server.map_focus != 0 and (seat.*.grab.target != null or seat.*.transfer != null);
+        const pending: ?*Surface = if (server.pending_focus == 0 or waits) null else blk: {
+            var surfaces = wl.Surfaces.init(&server.surfaces);
+            while (surfaces.next()) |surface| if (surface.map_id == server.pending_focus) break :blk surface;
+            break :blk null;
+        };
+        const selected: *Surface = pending orelse (seat.*.selected orelse return null);
+        const owner: *Surface = @constCast(workspace.owner(selected));
+        return if (mapped(owner) and workspace.visible(owner)) keyOf(owner) else null;
+    }
+}
+
+/// Hides what a strip has scrolled off its display and onto a neighboring
+/// one, and shows what came back. True if anything changed.
+fn hideOutside(server: *Server) bool {
+    const scrolling = server.automatic_layout and kindOf(server, workspace.active(server)) == .scrolling;
+    var changed = false;
+    var surfaces = wl.Surfaces.init(&server.surfaces);
+    while (surfaces.next()) |surface| {
+        if (!mapped(surface) or !workspace.visible(surface)) continue;
+        const owner: *Surface = @constCast(workspace.owner(surface));
+        const hidden = scrolling and stripWith(owner) != null and strips.strays(server, surface, headFor(server, owner));
+        if (surface.strip_outside == hidden) continue;
+        surface.strip_outside = hidden;
+        changed = true;
+    }
+    if (changed) c.window_refresh(server);
+    return changed;
+}
+
 fn before(_: void, a: layout.Member, b: layout.Member) bool {
     return a.order < b.order;
 }
 
 pub export fn desktop_layout_sync(server: *Server) void {
     if (server.locker != null) return;
+    const moved = arrange(server);
+    const shown = hideOutside(server);
+    // The pass that called this has collected the scene already. Collect it
+    // again in the same dispatch; the second time nothing moves.
+    if (moved or shown) again(server);
+}
+
+/// Collects the scene once more in this dispatch. One pass settles a strip and
+/// the next one its focus; a window that never gets where it should must not
+/// go on for good.
+fn again(server: *Server) void {
+    const current = state(server) orelse return;
+    if (current.nested >= 4) return;
+    current.nested += 1;
+    @import("native_repaint_origin.zig").emit(server, .auto_layout_window_layout_action);
+    // The desktop may have left its layout meanwhile.
+    if (server.automatic_layout_state) |raw| {
+        const left: *State = @ptrCast(@alignCast(raw));
+        left.nested -|= 1;
+    }
+}
+
+/// Once the focus is settled: a strip shows the column that has it now. A new
+/// window, for one, gets the focus only after the layout made room for it.
+pub fn follow(server: *Server) void {
+    if (server.locker != null or !server.automatic_layout or kindOf(server, workspace.active(server)) != .scrolling) return;
+    const key = selectedKey(server) orelse return;
+    const current = state(server) orelse return;
+    for (current.trees[workspace.active(server) - 1][0..@min(server.head_count, c.MAX_HEADS)]) |*entry| {
+        if (entry.strip.strip.rectangle(key) == null) continue;
+        if (entry.strip.shown == null or !std.meta.eql(entry.strip.shown.?, key)) again(server);
+        return;
+    }
+}
+
+/// True if a strip moved windows on its own, with no commit to wait for.
+fn arrange(server: *Server) bool {
     if (!server.automatic_layout) {
-        if (server.automatic_layout_state == null) return;
+        if (server.automatic_layout_state == null) return false;
         var surfaces = wl.Surfaces.init(&server.surfaces);
         while (surfaces.next()) |surface| if (mapped(surface)) {
             clear(surface);
@@ -414,36 +650,38 @@ pub export fn desktop_layout_sync(server: *Server) void {
             surface.automatic_override = false;
         };
         desktop_layout_finish(server);
-        return;
+        return false;
     }
-    if (server.head_count == 0 or server.head_count > c.MAX_HEADS) return;
-    const current = state(server) orelse return;
+    if (server.head_count == 0 or server.head_count > c.MAX_HEADS) return false;
+    const current = state(server) orelse return false;
     const active = workspace.active(server);
-    if (server.automatic_suspended & workspace.bit(active) != 0) {
+    const kind = kindOf(server, active);
+    if (kind == .floating) {
         var visible = wl.Surfaces.init(&server.surfaces);
         while (visible.next()) |surface| {
             if (mapped(surface) and workspace.visible(surface)) clear(surface);
         }
-        return;
+        return false;
     }
     var surfaces = wl.Surfaces.init(&server.surfaces);
     while (surfaces.next()) |surface| {
         if (!mapped(surface) or !workspace.visible(surface)) continue;
         if (!eligible(surface)) clear(surface);
     }
+    const selected = selectedKey(server);
+    var moved = false;
     const host = server.desktop_input;
     const gap = if (host != null and host.*.window_gap != null) host.*.window_gap.?(host.*.context) else 8;
     for (0..server.head_count) |index| {
         const head = &server.heads[index];
-        const area = if (head.usable.width > 0) head.usable else if (index == 0 and server.work_area.width > 0) server.work_area else head.box;
-        if (area.width <= 0 or area.height <= 0) continue;
+        const area = workArea(server, head) orelse continue;
         const usable: layout.Box = geometry.toModel(area);
         var members: [max_members]layout.Member = undefined;
         var count: usize = 0;
         surfaces = wl.Surfaces.init(&server.surfaces);
         while (surfaces.next()) |surface| {
             if (!eligible(surface) or !workspace.visible(surface) or headFor(server, surface) != index) continue;
-            const candidate = member(surface);
+            const candidate = if (kind == .scrolling) stripMember(surface) else member(surface);
             // Keep the oldest bounded set even if the surface list is in a
             // different creation order. Overflow remains a floating window.
             if (count == members.len) {
@@ -460,6 +698,22 @@ pub export fn desktop_layout_sync(server: *Server) void {
         std.mem.sort(layout.Member, members[0..count], {}, before);
         membership.finalize(members[0..count]);
         const entry = &current.trees[active - 1][index];
+        if (kind == .scrolling) {
+            if (entry.identity != head.mode.identity) entry.deinit();
+            entry.identity = head.mode.identity;
+            if (!entry.strip.sync(members[0..count], usable, gap, strips.Preferences.of(server, head, area), selected)) continue;
+            surfaces = wl.Surfaces.init(&server.surfaces);
+            while (surfaces.next()) |surface| {
+                if (!eligible(surface) or !workspace.visible(surface) or headFor(server, surface) != index) continue;
+                const rect = entry.strip.strip.rectangle(keyOf(surface)) orelse {
+                    if (!surface.minimized and !covered(surface)) clear(surface);
+                    continue;
+                };
+                surface.automatic_output = head.mode.identity;
+                if (strips.place(surface, rect, all_edges)) moved = true;
+            }
+            continue;
+        }
         if (!entry.sync(members[0..count], usable, gap, head.mode.identity)) continue;
         surfaces = wl.Surfaces.init(&server.surfaces);
         while (surfaces.next()) |surface| {
@@ -474,4 +728,5 @@ pub export fn desktop_layout_sync(server: *Server) void {
             _ = c.window_auto_place(surface, .{ .x = rect.x, .y = rect.y, .width = rect.width, .height = rect.height }, all_edges);
         }
     }
+    return moved;
 }

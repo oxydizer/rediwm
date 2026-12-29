@@ -198,6 +198,17 @@ pub fn audioKey(context: ?*anyopaque, code: u32) callconv(.c) bool {
             manager.cycle();
             return true;
         },
+        .tiling => |tiling| {
+            const native_scene = @import("native_scene");
+            const strip = switch (tiling) {
+                .consume_left => native_scene.SHORTCUT_LAYOUT_CONSUME_LEFT,
+                .consume_right => native_scene.SHORTCUT_LAYOUT_CONSUME_RIGHT,
+                .cycle_column_width => native_scene.SHORTCUT_LAYOUT_CYCLE_WIDTH,
+                else => return false,
+            };
+            @import("native_seat_windows.zig").shortcutStrip(@ptrCast(@alignCast(self.server)), strip) catch {};
+            return true;
+        },
         .layout_snapshot => |snapshot| {
             const saved = @import("native_saved_layout.zig");
             (switch (snapshot) {

@@ -251,11 +251,18 @@ pub fn panelButton(context: ?*anyopaque, code: u32, pressed: bool) callconv(.c) 
     return id;
 }
 
+/// A tiled desktop in the mode used last, or a stacking one.
 pub fn setNativeLayout(self: *Host, enabled: bool) void {
-    native.desktop_layout_set(self.server, enabled);
+    setNativeMode(self, if (!enabled) .classic else if (native.desktop_layout_scrolling(self.server)) .scrolling else .tiling);
+}
+
+/// `classic`, `tiling` or `scrolling`.
+pub fn setNativeMode(self: *Host, mode: @import("config").loader.DesktopMode) void {
+    if (mode.tiled()) native.desktop_layout_set_scrolling(self.server, mode == .scrolling);
+    native.desktop_layout_set(self.server, mode.tiled());
     // Choose the configured profile for this session without changing
     // the user's installed default desktop preferences.
-    if (self.preferences) |*prefs| prefs.compositor.desktop_mode = if (enabled) .tiling else .classic;
+    if (self.preferences) |*prefs| prefs.compositor.desktop_mode = mode;
 }
 
 pub fn runWorkspaceSelection(self: *Host) void {
@@ -268,7 +275,7 @@ pub fn runWorkspaceSelection(self: *Host) void {
     const menu = @import("taskbar/native_workspace_menu.zig");
     switch (id) {
         menu.classic_id => self.setNativeLayout(false),
-        menu.tiling_id => self.setNativeLayout(true),
+        menu.tiling_id => self.setNativeMode(.tiling),
         menu.floating_id => _ = native.desktop_layout_workspace_toggle(self.server),
         else => _ = native.desktop_workspace_select(self.server, id),
     }

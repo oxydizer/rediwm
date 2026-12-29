@@ -98,10 +98,11 @@ struct server {
   bool (*snap_preview_target)(struct server *, struct edge_snap *);
   const struct desktop_host *desktop_input;
   bool desktop_selected;
-  bool workspace_enabled, automatic_layout;
+  bool workspace_enabled, automatic_layout, automatic_scrolling;
   void *automatic_layout_state;
   void *layout_undo; /* native_layout_undo.zig */
   uint32_t workspace_id, workspace_existing, automatic_suspended;
+  uint32_t automatic_split, automatic_strip; /* workspaces with this layout of their own */
   uint64_t workspace_focus[NATIVE_WORKSPACE_COUNT];
   bool workspace_desktop[NATIVE_WORKSPACE_COUNT];
   uint64_t newest_window, windows_revision, focused_window, pending_focus;
@@ -358,6 +359,7 @@ struct surface {
   struct half_placement manual_half;
   uint32_t automatic_edges, automatic_output;
   bool automatic_floating, automatic_override;
+  bool strip_outside; /* scrolled onto another display: not shown */
   uint32_t window_rules, open_focus_rule;
   int8_t always_on_top; /* the user's choice over the rules: 1 on, -1 off */
   struct window_open_rules open_rules;

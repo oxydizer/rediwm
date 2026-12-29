@@ -275,7 +275,8 @@ pub fn apply(self: *Host, loaded: loader.Config, look: ?theme_settings.ThemeUpda
     state.saved_mode = now.compositor.desktop_mode;
     const effective = live.effectiveMode(self);
     if (state.saved_mode != had_mode) {
-        native.desktop_layout_set(self.server, state.saved_mode == .tiling);
+        if (state.saved_mode.tiled()) native.desktop_layout_set_scrolling(self.server, state.saved_mode == .scrolling);
+        native.desktop_layout_set(self.server, state.saved_mode.tiled());
         now.compositor.desktop_mode = live.effectiveMode(self);
     } else now.compositor.desktop_mode = effective;
 

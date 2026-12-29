@@ -1,0 +1,194 @@
+//! Clint's side of Classic's scrolling strips (`scroll_layout.zig`): one for
+//! each workspace and display, synced by the layout pass in
+//! `native_auto_layout.zig`. A window really sits at its strip position, however
+//! far outside the display. The view follows the selected window.
+//!
+//! Not here yet: gestures and gliding (the view jumps), dropping a dragged
+//! window into the strip, dragging a column's edge, and cutting off a column
+//! that reaches over the edge onto a neighboring display.
+const std = @import("std");
+const c = @import("native_scene");
+const scroll = @import("scroll_layout.zig");
+const targets = @import("scroll_targets.zig");
+const workspace = @import("native_workspace.zig");
+const wl = @import("native_resource.zig");
+const Server = c.struct_server;
+const Surface = c.struct_surface;
+const Head = c.struct_output_head;
+const Box = c.struct_rediwm_snap;
+const alloc = std.heap.c_allocator;
+
+pub const Entry = struct {
+    strip: scroll.Strip = .{},
+    members: std.ArrayList(scroll.Member) = .empty,
+    area: scroll.Box = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
+    gap: u32 = 0,
+    options: scroll.Options = .{},
+    /// The column the view showed last: a new window opens beside it.
+    shown: ?scroll.Key = null,
+    /// False after an edit: the next pass measures the strip again.
+    valid: bool = false,
+
+    pub fn deinit(self: *Entry) void {
+        self.strip.deinit(alloc);
+        self.members.deinit(alloc);
+        self.* = .{};
+    }
+
+    /// `members` in order of mapping. False if out of memory: the strip then
+    /// stays as it was.
+    pub fn sync(self: *Entry, members: []scroll.Member, area: scroll.Box, gap: u32, preferences: Preferences, selected: ?scroll.Key) bool {
+        if (!self.valid or !std.meta.eql(self.area, area) or self.gap != gap or !std.meta.eql(self.options, preferences.options) or !same(self.members.items, members)) {
+            self.valid = false;
+            self.members.ensureTotalCapacity(alloc, members.len) catch return false;
+            self.members.clearRetainingCapacity();
+            self.members.appendSliceAssumeCapacity(members);
+            // Only new members look at it.
+            for (members) |*member| member.anchor = self.shown;
+            self.strip.sync(alloc, members, area, gap, preferences.options) catch return false;
+            self.area = area;
+            self.gap = gap;
+            self.options = preferences.options;
+            self.valid = true;
+        }
+        if (selected) |key| if (self.strip.rectangle(key) != null) {
+            self.shown = key;
+            self.strip.reveal(key, preferences.center);
+            return true;
+        };
+        self.strip.clampView();
+        self.strip.place();
+        return true;
+    }
+};
+
+fn same(old: []const scroll.Member, new: []const scroll.Member) bool {
+    if (old.len != new.len) return false;
+    for (old, new) |a, b| if (!std.meta.eql(a, b)) return false;
+    return true;
+}
+
+pub const Preferences = struct {
+    options: scroll.Options,
+    center: scroll.Center,
+    widths: [8]f64 = @splat(0),
+    count: usize = 0,
+
+    pub fn of(server: *Server, head: *const Head, area: Box) Preferences {
+        var raw: c.struct_desktop_strip_preferences = .{ .width = 0.5, .center = c.STRIP_CENTER_ON_OVERFLOW };
+        if (server.desktop_input) |host| if (host.*.strip_preferences) |read| read(host.*.context, &head.mode.name, &raw);
+        return .{
+            .options = .{
+                .direction = switch (raw.direction) {
+                    c.STRIP_HORIZONTAL => .horizontal,
+                    c.STRIP_VERTICAL => .vertical,
+                    // The longer side, as in Classic.
+                    else => if (area.height > area.width) .vertical else .horizontal,
+                },
+                .width = raw.width,
+                .fullscreen_box = .{ .x = head.box.x, .y = head.box.y, .width = head.box.width, .height = head.box.height },
+            },
+            .center = switch (raw.center) {
+                c.STRIP_CENTER_NEVER => .never,
+                c.STRIP_CENTER_ALWAYS => .always,
+                else => .on_overflow,
+            },
+            .widths = raw.widths,
+            .count = @min(raw.width_count, raw.widths.len),
+        };
+    }
+};
+
+/// A client may ask for any size; sums over a strip must stay in range.
+pub fn bounded(member: scroll.Member) scroll.Member {
+    var result = member;
+    result.min_width = @min(result.min_width, c.MAX_SIDE);
+    result.min_height = @min(result.min_height, c.MAX_SIDE);
+    return result;
+}
+
+/// What a tiling shortcut does to a strip; null if it is for split tiles only.
+pub fn actionFor(code: c_int, preferences: *const Preferences) ?targets.Action {
+    return switch (code) {
+        c.SHORTCUT_LAYOUT_SWAP_LEFT => .{ .swap = .left },
+        c.SHORTCUT_LAYOUT_SWAP_RIGHT => .{ .swap = .right },
+        c.SHORTCUT_LAYOUT_SWAP_UP => .{ .swap = .up },
+        c.SHORTCUT_LAYOUT_SWAP_DOWN => .{ .swap = .down },
+        c.SHORTCUT_LAYOUT_RESIZE_LEFT => .{ .resize = .left },
+        c.SHORTCUT_LAYOUT_RESIZE_RIGHT => .{ .resize = .right },
+        c.SHORTCUT_LAYOUT_RESIZE_UP => .{ .resize = .up },
+        c.SHORTCUT_LAYOUT_RESIZE_DOWN => .{ .resize = .down },
+        c.SHORTCUT_LAYOUT_CONSUME_LEFT => .{ .consume = .before },
+        c.SHORTCUT_LAYOUT_CONSUME_RIGHT => .{ .consume = .after },
+        c.SHORTCUT_LAYOUT_CYCLE_WIDTH => .{ .cycle_width = preferences.widths[0..preferences.count] },
+        else => null,
+    };
+}
+
+/// Puts a strip window at `rect` of its own size and frame. Moving along the
+/// strip asks nothing of the client; only a new size does. True if it moved.
+pub fn place(surface: *Surface, rect: scroll.Box, edges: u32) bool {
+    const native = @import("native_window.zig");
+    const band = @import("native_band.zig");
+    const box: Box = .{ .x = rect.x, .y = rect.y, .width = rect.width, .height = rect.height };
+    // The X server is told of every position.
+    if (surface.top == null or surface.xwayland) return c.window_auto_place(surface, box, edges);
+    if (!surface.maximized and !surface.fullscreen) {
+        if (surface.automatic_box.width == box.width and surface.automatic_box.height == box.height and surface.automatic_edges == edges) {
+            surface.automatic_box = box;
+        } else _ = c.window_auto_place(surface, box, edges);
+    }
+    const target = if (surface.fullscreen) box else band.inset(surface, box);
+    const moved = native.stripMove(surface, target.x, target.y);
+    if (moved.x == 0 and moved.y == 0) return false;
+    // Its dialogs come along, so none ends up over another column.
+    var children = wl.Surfaces.init(&surface.server.*.surfaces);
+    while (children.next()) |child| {
+        if (child == surface or child.owner == null or child.map_id == 0 or child.tree == null or child.maximized or child.fullscreen or workspace.owner(child) != surface) continue;
+        const at = c.window_bounds(child);
+        c.window_put(child, c.rediwm_node_coordinate(@as(i64, at.x) + moved.x), c.rediwm_node_coordinate(@as(i64, at.y) + moved.y));
+    }
+    return true;
+}
+
+/// Whether a strip window, or a dialog of one, has no part on its display
+/// `home` but would show on another. Beyond every display it just stays: the
+/// seat and captures know only windows that are in the scene.
+pub fn strays(server: *const Server, surface: *Surface, home: usize) bool {
+    const box = c.window_bounds(surface);
+    if (!outside(box, server.heads[home].box)) return false;
+    for (server.heads[0..@min(server.head_count, c.MAX_HEADS)]) |*head| if (!outside(box, head.box)) return true;
+    return false;
+}
+
+fn outside(box: Box, display: Box) bool {
+    return @as(i64, box.x) + box.width <= display.x or box.x >= @as(i64, display.x) + display.width or
+        @as(i64, box.y) + box.height <= display.y or box.y >= @as(i64, display.y) + display.height;
+}
+
+test "a new window opens beside the one shown, and an edit is measured again" {
+    const t = std.testing;
+    var entry: Entry = .{};
+    defer entry.deinit();
+    const area: scroll.Box = .{ .x = 0, .y = 0, .width = 1000, .height = 600 };
+    const preferences: Preferences = .{ .options = .{}, .center = .never };
+    const key = struct {
+        fn of(id: u64) scroll.Key {
+            return .{ .id = id };
+        }
+    }.of;
+    var members = [_]scroll.Member{ .{ .key = key(1), .order = 1 }, .{ .key = key(2), .order = 2 }, .{ .key = key(3), .order = 3 }, .{ .key = key(4), .order = 4 } };
+    try t.expect(entry.sync(members[0..3], area, 0, preferences, key(1)));
+    try t.expectEqual(@as(f64, 0), entry.strip.view);
+    try t.expect(entry.sync(members[0..4], area, 0, preferences, key(4)));
+    try t.expectEqual(@as(usize, 1), entry.strip.locate(key(4)).?.column);
+    try t.expect(entry.sync(members[0..4], area, 0, preferences, key(3)));
+    try t.expectEqual(@as(f64, 1000), entry.strip.view);
+    try t.expect(try targets.act(&entry.strip, t.allocator, key(3), .{ .swap = .left }));
+    entry.valid = false;
+    try t.expect(entry.sync(members[0..4], area, 0, preferences, key(3)));
+    try t.expectEqual(@as(usize, 2), entry.strip.locate(key(3)).?.column);
+    // Nothing selected: the view stays, within the strip.
+    try t.expect(entry.sync(members[0..2], area, 0, preferences, null));
+    try t.expectEqual(@as(f64, 0), entry.strip.view);
+}

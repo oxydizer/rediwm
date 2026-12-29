@@ -546,7 +546,7 @@ pub const Client = struct {
         try missing.append(arena, "event_stream: only settings_changed, config_loaded and the window events, asked for by name");
         try missing.append(arena, "get_window_rules: Wayland windows only");
         if (port.observer == null) try missing.append(arena, "wait_for: only window_mapped, window_closed, window_focused and window_geometry_settled");
-        try missing.append(arena, "scrolling layout and its tiling actions; undo covers window moves, sizes and layout, not focus");
+        try missing.append(arena, "undo covers window moves, sizes and layout, not focus; scrolling has no gestures or taskbar reorder");
         if (port.audio == null) try missing.append(arena, "audio unavailable");
         if (port.test_motion == null or self.sandbox != null) try missing.append(arena, "synthetic input, screenshots, pixel reads, temporary desktop modes and power menu commands exist only in private test builds");
         return .{ .ok = .{ .describe_ipc = .{

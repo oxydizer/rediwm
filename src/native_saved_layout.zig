@@ -2,15 +2,17 @@
 //!
 //! The layout is read and applied on the event loop; only bytes and a path go
 //! to the disk worker. Titles are left empty, as in Classic: they can name
-//! documents and web pages. Tab groups are not
-//! saved, as in Classic, so a group is its front window here. The format has
-//! one split tree for a workspace: with several displays it is that of the
-//! first one with tiles, and windows elsewhere keep their display.
+//! documents and web pages. Tab groups are not saved, as in Classic, so a group
+//! is its front window here. The format has one split tree and one strip for a
+//! workspace: with several displays they are those of the first one with tiles,
+//! and windows elsewhere keep their display.
 const std = @import("std");
 const c = @import("native_scene");
 const format = @import("config").workspace_layout;
 const model = @import("desktop_model").saved_layout;
 const auto = @import("auto_layout.zig");
+const scroll = @import("scroll_layout.zig");
+const undo = @import("native_layout_undo.zig");
 const snap = @import("snap_model.zig");
 const layouts = @import("native_auto_layout.zig");
 const native = @import("native_window.zig");
@@ -154,16 +156,19 @@ fn capture(server: *Server) ![]const u8 {
         if (used & workspace.bit(id) == 0) continue;
         var slot: format.Workspace = .{
             .id = @intCast(id),
-            .layout = if (server.automatic_suspended & workspace.bit(id) != 0) .floating else null,
+            .layout = undo.choice(server, id),
             .visible = id == workspace.active(server),
         };
         for (server.heads[0..server.head_count], 0..) |*head, at| {
             if (at == 0) slot.output = std.mem.sliceTo(&head.mode.name, 0);
             const tree = layouts.treeOf(server, id, head.mode.identity) orelse continue;
-            const root = tree.root orelse continue;
+            const strip = layouts.stripOf(server, id, head.mode.identity) orelse continue;
+            if (tree.root == null and strip.isEmpty()) continue;
             var nodes: std.ArrayList(format.Node) = .empty;
-            try model.flatten(format.Node, a, &nodes, root);
+            if (tree.root) |root| try model.flatten(format.Node, a, &nodes, root);
             slot.nodes = nodes.items;
+            slot.columns = try model.columnsOf(format.Column, format.ColumnMember, a, strip);
+            slot.view = strip.view;
             slot.output = std.mem.sliceTo(&head.mode.name, 0);
             break;
         }
@@ -174,7 +179,7 @@ fn capture(server: *Server) ![]const u8 {
         } else |_| {}
         try slots.append(a, slot);
     }
-    return format.stringify(alloc, .{ .mode = .tiling, .windows = rows.items, .workspaces = slots.items });
+    return format.stringify(alloc, .{ .mode = if (server.automatic_scrolling) .scrolling else .tiling, .windows = rows.items, .workspaces = slots.items });
 }
 
 /// A stacking desktop saves places only, as Classic does without workspaces.
@@ -206,7 +211,7 @@ fn apply(server: *Server, bytes: []const u8) !void {
         if (row.geometry) |box| native.restoreFloating(surface, boxOf(box));
         native.ipcMove(server, surface.map_id, row.x, row.y, null) catch |err| log.debug("restore_layout: {t}", .{err});
     }
-    @import("native_layout_undo.zig").clear(server);
+    undo.clear(server);
 }
 
 const Live = struct {
@@ -238,11 +243,16 @@ fn applyWorkspaces(server: *Server, seat: *c.struct_seat, bytes: []const u8) !vo
     const trees = try a.alloc(auto.Tree, saved.workspaces.len);
     @memset(trees, .{});
     defer for (trees) |*tree| tree.deinit(alloc);
-    for (saved.workspaces, trees) |slot, *tree| {
-        if (slot.id <= workspace.count) tree.* = try model.tree(alloc, slot.nodes, saved.windows, matches, Live{ .server = server });
+    const all = try a.alloc(scroll.Strip, saved.workspaces.len);
+    @memset(all, .{});
+    defer for (all) |*strip| strip.deinit(alloc);
+    for (saved.workspaces, trees, all) |slot, *tree, *strip| {
+        if (slot.id > workspace.count) continue;
+        tree.* = try model.tree(alloc, slot.nodes, saved.windows, matches, Live{ .server = server });
+        strip.* = try model.strip(scroll, alloc, slot.columns, slot.view, saved.windows, matches, Live{ .server = server });
     }
 
-    @import("native_layout_undo.zig").clear(server);
+    undo.clear(server);
     server.workspace_enabled = true;
     server.workspace_id = workspace.active(server);
     for (saved.windows, matches) |row, match| {
@@ -262,11 +272,11 @@ fn applyWorkspaces(server: *Server, seat: *c.struct_seat, bytes: []const u8) !vo
         native.restoreMode(surface, row.maximized, row.fullscreen);
     }
     var shown: ?u32 = null;
-    for (saved.workspaces, trees) |slot, *tree| {
+    for (saved.workspaces, trees, all) |slot, *tree, *strip| {
         if (slot.id > workspace.count) continue;
         const bit = workspace.bit(slot.id);
         server.workspace_existing |= bit;
-        if (slot.layout == .floating) server.automatic_suspended |= bit else server.automatic_suspended &= ~bit;
+        undo.choose(server, slot.id, slot.layout);
         if (slot.visible) shown = slot.id;
         const head = for (server.heads[0..server.head_count]) |*head| {
             if (std.mem.eql(u8, slot.output, std.mem.sliceTo(&head.mode.name, 0))) break head;
@@ -274,11 +284,17 @@ fn applyWorkspaces(server: *Server, seat: *c.struct_seat, bytes: []const u8) !vo
         // A tile on this display belongs to the tree; its window must too.
         for (saved.windows, matches) |row, match| if (row.workspace == slot.id) {
             const surface = windows.ipcWindow(server, match orelse continue) catch continue;
-            for (slot.nodes) |node| if (node.id == row.order) {
-                surface.automatic_output = head.mode.identity;
-            };
+            const placed = for (slot.nodes) |node| {
+                if (node.id == row.order) break true;
+            } else for (slot.columns) |column| {
+                if (for (column.members) |member| {
+                    if (member.id == row.order) break true;
+                } else false) break true;
+            } else false;
+            if (placed) surface.automatic_output = head.mode.identity;
         };
         layouts.replaceTree(server, slot.id, head.mode.identity, tree);
+        layouts.replaceStrip(server, slot.id, head.mode.identity, strip, slot.view);
         if (slot.focus_order) |order| if (model.claimed(saved.windows, matches, order)) |id| {
             server.workspace_focus[slot.id - 1] = id;
             server.workspace_desktop[slot.id - 1] = false;

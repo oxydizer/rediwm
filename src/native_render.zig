@@ -125,6 +125,7 @@ export fn repaint(server: *Server) void {
         if (server.sync_focus) |sync| sync(server.seat);
         if (server.ime_order == null) c.capture_sync(server);
     }
+    @import("native_auto_layout.zig").follow(server);
     // IME candidates belong to the *confirmed* focused text field. Resolve
     // them after focus and surface geometry, before rendering or capture.
     // The second bounded pass also retires a popup hidden by focus sync.

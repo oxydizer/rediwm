@@ -326,6 +326,17 @@ fn onOutput(seat: *Seat, box: c.struct_rediwm_snap) bool {
 }
 
 pub fn directional(seat: *Seat, direction: snap.Direction) bool {
+    // On a scrolling workspace an arrow goes along the strip, also to a
+    // column that is not in view.
+    if (@import("native_auto_layout.zig").stripNeighbor(seat.server, seat.selected, switch (direction) {
+        .left => .left,
+        .right => .right,
+        .up => .up,
+        .down => .down,
+    })) |next| {
+        if (next != seat.selected) seat_activate_window(seat, next);
+        return true;
+    }
     const selected: *Surface = seat.selected orelse return false;
     if (!present(selected) or !c.window_visible(selected)) return false;
     const origin = c.window_bounds(selected);
@@ -633,7 +644,11 @@ export fn desktop_workspace_cycle(server: *c.struct_server, forward: bool) bool 
 
 export fn desktop_workspace_state(server: *c.struct_server, state: *c.struct_desktop_workspace_state) void {
     const id = workspace.active(server);
-    state.* = .{ .enabled = server.workspace_enabled, .split_mode = server.automatic_layout, .split_active = server.automatic_layout and server.automatic_suspended & workspace.bit(id) == 0, .current = id, .existing = server.workspace_existing | workspace.bit(id), .occupied = 0, .floating = server.automatic_suspended };
+    var scrolling: u32 = 0;
+    for (1..workspace.count + 1) |each| if (@import("native_auto_layout.zig").kindOf(server, @intCast(each)) == .scrolling) {
+        scrolling |= workspace.bit(@intCast(each));
+    };
+    state.* = .{ .enabled = server.workspace_enabled, .split_mode = server.automatic_layout, .split_active = server.automatic_layout and server.automatic_suspended & workspace.bit(id) == 0, .current = id, .existing = server.workspace_existing | workspace.bit(id), .occupied = 0, .floating = server.automatic_suspended, .scrolling = scrolling };
     var windows = wl.Surfaces.init(&server.surfaces);
     while (windows.next()) |surface| {
         if (surface.owner != null or !presentAny(surface)) continue;
@@ -754,14 +769,20 @@ pub fn ipcMoveWorkspace(server: *c.struct_server, target_id: u64, destination: u
     @import("native_state_note.zig").changed(server);
 }
 
-pub fn ipcSetWorkspaceLayout(server: *c.struct_server, id: u32, split: bool) !void {
+pub fn ipcSetWorkspaceLayout(server: *c.struct_server, id: u32, layout: c.enum_desktop_workspace_layout) !void {
     _ = try ipcWorkspace(server, id);
     if (!server.automatic_layout) return error.Unsupported;
-    if (!c.desktop_layout_workspace_set(server, id, split)) return error.Unavailable;
+    if (!c.desktop_layout_workspace_set(server, id, layout)) return error.Unavailable;
     if (server.workspace_existing & workspace.bit(id) == 0) {
         server.workspace_existing |= workspace.bit(id);
         @import("native_state_note.zig").changed(server);
     }
+}
+
+/// Shortcuts for strips alone. The seat dispatches the others itself.
+pub fn shortcutStrip(server: *c.struct_server, code: c_int) !void {
+    const seat = try freeSeat(server);
+    if (server.automatic_layout) _ = c.window_layout_action(seat.selected, code);
 }
 
 pub fn ipcTiling(server: *c.struct_server, id: ?u64, code: c_int) !void {

@@ -479,11 +479,10 @@ pub const Host = struct {
             return -1;
         };
         if (self.preferences) |*prefs| {
-            // Native automatic split layout is available; scrolling and
-            // canvas remain separate, not aliases for a different policy.
+            // Canvas is not here yet, and not an alias for a different policy.
             self.config_reload.saved_mode = prefs.compositor.desktop_mode;
-            native.desktop_layout_set(self.server, prefs.compositor.desktop_mode == .tiling);
-            if (prefs.compositor.desktop_mode == .scrolling) prefs.compositor.desktop_mode = .classic;
+            native.desktop_layout_set_scrolling(self.server, prefs.compositor.desktop_mode == .scrolling);
+            native.desktop_layout_set(self.server, prefs.compositor.desktop_mode.tiled());
         }
         const reload = @import("native_config_reload.zig");
         reload.start(self) catch |err| std.log.warn("saved settings are not followed: {t}", .{err});
@@ -533,6 +532,28 @@ pub const Host = struct {
     fn windowGap(context: ?*anyopaque) callconv(.c) u32 {
         const self = from(context);
         return if (self.preferences) |*prefs| prefs.compositor.windowGap() else if (native.desktop_layout_enabled(self.server)) 8 else 0;
+    }
+
+    fn stripPreferences(context: ?*anyopaque, output: [*c]const u8, out: [*c]native.struct_desktop_strip_preferences) callconv(.c) void {
+        const self = from(context);
+        const prefs = if (self.preferences) |*value| value else return;
+        const cfg = &prefs.compositor;
+        out.*.width = cfg.scroll_column_width;
+        out.*.center = switch (cfg.scroll_center) {
+            .never => native.STRIP_CENTER_NEVER,
+            .on_overflow => native.STRIP_CENTER_ON_OVERFLOW,
+            .always => native.STRIP_CENTER_ALWAYS,
+        };
+        out.*.width_count = @min(cfg.scroll_column_width_count, out.*.widths.len);
+        for (cfg.scroll_column_widths[0..out.*.width_count], 0..) |width, i| out.*.widths[i] = width;
+        for (prefs.outputs) |*record| if (std.mem.eql(u8, record.name, std.mem.span(output))) {
+            out.*.direction = switch (record.scroll_direction) {
+                .auto => native.STRIP_AUTO,
+                .horizontal => native.STRIP_HORIZONTAL,
+                .vertical => native.STRIP_VERTICAL,
+            };
+            break;
+        };
     }
 
     fn snapToEdges(context: ?*anyopaque) callconv(.c) bool {
@@ -643,6 +664,7 @@ pub const Host = struct {
     const panelScroll = panel_callbacks.panelScroll;
     const panelButton = panel_callbacks.panelButton;
     pub const setNativeLayout = panel_callbacks.setNativeLayout;
+    pub const setNativeMode = panel_callbacks.setNativeMode;
     pub const runWorkspaceSelection = panel_callbacks.runWorkspaceSelection;
     pub const runTransferIntent = panel_callbacks.runTransferIntent;
     pub const runPowerSelection = panel_callbacks.runPowerSelection;
@@ -840,6 +862,7 @@ pub fn main(init: std.process.Init) u8 {
         .modifiers = Host.modifiers,
         .repeat = Host.repeatInfo,
         .window_gap = Host.windowGap,
+        .strip_preferences = Host.stripPreferences,
         .snap_to_edges = Host.snapToEdges,
         .float_app = Host.floatApp,
         .float_choice = Host.floatChoice,

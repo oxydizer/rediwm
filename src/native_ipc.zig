@@ -503,7 +503,7 @@ pub fn workspaces(self: Desktop, a: A) ![]const p.WorkspaceData {
             .output = main,
             .is_visible = main != null and now.current == i,
             .is_focused = main != null and now.current == i,
-            .layout = if (split) "split" else "floating",
+            .layout = if (!split) "floating" else if (now.scrolling & bit != 0) "scrolling" else "split",
             .automatic = split,
             .window_gap = if (self.host.preferences) |*prefs| prefs.compositor.windowGap() else if (now.enabled) 8 else 0,
         };

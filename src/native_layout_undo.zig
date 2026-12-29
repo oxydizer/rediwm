@@ -98,6 +98,24 @@ fn recorded(surface: *Surface) bool {
     return windows.presentAny(surface) and surface.owner == null and surface.tree != null and !surface.x_unmanaged;
 }
 
+const Layout = @import("config").workspace_layout.Layout;
+
+pub fn choice(server: *Server, id: u32) ?Layout {
+    return switch (layouts.choiceOf(server, id) orelse return null) {
+        .floating => .floating,
+        .split => .split,
+        .scrolling => .scrolling,
+    };
+}
+
+pub fn choose(server: *Server, id: u32, layout: ?Layout) void {
+    layouts.choose(server, id, if (layout) |wanted| switch (wanted) {
+        .floating => .floating,
+        .split => .split,
+        .scrolling => .scrolling,
+    } else null);
+}
+
 fn capture(server: *Server, ids: []const u32) !*Snapshot {
     c.desktop_layout_sync(server);
     const snapshot = try alloc.create(Snapshot);
@@ -108,11 +126,12 @@ fn capture(server: *Server, ids: []const u32) !*Snapshot {
     };
     for (ids, 0..) |id, index| {
         if (id == 0 or id > workspace.count or std.mem.indexOfScalar(u32, ids[0..index], id) != null) continue;
-        const floating = server.automatic_suspended & workspace.bit(id) != 0;
         for (server.heads[0..server.head_count]) |*head| {
             var tree = try layouts.copyTree(server, id, head.mode.identity, alloc);
             errdefer tree.deinit(alloc);
-            try snapshot.workspaces.append(alloc, .{ .id = @intCast(id), .output = head.mode.identity, .layout = if (floating) .floating else null, .tree = tree });
+            var strip: @import("scroll_layout.zig").Strip = if (layouts.stripOf(server, id, head.mode.identity)) |live| try live.clone(alloc) else .{};
+            errdefer strip.deinit(alloc);
+            try snapshot.workspaces.append(alloc, .{ .id = @intCast(id), .output = head.mode.identity, .layout = choice(server, id), .tree = tree, .strip = strip });
         }
     }
     var surfaces = wl.Surfaces.init(&server.surfaces);
@@ -154,10 +173,11 @@ fn begin(server: *Server, ids: []const u32) ?*Snapshot {
 
 fn changed(server: *Server, snapshot: *Snapshot) bool {
     for (snapshot.workspaces.items) |*saved| {
-        const floating = server.automatic_suspended & workspace.bit(saved.id) != 0;
-        if (floating != (saved.layout != null)) return true;
+        if (choice(server, saved.id) != saved.layout) return true;
         const tree = layouts.treeOf(server, saved.id, saved.output);
         if (if (tree) |live| !saved.tree.eql(live) else saved.tree.root != null) return true;
+        const strip = layouts.stripOf(server, saved.id, saved.output);
+        if (if (strip) |live| !saved.strip.eql(live) else !saved.strip.isEmpty()) return true;
     }
     for (snapshot.windows.items) |saved| {
         const surface = find(server, saved) orelse continue;
@@ -273,12 +293,13 @@ fn place(surface: *Surface, box: undo.Geometry, layout: snap.Layout, restore: ?u
 fn apply(server: *Server, snapshot: *Snapshot) bool {
     if (!server.automatic_layout) return false;
     for (snapshot.workspaces.items) |*saved| {
-        const bit = workspace.bit(saved.id);
-        if (saved.layout != null) server.automatic_suspended |= bit else server.automatic_suspended &= ~bit;
+        choose(server, saved.id, saved.layout);
         for (snapshot.windows.items) |window| if (window.workspace == saved.id) if (find(server, window)) |surface| {
             saved.tree.rename(window.key, layouts.keyOf(surface));
+            saved.strip.rename(window.key, layouts.keyOf(surface));
         };
         layouts.replaceTree(server, saved.id, saved.output, &saved.tree);
+        layouts.replaceStrip(server, saved.id, saved.output, &saved.strip, null);
     }
     for (snapshot.windows.items) |saved| {
         const surface = find(server, saved) orelse continue;

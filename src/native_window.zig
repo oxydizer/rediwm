@@ -1168,6 +1168,18 @@ pub fn restoreTile(s: *Surface, tile: snap.Tile, floating: Box, output: u64) voi
     applyLayout(s, .{ .tiled = tile });
 }
 
+/// Moves a window placed by a strip so that its geometry begins at `x`, `y`,
+/// with the answers still under way. Its floating place is not touched.
+pub fn stripMove(s: *Surface, x: i32, y: i32) struct { x: i64, y: i64 } {
+    for (queue(s)) |*entry| ipcAnchor(entry, x, y);
+    ipcAnchor(&s.pending_window.ack, x, y);
+    const at = window_bounds(s);
+    const dx = @as(i64, x) - at.x;
+    const dy = @as(i64, y) - at.y;
+    if (dx != 0 or dy != 0) shift(s, dx, dy);
+    return .{ .x = dx, .y = dy };
+}
+
 /// Maximizes or covers the display, or stops doing so.
 pub fn restoreMode(s: *Surface, maximized: bool, full: bool) void {
     if (s.top == null or s.xwayland) return;

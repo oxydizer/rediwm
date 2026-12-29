@@ -41,7 +41,7 @@ fn absolute(server: *const Server, args: @FieldType(p.Action, "move_cursor")) !P
 // compositor-side ordered persistent config writer for these commands yet.
 fn temporaryLayout(host: *Host, scene: *Server, action: p.Action) !void {
     switch (action) {
-        .set_desktop_mode => |args| if (args.persist or args.mode == .canvas or args.mode == .scrolling) return error.Unsupported,
+        .set_desktop_mode => |args| if (args.persist or args.mode == .canvas) return error.Unsupported,
         .set_window_gap => |args| {
             if (args.persist) return error.Unsupported;
             if (args.gap > 512) return error.InvalidGap;
@@ -58,15 +58,16 @@ fn temporaryLayout(host: *Host, scene: *Server, action: p.Action) !void {
         .set_desktop_mode => |args| {
             const enabled = switch (args.mode) {
                 .classic => false,
-                .tiling => true,
-                .canvas, .scrolling => return error.Unsupported,
+                .tiling, .scrolling => true,
+                .canvas => return error.Unsupported,
             };
             const previous = scene.automatic_layout;
             const previous_mode = prefs.compositor.desktop_mode;
             // The same real native policy used by Settings and the
             // workspace menu. Numbered native workspaces stay numbered.
-            host.setNativeLayout(enabled);
-            if (previous != enabled or (enabled and scene.automatic_layout_state == null)) c.desktop_repaint(scene);
+            const scrolled = scene.automatic_scrolling;
+            host.setNativeMode(args.mode);
+            if (previous != enabled or scrolled != scene.automatic_scrolling or (enabled and scene.automatic_layout_state == null)) c.desktop_repaint(scene);
             // The real scene pass allocates the split state. If it cannot
             // start, restore the effective mode rather than report success.
             if (scene.failed != 0 or (enabled and scene.automatic_layout_state == null)) {

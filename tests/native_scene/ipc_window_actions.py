@@ -136,10 +136,10 @@ def check_workspaces(ipc, ids):
     ipc.action("set_workspace_layout", {"workspace": 1, "layout": "default"})
     wait_for(lambda: all(row(ipc, wid)["placement"] == "automatic" for wid in ids), "default native split restored")
     expect_error(lambda: ipc.action("move_to_workspace", {"id": 0, "workspace": 2}), "UnknownWindow")
-    expect_error(lambda: ipc.action("tiling_action", {"id": a, "action": "consume_left"}), "Unsupported")
-    expect_error(lambda: ipc.action("set_workspace_layout", {"workspace": 1, "layout": "scrolling"}), "Unsupported")
+    # Columns are for a scrolling workspace, not a split one.
+    expect_error(lambda: ipc.action("tiling_action", {"id": a, "action": "consume_left"}), "WindowUnavailable")
     assert all(row(ipc, wid)["workspace_id"] == 1 for wid in ids)
-    print("PASS: actual split/floating, exact nonfocused/hidden transfer, destination focus and unsupported scrolling refusal")
+    print("PASS: actual split/floating, exact nonfocused/hidden transfer, destination focus and column actions refused")
 
 
 def check_temporary_layout(ipc, ids, tmp):
@@ -171,8 +171,7 @@ def check_temporary_layout(ipc, ids, tmp):
                 raise
         wait_for(apply, f"temporary {command} did not become idle")
 
-    for mode in ("canvas", "scrolling"):
-        expect_error(lambda: ipc.action("set_desktop_mode", {"mode": mode, "persist": False}), "Unsupported")
+    expect_error(lambda: ipc.action("set_desktop_mode", {"mode": "canvas", "persist": False}), "Unsupported")
     expect_error(lambda: ipc.action("set_desktop_mode", {"mode": "tiling"}), "Unsupported")
     expect_error(lambda: ipc.action("set_window_gap", {"gap": 24}), "Unsupported")
     assert config_path.read_bytes() == original
