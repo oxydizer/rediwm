@@ -81,10 +81,23 @@ fn render(data: ?*anyopaque) callconv(.c) void {
         if (server.damage.width != 0) server.idle_damaged +|= 1;
     }
     const direct = if (server.render_direct) |scanout| scanout(server) else false;
-    if (!direct and server.damage.width != 0 and !renderer.frame(server)) views_render.software_frame(server);
+    if (!direct and server.damage.width != 0 and !renderer.frame(server)) {
+        // Only this renderer can draw a Cover Flow row. Lay the switcher out
+        // without it before the first frame of the other one.
+        if (server.switcher_lost) |lost| {
+            server.switcher_lost = null;
+            lost(server.seat);
+            server.full_repaint = true;
+            return repaint(server);
+        }
+        views_render.software_frame(server);
+    }
     // A callback, cursor, capture or lock can still need publication.
     if (server.failed != 0) return;
-    if (server.publish.?(server)) return c.schedule_callbacks(server);
+    if (server.publish.?(server)) {
+        if (server.switcher_presented) |presented| presented(server.seat);
+        return c.schedule_callbacks(server);
+    }
     perror("publish native output");
     c.desktop_session_failed(server);
 }

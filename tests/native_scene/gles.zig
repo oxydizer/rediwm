@@ -26,6 +26,22 @@ fn chance(one_in: u32) bool {
     return below(one_in) == 0;
 }
 
+// A card row binds windows to scene leaves. This trace stages none, so the
+// scene's side only has to link.
+fn unused() callconv(.c) void {
+    unreachable;
+}
+comptime {
+    for (.{
+        "glUniform3f",                 "glUniform4f",                   "output_pixels",
+        "rediwm_buffer_create_bound",  "rediwm_buffer_damage",          "rediwm_buffer_set_alpha_multiplier",
+        "rediwm_buffer_set_dest_size", "rediwm_buffer_set_filter",      "rediwm_buffer_set_image",
+        "rediwm_buffer_set_opacity",   "rediwm_buffer_set_sector_rect", "rediwm_buffer_set_source",
+        "rediwm_buffer_size",          "rediwm_node_raise_to_top",      "rediwm_node_set_enabled",
+        "rediwm_node_set_position",    "rediwm_tree_create",
+    }) |name| @export(&unused, .{ .name = name });
+}
+
 // Driver state.
 var word: [8]u64 align(16) = undefined;
 var trouble: u32 = 1000;

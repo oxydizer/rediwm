@@ -115,10 +115,10 @@ const Slot = struct {
     fn sourceGone(raw: [*c]c.struct_wl_listener, _: ?*anyopaque) callconv(.c) void {
         const listener: *c.struct_wl_listener = raw;
         const self: *Slot = @fieldParentPtr("gone", listener);
-        if (self.view.shell_clip != null) {
+        if (comptime @hasDecl(c, "seat_init")) if (self.view.shell_clip != null) {
             const server = self.view.preview_source.*.server;
             if (server.*.seat != null) server.*.seat.*.switcher.circle_stale = true;
-        }
+        };
         self.clear();
     }
 
@@ -278,6 +278,8 @@ pub const Deck = struct {
     // Atomic from the shell's perspective. A failed import, missing base
     // layer or unsupported filter retires every leaf before linear redraw.
     pub fn syncPolar(self: *Deck, server: *Server, requests: []const Request) bool {
+        // The headless scene has no seat, so no switcher either.
+        if (comptime !@hasDecl(c, "seat_init")) return false;
         if (self.bindPolar(server, requests)) {
             server.seat.*.switcher.circle_stale = false;
             return true;

@@ -1776,6 +1776,7 @@ export fn desktop_switcher_draw(_: *Server, box: c.struct_rediwm_snap, rows: [*c
 export fn desktop_switcher_hide(_: *Server) void {
     switcher_hide_count += 1;
 }
+export fn desktop_switcher_label_changed(_: *Server) void {}
 
 test "native visual switcher freezes MRU, pairs keys and accepts only opener modifier release" {
     const Fixture = struct {
@@ -1845,6 +1846,7 @@ test "native visual switcher freezes MRU, pairs keys and accepts only opener mod
     seat.hover = &surfaces[0];
     server.head_count = 2;
     server.heads[0].box = .{ .width = 1280, .height = 800 };
+    server.heads[1].mode.scale = c.SCALE_UNIT;
     server.heads[0].global = @ptrCast(&opaque_slot);
     server.heads[1].box = .{ .x = -1100, .width = 1100, .height = 800 };
     server.heads[1].usable = .{ .x = -1100, .y = 20, .width = 1100, .height = 780 };
@@ -2070,8 +2072,9 @@ test "native visual switcher freezes MRU, pairs keys and accepts only opener mod
     surfaces[0].focus_order = 90;
     surfaces[1].focus_order = 80;
     server.graphics = @ptrCast(&opaque_slot);
-    // Present through a synchronous test sink. A rejected row cannot
-    // replace the last complete hit snapshot or reopen on a later Tab.
+    // Present through a test sink. A rejected row cannot replace the last
+    // complete hit snapshot or reopen on a later Tab, and a staged one takes
+    // no pointer before its frame is published.
     const Row = struct {
         var now: i64 = 100;
         var reject = false;
@@ -2112,15 +2115,45 @@ test "native visual switcher freezes MRU, pairs keys and accepts only opener mod
     events.key.?(seat, null, 40, 40, 15, 0);
     Row.now += 2000;
     if (server.switcher_tick) |tick| try expect(tick(seat));
-    const original = Row.snapshot.cards[0];
+    const original = Row.snapshot.cards[1];
     seat.x = c.wl_fixed_from_double((original.left + original.right) / 2);
     seat.y = c.wl_fixed_from_double((original.left_top + original.left_bottom) / 2);
     c.seat_button(seat, null, 40, 40, 272, 1);
-    try expect(seat.switcher.flow == null and seat.switcher.count == 0 and seat.switcher_pointer_grab and seat.selected == &surfaces[2]);
+    try expect(seat.switcher.flow == null and seat.switcher.count == 0 and seat.selected == &surfaces[2]);
+    try expect(server.switcher_presented == null and server.switcher_refresh == null and server.switcher_lost == null);
+    c.seat_button(seat, null, 40, 40, 272, 0);
+
+    // The same place takes its window once the frame is out. A later frame
+    // that is only staged leaves the published places alone.
+    surfaces[2].focus_order = 100;
+    surfaces[0].focus_order = 90;
+    surfaces[1].focus_order = 80;
+    seat.x = c.wl_fixed_from_int(-550);
+    seat.y = c.wl_fixed_from_int(400);
+    events.key.?(seat, null, 40, 40, 15, 1);
+    events.key.?(seat, null, 40, 40, 15, 0);
+    Row.now += 2000;
+    if (server.switcher_tick) |tick| try expect(tick(seat));
+    server.switcher_presented.?(seat);
+    try expect(std.meta.eql(original, Row.snapshot.cards[1]));
+    events.key.?(seat, null, 40, 40, 15, 1);
+    events.key.?(seat, null, 40, 40, 15, 0);
+    Row.now += 2000;
+    if (server.switcher_tick) |tick| try expect(tick(seat));
+    try expect(!std.meta.eql(original, Row.snapshot.cards[1]));
+    seat.x = c.wl_fixed_from_double((original.left + original.right) / 2);
+    seat.y = c.wl_fixed_from_double((original.left_top + original.left_bottom) / 2);
+    c.seat_button(seat, null, 40, 40, 272, 1);
+    try expect(seat.switcher.flow == null and seat.switcher.count == 0 and seat.switcher_pointer_grab and seat.selected == &surfaces[0]);
     c.seat_button(seat, null, 40, 40, 272, 0);
     try expect(!seat.switcher_pointer_grab and seat.keys.size == 0);
     host.switcher_flow = null;
     server.switcher_row = null;
+    try expect(c.seat_focus_window_id(seat, surfaces[2].map_id) == 1);
+    c.seat_motion(seat, null, 40, c.wl_fixed_from_int(-550), c.wl_fixed_from_int(400));
+    surfaces[2].focus_order = 100;
+    surfaces[0].focus_order = 90;
+    surfaces[1].focus_order = 80;
     server.polar_ready = Ring.ready;
     seat.inside = true;
     seat.x = c.wl_fixed_from_int(-550);

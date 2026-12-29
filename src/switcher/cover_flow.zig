@@ -63,9 +63,9 @@ const reflection = layout.reflection;
 const reflection_gap = layout.reflection_gap;
 const reflection_depth = layout.reflection_depth;
 /// The selected window's icon, title and app below the row.
-const label_width = 640;
-const label_height = 52;
-const icon_size = 40;
+const label_width = layout.label_width;
+const label_height = layout.label_height;
+const icon_size = layout.icon_size;
 
 pub const State = struct {
     enabled: bool = false,
@@ -287,7 +287,7 @@ fn updateLabel(self: *Switcher, output: *Output) void {
     const label = state.label orelse return;
     const box = state.area;
     const stage = state.stage;
-    const top = stage.eye_y + stage.card_height / 2 + stage.card_height * 0.12;
+    const top = layout.labelTop(stage);
     const x: i32 = @intFromFloat(@round(stage.center_x - label_width / 2));
     const y: i32 = @intFromFloat(@round(top));
     // The tree sits at the switcher's own origin.
@@ -312,7 +312,7 @@ fn updateLabel(self: *Switcher, output: *Output) void {
     state.label_storage = &image.base;
     label.setBuffer(&image.base);
     label.setDestSize(width, label_height);
-    label.node.setPosition(x - ox + @divTrunc(label_width - width, 2), y - oy + icon_size + 8);
+    label.node.setPosition(x - ox + @divTrunc(label_width - width, 2), y - oy + icon_size + layout.label_gap);
     state.label_for = self.selected;
 }
 

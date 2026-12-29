@@ -82,7 +82,7 @@ fn ownedPixels(image: ?*Image) bool {
         // is populated only when software rendering explicitly needs it.
         if (c.pixman_image_get_destroy_data(pixels)) |data| {
             const texture: *const c.struct_texture = @ptrCast(@alignCast(data));
-            if (texture.buffer != null) return false;
+            if (texture.buffer != null or texture.rendered) return false;
         }
     }
     return c.pixman_image_get_stride(pixels) == c.pixman_image_get_width(pixels) * 4;

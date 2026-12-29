@@ -29,6 +29,7 @@ pub const Graphics = struct {
     formats: ?*c.struct_dma_formats = null,
     card_target: c.struct_card_target = .{},
     card_program: Program = .{},
+    row: @import("native_gles_row.zig").Row = .{},
     shaped: Program = .{},
     converted: Program = .{},
     linear: Program = .{},
@@ -405,6 +406,7 @@ export fn gles_finish(graphics: ?*c.struct_graphics) void {
         if (self.context) |context| {
             if (c.eglGetCurrentContext() == context) {
                 for ([_]*const Program{ &self.shaped, &self.converted, &self.linear, &self.linear_color, &self.encode }) |program| c.glDeleteProgram(program.id);
+                self.row.deinit();
                 c.card_retire(&self.card_target);
                 if (self.card_program.id != 0) c.glDeleteProgram(self.card_program.id);
                 for (&self.sectors) |*program| if (program.id != 0) c.glDeleteProgram(program.id);
@@ -520,6 +522,8 @@ export fn gles_start(server: *Server) ?*c.struct_graphics {
         }
     }
     server.polar_ready = polarReady;
+    // The headless scene has no seat, so no switcher either.
+    if (comptime @hasDecl(c, "seat_init")) server.card_row = @import("native_gles_row.zig").render;
     return handle;
 }
 
@@ -843,5 +847,6 @@ export fn gles_frame(server: *Server) bool {
     report("frame failed, using Pixman");
     self.disabled = true;
     server.polar_ready = null;
+    server.card_row = null;
     return false;
 }

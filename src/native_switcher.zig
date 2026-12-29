@@ -134,7 +134,8 @@ fn hovered(seat: *Seat, ring: *Circle) ?usize {
 // stored title, client pointer, polling timer or independent animation.
 export fn desktop_switcher_icon_ready(server: *Server) void {
     const seat: *Seat = server.seat orelse return;
-    if (seat.switcher.circle == null or closing(seat) or server.switcher_tick != null) return;
+    if (seat.switcher.flow != null) c.desktop_switcher_label_changed(server);
+    if ((seat.switcher.circle == null and seat.switcher.flow == null) or closing(seat) or server.switcher_tick != null) return;
     server.switcher_tick = tick;
     c.desktop_changed(server);
 }
@@ -239,15 +240,24 @@ const anim = @import("ui").anim;
 const Flow = struct {
     scroll: anim.Anim = .{},
     appear: anim.Anim = .{},
-    quads: [64]flow_layout.Quad = undefined,
-    count: usize = 0,
+    /// The last row that was drawn, and what it drew.
+    staged: Quads = .{},
+    /// The row the display was given last: the pointer sees no other.
+    shown: Quads = .{},
     hovered: ?usize = null,
+    content: u64 = 0,
     renderer: ?*c.struct_graphics,
 
+    const Quads = struct { at: [64]flow_layout.Quad = undefined, count: usize = 0 };
+
     fn pick(self: *const Flow, seat: *Seat) ?usize {
+        return pickIn(&self.shown, seat);
+    }
+
+    fn pickIn(quads: *const Quads, seat: *Seat) ?usize {
         if (!seat.inside) return null;
         var best: flow_layout.Hit = .{};
-        for (self.quads[0..self.count], 0..) |q, i| best.consider(i, q, c.wl_fixed_to_double(seat.x), c.wl_fixed_to_double(seat.y));
+        for (quads.at[0..quads.count], 0..) |q, i| best.consider(i, q, c.wl_fixed_to_double(seat.x), c.wl_fixed_to_double(seat.y));
         return best.index;
     }
 };
@@ -259,6 +269,44 @@ fn flow(state: *Switcher) ?*Flow {
 fn releaseFlow(seat: *Seat) void {
     if (flow(&seat.switcher)) |row| alloc.destroy(row);
     seat.switcher.flow = null;
+    const server: *Server = seat.server;
+    server.switcher_refresh = null;
+    server.switcher_presented = null;
+    server.switcher_lost = null;
+}
+
+/// What the row's windows show now, by the revisions and places of their
+/// surfaces.
+fn contentOf(server: *Server, state: *const Switcher) u64 {
+    var hash = std.hash.Wyhash.init(0);
+    var surfaces = wl.Surfaces.init(&server.surfaces);
+    while (surfaces.next()) |s| {
+        if (s.tree == null or s.visual.buffer == null) continue;
+        var root: *Surface = s;
+        while (root.parent != null and root.subsurface != null) root = root.parent;
+        if (root.map_id == 0 or std.mem.indexOfScalar(u64, state.ids[0..state.count], root.map_id) == null) continue;
+        const b = s.visual.buffer;
+        const node = &s.tree.*.node;
+        std.hash.autoHash(&hash, .{ @intFromPtr(s), s.visual.image_serial, node.x, node.y, node.enabled, b.*.node.x, b.*.node.y, b.*.dst_width, b.*.dst_height });
+    }
+    return hash.final();
+}
+
+// Before the scene is collected: a window drew something new, moved a part or
+// closed one. The row never shows the old picture beside the new one.
+fn refresh(raw: [*c]Seat) callconv(.c) void {
+    const seat: *Seat = raw;
+    const row = flow(&seat.switcher) orelse return;
+    if (row.content == contentOf(seat.server, &seat.switcher)) return;
+    if (!drawFlow(seat, false, false)) _ = fallback(seat);
+}
+
+fn wasPresented(raw: [*c]Seat) callconv(.c) void {
+    if (flow(&@as(*Seat, raw).switcher)) |row| row.shown = row.staged;
+}
+
+fn lost(raw: [*c]Seat) callconv(.c) void {
+    _ = fallback(raw);
 }
 
 fn flowReady(server: *Server, row: *Flow) bool {
@@ -310,29 +358,47 @@ fn drawFlow(seat: *Seat, opening: bool, reverse: bool) bool {
     const width = bracket.blend(sizes[bracket.below].width, sizes[bracket.above].width);
     var depths: [64]f32 = undefined;
     var pending = row.*;
-    pending.count = state.count;
+    pending.staged.count = state.count;
+    pending.content = contentOf(server, state);
+    const scale = @as(f64, @floatFromInt(state.scale)) / c.SCALE_UNIT;
+    var projected: c.struct_card_projection = undefined;
     for (sizes[0..state.count], 0..) |size, i| {
         const q = flow_layout.place(stage, @as(f64, @floatFromInt(i)) - pos, size, width);
-        pending.quads[i] = q;
-        pending.quads[i].opacity *= fade;
-        if (pending.quads[i].opacity <= 0) continue;
+        const quad = &pending.staged.at[i];
+        quad.* = q;
+        quad.opacity *= fade;
+        if (quad.opacity <= 0) continue;
         frame.cards[i] = .{
             .left = q.left, .right = q.right, .left_top = q.left_top, .right_top = q.right_top,
             .left_bottom = q.left_bottom, .right_bottom = q.right_bottom,
             .width = @intFromFloat(@max(1, @round(size.width))), .height = @intFromFloat(@max(1, @round(size.height))),
-            .vanish = q.vanish, .radius = radius, .opacity = pending.quads[i].opacity, .accent = accent,
+            .vanish = q.vanish, .radius = radius, .opacity = quad.opacity, .accent = accent,
             .reflection = flow_layout.reflection, .reflection_gap = flow_layout.reflection_gap, .reflection_depth = flow_layout.reflection_depth,
         };
+        // Too thin to draw, as in Classic: no card and no hit.
+        if (!c.project_card(&frame.cards[i], scale, &projected)) {
+            quad.opacity = 0;
+            continue;
+        }
         depths[i] = q.depth;
         c.card_insert(&frame.order, &depths, frame.used, @intCast(i));
         frame.used += 1;
     }
-    pending.hovered = pending.pick(seat);
+    pending.hovered = Flow.pickIn(&pending.staged, seat);
     if (pending.hovered) |i| if (i != state.selected) {
         frame.cards[i].strength = 1;
     };
+    const chosen = find(server, state.ids[state.selected]) orelse return false;
+    const label: c.struct_desktop_window = .{ .id = chosen.map_id, .title = chosen.title, .app_id = chosen.app_id, .active = true };
+    frame.label = &label;
+    frame.label_area = flow_layout.labelBox(Box, stage, work);
+    frame.area = work;
+    frame.head = state.head;
     if (!present(server, &frame)) return false;
     row.* = pending;
+    server.switcher_refresh = refresh;
+    server.switcher_presented = wasPresented;
+    server.switcher_lost = lost;
     server.switcher_tick = if (!row.scroll.settled(now) or !row.appear.settled(now)) tick else null;
     server.switcher_fallback = fallback;
     return true;

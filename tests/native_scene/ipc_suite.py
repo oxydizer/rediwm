@@ -75,10 +75,10 @@ class FixtureProcess(subprocess.Popen):
 
 
 def spawn(tmp, env, log, *, scale, outputs, renderer, binary=None, start_new_session=False, session_bus=None):
-    # Only the actual Pixman native build is supported in this first adapter.
-    # Do not impersonate a GLES2 or Vulkan run.
-    if renderer != "pixman":
-        raise ValueError("Clint IPC fixture currently requires REDIWM_TEST_RENDERER=pixman")
+    # The binary decides; a test for GLES also asserts the renderer that runs.
+    # Do not impersonate a Vulkan run.
+    if renderer not in ("pixman", "gles2"):
+        raise ValueError("Clint IPC fixture currently requires REDIWM_TEST_RENDERER=pixman or gles2")
     if binary is not None:
         binary = Path(binary)
         if binary.name != "rediwm-native-desktop":
@@ -127,7 +127,7 @@ def spawn(tmp, env, log, *, scale, outputs, renderer, binary=None, start_new_ses
         storage.truncate(4 * (8 << 20))
         driver = compile_driver(tmp)
         env.update(XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY="native-ipc-suite",
-                   LD_PRELOAD=str(driver), LIBSEAT_BACKEND="fixture",
+                   LD_PRELOAD=" ".join([str(driver), env.get("REDIWM_TEST_PRELOAD", "")]).strip(), LIBSEAT_BACKEND="fixture",
                    REDIWM_TEST_KMS_CASE="ipc-suite", REDIWM_TEST_IPC_OUTPUTS=outputs,
                    REDIWM_TEST_SCANOUT_FD=str(storage.fileno()),
                    REDIWM_TEST_DRM_FD=str(device.fileno()),

@@ -27,6 +27,7 @@ struct texture {
   struct gpu_image *image;
   struct timeline_wait *wait;
   bool inverted, copied, uploaded;
+  bool rendered; /* drawn by the renderer; the image's own pixels are blank */
   // A pending upload owns exactly one immutable, already uploaded source.
   // Never transfer the source's GL name to the new image.
   pixman_image_t *upload_source;

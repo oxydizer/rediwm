@@ -184,6 +184,24 @@ pub const reflection = 0.3;
 pub const reflection_gap = 0.012;
 pub const reflection_depth = 0.5;
 
+/// The selected window's icon, title and app below the row.
+pub const label_width = 640;
+pub const label_height = 52;
+pub const icon_size = 40;
+pub const label_gap = 8;
+
+/// The top of the label, icon first.
+pub fn labelTop(on: Stage) f64 {
+    return on.eye_y + on.card_height / 2 + on.card_height * 0.12;
+}
+
+/// Icon and names, centered under the row and no wider than `area`.
+pub fn labelBox(comptime Rect: type, on: Stage, area: Rect) Rect {
+    const width = @min(label_width, area.width);
+    const x: i32 = @intFromFloat(@round(on.center_x - label_width / 2));
+    return .{ .x = x + @divTrunc(label_width - width, 2), .y = @intFromFloat(@round(labelTop(on))), .width = width, .height = icon_size + label_gap + label_height };
+}
+
 pub fn next(index: usize, count: usize, reverse: bool) usize {
     return if (reverse) (index + count - 1) % count else (index + 1) % count;
 }

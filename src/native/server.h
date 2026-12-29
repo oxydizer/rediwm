@@ -15,6 +15,10 @@ struct native_card_row {
     uint8_t order[64];
     unsigned used, selected;
     float backing[4], shade[4];
+    struct rediwm_snap area; /* what the row covers of its head */
+    unsigned head;
+    const struct desktop_window *label; /* the selected window, for this call only */
+    struct rediwm_snap label_area;
 };
 #include "workspace.h"
 #include <stdbool.h>
@@ -135,9 +139,18 @@ struct server {
   void (*sync_focus)(struct seat *);
   bool (*polar_ready)(struct server *, pixman_image_t *);
   bool (*switcher_fallback)(struct seat *);
-  // Optional atomic presenter: failure publishes nothing. NULL for
-  // renderers without a complete row and same-frame recovery path.
+  // A complete row as one image, or NULL: then nothing was changed. The deck
+  // is the caller's. Unset for renderers that cannot draw one; without a row
+  // it frees what it holds.
+  pixman_image_t *(*card_row)(struct server *, void *deck, const struct native_card_row *);
+  // Optional atomic presenter: failure publishes nothing.
   bool (*switcher_row)(struct server *, const struct native_card_row *);
+  // Set while a row shows. A window in it may have new content.
+  void (*switcher_refresh)(struct seat *);
+  // The frame with the last row was handed to the display.
+  void (*switcher_presented)(struct seat *);
+  // The renderer failed: the row must go before anything is shown.
+  void (*switcher_lost)(struct seat *);
   bool (*switcher_tick)(struct seat *);
   bool (*switcher_valid)(struct seat *);
   // Seat-owned IME overlay ordering, absent from headless/nested backends.
@@ -173,6 +186,7 @@ void repaint(struct server *server);
 bool desktop_switcher_draw(struct server *, struct rediwm_snap, const struct desktop_window *,
                            size_t count, size_t total, size_t selected);
 void desktop_switcher_hide(struct server *);
+void desktop_switcher_label_changed(struct server *);
 void desktop_layout_finish(struct server *server);
 void desktop_layout_sync(struct server *server);
 void software_frame(struct server *server);

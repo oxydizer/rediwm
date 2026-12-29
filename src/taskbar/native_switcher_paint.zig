@@ -76,6 +76,14 @@ test "native visual switcher raster changes selected card and clears its transpa
     try std.testing.expect(!paint(null, &rows, 2, 2, 2, width, height, pixels.ptr));
 }
 
+/// An app's icon, or null. One still loading is painted once it is ready.
+fn readyIcon(host: *@import("../native_desktop.zig").Host, app: []const u8, size: f32) ?@import("../icon_service.zig").Entry {
+    const name = @import("../server/icons.zig").iconNameForEntries(host.bar.catalog, app);
+    const lookup: @import("../icon_service.zig").Lookup = if (host.icon_service) |service| service.request(name, @intFromFloat(@ceil(size))) else .missing;
+    host.switcher_icon_pending = lookup == .pending;
+    return if (lookup == .ready) lookup.ready else null;
+}
+
 /// Foreground above retained sectors, rasterized at the selected head's
 /// physical density. Borrow only the catalog entry for this synchronous draw.
 pub fn paintHub(context: ?*anyopaque, rows: [*c]const native.struct_desktop_window, count: usize, width: c_int, raw: [*c]u32, w: c_int, h: c_int, scale: f32) callconv(.c) bool {
@@ -98,11 +106,7 @@ pub fn paintHub(context: ?*anyopaque, rows: [*c]const native.struct_desktop_wind
         const s = row.sector.*;
         if (!s.hub) continue;
         const app = if (row.app_id != null) std.mem.span(row.app_id) else "";
-        const name = @import("../server/icons.zig").iconNameForEntries(host.bar.catalog, app);
-        const icons = @import("../icon_service.zig");
-        const lookup: icons.Lookup = if (host.icon_service) |service| service.request(name, @intFromFloat(@ceil(40 * scale))) else .missing;
-        host.switcher_icon_pending = lookup == .pending;
-        const entry: ?icons.Entry = if (lookup == .ready) lookup.ready else null;
+        const entry = readyIcon(host, app, 40 * scale);
         hub.icon(&r, m, palette, if (entry) |e| .{ .pixels = e.pixels, .width = e.size, .height = e.size } else null);
         if (entry == null) {
             const k = @as(f32, @floatFromInt(m.icon_size)) / 40;
@@ -134,5 +138,28 @@ pub fn paintHub(context: ?*anyopaque, rows: [*c]const native.struct_desktop_wind
     const angle = rows[0].sector.*.arrow;
     const a = hub.arrow(width, angle);
     r.drawIcon(@as(f32, @floatFromInt(a.x)) + a.off, @as(f32, @floatFromInt(a.y)) + a.off, a.size, a.size, .{ .id = .caret_up, .rotation = angle, .color = colors.selected_border });
+    return true;
+}
+
+/// Cover Flow: the selected window's icon, title and app, as Classic's label.
+pub fn paintLabel(context: ?*anyopaque, row: [*c]const native.struct_desktop_window, width: c_int, raw: [*c]u32, w: c_int, h: c_int, scale: f32) callconv(.c) bool {
+    if (row == null or raw == null or width <= 0 or w <= 0 or h <= 0) return false;
+    const flow = @import("../switcher/cover_flow_layout.zig");
+    const pixels = raw[0 .. @as(usize, @intCast(w)) * @as(usize, @intCast(h))];
+    @memset(pixels, 0);
+    var r = ui.paint.Renderer.init(pixels, w, h, scale);
+    const palette = ui.theme.shellPalette();
+    r.palette = palette;
+    const colors = palette.switcherColors();
+    const wide: f32 = @floatFromInt(width);
+    const app = if (row.*.app_id != null) std.mem.span(row.*.app_id) else "";
+    const x = (wide - flow.icon_size) / 2;
+    r.fillRect(x, 0, flow.icon_size, flow.icon_size, .{ .color = colors.icon_bg, .radius = palette.switcher_icon_radius });
+    if (readyIcon(@import("../native_desktop.zig").Host.from(context), app, flow.icon_size * scale)) |e| {
+        r.drawImageSmooth(x + 3, 3, 34, 34, 0, .{ .pixels = e.pixels, .width = e.size, .height = e.size });
+    } else r.drawIcon(x + 5, 5, 30, 30, .{ .id = .generic, .color = colors.fg });
+    const top = flow.icon_size + flow.label_gap;
+    r.drawTextCentered(0, top, wide, 26, .{ .content = if (row.*.title != null) std.mem.span(row.*.title) else "", .font_size = palette.switcher_title_size, .color = colors.fg });
+    r.drawTextCentered(0, top + 28, wide, 22, .{ .content = app, .font_size = palette.switcher_app_size, .color = colors.dim });
     return true;
 }
