@@ -79,6 +79,8 @@ pub fn panelVisibility(context: ?*anyopaque, visible: bool) callconv(.c) void {
     if (!visible) {
         bar.slide.cancel();
         bar.chip_preview.cancel();
+        bar.chip_drag = null;
+        bar.pressed = 0;
         if (!bar.picker.open and !(bar.window_menu.xdg and bar.window_menu.open and bar.window_menu.valid(self.server))) bar.dismiss();
         bar.notices.box = .{};
         bar.notices.pointer = null;
@@ -184,6 +186,11 @@ pub fn panelPaintPhysical(context: ?*anyopaque, pixels: [*c]u32, width: c_int, h
 pub fn panelMotion(context: ?*anyopaque, x: f64, y: f64, inside: bool, changed: [*c]bool) callconv(.c) bool {
     const self = from(context);
     return self.bar.motion(self.server, x, y, inside, @ptrCast(changed));
+}
+
+pub fn panelDragging(context: ?*anyopaque) callconv(.c) bool {
+    const drag = from(context).bar.chip_drag orelse return false;
+    return drag.active;
 }
 
 pub fn panelKineticTarget(context: ?*anyopaque, out: [*c]native.struct_desktop_kinetic_target) callconv(.c) bool {

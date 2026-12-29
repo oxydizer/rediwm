@@ -960,6 +960,7 @@ pub fn main(init: std.process.Init) u8 {
         .panel_motion = Host.panelMotion,
         .panel_button = Host.panelButton,
         .panel_scroll = Host.panelScroll,
+        .panel_dragging = panel_callbacks.panelDragging,
         .panel_kinetic_target = panel_callbacks.panelKineticTarget,
         .panel_kinetic_scroll = panel_callbacks.panelKineticScroll,
         .bind = Host.bind,

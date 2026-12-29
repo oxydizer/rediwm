@@ -288,6 +288,9 @@ pub fn syncResizeCursor(seat: *Seat) void {
     // A segment that does something points; the others offer the hand. A press
     // changes nothing until it travels.
     if (seat.grab.rim_button != 0) return;
+    if (seat.panel_grab) if (hostOf(seat)) |host| if (host.panel_dragging) |dragging| {
+        if (dragging(host.context)) return c.cursor_compositor_shape(&seat.cursor, c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_GRABBING);
+    };
     if (seat.active and seat.inside and seat.server.*.locker == null and seat.band_buttons and seat.grab.target != null and seat.grab.interactive) {
         edges = seat.grab.edges;
     } else if (input.bandTarget(seat)) |target| {

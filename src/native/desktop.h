@@ -323,6 +323,7 @@ struct desktop_host {
   bool (*tooltip_visible)(void *context);
   bool (*panel_motion)(void *context, double x, double y, bool inside, bool *changed);
   uint64_t (*panel_button)(void *context, uint32_t code, bool pressed);
+  bool (*panel_dragging)(void *context); /* a chip follows the pointer */
   bool (*panel_scroll)(void *context, double delta, int32_t discrete);
   bool (*panel_kinetic_target)(void *context, struct desktop_kinetic_target *out);
   bool (*panel_kinetic_scroll)(void *context, const struct desktop_kinetic_target *target, double delta);
@@ -464,7 +465,11 @@ bool desktop_window_state(void *server, uint64_t id, struct desktop_window_state
 void desktop_window_action(void *server, uint64_t id, enum desktop_window_action action);
 
 // Window strings are borrowed for the duration of the synchronous layout pass.
+// In the order of the taskbar's chips.
 size_t desktop_windows(void *server, struct desktop_window *out, size_t capacity);
+/* A chip on the taskbar, along it. */
+struct desktop_chip_slot { uint64_t id; double x, width; };
+bool desktop_chip_drag(void *server, uint64_t id, const struct desktop_chip_slot *slots, size_t count, double axis);
 
 /* Internal Start/launcher host only, not client IPC. All mapped owner roots
  * across native workspaces. Strings borrow the scene for this event turn;

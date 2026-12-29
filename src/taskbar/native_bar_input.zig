@@ -3,6 +3,7 @@
 const ui = @import("ui");
 const native = @import("c_native");
 const start_button = @import("start_button.zig");
+const list = @import("window_list.zig");
 const Bar = @import("native.zig");
 const start_id = Bar.start_id;
 const capture_id = Bar.capture_id;
@@ -53,6 +54,11 @@ fn targetInside(self: *const Bar, x: f64, y: f64) u64 {
 
 pub fn motion(self: *Bar, server: *anyopaque, x: f64, y: f64, inside: bool, changed: *bool) bool {
     self.pointer_x = @intFromFloat(@floor(x));
+    self.pointer = .{ x, y };
+    if (self.chip_drag != null) if (dragChip(self, server, x, y, inside)) |moved| {
+        changed.* = moved;
+        return true;
+    };
     const hit = menuMotion(self, server, x, y, inside, changed);
     if (!inside) self.chip_preview.pressed = 0;
     const free = inside and self.activeMenu() == .none;
@@ -62,6 +68,48 @@ pub fn motion(self: *Bar, server: *anyopaque, x: f64, y: f64, inside: bool, chan
     } else 0 else 0;
     if (self.chip_preview.motion(self, server, chip, over, ui.anim.nowMs())) changed.* = true;
     return hit or over;
+}
+
+/// The held chip follows the pointer, also outside the bar. Null while it may
+/// still be a click, and once something else has the pointer.
+fn dragChip(self: *Bar, server: *anyopaque, x: f64, y: f64, inside: bool) ?bool {
+    const drag = &self.chip_drag.?;
+    if (!inside or self.activeMenu() != .none) {
+        self.chip_drag = null;
+        return null;
+    }
+    var changed = false;
+    if (!drag.active) {
+        if (!list.dragThresholdCrossed(drag.x, drag.y, x, y)) return null;
+        drag.active = true;
+        self.pressed = 0;
+        changed = true;
+    }
+    const id = drag.id;
+    if (self.hover != id) changed = true;
+    self.hover = id;
+    if (reorder(self, server, id, x, y) catch false) changed = true;
+    self.dirty = self.dirty or changed;
+    return changed;
+}
+
+fn reorder(self: *Bar, server: *anyopaque, id: u64, x: f64, y: f64) !bool {
+    const side = self.position.vertical();
+    const allocator = @import("std").heap.c_allocator;
+    const slots = try allocator.alloc(native.struct_desktop_chip_slot, self.chips.items.len);
+    defer allocator.free(slots);
+    var count: usize = 0;
+    // A chip that does not fit has no place to drop at.
+    for (self.chips.items) |chip| if (chip.box.width > 0) {
+        slots[count] = .{ .id = chip.id, .x = @floatFromInt(if (side) chip.box.y else chip.box.x), .width = @floatFromInt(if (side) chip.box.height else chip.box.width) };
+        count += 1;
+    };
+    const axis = if (side) y - @as(f64, @floatFromInt(self.box.y)) else x - @as(f64, @floatFromInt(self.box.x));
+    if (!native.desktop_chip_drag(server, id, slots.ptr, count, axis)) return false;
+    // The next motion may come before the bar's next step.
+    try self.refreshWindows(server);
+    self.arrange();
+    return true;
 }
 
 fn menuMotion(self: *Bar, server: *anyopaque, x: f64, y: f64, inside: bool, changed: *bool) bool {
@@ -93,6 +141,13 @@ fn menuMotion(self: *Bar, server: *anyopaque, x: f64, y: f64, inside: bool, chan
 }
 
 pub fn button(self: *Bar, server: *anyopaque, code: u32, pressed: bool, app: *@import("../desktop/app.zig").App) u64 {
+    if (self.chip_drag) |drag| {
+        if (code != 0x110 or pressed) return 0;
+        self.chip_drag = null;
+        self.pressed = 0;
+        self.dirty = true;
+        return if (drag.active or self.activeMenu() != .none) 0 else drag.id;
+    }
     if (self.chip_preview.button(self, server, code == 0x110, pressed)) {
         self.pressed = 0;
         return 0;
@@ -176,6 +231,9 @@ pub fn button(self: *Bar, server: *anyopaque, code: u32, pressed: bool, app: *@i
     const last = self.pressed;
     self.pressed = if (pressed) self.hover else 0;
     self.dirty = true;
+    if (pressed) for (self.chips.items) |chip| {
+        if (chip.id == self.hover) self.chip_drag = .{ .id = chip.id, .x = self.pointer[0], .y = self.pointer[1] };
+    };
     if (pressed or last != self.hover) return 0;
     if (last == capture_folder_id) {
         if (self.capture_history) |history| if (history.path()) |path| {
