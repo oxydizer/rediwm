@@ -171,8 +171,14 @@ pub const Client = struct {
     /// wiped before returning.
     pub fn send(self: *Client, request: Request) !void {
         var out: [request_capacity]u8 = undefined;
-        defer std.crypto.secureZero(u8, &out);
-        const bytes = try encodeRequest(&out, request);
+        return self.sendFrom(&out, request);
+    }
+
+    /// The same, encoded in `out`, such as a page that cannot be swapped out.
+    /// All of it is zero afterwards, also when it did not fit or was not sent.
+    pub fn sendFrom(self: *Client, out: []u8, request: Request) !void {
+        defer std.crypto.secureZero(u8, out);
+        const bytes = try encodeRequest(out, request);
         var sent: usize = 0;
         while (sent < bytes.len) {
             const wrote = c.send(self.fd, bytes[sent..].ptr, bytes.len - sent, c.MSG_NOSIGNAL);

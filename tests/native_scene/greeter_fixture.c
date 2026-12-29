@@ -51,13 +51,14 @@ drmModePropertyBlobRes *drmModeGetPropertyBlob(int fd, uint32_t id) {
 }
 
 // Memory that cannot be locked: "all", or requests of one size.
+static int locked;
 int mlock(const void *address, size_t size) {
   const char *refused = getenv("REDIWM_TEST_NO_MLOCK");
   if (refused && (!strcmp(refused, "all") ? size > 512 : size == (size_t)atoi(refused))) {
     errno = ENOMEM;
     return -1;
   }
-  return ((int (*)(const void *, size_t))dlsym(RTLD_NEXT, "mlock"))(address, size);
+  return ((int (*)(const void *, size_t))dlsym(RTLD_NEXT, "mlock"))(address, size) ? -1 : (locked = 1, 0);
 }
 
 // Accounts that exist nowhere: "name:uid name:uid".
@@ -74,4 +75,15 @@ struct passwd *getpwent(void) {
   if (sscanf(accounts, " %31[^:]:%u%n", name, &entry.pw_uid, &used) != 2) return NULL;
   accounts += used;
   return &entry;
+}
+
+// Memory that is not there: anonymous pages of one size, once something was
+// locked. (Zig asks for these by this name; `mmap` is the simulated card's.)
+void *mmap64(void *at, size_t size, int protection, int flags, int fd, off64_t offset) {
+  const char *refused = getenv("REDIWM_TEST_NO_PAGES");
+  if (locked && refused && flags & MAP_ANONYMOUS && size == (size_t)atoi(refused)) {
+    errno = ENOMEM;
+    return MAP_FAILED;
+  }
+  return ((void *(*)(void *, size_t, int, int, int, off64_t))dlsym(RTLD_NEXT, "mmap64"))(at, size, protection, flags, fd, offset);
 }

@@ -25,6 +25,7 @@ const Greeter = greeter_mod.Greeter;
 const layout = @import("login_screen_layout.zig");
 const Geometry = layout.Geometry(text_field.Rect, 0);
 const a = std.heap.page_allocator;
+const secure = @import("../network/secure_allocator.zig").allocator;
 const Login = @This();
 
 pub const Options = struct {
@@ -76,9 +77,9 @@ leaving: enum { no, painting, shown } = .no,
 released: bool = false,
 
 pub fn create(options: Options) !*Login {
-    const self = try a.create(Login);
-    errdefer a.destroy(self);
-    if (c.mlock(self, @sizeOf(Login)) != 0) return error.SecretStorageUnavailable;
+    // Locked pages of its own: nothing beside it can unlock them.
+    const self = secure.create(Login) catch return error.SecretStorageUnavailable;
+    errdefer secure.destroy(self);
     self.* = .{ .options = options, .default_theme = ui.theme.global };
     self.input.storage = self.password[0 .. self.password.len - 1];
     self.repeat_timer = try options.loop.addTimer(*Login, repeatDue, self);
@@ -100,8 +101,7 @@ pub fn destroy(self: *Login) void {
     self.clear();
     self.compose.deinit();
     self.dropAccount();
-    _ = c.munlock(self, @sizeOf(Login));
-    a.destroy(self);
+    secure.destroy(self);
 }
 
 /// Everything typed, wherever it is.

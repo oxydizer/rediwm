@@ -181,14 +181,22 @@ fn attach(ctx: @import("context.zig").Context, module: *std.Build.Module, render
 }
 
 /// The login screen: none of the desktop's services, no PAM and no X11. Built
-/// only by its own step, and not installed with the desktop.
-pub fn addGreeter(ctx: @import("context.zig").Context, module: *std.Build.Module, renderer: Renderer, use_llvm: bool) void {
+/// only by its own step, and not installed with the desktop. `dm_test` is
+/// another program, which tells a `rediwm-dm --test` that it is ready.
+pub fn addGreeter(ctx: @import("context.zig").Context, module: *std.Build.Module, renderer: Renderer, use_llvm: bool, dm_test: bool) void {
     const b = ctx.b;
     _ = attach(ctx, module, renderer, true, false);
     module.linkSystemLibrary("libpng16", .{});
     inline for (.{ "wayland-server", "wayland-client", "pixman-1", "cairo", "freetype2", "harfbuzz", "fontconfig", "xkbcommon", "m" }) |lib| module.linkSystemLibrary(lib, .{});
-    const greeter = b.addExecutable(.{ .name = "rediwm-native-greeter", .root_module = module, .use_llvm = use_llvm, .use_lld = use_llvm });
-    b.step("native-greeter", "Build Clint's login screen for the simulated display test").dependOn(&b.addInstallArtifact(greeter, .{}).step);
+    const options = b.addOptions();
+    options.addOption(bool, "dm_test", dm_test);
+    module.addOptions("greeter_options", options);
+    const greeter = b.addExecutable(.{ .name = if (dm_test) "rediwm-native-greeter-dm-test" else "rediwm-native-greeter", .root_module = module, .use_llvm = use_llvm, .use_lld = use_llvm });
+    const step = if (dm_test)
+        b.step("native-greeter-dm-test", "Build Clint's login screen for the private test with rediwm-dm")
+    else
+        b.step("native-greeter", "Build Clint's login screen for the simulated display test");
+    step.dependOn(&b.addInstallArtifact(greeter, .{}).step);
 }
 
 /// Focused steps build just their own selection. The CI suite compiles the

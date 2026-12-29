@@ -5,6 +5,7 @@
 const i18n = @import("i18n");
 const std = @import("std");
 const wl = @import("wayland").server.wl;
+const secure = @import("../network/secure_allocator.zig").allocator;
 const dm_ipc = @import("dm_ipc.zig");
 const ws = @import("wayland_sessions.zig");
 const c = @import("c");
@@ -68,6 +69,8 @@ pub const Greeter = struct {
     pending_len: ?usize = null,
     /// `pending` cannot reach a swap device.
     pending_locked: bool = false,
+    /// Where requests are encoded. Null: the stack, as the classic screen has it.
+    outbox: ?[]u8 = null,
     /// Given up while an answer was due (`abandon`).
     abandoned: bool = false,
     message: [256]u8 = @splat(0),
@@ -113,8 +116,18 @@ pub const Greeter = struct {
         return self;
     }
 
+    /// Requests, which may hold an answer, are encoded in locked pages of their
+    /// own from now on.
+    pub fn lockOutbox(self: *Greeter) !void {
+        std.debug.assert(self.outbox == null);
+        self.outbox = try secure.alloc(u8, dm_ipc.request_capacity);
+        @memset(self.outbox.?, 0);
+    }
+
     pub fn destroy(self: *Greeter) void {
         self.disconnect();
+        if (self.outbox) |pages| secure.free(pages);
+        self.outbox = null;
         self.clearPending();
         _ = c.munlock(&self.pending, self.pending.len);
         // The accepted login queues one save. Drain it after the loop has
@@ -242,7 +255,8 @@ pub const Greeter = struct {
     }
 
     fn send(self: *Greeter, request: dm_ipc.Request) !void {
-        try (if (self.client) |*client| client else return error.NoService).send(request);
+        const client = if (self.client) |*connected| connected else return error.NoService;
+        return if (self.outbox) |out| client.sendFrom(out, request) else client.send(request);
     }
 
     fn clearPending(self: *Greeter) void {
@@ -502,6 +516,59 @@ test "greeter takes the last answer of a daemon that closes at once" {
         try t.expectEqual(case.last, greeter.phase);
         try t.expect(greeter.client == null and greeter.pending_len == null);
         try t.expect(std.mem.allEqual(u8, &greeter.pending, 0));
+    }
+}
+
+test "greeter requests leave nothing in their own pages, sent or not" {
+    const t = std.testing;
+    const display = try wl.Server.create();
+    defer display.destroy();
+    const secret = "correct horse \"battery\"";
+    for ([_]enum { sent, hung_up, cut, too_long, too_small }{ .sent, .hung_up, .cut, .too_long, .too_small }) |case| {
+        const greeter = try std.heap.c_allocator.create(Greeter);
+        greeter.* = .{ .arena = .init(std.heap.c_allocator), .io = t.io, .loop = display.getEventLoop() };
+        defer greeter.destroy();
+        try greeter.lockOutbox();
+        const pages = greeter.outbox.?;
+        defer greeter.outbox = pages;
+        var fds: [2]c_int = undefined;
+        try t.expectEqual(@as(c_int, 0), c.socketpair(c.AF_UNIX, c.SOCK_STREAM | c.SOCK_CLOEXEC, 0, &fds));
+        try greeter.adopt(fds[0]);
+        defer _ = c.close(fds[1]);
+        var answer: []const u8 = secret;
+        const long: [dm_ipc.request_capacity]u8 = @splat('x');
+        switch (case) {
+            .sent => {},
+            .hung_up => _ = c.shutdown(fds[1], c.SHUT_RDWR),
+            // Nobody reads, so that one of them is taken only in part.
+            .cut => {
+                const size: c_int = 1;
+                _ = c.setsockopt(fds[0], c.SOL_SOCKET, c.SO_SNDBUF, &size, @sizeOf(c_int));
+                _ = c.fcntl(fds[0], c.F_SETFL, @as(c_int, c.O_NONBLOCK));
+                answer = long[0 .. long.len / 2];
+                while (true) {
+                    greeter.phase = .prompting;
+                    greeter.send(.{ .answer = answer }) catch break;
+                    try t.expect(std.mem.allEqual(u8, pages, 0));
+                }
+            },
+            .too_long => answer = &long,
+            // These pages it is, and not the stack.
+            .too_small => greeter.outbox = pages[0..16],
+        }
+        greeter.phase = .prompting;
+        const result = greeter.answer(answer);
+        try t.expect(std.mem.allEqual(u8, pages, 0));
+        if (case == .sent) {
+            try result;
+            var got: [128]u8 = undefined;
+            const size = c.read(fds[1], &got, got.len);
+            try t.expectEqualStrings("{\"type\":\"answer\",\"response\":\"correct horse \\\"battery\\\"\"}", got[4..@intCast(size)]);
+        } else {
+            try t.expect(std.meta.isError(result));
+            // Nobody is asked again over a connection in an unknown state.
+            try t.expect(greeter.client == null and greeter.phase == .idle);
+        }
     }
 }
 

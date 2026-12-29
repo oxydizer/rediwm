@@ -79,14 +79,14 @@ class Process:
 class Screen(Greeter):
     """The login screen that rediwm-dm started, on a machine of its own."""
 
-    def __init__(self, listener, root, binary, driver, log):
+    def __init__(self, listener, root, binary, driver, log, **claims):
         Machine.__init__(self, root)
         self.log = log
         listener.settimeout(15)
         wrapper, _ = listener.accept()
         pid = struct.unpack("3i", wrapper.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[0]
         handed = [*self.handed, self.storage]
-        env = dict(self.env, LD_PRELOAD=str(driver), XDG_DATA_DIRS=str(root.parent / "sessions"),
+        env = dict(self.env, **claims, LD_PRELOAD=str(driver), XDG_DATA_DIRS=str(root.parent / "sessions"),
                    REDIWM_TEST_ACCOUNTS=f"carol:{os.getuid() - 1} alice:{os.getuid()} bob:{os.getuid() + 1}")
         names = [[name for name, value in env.items() if name.endswith("_FD") and value == str(item.fileno())] for item in handed]
         assert all(names)
@@ -157,7 +157,33 @@ sys.exit(given != {PASSWORD.encode()!r})
             assert trouble not in text, text
 
 
+def check_shipped(binary, driver, root):
+    """The program itself never says that it is ready, whoever claims a test."""
+    root.mkdir()
+    with Service(root) as service:
+        screen = Screen(service.machines, root / "one", binary, driver, service.log_path, dm_test="1", test="1", REDIWM_TEST="1", REDIWM_DM_TEST="1")
+        screen.plug(KEYBOARD, MOUSE)
+        assert not service.readiness(1.5), "ready outside the test build"
+        # It is usable, though.
+        screen.settled()
+        screen.type("wrong")
+        screen.key(ENTER)
+        service.wait(lambda: service.checks() == ["carol"], "the password is checked")
+        service.nobody_in()
+
+
+def check_other_peer(binary, driver, root):
+    """Not even the test build tells another process of this user."""
+    greeter = Greeter(binary, driver, root)
+    greeter.plug(MOUSE)
+    greeter.settled()
+    assert greeter.service.quiet(1), "ready was reported to somebody else"
+    greeter.service.sock.close()
+    greeter.ended()
+
+
 def check(binary, driver, root):
+    root.mkdir()
     with Service(root) as service:
         machine = lambda name: Screen(service.machines, root / name, binary, driver, service.log_path)
         # As "alice" has it, everything is larger. The modes are the same.
@@ -259,14 +285,22 @@ def check(binary, driver, root):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("binary", type=Path)
+    parser.add_argument("binary", type=Path, help="rediwm-native-greeter")
+    parser.add_argument("test_binary", type=Path, help="rediwm-native-greeter-dm-test")
     args = parser.parse_args()
     assert os.getuid() != 0, "rediwm-dm --test refuses root"
     os.umask(0o022)
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
-        check(args.binary.resolve(strict=True), build_driver(root), root)
-    print(f"{args.binary}: signed in through the real rediwm-dm, with accounts and displays that do not exist")
+        driver = build_driver(root)
+        test_binary = args.test_binary.resolve(strict=True)
+        try:
+            check_shipped(args.binary.resolve(strict=True), driver, root / "shipped")
+            check_other_peer(test_binary, driver, root / "peer")
+            check(test_binary, driver, root / "test")
+        finally:
+            Machine.stop_all()
+    print(f"{args.test_binary}: signed in through the real rediwm-dm, with accounts and displays that do not exist")
 
 
 if __name__ == "__main__":

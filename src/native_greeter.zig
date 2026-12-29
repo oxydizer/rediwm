@@ -22,6 +22,7 @@ const native_session = @import("native_session.zig");
 const hdr_login = @import("output/hdr_login.zig");
 const display_identity = @import("session/display_identity.zig");
 const a = std.heap.c_allocator;
+const dm_test = @import("greeter_options").dm_test;
 const max_displays = 16; // As in the display code.
 pub const gpa = @import("memory").gpa;
 
@@ -96,6 +97,7 @@ const Screen = struct {
         self.greeter = greeter;
         // Before anyone can type.
         if (!greeter.pending_locked) return error.SecretStorageUnavailable;
+        greeter.lockOutbox() catch return error.SecretStorageUnavailable;
         if (greeter.client == null) return error.NoLoginService;
         self.displays_timer = try loop.addTimer(*Screen, applyDisplays, self);
         self.login = try Login.create(.{
@@ -233,7 +235,15 @@ const Screen = struct {
 
     /// The classic rule (`session/greeter_ready.zig`), as events only: the
     /// login screen is on all displays that are on, and it can be used.
+    ///
+    /// Only in the build for the private test (`native-greeter-dm-test`). The
+    /// real service would end the boot splash or the last session on `ready`,
+    /// which is not this program's to do yet.
     fn reportReady(self: *Screen) void {
+        if (dm_test) self.reportReadyInTest();
+    }
+
+    fn reportReadyInTest(self: *Screen) void {
         const greeter = self.greeter orelse return;
         const needed: u32 = @bitCast(wl.Seat.Capability{ .keyboard = true, .pointer = greeter.ready_pointer_required });
         if (self.login == null or !self.covered or !self.shown or self.xkb_state == null or self.input & needed != needed) return;
@@ -371,8 +381,7 @@ const Screen = struct {
 };
 
 /// Whether the other end is `rediwm-dm --test`, which refuses to run as root.
-/// The kernel says who made the connection. The real service would end the boot
-/// splash or the last session on `ready`, which is not this program's to do yet.
+/// The kernel says who made the connection. One more guard for the test build.
 fn testService(io: std.Io, client: @import("session/dm_ipc.zig").Client) bool {
     const peer = @import("platform").peer.of(client.fd) orelse return false;
     if (peer.uid == 0 or peer.uid != std.c.getuid()) return false;

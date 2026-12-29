@@ -502,10 +502,12 @@ def check_last_words(binary, driver, root):
 
 def check_unlocked_memory(binary, driver, root):
     """It does not start where a password could be swapped out."""
-    for size in ("512", "all"):  # the first answer alone, then what is typed
-        greeter = Machine(Path(f"{root}-{size}"))
+    # The first answer, encoded requests, then what is typed; and no memory for
+    # encoded requests at all.
+    for refused, size in (("MLOCK", "512"), ("MLOCK", "8192"), ("MLOCK", "all"), ("PAGES", "8192")):
+        greeter = Machine(Path(f"{root}-{refused}-{size}"))
         service, client = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
-        greeter.run([binary, "--seat-card", "/dev/dri/fixture-only"], driver, client, REDIWM_GREETER_FD=str(client.fileno()), REDIWM_TEST_NO_MLOCK=size)
+        greeter.run([binary, "--seat-card", "/dev/dri/fixture-only"], driver, client, REDIWM_GREETER_FD=str(client.fileno()), **{f"REDIWM_TEST_NO_{refused}": size})
         assert greeter.process.wait(timeout=6) == 1, greeter.log.read_text()
         assert "SecretStorageUnavailable" in greeter.log.read_text(), greeter.log.read_text()
         assert not greeter.displays.count("enabled") and service.recv(1) == b"", "it asked for a password first"

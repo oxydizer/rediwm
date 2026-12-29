@@ -281,20 +281,22 @@ pub fn build(b: *std.Build) void {
         const native_recorder = b.option(bool, "native-recorder", "Install the shared screen recorder in the native prefix") orelse native_apps;
         const native_desktop = @import("build/native.zig").add(ctx, desktop_module, renderer, native_kms, xwayland, native_recorder, use_llvm, layout.sysconfdir);
         if (native_kms) {
-            const greeter_module = b.createModule(.{
-                .root_source_file = b.path("src/native_greeter.zig"),
-                .target = target,
-                .optimize = optimize,
-                .link_libc = true,
-            });
-            ctx.commonImports(greeter_module);
-            greeter_module.addImport("wayland", wayland);
-            greeter_module.addImport("xkbcommon", xkbcommon);
-            greeter_module.addImport("dbus", dbus_mod);
-            greeter_module.addImport("key_file", key_file_mod);
-            greeter_module.addImport("touchpad_momentum", touchpad_momentum_mod);
-            greeter_module.addImport("c_png", c_headers.png);
-            @import("build/native.zig").addGreeter(ctx, greeter_module, renderer, use_llvm);
+            for ([_]bool{ false, true }) |dm_test| {
+                const greeter_module = b.createModule(.{
+                    .root_source_file = b.path("src/native_greeter.zig"),
+                    .target = target,
+                    .optimize = optimize,
+                    .link_libc = true,
+                });
+                ctx.commonImports(greeter_module);
+                greeter_module.addImport("wayland", wayland);
+                greeter_module.addImport("xkbcommon", xkbcommon);
+                greeter_module.addImport("dbus", dbus_mod);
+                greeter_module.addImport("key_file", key_file_mod);
+                greeter_module.addImport("touchpad_momentum", touchpad_momentum_mod);
+                greeter_module.addImport("c_png", c_headers.png);
+                @import("build/native.zig").addGreeter(ctx, greeter_module, renderer, use_llvm, dm_test);
+            }
         }
         if (native_recorder) _ = @import("build/recorder.zig").add(ctx);
         if (native_apps) {
