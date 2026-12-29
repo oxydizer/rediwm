@@ -67,7 +67,7 @@ test "Classic circular placement and hit follow Clint flat Pixman coverage" {
     try expect(last.place(7, 0) == null and last.place(11, 0) == null);
 }
 
-test "only a retained GLES preview accepts mapped sector content and border" {
+test "only a retained GPU preview accepts mapped sector content and border" {
     var spec: c.struct_rediwm_clip_spec = .{
         .width = 40,
         .height = 40,
@@ -83,7 +83,7 @@ test "only a retained GLES preview accepts mapped sector content and border" {
     view.item.clip = &resolved;
     try expect(!clip.drawable(&server, &view));
     server.graphics = @ptrCast(@alignCast(&source));
-    try expect(clip.drawable(&server, &view) == @hasDecl(c, "gles_start"));
+    try expect(clip.drawable(&server, &view) == (@hasDecl(c, "gles_start") or @hasDecl(c, "vulkan_start")));
     const shape = clip.logical(&resolved);
     try expect(shape.sector_height == 15 and shape.sector_border == 3);
     try std.testing.expectEqualDeep(spec.border_color, shape.sector_color);

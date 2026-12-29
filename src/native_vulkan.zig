@@ -49,6 +49,8 @@ pub const Graphics = struct {
     sets: [2]c.VkDescriptorSetLayout = @splat(null),
     layout: c.VkPipelineLayout = null,
     sampler: c.VkSampler = null,
+    polar_sampler: c.VkSampler = null,
+    upload_linear: bool = false,
     descriptors: c.VkDescriptorPool = null,
     pass: c.VkRenderPass = null,
     linear_pass: c.VkRenderPass = null,
@@ -182,6 +184,7 @@ fn selectDevice(gpu: *Graphics, physical: c.VkPhysicalDevice) Fault!void {
     try check(c.vkCreateDevice(physical, &info, null, &device), "vkCreateDevice");
     gpu.device = device;
     gpu.physical = physical;
+    gpu.upload_linear = features.optimalTilingFeatures & c.VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT != 0;
     gpu.family = family;
     gpu.limits = props.limits;
     try createQueue(gpu);
@@ -221,17 +224,28 @@ fn openDevice(gpu: *Graphics) Fault!void {
     return error.Vulkan;
 }
 
-fn createLayouts(gpu: *Graphics) Fault!void {
-    const device = gpu.device;
+fn createSampler(gpu: *Graphics, filter: c.VkFilter) Fault!c.VkSampler {
     const sampler: c.VkSamplerCreateInfo = .{
         .sType = c.VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
-        .minFilter = c.VK_FILTER_NEAREST,
-        .magFilter = c.VK_FILTER_NEAREST,
+        .minFilter = filter,
+        .magFilter = filter,
         .addressModeU = c.VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
         .addressModeV = c.VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
         .addressModeW = c.VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
     };
-    try check(c.vkCreateSampler(device, &sampler, null, &gpu.sampler), "vkCreateSampler");
+    var result: c.VkSampler = null;
+    try check(c.vkCreateSampler(gpu.device, &sampler, null, &result), "vkCreateSampler");
+    return result;
+}
+
+pub fn polarSampler(gpu: *Graphics) Fault!c.VkSampler {
+    if (gpu.polar_sampler == null) gpu.polar_sampler = try createSampler(gpu, c.VK_FILTER_LINEAR);
+    return gpu.polar_sampler;
+}
+
+fn createLayouts(gpu: *Graphics) Fault!void {
+    const device = gpu.device;
+    gpu.sampler = try createSampler(gpu, c.VK_FILTER_NEAREST);
     var images: [2]c.VkDescriptorSetLayoutBinding = undefined;
     for (&images, 0..) |*image, i| image.* = .{
         .binding = @intCast(i),
@@ -301,6 +315,7 @@ fn destroyDevice(gpu: *Graphics, device: c.VkDevice) void {
     c.vkDestroyRenderPass(device, gpu.pass, null);
     c.vkDestroyPipelineLayout(device, gpu.layout, null);
     for (gpu.sets) |set| c.vkDestroyDescriptorSetLayout(device, set, null);
+    if (gpu.polar_sampler != null) c.vkDestroySampler(device, gpu.polar_sampler, null);
     c.vkDestroySampler(device, gpu.sampler, null);
     c.vkDestroyDevice(device, null);
 }

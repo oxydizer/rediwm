@@ -23,6 +23,7 @@ pub const Imported = struct {
     picture: memory.Picture = .{},
     framebuffer: c.VkFramebuffer = null,
     format: c.VkFormat,
+    linear_filter: bool = false,
     // Its implicit fences are exchanged through this descriptor.
     fd: c_int,
 
@@ -249,12 +250,15 @@ export fn gpu_enumerate(graphics: ?*c.struct_graphics, formats: ?*c.struct_dma_f
     return &gpu.node;
 }
 
-fn planeCount(gpu: *Graphics, format: c.VkFormat, modifier: u64) u32 {
+fn planeCount(gpu: *Graphics, format: c.VkFormat, modifier: u64, linear: *bool) u32 {
     const list = modifiers(gpu, format) orelse return 0;
     defer c.free(list.ptr);
     var planes: u32 = 0;
     for (list) |entry| {
-        if (entry.drmFormatModifier == modifier) planes = entry.drmFormatModifierPlaneCount;
+        if (entry.drmFormatModifier == modifier) {
+            planes = entry.drmFormatModifierPlaneCount;
+            linear.* = entry.drmFormatModifierTilingFeatures & c.VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT != 0;
+        }
     }
     return planes;
 }
@@ -268,7 +272,8 @@ export fn gpu_import(graphics: ?*c.struct_graphics, dma: *const Layout, target: 
     const format = c.drm_format(dma.format);
     if (!gpu.interop or format == c.VK_FORMAT_UNDEFINED or dma.modifier == c.NATIVE_MOD_INVALID or
         !importable(gpu, format, dma.modifier, target, @bitCast(dma.width), @bitCast(dma.height))) return null;
-    const planes = planeCount(gpu, format, dma.modifier);
+    var linear = false;
+    const planes = planeCount(gpu, format, dma.modifier, &linear);
     if (planes == 0 or planes != dma.planes or planes > planes_max) return null;
     if (!c.vk_shared_backing(dma.modifier, @intCast(planes), &dma.fd)) return null;
     const fd = duplicate(dma.fd[0]) orelse return null;
@@ -276,7 +281,7 @@ export fn gpu_import(graphics: ?*c.struct_graphics, dma: *const Layout, target: 
         _ = std.c.close(fd);
         return null;
     };
-    image.* = .{ .gpu = gpu, .format = format, .fd = fd };
+    image.* = .{ .gpu = gpu, .format = format, .fd = fd, .linear_filter = linear };
     image.create(dma, target) catch {
         image.destroy();
         return null;

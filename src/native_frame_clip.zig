@@ -43,12 +43,12 @@ pub fn supported(clip: [*c]const c.struct_rediwm_clip) bool {
         clip.*.sector_texture_height == 0 and clip.*.border == 0 and clip.*.glow_radius == 0;
 }
 
-// Only retained, noninteractive GLES preview layers may use polar sampling.
+// Only retained, noninteractive GPU preview layers may use polar sampling.
 // Existing flat sectors, client surfaces and capture paths keep their guards.
 pub fn drawable(server: *const c.struct_server, view: *const c.struct_scene_view) bool {
     const clip = view.item.clip;
     if (supported(clip)) return true;
-    if (!@hasDecl(c, "gles_start") or server.graphics == null or !view.preview_layer or
+    if ((!@hasDecl(c, "gles_start") and !@hasDecl(c, "vulkan_start")) or server.graphics == null or !view.preview_layer or
         view.surface != null or view.preview_source == null or clip == null) return false;
     if (clip.*.sector.radii[1] <= 0 or !c.rediwm_sector_validate(&clip.*.sector) or clip.*.poly_count != 0 or clip.*.glow_radius != 0 or
         !(clip.*.sector_texture_height > 0) or !std.math.isFinite(clip.*.sector_texture_height) or
