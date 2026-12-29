@@ -73,12 +73,19 @@ output placement, drags or Xwayland. General rules remain in
   Settings then shows Always, disabled; Buttons bring the saved value back.
 * Clint (`src/native_decoration.zig`) gives a window its rim and titlebar by
   the same rules, from the commit that acknowledges the mode (KDE: the next
-  one). `src/native_titlebar.zig` paints Classic's shared raster. RediWM apps
-  are told to keep their own header, because Clint cannot take over their
-  tabs, and so is every client while titlebars are at the side. An explicit
+  one). `src/native_titlebar.zig` paints Classic's shared raster. Every
+  client is told to keep its own header while titlebars are at the side. An explicit
   `server` rule is passed on as it is. The app icon opens the taskbar's
   window menu under the lease of `xdg_toplevel.show_window_menu`
   (`native_seat_windows.showIconMenu`).
+* Clint's tab groups (`src/native_tab_group.zig`) keep Classic's rules
+  through `desktop_model.tab_group` and `tab_landing`. A hidden member is
+  `minimized` and `tab_hidden`; showing it takes the front's place
+  (`window_take_place`) and its leaf in the automatic layout (`tile_key`),
+  so nothing else may depend on a hidden member's own geometry or
+  workspace. Scene code reaches groups only through `server.tab_host`,
+  so the replay fixtures link without them. `tests/native_scene/tab_groups.py`
+  runs Classic's scenarios on Clint.
 * `src/taskbar/window_menu_model.zig` holds the window menu's rows, order,
   labels, size and row painting for Classic and Clint. Clint's
   seat takes window actions only with no button held, so its rows act on the
