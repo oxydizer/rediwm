@@ -244,11 +244,24 @@ def start():
     register('/org/freedesktop/PolicyKit1/Authority', '<interface name="org.freedesktop.PolicyKit1.Authority"><method name="CheckAuthorization">'
              '<arg direction="in" type="(sa{sv})"/><arg direction="in" type="s"/><arg direction="in" type="a{ss}"/><arg direction="in" type="u"/><arg direction="in" type="s"/>'
              '<arg direction="out" type="(bba{ss})"/></method></interface>')
-    Gio.bus_own_name_on_connection(bus, 'org.freedesktop.PolicyKit1', Gio.BusNameOwnerFlags.NONE, None, None)
+    # The compositor can query authorization as soon as NetworkManager is
+    # found. Both service names must be owned before the fixture is ready.
+    owned = set()
+
+    def acquired(_connection, name):
+        if name in owned:
+            return
+        owned.add(name)
+        if len(owned) == 2:
+            print('ready', flush=True)
+
+    Gio.bus_own_name_on_connection(bus, 'org.freedesktop.PolicyKit1', Gio.BusNameOwnerFlags.NONE, acquired, None)
     GLib.io_add_watch(sys.stdin.fileno(), GLib.IO_IN, command)
-    Gio.bus_own_name_on_connection(bus, NM, Gio.BusNameOwnerFlags.NONE, lambda *_: print('ready', flush=True), None)
+    Gio.bus_own_name_on_connection(bus, NM, Gio.BusNameOwnerFlags.NONE, acquired, None)
     GLib.MainLoop().run()
 
 
 if __name__ == '__main__':
+    if '--polkit-challenge' in sys.argv[1:]:
+        state['polkit'] = 'challenge'
     start()
