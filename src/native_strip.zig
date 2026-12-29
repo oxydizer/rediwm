@@ -1,11 +1,11 @@
 //! Clint's side of Classic's scrolling strips (`scroll_layout.zig`): one for
 //! each workspace and display, synced by the layout pass in
 //! `native_auto_layout.zig`. A window really sits at its strip position, however
-//! far outside the display. The view follows the selected window.
+//! far outside the display, and is on that display alone. The view follows the
+//! selected window.
 //!
 //! Not here yet: gestures and gliding (the view jumps), dropping a dragged
-//! window into the strip, dragging a column's edge, and cutting off a column
-//! that reaches over the edge onto a neighboring display.
+//! window into the strip, and dragging a column's edge.
 const std = @import("std");
 const c = @import("native_scene");
 const scroll = @import("scroll_layout.zig");
@@ -149,21 +149,6 @@ pub fn place(surface: *Surface, rect: scroll.Box, edges: u32) bool {
         c.window_put(child, c.rediwm_node_coordinate(@as(i64, at.x) + moved.x), c.rediwm_node_coordinate(@as(i64, at.y) + moved.y));
     }
     return true;
-}
-
-/// Whether a strip window, or a dialog of one, has no part on its display
-/// `home` but would show on another. Beyond every display it just stays: the
-/// seat and captures know only windows that are in the scene.
-pub fn strays(server: *const Server, surface: *Surface, home: usize) bool {
-    const box = c.window_bounds(surface);
-    if (!outside(box, server.heads[home].box)) return false;
-    for (server.heads[0..@min(server.head_count, c.MAX_HEADS)]) |*head| if (!outside(box, head.box)) return true;
-    return false;
-}
-
-fn outside(box: Box, display: Box) bool {
-    return @as(i64, box.x) + box.width <= display.x or box.x >= @as(i64, display.x) + display.width or
-        @as(i64, box.y) + box.height <= display.y or box.y >= @as(i64, display.y) + display.height;
 }
 
 test "a new window opens beside the one shown, and an edit is measured again" {

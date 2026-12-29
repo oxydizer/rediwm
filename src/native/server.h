@@ -359,7 +359,7 @@ struct surface {
   struct half_placement manual_half;
   uint32_t automatic_edges, automatic_output;
   bool automatic_floating, automatic_override;
-  bool strip_outside; /* scrolled onto another display: not shown */
+  uint32_t strip_output; /* identity of the only display a strip window is on, or 0 */
   uint32_t window_rules, open_focus_rule;
   int8_t always_on_top; /* the user's choice over the rules: 1 on, -1 off */
   struct window_open_rules open_rules;

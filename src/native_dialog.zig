@@ -50,7 +50,7 @@ pub export fn window_refresh(server: *Server) void {
         if (!isWindow(surface) or surface.map_id == 0) continue;
         const visible = window_visible(surface);
         if (!visible) c.popup_close_children(surface);
-        c.rediwm_node_set_enabled(&surface.tree.*.node, visible and !surface.strip_outside);
+        c.rediwm_node_set_enabled(&surface.tree.*.node, visible);
     }
     c.desktop_windows_changed(server);
 }

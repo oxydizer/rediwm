@@ -580,21 +580,19 @@ fn selectedKey(server: *Server) ?layout.Key {
     }
 }
 
-/// Hides what a strip has scrolled off its display and onto a neighboring
-/// one, and shows what came back. True if anything changed.
-fn hideOutside(server: *Server) bool {
-    const scrolling = server.automatic_layout and kindOf(server, workspace.active(server)) == .scrolling;
+/// Binds the windows of a strip and their dialogs to its display, and lets go
+/// of all others. True if anything changed.
+fn bindOutputs(server: *Server) bool {
     var changed = false;
     var surfaces = wl.Surfaces.init(&server.surfaces);
     while (surfaces.next()) |surface| {
         if (!mapped(surface) or !workspace.visible(surface)) continue;
         const owner: *Surface = @constCast(workspace.owner(surface));
-        const hidden = scrolling and stripWith(owner) != null and strips.strays(server, surface, headFor(server, owner));
-        if (surface.strip_outside == hidden) continue;
-        surface.strip_outside = hidden;
+        const output = if (stripWith(owner) != null) server.heads[headFor(server, owner)].mode.identity else 0;
+        if (surface.strip_output == output) continue;
+        surface.strip_output = output;
         changed = true;
     }
-    if (changed) c.window_refresh(server);
     return changed;
 }
 
@@ -605,10 +603,10 @@ fn before(_: void, a: layout.Member, b: layout.Member) bool {
 pub export fn desktop_layout_sync(server: *Server) void {
     if (server.locker != null) return;
     const moved = arrange(server);
-    const shown = hideOutside(server);
+    const bound = bindOutputs(server);
     // The pass that called this has collected the scene already. Collect it
     // again in the same dispatch; the second time nothing moves.
-    if (moved or shown) again(server);
+    if (moved or bound) again(server);
 }
 
 /// Collects the scene once more in this dispatch. One pass settles a strip and

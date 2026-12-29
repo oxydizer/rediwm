@@ -7,6 +7,8 @@ const rules = @import("native_window_rules.zig");
 const wl = @import("native_resource.zig");
 const pair = @import("native_pair_presentation.zig");
 const band = @import("native_band.zig");
+const output_geometry = @import("native_output_geometry.zig");
+const windowOf = output_geometry.windowOf;
 const Surface = c.struct_surface;
 const Server = c.struct_server;
 const View = c.struct_scene_view;
@@ -57,13 +59,6 @@ pub export fn tree_init(surface: *Surface) bool {
         "feedback",       "children",         "placements",
     }) |list| c.wl_list_init(&@field(surface, list));
     return true;
-}
-
-/// The window a leaf is part of: its own surfaces, rim and titlebar.
-fn windowOf(server: *Server, buffer: *c.struct_rediwm_buffer) ?*Surface {
-    var node = &buffer.node;
-    while (node.parent != null and node.parent != &server.scene.*.tree) node = &node.parent.*.node;
-    return if (node == &buffer.node) null else @ptrCast(@alignCast(node.data));
 }
 
 // The lock guard and its own surfaces are the only leaves shown while locked.
@@ -149,7 +144,7 @@ pub export fn scene_view_at(server: *Server, x: Fixed, y: Fixed, sx: *Fixed, sy:
     while (link != &server.stack) : (link = link.prev) {
         const view: *View = @fieldParentPtr("link", link);
         if (view.passive or view.preview_layer or view.outputs == 0 or view == @as(?*View, server.osd_view) or view == @as(?*View, server.tooltip_view) or @import("native_snap_preview.zig").owns(server, view) or (pair.active(server) and band.isFeather(view))) continue;
-        if (!@import("native_frame_clip.zig").supported(view.item.clip)) continue;
+        if (!@import("native_frame_clip.zig").supported(view.item.clip) or !output_geometry.reaches(server, view, px, py)) continue;
         const surface: *Surface = view.surface orelse {
             // A compositor-owned leaf blocks everything beneath it.
             if (band.rimHit(view, px, py) and c.rediwm_snap_contains(view.box, px, py) and (view.item.clip == null or c.rediwm_clip_distance(view.item.clip, px, py) <= 0)) return view;
@@ -200,5 +195,5 @@ pub export fn map_content(surface: *Surface) void {
     if (surface.x_unmanaged and surface.workspace_id == 0) surface.workspace_id = if (surface.owner != null) workspace.slot(surface.owner) else workspace.active(server);
     if (!workspace.visible(surface)) enabled = false;
     if (surface.owner != null and !c.window_visible(surface.owner)) enabled = false;
-    c.rediwm_node_set_enabled(&surface.tree.*.node, enabled and !surface.strip_outside);
+    c.rediwm_node_set_enabled(&surface.tree.*.node, enabled);
 }

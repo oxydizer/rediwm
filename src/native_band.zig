@@ -777,7 +777,7 @@ fn hitPast(server: *c.struct_server, x: f64, y: f64, moved: ?*Surface) ?Hit {
         const v: *View = @fieldParentPtr("link", link);
         if (v.passive or (server.drag_icon != null and v.surface != null and v.surface.*.root == server.drag_icon)) continue;
         if (v.outputs == 0 or v == @as(?*View, server.osd_view) or v == @as(?*View, server.tooltip_view) or preview.owns(server, v) or (pair.active(server) and isFeather(v))) continue;
-        if (!@import("native_frame_clip.zig").supported(v.item.clip)) continue;
+        if (!@import("native_frame_clip.zig").supported(v.item.clip) or !@import("native_output_geometry.zig").reaches(server, v, x, y)) continue;
         if (moved != null and belongsTo(v, moved.?)) continue;
         const retained_hit = if (v.surface) |surface| blk: {
             if (pair.plan(surface)) |plan| break :blk plan.retained.containsPoint(x, y);
