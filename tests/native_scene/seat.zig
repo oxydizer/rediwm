@@ -923,6 +923,50 @@ test "native IME candidate receives pointer targeting without stealing window se
     try expect(seat.selected == &application and seat.focus == &application);
 }
 
+/// Consumed like Classic's in any case, but only a tiling desktop saves, for
+/// the selected window's app.
+fn appChoiceKeys(seat: *Seat, events: *const c.struct_wl_keyboard_listener) !void {
+    const Saved = struct {
+        var count: usize = 0;
+        var window: u64 = 0;
+        var choice: c_int = 0;
+        fn save(_: ?*anyopaque, app_id: [*c]const u8, id: u64, wanted: c_int) callconv(.c) void {
+            std.debug.assert(std.mem.eql(u8, std.mem.span(app_id), "org.example.App"));
+            count += 1;
+            window = id;
+            choice = wanted;
+        }
+    };
+    const desktop = seat.server;
+    const before = desktop.*.desktop_input;
+    var host = before.*;
+    host.save_float_choice = Saved.save;
+    desktop.*.desktop_input = &host;
+    var name = "org.example.App".*;
+    const surface: *Surface = seat.selected;
+    surface.app_id = &name;
+    defer {
+        surface.app_id = null;
+        desktop.*.automatic_layout = false;
+        desktop.*.desktop_input = before;
+    }
+    Saved.count = 0;
+    for ([_]bool{ false, true }) |tiling| {
+        desktop.*.automatic_layout = tiling;
+        for ([_]c_int{ c.SHORTCUT_ALWAYS_FLOAT_APP, c.SHORTCUT_ALWAYS_TILE_APP, c.SHORTCUT_FORGET_APP }, [_]c_int{ 1, -1, 0 }, 1..) |code, choice, n| {
+            shortcut = code;
+            events.key.?(seat, null, 9, 9, 37, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+            try expect(seat.keys.size == 0);
+            events.key.?(seat, null, 10, 10, 37, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+            if (tiling) try expect(Saved.count == n and Saved.window == surface.map_id and Saved.choice == choice) else try expect(Saved.count == 0);
+        }
+    }
+    surface.app_id = null;
+    events.key.?(seat, null, 11, 11, 37, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    events.key.?(seat, null, 12, 12, 37, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    try expect(Saved.count == 3 and seat.keys.size == 0);
+}
+
 test "native configured menu and mode shortcuts consume presses and matching releases" {
     const Fixture = struct {
         var calls_count: usize = 0;
@@ -971,6 +1015,7 @@ test "native configured menu and mode shortcuts consume presses and matching rel
     events.key.?(seat, null, 9, 9, 33, c.WL_KEYBOARD_KEY_STATE_PRESSED);
     events.key.?(seat, null, 10, 10, 33, c.WL_KEYBOARD_KEY_STATE_RELEASED);
     try expect(float_toggles == 1 and seat.keys.size == 0);
+    try appChoiceKeys(seat, events);
     shortcut = c.SHORTCUT_LAYOUT_MODE;
     events.key.?(seat, null, 11, 11, 34, c.WL_KEYBOARD_KEY_STATE_PRESSED);
     events.key.?(seat, null, 12, 12, 34, c.WL_KEYBOARD_KEY_STATE_RELEASED);

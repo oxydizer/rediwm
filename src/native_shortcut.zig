@@ -29,7 +29,10 @@ pub fn configured(action: ?keybinds.Action, auth: bool, recorder: bool) c_int {
             .resize_split_right => native.SHORTCUT_LAYOUT_RESIZE_RIGHT,
             .resize_split_up => native.SHORTCUT_LAYOUT_RESIZE_UP,
             .resize_split_down => native.SHORTCUT_LAYOUT_RESIZE_DOWN,
-            .consume_left, .consume_right, .cycle_column_width, .always_float_app, .always_tile_app, .forget_app_floating => native.SHORTCUT_NONE,
+            .always_float_app => native.SHORTCUT_ALWAYS_FLOAT_APP,
+            .always_tile_app => native.SHORTCUT_ALWAYS_TILE_APP,
+            .forget_app_floating => native.SHORTCUT_FORGET_APP,
+            .consume_left, .consume_right, .cycle_column_width => native.SHORTCUT_NONE,
         },
         .window => |window| switch (window) {
             .close => native.SHORTCUT_CLOSE,
@@ -101,6 +104,7 @@ pub fn fallback(mods: keybinds.ModifierMask, sym: u32, auth: bool, recorder: boo
     }
     if (mods.logo and mods.shift and !mods.alt and !mods.ctrl and (sym == c.XKB_KEY_w or sym == c.XKB_KEY_W)) return native.SHORTCUT_LAYOUT_MODE;
     if (mods.logo and mods.ctrl and !mods.alt and !mods.shift and (sym == c.XKB_KEY_v or sym == c.XKB_KEY_V)) return native.SHORTCUT_LAYOUT_FLOAT;
+    if (mods.logo and mods.shift and !mods.alt and !mods.ctrl and (sym == c.XKB_KEY_v or sym == c.XKB_KEY_V)) return native.SHORTCUT_ALWAYS_FLOAT_APP;
     if (mods.logo and mods.shift and !mods.alt and !mods.ctrl and sym == c.XKB_KEY_space) return native.SHORTCUT_LAYOUT_WORKSPACE;
     if (mods.logo and !mods.shift and !mods.alt and !mods.ctrl and sym == c.XKB_KEY_j) return native.SHORTCUT_LAYOUT_ROTATE;
     if (mods.logo and !mods.alt and mods.shift != mods.ctrl) {
@@ -162,6 +166,7 @@ test "native shortcut mapping honors configured actions, noop and unsupported mo
     try t.expectEqual(native.SHORTCUT_LAYOUT_WORKSPACE, configured(.toggle_workspace_tiling, true, true));
     try t.expectEqual(native.SHORTCUT_LAYOUT_FLOAT, configured(.toggle_floating, true, true));
     try t.expectEqual(native.SHORTCUT_LAYOUT_MODE, fallback(.{ .logo = true, .shift = true }, c.XKB_KEY_W, true, true));
+    try t.expectEqual(native.SHORTCUT_ALWAYS_FLOAT_APP, fallback(.{ .logo = true, .shift = true }, c.XKB_KEY_V, true, true));
     try t.expectEqual(native.SHORTCUT_WORKSPACE_NEXT, configured(.workspace_next, true, true));
     try t.expect(isWorkspace(fallback(.{ .logo = true, .shift = true }, c.XKB_KEY_0, true, true)));
     try t.expect(!isWorkspace(native.SHORTCUT_NOOP));
@@ -174,7 +179,7 @@ test "native shortcut mapping honors configured actions, noop and unsupported mo
     try t.expectEqual(native.SHORTCUT_START, fallback(.{ .logo = true }, c.XKB_KEY_space, true, true));
 }
 
-// Frozen 3ea1a23d configured mapper, test-only comparison of the exact
+// Frozen 3ea1a23d configured mapper, plus the later app choices, test-only comparison of the exact
 // C ABI results before and after the semantic-route extraction.
 fn legacyConfigured(action: ?keybinds.Action, auth: bool, recorder: bool) c_int {
     return switch (action orelse return native.SHORTCUT_NONE) {
@@ -192,6 +197,9 @@ fn legacyConfigured(action: ?keybinds.Action, auth: bool, recorder: bool) c_int 
         .toggle_desktop_mode => native.SHORTCUT_LAYOUT_MODE,
         .toggle_floating => native.SHORTCUT_LAYOUT_FLOAT,
         .toggle_workspace_tiling => native.SHORTCUT_LAYOUT_WORKSPACE,
+        .always_float_app => native.SHORTCUT_ALWAYS_FLOAT_APP,
+        .always_tile_app => native.SHORTCUT_ALWAYS_TILE_APP,
+        .forget_app_floating => native.SHORTCUT_FORGET_APP,
         .toggle_split => native.SHORTCUT_LAYOUT_ROTATE,
         .swap_left => native.SHORTCUT_LAYOUT_SWAP_LEFT,
         .swap_right => native.SHORTCUT_LAYOUT_SWAP_RIGHT,
@@ -248,7 +256,7 @@ test "native shortcut mapping equals the prior seat code for every action and ca
         try t.expectEqual(legacyConfigured(null, auth, recorder), configured(null, auth, recorder));
 }
 
-test "native shortcut mapping retains 40 seat codes and nine separate service routes" {
+test "native shortcut mapping retains 43 seat codes and nine separate service routes" {
     const t = std.testing;
     var seat: usize = 0;
     var service: usize = 0;
@@ -273,7 +281,7 @@ test "native shortcut mapping retains 40 seat codes and nine separate service ro
             },
         }
     }
-    try t.expectEqual(@as(usize, 40), seat);
+    try t.expectEqual(@as(usize, 43), seat);
     try t.expectEqual(@as(usize, 9), service);
-    try t.expectEqual(@as(usize, 33), unsupported);
+    try t.expectEqual(@as(usize, 30), unsupported);
 }

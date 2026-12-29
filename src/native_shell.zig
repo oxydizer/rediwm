@@ -133,9 +133,10 @@ const Shell = struct {
         if (self.osd.buffer != null) {
             var osd: c.struct_osd_box = .{};
             var osd_delay: c_int = 0;
-            osd_dirty = host.osd_step.?(host.context, &osd, &osd_delay);
+            var head: u32 = 0;
+            osd_dirty = host.osd_step.?(host.context, &osd, &head, &osd_delay);
             if (osd_delay > 0 and (delay == 0 or delay > osd_delay)) delay = osd_delay;
-            const area_osd = within(primary, osd.x, osd.y, osd.width, osd.height);
+            const area_osd = within(if (head < server.head_count) server.heads[head].box else primary, osd.x, osd.y, osd.width, osd.height);
             if (osd_dirty) {
                 self.osd_visible = osd.width > 0 and osd.height > 0;
                 paintView(&self.osd, area_osd, host.osd_paint.?, host.context) catch {

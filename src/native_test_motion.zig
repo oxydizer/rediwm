@@ -231,7 +231,10 @@ pub fn dispatch(context: *anyopaque, caller: u64, allocator: std.mem.Allocator, 
                 .resize_split_right => c.SHORTCUT_LAYOUT_RESIZE_RIGHT,
                 .resize_split_up => c.SHORTCUT_LAYOUT_RESIZE_UP,
                 .resize_split_down => c.SHORTCUT_LAYOUT_RESIZE_DOWN,
-                .consume_left, .consume_right, .cycle_column_width, .always_float_app, .always_tile_app, .forget_app_floating => return error.Unsupported,
+                .always_float_app => c.SHORTCUT_ALWAYS_FLOAT_APP,
+                .always_tile_app => c.SHORTCUT_ALWAYS_TILE_APP,
+                .forget_app_floating => c.SHORTCUT_FORGET_APP,
+                .consume_left, .consume_right, .cycle_column_width => return error.Unsupported,
             };
             try windows.ipcTiling(scene, args.id, code);
         },

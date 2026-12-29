@@ -186,6 +186,7 @@ pub const Host = struct {
     keyboard_brightness: NativeBrightness = .{ .kind = .keyboard },
     power_policy: @import("native_power_policy.zig") = .{},
     osd: @import("taskbar/native_osd.zig") = .{},
+    app_choice_area: native.struct_desktop_window_menu_geometry = .{},
     tooltip: @import("taskbar/native_tooltip.zig") = .{},
     media: @import("media/native_service.zig") = .{},
     screenshot: @import("native_screenshot_host.zig").Manager = .{},
@@ -566,10 +567,12 @@ pub const Host = struct {
 
         /// The next scene pass lays the app's open windows out again; one
         /// floated or tiled by hand keeps its own choice.
-        pub fn saved(self: *Host, app_id: []const u8, _: u64, action: app_float.Action) void {
+        pub fn saved(self: *Host, app_id: []const u8, from_window: u64, action: app_float.Action) void {
             native.desktop_repaint(self.server);
             if (self.session_locked) return;
             const entry = @import("start_menu/applications.zig").entryForAppId(self.bar.catalog, app_id);
+            self.app_choice_area = .{};
+            _ = native.desktop_window_area(self.server, from_window, &self.app_choice_area);
             self.osd.show(.{ .kind = .app_choice, .app_choice = .init(action, if (entry) |found| found.name else app_id) }, ui.anim.nowMs());
             if (self.app) |*app| watcher.Worker.signal(app.worker.wake_main);
         }

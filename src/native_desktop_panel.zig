@@ -51,9 +51,16 @@ pub fn tooltipVisible(context: ?*anyopaque) callconv(.c) bool {
     return self.tooltip.visibleFor(self.tooltipTarget());
 }
 
-pub fn osdStep(context: ?*anyopaque, box: [*c]native.struct_osd_box, delay: [*c]c_int) callconv(.c) bool {
+pub fn osdStep(context: ?*anyopaque, box: [*c]native.struct_osd_box, head: [*c]u32, delay: [*c]c_int) callconv(.c) bool {
     const self = from(context);
-    const room = if (self.bar.visible) self.bar.work else self.bar.output;
+    var room = if (self.bar.visible) self.bar.work else self.bar.output;
+    head.* = 0;
+    // A choice for an app is confirmed where its window is.
+    if (self.osd.state) |state| if (state.kind == .app_choice and self.app_choice_area.head != 0) {
+        const area = self.app_choice_area;
+        head.* = area.head;
+        room = .{ .x = area.x, .y = area.y, .width = area.width, .height = area.height };
+    };
     const changed = self.osd.step(room, ui.anim.nowMs(), @ptrCast(delay));
     const bounds = self.osd.box;
     box.* = .{ .x = bounds.x, .y = bounds.y, .width = bounds.width, .height = bounds.height };

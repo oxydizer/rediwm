@@ -303,6 +303,22 @@ fn headFor(server: *Server, surface: *Surface) usize {
     return if (surface.visual.primary < server.head_count) surface.visual.primary else 0;
 }
 
+/// The display a window is on, and what is usable of it, for its notices.
+pub export fn desktop_window_area(raw: *anyopaque, id: u64, area: *c.struct_desktop_window_menu_geometry) bool {
+    const server: *Server = @ptrCast(@alignCast(raw));
+    var surfaces = wl.Surfaces.init(&server.surfaces);
+    while (surfaces.next()) |surface| {
+        if (surface.map_id != id or !mapped(surface)) continue;
+        const index = headFor(server, surface);
+        if (index >= server.head_count) return false;
+        const head = &server.heads[index];
+        const work = @import("native_output_geometry.zig").usableArea(server, head);
+        area.* = .{ .head = @intCast(index), .x = work.x - head.box.x, .y = work.y - head.box.y, .width = work.width, .height = work.height };
+        return true;
+    }
+    return false;
+}
+
 fn clear(surface: *Surface) void {
     if (surface.automatic_box.width != 0) _ = c.window_auto_place(surface, .{}, 0);
     surface.automatic_output = 0;

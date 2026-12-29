@@ -148,6 +148,32 @@ export fn desktop_window_state(server: *c.struct_server, id: u64, state: *c.stru
     return true;
 }
 
+/// As `float_choice`: 1 floats the app, -1 tiles it, 0 forgets.
+fn appChoice(code: c_int) ?c_int {
+    return switch (code) {
+        c.SHORTCUT_ALWAYS_FLOAT_APP => 1,
+        c.SHORTCUT_ALWAYS_TILE_APP => -1,
+        c.SHORTCUT_FORGET_APP => 0,
+        else => null,
+    };
+}
+
+/// Queues the choice for the window's app. It applies once it is on disk.
+fn saveAppChoice(surface: *Surface, choice: c_int) bool {
+    const host = surface.server.*.desktop_input orelse return false;
+    const save = host.*.save_float_choice orelse return false;
+    if (surface.app_id == null or surface.app_id[0] == 0) return false;
+    save(host.*.context, surface.app_id, surface.map_id, choice);
+    return true;
+}
+
+/// For the selected window, in a tiling desktop only, as in Classic.
+pub fn shortcutAppChoice(seat: *Seat, code: c_int) void {
+    const choice = appChoice(code) orelse return;
+    const surface: *Surface = seat.selected orelse return;
+    if (surface.server.*.automatic_layout and workspace.visible(surface)) _ = saveAppChoice(surface, choice);
+}
+
 export fn desktop_window_action(server: *c.struct_server, id: u64, action: c.enum_desktop_window_action) void {
     const seat: *Seat = server.seat orelse return;
     if (!allowed(seat)) return;
@@ -159,12 +185,9 @@ export fn desktop_window_action(server: *c.struct_server, id: u64, action: c.enu
     switch (action) {
         c.WINDOW_TOGGLE_FLOATING => _ = c.window_toggle_floating(surface),
         c.WINDOW_TOGGLE_ALWAYS_ON_TOP => c.window_toggle_always_on_top(surface),
-        c.WINDOW_ALWAYS_FLOAT_APP, c.WINDOW_ALWAYS_TILE_APP, c.WINDOW_FORGET_APP => {
-            const host = server.desktop_input orelse return;
-            const save = host.*.save_float_choice orelse return;
-            if (surface.app_id == null) return;
-            save(host.*.context, surface.app_id, surface.map_id, if (action == c.WINDOW_ALWAYS_FLOAT_APP) 1 else if (action == c.WINDOW_ALWAYS_TILE_APP) -1 else 0);
-        },
+        c.WINDOW_ALWAYS_FLOAT_APP => _ = saveAppChoice(surface, 1),
+        c.WINDOW_ALWAYS_TILE_APP => _ = saveAppChoice(surface, -1),
+        c.WINDOW_FORGET_APP => _ = saveAppChoice(surface, 0),
         c.WINDOW_CLOSE => c.window_close(surface),
         // This can free the surface, so nothing may follow it here.
         c.WINDOW_FORCE_CLOSE => c.window_force_close(surface),
@@ -743,7 +766,9 @@ pub fn ipcTiling(server: *c.struct_server, id: ?u64, code: c_int) !void {
         return;
     }
     const surface = target orelse return error.NoFocusedWindow;
-    const accepted = if (code == c.SHORTCUT_LAYOUT_FLOAT)
+    const accepted = if (appChoice(code)) |choice|
+        saveAppChoice(surface, choice)
+    else if (code == c.SHORTCUT_LAYOUT_FLOAT)
         c.window_toggle_floating(surface)
     else
         c.window_layout_action(surface, code);

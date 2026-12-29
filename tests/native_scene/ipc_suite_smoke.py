@@ -648,8 +648,8 @@ def check_app_choices(tmp):
     saved = tmp / "state/rediwm/app_float"
     config = '[compositor]\nxwayland = false\ndesktop_mode = "tiling"\n'
 
-    def session(body):
-        process, log = spawn_compositor(tmp, outputs="1", renderer="pixman", config_content=config)
+    def session(body, outputs="1"):
+        process, log = spawn_compositor(tmp, outputs=outputs, renderer="pixman", config_content=config)
         clients = []
         try:
             with IPCClient(tmp, timeout=15) as ipc:
@@ -738,8 +738,76 @@ def check_app_choices(tmp):
         shown = picture(ipc)
         wait_for(lambda: ImageChops.difference(shown, picture(ipc)).getbbox(), "no notice", timeout=5)
 
+    def keys_and_ipc(ipc, launch, placed, choose):
+        # Both apps start with a saved choice: tiled and floating.
+        one, two = (launch(app) for app in apps)
+        placed(one, "automatic")
+        placed(two, "floating")
+
+        def pick(window_id, action):
+            ipc.action("tiling_action", {"action": action, "id": window_id})
+
+        pick(one, "always_float_app")
+        placed(one, "floating")
+        assert lines() == ["1", "1"]
+        pick(two, "always_tile_app")
+        placed(two, "automatic")
+        placed(one, "floating")
+        pick(one, "forget_app_floating")
+        placed(one, "automatic")
+        assert lines() == ["0"]
+        # A window the user tiles by hand keeps that over its app's choice.
+        pick(one, "always_float_app")
+        placed(one, "floating")
+        pick(one, "toggle_floating")
+        placed(one, "automatic")
+        pick(one, "always_float_app")
+        placed(launch(apps[0]), "floating")
+        placed(one, "automatic")
+        try:
+            pick(987654, "always_float_app")
+        except IPCError as error:
+            assert "UnknownWindow" in str(error), error
+        else:
+            raise AssertionError("a choice for a window that is gone was taken")
+        # Super+Shift+V, for the focused window's app only.
+        pick(one, "forget_app_floating")
+        wait_for(lambda: lines() == ["0"], "the choice was not forgotten")
+        ipc.focus_window(two)
+        for code, down in ((125, True), (42, True), (47, True), (47, False), (42, False), (125, False)):
+            ipc.key(code, down)
+        placed(two, "floating")
+        assert lines() == ["1"]
+
+    def second_display(ipc, launch, placed, choose):
+        one = launch(apps[0])
+        placed(one, "automatic")
+        ipc.action("tiling_action", {"action": "toggle_floating", "id": one})
+        placed(one, "floating")
+        left, right = sorted(ipc.get_outputs(), key=lambda output: output["x"])
+        ipc.action("move_window_to", {"id": one, "x": right["x"] + 100, "y": 100})
+        wait_for(lambda: ipc.get_window_debug(one)["chrome_box"]["x"] >= right["x"], "the window did not move over")
+        ipc.move_cursor(left["x"] + 10, 10)
+        time.sleep(0.5)
+
+        def bottom(output):
+            shot = tmp / "choice.png"
+            shot.unlink(missing_ok=True)
+            ipc.screenshot(str(shot), output=output["name"])
+            with Image.open(shot) as image:
+                width, height = image.size
+                return image.convert("RGB").crop((width // 2 - 180, height - 110, width // 2 + 180, height))
+
+        rest = bottom(left), bottom(right)
+        ipc.action("tiling_action", {"action": "always_float_app", "id": one})
+        wait_for(lambda: ImageChops.difference(rest[1], bottom(right)).getbbox(), "no notice on the window's display", timeout=5)
+        assert not ImageChops.difference(rest[0], bottom(left)).getbbox(), "the notice is on the other display too"
+        wait_for(lambda: not ImageChops.difference(rest[1], bottom(right)).getbbox(), "the notice stayed", timeout=5)
+
     session(first)
     session(second)
+    session(keys_and_ipc)
+    session(second_display, outputs="2")
     print("PASS: choices for an app are saved by app, survive a restart and are refused whole")
 
 
