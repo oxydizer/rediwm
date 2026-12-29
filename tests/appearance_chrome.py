@@ -142,26 +142,49 @@ def run(scale, external_theme=False):
 
                 open_appearance()
                 assert ui.scroll_into_view("other_app_chrome")["selected_index"] == 0
+                def saved_policy():
+                    return tomllib.loads((tmp / "rediwm-config.toml").read_text())["compositor"].get("other_app_chrome")
+
                 for index, policy in ((2, "never"), (1, "always"), (0, "automatic")):
                     slider("other_app_chrome", (index + .5) / 3)
+                    # The save runs off the main thread. Always and Automatic
+                    # may have identical chrome, so a geometry wait is not a save barrier.
+                    wait_for(lambda: saved_policy() == policy, f"persisted {policy} chrome")
                     wait_for(lambda: (ipc.get_window_debug(win_id)["titlebar_height"] > 0) == (policy != "never"),
                              f"live {policy} chrome")
-                    assert tomllib.loads((tmp / "rediwm-config.toml").read_text())["compositor"]["other_app_chrome"] == policy
                 # Border shows effective Always, but must not overwrite Never.
                 slider("other_app_chrome", 2.5 / 3)
+                wait_for(lambda: saved_policy() == "never", "persisted Never")
                 wait_for(lambda: ipc.get_window_debug(win_id)["titlebar_height"] == 0,
                          "Never did not remove the header")
+                # A quick reversal back to the currently saved value must
+                # still enter the save queue after the first selection.
+                box = ui.scroll_into_view("other_app_chrome")["global_box"]
+                for fraction in (.5, 2.5 / 3):
+                    ipc.click_at(rounded(box["x"] + box["width"] * fraction), rounded(box["y"] + box["height"] / 2))
+                # The later controls save is on that same ordered disk lane
+                # and its completion displays the effective forced selection.
                 slider("window_controls", .75)
                 wait_for(lambda: ui.scroll_into_view("other_app_chrome")["is_disabled"],
                          "Border did not disable the other-app preference")
                 forced = ui.scroll_into_view("other_app_chrome")
-                assert forced["selected_index"] == 1, forced
-                assert tomllib.loads((tmp / "rediwm-config.toml").read_text())["compositor"]["other_app_chrome"] == "never"
+                assert forced["selected_index"] == 1 and forced["disabled_options"] == [0, 2], forced
+                assert saved_policy() == "never"
+                for fraction in (.5 / 3, .5, 2.5 / 3):
+                    slider("other_app_chrome", fraction)
+                forced = ui.scroll_into_view("other_app_chrome")
+                assert forced["selected_index"] == 1 and forced["disabled_options"] == [0, 2], forced
+                title = ui.scroll_into_view("titlebar_visibility")["global_box"]
+                other = ui.scroll_into_view("other_app_chrome")["global_box"]
+                assert abs(title["x"] + title["width"] - other["x"] - other["width"]) <= 1
                 slider("window_controls", .25)
                 wait_for(lambda: ui.scroll_into_view("other_app_chrome")["selected_index"] == 2,
                          "Buttons did not restore the saved Never setting")
                 assert not ui.scroll_into_view("other_app_chrome").get("is_disabled", False)
+                assert saved_policy() == "never"
+                assert not ui.scroll_into_view("other_app_chrome").get("disabled_options")
                 slider("other_app_chrome", .5 / 3)
+                wait_for(lambda: saved_policy() == "automatic", "persisted Automatic")
                 wait_for(lambda: ipc.get_window_debug(win_id)["titlebar_height"] > 0,
                          "Automatic did not restore the negotiated header")
                 assert ui.scroll_into_view("chrome_height")["value"] == 46

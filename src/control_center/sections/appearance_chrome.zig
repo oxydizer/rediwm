@@ -107,7 +107,8 @@ pub fn ChromeSetting(comptime key: []const u8) type {
             }
             const previous = @field(server.config.compositor, key);
             const mode = std.enums.fromInt(@TypeOf(previous), index) orelse return;
-            if (mode == previous) return;
+            // The segmented widget already rejects a reselect. A disk save
+            // may still be queued, so previous can lag a user reversal.
             save_jobs.queueWith(server, setting_save.saveCompositor, .{ key, mode }, .{}, mode, saved) catch |err|
                 saved(server, mode, err);
         }
