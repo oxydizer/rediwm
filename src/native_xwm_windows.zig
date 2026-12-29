@@ -632,7 +632,6 @@ export fn xwm_apply_snap(surface: *Surface, tile: u32, maximize: bool) bool {
     }
     window.planMode(manager);
     _ = c.xcb_flush(manager.connection);
-    if (manager.source != null) c.wl_event_source_check(manager.source);
     @import("native_repaint_origin.zig").emit(manager.server, .xwm_windows_xwm_apply_snap);
     return true;
 }
@@ -650,7 +649,6 @@ export fn xwm_toggle_mode(surface: *Surface, fullscreen: bool) bool {
         if (!window.modeMessage(manager, if (window.modes.requested.maximized()) .remove else .add, .{ atoms.horizontal, atoms.vertical })) return false;
     }
     _ = c.xcb_flush(manager.connection);
-    if (manager.source != null) c.wl_event_source_check(manager.source);
     return true;
 }
 

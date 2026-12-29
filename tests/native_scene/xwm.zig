@@ -269,7 +269,7 @@ fn push(event: anytype) void {
 }
 
 // The event loop. The replay fires the sources itself.
-const Event = struct { active: bool = false, timer: c.wl_event_loop_timer_func_t = null, watch: c.wl_event_loop_fd_func_t = null, fd: c_int = -1, data: ?*anyopaque = null };
+const Event = struct { active: bool = false, checked: bool = false, timer: c.wl_event_loop_timer_func_t = null, watch: c.wl_event_loop_fd_func_t = null, fd: c_int = -1, data: ?*anyopaque = null };
 var events: [4]Event = @splat(.{});
 fn addEvent(event: Event) ?*c.struct_wl_event_source {
     if (chance(trouble)) return null;
@@ -302,7 +302,12 @@ export fn wl_event_source_remove(raw: *c.struct_wl_event_source) c_int {
     event.active = false;
     return 0;
 }
-export fn wl_event_source_check(_: *c.struct_wl_event_source) void {
+export fn wl_event_source_check(raw: *c.struct_wl_event_source) void {
+    const event: *Event = @ptrCast(@alignCast(raw));
+    // libwayland permanently links this source into check_list. Registering
+    // an already linked source corrupts that intrusive list.
+    if (!event.active or event.checked) std.debug.panic("event source checked twice or after removal", .{});
+    event.checked = true;
     log(.check, .{});
 }
 

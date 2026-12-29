@@ -145,6 +145,8 @@ pub const Manager = struct {
         }
         // XCB can buffer X events when the Wayland side flushes a focus or
         // selection change. Drain that queue before sleeping on the fd again.
+        // wl_event_source_check permanently registers the source; never
+        // repeat it for focus, snap, or fullscreen requests.
         c.wl_event_source_check(self.source);
         _ = self.drain(0);
     }
