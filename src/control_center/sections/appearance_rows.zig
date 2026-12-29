@@ -532,9 +532,12 @@ pub fn buildChromeRow(out: *Section, tokens: theme.Theme) void {
             .width = .{ .fixed = segmented_width },
         },
     };
+    const visibility_detail = i18n.tr("When window controls are on the left or right");
     out.titlebar_visibility_label = .{
         labelWidget(i18n.tr("Titlebar visibility")),
-        panel.description(i18n.tr("When window controls are on the left or right")),
+        // Keep the English line break consistent across frame widths without
+        // changing the translation key or dictating other languages’ breaks.
+        panel.description(if (std.mem.eql(u8, visibility_detail, "When window controls are on the left or right")) "When window controls\nare on the left or right" else visibility_detail),
     };
     out.titlebar_visibility_children = .{
         .{ .kind = .container, .direction = .column, .gap = 2, .children = &out.titlebar_visibility_label },

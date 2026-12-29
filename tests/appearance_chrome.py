@@ -141,6 +141,8 @@ def run(scale, external_theme=False):
                 ipc.reload_config()
 
                 open_appearance()
+                ui.scroll_into_view("titlebar_visibility")
+                assert any(w.get("label") == "When window controls\nare on the left or right" for w in ui.widgets())
                 assert ui.scroll_into_view("other_app_chrome")["selected_index"] == 0
                 def saved_policy():
                     return tomllib.loads((tmp / "rediwm-config.toml").read_text())["compositor"].get("other_app_chrome")
@@ -175,6 +177,7 @@ def run(scale, external_theme=False):
                 forced = ui.scroll_into_view("other_app_chrome")
                 assert forced["selected_index"] == 1 and forced["disabled_options"] == [0, 2], forced
                 title = ui.scroll_into_view("titlebar_visibility")["global_box"]
+                assert any(w.get("label") == "When window controls\nare on the left or right" for w in ui.widgets())
                 other = ui.scroll_into_view("other_app_chrome")["global_box"]
                 assert abs(title["x"] + title["width"] - other["x"] - other["width"]) <= 1
                 slider("window_controls", .25)
