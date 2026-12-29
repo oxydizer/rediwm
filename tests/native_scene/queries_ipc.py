@@ -4,6 +4,7 @@ the processes behind windows. Private simulated KMS, no host session."""
 import json
 import os
 from pathlib import Path
+import select
 import subprocess
 import sys
 import tempfile
@@ -75,8 +76,66 @@ def check_window_commands(ipc, windows):
     wait_for(lambda: not state(a)["is_minimized"], "restore from minimize")
     assert raw(ipc, "focus_window", {"id": 99999})["Err"] == "UnknownWindow: 99999"
     assert raw(ipc, "minimize_window", {"id": 99999})["Err"] == "UnknownWindow"
-    do("close_window", id=b)
-    wait_for(lambda: all(row["id"] != b for row in ipc.get_windows()), "close")
+
+
+def check_events(ipc, tmp, env, windows):
+    """Window events match the window list, one per change, in sequence."""
+    a, b = windows["query-a"]["id"], windows["plain-b"]["id"]
+    kinds = ["window_opened", "window_changed", "window_closed", "window_moved", "window_focused"]
+    refused = raw(ipc, "event_stream", {"events": ["window_opened", "output_added"]})
+    assert refused["Err"] == "Unsupported", refused
+    raw(ipc, "focus_window", {"id": a})
+    wait_for(lambda: ipc.get_focused_window()["id"] == a, "focus before the stream")
+    with IPCClient(tmp, timeout=15) as stream, IPCClient(tmp, timeout=15) as closed:
+        for client, params in ((stream, {"events": kinds}), (closed, {"events": ["window_closed"], "window_id": b})):
+            client.sock.sendall((json.dumps({"version": 1, "id": 1, "command": "event_stream", "params": params}) + "\n").encode())
+        lines, only = Lines(stream.sock), Lines(closed.sock)
+        for reader in (lines, only):
+            assert "Ok" in reader.next()
+            snapshot = reader.next()["StateSnapshot"]
+            assert {row["id"] for row in snapshot["windows"]} == {a, b}, snapshot
+        lines.seq = snapshot["seq"]
+        raw(ipc, "focus_window", {"id": b})
+        lines.until("WindowFocused", lambda event: event["id"] == b)
+        raw(ipc, "maximize_window", {"id": b})
+        lines.until("WindowChanged", lambda event: event["window"]["id"] == b and event["window"]["is_maximized"])
+        raw(ipc, "restore_window", {"id": b})
+        lines.until("WindowChanged", lambda event: event["window"]["id"] == b and not event["window"]["is_maximized"])
+        third = subprocess.Popen([str(tmp / "client"), "--app-id", "third-c", "--title", "third-c"], env=env)
+        try:
+            opened = lines.until("WindowOpened", lambda event: event["window"]["app_id"] == "third-c")["window"]["id"]
+        finally:
+            third.kill()
+            third.wait()
+        lines.until("WindowClosed", lambda event: event["id"] == opened)
+        raw(ipc, "close_window", {"id": b})
+        lines.until("WindowClosed", lambda event: event["id"] == b)
+        # The narrow stream heard of one window and one kind only.
+        assert list(only.next()) == ["WindowClosed"] and not only.waiting()
+
+
+class Lines:
+    def __init__(self, sock):
+        self.sock, self.data, self.seq = sock, b"", 0
+
+    def next(self):
+        while b"\n" not in self.data:
+            got = self.sock.recv(65536)
+            assert got, "the stream ended"
+            self.data += got
+        line, self.data = self.data.split(b"\n", 1)
+        return json.loads(line)
+
+    def until(self, kind, matches):
+        while True:
+            (name, event), = self.next().items()
+            assert event["seq"] > self.seq, (name, event, self.seq)
+            self.seq = event["seq"]
+            if name == kind and matches(event):
+                return event
+
+    def waiting(self):
+        return bool(self.data) or bool(select.select([self.sock], [], [], 0.2)[0])
 
 
 def run(private):
@@ -113,6 +172,7 @@ def run(private):
                 # Without a sound server the commands are neither listed nor taken.
                 assert raw(ipc, "toggle_mute")["Err"] == "Unsupported"
                 check_window_commands(ipc, windows)
+                check_events(ipc, tmp, env, windows)
         except BaseException:
             log.flush()
             sys.stderr.write(Path(log.name).read_text()[-3000:])
