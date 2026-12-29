@@ -1151,16 +1151,11 @@ pub fn bandTile(s: *Surface, tile: snap.Tile, expected: layouts.BandTile) bool {
         .unavailable => return false,
         .strip => |command| return layouts.runBandStrip(s, command),
         .manual => {
-            // The ordinary manual route is unchanged outside Scrolling.
-            // Inside it, explicitly floating quarters still use that route,
-            // but the Start preview also gets the existing layout undo.
-            const workspace = @import("native_workspace.zig");
-            if (s.server.*.automatic_layout and layouts.kindOf(s.server, workspace.slot(s)) == .scrolling) {
-                var change = layouts.Change.start(s.server, &.{workspace.slot(s)});
-                defer change.end();
-                if (bandTileCommand(s, tile) != .manual) return false;
-                applyBandManual(s, tile);
-            } else applyBandManual(s, tile);
+            var change = layouts.Control.start(s);
+            defer change.end();
+            // Taking the snapshot can reflow the desktop.
+            if (bandTileCommand(s, tile) != .manual) return false;
+            applyBandManual(s, tile);
             return true;
         },
     }

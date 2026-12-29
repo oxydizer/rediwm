@@ -1089,7 +1089,12 @@ fn runControl(s: *Surface, slot: chrome.Slot, expected: ?@import("native_auto_la
             c.window_minimize(s);
             return true;
         },
-        .maximize => return slotAvailable(s, slot) and c.window_toggle_mode(s, false),
+        .maximize => {
+            if (!slotAvailable(s, slot)) return false;
+            var change = @import("native_auto_layout.zig").Control.start(s);
+            defer change.end();
+            return c.window_toggle_mode(s, false);
+        },
         .tile => {
             const native = @import("native_window.zig");
             const tile = control_policy.tileFor(slot, @import("snap_model.zig").Tile).?;

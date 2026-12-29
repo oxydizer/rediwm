@@ -686,6 +686,14 @@ fn landingBox(arrival: *const targets.Arrival, key: layout.Key, center: scroll.C
     return .{ .x = shown.x, .y = shown.y, .width = shown.width, .height = shown.height };
 }
 
+/// The undo entry of one window control. Only the desktop keeps one.
+pub const Control = if (@hasDecl(@import("root"), "Host")) @import("native_layout_undo.zig").Control else struct {
+    pub fn start(_: *Surface) @This() {
+        return .{};
+    }
+    pub fn end(_: *@This()) void {}
+};
+
 /// Whether an edge snap of this floating window enters a strip, as Classic's
 /// `snapsIntoStrip`.
 pub fn snapsIntoStrip(surface: *Surface) bool {

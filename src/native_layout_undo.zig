@@ -222,6 +222,33 @@ pub const Transaction = struct {
     }
 };
 
+/// One window control's change of layout, as Classic's `setLayout`: a layout
+/// entry on a tiling desktop, the window's own on a stacking one.
+pub const Control = struct {
+    layout: Transaction,
+    surface: *Surface,
+    before: ?undo.WindowState,
+
+    pub fn start(surface: *Surface) Control {
+        const server: *Server = surface.server;
+        var before: ?undo.WindowState = null;
+        if (!server.automatic_layout and server.locker == null) {
+            before = windowState(surface, c.window_bounds(surface));
+            if (surface.restore.width != 0) before.?.maximize_restore = geometry(surface.restore);
+        }
+        return .{ .layout = .start(server, &.{workspace.slot(surface)}), .surface = surface, .before = before };
+    }
+
+    pub fn end(self: *Control) void {
+        self.layout.end();
+        const before = self.before orelse return;
+        self.before = null;
+        if (before.layout.eql(layoutOf(self.surface))) return;
+        const engine = state(self.surface.server) orelse return;
+        engine.record(.{ .kind = .resize, .press_seq = engine.press_seq, .at_ms = 0, .window = before }, now());
+    }
+};
+
 fn windowState(surface: *Surface, box: c.struct_rediwm_snap) undo.WindowState {
     return .{ .id = surface.map_id, .x = box.x, .y = box.y, .width = box.width, .height = box.height, .zoom_index = 0, .layout = layoutOf(surface) };
 }
@@ -267,7 +294,14 @@ pub fn run(server: *Server) ?undo.Kind {
     if (change.snapshot) |snapshot| return if (apply(server, snapshot)) change.kind else null;
     const saved = change.window orelse return null;
     const surface = windows.ipcWindow(server, saved.id) catch return null;
-    if (surface.tab_hidden or !model.restores(saved.layout, stateOf(surface))) return null;
+    if (surface.tab_hidden or surface.minimized or surface.fullscreen) return null;
+    const native = @import("native_window.zig");
+    if (saved.layout == .maximized) {
+        native.restoreMode(surface, true, false);
+        repaint(server);
+        return change.kind;
+    }
+    if (surface.maximized) native.restoreMode(surface, false, false);
     place(surface, .{ .x = saved.x, .y = saved.y, .width = saved.width, .height = saved.height }, saved.layout, saved.maximize_restore, 0);
     repaint(server);
     return change.kind;
