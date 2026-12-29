@@ -157,6 +157,7 @@ test {
     _ = @import("commit_refresh.zig");
     _ = @import("config").keybinds;
     _ = @import("osd_paint.zig");
+    _ = @import("published_tabs.zig");
     _ = @import("osd.zig");
     _ = @import("power_profiles.zig");
     _ = @import("brightness.zig");
