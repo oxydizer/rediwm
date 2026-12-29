@@ -5,6 +5,7 @@ const c = @import("native_scene");
 const wl = @import("native_resource.zig");
 const focus = @import("native_seat_focus.zig");
 const grab = @import("native_seat_grab.zig");
+const border_trace = @import("native_border_input_trace.zig");
 const switcher = @import("native_switcher.zig");
 const windows = @import("native_seat_windows.zig");
 const settled = @import("native_state_note.zig").settled;
@@ -267,6 +268,9 @@ fn superGrabTarget(seat: *Seat) ?*Surface {
 pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32, code: u32, state: u32) void {
     const seat = from(data);
     const pressed = state == c.WL_POINTER_BUTTON_STATE_PRESSED;
+    const trace_before = border_trace.clickBefore(seat, seat.notification_hardware or pointer != null);
+    var receipt: border_trace.Receipt = .{};
+    defer border_trace.clickAfter(seat, trace_before, time, code, pressed, receipt);
     const pair = @import("native_pair_presentation.zig");
     const had_presentation = pair.active(seat.server);
     defer if (comptime @hasDecl(@import("root"), "Host")) {
@@ -291,6 +295,8 @@ pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32
     // longer has a target. Ending the grab may synchronously repick a
     // different client. Never issue a button or input serial to it.
     if (seat.band_buttons) {
+        if (trace_before != null) receipt.route = .band_held;
+        if (trace_before != null) receipt.target = border_trace.id(seat.grab.target);
         const own: u32 = if (seat.grab.rim_button != 0) seat.grab.rim_button else 0x110;
         if (seat.grab.target != null and (pressed or code != own)) grab.band.mark(seat.grab.target, null);
         count(seat, pressed);
@@ -302,13 +308,17 @@ pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32
         }
         return;
     }
-    if (shellButton(seat, code, pressed)) return;
+    if (shellButton(seat, code, pressed)) {
+        if (trace_before != null) receipt.route = .shell;
+        return;
+    }
     if (comptime @hasDecl(@import("root"), "Host")) {
         if (pressed and seat.active and seat.inside and seat.buttons == 0 and seat.hover == null and seat.grab.target == null and !seat.touch.emulating) {
             var sx: c.wl_fixed_t = 0;
             var sy: c.wl_fixed_t = 0;
             if (c.scene_view_at(seat.server, seat.x, seat.y, &sx, &sy)) |view| {
                 if (@import("native_band.zig").stagedNonClient(view)) {
+                    if (trace_before != null) receipt.route = .staged_band;
                     seat.band_buttons = true;
                     seat.press_serial = 0;
                     count(seat, true);
@@ -326,6 +336,8 @@ pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32
             var sy: c.wl_fixed_t = undefined;
             if (c.surface_at(seat.server, seat.x, seat.y, &sx, &sy) == null) break :band_press;
         }
+        if (trace_before != null) receipt.route = if (target.title != null) .title else if (target.resize_edges != 0) .border_resize else .border_segment;
+        if (trace_before != null) receipt.target = border_trace.id(target.surface);
         seat.band_buttons = true;
         seat.press_serial = 0;
         count(seat, true);
@@ -350,15 +362,27 @@ pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32
     if (pressed and (code == 0x110 or divider_press)) {
         if (superGrabTarget(seat)) |target| {
             if (code == 0x110) {
-                if (grab.beginSuperMove(seat, target)) return;
-            } else if (grab.beginSuperDivider(seat, target)) return;
+                if (grab.beginSuperMove(seat, target)) {
+                    if (trace_before != null) receipt.route = .super_move;
+                    if (trace_before != null) receipt.target = border_trace.id(target);
+                    return;
+                }
+            } else if (grab.beginSuperDivider(seat, target)) {
+                if (trace_before != null) receipt.route = .super_divider;
+                if (trace_before != null) receipt.target = border_trace.id(target);
+                return;
+            }
         }
     }
     const completed_press = seat.menu_press_serial;
     var raise: ?*Surface = null;
     if (pressed) {
         if (seat.buttons == 0) raise = selectPressed(seat);
-    } else if (seat.buttons == 0) return;
+    } else if (seat.buttons == 0) {
+        if (trace_before != null) receipt.route = .unmatched_release;
+        return;
+    }
+    if (trace_before != null) receipt.route = .client;
     count(seat, pressed);
     if (seat.buttons == 0) {
         seat.press_serial = 0;
@@ -366,6 +390,7 @@ pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32
         grab.end(seat, false);
     }
     if (seat.desktop_grab) {
+        if (trace_before != null) receipt.route = .desktop;
         const host = focus.hostOf(seat).?;
         host.button.?(host.context, code, pressed);
         c.desktop_changed(seat.server);
@@ -377,6 +402,12 @@ pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32
         if (!seat.touch.emulating) seat.menu_press_serial = event;
         seat.press_x = seat.x;
         seat.press_y = seat.y;
+    }
+    if (trace_before != null) {
+        receipt.wire_target = border_trace.id(seat.hover);
+        receipt.wire_serial = event;
+        receipt.wire_sx256 = seat.sx;
+        receipt.wire_sy256 = seat.sy;
     }
     var pointers = Devices.init(&seat.pointers);
     while (pointers.next()) |resource| {
@@ -390,6 +421,7 @@ pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32
             seat.menu_release_press_serial = completed_press;
         }
         c.wl_pointer_send_button(resource, event, time, code, state);
+        if (trace_before != null) receipt.wire_count +|= 1;
         focus.sendFrame(resource);
     }
     if (raise) |target| {

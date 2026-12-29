@@ -9,6 +9,7 @@ const windows = @import("native_seat_windows.zig");
 const workspace = @import("native_workspace.zig");
 const wl = @import("native_resource.zig");
 const trace = @import("native_relative_trace.zig");
+const border_trace = @import("native_border_input_trace.zig");
 const Seat = c.struct_seat;
 const Server = c.struct_server;
 const Surface = c.struct_surface;
@@ -62,6 +63,10 @@ pub fn hover(seat: *Seat, target: ?*Surface) void {
     // Finish an authorized test finger sequence on its old hover, never on
     // the new client. The callback is null outside the private fixture.
     if (seat.server.*.cancel_test_scroll) |cancel| cancel(seat.server.*.direct_input_owner, false);
+    const trace_before = border_trace.focusBefore(seat, target, false);
+    var left: u32 = 0;
+    var entered: u32 = 0;
+    defer border_trace.focusAfter(seat, trace_before, false, left, entered);
     seat.selection_enter_serial = 0;
     const leave = nextSerial(seat);
     const enter = nextSerial(seat);
@@ -70,6 +75,7 @@ pub fn hover(seat: *Seat, target: ?*Surface) void {
         if (!wl.owns(resource, seat.hover)) continue;
         if (trace.interested(seat)) trace.note(.focus, "event=leave serial={d} surface={d}", .{ leave, trace.surfaceId(seat.hover) });
         c.wl_pointer_send_leave(resource, leave, seat.hover.*.base);
+        if (trace_before != null) left +|= 1;
         sendFrame(resource);
     }
     c.seat_reset_scroll(seat);
@@ -79,6 +85,7 @@ pub fn hover(seat: *Seat, target: ?*Surface) void {
     while (entering.next()) |resource| {
         if (wl.owns(resource, target)) {
             pointerEnter(seat, resource, enter);
+            if (trace_before != null) entered +|= 1;
             c.remember_selection_enter(seat, resource, enter);
         }
     }
@@ -118,13 +125,20 @@ pub fn focus(seat: *Seat, target: ?*Surface) void {
         cancel(seat.server.*.direct_input_owner, false);
     desktopFocus(seat, target);
     if (seat.focus != @as([*c]Surface, target)) {
+        const trace_before = border_trace.focusBefore(seat, target, true);
+        var left: u32 = 0;
+        var entered: u32 = 0;
+        defer border_trace.focusAfter(seat, trace_before, true, left, entered);
         seat.start_tap = 0;
         if (!switcher.handoff(seat, target)) _ = switcher.cancel(seat);
         const leave = nextSerial(seat);
         const enter = nextSerial(seat);
         var leaving = Devices.init(&seat.keyboards);
         while (leaving.next()) |resource| {
-            if (wl.owns(resource, seat.focus)) c.wl_keyboard_send_leave(resource, leave, seat.focus.*.base);
+            if (wl.owns(resource, seat.focus)) {
+                c.wl_keyboard_send_leave(resource, leave, seat.focus.*.base);
+                if (trace_before != null) left +|= 1;
+            }
         }
         seat.focus = target;
         @import("native_state_note.zig").windows(seat.server);
@@ -134,7 +148,10 @@ pub fn focus(seat: *Seat, target: ?*Surface) void {
         c.window_focus(seat.server, target);
         var entering = Devices.init(&seat.keyboards);
         while (entering.next()) |resource| {
-            if (wl.owns(resource, target)) keyboardEnter(seat, resource, enter);
+            if (wl.owns(resource, target)) {
+                keyboardEnter(seat, resource, enter);
+                if (trace_before != null) entered +|= 1;
+            }
         }
         const selecting = target != null and seat.server.*.locker == null;
         c.clipboard_focus(seat, if (selecting) c.wl_resource_get_client(target.?.base) else null);

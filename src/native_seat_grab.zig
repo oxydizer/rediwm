@@ -6,6 +6,7 @@ const c = @import("native_scene");
 const resize = @import("resize.zig");
 const snap = @import("snap_model.zig");
 const focus = @import("native_seat_focus.zig");
+const border_trace = @import("native_border_input_trace.zig");
 const tabs = @import("native_tab_drag.zig");
 const root = @import("root");
 const layout_undo = @import("native_layout_undo.zig");
@@ -292,6 +293,8 @@ pub fn forget(raw: [*c]Seat, surface: [*c]Surface) callconv(.c) void {
 }
 
 pub fn end(seat: *Seat, cancel: bool) void {
+    const trace_before = border_trace.grabBeforeEnd(seat);
+    defer border_trace.grabAfterEnd(seat, trace_before, cancel);
     if (comptime @hasDecl(root, "Host")) if (cancel) tabs.cancel(seat.server);
     const held = seat.grab;
     defer if (comptime @hasDecl(root, "Host")) layout_undo.gestureEnd(seat.server, held.target, cancel, if (held.edges != 0 and !held.divider and held.requested.width != 0) held.requested else null);
@@ -439,6 +442,7 @@ pub fn beginBand(seat: *Seat, target: band.Hit, code: u32) void {
     if (target.title == null and target.resize_edges == 0) {
         // As in Classic, a segment acts on its window without activating it.
         seat.grab = .{ .target = s, .initial = c.window_bounds(s), .interactive = true, .rim_button = code };
+        border_trace.grabStart(seat, true);
         band.mark(s, target.slot);
         focus.hover(seat, null);
         c.pointer_sync(seat);
@@ -525,6 +529,7 @@ fn startGrab(seat: *Seat, surface: *Surface, box: Box, edges: u32, restore_mode:
     }
     const trace = @import("native_cursor_trace.zig");
     if (trace.active()) trace.record("grab_begin", "edges={d} restore={d} interactive={d}", .{ edges, @intFromBool(restore_mode), @intFromBool(interactive) });
+    if (interactive) border_trace.grabStart(seat, false);
     focus.hover(seat, null);
     c.pointer_sync(seat);
     c.window_raise(surface);
