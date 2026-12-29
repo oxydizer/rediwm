@@ -18,8 +18,11 @@ from ui_driver import UIDriver
 HERE = Path(__file__).resolve().parent
 
 
-def start_fake():
-    process = subprocess.Popen([sys.executable, str(HERE / 'nm_fake.py')], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+def start_fake(polkit_challenge=False):
+    command = [sys.executable, str(HERE / 'nm_fake.py')]
+    if polkit_challenge:
+        command.append('--polkit-challenge')
+    process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     assert select.select([process.stdout], [], [], 5)[0]
     assert process.stdout.readline().strip() == 'ready'
     return process
@@ -331,7 +334,9 @@ def proxy(page, tmp):
 
 
 def run(scenario, scale=1):
-    fake = start_fake()
+    # Authorization is queried during the first object fetch, before the
+    # Network page opens. Seed a locked policy before starting the compositor.
+    fake = start_fake(polkit_challenge=scenario == 'locked')
     with tempfile.TemporaryDirectory(prefix='rediwm-network-') as directory:
         tmp = Path(directory)
         process, log = spawn_compositor(tmp, scale=scale, renderer=os.environ.get('REDIWM_TEST_RENDERER', 'gles2'), config_content='[compositor]\nxwayland = false\n', env_extra={
@@ -348,7 +353,6 @@ def run(scenario, scale=1):
                 elif scenario == 'proxy':
                     proxy(page, tmp)
                 elif scenario == 'locked':
-                    page.command(polkit='challenge')
                     locked(page)
                 else:
                     details(page)
