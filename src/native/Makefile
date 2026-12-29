@@ -299,3 +299,8 @@ test-switcher-polar: $(out)/seat.zig
 .PHONY: test-switcher-hub
 test-switcher-hub:
 	zig test $(ZIG_FLAGS) -lc $(band_ui_dep) -Mroot=../native_hub_test.zig $(band_ui_modules)
+
+.PHONY: test-switcher-card
+test-switcher-card: $(out)/gles_sources.h $(out)/draw_uniforms.h
+	$(CC) -std=c11 -I. -I$(out) ../../tests/native_scene/cover_flow_pixels.c $(shell pkg-config --cflags --libs egl glesv2) -lm -o $(out)/cover-flow-pixels
+	EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1 $(out)/cover-flow-pixels
