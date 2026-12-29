@@ -113,6 +113,38 @@ pub fn arrive(a: std.mem.Allocator, target: *const scroll.Strip, member: scroll.
     return .{ .strip = copy, .rect = rect };
 }
 
+/// As `arrive`, into the column of an existing window, which must keep every
+/// member it has.
+pub fn arriveJoin(a: std.mem.Allocator, target: *const scroll.Strip, member: scroll.Member, join: scroll.Drop, width: f64) !?Arrival {
+    const original = target.locate(join.join.anchor) orelse return null;
+    var arrival = (try arrive(a, target, member, join, width)) orelse return null;
+    const column = arrival.strip.locate(member.key).?.column;
+    for (target.columns.items[original.column].cells.items) |cell| {
+        if ((arrival.strip.locate(cell.member.key) orelse break).column != column) break;
+    } else return arrival;
+    arrival.strip.deinit(a);
+    return null;
+}
+
+/// A snap to `tile`: a quarter joins the nearest window in view, or else gets
+/// a column there, as a half does.
+pub fn arriveSnap(a: std.mem.Allocator, target: *const scroll.Strip, member: scroll.Member, tile: @import("snap_model.zig").Tile, width: f64) !?Arrival {
+    if (target.viewport.width <= 0 or target.viewport.height <= 0) return null;
+    if (@import("tiling_membership.zig").conflicting(member)) return null;
+    const drops = snapDrop(target, member.key, tile);
+    if (drops.join) |join| if (try arriveJoin(a, target, member, join, width)) |arrival| return arrival;
+    return arrive(a, target, member, drops.column, width);
+}
+
+/// Where the arrival shows once the view has scrolled to it.
+pub fn landing(arrival: *const Arrival, key: scroll.Key, center: scroll.Center) scroll.Box {
+    const strip = &arrival.strip;
+    const shift: i32 = @as(i32, @intFromFloat(@round(strip.view))) - @as(i32, @intFromFloat(@round(strip.revealView(key, center))));
+    var rect = arrival.rect;
+    if (strip.direction == .horizontal) rect.x += shift else rect.y += shift;
+    return rect;
+}
+
 /// A window alone in its column keeps that column's width.
 pub fn arrivalWidth(source: ?*const scroll.Strip, key: scroll.Key, default: f64) f64 {
     const strip = source orelse return default;

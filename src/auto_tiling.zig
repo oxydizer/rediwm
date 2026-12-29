@@ -479,15 +479,8 @@ pub fn snapsIntoStrip(top: *Top, workspace: u8) bool {
 pub fn prepareStripSnap(top: *Top, workspace: u8, tile: @import("snap.zig").Tile) !?PreparedDrop {
     const server = top.server;
     const strip = &server.world.workspaces.tiler.strips[workspace - 1];
-    if (strip.viewport.width <= 0 or strip.viewport.height <= 0) return null;
     const member = layoutMember(top, state(top), true, .none);
-    if (membership.conflicting(member)) return null;
-
-    const target = scrolling.snapDrop(strip, member.key, tile);
-    if (target.join) |join| {
-        if (try prepareStripJoinDrop(top, workspace, member, join)) |prepared| return prepared;
-    }
-    return prepareStripDrop(top, workspace, member, target.column, null);
+    return preparedStrip((try scroll_targets.arriveSnap(gpa, strip, member, tile, stripWidth(top, member.key))) orelse return null);
 }
 
 /// A quarter command joins the named neighbor, not a viewport-relative
@@ -495,20 +488,20 @@ pub fn prepareStripSnap(top: *Top, workspace: u8, tile: @import("snap.zig").Tile
 pub fn prepareNeighborJoin(top: *Top, anchor: scroll.Key, side: scroll.Side) !?PreparedDrop {
     const member = layoutMember(top, state(top), true, .none);
     if (membership.conflicting(member)) return null;
-    return prepareStripJoinDrop(top, top.workspace_id, member, .{ .join = .{ .anchor = anchor, .side = side } });
+    const strip = &top.server.world.workspaces.tiler.strips[top.workspace_id - 1];
+    return preparedStrip((try scroll_targets.arriveJoin(gpa, strip, member, .{ .join = .{ .anchor = anchor, .side = side } }, stripWidth(top, member.key))) orelse return null);
 }
 
-fn prepareStripJoinDrop(top: *Top, workspace: u8, member: layout.Member, join: scroll.Drop) !?PreparedDrop {
-    const strip = &top.server.world.workspaces.tiler.strips[workspace - 1];
-    const original = strip.locate(join.join.anchor) orelse return null;
-    var prepared = (try prepareStripDrop(top, workspace, member, join, null)) orelse return null;
-    const candidate = &prepared.strip.?;
-    const column = candidate.locate(member.key).?.column;
-    for (strip.columns.items[original.column].cells.items) |cell| {
-        if ((candidate.locate(cell.member.key) orelse break).column != column) break;
-    } else return prepared;
-    prepared.deinit();
-    return null;
+fn preparedStrip(arrival: scroll_targets.Arrival) PreparedDrop {
+    const rect = arrival.rect;
+    return .{ .tree = null, .strip = arrival.strip, .rect = .{ .x = rect.x, .y = rect.y, .width = rect.width, .height = rect.height } };
+}
+
+/// The width of a column of its own.
+fn stripWidth(top: *Top, moving: scroll.Key) f64 {
+    const server = top.server;
+    const source = if (server.world.workspaces.layoutOf(top.workspace_id) == .scrolling) &server.world.workspaces.tiler.strips[top.workspace_id - 1] else null;
+    return scroll_targets.arrivalWidth(source, moving, server.config.compositor.scroll_column_width);
 }
 
 /// Where `top` would show after snapping into `tile` of the strip, scrolled
@@ -521,12 +514,10 @@ pub fn stripSnapPreview(top: *Top, workspace: u8, tile: @import("snap.zig").Tile
 }
 
 fn stripDropLanding(top: *Top, prepared: *const PreparedDrop) @import("wlroots").Box {
-    const strip = &prepared.strip.?;
-    const view = strip.revealView(key(top), scrolling.center(top.server));
-    const shift: i32 = @as(i32, @intFromFloat(@round(strip.view))) - @as(i32, @intFromFloat(@round(view)));
-    var rect = prepared.rect;
-    if (strip.direction == .horizontal) rect.x += shift else rect.y += shift;
-    return rect;
+    const box = prepared.rect;
+    const arrival: scroll_targets.Arrival = .{ .strip = prepared.strip.?, .rect = .{ .x = box.x, .y = box.y, .width = box.width, .height = box.height } };
+    const rect = scroll_targets.landing(&arrival, key(top), scrolling.center(top.server));
+    return .{ .x = rect.x, .y = rect.y, .width = rect.width, .height = rect.height };
 }
 
 /// Whether snapping `top` into `tile` of the strip puts it where `tile`
@@ -584,13 +575,8 @@ fn commitStripGeometry(top: *Top, prepared: *PreparedDrop, origin: ?Top.RestoreG
 /// A strip with `value` moved where `place` says, or null when that leaves
 /// it where it was or the column it joins cannot take it.
 fn prepareStripDrop(top: *Top, workspace: u8, value: layout.Member, place: scroll.Drop, restore_width: ?f64) !?PreparedDrop {
-    const manager = &top.server.world.workspaces.tiler;
-    const strip = &manager.strips[workspace - 1];
-    const source = if (top.server.world.workspaces.layoutOf(top.workspace_id) == .scrolling) &manager.strips[top.workspace_id - 1] else null;
-    const width = scroll_targets.arrivalWidth(source, value.key, top.server.config.compositor.scroll_column_width);
-    const arrival = (try scroll_targets.arrive(gpa, strip, value, place, restore_width orelse width)) orelse return null;
-    const rect = arrival.rect;
-    return .{ .tree = null, .strip = arrival.strip, .rect = .{ .x = rect.x, .y = rect.y, .width = rect.width, .height = rect.height } };
+    const strip = &top.server.world.workspaces.tiler.strips[workspace - 1];
+    return preparedStrip((try scroll_targets.arrive(gpa, strip, value, place, restore_width orelse stripWidth(top, value.key))) orelse return null);
 }
 
 pub fn commitDrop(top: *Top, drop: Drop, prepared: *PreparedDrop) void {
