@@ -150,6 +150,7 @@ fn row(self: Desktop, s: *c.struct_surface) ?p.WindowData {
         .is_maximized = s.maximized,
         .workspace_id = if (self.scene.workspace_enabled) workspace.slot(s) else 1,
         .is_modal = s.modal,
+        .is_always_on_top = c.window_always_on_top(s),
         .parent_id = if (s.owner != null and s.owner.*.map_id != 0) s.owner.*.map_id else null,
         .placement = if (s.fullscreen) "fullscreen" else if (s.maximized) "maximized" else if (s.tile != 0) "manual" else if (s.automatic_box.width != 0) "automatic" else "floating",
         .floating_override = if (s.automatic_override) s.automatic_floating else null,

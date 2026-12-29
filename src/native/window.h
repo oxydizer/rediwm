@@ -112,6 +112,11 @@ void window_reconfigure(struct surface *surface);
 bool window_toggle_mode(struct surface *surface, bool fullscreen);
 bool window_tile_step(struct surface *surface, int action);
 bool window_toggle_floating(struct surface *);
+struct desktop_window_state;
+void window_floating_state(struct surface *, struct desktop_window_state *);
+bool window_always_on_top(const struct surface *);
+void window_toggle_always_on_top(struct surface *);
+void window_force_close(struct surface *);
 bool window_layout_action(struct surface *, int action);
 /* One divider drag at a time, between tiles of the automatic layout. */
 bool window_divider_begin(struct surface *, uint32_t edges);

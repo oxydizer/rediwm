@@ -52,6 +52,7 @@ fn targetInside(self: *const Bar, x: f64, y: f64) u64 {
 }
 
 pub fn motion(self: *Bar, server: *anyopaque, x: f64, y: f64, inside: bool, changed: *bool) bool {
+    self.pointer_x = @intFromFloat(@floor(x));
     const hit = menuMotion(self, server, x, y, inside, changed);
     if (!inside) self.chip_preview.pressed = 0;
     const free = inside and self.activeMenu() == .none;
@@ -112,16 +113,22 @@ pub fn button(self: *Bar, server: *anyopaque, code: u32, pressed: bool, app: *@i
         self.dirty = true;
         return 0;
     }
+    if (menu == .window_menu) {
+        self.window_menu.button(server, code, pressed);
+        self.layoutMenu();
+        self.dirty = true;
+        return 0;
+    }
     const primary = 0x110;
     const secondary = 0x111;
     const middle = 0x112;
     if (code == secondary) {
-        if (menu == .window_menu and pressed) self.dismiss();
         if (menu != .none or !pressed) return 0;
         for (self.chips.items) |chip| {
             if (chip.id != self.hover or chip.box.width <= 0) continue;
             self.pressed = 0;
-            if (self.window_menu.show(server, chip.id, self.outputBox(chip.box), self.work, null)) {
+            const box = self.outputBox(chip.box);
+            if (self.window_menu.show(server, chip.id, .{ .x = self.pointer_x, .y = box.y + @divTrunc(box.height, 2) }, self.position, self.work, null)) {
                 self.layoutMenu();
                 self.dirty = true;
             }
@@ -139,8 +146,7 @@ pub fn button(self: *Bar, server: *anyopaque, code: u32, pressed: bool, app: *@i
     if (code != primary) return 0;
     if (menu != .none or self.notices.pointer != null or self.notices.pressed != null) {
         switch (menu) {
-            .picker, .emoji, .tray => return 0,
-            .window_menu => self.window_menu.button(server, pressed),
+            .picker, .emoji, .tray, .window_menu => return 0,
             .workspace_menu => self.workspace_selection = self.workspace_menu.button(pressed),
             .transfers => {
                 if (pressed and self.transfers.pointer == null) self.transfers.dismiss() else if (self.transfer_model) |model| self.transfer_intent = self.transfers.button(model, pressed);

@@ -241,6 +241,19 @@ export fn window_close(target: ?*Surface) void {
     if (xwayland and s.xwindow != null) c.xwm_close(s);
 }
 
+/// Classic's `forceClose`: past the client's close handler, for an application
+/// that does not answer. Only the window's own client is ended.
+export fn window_force_close(target: ?*Surface) void {
+    const s = target orelse return;
+    if (!closeEligible(s)) return;
+    if (xwayland and s.xwindow != null) return c.xwm_force_close(s);
+    const client = c.wl_resource_get_client(s.top);
+    var pid: c.pid_t = 0;
+    c.wl_client_get_credentials(client, &pid, null, null);
+    if (pid > 1 and pid != std.c.getpid()) std.posix.kill(pid, std.posix.SIG.KILL) catch {};
+    c.wl_client_destroy(client);
+}
+
 // Match Classic close_window: an explicit mapping receives the polite
 // protocol close, including a parent with a modal child. Without an ID,
 // use the real keyboard focus root, never a retained seat selection.

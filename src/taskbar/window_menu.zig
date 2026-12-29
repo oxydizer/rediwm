@@ -1,6 +1,7 @@
 //! Window actions and taskbar item menus. Input owns one menu across all outputs.
 const i18n = @import("i18n");
 const picker_input = @import("picker_input.zig");
+const model = @import("window_menu_model.zig");
 const std = @import("std");
 const wlr = @import("wlroots");
 const sn = @import("../node.zig");
@@ -56,36 +57,18 @@ pub const Menu = struct {
     glow_count: usize = 0,
 
     const TrayMenu = union(enum) { none, sources: usize, desktop_mode };
-    const padding = 6;
-    const row_height = 32;
-    const separator = 7;
+    const padding = model.padding;
+    const row_height = model.row_height;
     const max_rows = 8;
     const Action = union(enum) {
-        /// This window only, as Super+Ctrl+V.
-        float_window,
-        tile_window,
-        /// A choice saved for the window's app (`auto_tiling.applyAppChoice`).
-        always_float_app,
-        always_tile_app,
-        forget_app,
-        /// Checked while the window is Always on Top (`window_stacking.zig`).
-        always_on_top,
-        close,
-        force_close,
+        window: model.Action,
         remove,
         unpin,
         desktop_mode: DesktopMode,
 
         fn label(action: Action) []const u8 {
             return switch (action) {
-                .float_window => i18n.tr("Float"),
-                .tile_window => i18n.tr("Tile"),
-                .always_float_app => i18n.tr("Always float this app"),
-                .always_tile_app => i18n.tr("Always tile this app"),
-                .forget_app => i18n.tr("Forget choice for this app"),
-                .always_on_top => i18n.tr("Always on Top"),
-                .close => i18n.tr("Close"),
-                .force_close => i18n.tr("Force Close"),
+                .window => |window| window.label(),
                 .remove => i18n.tr("Remove from dock"),
                 .unpin => i18n.tr("Unpin from dock"),
                 .desktop_mode => |mode| switch (mode) {
@@ -114,11 +97,12 @@ pub const Menu = struct {
             for ([_]DesktopMode{ .classic, .canvas, .tiling, .scrolling }) |mode| self.add(.{ .desktop_mode = mode });
             return;
         }
-        if (self.target) |top| self.addFloatingRows(top);
-        if (self.target) |top| if (top.backend != .placeholder and !top.server.greeter_mode) self.add(.always_on_top);
-        if (self.target != null) {
-            self.add(.close);
-            self.add(.force_close);
+        if (self.target) |top| {
+            const rows: model.Rows = .init(.{
+                .tiling = tilingFacts(top),
+                .stacks = top.backend != .placeholder and !top.server.greeter_mode,
+            });
+            for (rows.slice()) |action| self.add(.{ .window = action });
         }
         if (self.pinned) {
             self.add(.unpin);
@@ -128,25 +112,21 @@ pub const Menu = struct {
         }
     }
 
-    /// Floating rows, where the window's workspace tiles. Dialogs and
-    /// fixed-size windows cannot tile, so they get no Float/Tile row.
-    fn addFloatingRows(self: *Menu, top: *Toplevel) void {
+    fn tilingFacts(top: *Toplevel) ?model.Facts.Tiling {
         const tiling = @import("../auto_tiling.zig");
         const spaces = &top.server.world.workspaces;
-        if (!spaces.active or top.workspace_id == 0 or !spaces.tiles(top.workspace_id)) return;
-        if (tiling.canToggleFloating(top)) self.add(if (tiling.floatsNow(top)) .tile_window else .float_window);
-        if (top.appId().len == 0 or top.server.greeter_mode) return;
-        const saved = tiling.savedChoice(top);
-        self.add(if (saved orelse false) .always_tile_app else .always_float_app);
-        if (saved != null) self.add(.forget_app);
+        if (!spaces.active or top.workspace_id == 0 or !spaces.tiles(top.workspace_id)) return null;
+        return .{
+            .can_toggle = tiling.canToggleFloating(top),
+            .floats = tiling.floatsNow(top),
+            .app = if (top.appId().len == 0 or top.server.greeter_mode) null else .{ .saved = tiling.savedChoice(top) },
+        };
     }
 
-    fn hasFloatingRows(self: *const Menu) bool {
-        for (self.actions()) |action| switch (action) {
-            .float_window, .tile_window, .always_float_app, .always_tile_app, .forget_app => return true,
-            else => {},
-        };
-        return false;
+    /// The width that fits every window row.
+    fn rowsWidth(self: *const Menu) i32 {
+        for (self.actions()) |action| if (action == .window and action.window.floating()) return model.wide;
+        return model.narrow;
     }
 
     pub fn open(self: *Menu, bar: *Taskbar, target: *Toplevel, x: i32) void {
@@ -250,7 +230,7 @@ pub const Menu = struct {
             self.pinned = true;
         }
         self.fillRows();
-        const natural_width: i32 = if (ids.len > 0) 360 else if (tray_menu == .sources) 280 else if (self.hasFloatingRows()) 248 else 216;
+        const natural_width: i32 = if (ids.len > 0) 360 else if (tray_menu == .sources) 280 else self.rowsWidth();
         const width = @min(natural_width, bounds.width);
         const available_height = if (dock) |owner| switch (owner.position) {
             .top => bounds.y + bounds.height - owner.box.y - owner.box.height - 4,
@@ -320,7 +300,7 @@ pub const Menu = struct {
     }
 
     fn rowGap(self: *const Menu) i32 {
-        return if (self.window_ids.len > 0 or self.tray_menu != .none) 2 else separator;
+        return if (self.window_ids.len > 0 or self.tray_menu != .none) 2 else model.gap;
     }
 
     fn itemCount(self: *const Menu) usize {
@@ -486,13 +466,15 @@ pub const Menu = struct {
         // Shell windows can destroy themselves synchronously when closed.
         self.close();
         switch (action) {
-            .float_window, .tile_window => if (target) |window| @import("../auto_tiling.zig").execute(server, window, .toggle_floating),
-            .always_float_app => if (target) |window| @import("../auto_tiling.zig").applyAppChoice(server, window, .always_float),
-            .always_tile_app => if (target) |window| @import("../auto_tiling.zig").applyAppChoice(server, window, .always_tile),
-            .forget_app => if (target) |window| @import("../auto_tiling.zig").applyAppChoice(server, window, .forget),
-            .always_on_top => if (target) |window| @import("../window_stacking.zig").toggle(window),
-            .close => if (target) |window| window.closeWindow(),
-            .force_close => if (target) |window| window.forceClose(),
+            .window => |row| if (target) |window| switch (row) {
+                .float_window, .tile_window => @import("../auto_tiling.zig").execute(server, window, .toggle_floating),
+                .always_float_app => @import("../auto_tiling.zig").applyAppChoice(server, window, .always_float),
+                .always_tile_app => @import("../auto_tiling.zig").applyAppChoice(server, window, .always_tile),
+                .forget_app => @import("../auto_tiling.zig").applyAppChoice(server, window, .forget),
+                .always_on_top => @import("../window_stacking.zig").toggle(window),
+                .close => window.closeWindow(),
+                .force_close => window.forceClose(),
+            },
             .remove => if (dock) |owner| if (shortcut) |entry| owner.removeShortcut(entry),
             .unpin => if (dock) |owner| owner.unpinApp(pin),
             .desktop_mode => |mode| @import("../effects/desktop_cube.zig").choose(server, mode),
@@ -521,38 +503,21 @@ pub const Menu = struct {
         renderer.palette = palette;
         if (self.tray_menu == .sources) self.paintSources(&renderer) else if (self.window_ids.len > 0) self.paintWindows(&renderer) else for (self.actions(), 0..) |action, i| {
             const bounds = self.rowBox(i);
-            const y: f32 = @floatFromInt(bounds.y);
-            const checked = switch (action) {
-                .desktop_mode => |mode| mode == output.server.world.workspaces.mode,
-                .always_on_top => if (self.target) |window| @import("../window_stacking.zig").alwaysOnTop(window) else false,
-                else => false,
-            };
-            if (i > 0 and self.tray_menu == .none) renderer.fillRect(12, y - 4, @max(0, width - 24), 1, .{ .color = palette.border_soft });
             const row_rect: interaction_surface.Rect = .{
                 .x = @floatFromInt(bounds.x),
-                .y = y,
+                .y = @floatFromInt(bounds.y),
                 .w = @floatFromInt(bounds.width),
                 .h = @floatFromInt(bounds.height),
             };
-            const sample = self.glowSample(row_rect);
-            const row: ui.layout.Widget = .{
-                // A chosen mode reads as the selected row; a toggle only shows its check.
-                .kind = .{ .row = .{ .state = if (self.selected == i) .hover else .idle, .selected = checked and action == .desktop_mode } },
-                .computed_x = row_rect.x,
-                .computed_y = row_rect.y,
-                .computed_width = row_rect.w,
-                .computed_height = row_rect.h,
-                .proximity = .{
-                    .rect = .{ .x = row_rect.x, .y = row_rect.y, .w = row_rect.w, .h = row_rect.h },
-                    .distance = sample.distance,
-                    .x = sample.x,
-                    .y = sample.y,
-                },
-            };
-            ui.paint.paint(&row, &renderer);
-            const label_insets: f32 = if (action == .desktop_mode or action == .always_on_top) 58 else 36;
-            renderer.drawText(18, y, @max(0, width - label_insets), row_height, .{ .content = action.label(), .font_size = palette.font_size, .color = if (action == .force_close) palette.danger else palette.window_fg });
-            if (checked) renderer.drawIcon(width - 34, y + 8, 16, 16, .{ .id = .checkmark, .color = palette.accent });
+            const chosen = action == .desktop_mode and action.desktop_mode == output.server.world.workspaces.mode;
+            var row: model.Row = if (action == .window)
+                .of(action.window, if (self.target) |window| @import("../window_stacking.zig").alwaysOnTop(window) else false)
+            else
+                .{ .label = action.label(), .hovered = false, .separator = false, .selected = chosen, .checked = chosen, .checkable = action == .desktop_mode, .glow = undefined };
+            row.hovered = self.selected == i;
+            row.separator = i > 0 and self.tray_menu == .none;
+            row.glow = self.glowSample(row_rect);
+            model.paintRow(&renderer, width, row_rect, row);
         }
         node.setBuffer(&buf.base);
         node.setDestSize(self.box.width, self.box.height);

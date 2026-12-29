@@ -653,6 +653,13 @@ export fn xwm_toggle_mode(surface: *Surface, fullscreen: bool) bool {
     return true;
 }
 
+/// Kills the X client that owns the window, without trusting _NET_WM_PID.
+export fn xwm_force_close(surface: *Surface) void {
+    const manager = Manager.of(surface.server).?;
+    _ = c.xcb_kill_client(manager.connection, Window.of(surface).?.id);
+    _ = c.xcb_flush(manager.connection);
+}
+
 export fn xwm_close(surface: *Surface) void {
     const manager = Manager.of(surface.server).?;
     const message: c.xcb_client_message_event_t = .{

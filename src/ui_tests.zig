@@ -99,6 +99,7 @@ test {
     _ = @import("ui").anim;
     _ = @import("taskbar/battery.zig");
     _ = @import("taskbar/shape.zig");
+    _ = @import("taskbar/window_menu_model.zig");
     _ = @import("taskbar/geometry_model.zig");
     _ = @import("switcher/preview_geometry.zig");
     _ = @import("world/panorama_model.zig");

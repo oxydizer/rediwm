@@ -57,6 +57,8 @@ workspace_available: bool = false,
 workspace_box: Box = .{},
 workspace_state: native.struct_desktop_workspace_state = .{ .current = 1, .existing = 1 },
 window_menu: @import("native_window_menu.zig") = .{},
+/// The pointer's last place across the output, where a chip's menu opens.
+pointer_x: i32 = 0,
 chip_preview: @import("native_chip_preview.zig") = .{},
 workspace_menu: @import("native_workspace_menu.zig") = .{},
 workspace_selection: ?u32 = null,
@@ -428,7 +430,7 @@ pub fn menuVisible(self: *const Bar) bool {
 
 pub fn menuPhysicalRaster(self: *const Bar) bool {
     return switch (self.activeMenu()) {
-        .start, .notices, .emoji, .volume => true,
+        .start, .notices, .emoji, .volume, .window_menu => true,
         .none => self.notices.visible(),
         else => false,
     };
@@ -439,6 +441,7 @@ pub fn menuPaintPhysical(self: *Bar, pixels: [*c]u32, width: i32, height: i32, s
         .start => self.start.paintAtScale(pixels, width, height, scale),
         .emoji => self.emoji.paintAtScale(pixels, width, height, scale),
         .volume => self.volume.paintAtScale(pixels, width, height, scale),
+        .window_menu => self.window_menu.paintAtScale(pixels, width, height, scale),
         .notices, .none => self.notices.paintAtScale(pixels, width, height, scale),
         else => false,
     };

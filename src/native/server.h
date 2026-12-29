@@ -335,6 +335,7 @@ struct surface {
   uint32_t automatic_edges, automatic_output;
   bool automatic_floating, automatic_override;
   uint32_t window_rules, open_focus_rule;
+  int8_t always_on_top; /* the user's choice over the rules: 1 on, -1 off */
   struct window_open_rules open_rules;
   bool maximized, fullscreen, minimized;
   uint32_t tile; /* 0 is floating; otherwise snap_model.Tile + 1 */
@@ -376,6 +377,7 @@ bool xwm_apply_snap(struct surface *surface, uint32_t tile, bool maximize);
 void xwm_forget(struct surface *surface);
 void xwm_focus(struct server *server, struct surface *target);
 void xwm_close(struct surface *surface);
+void xwm_force_close(struct surface *surface);
 #endif
 void map_content(struct surface *surface);
 bool tree_init(struct surface *surface);

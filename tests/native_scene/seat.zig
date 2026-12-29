@@ -323,6 +323,18 @@ export fn window_toggle_floating(surface: [*c]Surface) bool {
     return true;
 }
 var layout_action: c_int = 0;
+var top_toggles: usize = 0;
+var force_closes: usize = 0;
+export fn window_floating_state(_: [*c]Surface, _: *c.struct_desktop_window_state) void {}
+export fn window_always_on_top(_: [*c]const Surface) bool {
+    return top_toggles % 2 != 0;
+}
+export fn window_toggle_always_on_top(_: [*c]Surface) void {
+    top_toggles += 1;
+}
+export fn window_force_close(_: [*c]Surface) void {
+    force_closes += 1;
+}
 export fn window_layout_action(surface: [*c]Surface, action: c_int) bool {
     if (surface == null) return false;
     layout_action = action;
@@ -1684,8 +1696,11 @@ test "one window menu retains XDG focus, genuine pointer authority, output and a
     // Model dismisses itself before its synchronous action.
     const id = Fixture.id;
     Fixture.dismiss(null);
-    c.desktop_window_action(&server, id, c.WINDOW_MAXIMIZE);
-    try expect(toggle_modes == 1 and !last_fullscreen and seat.xdg_menu_target == 0);
+    // Neither another window's ID nor a menu without its lease acts.
+    c.desktop_window_action(&server, id + 1, c.WINDOW_FORCE_CLOSE);
+    try expect(force_closes == 0 and top_toggles == 0);
+    c.desktop_window_action(&server, id, c.WINDOW_TOGGLE_ALWAYS_ON_TOP);
+    try expect(top_toggles == 1 and seat.xdg_menu_target == 0);
     server.sync_focus.?(seat);
     request(&surfaces[0], client, binding, 42, 20, 20);
     try expect(Fixture.id == 0);
@@ -1714,13 +1729,11 @@ test "one window menu retains XDG focus, genuine pointer authority, output and a
     try expect(Fixture.id == 0);
     seat.menu_release_target = surfaces[0].map_id;
     seat.menu_release_serial = 57;
-    surfaces[0].fullscreen = true;
     request(&surfaces[0], client, binding, 57, 20, 20);
-    try expect(c.desktop_window_state(&server, Fixture.id, &state) and state.fullscreen);
+    try expect(c.desktop_window_state(&server, Fixture.id, &state) and state.always_on_top);
     Fixture.dismiss(null);
-    c.desktop_window_action(&server, id, c.WINDOW_EXIT_FULLSCREEN);
-    try expect(toggle_modes == 2 and last_fullscreen);
-    surfaces[0].fullscreen = false;
+    c.desktop_window_action(&server, id, c.WINDOW_FORCE_CLOSE);
+    try expect(force_closes == 1);
     seat.menu_release_target = surfaces[0].map_id;
     seat.menu_release_serial = 58;
     request(&surfaces[0], client, binding, 58, 20, 20);

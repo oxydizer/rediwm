@@ -156,6 +156,14 @@ fn eligible(surface: *const Surface) bool {
     return mapped(surface) and !neverTiles(surface) and surface.tile == 0 and !floating(surface);
 }
 
+/// For the window menu, as Classic's `canToggleFloating` and `floatsNow`.
+pub export fn window_floating_state(surface: *Surface, out: *c.struct_desktop_window_state) void {
+    const server: *Server = surface.server;
+    out.tiling = server.automatic_layout and server.automatic_suspended & workspace.bit(workspace.slot(surface)) == 0;
+    out.can_float = !neverTiles(surface) and !surface.minimized;
+    out.floats = floating(surface) or surface.tile != 0;
+}
+
 pub export fn window_toggle_floating(target: ?*Surface) bool {
     const requested = target orelse return false;
     if (neverTiles(requested)) return false;

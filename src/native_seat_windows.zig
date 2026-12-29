@@ -139,7 +139,8 @@ pub fn markMenuKey(seat: *Seat, code: u32) void {
 export fn desktop_window_state(server: *c.struct_server, id: u64, state: *c.struct_desktop_window_state) bool {
     const seat: *Seat = server.seat orelse return false;
     const surface = if (seat.xdg_menu_target != 0) xdgTarget(seat, id) orelse return false else menuWindow(seat, id) orelse return false;
-    state.* = .{ .layout_revision = server.capture_layout_revision, .minimized = surface.minimized, .maximized = surface.maximized, .fullscreen = surface.fullscreen };
+    state.* = .{ .layout_revision = server.capture_layout_revision, .always_on_top = c.window_always_on_top(surface) };
+    c.window_floating_state(surface, state);
     return true;
 }
 
@@ -152,16 +153,11 @@ export fn desktop_window_action(server: *c.struct_server, id: u64, action: c.enu
     seat.xdg_menu_target = 0;
     seat.xdg_menu_layout_revision = 0;
     switch (action) {
-        c.WINDOW_RESTORE => if (surface.minimized) seat_activate_window(seat, lastActive(seat, surface)),
-        c.WINDOW_MINIMIZE => if (!surface.minimized) c.window_minimize(surface),
-        c.WINDOW_MAXIMIZE, c.WINDOW_UNMAXIMIZE => {
-            if (!surface.minimized and !surface.fullscreen and surface.maximized == (action == c.WINDOW_UNMAXIMIZE))
-                _ = c.window_toggle_mode(surface, false);
-        },
-        c.WINDOW_EXIT_FULLSCREEN => if (!surface.minimized and surface.fullscreen) {
-            _ = c.window_toggle_mode(surface, true);
-        },
+        c.WINDOW_TOGGLE_FLOATING => _ = c.window_toggle_floating(surface),
+        c.WINDOW_TOGGLE_ALWAYS_ON_TOP => c.window_toggle_always_on_top(surface),
         c.WINDOW_CLOSE => c.window_close(surface),
+        // This can free the surface, so nothing may follow it here.
+        c.WINDOW_FORCE_CLOSE => c.window_force_close(surface),
         else => {},
     }
 }

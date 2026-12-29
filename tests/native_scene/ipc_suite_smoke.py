@@ -439,17 +439,21 @@ def check_titlebar(tmp, ipc):
         ipc.reload_config()
 
 
-def check_titlebar_icon(tmp, ipc):
-    """The app icon opens the window menu, below it and for its own window."""
+def check_window_menu(tmp, ipc):
+    """Classic's window menu from the titlebar's icon and from the taskbar."""
     from desktop_zoom import build_client, wait_for
     build_client(tmp)
     path = tmp / "rediwm-config.toml"
     original = path.read_text()
     env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=wayland_display_name(tmp), REDIWM_TEST_DECORATION="server")
-    clients, ids = [], {}
-    # The shared menu's rows: 32 px each, with a separator before Close.
-    width, height = 216, 115
-    rows = {"minimize": 22, "maximize": 54, "close": 93}
+    clients, ids = {}, {}
+    plain = ("always_on_top", "close", "force_close")
+    tiled = ("float",) + plain
+
+    def start(name):
+        clients[name] = subprocess.Popen([str(tmp / "client"), "--app-id", name, "--title", name], env=env)
+        assert ipc.wait_for("window_mapped", app_id=name)["condition"] == "window_mapped"
+        ids[name] = next(w["id"] for w in ipc.get_windows() if w["app_id"] == name)
 
     def window(name):
         return next(w for w in ipc.get_windows() if w["id"] == ids[name])
@@ -461,74 +465,108 @@ def check_titlebar_icon(tmp, ipc):
         # 15 px in and 20 px large with the default theme's 46 px bar.
         return chrome(name)["x"] + 25, chrome(name)["y"] + 23
 
+    def chip(name):
+        box = next(w["global_box"] for w in ipc.get_widget_tree("taskbar")["widgets"] if w["role"] == "chip" and str(ids[name]) in w["path"])
+        return box["x"] + box["width"] // 2, box["y"] + box["height"] // 2
+
+    def focus(name):
+        ipc.focus_window(ids[name])
+        wait_for(lambda: window(name)["is_focused"], f"{name} was not focused")
+
     def picture():
-        shot = tmp / "icon-menu.png"
+        shot = tmp / "window-menu.png"
         shot.unlink(missing_ok=True)
         ipc.screenshot(str(shot))
         with Image.open(shot) as image:
             return image.convert("RGB")
 
-    def open_menu(name, button=0x110):
-        """Presses the icon; returns where the menu appeared."""
-        # Raise it first, so that only the menu changes the picture.
-        ipc.focus_window(ids[name])
-        wait_for(lambda: window(name)["is_focused"], f"{name} was not focused")
-        x, y = icon(name)
-        ipc.move_cursor(x, y)
-        area = x - 40, y + 23, x + 300, y + 200
-        wait_for(lambda: picture().crop(area).tobytes() == picture().crop(area).tobytes(), "the window did not settle")
+    def open_at(point, corner, button, rows):
+        """Presses `point`; `corner(size)` is where the menu must appear."""
+        size = 216 if rows == plain else 248, 12 + 32 * len(rows) + 7 * (len(rows) - 1)
+        x, y = corner(size)
+        area = x - 20, y, x + size[0] + 20, y + size[1]
+        ipc.move_cursor(*point)
+        wait_for(lambda: picture().crop(area).tobytes() == picture().crop(area).tobytes(), "the desktop did not settle")
         before = picture().crop(area)
         ipc.click(button)
+        wait_for(lambda: ImageChops.difference(before, picture().crop(area)).getbbox() == (20, 0, 20 + size[0], size[1]),
+                 f"no menu of {size} at {(x, y)}")
+        # A row is 32 px high, with 7 px to the next.
+        return {action: (x + 60, y + 22 + 39 * index) for index, action in enumerate(rows)}
 
-        def shown():
-            box = ImageChops.difference(before, picture().crop(area)).getbbox()
-            return box and box[2] - box[0] >= width and box[3] - box[1] >= 100 and box
-        wait_for(shown, "the icon did not open the window menu")
-        box = shown()
-        assert box[2] - box[0] == width and box[0] + area[0] == x - 10, (box, area)
-        return x - 10, area[1] + box[3] - height
+    def icon_menu(name, button=0x110):
+        focus(name)
+        x, y = icon(name)
+        return open_at((x, y), lambda size: (x - 10, y + 14), button, plain)
 
-    def choose(name, action):
-        x, y = open_menu(name)
-        ipc.click_at(x + 60, y + rows[action])
+    def chip_menu(name, rows=plain):
+        x, y = chip(name)
+        top = next(w["global_box"]["y"] for w in ipc.get_widget_tree("taskbar")["widgets"] if w["role"] == "taskbar")
+        return open_at((x, y), lambda size: (min(x, 1280 - size[0]), top - 4 - size[1]), 0x111, rows)
+
+    def on_top():
+        # Both windows cover this point.
+        box = chrome("menu-above")
+        return ipc.hit_test(box["x"] + 60, box["y"] + 60)["window_id"]
 
     try:
         path.write_text(original.replace('window_controls = "border"', 'window_controls = "buttons"')
                         .replace('other_app_chrome = "always"', 'other_app_chrome = "automatic"'))
         ipc.reload_config()
-        for name in ("icon-below", "icon-above"):
-            clients.append(subprocess.Popen([str(tmp / "client"), "--app-id", name, "--title", name], env=env))
-            assert ipc.wait_for("window_mapped", app_id=name)["condition"] == "window_mapped"
-            ids[name] = next(w["id"] for w in ipc.get_windows() if w["app_id"] == name)
+        for name in ("menu-below", "menu-above"):
+            start(name)
             wait_for(lambda: ipc.get_window_debug(ids[name])["titlebar_height"] == 46, f"{name} has no titlebar")
-        start = chrome("icon-above")
-        grip = start["x"] + start["width"] // 3, start["y"] + 23
+        box = chrome("menu-above")
+        grip = box["x"] + box["width"] // 3, box["y"] + 23
         ipc.drag(*grip, grip[0] + 160, grip[1] + 120)
-        wait_for(lambda: chrome("icon-above")["x"] == start["x"] + 160, "the window did not move")
+        wait_for(lambda: chrome("menu-above")["x"] == box["x"] + 160, "the window did not move")
 
-        # A second press closes the menu: neither a double-click nor a move.
+        # A second press on the icon, a press outside and Escape only close it.
         placed = {name: chrome(name) for name in ids}
-        open_menu("icon-below")
-        assert window("icon-below")["is_focused"], "the menu's window is not focused"
-        ipc.click_at(*icon("icon-below"))
-        open_menu("icon-below", button=0x111)
+        icon_menu("menu-below")
+        ipc.click_at(*icon("menu-below"))
+        icon_menu("menu-below", button=0x111)
         ipc.click_at(1200, 600)
+        icon_menu("menu-below")
+        ipc.key_down_up(1)
         assert placed == {name: chrome(name) for name in ids}, "opening the menu moved a window"
+        assert len(ipc.get_windows()) == 2 and not window("menu-below").get("is_always_on_top")
 
-        choose("icon-below", "maximize")
-        wait_for(lambda: window("icon-below")["is_maximized"] and chrome("icon-below")["width"] == 1280, "the menu did not maximize")
-        choose("icon-below", "maximize")  # now Restore
-        wait_for(lambda: chrome("icon-below") == placed["icon-below"], "the menu did not restore")
-        choose("icon-below", "minimize")
-        wait_for(lambda: window("icon-below")["is_minimized"], "the menu did not minimize")
-        ipc.action("restore_window", {"id": ids["icon-below"]})
-        wait_for(lambda: window("icon-below")["is_focused"], "the window did not come back")
-        choose("icon-below", "close")
-        assert clients[0].wait(timeout=5) == 0
-        assert clients[1].poll() is None and not window("icon-above")["is_minimized"], "the menu acted on another window"
-        print("PASS: the titlebar icon opens the window menu, whose actions reach their own window")
+        ipc.click_at(*icon_menu("menu-below")["always_on_top"])
+        wait_for(lambda: window("menu-below").get("is_always_on_top"), "Always on Top did nothing")
+        focus("menu-above")
+        assert on_top() == ids["menu-below"], "a raised window covers one Always on Top"
+        # Switched off from the taskbar, it goes under the active window.
+        ipc.click_at(*chip_menu("menu-below")["always_on_top"])
+        wait_for(lambda: not window("menu-below").get("is_always_on_top") and on_top() == ids["menu-above"], "the window did not go under the active one")
+        assert window("menu-above")["is_focused"], "the taskbar menu moved the focus"
+
+        # Only the window's own client is ended.
+        ipc.click_at(*icon_menu("menu-below")["force_close"])
+        assert clients["menu-below"].wait(timeout=5) == -9
+        assert clients["menu-above"].poll() is None
+        # A menu whose window is gone acts on nothing.
+        start("menu-below")
+        wait_for(lambda: ipc.get_window_debug(ids["menu-below"])["titlebar_height"] == 46, "no titlebar")
+        rows = icon_menu("menu-below")
+        clients["menu-below"].kill()
+        wait_for(lambda: len(ipc.get_windows()) == 1, "the killed window stayed")
+        ipc.click_at(*rows["force_close"])
+        ipc.click_at(*rows["close"])
+        assert clients["menu-above"].poll() is None and window("menu-above")
+
+        path.write_text(path.read_text().replace("[compositor]\n", '[compositor]\ndesktop_mode = "tiling"\n', 1))
+        ipc.reload_config()
+        wait_for(lambda: window("menu-above")["placement"] == "automatic", "the window did not tile")
+        ipc.click_at(*chip_menu("menu-above", tiled)["float"])
+        wait_for(lambda: window("menu-above")["placement"] == "floating", "the menu did not float the window")
+        ipc.click_at(*chip_menu("menu-above", tiled)["float"])
+        wait_for(lambda: window("menu-above")["placement"] == "automatic", "the menu did not tile the window")
+        ipc.click_at(*chip_menu("menu-above", tiled)["close"])
+        assert clients["menu-above"].wait(timeout=5) == 0
+        print("PASS: Classic's window menu, from the titlebar and the taskbar, acts on its own window only")
     finally:
-        for client in clients:
+        for client in clients.values():
             stop_process(client)
         path.write_text(original)
         ipc.reload_config()
@@ -640,7 +678,7 @@ def run(outputs):
                     check_decorations(tmp, ipc)
                     check_titlebar(tmp, ipc)
                     check_titlebar_halves(tmp, ipc)
-                    check_titlebar_icon(tmp, ipc)
+                    check_window_menu(tmp, ipc)
         except BaseException:
             print((tmp / "compositor.log").read_text(errors="replace"))
             raise

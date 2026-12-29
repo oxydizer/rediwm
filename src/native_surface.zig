@@ -45,6 +45,7 @@ fn resetRole(surface: *Surface) void {
     surface.automatic_floating = false;
     surface.automatic_override = false;
     surface.window_rules = 0;
+    surface.always_on_top = 0;
     surface.open_focus_rule = 0;
     surface.open_rules = .{};
     surface.fullscreen = false;
