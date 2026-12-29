@@ -326,6 +326,7 @@ const Frame = struct {
     box: Box = .{},
     scale: f32 = 1,
     pressed: ?chrome.Slot = null,
+    pressed_tile: ?@import("native_auto_layout.zig").BandTile = null,
     hovered: ?chrome.Slot = null,
     glow: ?border_glow.Probe = null,
     painted: [8]Highlight = @splat(.{}),
@@ -345,6 +346,7 @@ const Frame = struct {
     }
     fn hide(f: *Frame) void {
         f.pressed = null;
+        f.pressed_tile = null;
         f.hovered = null;
         f.glow = null;
         f.cached = null;
@@ -571,6 +573,7 @@ pub fn sync(s: *Surface) bool {
     const redraw = f.clip.radii[0] != radius or f.box.width != box.width or f.box.height != box.height or scale != f.scale or !std.meta.eql(f.cached, st);
     if (f.map_id != s.map_id or redraw) {
         f.pressed = null;
+        f.pressed_tile = null;
         f.hovered = null;
         f.glow = null;
     }
@@ -1021,6 +1024,10 @@ pub fn mark(s: *Surface, slot: ?chrome.Slot) void {
         if (slot != null and (f.cached == null or f.cached.?.band == 0)) return;
         if (f.pressed == slot) return;
         f.pressed = slot;
+        f.pressed_tile = null;
+        if (slot) |pressed| if (control_policy.tileFor(pressed, @import("snap_model.zig").Tile)) |tile| {
+            f.pressed_tile = @import("native_window.zig").bandTileCommand(s, tile);
+        };
         if (installed) repaintBand(s.server);
     };
 }
@@ -1029,7 +1036,9 @@ pub fn release(s: *Surface, x: f64, y: f64, click: bool) void {
     if (s.tree == null) return;
     const f = Frame.find(s) orelse return;
     const slot = f.pressed orelse return;
+    const expected = f.pressed_tile;
     f.pressed = null;
+    f.pressed_tile = null;
     // Process the existing action first; do not repick the input before
     // validating the press. Clearing the tint afterwards is a visual-only
     // repaint, even when the click did not queue a configure.
@@ -1039,19 +1048,26 @@ pub fn release(s: *Surface, x: f64, y: f64, click: bool) void {
     if (!click or c.window_modal(s) != s) return;
     const current = hit(s.server, x, y) orelse return;
     if (current.surface != s or current.slot != slot or current.resize_edges != 0 or current.title != null) return;
-    runControl(s, slot);
+    _ = runControl(s, slot, expected);
 }
 
 const control_policy = @import("start_menu/preview_band_policy.zig");
 
 /// The ordinary on-window click and the Start preview use one native
 /// command runner. The trusted launcher handles restore through seat focus.
-fn runControl(s: *Surface, slot: chrome.Slot) void {
-    switch (control_policy.intent(s.minimized, slot) orelse return) {
-        .restore => {},
-        .minimize => c.window_minimize(s),
-        .maximize => _ = c.window_toggle_mode(s, false),
-        .tile => @import("native_window.zig").bandTile(s, control_policy.tileFor(slot, @import("snap_model.zig").Tile).?),
+fn runControl(s: *Surface, slot: chrome.Slot, expected: ?@import("native_auto_layout.zig").BandTile) bool {
+    switch (control_policy.intent(s.minimized, slot) orelse return false) {
+        .restore => return false,
+        .minimize => {
+            c.window_minimize(s);
+            return true;
+        },
+        .maximize => return c.window_toggle_mode(s, false),
+        .tile => {
+            const native = @import("native_window.zig");
+            const tile = control_policy.tileFor(slot, @import("snap_model.zig").Tile).?;
+            return native.bandTile(s, tile, expected orelse native.bandTileCommand(s, tile));
+        },
     }
 }
 
@@ -1092,8 +1108,7 @@ pub fn previewAvailable(s: *Surface, raw: u32) bool {
 pub fn previewRun(s: *Surface, raw: u32) bool {
     if (comptime !installed) return false;
     if (!previewAvailable(s, raw) or s.minimized) return false;
-    runControl(s, @enumFromInt(raw));
-    return true;
+    return runControl(s, @enumFromInt(raw), null);
 }
 
 // The renderer and Classic painter must belong to the exact same Zig

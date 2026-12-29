@@ -733,6 +733,113 @@ pub fn stripSnap(surface: *Surface, index: usize, tile: @import("snap_model.zig"
     return true;
 }
 
+const band_commands = @import("window_strip_command.zig");
+
+/// A resolved native Border tile carries only stable identities. The same
+/// command is checked again after taking the undo snapshot (which can reflow).
+pub const BandTile = union(enum) {
+    manual,
+    unavailable,
+    strip: StripBand,
+};
+pub const StripBand = struct {
+    plan: band_commands.Plan,
+    workspace: u32,
+    output: u64,
+    source_map: u64,
+    neighbor_map: u64,
+    last_map: u64,
+};
+
+fn bandNeighbor(server: *Server, key: ?layout.Key) ?u64 {
+    const wanted = key orelse return 0;
+    var surfaces = wl.Surfaces.init(&server.surfaces);
+    while (surfaces.next()) |candidate| {
+        if (!eligible(candidate) or candidate.tab_hidden or !workspace.visible(candidate)) continue;
+        if (candidate.tile_key == wanted.id or (candidate.tile_key == 0 and candidate.map_id == wanted.id)) return candidate.map_id;
+    }
+    return null;
+}
+
+/// Pure availability probe: do not allocate a new layout state, take a
+/// snapshot or change the native surface's layout key while painting a rim.
+pub fn bandTile(surface: *Surface, tile: @import("snap_model.zig").Tile) BandTile {
+    const server: *Server = surface.server;
+    const id = workspace.slot(surface);
+    if (!server.automatic_layout or kindOf(server, id) != .scrolling) return .manual;
+    if (server.locker != null or !mapped(surface) or !workspace.visible(surface) or surface.minimized or surface.fullscreen or
+        surface.owner != null or c.window_modal(surface) != surface or server.head_count == 0) return .unavailable;
+    const automatic = eligible(surface) and !covered(surface);
+    // A pending layout pass is not permission to turn an automatic member
+    // into a manual viewport tile. Wait for its actual strip placement.
+    if (automatic and surface.automatic_box.width == 0) return .unavailable;
+    const in_strip = surface.automatic_box.width != 0 and automatic;
+    const may_snap = in_strip or snapsIntoStrip(surface);
+    if (!may_snap) return .manual;
+    const float_override: ?bool = if (surface.automatic_override) surface.automatic_floating else null;
+    if (!in_strip and @import("window_command_model.zig").screenQuarter(.floating, float_override, tile)) return .manual;
+    const head = &server.heads[headFor(server, surface)];
+    const output = head.mode.identity;
+    const entry = shownStrip(server, id, output) orelse return .unavailable;
+    if (entry.motion.holds()) return .unavailable;
+    const key: layout.Key = .{ .id = if (surface.tile_key != 0) surface.tile_key else surface.map_id };
+    if (in_strip and entry.strip.rectangle(key) == null) return .unavailable;
+    const moving = strips.bounded(memberWithKey(surface, key));
+    const width = targets.arrivalWidth(&entry.strip, key, entry.options.width);
+    const result = band_commands.resolve(alloc, &entry.strip, moving, tile, in_strip, may_snap, float_override, entry.center, width);
+    return switch (result) {
+        .manual => .manual,
+        .unavailable => .unavailable,
+        .ready => |plan| .{ .strip = .{
+            .plan = plan,
+            .workspace = id,
+            .output = output,
+            .source_map = surface.map_id,
+            .neighbor_map = bandNeighbor(server, plan.neighbor) orelse return .unavailable,
+            .last_map = bandNeighbor(server, plan.last) orelse return .unavailable,
+        } },
+    };
+}
+
+/// Both a rim click and a Start preview use this execution path. A claimed
+/// but unavailable slot cannot fall through to a manual screen snap.
+/// Repeated quarter return requires Classic's separate strip-slot provenance.
+pub fn runBandStrip(surface: *Surface, expected: StripBand) bool {
+    const server: *Server = surface.server;
+    if (server.locker != null or c.popup_grab(server) != null or c.window_modal(surface) != surface) return false;
+    if (comptime @hasDecl(c, "seat_init")) if (server.seat) |seat| {
+        if (!seat.*.active or seat.*.buttons != 0 or seat.*.grab.target != null or seat.*.transfer != null or c.touch_active(&seat.*.touch)) return false;
+    };
+    var change = Change.start(server, &.{expected.workspace});
+    defer change.end();
+    desktop_layout_sync(server);
+    const current = bandTile(surface, expected.plan.tile);
+    if (current != .strip or !std.meta.eql(current.strip, expected)) return false;
+    const entry = shownStrip(server, expected.workspace, expected.output) orelse return false;
+    const key = expected.plan.source;
+    switch (expected.plan.action) {
+        .column, .member => if (!band_commands.exchange(&entry.strip, expected.plan)) return false,
+        .join, .snap => {
+            const moving = strips.bounded(memberWithKey(surface, key));
+            const width = targets.arrivalWidth(&entry.strip, key, entry.options.width);
+            const prepared = (band_commands.arrival(alloc, &entry.strip, moving, expected.plan, width) catch return false) orelse return false;
+            // Do not overwrite the original floating geometry when a tiled
+            // window moves or joins another column.
+            if (surface.restore.width == 0 or surface.restore.height == 0) surface.restore = c.window_bounds(surface);
+            entry.strip.deinit(alloc);
+            entry.strip = prepared.strip;
+            surface.tile_key = key.id;
+            surface.automatic_output = @intCast(expected.output);
+            surface.automatic_override = true;
+            surface.automatic_floating = false;
+        },
+    }
+    entry.valid = false;
+    note(server);
+    @import("native_repaint_origin.zig").emit(server, .auto_layout_window_layout_action);
+    return true;
+}
+
 /// Whether the window has a tile or column now that a drag can move.
 pub export fn window_arrange_can(surface: *Surface) bool {
     return laidOut(surface) != null;
@@ -811,11 +918,15 @@ fn clear(surface: *Surface) void {
 const control_min_width = 100;
 
 fn member(surface: *Surface) layout.Member {
+    return memberWithKey(surface, keyOf(surface));
+}
+
+fn memberWithKey(surface: *Surface, key: layout.Key) layout.Member {
     const limits = surface.window.limits;
     const frame = frameInsets(surface);
     return layout.Member.fromClient(.{
-        .key = .{ .id = leaf(surface) },
-        .order = leaf(surface),
+        .key = key,
+        .order = key.id,
         .active = !surface.minimized and !covered(surface),
         .min_width = limits.min_width,
         .min_height = limits.min_height,
