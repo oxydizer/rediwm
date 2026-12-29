@@ -216,7 +216,7 @@ test "workspace worker reads an explicit regular file off-thread and yields one 
     var plan = try completion.take(&admission, lease);
     defer plan.deinit();
     try t.expectError(error.ImportCancelled, completion.take(&admission, lease));
-    const identity: @import("config").workspace_layout.WindowIdentity = .{ .app_id = "editor", .backend = "xdg", .title = "", .instance = "" };
+    const identity: @import("config").workspace_layout.WindowIdentity = .{ .app_id = "editor", .backend = "xdg", .instance = "" };
     try t.expectEqual(model.Claim{ .claimed = .{ .workspace = 2, .order = 1 } }, plan.claim(lease, 99, identity));
     try t.expectEqual(model.Claim.already_claimed, plan.claim(lease, 99, identity));
     try t.expectEqual(model.Claim.unmatched, plan.claim(lease, 100, identity));
