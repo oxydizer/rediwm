@@ -10724,6 +10724,10 @@ msgstr "Не сохранено — повтор…"
 msgid "Could not load sticky notes. The saved file was left untouched."
 msgstr "Не удалось загрузить заметки. Сохранённый файл не изменён."
 
+#: src/control_center/sections/network_proxy.zig
+msgid "Could not save the proxy settings."
+msgstr "Не удалось сохранить настройки прокси."
+
 #: src/desktop/notes.zig
 msgid "Could not save sticky notes."
 msgstr "Не удалось сохранить заметки."

@@ -315,6 +315,7 @@ transfers: ?*@import("transfers/client.zig").Client = null,
 /// replaced when Settings applies a new one.
 proxy: @import("network/proxy.zig").Config = .{},
 proxy_loaded: bool = false,
+proxy_store: @import("server/proxy_store.zig").Store = .{},
 /// Which radios were blocked before airplane mode switched them all off.
 rfkill_before: ?@import("platform").rfkill.State = null,
 bluetooth: ?*@import("bluetooth.zig").Manager = null,

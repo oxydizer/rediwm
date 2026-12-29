@@ -10707,6 +10707,10 @@ msgstr "Não salvo — tentando de novo…"
 msgid "Could not load sticky notes. The saved file was left untouched."
 msgstr "Não foi possível carregar as notas adesivas. O arquivo salvo não foi alterado."
 
+#: src/control_center/sections/network_proxy.zig
+msgid "Could not save the proxy settings."
+msgstr "Não foi possível salvar as configurações de proxy."
+
 #: src/desktop/notes.zig
 msgid "Could not save sticky notes."
 msgstr "Não foi possível salvar as notas adesivas."

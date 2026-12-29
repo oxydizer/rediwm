@@ -10710,6 +10710,10 @@ msgstr "Non enregistré — nouvelle tentative…"
 msgid "Could not load sticky notes. The saved file was left untouched."
 msgstr "Impossible de charger les notes. Le fichier enregistré n'a pas été modifié."
 
+#: src/control_center/sections/network_proxy.zig
+msgid "Could not save the proxy settings."
+msgstr "Impossible d'enregistrer les paramètres du proxy."
+
 #: src/desktop/notes.zig
 msgid "Could not save sticky notes."
 msgstr "Impossible d'enregistrer les notes."

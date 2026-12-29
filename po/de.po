@@ -10710,6 +10710,10 @@ msgstr "Nicht gespeichert – neuer Versuch…"
 msgid "Could not load sticky notes. The saved file was left untouched."
 msgstr "Haftnotizen konnten nicht geladen werden. Die gespeicherte Datei blieb unverändert."
 
+#: src/control_center/sections/network_proxy.zig
+msgid "Could not save the proxy settings."
+msgstr "Die Proxy-Einstellungen konnten nicht gespeichert werden."
+
 #: src/desktop/notes.zig
 msgid "Could not save sticky notes."
 msgstr "Haftnotizen konnten nicht gespeichert werden."
