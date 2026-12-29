@@ -3,6 +3,7 @@
 const std = @import("std");
 const c = @import("native_scene");
 const Kms = @import("native_kms.zig").Kms;
+const Admission = @import("native_scanout_admission.zig");
 const Timing = @import("native_kms_timing.zig");
 const CursorLatency = @import("native_cursor_latency.zig");
 const cursor_trace = @import("native_cursor_trace.zig");
@@ -102,6 +103,7 @@ const ScanoutTrace = struct {
     front: ?Kind = null,
     composed: u64 = 0,
     direct: u64 = 0,
+    admission: Admission.History = .{},
 
     fn submit(self: *ScanoutTrace, bypass: bool) void {
         if (!self.enabled) return;
@@ -616,21 +618,48 @@ pub const Controller = struct {
         if (self.kms.move_probe_enabled) self.move_queue_ns = self.live.queued_ns;
     }
 
+    fn admissionReason(self: *Controller, reason: Admission.Reason, draws: u32, pixel: u32, drm: u32, modifier: u64) void {
+        if (!self.scanout_trace.enabled or !self.scanout_trace.admission.changed(reason)) return;
+        std.debug.print("clint-scanout-admission head={d} connector={d} reason={s} draws_at_least={d} pixel_format={x} drm_format={x} modifier={x}\n", .{
+            self.index, self.path.connector, @tagName(reason), draws, pixel, drm, modifier,
+        });
+    }
+
     fn tryGpu(self: *Controller, cursor: *const Cursor, damage: Box) bool {
         const kms = self.kms;
         const server = kms.server;
         const slot = 1 - self.front;
         const hardware = self.hdr == null and self.updateHardwareCursor(cursor);
         if (!hardware and !c.kms_cursor_hide(self.gpu)) {
+            self.admissionReason(.cursor_hide_failed, 0, 0, 0, 0);
             kms.cardRefused();
             return false;
         }
         self.hardware_cursor = hardware;
-        if (hardware and self.enabled and (!kms.primary_modifier or !c.kms_gpu_primary_experiment(self.gpu)) and !c.capture_requested(server, self.index)) {
-            if (self.submitGpu(c.kms_client_frame(self.gpu, slot))) {
+        const gate: ?Admission.Reason = if (!hardware)
+            (if (self.hdr != null) .hdr else .cursor_not_hardware)
+        else if (!self.enabled)
+            .initial_modeset
+        else if (kms.primary_modifier and c.kms_gpu_primary_experiment(self.gpu))
+            .primary_modifier_experiment
+        else if (c.capture_requested(server, self.index))
+            .capture_requested
+        else
+            null;
+        if (gate) |reason| {
+            self.admissionReason(reason, 0, 0, 0, 0);
+        } else {
+            var detail: c.struct_kms_scanout_admission = .{};
+            const fb = if (self.scanout_trace.enabled) c.kms_client_frame_diagnose(self.gpu, slot, &detail) else c.kms_client_frame(self.gpu, slot);
+            if (self.submitGpu(fb)) {
+                self.admissionReason(.accepted, detail.draws_at_least, detail.pixel_format, detail.drm_format, detail.modifier);
                 self.bypass = true;
                 c.kms_gpu_invalidate_repair(self.gpu);
                 return true;
+            }
+            if (self.scanout_trace.enabled) {
+                const reason: Admission.Reason = if (fb == 0) @fromBackingInt(@intCast(detail.reason)) else .flip_refused;
+                self.admissionReason(reason, detail.draws_at_least, detail.pixel_format, detail.drm_format, detail.modifier);
             }
             c.kms_gpu_release(self.gpu, slot);
         }
@@ -754,10 +783,18 @@ pub const Controller = struct {
         }
         self.bypass = false;
         if (has_gpu) {
-            self.gpu_pending = self.tryLive(&cursor) orelse (self.usesGpu() and self.tryGpu(&cursor, damage));
+            if (self.tryLive(&cursor)) |handled| {
+                self.admissionReason(.overlay_handled, 0, 0, 0, 0);
+                self.gpu_pending = handled;
+            } else if (self.usesGpu()) {
+                self.gpu_pending = self.tryGpu(&cursor, damage);
+            } else {
+                self.admissionReason(.gpu_unavailable, 0, 0, 0, 0);
+                self.gpu_pending = false;
+            }
             if (server.failed != 0) return false;
             if (!self.gpu_pending and !c.kms_cursor_hide(self.gpu)) return false;
-        }
+        } else self.admissionReason(.gpu_unavailable, 0, 0, 0, 0);
         if (self.gpu_pending) {
             if (has_gpu and (self.live.position_only_pending or self.live.background_held_pending)) {
                 self.buffers[self.front].cursor = cursor.stamp;
