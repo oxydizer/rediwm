@@ -822,7 +822,9 @@ def run(binary, directory, scenario, driver, editor):
             assert node.startswith("/dev/dri/renderD")
             driver_env.update(REDIWM_TEST_GPU_NODE=node, REDIWM_RENDER_DRM_DEVICE=node)
         supervised = scenario in ("sleep", "login", "poweroff", "unproven", "startup", "keylight", "awake", "deaf")
-        command = [binary] if supervised else [binary, *backend, child]
+        # The X server is a choice of the command line, not of the config alone.
+        x11 = ["--xwayland"] if scenario == "settings-app" and os.environ.get("REDIWM_TEST_CLINT_XWAYLAND") else []
+        command = [binary] if supervised else [binary, *x11, *backend, child]
         options = {}
         if scenario == "startup":
             driver_env.update(REDIWM_STARTUP_TIMING="1", REDIWM_LOGIN_STARTED_NS=str(time.monotonic_ns() - 500_000_000))
@@ -854,13 +856,17 @@ def run(binary, directory, scenario, driver, editor):
             from supervised import acknowledge
             child = acknowledge(server, reports)
         else:
+            if scenario == "settings-app":
+                # Xwayland takes a while, and the displays go on meanwhile.
+                displays = settings_app.Displays(control)
+                displays.start()
             Observer(server).expect("ready native-kms")
         if scenario == "settings-seat":
             settings_app.check_seat(env, server, control, source, commands, monitor)
             assert not (root / child).exists()
             return
         if scenario == "settings-app":
-            settings_app.check(root, env, binary, server, control, storage, source, commands, launch, driver.parent / "security/fixture", monitor)
+            settings_app.check(root, env, binary, server, displays, storage, source, commands, launch, driver.parent / "security/fixture", monitor)
             assert not (root / child).exists()
             return
         if refused:

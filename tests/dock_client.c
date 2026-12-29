@@ -2,9 +2,12 @@
  * and does what stdin says. After each line "sync <n>" everything the
  * compositor had to say is printed. Windows go by their app ID. "panel" and
  * "unpanel" show and hide a surface of its own that takes the keyboard, as a
- * launcher or window switcher has. */
+ * launcher or window switcher has. With --late, outputs are bound by "bind"
+ * only. "release" gives one back. The object of a display that went away is
+ * called "old-" and its name. */
 #define _GNU_SOURCE
 #include <assert.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -22,6 +25,7 @@ struct window {
 };
 struct output {
   struct wl_output *proxy;
+  uint32_t id;
   char name[64];
   struct output *next;
 };
@@ -127,6 +131,7 @@ static void output_called(void *data, struct wl_output *proxy, const char *text)
   (void)proxy;
   struct output *output = data;
   snprintf(output->name, sizeof(output->name), "%s", text);
+  printf("display %s\n", output->name);
 }
 static void description(void *d, struct wl_output *o, const char *t) { (void)d, (void)o, (void)t; }
 static const struct wl_output_listener output_events = {geometry, mode, output_done, scale, output_called, description};
@@ -160,6 +165,12 @@ static void hide_panel(void) {
   wl_surface_destroy(panel_surface);
 }
 
+static void bind_output(struct wl_registry *registry, struct output *output) {
+  output->proxy = wl_registry_bind(registry, output->id, &wl_output_interface, 4);
+  wl_output_add_listener(output->proxy, &output_events, output);
+}
+
+static bool late_outputs;
 static uint32_t late_manager; /* bound after the outputs, for their names */
 static void global(void *data, struct wl_registry *registry, uint32_t id, const char *interface, uint32_t version) {
   (void)data;
@@ -174,16 +185,25 @@ static void global(void *data, struct wl_registry *registry, uint32_t id, const 
   } else if (!strcmp(interface, wl_output_interface.name)) {
     struct output *output = calloc(1, sizeof(*output));
     assert(output && version >= 4);
-    output->proxy = wl_registry_bind(registry, id, &wl_output_interface, 4);
+    output->id = id;
     output->next = outputs;
     outputs = output;
-    wl_output_add_listener(output->proxy, &output_events, output);
+    if (!late_outputs) bind_output(registry, output);
   } else if (!strcmp(interface, zwlr_foreign_toplevel_manager_v1_interface.name)) {
     assert(version == 3);
     late_manager = id;
   }
 }
-static void global_remove(void *data, struct wl_registry *registry, uint32_t id) { (void)data, (void)registry, (void)id; }
+static void global_remove(void *data, struct wl_registry *registry, uint32_t id) {
+  (void)data, (void)registry;
+  for (struct output *output = outputs; output; output = output->next) {
+    if (output->id != id) continue;
+    char old[64];
+    snprintf(old, sizeof(old), "old-%.59s", output->name);
+    strcpy(output->name, old);
+    printf("gone %s\n", output->name);
+  }
+}
 static const struct wl_registry_listener registry_events = {global, global_remove};
 
 static void command(const char *verb, const char *app, const char *extra) {
@@ -198,6 +218,7 @@ static void command(const char *verb, const char *app, const char *extra) {
   for (struct output *candidate = outputs; candidate; candidate = candidate->next)
     if (!output && !strcmp(candidate->name, extra)) output = candidate->proxy; /* the newest */
   if (!strcmp(verb, "activate")) zwlr_foreign_toplevel_handle_v1_activate(handle, seat);
+  else if (!strcmp(verb, "activate-output")) zwlr_foreign_toplevel_handle_v1_activate(handle, (struct wl_seat *)output);
   else if (!strcmp(verb, "close")) zwlr_foreign_toplevel_handle_v1_close(handle);
   else if (!strcmp(verb, "maximize")) zwlr_foreign_toplevel_handle_v1_set_maximized(handle);
   else if (!strcmp(verb, "unmaximize")) zwlr_foreign_toplevel_handle_v1_unset_maximized(handle);
@@ -208,7 +229,21 @@ static void command(const char *verb, const char *app, const char *extra) {
   else assert(!"unknown command");
 }
 
-int main(void) {
+static void release_output(const char *which) {
+  for (struct output **link = &outputs; *link; link = &(*link)->next) {
+    struct output *output = *link;
+    if (!output->proxy || strcmp(output->name, which)) continue;
+    wl_output_release(output->proxy);
+    *link = output->next;
+    printf("released %s\n", which);
+    free(output);
+    return;
+  }
+  assert(!"no such output");
+}
+
+int main(int argc, char **argv) {
+  late_outputs = argc > 1 && !strcmp(argv[1], "--late");
   setvbuf(stdout, NULL, _IOLBF, 0);
   struct wl_display *display = wl_display_connect(NULL);
   assert(display);
@@ -231,7 +266,11 @@ int main(void) {
     sscanf(line, "%31s %127s %63s", verb, app, extra);
     if (!strcmp(verb, "panel")) show_panel();
     else if (!strcmp(verb, "unpanel")) hide_panel();
-    else if (!strcmp(verb, "stop")) zwlr_foreign_toplevel_manager_v1_stop(manager);
+    else if (!strcmp(verb, "release")) release_output(app);
+    else if (!strcmp(verb, "bind")) {
+      for (struct output *output = outputs; output; output = output->next)
+        if (!output->proxy) bind_output(registry, output);
+    } else if (!strcmp(verb, "stop")) zwlr_foreign_toplevel_manager_v1_stop(manager);
     else if (*verb && strcmp(verb, "sync")) command(verb, app, extra);
   }
 }

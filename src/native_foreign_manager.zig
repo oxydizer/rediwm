@@ -12,6 +12,7 @@ const alloc = std.heap.c_allocator;
 const Client = wl.Client;
 const Resource = wl.Resource;
 const Head = c.struct_output_head;
+const Seat = c.struct_seat;
 const Server = c.struct_server;
 const Surface = c.struct_surface;
 
@@ -29,6 +30,26 @@ const States = packed struct(u8) {
     unused: u4 = 0,
 };
 
+/// An output the client was told a window is on, by the client's own object
+/// for it. That may outlive the display, but not this.
+const Entered = struct {
+    output: Resource,
+    link: c.struct_wl_list = .{},
+    released: c.struct_wl_listener = .{ .notify = outputReleased },
+
+    fn drop(self: *Entered) void {
+        c.wl_list_remove(&self.link);
+        c.wl_list_remove(&self.released.link);
+        alloc.destroy(self);
+    }
+
+    fn outputReleased(listener: [*c]c.struct_wl_listener, _: ?*anyopaque) callconv(.c) void {
+        const ptr: *c.struct_wl_listener = listener;
+        const self: *Entered = @fieldParentPtr("released", ptr);
+        self.drop();
+    }
+};
+
 const Handle = struct {
     resource: Resource = null,
     link: c.struct_wl_list = .{},
@@ -37,7 +58,14 @@ const Handle = struct {
     title: ?[:0]u8 = null,
     app: ?[:0]u8 = null,
     states: ?States = null,
+    /// The displays the window is on, or was last while it is out of view.
     outputs: u32 = 0,
+    /// Its display went away while it was there.
+    stranded: bool = false,
+    /// What the client knows about that, and whether it may be too little: it
+    /// can bind and lose outputs while nothing may be said.
+    entered: c.struct_wl_list = .{},
+    stale: bool = false,
     parent: u64 = 0,
 
     fn client(self: *const Handle) Client {
@@ -80,28 +108,55 @@ const Handle = struct {
         return true;
     }
 
-    /// Enter or leave, for each time this client has bound the output.
-    fn sendOutput(self: *Handle, head: *const Head, entered: bool) void {
+    fn sendOutputs(self: *Handle, mask: u32) bool {
+        if (self.outputs == mask and !self.stale) return false;
+        self.outputs = mask;
+        self.stale = false;
+        var changed = false;
+        var known = wl.Iterator(Entered, "link").init(&self.entered);
+        while (known.next()) |entered| {
+            if (wl.owner(Head, entered.output)) |head| if (mask & bit(head) != 0) continue;
+            c.zwlr_foreign_toplevel_handle_v1_send_output_leave(self.resource, entered.output);
+            entered.drop();
+            changed = true;
+        }
+        // Each time this client has bound the output.
         const bindings = &self.server.output_bindings;
         var link = bindings.next;
         while (link != bindings) : (link = link.*.next) {
             const output = c.wl_resource_from_link(link);
-            if (wl.owner(Head, output) != @as(?*Head, @constCast(head)) or c.wl_resource_get_client(output) != self.client()) continue;
-            if (entered)
-                c.zwlr_foreign_toplevel_handle_v1_send_output_enter(self.resource, output)
-            else
-                c.zwlr_foreign_toplevel_handle_v1_send_output_leave(self.resource, output);
+            const head = wl.owner(Head, output) orelse continue;
+            if (mask & bit(head) == 0 or c.wl_resource_get_client(output) != self.client() or self.knows(output)) continue;
+            const entered = alloc.create(Entered) catch {
+                c.wl_resource_post_no_memory(self.resource);
+                return changed;
+            };
+            entered.* = .{ .output = output };
+            c.wl_list_insert(&self.entered, &entered.link);
+            c.wl_resource_add_destroy_listener(output, &entered.released);
+            c.zwlr_foreign_toplevel_handle_v1_send_output_enter(self.resource, output);
+            changed = true;
         }
+        return changed;
     }
 
-    fn sendOutputs(self: *Handle, mask: u32) bool {
-        const changed = self.outputs ^ mask;
-        if (changed == 0) return false;
-        self.outputs = mask;
-        for (self.server.heads[0..self.server.head_count]) |*head| {
-            if (changed & bit(head) != 0) self.sendOutput(head, mask & bit(head) != 0);
+    fn knows(self: *Handle, output: Resource) bool {
+        var known = wl.Iterator(Entered, "link").init(&self.entered);
+        while (known.next()) |entered| if (entered.output == output) return true;
+        return false;
+    }
+
+    /// Where the window is. Out of view, it stays where it was last: docks that
+    /// list one display's windows would drop it otherwise.
+    fn place(self: *Handle, surface: *Surface, hidden: bool) u32 {
+        if (!hidden and surface.visual.outputs != 0) {
+            self.stranded = false;
+            return surface.visual.outputs;
         }
-        return true;
+        // Without a last place, it is where it will come back.
+        const home = surface.visual.primary;
+        if (self.stranded and self.outputs == 0 and home < self.server.head_count) return @as(u32, 1) << @intCast(home);
+        return self.outputs;
     }
 
     fn sendParent(self: *Handle, surface: *Surface) bool {
@@ -129,9 +184,7 @@ const Handle = struct {
             .activated = self.server.focused_window == self.id,
             .fullscreen = surface.fullscreen,
         }) or changed;
-        // A window out of view stays where it was last: docks that list one
-        // display's windows would drop it otherwise.
-        if (!hidden and surface.visual.outputs != 0) changed = self.sendOutputs(surface.visual.outputs) or changed;
+        changed = self.sendOutputs(self.place(surface, hidden)) or changed;
         changed = self.sendParent(surface) or changed;
         if (changed) self.done();
     }
@@ -175,6 +228,7 @@ fn announce(server: *Server, manager: *Manager) void {
     while (nextWindow(server, manager.seen)) |surface| {
         const handle = alloc.create(Handle) catch return c.wl_client_post_no_memory(client);
         handle.* = .{ .server = server, .id = surface.map_id };
+        c.wl_list_init(&handle.entered);
         handle.resource = wl.create_version(client, 0, @intCast(c.wl_resource_get_version(manager.resource)), &c.zwlr_foreign_toplevel_handle_v1_interface, &handle_requests, handle, handleGone);
         if (handle.resource == null) return alloc.destroy(handle);
         c.wl_list_insert(lists.handles.prev, &handle.link);
@@ -202,24 +256,29 @@ fn sync(server: [*c]Server) callconv(.c) void {
     }
 }
 
-/// A client may bind an output after it learned of the windows on it.
+/// A client may bind an output after it learned of the windows on it. While
+/// locked, `sync` tells it afterwards.
 fn outputBound(head: [*c]Head, output: Resource) callconv(.c) void {
     var handles = wl.Iterator(Handle, "link").init(&lists.handles);
     while (handles.next()) |handle| {
         if (handle.outputs & bit(head) == 0 or handle.client() != c.wl_resource_get_client(output)) continue;
-        c.zwlr_foreign_toplevel_handle_v1_send_output_enter(handle.resource, output);
-        handle.done();
+        handle.stale = true;
+        if (handle.server.locker == null and handle.sendOutputs(handle.outputs)) handle.done();
     }
 }
 
-/// No longer counted in `heads`, where the next display may get its place.
+/// The next display may get its place in `heads`. The client's output objects
+/// stay until it releases them, so while locked the news can wait for `sync`.
 fn outputGone(head: [*c]Head) callconv(.c) void {
     var handles = wl.Iterator(Handle, "link").init(&lists.handles);
     while (handles.next()) |handle| {
         if (handle.outputs & bit(head) == 0) continue;
-        handle.outputs &= ~bit(head);
-        handle.sendOutput(head, false);
-        handle.done();
+        const left = handle.outputs & ~bit(head);
+        if (left == 0) handle.stranded = true;
+        if (handle.server.locker != null) {
+            handle.outputs = left;
+            handle.stale = true;
+        } else if (handle.sendOutputs(left)) handle.done();
     }
 }
 
@@ -228,6 +287,8 @@ const hooks: c.struct_dock_hooks = .{ .sync = sync, .output_bound = outputBound,
 fn handleGone(resource: Resource) callconv(.c) void {
     const handle = wl.owner(Handle, resource) orelse return;
     c.wl_list_remove(&handle.link);
+    var known = wl.Iterator(Entered, "link").init(&handle.entered);
+    while (known.next()) |entered| entered.drop();
     if (handle.title) |title| alloc.free(title);
     if (handle.app) |app| alloc.free(app);
     alloc.destroy(handle);
@@ -250,8 +311,11 @@ fn changeable(resource: Resource) ?*Surface {
     return if (allowed(surface.server.*.seat, c.wl_resource_get_client(resource))) surface else null;
 }
 
-fn activate(_: Client, resource: Resource, _: Resource) callconv(.c) void {
-    show(resource);
+/// There is one seat. A seat object that is not it any more moves no focus.
+fn activate(_: Client, resource: Resource, seat: Resource) callconv(.c) void {
+    const surface = target(resource) orelse return;
+    const wanted = wl.owner(Seat, seat) orelse return;
+    if (@as([*c]Seat, wanted) == surface.server.*.seat) show(resource);
 }
 
 fn show(resource: Resource) void {

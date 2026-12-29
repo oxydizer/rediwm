@@ -1376,7 +1376,7 @@ def check_adaptive_sync(clint, ui, displays, server, commands, root):
 class Dock:
     """tests/dock_client.c, and what it knows of each window."""
 
-    def __init__(self, launch, env, directory):
+    def __init__(self, launch, env, directory, *options):
         if not directory.exists():
             directory.mkdir()
             shell = Path(subprocess.check_output(["pkg-config", "--variable=pkgdatadir", "wayland-protocols"], text=True).strip())
@@ -1388,8 +1388,8 @@ class Dock:
                     subprocess.run(["wayland-scanner", mode, protocol, directory / (name + suffix)], check=True)
             subprocess.run(["cc", "-Wall", "-Wextra", "-Werror", f"-I{directory}", ROOT / "tests/dock_client.c",
                             *(directory / f"{name}.c" for name in protocols), "-lwayland-client", "-o", directory / "dock"], check=True)
-        self.states, self.outputs, self.parents, self.events = {}, {}, {}, []
-        self.process = launch([directory / "dock"], env=env)
+        self.states, self.outputs, self.parents, self.events, self.displays = {}, {}, {}, [], set()
+        self.process = launch([directory / "dock", *options], env=env)
         self.read()
 
     def read(self):
@@ -1400,8 +1400,22 @@ class Dock:
             kind, _, rest = line.strip().partition(" ")
             if kind == "sync":
                 return
-            self.events.append(line.strip())
             app, *values = rest.split(" ") if rest else [""]
+            # The dock's displays are its own, also while locked.
+            if kind == "display":
+                self.displays.add(app)
+                continue
+            if kind in ("gone", "released"):
+                name = app.removeprefix("old-")
+                self.displays.discard(name if kind == "gone" else app)
+                for outputs in self.outputs.values():
+                    if kind == "gone" and name in outputs:
+                        outputs.add(app)
+                        outputs.remove(name)
+                    elif kind == "released":
+                        outputs.discard(app)
+                continue
+            self.events.append(line.strip())
             if kind == "state":
                 self.states[app] = set(values)
             elif kind == "enter":
@@ -1431,7 +1445,93 @@ class Dock:
         self.until(lambda: self.states.get(app) == set(states), f"{app} is {states}")
 
 
-def check_dock_refusals(clint, ui, dock, launch, env, directory, locker):
+def check_dock_locked_displays(clint, dock, launch, env, directory, locker, monitor):
+    """Displays come and go while the screen is locked. The docks hear of the
+    windows on them afterwards, and then all of it."""
+    settings = "rediwm-settings"
+    late = Dock(launch, env, directory / "dock", "--late")
+    late.until(lambda: "test.peer" in late.states, "the windows are listed")
+    assert not late.outputs and not late.displays
+
+    def locked(steps):
+        process = launch([locker, "lock"], env=env)
+        clint.next_change(locked=True)
+        for one in (dock, late):
+            one.ask()
+        counts = len(dock.events), len(late.events)
+        steps()
+        for command in (f"activate {settings}", "maximize test.peer", "minimize test.peer", "fullscreen test.peer NATIVE-1", "close test.peer"):
+            dock.ask(command)
+        for one in (dock, late):
+            one.ask()
+        assert (len(dock.events), len(late.events)) == counts, (dock.events[counts[0]:], late.events[counts[1]:])
+        process.stdin.write("unlock\n")
+        process.stdin.flush()
+        clint.next_change()
+        assert process.wait(timeout=5) == 0
+
+    def on(output, *docks):
+        for one in docks or (dock, late):
+            one.until(lambda: one.outputs.get("test.peer") == {output}, f"on {output} alone")
+
+    def unplugged():
+        monitor.sendall(b"1")
+        for one in (dock, late):
+            one.until(lambda: "NATIVE-2" not in one.displays, "the display went away")
+
+    def replugged():
+        monitor.sendall(b"2")
+        dock.until(lambda: "NATIVE-2" in dock.displays, "the display is back")
+        late.ask()  # It hears of it, too.
+        late.ask("bind")
+        late.until(lambda: "NATIVE-2" in late.displays, "the display is back")
+
+    dock.ask("fullscreen test.peer NATIVE-2")
+    on("NATIVE-2", dock)
+    # Bound late, with the window already there.
+    locked(lambda: late.ask("bind"))
+    on("NATIVE-2")
+
+    # Gone, and back in the same place. One dock drops the old object first.
+    def swap():
+        unplugged()
+        late.ask("release old-NATIVE-2")
+        replugged()
+    locked(swap)
+    on("NATIVE-1")
+    assert not any(event.startswith("leave test.peer") for event in late.events), "an object the dock gave back"
+
+    # The same for one out of view, and with the display still away.
+    dock.ask("fullscreen test.peer NATIVE-2")
+    on("NATIVE-2")
+    dock.ask("minimize test.peer")
+    dock.until(lambda: "minimized" in dock.states["test.peer"], "minimized")
+    locked(unplugged)
+    on("NATIVE-1")
+    # And without a lock.
+    replugged()
+    dock.ask("activate test.peer")
+    dock.ask("fullscreen test.peer NATIVE-2")
+    on("NATIVE-2")
+    dock.ask("minimize test.peer")
+    dock.until(lambda: "minimized" in dock.states["test.peer"], "minimized")
+    unplugged()
+    on("NATIVE-1")
+    replugged()
+    dock.ask("activate test.peer")
+    dock.ask("unfullscreen test.peer")
+    dock.shows("test.peer", "activated")
+    on("NATIVE-1")
+
+    # Something else than a seat ends the client, and moves no focus.
+    late.process.stdin.write(f"activate-output {settings} NATIVE-1\n")
+    late.process.stdin.flush()
+    assert late.process.wait(timeout=5) == 1
+    dock.ask()
+    dock.shows("test.peer", "activated")
+
+
+def check_dock_refusals(clint, ui, dock, launch, env, directory, locker, monitor):
     """What a dock may not do, and that the same works once the reason is gone."""
     settings = "rediwm-settings"
     other = Dock(launch, env, directory / "dock")
@@ -1481,6 +1581,23 @@ def check_dock_refusals(clint, ui, dock, launch, env, directory, locker):
     prompt()
     dock.shows("test.peer")
     nothing("another one's prompt")
+    # Not even when the dock has a panel of its own under it.
+    other.ask("unpanel")
+    dock.shows("test.peer", "activated")
+    dock.ask("panel")
+    dock.shows("test.peer")
+    other.ask("panel")
+    other.ask()
+    time.sleep(.2)
+    nothing("another one's prompt over the dock's own")
+    other.ask("unpanel")
+    other.ask()
+    dock.ask(f"activate {settings}")
+    dock.ask("unpanel")
+    dock.shows(settings, "activated")
+    dock.ask("activate test.peer")
+    dock.shows("test.peer", "activated")
+    prompt()
     # The one who shows it may choose a window, as a window switcher does. The
     # window has the keyboard when the switcher is gone.
     other.ask(f"activate {settings}")
@@ -1516,18 +1633,86 @@ def check_dock_refusals(clint, ui, dock, launch, env, directory, locker):
     dock.shows("test.peer", "activated")
     assert process.wait(timeout=5) == 0
 
+    check_dock_locked_displays(clint, dock, launch, env, directory, locker, monitor)
+
     # A sandboxed app does not see the windows at all.
     private = Path(env["XDG_RUNTIME_DIR"]) / "dock-sandbox"
     broker = launch([locker, "security-context", str(private), "org.rediwm.test", "org.example.Dock"], env=env)
     assert broker.stdout.readline().strip() == "listening"
     inside = launch([directory / "dock/dock"], env=dict(env, WAYLAND_DISPLAY=str(private)))
-    assert inside.stdout.readline().strip() == "no manager" and inside.wait(timeout=5) == 0
+    lines = inside.communicate(timeout=5)[0].splitlines()
+    assert sorted(lines) == ["display NATIVE-1", "display NATIVE-2", "no manager"] and inside.returncode == 0, lines
     broker.stdin.write("exit\n")
     broker.stdin.flush()
     broker.wait(timeout=5)
 
 
-def check_dock(clint, ui, launch, env, directory, locker):
+def check_dock_x11(clint, ui, dock, launch, env, directory, locker):
+    """X11 windows are windows like others, and their menus are none."""
+    info = wait(lambda: (lambda info: info["xwayland_enabled"] and info)(clint.ipc.get_runtime()), "Xwayland")
+    from rootless import build_client as build_x11
+    authority, = Path(env["XDG_RUNTIME_DIR"]).glob("native-xauth-*")
+    app, settings = "XwaylandFixture", "rediwm-settings"
+    client = launch([build_x11(directory / "dock"), "--title", "X11 words"],
+                    env=dict(env, DISPLAY=info["xwayland_display"], XAUTHORITY=str(authority)))
+    dock.until(lambda: app in dock.states and dock.outputs.get(app) == {"NATIVE-1"}, "the X11 window is listed")
+    assert f"title {app} X11 words" in dock.events or "title - X11 words" in dock.events, dock.events[-12:]
+
+    def send(line):
+        client.stdin.write(line + "\n")
+        client.stdin.flush()
+
+    dock.ask(f"activate {app}")
+    dock.shows(app, "activated")
+    count = sum(event.startswith("app ") for event in dock.events)
+    send("popup")
+    time.sleep(.3)
+    dock.ask()
+    assert sum(event.startswith("app ") for event in dock.events) == count, "a menu is listed"
+    send("close-popup")
+    for command, *states in (("maximize", "activated", "maximized"), ("unmaximize", "activated"),
+                             ("fullscreen", "activated", "fullscreen"), ("unfullscreen", "activated"), ("minimize", "minimized")):
+        dock.ask(f"{command} {app}")
+        dock.shows(app, *states)
+    dock.ask(f"activate {app}")
+    dock.shows(app, "activated")
+
+    # A held button, and the lock.
+    box = next(window for window in clint.ipc.get_windows() if window["app_id"] == app)
+    ui.inject("p", box["x"] + box["width"] // 2, box["y"] + box["height"] // 2)
+    ui.inject("b", 0x110, 1)
+    dock.ask()
+    count = len(dock.events)
+    for command in (f"activate {settings}", f"maximize {app}", f"minimize {app}"):
+        dock.ask(command)
+    time.sleep(.2)
+    dock.ask()
+    assert len(dock.events) == count, dock.events[count:]
+    ui.inject("b", 0x110, 0)
+    process = launch([locker, "lock"], env=env)
+    clint.next_change(locked=True)
+    dock.ask()
+    count = len(dock.events)
+    send("title Secret")
+    for command in (f"activate {settings}", f"maximize {app}", f"minimize {app}", f"close {app}"):
+        dock.ask(command)
+    time.sleep(.3)
+    dock.ask()
+    assert len(dock.events) == count, dock.events[count:]
+    process.stdin.write("unlock\n")
+    process.stdin.flush()
+    clint.next_change()
+    dock.until(lambda: f"title {app} Secret" in dock.events, "the title of now")
+    dock.shows(app, "activated")
+    assert process.wait(timeout=5) == 0
+    dock.ask(f"close {app}")
+    dock.until(lambda: f"closed {app}" in dock.events, "closed")
+    client.stdin.close()
+    client.wait(timeout=5)
+    print("a dock from outside listed and controlled an X11 window")
+
+
+def check_dock(clint, ui, launch, env, directory, locker, monitor):
     """A dock from outside follows the windows and controls them."""
     settings = "rediwm-settings"
     dock = Dock(launch, env, directory / "dock")
@@ -1579,7 +1764,12 @@ def check_dock(clint, ui, launch, env, directory, locker):
     dock.ask(f"activate {settings}")
     dock.shows(settings, "activated")
 
-    check_dock_refusals(clint, ui, dock, launch, env, directory, locker)
+    check_dock_refusals(clint, ui, dock, launch, env, directory, locker, monitor)
+
+    if os.environ.get("REDIWM_TEST_CLINT_XWAYLAND"):
+        check_dock_x11(clint, ui, dock, launch, env, directory, locker)
+        dock.ask("activate test.peer")
+        dock.shows("test.peer", "activated")
 
     # Closing asks the app, which may ask in turn. Its dialog is a window too.
     marker.touch()
@@ -2011,9 +2201,7 @@ def check_idle(server, displays):
     raise AssertionError(f"never idle; (flips, wakeups) per 3 s: {seen}")
 
 
-def check(root, env, binary, server, control, storage, source, commands, launch, locker, monitor):
-    displays = Displays(control)
-    displays.start()
+def check(root, env, binary, server, displays, storage, source, commands, launch, locker, monitor):
     path = Path(env["XDG_RUNTIME_DIR"]) / "rediwm-native-kms.sock"
     wait(path.exists, "Clint's socket")
     for device in (KEYBOARD, MOUSE, TOUCHPAD, TOUCHSCREEN):
@@ -2110,7 +2298,7 @@ def check(root, env, binary, server, control, storage, source, commands, launch,
     check_preview_theme(clint, displays, storage)
     check_preview_race(clint, path.parent)
     check_preview_owner(clint, path.parent)
-    check_dock(clint, ui, launch, env, root, locker)
+    check_dock(clint, ui, launch, env, root, locker, monitor)
     check_held_keys(clint, ui, commands)
     check_lost_keyboard(clint, ui, path.parent)
     check_held_touch(clint, ui, path.parent)
