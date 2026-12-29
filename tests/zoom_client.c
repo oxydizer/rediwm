@@ -66,6 +66,7 @@ static int perf_rect[4], perf_rect_set, perf_rect_active;
 // compositor may scan out. REDIWM_TEST_HIDE_CURSOR: hide the pointer over the
 // window, since a visible software cursor rules scanout out.
 // REDIWM_TEST_NO_CHILD: no green subsurface, so the window is one surface.
+// REDIWM_TEST_BUFFER_TRANSFORM: a wl_output transform for the buffer (6 is upside down).
 // REDIWM_TEST_OPAQUE_REGION: an ARGB buffer whose opaque region covers it, as
 // most toolkits send.
 static int test_opaque, test_hide_cursor, test_no_child, test_opaque_region;
@@ -746,6 +747,7 @@ int main(int argc, char *argv[]) {
   wl_display_roundtrip(display);
   assert(compositor && subcompositor && shm && wm);
   surface = wl_compositor_create_surface(compositor);
+  if (getenv("REDIWM_TEST_BUFFER_TRANSFORM")) wl_surface_set_buffer_transform(surface, atoi(getenv("REDIWM_TEST_BUFFER_TRANSFORM")));
   wl_surface_add_listener(surface, &surface_listener, NULL);
   xdg = xdg_wm_base_get_xdg_surface(wm, surface);
   xdg_surface_add_listener(xdg, &xdg_listener, NULL);

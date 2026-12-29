@@ -73,7 +73,7 @@ fn upload(gpu: *Graphics, slot: *Slot, pixels: Pixels, offset: *u64) Fault!void 
     slot.source = c.pixman_image_ref(pixels);
 }
 
-fn bindSets(gpu: *Graphics, sets: *[2]c.VkDescriptorSet, image: c.VkImageView, uniforms: u64, length: u64) Fault!void {
+fn bindSets(gpu: *Graphics, sets: *[2]c.VkDescriptorSet, image: c.VkImageView, sampler: c.VkSampler, uniforms: u64, length: u64) Fault!void {
     const info: c.VkDescriptorSetAllocateInfo = .{
         .sType = c.VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
         .descriptorPool = gpu.descriptors,
@@ -81,7 +81,7 @@ fn bindSets(gpu: *Graphics, sets: *[2]c.VkDescriptorSet, image: c.VkImageView, u
         .pSetLayouts = &gpu.sets,
     };
     try check(c.vkAllocateDescriptorSets(gpu.device, &info, sets), "vkAllocateDescriptorSets");
-    const texture: c.VkDescriptorImageInfo = .{ .sampler = gpu.sampler, .imageView = image, .imageLayout = c.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+    const texture: c.VkDescriptorImageInfo = .{ .sampler = sampler, .imageView = image, .imageLayout = c.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
     const buffer: c.VkDescriptorBufferInfo = .{ .buffer = gpu.staging, .offset = uniforms, .range = length };
     var writes: [3]c.VkWriteDescriptorSet = undefined;
     for (writes[0..2], 0..) |*write, i| write.* = .{
@@ -102,8 +102,51 @@ fn bindSets(gpu: *Graphics, sets: *[2]c.VkDescriptorSet, image: c.VkImageView, u
     c.vkUpdateDescriptorSets(gpu.device, writes.len, &writes, 0, null);
 }
 
+fn polarLinear(item: *const c.struct_scene_draw) bool {
+    return item.frame_clip.sector_height != 0 and item.view.*.item.content.filter_mode == c.REDIWM_FILTER_BILINEAR;
+}
+
+// Planning and binding must agree on exactly which uploads occupy staging.
+// A modifier's filtering features can differ from optimal tiling.
+fn drawable(gpu: *Graphics, item: *const c.struct_scene_draw, damage: Box) bool {
+    if (!c.draw_intersects(item, damage)) return false;
+    const shape = item.frame_clip;
+    if (shape.sector_height == 0) return true;
+    if (!item.view.*.preview_layer or !frame_clip.sector(shape) or !(shape.sector_height > 0) or
+        !std.math.isFinite(shape.sector_height) or !std.math.isFinite(shape.sector_border)) return false;
+    if (!polarLinear(item)) return true;
+    return filterable(gpu, item.view.*.buffer.*.image);
+}
+
+fn filterable(gpu: *Graphics, image: Pixels) bool {
+    const texture = attachment(image) orelse return gpu.upload_linear;
+    const imported = Imported.from(texture.image) orelse return false;
+    return imported.linear_filter;
+}
+
+pub fn polarReady(raw: [*c]c.struct_server, image: Pixels) callconv(.c) bool {
+    const server: *c.struct_server = raw;
+    const gpu = Graphics.from(server.graphics) orelse return false;
+    if (gpu.disabled or image == null or !filterable(gpu, image)) return false;
+    const format = c.pixman_image_get_format(image);
+    if (format != c.PIXMAN_a8r8g8b8 and format != c.PIXMAN_x8r8g8b8) return false;
+    _ = vulkan.polarSampler(gpu) catch return false;
+    for ([_]bool{ false, true }) |convert| {
+        _ = pipelineFor(gpu, convert, true, false) catch return false;
+        for (server.heads[0..server.head_count]) |*head| {
+            if (head.hdr_white == 0) continue;
+            if (gpu.linear_pass == null) return false;
+            _ = pipelineFor(gpu, convert, true, true) catch return false;
+            break;
+        }
+    }
+    return true;
+}
+
 fn selectPipeline(gpu: *Graphics, convert: bool, sector: bool) Fault!c.VkPipeline {
-    const hdr = gpu.hdr_white != 0;
+    return pipelineFor(gpu, convert, sector, gpu.hdr_white != 0);
+}
+fn pipelineFor(gpu: *Graphics, convert: bool, sector: bool, hdr: bool) Fault!c.VkPipeline {
     var flags: c_uint = if (convert) c.SHADER_CLIENT_COLOR else 0;
     if (hdr) flags |= c.SHADER_LINEAR;
     var pipeline = if (hdr) (if (convert) &gpu.linear_color else &gpu.linear) else (if (convert) &gpu.converted else &gpu.pipeline);
@@ -161,19 +204,29 @@ const Frame = struct {
             params.radii = @splat(shape.radius);
             if (frame_clip.sector(shape)) {
                 params.npoly = -1;
-                params.sector_map = .{ 0, 1 };
+                // Upright composition, as in GLES. Clipping the draw to a
+                // head must not change the polar layer's source corners.
+                params.sector_map = .{ shape.sector_height, 1 };
+                params.border = shape.sector_border;
+                params.bcolor = shape.sector_color;
+                if (shape.sector_height > 0) {
+                    const uv = mapping.sectorCoords(item, inverted) orelse return error.Vulkan;
+                    params.sector_coords = @bitCast(uv);
+                    params.sector_rect = view.item.content.sector_rect;
+                }
                 const payload = frame_clip.sectorUniforms(shape);
                 for (payload, 0..) |pair, i| params.poly[i] = .{ pair[0], pair[1], 0, 0 };
             }
         }
         const view_handle = if (imported) |texture| Imported.from(texture.image).?.picture.view else slot.texture.view;
         store(gpu, uniforms, &params);
-        try bindSets(gpu, &slot.sets, view_handle, uniforms, @sizeOf(Shaped));
+        const sampler = if (polarLinear(item)) try vulkan.polarSampler(gpu) else gpu.sampler;
+        try bindSets(gpu, &slot.sets, view_handle, sampler, uniforms, @sizeOf(Shaped));
     }
 
     fn bindDraws(self: *Frame, gpu: *Graphics, items: []const c.struct_scene_draw) Fault!void {
         for (items, gpu.draws[0..items.len], 0..) |*item, *slot, i| {
-            if (c.draw_intersects(item, self.damage)) {
+            if (drawable(gpu, item, self.damage)) {
                 var local = item.*;
                 local.target.x -= self.box.x;
                 local.target.y -= self.box.y;
@@ -343,7 +396,7 @@ const Frame = struct {
         for (0..3) |i| params.adjust[i][i] = 1;
         store(gpu, self.encode_at, &params);
         var sets: [2]c.VkDescriptorSet = undefined;
-        try bindSets(gpu, &sets, gpu.fp16.view, self.encode_at, @sizeOf(Encode));
+        try bindSets(gpu, &sets, gpu.fp16.view, gpu.sampler, self.encode_at, @sizeOf(Encode));
         render.renderPass = gpu.hdr_pass;
         render.framebuffer = output.framebuffer;
         c.vkCmdBeginRenderPass(gpu.commands, render, c.VK_SUBPASS_CONTENTS_INLINE);
@@ -428,7 +481,7 @@ fn plan(gpu: *Graphics, server: *c.struct_server, items: []const c.struct_scene_
     for (items, 0..) |*item, i| {
         // One device allocation per texture plus the target and staging buffer.
         if (i + 2 >= gpu.limits.maxMemoryAllocationCount) return error.Vulkan;
-        if (!c.draw_intersects(item, frame.damage)) continue;
+        if (!drawable(gpu, item, frame.damage)) continue;
         const image = item.view.*.buffer.*.image;
         if (attachment(image) != null or (i < gpu.used and gpu.draws[i].source == image)) continue;
         bytes += @as(u64, side(c.pixman_image_get_width(image))) * side(c.pixman_image_get_height(image)) * 4;

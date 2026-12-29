@@ -49,10 +49,21 @@ struct window_open_rules {
   int8_t maximized, fullscreen; /* 1 open so, -1 never, 0 as the client asks */
 };
 
+#include "../scene_sector.h"
+struct desktop_sector {
+  struct rediwm_sector arc;
+  int32_t x, y, width, height;
+  float border_color[4];
+  bool background, hub;
+  uint32_t member, members, groups, page, workspace, head;
+  float arrow, fade, intensity;
+};
 struct desktop_window {
+  const struct desktop_sector *sector;
   uint64_t id;
   const char *title, *app_id;
   bool active, minimized;
+  int32_t switcher_offset;
 };
 
 struct hdr_limits {
@@ -142,6 +153,10 @@ struct desktop_window_menu_geometry { uint32_t head; int32_t x, y, width, height
 /* Where window `id` is now; false once it is gone. */
 bool desktop_window_area(void *server, uint64_t id, struct desktop_window_menu_geometry *);
 
+enum desktop_switcher_navigation {
+  SWITCHER_STAY, SWITCHER_DISMISS, SWITCHER_ACCEPT, SWITCHER_LEFT, SWITCHER_RIGHT, SWITCHER_UP, SWITCHER_DOWN,
+  SWITCHER_ACTION_MASK = 15, SWITCHER_ABOVE = 16, SWITCHER_ABOVE_REVERSE = 32
+};
 enum desktop_switcher_modifier { SWITCHER_ALT = 1, SWITCHER_CTRL = 2 };
 
 enum startup_step { STARTUP_SEAT_OPEN, STARTUP_SEAT_ACTIVE, STARTUP_FIRST_FRAME, STARTUP_WALLPAPER, STARTUP_SESSION_READY };
@@ -221,9 +236,15 @@ struct desktop_host {
   int (*shortcut)(void *context, uint32_t key);
   /* Genuine depressed Alt/Ctrl, not IME virtual echo or latched modifiers. */
   uint32_t (*switcher_modifiers)(void *context);
+  bool (*switcher_label)(void *, const struct desktop_window *, int width, uint32_t *pixels, int pixel_width, int pixel_height, float scale);
+  bool (*switcher_flow)(void *, int64_t *, float *, float *, float *, float *);
+  bool (*switcher_circle)(void *, int64_t *now, float *base, float *accent, bool *background);
+  int32_t (*switcher_sample)(void *, uint32_t selected, bool opening, bool *moving);
+  int (*switcher_navigation)(void *context, uint32_t key);
   /* Actual keymap Logo modifier, for compositor-owned window moves. */
   bool (*move_modifier)(void *context);
   /* Synchronous borrowed labels; no client image or preview capture. */
+  bool (*switcher_hub)(void *, const struct desktop_window *, size_t, int, uint32_t *, int, int, float);
   bool (*switcher_paint)(void *context, const struct desktop_window *rows, size_t count,
                          size_t total, size_t selected, int width, int height, uint32_t *pixels);
   bool (*shell_shortcut)(void *context, int action);
@@ -331,6 +352,7 @@ struct desktop_input_device {
 size_t desktop_input_devices(void *server, struct desktop_input_device *out, size_t capacity);
 void desktop_window_rules_refresh(void *server);
 void desktop_repaint(void *server);
+void desktop_switcher_icon_ready(void *server);
 void desktop_session_failed(void *server);
 void desktop_session_quit(void *server);
 bool desktop_emoji_valid(void *server, const struct emoji_target *target);

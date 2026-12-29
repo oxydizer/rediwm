@@ -25,3 +25,15 @@ pub const seat_band_fixture = struct {
         if (click and owner == s and bottom_control() == s) c.window_minimize(s);
     }
 };
+
+// Drive the real host curve without a wall clock in linked input replay.
+const motion = @import("ui").anim;
+var scroll: motion.Anim = .{};
+var instant: i64 = 0;
+export fn switcher_time(ms: i64, reduced: bool) void {
+    instant = ms;
+    motion.setReducedMotion(reduced);
+}
+export fn switcher_sample(_: ?*anyopaque, selected: u32, opening: bool, moving: [*c]bool) i32 {
+    return @import("switcher/slide.zig").sample(&scroll, instant, selected, opening, moving orelse unreachable);
+}

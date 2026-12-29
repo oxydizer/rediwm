@@ -1610,13 +1610,65 @@ test "flat shared sector clips upright packed scene pixels, hit and retained dam
     try expect(Policy.at(server, 57, 27) == 0xff123456);
     try expect(Policy.at(server, 57, 73) == 0xffee2200);
     try expect((try Policy.frame(server)).width == 0);
-    // A radial image is not a flat sector. Until all renderers can warp it,
-    // neither its bounding rectangle nor its former hit may survive.
+    // Freeze the two real clipped draws for the post-layout fallback below.
+    const Draw = c.struct_scene_draw;
+    try expect(server.draws.size == 2 * @sizeOf(Draw));
+    const applied: [*]const Draw = @ptrCast(@alignCast(server.draws.data));
+    var replay = applied[0..2].*;
+    try expect(replay[0].view == &back and replay[1].view == &front);
+
+    // Classic requires the POLY programs. Pixman has flat coverage only.
+    // Neither the polar bounding rectangle nor its former hit may survive.
     spec.sector_texture_height = 60;
     clip = c.rediwm_clip_resolve(.{ .scale = 1 }, -10, 20, &spec);
     try expect((try Policy.frame(server)).width > 0);
     try expect(Policy.at(server, 57, 73) == 0xff123456);
     try expect(c.scene_view_at(server, 20 * 256, 68 * 256, &sx, &sy) == &back);
+
+    // Exercise the retained preview path as well as the ordinary leaf.
+    // Keep the source identity valid, so it cannot hide a missing guard.
+    var source: Surface = .{};
+    source.visual.buffer = front.buffer;
+    c.pixman_transform_init_identity(&source.source_matrix);
+    front.preview_layer = true;
+    front.preview_source = &source;
+    defer {
+        front.preview_source = null;
+        front.preview_layer = false;
+    }
+    c.pixman_transform_init_identity(&front.preview_matrix);
+    spec.border = 2;
+    spec.border_color = .{ 0, 0.5, 0, 0.5 };
+    clip = c.rediwm_clip_resolve(.{ .scale = 1 }, -10, 20, &spec);
+    server.full_repaint = true;
+    _ = try Policy.frame(server);
+    try expect(server.draws.size == @sizeOf(Draw));
+    try expect(Policy.at(server, 57, 73) == 0xff123456);
+    try expect((try Policy.frame(server)).width == 0);
+
+    // A GPU failure can hand software_frame an already built draw list.
+    // First prove the same retained image draws red with a flat clip.
+    const saved = server.draws;
+    defer server.draws = saved;
+    server.draws = .{ .data = &replay, .size = @sizeOf(@TypeOf(replay)), .alloc = @sizeOf(@TypeOf(replay)) };
+    server.damage = .{ .x = 49, .y = 66, .width = 16, .height = 12 };
+    const pixels = c.pixman_image_get_data(server.output);
+    const pitch: usize = @intCast(@divTrunc(c.pixman_image_get_stride(server.output), 4));
+    pixels[73 * pitch + 48] = 0xff987654;
+    c.software_frame(server);
+    try expect(server.failed == 0 and Policy.at(server, 57, 73) == 0xffee2200);
+    for ([_][2]f32{ .{ 75, 0 }, .{ 0, 3 }, .{ 75, 3 } }) |params| {
+        replay[1].frame_clip.sector_height = params[0];
+        replay[1].frame_clip.sector_border = params[1];
+        replay[1].frame_clip.sector_color = spec.border_color;
+        pixels[73 * pitch + 57] = 0xffee2200;
+        c.software_frame(server);
+        try expect(server.failed == 0);
+        for (66..78) |y| {
+            for (49..65) |x| try expect(Policy.at(server, x, y) == 0xff123456);
+        }
+        try expect(Policy.at(server, 48, 73) == 0xff987654);
+    }
 }
 
 test "new windows open where Classic puts them: cascade, owner, rules and covers" {

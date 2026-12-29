@@ -75,10 +75,10 @@ class FixtureProcess(subprocess.Popen):
 
 
 def spawn(tmp, env, log, *, scale, outputs, renderer, binary=None, start_new_session=False, session_bus=None):
-    # Only the actual Pixman native build is supported in this first adapter.
-    # Do not impersonate a GLES2 or Vulkan run.
-    if renderer != "pixman":
-        raise ValueError("Clint IPC fixture currently requires REDIWM_TEST_RENDERER=pixman")
+    # The binary decides; a test for GLES also asserts the renderer that runs.
+    # Do not impersonate a Vulkan run.
+    if renderer not in ("pixman", "gles2"):
+        raise ValueError("Clint IPC fixture currently requires REDIWM_TEST_RENDERER=pixman or gles2")
     if binary is not None:
         binary = Path(binary)
         if binary.name != "rediwm-native-desktop":

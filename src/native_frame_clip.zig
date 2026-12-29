@@ -35,12 +35,28 @@ pub fn active(shape: Shape) bool {
     return shape.radius > 0 or sector(shape);
 }
 
-// This increment draws flat sectors only. A polar image requires a genuine
-// source warp on every renderer; never silently paint the bounding rectangle.
+// Common denominator for input, software fallback and non-GLES backends.
 pub fn supported(clip: [*c]const c.struct_rediwm_clip) bool {
-    if (clip == null or clip.*.sector.radii[1] == 0) return true;
+    if (clip == null) return true;
+    if (clip.*.sector.radii[1] == 0) return clip.*.sector_texture_height == 0;
     return c.rediwm_sector_validate(&clip.*.sector) and clip.*.poly_count == 0 and
         clip.*.sector_texture_height == 0 and clip.*.border == 0 and clip.*.glow_radius == 0;
+}
+
+// Only retained, noninteractive GPU preview layers may use polar sampling.
+// Existing flat sectors, client surfaces and capture paths keep their guards.
+pub fn drawable(server: *const c.struct_server, view: *const c.struct_scene_view) bool {
+    const clip = view.item.clip;
+    if (supported(clip)) return true;
+    if ((!@hasDecl(c, "gles_start") and !@hasDecl(c, "vulkan_start")) or server.graphics == null or !view.preview_layer or
+        view.surface != null or view.preview_source == null or clip == null) return false;
+    if (clip.*.sector.radii[1] <= 0 or !c.rediwm_sector_validate(&clip.*.sector) or clip.*.poly_count != 0 or clip.*.glow_radius != 0 or
+        !(clip.*.sector_texture_height > 0) or !std.math.isFinite(clip.*.sector_texture_height) or
+        clip.*.border < 0 or !std.math.isFinite(clip.*.border)) return false;
+    const rect = view.item.content.sector_rect;
+    for (rect) |v| if (!std.math.isFinite(v)) return false;
+    for (clip.*.border_color) |v| if (!std.math.isFinite(v)) return false;
+    return rect[2] >= 0 and rect[3] >= 0 and (rect[2] == 0 or rect[3] > 0);
 }
 
 fn projectedSector(clip: *const c.struct_rediwm_clip, box: Box, x: i32, y: i32, scale: f64, origin: [2]c_int) Shape {
@@ -53,8 +69,16 @@ fn projectedSector(clip: *const c.struct_rediwm_clip, box: Box, x: i32, y: i32, 
         .ex = .{ 1, 0 },
         .ey = .{ 0, 1 },
     };
-    const projection = c.rediwm_sector_device_project(&clip.sector, 0, &origin, &view);
-    return .{ .box = box, .sector = projection.sector };
+    const projection = c.rediwm_sector_device_project(&clip.sector, clip.sector_texture_height, &origin, &view);
+    // Match scene_output_draw.c: one device pixel minimum for a positive ring.
+    const border: f32 = @floatCast(clip.border * scale);
+    return .{
+        .box = box,
+        .sector = projection.sector,
+        .sector_height = projection.texture_height,
+        .sector_border = if (clip.border > 0) @max(1, @round(border)) else 0,
+        .sector_color = if (clip.border > 0) clip.border_color else @splat(0),
+    };
 }
 
 pub fn logical(clip: [*c]const c.struct_rediwm_clip) Shape {

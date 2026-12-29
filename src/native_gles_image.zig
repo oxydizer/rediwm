@@ -149,6 +149,11 @@ fn forget(_: ?*c.pixman_image_t, data: ?*anyopaque) callconv(.c) void {
     alloc.destroy(texture);
 }
 
+/// Gives `image` a texture of its own, deleted with it.
+pub fn attach(image: *c.pixman_image_t, texture: *Texture) void {
+    c.pixman_image_set_destroy_function(image, forget, texture);
+}
+
 pub fn attachment(image: ?*c.pixman_image_t) ?*Texture {
     return @ptrCast(@alignCast(c.pixman_image_get_destroy_data(image)));
 }

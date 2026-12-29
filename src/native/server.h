@@ -8,6 +8,23 @@
 #include "lock.h"
 #include "capture.h"
 #include "desktop.h"
+#include "../scene_card_projection.h"
+enum row_stage {
+    ROW_DRAWN, /* the frame has the last row; on every head */
+    ROW_SUBMITTED, /* the display was given the drawn frame */
+    ROW_SHOWN, /* the display shows the submitted frame */
+};
+struct native_card_row {
+    struct card_geometry cards[64];
+    uint64_t ids[64];
+    uint8_t order[64];
+    unsigned used, selected;
+    float backing[4], shade[4];
+    struct rediwm_snap area; /* what the row covers of its head */
+    unsigned head;
+    const struct desktop_window *label; /* the selected window, for this call only */
+    struct rediwm_snap label_area;
+};
 #include "workspace.h"
 #include <stdbool.h>
 #include <wayland-server-core.h>
@@ -130,6 +147,21 @@ struct server {
   uint32_t direct_keyboard_group; // confirmed locked layout across seat pauses
   struct surface *drag_icon;
   void (*sync_focus)(struct seat *);
+  bool (*polar_ready)(struct server *, pixman_image_t *);
+  bool (*switcher_fallback)(struct seat *);
+  // A complete row as one image, or NULL: then nothing was changed. The deck
+  // is the caller's. Unset for renderers that cannot draw one; without a row
+  // it frees what it holds.
+  pixman_image_t *(*card_row)(struct server *, void *deck, const struct native_card_row *);
+  // Optional atomic presenter: failure publishes nothing.
+  bool (*switcher_row)(struct server *, const struct native_card_row *);
+  // Set while a row shows. A window in it may have new content.
+  void (*switcher_refresh)(struct seat *);
+  // Where the frame with a row is: the pointer sees only a row on the display.
+  void (*switcher_frame)(struct seat *, enum row_stage, unsigned head);
+  // The renderer failed: the row must go before anything is shown.
+  void (*switcher_lost)(struct seat *);
+  bool (*switcher_tick)(struct seat *);
   bool (*switcher_valid)(struct seat *);
   // Seat-owned IME overlay ordering, absent from headless/nested backends.
   bool (*ime_order)(struct server *);
@@ -164,6 +196,7 @@ void repaint(struct server *server);
 bool desktop_switcher_draw(struct server *, struct rediwm_snap, const struct desktop_window *,
                            size_t count, size_t total, size_t selected);
 void desktop_switcher_hide(struct server *);
+void desktop_switcher_label_changed(struct server *);
 void desktop_layout_finish(struct server *server);
 void desktop_layout_sync(struct server *server);
 void software_frame(struct server *server);
@@ -251,6 +284,7 @@ struct native_frame_clip {
   struct rediwm_snap box;
   float radius;
   struct rediwm_pass_sector sector;
+  float sector_height, sector_border, sector_color[4];
 };
 
 // A scene leaf contributes one clipped draw per intersected physical

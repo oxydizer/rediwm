@@ -156,6 +156,7 @@ export fn layer_arrange(_: *Server, force: bool) void {
     log(.arrange, .{ server.work_area.x, server.work_area.width, force });
 }
 var switcher_pixel: u32 = 0;
+var hub_pixel: u32 = 0;
 var physical_pixels: ?*u32 = null;
 var physical_view: ?*c.struct_scene_view = null;
 export fn replace_image(view: *c.struct_scene_view, image: ?*c.pixman_image_t) void {
@@ -164,6 +165,7 @@ export fn replace_image(view: *c.struct_scene_view, image: ?*c.pixman_image_t) v
         physical_view = view;
         physical_pixels = null;
     };
+    if (c.pixman_image_get_width(image) == 450 and c.pixman_image_get_height(image) == 450) hub_pixel = c.pixman_image_get_data(image)[0];
     if (c.pixman_image_get_width(image) == 256 and c.pixman_image_get_height(image) == 284) switcher_pixel = c.pixman_image_get_data(image)[0];
 }
 export fn repaint(s: *Server) void {
@@ -829,6 +831,10 @@ test "native switcher scene follows secondary origin above fullscreen and retire
             return active;
         }
         fn paint(_: ?*anyopaque, rows: [*c]const c.struct_desktop_window, count: usize, total: usize, selected: usize, width: i32, height: i32, pixels: [*c]u32) callconv(.c) bool {
+            if (rows[0].sector != null and width == 360 and height == 360) {
+                @memset(pixels[0 .. 360 * 360], 0);
+                return true;
+            }
             if (count != 1 or total != 3 or selected != 2 or width != 256 or height != 284 or rows[0].id != 7 or !rows[0].active) return false;
             paint_count += 1;
             @memset(pixels[0 .. 256 * 284], 0xff336699);
@@ -837,6 +843,13 @@ test "native switcher scene follows secondary origin above fullscreen and retire
     };
     var host = App.host;
     host.switcher_paint = Fixture.paint;
+    host.switcher_hub = struct {
+        fn paint(_: ?*anyopaque, rows: [*c]const c.struct_desktop_window, count: usize, width: c_int, raw: [*c]u32, w: c_int, h: c_int, scale: f32) callconv(.c) bool {
+            if (count != 1 or rows[0].id != 7 or width != 360 or w != 450 or h != 450 or scale != 1.25) return false;
+            @memset(raw[0 .. 450 * 450], 0xffaa7733);
+            return true;
+        }
+    }.paint;
     paint_fails = false;
     bar_dirty = true;
     dirty = true;
@@ -859,7 +872,7 @@ test "native switcher scene follows secondary origin above fullscreen and retire
     Fixture.active = true;
     Fixture.paint_count = 0;
     switcher_pixel = 0;
-    const row: c.struct_desktop_window = .{ .id = 7, .active = true };
+    const row: c.struct_desktop_window = .{ .id = 7, .active = true, .switcher_offset = 488 };
     try expect(c.desktop_switcher_draw(&server, .{ .x = -428, .y = 58, .width = 256, .height = 284 }, &row, 1, 3, 2));
     c.desktop_order(&server);
     const node: *c.struct_rediwm_node = @fieldParentPtr("link", @as(*c.struct_wl_list, server.scene.*.tree.children.prev));
@@ -921,6 +934,37 @@ test "native switcher scene follows secondary origin above fullscreen and retire
     server.capture_suspended = false;
     c.desktop_order(&server);
     try expect(leaf.enabled and live.buffer.*.image == next_content);
+    const Gate = struct {
+        var refused: ?*c.pixman_image_t = null;
+        fn ready(_: [*c]Server, image: ?*c.pixman_image_t) callconv(.c) bool {
+            return image != refused;
+        }
+    };
+    server.heads[1].pixels = .{ .width = 750, .height = 500 };
+    const sector: c.struct_desktop_sector = .{ .head = 1, .fade = 0.75, .x = 120, .y = 36, .width = 120, .height = 100, .arc = .{ .center = .{ 60, 144 }, .radii = .{ 65, 144 }, .axis = .{ 0, -1 }, .half_angle = .{ 0.8, 0.6 } }, .border_color = .{ 0, 1, 0, 1 } };
+    var circular = row;
+    circular.sector = &sector;
+    const ring_box: c.struct_rediwm_snap = .{ .x = -480, .y = 20, .width = 360, .height = 360 };
+    try expect(!c.desktop_switcher_draw(&server, ring_box, &circular, 1, 3, 2));
+    server.graphics = @ptrCast(&word);
+    server.polar_ready = Gate.ready;
+    try expect(c.desktop_switcher_draw(&server, ring_box, &circular, 1, 3, 2));
+    c.desktop_order(&server);
+    try expect(leaf.enabled and live.shell_clip.*.sector_texture_height > 0 and live.shell_clip.*.border == 2 and leaf.x == -360);
+    try expect(child_leaf.x == leaf.x and child_leaf.y == leaf.y and child_live.buffer.*.dst_width == 120 and child_live.buffer.*.sector_rect[2] > 0);
+    const hub_node: *c.struct_rediwm_node = @fieldParentPtr("link", @as(*c.struct_wl_list, server.scene.*.tree.children.prev));
+    const hub_view: *c.struct_scene_view = @ptrCast(@alignCast(hub_node.data.?));
+    try expect(hub_node.enabled and hub_view.physical_raster and hub_view.buffer.*.opacity == 0.75 and hub_pixel == 0xffaa7733);
+    Gate.refused = child_content;
+    c.desktop_order(&server);
+    try expect(!leaf.enabled and !child_leaf.enabled and live.preview_source == null and child_live.preview_source == null and live.shell_clip == null);
+    try expect(!hub_node.enabled);
+    server.graphics = null;
+    server.polar_ready = null;
+    Fixture.paint_count = 0;
+    try expect(c.desktop_switcher_draw(&server, .{ .x = -428, .y = 58, .width = 256, .height = 284 }, &row, 1, 3, 2));
+    c.desktop_order(&server);
+    try expect(leaf.enabled and live.shell_clip == null and child_live.buffer.*.sector_rect[2] == 0);
     // Source destruction retires the binding even before another order pass.
     c.wl_list_remove(&root.link);
     c.rediwm_node_destroy(&root.tree.*.node);

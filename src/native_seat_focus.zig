@@ -119,7 +119,7 @@ pub fn focus(seat: *Seat, target: ?*Surface) void {
     desktopFocus(seat, target);
     if (seat.focus != @as([*c]Surface, target)) {
         seat.start_tap = 0;
-        _ = switcher.cancel(seat);
+        if (!switcher.handoff(seat, target)) _ = switcher.cancel(seat);
         const leave = nextSerial(seat);
         const enter = nextSerial(seat);
         var leaving = Devices.init(&seat.keyboards);

@@ -56,6 +56,7 @@ static const uint64_t NATIVE_MOD_INVALID = DRM_FORMAT_MOD_INVALID, NATIVE_MOD_LI
 #include <GLES2/gl2ext.h>
 #include "../scene_dma_image.h"
 #include "../scene_program_build.h"
+#include "gles_card_target.h"
 #include "../scene_quad.h"
 #include "../surface_transform.h"
 #elif defined(REDIWM_NATIVE_VULKAN)

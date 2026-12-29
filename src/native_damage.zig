@@ -82,7 +82,7 @@ fn ownedPixels(image: ?*Image) bool {
         // is populated only when software rendering explicitly needs it.
         if (c.pixman_image_get_destroy_data(pixels)) |data| {
             const texture: *const c.struct_texture = @ptrCast(@alignCast(data));
-            if (texture.buffer != null) return false;
+            if (texture.buffer != null or texture.rendered) return false;
         }
     }
     return c.pixman_image_get_stride(pixels) == c.pixman_image_get_width(pixels) * 4;
@@ -228,6 +228,8 @@ const State = struct {
         if (view.image_serial == self.image) return true;
         if (view.compared_serial != self.image) return false;
         if (view.changed_pixels.width == 0) return true;
+        // A texture patch fans around an arc rather than translating linearly.
+        if (draw.frame_clip.sector_height != 0) return false;
         // Only an aligned, untransformed crop permits exact translation.
         const box = self.content.src_box;
         const source = draw.source;

@@ -40,3 +40,14 @@ pub fn map(draw: *const c.struct_scene_draw, inverted: bool) ?Mapping {
 fn float(value: c_int) f64 {
     return @floatFromInt(value);
 }
+
+/// Polar UVs address the complete layer crop, even when an output shows
+/// only a slice of the destination quad. Keep the regular mapping for dst.
+/// This is deliberately separate from renderer admission.
+pub fn sectorCoords(draw: *const c.struct_scene_draw, inverted: bool) ?[8]f32 {
+    const view: *const c.struct_scene_view = draw.view orelse return null;
+    if (view.item.width <= 0 or view.item.height <= 0) return null;
+    var whole = draw.*;
+    whole.source = .{ .width = float(view.item.width), .height = float(view.item.height) };
+    return (map(&whole, inverted) orelse return null).uv;
+}
