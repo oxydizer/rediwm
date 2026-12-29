@@ -179,3 +179,65 @@ double distance(const float p[8], double x, double y) {
                     compared += 1
     assert worst <= 2, (worst, renderer)
     print(f"PASS: actual shared POLY GLES shader on {renderer}, {compared} pixels, maximum alpha error {worst}")
+
+    # Optional linked Clint adapter. Keep the standalone flat replay usable
+    # without Zig. Compare the real shared shader to the independent gradient
+    # oracle in scene_pass_test_sector.c, including a clipped destination.
+    import sys
+    if sys.argv[1:2] == ["--polar"]:
+        coords = bind(C.CDLL(sys.argv[2]), "sector_coords", C.c_bool, P, U, C.c_bool)
+        gradient = bytes(channel for y in range(128) for x in range(128)
+                         for channel in (2 * x, 2 * y, 0, 255))
+        tex_image(0x0DE1, 0, 0x1908, 128, 128, 0, 0x1908, 0x1401, C.c_char_p(gradient))
+        for name in (0x2800, 0x2801):
+            tex_param(0x0DE1, name, 0x2601)
+        f2(loc(program, b"origin"), 0, 0)
+        f2(loc(program, b"size"), W, H)
+        f4(loc(program, b"dst"), 0, 0, W, H)
+        # Pixel centers on the axis land exactly at integer radii.
+        v2(loc(program, b"poly[0]"), 4, (F * 8)(48.5, 48.5, 8, 44, 0, -1, .8, .6))
+        f4(loc(program, b"bcolor"), 0, 0, 1, 1)
+        f1(loc(program, b"border"), 2)
+
+        def render(transform, inverted, height, rect=(0, 0, 0, 0)):
+            uv = (F * 8)()
+            assert coords(uv, transform, inverted)
+            v4(loc(program, b"sector_coords[0]"), 2, uv)
+            f2(loc(program, b"sector_map"), height, 1)
+            f4(loc(program, b"sector_rect"), *rect)
+            clear(0x4000)
+            draw(0x0005, 0, 4)
+            read(0, 0, W, H, 0x1908, 0x1401, pixels)
+            assert err() == 0
+
+        def pixel(x, y):
+            start = 4 * (W * y + x)
+            return tuple(pixels[start:start + 4])
+
+        def check(x, y, expected):
+            actual = pixel(x, y)
+            assert max(abs(a - b) for a, b in zip(actual, expected)) <= 2, (x, y, actual, expected)
+
+        # Native applies surface_inverse before computing source corners.
+        for transform in (0, 3, 4):
+            for inverted in (False, True):
+                render(transform, inverted, 36)
+                for dx in (-5, 0, 5):
+                    for radius in (16, 26, 38):
+                        u = .5 + math.atan2(dx, radius) / (2 * math.atan2(.6, .8))
+                        v = (44 - math.hypot(dx, radius)) / 36
+                        su, sv = {0: (u, v), 3: (1 - v, u), 4: (1 - u, v)}[transform]
+                        sy = 24 + 80 * sv
+                        check(48 + dx, 48 - radius, (round(31 + 192 * su),
+                              round(2 * (128 - sy if inverted else sy) - 1), 0, 255))
+                check(48, 5, (0, 0, 255, 255))
+                check(48, 39, (0, 0, 255, 255))
+                check(48, 4, (0, 0, 128, 128))
+                check(48, 48, (0, 0, 0, 0))
+        render(0, False, 10)
+        check(48, 22, (0, 0, 0, 0))
+        render(0, False, 36, (.25, .25, .5, .5))
+        check(48, 22, (127, 127, 0, 255))
+        for row in (5, 9, 35, 39):
+            check(48, row, (0, 0, 0, 0))
+        print("PASS: Clint polar crop, transformed UVs, inner/outer border, short source and partial layer")
