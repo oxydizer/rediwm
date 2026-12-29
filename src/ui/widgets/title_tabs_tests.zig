@@ -376,3 +376,53 @@ test "segments change the layout hash only when present" {
     try std.testing.expect(tt.layoutHash(plain) != tt.layoutHash(split));
     try std.testing.expect(tt.layoutHash(split) != tt.layoutHash(moved));
 }
+
+fn greenNear(pixels: []const u32, raster_width: usize, raster_height: usize, x: f32, y: f32) bool {
+    const cx: i32 = @intFromFloat(@floor(x));
+    const cy: i32 = @intFromFloat(@floor(y));
+    for (0..3) |dy| for (0..3) |dx| {
+        const px = cx + @as(i32, @intCast(dx)) - 1;
+        const py = cy + @as(i32, @intCast(dy)) - 1;
+        if (px < 0 or py < 0 or @as(usize, @intCast(px)) >= raster_width or @as(usize, @intCast(py)) >= raster_height) continue;
+        const pixel = pixels[@as(usize, @intCast(py)) * raster_width + @as(usize, @intCast(px))];
+        const green = (pixel >> 8) & 0xff;
+        if (green > 100 and green > ((pixel >> 16) & 0xff) + 80 and green > (pixel & 0xff) + 80) return true;
+    };
+    return false;
+}
+
+test "attention rectangle survives native rim crop in the real title tab painter" {
+    const theme = @import("../theme.zig");
+    const Renderer = @import("../paint.zig").Renderer;
+    const saved = theme.global;
+    defer theme.global = saved;
+    theme.global.success = .{ 0, 1, 0, 1 };
+    theme.global.radius = 0;
+    const tabs: [2]tt.Tab = .{
+        .{ .id = 1, .title = "", .active = true, .attention = false },
+        .{ .id = 2, .title = "", .active = false, .attention = true, .attention_kind = .success },
+    };
+    for ([_]i32{ 42, 46, 60 }) |raster_height| for ([_]f32{ 1, 1.25, 1.5 }) |scale| {
+        theme.global.chrome_height = @floatFromInt(raster_height);
+        const w: usize = @intFromFloat(800 * scale);
+        const h: usize = @intFromFloat(@ceil(@as(f32, @floatFromInt(raster_height)) * scale));
+        const pixels = try std.testing.allocator.alloc(u32, w * h);
+        defer std.testing.allocator.free(pixels);
+        @memset(pixels, 0xff222222);
+        var painted_strip: tt.Strip = .{ .tabs = &tabs, .controls = false, .leading = true, .close_only = true };
+        const layout = tt.geometry(800, 1, painted_strip);
+        painted_strip.attention_clip = tt.attentionClip(800, raster_height, 7, scale);
+        const box = tt.attentionOutline(layout.tab(1), painted_strip.attention_clip.?).?;
+        try std.testing.expectEqualDeep(layout, tt.geometry(800, 1, painted_strip));
+        var renderer = Renderer.init(pixels, @intCast(w), @intCast(h), scale);
+        tt.paint(&renderer, 800, 1, painted_strip, .{});
+        // Sample each edge away from rounded corners, using only pixels
+        // which can be published after the rim's snapped device boundary.
+        const cx = (box.x + box.w / 2) * scale;
+        const cy = (box.y + box.h / 2) * scale;
+        try std.testing.expect(greenNear(pixels, w, h, cx, (box.y + 0.5) * scale));
+        try std.testing.expect(greenNear(pixels, w, h, cx, (box.y + box.h - 0.5) * scale));
+        try std.testing.expect(greenNear(pixels, w, h, (box.x + 0.5) * scale, cy));
+        try std.testing.expect(greenNear(pixels, w, h, (box.x + box.w - 0.5) * scale, cy));
+    };
+}

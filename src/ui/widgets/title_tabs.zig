@@ -10,6 +10,9 @@ const window_chrome = @import("../window_chrome.zig");
 const button = @import("button.zig");
 const Rect = button.Rect;
 const ring = @import("progress_ring.zig");
+const attention_geometry = @import("title_attention.zig");
+pub const attentionClip = attention_geometry.safeClip;
+pub const attentionOutline = attention_geometry.outline;
 
 pub const Attention = enum { none, neutral, success, failure };
 
@@ -108,6 +111,9 @@ pub const Strip = struct {
     controls: bool = true,
     /// Border mode leaves only the window Close button at the end.
     close_only: bool = false,
+    /// Paint-only boundary of a compositor titlebar that is cropped by a rim.
+    /// Classic and app-local strips keep the ordinary uncut painter.
+    attention_clip: ?attention_geometry.Box = null,
     first: usize = 0,
     hover: u64 = 0,
     /// A button before the first tab: the application's icon, opening its menu.
@@ -270,6 +276,7 @@ fn hashImpl(strip: Strip, include_titles: bool) u64 {
     h.update(std.mem.asBytes(&strip.leading));
     h.update(std.mem.asBytes(&strip.controls));
     h.update(std.mem.asBytes(&strip.close_only));
+    if (strip.attention_clip) |clip| h.update(std.mem.asBytes(&clip));
     // Only a drag that has begun changes what is painted.
     const dragging = strip.drag.dragging();
     h.update(std.mem.asBytes(&dragging));

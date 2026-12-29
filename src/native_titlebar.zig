@@ -156,6 +156,8 @@ pub const Titlebar = struct {
         }
         const title: []const u8 = if (s.title == null) "" else std.mem.span(s.title);
         const insets = frame.insets();
+        var painted_tabs = tabs;
+        painted_tabs.attention_clip = title_tabs.attentionClip(frame.width, frame.depth + frame.header, frame.depth, frame.scale);
         const state: State = .{
             .active = s.map_id != 0 and s.map_id == s.server.*.focused_window,
             .maximized = s.window.ack.state == c.XDG_TOPLEVEL_STATE_MAXIMIZED,
@@ -165,7 +167,7 @@ pub const Titlebar = struct {
             .chip_alpha = self.chip.alpha,
             .icon = icon(s, iconPixels(frame.scale)),
             .controls = !frame.border_controls,
-            .tabs = tabs,
+            .tabs = painted_tabs,
             .inset_left = insets.left,
             .inset_right = insets.right,
             .outline = frame.polygon,
