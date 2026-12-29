@@ -95,6 +95,39 @@ def saved(desk: Chrome):
     assert order(desk) == [c, b, d], order(desk)
 
 
+def middle_close(desk: Chrome):
+    """A first middle press asks just that window to close, without focus."""
+    a, b, c = windows(desk, 3)
+    assert desk.focused() == c
+    # Another held button must not turn a middle press into a close.
+    hold(desk, a)
+    desk.send("b", 0x112, 1)
+    desk.send("b", 0x112, 0)
+    desk.send("b", LEFT, 0)
+    desk.settle()
+    assert set(order(desk)) == {a, b, c}
+    desk.ipc.focus_window(c)
+    desk.settle()
+    # Close the inactive chip on press, with the release delivered over
+    # another chip. A cooperating client exits normally, not via SIGKILL.
+    desk.point(*middle(desk, a))
+    desk.send("b", 0x112, 1)
+    desk.ipc.wait_for("window_closed", window_id=a)
+    assert desk.clients[a].wait(timeout=5) == 0
+    desk.point(*middle(desk, b))
+    desk.send("b", 0x112, 0)
+    desk.settle()
+    assert order(desk) == [b, c] and desk.focused() == c
+    # The client's confirmation handler can refuse the close. Observe an
+    # actual modal dialog and keep both original clients alive.
+    (desk.tmp / "client").touch()
+    desk.click(*middle(desk, b), button=0x112)
+    from desktop_zoom import wait_for
+    wait_for(lambda: any(row.get("parent_id") == b and row.get("is_modal")
+                         for row in desk.ipc.get_windows()), "polite chip close confirmation")
+    assert desk.clients[b].poll() is None and desk.clients[c].poll() is None
+
+
 def side(desk: Chrome):
     """A taskbar on the left orders from top to bottom."""
     a, b, c = windows(desk, 3)
@@ -135,7 +168,7 @@ def strip(desk: Chrome):
 
 if __name__ == "__main__":
     os.environ.setdefault("REDIWM_TEST_BACKEND", "clint")
-    cases = [(saved,), (side, "classic", "border", 'taskbar_position = "left"\n'),
+    cases = [(saved,), (middle_close,), (side, "classic", "border", 'taskbar_position = "left"\n'),
              (strip, "scrolling")]
     for case in cases:
         if len(sys.argv) < 2 or case[0].__name__ in sys.argv[1:]:

@@ -189,7 +189,11 @@ fn shellButton(seat: *Seat, code: u32, pressed: bool) bool {
         seat.panel_grab = seat.buttons != 0;
         const host = focus.hostOf(seat).?;
         const id = host.panel_button.?(host.context, code, pressed);
-        if (id != 0) windows.toggle(seat, id);
+        if (id != 0) {
+            if (code == 0x112) {
+                if (pressed) windows.closeChip(seat, id);
+            } else windows.toggle(seat, id);
+        }
         c.desktop_changed(seat.server);
         focus.sync(seat);
         return true;

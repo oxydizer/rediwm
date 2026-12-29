@@ -327,6 +327,8 @@ struct desktop_host {
   bool (*tooltip_paint)(void *context, uint32_t *pixels);
   bool (*tooltip_visible)(void *context);
   bool (*panel_motion)(void *context, double x, double y, bool inside, bool *changed);
+  /* A chip selection: ordinary click toggles; middle press requests close.
+   * The seat owns the button pair and revalidates the live mapping. */
   uint64_t (*panel_button)(void *context, uint32_t code, bool pressed);
   bool (*panel_dragging)(void *context); /* a chip follows the pointer */
   bool (*panel_scroll)(void *context, double delta, int32_t discrete);

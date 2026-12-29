@@ -300,8 +300,10 @@ export fn window_modal(surface: [*c]Surface) [*c]Surface {
 export fn window_owner(surface: [*c]Surface) [*c]Surface {
     return if (surface.*.owner != null) surface.*.owner else surface;
 }
+var last_closed_index: i64 = -1;
 export fn window_close(surface: [*c]Surface) void {
-    log(.window_close, .{index(surface)});
+    last_closed_index = index(surface);
+    log(.window_close, .{last_closed_index});
 }
 var tile_action: c_int = 0;
 export fn window_tile_step(surface: [*c]Surface, action: c_int) bool {
@@ -3376,6 +3378,60 @@ test "top floating reach retires the lower cursor but not its keyboard focus" {
     try expect(!seat.band_buttons and seat.buttons == 0 and seat.hover == &surfaces[1] and seat.cursor.client != null);
     try std.testing.expectEqualDeep([2]usize{ 0, 0 }, RimProbe.wire);
     try std.testing.expectEqualDeep([2]usize{ 0, 0 }, RimProbe.remembered);
+}
+
+test "first taskbar middle press closes only the current chip and consumes release" {
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    seat.active = true;
+    seat.inside = true;
+    seat.keymap = 0;
+    defer seat.keymap = -1;
+    popup = null;
+    exclusive = null;
+    modal = null;
+    under = null;
+    panel = true;
+    defer panel = false;
+    menu = false;
+    defer panel_id = 0;
+    surfaces[1].owner = null;
+    seat.selected = &surfaces[1];
+    server.sync_focus.?(seat);
+    const focus_before = seat.focus;
+    const selected_before = seat.selected;
+    const before = calls.count(.window_close);
+    const raises = calls.count(.window_raise);
+    const minimizes = calls.count(.window_minimize);
+    panel_id = surfaces[0].map_id;
+    c.seat_button(seat, null, 0, 1, 0x112, 1);
+    try expect(calls.count(.window_close) == before + 1 and last_closed_index == 0);
+    try expect(seat.panel_grab and seat.buttons == 1);
+    try expect(seat.focus == focus_before and seat.selected == selected_before);
+    try expect(calls.count(.window_raise) == raises and calls.count(.window_minimize) == minimizes);
+    // The button's release belongs to the panel even if its chip disappears
+    // or a different chip is now under the pointer.
+    panel_id = surfaces[1].map_id;
+    c.seat_button(seat, null, 0, 2, 0x112, 0);
+    try expect(calls.count(.window_close) == before + 1 and seat.buttons == 0 and !seat.panel_grab);
+    // A chord cannot close a second chip; a stale or modal-blocked id
+    // cannot bypass the existing menu's close policy either.
+    panel_id = 0;
+    c.seat_button(seat, null, 0, 3, 0x111, 1);
+    panel_id = surfaces[0].map_id;
+    c.seat_button(seat, null, 0, 4, 0x112, 1);
+    c.seat_button(seat, null, 0, 5, 0x111, 0);
+    c.seat_button(seat, null, 0, 6, 0x112, 0);
+    try expect(calls.count(.window_close) == before + 1 and seat.buttons == 0);
+    panel_id = 999;
+    c.seat_button(seat, null, 0, 7, 0x112, 1);
+    c.seat_button(seat, null, 0, 8, 0x112, 0);
+    panel_id = surfaces[0].map_id;
+    modal = 1;
+    c.seat_button(seat, null, 0, 9, 0x112, 1);
+    c.seat_button(seat, null, 0, 10, 0x112, 0);
+    modal = null;
+    try expect(calls.count(.window_close) == before + 1 and seat.buttons == 0);
 }
 
 test "physical panel completion alone holds a scoped notification action grant" {

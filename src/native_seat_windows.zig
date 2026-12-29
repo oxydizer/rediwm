@@ -191,6 +191,15 @@ pub fn shortcutAppChoice(seat: *Seat, code: c_int) void {
     if (surface.server.*.automatic_layout and workspace.visible(surface)) _ = saveAppChoice(surface, choice);
 }
 
+/// A middle press on a painted taskbar chip owns the complete button pair.
+/// Only the seat can admit this press: no general held-button window action.
+/// Resolve the same current owner as the window menu, and ask it to close.
+pub fn closeChip(seat: *Seat, id: u64) void {
+    if (!seat.panel_grab or seat.buttons != 1 or seat.xdg_menu_target != 0 or !actionContextAllowed(seat)) return;
+    const surface = menuWindow(seat, id) orelse return;
+    c.window_close(surface);
+}
+
 export fn desktop_window_action(server: *c.struct_server, id: u64, action: c.enum_desktop_window_action) void {
     const seat: *Seat = server.seat orelse return;
     if (!allowed(seat)) return;
@@ -565,7 +574,11 @@ export fn desktop_launcher_band_action(server: *c.struct_server, id: u64, app_id
 }
 
 fn allowed(seat: *Seat) bool {
-    return seat.active and seat.server.*.locker == null and seat.buttons == 0 and seat.transfer == null and seat.grab.target == null and c.popup_grab(seat.server) == null and
+    return seat.buttons == 0 and actionContextAllowed(seat);
+}
+
+fn actionContextAllowed(seat: *Seat) bool {
+    return seat.active and seat.server.*.locker == null and seat.transfer == null and seat.grab.target == null and c.popup_grab(seat.server) == null and
         (seat.focus == null or seat.focus.*.root == null or seat.focus.*.root.*.layer == null);
 }
 

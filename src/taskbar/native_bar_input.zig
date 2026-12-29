@@ -198,6 +198,18 @@ pub fn button(self: *Bar, server: *anyopaque, code: u32, pressed: bool, app: *@i
         self.dirty = true;
         return 0;
     }
+    // Like Classic, request a polite close on the chip's middle press.
+    // The seat claims the matching release and validates this is its first
+    // button. Do not send a close from a stale hover or over a popup.
+    if (code == middle) {
+        if (!pressed or menu != .none or !self.visible or self.pressed != 0 or
+            self.notices.pointer != null or self.notices.pressed != null or
+            targetAt(self, self.pointer[0], self.pointer[1]) != self.hover) return 0;
+        for (self.chips.items) |chip| {
+            if (chip.id == self.hover and chip.box.width > 0 and chip.box.height > 0) return chip.id;
+        }
+        return 0;
+    }
     if (code != primary) return 0;
     if (menu != .none or self.notices.pointer != null or self.notices.pressed != null) {
         switch (menu) {
@@ -343,4 +355,35 @@ pub fn openPower(self: *Bar) void {
     self.power_menu.show();
     self.layoutMenu();
     self.dirty = true;
+}
+
+test "middle press returns only the actual visible taskbar chip" {
+    const t = @import("std").testing;
+    var bar: Bar = .{ .visible = true, .box = .{ .y = 100, .width = 500, .height = 36 } };
+    defer bar.chips.deinit(t.allocator);
+    try bar.chips.append(t.allocator, .{ .id = 7, .box = .{ .x = 50, .width = 100, .height = 36 }, .title = "", .app_id = "", .active = false, .minimized = false });
+    var app: @import("../desktop/app.zig").App = undefined;
+    var server: u64 = 0;
+    bar.pointer = .{ 80, 118 };
+    bar.hover = 7;
+    try t.expectEqual(@as(u64, 7), button(&bar, &server, 0x112, true, &app));
+    try t.expectEqual(@as(u64, 0), button(&bar, &server, 0x112, false, &app));
+    try t.expect(bar.chip_drag == null and bar.pressed == 0);
+    // The preview takes the press before the chip.
+    bar.chip_preview.shown = 7;
+    bar.chip_preview.over = true;
+    try t.expectEqual(@as(u64, 0), button(&bar, &server, 0x112, true, &app));
+    try t.expectEqual(@as(u64, 0), button(&bar, &server, 0x112, false, &app));
+    bar.chip_preview.cancel();
+    // A stale hovered id, a hidden bar and a control occupying that
+    // location are all refused, even if the chip still exists in the list.
+    bar.pointer = .{ 350, 118 };
+    try t.expectEqual(@as(u64, 0), button(&bar, &server, 0x112, true, &app));
+    bar.pointer = .{ 80, 118 };
+    bar.visible = false;
+    try t.expectEqual(@as(u64, 0), button(&bar, &server, 0x112, true, &app));
+    bar.visible = true;
+    bar.volume_box = .{ .x = 50, .width = 100, .height = 36 };
+    bar.hover = volume_id;
+    try t.expectEqual(@as(u64, 0), button(&bar, &server, 0x112, true, &app));
 }
