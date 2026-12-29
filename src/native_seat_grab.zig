@@ -186,6 +186,7 @@ pub fn update(seat: *Seat) void {
     const surface: *Surface = grab.target;
     const dx = c.wl_fixed_to_double(seat.x) - c.wl_fixed_to_double(seat.press_x);
     const dy = c.wl_fixed_to_double(seat.y) - c.wl_fixed_to_double(seat.press_y);
+    if (grab.rim_button != 0) return travelRim(seat, dx, dy);
     if (grab.interactive and (dx != 0 or dy != 0)) grab.moved = true;
     if (grab.peer != null) return updatePair(seat, dx);
     if (grab.divider) {
@@ -219,6 +220,20 @@ pub fn update(seat: *Seat) void {
     if (box.width == grab.requested.width and box.height == grab.requested.height) return;
     grab.requested = box;
     c.window_resize(surface, box, grab.edges, true);
+}
+
+/// A press on a segment of the rim is a click until it travels. Then it moves
+/// a window that is not a tile, which gets the focus only now.
+fn travelRim(seat: *Seat, dx: f64, dy: f64) void {
+    if (dx * dx + dy * dy < snap.click_slop_px * snap.click_slop_px) return;
+    const surface: *Surface = seat.grab.target;
+    band.mark(surface, null);
+    seat.grab = .{};
+    // The rim of a tile is a control, not a handle.
+    if (surface.tile != 0 or surface.automatic_box.width != 0 or !focus.mapped(surface)) return;
+    seat.server.*.desktop_selected = false;
+    seat.selected = surface;
+    startGrab(seat, surface, c.window_bounds(surface), 0, fixedLayout(surface), true, null, false);
 }
 
 /// A tile or column stays where it is until the drop, as in Classic: only the
@@ -298,7 +313,8 @@ pub fn end(seat: *Seat, cancel: bool) void {
     defer @import("native_state_note.zig").windows(server);
     const trace = @import("native_cursor_trace.zig");
     if (trace.active()) trace.record("grab_end", "edges={d} moved={d} cancel={d}", .{ grab.edges, @intFromBool(grab.moved), @intFromBool(cancel) });
-    band.release(grab.target, c.wl_fixed_to_double(seat.x), c.wl_fixed_to_double(seat.y), !cancel and !grab.moved and seat.active and seat.inside and seat.selected == grab.target and seat.buttons == 0 and c.popup_grab(server) == null);
+    band.release(grab.target, c.wl_fixed_to_double(seat.x), c.wl_fixed_to_double(seat.y), !cancel and grab.rim_button != 0 and seat.active and seat.inside and seat.buttons == 0 and c.popup_grab(server) == null);
+    if (grab.rim_button != 0) return;
     if (grab.arrange) {
         if (cancel) if (comptime @hasDecl(root, "Host")) {
             _ = tabs.windowDropped(seat, grab.target, false);
@@ -420,6 +436,14 @@ pub fn beginBand(seat: *Seat, target: band.Hit, code: u32) void {
     seat.press_x = seat.x;
     seat.press_y = seat.y;
     seat.desktop_grab = false;
+    if (target.title == null and target.resize_edges == 0) {
+        // As in Classic, a segment acts on its window without activating it.
+        seat.grab = .{ .target = s, .initial = c.window_bounds(s), .interactive = true, .rim_button = code };
+        band.mark(s, target.slot);
+        focus.hover(seat, null);
+        c.pointer_sync(seat);
+        return focus.sync(seat);
+    }
     seat.server.*.desktop_selected = false;
     seat.selected = s;
     if (target.title) |part| if (titlePress(seat, s, part, code)) return focus.sync(seat);
@@ -433,11 +457,6 @@ pub fn beginBand(seat: *Seat, target: band.Hit, code: u32) void {
         startGrab(seat, s, c.window_bounds(s), target.resize_edges, false, true, pair, false);
     } else {
         startGrab(seat, s, c.window_bounds(s), 0, fixedLayout(s), true, null, false);
-        if (target.title == null) {
-            // As in Classic, the rim of a tile takes clicks but moves nothing.
-            seat.grab.arrange = false;
-            band.mark(s, target.slot);
-        }
     }
     focus.sync(seat);
 }

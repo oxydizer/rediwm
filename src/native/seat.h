@@ -19,6 +19,7 @@ struct grab {
   bool restore_mode, restore_started, interactive, moved, pair_sent, pair_visual_refused;
   bool divider; /* between automatic tiles; the layout holds the split */
   bool arrange; /* a tile or column on its way to another place */
+  uint32_t rim_button; /* a Border segment is held, not yet a move: its button */
   struct move_seam_state seam;
 };
 

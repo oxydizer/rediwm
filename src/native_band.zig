@@ -264,6 +264,8 @@ const Highlight = struct {
     active: ?chrome.Slot = null,
     hovered: ?chrome.Slot = null,
     pressed: ?chrome.Slot = null,
+    /// The one under the pointer or a press has no command for the window now.
+    disabled: ?chrome.Slot = null,
     glow: ?border_glow.Probe = null,
 
     // Only repaint strips that actually show the changed segments.
@@ -272,7 +274,7 @@ const Highlight = struct {
         const edge: usize = if (side < 4) side else if (side < 6) 0 else 1;
         const slots = band_raster.stripSlots(band_raster.edges[edge]);
         var result: Highlight = .{};
-        inline for (.{ "active", "hovered", "pressed" }) |field| {
+        inline for (.{ "active", "hovered", "pressed", "disabled" }) |field| {
             if (@field(self, field)) |slot| for (slots) |shown| {
                 if (shown == slot) @field(result, field) = slot;
             };
@@ -402,8 +404,8 @@ fn paint(v: *View, box: ui.window_chrome.Rect, st: Style, frame: Box, scale: f32
         .hover = highlight.hovered,
         .pressed = highlight.pressed,
         .active = highlight.active,
-        .disabled = null,
-        .disabled_color = @splat(0),
+        .disabled = highlight.disabled,
+        .disabled_color = if (installed and highlight.disabled != null) band_ink.withAlpha(ui.theme.global.window_fg, 0.12) else @splat(0),
     };
     band_raster.paintNativeRim(data[0 .. stride * @as(usize, @intCast(height))], stride, @intCast(height), memo, box, .{
         .backing = st.backing,
@@ -754,6 +756,11 @@ fn resizeFlags(fx: f64, fy: f64, b: Box, st: Style, outside_only: bool) u32 {
         (if (edges.bottom) @as(u32, c.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM) else 0);
 }
 
+fn windowGap(server: *const c.struct_server) u32 {
+    const host = server.desktop_input orelse return 0;
+    return if (host.*.window_gap) |gap| gap(host.*.context) else 0;
+}
+
 pub fn floating(s: *const Surface) bool {
     const state = s.window.ack.state;
     return !s.maximized and !s.fullscreen and s.tile == 0 and s.automatic_box.width == 0 and s.window.ack.tiled_edges == 0 and
@@ -825,7 +832,15 @@ fn hitPast(server: *c.struct_server, x: f64, y: f64, moved: ?*Surface) ?Hit {
         if (!painted) {
             // Higher painted leaves have already blocked this scan. The
             // invisible reach belongs to this frame, not a global margin.
-            if (st.band == 0 or !floating(s) or appliedFrame(s) == null) continue;
+            if (st.band == 0 or appliedFrame(s) == null) continue;
+            // As in Classic a tile is resized from the gap beside it. The gap
+            // is all it has: its reach must not cover a neighbor's controls.
+            const tiled = s.automatic_box.width != 0 and s.tile == 0 and !s.maximized and !s.fullscreen;
+            if (!floating(s) and !tiled) continue;
+            if (tiled) {
+                const gap: f64 = @floatFromInt(windowGap(server));
+                if (fx < -gap or fy < -gap or fx >= @as(f64, @floatFromInt(b.width)) + gap or fy >= @as(f64, @floatFromInt(b.height)) + gap) continue;
+            }
             const flags = resizeFlags(fx, fy, b, st, true);
             if (flags != 0) return .{ .surface = s, .slot = .center, .resize_edges = flags, .outer_reach = true };
             continue;
@@ -928,8 +943,17 @@ fn hoveredTab(s: *const Surface, target: ?Hit) u64 {
     };
 }
 
-fn highlights(s: *const Surface, f: *const Frame) Highlight {
-    return .{ .active = activeSlot(s), .hovered = f.hovered, .pressed = f.pressed, .glow = f.glow };
+fn highlights(s: *Surface, f: *const Frame) Highlight {
+    const slot = f.pressed orelse f.hovered;
+    const disabled = if (slot) |shown| installed and !slotAvailable(s, shown) else false;
+    return .{ .active = activeSlot(s), .hovered = f.hovered, .pressed = f.pressed, .disabled = if (disabled) slot else null, .glow = f.glow };
+}
+
+/// Whether a click on a segment of this window's rim does anything now.
+pub fn slotAvailable(s: *Surface, slot: chrome.Slot) bool {
+    // Every window can be minimized, also a dialog, whose card has no controls.
+    if (slot == .bottom) return true;
+    return if (comptime installed) previewMask(s) & slotBit(slot) != 0 else true;
 }
 
 // Pixels only change: the existing layout, source rectangles, input and
@@ -1065,7 +1089,7 @@ fn runControl(s: *Surface, slot: chrome.Slot, expected: ?@import("native_auto_la
             c.window_minimize(s);
             return true;
         },
-        .maximize => return c.window_toggle_mode(s, false),
+        .maximize => return slotAvailable(s, slot) and c.window_toggle_mode(s, false),
         .tile => {
             const native = @import("native_window.zig");
             const tile = control_policy.tileFor(slot, @import("snap_model.zig").Tile).?;

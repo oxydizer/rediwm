@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from desktop_zoom import build_client
 from ipc_client import IPCClient, spawn_compositor, stop_process
 from layout_undo import Desk
-from scrolling import CONFIG, order
+from native_scene.scrolling import CONFIG, order
 
 CONFIG = CONFIG.replace('xwayland = false', 'xwayland = false\nwindow_controls = "border"\nother_app_chrome = "always"')
 

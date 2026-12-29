@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <time.h>
 
 static bool settings_case(void);
 struct libinput_event { int32_t type, first, second; };
@@ -338,7 +339,13 @@ uint32_t libinput_event_keyboard_get_seat_key_count(struct libinput_event_keyboa
 enum libinput_key_state libinput_event_keyboard_get_key_state(struct libinput_event_keyboard *event) {
   return EVENT(second);
 }
-uint32_t libinput_event_pointer_get_time(struct libinput_event_pointer *event) { assert(event); return 102; }
+// Turns of the wheel are told apart by when they come.
+uint32_t libinput_event_pointer_get_time(struct libinput_event_pointer *event) {
+  struct timespec now;
+  if (EVENT(type) != 'w') return 102;
+  clock_gettime(CLOCK_MONOTONIC, &now);
+  return (uint32_t)(now.tv_sec * 1000 + now.tv_nsec / 1000000);
+}
 double libinput_event_pointer_get_dx(struct libinput_event_pointer *event) { return EVENT(first); }
 double libinput_event_pointer_get_dy(struct libinput_event_pointer *event) { return EVENT(second); }
 uint32_t libinput_event_pointer_get_button(struct libinput_event_pointer *event) { return EVENT(first); }

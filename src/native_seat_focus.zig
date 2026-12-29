@@ -285,10 +285,19 @@ pub fn syncResizeCursor(seat: *Seat) void {
     const grab = @import("native_seat_grab.zig");
     const input = @import("native_seat_input.zig");
     var edges: u32 = 0;
+    // A segment that does something points; the others offer the hand. A press
+    // changes nothing until it travels.
+    if (seat.grab.rim_button != 0) return;
     if (seat.active and seat.inside and seat.server.*.locker == null and seat.band_buttons and seat.grab.target != null and seat.grab.interactive) {
         edges = seat.grab.edges;
     } else if (input.bandTarget(seat)) |target| {
-        if (mapped(target.surface) and c.window_modal(target.surface) == target.surface and grab.acceptsBandResize(target)) edges = target.resize_edges;
+        if (mapped(target.surface) and c.window_modal(target.surface) == target.surface) {
+            if (grab.acceptsBandResize(target)) edges = target.resize_edges;
+            if (comptime @hasDecl(@import("root"), "Host")) if (target.title == null and target.resize_edges == 0) {
+                const shape: u32 = if (grab.band.slotAvailable(target.surface, target.slot)) c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_POINTER else c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_GRAB;
+                return c.cursor_compositor_shape(&seat.cursor, shape);
+            };
+        }
     }
     const value: u32 = switch (edges) {
         c.XDG_TOPLEVEL_RESIZE_EDGE_TOP => c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_N_RESIZE,
