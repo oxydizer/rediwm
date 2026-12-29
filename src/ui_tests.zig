@@ -146,6 +146,7 @@ test {
     _ = @import("osd_paint.zig");
     _ = @import("osd.zig");
     _ = @import("power_profiles.zig");
+    _ = @import("session/power_mode.zig");
     _ = @import("brightness.zig");
     _ = @import("config").loader;
     _ = @import("config").animations;
