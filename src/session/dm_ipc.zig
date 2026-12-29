@@ -151,6 +151,8 @@ pub const Client = struct {
     fd: c_int,
     buf: [max_frame + 4]u8 = undefined,
     len: usize = 0,
+    /// The peer has closed. What it said before that still counts.
+    ended: bool = false,
 
     pub fn fromFd(fd: c_int) Client {
         return .{ .fd = fd };
@@ -162,6 +164,7 @@ pub const Client = struct {
             self.fd = -1;
         }
         self.len = 0;
+        self.ended = false;
     }
 
     /// Sends a request. The encoded bytes, which may hold a secret, are
@@ -182,20 +185,26 @@ pub const Client = struct {
     }
 
     /// Reads whatever is available without blocking. Returns
-    /// error.Disconnected at end of stream.
+    /// error.Disconnected at end of stream, if nothing is left to look at.
+    /// Otherwise that is `ended`, for after the last complete frame.
     pub fn fill(self: *Client) !void {
         while (self.len < self.buf.len) {
             const got = c.recv(self.fd, self.buf[self.len..].ptr, self.buf.len - self.len, c.MSG_DONTWAIT);
-            if (got == 0) return error.Disconnected;
+            if (got == 0) return self.end();
             if (got < 0) {
                 const err = std.c._errno().*;
                 if (err == c.EINTR) continue;
                 if (err == c.EAGAIN or err == c.EWOULDBLOCK) return;
-                if (err == c.ECONNRESET) return error.Disconnected;
+                if (err == c.ECONNRESET) return self.end();
                 return error.ReadFailed;
             }
             self.len += @intCast(got);
         }
+    }
+
+    fn end(self: *Client) error{Disconnected}!void {
+        self.ended = true;
+        if (self.len == 0) return error.Disconnected;
     }
 
     /// The next complete frame's payload, valid until `consume`.
@@ -324,6 +333,16 @@ test "dm client reassembles split frames" {
         client.consume(payload);
     }
     try std.testing.expect(try client.frame() == null);
+    // The last words and the end of the stream arrive together.
+    _ = c.write(fds[1], whole.ptr, whole.len);
+    _ = c.write(fds[1], whole.ptr, 5);
     _ = c.close(fds[1]);
+    try client.fill();
+    const last = (try client.frame()).?;
+    try std.testing.expectEqualStrings("{\"type\":\"ok\"}", last);
+    client.consume(last);
+    // Half a frame stays half a frame.
+    try std.testing.expect(client.ended and try client.frame() == null);
+    client.len = 0;
     try std.testing.expectError(error.Disconnected, client.fill());
 }

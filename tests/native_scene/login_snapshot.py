@@ -13,6 +13,7 @@ import tempfile
 import time
 
 from greeter import DEFAULTS, DOWN, Greeter, Machine, build_driver, login_accounts, png
+from ipc_client import IPCClient
 from settings_app import Clint, KEYBOARD, wait
 
 LOOKS = {
@@ -64,7 +65,11 @@ class Desktop(Machine):
             self.reports.close()
 
     def files(self):
-        return {path.name: path.read_bytes() for path in self.directory.iterdir()}
+        while True:
+            try:
+                return {path.name: path.read_bytes() for path in self.directory.iterdir()}
+            except FileNotFoundError:  # It took its place just now.
+                pass
 
     def ends(self):
         self.process.terminate()
@@ -147,6 +152,8 @@ def check_published(desktop_binary, greeter_binary, driver, root):
     assert clint.ask({"end_preview": {}}) is None
     wait(lambda: clint.state()["key_repeat_rate"] == 44, "the end of the preview")
 
+    check_previews(desktop, two)
+
     # A display that goes proves nothing new: its entry stays.
     desktop.kept[0].sendall(b"1")
     wait(lambda: len(clint.state()["outputs"]) == 1, "one display")
@@ -163,6 +170,56 @@ def check_published(desktop_binary, greeter_binary, driver, root):
     looks = {name: color for name, (_, color, _) in colors.items()}
     assert len(plain) == 1 and len({*plain, *looks.values()}) == 3, "the looks are not told apart"
     assert colors["one"][2] == 2, "the displays did not change with the account"
+
+
+def check_previews(desktop, look):
+    """Displays count when their settings are saved and they have shown them."""
+    clint = Clint(desktop.socket, desktop.config)
+    files = lambda: {path.name: (path.stat().st_mtime_ns, path.read_bytes()) for path in desktop.directory.iterdir()}
+    base, before = desktop.config.read_text(), files()
+    now = lambda: tuple((clint.output(name)["width"], clint.output(name)["height"], clint.output(name)["scale"]) for name in ("NATIVE-1", "NATIVE-2"))
+    # Another scale, and another mode with it.
+    for outputs in (((1280, 800, 1.25), look["outputs"][1]), ((1024, 768, 1.25), (640, 480, 1.5))):
+        text = base
+        for (w, h, scale), (width, height, wanted) in zip(look["outputs"], outputs):
+            old = f"width = {w}\nheight = {h}\nrefresh_mhz = 60000\nscale = {scale}\n"
+            assert text.count(old) == 1
+            text = text.replace(old, f"width = {width}\nheight = {height}\nrefresh_mhz = 60000\nscale = {wanted}\n")
+        # Its client leaves without a word.
+        with IPCClient(desktop.socket) as other:
+            assert clint.ask({"preview": text}, other) is None
+            wait(lambda: now() == outputs, "the preview")
+            time.sleep(.5)
+            assert files() == before, "a preview was published"
+        wait(lambda: now() == look["outputs"], "the saved settings")
+        time.sleep(.5)
+        assert files() == before, "written again"
+
+    # Saved, but not on the displays yet.
+    desktop.displays.showing.clear()
+    changed = dict(look, outputs=((1280, 800, 1.25), look["outputs"][1]))
+    configure(desktop.config, changed)
+    wait(lambda: now() == changed["outputs"], "the new scale")
+    time.sleep(.5)
+    assert files() == before, "published before it was shown"
+    desktop.displays.showing.set()
+    published(desktop, changed)
+    configure(desktop.config, look)
+    published(desktop, look)
+
+
+def check_killed(binary, driver, root):
+    """A session that dies during a preview leaves what was saved."""
+    one = LOOKS["one"]
+    desktop = Desktop(binary, driver, root / "killed", one)
+    published(desktop, one)
+    clint = Clint(desktop.socket, desktop.config)
+    assert clint.ask({"preview": desktop.config.read_text().replace("scale = 1.25", "scale = 2")}) is None
+    wait(lambda: clint.output("NATIVE-1")["scale"] == 2, "the preview")
+    time.sleep(.5)
+    desktop.process.kill()
+    desktop.process.wait()
+    assert desktop.files()["hdr"] == expected(one)[0]
 
 
 def check_refused(binary, driver, root):
@@ -206,6 +263,7 @@ def main():
         driver = build_driver(tmp)
         try:
             check_published(args.desktop.resolve(strict=True), args.greeter.resolve(strict=True), driver, tmp)
+            check_killed(args.desktop.resolve(strict=True), driver, tmp)
             check_refused(args.desktop.resolve(strict=True), driver, tmp)
         finally:
             Machine.stop_all()

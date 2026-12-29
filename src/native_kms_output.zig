@@ -226,6 +226,9 @@ pub const Controller = struct {
     feedback: c.struct_wl_list = .{},
     sequence: u64 = 0,
     lock_epoch: u64 = 0,
+    /// The layout of the picture on its way, and of the one last shown.
+    layout: u64 = 0,
+    shown_layout: ?u64 = null,
     covered_epoch: u64 = 0,
     capture_ticket: u64 = 0,
     barrier_serial: u64 = 0,
@@ -818,6 +821,8 @@ pub const Controller = struct {
             server.frame_pending & (@as(u32, 1) << @intCast(self.index)) != 0 or
             (epoch != 0 and epoch != self.covered_epoch) or
             c.pacing_ticket(server, self.index) != 0 or
+            // A new layout is receipted by a picture, even by the same one.
+            self.shown_layout != server.capture_layout_revision or
             c.capture_requested(server, self.index);
     }
 
@@ -953,6 +958,7 @@ pub const Controller = struct {
             self.hardware_front = self.gpu_pending and self.hardware_cursor;
             self.front = 1 - self.front;
             self.enabled = true;
+            self.shown_layout = server.capture_layout_revision;
             self.sample_front = self.sample_submitted;
             self.sample_submitted = null;
             outcome = .modeset;
@@ -972,6 +978,7 @@ pub const Controller = struct {
             if (capture_started != 0) self.timing.stages.capture_submit_ns = nowNs() -| capture_started;
         }
         self.lock_epoch = c.lock_ticket(server);
+        self.layout = server.capture_layout_revision;
         self.barrier_serial = c.pacing_ticket(server, self.index);
         self.frame_receipt = @import("native_frame_receipt.zig").Ticket.submit(server, self.index);
         self.pending = true;
@@ -1033,6 +1040,7 @@ pub const Controller = struct {
         const hold_primary = has_gpu and (position_only or self.live.background_held_pending);
         self.front = if (has_gpu) @import("native_overlay_reuse.zig").presentedFront(self.front, hold_primary) else 1 - self.front;
         self.pending = false;
+        self.shown_layout = self.layout;
         self.sample_front = self.sample_submitted;
         self.sample_submitted = null;
         if (self.timing.availability_enabled) self.timing.last_release_ns = nowNs();
@@ -1113,6 +1121,7 @@ pub const Controller = struct {
         c.complete_frames(server, self.index, true);
         self.frame_receipt.presented(server);
         self.frame_receipt = .{};
+        self.kms.shown();
         c.desktop_animation_presented(server, self.index);
         if (self.timing.availability_enabled) self.timing.last_callback_done_ns = nowNs();
         if (self.timed_variable != self.vrr.on) {

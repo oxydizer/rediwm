@@ -2,6 +2,11 @@
 //! what rediwm-dm said. The look, the focus order and the meaning of every key
 //! or click are the classic screen's (`login_screen_*.zig`), the conversation is
 //! `greeter.zig`. All displays show the same screen, with one focus.
+//!
+//! What is typed is never shown, only counted. Pictures live on in memory that
+//! nobody wipes when a display goes away, another session comes in front or a
+//! mode is refused, so there is no eye, and a question whose answer may be seen
+//! is answered in dots, too.
 const std = @import("std");
 const c = @import("c");
 const gfx = @import("c_gfx");
@@ -28,8 +33,6 @@ pub const Options = struct {
     locale: []const u8,
     clock_24h: bool,
     loop: *wl.EventLoop,
-    /// Whether the renderer can forget a password that was shown.
-    reveal: bool,
     owner: *anyopaque,
     /// The picture is not current any more.
     changed: *const fn (owner: *anyopaque) void,
@@ -46,7 +49,7 @@ const scratch_bytes = 64;
 const retry_ms = 1500;
 /// rediwm-dm let go, but a display never showed the last picture.
 const leave_ms = 500;
-/// The eye in the field.
+/// The classic screen's eye in the field, which is skipped here.
 const focus_reveal: u8 = 1;
 
 options: Options,
@@ -55,7 +58,6 @@ scratch: [scratch_bytes]u8 = undefined,
 compose: ui.compose.Compose = .{},
 input: ui.widgets.secret_input.Input = .{ .storage = &.{} },
 focus: u8 = 0,
-reveal: bool = false,
 caps: bool = false,
 status: []const u8 = "",
 retry_at: i64 = 0,
@@ -72,9 +74,6 @@ avatar: ?png.Image = null,
 /// rediwm-dm starts the session. Only the wallpaper is left.
 leaving: enum { no, painting, shown } = .no,
 released: bool = false,
-/// A shown password was hidden: the displays draw twice, because each has a
-/// second picture with it. That holds for the last picture, too.
-scrubbing: bool = false,
 
 pub fn create(options: Options) !*Login {
     const self = try a.create(Login);
@@ -112,12 +111,6 @@ fn clear(self: *Login) void {
     std.crypto.secureZero(u8, &self.scratch);
     self.input.len = 0;
     self.input.cursor = 0;
-    self.hide();
-}
-
-fn hide(self: *Login) void {
-    if (self.reveal) self.scrubbing = true;
-    self.reveal = false;
 }
 
 /// The keyboard went away. Whoever comes back starts with an empty field, and
@@ -144,7 +137,7 @@ fn giveUp(self: *Login) void {
 }
 
 fn changed(self: *Login) void {
-    (if (self.scrubbing) self.options.quiet else self.options.changed)(self.options.owner);
+    self.options.changed(self.options.owner);
 }
 
 fn busy(self: *const Login) bool {
@@ -230,9 +223,8 @@ fn scheduleRepeat(self: *Login) void {
 pub fn click(self: *Login, x: f32, y: f32, width: f32, height: f32) void {
     if (self.leaving != .no) return;
     const geo = Geometry.init(width, height);
-    const eye = text_field.arrange(geo.field(), layout.fieldOptions(text_field.Options), ui.theme.shellPalette()).trailing.?;
     const greeter = self.options.greeter;
-    if (geo.fieldHit(x, y, if (self.options.reveal) eye.x else std.math.inf(f32))) |target| {
+    if (geo.fieldHit(x, y, std.math.inf(f32))) |target| {
         self.focus = target;
         if (target != 0) self.activate(target);
     }
@@ -297,7 +289,7 @@ fn apply(self: *Login, action: policy.Action, typed: []const u8) void {
             const greeter = self.options.greeter;
             const all = policy.focusOrder(.{ .users = greeter.users.len, .sessions = greeter.sessions.len }, false, &order);
             self.focus = policy.moveFocus(all, self.focus, backward);
-            if (self.focus == focus_reveal and !self.options.reveal) self.focus = policy.moveFocus(all, self.focus, backward);
+            if (self.focus == focus_reveal) self.focus = policy.moveFocus(all, self.focus, backward);
         },
         .choose => |choice| self.choose(choice.target, choice.delta),
         .left => self.input.left(),
@@ -319,9 +311,6 @@ fn apply(self: *Login, action: policy.Action, typed: []const u8) void {
 fn activate(self: *Login, target: u8) void {
     switch (target) {
         0, 2 => self.submit(),
-        focus_reveal => if (self.reveal) self.hide() else {
-            self.reveal = self.options.reveal;
-        },
         // Nothing is started from here yet, not even the power commands.
         3, 4 => self.status = i18n.tr("Power service unavailable"),
         policy.focus_account, policy.focus_session => self.choose(target, 1),
@@ -370,7 +359,6 @@ fn event(owner: ?*anyopaque, what: greeter_mod.Event) void {
         .prompt => |prompt| {
             self.clear();
             self.status = prompt.text;
-            self.reveal = prompt.visible and self.options.reveal;
             self.focus = 0;
         },
         .rejected => {
@@ -404,10 +392,6 @@ fn event(owner: ?*anyopaque, what: greeter_mod.Event) void {
 
 /// Every display shows the picture that `quiet` asked for.
 pub fn shown(self: *Login) void {
-    if (self.scrubbing) {
-        self.scrubbing = false;
-        return if (self.leaving == .painting) self.options.quiet(self.options.owner) else self.changed();
-    }
     if (self.leaving != .painting) return;
     self.leaving = .shown;
     self.options.greeter.reportQuiet();
@@ -484,10 +468,6 @@ fn borrowed(source: ?png.Image) ?ui.paint.Image {
 }
 
 pub fn paint(self: *Login, pixels: []u32, width: i32, height: i32, scale: f32) void {
-    // Or it might not differ from the next picture, which would not be drawn.
-    defer if (self.scrubbing) {
-        pixels[0] ^= 1;
-    };
     var background = screen_paint.lockBackground();
     var renderer = ui.paint.Renderer.init(pixels, width, height, scale);
     const w = @as(f32, @floatFromInt(width)) / scale;
@@ -515,8 +495,8 @@ pub fn paint(self: *Login, pixels: []u32, width: i32, height: i32, scale: f32) v
         .focus = self.focus,
         .busy = self.busy(),
         .prompting = self.prompting(),
-        .reveal = self.reveal,
-        .can_reveal = self.options.reveal,
+        .reveal = false,
+        .can_reveal = false,
         .status = if (self.caps and std.mem.eql(u8, self.status, self.idleStatus())) i18n.tr("Caps Lock is on") else self.status,
         .layout_label = "",
         .choices = .{

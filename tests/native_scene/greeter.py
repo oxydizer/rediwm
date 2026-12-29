@@ -145,9 +145,13 @@ class Greeter(Machine):
         self.plug(KEYBOARD)
         time.sleep(.3)
 
-    def key(self, code):
+    def key(self, code, *held):
+        for other in held:
+            self.send("k", other, 1)
         for pressed in (1, 0):
             self.send("k", code, pressed)
+        for other in held:
+            self.send("k", other, 0)
 
     def click(self, x, y, display=0, touch=False):
         """A point of one display's login panel, in the units of its design."""
@@ -260,14 +264,7 @@ def check_login(binary, driver, root, pictures):
     assert field(greeter.settled()) == field(empty)
     greeter.type("xyz")
     assert field(greeter.settled()) == field(masked), "the dots depend on the letters"
-    key(TAB)
-    key(ENTER)
-    key(SHIFT)
-    shown = greeter.settled()
-    assert field(shown) != field(masked), "not revealed"
-    if pictures:
-        png(pictures / "greeter-revealed.png", shown)
-    # Escape: nothing typed is left, and it is hidden again.
+    # Escape: nothing typed is left.
     key(ESCAPE)
     assert field(greeter.settled()) == field(empty)
     key(ENTER)
@@ -328,7 +325,7 @@ def check_login(binary, driver, root, pictures):
     assert field(greeter.settled()) == field(empty)
 
     # The other session, a code that may be seen, and in.
-    for _ in range(3):
+    for _ in range(2):
         key(TAB)
     key(RIGHT)
     greeter.type("right")
@@ -410,18 +407,6 @@ def check_given_up(binary, driver, root):
                 greeter.plug(KEYBOARD)
             assert field(greeter.settled()) == empty, (give_up.__name__, result)
 
-    # A shown password leaves the screen, and the picture before it as well.
-    greeter.type("xyz")
-    key(TAB)
-    dots = typed(greeter.settled())
-    key(ENTER)
-    assert typed(greeter.settled()) != dots
-    key(ENTER)
-    greeter.settled()
-    assert [typed(picture) == dots for picture in greeter.buffers()] == [True, True], "still in the other buffer"
-    assert len({str(typed(picture)) for picture in greeter.buffers(1)}) == 1, "still in the second display's"
-    key(ESCAPE)
-
     # In `canceling` only one answer makes sense. Anything else: no guessing.
     greeter.type("right")
     key(ENTER)
@@ -436,35 +421,91 @@ def check_given_up(binary, driver, root):
     greeter.ended()
 
 
-def check_revealed(binary, driver, root):
-    """Accepted at once while the password can be read on the displays."""
-    for held in (False, True):
-        greeter = Greeter(binary, driver, Path(f"{root}-{held}"))
-        service, key = greeter.service, greeter.key
-        greeter.type("xyz")
+def check_no_eye(binary, driver, root, pictures):
+    """What is typed is never shown: old pictures cannot be wiped everywhere."""
+    greeter = Greeter(binary, driver, root)
+    greeter.plug(MOUSE, TOUCHSCREEN)
+    service, key = greeter.service, greeter.key
+    greeter.send("p", 5, 5)
+    greeter.type("xyz")
+    # One Tab from the field is the Log In button, and one back the field.
+    key(TAB)
+    dots = greeter.settled()
+    if pictures:
+        png(pictures / "greeter-dots.png", dots)
+    key(TAB, SHIFT)
+    caret = greeter.settled()
+    assert typed(caret) != typed(dots)
+    # Where the eye would be is the field, by pointer and by touch.
+    for touch in (False, True):
         key(TAB)
-        key(ENTER)
-        shown = [typed(greeter.settled(display)) for display in (0, 1)]
-        key(TAB)
-        greeter.settled()
-        if held:
-            greeter.displays.showing.clear()
-        key(ENTER)
-        assert service.read()["type"] == "login"
-        service.write(type="ok")
-        assert service.read()["type"] == "start"
-        service.write(type="ok")
-        if held:
-            time.sleep(.3)
-            greeter.displays.showing.set()
-        assert service.read() == {"type": "quiet"}
-        for display in (0, 1):
-            pictures = [typed(picture) for picture in greeter.buffers(display)]
-            assert len(pictures) == 2 and shown[display] not in pictures, "the password is still there"
-            for picture in pictures:
-                assert len({row[i:i + 4] for row in picture for i in range(0, len(row), 4)}) == 1, "not the empty screen"
-        service.sock.close()
-        greeter.ended()
+        assert typed(greeter.settled()) == typed(dots), "revealed"
+        greeter.click(370, 458, touch=touch)
+        greeter.send("p", 5, 5)
+        assert field(greeter.settled()) == field(caret), "not just the field"
+    # Nothing else than the dots is drawn there, with other letters too.
+    for _ in "xyz":
+        key(BACKSPACE)
+    greeter.type("abc")
+    assert field(greeter.settled()) == field(caret), "the letters can be told apart"
+    key(TAB)
+    key(ENTER)
+    assert service.read()["type"] == "login"
+    service.write(type="question", kind="secret", text="Password:")
+    assert service.read() == {"type": "answer", "response": "abc"}
+    # Not even when the service would let it be seen.
+    service.write(type="question", kind="visible", text="Code:")
+    greeter.settled()
+    greeter.type("xyz")
+    code = greeter.settled()
+    for _ in "xyz":
+        key(BACKSPACE)
+    greeter.type("abc")
+    assert field(greeter.settled()) == field(code), "the answer can be read"
+    key(ENTER)
+    assert service.read() == {"type": "answer", "response": "abc"}
+    service.sock.close()
+    greeter.ended()
+
+
+def check_last_words(binary, driver, root):
+    """rediwm-dm accepts the session and closes in the same moment."""
+    greeter = Greeter(binary, driver, root)
+    service = greeter.service
+    greeter.type("right")
+    greeter.key(ENTER)
+    assert service.read()["type"] == "login"
+    service.write(type="ok")
+    assert service.read()["type"] == "start"
+    service.write(type="ok")
+    service.sock.close()
+    greeter.ended()
+    # Only an accepted session is remembered.
+    assert (root / "state/rediwm/greeter.state").read_text().startswith("user="), "the last answer was lost"
+
+    # Cut off in the middle, it is no answer.
+    greeter = Greeter(binary, driver, Path(f"{root}-cut"))
+    service = greeter.service
+    greeter.type("right")
+    greeter.key(ENTER)
+    assert service.read()["type"] == "login"
+    service.write(type="ok")
+    assert service.read()["type"] == "start"
+    service.sock.sendall(struct.pack("=I", 13) + b'{"type"')
+    service.sock.close()
+    greeter.ended()
+    assert not (Path(f"{root}-cut") / "state/rediwm/greeter.state").exists()
+
+
+def check_unlocked_memory(binary, driver, root):
+    """It does not start where a password could be swapped out."""
+    for size in ("512", "all"):  # the first answer alone, then what is typed
+        greeter = Machine(Path(f"{root}-{size}"))
+        service, client = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+        greeter.run([binary, "--seat-card", "/dev/dri/fixture-only"], driver, client, REDIWM_GREETER_FD=str(client.fileno()), REDIWM_TEST_NO_MLOCK=size)
+        assert greeter.process.wait(timeout=6) == 1, greeter.log.read_text()
+        assert "SecretStorageUnavailable" in greeter.log.read_text(), greeter.log.read_text()
+        assert not greeter.displays.count("enabled") and service.recv(1) == b"", "it asked for a password first"
 
 
 def publish(greeter_root, theme=None, outputs=None):
@@ -521,14 +562,17 @@ def check_accounts(binary, driver, root, pictures):
     # Where things are drawn is where they are hit, at both densities.
     empty = typed(looks[0])
     greeter.type("xyz")
+    screens = lambda: [typed(greeter.settled(display)) for display in (0, 1)]
+    carets = screens()
     key(TAB)
-    dots = [typed(greeter.settled(display)) for display in (0, 1)]
-    assert dots[0] != empty
-    click(370, 458, display=1)
-    shown = [typed(greeter.settled(display)) for display in (0, 1)]
-    assert all(one != other for one, other in zip(shown, dots)), "the eye was missed"
-    click(370, 458, touch=True)
-    assert [typed(greeter.settled(display)) for display in (0, 1)] == dots
+    dots = screens()
+    assert dots[0] != empty and all(one != other for one, other in zip(dots, carets))
+    click(200, 458, display=1)
+    greeter.send("p", 5, 5)
+    assert screens() == carets, "the field was missed"
+    key(TAB)
+    click(200, 458, touch=True)
+    assert screens() == carets, "the field was missed"
     # The arrow keeps the focus although the displays change with the account.
     count = greeter.displays.count("enabled")
     click(195 + 110, 270)
@@ -586,10 +630,12 @@ def check_accounts(binary, driver, root, pictures):
     key(DOWN)
     greeter.sizes = (WIDTH, HEIGHT, 1.5), DEFAULTS[1]
     greeter.type("xyz")
+    caret = typed(greeter.settled())
     key(TAB)
-    dots = typed(greeter.settled())
-    click(370, 458)
-    assert typed(greeter.settled()) != dots, "the eye was missed"
+    assert typed(greeter.settled()) != caret
+    click(200, 458)
+    greeter.send("p", 5, 5)
+    assert typed(greeter.settled()) == caret, "the field was missed"
     assert greeter.displays.count("enabled") == count
     service.sock.close()
     greeter.ended()
@@ -678,15 +724,15 @@ def check_input(binary, driver, root, pictures):
         png(pictures / "greeter-second.png", second)
     greeter.type("xyz")
     assert field(greeter.settled(1)) != field(second), "the second display does not follow"
-    key(TAB)  # Without the caret.
-    dots = typed(greeter.settled())
-
-    # The eye, by pointer on the second display and by touch on the first.
-    click(370, 458, display=1)
-    shown = typed(greeter.settled())
-    assert shown != dots, "the eye does nothing"
-    click(370, 458, touch=True)
-    assert typed(greeter.settled()) == dots, "a tap does nothing"
+    caret = typed(greeter.settled())
+    # The field, by pointer on the second display and by touch on the first.
+    for display, touch in ((1, False), (0, True)):
+        key(TAB)
+        dots = typed(greeter.settled())
+        assert dots != caret
+        click(200, 458, display=display, touch=touch)
+        greeter.send("p", 5, 5)
+        assert typed(greeter.settled()) == caret, "a click or a tap does nothing"
     # What was typed belongs to an account.
     if len(accounts) > 1:
         click(195 + 110, 270)
@@ -783,7 +829,9 @@ def main():
         try:
             check_login(binary, driver, tmp / "login", args.pictures)
             check_given_up(binary, driver, tmp / "given-up")
-            check_revealed(binary, driver, tmp / "revealed")
+            check_no_eye(binary, driver, tmp / "no-eye", args.pictures)
+            check_last_words(binary, driver, tmp / "last-words")
+            check_unlocked_memory(binary, driver, tmp / "unlocked")
             check_accounts(binary, driver, tmp / "accounts", args.pictures)
             check_never_shown(binary, driver, tmp / "never-shown")
             check_input(binary, driver, tmp / "input", args.pictures)

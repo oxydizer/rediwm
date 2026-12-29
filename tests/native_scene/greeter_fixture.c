@@ -2,12 +2,14 @@
 // private directory in place of the system's, and displays that say who they are.
 #define _GNU_SOURCE
 #include <dlfcn.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <xf86drmMode.h>
 
 #define PUBLISHED "/var/lib/rediwm-appearance"
@@ -45,4 +47,14 @@ drmModePropertyBlobRes *drmModeGetPropertyBlob(int fd, uint32_t id) {
   snprintf((char *)edid + 59, 14, "Fixture %u\n", id);
   for (int i = 0; i < 127; i++) edid[127] -= edid[i];
   return blob;
+}
+
+// Memory that cannot be locked: "all", or requests of one size.
+int mlock(const void *address, size_t size) {
+  const char *refused = getenv("REDIWM_TEST_NO_MLOCK");
+  if (refused && (!strcmp(refused, "all") ? size > 512 : size == (size_t)atoi(refused))) {
+    errno = ENOMEM;
+    return -1;
+  }
+  return ((int (*)(const void *, size_t))dlsym(RTLD_NEXT, "mlock"))(address, size);
 }

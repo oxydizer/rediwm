@@ -185,11 +185,6 @@ fn attach(ctx: @import("context.zig").Context, module: *std.Build.Module, render
 pub fn addGreeter(ctx: @import("context.zig").Context, module: *std.Build.Module, renderer: Renderer, use_llvm: bool) void {
     const b = ctx.b;
     _ = attach(ctx, module, renderer, true, false);
-    const options = b.addOptions();
-    // A texture of a shown password cannot be wiped yet, so only the software
-    // renderer may show one.
-    options.addOption(bool, "reveal", renderer == .pixman);
-    module.addOptions("greeter_options", options);
     module.linkSystemLibrary("libpng16", .{});
     inline for (.{ "wayland-server", "wayland-client", "pixman-1", "cairo", "freetype2", "harfbuzz", "fontconfig", "xkbcommon", "m" }) |lib| module.linkSystemLibrary(lib, .{});
     const greeter = b.addExecutable(.{ .name = "rediwm-native-greeter", .root_module = module, .use_llvm = use_llvm, .use_lld = use_llvm });

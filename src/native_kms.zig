@@ -110,6 +110,7 @@ pub const Kms = struct {
     fd: c_int,
     outputs: [c.MAX_HEADS]Controller = undefined,
     count: usize = 0,
+    layout_shown: bool = false,
     // Connected displays, off or on, as of the last probe.
     known: [c.MAX_HEADS]c.struct_desktop_output_info = undefined,
     inventory: c.struct_kms_inventory = .{},
@@ -474,18 +475,28 @@ pub const Kms = struct {
         for (self.active()) |*output| {
             if (!output.pending) output.dirty = true;
         }
-        if (!self.submit()) return false;
         self.shown();
-        return true;
+        return self.submit();
     }
 
-    fn shown(self: *Kms) void {
-        if (self.host.monitors_shown) |tell| tell(self.host.context);
+    /// A display has shown a picture. Once they all have, in the layout of now.
+    pub fn shown(self: *Kms) void {
+        if (self.layout_shown or self.count == 0) return;
+        for (self.active()) |*output| if (output.shown_layout != self.server.capture_layout_revision) return;
+        self.layout_shown = true;
+        if (self.host.monitors_shown) |tell| tell(self.host.context, true);
+    }
+
+    fn unshown(self: *Kms) void {
+        if (!self.layout_shown) return;
+        self.layout_shown = false;
+        if (self.host.monitors_shown) |tell| tell(self.host.context, false);
     }
 
     fn disableOutput(self: *Kms) void {
         if (self.fd < 0) return;
         const server = self.server;
+        self.unshown();
         server.capture_suspended = true;
         server.test_fixture_card = null;
         server.test_sample_presented = null;
@@ -687,6 +698,7 @@ pub const Kms = struct {
         var modes: [c.MAX_HEADS]c.struct_output_mode = undefined;
         for (paths, modes[0..paths.len]) |*path, *mode| mode.* = path.mode;
         if (!c.output_layout(server, &modes, @intCast(paths.len))) return false;
+        self.unshown();
         for (self.active(), paths) |*output, *path| output.path.mode = path.mode;
         if (!c.desktop_configure(server, self.host)) {
             self.fail();
@@ -695,7 +707,6 @@ pub const Kms = struct {
         c.output_resized(server);
         c.direct_input_relocated(self.input);
         @import("native_repaint_origin.zig").emit(server, .kms_enable_output);
-        self.shown();
         return true;
     }
 

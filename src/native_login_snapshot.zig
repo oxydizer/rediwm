@@ -23,6 +23,8 @@ pub const State = struct {
     /// What was queued last, so that nothing is written twice.
     theme: ?u64 = null,
     outputs: ?u64 = null,
+    /// Every display has shown a picture as it is set now.
+    shown: bool = false,
 
     const Monitor = struct { name: [48]u8, identity: ?u64 };
 
@@ -59,10 +61,16 @@ pub fn follow(self: *Host) void {
     outputsChanged(self);
 }
 
+/// Whether what is in effect is what the file says, or said before it named a
+/// mode that was refused. Nobody saved a preview, nor a display setting that is
+/// being tried. The end of either, or a save, comes to `follow` again.
+fn saved(self: *const Host) bool {
+    return self.config_reload.preview.shown == null and self.output_trial == null;
+}
+
 fn themeChanged(self: *Host) !void {
     const state = &self.login_snapshot;
-    // Nobody saved a preview; its end, or a save, comes here again.
-    if (self.config_reload.preview.shown != null or self.config_reload.look_stale) return;
+    if (!saved(self) or self.config_reload.look_stale) return;
     const bytes = try appearance.themeBytes(a, ui.theme.global);
     defer a.free(bytes);
     const now = std.hash.Wyhash.hash(0, bytes);
@@ -100,13 +108,15 @@ pub fn monitorFound(context: ?*anyopaque, name: [*c]const u8, edid: [*c]const u8
     known.identity = if (edid == null) null else display_identity.identity(edid[0..edid_size]);
 }
 
-/// Every display shows a picture in its mode.
-pub fn monitorsShown(context: ?*anyopaque) callconv(.c) void {
-    outputsChanged(Host.from(context));
+pub fn monitorsShown(context: ?*anyopaque, shown: bool) callconv(.c) void {
+    const self = Host.from(context);
+    self.login_snapshot.shown = shown;
+    if (shown) outputsChanged(self);
 }
 
 fn outputsChanged(self: *Host) void {
-    if (self.login_snapshot.writer == null) return;
+    // Whichever comes last, the save or the picture, comes here.
+    if (self.login_snapshot.writer == null or !self.login_snapshot.shown or !saved(self)) return;
     queueOutputs(self) catch |err| log.warn("could not keep the displays for the login screen: {t}", .{err});
 }
 

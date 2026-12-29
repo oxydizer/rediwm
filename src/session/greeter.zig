@@ -66,6 +66,8 @@ pub const Greeter = struct {
     /// The first answer, typed before the daemon asks for it.
     pending: [512]u8 = @splat(0),
     pending_len: ?usize = null,
+    /// `pending` cannot reach a swap device.
+    pending_locked: bool = false,
     /// Given up while an answer was due (`abandon`).
     abandoned: bool = false,
     message: [256]u8 = @splat(0),
@@ -76,7 +78,10 @@ pub const Greeter = struct {
         const gpa = std.heap.c_allocator;
         const self = try gpa.create(Greeter);
         self.* = .{ .arena = .init(gpa), .io = io, .loop = loop };
-        _ = c.mlock(&self.pending, self.pending.len);
+        self.pending_locked = c.mlock(&self.pending, self.pending.len) == 0;
+        // Clint's login screen does not start then. This one is the only way
+        // into the machine, so it says so and goes on, as it always has.
+        if (!self.pending_locked) log.warn("the password can be swapped out: mlock failed", .{});
         const a = self.arena.allocator();
         // An explicit administrator choice for keyboard-only seats. Unknown
         // values keep the conservative desktop keyboard + pointer policy.
@@ -259,7 +264,8 @@ pub const Greeter = struct {
             return self.lost();
         };
         while (self.client) |*client| {
-            const payload = (client.frame() catch return self.lost()) orelse return;
+            // Nothing more can come, not even the rest of a cut one.
+            const payload = (client.frame() catch return self.lost()) orelse return if (client.ended) self.lost();
             var parsed = dm_ipc.parse(std.heap.c_allocator, payload) catch |err| {
                 log.warn("dm sent an unreadable response: {}", .{err});
                 return self.lost();
@@ -452,6 +458,51 @@ fn writeRemembered(io: std.Io, path: []const u8, bytes: []const u8) !void {
     defer file.deinit(io);
     try file.file.writeStreamingAll(io, bytes);
     try file.replace(io);
+}
+
+test "greeter takes the last answer of a daemon that closes at once" {
+    const Seen = struct {
+        events: [4]std.meta.Tag(Event) = undefined,
+        count: usize = 0,
+
+        fn note(owner: ?*anyopaque, event: Event) void {
+            const self: *@This() = @ptrCast(@alignCast(owner.?));
+            self.events[self.count] = event;
+            self.count += 1;
+        }
+    };
+    const t = std.testing;
+    const display = try wl.Server.create();
+    defer display.destroy();
+    var out: [64]u8 = undefined;
+    const ok = try dm_ipc.encodeResponse(&out, .ok);
+    const Case = struct { phase: Phase, bytes: []const []const u8, events: []const std.meta.Tag(Event), last: Phase };
+    for ([_]Case{
+        .{ .phase = .starting, .bytes = &.{ok}, .events = &.{ .started, .released }, .last = .done },
+        // Whatever follows cannot take the session back.
+        .{ .phase = .starting, .bytes = &.{ ok, ok[0..6] }, .events = &.{ .started, .released }, .last = .done },
+        .{ .phase = .starting, .bytes = &.{ok[0..6]}, .events = &.{.disconnected}, .last = .idle },
+        .{ .phase = .starting, .bytes = &.{"\x04\x00\x00\x00nope"}, .events = &.{.disconnected}, .last = .idle },
+        .{ .phase = .starting, .bytes = &.{"\xff\xff\xff\xff"}, .events = &.{.disconnected}, .last = .idle },
+        .{ .phase = .starting, .bytes = &.{}, .events = &.{.disconnected}, .last = .idle },
+    }) |case| {
+        var seen: Seen = .{};
+        var greeter: Greeter = .{ .arena = .init(std.heap.c_allocator), .io = t.io, .loop = display.getEventLoop(), .owner = &seen, .notify = Seen.note };
+        defer greeter.arena.deinit();
+        var fds: [2]c_int = undefined;
+        try t.expectEqual(@as(c_int, 0), c.socketpair(c.AF_UNIX, c.SOCK_STREAM | c.SOCK_CLOEXEC, 0, &fds));
+        try greeter.adopt(fds[0]);
+        greeter.phase = case.phase;
+        @memcpy(greeter.pending[0..6], "secret");
+        greeter.pending_len = 6;
+        for (case.bytes) |bytes| _ = c.write(fds[1], bytes.ptr, bytes.len);
+        _ = c.close(fds[1]);
+        greeter.pump();
+        try t.expectEqualSlices(std.meta.Tag(Event), case.events, seen.events[0..seen.count]);
+        try t.expectEqual(case.last, greeter.phase);
+        try t.expect(greeter.client == null and greeter.pending_len == null);
+        try t.expect(std.mem.allEqual(u8, &greeter.pending, 0));
+    }
 }
 
 test "greeter drains the accepted login on teardown" {

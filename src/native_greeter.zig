@@ -90,6 +90,8 @@ const Screen = struct {
         self.xkb_context = gfx.xkb_context_new(gfx.XKB_CONTEXT_NO_FLAGS) orelse return error.NoKeyboardMap;
         const greeter = try greeter_mod.Greeter.create(self.io, loop, self.env);
         self.greeter = greeter;
+        // Before anyone can type.
+        if (!greeter.pending_locked) return error.SecretStorageUnavailable;
         if (greeter.client == null) return error.NoLoginService;
         self.displays_timer = try loop.addTimer(*Screen, applyDisplays, self);
         self.login = try Login.create(.{
@@ -98,7 +100,6 @@ const Screen = struct {
             .locale = ui.compose.localeFromEnviron(self.env),
             .clock_24h = if (self.preferences) |*prefs| prefs.region.clock_24h else (config.loader.RegionConfig{}).clock_24h,
             .loop = loop,
-            .reveal = @import("greeter_options").reveal,
             .owner = self,
             .changed = changed,
             .outputs_changed = outputsChanged,
