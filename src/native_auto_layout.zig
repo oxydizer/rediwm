@@ -578,13 +578,7 @@ fn arrivalAt(surface: *Surface, x: f64, y: f64) !?Arrival {
         const place = target.dropAt(@intFromFloat(x), @intFromFloat(y), if (index == from.head) from.key else null) orelse return null;
         const preferences = strips.Preferences.of(server, head, workArea(server, head) orelse return null);
         const arrival = (try targets.arrive(alloc, target, moving, place, targets.arrivalWidth(source, from.key, preferences.options.width))) orelse return null;
-        // The window has the focus, so the drop scrolls it into view.
-        const shift: i32 = @as(i32, @intFromFloat(@round(arrival.strip.view))) - @as(i32, @intFromFloat(@round(arrival.strip.revealView(from.key, preferences.center))));
-        var rect = arrival.rect;
-        if (target.direction == .horizontal) rect.x += shift else rect.y += shift;
-        const box = head.box;
-        const shown = rect.intersection(.{ .x = box.x, .y = box.y, .width = box.width, .height = box.height }) orelse rect;
-        return .{ .from = from, .head = index, .layout = .{ .strip = arrival.strip }, .box = .{ .x = shown.x, .y = shown.y, .width = shown.width, .height = shown.height } };
+        return .{ .from = from, .head = index, .layout = .{ .strip = arrival.strip }, .box = landingBox(&arrival, from.key, preferences.center, head) };
     }
     if (!entry.valid) return null;
     const own = from.entry.tree.rectangle(from.key) orelse return null;
@@ -607,6 +601,62 @@ fn arrivalAt(surface: *Surface, x: f64, y: f64) !?Arrival {
     }
     const rect = arrival.rect;
     return .{ .from = from, .head = index, .layout = .{ .split = arrival.tree }, .box = .{ .x = rect.x, .y = rect.y, .width = rect.width, .height = rect.height } };
+}
+
+/// What shows of an arrival on its display. The window has the focus, so the
+/// drop scrolls it into view.
+fn landingBox(arrival: *const targets.Arrival, key: layout.Key, center: scroll.Center, head: *const c.struct_output_head) c.struct_rediwm_snap {
+    const rect = targets.landing(arrival, key, center);
+    const box = head.box;
+    const shown = rect.intersection(.{ .x = box.x, .y = box.y, .width = box.width, .height = box.height }) orelse rect;
+    return .{ .x = shown.x, .y = shown.y, .width = shown.width, .height = shown.height };
+}
+
+/// Whether an edge snap of this floating window enters a strip, as Classic's
+/// `snapsIntoStrip`.
+pub fn snapsIntoStrip(surface: *Surface) bool {
+    const server: *Server = surface.server;
+    if (!server.automatic_layout or server.locker != null or !mapped(surface) or !workspace.visible(surface) or kindOf(server, workspace.active(server)) != .scrolling) return false;
+    if (surface.minimized or covered(surface) or neverTiles(surface) or surface.tile != 0 or !floating(surface)) return false;
+    return surface.app_id == null or !std.mem.eql(u8, std.mem.span(surface.app_id), @import("session/settings_ids.zig").welcome);
+}
+
+const Snap = struct { entry: *Entry, arrival: targets.Arrival, box: c.struct_rediwm_snap };
+
+fn stripSnapAt(surface: *Surface, index: usize, tile: @import("snap_model.zig").Tile) !?Snap {
+    const server: *Server = surface.server;
+    if (!snapsIntoStrip(surface) or index >= server.head_count) return null;
+    const head = &server.heads[index];
+    const current = state(server) orelse return null;
+    const entry = &current.trees[workspace.active(server) - 1][index];
+    if (!entry.strip.valid or entry.identity != head.mode.identity) return null;
+    const preferences = strips.Preferences.of(server, head, workArea(server, head) orelse return null);
+    const arrival = (try targets.arriveSnap(alloc, &entry.strip.strip, strips.bounded(member(surface)), tile, preferences.options.width)) orelse return null;
+    return .{ .entry = entry, .arrival = arrival, .box = landingBox(&arrival, keyOf(surface), preferences.center, head) };
+}
+
+/// Where a snap to `tile` on a display would show the window. Null: the strip
+/// cannot take it.
+pub fn stripSnapBox(surface: *Surface, index: usize, tile: @import("snap_model.zig").Tile) ?c.struct_rediwm_snap {
+    var found = (stripSnapAt(surface, index, tile) catch return null) orelse return null;
+    found.arrival.strip.deinit(alloc);
+    return found.box;
+}
+
+/// Gives the window its column there. `floating_box` is where it floats again.
+pub fn stripSnap(surface: *Surface, index: usize, tile: @import("snap_model.zig").Tile, floating_box: c.struct_rediwm_snap) bool {
+    const server: *Server = surface.server;
+    const found = (stripSnapAt(surface, index, tile) catch return false) orelse return false;
+    found.entry.strip.strip.deinit(alloc);
+    found.entry.strip.strip = found.arrival.strip;
+    found.entry.strip.valid = false;
+    surface.restore = floating_box;
+    surface.automatic_output = server.heads[index].mode.identity;
+    surface.automatic_override = true;
+    surface.automatic_floating = false;
+    note(server);
+    @import("native_repaint_origin.zig").emit(server, .auto_layout_window_layout_action);
+    return true;
 }
 
 /// Whether the window has a tile or column now that a drag can move.

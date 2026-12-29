@@ -14,11 +14,11 @@ struct size_limits {
 /* An edge preview and its eventual drop refer to a live connector identity,
  * never the current largest window intersection or a reusable head slot. */
 /* A place in an automatic layout. */
-enum { EDGE_SNAP_LAYOUT = 0xff };
+enum { EDGE_SNAP_LAYOUT = 0xff, EDGE_SNAP_STRIP = 0x100 /* + shared tile index */ };
 
 struct edge_snap {
   uint64_t output_id;
-  uint32_t kind; /* 0 none, 1 maximize, 2 + shared tile index, or EDGE_SNAP_LAYOUT */
+  uint32_t kind; /* 0 none, 1 maximize, 2 + shared tile index, or EDGE_SNAP_ */
   struct rediwm_snap box;
 };
 

@@ -8,6 +8,7 @@ const seam = @import("move_seam.zig");
 const seam_wire = @import("native_move_seam.zig");
 const wl = @import("native_resource.zig");
 const rules = @import("native_window_rules.zig");
+const layouts = @import("native_auto_layout.zig");
 const isWindow = @import("native_surface_role.zig").isWindow;
 const R = wl.Resource;
 const Client = wl.Client;
@@ -789,7 +790,7 @@ fn edgeEligible(s: *Surface) bool {
         snap_enabled(host.*.context)
     else
         false;
-    if (server.*.locker != null or server.*.automatic_layout or !enabled or s.top == null or s.xwayland or s.owner != null or s.root != s or
+    if (server.*.locker != null or (server.*.automatic_layout and !layouts.snapsIntoStrip(s)) or !enabled or s.top == null or s.xwayland or s.owner != null or s.root != s or
         s.base == null or s.map_id == 0 or s.phase == c.INITIAL or s.minimized or s.maximized or s.fullscreen or s.tile != 0 or
         s.automatic_box.width != 0 or s.drag_restore.pending or s.restore.width != 0 or s.blocked or !c.window_visible(s)) return false;
     // Applied resize edges describe the completed anchor, not a live grab.
@@ -808,7 +809,7 @@ fn edgeTarget(s: *Surface, x: f64, y: f64, held: ?seam.Holding, result: *c.struc
     result.* = .{};
     if (!edgeEligible(s)) return false;
     const server = s.server;
-    for (server.*.heads[0..server.*.head_count]) |*head| {
+    for (server.*.heads[0..server.*.head_count], 0..) |*head, index| {
         if (!c.rediwm_snap_contains(head.box, x, y)) continue;
         const output_id = snapOutputIdentity(server, head);
         if (output_id == 0) return false;
@@ -818,6 +819,13 @@ fn edgeTarget(s: *Surface, x: f64, y: f64, held: ?seam.Holding, result: *c.struc
             if (lease.output.id != output_id) return false;
             break :blk lease.target;
         } else snap.targetAt(x, y, head.box, area, open) orelse return false;
+        if (server.*.automatic_layout) {
+            // Beside or into a column of the strip, not a part of the screen.
+            const tile = if (target == .tile) target.tile else return false;
+            const landing = layouts.stripSnapBox(s, index, tile) orelse return false;
+            result.* = .{ .output_id = output_id, .kind = @intCast(c.EDGE_SNAP_STRIP + @as(c_int, @backingInt(tile))), .box = landing };
+            return true;
+        }
         const outer = snap.targetRect(Box, area, target, windowGap(s));
         const box = band.inset(s, outer);
         if (!validRestoreSize(box)) return false;
@@ -896,6 +904,12 @@ fn applyEdgeDrop(s: *Surface, target: c.struct_edge_snap, origin: [*c]const Box)
     if (!validRestoreSize(before)) return false;
     const saved = if (origin != null) origin.* else before;
     if (!validRestoreSize(saved) or saved.width != before.width or saved.height != before.height) return false;
+    if (target.kind >= c.EDGE_SNAP_STRIP) {
+        for (s.server.*.heads[0..s.server.*.head_count], 0..) |*head, index| {
+            if (snapOutputIdentity(s.server, head) == target.output_id) return layouts.stripSnap(s, index, @fromBackingInt(@intCast(target.kind - c.EDGE_SNAP_STRIP)), saved);
+        }
+        return false;
+    }
     s.restore = saved;
     s.manual_snap_output = target.output_id;
     s.manual_half = .{};
