@@ -109,7 +109,7 @@ export fn repaint(server: *Server) void {
     if (server.tab_ghost != null) c.rediwm_node_raise_to_top(&server.tab_ghost.*.buffer.*.node);
     c.tree_stack(server);
     if (!views_render.render_layout_scene(server)) return c.desktop_session_failed(server);
-    @import("native_auto_layout.zig").desktop_layout_sync(server);
+    @import("native_auto_layout.zig").paint(server);
     c.cull_covered(server);
     if (server.ime_order == null) c.capture_sync(server);
     const pair = @import("native_pair_presentation.zig");

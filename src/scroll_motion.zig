@@ -43,8 +43,6 @@ pub const Motion = struct {
     }
 };
 
-/// Drag-edge scrolling at the very edge of the display.
-const edge_speed = 1600;
 /// Two fingers that sent nothing for this long have lifted: their stop
 /// event can go elsewhere (Super pressed meanwhile takes the wheel).
 const finger_idle_ms = 400;
@@ -204,9 +202,7 @@ pub fn dragEdge(server: *Server, x: f64, y: f64) void {
         const out = server.world.workspaces.slots[id - 1].output orelse continue;
         const point = if (@import("hybrid_zones.zig").view(out, id)) |zone_view| zone_view.source(x, y) else @import("camera.zig").Vec{ .x = x, .y = y };
         const at = if (horizontal) point.x - @as(f64, @floatFromInt(box.x)) else point.y - @as(f64, @floatFromInt(box.y));
-        const zone = std.math.clamp(length / 12, 32, 120);
-        const depth: f64 = if (at < zone) -(zone - at) / zone else if (at > length - zone) (at - (length - zone)) / zone else 0;
-        const speed = edge_speed * std.math.clamp(depth, -1, 1) * @abs(std.math.clamp(depth, -1, 1));
+        const speed = strip_motion.edgeSpeed(length, at);
         if (speed != 0 and motion.edge == 0) motion.edge_ms = anim.nowMs();
         motion.edge = speed;
         if (speed != 0) server.scheduleFrames();

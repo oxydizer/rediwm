@@ -146,6 +146,7 @@ def spawn(tmp, env, log, *, scale, outputs, renderer, binary=None, start_new_ses
                                  start_new_session=start_new_session)
         process.fixture = stack
         process.input_events = source
+        process.flips = flips
         for child in (device, notifications, events, broker):
             child.close()
         # The actual seat owns the test keyboard and pointer, rather than

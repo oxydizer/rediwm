@@ -168,7 +168,7 @@ fn capture(server: *Server) ![]const u8 {
             if (tree.root) |root| try model.flatten(format.Node, a, &nodes, root);
             slot.nodes = nodes.items;
             slot.columns = try model.columnsOf(format.Column, format.ColumnMember, a, strip);
-            slot.view = strip.view;
+            slot.view = layouts.restingView(server, slot.id, head.mode.identity);
             slot.output = std.mem.sliceTo(&head.mode.name, 0);
             break;
         }
