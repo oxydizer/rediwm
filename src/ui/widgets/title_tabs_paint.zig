@@ -1,6 +1,7 @@
 //! Paints the tab strip of `title_tabs.zig` through the shared renderer. The
 //! compositor's titlebar and an app's own in-window strip (`ui/tab_strip.zig`)
 //! both draw with this, so the two look the same.
+const std = @import("std");
 const i18n = @import("i18n");
 const theme = @import("../theme.zig");
 const paint_mod = @import("../paint.zig");
@@ -52,12 +53,25 @@ pub fn paint(renderer: *Renderer, width: i32, density: f32, strip: Strip, leadin
             .failure, .none => scaled(theme.global.danger, 2.5),
             .neutral => theme.global.info orelse @as([4]f32, .{ 96.0 / 255.0, 165.0 / 255.0, 250.0 / 255.0, 1 }),
         };
+        // The retained native canvas is cropped under a compositor rim.
+        // Keep the usual fill and hit rect, but place the attention stroke
+        // wholly around the visible tab, not around the hidden frame band.
+        const outline: ?Rect = if (tab.attention) (if (strip.attention_clip) |clip| title_tabs.attentionOutline(rect, clip) else shape) else null;
+        const original_outline = if (outline) |box| std.meta.eql(box, shape) else false;
         renderer.fillRect(shape.x, shape.y, shape.w, shape.h, .{
             .color = fill,
             .radius = radius,
-            .border_width = if (tab.attention) 1 else 0,
+            .border_width = if (original_outline) 1 else 0,
             .border_color = attention_color,
         });
+        if (!original_outline) if (outline) |box| {
+            renderer.fillRect(box.x, box.y, box.w, box.h, .{
+                .color = .{ 0, 0, 0, 0 },
+                .radius = @min(radius, @min(box.w, box.h) / 2),
+                .border_width = 1,
+                .border_color = attention_color,
+            });
+        };
         if (tab.active) renderer.fillRect(rect.x + 8 * density, band - 2 * density, rect.w - 16 * density, 2 * density, .{ .color = theme.shellPalette().accent });
         var left = rect.x + 12 * density;
         var close = layout.close(i);
