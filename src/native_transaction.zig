@@ -347,7 +347,8 @@ fn capture(surface: *Surface, dirty: bool) ?*Update {
     update.opacity = surface.pending_opacity;
     update.limited = surface.pending_limited;
     update.dirty = dirty or surface.children_dirty or update.window.ack.box.width != 0 or
-        (update.window.ack.serial != 0 and update.window.ack.decoration != surface.window.ack.decoration);
+        (update.window.ack.serial != 0 and update.window.ack.decoration != surface.window.ack.decoration) or
+        update.window.kde_frame != surface.window.kde_frame;
     surface.children_dirty = false;
     if (surface.latest) |image| update.image = c.pixman_image_ref(image);
     return update;

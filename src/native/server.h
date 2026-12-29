@@ -287,6 +287,8 @@ struct surface {
   /* xdg modes: what the client asked for and was last told, or zero. */
   uint32_t decoration_request, decoration_mode;
   uint32_t decoration_offered; /* enum decoration, of the last configure */
+  struct wl_resource *kde_decoration;
+  uint32_t kde_request, kde_mode;
   struct popup popup;
   struct wl_resource *subsurface;
   struct sync_surface *sync;

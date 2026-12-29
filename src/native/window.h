@@ -88,6 +88,7 @@ struct window_state {
   struct window_configure ack;
   /* Only pending_window owns this watermark, even after ack capture. */
   int requested_depth;
+  bool kde_frame; /* the KDE mode has no serial: every commit applies it */
 };
 
 bool init_dialogs(struct server *);

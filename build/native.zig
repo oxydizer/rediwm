@@ -74,6 +74,7 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
     archive.addFileInput(b.path("src/native/clipboard.h"));
     archive.addFileInput(b.path("src/native/text_input.h"));
     archive.addFileInput(b.path("protocol/wlr-layer-shell-unstable-v1.xml"));
+    archive.addFileInput(b.path("protocol/server-decoration.xml"));
     if (renderer != .pixman) {
         archive.addFileInput(b.path("src/scene_quad.h"));
         archive.addFileInput(b.path("tools/scene_shaders.py"));

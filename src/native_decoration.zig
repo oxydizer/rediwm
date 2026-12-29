@@ -1,6 +1,8 @@
-//! The xdg-decoration host. Clients say who should draw their decorations.
-//! `native_band.decorationOffer` answers with the shared policy; the answer
-//! is part of an xdg configure, and the frame follows the client's commit.
+//! The xdg-decoration and KDE server-decoration hosts. Clients say who should
+//! draw their decorations; `native_band.decorationOffer` answers with the
+//! shared policy, and the frame follows the client's commit. An xdg answer is
+//! part of a configure. KDE's has no serial and applies with the next commit.
+//! As in Classic, xdg-decoration wins for a client that uses both.
 const c = @import("native_scene");
 const wl = @import("native_resource.zig");
 const band = @import("native_band.zig");
@@ -13,6 +15,7 @@ const server_side = c.ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE;
 /// Called for each configure of a toplevel, before `xdg_surface.configure`.
 /// Returns what the configure entry carries until the client's commit.
 pub fn announce(surface: *Surface) u32 {
+    applyKde(surface, false);
     if (surface.decoration == null) return c.DECORATION_NONE;
     const offer = band.decorationOffer(surface);
     const mode: u32 = if (offer.server) server_side else client_side;
@@ -22,9 +25,15 @@ pub fn announce(surface: *Surface) u32 {
     return surface.decoration_offered;
 }
 
+pub fn requestsServer(surface: *const Surface) bool {
+    return if (surface.decoration != null) surface.decoration_request == server_side else surface.kde_decoration != null and surface.kde_request == kde_server;
+}
+
 /// The configuration, a window rule or the title changed the answer.
 pub fn outdated(surface: *Surface) bool {
-    if (surface.decoration == null or surface.phase == c.INITIAL) return false;
+    if (surface.phase == c.INITIAL) return false;
+    applyKde(surface, false);
+    if (surface.decoration == null) return false;
     const offer = band.decorationOffer(surface);
     return (surface.decoration_mode == server_side) != offer.server or
         (surface.decoration_offered == c.DECORATION_FRAME) != offer.frame;
@@ -76,6 +85,58 @@ fn bind(client: wl.Client, data: ?*anyopaque, _: u32, id: u32) callconv(.c) void
     _ = wl.create_resource(client, id, &c.zxdg_decoration_manager_v1_interface, &requests, data, null);
 }
 
+const kde_none = c.ORG_KDE_KWIN_SERVER_DECORATION_MODE_NONE;
+const kde_client = c.ORG_KDE_KWIN_SERVER_DECORATION_MODE_CLIENT;
+const kde_server = c.ORG_KDE_KWIN_SERVER_DECORATION_MODE_SERVER;
+
+/// The object belongs to a wl_surface and can come before its role.
+fn applyKde(surface: *Surface, reply: bool) void {
+    if (surface.kde_decoration == null) return;
+    var mode = surface.kde_request;
+    if (surface.top != null) {
+        const offer = band.decorationOffer(surface);
+        mode = if (offer.server) kde_server else if (surface.kde_request == kde_none and !offer.client) kde_none else kde_client;
+        surface.pending_window.kde_frame = offer.frame;
+        // Nothing new for the client, so no commit to wait for.
+        if (!reply and surface.kde_mode == mode) surface.window.kde_frame = offer.frame;
+    }
+    if (reply or surface.kde_mode != mode) c.org_kde_kwin_server_decoration_send_mode(surface.kde_decoration, mode);
+    surface.kde_mode = mode;
+}
+
+fn requestKde(client: wl.Client, resource: Resource, mode: u32) callconv(.c) void {
+    const surface = wl.owner(Surface, resource) orelse return;
+    if (mode != kde_none and mode != kde_client and mode != kde_server)
+        return c.wl_client_post_implementation_error(client, "invalid KDE decoration mode");
+    surface.kde_request = mode;
+    applyKde(surface, true);
+}
+
+fn kdeGone(resource: Resource) callconv(.c) void {
+    const surface = wl.owner(Surface, resource) orelse return;
+    surface.kde_decoration = null;
+    surface.pending_window.kde_frame = false;
+    if (surface.map_id != 0) @import("native_repaint_origin.zig").emit(surface.server, .window_rules_changed);
+}
+
+const kde: c.struct_org_kde_kwin_server_decoration_interface = .{ .release = wl.destroy_request, .request_mode = requestKde };
+
+fn createKde(client: wl.Client, _: Resource, id: u32, base: Resource) callconv(.c) void {
+    const surface = wl.owner(Surface, base).?;
+    if (surface.kde_decoration != null)
+        return c.wl_client_post_implementation_error(client, "surface already has a KDE decoration");
+    surface.kde_decoration = wl.create_resource(client, id, &c.org_kde_kwin_server_decoration_interface, &kde, surface, kdeGone);
+    surface.kde_request = kde_client;
+    applyKde(surface, true);
+}
+
+const kde_requests: c.struct_org_kde_kwin_server_decoration_manager_interface = .{ .create = createKde };
+fn bindKde(client: wl.Client, data: ?*anyopaque, _: u32, id: u32) callconv(.c) void {
+    const manager = wl.create_resource(client, id, &c.org_kde_kwin_server_decoration_manager_interface, &kde_requests, data, null);
+    if (manager != null) c.org_kde_kwin_server_decoration_manager_send_default_mode(manager, c.ORG_KDE_KWIN_SERVER_DECORATION_MANAGER_MODE_CLIENT);
+}
+
 pub export fn init_decorations(server: *c.struct_server) bool {
-    return c.wl_global_create(server.display, &c.zxdg_decoration_manager_v1_interface, 1, server, bind) != null;
+    return c.wl_global_create(server.display, &c.zxdg_decoration_manager_v1_interface, 1, server, bind) != null and
+        c.wl_global_create(server.display, &c.org_kde_kwin_server_decoration_manager_interface, 1, server, bindKde) != null;
 }

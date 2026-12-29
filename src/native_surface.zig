@@ -180,6 +180,8 @@ fn baseGone(surface: *Surface) void {
     if (@hasDecl(c, "xwm_forget")) {
         if (surface.xwayland) c.xwm_forget(surface);
     }
+    orphan(surface.kde_decoration);
+    surface.kde_decoration = null;
     orphan(surface.fifo);
     orphan(surface.commit_timer);
     orphan(surface.fractional);

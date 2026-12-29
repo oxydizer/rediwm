@@ -17,7 +17,7 @@ xdg := $(stable)/xdg-shell/xdg-shell.xml
 viewporter := $(stable)/viewporter/viewporter.xml
 libs := wayland-server pixman-1
 server := $(out)/rediwm-native-headless
-protocol_objects := $(addprefix $(out)/,xdg.o fractional-scale.o xdg-output.o color-management.o layer-shell.o xdg-decoration.o xdg-dialog.o xdg-foreign-v1.o xdg-foreign-v2.o capture-source.o capture-copy.o session-lock.o security-context.o ext-foreign-list.o presentation-protocol.o fifo.o commit-timing.o viewporter.o single-pixel-buffer.o alpha-modifier.o)
+protocol_objects := $(addprefix $(out)/,xdg.o fractional-scale.o xdg-output.o color-management.o layer-shell.o server-decoration.o xdg-decoration.o xdg-dialog.o xdg-foreign-v1.o xdg-foreign-v2.o capture-source.o capture-copy.o session-lock.o security-context.o ext-foreign-list.o presentation-protocol.o fifo.o commit-timing.o viewporter.o single-pixel-buffer.o alpha-modifier.o)
 ifeq ($(xwayland),1)
 scene_flags += -DREDIWM_NATIVE_XWAYLAND=1
 libs += xcb xcb-composite xcb-xfixes
@@ -61,7 +61,7 @@ scene_sources := ../native_texture_mapping.zig ../native_client_sampling.zig ../
 $(server): $(scene_sources) $(if $(gpu_headers),../native_dmabuf.zig ../native_dmabuf_buffer.zig ../native_timeline.zig ../native_gles.zig ../native_gles_timing.zig ../native_gles_image.zig ../native_gles_retired.zig ../native_upload_probe.zig ../native_gles_read.zig $(wildcard ../native_vulkan*.zig)) $(out)/scene.zig ../xwayland_scale.zig ../output/auto_row.zig ../layer_layout.zig ../platform/mod.zig ../resize.zig ../platform/clock.zig ../platform/wake.zig $(common) Makefile
 	zig build-exe $(ZIG_FLAGS) --dep native_scene --dep platform $(band_ui_dep) --dep desktop_model -Mroot=../native_headless.zig -Mplatform=../platform/mod.zig -Mnative_scene=$(out)/scene.zig $(band_ui_modules) $(common) -lc $(shell pkg-config --libs $(libs)) -femit-bin=$@ -Mdesktop_model=../desktop_model/mod.zig
 
-scene_protocols := capture-source capture-copy color-management layer-shell security-context session-lock xdg xdg-decoration xdg-dialog xdg-foreign-v1 xdg-foreign-v2 ext-foreign-list fifo commit-timing presentation-protocol viewporter single-pixel-buffer alpha-modifier fractional-scale xdg-output
+scene_protocols := capture-source capture-copy color-management layer-shell security-context session-lock xdg server-decoration xdg-decoration xdg-dialog xdg-foreign-v1 xdg-foreign-v2 ext-foreign-list fifo commit-timing presentation-protocol viewporter single-pixel-buffer alpha-modifier fractional-scale xdg-output
 scene_headers := $(foreach name,$(scene_protocols),$(out)/$(name)-server.h)
 ifeq ($(xwayland),1)
 scene_headers += $(out)/xwayland-shell-server.h
@@ -105,6 +105,7 @@ $(eval $(call protocol,session-lock,$(protocols)/staging/ext-session-lock/ext-se
 $(eval $(call protocol,xwayland-shell,$(protocols)/staging/xwayland-shell/xwayland-shell-v1.xml))
 $(eval $(call protocol,security-context,$(protocols)/staging/security-context/security-context-v1.xml))
 $(eval $(call protocol,ext-foreign-list,$(protocols)/staging/ext-foreign-toplevel-list/ext-foreign-toplevel-list-v1.xml))
+$(eval $(call protocol,server-decoration,../../protocol/server-decoration.xml))
 $(eval $(call protocol,xdg-decoration,$(protocols)/unstable/xdg-decoration/xdg-decoration-unstable-v1.xml))
 $(eval $(call protocol,xdg-dialog,$(protocols)/staging/xdg-dialog/xdg-dialog-v1.xml))
 $(eval $(call protocol,xdg-foreign-v1,$(protocols)/unstable/xdg-foreign/xdg-foreign-unstable-v1.xml))

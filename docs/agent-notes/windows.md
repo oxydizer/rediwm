@@ -72,7 +72,8 @@ output placement, drags or Xwayland. General rules remain in
   (`CompositorConfig.otherAppChrome`) and leave the saved value alone.
   Settings then shows Always, disabled; Buttons bring the saved value back.
 * Clint (`src/native_decoration.zig`) gives a window its rim by the same
-  rules, from the commit that acknowledges the mode. It paints no titlebar
+  rules, from the commit that acknowledges the mode (KDE: the next one).
+  It paints no titlebar
   yet: where Classic would, it tells the client to keep its own. An explicit
   `server` rule is passed on as it is.
 * `Toplevel.decorationPolicy` chooses what to offer. XDG and KDE change

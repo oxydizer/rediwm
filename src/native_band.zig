@@ -74,8 +74,8 @@ fn decorationPolicy(s: *Surface, prefs: *const @import("config").loader.Config) 
 }
 
 /// `frame`: the window gets our rim. `server`: the client is told to leave
-/// out its own decorations.
-pub const Offer = struct { frame: bool = false, server: bool = false };
+/// out its own decorations. `client`: a rule or preference forces them.
+pub const Offer = struct { frame: bool = false, server: bool = false, client: bool = false };
 
 /// The shared policy decides on the frame. There is no titlebar here yet, so
 /// where Classic would paint one, the client keeps its own inside the rim.
@@ -84,10 +84,10 @@ pub fn decorationOffer(s: *Surface) Offer {
     if (comptime !installed) return .{};
     const prefs = preferences(s) orelse return .{};
     const policy = decorationPolicy(s, prefs);
-    const wants_server = s.decoration_request == c.ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE;
+    const wants_server = @import("native_decoration.zig").requestsServer(s);
     const frame = window_rules.offeredDecoration(policy.mode, wants_server) == .server;
     const band = chrome.controlBandWidth(prefs.compositor.window_controls == .border);
-    return .{ .frame = frame, .server = frame and (policy.rule == .server or
+    return .{ .client = policy.mode == .client, .frame = frame, .server = frame and (policy.rule == .server or
         window_rules.borderOnlyChrome(band, policy.rule, policy.mode, wants_server, false)) };
 }
 
@@ -111,9 +111,9 @@ fn nonFullscreenStyle(s: *Surface, stage: Stage) ?Style {
     const prefs = preferences(s) orelse return null;
     const cfg = &prefs.compositor;
     if (!window_rules.workspaceChromeEnabled(cfg.workspace_window_chrome, s.server.*.automatic_layout)) return null;
-    const negotiated: ?bool = if (s.decoration == null) null else switch (stage) {
+    const negotiated: ?bool = if (s.decoration == null and s.kde_decoration == null) null else switch (stage) {
         .offered => decorationOffer(s).frame,
-        .committed => s.window.ack.decoration == c.DECORATION_FRAME,
+        .committed => if (s.decoration != null) s.window.ack.decoration == c.DECORATION_FRAME else s.window.kde_frame,
     };
     if (!window_rules.xdgServerDecorations(decorationPolicy(s, prefs).mode, negotiated)) return null;
     const theme = &@import("ui").theme.global;
