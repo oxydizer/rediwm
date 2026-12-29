@@ -167,6 +167,7 @@ device_labels: [max_devices][128]u8 = undefined,
 device_count: usize = 0,
 display: display_section.Section = .{},
 sound: sound_section.Section = .{},
+event_sounds: @import("sections/event_sounds.zig").Section = .{},
 appearance: appearance_section.Section = .{},
 shortcuts: shortcut_section.Section = .{},
 desktop: desktop_section.Section = .{},
@@ -299,6 +300,7 @@ pub fn destroy(cc: *ControlCenter) void {
     cc.region.deinit();
     cc.portals.arena.deinit();
     cc.default_apps.arena.deinit();
+    cc.event_sounds.deinit();
     cc.display.arena.deinit();
     appearance_section.deinit(&cc.appearance);
     cc.appearance.arena.deinit();

@@ -261,7 +261,7 @@ fn take(self: *Link, line: []const u8) !void {
 }
 
 fn failure(message: []const u8) anyerror {
-    inline for (.{ error.OutputSaveFailed, error.SessionLocked, error.UnknownOutput, error.Busy, error.DeviceRefused, error.DeviceUnsupported, error.DeviceNotRestored }) |err|
+    inline for (.{ error.OutputSaveFailed, error.SessionLocked, error.UnknownOutput, error.Busy, error.DeviceRefused, error.DeviceUnsupported, error.DeviceNotRestored, error.SoundPlayersBusy, error.SoundQueueFull, error.SoundEventDisabled, error.SoundEventUnavailable }) |err|
         if (std.mem.eql(u8, message, @errorName(err))) return err;
     return error.Refused;
 }

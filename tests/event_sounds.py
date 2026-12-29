@@ -8,15 +8,19 @@ no host service is asked.
 """
 import os
 from pathlib import Path
+import shutil
 import socket
 import struct
 import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 
 from desktop_zoom import wait_for
+from hardware_keys import private_audio
 from ipc_client import ROOT, IPCClient, IPCError, spawn_compositor, stop_process
+from ui_driver import UIDriver
 from wayland_test_socket import wayland_display_name
 
 CLINT = os.environ.get("REDIWM_TEST_BACKEND") == "clint"
@@ -57,6 +61,123 @@ def power(tmp, online, percent=80):
         (supplies / name / "type").write_text("Mains\n" if name == "AC" else "Battery\n")
 
 
+def settings(ipc, tmp, expect, sounds):
+    """The Event sounds card: saved choices, previews and the theme menu."""
+    def saved():
+        return tomllib.loads((tmp / "rediwm-config.toml").read_text())["compositor"]
+
+    ipc.clear_notifications() if not CLINT else time.sleep(6)  # toasts lie over the page
+    ipc.open_control_center()
+    ui = UIDriver(ipc)
+    ui.click("control_center/settings_sidebar/nav/audio")
+    wait_for(lambda: any(w.get("name") == "sound_theme" for w in ui.widgets()), "no Event sounds card")
+
+    def click(name):
+        ui.scroll_into_view(name)
+        ui.click(ui.find(name, panel="control_center"))
+
+    def disabled(name):
+        return ui.find(name, panel="control_center").get("is_disabled")
+
+    wait_for(lambda: disabled("preview_desktop-login"), "a missing sound can be previewed")
+    assert not disabled("preview_complete")
+    shot = os.environ.get("REDIWM_TEST_SCREENSHOT")
+    if shot:
+        ui.scroll_into_view("sound_complete")
+        ipc.action("screenshot", {"path": shot})
+    # Turning an event off keeps its preview, and two clicks in a row both count.
+    click("sound_complete")
+    click("sound_bell")
+    wait_for(lambda: saved().get("sound_disabled_events") == ["complete", "bell"], "disabled events were not saved")
+    click("preview_complete")
+    expect("Settings preview", sounds["complete"])
+    click("sound_bell")
+    wait_for(lambda: saved()["sound_disabled_events"] == ["complete"], "the bell was not turned on again")
+    click("automatic_sounds")
+    wait_for(lambda: saved().get("automatic_sounds") is False, "automatic sounds were not saved")
+    click("sound_enabled")
+    wait_for(lambda: saved().get("sound_enabled") is False, "event sounds were not saved")
+    ui.scroll_into_view("sound_theme")
+    menu = ui.find("sound_theme", panel="control_center")
+    assert "Child" in str(menu), menu
+    ipc.close_panel("control_center")
+    print("PASS: Settings switches, previews and theme menu")
+
+
+def volume(tmp, env, played):
+    """The user's confirmed volume changes, not another program's."""
+    folder = tmp / "volume"
+    folder.mkdir(mode=0o700)
+    # Clint's launcher keeps only data directories below its own.
+    (folder / "data").symlink_to(tmp / "data")
+    env = {**env, "XDG_DATA_HOME": str(folder / "data")}
+    with private_audio(folder) as (audio_env, pactl):
+        config = '[ipc]\nautomation = true\n[compositor]\nxwayland = false\nsound_theme = "child"\nautomatic_sounds = true\n'
+        server = {key: audio_env[key] for key in ("PIPEWIRE_RUNTIME_DIR", "PULSE_SERVER", "DBUS_SESSION_BUS_ADDRESS")}
+        compositor, log = spawn_compositor(folder, audio=True, config_content=config, env_extra={**env, **server})
+        try:
+            with IPCClient(folder, timeout=15) as ipc:
+                if not CLINT:  # whose fixture has no wallpaper
+                    ipc.wait_for("wallpaper_presented", timeout_ms=10000)
+                wait_for(lambda: "rediwm" in pactl("list", "clients").lower(), "the compositor did not connect")
+                time.sleep(1.5)
+
+                def heard():
+                    return sum(Path(line).name == "audio-volume-change.oga" for line in played.read_text().splitlines())
+
+                def level():
+                    return pactl("get-sink-volume", "@DEFAULT_SINK@")
+
+                def press(code):
+                    before = level(), pactl("get-sink-mute", "@DEFAULT_SINK@")
+                    if CLINT:
+                        for down in (1, 0):
+                            compositor.input_events.sendall(struct.pack("=iii", ord("k"), code, down))
+                    else:
+                        ipc.key_press({115: "XF86AudioRaiseVolume", 113: "XF86AudioMute"}[code])
+                    wait_for(lambda: (level(), pactl("get-sink-mute", "@DEFAULT_SINK@")) != before, "the key did not work")
+
+                start = heard()
+                pactl("set-sink-volume", "@DEFAULT_SINK@", "40%")
+                time.sleep(1)
+                assert heard() == start, "another program's change was heard"
+                time.sleep(1)
+                press(115)  # KEY_VOLUMEUP
+                wait_for(lambda: heard() == start + 1, "the volume key was not heard")
+                time.sleep(QUIET_S)
+                assert heard() == start + 1, "one press, one sound"
+                press(113)  # KEY_MUTE
+                time.sleep(1)
+                assert heard() == start + 1, "muting was heard"
+        finally:
+            stop_process(compositor)
+            log.close()
+    print("PASS: volume keys, confirmed by a private sound server")
+
+
+def login(tmp, env, played):
+    """Classic: a login is heard, the same session started again is not."""
+    for restarted in (False, True):
+        folder = tmp / f"login-{restarted}"
+        folder.mkdir(mode=0o700)
+        before = len(played.read_text().splitlines())
+        extra = {"REDIWM_LOGIN_SESSION": "test", **({"REDIWM_SESSION_RESTARTED": "1"} if restarted else {})}
+        compositor, log = spawn_compositor(folder, config_content='[compositor]\nxwayland = false\nsound_theme = "child"\nautomatic_sounds = true\n',
+                                           env_extra={**env, **extra})
+        try:
+            with IPCClient(folder, timeout=15) as ipc:
+                ipc.wait_for("wallpaper_presented", timeout_ms=10000)
+                if not restarted:
+                    wait_for(lambda: len(played.read_text().splitlines()) > before, "no login sound")
+                time.sleep(1)
+                got = [Path(line).name for line in played.read_text().splitlines()[before:]]
+                assert got == ([] if restarted else ["desktop-login.oga"]), (restarted, got)
+        finally:
+            stop_process(compositor)
+            log.close()
+    print("PASS: login sound, and none for a restarted compositor")
+
+
 def run():
     with tempfile.TemporaryDirectory(prefix="rediwm-event-sounds-") as directory:
         tmp = Path(directory)
@@ -64,7 +185,7 @@ def run():
         played = tmp / "played"
         played.touch()
         player = tmp / "bin/paplay"
-        player.parent.mkdir()
+        player.parent.mkdir()  # the whole PATH, so never the host's paplay
         player.write_text(PLAYER)
         player.chmod(0o755)
         (tmp / "data/sounds/child").mkdir(parents=True)
@@ -87,7 +208,7 @@ def run():
 
         compositor, log = spawn_compositor(tmp, config_content=config(""), env_extra={
             "XDG_DATA_HOME": str(tmp / "data"), "XDG_DATA_DIRS": str(tmp / "none"), "PLAYED": str(played),
-            "PATH": f"{player.parent}:{os.environ['PATH']}", "REDIWM_FORCE_DBUS": "1", "DBUS_SESSION_BUS_ADDRESS": address,
+            "PATH": str(player.parent), "REDIWM_FORCE_DBUS": "1", "DBUS_SESSION_BUS_ADDRESS": address,
             "REDIWM_TEST_BATTERY_DIR": str(tmp / "power_supply"), "REDIWM_TEST_BATTERY_SOCKET": str(events),
             **({"REDIWM_TEST_PRELOAD": hook} if CLINT else {"LD_PRELOAD": hook})})
         try:
@@ -192,6 +313,9 @@ def run():
                 expect("low battery", sounds["battery-low"])
                 supply(online=False, percent=4)
                 expect("low battery is said once")
+                # Which also takes the warning off the screen, and out of the way.
+                supply(online=True)
+                expect("plugged in again", sounds["power-plug"])
                 print("PASS: power edges and the low battery warning")
 
                 if CLINT:
@@ -204,6 +328,12 @@ def run():
                     device("r", 1)
                     expect("unplugged once", sounds["device-removed"])
                     print("PASS: physical devices, simulated")
+
+                if CLINT and not (Path(os.environ["REDIWM_TEST_CLINT_BINARY"]).parent / "rediwm-settings").exists():
+                    print("SKIP: Settings is not built beside Clint")
+                else:
+                    settings(ipc, tmp, expect, sounds)
+                    reload()
 
                 reload('automatic_sounds = true\nsound_disabled_events = ["complete", "bell"]\n')
                 assert refused("complete") == "SoundEventDisabled"
@@ -231,6 +361,18 @@ def run():
                 expect("no player")
                 assert compositor.poll() is None and ipc.request("version")
                 print("PASS: disabled events, previews, markers and a missing player")
+            sound(tmp, "child", "desktop-login.oga")
+            sound(tmp, "child", "audio-volume-change.oga")
+            player.write_text(PLAYER)
+            player.chmod(0o755)
+            env = {"XDG_DATA_HOME": str(tmp / "data"), "XDG_DATA_DIRS": str(tmp / "none"), "PLAYED": str(played),
+                   "PATH": str(player.parent)}
+            if not CLINT:
+                login(tmp, {**env, "DBUS_SESSION_BUS_ADDRESS": "unix:path=/nonexistent-rediwm-test-bus"}, played)
+            if all(shutil.which(name) for name in ("pipewire", "pipewire-pulse", "wireplumber", "pactl")):
+                volume(tmp, env, played)
+            else:
+                print("SKIP: volume keys need PipeWire, WirePlumber and pactl")
         except BaseException:
             log.flush()
             sys.stderr.write(Path(log.name).read_text()[-4000:])
