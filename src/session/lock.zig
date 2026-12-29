@@ -357,10 +357,11 @@ pub fn controlsPick(controls: *const Controls, w: f32, h: f32, px: f32, py: f32)
 
 pub const unlock_hint = "Press Enter to unlock";
 pub const login_hint = "Press Enter to log in";
-pub const focus_account: u8 = 5;
-pub const focus_session: u8 = 6;
+const focus_policy = @import("login_screen_focus.zig");
+pub const focus_account = focus_policy.focus_account;
+pub const focus_session = focus_policy.focus_session;
 /// The keyboard layout button (`lock_view.layoutButtonShown`).
-pub const focus_layout: u8 = 7;
+pub const focus_layout = focus_policy.focus_layout;
 
 const lock_view = @import("lock_view.zig");
 pub const Geometry = lock_view.Geometry;

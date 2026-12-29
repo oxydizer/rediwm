@@ -16,6 +16,7 @@ const Greeter = greeter_mod.Greeter;
 const text_field = ui.widgets.field;
 const lock_mod = @import("lock.zig");
 const Lock = lock_mod.Lock;
+const focus_policy = @import("login_screen_focus.zig");
 const focus_account = lock_mod.focus_account;
 const focus_session = lock_mod.focus_session;
 const Geometry = lock_mod.Geometry;
@@ -66,36 +67,13 @@ pub fn choose(self: *Lock, target: u8, delta: isize) void {
 
 /// Tab order; greeter mode adds the account and session choosers.
 pub fn focusOrder(self: *const Lock, buf: *[7]u8) []const u8 {
-    const greeter = self.greeter orelse {
-        if (lock_view.layoutButtonShown(self)) {
-            buf[0..6].* = .{ 0, 1, 2, lock_mod.focus_layout, 3, 4 };
-            return buf[0..6];
-        }
-        buf[0..5].* = .{ 0, 1, 2, 3, 4 };
-        return buf[0..5];
-    };
-    var count: usize = 0;
-    if (greeter.users.len > 1) {
-        buf[count] = focus_account;
-        count += 1;
-    }
-    for ([_]u8{ 0, 1, 2 }) |field| {
-        buf[count] = field;
-        count += 1;
-    }
-    if (greeter.sessions.len > 1) {
-        buf[count] = focus_session;
-        count += 1;
-    }
-    buf[count..][0..2].* = .{ 3, 4 };
-    return buf[0 .. count + 2];
+    const choices: ?focus_policy.Choices = if (self.greeter) |g| .{ .users = g.users.len, .sessions = g.sessions.len } else null;
+    return focus_policy.focusOrder(choices, lock_view.layoutButtonShown(self), buf);
 }
 
 pub fn moveFocus(self: *Lock, backward: bool) void {
     var buf: [7]u8 = undefined;
-    const order = self.focusOrder(&buf);
-    const at = std.mem.indexOfScalar(u8, order, self.focus) orelse 0;
-    self.focus = order[(at + if (backward) order.len - 1 else 1) % order.len];
+    self.focus = focus_policy.moveFocus(self.focusOrder(&buf), self.focus, backward);
 }
 
 pub fn modifiers(self: *Lock, mods: wlr.Keyboard.ModifierMask) void {
@@ -108,12 +86,7 @@ pub fn modifiers(self: *Lock, mods: wlr.Keyboard.ModifierMask) void {
 /// field, and stepping through the greeter's account and session
 /// choices. Buttons, Return and Escape fire once.
 pub fn keyRepeats(self: *const Lock, sym: xkb.Keysym, utf8: []const u8) bool {
-    if (self.busy()) return false;
-    if (self.focus == 0) return @import("../input/repeat_keys.zig").editing(sym, utf8);
-    if (self.focus == focus_account or self.focus == focus_session) {
-        return sym == xkb.Keysym.Left or sym == xkb.Keysym.Right;
-    }
-    return false;
+    return focus_policy.repeats(self.focus, self.busy(), self.focus == 0 and @import("../input/repeat_keys.zig").editing(sym, utf8), sym == .Left or sym == .Right);
 }
 
 pub fn key(self: *Lock, sym: xkb.Keysym, utf8: []const u8, mods: wlr.Keyboard.ModifierMask) void {
@@ -123,40 +96,29 @@ pub fn key(self: *Lock, sym: xkb.Keysym, utf8: []const u8, mods: wlr.Keyboard.Mo
     self.caps = mods.caps;
     self.caret_edit_ms = anim.nowMs();
     defer self.changed();
-    if (sym == xkb.Keysym.Escape) {
-        self.clear();
-        self.confirm = null;
-        self.focus = 0;
-        if (self.prompting()) {
-            self.greeter.?.cancel();
-            self.status = i18n.tr("Sign-in canceled");
-        } else if (!self.busy()) self.status = self.idleStatus();
-        return;
-    }
-    if (self.busy()) return;
-    switch (sym) {
-        xkb.Keysym.Tab, xkb.Keysym.ISO_Left_Tab => self.moveFocus(mods.shift or sym == xkb.Keysym.ISO_Left_Tab),
-        xkb.Keysym.Up, xkb.Keysym.Down => if (!self.prompting()) self.choose(focus_account, if (sym == xkb.Keysym.Up) -1 else 1),
-        xkb.Keysym.Left, xkb.Keysym.Right => if (self.focus == focus_account or self.focus == focus_session)
-            self.choose(self.focus, if (sym == xkb.Keysym.Left) -1 else 1)
-        else if (self.focus == 0) {
-            if (sym == xkb.Keysym.Left) self.field().left() else self.field().right();
+    const text_allowed = !mods.ctrl and !mods.alt and !mods.logo and utf8.len != 0 and utf8[0] >= 32 and utf8[0] != 127;
+    switch (focus_policy.keyAction(sym, self.focus, self.busy(), self.prompting(), mods.shift, text_allowed)) {
+        .none => {},
+        .escape => {
+            self.clear();
+            self.confirm = null;
+            self.focus = 0;
+            if (self.prompting()) {
+                self.greeter.?.cancel();
+                self.status = i18n.tr("Sign-in canceled");
+            } else if (!self.busy()) self.status = self.idleStatus();
         },
-        xkb.Keysym.Home => if (self.focus == 0) {
-            self.input.cursor = 0;
-        },
-        xkb.Keysym.End => if (self.focus == 0) {
-            self.input.cursor = self.input.len;
-        },
-        xkb.Keysym.Return, xkb.Keysym.KP_Enter => self.activate(self.focus),
-        xkb.Keysym.space => {
-            if (self.focus != 0) self.activate(self.focus) else _ = self.field().insert(" ");
-        },
-        xkb.Keysym.BackSpace => self.field().backspace(),
-        xkb.Keysym.Delete => if (self.focus == 0) self.field().delete(),
-        else => {
-            if (mods.ctrl or mods.alt or mods.logo) return;
-            if (utf8.len == 0 or utf8[0] < 32 or utf8[0] == 127) return;
+        .focus => |backward| self.moveFocus(backward),
+        .choose => |choice| self.choose(choice.target, choice.delta),
+        .left => self.field().left(),
+        .right => self.field().right(),
+        .home => self.input.cursor = 0,
+        .end => self.input.cursor = self.input.len,
+        .activate => |target| self.activate(target),
+        .space => _ = self.field().insert(" "),
+        .backspace => self.field().backspace(),
+        .delete => self.field().delete(),
+        .insert => {
             if (!self.field().insert(utf8)) return;
             self.focus = 0;
             self.confirm = null;
