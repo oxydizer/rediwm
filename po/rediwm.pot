@@ -2866,6 +2866,10 @@ msgstr ""
 msgid "Could not save power settings."
 msgstr ""
 
+#: src/control_center/sections/network_proxy.zig
+msgid "Could not save the proxy settings."
+msgstr ""
+
 #: src/desktop/notes.zig
 msgid "Could not save sticky notes."
 msgstr ""

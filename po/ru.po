@@ -10529,6 +10529,10 @@ msgstr "Для ограничения зарядки нужно право за�
 msgid "Could not save power settings."
 msgstr "Не удалось сохранить настройки питания."
 
+#: src/control_center/sections/network_proxy.zig
+msgid "Could not save the proxy settings."
+msgstr "Не удалось сохранить настройки прокси."
+
 #: src/control_center/sections/power.zig
 msgid "Critical battery level"
 msgstr "Критический уровень заряда"

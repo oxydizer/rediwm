@@ -750,6 +750,7 @@ def run(binary, directory, scenario, driver, editor):
 
         if scenario.startswith("settings-"):
             settings_app.prepare(directory, env)
+            binary = settings_app.stage(root, binary)
         if refused:
             settings_app.prepare_refused(directory, env, scenario)
 
