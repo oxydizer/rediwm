@@ -15,7 +15,8 @@ const Job = struct {
     arena: std.heap.ArenaAllocator,
     name: []const u8,
     path: []const u8,
-    op: enum { save, restore },
+    /// `scrub` takes window titles out of every layout saved earlier.
+    op: enum { save, restore, scrub },
     // Null for a save whose capture must wait behind an earlier restore.
     bytes: ?[]const u8 = null,
     result: anyerror!void = error.NotFinished,
@@ -50,6 +51,7 @@ pub const Worker = struct {
         self.source = try server.wl_server.getEventLoop().addFd(*Worker, fd, .{ .readable = true }, onReady, self);
         errdefer self.source.remove();
         self.thread = try std.Thread.spawn(.{}, run, .{self});
+        self.submit(.scrub, "") catch |err| log.warn("saved layouts: {}", .{err});
         return self;
     }
 
@@ -61,7 +63,7 @@ pub const Worker = struct {
         errdefer arena.deinit();
         const a = arena.allocator();
         const dir = std.fs.path.dirname(self.server.config.path) orelse ".";
-        const path = try std.fmt.allocPrint(a, "{s}/layouts/{s}.toml", .{ dir, name });
+        const path = if (op == .scrub) try std.fmt.allocPrint(a, "{s}/layouts", .{dir}) else try std.fmt.allocPrint(a, "{s}/layouts/{s}.toml", .{ dir, name });
         job.* = .{
             .arena = arena,
             .name = try a.dupe(u8, name),
@@ -115,7 +117,7 @@ pub const Worker = struct {
         defer job.destroy();
 
         job.result catch |err| {
-            if (job.op == .save or err != error.FileNotFound)
+            if (job.op != .restore or err != error.FileNotFound)
                 log.warn("{s}_layout '{s}': {}", .{ @tagName(job.op), job.name, err });
             return;
         };
@@ -143,6 +145,7 @@ pub const Worker = struct {
                     job.bytes = std.Io.Dir.cwd().readFileAlloc(self.io, job.path, job.arena.allocator(), .limited(1 << 20)) catch |err| break :blk err;
                     break :blk {};
                 },
+                .scrub => scrub(self.io, job.arena.allocator(), job.path),
             };
 
             self.mutex.lockUncancelable(self.io);
@@ -152,6 +155,27 @@ pub const Worker = struct {
             const one: u64 = 1;
             while (std.posix.errno(c.write(self.fd, std.mem.asBytes(&one).ptr, @sizeOf(u64))) == .INTR) {}
         }
+    }
+
+    fn scrub(io: std.Io, a: std.mem.Allocator, path: []const u8) !void {
+        var folder = std.Io.Dir.cwd().openDir(io, path, .{ .iterate = true }) catch |err| return if (err == error.FileNotFound) {} else err;
+        defer folder.close(io);
+        var files = folder.iterate();
+        while (try files.next(io)) |entry| {
+            if (!std.mem.endsWith(u8, entry.name, ".toml")) continue;
+            const file = try std.fs.path.join(a, &.{ path, entry.name });
+            scrubFile(io, a, file) catch |err| log.warn("saved layout '{s}' keeps its window titles: {}", .{ entry.name, err });
+        }
+    }
+
+    /// Writes through a link, so a layout kept elsewhere stays there.
+    fn scrubFile(io: std.Io, a: std.mem.Allocator, path: []const u8) !void {
+        const stat = try std.Io.Dir.cwd().statFile(io, path, .{});
+        if (stat.kind != .file) return;
+        const bytes = try std.Io.Dir.cwd().readFileAlloc(io, path, a, .limited(1 << 20));
+        const clean = try @import("config").workspace_layout.withoutTitles(a, bytes) orelse return;
+        const target = try std.Io.Dir.cwd().realPathFileAlloc(io, path, a);
+        try persistence.writeSnapshot(io, target, clean, null);
     }
 
     /// Called only after the live event loop, with the workspace still intact.

@@ -45,7 +45,8 @@ pub const Window = struct {
 
 /// Transient live identity used to claim a persisted row. Both compositor
 /// backends must treat app ID and backend as mandatory and title/instance as
-/// preferences, not as authority to reclaim a row.
+/// preferences, not as authority to reclaim a row. Titles are no longer saved
+/// (`withoutTitles`), so a row without one leaves the choice to the instance.
 pub const WindowIdentity = struct {
     app_id: []const u8,
     backend: []const u8,
@@ -69,7 +70,7 @@ pub fn claimWindow(windows: []const Window, matches: []?u64, live_id: u64, ident
     for (windows, 0..) |saved, index| {
         if (matches[index] != null or !std.mem.eql(u8, saved.app_id, identity.app_id) or !std.mem.eql(u8, saved.backend, identity.backend)) continue;
         if (found == null) found = index;
-        if (std.mem.eql(u8, saved.title, identity.title) and std.mem.eql(u8, saved.instance, identity.instance)) {
+        if ((saved.title.len == 0 or std.mem.eql(u8, saved.title, identity.title)) and std.mem.eql(u8, saved.instance, identity.instance)) {
             found = index;
             break;
         }
@@ -264,6 +265,48 @@ fn validateTree(nodes: []const Node, cursor: *usize, depth: usize) !void {
 /// Writes a snapshot without the fields that are absent by default.
 pub fn stringify(a: std.mem.Allocator, saved: Saved) ![]u8 {
     return std.json.Stringify.valueAlloc(a, saved, .{ .emit_null_optional_fields = false });
+}
+
+/// A layout saved before titles were left out, without them; null if it has
+/// none or is no such layout. Everything else keeps its value, known or not.
+pub fn withoutTitles(a: std.mem.Allocator, bytes: []const u8) !?[]u8 {
+    var parsed = std.json.parseFromSlice(std.json.Value, a, bytes, .{}) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else null;
+    defer parsed.deinit();
+    if (parsed.value != .object) return null;
+    const windows = parsed.value.object.get("windows") orelse return null;
+    if (windows != .array) return null;
+    var found = false;
+    for (windows.array.items) |*window| {
+        if (window.* != .object) continue;
+        const title = window.object.getPtr("title") orelse continue;
+        if (title.* == .string and title.string.len == 0) continue;
+        title.* = .{ .string = "" };
+        found = true;
+    }
+    return if (found) try std.json.Stringify.valueAlloc(a, parsed.value, .{}) else null;
+}
+
+test "titles leave an older layout, and nothing else does" {
+    const a = std.testing.allocator;
+    const old = "{\"version\":3,\"later\":[1,2.5],\"windows\":[{\"app_id\":\"web\",\"title\":\"Private page\",\"order\":9007199254740993},{\"app_id\":\"b\"}]}";
+    const new = (try withoutTitles(a, old)).?;
+    defer a.free(new);
+    try std.testing.expectEqualStrings("{\"version\":3,\"later\":[1,2.5],\"windows\":[{\"app_id\":\"web\",\"title\":\"\",\"order\":9007199254740993},{\"app_id\":\"b\"}]}", new);
+    for ([_][]const u8{ new, "[[window]]\napp_id = \"a\"\n", "{\"windows\":", "{}", "[]", "" }) |bytes|
+        try std.testing.expectEqual(@as(?[]u8, null), try withoutTitles(a, bytes));
+}
+
+test "windows of one app without saved titles are matched by instance, then in order" {
+    const windows = [_]Window{
+        .{ .app_id = "term", .backend = "xwayland", .instance = "one", .workspace = 1, .order = 1, .geometry = .{ .x = 0, .y = 0, .width = 9, .height = 9 } },
+        .{ .app_id = "term", .backend = "xwayland", .instance = "two", .workspace = 1, .order = 2, .geometry = .{ .x = 0, .y = 0, .width = 9, .height = 9 } },
+        .{ .app_id = "web", .workspace = 1, .order = 3, .geometry = .{ .x = 0, .y = 0, .width = 9, .height = 9 } },
+        .{ .app_id = "web", .workspace = 2, .order = 4, .geometry = .{ .x = 0, .y = 0, .width = 9, .height = 9 } },
+    };
+    var matches: [4]?u64 = @splat(null);
+    try std.testing.expectEqual(Claim{ .claimed = 1 }, claimWindow(&windows, &matches, 21, .{ .app_id = "term", .backend = "xwayland", .title = "any", .instance = "two" }));
+    try std.testing.expectEqual(Claim{ .claimed = 2 }, claimWindow(&windows, &matches, 22, .{ .app_id = "web", .backend = "xdg", .title = "any", .instance = "" }));
+    try std.testing.expectEqual(Claim{ .claimed = 3 }, claimWindow(&windows, &matches, 23, .{ .app_id = "web", .backend = "xdg", .title = "other", .instance = "" }));
 }
 
 test "hybrid workspace snapshots require a bounded view and a companion slot" {
