@@ -668,7 +668,7 @@ test "live paired half intent uses actual rendered unequal Buttons and Border ri
     defer for (pair) |s| c.wl_array_release(&s.serials);
     fixtureBand(true);
     fixtureStyle(4, 0xff00ff00);
-    fixtureRadius(10); // Theme radius must not round the acquired fixed pair.
+    fixtureRadius(10); // Acquired tiles round; only the active pair lease is rectangular.
     defer fixtureRadius(0);
     fixtureButtonsSurface(pair[0]);
     defer fixtureButtonsSurface(null);
@@ -690,6 +690,10 @@ test "live paired half intent uses actual rendered unequal Buttons and Border ri
     var halves: [2]c.struct_half_placement = @splat(.{});
     for (pair, &halves) |s, *half| try expect(c.window_half_target(s, half, true));
     try expect(halves[0].rim_depth == 2 and halves[1].rim_depth == 6);
+    for (pair, halves) |s, half| {
+        try expect(s.visual.item.clip != null);
+        try expect(s.visual.item.clip.*.radii[0] == 10 + @as(f64, @floatFromInt(half.rim_depth)));
+    }
     try expect(halves[0].box.x == 8 and halves[0].box.width == 388 and halves[1].box.x == 404 and halves[1].box.width == 388);
     // The actual rendered Buttons inner edge emits a normal resize edge;
     // the complementary Border rim remains a band command, never resize.
@@ -758,6 +762,9 @@ test "live paired half intent uses actual rendered unequal Buttons and Border ri
     try expect(!fixturePairActive(server) and pixels[250 * stride + 525] == 0xffffffff);
     for (pair, &halves, desired) |s, *half, outer| {
         try expect(c.window_half_target(s, half, true) and std.meta.eql(half.box, outer));
+        // Both real acquisitions have retired the rectangular lease.
+        try expect(s.visual.item.clip != null);
+        try expect(s.visual.item.clip.*.radii[0] == 10 + @as(f64, @floatFromInt(half.rim_depth)));
         try expect(s.restore.width == 300 and s.serials.size == 0);
     }
     try expect(halves[1].box.x - (halves[0].box.x + halves[0].box.width) == 8);
@@ -1511,17 +1518,64 @@ test "floating frame, client and subsurface share rounded pixel coverage, input 
     fixtureRadius(10);
     _ = try Policy.frame(server);
     try expect(surface.visual.item.clip != null);
-    const entries: [*]const c.struct_window_configure = @ptrCast(@alignCast(surface.serials.data.?));
-    const req = entries[surface.serials.size / @sizeOf(c.struct_window_configure) - 1];
-    try expect(c.window_take_configure(surface, req.serial));
-    if (surface.latest) |old| _ = c.pixman_image_unref(old);
-    surface.latest = c.pixman_image_create_bits(c.PIXMAN_x8r8g8b8, req.box.width, req.box.height, null, 0).?;
-    surface.pending_window.geometry = .{ .width = req.box.width, .height = req.box.height };
-    surface.attached = true;
-    surface.geometry_dirty = true;
-    c.tree_commit(surface, true);
+    const Acquired = struct {
+        fn commitLatest(s: *Surface) !void {
+            const entries: [*]const c.struct_window_configure = @ptrCast(@alignCast(s.serials.data.?));
+            const req = entries[s.serials.size / @sizeOf(c.struct_window_configure) - 1];
+            try expect(c.window_take_configure(s, req.serial));
+            if (s.latest) |old| _ = c.pixman_image_unref(old);
+            const image = c.pixman_image_create_bits(c.PIXMAN_x8r8g8b8, req.box.width, req.box.height, null, 0).?;
+            @memset(c.pixman_image_get_data(image)[0..@intCast(req.box.width * req.box.height)], 0xffffffff);
+            s.latest = image;
+            s.pending_window.geometry = .{ .width = req.box.width, .height = req.box.height };
+            s.attached = true;
+            s.geometry_dirty = true;
+            c.tree_commit(s, true);
+        }
+        fn rounded(s: *Surface, child_surface: *Surface, compositor: *Server) !void {
+            try expect(s.window.ack.rim.fixed and s.window.ack.tiled_edges != 0);
+            try expect(s.visual.item.clip != null and child_surface.visual.item.clip == s.visual.item.clip);
+            try expect(s.visual.item.clip.*.radii[0] == 12); // radius 10 + Buttons rim depth 2
+            var frame: c.struct_rediwm_snap = undefined;
+            try expect(fixturePairFrame(s, &frame, true));
+            // A device pixel inside the rectangular box but outside the
+            // outer curve must show the actual underlying scene at 125%.
+            const x: usize = @intCast(@divTrunc(frame.x * 5, 4) + 1);
+            const y: usize = @intCast(@divTrunc(frame.y * 5, 4) + 1);
+            try expect(Policy.at(compositor, x, y) == 0xff123456);
+        }
+    };
+    try Acquired.commitLatest(surface); // left half
     _ = try Policy.frame(server);
-    try expect(surface.visual.item.clip == null and fixture.surfaces[1].visual.item.clip == null);
+    try Acquired.rounded(surface, &fixture.surfaces[1], server);
+    surface.tile = 3; // upper-left quarter
+    c.window_configure(surface);
+    try Acquired.commitLatest(surface);
+    _ = try Policy.frame(server);
+    try Acquired.rounded(surface, &fixture.surfaces[1], server);
+
+    surface.tile = 0;
+    surface.automatic_box = .{ .x = 8, .y = 8, .width = 52, .height = 55 };
+    surface.automatic_edges = c.XDG_TOPLEVEL_RESIZE_EDGE_TOP | c.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM | c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT | c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT;
+    c.window_configure(surface);
+    try Acquired.commitLatest(surface);
+    _ = try Policy.frame(server);
+    try Acquired.rounded(surface, &fixture.surfaces[1], server);
+
+    surface.automatic_box = .{};
+    surface.automatic_edges = 0;
+    surface.maximized = true;
+    c.window_configure(surface);
+    try Acquired.commitLatest(surface);
+    _ = try Policy.frame(server);
+    try expect(surface.window.ack.state == c.XDG_TOPLEVEL_STATE_MAXIMIZED and surface.visual.item.clip == null and fixture.surfaces[1].visual.item.clip == null);
+
+    surface.maximized = false;
+    surface.fullscreen = true;
+    c.window_configure(surface);
+    try Acquired.commitLatest(surface);
+    _ = try Policy.frame(server);
+    try expect(surface.window.ack.state == c.XDG_TOPLEVEL_STATE_FULLSCREEN and surface.visual.item.clip == null and fixture.surfaces[1].visual.item.clip == null);
 }
 
 test "flat shared sector clips upright packed scene pixels, hit and retained damage" {

@@ -563,11 +563,14 @@ pub fn sync(s: *Surface) bool {
     }
     const box: Box = .{ .x = client.x - d, .y = client.y - d, .width = client.width + 2 * d, .height = client.height + 2 * d };
     const scale = frameScale(s.server, box, f.scale);
-    // Appearance follows acquired placement, not a pending resize/drop
-    // intent. The stricter floating() predicate is for input authority.
+    // The acquired state is authoritative, not a pending resize/drop. As in
+    // Classic, manual half/quarter and automatic tiles are windowed frames.
+    // Only an active retained pair lease uses a temporary rectangular rim:
+    // its gap/feather strips are rectangular until both clients acquire.
     const ack = s.window.ack;
-    const rounded = placement == null and !ack.rim.fixed and ack.state == 0 and ack.tiled_edges == 0;
-    const radius = if (rounded) band_raster.concentricRadius(client.width, client.height, d, tokens.radius) else 0;
+    const frame_state = ui.window_shape.FrameState.fromFlags(ack.state == c.XDG_TOPLEVEL_STATE_MAXIMIZED, ack.state == c.XDG_TOPLEVEL_STATE_FULLSCREEN);
+    const inner_radius = frame_state.cornerRadius(tokens.radius, 1);
+    const radius = if (placement == null) band_raster.concentricRadius(client.width, client.height, d, inner_radius) else 0;
     const redraw = f.clip.radii[0] != radius or f.box.width != box.width or f.box.height != box.height or scale != f.scale or !std.meta.eql(f.cached, st);
     if (f.map_id != s.map_id or redraw) {
         f.pressed = null;
