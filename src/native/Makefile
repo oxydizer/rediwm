@@ -286,3 +286,7 @@ test-clipboard-source: $(out)/seat.zig $(out)/ext-data-control-client.h $(out)/e
 test-protocols: $(out)/seat.zig $(out)/tablet.o $(out)/node.o $(foreach name,$(scene_protocols) $(seat_protocols),$(out)/$(name).o)
 	zig build-obj $(ZIG_FLAGS) -lc --dep native_scene $(band_ui_dep) --dep desktop_model -Mroot=../native_seat_protocols.zig -Mnative_scene=$< $(band_ui_modules) -femit-bin=$(out)/protocols-test.o -Mdesktop_model=../desktop_model/mod.zig
 	zig test $(ZIG_FLAGS) -lc --dep native_scene --dep snap_model --dep desktop_model -Mroot=../../tests/native_scene/protocols.zig -Mnative_scene=$< -Msnap_model=../snap_model.zig $(out)/protocols-test.o $(filter %.o,$^) $(shell pkg-config --libs wayland-client wayland-server pixman-1) -Mdesktop_model=../desktop_model/mod.zig
+
+.PHONY: test-switcher-sector
+test-switcher-sector: $(out)/seat.zig $(out)/node.o
+	zig test $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../native_switcher_sector_test.zig -Mnative_scene=$< $(out)/node.o $(shell pkg-config --libs wayland-server pixman-1)
