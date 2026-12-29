@@ -93,6 +93,64 @@ test "software sample uses presented row stride, crop and opaque XRGB packing" {
     try t.expect(!sampleCopy(image, 2, 0, 1, 2, &sample));
 }
 
+// Opt-in diagnostic only. A submitted frame is not evidence until its DRM
+// page-flip callback completes. No modeset, keep or failed queue counts.
+const ScanoutTrace = struct {
+    const Kind = enum { composed, direct };
+    enabled: bool = false,
+    queued: ?Kind = null,
+    front: ?Kind = null,
+    composed: u64 = 0,
+    direct: u64 = 0,
+
+    fn submit(self: *ScanoutTrace, bypass: bool) void {
+        if (!self.enabled) return;
+        std.debug.assert(self.queued == null);
+        self.queued = if (bypass) .direct else .composed;
+    }
+
+    fn presented(self: *ScanoutTrace) ?Kind {
+        if (!self.enabled) return null;
+        const kind = self.queued orelse return null;
+        self.queued = null;
+        switch (kind) {
+            .composed => self.composed +|= 1,
+            .direct => self.direct +|= 1,
+        }
+        if (self.front == kind) return null;
+        self.front = kind;
+        return kind;
+    }
+};
+
+test "KMS scanout trace reports only completed mode transitions" {
+    const t = std.testing;
+    var trace: ScanoutTrace = .{};
+    trace.submit(true);
+    try t.expect(trace.presented() == null);
+    try t.expectEqual(@as(u64, 0), trace.direct);
+    trace = .{ .enabled = true };
+    trace.submit(false);
+    try t.expect(trace.front == null);
+    try t.expectEqual(ScanoutTrace.Kind.composed, trace.presented().?);
+    trace.submit(true);
+    try t.expectEqual(@as(u64, 0), trace.direct);
+    try t.expectEqual(ScanoutTrace.Kind.direct, trace.presented().?);
+    trace.submit(true);
+    try t.expect(trace.presented() == null);
+    trace.submit(false);
+    try t.expectEqual(ScanoutTrace.Kind.composed, trace.presented().?);
+    trace.submit(true);
+    try t.expectEqual(ScanoutTrace.Kind.direct, trace.presented().?);
+    try t.expect(trace.presented() == null);
+    trace.submit(false); // abandoned during teardown
+    try t.expectEqual(@as(u64, 2), trace.composed);
+    try t.expectEqual(@as(u64, 3), trace.direct);
+    trace = .{ .enabled = true };
+    trace.submit(false);
+    try t.expectEqual(ScanoutTrace.Kind.composed, trace.presented().?);
+}
+
 pub const Controller = struct {
     kms: *Kms,
     index: c_uint,
@@ -104,6 +162,7 @@ pub const Controller = struct {
     gpu_front: bool = false,
     gpu_pending: bool = false,
     bypass: bool = false,
+    scanout_trace: ScanoutTrace = .{},
     disabled: bool = false,
     hardware_cursor: bool = false,
     hardware_front: bool = false,
@@ -160,6 +219,8 @@ pub const Controller = struct {
         const fd = self.kms.fd;
         const cursor_diag = c.getenv("REDIWM_NATIVE_CURSOR_DIAGNOSTICS");
         self.cursor_diagnostics = cursor_diag != null and c.strcmp(cursor_diag, "1") == 0;
+        const scanout_trace = c.getenv("REDIWM_NATIVE_SCANOUT_TRACE");
+        self.scanout_trace = .{ .enabled = scanout_trace != null and c.strcmp(scanout_trace, "1") == 0 };
         if (self.kms.timing_enabled) {
             self.timing = Timing.Trace.init(nowNs(), @intCast(@max(0, self.path.mode.refresh_mhz)));
             self.timing.target_enabled = self.kms.target_timing_enabled;
@@ -234,6 +295,10 @@ pub const Controller = struct {
     pub fn stop(self: *Controller) void {
         const server = self.kms.server;
         self.closeProbe();
+        if (self.scanout_trace.enabled) {
+            std.debug.print("clint-scanout-summary head={d} connector={d} completed_direct={d} completed_composed={d} abandoned={d}\n", .{ self.index, self.path.connector, self.scanout_trace.direct, self.scanout_trace.composed, @intFromBool(self.scanout_trace.queued != null) });
+            self.scanout_trace = .{};
+        }
         if (self.cursor_diagnostics) {
             const mode = self.path.mode;
             std.debug.print("clint-cursor-frames head={d} width={d} height={d} scale120={d} hardware={d} software={d} hidden={d} promoted={d} demoted={d}\n", .{
@@ -750,6 +815,7 @@ pub const Controller = struct {
         self.barrier_serial = c.pacing_ticket(server, self.index);
         self.frame_receipt = @import("native_frame_receipt.zig").Ticket.submit(server, self.index);
         self.pending = true;
+        self.scanout_trace.submit(self.bypass);
         if (kms.move_probe_enabled) self.move_latency.accepted(self.gpu_pending and !self.bypass and damage.width != 0, self.move_queue_ns);
         outcome = if (self.bypass) .bypass else if (self.gpu_pending) .gpu else .software;
         return true;
@@ -860,6 +926,9 @@ pub const Controller = struct {
         }
         // Extend the kernel's wrapping 32-bit counter.
         self.sequence += sequence -% @as(u32, @truncate(self.sequence));
+        if (self.scanout_trace.presented()) |kind| {
+            std.debug.print("clint-scanout head={d} connector={d} seq={d} mode={s} completed_direct={d} completed_composed={d}\n", .{ self.index, self.path.connector, self.sequence, @tagName(kind), self.scanout_trace.direct, self.scanout_trace.composed });
+        }
         const kernel_ns = @as(u64, seconds) * std.time.ns_per_s + ns;
         if (self.kms.timing_enabled) self.timing.presented(self.sequence, kernel_ns, callback_ns);
         if (self.kms.move_probe_enabled) self.move_latency.presented(kernel_ns, callback_ns);
