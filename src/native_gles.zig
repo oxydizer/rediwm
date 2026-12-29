@@ -104,6 +104,20 @@ pub const Graphics = struct {
         return true;
     }
 
+    pub fn drawRetained(self: *Graphics, retained: *@import("native_preview.zig").RetainedCard, server: *Server, lease: *const bool, id: u64, card: *const c.struct_card_geometry, backing: [4]f32, scale: f64, ox: f64, oy: f64, output: c.GLuint, damage: Box) bool {
+        var projected: c.struct_card_projection = undefined;
+        if (server.graphics == @as(?*c.struct_graphics, @ptrCast(self)) and self.context != null and self.context == c.eglGetCurrentContext() and
+            scale > 0 and card.width > 0 and card.height > 0 and @as(f64, @floatFromInt(card.width)) * scale <= 4096 and @as(f64, @floatFromInt(card.height)) * scale <= 4096 and
+            c.project_card(card, scale, &projected) and retained.bind(server, lease.*, id, projected.width, projected.height)) {
+            const n = retained.deck.active;
+            var batch = CardBatch{ .graphics = self, .server = server, .lease = lease, .draws = retained.draws[0..n], .serials = retained.serials[0..n] };
+            if (batch.composite(id, card, backing, scale, ox, oy, output, damage)) return true;
+        }
+        retained.deck.clear();
+        if (self.context != null and self.context == c.eglGetCurrentContext()) c.card_retire(&self.card_target);
+        return false;
+    }
+
     // Synchronous borrowed draws from a dedicated retained preview deck.
     // The caller must supply complete card-local layers (never output-cropped
     // draws), in applied stacking order, with the matching binding serials.
@@ -125,6 +139,18 @@ pub const Graphics = struct {
                 if (source.server != batch.server or source.visual.buffer == null or
                     source.visual.image_serial != serial or source.visual.buffer.*.image == null or
                     source.visual.buffer.*.image != view.*.buffer.*.image) return false;
+                // Initial admission is packed SDR SHM only. Imported DMA
+                // buffers require independent modifier and fence evidence.
+                const image = view.*.buffer.*.image;
+                const format = c.pixman_image_get_format(image);
+                if ((format != c.PIXMAN_a8r8g8b8 and format != c.PIXMAN_x8r8g8b8) or
+                    c.pixman_image_get_width(image) > 4096 or c.pixman_image_get_height(image) > 4096 or
+                    c.pixman_image_get_stride(image) != c.pixman_image_get_width(image) * 4 or
+                    c.pixman_image_get_data(image) == null) return false;
+                if (images.attachment(image)) |texture| {
+                    if (texture.buffer != null or texture.image != null or texture.wait != null or
+                        texture.upload_source != null or !texture.uploaded or texture.name == 0) return false;
+                }
                 var depth: usize = 0;
                 while (source.subsurface != null) : (depth += 1) {
                     if (depth >= @import("switcher/preview_geometry.zig").max_depth) return false;

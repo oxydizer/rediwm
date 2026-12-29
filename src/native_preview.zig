@@ -55,7 +55,7 @@ fn layerAt(source: *Surface, x: i64, y: i64) ?Layer {
 // (which excludes minimized/covered windows). Only real attached
 // subsurfaces are traversed. A popup, chrome, shell or input-method node is
 // never eligible merely because it is geometrically inside the window.
-fn collect(source: *Surface, x: i64, y: i64, depth: usize, layers: *[max_layers]Layer, used: *usize) void {
+fn collect(source: *Surface, x: i64, y: i64, depth: usize, layers: *[max_layers]Layer, used: *usize, complete: ?*bool) void {
     if (source.tree == null or used.* == layers.len) return;
     var nodes = wl.Iterator(Node, "link").init(&source.tree.*.children);
     while (nodes.next()) |node| {
@@ -64,13 +64,15 @@ fn collect(source: *Surface, x: i64, y: i64, depth: usize, layers: *[max_layers]
             if (layerAt(source, x + node.x, y + node.y)) |layer| {
                 layers[used.*] = layer;
                 used.* += 1;
-            }
-        } else if (depth < geometry.max_depth and node.type == c.REDIWM_NODE_TREE and node.enabled) {
+            } else if (complete) |ok| { ok.* = false; }
+        } else if (node.type == c.REDIWM_NODE_TREE and node.enabled) {
             var children = wl.Iterator(Surface, "pending_link").init(&source.children);
             while (children.next()) |child| {
                 if (child.tree == null or child.subsurface == null or child.parent != source or node != &child.tree.*.node) continue;
                 // Do not descend through an unmapped parent.
-                if (contentSize(child) != null) collect(child, x + node.x, y + node.y, depth + 1, layers, used);
+                if (depth < geometry.max_depth and contentSize(child) != null) {
+                    collect(child, x + node.x, y + node.y, depth + 1, layers, used, complete);
+                } else if (complete) |ok| { ok.* = false; }
                 break;
             }
         }
@@ -168,6 +170,57 @@ pub fn allowed(server: *const Server, lease_valid: bool) bool {
     return lease_valid and server.failed == 0 and !server.capture_suspended and server.locker == null and server.guard_view == null and server.seat != null;
 }
 
+// Private disabled scene subtree. Its leaves retain applied images and
+// destruction listeners, but can never appear as flat cards on the desktop.
+pub const RetainedCard = struct {
+    deck: Deck = .{},
+    draws: [max_layers]c.struct_scene_draw = undefined,
+    serials: [max_layers]u64 = undefined,
+
+    pub fn bind(self: *RetainedCard, server: *Server, lease: bool, id: u64, width: i32, height: i32) bool {
+        if (self.prepare(server, lease, id, width, height)) return true;
+        self.deck.clear();
+        return false;
+    }
+
+    fn prepare(self: *RetainedCard, server: *Server, lease: bool, id: u64, width: i32, height: i32) bool {
+        if (!allowed(server, lease) or !server.seat.*.active or server.graphics == null) return false;
+        const root = find(server, id) orelse return false;
+        const size = contentSize(root) orelse return false;
+        var layers: [max_layers]Layer = undefined;
+        var used: usize = 0;
+        var complete = true;
+        collect(root, -@as(i64, root.visual.buffer.*.node.x), -@as(i64, root.visual.buffer.*.node.y), 0, &layers, &used, &complete);
+        if (!complete or used == max_layers) return false;
+        var next: usize = 0;
+        var base = false;
+        for (layers[0..used]) |layer| {
+            const at = geometry.placement(size, layer.box, layer.crop, .{ .width = width, .height = height }) orelse return false;
+            const item = self.deck.slot(server, next) orelse return false;
+            self.deck.active = @max(self.deck.active, next + 1);
+            if (!item.bind(layer, at, 0, 0)) return false;
+            const view = &item.view;
+            const b = view.buffer;
+            view.item.kind = c.REDIWM_ITEM_BUFFER;
+            view.item.enabled = true;
+            view.item.scale = 1;
+            c.rediwm_item_set_buffer(&view.item, b, b.*.opacity * b.*.alpha_multiplier);
+            self.draws[next] = .{
+                .view = view,
+                .source = .{ .width = @floatFromInt(view.item.width), .height = @floatFromInt(view.item.height) },
+                .target = .{ .x = at.left, .y = at.top, .width = at.right - at.left, .height = at.bottom - at.top },
+            };
+            self.serials[next] = item.source_serial;
+            if (layer.source == root) base = true;
+            next += 1;
+        }
+        if (!base) return false;
+        self.deck.releaseFrom(next);
+        self.deck.active = next;
+        return true;
+    }
+};
+
 pub const Deck = struct {
     // One disabled tree is pruned by the normal scene walker when closed.
     root: ?*c.struct_rediwm_tree = null,
@@ -246,7 +299,7 @@ pub const Deck = struct {
             const h: f32 = @floatFromInt(size.height);
             var layers: [max_layers]Layer = undefined;
             var used: usize = 0;
-            collect(root, -@as(i64, root.visual.buffer.*.node.x), -@as(i64, root.visual.buffer.*.node.y), 0, &layers, &used);
+            collect(root, -@as(i64, root.visual.buffer.*.node.x), -@as(i64, root.visual.buffer.*.node.y), 0, &layers, &used, null);
             if (used == max_layers) return false;
             const collapsed = s.arc.radii[0] == s.arc.radii[1];
             if (!collapsed and !c.rediwm_sector_validate(&s.arc)) return false;
@@ -291,7 +344,7 @@ pub const Deck = struct {
             const y = c.rediwm_node_coordinate(@as(i64, request.box.y) + @divTrunc(request.box.height - fitted.height, 2));
             var layers: [max_layers]Layer = undefined;
             var used: usize = 0;
-            collect(root, -@as(i64, root.visual.buffer.*.node.x), -@as(i64, root.visual.buffer.*.node.y), 0, &layers, &used);
+            collect(root, -@as(i64, root.visual.buffer.*.node.x), -@as(i64, root.visual.buffer.*.node.y), 0, &layers, &used, null);
             const first = next;
             var failed = false;
             for (layers[0..used]) |layer| {
