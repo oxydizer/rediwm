@@ -4,6 +4,21 @@ const std = @import("std");
 const isWindow = @import("native_surface_role.zig").isWindow;
 const wl = @import("native_resource.zig");
 const snap = @import("snap_model.zig");
+/// Only the whole desktop has a layout; the seat alone is tested without one.
+const layouts = if (@hasDecl(@import("root"), "Host")) @import("native_auto_layout.zig") else struct {
+    pub const Change = struct {
+        pub fn start(_: *c.struct_server, _: []const u32) @This() {
+            return .{};
+        }
+        pub fn end(_: *@This()) void {}
+    };
+    pub fn stripNeighbor(_: *c.struct_server, _: ?*Surface, _: @import("scroll_targets.zig").Arrow) ?*Surface {
+        return null;
+    }
+    pub fn kindOf(_: *const c.struct_server, _: u32) enum { floating, split, scrolling } {
+        return .floating;
+    }
+};
 const workspace = @import("native_workspace.zig");
 const headArea = @import("native_output_geometry.zig").usableArea;
 const Seat = c.struct_seat;
@@ -328,7 +343,7 @@ fn onOutput(seat: *Seat, box: c.struct_rediwm_snap) bool {
 pub fn directional(seat: *Seat, direction: snap.Direction) bool {
     // On a scrolling workspace an arrow goes along the strip, also to a
     // column that is not in view.
-    if (@import("native_auto_layout.zig").stripNeighbor(seat.server, seat.selected, switch (direction) {
+    if (layouts.stripNeighbor(seat.server, seat.selected, switch (direction) {
         .left => .left,
         .right => .right,
         .up => .up,
@@ -606,7 +621,7 @@ fn moveTo(seat: *Seat, id: u32) bool {
     const previous = workspace.active(server);
     if (id == previous) return switchTo(seat, id);
     const root: *Surface = @constCast(workspace.owner(target));
-    var change = @import("native_auto_layout.zig").Change.start(server, &.{ previous, id });
+    var change = layouts.Change.start(server, &.{ previous, id });
     defer change.end();
     server.*.workspace_enabled = true;
     server.*.workspace_id = previous;
@@ -645,7 +660,7 @@ export fn desktop_workspace_cycle(server: *c.struct_server, forward: bool) bool 
 export fn desktop_workspace_state(server: *c.struct_server, state: *c.struct_desktop_workspace_state) void {
     const id = workspace.active(server);
     var scrolling: u32 = 0;
-    for (1..workspace.count + 1) |each| if (@import("native_auto_layout.zig").kindOf(server, @intCast(each)) == .scrolling) {
+    for (1..workspace.count + 1) |each| if (layouts.kindOf(server, @intCast(each)) == .scrolling) {
         scrolling |= workspace.bit(@intCast(each));
     };
     state.* = .{ .enabled = server.workspace_enabled, .split_mode = server.automatic_layout, .scrolling_mode = server.automatic_scrolling, .split_active = server.automatic_layout and server.automatic_suspended & workspace.bit(id) == 0, .current = id, .existing = server.workspace_existing | workspace.bit(id), .occupied = 0, .floating = server.automatic_suspended, .scrolling = scrolling };
@@ -744,7 +759,7 @@ pub fn ipcMoveWorkspace(server: *c.struct_server, target_id: u64, destination: u
     // Move the exact owner group, not whichever window happens to be
     // selected. All owned dialogs inherit the owner's slot.
     const previous = workspace.active(server);
-    var change = @import("native_auto_layout.zig").Change.start(server, &.{ source, destination });
+    var change = layouts.Change.start(server, &.{ source, destination });
     defer change.end();
     server.workspace_enabled = true;
     server.workspace_id = previous;

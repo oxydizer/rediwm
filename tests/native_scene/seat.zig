@@ -443,6 +443,15 @@ var divider_held = false;
 var divider_steps: usize = 0;
 var divider_cancelled = false;
 var divider_ends: usize = 0;
+export fn window_arrange_can(_: *Surface) bool {
+    return false;
+}
+export fn window_arrange_target(_: *Surface, _: f64, _: f64, _: *c.struct_edge_snap) bool {
+    return false;
+}
+export fn window_arrange_drop(_: *Surface, _: f64, _: f64, _: *const c.struct_edge_snap) bool {
+    return false;
+}
 export fn window_divider_begin(_: *Surface, _: u32) bool {
     divider_held = divider_allowed;
     return divider_held;

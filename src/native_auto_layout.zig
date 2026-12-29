@@ -483,13 +483,16 @@ pub export fn window_divider_begin(surface: *Surface, edges: u32) bool {
         .top = edges & c.XDG_TOPLEVEL_RESIZE_EDGE_TOP != 0,
         .bottom = edges & c.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM != 0,
     };
-    tile.state.drag = .{ .key = tile.key, .slot = tile.slot, .head = tile.head, .identity = tile.entry.identity, .held = if (tile.strip) .{ .strip = .{
+    // Made whole before it is stored: an early return would leave a part of it
+    // behind, which the next press would free.
+    const drag: Drag = .{ .key = tile.key, .slot = tile.slot, .head = tile.head, .identity = tile.entry.identity, .held = if (tile.strip) .{ .strip = .{
         .edges = tile_drag.StripEdges.hold(&tile.entry.strip.strip, tile.key, held) orelse return false,
         .snapshot = tile.entry.strip.strip.clone(alloc) catch return false,
     } } else .{ .split = .{
         .splits = tile_drag.Splits.hold(&tile.entry.tree, tile.key, held) orelse return false,
         .snapshot = tile.entry.tree.clone(alloc) catch return false,
     } } };
+    tile.state.drag = drag;
     return true;
 }
 
