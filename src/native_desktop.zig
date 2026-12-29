@@ -736,6 +736,9 @@ pub fn main(init: std.process.Init) u8 {
         .touch_info = if (kms) Host.touchInfo else null,
         .touch_output = if (kms) Host.touchOutput else null,
         .state_changed = @import("native_settings.zig").stateChanged,
+        .window_wait_changed = if (@import("native_options").test_waits) @import("native_settings.zig").windowWaitChanged else null,
+        .frame_wait_submitted = if (@import("native_options").test_waits) @import("native_ipc.zig").frameSubmitted else null,
+        .frame_wait_presented = if (@import("native_options").test_waits) @import("native_ipc.zig").framePresented else null,
         .step = Host.step,
         .paint = Host.paint,
         .motion = Host.motion,
@@ -808,6 +811,7 @@ pub export fn native_hdr_limits(data: [*]const u8, len: usize, limits: *native.s
 
 test {
     _ = @import("ipc/native_server.zig");
+    _ = @import("native_ipc.zig");
     _ = @import("native_output_change.zig");
     _ = @import("native_config_reload.zig");
     _ = @import("pointer_change.zig");

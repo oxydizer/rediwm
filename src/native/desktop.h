@@ -155,6 +155,10 @@ struct desktop_host {
   bool (*touch_output)(void *context, const char *id, char *name, size_t capacity);
   /* Outputs, input devices or workspaces changed. Optional; only a note. */
   void (*state_changed)(void *context);
+  void (*window_wait_changed)(void *context);
+  // Private opt-in observation only; never an output render obligation.
+  uint64_t (*frame_wait_submitted)(void *context, unsigned head);
+  void (*frame_wait_presented)(void *context, uint64_t ticket, unsigned head);
   bool (*step)(void *context, int width, int height, bool wake, int *delay);
   bool (*paint)(void *context, uint32_t *pixels);
   void (*motion)(void *context, double x, double y, bool inside);
