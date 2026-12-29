@@ -208,6 +208,44 @@ class Uninstall(unittest.TestCase):
         self.assertTrue(self.anchor.exists())
         self.assertFalse(list(self.backup.iterdir()))
 
+    def test_cursor_copy_uses_installer_owner_and_keeps_links(self):
+        # Execute the actual copy line from the installer, using disposable
+        # themes. A privileged runner may reproduce the original foreign UID.
+        root_script = ROOT / "scripts/install-session-root.sh"
+        lines = [line for line in root_script.read_text().splitlines()
+                 if line.startswith("cp -a ") and line.endswith('"$cursor_stage/"')]
+        self.assertEqual(len(lines), 1)
+        source = Path(self.temp.name) / "cursor-source"
+        dest = Path(self.temp.name) / "cursor-stage"
+        dest.mkdir()
+        themes = [source / name for name in ("dark", "light")]
+        for theme in themes:
+            (theme / "cursors").mkdir(parents=True)
+        arrow = themes[0] / "cursors/arrow"
+        alias = themes[1] / "cursors/arrow"
+        arrow.write_bytes(b"cursor")
+        os.link(arrow, alias)
+        pointer = themes[0] / "cursors/left_ptr"
+        pointer.symlink_to("arrow")
+        if UID == 0:
+            for path in (themes[0], themes[1], themes[0] / "cursors",
+                         themes[1] / "cursors", arrow, pointer):
+                os.chown(path, 65534, 65534, follow_symlinks=False)
+        env = dict(os.environ, cursor_stage=str(dest))
+        subprocess.run(["/bin/sh", "-c", lines[0], "copy", *map(str, themes)],
+                       env=env, check=True)
+        first = dest / "dark/cursors/arrow"
+        second = dest / "light/cursors/arrow"
+        self.assertEqual(first.stat().st_ino, second.stat().st_ino)
+        self.assertEqual(first.read_bytes(), b"cursor")
+        self.assertEqual(os.readlink(dest / "dark/cursors/left_ptr"), "arrow")
+        for path in (dest / "dark", dest / "light", first, second,
+                     dest / "dark/cursors/left_ptr"):
+            self.assertEqual(path.lstat().st_uid, os.geteuid())
+        # Also exercise the ownership contract in unprivileged CI, where
+        # source and destination UIDs necessarily match.
+        self.assertIn("--no-preserve=ownership", lines[0].split())
+
     def test_real_cached_installer_staging(self):
         if UID == 0:
             self.skipTest("staging must never execute as root")
