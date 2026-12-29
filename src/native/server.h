@@ -54,6 +54,13 @@ struct native_output {
   void (*refresh_gamma)(struct server *);
 };
 
+/* What outside docks and window switchers follow. */
+struct dock_hooks {
+  void (*sync)(struct server *);
+  void (*output_bound)(struct output_head *, struct wl_resource *);
+  void (*output_gone)(struct output_head *);
+};
+
 struct server {
   struct wl_display *display;
   struct xwm *xwm;
@@ -166,6 +173,11 @@ struct server {
   // The renderer failed: the row must go before anything is shown.
   void (*switcher_lost)(struct seat *);
   bool (*switcher_tick)(struct seat *);
+  // Whether an outside dock may change windows now, and bring one up with the
+  // keyboard, from its workspace if need be.
+  bool (*dock_allowed)(struct seat *, struct wl_client *);
+  void (*show_window)(struct seat *, struct surface *, struct wl_client *);
+  const struct dock_hooks *docks; // null until a client asks for windows
   bool (*switcher_valid)(struct seat *);
   // Seat-owned IME overlay ordering, absent from headless/nested backends.
   bool (*ime_order)(struct server *);
@@ -522,6 +534,7 @@ void snapshot_presented(struct server *server);
 bool security_init(struct server *);
 void security_finish(struct server *);
 bool foreign_init(struct server *);
+bool foreign_manager_init(struct server *);
 void foreign_sync(struct server *);
 
 struct desktop_host;

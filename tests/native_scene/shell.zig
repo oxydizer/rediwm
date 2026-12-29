@@ -188,6 +188,9 @@ export fn security_init(_: *Server) bool {
 export fn security_finish(_: *Server) void {
     log(.security, .{});
 }
+export fn foreign_manager_init(_: *Server) bool {
+    return true;
+}
 export fn foreign_init(_: *Server) bool {
     return true;
 }

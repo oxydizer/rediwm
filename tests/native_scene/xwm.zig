@@ -390,6 +390,7 @@ export fn output_area(surface: *Surface, whole: bool) c.struct_rediwm_snap {
 export fn repaint(_: *c.struct_server) void {
     log(.repaint, .{});
 }
+export fn desktop_changed(_: *c.struct_server) void {}
 export fn desktop_windows_changed(_: *c.struct_server) void {
     log(.changed, .{});
     for (&world.surfaces) |*surface| for ([_][*c]const u8{ surface.title, surface.app_id }) |text| {

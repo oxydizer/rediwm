@@ -409,8 +409,7 @@ export fn desktop_activate_app(server: *c.struct_server, app_id: [*c]const u8, l
 // Same policy as the taskbar and workspace shortcuts. The private IPC
 // adapter finds the exact mapped ID, never another window of the same app.
 pub export fn seat_focus_window_id(seat: *Seat, id: u64) c_int {
-    if (!allowed(seat) or seat.switcher.count != 0 or seat.switcher_pointer_grab or
-        seat.xdg_menu_target != 0 or seat.xdg_menu_opener_grab) return 0;
+    if (!allowed(seat) or choosing(seat)) return 0;
     if (id == 0) return -1;
     var windows = wl.Surfaces.init(&seat.server.*.surfaces);
     while (windows.next()) |surface| {
@@ -578,8 +577,40 @@ fn allowed(seat: *Seat) bool {
 }
 
 fn actionContextAllowed(seat: *Seat) bool {
-    return seat.active and seat.server.*.locker == null and seat.transfer == null and seat.grab.target == null and c.popup_grab(seat.server) == null and
-        (seat.focus == null or seat.focus.*.root == null or seat.focus.*.root.*.layer == null);
+    return undisturbed(seat) and focusedLayer(seat) == null;
+}
+
+fn undisturbed(seat: *Seat) bool {
+    return seat.active and seat.server.*.locker == null and seat.transfer == null and seat.grab.target == null and c.popup_grab(seat.server) == null;
+}
+
+/// The panel, launcher or prompt that has the keyboard.
+fn focusedLayer(seat: *Seat) ?*Surface {
+    if (seat.focus == null or seat.focus.*.root == null or seat.focus.*.root.*.layer == null) return null;
+    return seat.focus.*.root;
+}
+
+fn choosing(seat: *const Seat) bool {
+    return seat.switcher.count != 0 or seat.switcher_pointer_grab or seat.xdg_menu_target != 0 or seat.xdg_menu_opener_grab;
+}
+
+/// Whether a dock or window switcher from outside may change windows: under
+/// the rules for everyone (`seat_focus_window_id`), except that its own
+/// surface may have the keyboard. A switcher asks while it is still open, and
+/// takes nothing from anyone. Another one's prompt keeps the keyboard.
+pub fn dockAllowed(raw: [*c]Seat, client: ?*c.struct_wl_client) callconv(.c) bool {
+    const seat: *Seat = raw orelse return false;
+    if (seat.buttons != 0 or !undisturbed(seat) or choosing(seat)) return false;
+    const layer = focusedLayer(seat) orelse return true;
+    return layer.base != null and c.wl_resource_get_client(layer.base) == client;
+}
+
+pub fn showWindow(raw: [*c]Seat, surface: [*c]Surface, client: ?*c.struct_wl_client) callconv(.c) void {
+    const seat: *Seat = raw orelse return;
+    if (!dockAllowed(seat, client) or !presentAny(surface)) return;
+    if (workspace.slot(surface) != workspace.active(seat.server)) enter(seat, workspace.slot(surface));
+    retireSelection(seat);
+    seat_activate_window(seat, surface);
 }
 
 fn retireSelection(seat: *Seat) void {
@@ -599,9 +630,12 @@ fn remember(seat: *Seat) void {
 
 fn switchTo(seat: *Seat, id: u32) bool {
     if (!allowed(seat) or id == 0 or id > workspace.count) return false;
+    if (!seat.server.*.workspace_enabled or workspace.active(seat.server) != id) enter(seat, id);
+    return true;
+}
+
+fn enter(seat: *Seat, id: u32) void {
     const server = seat.server;
-    const previous = workspace.active(server);
-    if (server.*.workspace_enabled and previous == id) return true;
     remember(seat);
     server.*.workspace_enabled = true;
     server.*.workspace_id = id;
@@ -624,7 +658,6 @@ fn switchTo(seat: *Seat, id: u32) bool {
     server.*.full_repaint = true;
     @import("native_repaint_origin.zig").emit(server, .seat_windows_switch_to);
     @import("native_state_note.zig").changed(server);
-    return true;
 }
 
 fn moveTo(seat: *Seat, id: u32) bool {

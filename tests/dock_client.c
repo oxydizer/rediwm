@@ -1,0 +1,237 @@
+/* An outside dock: lists the windows through wlr-foreign-toplevel-management
+ * and does what stdin says. After each line "sync <n>" everything the
+ * compositor had to say is printed. Windows go by their app ID. "panel" and
+ * "unpanel" show and hide a surface of its own that takes the keyboard, as a
+ * launcher or window switcher has. */
+#define _GNU_SOURCE
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#include <wayland-client.h>
+
+#include "wlr-foreign-toplevel-client-protocol.h"
+#include "wlr-layer-shell-client-protocol.h"
+
+struct window {
+  struct zwlr_foreign_toplevel_handle_v1 *handle;
+  char *app;
+  struct window *next;
+};
+struct output {
+  struct wl_output *proxy;
+  char name[64];
+  struct output *next;
+};
+static struct window *windows;
+static struct output *outputs;
+static struct wl_seat *seat;
+static struct zwlr_foreign_toplevel_manager_v1 *manager;
+static struct wl_compositor *compositor;
+static struct wl_shm *shm;
+static struct zwlr_layer_shell_v1 *layers;
+static struct wl_surface *panel_surface;
+static struct zwlr_layer_surface_v1 *panel;
+
+static struct window *of(struct zwlr_foreign_toplevel_handle_v1 *handle) {
+  return handle ? zwlr_foreign_toplevel_handle_v1_get_user_data(handle) : NULL;
+}
+static const char *name(struct zwlr_foreign_toplevel_handle_v1 *handle) {
+  struct window *window = of(handle);
+  return window && window->app ? window->app : "-";
+}
+static const char *output_name(struct wl_output *proxy) {
+  for (struct output *output = outputs; output; output = output->next)
+    if (output->proxy == proxy) return output->name;
+  return "-";
+}
+
+static void title(void *data, struct zwlr_foreign_toplevel_handle_v1 *handle, const char *text) {
+  (void)data;
+  printf("title %s %s\n", name(handle), text);
+}
+static void app_id(void *data, struct zwlr_foreign_toplevel_handle_v1 *handle, const char *text) {
+  struct window *window = data;
+  free(window->app);
+  window->app = strdup(text);
+  printf("app %s\n", name(handle));
+}
+static void enter(void *data, struct zwlr_foreign_toplevel_handle_v1 *handle, struct wl_output *output) {
+  (void)data;
+  printf("enter %s %s\n", name(handle), output_name(output));
+}
+static void leave(void *data, struct zwlr_foreign_toplevel_handle_v1 *handle, struct wl_output *output) {
+  (void)data;
+  printf("leave %s %s\n", name(handle), output_name(output));
+}
+static void state(void *data, struct zwlr_foreign_toplevel_handle_v1 *handle, struct wl_array *array) {
+  (void)data;
+  static const char *const names[] = {"maximized", "minimized", "activated", "fullscreen"};
+  uint32_t *value;
+  printf("state %s", name(handle));
+  wl_array_for_each(value, array) {
+    assert(*value < 4);
+    printf(" %s", names[*value]);
+  }
+  puts("");
+}
+static void done(void *data, struct zwlr_foreign_toplevel_handle_v1 *handle) {
+  (void)data;
+  printf("done %s\n", name(handle));
+}
+static void closed(void *data, struct zwlr_foreign_toplevel_handle_v1 *handle) {
+  struct window *window = data;
+  printf("closed %s\n", name(handle));
+  for (struct window **link = &windows; *link; link = &(*link)->next)
+    if (*link == window) {
+      *link = window->next;
+      break;
+    }
+  zwlr_foreign_toplevel_handle_v1_destroy(handle);
+  free(window->app);
+  free(window);
+}
+static void parent(void *data, struct zwlr_foreign_toplevel_handle_v1 *handle, struct zwlr_foreign_toplevel_handle_v1 *owner) {
+  (void)data;
+  printf("parent %s %s\n", name(handle), owner ? name(owner) : "none");
+}
+static const struct zwlr_foreign_toplevel_handle_v1_listener handle_events = {title, app_id, enter, leave, state, done, closed, parent};
+
+static void toplevel(void *data, struct zwlr_foreign_toplevel_manager_v1 *source, struct zwlr_foreign_toplevel_handle_v1 *handle) {
+  (void)data;
+  (void)source;
+  struct window *window = calloc(1, sizeof(*window));
+  assert(window);
+  window->handle = handle;
+  window->next = windows;
+  windows = window;
+  zwlr_foreign_toplevel_handle_v1_add_listener(handle, &handle_events, window);
+}
+static void finished(void *data, struct zwlr_foreign_toplevel_manager_v1 *source) {
+  (void)data;
+  puts("finished");
+  zwlr_foreign_toplevel_manager_v1_destroy(source);
+  manager = NULL;
+}
+static const struct zwlr_foreign_toplevel_manager_v1_listener manager_events = {toplevel, finished};
+
+static void geometry(void *d, struct wl_output *o, int32_t x, int32_t y, int32_t w, int32_t h, int32_t s, const char *a, const char *b, int32_t t) {
+  (void)d, (void)o, (void)x, (void)y, (void)w, (void)h, (void)s, (void)a, (void)b, (void)t;
+}
+static void mode(void *d, struct wl_output *o, uint32_t f, int32_t w, int32_t h, int32_t r) { (void)d, (void)o, (void)f, (void)w, (void)h, (void)r; }
+static void output_done(void *d, struct wl_output *o) { (void)d, (void)o; }
+static void scale(void *d, struct wl_output *o, int32_t f) { (void)d, (void)o, (void)f; }
+static void output_called(void *data, struct wl_output *proxy, const char *text) {
+  (void)proxy;
+  struct output *output = data;
+  snprintf(output->name, sizeof(output->name), "%s", text);
+}
+static void description(void *d, struct wl_output *o, const char *t) { (void)d, (void)o, (void)t; }
+static const struct wl_output_listener output_events = {geometry, mode, output_done, scale, output_called, description};
+
+enum { PANEL_SIZE = 40 };
+static void panel_configure(void *data, struct zwlr_layer_surface_v1 *target, uint32_t serial, uint32_t width, uint32_t height) {
+  (void)data, (void)width, (void)height;
+  const int size = PANEL_SIZE * PANEL_SIZE * 4;
+  int fd = memfd_create("panel", 0);
+  assert(fd >= 0 && !ftruncate(fd, size));
+  struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, size);
+  struct wl_buffer *buffer = wl_shm_pool_create_buffer(pool, 0, PANEL_SIZE, PANEL_SIZE, PANEL_SIZE * 4, WL_SHM_FORMAT_XRGB8888);
+  zwlr_layer_surface_v1_ack_configure(target, serial);
+  wl_surface_attach(panel_surface, buffer, 0, 0);
+  wl_surface_commit(panel_surface);
+  wl_shm_pool_destroy(pool);
+  close(fd);
+}
+static void panel_closed(void *data, struct zwlr_layer_surface_v1 *target) { (void)data, (void)target; }
+static const struct zwlr_layer_surface_v1_listener panel_events = {panel_configure, panel_closed};
+static void show_panel(void) {
+  panel_surface = wl_compositor_create_surface(compositor);
+  panel = zwlr_layer_shell_v1_get_layer_surface(layers, panel_surface, NULL, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "switcher");
+  zwlr_layer_surface_v1_add_listener(panel, &panel_events, NULL);
+  zwlr_layer_surface_v1_set_size(panel, PANEL_SIZE, PANEL_SIZE);
+  zwlr_layer_surface_v1_set_keyboard_interactivity(panel, ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE);
+  wl_surface_commit(panel_surface);
+}
+static void hide_panel(void) {
+  zwlr_layer_surface_v1_destroy(panel);
+  wl_surface_destroy(panel_surface);
+}
+
+static uint32_t late_manager; /* bound after the outputs, for their names */
+static void global(void *data, struct wl_registry *registry, uint32_t id, const char *interface, uint32_t version) {
+  (void)data;
+  if (!strcmp(interface, wl_seat_interface.name)) {
+    seat = wl_registry_bind(registry, id, &wl_seat_interface, 1);
+  } else if (!strcmp(interface, wl_compositor_interface.name)) {
+    compositor = wl_registry_bind(registry, id, &wl_compositor_interface, 4);
+  } else if (!strcmp(interface, wl_shm_interface.name)) {
+    shm = wl_registry_bind(registry, id, &wl_shm_interface, 1);
+  } else if (!strcmp(interface, zwlr_layer_shell_v1_interface.name)) {
+    layers = wl_registry_bind(registry, id, &zwlr_layer_shell_v1_interface, 1);
+  } else if (!strcmp(interface, wl_output_interface.name)) {
+    struct output *output = calloc(1, sizeof(*output));
+    assert(output && version >= 4);
+    output->proxy = wl_registry_bind(registry, id, &wl_output_interface, 4);
+    output->next = outputs;
+    outputs = output;
+    wl_output_add_listener(output->proxy, &output_events, output);
+  } else if (!strcmp(interface, zwlr_foreign_toplevel_manager_v1_interface.name)) {
+    assert(version == 3);
+    late_manager = id;
+  }
+}
+static void global_remove(void *data, struct wl_registry *registry, uint32_t id) { (void)data, (void)registry, (void)id; }
+static const struct wl_registry_listener registry_events = {global, global_remove};
+
+static void command(const char *verb, const char *app, const char *extra) {
+  struct zwlr_foreign_toplevel_handle_v1 *handle = NULL;
+  for (struct window *window = windows; window; window = window->next)
+    if (!handle && window->app && !strcmp(window->app, app)) handle = window->handle; /* the newest */
+  if (!handle) {
+    printf("no window %s\n", app);
+    return;
+  }
+  struct wl_output *output = NULL;
+  for (struct output *candidate = outputs; candidate; candidate = candidate->next)
+    if (!output && !strcmp(candidate->name, extra)) output = candidate->proxy; /* the newest */
+  if (!strcmp(verb, "activate")) zwlr_foreign_toplevel_handle_v1_activate(handle, seat);
+  else if (!strcmp(verb, "close")) zwlr_foreign_toplevel_handle_v1_close(handle);
+  else if (!strcmp(verb, "maximize")) zwlr_foreign_toplevel_handle_v1_set_maximized(handle);
+  else if (!strcmp(verb, "unmaximize")) zwlr_foreign_toplevel_handle_v1_unset_maximized(handle);
+  else if (!strcmp(verb, "minimize")) zwlr_foreign_toplevel_handle_v1_set_minimized(handle);
+  else if (!strcmp(verb, "unminimize")) zwlr_foreign_toplevel_handle_v1_unset_minimized(handle);
+  else if (!strcmp(verb, "fullscreen")) zwlr_foreign_toplevel_handle_v1_set_fullscreen(handle, output);
+  else if (!strcmp(verb, "unfullscreen")) zwlr_foreign_toplevel_handle_v1_unset_fullscreen(handle);
+  else assert(!"unknown command");
+}
+
+int main(void) {
+  setvbuf(stdout, NULL, _IOLBF, 0);
+  struct wl_display *display = wl_display_connect(NULL);
+  assert(display);
+  struct wl_registry *registry = wl_display_get_registry(display);
+  wl_registry_add_listener(registry, &registry_events, NULL);
+  wl_display_roundtrip(display);
+  wl_display_roundtrip(display);
+  if (!late_manager) {
+    puts("no manager");
+    return 0;
+  }
+  manager = wl_registry_bind(registry, late_manager, &zwlr_foreign_toplevel_manager_v1_interface, 3);
+  zwlr_foreign_toplevel_manager_v1_add_listener(manager, &manager_events, NULL);
+  char line[256];
+  for (int count = 0;; count++) {
+    if (wl_display_roundtrip(display) < 0) return 1;
+    printf("sync %d\n", count);
+    if (!fgets(line, sizeof(line), stdin)) return 0;
+    char verb[32] = "", app[128] = "", extra[64] = "";
+    sscanf(line, "%31s %127s %63s", verb, app, extra);
+    if (!strcmp(verb, "panel")) show_panel();
+    else if (!strcmp(verb, "unpanel")) hide_panel();
+    else if (!strcmp(verb, "stop")) zwlr_foreign_toplevel_manager_v1_stop(manager);
+    else if (*verb && strcmp(verb, "sync")) command(verb, app, extra);
+  }
+}

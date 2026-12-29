@@ -227,6 +227,7 @@ const Window = struct {
         if (self.modes.target == null) return;
         surface.fullscreen = self.modes.requested.fullscreen;
         surface.maximized = self.modes.requested.maximized();
+        if (server.docks != null) c.desktop_changed(server);
         _ = self.confirmMode(manager);
         _ = c.xcb_flush(manager.connection);
     }

@@ -55,6 +55,7 @@ export fn wl_resource_get_client(_: Resource) ?*c.struct_wl_client {
 }
 extern fn test_window_open(surface: *Surface) void;
 
+export fn desktop_changed(_: *c.struct_server) void {}
 export fn wl_client_post_no_memory(_: ?*c.struct_wl_client) void {}
 export fn wl_resource_set_implementation(resource: Resource, requests: ?*const anyopaque, data: ?*anyopaque, gone: c.wl_resource_destroy_func_t) void {
     const target = slot(resource);

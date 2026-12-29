@@ -6,6 +6,7 @@
 struct surface;
 struct server;
 struct update;
+struct output_head;
 
 struct size_limits {
   int32_t min_width, min_height, max_width, max_height;
@@ -117,6 +118,8 @@ bool window_fullscreen(const struct surface *surface);
 void window_configure(struct surface *surface);
 void window_reconfigure(struct surface *surface);
 bool window_toggle_mode(struct surface *surface, bool fullscreen);
+/* The head is where to be fullscreen, or null for where the window is. */
+bool window_set_mode(struct surface *surface, bool fullscreen, bool enabled, struct output_head *head);
 bool window_tile_step(struct surface *surface, int action);
 bool window_toggle_floating(struct surface *);
 struct desktop_window_state;

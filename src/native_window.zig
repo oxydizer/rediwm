@@ -54,6 +54,8 @@ fn configure(s: *Surface, box: Box, edges: u32, state: u32, tiled_edges: u32, re
         }
         var states = c.struct_wl_array{ .size = count * @sizeOf(u32), .data = &flags };
         c.xdg_toplevel_send_configure(s.top, box.width, box.height, &states);
+        // Its mode may be new to them.
+        if (s.server.*.docks != null) c.desktop_changed(s.server);
     }
     c.xdg_surface_send_configure(s.role, entry.serial);
     s.debug_configure_serial = entry.serial;
@@ -1343,6 +1345,17 @@ export fn window_toggle_mode(target: ?*Surface, full: bool) bool {
         mode(s, false, !s.maximized);
     }
     return true;
+}
+export fn window_set_mode(target: ?*Surface, full: bool, enabled: bool, head: ?*c.struct_output_head) bool {
+    const s = target orelse return false;
+    if (s.root == null or s.minimized or s.server.*.locker != null) return false;
+    // X11 clients choose their display by position.
+    if (full and enabled and head != null and s.top != null and s.phase != c.INITIAL) {
+        s.fullscreen_head = head;
+        mode(s, true, true);
+        return true;
+    }
+    return (if (full) s.fullscreen else s.maximized) == enabled or window_toggle_mode(s, full);
 }
 fn maximize(_: Client, r: R) callconv(.c) void {
     mode(surface(r), false, true);

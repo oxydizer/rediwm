@@ -14,6 +14,7 @@ comptime {
     _ = @import("native_layer.zig");
     _ = @import("native_security.zig");
     _ = @import("native_foreign.zig");
+    _ = @import("native_foreign_manager.zig");
     _ = @import("native_scale.zig");
     _ = @import("native_feedback.zig");
     _ = @import("native_pacing.zig");
