@@ -43,7 +43,7 @@ ifneq (,$(findstring REDIWM_NATIVE_GPU,$(scene_flags)))
 gpu_headers := $(out)/linux-dmabuf-server.h $(out)/syncobj-server.h sync.h
 endif
 ifeq ($(renderer),gles)
-gpu_headers += ../scene_dma_image.h ../scene_program_build.h ../scene_pass_uniform.h ../scene_quad.h $(out)/gles_sources.h $(out)/draw_uniforms.h
+gpu_headers += ../scene_dma_image.h ../scene_program_build.h gles_card_target.h gles_card.h ../scene_card_projection.h ../scene_card_uniforms.h ../scene_pass_uniform.h ../scene_quad.h $(out)/gles_sources.h $(out)/draw_uniforms.h
 endif
 ifeq ($(renderer),vulkan)
 gpu_headers += ../vk/dma_layout.h ../vk/pipeline_build.h ../scene_quad.h $(out)/shader_modules.h $(out)/draw_uniforms.h
@@ -195,7 +195,7 @@ test-nested test-nested-gpu: $(nested_test_protocols)
 	zig test $(ZIG_FLAGS) -lc --dep native_scene --dep desktop_model -Mroot=../../tests/native_scene/nested.zig -Mnative_scene=$(filter %.zig,$^) $(out)/$@.o $(filter %.o,$^) $(shell pkg-config --libs wayland-client wayland-server pixman-1) -Mdesktop_model=../desktop_model/mod.zig
 
 # Records calls into a fake EGL and GL. The driver libraries are not linked.
-$(out)/gles.zig: $(out)/seat.zig gles.h $(out)/linux-dmabuf-client.h $(out)/linux-dmabuf-server.h $(out)/syncobj-server.h sync.h ../scene_dma_image.h ../scene_program_build.h ../scene_pass_uniform.h ../scene_quad.h $(out)/gles_sources.h
+$(out)/gles.zig: $(out)/seat.zig gles.h $(out)/linux-dmabuf-client.h $(out)/linux-dmabuf-server.h $(out)/syncobj-server.h sync.h ../scene_dma_image.h ../scene_program_build.h gles_card_target.h gles_card.h ../scene_card_projection.h ../scene_card_uniforms.h ../scene_pass_uniform.h ../scene_quad.h $(out)/gles_sources.h
 	zig translate-c -lc -DREDIWM_NATIVE_GPU=1 -DREDIWM_NATIVE_GLES=1 $(shell pkg-config --cflags wayland-server wayland-client pixman-1 libdrm gbm egl glesv2) -I$(out) bindings.h > $@
 
 .PHONY: test-gles
@@ -304,3 +304,8 @@ test-switcher-hub:
 test-switcher-card: $(out)/gles_sources.h $(out)/draw_uniforms.h
 	$(CC) -std=c11 -I. -I$(out) ../../tests/native_scene/cover_flow_pixels.c $(shell pkg-config --cflags --libs egl glesv2) -lm -o $(out)/cover-flow-pixels
 	EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1 $(out)/cover-flow-pixels
+
+.PHONY: test-switcher-composite
+test-switcher-composite: $(out)/gles_sources.h $(out)/draw_uniforms.h
+	$(CC) -std=c11 -I. -I$(out) ../../tests/native_scene/card_composite.c $(shell pkg-config --cflags --libs egl glesv2) -lm -o $(out)/card-composite
+	EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1 $(out)/card-composite

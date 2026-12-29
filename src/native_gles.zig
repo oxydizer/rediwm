@@ -27,6 +27,8 @@ pub const Graphics = struct {
     bind: c.PFNGLEGLIMAGETARGETTEXTURE2DOESPROC = null,
     export_fence: c.PFNEGLDUPNATIVEFENCEFDANDROIDPROC = null,
     formats: ?*c.struct_dma_formats = null,
+    card_target: c.struct_card_target = .{},
+    card_program: Program = .{},
     shaped: Program = .{},
     converted: Program = .{},
     linear: Program = .{},
@@ -101,6 +103,63 @@ pub const Graphics = struct {
         self.height = height;
         return true;
     }
+
+    // Synchronous borrowed draws from a dedicated retained preview deck.
+    // The caller must supply complete card-local layers (never output-cropped
+    // draws), in applied stacking order, with the matching binding serials.
+    pub const CardBatch = struct {
+        graphics: *Graphics,
+        server: *Server,
+        lease: *const bool,
+        draws: []const Draw,
+        serials: []const u64,
+
+        fn valid(raw: ?*anyopaque, id: u64) callconv(.c) bool {
+            const batch: *CardBatch = @ptrCast(@alignCast(raw.?));
+            if (!@import("native_preview.zig").allowed(batch.server, batch.lease.*)) return false;
+            for (batch.draws, batch.serials) |draw, serial| {
+                const view = draw.view orelse return false;
+                if (!view.*.preview_layer or view.*.shell_clip != null or view.*.mask != null or
+                    view.*.buffer == null or frame_clip.active(draw.frame_clip)) return false;
+                var source: *c.struct_surface = view.*.preview_source orelse return false;
+                if (source.server != batch.server or source.visual.buffer == null or
+                    source.visual.image_serial != serial or source.visual.buffer.*.image == null or
+                    source.visual.buffer.*.image != view.*.buffer.*.image) return false;
+                var depth: usize = 0;
+                while (source.subsurface != null) : (depth += 1) {
+                    if (depth >= @import("switcher/preview_geometry.zig").max_depth) return false;
+                    source = source.parent orelse return false;
+                }
+                if (source.map_id != id or !@import("native_surface_role.zig").presentAny(source)) return false;
+            }
+            return true;
+        }
+
+        fn layer(raw: ?*anyopaque, i: c_uint, w: c_int, h: c_int) callconv(.c) bool {
+            const batch: *CardBatch = @ptrCast(@alignCast(raw.?));
+            const g = batch.graphics;
+            const width = g.width;
+            const height = g.height;
+            defer {
+                g.width = width;
+                g.height = height;
+            }
+            g.width = w;
+            g.height = h;
+            return g.paint(&batch.draws[i], true);
+        }
+
+        pub fn composite(batch: *CardBatch, id: u64, card: *const c.struct_card_geometry, backing: [4]f32, scale: f64, ox: f64, oy: f64, output: c.GLuint, damage: Box) bool {
+            const g = batch.graphics;
+            if (g.hdr_white != 0 or batch.draws.len != batch.serials.len or batch.draws.len > @import("switcher/preview_geometry.zig").max_layers) {
+                c.card_retire(&g.card_target);
+                return false;
+            }
+            if (g.card_program.id == 0 and !c.scene_program_build(&g.card_program, 0, c.SHADER_PANE, 0, false, report)) return false;
+            const layers: c.struct_card_layers = .{ .data = batch, .id = id, .count = @intCast(batch.draws.len), .valid = valid, .paint = layer, .backing = backing };
+            return c.card_composite(&g.card_target, &g.card_program, card, &layers, scale, ox, oy, output, g.width, g.height, damage.x, damage.y, damage.width, damage.height);
+        }
+    };
 
     // Draw one view into the current target.
     fn paint(self: *Graphics, draw: *const Draw, normal_scene: bool) bool {
@@ -287,6 +346,8 @@ export fn gles_finish(graphics: ?*c.struct_graphics) void {
         if (self.context) |context| {
             if (c.eglGetCurrentContext() == context) {
                 for ([_]*const Program{ &self.shaped, &self.converted, &self.linear, &self.linear_color, &self.encode }) |program| c.glDeleteProgram(program.id);
+                c.card_retire(&self.card_target);
+                if (self.card_program.id != 0) c.glDeleteProgram(self.card_program.id);
                 for (&self.sectors) |*program| if (program.id != 0) c.glDeleteProgram(program.id);
                 c.glDeleteTextures(1, &self.linear_texture);
                 c.glDeleteFramebuffers(1, &self.framebuffer);
