@@ -915,6 +915,7 @@ fn applyEdgeDrop(s: *Surface, target: c.struct_edge_snap, origin: [*c]const Box)
     s.manual_snap_output = target.output_id;
     s.manual_half = .{};
     s.maximized = target.kind == 1;
+    s.maximize_tile = 0;
     s.tile = if (s.maximized) 0 else target.kind - 1;
     configure(s, band.inset(s, target.box), 0, if (s.maximized) c.XDG_TOPLEVEL_STATE_MAXIMIZED else 0, if (s.tile != 0) tiledEdges(@fromBackingInt(@intCast(s.tile - 1))) else 0, 0, band.snapshot(s));
     return true;
@@ -1149,7 +1150,16 @@ fn applyLayout(s: *Surface, next: snap.Layout) void {
     s.automatic_output = 0;
     s.automatic_override = s.server.*.automatic_layout;
     s.automatic_floating = s.automatic_override;
+    // A maximized window goes back to the tile it came from, as in Classic.
+    const back: u32 = if (next == .floating and s.maximized) s.maximize_tile else 0;
+    s.maximize_tile = if (next == .maximized) s.tile else 0;
     s.maximized = next == .maximized;
+    if (back != 0) {
+        s.tile = back;
+        s.manual_half = .{};
+        window_configure(s);
+        return;
+    }
     if (next == .floating) s.manual_snap_output = 0;
     s.manual_half = .{};
     s.tile = if (next == .tiled) @as(u32, @backingInt(next.tiled)) + 1 else 0;
@@ -1234,10 +1244,15 @@ fn mode(s: *Surface, full: bool, enabled: bool) void {
     if (full) {
         s.fullscreen = enabled;
     } else {
+        if (enabled and !s.maximized) s.maximize_tile = s.tile;
+        const back: u32 = if (!enabled and s.maximized) s.maximize_tile else 0;
         s.maximized = enabled;
         if (enabled) {
             s.tile = 0;
             s.manual_half = .{};
+        } else {
+            if (back != 0) s.tile = back;
+            s.maximize_tile = 0;
         }
         if (!enabled and s.tile == 0) s.manual_snap_output = 0;
     }
@@ -1253,6 +1268,7 @@ export fn window_take_place(s: *Surface, from: *Surface) void {
     const settled = free and !s.maximized and !s.fullscreen and s.tile == 0 and s.automatic_box.width == 0 and s.restore.width == 0;
     s.workspace_id = from.workspace_id;
     s.maximized = from.maximized;
+    s.maximize_tile = from.maximize_tile;
     s.fullscreen = from.fullscreen;
     s.fullscreen_head = from.fullscreen_head;
     s.tile = from.tile;

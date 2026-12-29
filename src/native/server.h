@@ -401,6 +401,7 @@ struct surface {
   struct window_open_rules open_rules;
   bool maximized, fullscreen, minimized;
   uint32_t tile; /* 0 is floating; otherwise snap_model.Tile + 1 */
+  uint32_t maximize_tile; /* the tile a maximized window goes back to */
   struct output_head *fullscreen_head;
   int32_t dx, dy;
   pixman_image_t *latest;
