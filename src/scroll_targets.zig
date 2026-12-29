@@ -58,6 +58,35 @@ pub fn stepFor(dir: scroll.Direction, arrow: Arrow) scroll.Step {
     return if (arrow.backward()) .previous_member else .next_member;
 }
 
+/// A keyboard action on a strip.
+pub const Action = union(enum) {
+    swap: Arrow,
+    resize: Arrow,
+    consume: scroll.Side,
+    /// The next of these column widths.
+    cycle_width: []const f64,
+};
+
+/// Changes the strip as asked for the member `key`; the host then arranges it
+/// again. False if there is nothing on that side.
+pub fn act(strip: *scroll.Strip, a: std.mem.Allocator, key: scroll.Key, action: Action) !bool {
+    switch (action) {
+        .swap => |arrow| {
+            const side: scroll.Side = if (arrow.backward()) .before else .after;
+            return if (along(strip.direction, arrow.axis() == .horizontal)) strip.moveColumn(key, side) else strip.moveInColumn(key, side);
+        },
+        .resize => |arrow| {
+            if (along(strip.direction, arrow.axis() == .horizontal))
+                strip.stepWidth(key, arrow.stepPixels())
+            else
+                strip.stepWeight(key, arrow.stepPixels());
+        },
+        .consume => |side| return strip.consume(a, key, side),
+        .cycle_width => |widths| strip.cycleWidth(key, widths),
+    }
+    return true;
+}
+
 /// Whether a horizontal (Left/Right) or vertical arrow acts along the strip.
 pub fn along(dir: scroll.Direction, horizontal_arrow: bool) bool {
     return horizontal_arrow == (dir == .horizontal);

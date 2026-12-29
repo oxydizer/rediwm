@@ -23,14 +23,8 @@ fn liveOptional(restore: ?format.Geometry) ?Top.RestoreGeometry {
 pub fn nodes(a: std.mem.Allocator, list: *std.ArrayList(format.Node), node: *const layout.Node) !void {
     try model.flatten(format.Node, a, list, node);
 }
-pub fn columns(a: std.mem.Allocator, strip: *const @import("scroll_layout.zig").Strip) ![]const format.Column {
-    const result = try a.alloc(format.Column, strip.columns.items.len);
-    for (strip.columns.items, result) |column, *out| {
-        const members = try a.alloc(format.ColumnMember, column.cells.items.len);
-        for (column.cells.items, members) |cell, *member| member.* = .{ .id = cell.member.key.id, .weight = cell.weight };
-        out.* = .{ .width = column.width, .members = members };
-    }
-    return result;
+pub fn columns(a: std.mem.Allocator, strip: *const scroll.Strip) ![]const format.Column {
+    return model.columnsOf(format.Column, format.ColumnMember, a, strip);
 }
 pub fn save(server: *Server, path: []const u8, last_hash: ?*?u64) !void {
     if (server.greeter_mode or !server.world.workspaces.active) return;

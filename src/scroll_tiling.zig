@@ -434,7 +434,6 @@ const targets = @import("scroll_targets.zig");
 pub const snapDrop = targets.snapDrop;
 pub const Arrow = targets.Arrow;
 pub const stepFor = targets.stepFor;
-const along = targets.along;
 
 /// Navigate the strip on the focused window's workspace. With no window
 /// focused, carry on from the last focus on the strip under the pointer.
@@ -501,30 +500,18 @@ pub fn windowFor(server: *Server, id: u8, key: scroll.Key) ?*Top {
 pub fn execute(server: *Server, top: *Top, action: keybinds.TilingAction) !bool {
     const strip = &server.world.workspaces.tiler.strips[top.workspace_id - 1];
     const key = tiling.key(top);
-    if (tiling.editFor(action)) |edit| switch (edit) {
-        .swap => |arrow| {
-            const side: scroll.Side = if (arrow.backward()) .before else .after;
-            if (along(strip.direction, arrow.axis() == .horizontal))
-                _ = strip.moveColumn(key, side)
-            else
-                _ = strip.moveInColumn(key, side);
-        },
-        .resize => |arrow| {
-            if (along(strip.direction, arrow.axis() == .horizontal))
-                strip.stepWidth(key, arrow.stepPixels())
-            else
-                strip.stepWeight(key, arrow.stepPixels());
-        },
+    var buffer: [@import("config").loader.max_column_widths]f64 = undefined;
+    const wanted: targets.Action = if (tiling.editFor(action)) |edit| switch (edit) {
+        .swap => |arrow| .{ .swap = arrow },
+        .resize => |arrow| .{ .resize = arrow },
         .rotate => return false,
     } else switch (action) {
-        .consume_left => _ = try strip.consume(gpa, key, .before),
-        .consume_right => _ = try strip.consume(gpa, key, .after),
-        .cycle_column_width => {
-            var buffer: [@import("config").loader.max_column_widths]f64 = undefined;
-            strip.cycleWidth(key, presets(server, &buffer));
-        },
+        .consume_left => .{ .consume = .before },
+        .consume_right => .{ .consume = .after },
+        .cycle_column_width => .{ .cycle_width = presets(server, &buffer) },
         else => return false,
-    }
+    };
+    _ = try targets.act(strip, gpa, key, wanted);
     return true;
 }
 
