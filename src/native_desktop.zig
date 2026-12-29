@@ -193,6 +193,8 @@ pub const Host = struct {
     screenshot: @import("native_screenshot_host.zig").Manager = .{},
     test_screenshot: @import("native_test_screenshot.zig").Manager = .{},
     recording: @import("native_recording.zig") = .{},
+    /// `restore_layout` requests that have not been applied yet.
+    layout_restores: u32 = 0,
     capture_disk: ?*@import("config_runtime/disk_lane.zig").For(Host) = null,
     capture_save_pending: bool = false,
     capture_save_override: ?bool = null,

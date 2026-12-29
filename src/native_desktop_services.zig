@@ -198,6 +198,14 @@ pub fn audioKey(context: ?*anyopaque, code: u32) callconv(.c) bool {
             manager.cycle();
             return true;
         },
+        .layout_snapshot => |snapshot| {
+            const saved = @import("native_saved_layout.zig");
+            (switch (snapshot) {
+                .save => |name| saved.request(self, .save, name),
+                .restore => |name| saved.request(self, .restore, name),
+            }) catch |err| @import("std").log.scoped(.config).warn("saved layout: {t}", .{err});
+            return true;
+        },
         .hardware => |hardware| switch (hardware) {
             .brightness => |step| {
                 if (!self.brightnessAllowed()) return false;

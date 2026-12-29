@@ -1168,6 +1168,16 @@ pub fn restoreTile(s: *Surface, tile: snap.Tile, floating: Box, output: u64) voi
     applyLayout(s, .{ .tiled = tile });
 }
 
+/// Maximizes or covers the display, or stops doing so.
+pub fn restoreMode(s: *Surface, maximized: bool, full: bool) void {
+    if (s.top == null or s.xwayland) return;
+    if (s.fullscreen != full) {
+        if (!full) s.fullscreen_head = null;
+        mode(s, true, full);
+    }
+    if (s.maximized != maximized) mode(s, false, maximized);
+}
+
 /// Leaves a snapped place for the split layout, which sends the new size.
 pub fn restoreAutomatic(s: *Surface, floating: Box) void {
     if (s.top == null or s.xwayland) return;
