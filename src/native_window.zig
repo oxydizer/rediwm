@@ -587,6 +587,7 @@ export fn window_minimize(target: *Surface) void {
     if (s.drag_restore.held) window_drag_restore_end(s, true);
     c.popup_close_children(s);
     s.minimized = true;
+    layouts.cancelWindowSlide(s);
     c.window_refresh(s.server);
     @import("native_repaint_origin.zig").emit(s.server, .window_window_minimize);
 }

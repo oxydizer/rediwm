@@ -55,6 +55,7 @@ pub const Entry = struct {
         const fresh = !std.meta.eql(self.area, area);
         self.now = now;
         self.slides = false;
+        self.motion.retainSlides(members);
         if (!self.valid or !std.meta.eql(self.area, area) or self.gap != gap or !std.meta.eql(self.options, preferences.options) or !same(self.members.items, members)) {
             self.valid = false;
             self.members.ensureTotalCapacity(alloc, members.len) catch return false;

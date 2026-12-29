@@ -592,6 +592,7 @@ fn switchTo(seat: *Seat, id: u32) bool {
     remember(seat);
     server.*.workspace_enabled = true;
     server.*.workspace_id = id;
+    if (comptime @hasDecl(@import("root"), "Host")) layouts.cancelInvisibleSlides(server);
     server.*.workspace_existing |= workspace.bit(id);
     retireSelection(seat);
     seat.selected = null;

@@ -881,7 +881,32 @@ fn before(_: void, a: layout.Member, b: layout.Member) bool {
     return a.order < b.order;
 }
 
+/// A lock, a hidden workspace, or a removed display retires only window
+/// transition offsets. The existing strip view and gesture lifecycle is unchanged.
+pub fn cancelInvisibleSlides(server: *Server) void {
+    const raw = server.automatic_layout_state orelse return;
+    const current: *State = @ptrCast(@alignCast(raw));
+    const active = workspace.active(server);
+    const visible = server.locker == null and !server.capture_suspended and server.automatic_layout and kindOf(server, active) == .scrolling;
+    for (&current.trees, 1..) |*group, id| {
+        for (group, 0..) |*entry, index| {
+            if (!visible or id != active or index >= server.head_count or
+                entry.identity != server.heads[index].mode.identity)
+                entry.strip.motion.cancelSlides();
+        }
+    }
+}
+
+/// Minimize can be followed by restore before the next scene pass.
+pub fn cancelWindowSlide(surface: *Surface) void {
+    if (surface.tile_key == 0) return;
+    const raw = surface.server.*.automatic_layout_state orelse return;
+    const current: *State = @ptrCast(@alignCast(raw));
+    for (&current.trees) |*group| for (group) |*entry| entry.strip.motion.arrive(surface.tile_key);
+}
+
 pub export fn desktop_layout_sync(server: *Server) void {
+    cancelInvisibleSlides(server);
     if (server.locker != null) return;
     const moved = arrange(server);
     const bound = bindOutputs(server);

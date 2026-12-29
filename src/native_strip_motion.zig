@@ -189,7 +189,29 @@ pub const Motion = struct {
     }
 
     pub fn arrive(self: *Motion, key: u64) void {
-        _ = self.slides.remove(key);
+        if (self.slides.remove(key) and !self.moves() and !self.holds()) self.awaited = false;
+    }
+
+    /// Leaving the visible strip retires only window offsets, not its view,
+    /// a held edge, or a gesture. Never let a stale frame receipt gate a new slide.
+    pub fn cancelSlides(self: *Motion) void {
+        if (self.slides.count() == 0) return;
+        self.slides.clearRetainingCapacity();
+        if (!self.moves() and !self.holds()) self.awaited = false;
+    }
+
+    /// A minimized, hidden or departed member must not resume an old slide.
+    pub fn retainSlides(self: *Motion, members: []const scroll.Member) void {
+        while (true) {
+            var it = self.slides.keyIterator();
+            const stale = while (it.next()) |key| {
+                const visible = for (members) |member| {
+                    if (member.active and member.key.id == key.*) break true;
+                } else false;
+                if (!visible) break key.*;
+            } else break;
+            self.arrive(stale);
+        }
     }
 
     /// How far beside its place a window shows.
@@ -306,6 +328,34 @@ test "a window slides to a new place, turns back with its speed, and arrives" {
     try testing.expect(motion.beside(1, 70)[0] > 500 + halfway);
     motion.step(&strip, 5000);
     try testing.expect(!motion.moves());
+}
+
+test "departed and minimized windows discard only their own offsets" {
+    var strip = try testStrip(3);
+    defer strip.deinit(testing.allocator);
+    var motion: Motion = .{};
+    defer motion.deinit();
+    motion.slide(1, -400, 0, 0);
+    motion.slide(2, -300, 0, 0);
+    motion.slide(3, -200, 0, 0);
+    const members = [_]scroll.Member{
+        .{ .key = .{ .id = 1 }, .order = 1 },
+        .{ .key = .{ .id = 2 }, .order = 2, .active = false },
+    };
+    motion.retainSlides(&members);
+    try testing.expectEqual([2]i32{ -400, 0 }, motion.beside(1, 0));
+    try testing.expectEqual([2]i32{ 0, 0 }, motion.beside(2, 0));
+    try testing.expectEqual([2]i32{ 0, 0 }, motion.beside(3, 0));
+    try testing.expect(motion.placed());
+    motion.cancelSlides();
+    try testing.expect(!motion.moves() and !motion.awaited);
+    motion.begin(&strip, .finger, 20);
+    motion.by(&strip, 10, 30);
+    motion.slide(1, -100, 0, 30);
+    try testing.expect(motion.placed());
+    motion.cancelSlides();
+    try testing.expect(motion.holds() and motion.awaited);
+    try testing.expectEqual([2]i32{ 0, 0 }, motion.beside(1, 30));
 }
 
 test "showing a column glides, leaves a gesture alone and lets a fitting glide finish" {
