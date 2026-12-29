@@ -468,7 +468,7 @@ def check_titlebar_icon(tmp, ipc):
         with Image.open(shot) as image:
             return image.convert("RGB")
 
-    def open_menu(name):
+    def open_menu(name, button=0x110):
         """Presses the icon; returns where the menu appeared."""
         # Raise it first, so that only the menu changes the picture.
         ipc.focus_window(ids[name])
@@ -478,7 +478,7 @@ def check_titlebar_icon(tmp, ipc):
         area = x - 40, y + 23, x + 300, y + 200
         wait_for(lambda: picture().crop(area).tobytes() == picture().crop(area).tobytes(), "the window did not settle")
         before = picture().crop(area)
-        ipc.click()
+        ipc.click(button)
 
         def shown():
             box = ImageChops.difference(before, picture().crop(area)).getbbox()
@@ -511,7 +511,7 @@ def check_titlebar_icon(tmp, ipc):
         open_menu("icon-below")
         assert window("icon-below")["is_focused"], "the menu's window is not focused"
         ipc.click_at(*icon("icon-below"))
-        open_menu("icon-below")
+        open_menu("icon-below", button=0x111)
         ipc.click_at(1200, 600)
         assert placed == {name: chrome(name) for name in ids}, "opening the menu moved a window"
 

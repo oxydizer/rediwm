@@ -319,7 +319,9 @@ pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32
         seat.band_buttons = true;
         seat.press_serial = 0;
         count(seat, true);
-        if (code == 0x110 and focus.mapped(target.surface) and c.window_modal(target.surface) == target.surface) {
+        // The titlebar's icon also answers a right press, as in Classic.
+        const icon_menu = code == 0x111 and target.title != null and target.title.? == .icon;
+        if ((code == 0x110 or icon_menu) and focus.mapped(target.surface) and c.window_modal(target.surface) == target.surface) {
             grab.beginBand(seat, target);
         }
         return;
