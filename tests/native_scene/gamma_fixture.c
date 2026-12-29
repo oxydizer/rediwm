@@ -188,6 +188,15 @@ int drmModeAtomicCommit(int fd, drmModeAtomicReq *request, uint32_t flags, void 
   return carried ? fixture_flip(fd, request->crtc, request->fb, DRM_MODE_PAGE_FLIP_EVENT, data) : 0;
 }
 
+// A flip that does not wait for the refresh. After "busy" the ordinary one is
+// asked too, as for a table.
+int fixture_async(uint32_t crtc);
+int fixture_async(uint32_t crtc) {
+  int error = refusal("REDIWM_TEST_REFUSE_ASYNC");
+  at_work[crtc - CRTC] = error == EBUSY;
+  return error;
+}
+
 // Only for the frame that was just refused with its table, until it is taken.
 int fixture_busy(uint32_t crtc) {
   int error = at_work[crtc - CRTC] ? refusal("REDIWM_TEST_REFUSE_FLIP") : 0;

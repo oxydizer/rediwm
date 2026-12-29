@@ -30,10 +30,11 @@ INHERITED_PROXY = "http://inherited.test:1"
 # Files that make the display fixture refuse: an errno, and how many times.
 REFUSE_COLOR, REFUSE_REQUEST, REFUSE_FLIP = "refuse color", "refuse request", "refuse flip"
 REFUSE_VRR, REFUSE_VRR_TEST = "refuse variable refresh", "refuse variable refresh test"
-REFUSE_ATOMIC = "refuse atomic"
+REFUSE_ATOMIC, REFUSE_ASYNC = "refuse atomic", "refuse async"
 REFUSALS = {"REDIWM_TEST_REFUSE_COLOR": REFUSE_COLOR, "REDIWM_TEST_REFUSE_REQUEST": REFUSE_REQUEST,
             "REDIWM_TEST_REFUSE_FLIP": REFUSE_FLIP, "REDIWM_TEST_REFUSE_VRR": REFUSE_VRR,
-            "REDIWM_TEST_REFUSE_VRR_TEST": REFUSE_VRR_TEST, "REDIWM_TEST_REFUSE_ATOMIC": REFUSE_ATOMIC}
+            "REDIWM_TEST_REFUSE_VRR_TEST": REFUSE_VRR_TEST, "REDIWM_TEST_REFUSE_ATOMIC": REFUSE_ATOMIC,
+            "REDIWM_TEST_REFUSE_ASYNC": REFUSE_ASYNC}
 KEY_F = 33
 
 TITLEBAR = 32  # app_kit's, above the content that the widget tree describes
@@ -175,7 +176,7 @@ class Displays(threading.Thread):
             if not message:
                 return
             action, value = message.split()
-            if action == "queued":
+            if action in ("queued", "async"):
                 self.showing.wait()
                 self.sequence += 1
                 seconds, ns = divmod(time.monotonic_ns(), 1_000_000_000)
@@ -726,7 +727,7 @@ def check_outside_changes(clint, ui, displays):
 
 def taskbar_color(clint, displays, storage):
     """A pixel of the first display's empty taskbar end, as scanned out."""
-    slot = next(value for action, value in reversed(displays.events) if action in ("queued", "enabled") and value > 10) % 10
+    slot = next(value for action, value in reversed(displays.events) if action in ("queued", "async", "enabled") and value > 10) % 10
     offset = (slot - 1) * SEGMENT + 790 * PITCH + 1275 * 4
     return struct.unpack("<I", os.pread(storage.fileno(), 4, offset))[0] & 0xffffff
 
@@ -1664,14 +1665,115 @@ def switches(process):
     return int(next(line.split()[1] for line in status.splitlines() if line.startswith("voluntary_ctxt_switches")))
 
 
+def check_tearing(clint, ui, launch, env, client, displays, root):
+    """Frames that do not wait: only for the game, by its wish and the user's,
+    and never for one that changes the colors or the rate as well."""
+    lines = []
+
+    def read(stream):
+        for line in stream:
+            lines.append(line.split())
+
+    def frame(command="frame"):
+        """True if it waited for the refresh, by the driver and by the client."""
+        shown, hurried = len(lines), displays.count("async")
+        game.stdin.write(command + "\n")
+        game.stdin.flush()
+        wait(lambda: len(lines) > shown, command)
+        waited = lines[-1][2] == "1"
+        assert waited == (displays.count("async") == hurried), (command, lines[-1])
+        return waited
+
+    def frames(count=3):
+        return [frame() for _ in range(count)]
+
+    def flips(since=0):
+        """What the first display was asked, without the slots and the colors."""
+        return [action for action, value in displays.events[since:]
+                if (action in ("queued", "async") and value > 10) or (action in ("gamma", "variable", "fixed") and value == 1)]
+
+    def write(text):
+        rate[0] += 1
+        clint.write(text.replace(repeat, f"key_repeat_rate = {rate[0]}"))
+        wait(lambda: clint.state()["key_repeat_rate"] == rate[0], "file applied")
+
+    def refuse(error, count):
+        (root / REFUSE_ASYNC).write_text(f"{error} {count} ")
+
+    left = lambda file=REFUSE_ASYNC: int((root / file).read_text().split()[1])
+    base = clint.config.read_text()
+    repeat = next(line for line in base.splitlines() if line.startswith("key_repeat_rate"))
+    rate = [clint.state()["key_repeat_rate"]]
+    game = launch([client, "game"], env=env)
+    threading.Thread(target=read, args=(game.stdout,), daemon=True).start()
+    wait(lambda: lines, "the game's first frame")
+    assert frame("async") and all(frames()), "tearing is off unless the user wants it"
+    wait(lambda: "variable" in flips(), "a variable rate for the game")
+    allowed = base.replace("[compositor]\n", "[compositor]\nallow_tearing = true\n", 1)
+    assert allowed != base
+    write(allowed)
+    assert not any(frames()), "the game and the user want it"
+    # Colors and the rate change with a frame that waits, and the next ones do not.
+    since = len(displays.events)
+    write(allowed + '\n[night_light]\nschedule = "always"\ntemperature = 3000\n')
+    wait(lambda: "gamma" in flips(since), "warmer")
+    assert not any(frames())
+    since_rate = len(displays.events)
+    assert clint.ask({"output": {"output": "NATIVE-1", "adaptive_sync": "off"}}) is None
+    wait(lambda: frame() is not None and "fixed" in flips(since_rate), "a fixed rate")
+    assert not any(frames())
+    seen = flips(since)
+    for change in ("gamma", "fixed"):
+        assert seen[seen.index(change) + 1] == "queued" and "async" in seen[seen.index(change):], (change, seen)
+    # The hint counts from the game's next commit on.
+    assert frame("vsync") and all(frames()), "the game wants no tearing"
+    assert not frame("async")
+    # A refused frame waits like any other, and the next one asks again.
+    refuse(errno.EINVAL, 2)
+    assert frames(4) == [True, True, False, False]
+    # Busy for the ordinary flip as well: it is offered again, not lost.
+    refuse(errno.EBUSY, 1)
+    (root / REFUSE_FLIP).write_text(f"{errno.EBUSY} 3 ")
+    count = displays.count("flip-busy")
+    assert frames(2) == [True, False] and displays.count("flip-busy") == count + 3
+    # A long run of refusals: the driver is left alone for two seconds.
+    refuse(errno.EINVAL, 1000)
+    assert all(frames(34)) and left() == 970, left()
+    (root / REFUSE_ASYNC).unlink()
+    assert frame(), "asked too early"
+    time.sleep(2.1)
+    assert not frame(), "asked again"
+    # Another window has the keyboard, while the game stays in sight.
+    def other_window():
+        hurried = displays.count("async")
+        ui.inject("k", KEY_ALT, 1)
+        ui.key(KEY_TAB)
+        ui.inject("k", KEY_ALT, 0)
+        time.sleep(.5)
+        assert displays.count("async") == hurried, "the switcher's own frames did not wait"
+
+    other_window()
+    assert all(frames()), "the game lost the keyboard"
+    other_window()
+    assert not any(frames()), "the game has it back"
+    frame("window")
+    wait(lambda: all(frames()), "a window does not tear")
+    game.stdin.write("exit\n")
+    game.stdin.flush()
+    assert game.wait(timeout=5) == 0
+    clint.write(base)
+    ui.fills(1280)
+    wait(ui.takes_input, "Settings has the keyboard back")
+
+
 def check_idle(server, displays):
     """With Settings open and subscribed, nothing wakes Clint or flips a page
     once the last change has settled. Any timer left behind fails this."""
     seen = []
     for _ in range(8):
-        flips, woken = displays.count("queued", "enabled"), switches(server)
+        flips, woken = displays.count("queued", "async", "enabled"), switches(server)
         time.sleep(3)
-        seen.append((displays.count("queued", "enabled") - flips, switches(server) - woken))
+        seen.append((displays.count("queued", "async", "enabled") - flips, switches(server) - woken))
         if seen[-1] == (0, 0):
             return
     raise AssertionError(f"never idle; (flips, wakeups) per 3 s: {seen}")
@@ -1782,6 +1884,7 @@ def check(root, env, binary, server, control, storage, source, commands, launch,
     check_new_windows(clint, ui, launch, env, root)
     check_game_rate(clint, ui, displays, server, launch, env, root)
     check_nonsense(clint, server)
+    check_tearing(clint, ui, launch, env, locker, displays, root)
     check_lock(clint, launch, env, locker)
     ui = check_closing(clint, ui, root, lambda: Settings(path, source, launch, command, env))
     window = wait(lambda: next((w for w in clint.ipc.get_windows() if w["app_id"] == "rediwm-settings" and w["pid"] == ui.process.pid), None), "reopened Settings identity")

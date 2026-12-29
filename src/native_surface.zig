@@ -197,6 +197,8 @@ fn baseGone(surface: *Surface) void {
     c.lock_forget(surface);
     if (surface.server.*.drag_icon == surface) surface.server.*.drag_icon = null;
     orphan(surface.alpha_modifier);
+    orphan(surface.tearing_control);
+    orphan(surface.content_type);
     if (surface.visual.mask) |mask| _ = c.pixman_image_unref(mask);
     surface.visual.mask = null;
     orphan(surface.viewport);

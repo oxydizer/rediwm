@@ -19,6 +19,7 @@ comptime {
     _ = @import("native_pacing.zig");
     _ = @import("native_frame.zig");
     _ = @import("native_pixels.zig");
+    _ = @import("native_hints.zig");
     _ = @import("native_conversion.zig");
     _ = @import("native_viewport.zig");
     if (@hasDecl(@import("native_scene"), "REDIWM_NATIVE_GPU")) _ = @import("native_dmabuf.zig");

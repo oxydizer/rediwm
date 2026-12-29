@@ -17,13 +17,17 @@ fn fills(window: *c.struct_surface, head: *const c.struct_output_head) bool {
     return display.width > 0 and box.x == display.x and box.y == display.y and box.width == display.width and box.height == display.height;
 }
 
-/// Whether the window that has the keyboard is a game on this display, as its
-/// frames show it: `game.window` of the classic session. For the refresh rate.
-pub fn shownOn(server: *c.struct_server, head: *const c.struct_output_head) bool {
-    if (server.locker != null) return false;
-    const seat = server.seat orelse return false;
-    const window: *c.struct_surface = @constCast(c.window_owner(seat.*.focus orelse return false) orelse return false);
-    if (window.minimized) return false;
+/// The window that has the keyboard, or whose dialog has it, if it is a game
+/// on this display as its frames show it: `game.window` of the classic session.
+/// For the refresh rate and for tearing.
+pub fn shown(server: *c.struct_server, head: *const c.struct_output_head) ?*c.struct_surface {
+    if (server.locker != null) return null;
+    const seat = server.seat orelse return null;
+    const window: *c.struct_surface = @constCast(c.window_owner(seat.*.focus orelse return null) orelse return null);
+    return if (!window.minimized and covers(window, head)) window else null;
+}
+
+fn covers(window: *c.struct_surface, head: *const c.struct_output_head) bool {
     if (c.window_fullscreen(window)) {
         const area = c.output_area(window, true);
         return area.x == head.box.x and area.y == head.box.y;

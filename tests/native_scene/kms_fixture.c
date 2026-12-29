@@ -237,6 +237,10 @@ int drmGetCap(int fd, uint64_t capability, uint64_t *value) {
     *value = 64;
     return 0;
   }
+  if (settings_app && capability == DRM_CAP_ASYNC_PAGE_FLIP) {
+    *value = 1;
+    return 0;
+  }
   if (capability != DRM_CAP_TIMESTAMP_MONOTONIC &&
       (capability != DRM_CAP_ADDFB2_MODIFIERS || !getenv("REDIWM_TEST_GPU_NODE"))) return -EINVAL;
   *value = 1;
@@ -425,6 +429,7 @@ int drmModeSetCrtc(int fd, uint32_t crtc, uint32_t fb, uint32_t x, uint32_t y,
 
 // An errno while the controller is at work.
 int fixture_busy(uint32_t crtc) __attribute__((weak));
+int fixture_async(uint32_t crtc) __attribute__((weak));
 int fixture_flip(int fd, uint32_t crtc, uint32_t fb, uint32_t flags, void *data);
 
 int drmModePageFlip(int fd, uint32_t crtc, uint32_t fb, uint32_t flags, void *data) {
@@ -436,7 +441,12 @@ int drmModePageFlip(int fd, uint32_t crtc, uint32_t fb, uint32_t flags, void *da
 int fixture_flip(int fd, uint32_t crtc, uint32_t fb, uint32_t flags, void *data) {
   unsigned index = head(crtc);
   if (revoked) return denied("denied");
-  assert(fd == card && flags == DRM_MODE_PAGE_FLIP_EVENT && !queued[index]);
+  bool immediate = settings_app && flags & DRM_MODE_PAGE_FLIP_ASYNC;
+  if (immediate) {
+    int error = fixture_async ? fixture_async(crtc) : 0;
+    if (error) { event("refused-async", index); errno = error; return -error; }
+  }
+  assert(fd == card && (immediate || flags == DRM_MODE_PAGE_FLIP_EVENT) && !queued[index]);
   if (!strcmp(scenario, "bypass")) {
     flipping = fb;
     fb = FIRST_FB + (3 - front[index]);
@@ -445,7 +455,7 @@ int fixture_flip(int fd, uint32_t crtc, uint32_t fb, uint32_t flags, void *data)
   if (!strcmp(scenario, "flip")) { errno = EIO; return -1; }
   queued[index] = fb - FIRST_FB;
   cookie[index] = data;
-  event("queued", (settings_app ? index * 10 : 0) + queued[index]);
+  event(immediate ? "async" : "queued", (settings_app ? index * 10 : 0) + queued[index]);
   return 0;
 }
 
