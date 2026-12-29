@@ -74,7 +74,6 @@ pub fn floatsNow(top: *const Top) bool {
     return isFloating(top) or top.tile != null;
 }
 
-
 /// Saves (or forgets) the choice for `top`'s app and applies it to the app's
 /// open windows; a window floated or tiled by hand keeps its own choice.
 pub fn applyAppChoice(server: *Server, top: *Top, action: app_float.Action) void {
