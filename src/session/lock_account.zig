@@ -6,7 +6,6 @@ const Server = @import("../Server.zig");
 const gpa = @import("../main.zig").gpa;
 const ui = @import("ui");
 const text = @import("ui").text;
-const png = @import("../png.zig");
 const anim = @import("ui").anim;
 const greeter_mod = @import("greeter.zig");
 const login_appearance = @import("login_appearance.zig");
@@ -26,8 +25,6 @@ pub fn showAccount(self: *Lock) void {
     @memcpy(self.user[0..user_length], user.name[0..user_length]);
     const real_length = @min(user.real.len, self.name.len - 1);
     @memcpy(self.name[0..real_length], user.real[0..real_length]);
-    // Home directories are usually private to their owner; AccountsService
-    // pictures are the ones a greeter can normally read.
     self.loadAvatar(user.home);
 }
 
@@ -108,6 +105,7 @@ pub fn greeterEvent(owner: ?*anyopaque, event: greeter_mod.Event) void {
             self.status = message;
             self.retry_at = anim.nowMs() + 1500;
         },
+        .canceled => {}, // The status says why; the fields look usable again.
         .started => {
             std.log.info("greeter: rediwm-dm accepted the session; leaving on a quiet frame", .{});
             // Greeter.start already set the status and invalidated the UI.
@@ -126,21 +124,5 @@ pub fn greeterEvent(owner: ?*anyopaque, event: greeter_mod.Event) void {
 }
 
 pub fn loadAvatar(self: *Lock, home: []const u8) void {
-    var path: [4352]u8 = undefined;
-    if (home.len > 0) for ([_][]const u8{ ".face", ".face.png" }) |file| {
-        const candidate = std.fmt.bufPrint(&path, "{s}/{s}", .{ home, file }) catch continue;
-        if (self.readAvatar(candidate)) return;
-    };
-    const candidate = std.fmt.bufPrint(&path, "/var/lib/AccountsService/icons/{s}", .{std.mem.sliceTo(&self.user, 0)}) catch return;
-    _ = self.readAvatar(candidate);
-}
-
-pub fn readAvatar(self: *Lock, path: []const u8) bool {
-    const bytes = std.Io.Dir.cwd().readFileAlloc(self.server.io, path, gpa, .limited(4 * 1024 * 1024)) catch return false;
-    defer gpa.free(bytes);
-    // Bound decoded allocation as well as file size before using the PNG decoder.
-    if (bytes.len < 24 or !std.mem.eql(u8, bytes[0..8], "\x89PNG\r\n\x1a\n")) return false;
-    if (std.mem.readInt(u32, bytes[16..20], .big) > 2048 or std.mem.readInt(u32, bytes[20..24], .big) > 2048) return false;
-    self.avatar = png.decode(gpa, bytes) catch return false;
-    return true;
+    if (@import("login_avatar.zig").load(gpa, self.server.io, std.mem.sliceTo(&self.user, 0), home)) |image| self.avatar = image;
 }

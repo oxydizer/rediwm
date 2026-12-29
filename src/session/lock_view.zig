@@ -17,7 +17,6 @@ const CaretOverlay = @import("../caret_overlay.zig").CaretOverlay;
 const Greeter = greeter_mod.Greeter;
 const text_field = ui.widgets.field;
 const lock_mod = @import("lock.zig");
-const c = lock_mod.c;
 const Lock = lock_mod.Lock;
 
 const screen_layout = @import("login_screen_layout.zig");
@@ -219,24 +218,11 @@ fn choicesOf(greeter: *const Greeter) screen_paint.Choices {
 }
 
 pub fn paint(renderer: *ui.paint.Renderer, lock: *Lock, w: f32, h: f32, clock_24h: bool) Painted {
-    var raw = c.time(null);
-    var local_time: c.struct_tm = undefined;
-    var time_buf: [32]u8 = @splat(0);
-    var date_buf: [96]u8 = @splat(0);
-    var period: [16]u8 = @splat(0);
-    var pattern: [256]u8 = undefined;
-    if (c.localtime_r(&raw, &local_time) != null) {
-        _ = c.strftime(&time_buf, time_buf.len, if (clock_24h) "%H:%M" else "%l:%M", &local_time);
-        if (!clock_24h) _ = c.strftime(&period, period.len, "%p", &local_time);
-        const date_pattern = @import("../date_names.zig").datePattern(&pattern, i18n.trc("date", "%A, %B %-d"), @intCast(local_time.tm_wday), @intCast(local_time.tm_mon)) catch "%A, %B %-d";
-        _ = c.strftime(&date_buf, date_buf.len, date_pattern, &local_time);
-    }
-    const time_str = std.mem.trim(u8, std.mem.sliceTo(&time_buf, 0), " ");
-    const period_str = std.mem.sliceTo(&period, 0);
+    const clock = @import("login_clock.zig").Clock.now(clock_24h);
     const screen: screen_paint.Screen = .{
-        .time = time_str,
-        .period = period_str,
-        .date = std.mem.sliceTo(&date_buf, 0),
+        .time = clock.time(),
+        .period = clock.period(),
+        .date = clock.date(),
         .name = std.mem.sliceTo(&lock.name, 0),
         .user = std.mem.sliceTo(&lock.user, 0),
         .avatar_image = if (lock.avatar) |image| .{ .pixels = image.pixels, .width = image.width, .height = image.height } else null,

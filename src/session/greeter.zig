@@ -33,6 +33,8 @@ pub const Event = union(enum) {
     /// Wrong credentials. The conversation is being canceled.
     rejected,
     failed: []const u8,
+    /// The cancellation is confirmed: the fields can be used again.
+    canceled,
     /// rediwm-dm accepted the session; the greeter leaves its login UI.
     started,
     /// After `started`: rediwm-dm closed the connection, so the greeter's
@@ -267,7 +269,7 @@ pub const Greeter = struct {
         switch (self.phase) {
             .canceling => {
                 self.phase = .idle;
-                return null;
+                return .canceled;
             },
             .starting => return switch (response) {
                 .ready => unreachable,

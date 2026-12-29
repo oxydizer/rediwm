@@ -249,7 +249,6 @@ pub const Lock = struct {
     pub const prompting = lock_account.prompting;
     pub const greeterEvent = lock_account.greeterEvent;
     pub const loadAvatar = lock_account.loadAvatar;
-    pub const readAvatar = lock_account.readAvatar;
 
     /// The password editor, bound to `password` on every access so a moved
     /// `Lock` (tests build them on the stack) never leaves it dangling. The
