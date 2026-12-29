@@ -69,6 +69,20 @@ static inline struct rediwm_snap rediwm_edges_snap(struct rediwm_edges e) {
       rediwm_node_coordinate(llround(e.x2) - x), rediwm_node_coordinate(llround(e.y2) - y)};
 }
 
+// Stretch the snapped logical box onto the actual device box. Classic
+// supplies the output axes, Clint composes upright before the final copy.
+static inline void rediwm_device_points(float *out, const double *in, int n,
+                                        struct rediwm_snap f, double pre_w, double pre_h,
+                                        const int ex[2], const int ey[2]) {
+    const double shift[2] = {(ex[0] < 0 ? pre_w : 0) + (ey[0] < 0 ? pre_h : 0),
+                             (ex[1] < 0 ? pre_w : 0) + (ey[1] < 0 ? pre_h : 0)};
+    for (int i = 0; i < n; i++) {
+        const double lx = (in[2 * i] - f.x) * pre_w / f.width, ly = (in[2 * i + 1] - f.y) * pre_h / f.height;
+        out[2 * i] = (float)(ex[0] * lx + ey[0] * ly + shift[0]);
+        out[2 * i + 1] = (float)(ex[1] * lx + ey[1] * ly + shift[1]);
+    }
+}
+
 // Stage 4 of docs/plans/scene-graph.md: one rounded-rectangle shape clips every
 // leaf of a tree (titlebar, client, subsurfaces). `rediwm_clip_spec` is what the
 // compositor sets on the tree, in source units and anchored at the tree's origin;

@@ -22,6 +22,7 @@ pub const band_raster = ui.control_band_raster;
 pub const border_glow = ui.border_glow;
 const Surfaces = @import("native_resource.zig").Surfaces;
 const pair = @import("native_pair_presentation.zig");
+const frame_clip = @import("native_frame_clip.zig");
 // The standalone servers have no fonts or icons, and so no titlebar.
 const titlebar = if (installed) @import("native_titlebar.zig") else struct {
     pub const Kind = enum { minimize, maximize, close };
@@ -269,9 +270,9 @@ const Highlight = struct {
     glow: ?border_glow.Probe = null,
 
     // Only repaint strips that actually show the changed segments.
-    fn forSide(self: Highlight, side: usize, frame: Box, st: Style) Highlight {
+    fn forSide(self: Highlight, side: usize, frame: Box, st: Style, polygon: bool) Highlight {
         if (!installed and !fixture) return .{};
-        const edge: usize = if (side < 4) side else if (side < 6) 0 else 1;
+        const edge: usize = if (side < 4) side else if (polygon) side - 4 else if (side < 6) 0 else 1;
         const slots = band_raster.stripSlots(band_raster.edges[edge]);
         var result: Highlight = .{};
         inline for (.{ "active", "hovered", "pressed", "disabled" }) |field| {
@@ -316,6 +317,7 @@ fn activeSlot(s: *const Surface) ?chrome.Slot {
 }
 
 const attachment_type = c.struct_rediwm_attachment_type{ .name = "control band", .destroy = destroy };
+const Polygon = if (installed or fixture) ui.window_shape.Resolved else void;
 const Frame = struct {
     attachment: c.struct_rediwm_attachment = .{},
     shadow: if (installed) @import("native_shadow.zig") else void = if (installed) .{} else {},
@@ -335,6 +337,8 @@ const Frame = struct {
     painted: [8]Highlight = @splat(.{}),
     map_id: u64 = 0,
     clip: c.struct_rediwm_clip = .{},
+    /// The theme's outline of this frame, or null for `clip`'s radius.
+    polygon: ?Polygon = null,
 
     fn find(s: *Surface) ?*Frame {
         if (s.tree == null) return null;
@@ -355,6 +359,7 @@ const Frame = struct {
         f.glow = null;
         f.cached = null;
         f.clip = .{};
+        f.polygon = null;
         f.visual_only = false;
         f.hideStrips();
         f.control = null;
@@ -376,7 +381,7 @@ fn destroy(raw: [*c]c.struct_rediwm_attachment) callconv(.c) void {
     alloc.destroy(f);
 }
 
-fn paint(v: *View, box: ui.window_chrome.Rect, st: Style, frame: Box, scale: f32, highlight: Highlight, radius: f32) bool {
+fn paint(v: *View, box: ui.window_chrome.Rect, st: Style, frame: Box, scale: f32, highlight: Highlight, radius: f32, polygon: ?Polygon) bool {
     const width: i32 = @max(1, @as(i32, @intFromFloat(@round(@as(f32, @floatFromInt(box.w)) * scale))));
     const height: i32 = @max(1, @as(i32, @intFromFloat(@round(@as(f32, @floatFromInt(box.h)) * scale))));
     if (width > c.MAX_SIDE or height > c.MAX_SIDE) return false;
@@ -417,6 +422,7 @@ fn paint(v: *View, box: ui.window_chrome.Rect, st: Style, frame: Box, scale: f32
         .inner_color = st.inner_color,
         .light = st.glow,
         .probe = highlight.glow,
+        .polygon = polygon,
     });
     // Like the physical shell/pair rasters, sample the complete image.
     // Clamp bilinear reconstruction at each disjoint piece's texture edge.
@@ -428,6 +434,19 @@ fn paint(v: *View, box: ui.window_chrome.Rect, st: Style, frame: Box, scale: f32
     c.rediwm_buffer_set_dest_size(v.buffer, box.w, box.h);
     c.rediwm_buffer_set_filter(v.buffer, c.REDIWM_FILTER_BILINEAR);
     return true;
+}
+
+var outline_cache: if (installed or fixture) ui.window_shape.FrameOutlineCache else void = if (installed or fixture) .{} else {};
+
+/// The theme's outline of a frame, where this renderer can show one.
+fn outline(state: ui.window_shape.FrameState, box: Box) ?Polygon {
+    const text = if (fixture) (if (@hasDecl(root, "fixture_shape")) root.fixture_shape else "") else ui.theme.global.window_shape;
+    return outline_cache.frame(state, frame_clip.polygon_ready, text, box.width, box.height, 1);
+}
+
+fn rimStrips(box: Box, st: Style, radius: f32, polygon: ?Polygon) [8]ui.window_chrome.Rect {
+    if (polygon) |points| return band_raster.nativePolygonStrips(box.width, box.height, st.depth(), st.outer + st.inner, points);
+    return band_raster.nativeRimStrips(box.width, box.height, st.depth(), radius);
 }
 
 fn frameScale(server: *const c.struct_server, box: Box, previous: f32) f32 {
@@ -498,6 +517,11 @@ fn syncStrips(s: *Surface, f: *Frame, placement: ?pair.Plan) bool {
         c.rediwm_node_set_position(&v.buffer.*.node, x, y);
         c.rediwm_buffer_set_dest_size(v.buffer, b.width, b.height);
         c.rediwm_node_set_enabled(&v.buffer.*.node, true);
+        // An outline's rings cross the client: the fill goes beneath them.
+        if (f.polygon != null) {
+            const above = if (index == 1) &f.strips[0] else if (f.cached.?.header > 0) &f.title.view else &f.sides[0];
+            c.rediwm_node_place_below(&v.buffer.*.node, &above.buffer.*.node);
+        }
     }
     f.strip_colors = colors;
     return true;
@@ -590,8 +614,12 @@ pub fn sync(s: *Surface) bool {
     const ack = s.window.ack;
     const frame_state = ui.window_shape.FrameState.fromFlags(ack.state == c.XDG_TOPLEVEL_STATE_MAXIMIZED, ack.state == c.XDG_TOPLEVEL_STATE_FULLSCREEN);
     const inner_radius = frame_state.cornerRadius(tokens.radius, 1);
-    const radius = if (placement == null) band_raster.concentricRadius(client.width, client.height, d, inner_radius) else 0;
-    const redraw = f.clip.radii[0] != radius or f.box.width != box.width or f.box.height != box.height or scale != f.scale or !std.meta.eql(f.cached, st);
+    const rounded = if (placement == null) band_raster.concentricRadius(client.width, client.height, d, inner_radius) else 0;
+    // A polygon stays through a pair resize, as in Classic: `syncStrips` puts
+    // the gap's fill under the rings and the clip cuts it too.
+    const polygon = outline(frame_state, box);
+    const radius = if (polygon == null) rounded else 0;
+    const redraw = !std.meta.eql(f.polygon, polygon) or f.clip.radii[0] != radius or f.box.width != box.width or f.box.height != box.height or scale != f.scale or !std.meta.eql(f.cached, st);
     if (f.map_id != s.map_id or redraw) {
         f.pressed = null;
         f.pressed_tile = null;
@@ -604,7 +632,7 @@ pub fn sync(s: *Surface) bool {
     }
     const x = box.x - s.tree.*.node.x;
     const y = box.y - s.tree.*.node.y;
-    for (&f.sides, band_raster.nativeRimStrips(box.width, box.height, d, radius), 0..) |*v, b, i| {
+    for (&f.sides, rimStrips(box, tokens, radius, polygon), 0..) |*v, b, i| {
         if (b.w <= 0 or b.h <= 0) {
             if (v.buffer != null) c.rediwm_node_set_enabled(&v.buffer.*.node, false);
             continue;
@@ -616,9 +644,9 @@ pub fn sync(s: *Surface) bool {
             };
             v.buffer.*.node.data = v;
         }
-        const state = highlights(s, f).forSide(i, box, tokens);
+        const state = highlights(s, f).forSide(i, box, tokens, polygon != null);
         if (redraw or !std.meta.eql(f.painted[i], state)) {
-            if (!paint(v, b, tokens, box, scale, state, radius)) {
+            if (!paint(v, b, tokens, box, scale, state, radius, polygon)) {
                 f.hide();
                 return placement == null;
             }
@@ -629,7 +657,7 @@ pub fn sync(s: *Surface) bool {
     }
     if (tokens.header > 0) {
         var tab_storage: TabStorage = undefined;
-        if (installed and !f.title.sync(s, titleFrame(box, tokens, scale), titleTabs(s, box, tokens, scale, &tab_storage), x, y, &f.sides[0])) {
+        if (installed and !f.title.sync(s, titleFrame(box, tokens, scale, polygon), titleTabs(s, titleFrame(box, tokens, scale, polygon), &tab_storage), x, y, &f.sides[0])) {
             f.hide();
             return placement == null;
         }
@@ -637,8 +665,9 @@ pub fn sync(s: *Surface) bool {
         f.control = null;
         f.title.hide();
     }
-    f.clip = @import("native_frame_clip.zig").resolve(box, radius);
-    if (installed) f.shadow.sync(s.tree, box, radius, scale, ack.state == c.XDG_TOPLEVEL_STATE_MAXIMIZED or ack.state == c.XDG_TOPLEVEL_STATE_FULLSCREEN);
+    f.clip = if (polygon) |*points| frame_clip.resolvePolygon(box, points.points[0..points.count]) else frame_clip.resolve(box, radius);
+    f.polygon = polygon;
+    if (installed) f.shadow.sync(s.tree, box, &f.clip, scale, ack.state == c.XDG_TOPLEVEL_STATE_MAXIMIZED or ack.state == c.XDG_TOPLEVEL_STATE_FULLSCREEN);
     f.map_id = s.map_id;
     f.box = box;
     f.scale = scale;
@@ -657,7 +686,7 @@ pub fn sync(s: *Surface) bool {
 pub fn groupClip(owner: *Surface, view: *View) ?*const c.struct_rediwm_clip {
     if ((!installed and !fixture) or owner.xwayland or owner.minimized or owner.tree == null) return null;
     const f = Frame.find(owner) orelse return null;
-    if (f.cached == null or f.map_id != owner.map_id or f.clip.radii[0] <= 0 or !owner.tree.*.node.enabled) return null;
+    if (f.cached == null or f.map_id != owner.map_id or !frame_clip.shaped(&f.clip) or !owner.tree.*.node.enabled) return null;
     if (view.surface) |surface| {
         var root_surface = surface;
         while (root_surface.*.parent != null) root_surface = root_surface.*.parent;
@@ -665,7 +694,7 @@ pub fn groupClip(owner: *Surface, view: *View) ?*const c.struct_rediwm_clip {
     } else {
         for (&f.sides) |*side| {
             if (side == view) break;
-        } else if (view != &f.title.view) return null;
+        } else if (view != &f.title.view and view != &f.strips[0] and view != &f.strips[1]) return null;
     }
     return &f.clip;
 }
@@ -676,7 +705,7 @@ pub fn rimClip(view: *View) ?*const c.struct_rediwm_clip {
     const item: *c.struct_rediwm_attachment = c.rediwm_attachment_find(&tree.*.node.attachments, tree.*.node.data, &attachment_type) orelse return null;
     const owner: *Surface = @ptrCast(@alignCast(tree.*.node.data.?));
     const f: *Frame = @fieldParentPtr("attachment", item);
-    if (f.clip.radii[0] <= 0) return null;
+    if (!frame_clip.shaped(&f.clip)) return null;
     return groupClip(owner, view);
 }
 
@@ -696,7 +725,7 @@ pub fn displayedFrame(s: *Surface) ?AppliedFrame {
     const st = f.cached orelse return null;
     if (f.map_id != s.map_id or !s.tree.*.node.enabled) return null;
     const radius: f32 = @floatCast(f.clip.radii[0]);
-    for (&f.sides, band_raster.nativeRimStrips(f.box.width, f.box.height, st.depth(), radius)) |*view, b| {
+    for (&f.sides, rimStrips(f.box, st, radius, f.polygon)) |*view, b| {
         if (b.w <= 0 or b.h <= 0) continue;
         const buffer = view.buffer orelse return null;
         if (!buffer.*.node.enabled or buffer.*.image == null) return null;
@@ -714,15 +743,19 @@ fn belongsTo(v: *const View, s: *Surface) bool {
     return tree == s.tree;
 }
 
-fn titleFrame(box: Box, st: Style, scale: f32) titlebar.Frame {
-    return .{ .width = box.width, .height = box.height, .depth = st.depth(), .header = st.header, .border_controls = st.band > 0, .scale = scale };
+fn titleFrame(box: Box, st: Style, scale: f32, polygon: ?Polygon) titlebar.Frame {
+    return .{ .width = box.width, .height = box.height, .depth = st.depth(), .header = st.header, .border_controls = st.band > 0, .scale = scale, .polygon = polygon };
+}
+
+fn titleOf(f: *const Frame, st: Style) titlebar.Frame {
+    return titleFrame(f.box, st, f.scale, f.polygon);
 }
 
 pub const TabStorage = if (installed) Tabs.Storage else void;
 
-fn titleTabs(s: *Surface, box: Box, st: Style, scale: f32, storage: *TabStorage) title_tabs.Strip {
+fn titleTabs(s: *Surface, frame: titlebar.Frame, storage: *TabStorage) title_tabs.Strip {
     const tabs = Tabs.of(s) orelse return .{};
-    return tabs.strip(s, storage, box.width, st.band > 0, titlebar.iconPixels(scale));
+    return tabs.strip(s, storage, frame.controlsWidth(), frame.border_controls, titlebar.iconPixels(frame.scale));
 }
 
 /// A window's strip as its titlebar shows it, in the coordinates of `frame`.
@@ -735,8 +768,9 @@ pub fn strip(s: *Surface, storage: *TabStorage) ?Shown {
     const applied = displayedFrame(s) orelse return null;
     if (applied.header == 0 or Tabs.of(s) == null) return null;
     const f = Frame.find(s).?;
-    const shown = titleTabs(s, f.box, f.cached.?, f.scale, storage);
-    return .{ .strip = shown, .layout = title_tabs.geometry(f.box.width, 1, shown), .frame = f.box, .depth = applied.depth, .height = applied.depth + applied.header, .scale = f.scale };
+    const frame = titleOf(f, f.cached.?);
+    const shown = titleTabs(s, frame, storage);
+    return .{ .strip = shown, .layout = title_tabs.geometry(frame.controlsWidth(), 1, shown), .frame = f.box, .depth = applied.depth, .height = applied.depth + applied.header, .scale = f.scale };
 }
 
 /// The strip's leading button in layout coordinates.
@@ -756,7 +790,7 @@ pub fn controls(s: *Surface, out: *[3]Control) []const Control {
     const f = Frame.find(s).?;
     var count: usize = 0;
     for ([_]titlebar.Kind{ .minimize, .maximize, .close }) |kind| {
-        const box = titlebar.control(titleFrame(f.box, f.cached.?, f.scale), kind) orelse continue;
+        const box = titlebar.control(titleOf(f, f.cached.?), kind) orelse continue;
         out[count] = .{ .kind = kind, .box = .{ .x = f.box.x + box.x, .y = f.box.y + box.y, .width = box.w, .height = box.h } };
         count += 1;
     }
@@ -864,15 +898,16 @@ fn hitPast(server: *c.struct_server, x: f64, y: f64, moved: ?*Surface) ?Hit {
         }
         // Classic's order: buttons, icon, resize edges, band, then the bar itself.
         const in_title = st.header > 0 and fy < @as(f64, @floatFromInt(st.depth() + st.header));
-        if (installed and in_title) if (titlebar.controlAt(titleFrame(b, st, f.scale), fx, fy)) |kind|
+        if (installed and in_title) if (titlebar.controlAt(titleOf(f, st), fx, fy)) |kind|
             return .{ .surface = s, .slot = .center, .title = .{ .control = kind } };
         if (installed and in_title and Tabs.of(s) != null) {
             var storage: TabStorage = undefined;
-            const shown = titleTabs(s, b, st, f.scale, &storage);
-            const over = title_tabs.hit(b.width, 1, shown, fx, fy);
+            const frame = titleOf(f, st);
+            const shown = titleTabs(s, frame, &storage);
+            const over = title_tabs.hit(frame.controlsWidth(), 1, shown, fx, fy);
             if (over != .none) return .{ .surface = s, .slot = .center, .title = .{ .tab = over } };
         } else if (installed and in_title) {
-            const icon = titlebar.iconRect();
+            const icon = titlebar.iconRect(titleOf(f, st));
             if (icon.contains(fx, fy)) return .{ .surface = s, .slot = .center, .title = .{ .icon = .{ .x = b.x + icon.x, .y = b.y + icon.y, .width = icon.w, .height = icon.h } } };
         }
         const slot = chrome.bandSlotAt(b.width, b.height, st.depth(), fx, fy);
@@ -933,7 +968,10 @@ fn glowFor(s: *Surface, f: *const Frame, st: Style, target: ?Hit) ?border_glow.P
     const h: f32 = @floatFromInt(f.box.height);
     const x: f32 = @floatCast(point[0] - @as(f64, @floatFromInt(f.box.x)));
     const y: f32 = @floatCast(point[1] - @as(f64, @floatFromInt(f.box.y)));
-    return border_glow.quantized(border_glow.probe(w, h, 0, x, y, st.glow.reach));
+    const found = border_glow.probe(w, h, 0, x, y, st.glow.reach) orelse return null;
+    // As Classic: no light where the outline is cut away from the frame's box.
+    if (f.polygon) |polygon| if (@abs(ui.window_shape.sdPolygon(polygon, found.x, found.y)) > 4) return null;
+    return border_glow.quantized(found);
 }
 
 fn hoveredSlot(s: *const Surface, st: Style, target: ?Hit) ?chrome.Slot {
@@ -995,15 +1033,15 @@ pub fn refreshHighlights(server: *c.struct_server) void {
             f.title.hover(over, f.scale);
             if (f.title.gliding) c.desktop_changed(server);
             var storage: TabStorage = undefined;
-            _ = f.title.sync(s, titleFrame(f.box, st, f.scale), titleTabs(s, f.box, st, f.scale, &storage), f.box.x - s.tree.*.node.x, f.box.y - s.tree.*.node.y, &f.sides[0]);
+            _ = f.title.sync(s, titleOf(f, st), titleTabs(s, titleOf(f, st), &storage), f.box.x - s.tree.*.node.x, f.box.y - s.tree.*.node.y, &f.sides[0]);
         }
         const state = highlights(s, f);
         const radius: f32 = @floatCast(f.clip.radii[0]);
-        for (&f.sides, band_raster.nativeRimStrips(f.box.width, f.box.height, st.depth(), radius), 0..) |*v, b, i| {
-            const shown = state.forSide(i, f.box, st);
+        for (&f.sides, rimStrips(f.box, st, radius, f.polygon), 0..) |*v, b, i| {
+            const shown = state.forSide(i, f.box, st, f.polygon != null);
             if (std.meta.eql(f.painted[i], shown)) continue;
             if (b.w <= 0 or b.h <= 0) continue;
-            if (paint(v, b, st, f.box, f.scale, shown, radius)) f.painted[i] = shown;
+            if (paint(v, b, st, f.box, f.scale, shown, radius, f.polygon)) f.painted[i] = shown;
         }
     }
 }

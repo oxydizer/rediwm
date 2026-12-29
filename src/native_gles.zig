@@ -250,7 +250,7 @@ pub const Graphics = struct {
         if (polar and (!normal_scene or !view.preview_layer or !frame_clip.sector(shape) or
             !(shape.sector_height > 0) or !std.math.isFinite(shape.sector_height) or
             !std.math.isFinite(shape.sector_border))) return false;
-        if (frame_clip.sector(shape)) {
+        if (frame_clip.sector(shape) or frame_clip.polygon(shape)) {
             const index: usize = @as(usize, @intFromBool(convert)) + 2 * @as(usize, @intFromBool(self.hdr_white != 0));
             program = &self.sectors[index];
             flags |= c.SHADER_POLY;
@@ -295,7 +295,13 @@ pub const Graphics = struct {
             c.uniform_2f(program, program.loc.size, float(shape.box.width), float(shape.box.height));
             const radii: [4]f32 = @splat(shape.radius);
             c.uniform_4fv(program, program.loc.radii, 1, &radii);
-            if (frame_clip.sector(shape)) {
+            if (frame_clip.polygon(shape)) {
+                c.uniform_1f(program, program.loc.npoly, @floatFromInt(shape.poly_count));
+                c.uniform_2fv(program, program.loc.poly, shape.poly_count + 1, &shape.poly[0][0]);
+                // The previous use of this program may have painted a sector ring.
+                c.uniform_1f(program, program.loc.border, 0);
+                c.uniform_2f(program, program.loc.sector_map, 0, 0);
+            } else if (frame_clip.sector(shape)) {
                 const payload = frame_clip.sectorUniforms(shape);
                 c.uniform_1f(program, program.loc.npoly, -1);
                 c.uniform_2fv(program, program.loc.poly, 4, &payload[0][0]);
@@ -852,7 +858,7 @@ fn windowOverlay(server: *Server, window: *c.struct_surface, destination: ?*c.st
         if (owner == null or owner.*.root != window or view.item.content.opacity == 0) continue;
         while (owner.*.parent != null) owner = owner.*.parent;
         if (owner != window) continue;
-        if (view.item.clip != null and view.item.clip.*.sector.radii[1] != 0) {
+        if (view.item.clip != null and (view.item.clip.*.sector.radii[1] != 0 or view.item.clip.*.poly_count != 0)) {
             self.endPass();
             c.glFinish();
             return false;
@@ -945,7 +951,7 @@ export fn gles_overlay_background_area(server: *Server, window: *c.struct_surfac
             while (owner.*.parent != null) owner = owner.*.parent;
             if (owner == window) continue;
         }
-        if (view.item.clip != null and view.item.clip.*.sector.radii[1] != 0) {
+        if (view.item.clip != null and (view.item.clip.*.sector.radii[1] != 0 or view.item.clip.*.poly_count != 0)) {
             self.endPass();
             c.glFinish();
             return false;
