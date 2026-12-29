@@ -572,6 +572,74 @@ def check_window_menu(tmp, ipc):
         ipc.reload_config()
 
 
+def check_animation_settings(tmp, outputs):
+    """[animations] at startup and on reload, seen on the titlebar's buttons."""
+    from desktop_zoom import build_client, wait_for
+    build_client(tmp)
+    base = '[compositor]\nxwayland = false\nwindow_controls = "buttons"\n'
+    process, log = spawn_compositor(tmp, outputs=str(outputs), renderer="pixman", config_content=base + "[animations]\nenabled = false\n")
+    path = tmp / "rediwm-config.toml"
+    original = path.read_text()
+    assert original.count("enabled = false\n") == 1, original
+    client = None
+    try:
+        with IPCClient(tmp, timeout=15) as ipc:
+            env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=wayland_display_name(tmp), REDIWM_TEST_DECORATION="server")
+            client = subprocess.Popen([str(tmp / "client"), "--app-id", "animated"], env=env)
+            ipc.wait_for("window_mapped", app_id="animated")
+            window_id = next(w["id"] for w in ipc.get_windows() if w["app_id"] == "animated")
+            wait_for(lambda: len(ipc.get_widget_tree(f"window/{window_id}")["widgets"]) == 3, "no titlebar")
+            boxes = {w["name"]: w["global_box"] for w in ipc.get_widget_tree(f"window/{window_id}")["widgets"]}
+
+            def pixels(kind):
+                box, shot = boxes[kind], tmp / "animated.png"
+                shot.unlink(missing_ok=True)
+                ipc.screenshot(str(shot))
+                with Image.open(shot) as image:
+                    return image.convert("RGB").crop((box["x"], box["y"], box["x"] + box["width"], box["y"] + box["height"])).tobytes()
+
+            def hover(kind):
+                ipc.move_cursor(boxes[kind]["x"] + 17, boxes[kind]["y"] + 17)
+
+            def configure(settings):
+                ipc.move_cursor(1200, 600)
+                path.write_text(original.replace("enabled = false\n", settings))
+                ipc.reload_config()
+
+            def first_change(kind):
+                """The first picture that differs from the idle button."""
+                hover(kind)
+                wait_for(lambda: pixels(kind) != idle[kind], f"{kind} did not light")
+                return pixels(kind)
+
+            ipc.move_cursor(1200, 600)
+            idle = {kind: pixels(kind) for kind in boxes}
+            lit = {kind: first_change(kind) for kind in boxes}
+            time.sleep(0.6)
+            assert pixels("close") == lit["close"], "animations = false at startup still animated"
+            # Ten times slower: under way for seconds, through the middle button.
+            configure("speed = 0.1\n")
+            wait_for(lambda: pixels("close") == idle["close"], "the button stayed lit")
+            assert first_change("minimize") != lit["minimize"], "speed had no effect"
+            wait_for(lambda: pixels("minimize") == lit["minimize"], "the slow fade did not finish", timeout=10)
+            hover("close")
+            wait_for(lambda: pixels("maximize") != idle["maximize"], "the slow glide passed no button")
+            # Reduced motion: the highlight fades in place, and never travels.
+            configure('speed = 0.1\nreduced_motion = "on"\n')
+            wait_for(lambda: all(pixels(kind) == idle[kind] for kind in boxes), "a button stayed lit", timeout=10)
+            hover("minimize")
+            wait_for(lambda: pixels("minimize") == lit["minimize"], "minimize did not light", timeout=10)
+            hover("close")
+            wait_for(lambda: pixels("close") == lit["close"], "reduced motion still glides", timeout=0.6)
+            assert pixels("maximize") == idle["maximize"]
+        print("PASS: animations off, slower and reduced, at startup and on reload")
+    finally:
+        if client is not None:
+            stop_process(client)
+        stop_process(process)
+        log.close()
+
+
 def check_titlebar_halves(tmp, ipc):
     """Dragged by their titlebars onto the edges, two halves share one seam."""
     from desktop_zoom import build_client, wait_for
@@ -692,4 +760,6 @@ if __name__ == "__main__":
     assert os.environ.get("REDIWM_TEST_BACKEND") == "clint"
     for count in (1, 2):
         run(count)
+    with tempfile.TemporaryDirectory(prefix="clint-ipc-") as directory:
+        check_animation_settings(Path(directory), 1)
     print("PASS: shared IPC launcher against actual one- and two-output Clint")
