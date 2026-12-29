@@ -168,6 +168,7 @@ $(out)/kms.zig: $(out)/direct.zig $(out)/linux-dmabuf-client.h $(out)/linux-dmab
 test-kms: $(out)/kms.zig
 	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene --dep desktop_model -Mroot=../native_kms_modules.zig -Mnative_scene=$< -femit-bin=$(out)/kms-modules-test.o $(shell pkg-config --libs wayland-server pixman-1) -Mdesktop_model=../desktop_model/mod.zig
 	zig test $(ZIG_FLAGS) -lc --dep native_scene --dep kms_refusals --dep desktop_model -Mroot=../../tests/native_scene/kms_outputs.zig --dep native_scene -Mkms_refusals=../native_kms_refusals.zig -Mnative_scene=$< $(out)/kms-modules-test.o $(shell pkg-config --libs wayland-server pixman-1) -Mdesktop_model=../desktop_model/mod.zig
+	zig test $(ZIG_FLAGS) -lc --dep native_scene --dep kms_overlay -Mroot=../../tests/native_scene/overlay_backdrop.zig --dep native_scene --dep platform --dep desktop_model -Mkms_overlay=../native_kms_overlay.zig -Mplatform=../platform/mod.zig -Mnative_scene=$< $(shell pkg-config --libs pixman-1) -Mdesktop_model=../desktop_model/mod.zig
 	zig test $(ZIG_FLAGS) -lc --dep native_scene --dep desktop_model -Mroot=../native_kms_repair.zig -Mnative_scene=$< -Mdesktop_model=../desktop_model/mod.zig
 
 # The native band is analyzed both as the root and underneath a fixture
