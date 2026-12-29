@@ -147,6 +147,14 @@ def run(scale, external_theme=False):
                     wait_for(lambda: (ipc.get_window_debug(win_id)["titlebar_height"] > 0) == (policy != "never"),
                              f"live {policy} chrome")
                     assert tomllib.loads((tmp / "rediwm-config.toml").read_text())["compositor"]["other_app_chrome"] == policy
+                slider("window_controls", .75)
+                wait_for(lambda: ipc.action("get_theme")["tokens"]["chrome_height"] == 42,
+                         "Border did not select the automatic 42px titlebar")
+                assert ui.scroll_into_view("chrome_height")["value"] == 42
+                assert "chrome_height" not in tomllib.loads(theme_path.read_text()).get("theme", {})
+                slider("window_controls", .25)
+                wait_for(lambda: ipc.action("get_theme")["tokens"]["chrome_height"] == 46,
+                         "Buttons did not restore its automatic 46px titlebar")
                 assert ui.scroll_into_view("chrome_height")["value"] == 46
                 assert ui.scroll_into_view("chrome_control_gap")["value"] == 4
                 close_settings()
