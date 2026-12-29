@@ -112,6 +112,8 @@ bool seat_take_serial(struct seat *, struct wl_client *, uint32_t serial, enum s
 void remember_selection_enter(struct seat *, struct wl_resource *, uint32_t serial);
 bool seat_take_selection_enter(struct seat *, struct wl_client *, uint32_t serial);
 bool idle_init(struct seat *);
+bool virtual_pointer_init(struct seat *);
+void seat_cancel_buttons(struct seat *);
 void idle_activity(struct seat *);
 void idle_sync(struct seat *);
 bool seat_init(struct server *server);

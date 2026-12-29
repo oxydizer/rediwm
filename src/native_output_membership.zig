@@ -44,6 +44,7 @@ export fn output_remove_head(head: *Head) void {
     }
 
     if (server.docks) |docks| docks.*.output_gone.?(head);
+    if (server.virtual_output_gone) |forget| forget(head);
 
     // Deliver leave before invalidating retained bindings. Reusing this
     // head slot must never associate old resources with a new monitor.

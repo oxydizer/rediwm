@@ -57,6 +57,7 @@ pub export fn seat_leave(data: ?*anyopaque, pointer: Pointer, _: u32, _: Window)
     const seat = from(data);
     seat.start_tap = 0;
     interruptTouch(seat, pointer);
+    if (seat.server.*.forget_virtual_buttons) |forget| forget(seat);
     seat.cursor.inside = false;
     switcher.dismiss(seat);
     seat.switcher_pointer_grab = false;
@@ -275,6 +276,7 @@ fn superGrabTarget(seat: *Seat) ?*Surface {
 pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32, code: u32, state: u32) void {
     const seat = from(data);
     const pressed = state == c.WL_POINTER_BUTTON_STATE_PRESSED;
+    if (seat.server.*.other_button) |real| if (!real(seat, pressed)) return;
     const trace_before = border_trace.clickBefore(seat, seat.notification_hardware or pointer != null);
     var receipt: border_trace.Receipt = .{};
     defer border_trace.clickAfter(seat, trace_before, time, code, pressed, receipt);
@@ -442,8 +444,14 @@ pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32
 // panel button, commit a snap/drop, or deliver a release to a replacement
 // pointer client. The pointer leave retires the old client's implicit grab.
 pub export fn seat_cancel_test_button(seat: *Seat) void {
-    if (seat.buttons != 1) return;
+    if (seat.buttons == 1) seat_cancel_buttons(seat);
+}
+
+/// The same for all that are down, which are one source's.
+pub export fn seat_cancel_buttons(seat: *Seat) void {
+    if (seat.buttons == 0) return;
     seat.buttons = 0;
+    seat.band_buttons = false;
     seat.press_serial = 0;
     windows.resetMenu(seat);
     switcher.dismiss(seat);

@@ -371,6 +371,7 @@ fn arrangeable(surface: *Surface) bool {
 fn claimSuper(seat: *Seat, surface: *Surface) void {
     seat.band_buttons = true;
     seat.buttons = 1;
+    seat.presses +%= 1;
     seat.menu_press_serial = 0;
     seat.press_serial = 0;
     seat.press_x = seat.x;

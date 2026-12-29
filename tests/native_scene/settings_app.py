@@ -4,6 +4,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import select
 import shutil
 import socket
 import struct
@@ -17,13 +18,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from desktop_zoom import build_client
 from ipc_client import IPCClient
 from ipc_automation import check_empty_desktop
+from seat import Observer
 from touch_mapping import TouchPeer
 
 ROOT = Path(__file__).resolve().parents[2]
 SEGMENT = 8 << 20  # one scanout slot, as in kms_fixture.c
 PITCH = 1280 * 4 + 64
 KEYBOARD, MOUSE, TOUCHPAD, TOUCHSCREEN = range(4)
-LEFT = 0x110
+LEFT, MIDDLE = 0x110, 0x112
 KEY_ESCAPE, KEY_DOWN, KEY_UP, KEY_ENTER, KEY_BACKSPACE = 1, 108, 103, 28, 14
 KEY_1, KEY_2, KEY_SUPER, KEY_ALT, KEY_TAB = 2, 3, 125, 56, 15
 LIMIT = "charge_control_end_threshold"
@@ -1882,6 +1884,249 @@ def check_dock(clint, ui, launch, env, directory, locker, monitor):
     ui.fills(1280)
 
 
+def check_virtual_pointer(clint, ui, launch, env, locker, monitor, directory):
+    """tests/virtual_pointer_client.c points, clicks and scrolls, with and
+    without a mouse, but takes nothing from anybody else."""
+    directory.mkdir()
+    protocol = ROOT / "protocol/wlr-virtual-pointer-unstable-v1.xml"
+    for mode, name in (("client-header", "wlr-virtual-pointer-client-protocol.h"), ("private-code", "wlr-virtual-pointer.c")):
+        subprocess.run(["wayland-scanner", mode, protocol, directory / name], check=True)
+    subprocess.run(["cc", "-Wall", "-Wextra", "-Werror", f"-I{directory}", ROOT / "tests/virtual_pointer_client.c",
+                    directory / "wlr-virtual-pointer.c", "-lwayland-client", "-o", directory / "remote"], check=True)
+    build_client(directory)
+
+    def remote(*output):
+        pointer = Observer(launch([directory / "remote", *output], env=env))
+        pointer.expect("ok")
+        return pointer
+
+    def ask(pointer, *request):
+        pointer.process.stdin.write(" ".join(map(str, request)) + "\n")
+        pointer.process.stdin.flush()
+        pointer.expect("ok")
+
+    def quit(pointer):
+        pointer.process.stdin.close()
+        assert pointer.process.wait(timeout=5) == 0
+
+    def place(line):
+        return [float(value) for value in line.split()[-2:]]
+
+    window = Observer(launch([directory / "client", "--app-id", "test.remote"],
+                             env=dict(env, REDIWM_TEST_NO_CHILD="1", REDIWM_TEST_DECORATION="absent")))
+    window.expect("frame")
+    time.sleep(.5)  # tiled: the right half of the first display
+    pointer = remote("NATIVE-1")
+    ask(pointer, "to", 3, 1, 4, 2)
+    x, y = place(window.expect("enter main"))
+    ask(pointer, "move", 10, -5)
+    assert place(window.expect("motion")) == [x + 10, y - 5]
+    # Twice down is down, and twice up is up.
+    for state in (1, 1, 0, 0):
+        ask(pointer, "button", LEFT, state)
+    ask(pointer, "wheel", 15, 1)
+    window.expect("axis 15.000")
+    assert [line for line in window.events if line.startswith("button")] == [f"button {LEFT} 1", f"button {LEFT} 0"], window.events
+    # One that goes away does not leave its button down.
+    ask(pointer, "button", LEFT, 1)
+    window.expect(f"button {LEFT} 1")
+    quit(pointer)
+    window.expect(f"button {LEFT} 0")
+
+    def drain():
+        while b"\n" in window.pending or select.select([window.process.stdout], [], [], .1)[0]:
+            if b"\n" not in window.pending:
+                chunk = os.read(window.process.stdout.fileno(), 4096)
+                assert chunk, window.events[-9:]
+                window.pending += chunk
+                continue
+            line, window.pending = window.pending.split(b"\n", 1)
+            window.events.append(line.decode())
+
+    def buttons(count, *wanted):
+        """Exactly these reached the window since then."""
+        time.sleep(.2)
+        drain()
+        assert [line for line in window.events[count:] if line.startswith(("button", "axis"))] == list(wanted), window.events[count:]
+
+    def seen():
+        drain()
+        return len(window.events)
+
+    # Two of them: whoever presses first has the buttons.
+    pointer, rival = remote("NATIVE-1"), remote("NATIVE-1")
+    count = seen()
+    ask(pointer, "button", LEFT, 1)
+    ask(rival, "button", LEFT, 1)
+    ask(rival, "button", LEFT, 0)
+    ask(rival, "button", MIDDLE, 1)
+    ask(rival, "wheel", 15, 1)
+    ask(rival, "move", 50, 50)
+    ask(rival, "button", MIDDLE, 0)
+    buttons(count, f"button {LEFT} 1")
+    # The one who has them may hold another, and releases its own alone.
+    ask(pointer, "button", MIDDLE, 1)
+    ask(pointer, "button", MIDDLE, 0)
+    ask(pointer, "button", LEFT, 0)
+    ask(rival, "button", LEFT, 1)
+    ask(pointer, "button", LEFT, 0)
+    ask(rival, "button", LEFT, 0)
+    buttons(count, *(f"button {code} {state}" for code, state in ((LEFT, 1), (MIDDLE, 1), (MIDDLE, 0), (LEFT, 0), (LEFT, 1), (LEFT, 0))))
+    quit(rival)
+
+    # A real button is down: it stays the user's.
+    count = seen()
+    ui.inject("b", LEFT, 1)
+    window.expect(f"button {LEFT} 1")
+    ask(pointer, "button", LEFT, 1)
+    ask(pointer, "move", 30, 0)
+    ask(pointer, "button", LEFT, 0)
+    ask(pointer, "wheel", 15, 1)
+    ui.inject("b", LEFT, 0)
+    window.expect(f"button {LEFT} 0")
+    buttons(count, f"button {LEFT} 1", f"button {LEFT} 0")
+    # And it takes the buttons away from remote control.
+    ask(pointer, "button", LEFT, 1)
+    window.expect(f"button {LEFT} 1")
+    count = seen()
+    ui.inject("b", LEFT, 1)
+    window.expect(f"button {LEFT} 1")
+    ask(pointer, "button", LEFT, 0)
+    buttons(count, f"button {LEFT} 1")
+    assert sum(line.startswith("enter main") for line in window.events[count:]) == 1, window.events[count:]
+    ui.inject("b", LEFT, 0)
+    window.expect(f"button {LEFT} 0")
+    buttons(count, f"button {LEFT} 1", f"button {LEFT} 0")
+    # Nonsense changes nothing, and only ends whoever sends it.
+    count = seen()
+    for code, state in ((LEFT, 7), (30, 1), (0xffffff, 1)):
+        ask(pointer, "button", code, state)
+    rival = remote("NATIVE-1")
+    rival.process.stdin.write("axis 9 1\n")
+    rival.process.stdin.flush()
+    assert rival.process.wait(timeout=5) == 1
+    buttons(count)
+    quit(pointer)
+
+    # Without an output, positions span all displays.
+    everywhere = remote()
+    second = clint.output("NATIVE-2")
+    extent = [max(output[at] + output[size] for output in clint.state()["outputs"]) for at, size in (("x", "logical_width"), ("y", "logical_height"))]
+    ask(everywhere, "to", second["x"] + 200, second["y"] + 200, *extent)
+    ask(everywhere, "to", 960, 400, *extent)
+    assert place(window.expect("enter main")) == [x, y]
+    quit(everywhere)
+
+    # Remote control of a machine without a mouse.
+    for device in (MOUSE, TOUCHPAD, TOUCHSCREEN):
+        ui.inject("r", device)
+    wait(lambda: not clint.state()["touchscreens"], "no pointing device left")
+    pointer = remote("NATIVE-1")
+    ask(pointer, "to", 3, 1, 4, 2)
+    drain()  # it starts in the middle of all displays, which may be here
+    assert place(next(line for line in reversed(window.events) if line.startswith(("enter main", "motion")))) == [x, y]
+
+    # The lock screen is for whoever sits there, and nothing from before or
+    # during it counts afterwards.
+    def locked(during=lambda: None):
+        screen = launch([locker, "lock"], env=env)
+        clint.next_change(locked=True)
+        during()
+        screen.stdin.write("unlock\n")
+        screen.stdin.flush()
+        assert screen.wait(timeout=5) == 0
+        clint.next_change()
+
+    def tries():
+        ask(pointer, "button", LEFT, 1)
+        ask(pointer, "move", 5, 5)
+        ask(pointer, "collect", 45, 3)
+
+    count = seen()
+    locked(tries)
+    ask(pointer, "button", LEFT, 0)
+    ask(pointer, "frame")
+    buttons(count)
+    ask(pointer, "button", LEFT, 1)
+    ask(pointer, "collect", 45, 3)
+    buttons(count, f"button {LEFT} 1")
+    locked()
+    ask(pointer, "button", LEFT, 0)
+    ask(pointer, "frame")
+    buttons(count, f"button {LEFT} 1")
+    # Nor does a window it was dragging keep the pointer.
+    ui.inject("k", KEY_SUPER, 1)
+    ask(pointer, "button", LEFT, 1)
+    ask(pointer, "move", 5, 5)
+    locked()
+    ui.inject("k", KEY_SUPER, 0)
+    ask(pointer, "button", LEFT, 0)
+    ask(pointer, "to", 3, 1, 4, 2)
+    count = seen()
+    ask(pointer, "button", LEFT, 1)
+    ask(pointer, "button", LEFT, 0)
+    ask(pointer, "wheel", 30, 2)
+    buttons(count, f"button {LEFT} 1", f"button {LEFT} 0", "axis 30.000")
+    quit(pointer)
+    for device in (MOUSE, TOUCHPAD, TOUCHSCREEN):
+        ui.inject("a", device)
+    wait(lambda: len(clint.state()["touchscreens"]) == 1, "devices are back")
+
+    # Made for a display, it does nothing without that one, also when another
+    # takes its place or it is made for one that is gone.
+    pointer, second = remote("NATIVE-1"), remote("NATIVE-2")
+    ask(pointer, "to", 3, 1, 4, 2)
+    monitor.sendall(b"1")
+    wait(lambda: len(clint.state()["outputs"]) == 1, "unplugged")
+    time.sleep(.3)
+    ask(pointer, "to", 3, 1, 4, 2)
+
+    def nothing(description):
+        ask(pointer, "to", 3, 1, 4, 2)  # a new display moves the pointer
+        moved = seen()
+        ask(second, "to", 1, 1, 2, 2)
+        ask(second, "button", LEFT, 1)
+        ask(second, "button", LEFT, 0)
+        ask(second, "wheel", 15, 1)
+        buttons(moved)
+        assert not any(line.startswith(("motion", "enter")) for line in window.events[moved:]), (description, window.events[moved:])
+        # The pointer is where it was.
+        ask(pointer, "move", 1, 0)
+        assert place(window.expect("motion")) == [x + 1, y], (description, window.events[moved:])
+        ask(pointer, "move", -1, 0)
+        assert place(window.expect("motion")) == [x, y]
+    nothing("its display is gone")
+    ask(second, "create", "NATIVE-2")
+    nothing("made for a display that is gone")
+    monitor.sendall(b"2")
+    wait(lambda: len(clint.state()["outputs"]) == 2, "back")
+    time.sleep(.3)
+    nothing("another display in its place")
+    quit(second)
+    second = remote("NATIVE-2")
+    ask(second, "to", 1, 1, 2, 2)
+    count = seen()
+    ask(pointer, "to", 3, 1, 4, 2)
+    drain()
+    assert place(next(line for line in window.events[count:] if line.startswith("enter main"))) == [x, y], "it moved nothing"
+    quit(second)
+    quit(pointer)
+
+    # A sandboxed app has no such thing.
+    private = Path(env["XDG_RUNTIME_DIR"]) / "remote-sandbox"
+    broker = launch([locker, "security-context", str(private), "org.rediwm.test", "org.example.Remote"], env=env)
+    assert broker.stdout.readline().strip() == "listening"
+    inside = launch([directory / "remote"], env=dict(env, WAYLAND_DISPLAY=str(private)))
+    assert inside.communicate(timeout=5)[0].split("\n")[0] == "no manager"
+    broker.stdin.write("exit\n")
+    broker.stdin.flush()
+    broker.wait(timeout=5)
+
+    window.process.terminate()
+    window.process.wait(timeout=5)
+    ui.fills(1280)
+
+
 def check_spawn(clint, root):
     made = root / "made by spawn"
     clint.ipc.request(raw_cmd={"version": 1, "id": 5, "command": "spawn", "params": {"argv": ["touch", str(made)]}})
@@ -2387,6 +2632,7 @@ def check(root, env, binary, server, displays, storage, source, commands, launch
     check_preview_race(clint, path.parent)
     check_preview_owner(clint, path.parent)
     check_dock(clint, ui, launch, env, root, locker, monitor)
+    check_virtual_pointer(clint, ui, launch, env, locker, monitor, root / "remote")
     check_held_keys(clint, ui, commands)
     check_lost_keyboard(clint, ui, path.parent)
     check_held_touch(clint, ui, path.parent)

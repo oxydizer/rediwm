@@ -57,12 +57,13 @@ def exercise(root, launch, child, out):
     layers = "zwlr_layer_shell_v1"
     idle = "ext_idle_notifier_v1"
     clipboard = "ext_data_control_manager_v1"
-    assert {manager, lock, layers, idle, clipboard} | windows | capture <= registry(child)
+    remote = "zwlr_virtual_pointer_manager_v1"
+    assert {manager, lock, layers, idle, clipboard, remote} | windows | capture <= registry(child)
     private, untrusted = context("private.sock", "org.example.Client")
     allowed, trusted = context("allowed.sock", "org.example.List")
     restricted = registry(private)
     assert {"wl_compositor", "wl_shm", "xdg_wm_base", "wl_seat"} <= restricted
-    assert not ({manager, lock, layers, idle, clipboard} | windows | capture) & restricted, restricted
+    assert not ({manager, lock, layers, idle, clipboard, remote} | windows | capture) & restricted, restricted
     assert registry(allowed) - restricted == windows
     clipboard_allowed, clipboard_broker = context("clipboard.sock", "org.example.Clipboard")
     assert registry(clipboard_allowed) - restricted == {clipboard}

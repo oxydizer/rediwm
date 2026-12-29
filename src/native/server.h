@@ -147,6 +147,13 @@ struct server {
   bool presentation_available;
   struct seat *seat;
   void (*reset_input)(struct seat *);
+  // Virtual pointers. A button from anywhere else; false: ignore it.
+  bool (*other_button)(struct seat *, bool pressed);
+  // Before the seat forgets the buttons that are down.
+  void (*forget_virtual_buttons)(struct seat *);
+  void (*virtual_output_gone)(struct output_head *);
+  int32_t virtual_pointers; // The seat has a pointer for these, too.
+  void (*pointers_changed)(void *direct_input_owner);
   void (*clipboard_access_changed)(struct seat *);
   void (*forget_grab)(struct seat *, struct surface *);
   // Set only by the physical input backend; a nested seat observes its parent.

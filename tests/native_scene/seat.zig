@@ -143,6 +143,9 @@ export fn drag_release(seat: *Seat) void {
 export fn drag_sync(_: *Seat) void {
     log(.drag_sync, .{});
 }
+export fn virtual_pointer_init(_: *Seat) bool {
+    return true;
+}
 export fn idle_init(_: *Seat) bool {
     return true;
 }

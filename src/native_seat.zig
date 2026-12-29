@@ -326,6 +326,7 @@ fn resetInput(raw: [*c]Seat) callconv(.c) void {
     windows.resetMenu(seat);
     seat.touch.emulating = false;
     c.seat_touch_events.cancel.?(&seat.touch, null);
+    if (seat.server.*.forget_virtual_buttons) |forget| forget(seat);
     // A cancelled rim grab still owns its outstanding physical releases.
     if (!seat.band_buttons) seat.buttons = 0;
     seat.presses +%= 1;
@@ -369,7 +370,7 @@ export fn seat_init(server: *Server) bool {
     server.allow_popup = allowPopup;
     server.show_window_menu = windows.showMenu;
     server.switcher_valid = switcher.valid;
-    return c.idle_init(seat) and c.activation_init(seat) and c.clipboard_init(seat, server.display) and
+    return c.idle_init(seat) and c.virtual_pointer_init(seat) and c.activation_init(seat) and c.clipboard_init(seat, server.display) and
         c.wl_global_create(server.display, &c.wl_seat_interface, seat_version, seat, bind) != null;
 }
 

@@ -666,8 +666,14 @@ static const struct wl_keyboard_listener keyboard_listener = {
     keymap, key_enter, key_leave, key, modifiers, repeat};
 static void caps(void *d, struct wl_seat *s, uint32_t c) {
   (void)d;
-  if (c & WL_SEAT_CAPABILITY_POINTER)
-    wl_pointer_add_listener(wl_seat_get_pointer(s), &pointer_listener, NULL);
+  static struct wl_pointer *mouse;
+  if (!(c & WL_SEAT_CAPABILITY_POINTER)) {
+    if (mouse) wl_pointer_release(mouse);
+    mouse = NULL;
+  } else if (!mouse) {
+    mouse = wl_seat_get_pointer(s);
+    wl_pointer_add_listener(mouse, &pointer_listener, NULL);
+  }
   if (c & WL_SEAT_CAPABILITY_KEYBOARD)
     wl_keyboard_add_listener(wl_seat_get_keyboard(s), &keyboard_listener, NULL);
 }
