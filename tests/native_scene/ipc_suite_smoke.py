@@ -31,9 +31,10 @@ def check_focus(tmp, ipc):
                 return False
             client, chrome = debug["client_box"], debug["chrome_box"]
             depth = debug["frame_border"]
-            assert depth > 0 and debug["titlebar_height"] == depth and debug["footer_height"] == depth, debug
-            assert chrome == {"x": client["x"] - depth, "y": client["y"] - depth,
-                              "width": client["width"] + 2 * depth, "height": client["height"] + 2 * depth}, debug
+            title = debug["titlebar_height"]
+            assert title > depth > 0 and debug["footer_height"] == depth, debug
+            assert chrome == {"x": client["x"] - depth, "y": client["y"] - title,
+                              "width": client["width"] + 2 * depth, "height": client["height"] + title + depth}, debug
             return True
         wait_for(applied_rim, "painted border rim absent from window diagnostics")
         for name in ("focus-fixture-a", "focus-fixture-b", "focus-fixture-a"):
@@ -288,13 +289,13 @@ def check_decorations(tmp, ipc):
                                                  env=dict(env, REDIWM_TEST_DECORATION=mode), stdout=output)
             assert ipc.wait_for("window_mapped", app_id=name)["condition"] == "window_mapped"
             ids[name] = next(window["id"] for window in ipc.get_windows() if window["app_id"] == name)
-        # Clint paints no titlebar: a client that asks for one keeps its own.
+        # RediWM applications keep their own header, whose tabs Clint cannot take over.
         fixed = {"rediwm-server": (client_side, True), "rediwm-client": (client_side, False), "ruled": (server_side, True)}
         automatic = {"absent": (None, False), "none": (client_side, False), "client": (client_side, False),
-                     "server": (client_side, True), **fixed}
+                     "server": (server_side, True), **fixed}
         never = {**automatic, "server": (client_side, False)}
         border = {"absent": (None, True), "none": (server_side, True), "client": (server_side, True),
-                  "server": (client_side, True), **fixed}
+                  "server": (server_side, True), **fixed}
         for controls, saved, expected in (("buttons", "automatic", automatic), ("border", "automatic", border),
                                           ("buttons", "never", never), ("border", "never", border),
                                           ("buttons", "automatic", automatic)):
@@ -307,6 +308,110 @@ def check_decorations(tmp, ipc):
         print("PASS: xdg-decoration answers and frames, live, for foreign, RediWM and ruled clients")
     finally:
         for client in clients.values():
+            stop_process(client)
+        path.write_text(original)
+        ipc.reload_config()
+
+
+def check_titlebar(tmp, ipc):
+    """Classic's titlebar on a floating client: geometry, pixels and every action."""
+    from desktop_zoom import build_client, wait_for
+    build_client(tmp)
+    path = tmp / "rediwm-config.toml"
+    original = path.read_text()
+    env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=wayland_display_name(tmp), REDIWM_TEST_DECORATION="server")
+    name = "titlebar-fixture"
+    height = 46  # the default theme's chrome_height
+    client = None
+
+    def configure(controls):
+        path.write_text(original.replace('window_controls = "border"', f'window_controls = "{controls}"')
+                        .replace('other_app_chrome = "always"', 'other_app_chrome = "automatic"'))
+        ipc.reload_config()
+
+    def start():
+        process = subprocess.Popen([str(tmp / "client"), "--app-id", name, "--title", "Titlebar fixture"], env=env)
+        assert ipc.wait_for("window_mapped", app_id=name)["condition"] == "window_mapped"
+        return process, next(window["id"] for window in ipc.get_windows() if window["app_id"] == name)
+
+    def debug():
+        return ipc.get_window_debug(window_id)
+
+    def buttons():
+        return {w["name"]: w["global_box"] for w in ipc.get_widget_tree(f"window/{window_id}")["widgets"]}
+
+    def center(box):
+        return round(box["x"] + box["width"] / 2), round(box["y"] + box["height"] / 2)
+
+    def pixels(box):
+        shot = tmp / "titlebar.png"
+        shot.unlink(missing_ok=True)
+        ipc.screenshot(str(shot))
+        with Image.open(shot) as image:
+            return image.convert("RGB").crop((box["x"], box["y"], box["x"] + box["width"], box["y"] + box["height"])).tobytes()
+
+    def framed(rim):
+        frame = debug()
+        chrome, inner = frame["chrome_box"], frame["client_box"]
+        return (frame["titlebar_height"], frame["footer_height"], inner["x"] - chrome["x"], inner["y"] - chrome["y"],
+                chrome["width"] - inner["width"], chrome["height"] - inner["height"]) == (height, rim, rim, height, 2 * rim, height + rim)
+
+    try:
+        configure("buttons")
+        client, window_id = start()
+        size = debug()["client_box"]["width"], debug()["client_box"]["height"]
+        wait_for(lambda: framed(1), "wrong titlebar geometry with Buttons")
+        assert set(buttons()) == {"minimize", "maximize", "close"}
+        # The titlebar stays with the client when the rim grows, live.
+        configure("border")
+        wait_for(lambda: framed(debug()["frame_border"]) and debug()["frame_border"] > 1, "wrong titlebar geometry with Border")
+        assert set(buttons()) == {"close"}
+        configure("buttons")
+        wait_for(lambda: framed(1), "Buttons did not restore the titlebar")
+        assert (debug()["client_box"]["width"], debug()["client_box"]["height"]) == size
+
+        ipc.move_cursor(1200, 600)
+        boxes = buttons()
+        idle = {kind: pixels(box) for kind, box in boxes.items()}
+        assert all(len(set(shot)) > 1 for shot in idle.values()), "a titlebar button has no glyph"
+        for kind, box in boxes.items():
+            ipc.move_cursor(*center(box))
+            wait_for(lambda: pixels(box) != idle[kind], f"{kind} does not light under the pointer")
+        ipc.move_cursor(1200, 600)
+        wait_for(lambda: {kind: pixels(box) for kind, box in boxes.items()} == idle, "a button stayed lit")
+
+        before = debug()["chrome_box"]
+        grip = before["x"] + before["width"] // 3, before["y"] + height // 2
+        ipc.drag(*grip, grip[0] + 90, grip[1] + 60)
+        wait_for(lambda: (debug()["chrome_box"]["x"], debug()["chrome_box"]["y"]) == (before["x"] + 90, before["y"] + 60) and framed(1),
+                 "dragging the titlebar did not move the window")
+
+        def maximized():
+            return next(w for w in ipc.get_windows() if w["id"] == window_id)["is_maximized"]
+
+        floating = debug()["chrome_box"]
+        grip = floating["x"] + floating["width"] // 3, floating["y"] + height // 2
+        ipc.click_at(*grip)
+        ipc.click_at(*grip)
+        wait_for(lambda: maximized() and framed(1) and (debug()["chrome_box"]["x"], debug()["chrome_box"]["y"]) == (0, 0) and
+                 debug()["chrome_box"]["width"] == 1280, "a double-click on the titlebar did not maximize")
+        ipc.click_at(*center(buttons()["maximize"]))
+        wait_for(lambda: not maximized() and debug()["chrome_box"] == floating, "Maximize did not restore the window")
+        ipc.click_at(*center(buttons()["minimize"]))
+        wait_for(lambda: next(w for w in ipc.get_windows() if w["id"] == window_id)["is_minimized"], "Minimize did nothing")
+        ipc.action("restore_window", {"id": window_id})
+        wait_for(lambda: framed(1), "the titlebar did not come back")
+        ipc.click_at(*center(buttons()["close"]))
+        assert client.wait(timeout=5) == 0
+        # Border keeps Close in the bar.
+        configure("border")
+        client, window_id = start()
+        wait_for(lambda: set(buttons()) == {"close"}, "no Close with Border")
+        ipc.click_at(*center(buttons()["close"]))
+        assert client.wait(timeout=5) == 0
+        print("PASS: Clint titlebar geometry, buttons, hover, move, double-click and live controls")
+    finally:
+        if client is not None:
             stop_process(client)
         path.write_text(original)
         ipc.reload_config()
@@ -375,6 +480,7 @@ def run(outputs):
                     check_close(tmp, ipc)
                     check_border_policy(tmp, ipc)
                     check_decorations(tmp, ipc)
+                    check_titlebar(tmp, ipc)
         except BaseException:
             print((tmp / "compositor.log").read_text(errors="replace"))
             raise

@@ -148,20 +148,15 @@ def run():
                 close(client, window_id)
                 print("PASS: XDG negotiation takes precedence when both protocols are used")
 
-                # Clint paints no titlebar yet, so it has no button to press.
-                if os.environ.get("REDIWM_TEST_BACKEND") != "clint":
-                    client, window_id, path = start("early", 2)
-                    debug = framed(window_id, True)
-                    ipc.action("focus_window", {"id": window_id})
-                    ipc.wait_for_frame()
-                    box = debug["chrome_box"]
-                    ipc.action("move_cursor", {"x": box["x"] + box["width"] - 30,
-                                               "y": box["y"] + debug["titlebar_height"] // 2})
-                    ipc.action("pointer_button", {"button": 272, "pressed": True})
-                    ipc.action("pointer_button", {"button": 272, "pressed": False})
-                    client.wait(timeout=5)
-                    assert client.returncode == 0 and "close" in path.read_text(), path.read_text()
-                    print("PASS: compositor titlebar close button reaches KDE-decorated client")
+                client, window_id, path = start("early", 2)
+                debug = framed(window_id, True)
+                ipc.action("focus_window", {"id": window_id})
+                ipc.wait_for("window_focused", window_id=window_id)
+                box = debug["chrome_box"]
+                ipc.click_at(box["x"] + box["width"] - 30, box["y"] + debug["titlebar_height"] // 2)
+                client.wait(timeout=5)
+                assert client.returncode == 0 and "close" in path.read_text(), path.read_text()
+                print("PASS: compositor titlebar close button reaches KDE-decorated client")
                 if "--ghostty" in sys.argv:
                     # Both Ghostty and the compositor use only this test's
                     # display and state. The entry point isolates D-Bus too.

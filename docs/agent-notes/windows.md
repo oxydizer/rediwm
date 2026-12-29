@@ -71,10 +71,11 @@ output placement, drags or Xwayland. General rules remain in
 * Border window controls put `"always"` in effect
   (`CompositorConfig.otherAppChrome`) and leave the saved value alone.
   Settings then shows Always, disabled; Buttons bring the saved value back.
-* Clint (`src/native_decoration.zig`) gives a window its rim by the same
-  rules, from the commit that acknowledges the mode (KDE: the next one).
-  It paints no titlebar
-  yet: where Classic would, it tells the client to keep its own. An explicit
+* Clint (`src/native_decoration.zig`) gives a window its rim and titlebar by
+  the same rules, from the commit that acknowledges the mode (KDE: the next
+  one). `src/native_titlebar.zig` paints Classic's shared raster. RediWM apps
+  are told to keep their own header, because Clint cannot take over their
+  tabs, and so is every client while titlebars are at the side. An explicit
   `server` rule is passed on as it is.
 * `Toplevel.decorationPolicy` chooses what to offer. XDG and KDE change
   frame geometry on the client commit. With neither protocol, `"always"`

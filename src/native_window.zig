@@ -26,6 +26,7 @@ fn configure(s: *Surface, box: Box, edges: u32, state: u32, tiled_edges: u32, re
     const slot = c.wl_array_add(&s.serials, @sizeOf(Entry)) orelse return c.wl_resource_post_no_memory(s.role);
     const entry: *Entry = @ptrCast(@alignCast(slot));
     s.pending_window.requested_depth = band.depth(rim);
+    s.pending_window.requested_header = rim.header;
     entry.* = .{ .rim = rim, .serial = c.wl_display_next_serial(s.server.*.display), .edges = edges, .state = state, .tiled_edges = tiled_edges, .restore_drag = restore_drag, .box = box };
     if (s.popup.resource != null) {
         s.popup.configured = box;
@@ -662,7 +663,9 @@ fn halfGeometry(s: *Surface) ?c.struct_half_placement {
     const base = snap.tileRect(Box, area, tile, gap);
     if (!validRestoreSize(base)) return null;
     const old = s.manual_half;
-    const rim_depth = band.depth(band.snapshot(s));
+    const rim = band.snapshot(s);
+    if (rim.header != 0) return null; // Paired halves know the rim only.
+    const rim_depth = band.depth(rim);
     return .{
         .area = area,
         .base = base,

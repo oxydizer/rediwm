@@ -22,12 +22,23 @@ pub const band_raster = ui.control_band_raster;
 pub const border_glow = ui.border_glow;
 const Surfaces = @import("native_resource.zig").Surfaces;
 const pair = @import("native_pair_presentation.zig");
+// The standalone servers have no fonts or icons, and so no titlebar.
+const titlebar = if (installed) @import("native_titlebar.zig") else struct {
+    pub const Kind = enum { minimize, maximize, close };
+    pub const Part = union(enum) { control: Kind, title };
+    pub const Titlebar = struct {
+        view: View = .{},
+        fn hide(_: *@This()) void {}
+        fn deinit(_: *@This()) void {}
+    };
+};
 const pair_model = @import("desktop_model").paired_presentation;
 
 const Style = struct {
     outer: i32,
     band: i32,
     inner: i32,
+    header: i32 = 0,
     radius: f32 = 0,
     backing: u32,
     outer_color: [4]f32,
@@ -40,6 +51,9 @@ const Style = struct {
     fn depth(self: Style) i32 {
         return self.outer + self.band + self.inner;
     }
+    fn extent(self: Style) Extent {
+        return .{ .depth = self.depth(), .header = self.header };
+    }
 };
 
 /// A configure plans with the mode it offers. What is on screen follows the
@@ -51,9 +65,12 @@ fn style(s: *Surface, stage: Stage) ?Style {
 }
 
 /// Query future floating geometry without changing the live fullscreen rim.
-pub fn restoreDepth(s: *Surface) i32 {
-    return (nonFullscreenStyle(s, .offered) orelse return 0).depth();
+pub fn restoreExtent(s: *Surface) Extent {
+    return (nonFullscreenStyle(s, .offered) orelse return .{}).extent();
 }
+
+/// The rim's depth on every side, and the titlebar it surrounds with the client.
+pub const Extent = struct { depth: i32 = 0, header: i32 = 0 };
 
 fn preferences(s: *Surface) ?*@import("config").loader.Config {
     const host = s.server.*.desktop_input orelse return null;
@@ -74,12 +91,22 @@ fn decorationPolicy(s: *Surface, prefs: *const @import("config").loader.Config) 
 }
 
 /// `frame`: the window gets our rim. `server`: the client is told to leave
-/// out its own decorations. `client`: a rule or preference forces them.
-pub const Offer = struct { frame: bool = false, server: bool = false, client: bool = false };
+/// out its own decorations. `title`: we paint the titlebar. `client`: a rule or
+/// preference forces the client's.
+pub const Offer = struct {
+    frame: bool = false,
+    server: bool = false,
+    title: bool = false,
+    client: bool = false,
 
-/// The shared policy decides on the frame. There is no titlebar here yet, so
-/// where Classic would paint one, the client keeps its own inside the rim.
-/// An explicit server rule is passed on as it is.
+    pub fn state(self: Offer) u32 {
+        return if (self.title) c.DECORATION_TITLEBAR else if (self.frame) c.DECORATION_FRAME else c.DECORATION_CLIENT;
+    }
+};
+
+/// The shared policy decides on the frame. Where Classic would paint a
+/// titlebar that Clint cannot (`native_titlebar.available`), the client keeps
+/// its own inside the rim. An explicit server rule is passed on as it is.
 pub fn decorationOffer(s: *Surface) Offer {
     if (comptime !installed) return .{};
     const prefs = preferences(s) orelse return .{};
@@ -87,8 +114,13 @@ pub fn decorationOffer(s: *Surface) Offer {
     const wants_server = @import("native_decoration.zig").requestsServer(s);
     const frame = window_rules.offeredDecoration(policy.mode, wants_server) == .server;
     const band = chrome.controlBandWidth(prefs.compositor.window_controls == .border);
-    return .{ .client = policy.mode == .client, .frame = frame, .server = frame and (policy.rule == .server or
-        window_rules.borderOnlyChrome(band, policy.rule, policy.mode, wants_server, false)) };
+    const rim_only = window_rules.borderOnlyChrome(band, policy.rule, policy.mode, wants_server, false);
+    const title = frame and !rim_only and titlebar.available(if (s.app_id == null) "" else std.mem.span(s.app_id), policy.rule == .server);
+    return .{ .client = policy.mode == .client, .frame = frame, .title = title, .server = title or (frame and (rim_only or policy.rule == .server)) };
+}
+
+fn committedMode(s: *const Surface) u32 {
+    return if (s.decoration != null) s.window.ack.decoration else s.window.kde_decoration;
 }
 
 fn nonFullscreenStyle(s: *Surface, stage: Stage) ?Style {
@@ -113,7 +145,7 @@ fn nonFullscreenStyle(s: *Surface, stage: Stage) ?Style {
     if (!window_rules.workspaceChromeEnabled(cfg.workspace_window_chrome, s.server.*.automatic_layout)) return null;
     const negotiated: ?bool = if (s.decoration == null and s.kde_decoration == null) null else switch (stage) {
         .offered => decorationOffer(s).frame,
-        .committed => if (s.decoration != null) s.window.ack.decoration == c.DECORATION_FRAME else s.window.kde_frame,
+        .committed => committedMode(s) >= c.DECORATION_FRAME,
     };
     if (!window_rules.xdgServerDecorations(decorationPolicy(s, prefs).mode, negotiated)) return null;
     const theme = &@import("ui").theme.global;
@@ -122,7 +154,9 @@ fn nonFullscreenStyle(s: *Surface, stage: Stage) ?Style {
     // a deliberately transparent window_bg must remain transparent.
     const backing = preview.pixel(theme.window_bg, 1);
     const widths = chrome.rimWidths(cfg.window_controls == .border);
+    const titled = if (negotiated != null and stage == .committed) committedMode(s) == c.DECORATION_TITLEBAR else decorationOffer(s).title;
     return .{
+        .header = if (titled) titlebar.header(widths.depth()) else 0,
         .outer = widths.outer,
         .inner = widths.inner,
         .band = widths.band,
@@ -158,6 +192,7 @@ pub fn snapshot(s: *Surface) Rim {
         .outer = st.outer,
         .inner = st.inner,
         .band = st.band,
+        .header = st.header,
         .radius = st.radius,
         .backing = st.backing,
         .outer_color = st.outer_color,
@@ -186,20 +221,22 @@ pub fn depth(r: Rim) i32 {
 // buffer lands. Never infer the latest request from the applied serial.
 fn committed(s: *Surface) ?Style {
     const live = style(s, .offered);
-    const d = if (live) |st| st.depth() else 0;
+    const now: Extent = if (live) |st| st.extent() else .{};
+    const d = now.depth;
     if (s.top != null and !s.fullscreen and !s.xwayland and s.server.*.head_count != 0) {
         const fixed = s.maximized or s.tile != 0 or s.automatic_box.width != 0;
-        if ((fixed and d != s.pending_window.requested_depth) or @import("native_decoration.zig").outdated(s))
+        if ((fixed and (d != s.pending_window.requested_depth or now.header != s.pending_window.requested_header)) or @import("native_decoration.zig").outdated(s))
             c.window_reconfigure(s);
     }
     const r = s.window.ack.rim;
     if (!r.fixed) return style(s, .committed);
-    if (depth(r) == d) return live;
+    if (depth(r) == d and r.header == now.header) return live;
     if (depth(r) == 0) return null;
     return .{
         .outer = r.outer,
         .inner = r.inner,
         .band = r.band,
+        .header = r.header,
         .radius = r.radius,
         .backing = r.backing,
         .outer_color = r.outer_color,
@@ -215,9 +252,10 @@ fn committed(s: *Surface) ?Style {
 // Only fixed placements reserve the rim. Floating restores already describe
 // client geometry, and a fullscreen request always consumes the full head.
 pub fn inset(s: *Surface, b: Box) Box {
-    const d = (style(s, .offered) orelse return b).depth();
-    if (b.width <= 2 * d or b.height <= 2 * d) return b;
-    return .{ .x = b.x + d, .y = b.y + d, .width = b.width - 2 * d, .height = b.height - 2 * d };
+    const st = style(s, .offered) orelse return b;
+    const d = st.depth();
+    if (b.width <= 2 * d or b.height <= 2 * d + st.header) return b;
+    return .{ .x = b.x + d, .y = b.y + d + st.header, .width = b.width - 2 * d, .height = b.height - 2 * d - st.header };
 }
 
 const Highlight = struct {
@@ -278,6 +316,8 @@ const Frame = struct {
     attachment: c.struct_rediwm_attachment = .{},
     sides: [8]View = @splat(.{}),
     strips: [2]View = @splat(.{}),
+    title: titlebar.Titlebar = .{},
+    control: ?titlebar.Kind = null,
     strip_colors: ?StripColors = null,
     visual_only: bool = false,
     cached: ?Style = null,
@@ -309,6 +349,8 @@ const Frame = struct {
         f.clip = .{};
         f.visual_only = false;
         f.hideStrips();
+        f.control = null;
+        f.title.hide();
         f.painted = @splat(.{});
         for (&f.sides) |*v| if (v.buffer != null) {
             c.rediwm_node_set_enabled(&v.buffer.*.node, false);
@@ -321,7 +363,9 @@ const Frame = struct {
 fn destroy(raw: [*c]c.struct_rediwm_attachment) callconv(.c) void {
     const item: *c.struct_rediwm_attachment = raw;
     c.rediwm_attachment_finish(item);
-    alloc.destroy(@as(*Frame, @fieldParentPtr("attachment", item)));
+    const f: *Frame = @fieldParentPtr("attachment", item);
+    f.title.deinit();
+    alloc.destroy(f);
 }
 
 fn paint(v: *View, box: ui.window_chrome.Rect, st: Style, frame: Box, scale: f32, highlight: Highlight, radius: f32) bool {
@@ -498,7 +542,10 @@ pub fn sync(s: *Surface) bool {
         return placement == null;
     };
     const actual = c.window_bounds(s);
-    const client = if (placement) |p| p.client else actual;
+    // The rim surrounds the client together with its titlebar.
+    var client = if (placement) |p| p.client else actual;
+    client.y -|= tokens.header;
+    client.height +|= tokens.header;
     const d = tokens.depth();
     if (client.width < 1 or client.height < 1 or client.width > c.MAX_SIDE - 2 * d or client.height > c.MAX_SIDE - 2 * d) {
         if (prior) |f| f.hide();
@@ -523,6 +570,7 @@ pub fn sync(s: *Surface) bool {
     if (f.map_id != s.map_id or redraw) {
         f.pressed = null;
         f.hovered = null;
+        f.control = null;
         f.glow = null;
     }
     const x = box.x - s.tree.*.node.x;
@@ -550,12 +598,18 @@ pub fn sync(s: *Surface) bool {
         c.rediwm_node_set_position(&v.buffer.*.node, x + b.x, y + b.y);
         c.rediwm_node_set_enabled(&v.buffer.*.node, true);
     }
+    if (tokens.header > 0) {
+        if (installed and !f.title.sync(s, titleFrame(box, tokens, scale), x, y, f.control, &f.sides[0])) {
+            f.hide();
+            return placement == null;
+        }
+    } else f.title.hide();
     f.clip = @import("native_frame_clip.zig").resolve(box, radius);
     f.map_id = s.map_id;
     f.box = box;
     f.scale = scale;
     f.cached = st;
-    f.visual_only = !std.meta.eql(client, actual);
+    f.visual_only = placement != null and !std.meta.eql(placement.?.client, actual);
     if (!syncStrips(s, f, placement)) {
         f.hide();
         return false;
@@ -577,7 +631,7 @@ pub fn groupClip(owner: *Surface, view: *View) ?*const c.struct_rediwm_clip {
     } else {
         for (&f.sides) |*side| {
             if (side == view) break;
-        } else return null;
+        } else if (view != &f.title.view) return null;
     }
     return &f.clip;
 }
@@ -594,7 +648,7 @@ pub fn rimClip(view: *View) ?*const c.struct_rediwm_clip {
 
 // Read the applied scene attachment, never a new config or pending ACK.
 // This does not call sync/committed (which may configure a window).
-pub const AppliedFrame = struct { box: Box, depth: i32 };
+pub const AppliedFrame = struct { box: Box, depth: i32, header: i32 };
 pub fn appliedFrame(s: *Surface) ?AppliedFrame {
     if (!installed and !fixture) return null;
     const f = Frame.find(s) orelse return null;
@@ -613,15 +667,35 @@ pub fn displayedFrame(s: *Surface) ?AppliedFrame {
         const buffer = view.buffer orelse return null;
         if (!buffer.*.node.enabled or buffer.*.image == null) return null;
     }
-    return .{ .box = f.box, .depth = st.depth() };
+    return .{ .box = f.box, .depth = st.depth(), .header = st.header };
 }
 
-pub const Hit = struct { surface: *Surface, slot: chrome.Slot, resize_edges: u32 = 0, outer_reach: bool = false };
+/// `title` is set on the titlebar, where `slot` means nothing.
+pub const Hit = struct { surface: *Surface, slot: chrome.Slot, resize_edges: u32 = 0, outer_reach: bool = false, title: ?titlebar.Part = null };
+
+fn titleFrame(box: Box, st: Style, scale: f32) titlebar.Frame {
+    return .{ .width = box.width, .height = box.height, .depth = st.depth(), .header = st.header, .border_controls = st.band > 0, .scale = scale };
+}
+
+pub const Control = struct { kind: titlebar.Kind, box: Box };
+/// The painted titlebar's buttons in layout coordinates, for inspection.
+pub fn controls(s: *Surface, out: *[3]Control) []const Control {
+    const applied = displayedFrame(s) orelse return &.{};
+    if (applied.header == 0) return &.{};
+    const f = Frame.find(s).?;
+    var count: usize = 0;
+    for ([_]titlebar.Kind{ .minimize, .maximize, .close }) |kind| {
+        const box = titlebar.control(titleFrame(f.box, f.cached.?, f.scale), kind) orelse continue;
+        out[count] = .{ .kind = kind, .box = .{ .x = f.box.x + box.x, .y = f.box.y + box.y, .width = box.w, .height = box.h } };
+        count += 1;
+    }
+    return out[0..count];
+}
 
 // The physical Border pixels stay controls. Classic's shared geometry
 // supplies only the reach outside the applied frame, in logical pixels.
 fn resizeFlags(fx: f64, fy: f64, b: Box, st: Style, outside_only: bool) u32 {
-    const edges = @import("resize.zig").detectResizeEdges(fx, fy, b.width, b.height, st.depth(), st.depth(), st.depth(), outside_only) orelse return 0;
+    const edges = @import("resize.zig").detectResizeEdges(fx, fy, b.width, b.height, st.depth() + st.header, st.depth(), st.depth(), outside_only) orelse return 0;
     return (if (edges.left) @as(u32, c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT) else 0) |
         (if (edges.right) @as(u32, c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT) else 0) |
         (if (edges.top) @as(u32, c.XDG_TOPLEVEL_RESIZE_EDGE_TOP) else 0) |
@@ -663,7 +737,7 @@ pub fn hit(server: *c.struct_server, x: f64, y: f64) ?Hit {
         const f: *Frame = @fieldParentPtr("attachment", item);
         for (&f.sides) |*side| {
             if (side == v) break;
-        } else {
+        } else if (v != &f.title.view) {
             if (painted) return null;
             continue;
         }
@@ -688,13 +762,16 @@ pub fn hit(server: *c.struct_server, x: f64, y: f64) ?Hit {
             if (flags != 0) return .{ .surface = s, .slot = .center, .resize_edges = flags, .outer_reach = true };
             continue;
         }
-        const slot = chrome.bandSlotAt(b.width, b.height, st.depth(), fx, fy) orelse return null;
+        // Classic's order: buttons, resize edges, band, then the bar itself.
+        const in_title = st.header > 0 and fy < @as(f64, @floatFromInt(st.depth() + st.header));
+        if (installed and in_title) if (titlebar.controlAt(titleFrame(b, st, f.scale), fx, fy)) |kind|
+            return .{ .surface = s, .slot = .center, .title = .{ .control = kind } };
+        const slot = chrome.bandSlotAt(b.width, b.height, st.depth(), fx, fy);
         if (st.band == 0) {
             const flags = resizeFlags(fx, fy, b, st, false);
-            if (flags == 0) return null;
-            return .{ .surface = s, .slot = slot, .resize_edges = flags };
-        }
-        return .{ .surface = s, .slot = slot };
+            if (flags != 0) return .{ .surface = s, .slot = slot orelse .center, .resize_edges = flags };
+        } else if (slot) |segment| return .{ .surface = s, .slot = segment };
+        return if (in_title) .{ .surface = s, .slot = .center, .title = .title } else null;
     }
     return null;
 }
@@ -748,6 +825,20 @@ fn glowFor(s: *Surface, f: *const Frame, st: Style, target: ?Hit) ?border_glow.P
     return border_glow.quantized(border_glow.probe(w, h, 0, x, y, st.glow.reach));
 }
 
+fn hoveredSlot(s: *const Surface, st: Style, target: ?Hit) ?chrome.Slot {
+    const over = target orelse return null;
+    return if (st.band > 0 and over.surface == s and over.resize_edges == 0 and over.title == null) over.slot else null;
+}
+
+fn hoveredControl(s: *const Surface, target: ?Hit) ?titlebar.Kind {
+    const over = target orelse return null;
+    if (over.surface != s) return null;
+    return switch (over.title orelse return null) {
+        .control => |kind| kind,
+        .title => null,
+    };
+}
+
 fn highlights(s: *const Surface, f: *const Frame) Highlight {
     return .{ .active = activeSlot(s), .hovered = f.hovered, .pressed = f.pressed, .glow = f.glow };
 }
@@ -762,8 +853,13 @@ pub fn refreshHighlights(server: *c.struct_server) void {
     while (it.next()) |s| {
         const f = Frame.find(s) orelse continue;
         const st = f.cached orelse continue;
-        f.hovered = if (st.band > 0 and target != null and target.?.surface == s and target.?.resize_edges == 0) target.?.slot else null;
+        f.hovered = hoveredSlot(s, st, target);
         f.glow = glowFor(s, f, st, target);
+        const over = hoveredControl(s, target);
+        if (installed and over != f.control and st.header > 0) {
+            f.control = over;
+            _ = f.title.sync(s, titleFrame(f.box, st, f.scale), f.box.x - s.tree.*.node.x, f.box.y - s.tree.*.node.y, over, &f.sides[0]);
+        }
         const state = highlights(s, f);
         const radius: f32 = @floatCast(f.clip.radii[0]);
         for (&f.sides, band_raster.nativeRimStrips(f.box.width, f.box.height, st.depth(), radius), 0..) |*v, b, i| {
@@ -791,8 +887,7 @@ pub fn hoverNeedsFrame(server: *c.struct_server) bool {
     while (it.next()) |s| {
         const f = Frame.find(s) orelse continue;
         const st = f.cached orelse continue;
-        const next = if (st.band > 0 and target != null and target.?.surface == s and target.?.resize_edges == 0) target.?.slot else null;
-        if (next != f.hovered or !std.meta.eql(glowFor(s, f, st, target), f.glow)) return true;
+        if (hoveredSlot(s, st, target) != f.hovered or hoveredControl(s, target) != f.control or !std.meta.eql(glowFor(s, f, st, target), f.glow)) return true;
     }
     return false;
 }
@@ -833,7 +928,7 @@ pub fn release(s: *Surface, x: f64, y: f64, click: bool) void {
     };
     if (!click or c.window_modal(s) != s) return;
     const current = hit(s.server, x, y) orelse return;
-    if (current.surface != s or current.slot != slot or current.resize_edges != 0) return;
+    if (current.surface != s or current.slot != slot or current.resize_edges != 0 or current.title != null) return;
     runControl(s, slot);
 }
 

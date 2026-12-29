@@ -27,8 +27,8 @@ pub const unsnap_px = model.unsnap_px;
 /// this far (layout px); then it moves the window.
 pub const click_slop_px = 5;
 /// Two titlebar presses this close in time and space are a double-click.
-pub const double_click_ms = 400;
-pub const double_click_px = 6;
+pub const double_click_ms = @import("snap_model.zig").double_click_ms;
+pub const double_click_px = @import("snap_model.zig").double_click_px;
 
 pub fn cornerLength(output: wlr.Box) i32 {
     return model.cornerLength(output);

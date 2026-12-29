@@ -368,6 +368,7 @@ pub fn beginBand(seat: *Seat, target: band.Hit) void {
     seat.desktop_grab = false;
     seat.server.*.desktop_selected = false;
     seat.selected = s;
+    if (target.title) |part| if (titlePress(seat, s, part)) return focus.sync(seat);
     if (target.resize_edges != 0) {
         // A settled manual half pair takes priority over a layout split.
         const pair = if (fixedLayout(s)) peerFor(s, target.resize_edges) orelse {
@@ -378,9 +379,38 @@ pub fn beginBand(seat: *Seat, target: band.Hit) void {
         startGrab(seat, s, c.window_bounds(s), target.resize_edges, false, true, pair, false);
     } else {
         startGrab(seat, s, c.window_bounds(s), 0, fixedLayout(s), true, null, false);
-        band.mark(s, target.slot);
+        if (target.title == null) band.mark(s, target.slot);
     }
     focus.sync(seat);
+}
+
+const TitlePress = struct { id: u64, x: c.wl_fixed_t, y: c.wl_fixed_t, ns: u64 };
+var title_press: ?TitlePress = null;
+
+/// Buttons act on the press, as in Classic. False: the press may move the window.
+fn titlePress(seat: *Seat, s: *Surface, part: @FieldType(band.Hit, "title")) bool {
+    switch (part orelse return false) {
+        .control => |kind| {
+            title_press = null;
+            c.window_raise(s);
+            switch (kind) {
+                .close => c.window_close(s),
+                .maximize => _ = c.window_toggle_mode(s, false),
+                .minimize => c.window_minimize(s),
+            }
+            return true;
+        },
+        .title => {
+            const press: TitlePress = .{ .id = s.map_id, .x = seat.x, .y = seat.y, .ns = c.frame_time_ns() };
+            defer title_press = press;
+            const last = title_press orelse return false;
+            const reach = c.wl_fixed_from_int(snap.double_click_px);
+            if (last.id != press.id or press.ns -% last.ns > snap.double_click_ms * std.time.ns_per_ms or
+                @abs(press.x - last.x) > reach or @abs(press.y - last.y) > reach) return false;
+            _ = c.window_toggle_mode(s, false);
+            return true;
+        },
+    }
 }
 
 fn startGrab(seat: *Seat, surface: *Surface, box: Box, edges: u32, restore_mode: bool, interactive: bool, pair: ?Pair, divider: bool) void {

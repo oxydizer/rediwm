@@ -22,11 +22,12 @@ const coordinate_limit = 1 << 29;
 /// Placement and tiling use the same outer rim as fixed configures.
 pub fn frameInsets(surface: *Surface) model.frame_placement.Insets {
     const band = @import("native_band.zig");
-    return insets(band.depth(band.snapshot(surface)));
+    const rim = band.snapshot(surface);
+    return insets(band.depth(rim), rim.header);
 }
 
-fn insets(depth: i32) model.frame_placement.Insets {
-    return .{ .horizontal = 2 * depth, .title = depth, .footer = depth };
+fn insets(depth: i32, header: i32) model.frame_placement.Insets {
+    return .{ .horizontal = 2 * depth, .title = depth + header, .footer = depth };
 }
 
 fn bounded(value: i32) i32 {
@@ -116,7 +117,10 @@ pub fn place(surface: *Surface) void {
     const rules = &surface.open_rules;
     // A cover's live bounds and fullscreen decoration suppression do not
     // describe the eventual floating client. Only pick takes an outer size.
-    const frame = if (covered) insets(@import("native_band.zig").restoreDepth(surface)) else frameInsets(surface);
+    const frame = if (covered) blk: {
+        const extent = @import("native_band.zig").restoreExtent(surface);
+        break :blk insets(extent.depth, extent.header);
+    } else frameInsets(surface);
     const client = c.window_bounds(surface);
     const size: policy.Size = if (covered) .{
         .width = if (rules.width != 0) @intCast(@min(rules.width, c.MAX_SIDE)) else default_restore.width,

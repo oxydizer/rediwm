@@ -2,6 +2,10 @@
 const std = @import("std");
 
 /// Shared logical-pixel threshold for dragging out of a fixed placement.
+/// Two titlebar presses this close, in time and place, are a double-click.
+pub const double_click_ms = 400;
+pub const double_click_px = 6;
+
 pub const unsnap_px = 12;
 
 pub const Tile = enum { left, right, top_left, top_right, bottom_left, bottom_right };

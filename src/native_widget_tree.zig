@@ -145,6 +145,31 @@ fn taskbar(bar: *const Bar, bounds: c.struct_rediwm_snap, nodes: *Nodes, a: A) !
     }
 }
 
+/// The buttons Clint painted in a window's titlebar; none if it has no titlebar.
+fn titlebarControls(scene: *c.struct_server, nodes: *Nodes, a: A, id: u64) !void {
+    if (scene.locker != null) return error.SessionLocked;
+    const band = @import("native_band.zig");
+    var surfaces = @import("native_resource.zig").Surfaces.init(&scene.surfaces);
+    while (surfaces.next()) |surface| {
+        if (surface.map_id != id or surface.root != surface) continue;
+        const frame = band.displayedFrame(surface) orelse return;
+        var storage: [3]band.Control = undefined;
+        for (band.controls(surface, &storage)) |item| {
+            const name = @tagName(item.kind);
+            try nodes.append(a, .{
+                .id = nodes.items.len + 1,
+                .role = "button",
+                .name = name,
+                .path = try std.fmt.allocPrint(a, "window/{d}/{s}", .{ id, name }),
+                .box = .{ .x = item.box.x - frame.box.x, .y = item.box.y - frame.box.y, .width = item.box.width, .height = item.box.height },
+                .global_box = .{ .x = item.box.x, .y = item.box.y, .width = item.box.width, .height = item.box.height },
+            });
+        }
+        return;
+    }
+    return error.UnknownWindow;
+}
+
 const Ready = union(enum) {
     taskbar: c.struct_rediwm_snap,
     menu: struct { view: Retained, bounds: c.struct_rediwm_snap },
@@ -172,6 +197,10 @@ pub fn settled(scene: *c.struct_server, bar: *Bar, panel: []const u8) !void {
 
 pub fn query(scene: *c.struct_server, bar: *Bar, a: A, panel: []const u8) !p.Response {
     var nodes: Nodes = .empty;
+    if (std.mem.startsWith(u8, panel, "window/")) {
+        try titlebarControls(scene, &nodes, a, std.fmt.parseInt(u64, panel["window/".len..], 10) catch return error.Unsupported);
+        return .{ .ok = .{ .widget_tree = .{ .panel = panel, .widgets = nodes.items } } };
+    }
     switch (try ready(scene, bar, panel)) {
         .taskbar => |bounds| try taskbar(bar, bounds, &nodes, a),
         .menu => |menu| try walk(menu.view, menu.bounds, &nodes, a, panel),

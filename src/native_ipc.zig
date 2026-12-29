@@ -348,7 +348,7 @@ fn windowDebug(self: Desktop, a: A, id: u64) !p.Response {
             .pid = row_data.pid,
             .client_box = client_box,
             .chrome_box = if (frame) |f| rect(f.box) else client_box,
-            .titlebar_height = frame_depth,
+            .titlebar_height = frame_depth + if (frame) |f| f.header else 0,
             .footer_height = frame_depth,
             .frame_border = frame_depth,
             .frame_radius = 0,

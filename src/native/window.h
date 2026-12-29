@@ -23,6 +23,7 @@ struct edge_snap {
 struct window_rim {
   bool fixed;
   int outer, band, inner;
+  int header; /* titlebar height below the rim */
   uint32_t backing;
   float outer_color[4], inner_color[4], fill[4], hover_color[4], active_color[4];
   uint32_t rest_relief, hover_relief;
@@ -46,7 +47,7 @@ struct move_seam_state {
 };
 
 /* Whether a window with a decoration object gets our frame. */
-enum decoration { DECORATION_NONE, DECORATION_CLIENT, DECORATION_FRAME };
+enum decoration { DECORATION_NONE, DECORATION_CLIENT, DECORATION_FRAME, DECORATION_TITLEBAR };
 
 struct window_configure {
   struct window_rim rim;
@@ -87,8 +88,8 @@ struct window_state {
   struct size_limits limits;
   struct window_configure ack;
   /* Only pending_window owns this watermark, even after ack capture. */
-  int requested_depth;
-  bool kde_frame; /* the KDE mode has no serial: every commit applies it */
+  int requested_depth, requested_header;
+  uint32_t kde_decoration; /* no serial: every commit applies it */
 };
 
 bool init_dialogs(struct server *);

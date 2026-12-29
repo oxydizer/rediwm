@@ -21,7 +21,7 @@ pub fn announce(surface: *Surface) u32 {
     const mode: u32 = if (offer.server) server_side else client_side;
     if (surface.decoration_mode != mode) c.zxdg_toplevel_decoration_v1_send_configure(surface.decoration, mode);
     surface.decoration_mode = mode;
-    surface.decoration_offered = if (offer.frame) c.DECORATION_FRAME else c.DECORATION_CLIENT;
+    surface.decoration_offered = offer.state();
     return surface.decoration_offered;
 }
 
@@ -36,7 +36,7 @@ pub fn outdated(surface: *Surface) bool {
     if (surface.decoration == null) return false;
     const offer = band.decorationOffer(surface);
     return (surface.decoration_mode == server_side) != offer.server or
-        (surface.decoration_offered == c.DECORATION_FRAME) != offer.frame;
+        surface.decoration_offered != offer.state();
 }
 
 fn request(surface: *Surface, mode: u32) void {
@@ -96,9 +96,9 @@ fn applyKde(surface: *Surface, reply: bool) void {
     if (surface.top != null) {
         const offer = band.decorationOffer(surface);
         mode = if (offer.server) kde_server else if (surface.kde_request == kde_none and !offer.client) kde_none else kde_client;
-        surface.pending_window.kde_frame = offer.frame;
+        surface.pending_window.kde_decoration = offer.state();
         // Nothing new for the client, so no commit to wait for.
-        if (!reply and surface.kde_mode == mode) surface.window.kde_frame = offer.frame;
+        if (!reply and surface.kde_mode == mode) surface.window.kde_decoration = offer.state();
     }
     if (reply or surface.kde_mode != mode) c.org_kde_kwin_server_decoration_send_mode(surface.kde_decoration, mode);
     surface.kde_mode = mode;
@@ -115,7 +115,7 @@ fn requestKde(client: wl.Client, resource: Resource, mode: u32) callconv(.c) voi
 fn kdeGone(resource: Resource) callconv(.c) void {
     const surface = wl.owner(Surface, resource) orelse return;
     surface.kde_decoration = null;
-    surface.pending_window.kde_frame = false;
+    surface.pending_window.kde_decoration = c.DECORATION_NONE;
     if (surface.map_id != 0) @import("native_repaint_origin.zig").emit(surface.server, .window_rules_changed);
 }
 
