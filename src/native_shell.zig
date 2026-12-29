@@ -144,7 +144,8 @@ const Shell = struct {
             }
         }
         const chip_dirty = self.stepChipPreview(primary, &delay);
-        const controls = @import("native_band.zig").stepControls(server);
+        var controls = @import("native_band.zig").stepControls(server);
+        @import("native_inactive.zig").step(server, &controls);
         if (controls.active and (delay == 0 or delay > frame_delay)) delay = frame_delay;
         var osd_dirty = false;
         if (self.osd.buffer != null) {

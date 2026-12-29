@@ -510,6 +510,13 @@ fn frameOf(view: *const View) ?*const Frame {
     return @fieldParentPtr("attachment", @as(*c.struct_rediwm_attachment, item));
 }
 
+pub fn frameLeaf(view: *const View) bool {
+    if (!installed and !fixture) return false;
+    const f = frameOf(view) orelse return false;
+    for (&f.sides) |*side| if (side == view) return true;
+    return view == &f.title.view;
+}
+
 pub fn rimHit(view: *const View, x: f64, y: f64) bool {
     const f = frameOf(view) orelse return true;
     const st = f.cached orelse return true;
