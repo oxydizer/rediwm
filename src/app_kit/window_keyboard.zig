@@ -167,6 +167,7 @@ pub fn Keyboard(comptime Client: type) type {
                 .key => |ev| {
                     if (!self.app.focused) return;
                     self.input_serial = ev.serial;
+                    if (@hasDecl(@TypeOf(self.app.*), "interruptAxisGesture")) self.app.interruptAxisGesture();
                     if (ev.state == .pressed) {
                         const state = self.xkb_state orelse return;
                         notifyKey(self, ev.key, .press);
