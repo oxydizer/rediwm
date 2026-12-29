@@ -49,6 +49,11 @@ root: ?Widget = null,
 arena: std.heap.ArenaAllocator = .init(a),
 dispatcher: ui.input.Dispatcher = .{},
 indices: []usize = &.{},
+pinned_count: usize = 0,
+/// Home has no default selection. Keep an owned History-sized desktop ID:
+/// a refresh can reorder both results and tiles, or drop the app entirely.
+tile_id: [512]u8 = undefined,
+tile_len: usize = 0,
 box: Box = .{},
 /// The tail pointing at the start button; empty when there is none.
 tip: Box = .{},
@@ -107,7 +112,10 @@ pub fn launchAccepted(self: *Start, token: u64) bool {
     self.launch_token = 0;
     self.launch_id_len = 0;
     self.saveHistory();
-    if (self.open) self.rebuild = true;
+    if (self.open) {
+        self.rebuild = true;
+        if (self.tile_len != 0) self.ensure_selection = true;
+    }
     return self.open;
 }
 
@@ -138,6 +146,8 @@ pub fn showMode(self: *Start, app: *App, mode: Mode) void {
     self.rememberCatalog(app);
     if (app.catalog.len == 0) app.worker.enqueue(.{ .kind = .catalog, .path = "" });
     self.mode = mode;
+    self.tile_len = 0;
+    self.indices = &.{};
     self.view_mode = if (self.history.isEmpty()) .all else .home;
     self.ime_epoch +%= 1;
     _ = self.dispatcher.setPreedit("", 0);
@@ -181,6 +191,7 @@ pub fn sync(self: *Start, app: *App) bool {
     const ptr = if (app.catalog.len != 0) &app.catalog[0] else null;
     if (self.catalog_len == app.catalog.len and self.catalog_ptr == ptr) return self.rebuild;
     self.model.update(app.catalog, true) catch return false;
+    self.indices = &.{};
     self.rememberCatalog(app);
     self.rebuild = true;
     self.ensure_selection = true;
@@ -550,6 +561,7 @@ fn buildTree(self: *Start) !void {
     self.dispatcher.reset();
     self.root = null;
     self.indices = &.{};
+    self.pinned_count = 0;
     self.drill_picks = &.{};
     self.window_counts = &.{};
     self.hover_item = null;
@@ -578,6 +590,7 @@ fn buildTree(self: *Start) !void {
     const indices = try mem.alloc(usize, results.len);
     if (spec.windows != null) {
         // Drill rows have their own stable map-id selection.
+        self.tile_len = 0;
     } else if (self.showingHome()) {
         const pins = self.history.resolve(results, true, indices);
         const recents = self.history.resolve(results, false, indices[pins..][0..@min(self.columns * @as(usize, if (self.mode == .launcher) 2 else 3), results.len - pins)]);
@@ -586,11 +599,9 @@ fn buildTree(self: *Start) !void {
         for (self.indices, items) |index, *item| item.* = self.itemFor(index);
         spec.pinned = items[0..pins];
         spec.recent = items[pins..];
-        if (self.indices.len != 0) {
-            if (std.mem.indexOfScalar(usize, self.indices, self.model.selected_index) == null)
-                self.model.selected_index = self.indices[0];
-            spec.selected_tile = std.mem.indexOfScalar(usize, self.indices, self.model.selected_index);
-        }
+        self.pinned_count = pins;
+        spec.selected_tile = self.selectedTile();
+        if (spec.selected_tile == null) self.tile_len = 0;
     } else {
         var count: usize = 0;
         for (results, 0..) |result, index| {
@@ -629,6 +640,10 @@ fn buildTree(self: *Start) !void {
                         Scroll.ensureVisibleChild(viewport, if (parent == viewport) card else parent);
                         break;
                     }
+                }
+            } else if (self.showingHome()) {
+                if (spec.selected_tile) |pos| {
+                    if (findItem(root, self.indices[pos])) |item| Scroll.ensureVisibleChild(viewport, item.parent orelse item);
                 }
             } else if (findItem(root, self.model.selected_index)) |item| {
                 Scroll.ensureVisibleChild(viewport, if (self.pairedRows()) item.parent orelse item else item);
@@ -670,6 +685,8 @@ fn syncQuery(self: *Start, app: *const App) void {
     self.anchor_pos = input.selection_anchor;
     if (std.mem.eql(u8, self.model.query.items, input.value)) return;
     self.endDrill();
+    self.tile_len = 0;
+    self.indices = &.{};
     self.model.setQuery(input.value, app.catalog) catch {
         self.dismiss();
         return;
@@ -969,6 +986,8 @@ fn apply(self: *Start, app: *App) void {
         .drill_new => self.newDrillWindow(app, false),
         .show => |mode| {
             self.endDrill();
+            self.tile_len = 0;
+            self.indices = &.{};
             self.view_mode = mode;
             self.rebuild = true;
             self.reset_scroll = true;
@@ -981,6 +1000,8 @@ fn apply(self: *Start, app: *App) void {
             if (changed) {
                 self.saveHistory();
                 self.model.update(app.catalog, true) catch return;
+                self.indices = &.{};
+                self.ensure_selection = true;
                 self.rebuild = true;
             }
         },
@@ -1111,11 +1132,45 @@ fn navigate(self: *Start, delta: isize) void {
     self.ensure_selection = true;
 }
 
+fn selectedTile(self: *const Start) ?usize {
+    if (self.tile_len == 0) return null;
+    for (self.indices, 0..) |index, pos| {
+        if (index < self.model.results.len and std.mem.eql(u8, self.model.results[index].id, self.tile_id[0..self.tile_len])) return pos;
+    }
+    return null;
+}
+
+fn moveTile(self: *Start, direction: view.Move) void {
+    if (self.indices.len == 0) return;
+    const current = self.selectedTile();
+    const next = view.gridMove(self.pinned_count, self.indices.len - self.pinned_count, self.columns, current, direction) orelse return;
+    if (current == next) return;
+    const id = self.model.results[self.indices[next]].id;
+    if (id.len > self.tile_id.len) return;
+    @memcpy(self.tile_id[0..id.len], id);
+    self.tile_len = id.len;
+    self.rebuild = true;
+    self.ensure_selection = true;
+}
+
 pub fn key(self: *Start, app: *App, sym: u32, text: []const u8, ctrl: bool, shift: bool) void {
     self.band_press = null;
     const root = if (self.root) |*root| root else return;
     self.noteActivity();
     if (!ctrl and !shift and self.drill != null and self.drillKey(app, sym)) return;
+    if (self.showingHome() and self.drill == null) switch (sym) {
+        c.XKB_KEY_Return, c.XKB_KEY_KP_Enter => {
+            const pos = self.selectedTile() orelse return;
+            return self.openResult(app, self.indices[pos], true);
+        },
+        c.XKB_KEY_Up, c.XKB_KEY_Down => {
+            if (!ctrl) self.moveTile(if (sym == c.XKB_KEY_Up) .up else .down);
+            return;
+        },
+        c.XKB_KEY_Left, c.XKB_KEY_Right => if (!ctrl and !shift) return self.moveTile(if (sym == c.XKB_KEY_Left) .left else .right),
+        c.XKB_KEY_Page_Up, c.XKB_KEY_Page_Down => return,
+        else => {},
+    };
     if (self.pairedRows() and !ctrl and !shift and (sym == c.XKB_KEY_Left or sym == c.XKB_KEY_Right)) {
         self.navigate(if (sym == c.XKB_KEY_Left) -1 else 1);
         return;
@@ -1123,6 +1178,8 @@ pub fn key(self: *Start, app: *App, sym: u32, text: []const u8, ctrl: bool, shif
     const list_stride: isize = if (self.pairedRows()) 2 else 1;
     switch (sym) {
         c.XKB_KEY_Escape => if (self.mode == .launcher and self.searching()) {
+            self.tile_len = 0;
+            self.indices = &.{};
             self.model.setQuery("", app.catalog) catch {
                 self.dismiss();
                 return;
@@ -1134,8 +1191,8 @@ pub fn key(self: *Start, app: *App, sym: u32, text: []const u8, ctrl: bool, shif
             self.ensure_selection = true;
         } else self.dismiss(),
         c.XKB_KEY_Return, c.XKB_KEY_KP_Enter => if (std.mem.indexOfScalar(usize, self.indices, self.model.selected_index) != null) self.openResult(app, self.model.selected_index, true),
-        c.XKB_KEY_Up => self.navigate(if (self.showingHome()) -@as(isize, @intCast(self.columns)) else -list_stride),
-        c.XKB_KEY_Down => self.navigate(if (self.showingHome()) @as(isize, @intCast(self.columns)) else list_stride),
+        c.XKB_KEY_Up => self.navigate(-list_stride),
+        c.XKB_KEY_Down => self.navigate(list_stride),
         c.XKB_KEY_Page_Up => self.navigate(-5 * list_stride),
         c.XKB_KEY_Page_Down => self.navigate(5 * list_stride),
         c.XKB_KEY_Tab, c.XKB_KEY_ISO_Left_Tab => {
@@ -1757,4 +1814,68 @@ test "native Start view stands where Classic's does, its tail over the button" {
     menu.layout(.{ .x = 48, .width = 1872, .height = 1080 }, .{ .x = 6, .y = 6, .width = 36, .height = 36 }, output);
     try t.expectEqual(@as(i32, 60), menu.box.x);
     try t.expectEqual(@as(i32, 0), menu.tip.width);
+}
+
+test "native Start view Home follows visual sections and never selects a default launch" {
+    const t = std.testing;
+    const names = [_][]const u8{ "Files", "Firefox", "RediTerm", "Calculator", "Text Editor", "Maps", "Notes", "Clock", "Signal", "Photos", "Video", "LocalSend" };
+    var entries: [names.len]@import("../start_menu/applications.zig").AppEntry = undefined;
+    for (&entries, names) |*entry, name| entry.* = .{ .id = name, .name = name, .exec = "unused", .desktop_file_path = "/unused" };
+    var app: App = .{ .worker = undefined, .catalog = &entries };
+    defer app.deinit();
+    var menu: Start = .{};
+    defer menu.deinit();
+    for (names[0..3]) |name| try t.expect(menu.history.toggle(name));
+    for (0..9) |i| menu.history.remember(names[11 - i]);
+    const work: Box = .{ .width = 800, .height = 560 };
+    const anchor: Box = .{ .x = 10, .y = 560, .width = 40, .height = 40 };
+    const output: Box = .{ .width = 800, .height = 600 };
+    menu.show(&app);
+    menu.layout(work, anchor, output);
+    try t.expectEqual(@as(usize, 4), menu.columns);
+    try t.expectEqual(names.len, menu.indices.len);
+    for (menu.indices) |index| try t.expect(!findItem(&menu.root.?, index).?.kind.row.selected);
+    try t.expect(menu.selectedTile() == null);
+    menu.key(&app, c.XKB_KEY_Return, "", false, false);
+    try t.expect(menu.open and menu.launch_token == 0 and menu.drill == null);
+    const keys = [_]u32{ c.XKB_KEY_Up, c.XKB_KEY_Down, c.XKB_KEY_Down, c.XKB_KEY_Down, c.XKB_KEY_Up, c.XKB_KEY_Up, c.XKB_KEY_Up, c.XKB_KEY_Right, c.XKB_KEY_Left };
+    for (keys, [_]usize{ 0, 3, 7, 11, 7, 3, 0, 1, 0 }) |sym, expected| {
+        menu.key(&app, sym, "", false, false);
+        menu.layout(work, anchor, output);
+        for (menu.indices, 0..) |index, pos| {
+            const tile = findItem(&menu.root.?, index).?;
+            try t.expectEqual(pos == expected, tile.kind.row.selected);
+            if (pos == expected) try t.expectEqualStrings(names[expected], menu.model.results[index].id);
+        }
+    }
+    // Move Calculator below another recent, then remove its catalog entry.
+    menu.key(&app, c.XKB_KEY_Down, "", false, false);
+    menu.layout(work, anchor, output);
+    menu.history.remember("Signal");
+    menu.rebuild = true;
+    menu.layout(work, anchor, output);
+    try t.expectEqual(@as(?usize, 4), menu.selectedTile());
+    var reduced: [11]@TypeOf(entries[0]) = undefined;
+    @memcpy(reduced[0..3], entries[0..3]);
+    @memcpy(reduced[3..], entries[4..]);
+    app.catalog = &reduced;
+    try t.expect(menu.sync(&app));
+    menu.layout(work, anchor, output);
+    try t.expect(menu.selectedTile() == null);
+    menu.key(&app, c.XKB_KEY_Down, "", false, false);
+    menu.layout(work, anchor, output);
+    try t.expectEqual(@as(?usize, 0), menu.selectedTile());
+    menu.key(&app, c.XKB_KEY_Tab, "", false, false);
+    menu.layout(work, anchor, output);
+    menu.key(&app, c.XKB_KEY_Tab, "", false, false);
+    menu.layout(work, anchor, output);
+    try t.expect(menu.showingHome() and menu.selectedTile() == null);
+    menu.key(&app, c.XKB_KEY_Right, "", false, false);
+    menu.layout(work, anchor, output);
+    try t.expectEqual(@as(?usize, 0), menu.selectedTile());
+    menu.key(&app, c.XKB_KEY_a, "a", false, false);
+    menu.layout(work, anchor, output);
+    menu.key(&app, c.XKB_KEY_BackSpace, "", false, false);
+    menu.layout(work, anchor, output);
+    try t.expect(menu.showingHome() and menu.selectedTile() == null);
 }
