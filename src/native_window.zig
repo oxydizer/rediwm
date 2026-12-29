@@ -1126,17 +1126,46 @@ export fn window_tile_step(target: ?*Surface, action: c_int) bool {
 
 /// Same actual constraints for the visible control band and Start's preview
 /// band. No preview-specific placement math or configure path.
-pub fn bandTileAvailable(s: *Surface, tile: snap.Tile) bool {
-    if (s.owner != null or s.fullscreen or s.minimized or s.top == null or s.root == null or s.server.*.locker != null) return false;
+pub fn bandTileCommand(s: *Surface, tile: snap.Tile) layouts.BandTile {
+    if (s.owner != null or s.fullscreen or s.minimized or s.top == null or s.root == null or s.server.*.locker != null) return .unavailable;
+    const command = layouts.bandTile(s, tile);
+    if (command != .manual) return command;
     const restore = s.tile == @as(u32, @backingInt(tile)) + 1 and !s.maximized;
     const box = band.inset(s, snap.tileRect(Box, manualArea(s), tile, windowGap(s)));
     const limits = s.window.limits;
-    return restore or (validRestoreSize(box) and box.width >= limits.min_width and box.height >= limits.min_height and
-        (limits.max_width == 0 or box.width <= limits.max_width) and (limits.max_height == 0 or box.height <= limits.max_height));
+    return if (restore or (validRestoreSize(box) and box.width >= limits.min_width and box.height >= limits.min_height and
+        (limits.max_width == 0 or box.width <= limits.max_width) and (limits.max_height == 0 or box.height <= limits.max_height)))
+        .manual
+    else
+        .unavailable;
 }
 
-pub fn bandTile(s: *Surface, tile: snap.Tile) void {
-    if (!bandTileAvailable(s, tile)) return;
+pub fn bandTileAvailable(s: *Surface, tile: snap.Tile) bool {
+    return bandTileCommand(s, tile) != .unavailable;
+}
+
+pub fn bandTile(s: *Surface, tile: snap.Tile, expected: layouts.BandTile) bool {
+    if (!std.meta.eql(expected, bandTileCommand(s, tile))) return false;
+    switch (expected) {
+        .unavailable => return false,
+        .strip => |command| return layouts.runBandStrip(s, command),
+        .manual => {
+            // The ordinary manual route is unchanged outside Scrolling.
+            // Inside it, explicitly floating quarters still use that route,
+            // but the Start preview also gets the existing layout undo.
+            const workspace = @import("native_workspace.zig");
+            if (s.server.*.automatic_layout and layouts.kindOf(s.server, workspace.slot(s)) == .scrolling) {
+                var change = layouts.Change.start(s.server, &.{workspace.slot(s)});
+                defer change.end();
+                if (bandTileCommand(s, tile) != .manual) return false;
+                applyBandManual(s, tile);
+            } else applyBandManual(s, tile);
+            return true;
+        },
+    }
+}
+
+fn applyBandManual(s: *Surface, tile: snap.Tile) void {
     const restore = s.tile == @as(u32, @backingInt(tile)) + 1 and !s.maximized;
     applyLayout(s, if (restore) .floating else .{ .tiled = tile });
 }
