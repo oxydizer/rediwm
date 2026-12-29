@@ -317,7 +317,7 @@ const Frame = struct {
             const block = self.nextBlock();
             store(gpu, block, &params);
             var sets: [2]c.VkDescriptorSet = undefined;
-            try bindSets(gpu, &sets, blur.pictures[i].view, block, @sizeOf(BlurStep));
+            try bindSets(gpu, &sets, blur.pictures[i].view, gpu.sampler, block, @sizeOf(BlurStep));
             const area: c.VkRect2D = .{ .extent = .{ .width = side(region.width), .height = side(region.height) } };
             const clear: c.VkClearValue = .{ .color = .{ .float32 = .{ 0, 0, 0, 1 } } };
             const render: c.VkRenderPassBeginInfo = .{
@@ -358,7 +358,7 @@ const Frame = struct {
         const block = self.nextBlock();
         store(gpu, block, &params);
         var sets: [2]c.VkDescriptorSet = undefined;
-        try bindSets(gpu, &sets, blur.pictures[0].view, block, @sizeOf(Shaped));
+        try bindSets(gpu, &sets, blur.pictures[0].view, gpu.sampler, block, @sizeOf(Shaped));
         return sets;
     }
 
