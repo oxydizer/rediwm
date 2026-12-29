@@ -1930,7 +1930,10 @@ test "native visual switcher freezes MRU, pairs keys and accepts only opener mod
         events.key.?(seat, null, 26, 26, 15, c.WL_KEYBOARD_KEY_STATE_RELEASED);
         try expect(seat.switcher.count == 3);
         const row = std.mem.indexOfScalar(u64, switcher_rows[0..3], surfaces[target].map_id) orelse return error.MissingPaintedCard;
-        seat.x = c.wl_fixed_from_int(switcher_box.x + 16 + @as(i32, @intCast(row)) * 244 + 20);
+        const left = @divTrunc(switcher_box.width - 224, 2) + (@as(i32, @intCast(row)) - @as(i32, @intCast(switcher_selection))) * 244;
+        const sample = @max(16, left) + 20;
+        try expect(sample < left + 224 and sample < switcher_box.width - 16);
+        seat.x = c.wl_fixed_from_int(switcher_box.x + sample);
         seat.y = c.wl_fixed_from_int(switcher_box.y + 28 + 20);
         c.seat_button(seat, null, 23, 23, 272, c.WL_POINTER_BUTTON_STATE_PRESSED);
         try expect(seat.switcher.count == 0 and seat.switcher_pointer_grab and seat.hover == null and seat.selected == &surfaces[target] and seat.press_serial == 0);

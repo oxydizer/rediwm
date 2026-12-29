@@ -149,10 +149,11 @@ fn collect(server: *Server, state: *Switcher) bool {
     return true;
 }
 
-const Painted = struct { viewport: layout.Viewport, box: Box };
+const Painted = struct { viewport: layout.Sliding, box: Box };
 
 fn presented(state: *const Switcher) ?Painted {
-    const viewport = layout.viewport(state.work.width, state.work.height, state.count, state.selected) orelse return null;
+    if (state.work.height < layout.panel_height or state.work.width < layout.card_width + 4 * layout.margin) return null;
+    const viewport = layout.sliding(layout.surfaceWidth(state.work.width), state.count, state.selected) orelse return null;
     return .{ .viewport = viewport, .box = .{
         .x = state.work.x + @divTrunc(state.work.width - viewport.width, 2),
         .y = state.work.y + @divTrunc(state.work.height - viewport.height, 2),
@@ -213,7 +214,7 @@ pub fn step(seat: *Seat, reverse: bool) bool {
     const head_index = chooseHead(seat) orelse return false;
     const head = &server.heads[head_index];
     const work = headArea(server, head);
-    if (layout.viewport(work.width, work.height, 2, 0) == null) return false;
+    if (work.height < layout.panel_height or work.width < layout.card_width + 4 * layout.margin) return false;
     var state: Switcher = .{
         .trigger = trigger,
         .workspace = workspace.active(server),
@@ -268,7 +269,7 @@ fn pointerTarget(seat: *Seat, code: u32) ?*Surface {
     const painted = presented(&seat.switcher) orelse return null;
     const x = c.wl_fixed_to_double(seat.x) - @as(f64, @floatFromInt(painted.box.x));
     const y = c.wl_fixed_to_double(seat.y) - @as(f64, @floatFromInt(painted.box.y));
-    const index = painted.viewport.hit(x, y) orelse return null;
+    const index = painted.viewport.pick(x, y) orelse return null;
     return find(seat.server, seat.switcher.ids[index]);
 }
 

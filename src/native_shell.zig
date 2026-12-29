@@ -579,6 +579,8 @@ const SwitcherPaint = struct {
 export fn desktop_switcher_draw(server: *Server, box: Box, rows: [*c]const c.struct_desktop_window, count: usize, total: usize, selected: usize) bool {
     const shell = of(server) orelse return false;
     if (server.locker != null or shell.host.switcher_paint == null or rows == null or count == 0 or total < count or selected >= total or box.width < 1 or box.height < 1) return false;
+    const cards = switcher_layout.sliding(box.width, total, selected) orelse return false;
+    if (cards.count != count) return false;
     if (shell.switcher.buffer == null and !shell.addView(&shell.switcher)) return false;
     var context: SwitcherPaint = .{ .host = shell.host, .rows = rows, .count = count, .total = total, .selected = selected, .box = box };
     paintView(&shell.switcher, box, SwitcherPaint.paint, &context) catch {
@@ -588,8 +590,8 @@ export fn desktop_switcher_draw(server: *Server, box: Box, rows: [*c]const c.str
     shell.switcher_visible = true;
     shell.preview_count = if (count <= previews.max_cards) count else 0;
     for (0..shell.preview_count) |i| {
-        shell.preview_requests[i] = .{ .id = rows[i].id, .box = .{
-            .x = c.rediwm_node_coordinate(@as(i64, box.x) + switcher_layout.margin + @as(i64, @intCast(i)) * switcher_layout.stride + 8),
+        shell.preview_requests[i] = .{ .id = rows[i].id, .linear_clip = .{ .origin = box.x, .width = box.width }, .box = .{
+            .x = c.rediwm_node_coordinate(@as(i64, box.x) + cards.x(i) + 8),
             .y = c.rediwm_node_coordinate(@as(i64, box.y) + switcher_layout.card_top + 8),
             .width = 208,
             .height = 140,

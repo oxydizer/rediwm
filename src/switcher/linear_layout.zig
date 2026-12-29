@@ -1,6 +1,4 @@
 // Logical linear window-card metrics, shared by Classic and Clint.
-// Clint's initial keyboard-only viewport keeps whole cards visible without
-// animations; Classic uses the fractional scrolling/clip policy below.
 const std = @import("std");
 
 pub const card_width = 224;
@@ -10,6 +8,48 @@ pub const panel_height = 284;
 pub const margin = 16;
 pub const card_top = 28;
 pub const max_width = 1500;
+
+/// Visible slice at a Classic scroll target. Rows carry frozen MRU order.
+pub const Sliding = struct {
+    width: i32,
+    height: i32 = panel_height,
+    first: usize,
+    count: usize,
+    total: usize,
+    offset: i32,
+
+    pub fn x(self: Sliding, row: usize) i32 {
+        std.debug.assert(row < self.count);
+        return cardBaseX(self.width, self.first + row) - self.offset;
+    }
+
+    pub fn pick(self: Sliding, px: f64, py: f64) ?usize {
+        if (!std.math.isFinite(px) or !std.math.isFinite(py)) return null;
+        return hit(self.width, self.total, @floatFromInt(self.offset), px, py);
+    }
+};
+
+pub fn sliding(width: i32, total: usize, selected: usize) ?Sliding {
+    if (width < card_width + 2 * margin or width > max_width or total > 128 or selected >= total) return null;
+    const offset: i32 = @intCast(selected * stride);
+    var first = selected;
+    while (first > 0 and cardBaseX(width, first - 1) - offset + card_width > margin) first -= 1;
+    var end = selected + 1;
+    while (end < total and cardBaseX(width, end) - offset < width - margin) end += 1;
+    return .{ .width = width, .first = first, .count = end - first, .total = total, .offset = offset };
+}
+
+test "linear switcher viewport clips both neighbors and picks the global MRU index" {
+    const view = sliding(500, 12, 7).?;
+    try std.testing.expectEqual(@as(usize, 6), view.first);
+    try std.testing.expectEqual(@as(usize, 3), view.count);
+    try std.testing.expect(view.x(0) == -106 and view.x(1) == 138 and view.x(2) == 382);
+    try std.testing.expect(view.pick(15, 28) == null and view.pick(16, 28).? == 6);
+    try std.testing.expect(view.pick(118, 28) == null and view.pick(138, 28).? == 7);
+    try std.testing.expect(view.pick(483, 28).? == 8 and view.pick(484, 28) == null);
+    try std.testing.expect(sliding(500, 12, 0).?.x(0) == 138);
+    try std.testing.expect(sliding(500, 12, 11).?.x(1) == 138);
+}
 
 pub const Viewport = struct {
     width: i32,

@@ -19,6 +19,7 @@ const max_layers = geometry.max_layers;
 pub const Request = struct {
     id: u64 = 0,
     box: Box = .{},
+    linear_clip: ?struct { origin: i32, width: i32 } = null,
 };
 
 const Layer = struct {
@@ -222,7 +223,16 @@ pub const Deck = struct {
             const first = next;
             var failed = false;
             for (layers[0..used]) |layer| {
-                const at = geometry.placement(size, layer.box, layer.crop, .{ .width = fitted.width, .height = fitted.height }) orelse continue;
+                var at = geometry.placement(size, layer.box, layer.crop, .{ .width = fitted.width, .height = fitted.height }) orelse continue;
+                // Fit the entire window first. Crop each layer in panel space
+                // so a partially visible neighbor never scales into the margin.
+                if (request.linear_clip) |clip| {
+                    const local = std.math.cast(i32, @as(i64, x) - clip.origin + at.left) orelse continue;
+                    const placed = @import("switcher/linear_layout.zig").clipPlacement(at.crop, local, at.top, at.right - at.left, at.bottom - at.top, clip.width) orelse continue;
+                    at.left += placed.x - local;
+                    at.right = at.left + placed.width;
+                    at.crop = placed.crop;
+                }
                 const item = self.slot(server, next) orelse { failed = true; break; };
                 if (!item.bind(layer, at, x, y)) { failed = true; break; }
                 next += 1;
