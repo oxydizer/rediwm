@@ -291,7 +291,8 @@ pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32
     // longer has a target. Ending the grab may synchronously repick a
     // different client. Never issue a button or input serial to it.
     if (seat.band_buttons) {
-        if (seat.grab.target != null and (pressed or code != 0x110)) grab.band.mark(seat.grab.target, null);
+        const own: u32 = if (seat.grab.rim_button != 0) seat.grab.rim_button else 0x110;
+        if (seat.grab.target != null and (pressed or code != own)) grab.band.mark(seat.grab.target, null);
         count(seat, pressed);
         if (seat.buttons == 0) {
             seat.band_buttons = false;
@@ -336,7 +337,9 @@ pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32
             .tab => code == 0x111 or code == 0x112,
             else => false,
         } else false;
-        if ((code == 0x110 or icon_menu) and focus.mapped(target.surface) and c.window_modal(target.surface) == target.surface) {
+        // On a segment of the rim both buttons act, as in Classic.
+        const segment = code == 0x111 and target.title == null and target.resize_edges == 0;
+        if ((code == 0x110 or icon_menu or segment) and focus.mapped(target.surface) and c.window_modal(target.surface) == target.surface) {
             grab.beginBand(seat, target, code);
         }
         return;
