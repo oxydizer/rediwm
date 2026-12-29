@@ -31,10 +31,17 @@ pub const Sliding = struct {
 
 pub fn sliding(width: i32, total: usize, selected: usize) ?Sliding {
     if (width < card_width + 2 * margin or width > max_width or total > 128 or selected >= total) return null;
-    const offset: i32 = @intCast(selected * stride);
-    var first = selected;
+    return sampled(width, total, @intCast(selected * stride));
+}
+
+/// Selection may still be offscreen during a wrap or interrupted slide.
+pub fn sampled(width: i32, total: usize, offset: i32) ?Sliding {
+    if (width < card_width + 2 * margin or width > max_width or total == 0 or total > 128) return null;
+    if (offset < 0 or offset > (total - 1) * stride) return null;
+    var first: usize = @intCast(@divTrunc(offset, stride));
     while (first > 0 and cardBaseX(width, first - 1) - offset + card_width > margin) first -= 1;
-    var end = selected + 1;
+    if (cardBaseX(width, first) - offset + card_width <= margin) first += 1;
+    var end = first + 1;
     while (end < total and cardBaseX(width, end) - offset < width - margin) end += 1;
     return .{ .width = width, .first = first, .count = end - first, .total = total, .offset = offset };
 }

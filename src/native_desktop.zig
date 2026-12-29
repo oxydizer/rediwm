@@ -185,6 +185,8 @@ pub const Host = struct {
     keyboard_brightness: NativeBrightness = .{ .kind = .keyboard },
     power_policy: @import("native_power_policy.zig") = .{},
     osd: @import("taskbar/native_osd.zig") = .{},
+    switcher_scroll: ui.anim.Anim = .{},
+
     tooltip: @import("taskbar/native_tooltip.zig") = .{},
     media: @import("media/native_service.zig") = .{},
     screenshot: @import("native_screenshot_host.zig").Manager = .{},
@@ -218,6 +220,10 @@ pub const Host = struct {
     icon_arena: std.heap.ArenaAllocator = .init(a),
     icon_service: ?*@import("icon_service.zig").IconService = null,
     icon_wake: ?*wl.EventSource = null,
+
+    fn switcherSample(context: ?*anyopaque, selected: u32, opening: bool, moving: [*c]bool) callconv(.c) i32 {
+        return @import("switcher/slide.zig").sample(&from(context).switcher_scroll, ui.anim.nowMs(), selected, opening, moving orelse unreachable);
+    }
 
     pub fn from(context: ?*anyopaque) *Host {
         return @ptrCast(@alignCast(context.?));
@@ -803,6 +809,7 @@ pub fn main(init: std.process.Init) u8 {
         .window_open_rules = Host.windowOpenRules,
         .shortcut = Host.shortcut,
         .switcher_modifiers = keyboard_input.switcherModifiers,
+        .switcher_sample = Host.switcherSample,
         .switcher_navigation = keyboard_input.switcherNavigation,
         .move_modifier = keyboard_input.moveModifier,
         .switcher_paint = @import("taskbar/native_switcher_paint.zig").paint,

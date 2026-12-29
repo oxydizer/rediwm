@@ -126,6 +126,13 @@ const Shell = struct {
         var delay: c_int = 0;
         const dirty = host.step.?(host.context, server.logical.width, server.logical.height, wake, &delay);
         if (panel_delay > 0 and (delay == 0 or delay > panel_delay)) delay = panel_delay;
+        var slide_dirty = false;
+        if (self.switcher_visible and server.seat != null) {
+            if (server.switcher_tick) |tick| {
+                slide_dirty = tick(server.seat);
+                if (server.switcher_tick != null and (delay == 0 or delay > frame_delay)) delay = frame_delay;
+            }
+        }
         const chip_dirty = self.stepChipPreview(primary, &delay);
         var osd_dirty = false;
         if (self.osd.buffer != null) {
@@ -206,7 +213,7 @@ const Shell = struct {
             if (osd_dirty) self.repaint_detail |= Origin.detailBit(.osd);
             if (tooltip_dirty) self.repaint_detail |= Origin.detailBit(.tooltip);
         }
-        const changed = dirty or panel_dirty or menu_dirty or chip_dirty or moved or osd_dirty or tooltip_dirty;
+        const changed = slide_dirty or dirty or panel_dirty or menu_dirty or chip_dirty or moved or osd_dirty or tooltip_dirty;
         if (panel_dirty or menu_dirty) @import("native_state_note.zig").windows(server);
         try self.paceAnimation(delay, changed);
         return changed;
@@ -579,7 +586,7 @@ const SwitcherPaint = struct {
 export fn desktop_switcher_draw(server: *Server, box: Box, rows: [*c]const c.struct_desktop_window, count: usize, total: usize, selected: usize) bool {
     const shell = of(server) orelse return false;
     if (server.locker != null or shell.host.switcher_paint == null or rows == null or count == 0 or total < count or selected >= total or box.width < 1 or box.height < 1) return false;
-    const cards = switcher_layout.sliding(box.width, total, selected) orelse return false;
+    const cards = switcher_layout.sampled(box.width, total, rows[0].switcher_offset) orelse return false;
     if (cards.count != count) return false;
     if (shell.switcher.buffer == null and !shell.addView(&shell.switcher)) return false;
     var context: SwitcherPaint = .{ .host = shell.host, .rows = rows, .count = count, .total = total, .selected = selected, .box = box };

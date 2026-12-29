@@ -48,6 +48,7 @@ struct desktop_window {
   uint64_t id;
   const char *title, *app_id;
   bool active, minimized;
+  int32_t switcher_offset;
 };
 
 struct hdr_limits {
@@ -202,6 +203,7 @@ struct desktop_host {
   int (*shortcut)(void *context, uint32_t key);
   /* Genuine depressed Alt/Ctrl, not IME virtual echo or latched modifiers. */
   uint32_t (*switcher_modifiers)(void *context);
+  int32_t (*switcher_sample)(void *, uint32_t selected, bool opening, bool *moving);
   int (*switcher_navigation)(void *context, uint32_t key);
   /* Actual keymap Logo modifier, for compositor-owned window moves. */
   bool (*move_modifier)(void *context);

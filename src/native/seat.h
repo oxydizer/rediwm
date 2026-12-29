@@ -27,6 +27,7 @@ struct native_switcher {
   uint64_t origin_id, layout_revision;
   uint32_t count, selected, trigger, workspace, head, scale;
   struct rediwm_snap area, work;
+  int32_t offset;
   bool origin_desktop;
 };
 

@@ -6,7 +6,7 @@ const layout = @import("../switcher/linear_layout.zig");
 
 pub fn paint(_: ?*anyopaque, rows: [*c]const native.struct_desktop_window, count: usize, total: usize, selected: usize, width: i32, height: i32, raw: [*c]u32) callconv(.c) bool {
     if (rows == null or raw == null or count == 0 or count > 128 or total < count or selected >= total or width <= 0 or width > layout.max_width or height != layout.panel_height) return false;
-    const view = layout.sliding(width, total, selected) orelse return false;
+    const view = layout.sampled(width, total, rows[0].switcher_offset) orelse return false;
     if (view.count != count) return false;
     const pixels = raw[0 .. @as(usize, @intCast(width)) * @as(usize, @intCast(height))];
     @memset(pixels, 0);
@@ -50,6 +50,7 @@ test "native visual switcher raster changes selected card and clears its transpa
     @memcpy(before, pixels);
     rows[0].active = false;
     rows[1].active = true;
+    for (&rows) |*row| row.switcher_offset = layout.stride;
     try std.testing.expect(paint(null, &rows, 2, 2, 1, width, height, pixels.ptr));
     var changed = false;
     for (layout.card_top..layout.card_top + 156) |y| {

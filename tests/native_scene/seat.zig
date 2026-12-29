@@ -1738,6 +1738,9 @@ test "one window menu retains XDG focus, genuine pointer authority, output and a
     seat.keymap = -1;
 }
 
+extern fn switcher_time(ms: i64, reduced: bool) void;
+extern fn switcher_sample(context: ?*anyopaque, selected: u32, opening: bool, moving: [*c]bool) i32;
+var drawn_offset: i32 = 0;
 var switcher_draw_count: usize = 0;
 fn switcherNavigation(_: ?*anyopaque, code: u32) callconv(.c) c_int {
     return switch (code) {
@@ -1754,6 +1757,7 @@ var switcher_selection: usize = 0;
 var switcher_rows: [128]u64 = @splat(0);
 export fn desktop_switcher_draw(_: *Server, box: c.struct_rediwm_snap, rows: [*c]const c.struct_desktop_window, count: usize, _: usize, selected: usize) bool {
     switcher_draw_count += 1;
+    drawn_offset = rows[0].switcher_offset;
     switcher_box = box;
     switcher_selection = selected;
     for (rows[0..count], 0..) |row, i| switcher_rows[i] = row.id;
@@ -1800,6 +1804,9 @@ test "native visual switcher freezes MRU, pairs keys and accepts only opener mod
     host.modifiers = Fixture.modifiers;
     host.switcher_modifiers = Fixture.held;
     host.switcher_navigation = switcherNavigation;
+    host.switcher_sample = switcher_sample;
+    switcher_time(100, false);
+    defer switcher_time(0, false);
     host.switcher_paint = Fixture.paint;
     host.audio_key = Fixture.audio;
     host.media_key = Fixture.media;
@@ -1887,14 +1894,41 @@ test "native visual switcher freezes MRU, pairs keys and accepts only opener mod
     // Remapped arrows change only the frozen choice. The physical
     // Left position is now inert and every release stays with the shell.
     const before_nav = switcher_selection;
+    const start_x: i32 = @intCast(before_nav * 244);
+    const previous_x: i32 = @intCast(((before_nav + 2) % 3) * 244);
+    try expect(drawn_offset == start_x and server.switcher_tick == null);
+    var middle: i32 = 0;
     for ([_]u32{ 105, 30, 31 }) |code| {
         events.key.?(seat, null, 15, 15, code, c.WL_KEYBOARD_KEY_STATE_PRESSED);
         try expect(switcher_selection == (if (code == 30) (before_nav + 2) % 3 else before_nav));
         try expect(seat.focus == &surfaces[2] and seat.keys.size == 0);
+        if (code == 30) {
+            try expect(drawn_offset == start_x and server.switcher_tick != null);
+            const draws = switcher_draw_count;
+            try expect(!server.switcher_tick.?(seat) and switcher_draw_count == draws);
+            switcher_time(150, false);
+            try expect(server.switcher_tick.?(seat));
+            middle = drawn_offset;
+            try expect(middle > @min(previous_x, start_x) and middle < @max(previous_x, start_x) and seat.switcher.offset == middle);
+        } else if (code == 31) {
+            try expect(drawn_offset == middle and server.switcher_tick != null);
+            switcher_time(2150, false);
+            try expect(server.switcher_tick.?(seat));
+            try expect(drawn_offset == start_x and server.switcher_tick == null);
+            switcher_time(2150, true);
+        }
         events.key.?(seat, null, 15, 15, code, c.WL_KEYBOARD_KEY_STATE_RELEASED);
         for (seat.switcher_keys) |word| try expect(word == 0);
     }
+    events.key.?(seat, null, 15, 15, 30, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    events.key.?(seat, null, 15, 15, 30, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    try expect(drawn_offset == previous_x and server.switcher_tick == null);
+    switcher_time(2200, false);
+    events.key.?(seat, null, 15, 15, 31, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    events.key.?(seat, null, 15, 15, 31, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    try expect(server.switcher_tick != null);
     events.key.?(seat, null, 15, 15, 1, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    try expect(server.switcher_tick == null);
     events.key.?(seat, null, 16, 16, 1, c.WL_KEYBOARD_KEY_STATE_RELEASED);
     try expect(seat.switcher.count == 0 and seat.selected == &surfaces[2]);
     shortcut = c.SHORTCUT_NEXT;

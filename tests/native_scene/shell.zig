@@ -859,7 +859,7 @@ test "native switcher scene follows secondary origin above fullscreen and retire
     Fixture.active = true;
     Fixture.paint_count = 0;
     switcher_pixel = 0;
-    const row: c.struct_desktop_window = .{ .id = 7, .active = true };
+    const row: c.struct_desktop_window = .{ .id = 7, .active = true, .switcher_offset = 488 };
     try expect(c.desktop_switcher_draw(&server, .{ .x = -428, .y = 58, .width = 256, .height = 284 }, &row, 1, 3, 2));
     c.desktop_order(&server);
     const node: *c.struct_rediwm_node = @fieldParentPtr("link", @as(*c.struct_wl_list, server.scene.*.tree.children.prev));

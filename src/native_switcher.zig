@@ -86,6 +86,7 @@ pub fn valid(raw: [*c]Seat) callconv(.c) bool {
 
 pub fn cancel(seat: *Seat) bool {
     if (!active(seat)) return false;
+    seat.server.*.switcher_tick = null;
     seat.switcher = .{};
     c.desktop_switcher_hide(seat.server);
     return true;
@@ -153,7 +154,7 @@ const Painted = struct { viewport: layout.Sliding, box: Box };
 
 fn presented(state: *const Switcher) ?Painted {
     if (state.work.height < layout.panel_height or state.work.width < layout.card_width + 4 * layout.margin) return null;
-    const viewport = layout.sliding(layout.surfaceWidth(state.work.width), state.count, state.selected) orelse return null;
+    const viewport = layout.sampled(layout.surfaceWidth(state.work.width), state.count, state.offset) orelse return null;
     return .{ .viewport = viewport, .box = .{
         .x = state.work.x + @divTrunc(state.work.width - viewport.width, 2),
         .y = state.work.y + @divTrunc(state.work.height - viewport.height, 2),
@@ -176,10 +177,36 @@ fn draw(seat: *Seat) bool {
             .title = if (window.title != null) window.title else "",
             .app_id = if (window.app_id != null) window.app_id else "",
             .active = index == state.selected,
+            .switcher_offset = state.offset,
             .minimized = window.minimized,
         };
     }
     return c.desktop_switcher_draw(seat.server, box, &rows, viewport.count, state.count, state.selected);
+}
+
+fn sample(seat: *Seat, opening: bool) void {
+    const state = &seat.switcher;
+    const server: *Server = seat.server;
+    server.switcher_tick = null;
+    state.offset = @intCast(state.selected * layout.stride);
+    const host = focus.hostOf(seat) orelse return;
+    const read = host.switcher_sample orelse return;
+    var moving = false;
+    const offset = read(host.context, state.selected, opening, &moving);
+    state.offset = std.math.clamp(offset, 0, @as(i32, @intCast((state.count - 1) * layout.stride)));
+    if (moving) server.switcher_tick = tick;
+}
+
+// Called only by the existing shell animation step. The seat keeps the
+// exact rounded draw offset for pointer hits until the next changed frame.
+fn tick(raw: [*c]Seat) callconv(.c) bool {
+    const seat: *Seat = raw orelse return false;
+    if (!valid(seat)) return cancel(seat);
+    const old = seat.switcher.offset;
+    sample(seat, false);
+    if (old == seat.switcher.offset) return false;
+    if (!draw(seat)) _ = cancel(seat);
+    return true;
 }
 
 fn advance(state: *Switcher, reverse: bool) void {
@@ -196,6 +223,8 @@ pub fn step(seat: *Seat, reverse: bool) bool {
         }
         if (!triggerHeld(seat)) return true;
         advance(&seat.switcher, reverse);
+        sample(seat, false);
+        if (seat.server.*.switcher_tick != null) c.desktop_changed(seat.server);
         if (!draw(seat)) dismiss(seat) else Origin.emitDetail(seat.server, .seat_windows_seat_activate_window, Origin.detailBit(.desktop));
         return true;
     }
@@ -237,6 +266,7 @@ pub fn step(seat: *Seat, reverse: bool) bool {
         state.selected = if (reverse) state.count - 1 else 0;
     }
     seat.switcher = state;
+    sample(seat, true);
     if (!valid(seat) or !draw(seat)) {
         _ = cancel(seat);
         return false;
