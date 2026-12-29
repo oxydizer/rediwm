@@ -21,7 +21,22 @@ const Memo = raster.Memo(raster.Icon, chrome.frameBorder);
 
 /// The frame a titlebar belongs to. `depth` is the rim's, which the titlebar
 /// contains at its top, as in Classic.
-pub const Frame = struct { width: i32, height: i32, depth: i32, header: i32, border_controls: bool, scale: f32 };
+pub const Frame = struct {
+    width: i32,
+    height: i32,
+    depth: i32,
+    header: i32,
+    border_controls: bool,
+    scale: f32,
+    polygon: ?ui.window_shape.Resolved = null,
+    fn insets(self: Frame) ui.window_shape.Insets {
+        return ui.chrome_frame.controlInsets(self.polygon, self.width, metrics.titlebarHeight(), metrics);
+    }
+    /// The frame as its controls and tabs see it: less an outline's cut end.
+    pub fn controlsWidth(self: Frame) i32 {
+        return self.width - self.insets().right;
+    }
+};
 
 /// Side titlebars are not painted here yet.
 pub fn available() bool {
@@ -34,7 +49,7 @@ pub fn header(depth: i32) i32 {
 }
 
 pub fn control(frame: Frame, kind: Kind) ?chrome.Rect {
-    if (!frame.border_controls) return chrome.controlRectFor(frame.width, kind, metrics);
+    if (!frame.border_controls) return chrome.controlRectFor(frame.controlsWidth(), kind, metrics);
     if (kind != .close) return null;
     return ui.chrome_frame.closeLayout(.{
         .width = frame.width,
@@ -48,7 +63,7 @@ pub fn control(frame: Frame, kind: Kind) ?chrome.Rect {
         .hover_header = false,
         .has_rail = false,
         .rail = std.mem.zeroes(@FieldType(ui.chrome_frame.CloseLayout, "rail")),
-        .polygon = null,
+        .polygon = frame.polygon,
     });
 }
 
@@ -60,8 +75,8 @@ pub fn controlAt(frame: Frame, x: f64, y: f64) ?Kind {
 }
 
 /// The app icon in the frame, as `paintFull` draws it.
-pub fn iconRect() chrome.Rect {
-    return raster.iconRect(0, metrics);
+pub fn iconRect(frame: Frame) chrome.Rect {
+    return raster.iconRect(frame.insets().left, metrics);
 }
 
 /// What `paintFull` draws into and keeps for its own partial repaints.
@@ -140,6 +155,7 @@ pub const Titlebar = struct {
             v.physical_raster = true;
         }
         const title: []const u8 = if (s.title == null) "" else std.mem.span(s.title);
+        const insets = frame.insets();
         const state: State = .{
             .active = s.map_id != 0 and s.map_id == s.server.*.focused_window,
             .maximized = s.window.ack.state == c.XDG_TOPLEVEL_STATE_MAXIMIZED,
@@ -150,6 +166,9 @@ pub const Titlebar = struct {
             .icon = icon(s, iconPixels(frame.scale)),
             .controls = !frame.border_controls,
             .tabs = tabs,
+            .inset_left = insets.left,
+            .inset_right = insets.right,
+            .outline = frame.polygon,
         };
         // The title's address can be reused for other text.
         const key: Key = .{ .memo = .capture(frame.width, s.title, state), .title = std.hash.Wyhash.hash(0, title), .frame = frame };

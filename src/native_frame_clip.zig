@@ -23,6 +23,22 @@ pub fn resolve(box: Box, r: f32) c.struct_rediwm_clip {
     return c.rediwm_clip_resolve(.{ .scale = 1 }, number(box.x), number(box.y), &spec);
 }
 
+/// Whether this renderer paints, clips and hits a polygon. A frame keeps the
+/// theme's rounded corners where it does not.
+pub const polygon_ready = !@hasDecl(c, "vulkan_start");
+
+/// A frame's outline: `points`, from the top left of `box`.
+pub fn resolvePolygon(box: Box, points: []const [2]f64) c.struct_rediwm_clip {
+    var spec: c.struct_rediwm_clip_spec = .{ .width = box.width, .height = box.height, .poly_count = @intCast(points.len) };
+    @memcpy(spec.poly[0..points.len], points);
+    return c.rediwm_clip_resolve(.{ .scale = 1 }, number(box.x), number(box.y), &spec);
+}
+
+/// Whether a resolved clip cuts anything off its box.
+pub fn shaped(clip: *const c.struct_rediwm_clip) bool {
+    return clip.radii[0] > 0 or clip.poly_count > 0;
+}
+
 pub fn sector(shape: Shape) bool {
     return shape.sector.radii[1] > 0;
 }
@@ -52,7 +68,7 @@ pub fn active(shape: Shape) bool {
 pub fn supported(clip: [*c]const c.struct_rediwm_clip) bool {
     if (clip == null) return true;
     if (clip.*.poly_count != 0) {
-        if (@hasDecl(c, "vulkan_start") or clip.*.poly_count < 3 or clip.*.poly_count > c.REDIWM_POLY_MAX or
+        if (!polygon_ready or clip.*.poly_count < 3 or clip.*.poly_count > c.REDIWM_POLY_MAX or
             clip.*.sector.radii[1] != 0 or clip.*.sector_texture_height != 0 or clip.*.border != 0 or clip.*.glow_radius != 0) return false;
         for (clip.*.poly[0..@intCast(clip.*.poly_count)]) |p| if (!std.math.isFinite(p[0]) or !std.math.isFinite(p[1])) return false;
         const box = c.rediwm_edges_snap(clip.*.edges);

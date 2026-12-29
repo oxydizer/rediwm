@@ -14,6 +14,9 @@ var held: ?*c.pixman_image_t = null;
 var last_error: ?u32 = null;
 var freed: usize = 0;
 
+export fn touch_active(_: *const c.struct_touch) bool {
+    return false;
+}
 export fn repaint(_: *Server) void {
     repaints += 1;
 }
@@ -737,6 +740,30 @@ test "live paired half intent uses actual rendered unequal Buttons and Border ri
     // it even before the peer commits. Retained outer pixels stay white.
     try expect(pixels[250 * stride + 475] == 0xffffffff);
     try expect(pixels[250 * stride + 525] != 0xffffffff and pixels[250 * stride + 525] != pixels[250 * stride + 562]);
+    // A theme's outline stays during the lease: it cuts the fill of the gap,
+    // and its ring runs over that fill.
+    const at = struct {
+        fn pixel(target: *c.struct_server, x: i32, y: i32) u32 {
+            const row: usize = @intCast(@divTrunc(y * 5, 4));
+            const width: usize = @intCast(@divTrunc(c.pixman_image_get_stride(target.output), 4));
+            return c.pixman_image_get_data(target.output)[row * width + @as(usize, @intCast(@divTrunc(x * 5, 4)))];
+        }
+    }.pixel;
+    const notch = .{ .x = desired[0].x + desired[0].width - 20, .y = desired[0].y + 230 };
+    const ring_x = desired[0].x + desired[0].width - 41;
+    const filled = [_]u32{ at(server, notch.x, notch.y), at(server, ring_x, notch.y) };
+    fixtureShape(true);
+    server.full_repaint = true;
+    _ = try Policy.frame(server);
+    try receipt(pair, desired);
+    for (pair) |s| try expect(s.visual.item.clip != null and s.visual.item.clip.*.poly_count == 8);
+    try expect(at(server, notch.x, notch.y) != filled[0] and at(server, notch.x, notch.y) == at(server, 2, 2));
+    // The rings are red and blue here, the fill mostly green.
+    try expect(at(server, ring_x, notch.y) >> 8 & 0xff < 0x30 and filled[1] >> 8 & 0xff > 0x60);
+    fixtureShape(false);
+    server.full_repaint = true;
+    _ = try Policy.frame(server);
+    try expect(pair[0].visual.item.clip == null and at(server, notch.x, notch.y) == filled[0]);
     var sx: c.wl_fixed_t = 0;
     var sy: c.wl_fixed_t = 0;
     try expect(c.surface_at(server, 420 * 256, 200 * 256, &sx, &sy) == null);
@@ -1289,6 +1316,7 @@ test "a new window takes the keyboard like in Classic, but not from a game" {
 }
 
 extern fn fixtureRadius(value: f32) void;
+extern fn fixtureShape(enabled: bool) void;
 
 test "125 percent native rim joins the actual CSD rounded contour without covering client alpha" {
     const Policy = struct {

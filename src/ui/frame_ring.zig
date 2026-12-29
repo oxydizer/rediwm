@@ -3,19 +3,23 @@ const std = @import("std");
 const shape = @import("window_shape.zig");
 
 pub fn strips(comptime Rect: type, width: i32, height: i32, radius: f32, depth: i32, polygon: ?shape.Resolved) [4]Rect {
+    return partition(Rect, width, height, reach(width, height, radius, depth, polygon), 0);
+}
+
+/// How far in from the frame's sides a ring `depth` deep along its outline is.
+pub fn reach(width: i32, height: i32, radius: f32, depth: i32, polygon: ?shape.Resolved) i32 {
     const w: f64 = @floatFromInt(width);
     const h: f64 = @floatFromInt(height);
-    var reach: f64 = @min(radius, @min(w, h) / 2);
+    var furthest: f64 = @min(radius, @min(w, h) / 2);
     if (polygon) |poly| {
-        reach = 0;
+        furthest = 0;
         for (poly.points[0..poly.count], 0..) |from, i| {
             const to = poly.points[(i + 1) % poly.count];
             const edge_reach = @min(@max(from[0], to[0]), @max(w - from[0], w - to[0]), @max(from[1], to[1]), @max(h - from[1], h - to[1]));
-            reach = @max(reach, edge_reach);
+            furthest = @max(furthest, edge_reach);
         }
     }
-    const band: i32 = @intFromFloat(@ceil(reach + @as(f64, @floatFromInt(depth)) + 1));
-    return partition(Rect, width, height, band, 0);
+    return @intFromFloat(@ceil(furthest + @as(f64, @floatFromInt(depth)) + 1));
 }
 
 // Top and bottom cover the full width; sides fill between without overlap.
@@ -43,8 +47,8 @@ test "shared strips preserve Classic inner and control band partitions" {
     for (1..65) |wi| for (1..65) |hi| for ([_]f32{ 0, 1, 8, 14.5, 40 }) |radius| for ([_]i32{ 0, 1, 4, 12 }) |depth| {
         const w: i32 = @intCast(wi);
         const h: i32 = @intCast(hi);
-        const reach = @min(@as(f64, radius), @as(f64, @floatFromInt(@min(w, h))) / 2);
-        const band: i32 = @intFromFloat(@ceil(reach + @as(f64, @floatFromInt(depth)) + 1));
+        const curve = @min(@as(f64, radius), @as(f64, @floatFromInt(@min(w, h))) / 2);
+        const band: i32 = @intFromFloat(@ceil(curve + @as(f64, @floatFromInt(depth)) + 1));
         const sx = @min(band, @divTrunc(w + 1, 2));
         const sy = @min(band, @divTrunc(h + 1, 2));
         const right = @min(band, w - sx);
@@ -62,12 +66,12 @@ test "shared strips preserve Classic inner and control band partitions" {
     poly.points[0..5].* = .{ .{ 0, 0 }, .{ 80, 0 }, .{ 80, 60 }, .{ 35, 60 }, .{ 0, 40 } };
     const w: i32 = 80;
     const h: i32 = 60;
-    var reach: f64 = 0;
+    var cut: f64 = 0;
     for (poly.points[0..poly.count], 0..) |from, i| {
         const to = poly.points[(i + 1) % poly.count];
         const edge_reach = @min(@max(from[0], to[0]), @max(80.0 - from[0], 80.0 - to[0]), @max(from[1], to[1]), @max(60.0 - from[1], 60.0 - to[1]));
-        reach = @max(reach, edge_reach);
+        cut = @max(cut, edge_reach);
     }
-    const band: i32 = @intFromFloat(@ceil(reach + 7 + 1));
+    const band: i32 = @intFromFloat(@ceil(cut + 7 + 1));
     try t.expectEqualDeep(partition(Box, w, h, band, 0), strips(Box, w, h, 0, 7, poly));
 }

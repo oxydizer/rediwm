@@ -82,7 +82,7 @@ pub fn sync(self: *@This(), tree: *c.struct_rediwm_tree, box: c.struct_rediwm_sn
     // pending shape from a theme reload. Keep the memo translation invariant.
     const clips = @import("native_frame_clip.zig");
     if (!clips.supported(applied) or applied.sector.radii[1] > 0 or
-        chrome.shadowDisabled(tokens.window_shape.len == 0 or applied.poly_count > 0, maximized, tokens)) return self.hide();
+        chrome.shadowDisabled(true, maximized, tokens)) return self.hide();
     var local = applied.*;
     local.edges = .{ .x2 = num(box.width), .y2 = num(box.height) };
     const points = local.poly[0..@intCast(local.poly_count)];
