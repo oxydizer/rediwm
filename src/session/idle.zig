@@ -95,6 +95,7 @@ pub const IdleManager = struct {
     inhibitors: wl.list.Head(TrackedInhibitor, .link) = undefined,
 
     bus_inhibitors: std.ArrayList(BusInhibitor) = .empty,
+    screensaver_serving: bool = false,
     last_bus_cookie: u32 = 0,
 
     is_inhibited: bool = false,
@@ -538,6 +539,15 @@ pub const IdleManager = struct {
             } else i += 1;
         }
         if (removed) self.recheckInhibitors();
+    }
+
+    /// Losing the service name or session bus voids all D-Bus inhibitors.
+    /// Surface inhibitors remain effective and the idle timeout is recomputed.
+    pub fn stopScreenSaver(self: *IdleManager, allocator: std.mem.Allocator) void {
+        if (!self.screensaver_serving) return;
+        self.screensaver_serving = false;
+        self.clearBusInhibitors(allocator);
+        self.recheckInhibitors();
     }
 
     pub fn clearBusInhibitors(self: *IdleManager, allocator: std.mem.Allocator) void {

@@ -247,3 +247,19 @@ test "D-Bus inhibitors are bounded and clip long text" {
     try std.testing.expectEqual(@as(usize, 0), im.inhibitorCount());
     try std.testing.expect(!im.is_inhibited);
 }
+
+
+test "screen saver ownership loss drops bus inhibitors" {
+    const allocator = std.testing.allocator;
+    var im: IdleManager = .{ .config = .{ .enabled = true, .blank_after_seconds = 10 }, .screensaver_serving = true };
+    im.inhibitors.init();
+    defer im.clearBusInhibitors(allocator);
+    _ = try im.addBusInhibitor(allocator, ":1.3", "a", "video");
+    _ = try im.addBusInhibitor(allocator, ":1.4", "b", "audio");
+    try std.testing.expect(im.is_inhibited);
+    im.stopScreenSaver(allocator);
+    try std.testing.expect(!im.screensaver_serving and !im.is_inhibited);
+    try std.testing.expectEqual(@as(usize, 0), im.inhibitorCount());
+    im.stopScreenSaver(allocator);
+    try std.testing.expectEqual(@as(usize, 0), im.effective_inhibitor_count);
+}

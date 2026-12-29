@@ -43,7 +43,7 @@ fn modeLabels() []const []const u8 {
 
 fn fill(cc: *panel.ControlCenter) void {
     const state = &cc.network.proxy;
-    const config = cc.server.systemProxy();
+    const config = cc.server.proxy_store.forEdit(cc.server);
     state.fields.release();
     state.available = gsettings.available();
     state.mode = @intFromEnum(config.mode);
@@ -139,7 +139,7 @@ fn endpoint(state: *const State, host: Field, port: Field, out: *proxy.Endpoint,
 fn applyClicked(raw: ?*anyopaque, _: usize) void {
     const cc = owner(raw);
     const state = &cc.network.proxy;
-    var config = cc.server.systemProxy().*;
+    var config = cc.server.proxy_store.forEdit(cc.server).*;
     state.problem = "";
     state.message = "";
     config.mode = @enumFromInt(state.mode);
@@ -173,8 +173,19 @@ fn applyClicked(raw: ?*anyopaque, _: usize) void {
             config.pac.set(url);
         },
     }
-    cc.server.proxy = config;
-    gsettings.writeAsync(config);
-    state.message = if (config.mode == .manual) i18n.tr("Applied. Apps you start from now on use this proxy.") else i18n.tr("Applied.");
+    cc.server.proxy_store.save(cc.server, config);
+    cc.refresh();
+}
+
+/// Report only the final applied value, after GSettings has finished.
+pub fn saved(cc: *panel.ControlCenter, config: proxy.Config, ok: bool) void {
+    const state = &cc.network.proxy;
+    if (!ok) {
+        state.problem = i18n.tr("Could not save the proxy settings.");
+        state.message = "";
+    } else {
+        state.problem = "";
+        state.message = if (config.mode == .manual) i18n.tr("Applied. Apps you start from now on use this proxy.") else i18n.tr("Applied.");
+    }
     cc.refresh();
 }

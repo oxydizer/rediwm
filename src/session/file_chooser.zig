@@ -96,7 +96,6 @@ pub const Manager = struct {
         inline for (.{ "OpenFile", "SaveFile", "SaveFiles" }) |member| try conn.register(.{ .path = settings.object_path, .interface = interface, .member = member, .owner = self, .callback = open });
         inline for (.{ "Get", "GetAll" }) |member| try conn.register(.{ .path = settings.object_path, .interface = "org.freedesktop.DBus.Properties", .member = member, .owner = self, .callback = properties });
         try conn.registerSignal(.{ .sender = "org.freedesktop.DBus", .interface = "org.freedesktop.DBus", .member = "NameOwnerChanged", .owner = self, .callback = ownerChanged });
-        conn.on_disconnect = .{ .owner = self, .callback = disconnected };
         return self;
     }
     pub fn start(self: *Manager) void {
@@ -107,14 +106,14 @@ pub const Manager = struct {
         self.requests.deinit(a);
         self.conn.unregisterMethodsByOwner(self);
         self.conn.unregisterSignalsByOwner(self);
-        self.conn.on_disconnect = null;
         a.destroy(self);
     }
+
+    /// The shared connection owner calls this on bus EOF.
+    pub fn connectionLost(self: *Manager) void {
+        while (self.requests.items.len > 0) self.requests.items[0].destroy();
+    }
 };
-fn disconnected(owner: ?*anyopaque) void {
-    const self: *Manager = @ptrCast(@alignCast(owner.?));
-    while (self.requests.items.len > 0) self.requests.items[0].destroy();
-}
 fn ownerChanged(owner: ?*anyopaque, _: *dbus.Connection, msg: wire.Message) !void {
     const self: *Manager = @ptrCast(@alignCast(owner.?));
     var reader = msg.body;
