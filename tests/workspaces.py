@@ -1349,16 +1349,16 @@ def persistence_controls():
                         assert len([w for w in snapshot["windows"] if w["app_id"] == "duplicate-app"]) == 2
                         assert [w["ordinal"] for w in snapshot["windows"] if w["app_id"] == "duplicate-app"] == [0, 1]
                         assert snapshot["version"] == 3
+                        assert not any(w["title"] for w in snapshot["windows"] + previous["windows"]), "a window title was saved"
                         assert next(w for w in snapshot["workspaces"] if w["id"] == 2)["layout"] == "floating"
                     else:
-                        # Launch in reverse title order: membership is consumed once,
-                        # and saved split order does not become the focus stack.
+                        # Titles are not saved: windows of one app return in saved order.
                         ipc.action("set_window_gap", {"gap": 12, "persist": False})
                         wait_for(lambda: any(w["id"] == 2 and not w["automatic"] for w in ipc.get_workspaces()), "empty startup workspace preferences")
                         original_snapshot = saved_path.read_bytes()
                         time.sleep(9)  # Cross the first autosave tick before apps map.
                         assert saved_path.read_bytes() == original_snapshot, "autosave erased pending startup matches"
-                        ids = {title: launch("duplicate-app", title) for title in ("Second", "First")}
+                        ids = {title: launch("duplicate-app", title) for title in ("First", "Second")}
                         utility = launch("utility-editor", "Utility")
                         wait_for(lambda: window(utility)["workspace_id"] == 2, "hidden saved membership")
                         assert (ipc.get_focused_window() or {}).get("id") != utility

@@ -22,6 +22,7 @@ pub const Reinsert = struct {
 };
 pub const Window = struct {
     app_id: []const u8,
+    /// Written by older versions, never now: it can name a page or a person.
     title: []const u8 = "",
     backend: []const u8 = "xdg",
     instance: []const u8 = "",
@@ -44,12 +45,12 @@ pub const Window = struct {
 };
 
 /// Transient live identity used to claim a persisted row. Both compositor
-/// backends must treat app ID and backend as mandatory and title/instance as
-/// preferences, not as authority to reclaim a row.
+/// backends must treat app ID and backend as mandatory and the X11 instance as
+/// a preference, not as authority to reclaim a row. Titles play no part: they
+/// are not saved, and those in older files are ignored.
 pub const WindowIdentity = struct {
     app_id: []const u8,
     backend: []const u8,
-    title: []const u8,
     instance: []const u8,
 };
 pub const Claim = union(enum) {
@@ -69,7 +70,7 @@ pub fn claimWindow(windows: []const Window, matches: []?u64, live_id: u64, ident
     for (windows, 0..) |saved, index| {
         if (matches[index] != null or !std.mem.eql(u8, saved.app_id, identity.app_id) or !std.mem.eql(u8, saved.backend, identity.backend)) continue;
         if (found == null) found = index;
-        if (std.mem.eql(u8, saved.title, identity.title) and std.mem.eql(u8, saved.instance, identity.instance)) {
+        if (std.mem.eql(u8, saved.instance, identity.instance)) {
             found = index;
             break;
         }
@@ -462,7 +463,7 @@ test "legacy layout keeps separate occurrences of an app" {
 
 // The live IDs intentionally differ from saved stable orders. A second map
 // of the same live ID must not consume another occurrence.
-test "saved window claim uses exact identity before saved insertion fallback" {
+test "saved window claim uses the instance, then saved order, and never a title" {
     const a = std.testing.allocator;
     const bytes =
         \\{"workspaces":[{"id":1},{"id":2}],"windows":[
@@ -477,20 +478,18 @@ test "saved window claim uses exact identity before saved insertion fallback" {
     defer saved.deinit();
     const windows = saved.value.windows;
     var matches: [5]?u64 = @splat(null);
-    const second = WindowIdentity{ .app_id = "editor", .backend = "xdg", .title = "Second", .instance = "" };
-    try std.testing.expectEqual(Claim{ .claimed = 2 }, claimWindow(windows, &matches, 101, second));
-    try std.testing.expectEqual(@as(u8, 2), windows[2].workspace);
-    try std.testing.expectEqual(Claim.already_claimed, claimWindow(windows, &matches, 101, .{ .app_id = "editor", .backend = "xdg", .title = "First", .instance = "" }));
-    try std.testing.expectEqual(Claim.unmatched, claimWindow(windows, &matches, 102, .{ .app_id = "editor", .backend = "unknown", .title = "First", .instance = "" }));
-    try std.testing.expectEqual(Claim.unmatched, claimWindow(windows, &matches, 102, .{ .app_id = "other", .backend = "xdg", .title = "First", .instance = "" }));
-    try std.testing.expectEqual(Claim{ .claimed = 3 }, claimWindow(windows, &matches, 102, .{ .app_id = "editor", .backend = "xwayland", .title = "First", .instance = "two" }));
-    try std.testing.expectEqual(Claim{ .claimed = 0 }, claimWindow(windows, &matches, 103, .{ .app_id = "editor", .backend = "xdg", .title = "Renamed", .instance = "" }));
-    // The exact saved title was already consumed: advance to the next
-    // unclaimed occurrence without letting another client steal that row.
-    try std.testing.expectEqual(Claim{ .claimed = 4 }, claimWindow(windows, &matches, 104, second));
-    try std.testing.expectEqual(Claim.unmatched, claimWindow(windows, &matches, 105, second));
-    try std.testing.expectEqual(Claim{ .claimed = 1 }, claimWindow(windows, &matches, 105, .{ .app_id = "editor", .backend = "xwayland", .title = "First", .instance = "renamed" }));
-    try std.testing.expectEqualSlices(?u64, &.{ 103, 105, 101, 102, 104 }, &matches);
+    const editor = WindowIdentity{ .app_id = "editor", .backend = "xdg", .instance = "" };
+    try std.testing.expectEqual(Claim{ .claimed = 0 }, claimWindow(windows, &matches, 101, editor));
+    try std.testing.expectEqual(Claim.already_claimed, claimWindow(windows, &matches, 101, .{ .app_id = "editor", .backend = "xdg", .instance = "" }));
+    try std.testing.expectEqual(Claim.unmatched, claimWindow(windows, &matches, 102, .{ .app_id = "editor", .backend = "unknown", .instance = "" }));
+    try std.testing.expectEqual(Claim.unmatched, claimWindow(windows, &matches, 102, .{ .app_id = "other", .backend = "xdg", .instance = "" }));
+    try std.testing.expectEqual(Claim{ .claimed = 3 }, claimWindow(windows, &matches, 102, .{ .app_id = "editor", .backend = "xwayland", .instance = "two" }));
+    // Each further window takes the next unclaimed row, never another's.
+    try std.testing.expectEqual(Claim{ .claimed = 2 }, claimWindow(windows, &matches, 103, editor));
+    try std.testing.expectEqual(Claim{ .claimed = 4 }, claimWindow(windows, &matches, 104, editor));
+    try std.testing.expectEqual(Claim.unmatched, claimWindow(windows, &matches, 105, editor));
+    try std.testing.expectEqual(Claim{ .claimed = 1 }, claimWindow(windows, &matches, 105, .{ .app_id = "editor", .backend = "xwayland", .instance = "renamed" }));
+    try std.testing.expectEqualSlices(?u64, &.{ 101, 105, 103, 102, 104 }, &matches);
 }
 test "saved window claim preserves occurrence order when titles and instances duplicate" {
     const g: Geometry = .{ .x = 0, .y = 0, .width = 10, .height = 10 };
@@ -500,7 +499,7 @@ test "saved window claim preserves occurrence order when titles and instances du
         .{ .app_id = "app", .title = "same", .ordinal = 0, .workspace = 1, .order = 10, .geometry = g },
     };
     var matches: [2]?u64 = @splat(null);
-    const identity: WindowIdentity = .{ .app_id = "app", .backend = "xdg", .title = "same", .instance = "" };
+    const identity: WindowIdentity = .{ .app_id = "app", .backend = "xdg", .instance = "" };
     try std.testing.expectEqual(Claim{ .claimed = 0 }, claimWindow(&windows, &matches, 50, identity));
     try std.testing.expectEqual(Claim{ .claimed = 1 }, claimWindow(&windows, &matches, 51, identity));
     try std.testing.expectEqual(Claim.unmatched, claimWindow(&windows, &matches, 52, identity));
