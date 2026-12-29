@@ -108,3 +108,52 @@ test "scanout admission emits only the first reason and changes, independent of 
     try std.testing.expect(!history.changed(.accepted));
     try std.testing.expect(!history.changed(.capture_requested));
 }
+
+pub const DrawSample = struct {
+    candidate: ?usize = null,
+    root_draw: bool = false,
+
+    pub fn observe(self: *DrawSample, index: usize, focused_fullscreen: bool, root_draw: bool) void {
+        if (!focused_fullscreen) return;
+        if (self.candidate == null or (!self.root_draw and root_draw)) {
+            self.candidate = index;
+            self.root_draw = root_draw;
+        }
+    }
+};
+
+pub const DrawHistory = struct {
+    last: ?u64 = null,
+    emitted: u8 = 0,
+    const limit = 16;
+
+    pub fn changed(self: *DrawHistory, fingerprint: ?u64) bool {
+        if (self.last == fingerprint) return false;
+        self.last = fingerprint;
+        if (fingerprint == null or self.emitted == limit) return false;
+        self.emitted += 1;
+        return true;
+    }
+};
+
+test "ordinary animation cannot spend fullscreen reports; root beyond first four wins" {
+    var history: DrawHistory = .{};
+    for (0..100) |i| {
+        var sample: DrawSample = .{};
+        sample.observe(i, false, false);
+        try std.testing.expect(sample.candidate == null);
+        try std.testing.expect(!history.changed(null));
+    }
+    try std.testing.expectEqual(@as(u8, 0), history.emitted);
+    var sample: DrawSample = .{};
+    for (0..8) |i| sample.observe(i, i == 5 or i == 7, i == 7);
+    try std.testing.expectEqual(@as(?usize, 7), sample.candidate);
+    try std.testing.expect(history.changed(101));
+    try std.testing.expect(!history.changed(101));
+    try std.testing.expect(history.changed(102));
+    try std.testing.expect(!history.changed(null));
+    try std.testing.expect(history.changed(102));
+    try std.testing.expectEqual(@as(u8, 3), history.emitted);
+    for (103..116) |i| try std.testing.expect(history.changed(@intCast(i)));
+    try std.testing.expect(!history.changed(116));
+}

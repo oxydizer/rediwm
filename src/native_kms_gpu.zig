@@ -52,8 +52,7 @@ const Gpu = struct {
     overlay_alpha_transparent: [2]u64 = @splat(0),
     overlay_padding_pixels: [2]u64 = @splat(0),
     clients: [2]Scan = @splat(.{}),
-    admission_draw_hash: ?u64 = null,
-    admission_draw_reports: u8 = 0,
+    admission_draw_history: Admission.DrawHistory = .{},
     cursor: ?*Bo = null,
     stamp: c.struct_cursor_stamp = .{},
     cursor_width: u32 = 0,
@@ -384,54 +383,93 @@ const Gpu = struct {
         return pixels;
     }
 
-    // Opt-in and bounded per GPU/head. The real scene remains untouched; the
-    // numbers identify only the first few surviving draws, never client strings.
+    fn drawRoot(view: *const c.struct_scene_view) u64 {
+        return if (view.surface != null and view.surface.*.root != null) view.surface.*.root.*.map_id else 0;
+    }
+
+    fn isFocusedFullscreen(view: *const c.struct_scene_view, focused: u64) bool {
+        return focused != 0 and drawRoot(view) == focused and view.surface.*.root.*.fullscreen;
+    }
+
+    fn drawFingerprint(draw: *const c.struct_scene_draw, hash: *std.hash.Wyhash) void {
+        const view: *const c.struct_scene_view = draw.view;
+        const valid = view.buffer != null and view.buffer.*.image != null;
+        const pixel: u32 = if (valid) @intCast(c.pixman_image_get_format(view.buffer.*.image)) else 0;
+        const reason: []const u8 = if (valid) @tagName(@import("native_visibility.zig").coverageReason(draw)) else "missing_buffer";
+        const content = &view.item.content;
+        // Geometry is printed, but animation positions must not consume the
+        // report budget. Deduplicate categorical admission facts instead.
+        inline for (.{ drawRoot(view), view.item.kind, pixel, content.transform, view.mask != null, @import("native_frame_clip.zig").active(draw.frame_clip), @import("native_inactive.zig").directAllowed(content) }) |field| hash.update(std.mem.asBytes(&field));
+        hash.update(reason);
+    }
+
+    fn printDraw(self: *Gpu, draw: *const c.struct_scene_draw, ordinal: usize, count: usize, candidate_draw: bool) void {
+        const view: *const c.struct_scene_view = draw.view;
+        const content = &view.item.content;
+        const valid = view.buffer != null and view.buffer.*.image != null;
+        const pixel: u32 = if (valid) @intCast(c.pixman_image_get_format(view.buffer.*.image)) else 0;
+        const width = if (valid) c.pixman_image_get_width(view.buffer.*.image) else 0;
+        const height = if (valid) c.pixman_image_get_height(view.buffer.*.image) else 0;
+        const reason: []const u8 = if (valid) @tagName(@import("native_visibility.zig").coverageReason(draw)) else "missing_buffer";
+        const crop = content.src_box;
+        const root = drawRoot(view);
+        const is_fullscreen = root != 0 and view.surface.*.root.*.fullscreen;
+        var conversion: [4]f32 = undefined;
+        const converted = valid and c.color_uniforms(view, &conversion, 0);
+        // No DMA-BUF query/import here: report that only if admission reaches it.
+        std.debug.print("clint-scanout-draw head={d} report={d} count={d} index={d} candidate={d} root={d} kind={d} fullscreen={d} target={d},{d},{d},{d} logical={d}x{d} source={d},{d},{d},{d} crop={d},{d},{d},{d} buffer={d}x{d} pixel_format={x} coverage={s} mask={} clip={} opaque_undimmed={} transform={d} conversion={}\n", .{
+            self.head,         self.admission_draw_history.emitted, count,             ordinal,                                                  @intFromBool(candidate_draw),                          root,              view.item.kind, @intFromBool(is_fullscreen),
+            draw.target.x,     draw.target.y,                       draw.target.width, draw.target.height,                                       view.item.width,                                       view.item.height,  draw.source.x,  draw.source.y,
+            draw.source.width, draw.source.height,                  crop.x,            crop.y,                                                   crop.width,                                            crop.height,       width,          height,
+            pixel,             reason,                              view.mask != null, @import("native_frame_clip.zig").active(draw.frame_clip), @import("native_inactive.zig").directAllowed(content), content.transform, converted,
+        });
+    }
+
+    // Reserve this capped diagnostic for a real focused fullscreen root.
+    // Ordinary desktop and protected scenes cannot spend its report budget.
     fn reportMultipleDraws(self: *Gpu, items: []const c.struct_scene_draw) void {
-        if (self.admission_draw_reports >= 16) return;
-        var sample: [4]*const c.struct_scene_draw = undefined;
-        var n: usize = 0;
-        var hash = std.hash.Wyhash.init(0);
-        const visibility = @import("native_visibility.zig");
-        for (items) |*draw| {
+        const server = self.server;
+        if (server.locker != null or server.guard_view != null or server.capture_suspended or server.focused_window == 0) {
+            _ = self.admission_draw_history.changed(null);
+            return;
+        }
+        var sample: Admission.DrawSample = .{};
+        var count: usize = 0;
+        for (items, 0..) |*draw, i| {
             if (draw.head != self.head) continue;
+            count += 1;
             const view: *const c.struct_scene_view = draw.view;
-            const root_id: u64 = if (view.surface != null and view.surface.*.root != null) view.surface.*.root.*.map_id else 0;
-            const is_fullscreen = view.surface != null and view.surface.*.fullscreen;
-            const valid = view.buffer != null and view.buffer.*.image != null;
-            const pixel: u32 = if (valid) @intCast(c.pixman_image_get_format(view.buffer.*.image)) else 0;
-            const reason: []const u8 = if (valid) @tagName(visibility.coverageReason(draw)) else "missing_buffer";
-            inline for (.{ root_id, is_fullscreen, view.item.kind, draw.target.x, draw.target.y, draw.target.width, draw.target.height, view.item.width, view.item.height, pixel, draw.source.x, draw.source.y, draw.source.width, draw.source.height, view.item.content.src_box.x, view.item.content.src_box.y, view.item.content.src_box.width, view.item.content.src_box.height }) |field| hash.update(std.mem.asBytes(&field));
-            hash.update(reason);
-            sample[n] = draw;
-            n += 1;
-            if (n == sample.len) break;
+            const eligible = isFocusedFullscreen(view, server.focused_window);
+            sample.observe(i, eligible, eligible and view.surface == view.surface.*.root);
         }
-        const fingerprint = hash.final();
-        if (self.admission_draw_hash == fingerprint) return;
-        self.admission_draw_hash = fingerprint;
-        self.admission_draw_reports += 1;
-        for (sample[0..n], 0..) |draw, i| {
-            const view: *const c.struct_scene_view = draw.view;
-            const root_id: u64 = if (view.surface != null and view.surface.*.root != null) view.surface.*.root.*.map_id else 0;
-            const is_fullscreen = view.surface != null and view.surface.*.fullscreen;
-            const valid = view.buffer != null and view.buffer.*.image != null;
-            const pixel: u32 = if (valid) @intCast(c.pixman_image_get_format(view.buffer.*.image)) else 0;
-            const reason: []const u8 = if (valid) @tagName(visibility.coverageReason(draw)) else "missing_buffer";
-            const crop = view.item.content.src_box;
-            std.debug.print("clint-scanout-draw head={d} report={d} sampled={d} index={d} root={d} kind={d} fullscreen={d} target={d},{d},{d},{d} logical={d}x{d} source={d},{d},{d},{d} crop={d},{d},{d},{d} pixel_format={x} coverage={s}\n", .{
-                self.head,     self.admission_draw_reports, n,                  i,                  root_id,         view.item.kind,   @intFromBool(is_fullscreen),
-                draw.target.x, draw.target.y,               draw.target.width,  draw.target.height, view.item.width, view.item.height, draw.source.x,
-                draw.source.y, draw.source.width,           draw.source.height, crop.x,             crop.y,          crop.width,       crop.height,
-                pixel,         reason,
-            });
+        const candidate_index = sample.candidate orelse {
+            _ = self.admission_draw_history.changed(null);
+            return;
+        };
+        const selected_draw = &items[candidate_index];
+        var blocker_index: ?usize = null;
+        for (items, 0..) |*draw, i| {
+            if (draw.head != self.head or i == candidate_index) continue;
+            if (blocker_index == null) blocker_index = i;
+            if (drawRoot(draw.view) != server.focused_window) {
+                blocker_index = i;
+                break;
+            }
         }
+        const blocker = &items[blocker_index orelse return];
+        var hash = std.hash.Wyhash.init(0);
+        drawFingerprint(selected_draw, &hash);
+        drawFingerprint(blocker, &hash);
+        if (!self.admission_draw_history.changed(hash.final())) return;
+        self.printDraw(selected_draw, candidate_index, count, true);
+        self.printDraw(blocker, blocker_index.?, count, false);
     }
 
     fn onlyDraw(self: *Gpu, detail: ?*Detail) ?*const c.struct_scene_draw {
         const draws = &self.server.draws;
         const count = draws.size / @sizeOf(c.struct_scene_draw);
         if (count == 0) {
-            if (detail != null) self.admission_draw_hash = null;
+            if (detail != null) _ = self.admission_draw_history.changed(null);
             note(detail, .no_draw);
             return null;
         }
@@ -449,7 +487,7 @@ const Gpu = struct {
             }
             only = draw;
         }
-        if (detail != null) self.admission_draw_hash = null;
+        if (detail != null) _ = self.admission_draw_history.changed(null);
         if (only != null) {
             if (detail) |item| item.draws_at_least = 1;
         } else note(detail, .no_draw);
