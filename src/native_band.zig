@@ -638,7 +638,7 @@ pub fn sync(s: *Surface) bool {
         f.title.hide();
     }
     f.clip = @import("native_frame_clip.zig").resolve(box, radius);
-    if (installed) f.shadow.sync(s.tree, box, radius, scale, ack.state == c.XDG_TOPLEVEL_STATE_MAXIMIZED or ack.state == c.XDG_TOPLEVEL_STATE_FULLSCREEN);
+    if (installed) f.shadow.sync(s.tree, box, &f.clip, scale, ack.state == c.XDG_TOPLEVEL_STATE_MAXIMIZED or ack.state == c.XDG_TOPLEVEL_STATE_FULLSCREEN);
     f.map_id = s.map_id;
     f.box = box;
     f.scale = scale;
