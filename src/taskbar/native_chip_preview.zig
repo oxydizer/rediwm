@@ -87,7 +87,7 @@ pub fn motion(self: *Preview, bar: *const Bar, server: *anyopaque, chip: u64, ov
     } else if (chip == 0) {
         self.policy.leave();
         if (self.shown != 0 and self.leave_at == 0) self.leave_at = now + hover.close_delay_ms;
-    } else if (!self.usable(bar) or bar.pressed != 0 or sourceOf(server, chip) == null) {
+    } else if (!self.usable(bar) or bar.held() or sourceOf(server, chip) == null) {
         self.close();
     } else if (self.policy.enter(target(chip), now, self.shown != 0) == .open) {
         self.show(bar, server, chip);
@@ -134,7 +134,7 @@ pub fn step(self: *Preview, bar: *const Bar, server: *anyopaque, now: i64, delay
     if (!self.usable(bar)) self.cancel();
     if (self.pressed != 0 and sourceOf(server, self.pressed) == null) self.pressed = 0;
     if (self.policy.expire(now)) |due| {
-        if (self.hovered == due.window_id and bar.pressed == 0) self.show(bar, server, due.window_id);
+        if (self.hovered == due.window_id and !bar.held()) self.show(bar, server, due.window_id);
     }
     if (self.policy.pending != null) wake(delay, self.policy.deadline - now);
     if (self.shown != 0) {

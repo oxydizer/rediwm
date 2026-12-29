@@ -135,6 +135,7 @@ fn serve(server: *Server, backend: ?*const Backend) void {
     c.desktop_finish(server);
     c.desktop_layout_finish(server);
     if (comptime @hasDecl(@import("root"), "Host")) @import("native_layout_undo.zig").finish(server);
+    @import("native_chip_order.zig").finish(server);
     // Release the compositor-owned preview image while graphics is alive.
     @import("native_snap_preview.zig").snap_preview_finish(server);
     if (backend) |output| output.finish.?(server) else _ = std.c.unlink(@ptrCast(&server.path));

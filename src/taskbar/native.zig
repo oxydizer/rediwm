@@ -57,8 +57,9 @@ workspace_available: bool = false,
 workspace_box: Box = .{},
 workspace_state: native.struct_desktop_workspace_state = .{ .current = 1, .existing = 1 },
 window_menu: @import("native_window_menu.zig") = .{},
-/// The pointer's last place across the output, where a chip's menu opens.
+/// The pointer's last place on the output. A chip's menu opens at its `x`.
 pointer_x: i32 = 0,
+pointer: [2]f64 = .{ 0, 0 },
 chip_preview: @import("native_chip_preview.zig") = .{},
 workspace_menu: @import("native_workspace_menu.zig") = .{},
 workspace_selection: ?u32 = null,
@@ -99,6 +100,8 @@ revision: ?u64 = null,
 dirty: bool = true,
 hover: u64 = 0,
 pressed: u64 = 0,
+/// A held chip. It clicks unless the pointer traveled; then it moves.
+chip_drag: ?struct { id: u64, x: f64, y: f64, active: bool = false } = null,
 output: Box = .{},
 box: Box = .{},
 work: Box = .{},
@@ -223,7 +226,12 @@ pub fn deinit(self: *Bar) void {
     ui.theme.taskbar_override = null;
 }
 
-fn refreshWindows(self: *Bar, server: *anyopaque) !void {
+/// Whether a chip or button of the bar is held.
+pub fn held(self: *const Bar) bool {
+    return self.pressed != 0 or self.chip_drag != null;
+}
+
+pub fn refreshWindows(self: *Bar, server: *anyopaque) !void {
     const count = native.desktop_windows(server, null, 0);
     try self.windows.resize(a, count);
     try self.chips.ensureTotalCapacity(a, count);
@@ -244,6 +252,11 @@ fn refreshWindows(self: *Bar, server: *anyopaque) !void {
         });
     }
     self.windows.clearRetainingCapacity();
+    if (self.chip_drag) |drag| {
+        for (self.chips.items) |chip| {
+            if (chip.id == drag.id) break;
+        } else self.chip_drag = null;
+    }
 }
 
 fn tick(self: *Bar, delay: *c_int, origin_probe: bool) bool {

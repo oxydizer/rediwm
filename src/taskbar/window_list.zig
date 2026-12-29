@@ -29,6 +29,52 @@ pub fn moveChipOrder(order: []u64, from: usize, to: usize) bool {
     return true;
 }
 
+pub const drag_threshold: f64 = 6;
+
+/// Whether pointer movement from the initial press is large enough to drag.
+pub fn dragThresholdCrossed(press_x: f64, press_y: f64, x: f64, y: f64) bool {
+    const dx = x - press_x;
+    const dy = y - press_y;
+    return dx * dx + dy * dy >= drag_threshold * drag_threshold;
+}
+
+/// A visible chip's horizontal bounds, used to calculate a drag insertion slot.
+pub const ChipSlot = struct {
+    id: u64,
+    x: f64,
+    width: f64,
+};
+
+pub const InsertionTarget = struct {
+    neighbor_id: u64,
+    before: bool,
+};
+
+/// Find the visible chip immediately after the dragged chip's insertion
+/// point. The dragged chip itself is excluded from the slot calculation.
+pub fn insertionTarget(chips: []const ChipSlot, dragged_id: u64, x: f64) ?InsertionTarget {
+    var last_id: ?u64 = null;
+    for (chips) |chip| {
+        if (chip.id == dragged_id) continue;
+        last_id = chip.id;
+        if (x < chip.x + chip.width / 2) {
+            return .{ .neighbor_id = chip.id, .before = true };
+        }
+    }
+    const id = last_id orelse return null;
+    return .{ .neighbor_id = id, .before = false };
+}
+
+/// Moves the dragged chip to where the pointer is among `slots`, the chips it
+/// may trade places with. False when that is where it is.
+pub fn dropChip(order: []u64, slots: []const ChipSlot, dragged_id: u64, axis: f64) bool {
+    const from = chipOrderIndex(order, dragged_id) orelse return false;
+    const target = insertionTarget(slots, dragged_id, axis) orelse return false;
+    const neighbor = chipOrderIndex(order, target.neighbor_id) orelse return false;
+    const insertion = neighbor + @intFromBool(!target.before);
+    return moveChipOrder(order, from, if (from < insertion) insertion - 1 else insertion);
+}
+
 pub fn Policy(comptime Bar: type, comptime Window: type, comptime Strip: type, comptime Host: type) type {
     return struct {
         // `world.toplevels` is the focus/raise stack (front = topmost), which
@@ -118,4 +164,14 @@ test "strip cells precede floating windows with missing saved positions" {
     var items = [_]*Window{ &windows[1], &windows[4], &windows[2], &windows[0], &windows[3] };
     List.sortWindows(&.{}, &items, false);
     for (items, [_]u64{ 4, 3, 5, 2, 1 }) |w, id| try std.testing.expectEqual(id, w.id);
+}
+
+test "a chip dropped among the shown ones keeps its place in the whole order" {
+    // Window 9 has no chip now: it is on another workspace.
+    var order = [_]u64{ 1, 9, 2, 3 };
+    const slots = [_]ChipSlot{ .{ .id = 1, .x = 0, .width = 100 }, .{ .id = 2, .x = 100, .width = 100 }, .{ .id = 3, .x = 200, .width = 100 } };
+    try std.testing.expect(dropChip(&order, &slots, 1, 160));
+    try std.testing.expectEqualSlices(u64, &.{ 9, 2, 1, 3 }, &order);
+    try std.testing.expect(!dropChip(&order, &.{ slots[1], slots[0], slots[2] }, 1, 200));
+    try std.testing.expect(!dropChip(&order, &slots, 7, 160));
 }

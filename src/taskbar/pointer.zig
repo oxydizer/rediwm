@@ -31,26 +31,12 @@ const markPaintCauseFromTarget = Taskbar.markPaintCauseFromTarget;
 const trayItem = Taskbar.trayItem;
 
 const source_scroll_step: f32 = 60;
-pub const drag_threshold: f64 = 6;
-
-/// Whether pointer movement from the initial press is large enough to drag.
-pub fn dragThresholdCrossed(press_x: f64, press_y: f64, x: f64, y: f64) bool {
-    const dx = x - press_x;
-    const dy = y - press_y;
-    return dx * dx + dy * dy >= drag_threshold * drag_threshold;
-}
-
-/// A visible chip's horizontal bounds, used to calculate a drag insertion slot.
-pub const ChipSlot = struct {
-    id: u64,
-    x: f64,
-    width: f64,
-};
-
-pub const InsertionTarget = struct {
-    neighbor_id: u64,
-    before: bool,
-};
+const window_list = @import("window_list.zig");
+pub const drag_threshold = window_list.drag_threshold;
+pub const dragThresholdCrossed = window_list.dragThresholdCrossed;
+pub const ChipSlot = window_list.ChipSlot;
+pub const InsertionTarget = window_list.InsertionTarget;
+pub const insertionTarget = window_list.insertionTarget;
 
 /// Find the next taskbar chip in display order, wrapping at either end.
 pub fn nextFocusChipIndex(count: usize, current: ?usize, forward: bool) ?usize {
@@ -98,21 +84,6 @@ pub fn scrollFocus(bar: *Taskbar, steps: i32) bool {
     return true;
 }
 
-/// Find the visible chip immediately after the dragged chip's insertion
-/// point. The dragged chip itself is excluded from the slot calculation.
-pub fn insertionTarget(chips: []const ChipSlot, dragged_id: u64, x: f64) ?InsertionTarget {
-    var last_id: ?u64 = null;
-    for (chips) |chip| {
-        if (chip.id == dragged_id) continue;
-        last_id = chip.id;
-        if (x < chip.x + chip.width / 2) {
-            return .{ .neighbor_id = chip.id, .before = true };
-        }
-    }
-    const id = last_id orelse return null;
-    return .{ .neighbor_id = id, .before = false };
-}
-
 /// Move a dragged chip to the slot currently indicated by the pointer.
 pub fn dragMove(bar: *Taskbar, dragged_id: u64, x: f64) bool {
     const scrolling = @import("../scroll_tiling.zig");
@@ -147,16 +118,11 @@ pub fn dragMove(bar: *Taskbar, dragged_id: u64, x: f64) bool {
     }
 
     const order = if (strip_drag) strip_order.items else bar.chip_order.items;
-    const from = Taskbar.chipOrderIndex(order, dragged_id) orelse return false;
     const pointer_axis = if (bar.position.vertical()) blk: {
         const area = bar.itemLocalBox(.windows) orelse return false;
         break :blk std.math.clamp(x, @as(f64, @floatFromInt(area.y)), @as(f64, @floatFromInt(area.y + area.height - 1)));
     } else x;
-    const target = insertionTarget(slots.items, dragged_id, pointer_axis) orelse return false;
-    const neighbor_index = Taskbar.chipOrderIndex(order, target.neighbor_id) orelse return false;
-    const insertion_index = neighbor_index + @intFromBool(!target.before);
-    const to = if (from < insertion_index) insertion_index - 1 else insertion_index;
-    if (!Taskbar.moveChipOrder(order, from, to)) return false;
+    if (!window_list.dropChip(order, slots.items, dragged_id, pointer_axis)) return false;
     if (strip_drag) scrolling.reorderFromTaskbar(bar.server, strip_id.?, order);
     _ = bar.reconcile(now_ms);
     bar.server.scheduleFrames();

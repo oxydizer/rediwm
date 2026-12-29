@@ -14,6 +14,28 @@ fn coverBox(strip: *const Strip, cover: auto.Cover) Box {
     return if (cover == .fullscreen) strip.fullscreen_box orelse strip.viewport else strip.viewport;
 }
 
+/// Puts `members` in the cells they have now, in the order given. Column
+/// widths and stack weights stay with their places. False if nothing moved.
+pub fn reorderMembers(strip: *Strip, allocator: Allocator, members: []const auto.Member) bool {
+    if (members.len < 2) return false;
+    var next: usize = 0;
+    var changed = false;
+    for (strip.columns.items) |*column| for (column.cells.items) |*cell| {
+        const represented = for (members) |member| {
+            if (std.meta.eql(cell.member.key, member.key)) break true;
+        } else false;
+        if (!represented) continue;
+        const member = members[next];
+        next += 1;
+        if (std.meta.eql(cell.member.key, member.key)) continue;
+        cell.member = member;
+        changed = true;
+    };
+    if (changed) expelOverflow(strip, allocator, .strip_order) catch |err|
+        std.log.warn("strip reorder overflow: {t}", .{err});
+    return changed;
+}
+
 pub fn expelOverflow(strip: *Strip, allocator: Allocator, order: enum { admission, strip_order }) !void {
     const axes = Axes.of(strip.direction);
     var moved = false;
@@ -173,4 +195,26 @@ pub fn place(strip: *Strip) void {
             offset += size + strip.inner_gap;
         }
     }
+}
+
+test "a new member order keeps columns, widths and members it does not name" {
+    const a = std.testing.allocator;
+    var strip: Strip = .{};
+    defer strip.deinit(a);
+    var members: [4]auto.Member = undefined;
+    for (&members, 1..) |*member, id| member.* = .{ .key = .{ .id = id }, .order = id };
+    try strip.sync(a, &members, .{ .x = 0, .y = 0, .width = 1000, .height = 600 }, 10, .{});
+    strip.columns.items[0].width = 0.4;
+    // Columns are 1 over 4, then 2, then 3, which has no chip.
+    strip.remove(a, members[3].key);
+    try std.testing.expect(try strip.insertDrop(a, members[3], .{ .join = .{ .anchor = members[0].key, .side = .after } }, 0.5));
+    try std.testing.expect(reorderMembers(&strip, a, &.{ members[3], members[1], members[0] }));
+    try std.testing.expectEqual(@as(usize, 3), strip.columns.items.len);
+    try std.testing.expectEqual(@as(f64, 0.4), strip.columns.items[0].width);
+    for ([_]struct { u64, usize, usize }{ .{ 4, 0, 0 }, .{ 2, 0, 1 }, .{ 1, 1, 0 }, .{ 3, 2, 0 } }) |want| {
+        const at = strip.locate(.{ .id = want[0] }).?;
+        try std.testing.expectEqual(want[1], at.column);
+        try std.testing.expectEqual(want[2], at.cell);
+    }
+    try std.testing.expect(!reorderMembers(&strip, a, &.{ members[3], members[1], members[0] }));
 }

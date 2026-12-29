@@ -531,6 +531,20 @@ pub fn stripNeighbor(server: *Server, selected: ?*Surface, arrow: targets.Arrow)
     return windowOf(server, next) orelse from;
 }
 
+/// Gives the members of a strip that shows, which `keys` names, a new order.
+pub fn reorderStrip(server: *Server, id: u32, identity: u64, keys: []const layout.Key) bool {
+    const entry = shownStrip(server, id, identity) orelse return false;
+    if (entry.motion.holds()) return false;
+    var members: std.ArrayList(layout.Member) = .empty;
+    defer members.deinit(alloc);
+    for (keys) |key| members.append(alloc, entry.strip.getMember(key) orelse return false) catch return false;
+    if (!@import("scroll_layout_geometry.zig").reorderMembers(&entry.strip, alloc, members.items)) return false;
+    entry.valid = false;
+    note(server);
+    @import("native_repaint_origin.zig").emit(server, .auto_layout_window_layout_action);
+    return true;
+}
+
 /// The window that shows for a member of a strip.
 pub fn windowOf(server: *Server, key: layout.Key) ?*Surface {
     var surfaces = wl.Surfaces.init(&server.surfaces);
@@ -1083,6 +1097,7 @@ pub export fn desktop_layout_sync(server: *Server) void {
     if (server.locker != null) return;
     const moved = arrange(server);
     const bound = bindOutputs(server);
+    if (comptime installed) @import("native_chip_order.zig").follow(server);
     // The pass that called this has collected the scene already. Collect it
     // again in the same dispatch; the second time nothing moves.
     if (moved or bound) again(server);

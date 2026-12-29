@@ -118,6 +118,7 @@ struct server {
   bool workspace_enabled, automatic_layout, automatic_scrolling;
   void *automatic_layout_state;
   void *layout_undo; /* native_layout_undo.zig */
+  void *chip_order; /* native_chip_order.zig */
   uint32_t workspace_id, workspace_existing, automatic_suspended;
   uint32_t automatic_split, automatic_strip; /* workspaces with this layout of their own */
   uint64_t workspace_focus[NATIVE_WORKSPACE_COUNT];

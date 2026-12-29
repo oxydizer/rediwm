@@ -236,27 +236,7 @@ pub fn reorderFromTaskbar(server: *Server, id: u8, order: []const u64) void {
         const member = strip.getMember(tiling.key(top)) orelse continue;
         members.append(gpa, member) catch return;
     }
-    if (members.items.len < 2) return;
-
-    var next: usize = 0;
-    var changed = false;
-    for (strip.columns.items) |*column| {
-        for (column.cells.items) |*cell| {
-            const represented = for (members.items) |member| {
-                if (std.meta.eql(cell.member.key, member.key)) break true;
-            } else false;
-            if (!represented) continue;
-            const member = members.items[next];
-            next += 1;
-            if (!std.meta.eql(cell.member.key, member.key)) {
-                cell.member = member;
-                changed = true;
-            }
-        }
-    }
-    if (!changed) return;
-    @import("scroll_layout_geometry.zig").expelOverflow(strip, gpa, .strip_order) catch |err|
-        std.log.warn("taskbar reorder overflow: {s}", .{@errorName(err)});
+    if (!@import("scroll_layout_geometry.zig").reorderMembers(strip, gpa, members.items)) return;
     manager.schedule(server);
 }
 
