@@ -154,24 +154,8 @@ pub fn dispatch(context: *anyopaque, caller: u64, allocator: std.mem.Allocator, 
         return .{ .ok = .handled };
     }
     switch (action) {
-        .close_window, .focus_window, .minimize_window, .restore_window, .maximize_window, .fullscreen_window, .switch_workspace, .move_to_workspace => return @import("native_window_ipc.zig").perform(scene, allocator, action),
+        .close_window, .focus_window, .minimize_window, .restore_window, .maximize_window, .fullscreen_window, .switch_workspace, .move_to_workspace, .move_window_to, .set_window_size, .set_workspace_layout, .tiling_action, .tab_group_join, .tab_group_leave => return @import("native_window_ipc.zig").perform(scene, allocator, action),
         else => {},
-    }
-    if (action == .move_window_to) {
-        try @import("native_seat_windows.zig").ipcMutationAllowed(scene);
-        const args = action.move_window_to;
-        @import("native_window.zig").ipcMove(scene, args.id, args.x, args.y, args.output) catch |err| return switch (err) {
-            error.UnknownWindow => .{ .err = try std.fmt.allocPrint(allocator, "UnknownWindow: {d}", .{args.id}) },
-            error.UnknownOutput => .{ .err = try std.fmt.allocPrint(allocator, "UnknownOutput: {s}", .{args.output.?}) },
-            else => err,
-        };
-        return .{ .ok = .handled };
-    }
-    if (action == .set_window_size) {
-        try @import("native_seat_windows.zig").ipcMutationAllowed(scene);
-        const args = action.set_window_size;
-        try @import("native_window.zig").ipcResize(scene, args.id, args.width, args.height);
-        return .{ .ok = .handled };
     }
     if (action == .scroll) {
         const args = action.scroll;
@@ -182,57 +166,6 @@ pub fn dispatch(context: *anyopaque, caller: u64, allocator: std.mem.Allocator, 
             -3 => error.Busy,
             else => error.Unavailable,
         };
-    }
-    const windows = @import("native_seat_windows.zig");
-    switch (action) {
-        .set_workspace_layout => |args| {
-            const split = if (args.layout) |layout| switch (layout) {
-                .split => true,
-                .floating => false,
-                .scrolling => return error.Unsupported,
-            } else true;
-            try windows.ipcSetWorkspaceLayout(scene, args.workspace, split);
-        },
-        .tiling_action => |args| {
-            const code: c_int = switch (args.action) {
-                .toggle_floating => c.SHORTCUT_LAYOUT_FLOAT,
-                .toggle_workspace_tiling => c.SHORTCUT_LAYOUT_WORKSPACE,
-                .toggle_split => c.SHORTCUT_LAYOUT_ROTATE,
-                .swap_left => c.SHORTCUT_LAYOUT_SWAP_LEFT,
-                .swap_right => c.SHORTCUT_LAYOUT_SWAP_RIGHT,
-                .swap_up => c.SHORTCUT_LAYOUT_SWAP_UP,
-                .swap_down => c.SHORTCUT_LAYOUT_SWAP_DOWN,
-                .resize_split_left => c.SHORTCUT_LAYOUT_RESIZE_LEFT,
-                .resize_split_right => c.SHORTCUT_LAYOUT_RESIZE_RIGHT,
-                .resize_split_up => c.SHORTCUT_LAYOUT_RESIZE_UP,
-                .resize_split_down => c.SHORTCUT_LAYOUT_RESIZE_DOWN,
-                .always_float_app => c.SHORTCUT_ALWAYS_FLOAT_APP,
-                .always_tile_app => c.SHORTCUT_ALWAYS_TILE_APP,
-                .forget_app_floating => c.SHORTCUT_FORGET_APP,
-                .consume_left, .consume_right, .cycle_column_width => return error.Unsupported,
-            };
-            try windows.ipcTiling(scene, args.id, code);
-        },
-        .tab_group_join => |args| {
-            const member = try windows.ipcWindow(scene, args.id);
-            const target = try windows.ipcWindow(scene, args.into);
-            const index: ?usize = if (args.index) |at| @intCast(@min(at, std.math.maxInt(u32))) else null;
-            @import("native_tab_group.zig").join(target, member, index) catch |err| return switch (err) {
-                error.NotJoinable => .{ .err = "NotJoinable" },
-                error.GroupFull => .{ .err = "TabGroupFull" },
-                error.OutOfMemory => err,
-            };
-        },
-        .tab_group_leave => |args| {
-            const member = try windows.ipcWindow(scene, args.id);
-            if (member.tab_group == null) return .{ .err = "NotInTabGroup" };
-            @import("native_tab_group.zig").detach(member);
-        },
-        else => {},
-    }
-    switch (action) {
-        .set_workspace_layout, .tiling_action, .tab_group_join, .tab_group_leave => return .{ .ok = .handled },
-        else => {},
     }
     const point: Point = switch (action) {
         .move_cursor => |args| absolute(scene, args) catch |err| return .{ .err = switch (err) {

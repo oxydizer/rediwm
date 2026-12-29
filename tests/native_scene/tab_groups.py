@@ -69,6 +69,17 @@ def lifecycle(ipc, window, start, chips, settled, tmp, process, clients):
     for wid in (two, three):
         ipc.action("tab_group_join", {"id": wid, "into": one})
     ipc.focus_window(one)
+    # A tab behind the front has no place of its own to change.
+    before = ipc.get_windows()
+    for name, params in (("move_window_to", {"x": 5, "y": 5}), ("set_window_size", {"width": 500, "height": 300}), ("minimize_window", {}),
+                         ("maximize_window", {}), ("fullscreen_window", {}), ("move_to_workspace", {"workspace": 2})):
+        try:
+            ipc.action(name, {"id": two, **params})
+        except IPCError as error:
+            assert str(error) == "WindowNotVisible", (name, error)
+        else:
+            raise AssertionError(f"{name} acted on a hidden tab")
+    assert ipc.get_windows() == before
     ipc.action("set_window_size", {"id": one, "width": 900, "height": 400})
     settled()
 

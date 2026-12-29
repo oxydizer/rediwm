@@ -78,6 +78,47 @@ def check_window_commands(ipc, windows):
     assert raw(ipc, "minimize_window", {"id": 99999})["Err"] == "UnknownWindow"
 
 
+def check_waits_and_geometry(ipc, tmp, env, windows, private):
+    a, b = windows["query-a"]["id"], windows["plain-b"]["id"]
+
+    def wait(condition, timeout=5000):
+        return raw(ipc, "wait_for", {"condition": condition, "timeout_ms": timeout})
+
+    if not private:
+        for condition in ("catalog_published", "menu_opened", {"output_frame": {}}):
+            assert wait(condition)["Err"] == "Unsupported", condition
+    assert wait({"window_mapped": {"app_id": "query-a"}})["Ok"]["WaitFor"]["elapsed_ms"] == 0
+    assert wait({"window_mapped": {"app_id": "absent"}}, 50)["Err"].startswith("Timeout")
+    # The answer comes with the change: this client maps while the wait is open.
+    late = subprocess.Popen(["sh", "-c", 'sleep .3; exec "$0" --app-id late --title late', str(tmp / "client")], env=env)
+    try:
+        assert wait({"window_mapped": {"app_id": "late"}})["Ok"]["WaitFor"]["elapsed_ms"] > 100
+        late_id = next(row["id"] for row in ipc.get_windows() if row["app_id"] == "late")
+    finally:
+        late.kill()
+        late.wait()
+    assert "Ok" in wait({"window_closed": {"id": late_id}})
+    assert "Ok" in raw(ipc, "focus_window", {"id": a})
+    assert "Ok" in wait({"window_focused": {"id": a}})
+
+    def row(wid):
+        return next(window for window in ipc.get_windows() if window["id"] == wid)
+
+    assert "Ok" in raw(ipc, "set_window_size", {"id": a, "width": 420, "height": 300})
+    assert "Ok" in wait({"window_geometry_settled": {"id": a}})
+    assert (row(a)["width"], row(a)["height"]) == (420, 300), row(a)
+    assert "Ok" in raw(ipc, "move_window_to", {"id": a, "x": 77, "y": 88})
+    assert (row(a)["x"], row(a)["y"]) == (77, 88), row(a)
+    other = row(b)
+    assert raw(ipc, "set_window_size", {"id": a, "width": 0, "height": 5})["Err"] == "InvalidCoordinates"
+    assert raw(ipc, "move_window_to", {"id": a, "output": "absent"})["Err"] == "UnknownOutput: absent"
+    assert raw(ipc, "move_window_to", {"id": 99999, "x": 1, "y": 1})["Err"] == "UnknownWindow: 99999"
+    # No workspaces in this desktop, so no layout to change.
+    assert raw(ipc, "tiling_action", {"id": a, "action": "toggle_floating"})["Err"] == "WorkspaceModeRequired"
+    assert raw(ipc, "tab_group_leave", {"id": a})["Err"] == "NotInTabGroup"
+    assert row(b) == other, "the other window stayed"
+
+
 def check_events(ipc, tmp, env, windows):
     """Window events match the window list, one per change, in sequence."""
     a, b = windows["query-a"]["id"], windows["plain-b"]["id"]
@@ -180,6 +221,7 @@ def run(private):
                 # Without a sound server the commands are neither listed nor taken.
                 assert raw(ipc, "toggle_mute")["Err"] == "Unsupported"
                 check_window_commands(ipc, windows)
+                check_waits_and_geometry(ipc, tmp, env, windows, private)
                 check_events(ipc, tmp, env, windows)
         except BaseException:
             log.flush()

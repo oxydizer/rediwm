@@ -4,6 +4,7 @@ const std = @import("std");
 const c = @import("native_scene");
 const p = @import("ipc/protocol.zig");
 const windows = @import("native_seat_windows.zig");
+const groups = @import("native_tab_group.zig");
 const Host = @import("native_desktop.zig").Host;
 const Server = c.struct_server;
 
@@ -18,20 +19,34 @@ pub fn dispatch(context: *anyopaque, allocator: std.mem.Allocator, action: p.Act
 }
 
 pub fn perform(scene: *Server, allocator: std.mem.Allocator, action: p.Action) !p.Response {
-    run(scene, action) catch |err| {
-        // Classic names the window for these two and not for the others.
-        const id = switch (action) {
-            .focus_window => |args| args.id,
-            .close_window => |args| args.id orelse return err,
-            else => return err,
-        };
-        if (err != error.UnknownWindow) return err;
-        return .{ .err = try std.fmt.allocPrint(allocator, "UnknownWindow: {d}", .{id}) };
+    run(scene, action) catch |err| switch (err) {
+        // Classic names the window for these and not for the others.
+        error.UnknownWindow => {
+            const id = switch (action) {
+                .close_window => |args| args.id orelse return err,
+                inline .focus_window, .move_window_to => |args| args.id,
+                else => return err,
+            };
+            return .{ .err = try std.fmt.allocPrint(allocator, "UnknownWindow: {d}", .{id}) };
+        },
+        error.UnknownOutput => return .{ .err = try std.fmt.allocPrint(allocator, "UnknownOutput: {s}", .{action.move_window_to.output.?}) },
+        else => return err,
     };
     return .{ .ok = .handled };
 }
 
+/// A tab behind the front of its group has no place, size or state of its own,
+/// so a command for one would act on nothing or pull it out of step.
+fn shown(scene: *Server, id: u64) !void {
+    const owner = @import("native_workspace.zig").owner(try windows.ipcWindow(scene, id));
+    if (owner.tab_hidden) return error.WindowNotVisible;
+}
+
 fn run(scene: *Server, action: p.Action) !void {
+    switch (action) {
+        inline .minimize_window, .maximize_window, .fullscreen_window, .move_to_workspace, .move_window_to, .set_window_size => |args| try shown(scene, args.id),
+        else => {},
+    }
     switch (action) {
         // A close request is not an unmap: the client may ask for
         // confirmation, ignore the request, or terminate later.
@@ -49,6 +64,50 @@ fn run(scene: *Server, action: p.Action) !void {
         .fullscreen_window => |args| try windows.ipcWindowAction(scene, args.id, .fullscreen),
         .switch_workspace => |args| try windows.ipcSwitchWorkspace(scene, args.workspace),
         .move_to_workspace => |args| try windows.ipcMoveWorkspace(scene, args.id, args.workspace),
+        .move_window_to => |args| {
+            try windows.ipcMutationAllowed(scene);
+            try @import("native_window.zig").ipcMove(scene, args.id, args.x, args.y, args.output);
+        },
+        .set_window_size => |args| {
+            try windows.ipcMutationAllowed(scene);
+            try @import("native_window.zig").ipcResize(scene, args.id, args.width, args.height);
+        },
+        .set_workspace_layout => |args| try windows.ipcSetWorkspaceLayout(scene, args.workspace, if (args.layout) |layout| switch (layout) {
+            .split => true,
+            .floating => false,
+            .scrolling => return error.Unsupported,
+        } else true),
+        .tiling_action => |args| try windows.ipcTiling(scene, args.id, switch (args.action) {
+            .toggle_floating => c.SHORTCUT_LAYOUT_FLOAT,
+            .toggle_workspace_tiling => c.SHORTCUT_LAYOUT_WORKSPACE,
+            .toggle_split => c.SHORTCUT_LAYOUT_ROTATE,
+            .swap_left => c.SHORTCUT_LAYOUT_SWAP_LEFT,
+            .swap_right => c.SHORTCUT_LAYOUT_SWAP_RIGHT,
+            .swap_up => c.SHORTCUT_LAYOUT_SWAP_UP,
+            .swap_down => c.SHORTCUT_LAYOUT_SWAP_DOWN,
+            .resize_split_left => c.SHORTCUT_LAYOUT_RESIZE_LEFT,
+            .resize_split_right => c.SHORTCUT_LAYOUT_RESIZE_RIGHT,
+            .resize_split_up => c.SHORTCUT_LAYOUT_RESIZE_UP,
+            .resize_split_down => c.SHORTCUT_LAYOUT_RESIZE_DOWN,
+            .always_float_app => c.SHORTCUT_ALWAYS_FLOAT_APP,
+            .always_tile_app => c.SHORTCUT_ALWAYS_TILE_APP,
+            .forget_app_floating => c.SHORTCUT_FORGET_APP,
+            .consume_left, .consume_right, .cycle_column_width => return error.Unsupported,
+        }),
+        .tab_group_join => |args| {
+            const member = try windows.ipcWindow(scene, args.id);
+            const target = try windows.ipcWindow(scene, args.into);
+            const index: ?usize = if (args.index) |at| @intCast(@min(at, std.math.maxInt(u32))) else null;
+            groups.join(target, member, index) catch |err| return switch (err) {
+                error.GroupFull => error.TabGroupFull,
+                else => err,
+            };
+        },
+        .tab_group_leave => |args| {
+            const member = try windows.ipcWindow(scene, args.id);
+            if (member.tab_group == null) return error.NotInTabGroup;
+            groups.detach(member);
+        },
         else => return error.Unsupported,
     }
 }

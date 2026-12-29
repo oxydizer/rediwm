@@ -68,6 +68,7 @@ pub fn start(self: *Host) !void {
         .state = state,
         .sound = @import("native_sounds.zig").request,
         .window = @import("native_window_ipc.zig").dispatch,
+        .window_wait = @import("native_ipc.zig").matches,
         .audio = if (self.audio.manager != null) @import("native_ipc.zig").audio else null,
         .action = action,
         .spawn = spawn,
