@@ -1286,3 +1286,38 @@ test "field dot fade invalidates its paint without restarting the insertion care
     try std.testing.expect(!disabled.active and !disabled.changed);
     try std.testing.expectEqual(edit, dispatcher.caret.last_edit_ms);
 }
+
+test "forced segmented value has no pointer or keyboard focus and no option callbacks" {
+    const Changes = struct {
+        var count: usize = 0;
+        fn call(_: ?*anyopaque, _: usize, _: usize) void {
+            count += 1;
+        }
+    };
+    Changes.count = 0;
+    var kids = [_]Widget{placed(.{ .kind = .{ .segmented = .{
+        .labels = &.{ "Automatic", "Always", "Never" },
+        .selected = 1,
+        .disabled_options = &.{ 0, 2 },
+        .on_change = &Changes.call,
+    } } }, 0, 0, 90, 24)};
+    var root = Widget{ .kind = .container, .children = &kids, .computed_width = 90, .computed_height = 24 };
+    root.linkParents();
+    var d = Dispatcher{};
+    try std.testing.expect(!input_src.isTabFocusable(&kids[0]));
+    for ([_]f32{ 15, 45, 75 }) |x| {
+        const hit = input_src.interactionHit(&root, &kids[0], x, 12).?;
+        try std.testing.expect(!hit.enabled);
+        d.pointerButtonDown(&root, x, 12);
+        d.pointerButtonUp(&root, x, 12);
+    }
+    try std.testing.expect(d.focused == null and d.pressed == null);
+    try std.testing.expectEqual(@as(usize, 1), kids[0].kind.segmented.selected);
+    try std.testing.expectEqual(@as(usize, 0), Changes.count);
+    kids[0].kind.segmented.disabled_options = &.{};
+    try std.testing.expect(input_src.isTabFocusable(&kids[0]));
+    d.pointerButtonDown(&root, 75, 12);
+    d.pointerButtonUp(&root, 75, 12);
+    try std.testing.expectEqual(@as(usize, 2), kids[0].kind.segmented.selected);
+    try std.testing.expectEqual(@as(usize, 1), Changes.count);
+}
