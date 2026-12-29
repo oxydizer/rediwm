@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Saved layouts hold no window titles. Older files that do still load, and
-their titles neither match windows nor reach a new file."""
+"""Saved layouts hold no window titles. Older files that do still load, their
+titles match no window and reach no new file, and one migration removes them."""
 import json
 import os
 from pathlib import Path
@@ -40,6 +40,8 @@ def main():
         # Its titles name the windows the other way round from their order.
         automatic.write_text(older("Two", "One"))
         old.write_text(older("Two", "One"))
+        # Already migrated: loading alone must not rewrite the named one.
+        automatic.with_name("layout_titles_removed").touch()
         before = old.read_bytes(), old.stat().st_mtime_ns
         process, log = spawn_compositor(tmp, config_content=CONFIG)
         clients = []
@@ -85,5 +87,57 @@ def main():
     print("PASS: no titles in new layouts, older ones load by app and order and stay as they are")
 
 
+def migration(mode):
+    with tempfile.TemporaryDirectory(prefix="layout-titles-") as directory:
+        tmp = Path(directory)
+        automatic, layouts = tmp / "state/rediwm/workspace-layout.json", tmp / "layouts"
+        marker = automatic.with_name("layout_titles_removed")
+        named, linked, elsewhere = layouts / "home.toml", layouts / "linked.toml", tmp / "dotfiles.toml"
+        clean, flat, damaged = layouts / "clean.toml", layouts / "flat.toml", layouts / "damaged.toml"
+        for path in (automatic, named):
+            path.parent.mkdir(parents=True)
+        # A field from some other version stays too.
+        titled = json.dumps(json.loads(older("One", "Two")) | {"unknown": [1, 2.5]})
+        wanted = json.loads(titled)
+        for row in wanted["windows"]:
+            row["title"] = ""
+        for path in (automatic, named, elsewhere):
+            path.write_text(titled)
+        linked.symlink_to(elsewhere)
+        clean.write_text(json.dumps(wanted))
+        flat.write_text('[[window]]\napp_id = "web"\nx = 1\ny = 2\n')
+        damaged.write_text(titled[:-20])
+        os.mkfifo(layouts / "pipe.toml")
+
+        def look(paths):
+            return {path: (path.read_bytes(), path.stat().st_mtime_ns) for path in paths}
+
+        def session(ready):
+            process, log = spawn_compositor(tmp, config_content=f'[compositor]\ndesktop_mode = "{mode}"\n')
+            try:
+                with IPCClient(tmp, timeout=15) as ipc:
+                    wait_for(ready, "the migration did not finish")
+                    assert ipc.get_windows() == []
+                    time.sleep(0.3)
+            finally:
+                stop_process(process)
+                log.close()
+
+        others = look((clean, flat, damaged))
+        session(lambda: marker.exists() and SENTINEL not in automatic.read_text())
+        # Leaving a tiled session saves the automatic layout once more.
+        for path in (named, elsewhere) + ((automatic,) if mode == "canvas" else ()):
+            assert json.loads(path.read_text()) == wanted, path
+        assert linked.is_symlink() and look(others) == others
+        # Once only: a titled layout put there later is the user's own doing.
+        named.write_text(titled)
+        after = look((named, elsewhere, marker))
+        session(lambda: True)
+        assert look(after) == after, "it ran again"
+    print(f"PASS: one migration removes older titles, {mode} desktop")
+
+
 if __name__ == "__main__":
     main()
+    migration("canvas")
+    migration("tiling")

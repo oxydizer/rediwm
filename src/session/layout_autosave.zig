@@ -40,9 +40,25 @@ pub const Autosave = struct {
             if (self.workspace_restore) |*restore| if (restore.parsed.value.mode) |mode| if (!manager.active) {
                 manager.last_tiled = if (mode == .scrolling) .scrolling else .tiling;
             };
+            self.removeTitles(path) catch |err| log.warn("saved window titles: {s}", .{@errorName(err)});
         }
         if (server.world.workspaces.active) self.entered();
         return self;
+    }
+
+    /// Takes window titles out of the file an older version left. In a stacking
+    /// mode nothing else would ever rewrite it.
+    fn removeTitles(self: *Autosave, path: []const u8) !void {
+        const restore = if (self.workspace_restore) |*found| found else return;
+        for (restore.parsed.value.windows) |window| {
+            if (window.title.len != 0) break;
+        } else return;
+        var arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
+        errdefer arena.deinit();
+        const a = arena.allocator();
+        const bytes = try std.Io.Dir.cwd().readFileAlloc(self.server.io, path, a, .limited(1 << 20));
+        const clean = try @import("config").workspace_layout.withoutTitles(a, bytes) orelse return arena.deinit();
+        try self.writer.submit(.{ .arena = arena, .path = try a.dupe(u8, path), .bytes = clean });
     }
 
     pub fn deinit(self: *Autosave) void {

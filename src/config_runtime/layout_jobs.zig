@@ -5,6 +5,7 @@ const wl = @import("wayland").server.wl;
 const Server = @import("../Server.zig");
 const actions = @import("../config_runtime/actions.zig");
 const persistence = @import("../workspace_persistence.zig");
+const titles = @import("layout_title_migration.zig");
 const wake = @import("platform").wake;
 const c = std.posix.system;
 const alloc = std.heap.c_allocator;
@@ -15,7 +16,9 @@ const Job = struct {
     arena: std.heap.ArenaAllocator,
     name: []const u8,
     path: []const u8,
-    op: enum { save, restore },
+    /// `remove_titles` only.
+    marker: ?[]const u8 = null,
+    op: enum { save, restore, remove_titles },
     // Null for a save whose capture must wait behind an earlier restore.
     bytes: ?[]const u8 = null,
     result: anyerror!void = error.NotFinished,
@@ -50,6 +53,7 @@ pub const Worker = struct {
         self.source = try server.wl_server.getEventLoop().addFd(*Worker, fd, .{ .readable = true }, onReady, self);
         errdefer self.source.remove();
         self.thread = try std.Thread.spawn(.{}, run, .{self});
+        self.submit(.remove_titles, "") catch |err| log.warn("saved layouts: {}", .{err});
         return self;
     }
 
@@ -61,12 +65,16 @@ pub const Worker = struct {
         errdefer arena.deinit();
         const a = arena.allocator();
         const dir = std.fs.path.dirname(self.server.config.path) orelse ".";
-        const path = try std.fmt.allocPrint(a, "{s}/layouts/{s}.toml", .{ dir, name });
+        const path = if (op == .remove_titles)
+            try std.fmt.allocPrint(a, "{s}/layouts", .{dir})
+        else
+            try std.fmt.allocPrint(a, "{s}/layouts/{s}.toml", .{ dir, name });
         job.* = .{
             .arena = arena,
             .name = try a.dupe(u8, name),
             .path = path,
             .op = op,
+            .marker = if (op == .remove_titles) try @import("config").path.statePath(a, self.server.environ, titles.marker_name) else null,
             .bytes = if (op == .save and !self.hasPendingRestore()) try actions.captureSavedLayout(self.server, a) else null,
         };
         try self.pending.append(alloc, job);
@@ -115,7 +123,7 @@ pub const Worker = struct {
         defer job.destroy();
 
         job.result catch |err| {
-            if (job.op == .save or err != error.FileNotFound)
+            if (job.op != .restore or err != error.FileNotFound)
                 log.warn("{s}_layout '{s}': {}", .{ @tagName(job.op), job.name, err });
             return;
         };
@@ -143,6 +151,7 @@ pub const Worker = struct {
                     job.bytes = std.Io.Dir.cwd().readFileAlloc(self.io, job.path, job.arena.allocator(), .limited(1 << 20)) catch |err| break :blk err;
                     break :blk {};
                 },
+                .remove_titles => titles.run(self.io, job.arena.allocator(), job.path, job.marker),
             };
 
             self.mutex.lockUncancelable(self.io);

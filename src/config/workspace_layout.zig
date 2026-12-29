@@ -267,6 +267,35 @@ pub fn stringify(a: std.mem.Allocator, saved: Saved) ![]u8 {
     return std.json.Stringify.valueAlloc(a, saved, .{ .emit_null_optional_fields = false });
 }
 
+/// A layout saved before titles were left out, without them; null if it has
+/// none or is no such layout. Everything else keeps its value, known or not.
+pub fn withoutTitles(a: std.mem.Allocator, bytes: []const u8) !?[]u8 {
+    var parsed = std.json.parseFromSlice(std.json.Value, a, bytes, .{}) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else null;
+    defer parsed.deinit();
+    if (parsed.value != .object) return null;
+    const windows = parsed.value.object.get("windows") orelse return null;
+    if (windows != .array) return null;
+    var found = false;
+    for (windows.array.items) |*window| {
+        if (window.* != .object) continue;
+        const title = window.object.getPtr("title") orelse continue;
+        if (title.* == .string and title.string.len == 0) continue;
+        title.* = .{ .string = "" };
+        found = true;
+    }
+    return if (found) try std.json.Stringify.valueAlloc(a, parsed.value, .{}) else null;
+}
+
+test "titles leave an older layout, and nothing else does" {
+    const a = std.testing.allocator;
+    const old = "{\"version\":3,\"later\":[1,2.5],\"windows\":[{\"app_id\":\"web\",\"title\":\"Private page\",\"order\":9007199254740993},{\"app_id\":\"b\"}]}";
+    const new = (try withoutTitles(a, old)).?;
+    defer a.free(new);
+    try std.testing.expectEqualStrings("{\"version\":3,\"later\":[1,2.5],\"windows\":[{\"app_id\":\"web\",\"title\":\"\",\"order\":9007199254740993},{\"app_id\":\"b\"}]}", new);
+    for ([_][]const u8{ new, "[[window]]\napp_id = \"a\"\n", "{\"windows\":", "{}", "[]", "" }) |bytes|
+        try std.testing.expectEqual(@as(?[]u8, null), try withoutTitles(a, bytes));
+}
+
 test "hybrid workspace snapshots require a bounded view and a companion slot" {
     const a = std.testing.allocator;
     const start = "{\"version\":4,\"windows\":[],\"workspaces\":[";
