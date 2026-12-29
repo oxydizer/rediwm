@@ -31,6 +31,7 @@ fn configure(s: *Surface, box: Box, edges: u32, state: u32, tiled_edges: u32, re
         s.popup.configured = box;
         c.xdg_popup_send_configure(s.popup.resource, box.x, box.y, box.width, box.height);
     } else {
+        entry.decoration = @import("native_decoration.zig").announce(s);
         var flags: [6]u32 = undefined;
         var count: usize = 0;
         if (state != 0) {
@@ -62,6 +63,12 @@ fn activationConfigure(s: *Surface) void {
     if (req.serial != 0) return configure(s, req.box, req.edges, req.state, req.tiled_edges, req.restore_drag, req.rim);
     if (s.maximized or s.fullscreen or s.tile != 0 or s.automatic_box.width != 0) return window_configure(s);
     configure(s, .{}, 0, 0, 0, 0, .{});
+}
+/// The frame or its negotiated mode changed, not the placement: a fixed
+/// window is fitted to its area again, a floating one keeps its size.
+pub export fn window_reconfigure(s: *Surface) void {
+    if (s.maximized or s.fullscreen or s.tile != 0 or s.automatic_box.width != 0) return window_configure(s);
+    activationConfigure(s);
 }
 export fn window_focus(server: *Server, target: ?*Surface) void {
     const previous = server.focused_window;
@@ -124,6 +131,7 @@ export fn window_apply(s: *Surface, update: *c.struct_update) void {
     const previous = s.window.geometry;
     if (update.window.ack.serial == 0) {
         update.window.ack.rim = s.window.ack.rim;
+        update.window.ack.decoration = s.window.ack.decoration;
         update.window.ack.state = s.window.ack.state;
         update.window.ack.tiled_edges = s.window.ack.tiled_edges;
     }
@@ -184,6 +192,11 @@ export fn window_apply(s: *Surface, update: *c.struct_update) void {
 }
 export fn window_resize(s: *Surface, box: Box, edges: u32, active: bool) void {
     configure(s, box, edges, if (active) c.XDG_TOPLEVEL_STATE_RESIZING else 0, 0, 0, .{});
+}
+fn destroy(_: Client, r: R) callconv(.c) void {
+    if (surface(r).decoration) |decoration|
+        return c.wl_resource_post_error(decoration, c.ZXDG_TOPLEVEL_DECORATION_V1_ERROR_ORPHANED, "destroy the decoration first");
+    c.wl_resource_destroy(r);
 }
 fn minimum(_: Client, r: R, w: i32, h: i32) callconv(.c) void {
     if (w < 0 or h < 0) return c.wl_resource_post_error(r, c.XDG_TOPLEVEL_ERROR_INVALID_SIZE, "negative minimum size");
@@ -1154,4 +1167,4 @@ fn menu(client: Client, r: R, seat: R, serial: u32, x: i32, y: i32) callconv(.c)
     const s = surface(r);
     if (s.server.*.show_window_menu) |show| show(s, client, seat, serial, x, y);
 }
-export const window_requests = c.struct_xdg_toplevel_interface{ .destroy = wl.destroy_request, .set_parent = c.window_parent, .set_title = title, .set_app_id = appId, .show_window_menu = menu, .move = move, .resize = resize, .set_max_size = maximum, .set_min_size = minimum, .set_maximized = maximize, .unset_maximized = unmaximize, .set_fullscreen = fullscreen, .unset_fullscreen = unfullscreen, .set_minimized = minimize };
+export const window_requests = c.struct_xdg_toplevel_interface{ .destroy = destroy, .set_parent = c.window_parent, .set_title = title, .set_app_id = appId, .show_window_menu = menu, .move = move, .resize = resize, .set_max_size = maximum, .set_min_size = minimum, .set_maximized = maximize, .unset_maximized = unmaximize, .set_fullscreen = fullscreen, .unset_fullscreen = unfullscreen, .set_minimized = minimize };

@@ -636,6 +636,38 @@ test "modal ownership rejects cycles, orders transients and restores focus" {
     try expect(child.tree.*.node.enabled);
 }
 
+test "decoration objects are unique, validated and never outlive their toplevel" {
+    globals = 0;
+    errors = 0;
+    var server: c.struct_server = .{};
+    try expect(c.init_decorations(&server));
+    var surface: c.struct_surface = .{ .server = &server, .top = entries[2].handle() };
+    entries[2].data = &surface;
+    bindings[0].?(null, &server, 1, 0);
+    const get = entries[0].requests(c.struct_zxdg_decoration_manager_v1_interface).get_toplevel_decoration.?;
+    var image: u32 = 0;
+    surface.latest = @ptrCast(&image);
+    get(null, entries[0].handle(), 1, surface.top);
+    try expect(errors == 1 and last_error == c.ZXDG_TOPLEVEL_DECORATION_V1_ERROR_UNCONFIGURED_BUFFER and surface.decoration == null);
+    surface.latest = null;
+    get(null, entries[0].handle(), 1, surface.top);
+    try expect(errors == 1 and surface.decoration == entries[1].handle());
+    get(null, entries[0].handle(), 3, surface.top);
+    try expect(errors == 2 and last_error == c.ZXDG_TOPLEVEL_DECORATION_V1_ERROR_ALREADY_CONSTRUCTED);
+    const requests = entries[1].requests(c.struct_zxdg_toplevel_decoration_v1_interface);
+    requests.set_mode.?(null, surface.decoration, 7);
+    try expect(errors == 3 and last_error == c.ZXDG_TOPLEVEL_DECORATION_V1_ERROR_INVALID_MODE and surface.decoration_request == 0);
+    requests.set_mode.?(null, surface.decoration, c.ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+    try expect(surface.decoration_request == c.ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+    requests.unset_mode.?(null, surface.decoration);
+    try expect(surface.decoration_request == 0);
+    c.window_requests.destroy.?(null, surface.top);
+    try expect(errors == 4 and last_error == c.ZXDG_TOPLEVEL_DECORATION_V1_ERROR_ORPHANED and surface.top != null);
+    requests.destroy.?(null, surface.decoration);
+    try expect(errors == 4 and surface.decoration == null);
+    entries[2] = .{};
+}
+
 // The actual xdg-dialog requests and window_focus configure path supply
 // modal status and MRU rank, not a standalone imitation of that policy.
 test "modal sibling resolution follows actual focus history before map order" {

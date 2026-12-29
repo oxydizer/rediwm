@@ -482,12 +482,12 @@ fn settingsWindow(scene: *c.struct_server) ?*c.struct_surface {
 
 fn settingsState(scene: *c.struct_server) ?p.PanelStateData {
     const top = settingsWindow(scene) orelse return null;
-    // This base does not advertise xdg-decoration: its installed AppKit
-    // Settings always draws the CSD titlebar. The inspection socket describes
-    // the body beneath it. Use the same configured AppKit metric, not a scaled guess.
-    // Once server-side decorations are negotiated, use the actual mode here.
+    // Unless a window rule says otherwise, Settings is told to draw its own
+    // titlebar. The inspection socket describes the body beneath it. Use the
+    // same configured AppKit metric, not a scaled guess.
     const geometry = @import("native_settings_panel_geometry.zig");
-    const body = geometry.bodyBox(rect(c.window_bounds(top)), @import("app_kit").window.csdTitlebarHeight()) orelse return null;
+    const titlebar = if (top.decoration_mode == c.ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE) 0 else @import("app_kit").window.csdTitlebarHeight();
+    const body = geometry.bodyBox(rect(c.window_bounds(top)), titlebar) orelse return null;
     return .{
         .state = if (top.minimized) "minimized" else "open",
         .is_settled = geometrySettled(scene, top),

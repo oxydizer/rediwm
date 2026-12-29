@@ -27,6 +27,7 @@ fn resetRole(surface: *Surface) void {
     c.wl_array_release(&surface.serials);
     c.wl_array_init(&surface.serials);
     surface.phase = c.INITIAL;
+    surface.decoration_mode = 0;
     surface.pending_window = .{};
     surface.window = .{};
     surface.debug_configure_serial = 0;
@@ -210,6 +211,8 @@ export fn resource_gone(resource: Resource) void {
         surface.popup = .{};
     }
     if (resource == surface.top) {
+        orphan(surface.decoration);
+        @import("native_decoration.zig").forget(surface);
         orphan(surface.dialog);
         surface.dialog = null;
         surface.modal = false;

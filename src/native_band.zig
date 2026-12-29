@@ -42,16 +42,56 @@ const Style = struct {
     }
 };
 
-fn style(s: *Surface) ?Style {
-    return if (s.fullscreen) null else nonFullscreenStyle(s);
+/// A configure plans with the mode it offers. What is on screen follows the
+/// mode of the client's last commit.
+const Stage = enum { offered, committed };
+
+fn style(s: *Surface, stage: Stage) ?Style {
+    return if (s.fullscreen) null else nonFullscreenStyle(s, stage);
 }
 
 /// Query future floating geometry without changing the live fullscreen rim.
 pub fn restoreDepth(s: *Surface) i32 {
-    return (nonFullscreenStyle(s) orelse return 0).depth();
+    return (nonFullscreenStyle(s, .offered) orelse return 0).depth();
 }
 
-fn nonFullscreenStyle(s: *Surface) ?Style {
+fn preferences(s: *Surface) ?*@import("config").loader.Config {
+    const host = s.server.*.desktop_input orelse return null;
+    return if (root.Host.from(host.*.context orelse return null).preferences) |*prefs| prefs else null;
+}
+
+const window_rules = @import("config").window_rules;
+const Policy = struct { rule: ?window_rules.DecorationMode, mode: window_rules.DecorationMode };
+
+fn decorationPolicy(s: *Surface, prefs: *const @import("config").loader.Config) Policy {
+    const id: []const u8 = if (s.app_id == null) "" else std.mem.span(s.app_id);
+    const rule = window_rules.resolve(prefs.window_rules, .{
+        .app_id = id,
+        .title = if (s.title == null) "" else std.mem.span(s.title),
+        .dialog = s.owner != null,
+    }).decorations;
+    return .{ .rule = rule, .mode = window_rules.decorationPolicy(rule, prefs.compositor.otherAppChrome(), std.mem.startsWith(u8, id, "rediwm-")) };
+}
+
+/// `frame`: the window gets our rim. `server`: the client is told to leave
+/// out its own decorations.
+pub const Offer = struct { frame: bool = false, server: bool = false };
+
+/// The shared policy decides on the frame. There is no titlebar here yet, so
+/// where Classic would paint one, the client keeps its own inside the rim.
+/// An explicit server rule is passed on as it is.
+pub fn decorationOffer(s: *Surface) Offer {
+    if (comptime !installed) return .{};
+    const prefs = preferences(s) orelse return .{};
+    const policy = decorationPolicy(s, prefs);
+    const wants_server = s.decoration_request == c.ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE;
+    const frame = window_rules.offeredDecoration(policy.mode, wants_server) == .server;
+    const band = chrome.controlBandWidth(prefs.compositor.window_controls == .border);
+    return .{ .frame = frame, .server = frame and (policy.rule == .server or
+        window_rules.borderOnlyChrome(band, policy.rule, policy.mode, wants_server, false)) };
+}
+
+fn nonFullscreenStyle(s: *Surface, stage: Stage) ?Style {
     if (s.top == null or s.xwayland) return null;
     if (fixture and root.fixture_band) return .{
         .outer = 1,
@@ -68,17 +108,14 @@ fn nonFullscreenStyle(s: *Surface) ?Style {
         .glow = root.fixture_glow,
     };
     if (!installed) return null;
-    const host = s.server.*.desktop_input orelse return null;
-    const prefs = if (root.Host.from(host.*.context orelse return null).preferences) |*prefs| prefs else return null;
+    const prefs = preferences(s) orelse return null;
     const cfg = &prefs.compositor;
-    if (!cfg.workspace_window_chrome and s.server.*.automatic_layout) return null;
-    const id: []const u8 = if (s.app_id == null) "" else std.mem.span(s.app_id);
-    const rules = @import("config").window_rules.resolve(prefs.window_rules, .{
-        .app_id = id,
-        .title = if (s.title == null) "" else std.mem.span(s.title),
-        .dialog = s.owner != null,
-    });
-    if (@import("config").window_rules.decorationPolicy(rules.decorations, cfg.otherAppChrome(), std.mem.startsWith(u8, id, "rediwm-")) == .client) return null;
+    if (!window_rules.workspaceChromeEnabled(cfg.workspace_window_chrome, s.server.*.automatic_layout)) return null;
+    const negotiated: ?bool = if (s.decoration == null) null else switch (stage) {
+        .offered => decorationOffer(s).frame,
+        .committed => s.window.ack.decoration == c.DECORATION_FRAME,
+    };
+    if (!window_rules.xdgServerDecorations(decorationPolicy(s, prefs).mode, negotiated)) return null;
     const theme = &@import("ui").theme.global;
     // Classic paints the three translucent rings over its window chrome
     // fill, not directly over the wallpaper. Keep the configured alpha:
@@ -115,7 +152,7 @@ fn nonFullscreenStyle(s: *Surface) ?Style {
 
 pub const Rim = c.struct_window_rim;
 pub fn snapshot(s: *Surface) Rim {
-    const st = style(s) orelse return .{ .fixed = true };
+    const st = style(s, .offered) orelse return .{ .fixed = true };
     return .{
         .fixed = true,
         .outer = st.outer,
@@ -148,13 +185,16 @@ pub fn depth(r: Rim) i32 {
 // A newer request can already be in the transaction queue when an older
 // buffer lands. Never infer the latest request from the applied serial.
 fn committed(s: *Surface) ?Style {
-    const live = style(s);
+    const live = style(s, .offered);
     const d = if (live) |st| st.depth() else 0;
-    if (s.top != null and !s.fullscreen and !s.xwayland and s.server.*.head_count != 0 and
-        (s.maximized or s.tile != 0 or s.automatic_box.width != 0) and d != s.pending_window.requested_depth)
-        c.window_configure(s);
+    if (s.top != null and !s.fullscreen and !s.xwayland and s.server.*.head_count != 0) {
+        const fixed = s.maximized or s.tile != 0 or s.automatic_box.width != 0;
+        if ((fixed and d != s.pending_window.requested_depth) or @import("native_decoration.zig").outdated(s))
+            c.window_reconfigure(s);
+    }
     const r = s.window.ack.rim;
-    if (!r.fixed or depth(r) == d) return live;
+    if (!r.fixed) return style(s, .committed);
+    if (depth(r) == d) return live;
     if (depth(r) == 0) return null;
     return .{
         .outer = r.outer,
@@ -175,7 +215,7 @@ fn committed(s: *Surface) ?Style {
 // Only fixed placements reserve the rim. Floating restores already describe
 // client geometry, and a fullscreen request always consumes the full head.
 pub fn inset(s: *Surface, b: Box) Box {
-    const d = (style(s) orelse return b).depth();
+    const d = (style(s, .offered) orelse return b).depth();
     if (b.width <= 2 * d or b.height <= 2 * d) return b;
     return .{ .x = b.x + d, .y = b.y + d, .width = b.width - 2 * d, .height = b.height - 2 * d };
 }
@@ -632,7 +672,7 @@ pub fn hit(server: *c.struct_server, x: f64, y: f64) ?Hit {
             if (painted) return null;
             continue;
         }
-        if (s.root != s or s.minimized or s.map_id != f.map_id or f.cached == null or !std.meta.eql(f.cached, style(s)) or !@import("native_workspace.zig").visible(s)) {
+        if (s.root != s or s.minimized or s.map_id != f.map_id or f.cached == null or !std.meta.eql(f.cached, style(s, .committed)) or !@import("native_workspace.zig").visible(s)) {
             if (painted) return null;
             continue;
         }
@@ -816,7 +856,7 @@ fn runControl(s: *Surface, slot: chrome.Slot) void {
 /// via the established launcher activation (including another workspace).
 pub fn previewMask(s: *Surface) u32 {
     if (comptime !installed) return 0;
-    if (style(s) == null or s.owner != null or s.server.*.head_count == 0) return 0;
+    if (style(s, .committed) == null or s.owner != null or s.server.*.head_count == 0) return 0;
     var mask: u32 = @as(u32, 1) << 31;
     if (s.minimized) return mask | slotBit(.bottom);
     if (s.root != s or !@import("native_workspace.zig").visible(s) or c.window_modal(s) != s) return mask;

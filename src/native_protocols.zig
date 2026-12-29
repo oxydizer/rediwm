@@ -1,6 +1,7 @@
 // Common to the standalone servers, desktop and socket-free request tests.
 comptime {
     _ = @import("native_color.zig");
+    _ = @import("native_decoration.zig");
     _ = @import("native_dialog.zig");
     _ = @import("native_xdg_foreign.zig");
     _ = @import("native_lock.zig");

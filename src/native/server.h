@@ -283,6 +283,10 @@ struct surface {
   void *foreign_parent; /* the xdg-foreign import that gave the owner */
   struct wl_resource *dialog;
   bool modal;
+  struct wl_resource *decoration;
+  /* xdg modes: what the client asked for and was last told, or zero. */
+  uint32_t decoration_request, decoration_mode;
+  uint32_t decoration_offered; /* enum decoration, of the last configure */
   struct popup popup;
   struct wl_resource *subsurface;
   struct sync_surface *sync;

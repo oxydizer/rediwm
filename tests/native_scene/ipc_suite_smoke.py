@@ -256,6 +256,62 @@ def check_border_policy(tmp, ipc):
         ipc.reload_config()
 
 
+def check_decorations(tmp, ipc):
+    """The xdg-decoration answer and the frame follow the shared policy, live."""
+    from desktop_zoom import build_client, wait_for
+    build_client(tmp)
+    path = tmp / "rediwm-config.toml"
+    original = path.read_text()
+    env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=wayland_display_name(tmp))
+    client_side, server_side = 1, 2
+    # What each client asks for, then its last answer and whether it has a rim.
+    asks = {"absent": "absent", "none": "default", "client": "client", "server": "server",
+            "rediwm-server": "server", "rediwm-client": "client", "ruled": "client"}
+    clients, logs, ids = {}, {}, {}
+
+    def configure(controls, saved):
+        path.write_text(original.replace('window_controls = "border"', f'window_controls = "{controls}"')
+                        .replace('other_app_chrome = "always"', f'other_app_chrome = "{saved}"')
+                        + '\n[[window_rules]]\napp_id = "ruled"\ndecorations = "server"\n')
+        ipc.reload_config()
+
+    def state(name):
+        modes = [int(line.split()[1]) for line in logs[name].read_text().splitlines() if line.startswith("decoration ")]
+        return modes[-1] if modes else None, ipc.get_window_debug(ids[name])["frame_border"] > 0
+
+    try:
+        configure("buttons", "automatic")
+        for name, mode in asks.items():
+            logs[name] = tmp / f"decoration-{name}.log"
+            with logs[name].open("w") as output:
+                clients[name] = subprocess.Popen([str(tmp / "client"), "--app-id", name, "--title", name],
+                                                 env=dict(env, REDIWM_TEST_DECORATION=mode), stdout=output)
+            assert ipc.wait_for("window_mapped", app_id=name)["condition"] == "window_mapped"
+            ids[name] = next(window["id"] for window in ipc.get_windows() if window["app_id"] == name)
+        # Clint paints no titlebar: a client that asks for one keeps its own.
+        fixed = {"rediwm-server": (client_side, True), "rediwm-client": (client_side, False), "ruled": (server_side, True)}
+        automatic = {"absent": (None, False), "none": (client_side, False), "client": (client_side, False),
+                     "server": (client_side, True), **fixed}
+        never = {**automatic, "server": (client_side, False)}
+        border = {"absent": (None, True), "none": (server_side, True), "client": (server_side, True),
+                  "server": (client_side, True), **fixed}
+        for controls, saved, expected in (("buttons", "automatic", automatic), ("border", "automatic", border),
+                                          ("buttons", "never", never), ("border", "never", border),
+                                          ("buttons", "automatic", automatic)):
+            configure(controls, saved)
+            for name, want in expected.items():
+                try:
+                    wait_for(lambda: state(name) == want, "decoration")
+                except AssertionError:
+                    raise AssertionError(f"{name} with {controls}/{saved}: {state(name)}, expected {want}") from None
+        print("PASS: xdg-decoration answers and frames, live, for foreign, RediWM and ruled clients")
+    finally:
+        for client in clients.values():
+            stop_process(client)
+        path.write_text(original)
+        ipc.reload_config()
+
+
 def run(outputs):
     with tempfile.TemporaryDirectory(prefix="clint-ipc-") as directory:
         tmp = Path(directory)
@@ -318,6 +374,7 @@ def run(outputs):
                     check_focus(tmp, ipc)
                     check_close(tmp, ipc)
                     check_border_policy(tmp, ipc)
+                    check_decorations(tmp, ipc)
         except BaseException:
             print((tmp / "compositor.log").read_text(errors="replace"))
             raise

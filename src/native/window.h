@@ -45,8 +45,12 @@ struct move_seam_state {
   bool has_previous;
 };
 
+/* Whether a window with a decoration object gets our frame. */
+enum decoration { DECORATION_NONE, DECORATION_CLIENT, DECORATION_FRAME };
+
 struct window_configure {
   struct window_rim rim;
+  uint32_t decoration;
   uint32_t serial, edges, state, tiled_edges, restore_drag;
   struct rediwm_snap box;
 };
@@ -87,6 +91,7 @@ struct window_state {
 };
 
 bool init_dialogs(struct server *);
+bool init_decorations(struct server *);
 bool init_xdg_foreign(struct server *);
 struct surface *window_owner(struct surface *);
 struct surface *window_modal(struct surface *);
@@ -101,6 +106,7 @@ void window_focus(struct server *, struct surface *);
 void window_close(struct surface *);
 bool window_fullscreen(const struct surface *surface);
 void window_configure(struct surface *surface);
+void window_reconfigure(struct surface *surface);
 bool window_toggle_mode(struct surface *surface, bool fullscreen);
 bool window_tile_step(struct surface *surface, int action);
 bool window_toggle_floating(struct surface *);
