@@ -290,8 +290,8 @@ def check_decorations(tmp, ipc):
                                                  env=dict(env, REDIWM_TEST_DECORATION=mode), stdout=output)
             assert ipc.wait_for("window_mapped", app_id=name)["condition"] == "window_mapped"
             ids[name] = next(window["id"] for window in ipc.get_windows() if window["app_id"] == name)
-        # RediWM applications keep their own header, whose tabs Clint cannot take over.
-        fixed = {"rediwm-server": (client_side, True), "rediwm-client": (client_side, False), "ruled": (server_side, True)}
+        # RediWM applications get what they ask for, whatever the setting for other applications.
+        fixed = {"rediwm-server": (server_side, True), "rediwm-client": (client_side, False), "ruled": (server_side, True)}
         automatic = {"absent": (None, False), "none": (client_side, False), "client": (client_side, False),
                      "server": (server_side, True), **fixed}
         never = {**automatic, "server": (client_side, False)}

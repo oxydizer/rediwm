@@ -25,7 +25,7 @@ const pair = @import("native_pair_presentation.zig");
 // The standalone servers have no fonts or icons, and so no titlebar.
 const titlebar = if (installed) @import("native_titlebar.zig") else struct {
     pub const Kind = enum { minimize, maximize, close };
-    pub const Part = union(enum) { control: Kind, icon: Box, title };
+    pub const Part = union(enum) { control: Kind, icon: Box, tab: title_tabs.Hit, title };
     pub const Titlebar = struct {
         view: View = .{},
         fn hide(_: *@This()) void {}
@@ -33,6 +33,8 @@ const titlebar = if (installed) @import("native_titlebar.zig") else struct {
     };
 };
 const pair_model = @import("desktop_model").paired_presentation;
+const title_tabs = ui.widgets.title_tabs;
+const Tabs = if (installed) @import("native_titlebar_tabs.zig") else void;
 
 const Style = struct {
     outer: i32,
@@ -114,8 +116,8 @@ pub fn decorationOffer(s: *Surface) Offer {
     const wants_server = @import("native_decoration.zig").requestsServer(s);
     const frame = window_rules.offeredDecoration(policy.mode, wants_server) == .server;
     const band = chrome.controlBandWidth(prefs.compositor.window_controls == .border);
-    const rim_only = window_rules.borderOnlyChrome(band, policy.rule, policy.mode, wants_server, false);
-    const title = frame and !rim_only and titlebar.available(if (s.app_id == null) "" else std.mem.span(s.app_id), policy.rule == .server);
+    const rim_only = window_rules.borderOnlyChrome(band, policy.rule, policy.mode, wants_server, Tabs.of(s) != null);
+    const title = frame and !rim_only and titlebar.available();
     return .{ .client = policy.mode == .client, .frame = frame, .title = title, .server = title or (frame and (rim_only or policy.rule == .server)) };
 }
 
@@ -602,7 +604,8 @@ pub fn sync(s: *Surface) bool {
         c.rediwm_node_set_enabled(&v.buffer.*.node, true);
     }
     if (tokens.header > 0) {
-        if (installed and !f.title.sync(s, titleFrame(box, tokens, scale), x, y, &f.sides[0])) {
+        var tab_storage: TabStorage = undefined;
+        if (installed and !f.title.sync(s, titleFrame(box, tokens, scale), titleTabs(s, box, tokens, scale, &tab_storage), x, y, &f.sides[0])) {
             f.hide();
             return placement == null;
         }
@@ -680,13 +683,49 @@ pub fn displayedFrame(s: *Surface) ?AppliedFrame {
 pub const Hit = struct { surface: *Surface, slot: chrome.Slot, resize_edges: u32 = 0, outer_reach: bool = false, title: ?Part = null };
 pub const Part = titlebar.Part;
 
+fn belongsTo(v: *const View, s: *Surface) bool {
+    if (v.surface) |leaf| return leaf.*.root != null and c.window_owner(leaf.*.root) == s;
+    const tree = v.buffer.*.node.parent orelse return false;
+    return tree == s.tree;
+}
+
 fn titleFrame(box: Box, st: Style, scale: f32) titlebar.Frame {
     return .{ .width = box.width, .height = box.height, .depth = st.depth(), .header = st.header, .border_controls = st.band > 0, .scale = scale };
+}
+
+pub const TabStorage = if (installed) Tabs.Storage else void;
+
+fn titleTabs(s: *Surface, box: Box, st: Style, scale: f32, storage: *TabStorage) title_tabs.Strip {
+    const tabs = Tabs.of(s) orelse return .{};
+    return tabs.strip(s, storage, box.width, st.band > 0, titlebar.iconPixels(scale));
+}
+
+/// A window's strip as its titlebar shows it, in the coordinates of `frame`.
+/// `height` is the whole titlebar's, with the rim's `depth`.
+pub const Shown = struct { strip: title_tabs.Strip, layout: title_tabs.Geometry, frame: Box, depth: i32, height: i32 };
+
+/// `storage` holds the strip's tabs. Null without a painted titlebar.
+pub fn strip(s: *Surface, storage: *TabStorage) ?Shown {
+    if (comptime !installed) return null;
+    const applied = displayedFrame(s) orelse return null;
+    if (applied.header == 0 or Tabs.of(s) == null) return null;
+    const f = Frame.find(s).?;
+    const shown = titleTabs(s, f.box, f.cached.?, f.scale, storage);
+    return .{ .strip = shown, .layout = title_tabs.geometry(f.box.width, 1, shown), .frame = f.box, .depth = applied.depth, .height = applied.depth + applied.header };
+}
+
+/// The strip's leading button in layout coordinates.
+pub fn leadingBox(s: *Surface) ?Box {
+    var storage: TabStorage = undefined;
+    const shown = strip(s, &storage) orelse return null;
+    const rect = shown.layout.leading orelse return null;
+    return .{ .x = shown.frame.x + @as(i32, @intFromFloat(@round(rect.x))), .y = shown.frame.y + @as(i32, @intFromFloat(@round(rect.y))), .width = @intFromFloat(@round(rect.w)), .height = @intFromFloat(@round(rect.h)) };
 }
 
 pub const Control = struct { kind: titlebar.Kind, box: Box };
 /// The painted titlebar's buttons in layout coordinates, for inspection.
 pub fn controls(s: *Surface, out: *[3]Control) []const Control {
+    if (comptime !installed) return &.{};
     const applied = displayedFrame(s) orelse return &.{};
     if (applied.header == 0) return &.{};
     const f = Frame.find(s).?;
@@ -716,6 +755,20 @@ pub fn floating(s: *const Surface) bool {
 }
 
 pub fn hit(server: *c.struct_server, x: f64, y: f64) ?Hit {
+    return hitPast(server, x, y, null);
+}
+
+/// The window whose titlebar, with a strip, is topmost at a point, not
+/// counting `moved`, which a drag holds there itself.
+pub fn titleAt(server: *c.struct_server, x: f64, y: f64, moved: ?*Surface) ?*Surface {
+    const target = hitPast(server, x, y, moved) orelse return null;
+    if (comptime !installed) return null;
+    const applied = displayedFrame(target.surface) orelse return null;
+    if (target.outer_reach or applied.header == 0 or Tabs.of(target.surface) == null) return null;
+    return if (y < @as(f64, @floatFromInt(applied.box.y + applied.depth + applied.header))) target.surface else null;
+}
+
+fn hitPast(server: *c.struct_server, x: f64, y: f64, moved: ?*Surface) ?Hit {
     // Test the painted band and its invisible floating reach in scene
     // order. The top frame owns its reach before a lower client is seen.
     if ((!installed and !fixture) or server.locker != null or !c.output_contains(server, x, y)) return null;
@@ -724,6 +777,7 @@ pub fn hit(server: *c.struct_server, x: f64, y: f64) ?Hit {
         const v: *View = @fieldParentPtr("link", link);
         if (v.outputs == 0 or v == @as(?*View, server.osd_view) or v == @as(?*View, server.tooltip_view) or preview.owns(server, v) or (pair.active(server) and isFeather(v))) continue;
         if (!@import("native_frame_clip.zig").supported(v.item.clip)) continue;
+        if (moved != null and belongsTo(v, moved.?)) continue;
         const retained_hit = if (v.surface) |surface| blk: {
             if (pair.plan(surface)) |plan| break :blk plan.retained.containsPoint(x, y);
             break :blk true;
@@ -773,7 +827,12 @@ pub fn hit(server: *c.struct_server, x: f64, y: f64) ?Hit {
         const in_title = st.header > 0 and fy < @as(f64, @floatFromInt(st.depth() + st.header));
         if (installed and in_title) if (titlebar.controlAt(titleFrame(b, st, f.scale), fx, fy)) |kind|
             return .{ .surface = s, .slot = .center, .title = .{ .control = kind } };
-        if (installed and in_title) {
+        if (installed and in_title and Tabs.of(s) != null) {
+            var storage: TabStorage = undefined;
+            const shown = titleTabs(s, b, st, f.scale, &storage);
+            const over = title_tabs.hit(b.width, 1, shown, fx, fy);
+            if (over != .none) return .{ .surface = s, .slot = .center, .title = .{ .tab = over } };
+        } else if (installed and in_title) {
             const icon = titlebar.iconRect();
             if (icon.contains(fx, fy)) return .{ .surface = s, .slot = .center, .title = .{ .icon = .{ .x = b.x + icon.x, .y = b.y + icon.y, .width = icon.w, .height = icon.h } } };
         }
@@ -846,7 +905,17 @@ fn hoveredControl(s: *const Surface, target: ?Hit) ?titlebar.Kind {
     if (over.surface != s) return null;
     return switch (over.title orelse return null) {
         .control => |kind| kind,
-        .icon, .title => null,
+        .icon, .tab, .title => null,
+    };
+}
+
+/// The part of the strip under the pointer, as `title_tabs.Strip.hover` keys it.
+fn hoveredTab(s: *const Surface, target: ?Hit) u64 {
+    const over = target orelse return 0;
+    if (over.surface != s) return 0;
+    return switch (over.title orelse return 0) {
+        .tab => |part| title_tabs.key(part),
+        else => 0,
     };
 }
 
@@ -867,12 +936,16 @@ pub fn refreshHighlights(server: *c.struct_server) void {
         f.hovered = hoveredSlot(s, st, target);
         f.glow = glowFor(s, f, st, target);
         const over = hoveredControl(s, target);
-        if (installed and over != f.control and st.header > 0) {
+        const tab = hoveredTab(s, target);
+        const tab_changed = if (installed) if (Tabs.of(s)) |tabs| tabs.hover != tab else false else false;
+        if (installed and (over != f.control or tab_changed) and st.header > 0) {
+            if (tab_changed) Tabs.of(s).?.hover = tab;
             f.control = over;
             // The shell steps the rest of the way (`stepControls`).
             f.title.hover(over, f.scale);
             if (f.title.gliding) c.desktop_changed(server);
-            _ = f.title.sync(s, titleFrame(f.box, st, f.scale), f.box.x - s.tree.*.node.x, f.box.y - s.tree.*.node.y, &f.sides[0]);
+            var storage: TabStorage = undefined;
+            _ = f.title.sync(s, titleFrame(f.box, st, f.scale), titleTabs(s, f.box, st, f.scale, &storage), f.box.x - s.tree.*.node.x, f.box.y - s.tree.*.node.y, &f.sides[0]);
         }
         const state = highlights(s, f);
         const radius: f32 = @floatCast(f.clip.radii[0]);
@@ -896,6 +969,10 @@ pub fn stepControls(server: *c.struct_server) Step {
         const f = Frame.find(s) orelse continue;
         if (f.title.step(f.scale)) result.changed = true;
         if (f.title.gliding) result.active = true;
+        if (f.title.spins()) |due| {
+            result.active = true;
+            if (due) result.changed = true;
+        }
     }
     return result;
 }
@@ -916,6 +993,7 @@ pub fn hoverNeedsFrame(server: *c.struct_server) bool {
     while (it.next()) |s| {
         const f = Frame.find(s) orelse continue;
         const st = f.cached orelse continue;
+        if (installed) if (Tabs.of(s)) |tabs| if (tabs.hover != hoveredTab(s, target)) return true;
         if (hoveredSlot(s, st, target) != f.hovered or hoveredControl(s, target) != f.control or !std.meta.eql(glowFor(s, f, st, target), f.glow)) return true;
     }
     return false;

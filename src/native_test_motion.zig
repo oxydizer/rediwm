@@ -104,7 +104,7 @@ pub fn dispatch(context: *anyopaque, caller: u64, allocator: std.mem.Allocator, 
     switch (action) {
         .key_press, .type_text, .launch_app, .move_window_to, .set_window_size, .scroll,
         .minimize_window, .restore_window, .maximize_window, .fullscreen_window,
-        .switch_workspace, .move_to_workspace, .set_workspace_layout, .tiling_action, .set_desktop_mode, .set_window_gap, .open_power_menu, .close_panel =>
+        .switch_workspace, .move_to_workspace, .set_workspace_layout, .tiling_action, .tab_group_join, .tab_group_leave, .set_desktop_mode, .set_window_gap, .open_power_menu, .close_panel =>
             if (!isolatedFixture(host)) return error.PermissionDenied,
         else => {},
     }
@@ -161,7 +161,7 @@ pub fn dispatch(context: *anyopaque, caller: u64, allocator: std.mem.Allocator, 
         };
         // A close request is not an unmap: the client may ask for
         // confirmation, ignore the request, or terminate later.
-        c.window_close(target);
+        c.window_send_close(target);
         return .{ .ok = .handled };
     }
     if (action == .focus_window) {
@@ -238,10 +238,25 @@ pub fn dispatch(context: *anyopaque, caller: u64, allocator: std.mem.Allocator, 
             };
             try windows.ipcTiling(scene, args.id, code);
         },
+        .tab_group_join => |args| {
+            const member = try windows.ipcWindow(scene, args.id);
+            const target = try windows.ipcWindow(scene, args.into);
+            const index: ?usize = if (args.index) |at| @intCast(@min(at, std.math.maxInt(u32))) else null;
+            @import("native_tab_group.zig").join(target, member, index) catch |err| return switch (err) {
+                error.NotJoinable => .{ .err = "NotJoinable" },
+                error.GroupFull => .{ .err = "TabGroupFull" },
+                error.OutOfMemory => err,
+            };
+        },
+        .tab_group_leave => |args| {
+            const member = try windows.ipcWindow(scene, args.id);
+            if (member.tab_group == null) return .{ .err = "NotInTabGroup" };
+            @import("native_tab_group.zig").detach(member);
+        },
         else => {},
     }
     switch (action) {
-        .minimize_window, .restore_window, .maximize_window, .fullscreen_window, .switch_workspace, .move_to_workspace, .set_workspace_layout, .tiling_action => return .{ .ok = .handled },
+        .minimize_window, .restore_window, .maximize_window, .fullscreen_window, .switch_workspace, .move_to_workspace, .set_workspace_layout, .tiling_action, .tab_group_join, .tab_group_leave => return .{ .ok = .handled },
         else => {},
     }
     const point: Point = switch (action) {

@@ -57,6 +57,7 @@ pub export fn window_toggle_always_on_top(surface: *Surface) void {
     const enabled = !window_always_on_top(surface);
     surface.always_on_top = if (enabled) 1 else -1;
     if (enabled) c.window_raise(surface) else demote(surface);
+    if (surface.titlebar_tabs != null) server.tab_host.*.on_top_changed.?(surface);
     reconcile(server);
     @import("native_state_note.zig").windows(server);
     @import("native_repaint_origin.zig").emit(server, .window_rules_changed);

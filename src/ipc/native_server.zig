@@ -545,7 +545,7 @@ pub const Client = struct {
                         return try panel(port.context, self.id, arena, action);
                     } else return error.Unsupported;
                 },
-                .move_cursor, .move_cursor_relative, .focus_window, .close_window, .key_press, .type_text, .launch_app, .move_window_to, .set_window_size, .scroll, .minimize_window, .restore_window, .maximize_window, .fullscreen_window, .switch_workspace, .move_to_workspace, .set_workspace_layout, .tiling_action, .set_desktop_mode, .set_window_gap, .open_power_menu => {
+                .move_cursor, .move_cursor_relative, .focus_window, .close_window, .key_press, .type_text, .launch_app, .move_window_to, .set_window_size, .scroll, .minimize_window, .restore_window, .maximize_window, .fullscreen_window, .switch_workspace, .move_to_workspace, .set_workspace_layout, .tiling_action, .tab_group_join, .tab_group_leave, .set_desktop_mode, .set_window_gap, .open_power_menu => {
                     const move = port.test_motion orelse return error.Unsupported;
                     if (self.sandbox != null) return error.PermissionDenied;
                     return try move(port.context, self.id, arena, action);
@@ -2211,7 +2211,7 @@ test "private window and workspace actions are gated before native WM dispatch" 
         }
         fn motion(raw: *anyopaque, _: u64, _: std.mem.Allocator, action: protocol.Action) !protocol.Response {
             switch (action) {
-                .minimize_window, .restore_window, .maximize_window, .fullscreen_window, .switch_workspace, .move_to_workspace, .set_workspace_layout, .tiling_action, .set_desktop_mode, .set_window_gap => {},
+                .minimize_window, .restore_window, .maximize_window, .fullscreen_window, .switch_workspace, .move_to_workspace, .set_workspace_layout, .tiling_action, .tab_group_join, .tab_group_leave, .set_desktop_mode, .set_window_gap => {},
                 else => return error.Unsupported,
             }
             (@as(*@This(), @ptrCast(@alignCast(raw)))).calls += 1;
@@ -2233,6 +2233,8 @@ test "private window and workspace actions are gated before native WM dispatch" 
         .{ .action = .{ .move_to_workspace = .{ .id = 1, .workspace = 2 } } },
         .{ .action = .{ .set_workspace_layout = .{ .workspace = 2, .layout = .floating } } },
         .{ .action = .{ .tiling_action = .{ .id = 1, .action = .toggle_floating } } },
+        .{ .action = .{ .tab_group_join = .{ .id = 1, .into = 2 } } },
+        .{ .action = .{ .tab_group_leave = .{ .id = 1 } } },
         .{ .action = .{ .set_desktop_mode = .{ .mode = .tiling, .persist = false } } },
         .{ .action = .{ .set_window_gap = .{ .gap = 12, .persist = false } } },
     };

@@ -10,6 +10,8 @@ const Seat = c.struct_seat;
 const Surface = c.struct_surface;
 
 pub export fn seat_activate_window(seat: *Seat, surface: *Surface) void {
+    const hidden = c.window_owner(surface);
+    if (hidden.*.tab_hidden) seat.server.*.tab_host.*.show.?(hidden);
     if (!workspace.visible(surface)) return;
     var owner: ?*Surface = surface;
     while (owner) |window| : (owner = window.owner) window.minimized = false;
@@ -378,7 +380,7 @@ pub export fn seat_focus_window_id(seat: *Seat, id: u64) c_int {
     var windows = wl.Surfaces.init(&seat.server.*.surfaces);
     while (windows.next()) |surface| {
         if (surface.map_id != id or !presentAny(surface)) continue;
-        if (!workspace.visible(surface) and !switchTo(seat, workspace.slot(surface))) return 0;
+        if (workspace.slot(surface) != workspace.active(seat.server) and !switchTo(seat, workspace.slot(surface))) return 0;
         retireSelection(seat);
         seat_activate_window(seat, surface);
         return 1;
@@ -390,7 +392,7 @@ pub export fn seat_focus_window_id(seat: *Seat, id: u64) c_int {
 // Launcher need all managed owner roots, including minimized and hidden
 // workspace mappings, while preserving the ordinary modal activation path.
 fn launcherListed(surface: *Surface) bool {
-    return presentAny(surface) and surface.owner == null and surface.lock_head == null and surface.layer == null and
+    return presentAny(surface) and !surface.tab_hidden and surface.owner == null and surface.lock_head == null and surface.layer == null and
         surface.popup.parent == null and !surface.ime_role and !surface.x_unmanaged and
         surface.app_id != null and surface.app_id[0] != 0;
 }
@@ -656,7 +658,7 @@ pub fn ipcMutationAllowed(server: *c.struct_server) !void {
     _ = try ipcSeat(server);
 }
 
-fn ipcWindow(server: *c.struct_server, id: u64) !*Surface {
+pub fn ipcWindow(server: *c.struct_server, id: u64) !*Surface {
     if (id == 0) return error.UnknownWindow;
     var windows = wl.Surfaces.init(&server.surfaces);
     while (windows.next()) |surface| {

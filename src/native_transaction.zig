@@ -153,6 +153,7 @@ fn applyContent(surface: *Surface, update: *Update) bool {
     if (surface.lock_head) |head|
         c.rediwm_node_set_position(&surface.tree.*.node, head.*.box.x, head.*.box.y);
     tree.map_content(surface);
+    if (surface.tab_hidden) surface.server.*.tab_host.*.committed.?(surface);
     return dirty;
 }
 

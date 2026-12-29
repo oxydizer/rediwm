@@ -237,6 +237,13 @@ fn closeEligible(s: *const Surface) bool {
 export fn window_close(target: ?*Surface) void {
     const s = target orelse return;
     if (!closeEligible(s)) return;
+    if (s.tab_group != null and s.server.*.tab_host.*.close.?(s)) return;
+    window_send_close(s);
+}
+
+/// Asks this window alone, also in a tab group.
+pub export fn window_send_close(s: *Surface) void {
+    if (!closeEligible(s)) return;
     if (s.top != null) c.xdg_toplevel_send_close(s.top);
     if (xwayland and s.xwindow != null) c.xwm_close(s);
 }
@@ -1150,6 +1157,37 @@ fn mode(s: *Surface, full: bool, enabled: bool) void {
     }
     if (s.phase != c.INITIAL) window_configure(s);
 }
+/// Gives `s` the place `from` has: workspace, mode and tile with the floating
+/// bounds they return to, or otherwise its position and size.
+export fn window_take_place(s: *Surface, from: *Surface) void {
+    if (s.map_id == 0 or s.tree == null or s.top == null) return;
+    interruptRestoreDrag(s);
+    const bounds = window_bounds(from);
+    const free = !from.maximized and !from.fullscreen and from.tile == 0 and from.automatic_box.width == 0;
+    const settled = free and !s.maximized and !s.fullscreen and s.tile == 0 and s.automatic_box.width == 0 and s.restore.width == 0;
+    s.workspace_id = from.workspace_id;
+    s.maximized = from.maximized;
+    s.fullscreen = from.fullscreen;
+    s.fullscreen_head = from.fullscreen_head;
+    s.tile = from.tile;
+    s.manual_snap_output = from.manual_snap_output;
+    s.manual_half = from.manual_half;
+    s.automatic_box = from.automatic_box;
+    s.automatic_edges = from.automatic_edges;
+    s.automatic_output = from.automatic_output;
+    s.automatic_floating = from.automatic_floating;
+    s.automatic_override = from.automatic_override;
+    window_put(s, bounds.x, bounds.y);
+    const size = window_bounds(s);
+    s.restore = if (!free) from.restore else if (settled and size.width == bounds.width and size.height == bounds.height) .{} else bounds;
+    if (s.phase != c.INITIAL and (!free or s.restore.width != 0)) window_configure(s);
+}
+
+/// Moves the window's geometry, and every answer still under way, to `x`, `y`.
+export fn window_put(s: *Surface, x: i32, y: i32) void {
+    ipcPosition(s, x, y);
+}
+
 // The native shell uses the same requested-mode and configure queue as
 // client xdg requests. A second shortcut may precede the first client ack.
 export fn window_toggle_mode(target: ?*Surface, full: bool) bool {

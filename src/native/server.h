@@ -87,6 +87,7 @@ struct server {
   struct graphics *graphics;
   struct desktop *desktop;
   struct scene_view *guard_view;
+  const struct tab_host *tab_host;
   struct scene_view *osd_view; // noninteractive, never a pointer target
   struct scene_view *tooltip_view; // noninteractive, never a pointer target
   struct scene_view *snap_preview_view;
@@ -269,6 +270,19 @@ struct rediwm_snap frame_damage(struct server *);
 bool backdrop_supported(const struct server *);
 bool draw_intersects(const struct scene_draw *, struct rediwm_snap area);
 
+/* What a window does as part of a tab group. Null without a titlebar host. */
+struct tab_host {
+  const struct surface *(*front)(const struct surface *); /* the shown window of a hidden member's group */
+  void (*orphan)(struct surface *); /* the surface is being destroyed */
+  void (*unmapped)(struct surface *); /* before its role is reset */
+  bool (*place)(struct surface *); /* a new window; false if not a torn-off tab's */
+  void (*mapped)(struct surface *);
+  void (*show)(struct surface *); /* a hidden member is activated */
+  bool (*close)(struct surface *); /* false if it is in no group */
+  void (*on_top_changed)(struct surface *);
+  void (*committed)(struct surface *); /* a hidden member has new content */
+};
+
 struct surface {
   struct wl_resource *fifo, *commit_timer;
   struct pacing pending_pacing;
@@ -292,6 +306,10 @@ struct surface {
   uint32_t decoration_offered; /* enum decoration, of the last configure */
   struct wl_resource *kde_decoration;
   uint32_t kde_request, kde_mode;
+  /* native_titlebar_tabs.Tabs and native_tab_group.TabGroup */
+  void *titlebar_tabs, *tab_group;
+  bool tab_hidden; /* behind another member of its tab group */
+  uint64_t tile_key; /* its leaf in the automatic layout; zero until placed */
   struct popup popup;
   struct wl_resource *subsurface;
   struct sync_surface *sync;

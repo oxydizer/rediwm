@@ -7,13 +7,14 @@ const root = @import("root");
 const ui = @import("ui");
 const chrome = ui.window_chrome;
 const raster = ui.chrome_raster;
+const title_tabs = ui.widgets.title_tabs;
 const Surface = c.struct_surface;
 const View = c.struct_scene_view;
 const alloc = std.heap.c_allocator;
 
 pub const Kind = chrome.ControlKind;
 /// `icon` carries its box in layout coordinates.
-pub const Part = union(enum) { control: Kind, icon: c.struct_rediwm_snap, title };
+pub const Part = union(enum) { control: Kind, icon: c.struct_rediwm_snap, tab: title_tabs.Hit, title };
 const metrics: chrome.Metrics = .{};
 const State = raster.State(raster.Icon);
 const Memo = raster.Memo(raster.Icon, chrome.frameBorder);
@@ -22,10 +23,9 @@ const Memo = raster.Memo(raster.Icon, chrome.frameBorder);
 /// contains at its top, as in Classic.
 pub const Frame = struct { width: i32, height: i32, depth: i32, header: i32, border_controls: bool, scale: f32 };
 
-/// Side titlebars are not painted here yet. RediWM applications keep their own
-/// header: they put their tabs in it, and nothing here takes those over.
-pub fn available(app_id: []const u8, explicit: bool) bool {
-    return std.mem.eql(u8, ui.theme.global.chrome_position, "top") and (explicit or !std.mem.startsWith(u8, app_id, "rediwm-"));
+/// Side titlebars are not painted here yet.
+pub fn available() bool {
+    return std.mem.eql(u8, ui.theme.global.chrome_position, "top");
 }
 
 /// What the titlebar adds to the rim above the client.
@@ -127,7 +127,7 @@ pub const Titlebar = struct {
     }
 
     /// `below` is the rim's lowest leaf. False if nothing could be painted.
-    pub fn sync(self: *Titlebar, s: *Surface, frame: Frame, x: i32, y: i32, below: *View) bool {
+    pub fn sync(self: *Titlebar, s: *Surface, frame: Frame, tabs: title_tabs.Strip, x: i32, y: i32, below: *View) bool {
         const box: chrome.Rect = .{ .x = frame.depth, .y = frame.depth, .w = frame.width - 2 * frame.depth, .h = frame.header };
         if (box.w <= 0 or box.h <= 0) {
             self.hide();
@@ -147,15 +147,17 @@ pub const Titlebar = struct {
             .scale = frame.scale,
             .chip_pos = self.chip.pos,
             .chip_alpha = self.chip.alpha,
-            .icon = icon(s, device(metrics.iconSize(), frame.scale)),
+            .icon = icon(s, iconPixels(frame.scale)),
             .controls = !frame.border_controls,
+            .tabs = tabs,
         };
         // The title's address can be reused for other text.
         const key: Key = .{ .memo = .capture(frame.width, s.title, state), .title = std.hash.Wyhash.hash(0, title), .frame = frame };
         const current = if (self.painted) |old| old.memo.eql(key.memo) and old.title == key.title and std.meta.eql(old.frame, key.frame) else false;
         if (!current) {
-            const buttons_only = if (self.painted) |old| old.memo.stableEql(key.memo) and old.title == key.title and std.meta.eql(old.frame, key.frame) else false;
-            if (!buttons_only or !self.repaintButtons(frame, state)) {
+            const partial = if (self.painted) |old| std.meta.eql(old.frame, key.frame) and
+                if (tabs.tabs.len > 0) !frame.border_controls and old.memo.tabs_hash != 0 and old.memo.reusableFor(key.memo) else old.memo.stableEql(key.memo) and old.title == key.title else false;
+            if (!partial or !self.repaintPart(frame, state)) {
                 self.deinit();
                 self.canvas = paint(frame, state) orelse return false;
             }
@@ -174,8 +176,16 @@ pub const Titlebar = struct {
         return true;
     }
 
-    /// Classic's partial repaint: the bar's end, where every button is.
-    fn repaintButtons(self: *Titlebar, frame: Frame, state: State) bool {
+    /// A tab shows progress without an end: the next phase needs a repaint.
+    pub fn spins(self: *const Titlebar) ?bool {
+        const canvas = self.canvas orelse return null;
+        if (!canvas.tabs_spinning) return null;
+        return canvas.state.tabs.spinner_phase != ui.widgets.progress_ring.frame(ui.anim.nowMs());
+    }
+
+    /// Classic's partial repaint: the bar's end, where every button is, or
+    /// the tabs whose content changed.
+    fn repaintPart(self: *Titlebar, frame: Frame, state: State) bool {
         const previous = self.canvas orelse return false;
         self.canvas.?.state = state;
         raster.paintUpdated(&self.canvas.?, previous, state, false, &plate, alloc) catch return false;
@@ -183,6 +193,10 @@ pub const Titlebar = struct {
         return true;
     }
 };
+
+pub fn iconPixels(scale: f32) i32 {
+    return device(metrics.iconSize(), scale);
+}
 
 fn device(logical: i32, scale: f32) i32 {
     return @max(1, @as(i32, @intFromFloat(@round(@as(f32, @floatFromInt(logical)) * scale))));
@@ -218,7 +232,7 @@ fn snap(logical: i32, scale: f32) i32 {
 var plate: ui.chrome_plate.Mask = .{};
 var fallback: raster.FallbackIcons = .{};
 
-fn icon(s: *Surface, pixels: i32) ?raster.Icon {
+pub fn icon(s: *Surface, pixels: i32) ?raster.Icon {
     if (comptime @hasDecl(root, "Host")) {
         const bar = &root.Host.from(s.server.*.desktop_input.*.context.?).bar;
         const id: []const u8 = if (s.app_id == null) "" else std.mem.span(s.app_id);

@@ -26,13 +26,16 @@ pub fn owner(surface: *const Surface) *const Surface {
 }
 
 pub fn slot(surface: *const Surface) u32 {
-    return normalize(owner(surface).workspace_id);
+    const window = owner(surface);
+    // A hidden tab group member is wherever its group has gone.
+    return normalize(if (window.tab_hidden) window.server.*.tab_host.*.front.?(window).*.workspace_id else window.workspace_id);
 }
 
 /// Layer, lock, desktop and IME surfaces are not workspace members. An
 /// unmanaged X11 menu follows its managed owner (or its initial workspace).
 pub fn visible(surface: *const Surface) bool {
     if (!isWindow(surface) and !surface.x_unmanaged) return true;
+    if (owner(surface).tab_hidden) return false;
     if (surface.server == null or !surface.server.*.workspace_enabled) return true;
     return slot(surface) == active(surface.server);
 }

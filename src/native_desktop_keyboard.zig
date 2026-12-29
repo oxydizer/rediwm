@@ -144,6 +144,13 @@ pub fn shortcut(context: ?*anyopaque, code: u32) callconv(.c) c_int {
     const sym = c.xkb_state_key_get_one_sym(state, code + 8);
     const mods: config.keybinds.ModifierMask = .{ .ctrl = self.target.ctrl, .alt = self.target.alt, .shift = self.target.shift, .logo = logo };
     const mapping = @import("native_shortcut.zig");
+    if (mods.ctrl and !mods.alt and !mods.logo and (sym == c.XKB_KEY_Tab or sym == c.XKB_KEY_ISO_Left_Tab) and !self.bar.menuOpen()) {
+        const forward = sym == c.XKB_KEY_Tab and !mods.shift;
+        if (@import("native_tab_group.zig").cycleKey(@ptrCast(@alignCast(self.server)), forward)) |goes| return switch (goes) {
+            .step => if (forward) native.SHORTCUT_TAB_NEXT else native.SHORTCUT_TAB_PREVIOUS,
+            .client => native.SHORTCUT_NONE,
+        };
+    }
     // A loaded configuration is authoritative, including unbound and
     // explicitly disabled shortcuts. Hard-coded defaults are only for
     // the no-configuration recovery path.

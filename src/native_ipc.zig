@@ -136,6 +136,7 @@ fn layerSurfaces(self: Desktop, a: A) !p.Response {
 fn row(self: Desktop, s: *c.struct_surface) ?p.WindowData {
     if (!@import("native_seat_windows.zig").presentAny(s)) return null;
     const box = c.window_bounds(s);
+    const group = @import("native_tab_group.zig").of(s);
     var pid: c.pid_t = 0;
     // Xwayland's Wayland peer PID identifies the bridge, not the app.
     if (!s.xwayland) c.wl_client_get_credentials(c.wl_resource_get_client(s.base), &pid, null, null);
@@ -154,6 +155,8 @@ fn row(self: Desktop, s: *c.struct_surface) ?p.WindowData {
         .parent_id = if (s.owner != null and s.owner.*.map_id != 0) s.owner.*.map_id else null,
         .placement = if (s.fullscreen) "fullscreen" else if (s.maximized) "maximized" else if (s.tile != 0) "manual" else if (s.automatic_box.width != 0) "automatic" else "floating",
         .floating_override = if (s.automatic_override) s.automatic_floating else null,
+        .tab_group_front = if (group) |tabs| tabs.front.map_id else null,
+        .tab_group_index = if (group) |tabs| tabs.indexOf(s) else null,
         .x = box.x,
         .y = box.y,
         .width = box.width,

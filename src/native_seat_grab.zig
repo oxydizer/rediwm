@@ -6,6 +6,7 @@ const c = @import("native_scene");
 const resize = @import("resize.zig");
 const snap = @import("snap_model.zig");
 const focus = @import("native_seat_focus.zig");
+const tabs = @import("native_tab_drag.zig");
 const root = @import("root");
 pub const band = if (@hasDecl(root, "seat_band_fixture")) root.seat_band_fixture else @import("native_band.zig");
 const Seat = c.struct_seat;
@@ -206,6 +207,7 @@ pub fn update(seat: *Seat) void {
         var x = c.wl_fixed_to_double(seat.x);
         var y = c.wl_fixed_to_double(seat.y);
         if (grab.interactive and grab.moved) c.window_move_seam(surface, &grab.seam, x, y, &x, &y);
+        defer if (comptime @hasDecl(root, "Host")) if (grab.interactive and grab.moved) tabs.windowMoved(seat, surface);
         var box = grab.initial;
         box.x = offset(box.x, @intFromFloat(@round(x - c.wl_fixed_to_double(seat.press_x))));
         box.y = offset(box.y, @intFromFloat(@round(y - c.wl_fixed_to_double(seat.press_y))));
@@ -245,6 +247,7 @@ pub fn forget(raw: [*c]Seat, surface: [*c]Surface) callconv(.c) void {
 }
 
 pub fn end(seat: *Seat, cancel: bool) void {
+    if (comptime @hasDecl(root, "Host")) if (cancel) tabs.cancel(seat.server);
     if (seat.grab.peer != null) {
         if (validatePair(seat)) finishPair(seat, cancel, null);
         return;
@@ -267,9 +270,11 @@ pub fn end(seat: *Seat, cancel: bool) void {
     } else if (grab.edges != 0) {
         c.window_resize(grab.target, if (cancel) grab.initial else grab.requested, grab.edges, false);
     } else if (cancel) {
+        if (comptime @hasDecl(root, "Host")) _ = tabs.windowDropped(seat, grab.target, false);
         return moveTo(grab.target, grab.initial);
     }
-    if (drop) _ = c.window_edge_drop_move(grab.target, c.wl_fixed_to_double(seat.x), c.wl_fixed_to_double(seat.y), &grab.seam, &target, if (grab.restore_mode) null else &grab.initial);
+    const joined = if (comptime @hasDecl(root, "Host")) grab.interactive and grab.moved and grab.edges == 0 and tabs.windowDropped(seat, grab.target, true) else false;
+    if (drop and !joined) _ = c.window_edge_drop_move(grab.target, c.wl_fixed_to_double(seat.x), c.wl_fixed_to_double(seat.y), &grab.seam, &target, if (grab.restore_mode) null else &grab.initial);
     // Retire the preview even while the size configure awaits its client.
     if (visible.kind != 0) @import("native_repaint_origin.zig").emit(server, .seat_grab_move_to);
 }
@@ -361,14 +366,14 @@ pub fn acceptsBandResize(target: band.Hit) bool {
     return target.resize_edges != 0 and (!fixedLayout(target.surface) or peerFor(target.surface, target.resize_edges) != null or automatic(target.surface));
 }
 
-pub fn beginBand(seat: *Seat, target: band.Hit) void {
+pub fn beginBand(seat: *Seat, target: band.Hit, code: u32) void {
     const s = target.surface;
     seat.press_x = seat.x;
     seat.press_y = seat.y;
     seat.desktop_grab = false;
     seat.server.*.desktop_selected = false;
     seat.selected = s;
-    if (target.title) |part| if (titlePress(seat, s, part)) return focus.sync(seat);
+    if (target.title) |part| if (titlePress(seat, s, part, code)) return focus.sync(seat);
     if (target.resize_edges != 0) {
         // A settled manual half pair takes priority over a layout split.
         const pair = if (fixedLayout(s)) peerFor(s, target.resize_edges) orelse {
@@ -388,7 +393,7 @@ const TitlePress = struct { id: u64, x: c.wl_fixed_t, y: c.wl_fixed_t, ns: u64 }
 var title_press: ?TitlePress = null;
 
 /// Buttons and the icon act on the press, as in Classic. False: the press may move the window.
-fn titlePress(seat: *Seat, s: *Surface, part: @FieldType(band.Hit, "title")) bool {
+fn titlePress(seat: *Seat, s: *Surface, part: @FieldType(band.Hit, "title"), code: u32) bool {
     switch (part orelse return false) {
         .control => |kind| {
             title_press = null;
@@ -406,6 +411,18 @@ fn titlePress(seat: *Seat, s: *Surface, part: @FieldType(band.Hit, "title")) boo
             // The menu belongs to the focused window.
             focus.sync(seat);
             @import("native_seat_windows.zig").showIconMenu(seat, s, box);
+            return true;
+        },
+        .tab => |over| {
+            title_press = null;
+            c.window_raise(s);
+            focus.sync(seat);
+            if (comptime @hasDecl(root, "Host")) {
+                // The leading button is the strip's icon: a right press opens the window's menu.
+                if (code == 0x111 and over == .leading) {
+                    if (band.leadingBox(s)) |box| @import("native_seat_windows.zig").showIconMenu(seat, s, box);
+                } else tabs.press(seat, s, over, code);
+            }
             return true;
         },
         .title => {

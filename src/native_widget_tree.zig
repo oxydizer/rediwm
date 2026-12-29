@@ -165,9 +165,34 @@ fn titlebarControls(scene: *c.struct_server, nodes: *Nodes, a: A, id: u64) !void
                 .global_box = .{ .x = item.box.x, .y = item.box.y, .width = item.box.width, .height = item.box.height },
             });
         }
+        var tabs: band.TabStorage = undefined;
+        const shown = band.strip(surface, &tabs) orelse return;
+        const layout = shown.layout;
+        for (shown.strip.tabs[layout.first..][0..layout.count], 0..) |tab, i| {
+            try titlebarPart(nodes, a, id, shown.frame, try std.fmt.allocPrint(a, "tab/{d}", .{tab.id}), tab.title, layout.tab(i), tab.active);
+            try titlebarPart(nodes, a, id, shown.frame, try std.fmt.allocPrint(a, "tab/{d}/close", .{tab.id}), "Close tab", layout.close(i), false);
+        }
+        if (layout.leading) |part| try titlebarPart(nodes, a, id, shown.frame, "tab_leading", "App menu", part, false);
+        try titlebarPart(nodes, a, id, shown.frame, "tab_new", "New tab", layout.plus, false);
+        if (layout.previous) |part| try titlebarPart(nodes, a, id, shown.frame, "tab_previous", "Previous tab", part, false);
+        if (layout.next) |part| try titlebarPart(nodes, a, id, shown.frame, "tab_next", "Next tab", part, false);
         return;
     }
     return error.UnknownWindow;
+}
+
+fn titlebarPart(nodes: *Nodes, a: A, id: u64, frame: c.struct_rediwm_snap, name: []const u8, label: []const u8, part: anytype, selected: bool) !void {
+    const box: p.RectData = .{ .x = @intFromFloat(@round(part.x)), .y = @intFromFloat(@round(part.y)), .width = @intFromFloat(@round(part.w)), .height = @intFromFloat(@round(part.h)) };
+    try nodes.append(a, .{
+        .id = nodes.items.len + 1,
+        .role = "button",
+        .name = name,
+        .path = try std.fmt.allocPrint(a, "window/{d}/{s}", .{ id, name }),
+        .label = try a.dupe(u8, label),
+        .box = box,
+        .global_box = .{ .x = frame.x + box.x, .y = frame.y + box.y, .width = box.width, .height = box.height },
+        .is_focused = selected,
+    });
 }
 
 const Ready = union(enum) {

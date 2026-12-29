@@ -106,6 +106,12 @@ pub export fn desktop_layout_set(raw: *anyopaque, enabled: bool) void {
     // renderer timer or a second recursive repaint.
 }
 
+/// Members of a tab group hand their place in the tree on with it.
+fn leaf(surface: *Surface) u64 {
+    if (surface.tile_key == 0) surface.tile_key = surface.map_id;
+    return surface.tile_key;
+}
+
 fn mapped(surface: *const Surface) bool {
     return surface.base != null and isWindow(surface) and surface.map_id != 0 and surface.tree != null;
 }
@@ -229,7 +235,7 @@ fn tileOf(surface: *Surface) ?Tile {
     if (server.automatic_suspended & workspace.bit(slot + 1) != 0) return null;
     const head = headFor(server, surface);
     const entry = &current.trees[slot][head];
-    const key: layout.Key = .{ .id = surface.map_id };
+    const key: layout.Key = .{ .id = leaf(surface) };
     if (!entry.valid or entry.tree.rectangle(key) == null) return null;
     return .{ .state = current, .slot = slot, .head = head, .entry = entry, .key = key };
 }
@@ -331,8 +337,8 @@ fn member(surface: *Surface) layout.Member {
     const limits = surface.window.limits;
     const frame = frameInsets(surface);
     return layout.Member.fromClient(.{
-        .key = .{ .id = surface.map_id },
-        .order = surface.map_id,
+        .key = .{ .id = leaf(surface) },
+        .order = leaf(surface),
         .active = !surface.minimized and !covered(surface),
         .min_width = limits.min_width,
         .min_height = limits.min_height,
@@ -410,7 +416,7 @@ pub export fn desktop_layout_sync(server: *Server) void {
         surfaces = wl.Surfaces.init(&server.surfaces);
         while (surfaces.next()) |surface| {
             if (!eligible(surface) or !workspace.visible(surface) or headFor(server, surface) != index) continue;
-            const rect = entry.tree.rectangle(.{ .id = surface.map_id }) orelse {
+            const rect = entry.tree.rectangle(.{ .id = leaf(surface) }) orelse {
                 // Preserve the last tile intent during temporary covers;
                 // the covered window does not occupy a split rectangle.
                 if (!surface.minimized and !covered(surface)) clear(surface);

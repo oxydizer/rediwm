@@ -79,6 +79,7 @@ fn axis(data: Data, parent: Pointer, time: u32, id: u32, value: i32) callconv(.c
         }
         return;
     }
+    if (comptime @hasDecl(@import("root"), "Host")) if (@import("native_tab_drag.zig").wheel(s, c.wl_fixed_to_double(value))) return;
     var it = pointers(s);
     while (it.next(1)) |r| c.wl_pointer_send_axis(r, time, id, value);
     s.scrolling = true;

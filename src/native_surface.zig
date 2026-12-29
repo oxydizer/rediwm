@@ -21,6 +21,7 @@ fn versionOf(resource: Resource) u32 {
 
 fn resetRole(surface: *Surface) void {
     const server = surface.server;
+    if (surface.tab_group != null) server.*.tab_host.*.unmapped.?(surface);
     if (server.*.forget_grab) |forget| forget(server.*.seat, surface);
     c.popup_close_children(surface);
     c.window_unparent(surface);
@@ -52,6 +53,7 @@ fn resetRole(surface: *Surface) void {
     surface.minimized = false;
     if (surface.map_id != 0) c.desktop_windows_changed(surface.server);
     surface.map_id = 0;
+    surface.tile_key = 0;
     surface.workspace_id = 0;
     surface.last_active = 0;
     // The Xwayland window manager still allocates these with strdup.
@@ -181,6 +183,7 @@ fn baseGone(surface: *Surface) void {
     if (@hasDecl(c, "xwm_forget")) {
         if (surface.xwayland) c.xwm_forget(surface);
     }
+    if (surface.titlebar_tabs != null) surface.server.*.tab_host.*.orphan.?(surface);
     orphan(surface.kde_decoration);
     surface.kde_decoration = null;
     orphan(surface.fifo);

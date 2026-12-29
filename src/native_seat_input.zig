@@ -9,6 +9,9 @@ const switcher = @import("native_switcher.zig");
 const windows = @import("native_seat_windows.zig");
 const settled = @import("native_state_note.zig").settled;
 const start_tap = @import("input/start_tap.zig");
+const installed = @hasDecl(@import("root"), "Host");
+const tab_drag = @import("native_tab_drag.zig");
+const TabGroup = @import("native_tab_group.zig");
 const StartTap = start_tap.Lease(u8); // per-device receipt checked in direct input
 const Seat = c.struct_seat;
 const Server = c.struct_server;
@@ -123,6 +126,7 @@ pub export fn seat_motion(data: ?*anyopaque, pointer: Pointer, time: u32, wanted
         return moveIcon(seat, dx, dy);
     }
     if (seat.grab.target != null) return grab.update(seat);
+    if (comptime installed) if (tab_drag.motion(seat)) return;
     const previous = seat.hover;
     focus.sync(seat);
     @import("native_band.zig").nestedHoverChanged(seat);
@@ -278,6 +282,7 @@ pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32
     if (pressed) {
         seat.start_tap = 0;
         windows.clearMenuSerial(seat);
+        if (comptime installed) TabGroup.noteInput(seat.hover);
     }
     // Ownership survives Escape, unmap and lock, even if the grab no
     // longer has a target. Ending the grab may synchronously repick a
@@ -287,6 +292,7 @@ pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32
         count(seat, pressed);
         if (seat.buttons == 0) {
             seat.band_buttons = false;
+            if (comptime installed) tab_drag.release(seat);
             grab.end(seat, false);
             focus.sync(seat);
         }
@@ -320,9 +326,15 @@ pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32
         seat.press_serial = 0;
         count(seat, true);
         // The titlebar's icon also answers a right press, as in Classic.
-        const icon_menu = code == 0x111 and target.title != null and target.title.? == .icon;
+        // On tabs, a right press opens the menu of the leading button and a
+        // middle press closes a tab.
+        const icon_menu = if (target.title) |part| switch (part) {
+            .icon => code == 0x111,
+            .tab => code == 0x111 or code == 0x112,
+            else => false,
+        } else false;
         if ((code == 0x110 or icon_menu) and focus.mapped(target.surface) and c.window_modal(target.surface) == target.surface) {
-            grab.beginBand(seat, target);
+            grab.beginBand(seat, target, code);
         }
         return;
     };
@@ -521,6 +533,11 @@ pub fn cancelTestKey(seat: *Seat, time: u32, code: u32, route: bool) void {
 
 // Escape cancels a grab or drag. Its release is swallowed with it.
 fn escape(seat: *Seat, pressed: bool) bool {
+    if (comptime installed) if (pressed and tab_drag.held()) {
+        tab_drag.cancel(seat.server);
+        seat.consumed_escape = true;
+        return true;
+    };
     if (seat.grab.target == null and seat.transfer == null and !seat.consumed_escape) return false;
     seat.consumed_escape = pressed;
     if (pressed) {
@@ -655,6 +672,7 @@ fn shellKey(seat: *Seat, host: *const c.struct_desktop_host, time: u32, code: u3
         c.SHORTCUT_CLOSE => c.window_close(seat.selected),
         c.SHORTCUT_LAYOUT_FLOAT => return c.window_toggle_floating(seat.selected),
         c.SHORTCUT_ALWAYS_FLOAT_APP, c.SHORTCUT_ALWAYS_TILE_APP, c.SHORTCUT_FORGET_APP => windows.shortcutAppChoice(seat, shortcut),
+        c.SHORTCUT_TAB_NEXT, c.SHORTCUT_TAB_PREVIOUS => if (comptime installed) TabGroup.stepTab(seat.focus.*.root, shortcut == c.SHORTCUT_TAB_NEXT),
         c.SHORTCUT_LAYOUT_WORKSPACE => return c.desktop_layout_workspace_toggle(seat.server),
         c.SHORTCUT_LAYOUT_ROTATE, c.SHORTCUT_LAYOUT_SWAP_LEFT, c.SHORTCUT_LAYOUT_SWAP_RIGHT, c.SHORTCUT_LAYOUT_SWAP_UP, c.SHORTCUT_LAYOUT_SWAP_DOWN, c.SHORTCUT_LAYOUT_RESIZE_LEFT, c.SHORTCUT_LAYOUT_RESIZE_RIGHT, c.SHORTCUT_LAYOUT_RESIZE_UP, c.SHORTCUT_LAYOUT_RESIZE_DOWN => return c.window_layout_action(seat.selected, shortcut),
         c.SHORTCUT_MAXIMIZE => return c.window_toggle_mode(seat.selected, false),
@@ -814,6 +832,7 @@ fn dispatchKey(seat: *Seat, time: u32, code: u32, state: u32) void {
     if (code == evdev_escape and escape(seat, pressed)) return;
     const host = if (seat.server.*.locker != null) null else focus.hostOf(seat);
     if (pressed) {
+        if (comptime installed) TabGroup.noteInput(seat.focus);
         if (host) |shell| if (shellKey(seat, shell, time, code)) return;
         if (seat.text.key_event) |route| if (route(seat, time, code, state)) return;
         const held: *u32 = @ptrCast(@alignCast(c.wl_array_add(&seat.keys, @sizeOf(u32)) orelse return));
