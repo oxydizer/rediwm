@@ -105,6 +105,7 @@ for name in $cursor_themes; do
     fi
 done
 # Copy all themes in one operation to preserve cross-theme hardlinks.
+# Do not preserve the build user's ownership in the system installation.
 install -d "${datadir}/icons"
 cursor_stage=$(mktemp -d "${datadir}/icons/.rediwm-cursors.XXXXXX")
 trap 'rm -rf -- "$stage" "$cursor_stage"' EXIT HUP INT TERM
@@ -112,7 +113,7 @@ set --
 for name in $cursor_themes; do
     set -- "$@" "$release_dir/share/icons/$name"
 done
-cp -a "$@" "$cursor_stage/"
+cp -a --no-preserve=ownership "$@" "$cursor_stage/"
 for name in $cursor_themes; do
     chmod -R u=rwX,go=rX "$cursor_stage/$name"
 done

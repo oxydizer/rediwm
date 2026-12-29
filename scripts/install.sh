@@ -180,12 +180,14 @@ FIXED = DM_FILES | {
 }
 LIMIT = 16 * 1024 * 1024
 # Official v0.4.3 and v0.4.4 use the same installer (Git blob 6c13d686).
-# The second digest is this checkout's exact root installer. A legacy
+# Retain earlier trusted digests and include this checkout's exact root
+# installer. A legacy
 # user-owned cache must never be able to run arbitrary shell code, even in
 # the unprivileged dry-run. Update this pin with future root installer edits.
 INSTALLERS = {
     "4a57159ea30753856443eb10580f6f0c553af4b559f0d2b78d4d6d810deeae7d",
     "98fbbf655c6bb3d61384e50eb7ab1be3b62da17285bb9e22cd035d0a6d6ab289",
+    "6cc3128cc7a8d4dfc60df1f8c65c18f7022593142af04daeb8b6f1c1a3b54427",
 }
 
 
