@@ -105,6 +105,9 @@ fn pickMapped(slot: ?usize) [*c]Surface {
     return if (surfaces[i].base != null) &surfaces[i] else null;
 }
 
+export fn frame_time_ns() u64 {
+    return 0;
+}
 export fn repaint(_: *Server) void {
     log(.repaint, .{});
 }

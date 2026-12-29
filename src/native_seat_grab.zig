@@ -401,7 +401,7 @@ fn titlePress(seat: *Seat, s: *Surface, part: @FieldType(band.Hit, "title")) boo
             return true;
         },
         .title => {
-            const press: TitlePress = .{ .id = s.map_id, .x = seat.x, .y = seat.y, .ns = @import("platform/clock.zig").monotonicNs() };
+            const press: TitlePress = .{ .id = s.map_id, .x = seat.x, .y = seat.y, .ns = c.frame_time_ns() };
             defer title_press = press;
             const last = title_press orelse return false;
             const reach = c.wl_fixed_from_int(snap.double_click_px);
