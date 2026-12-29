@@ -16,17 +16,22 @@ int fixture_flip(int fd, uint32_t crtc, uint32_t fb, uint32_t flags, void *data)
 bool fixture_revoked(void);
 uint64_t fixture_table[2]; // GAMMA_LUT of each controller
 
-enum { CRTC = 41, PLANE = 71, TYPE = 1, FB, LUT, LUT_SIZE, BLOBS = 500, SIZE = 1024 };
-static const char *names[] = {NULL, "type", "FB_ID", "GAMMA_LUT", "GAMMA_LUT_SIZE"};
+void fixture_vrr(uint32_t crtc, bool on);
+
+enum { CRTC = 41, CONNECTOR = 59, PLANE = 71, TYPE = 1, FB, LUT, LUT_SIZE, VRR, CAPABLE, KEYS, BLOBS = 500, SIZE = 1024 };
+static const char *names[KEYS] = {NULL, "type", "FB_ID", "GAMMA_LUT", "GAMMA_LUT_SIZE", "VRR_ENABLED", "vrr_capable"};
+static bool vrr[2];
 static struct drm_color_lut *blobs[8];
 static bool at_work[2];
 static bool settings_app(void) { return !strcmp(getenv("REDIWM_TEST_KMS_CASE"), "settings-app"); }
+
+static int refusal(const char *name);
 
 int drmSetClientCap(int fd, uint64_t cap, uint64_t value) {
   (void)fd;
   assert(value <= 1);
   // The other scenarios have a driver without atomic commits.
-  if (cap == DRM_CLIENT_CAP_ATOMIC && settings_app()) return 0;
+  if (cap == DRM_CLIENT_CAP_ATOMIC && settings_app() && !refusal("REDIWM_TEST_REFUSE_ATOMIC")) return 0;
   return -EOPNOTSUPP;
 }
 
@@ -51,17 +56,32 @@ drmModePlane *drmModeGetPlane(int fd, uint32_t id) {
 
 drmModeObjectProperties *drmModeObjectGetProperties(int fd, uint32_t id, uint32_t type) {
   (void)fd;
-  bool plane = type == DRM_MODE_OBJECT_PLANE;
-  if (!plane && type != DRM_MODE_OBJECT_CRTC) return NULL;
+  if (!settings_app()) return NULL;
   drmModeObjectProperties *props = calloc(1, sizeof *props);
-  props->count_props = 2;
-  props->props = calloc(2, sizeof *props->props);
-  props->prop_values = calloc(2, sizeof *props->prop_values);
-  props->props[0] = plane ? TYPE : LUT;
-  props->prop_values[0] = plane ? DRM_PLANE_TYPE_PRIMARY : fixture_table[id - CRTC];
-  props->props[1] = plane ? FB : LUT_SIZE;
-  props->prop_values[1] = plane ? 0 : SIZE;
+  props->props = calloc(KEYS, sizeof *props->props);
+  props->prop_values = calloc(KEYS, sizeof *props->prop_values);
+#define PROPERTY(key, value) (props->prop_values[props->count_props] = (value), props->props[props->count_props++] = (key))
+  if (type == DRM_MODE_OBJECT_PLANE) {
+    PROPERTY(TYPE, DRM_PLANE_TYPE_PRIMARY);
+    PROPERTY(FB, 0);
+  } else if (type == DRM_MODE_OBJECT_CRTC) {
+    PROPERTY(LUT, fixture_table[id - CRTC]);
+    PROPERTY(LUT_SIZE, SIZE);
+    PROPERTY(VRR, vrr[id - CRTC]);
+  } else {
+    assert(type == DRM_MODE_OBJECT_CONNECTOR);
+    PROPERTY(CAPABLE, id == CONNECTOR); // only the first display
+  }
   return props;
+}
+
+int drmModeObjectSetProperty(int fd, uint32_t id, uint32_t type, uint32_t key, uint64_t value) {
+  (void)fd;
+  assert(!fixture_revoked()); // nothing is asked of a card that is gone
+  assert(type == DRM_MODE_OBJECT_CRTC && key == VRR && value <= 1 && value != vrr[id - CRTC]);
+  vrr[id - CRTC] = value;
+  fixture_vrr(id, value);
+  return 0;
 }
 
 drmModePropertyRes *drmModeGetProperty(int fd, uint32_t key) {
@@ -93,7 +113,7 @@ int drmModeDestroyPropertyBlob(int fd, uint32_t id) {
   return 0;
 }
 
-struct _drmModeAtomicReq { uint32_t crtc, fb; uint64_t lut; bool colors; };
+struct _drmModeAtomicReq { uint32_t crtc, fb; uint64_t lut; bool colors, rate, vrr; };
 static int refusal(const char *name);
 drmModeAtomicReq *drmModeAtomicAlloc(void) {
   return refusal("REDIWM_TEST_REFUSE_REQUEST") ? NULL : calloc(1, sizeof(drmModeAtomicReq));
@@ -105,10 +125,16 @@ int drmModeAtomicAddProperty(drmModeAtomicReq *request, uint32_t id, uint32_t ke
     request->crtc = CRTC + id - PLANE;
     request->fb = value;
   } else {
-    assert(key == LUT && (!request->crtc || request->crtc == id));
+    assert(!request->crtc || request->crtc == id);
     request->crtc = id;
-    request->colors = true;
-    request->lut = value;
+    if (key == LUT) {
+      request->colors = true;
+      request->lut = value;
+    } else {
+      assert(key == VRR && value <= 1 && value != vrr[id - CRTC]);
+      request->rate = true;
+      request->vrr = value;
+    }
   }
   return 1;
 }
@@ -130,12 +156,24 @@ static int refusal(const char *name) {
 
 int drmModeAtomicCommit(int fd, drmModeAtomicReq *request, uint32_t flags, void *data) {
   if (fixture_revoked()) return -EACCES;
-  assert(request->colors);
+  if (flags == DRM_MODE_ATOMIC_TEST_ONLY) {
+    assert(request->fb && request->rate && !request->colors && !data);
+    int error = refusal("REDIWM_TEST_REFUSE_VRR_TEST");
+    at_work[request->crtc - CRTC] = error == EBUSY;
+    return -error;
+  }
+  assert(request->colors || request->rate);
   bool carried = request->fb;
   assert(flags == (carried ? DRM_MODE_ATOMIC_NONBLOCK | DRM_MODE_PAGE_FLIP_EVENT : 0) && carried == !!data);
-  int error = carried ? refusal("REDIWM_TEST_REFUSE_COLOR") : 0;
+  int error = carried && request->colors ? refusal("REDIWM_TEST_REFUSE_COLOR") : 0;
+  if (!error && carried && request->rate) error = refusal("REDIWM_TEST_REFUSE_VRR");
   at_work[request->crtc - CRTC] = error == EBUSY;
   if (error) return -error;
+  if (request->rate) {
+    vrr[request->crtc - CRTC] = request->vrr;
+    fixture_vrr(request->crtc, request->vrr);
+  }
+  if (!request->colors) return fixture_flip(fd, request->crtc, request->fb, DRM_MODE_PAGE_FLIP_EVENT, data);
   uint16_t r[SIZE], g[SIZE], b[SIZE];
   const struct drm_color_lut *table = request->lut ? blobs[request->lut - BLOBS] : NULL;
   assert(table || !request->lut);

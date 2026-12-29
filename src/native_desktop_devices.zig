@@ -30,6 +30,7 @@ pub fn monitorSettings(context: ?*anyopaque, name: [*c]const u8, result: [*c]nat
         .height = output.height orelse 0,
         .refresh_mhz = output.refresh_mhz orelse 0,
         .hdr_white = if (output.hdr == .on) output.sdr_white else 0,
+        .vrr = @backingInt(output.adaptive_sync),
         .primary = output.primary,
         .transform = switch (output.transform) {
             inline else => |value| @intCast(@backingInt(@field(wl.Output.Transform, @tagName(value)))),

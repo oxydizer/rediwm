@@ -117,6 +117,7 @@ fn record(fd: c_int, inventory: ?*c.struct_kms_inventory, connector: *const c.dr
     info.physical_width = @intCast(connector.mmWidth);
     info.physical_height = @intCast(connector.mmHeight);
     if (@hasDecl(c, "kms_hdr_offered")) info.hdr_supported = c.kms_hdr_offered(fd, connector.connector_id);
+    info.vrr_supported = @import("native_kms_frame.zig").variableOffered(fd, connector.connector_id);
     listModes(connector, info);
     known.count += 1;
 }
@@ -169,6 +170,7 @@ fn describe(fd: c_int, connector: *const c.drmModeConnector, index: usize, host:
     mode.x = settings.x;
     mode.y = settings.y;
     path.hdr_white = settings.hdr_white;
+    path.vrr = settings.vrr;
     if (!choose(&path, connector, &settings, refused)) return error.Unavailable;
     mode.scale = host.output_scale.?(host.context, &mode.name, mode.width, mode.height, mode.physical_width, mode.physical_height);
     primary.* = settings.primary;

@@ -76,6 +76,7 @@ struct monitor_settings {
   int x, y;
   uint32_t transform;
   bool enabled, primary, positioned;
+  uint8_t vrr; /* off, automatic, always */
   float hdr_white;
 };
 
@@ -86,6 +87,7 @@ struct desktop_output_mode { int width, height, refresh_mhz; };
 struct desktop_output_info {
   char name[48];
   bool enabled, hdr_supported, hdr_active;
+  bool vrr_supported, vrr_active, vrr_needs_modeset;
   uint32_t head, scale, transform;
   int x, y, logical_width, logical_height;
   int width, height, refresh_mhz;

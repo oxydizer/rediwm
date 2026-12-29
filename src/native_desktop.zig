@@ -1042,6 +1042,7 @@ test {
     _ = @import("taskbar/preview_frame.zig");
     _ = @import("taskbar/preview_hover.zig");
     _ = @import("brightness.zig");
+    _ = @import("native_kms_vrr.zig");
     _ = @import("taskbar/native_osd.zig");
     _ = @import("taskbar/native_switcher_paint.zig");
     _ = @import("session/native_battery.zig");
