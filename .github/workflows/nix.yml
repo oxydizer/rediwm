@@ -107,4 +107,6 @@ jobs:
           primary-key: nix-deps-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'flake.nix', 'nix/**', 'patches/wlroots/**', 'build.zig.zon') }}
           restore-prefixes-first-match: nix-deps-v1-${{ runner.os }}-${{ runner.arch }}-
           save: false
+      - name: Check manual cursor installer ownership
+        run: python3 tests/cursor_installer_ownership.py
       - run: nix build --no-link --print-build-logs .#unit-tests
