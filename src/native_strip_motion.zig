@@ -1,19 +1,23 @@
 //! Moving a strip's view in Clint, as Classic's `scroll_motion.zig` does: by
 //! hand 1:1 with a rubber band past either end, after a release to a column's
 //! edge with the speed it had, along the strip while a tile is dragged near the
-//! end of its display, and to a newly focused column. Windows are only moved,
-//! never resized. Each display showing a frame is the clock for its strip: a
+//! end of its display, and to a newly focused column. A window whose place in
+//! the strip changed slides there. Windows are only moved, never resized. Each display showing a frame is the clock for its strip: a
 //! view that still moves asks for the next frame, one that rests for none.
 const std = @import("std");
 const anim = @import("ui").anim;
 const rules = @import("desktop_model").strip_motion;
 const scroll = @import("scroll_layout.zig");
+const alloc = std.heap.c_allocator;
 
 pub const Source = enum { none, swipe, finger };
 
 /// Two fingers that sent nothing for this long have lifted: their stop event
 /// can go elsewhere.
 const finger_idle_ms = 400;
+
+/// How far a window still is from its place in the strip.
+const Slide = struct { x: anim.Anim, y: anim.Anim };
 
 pub const Motion = struct {
     /// Fingers are down and the view follows them.
@@ -34,6 +38,13 @@ pub const Motion = struct {
     pending: bool = false,
     /// The next frame of its display carries the last step.
     awaited: bool = false,
+    /// By member, beside whatever the view does.
+    slides: std.AutoHashMapUnmanaged(u64, Slide) = .empty,
+
+    pub fn deinit(self: *Motion) void {
+        self.slides.deinit(alloc);
+        self.* = .{};
+    }
 
     pub fn holds(self: *const Motion) bool {
         return self.source != .none or self.dragged;
@@ -44,8 +55,8 @@ pub const Motion = struct {
         return if (self.holds() or !self.glide.active()) null else self.target;
     }
 
-    fn moves(self: *const Motion) bool {
-        return self.pending or self.glide.active() or self.edge != 0;
+    pub fn moves(self: *const Motion) bool {
+        return self.pending or self.glide.active() or self.edge != 0 or self.slides.count() != 0;
     }
 
     /// Whether a step waits for no frame.
@@ -153,6 +164,38 @@ pub const Motion = struct {
         if (self.glide.active()) {
             if (self.glide.settled(now)) self.stop(strip, self.target) else strip.view = self.glide.value(now);
         }
+        // Those that arrived, also of windows that are gone.
+        while (true) {
+            var slides = self.slides.iterator();
+            const key = while (slides.next()) |each| {
+                if (each.value_ptr.x.settled(now) and each.value_ptr.y.settled(now)) break each.key_ptr.*;
+            } else break;
+            _ = self.slides.remove(key);
+        }
+    }
+
+    /// The place of a window in the strip changed: it starts `x`, `y` beside
+    /// the new one, where it shows, with the speed it had.
+    pub fn slide(self: *Motion, key: u64, x: i64, y: i64, now: i64) void {
+        if (x == 0 and y == 0) return self.arrive(key);
+        const entry = self.slides.getOrPut(alloc, key) catch return;
+        if (!entry.found_existing) entry.value_ptr.* = .{ .x = .{}, .y = .{} };
+        const curve = anim.curveFor(.window_move);
+        const old = entry.value_ptr.*;
+        entry.value_ptr.x.continueFrom(now, @floatFromInt(x), 0, old.x.velocity(now), curve);
+        entry.value_ptr.y.continueFrom(now, @floatFromInt(y), 0, old.y.velocity(now), curve);
+        // Reduced motion.
+        if (entry.value_ptr.x.settled(now) and entry.value_ptr.y.settled(now)) self.arrive(key);
+    }
+
+    pub fn arrive(self: *Motion, key: u64) void {
+        _ = self.slides.remove(key);
+    }
+
+    /// How far beside its place a window shows.
+    pub fn beside(self: *const Motion, key: u64, now: i64) [2]i32 {
+        const at = self.slides.get(key) orelse return .{ 0, 0 };
+        return .{ @intFromFloat(@round(at.x.value(now))), @intFromFloat(@round(at.y.value(now))) };
     }
 
     /// The windows were placed for a frame. True if it wants that frame shown
@@ -243,6 +286,26 @@ test "a canceled swipe returns without speed, and a flung one goes on" {
         _ = motion.end(&strip, canceled, .{ .id = 1 }, .never, 71);
         try testing.expectEqual(canceled, motion.target == 0);
     }
+}
+
+test "a window slides to a new place, turns back with its speed, and arrives" {
+    var strip = try testStrip(2);
+    defer strip.deinit(testing.allocator);
+    var motion: Motion = .{};
+    defer motion.deinit();
+    motion.slide(1, 0, 0, 0);
+    try testing.expect(!motion.moves());
+    motion.slide(1, -500, 0, 0);
+    try testing.expectEqual([2]i32{ -500, 0 }, motion.beside(1, 0));
+    motion.step(&strip, 60);
+    const halfway = motion.beside(1, 60)[0];
+    try testing.expect(halfway > -500 and halfway < 0 and motion.moves());
+    try testing.expectEqual([2]i32{ 0, 0 }, motion.beside(2, 60));
+    // Its place goes back: it runs on for a moment before it turns.
+    motion.slide(1, 500 + halfway, 0, 60);
+    try testing.expect(motion.beside(1, 70)[0] > 500 + halfway);
+    motion.step(&strip, 5000);
+    try testing.expect(!motion.moves());
 }
 
 test "showing a column glides, leaves a gesture alone and lets a fitting glide finish" {

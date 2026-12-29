@@ -1194,6 +1194,17 @@ pub fn stripMove(s: *Surface, x: i32, y: i32) struct { x: i64, y: i64 } {
     return .{ .x = dx, .y = dy };
 }
 
+/// Whether an answer still under way changes the size to another than this, by
+/// more than a pixel of rounding.
+pub fn resizing(s: *Surface, width: i32, height: i32) bool {
+    for (queue(s)) |entry| if (otherSize(entry, width, height)) return true;
+    return otherSize(s.pending_window.ack, width, height);
+}
+
+fn otherSize(entry: Entry, width: i32, height: i32) bool {
+    return entry.serial != 0 and entry.box.width != 0 and (@abs(entry.box.width - width) > 1 or @abs(entry.box.height - height) > 1);
+}
+
 /// Maximizes or covers the display, or stops doing so.
 pub fn restoreMode(s: *Surface, maximized: bool, full: bool) void {
     if (s.top == null or s.xwayland) return;

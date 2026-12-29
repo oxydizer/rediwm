@@ -975,6 +975,7 @@ pub fn epoch(context: *anyopaque) !u64 {
 
 fn geometrySettled(scene: *const c.struct_server, s: *c.struct_surface) bool {
     if (scene.seat != null and scene.seat.*.grab.target == s) return false;
+    if (@import("native_auto_layout.zig").stripMoves(@constCast(s))) return false;
     if (s.drag_restore.pending or s.drag_restore.held or c.tree_geometry_pending(s)) return false;
     if (s.xwayland) {
         if (@hasDecl(c, "xwm_geometry_settled")) return c.xwm_geometry_settled(s);
