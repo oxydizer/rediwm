@@ -15,6 +15,9 @@ struct desktop_ime_field {
 };
 struct emoji_target { uint64_t map_id, generation; bool terminal, desktop; };
 
+/* The scene below a surface, blurred within its rounded box. Sigma 0: none. */
+struct native_backdrop { float sigma, saturation, radius; };
+
 struct panel_box {
   int x, y, width, height;
   int menu_x, menu_y, menu_width, menu_height;

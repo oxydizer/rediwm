@@ -233,6 +233,7 @@ struct scene_view {
    * request. The owner retains it through collection/render and clears it
    * before destruction. It is ignored while the session is locked. */
   const struct rediwm_clip *shell_clip;
+  struct native_backdrop backdrop; /* logical pixels */
   struct rediwm_snap box;
   pixman_image_t *mask;
   uint32_t outputs, visible_outputs;
@@ -255,6 +256,7 @@ struct scene_draw {
   struct surface_layout source;
   struct rediwm_snap target;
   struct native_frame_clip frame_clip;
+  struct native_backdrop backdrop; /* output pixels */
 };
 
 void cull_covered(struct server *);
@@ -264,6 +266,7 @@ struct rediwm_snap shell_physical_source(struct rediwm_snap clip, int logical_wi
 void image_changed(void *, struct rediwm_buffer *, const pixman_region32_t *);
 struct rediwm_snap full_frame(const struct server *);
 struct rediwm_snap frame_damage(struct server *);
+bool backdrop_supported(const struct server *);
 bool draw_intersects(const struct scene_draw *, struct rediwm_snap area);
 
 struct surface {

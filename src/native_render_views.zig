@@ -12,6 +12,7 @@ const frame_clip = @import("native_frame_clip.zig");
 const Views = wl.Iterator(View, "link");
 const pair = @import("native_pair_presentation.zig");
 const geometry = @import("native_model_geometry.zig");
+const backdrop = @import("native_backdrop.zig");
 
 // One draw for each output that a view touches, cropped to that output.
 fn layoutView(server: *Server, view: *View) bool {
@@ -51,6 +52,7 @@ fn layoutView(server: *Server, view: *View) bool {
             .source = source,
             .target = c.output_pixels(head, .{ .x = x, .y = y, .width = source.dest_width, .height = source.dest_height }),
             .frame_clip = frame_clip.physical(view.item.clip, head),
+            .backdrop = backdrop.physical(server, view.backdrop, head),
         };
     }
     return true;
