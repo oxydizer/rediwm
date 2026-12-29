@@ -118,6 +118,10 @@ var shape_radii: [4]f32 = @splat(0);
 var shape_npoly: f32 = 0;
 var shape_poly: [8]f32 = @splat(0);
 var shape_sector_map: [2]f32 = @splat(0);
+var shape_border: f32 = 0;
+var shape_bcolor: [4]f32 = @splat(0);
+var shape_sector_rect: [4]f32 = @splat(0);
+var shape_sector_coords: [8]f32 = @splat(0);
 const shape_location = struct {
     const use: I = 9101;
     const origin: I = 9102;
@@ -125,6 +129,10 @@ const shape_location = struct {
     const radii: I = 9104;
     const npoly: I = 9105;
     const poly: I = 9106;
+    const border: I = 9108;
+    const bcolor: I = 9109;
+    const sector_rect: I = 9110;
+    const sector_coords: I = 9111;
     const sector_map: I = 9107;
 };
 export fn glUniform1f(location: I, value: F) void {
@@ -133,6 +141,7 @@ export fn glUniform1f(location: I, value: F) void {
         shape_use = value;
         shape_use_by_program[shape_program] = value;
     }
+    if (shape_probe and location == shape_location.border) shape_border = value;
     if (shape_probe and location == shape_location.npoly) shape_npoly = value;
 }
 export fn glUniform2f(location: I, x: F, y: F) void {
@@ -243,6 +252,9 @@ export fn glUniform2fv(location: I, count: I, values: [*]const F) void {
 export fn glUniform4fv(location: I, count: I, values: [*]const F) void {
     log(.uniform, .{ location, count });
     for (values[0..@intCast(4 * count)]) |value| trace.mix("value", .{value});
+    if (shape_probe and location == shape_location.bcolor and count == 1) shape_bcolor = values[0..4].*;
+    if (shape_probe and location == shape_location.sector_rect and count == 1) shape_sector_rect = values[0..4].*;
+    if (shape_probe and location == shape_location.sector_coords and count == 2) shape_sector_coords = values[0..8].*;
     if (shape_probe and location == shape_location.radii and count == 1) shape_radii = values[0..4].*;
 }
 export fn glUniformMatrix3fv(location: I, count: I, transpose: u8, values: [*]const F) void {
@@ -365,6 +377,10 @@ export fn glGetUniformLocation(program: u32, name: [*:0]const u8) I {
         if (std.mem.eql(u8, text, "radii")) return shape_location.radii;
         if (std.mem.eql(u8, text, "npoly")) return shape_location.npoly;
         if (std.mem.eql(u8, text, "poly[0]")) return shape_location.poly;
+        if (std.mem.eql(u8, text, "border")) return shape_location.border;
+        if (std.mem.eql(u8, text, "bcolor")) return shape_location.bcolor;
+        if (std.mem.eql(u8, text, "sector_rect")) return shape_location.sector_rect;
+        if (std.mem.eql(u8, text, "sector_coords[0]")) return shape_location.sector_coords;
         if (std.mem.eql(u8, text, "sector_map")) return shape_location.sector_map;
     }
     return if (text.len % 5 == 4) -1 else @intCast(std.hash.Crc32.hash(text) % 5000);
@@ -1286,6 +1302,28 @@ test "flat annular sector reaches native GLES POLY uniforms" {
     try std.testing.expectEqual(@as(f32, 1), shape_use);
     const sector_program = shape_program;
     const sector_clip = draw.frame_clip;
+    // A cropped destination still needs the whole source in polar space.
+    view.preview_layer = true;
+    view.item.content.sector_rect = .{ 0.25, 0, 0.5, 1 };
+    draw.source.x = 10;
+    draw.source.width = 20;
+    draw.frame_clip.sector_height = 22;
+    draw.frame_clip.sector_border = 3;
+    draw.frame_clip.sector_color = .{ 0.5, 0, 0, 0.5 };
+    try expect(c.gles_frame(&server));
+    try std.testing.expectEqualDeep([2]f32{ 22, 1 }, shape_sector_map);
+    try std.testing.expectEqualDeep([8]f32{ 0, 0, 1, 0, 0, 1, 1, 1 }, shape_sector_coords);
+    try std.testing.expectEqualDeep(view.item.content.sector_rect, shape_sector_rect);
+    try std.testing.expectEqualDeep(draw.frame_clip.sector_color, shape_bcolor);
+    try expect(shape_border == 3);
+    view.preview_layer = false;
+    draw.source.x = 0;
+    draw.source.width = 40;
+    draw.frame_clip = sector_clip;
+    try expect(c.gles_frame(&server));
+    try std.testing.expectEqualDeep([2]f32{ 0, 1 }, shape_sector_map);
+    try std.testing.expectEqualDeep([4]f32{ 0, 0, 0, 0 }, shape_sector_rect);
+    try expect(shape_border == 0);
     draw.frame_clip = .{};
     try expect(c.gles_frame(&server));
     try expect(shape_program != sector_program);

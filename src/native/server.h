@@ -246,6 +246,7 @@ struct native_frame_clip {
   struct rediwm_snap box;
   float radius;
   struct rediwm_pass_sector sector;
+  float sector_height, sector_border, sector_color[4];
 };
 
 // A scene leaf contributes one clipped draw per intersected physical

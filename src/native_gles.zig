@@ -114,6 +114,10 @@ pub const Graphics = struct {
             flags |= c.SHADER_LINEAR;
         }
         const shape = draw.frame_clip;
+        const polar = shape.sector_height != 0;
+        if (polar and (!normal_scene or !view.preview_layer or !frame_clip.sector(shape) or
+            !(shape.sector_height > 0) or !std.math.isFinite(shape.sector_height) or
+            !std.math.isFinite(shape.sector_border))) return false;
         if (frame_clip.sector(shape)) {
             const index: usize = @as(usize, @intFromBool(convert)) + 2 * @as(usize, @intFromBool(self.hdr_white != 0));
             program = &self.sectors[index];
@@ -148,7 +152,7 @@ pub const Graphics = struct {
         // Texture storage can be shared with the retained uploader, private
         // overlay or exact-copy path. Change the filter only for a genuinely
         // resampled normal client draw, then restore the existing invariant.
-        const linear = normal_scene and corners.linear_client;
+        const linear = normal_scene and (corners.linear_client or (polar and view.item.content.filter_mode == c.REDIWM_FILTER_BILINEAR));
         if (linear) images.clientFilter(true);
         defer if (linear) images.clientFilter(false);
         c.uniform_4fv(program, program.loc.coords, 2, &corners.uv);
@@ -163,8 +167,17 @@ pub const Graphics = struct {
                 const payload = frame_clip.sectorUniforms(shape);
                 c.uniform_1f(program, program.loc.npoly, -1);
                 c.uniform_2fv(program, program.loc.poly, 4, &payload[0][0]);
-                // No radial source warp in this flat-coverage increment.
-                c.uniform_2f(program, program.loc.sector_map, 0, 1);
+                // Clint composes upright. The device projection has determinant
+                // +1, while source transforms belong in the four UV corners.
+                c.uniform_2f(program, program.loc.sector_map, shape.sector_height, 1);
+                const rect: [4]f32 = if (polar) view.item.content.sector_rect else @splat(0);
+                c.uniform_4fv(program, program.loc.sector_rect, 1, &rect);
+                c.uniform_1f(program, program.loc.border, shape.sector_border);
+                c.uniform_4fv(program, program.loc.bcolor, 1, &shape.sector_color);
+                if (polar) {
+                    const uv = mapping.sectorCoords(draw, inverted) orelse return false;
+                    c.uniform_4fv(program, program.loc.sector_coords, 2, &uv);
+                }
             }
         }
         c.uniform_1f(program, program.loc.alpha, view.item.content.opacity);

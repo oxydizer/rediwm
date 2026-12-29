@@ -17,7 +17,7 @@ const geometry = @import("native_model_geometry.zig");
 fn layoutView(server: *Server, view: *View) bool {
     view.visible_outputs = 0;
     c.output_membership(view, c.output_intersections(server, view));
-    if (view.item.content.opacity == 0 or !frame_clip.supported(view.item.clip)) return true;
+    if (view.item.content.opacity == 0 or !frame_clip.drawable(server, view)) return true;
     const box = view.box;
     var clipping: ?Box = null;
     if (view.surface) |surface| if (pair.plan(surface)) |p| {
@@ -44,19 +44,25 @@ fn layoutView(server: *Server, view: *View) bool {
         c.pixman_region32_init(&no_region);
         defer c.pixman_region32_fini(&no_region);
         if (!c.surface_layout_apply(&source, crop, &no_region)) continue;
+        const shape = frame_clip.physical(view.item.clip, head);
+        if (view.item.clip != null and view.item.clip.*.sector_texture_height > 0 and
+            (!frame_clip.sector(shape) or !(shape.sector_height > 0) or
+                !std.math.isFinite(shape.sector_height) or !std.math.isFinite(shape.sector_border))) continue;
         const draw: *Draw = @ptrCast(@alignCast(c.wl_array_add(&server.draws, @sizeOf(Draw)) orelse return false));
         draw.* = .{
             .view = view,
             .head = @intCast(i),
             .source = source,
             .target = c.output_pixels(head, .{ .x = x, .y = y, .width = source.dest_width, .height = source.dest_height }),
-            .frame_clip = frame_clip.physical(view.item.clip, head),
+            .frame_clip = shape,
         };
     }
     return true;
 }
 
 pub fn composite(view: *View, target: ?*Image, source: Box, destination: Box, shape: frame_clip.Shape) bool {
+    // GLES can fail after layout. Never composite a polar draw as a flat mask.
+    if (shape.sector_height != 0 or shape.sector_border != 0) return true;
     if (view.preview_layer and (view.preview_source == null or view.buffer.*.image == null or view.buffer.*.image != view.preview_source.*.visual.buffer.*.image)) return true;
     if (@hasDecl(c, "gpu_materialize")) {
         if (!c.gpu_materialize(view.buffer.*.image)) return false;

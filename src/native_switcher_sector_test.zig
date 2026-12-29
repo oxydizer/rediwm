@@ -66,3 +66,40 @@ test "Classic circular placement and hit follow Clint flat Pixman coverage" {
     for (8..11) |group| try check(last, group, 0);
     try expect(last.place(7, 0) == null and last.place(11, 0) == null);
 }
+
+test "only a retained GLES preview accepts mapped sector content and border" {
+    var spec: c.struct_rediwm_clip_spec = .{
+        .width = 40,
+        .height = 40,
+        .sector = .{ .center = .{ 20, 20 }, .radii = .{ 5, 17 }, .axis = .{ 0, -1 }, .half_angle = .{ 0.8, 0.6 } },
+        .sector_texture_height = 12,
+        .border = 2,
+        .border_color = .{ 0.5, 0, 0, 0.5 },
+    };
+    var resolved = c.rediwm_clip_resolve(.{ .scale = 1.25 }, 0, 0, &spec);
+    var server: c.struct_server = .{};
+    var source: c.struct_surface = .{};
+    var view: c.struct_scene_view = .{ .preview_layer = true, .preview_source = &source };
+    view.item.clip = &resolved;
+    try expect(!clip.drawable(&server, &view));
+    server.graphics = @ptrCast(@alignCast(&source));
+    try expect(clip.drawable(&server, &view) == @hasDecl(c, "gles_start"));
+    const shape = clip.logical(&resolved);
+    try expect(shape.sector_height == 15 and shape.sector_border == 3);
+    try std.testing.expectEqualDeep(spec.border_color, shape.sector_color);
+    view.preview_layer = false;
+    try expect(!clip.drawable(&server, &view));
+    view.preview_layer = true;
+    view.item.content.sector_rect = .{ 0, 0, 1, 0 };
+    try expect(!clip.drawable(&server, &view));
+    view.item.content.sector_rect = @splat(0);
+    const saved = resolved;
+    resolved.sector = .{};
+    try expect(!clip.drawable(&server, &view));
+    resolved = saved;
+    resolved.sector_texture_height = std.math.nan(f64);
+    try expect(!clip.drawable(&server, &view));
+    spec.glow_radius = 1;
+    resolved = c.rediwm_clip_resolve(.{ .scale = 1 }, 0, 0, &spec);
+    try expect(!clip.drawable(&server, &view));
+}
