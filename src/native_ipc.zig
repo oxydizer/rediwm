@@ -539,9 +539,9 @@ fn settingsWindow(scene: *c.struct_server) ?*c.struct_surface {
 
 fn settingsState(scene: *c.struct_server) ?p.PanelStateData {
     const top = settingsWindow(scene) orelse return null;
-    // Unless a window rule says otherwise, Settings is told to draw its own
-    // titlebar. The inspection socket describes the body beneath it. Use the
-    // same configured AppKit metric, not a scaled guess.
+    // Clint draws the titlebar outside the window's bounds unless a window rule
+    // says otherwise. Then Settings draws one inside, and the inspection socket
+    // describes the body beneath it: the configured AppKit metric, no guess.
     const geometry = @import("native_settings_panel_geometry.zig");
     const titlebar = if (top.decoration_mode == c.ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE) 0 else @import("app_kit").window.csdTitlebarHeight();
     const body = geometry.bodyBox(rect(c.window_bounds(top)), titlebar) orelse return null;

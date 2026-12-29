@@ -120,8 +120,11 @@ def check_settings(ipc):
     tree = ipc.settings_tree()
     panel = ipc.query("get_shell_state")["control_center"]
     header = max(1, int(ipc.query("get_theme")["tokens"]["chrome_height"] + 0.5))
-    assert panel["box"] == {"x": window["x"], "y": window["y"] + header,
-                              "width": window["width"], "height": window["height"] - header}, panel
+    # Clint draws the titlebar, above the window's own box: Settings has all of it.
+    debug = ipc.get_window_debug(window["id"])
+    assert debug["decoration_mode"] == "server" and debug["titlebar_height"] == header, debug
+    assert debug["chrome_box"]["y"] == window["y"] - header, debug
+    assert panel["box"] == debug["client_box"] == {key: window[key] for key in ("x", "y", "width", "height")}, panel
     assert tree["width"] == panel["box"]["width"] and tree["height"] == panel["box"]["height"], panel
     # The actual content coordinates must focus the search field using the
     # existing Classic widget helper, not just look plausible.
