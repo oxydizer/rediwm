@@ -107,6 +107,7 @@ const ScanoutTrace = struct {
     composed: u64 = 0,
     direct: u64 = 0,
     admission: Admission.History = .{},
+    deferred_admission: Admission.Deferred = .{},
 
     fn submit(self: *ScanoutTrace, bypass: bool) void {
         if (!self.enabled) return;
@@ -154,6 +155,19 @@ test "KMS scanout trace reports only completed mode transitions" {
     trace = .{ .enabled = true };
     trace.submit(false);
     try t.expectEqual(ScanoutTrace.Kind.composed, trace.presented().?);
+    // A held admission still has no completed flip, even after DRM queues it.
+    trace.deferred_admission.hold(.{ .draws = 1 });
+    trace.submit(true);
+    try t.expectEqual(@as(u64, 0), trace.direct);
+    try t.expectEqual(Admission.Reason.accepted, trace.deferred_admission.resolve(true).?.reason);
+    try t.expectEqual(@as(u64, 0), trace.direct);
+    try t.expectEqual(ScanoutTrace.Kind.direct, trace.presented().?);
+    trace.deferred_admission.hold(.{ .draws = 1 });
+    trace.submit(true);
+    try t.expectEqual(Admission.Reason.flip_refused, trace.deferred_admission.resolve(false).?.reason);
+    // No callback for this refusal: the summary will count it as abandoned.
+    try t.expect(trace.queued != null);
+    try t.expectEqual(@as(u64, 1), trace.direct);
 }
 
 pub const Controller = struct {
@@ -530,12 +544,14 @@ pub const Controller = struct {
         const at = if (self.kms.timing_enabled) nowNs() else 0;
         const result = c.drmModePageFlip(self.kms.fd, self.path.crtc, fb, c.DRM_MODE_PAGE_FLIP_EVENT, self);
         if (result == 0) {
+            self.finishHeldAdmission(true);
             self.held = null;
             if (self.timing.pending) |*frame| frame.queue_ns = at;
             return 0;
         }
         self.held_left -= 1;
         if (result == Frame.busy and self.held_left != 0 and c.wl_event_source_timer_update(self.held_timer, 2) == 0) return 0;
+        self.finishHeldAdmission(false);
         self.held = null;
         // Refused because the session is not ours now: the seat says more.
         if (self.kms.awaitSeat()) return 0;
@@ -711,6 +727,12 @@ pub const Controller = struct {
         if (self.kms.move_probe_enabled) self.move_queue_ns = self.live.queued_ns;
     }
 
+    fn finishHeldAdmission(self: *Controller, queued: bool) void {
+        const result = self.scanout_trace.deferred_admission.resolve(queued) orelse return;
+        const detail = result.detail;
+        self.admissionReason(result.reason, detail.draws, detail.pixel, detail.drm, detail.modifier);
+    }
+
     fn admissionReason(self: *Controller, reason: Admission.Reason, draws: u32, pixel: u32, drm: u32, modifier: u64) void {
         if (!self.scanout_trace.enabled or !self.scanout_trace.admission.changed(reason)) return;
         std.debug.print("clint-scanout-admission head={d} connector={d} reason={s} draws_at_least={d} pixel_format={x} drm_format={x} modifier={x}\n", .{
@@ -745,7 +767,10 @@ pub const Controller = struct {
             var detail: c.struct_kms_scanout_admission = .{};
             const fb = if (self.scanout_trace.enabled) c.kms_client_frame_diagnose(self.gpu, slot, &detail) else c.kms_client_frame(self.gpu, slot);
             if (self.submitGpu(fb)) {
-                self.admissionReason(.accepted, detail.draws_at_least, detail.pixel_format, detail.drm_format, detail.modifier);
+                if (self.scanout_trace.enabled and self.held != null) {
+                    self.scanout_trace.deferred_admission.hold(.{ .draws = detail.draws_at_least, .pixel = detail.pixel_format, .drm = detail.drm_format, .modifier = detail.modifier });
+                    self.admissionReason(.deferred, detail.draws_at_least, detail.pixel_format, detail.drm_format, detail.modifier);
+                } else self.admissionReason(.accepted, detail.draws_at_least, detail.pixel_format, detail.drm_format, detail.modifier);
                 self.bypass = true;
                 c.kms_gpu_invalidate_repair(self.gpu);
                 return true;
