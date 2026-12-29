@@ -60,6 +60,28 @@ pub fn listed(surface: *const Surface) bool {
         surface.map_id != 0 and surface.visual.buffer.*.image != null;
 }
 
+fn describe(surface: *Surface, active: u64) c.struct_desktop_window {
+    return .{
+        .id = surface.map_id,
+        .active = surface.map_id == active,
+        .minimized = surface.minimized,
+        .title = if (surface.title != null) surface.title else "",
+        .app_id = if (surface.app_id != null) surface.app_id else "",
+    };
+}
+
+// Allocation failure must not break the count/fill contract. Keep the
+// smallest creation IDs in the output itself, without allocating or touching
+// entries outside the written range. Chip order can recover on the next call.
+fn fillCreationOrder(server: *Server, out: []c.struct_desktop_window, active: u64) void {
+    var written: usize = 0;
+    var surfaces = wl.Surfaces.init(&server.surfaces);
+    while (surfaces.next()) |surface| {
+        if (listed(surface)) @import("taskbar/window_list.zig").insertCreationOrder(c.struct_desktop_window, out, &written, describe(surface, active));
+    }
+    std.debug.assert(written == out.len);
+}
+
 // Returns the full count, also when it exceeds the capacity. In chip order.
 export fn desktop_windows(server: *Server, out: [*c]c.struct_desktop_window, capacity: usize) usize {
     var count: usize = 0;
@@ -67,10 +89,17 @@ export fn desktop_windows(server: *Server, out: [*c]c.struct_desktop_window, cap
     while (surfaces.next()) |surface| count += @intFromBool(listed(surface));
     if (capacity == 0 or count == 0) return count;
     const active = activeWindow(server);
+    const output = out[0..@min(count, capacity)];
     const alloc = std.heap.c_allocator;
-    const windows = alloc.alloc(order.Window, count) catch return 0;
+    const windows = alloc.alloc(order.Window, count) catch {
+        fillCreationOrder(server, output, active);
+        return count;
+    };
     defer alloc.free(windows);
-    const sorted = alloc.alloc(*order.Window, count) catch return 0;
+    const sorted = alloc.alloc(*order.Window, count) catch {
+        fillCreationOrder(server, output, active);
+        return count;
+    };
     defer alloc.free(sorted);
     var index: usize = 0;
     surfaces = wl.Surfaces.init(&server.surfaces);
@@ -80,16 +109,7 @@ export fn desktop_windows(server: *Server, out: [*c]c.struct_desktop_window, cap
         index += 1;
     };
     if (comptime @hasDecl(@import("root"), "Host")) order.sort(server, sorted);
-    for (sorted[0..@min(count, capacity)], 0..) |window, i| {
-        const surface = window.surface;
-        out[i] = .{
-            .id = surface.map_id,
-            .active = surface.map_id == active,
-            .minimized = surface.minimized,
-            .title = if (surface.title != null) surface.title else "",
-            .app_id = if (surface.app_id != null) surface.app_id else "",
-        };
-    }
+    for (sorted[0..output.len], output) |window, *row| row.* = describe(window.surface, active);
     return count;
 }
 

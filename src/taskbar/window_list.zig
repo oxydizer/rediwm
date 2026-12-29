@@ -75,6 +75,42 @@ pub fn dropChip(order: []u64, slots: []const ChipSlot, dragged_id: u64, axis: f6
     return moveChipOrder(order, from, if (from < insertion) insertion - 1 else insertion);
 }
 
+/// Inserts a row into an initialized prefix, retaining the smallest creation
+/// IDs when the caller's output is full. No allocation is needed, and the
+/// uninitialized tail is never read. Used when the native chip sort cannot
+/// allocate its working arrays.
+pub fn insertCreationOrder(comptime Row: type, output: []Row, written: *usize, row: Row) void {
+    var at: usize = 0;
+    while (at < written.* and output[at].id < row.id) : (at += 1) {}
+    if (at == output.len) return;
+    if (written.* < output.len) written.* += 1;
+    var i = written.* - 1;
+    while (i > at) : (i -= 1) output[i] = output[i - 1];
+    output[at] = row;
+}
+
+test "allocation-free creation order fallback fills short output without reading or writing its tail" {
+    const Row = struct { id: u64, metadata: u64 };
+    const arrivals = [_]Row{ .{ .id = 8, .metadata = 80 }, .{ .id = 3, .metadata = 30 }, .{ .id = 5, .metadata = 50 }, .{ .id = 1, .metadata = 10 } };
+    var output: [5]Row = undefined;
+    output[3] = .{ .id = 99, .metadata = 99 };
+    output[4] = output[3];
+    var written: usize = 0;
+    for (arrivals) |row| insertCreationOrder(Row, output[0..3], &written, row);
+    try std.testing.expectEqual(@as(usize, 3), written);
+    try std.testing.expectEqualSlices(Row, &.{ .{ .id = 1, .metadata = 10 }, .{ .id = 3, .metadata = 30 }, .{ .id = 5, .metadata = 50 } }, output[0..written]);
+    try std.testing.expectEqual(@as(u64, 99), output[3].id);
+    try std.testing.expectEqual(@as(u64, 99), output[4].id);
+    written = 0;
+    for (arrivals) |row| insertCreationOrder(Row, &output, &written, row);
+    try std.testing.expectEqual(@as(usize, 4), written);
+    try std.testing.expectEqual(@as(u64, 8), output[3].id);
+    try std.testing.expectEqual(@as(u64, 99), output[4].id);
+    written = 0;
+    insertCreationOrder(Row, output[0..0], &written, arrivals[0]);
+    try std.testing.expectEqual(@as(usize, 0), written);
+}
+
 pub fn Policy(comptime Bar: type, comptime Window: type, comptime Strip: type, comptime Host: type) type {
     return struct {
         // `world.toplevels` is the focus/raise stack (front = topmost), which
