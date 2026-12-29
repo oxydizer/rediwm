@@ -350,6 +350,33 @@ fn driverText(name: c.GLenum) []const u8 {
     return std.mem.span(text);
 }
 
+// The normal GLES context is current for this compositor thread. Use the
+// same upload/import and shader cache as paint, never a readback proxy.
+fn polarReady(raw: [*c]Server, image: ?*c.pixman_image_t) callconv(.c) bool {
+    const server: *Server = raw;
+    const self = Graphics.from(server.graphics) orelse return false;
+    if (self.disabled or image == null) return false;
+    const format = c.pixman_image_get_format(image);
+    if (format != c.PIXMAN_a8r8g8b8 and format != c.PIXMAN_x8r8g8b8) return false;
+    var hdr = false;
+    for (server.heads[0..server.head_count]) |*head| if (head.hdr_white != 0) {
+        hdr = true;
+        break;
+    };
+    for (&self.sectors, 0..) |*program, i| {
+        if (i >= 2 and !hdr) break;
+        const flags: c_uint = @as(c_uint, c.SHADER_POLY) | (if (i % 2 != 0) @as(c_uint, c.SHADER_CLIENT_COLOR) else 0) | (if (i >= 2) @as(c_uint, c.SHADER_LINEAR) else 0);
+        if (program.id == 0 and !c.scene_program_build(program, 0, c.SHADER_SHAPED, flags, false, report)) return false;
+    }
+    if (images.needsUpload(image)) {
+        _ = images.bindClient(image) orelse return false;
+        images.clientFilter(true);
+        images.clientFilter(false);
+        if (c.glGetError() != c.GL_NO_ERROR) return false;
+    }
+    return true;
+}
+
 export fn gles_start(server: *Server) ?*c.struct_graphics {
     const self = alloc.create(Graphics) catch return null;
     self.* = .{};
@@ -372,6 +399,7 @@ export fn gles_start(server: *Server) ?*c.struct_graphics {
             if (std.c.getenv("REDIWM_NATIVE_SHM_PARTIAL_PROOF") == null) self.resize_timer = timing.Timer.init();
         }
     }
+    server.polar_ready = polarReady;
     return handle;
 }
 
@@ -694,5 +722,6 @@ export fn gles_frame(server: *Server) bool {
     c.glFinish();
     report("frame failed, using Pixman");
     self.disabled = true;
+    server.polar_ready = null;
     return false;
 }

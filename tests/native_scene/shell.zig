@@ -829,6 +829,10 @@ test "native switcher scene follows secondary origin above fullscreen and retire
             return active;
         }
         fn paint(_: ?*anyopaque, rows: [*c]const c.struct_desktop_window, count: usize, total: usize, selected: usize, width: i32, height: i32, pixels: [*c]u32) callconv(.c) bool {
+            if (rows[0].sector != null and width == 360 and height == 360) {
+                @memset(pixels[0 .. 360 * 360], 0);
+                return true;
+            }
             if (count != 1 or total != 3 or selected != 2 or width != 256 or height != 284 or rows[0].id != 7 or !rows[0].active) return false;
             paint_count += 1;
             @memset(pixels[0 .. 256 * 284], 0xff336699);
@@ -921,6 +925,32 @@ test "native switcher scene follows secondary origin above fullscreen and retire
     server.capture_suspended = false;
     c.desktop_order(&server);
     try expect(leaf.enabled and live.buffer.*.image == next_content);
+    const Gate = struct {
+        var refused: ?*c.pixman_image_t = null;
+        fn ready(_: [*c]Server, image: ?*c.pixman_image_t) callconv(.c) bool {
+            return image != refused;
+        }
+    };
+    const sector: c.struct_desktop_sector = .{ .x = 120, .y = 36, .width = 120, .height = 100, .arc = .{ .center = .{ 60, 144 }, .radii = .{ 65, 144 }, .axis = .{ 0, -1 }, .half_angle = .{ 0.8, 0.6 } }, .border_color = .{ 0, 1, 0, 1 } };
+    var circular = row;
+    circular.sector = &sector;
+    const ring_box: c.struct_rediwm_snap = .{ .x = -480, .y = 20, .width = 360, .height = 360 };
+    try expect(!c.desktop_switcher_draw(&server, ring_box, &circular, 1, 3, 2));
+    server.graphics = @ptrCast(&word);
+    server.polar_ready = Gate.ready;
+    try expect(c.desktop_switcher_draw(&server, ring_box, &circular, 1, 3, 2));
+    c.desktop_order(&server);
+    try expect(leaf.enabled and live.shell_clip.*.sector_texture_height > 0 and live.shell_clip.*.border == 2 and leaf.x == -360);
+    try expect(child_leaf.x == leaf.x and child_leaf.y == leaf.y and child_live.buffer.*.dst_width == 120 and child_live.buffer.*.sector_rect[2] > 0);
+    Gate.refused = child_content;
+    c.desktop_order(&server);
+    try expect(!leaf.enabled and !child_leaf.enabled and live.preview_source == null and child_live.preview_source == null and live.shell_clip == null);
+    server.graphics = null;
+    server.polar_ready = null;
+    Fixture.paint_count = 0;
+    try expect(c.desktop_switcher_draw(&server, .{ .x = -428, .y = 58, .width = 256, .height = 284 }, &row, 1, 3, 2));
+    c.desktop_order(&server);
+    try expect(leaf.enabled and live.shell_clip == null and child_live.buffer.*.sector_rect[2] == 0);
     // Source destruction retires the binding even before another order pass.
     c.wl_list_remove(&root.link);
     c.rediwm_node_destroy(&root.tree.*.node);

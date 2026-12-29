@@ -449,6 +449,10 @@ pub fn moveModifier(context: ?*anyopaque) callconv(.c) bool {
 // Only the open linear row uses this route. Classic's above-Tab and
 // Up/Down actions belong to circular groups, never to the flat MRU list.
 fn linearNavigation(symbol: u32, code: u32, shift: bool) c_int {
+    return navigationAction(symbol, code, shift, false);
+}
+
+fn navigationAction(symbol: u32, code: u32, shift: bool, groups: bool) c_int {
     const Sym = enum(u32) {
         Escape = c.XKB_KEY_Escape,
         Return = c.XKB_KEY_Return,
@@ -458,12 +462,17 @@ fn linearNavigation(symbol: u32, code: u32, shift: bool) c_int {
         Down = c.XKB_KEY_Down,
         _,
     };
-    const sym: Sym = if (symbol == c.XKB_KEY_KP_Enter) .Return else @enumFromInt(symbol);
+    const sym: Sym = if (symbol == c.XKB_KEY_KP_Enter) .Return else @fromBackingInt(@intCast(symbol));
     const nav = @import("desktop_model").switcher_keys.navigation(Sym, sym, code, shift);
     if (nav.dismiss) return native.SWITCHER_DISMISS;
     if (nav.accept) return native.SWITCHER_ACCEPT;
-    if (nav.row) |reverse| return if (reverse) native.SWITCHER_LEFT else native.SWITCHER_RIGHT;
-    return native.SWITCHER_STAY;
+    var action: c_int = native.SWITCHER_STAY;
+    if (nav.row) |reverse| action = if (reverse) native.SWITCHER_LEFT else native.SWITCHER_RIGHT;
+    if (groups) {
+        if (nav.window) |reverse| action = if (reverse) native.SWITCHER_UP else native.SWITCHER_DOWN;
+        if (nav.above_tab) |reverse| action |= if (reverse) @as(c_int, native.SWITCHER_ABOVE_REVERSE) else native.SWITCHER_ABOVE;
+    }
+    return action;
 }
 
 pub fn switcherNavigation(context: ?*anyopaque, code: u32) callconv(.c) c_int {
@@ -471,10 +480,11 @@ pub fn switcherNavigation(context: ?*anyopaque, code: u32) callconv(.c) c_int {
     const self = from(context);
     const state = self.keys.xkb_state orelse return native.SWITCHER_STAY;
     const sym = c.xkb_state_key_get_one_sym(state, code + 8);
-    return linearNavigation(sym, code, self.target.shift);
+    return navigationAction(sym, code, self.target.shift, true);
 }
 
 test "native visual switcher follows the translated symbol rather than the hardware position" {
+    try std.testing.expectEqual(native.SWITCHER_ABOVE_REVERSE | native.SWITCHER_DOWN, navigationAction(c.XKB_KEY_Down, 41, true, true));
     try std.testing.expectEqual(native.SWITCHER_STAY, linearNavigation(c.XKB_KEY_a, 105, false));
     try std.testing.expectEqual(native.SWITCHER_LEFT, linearNavigation(c.XKB_KEY_Left, 30, false));
     try std.testing.expectEqual(native.SWITCHER_RIGHT, linearNavigation(c.XKB_KEY_Right, 41, true));

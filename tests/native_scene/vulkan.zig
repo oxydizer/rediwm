@@ -871,6 +871,7 @@ test "polar preview records full rotated crop, border and isolated filtering in 
             defer c.vulkan_finish(server.graphics);
             var buffer: c.struct_rediwm_buffer = .{ .image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 8, 8, null, 0).? };
             defer _ = c.pixman_image_unref(buffer.image);
+            try expect(server.polar_ready.?(&server, buffer.image) == linear);
             var view: c.struct_scene_view = .{ .buffer = &buffer, .preview_layer = true };
             view.item.width = 16;
             view.item.height = 16;

@@ -42,7 +42,7 @@ const Shell = struct {
     chip_preview_raster: ?Raster = null,
     chip_preview_visible: bool = false,
     chip_previews: previews.Deck = .{},
-    preview_requests: [previews.max_cards]previews.Request = @splat(.{}),
+    preview_requests: [128]previews.Request = @splat(.{}),
     preview_count: usize = 0,
     osd: View = .{},
     osd_visible: bool = false,
@@ -435,7 +435,13 @@ const Shell = struct {
         if (self.tooltip.buffer != null) show(nodeOf(&self.tooltip), self.tooltip_visible and self.server.locker == null and self.host.tooltip_visible.?(self.host.context));
         if (self.switcher.buffer != null) {
             show(nodeOf(&self.switcher), self.switcher_visible);
-            if (self.switcher_visible) self.switcher_previews.sync(self.server, switcher_valid, self.preview_requests[0..self.preview_count]);
+            if (self.switcher_visible) {
+                if (self.preview_count != 0 and self.preview_requests[0].polar != null and !self.switcher_previews.syncPolar(self.server, self.preview_requests[0..self.preview_count])) {
+                    const restored = if (self.server.switcher_fallback) |restore| restore(self.server.seat) else false;
+                    if (!restored) desktop_switcher_hide(self.server);
+                }
+                if (self.switcher_visible and (self.preview_count == 0 or self.preview_requests[0].polar == null)) self.switcher_previews.sync(self.server, switcher_valid, self.preview_requests[0..self.preview_count]);
+            }
         }
     }
 
@@ -586,19 +592,36 @@ const SwitcherPaint = struct {
 export fn desktop_switcher_draw(server: *Server, box: Box, rows: [*c]const c.struct_desktop_window, count: usize, total: usize, selected: usize) bool {
     const shell = of(server) orelse return false;
     if (server.locker != null or shell.host.switcher_paint == null or rows == null or count == 0 or total < count or selected >= total or box.width < 1 or box.height < 1) return false;
-    const cards = switcher_layout.sampled(box.width, total, rows[0].switcher_offset) orelse return false;
-    if (cards.count != count) return false;
     if (shell.switcher.buffer == null and !shell.addView(&shell.switcher)) return false;
+    const circular = rows[0].sector != null;
+    const cards = if (circular) null else switcher_layout.sampled(box.width, total, rows[0].switcher_offset) orelse return false;
+    if (circular) {
+        if (count > shell.preview_requests.len or box.width != box.height) return false;
+        for (rows[0..count], 0..) |row, i| {
+            const s = row.sector orelse return false;
+            if (s.*.width <= 0 or s.*.height <= 0) return false;
+            shell.preview_requests[i] = .{ .id = row.id, .box = .{ .x = c.rediwm_node_coordinate(@as(i64, box.x) + s.*.x), .y = c.rediwm_node_coordinate(@as(i64, box.y) + s.*.y), .width = s.*.width, .height = s.*.height }, .polar = .{ .sector = s.*, .selected = row.active } };
+        }
+        shell.start_previews.clear();
+        shell.chip_previews.clear();
+        if (!shell.switcher_previews.syncPolar(server, shell.preview_requests[0..count])) return false;
+    } else if (cards.?.count != count) return false;
     var context: SwitcherPaint = .{ .host = shell.host, .rows = rows, .count = count, .total = total, .selected = selected, .box = box };
     paintView(&shell.switcher, box, SwitcherPaint.paint, &context) catch {
         desktop_switcher_hide(server);
         return false;
     };
     shell.switcher_visible = true;
+    if (circular) {
+        shell.preview_count = count;
+        show(nodeOf(&shell.switcher), true);
+        return true;
+    }
+    if (shell.preview_count != 0 and shell.preview_requests[0].polar != null) shell.switcher_previews.clear();
     shell.preview_count = if (count <= previews.max_cards) count else 0;
     for (0..shell.preview_count) |i| {
         shell.preview_requests[i] = .{ .id = rows[i].id, .linear_clip = .{ .origin = box.x, .width = box.width }, .box = .{
-            .x = c.rediwm_node_coordinate(@as(i64, box.x) + cards.x(i) + 8),
+            .x = c.rediwm_node_coordinate(@as(i64, box.x) + cards.?.x(i) + 8),
             .y = c.rediwm_node_coordinate(@as(i64, box.y) + switcher_layout.card_top + 8),
             .width = 208,
             .height = 140,

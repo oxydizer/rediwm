@@ -1279,6 +1279,7 @@ test "flat annular sector reaches native GLES POLY uniforms" {
     var view: c.struct_scene_view = .{ .buffer = &buffer, .box = box };
     view.item.width = 40;
     view.item.height = 40;
+    try expect(server.polar_ready.?(&server, buffer.image));
     view.item.content.src_box = .{ .width = 40, .height = 40 };
     view.item.content.opacity = 1;
     var draw: c.struct_scene_draw = .{

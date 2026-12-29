@@ -1,4 +1,4 @@
-//! Held-modifier native linear switcher. The seat owns stable map IDs,
+//! Held-modifier native switcher. The seat owns stable map IDs,
 //! not surface pointers, and uses the ordinary window activation path.
 //! The shell paints bounded labels/icons synchronously, never client pixels.
 const std = @import("std");
@@ -87,6 +87,7 @@ pub fn valid(raw: [*c]Seat) callconv(.c) bool {
 pub fn cancel(seat: *Seat) bool {
     if (!active(seat)) return false;
     seat.server.*.switcher_tick = null;
+    releaseCircle(seat);
     seat.switcher = .{};
     c.desktop_switcher_hide(seat.server);
     return true;
@@ -163,6 +164,69 @@ fn presented(state: *const Switcher) ?Painted {
     } };
 }
 
+const Circle = @import("native_circle.zig");
+const alloc = std.heap.c_allocator;
+fn circle(state: *Switcher) ?*Circle {
+    return @ptrCast(@alignCast(state.circle));
+}
+
+fn releaseCircle(seat: *Seat) void {
+    if (circle(&seat.switcher)) |ring| alloc.destroy(ring);
+    seat.switcher.circle = null;
+    seat.server.*.switcher_fallback = null;
+}
+
+fn fallback(raw: [*c]Seat) callconv(.c) bool {
+    const seat: *Seat = raw;
+    if (seat.switcher.circle == null) return false;
+    releaseCircle(seat);
+    sample(seat, true);
+    if (draw(seat)) return true;
+    _ = cancel(seat);
+    return false;
+}
+
+fn drawCircle(seat: *Seat, opening: bool, reverse: bool, selecting: bool) bool {
+    const state = &seat.switcher;
+    const server: *Server = seat.server;
+    const host = focus.hostOf(seat) orelse return false;
+    const style = host.switcher_circle orelse return false;
+    if (server.graphics == null or server.polar_ready == null or server.capture_suspended or server.guard_view != null) return false;
+    var now: i64 = 0;
+    var base: [4]f32 = undefined;
+    var accent: [4]f32 = undefined;
+    var bg = false;
+    if (!style(host.context, &now, &base, &accent, &bg)) return false;
+    if (opening) {
+        if (@import("switcher/layout.zig").diameter(state.work.width, state.work.height) < 360) return false;
+        var apps: [c.NATIVE_SWITCHER_MAX_WINDOWS][]const u8 = undefined;
+        for (state.ids[0..state.count], 0..) |id, i| {
+            const s = find(server, id) orelse return false;
+            apps[i] = if (s.app_id != null) std.mem.span(s.app_id) else "";
+        }
+        const ring = alloc.create(Circle) catch return false;
+        state.circle = ring;
+        ring.* = Circle.init(state.work, apps[0..state.count], now);
+        if (state.origin_id != 0) state.selected = ring.next(state.selected, reverse, false);
+    }
+    const ring = circle(state).?;
+    if (selecting) ring.select(state.selected, now);
+    const moving = ring.sample(now);
+    var rows: [c.NATIVE_SWITCHER_MAX_WINDOWS]c.struct_desktop_window = undefined;
+    var specs: [c.NATIVE_SWITCHER_MAX_WINDOWS]c.struct_desktop_sector = undefined;
+    for (ring.visible[0..ring.used], 0..) |v, i| {
+        const window = find(server, state.ids[v.index]) orelse return false;
+        const s = v.placement.sector;
+        const selected = v.index == state.selected;
+        specs[i] = .{ .x = s.x, .y = s.y, .width = s.width, .height = s.height, .arc = .{ .center = s.arc.center, .radii = s.arc.radii, .axis = s.arc.axis, .half_angle = s.arc.half_angle }, .border_color = if (selected) accent else base, .background = bg };
+        rows[i] = .{ .id = window.map_id, .title = window.title, .app_id = window.app_id, .active = selected, .sector = &specs[i] };
+    }
+    if (ring.used == 0 or !c.desktop_switcher_draw(server, ring.box, &rows, ring.used, state.count, state.selected)) return false;
+    server.switcher_tick = if (moving) tick else null;
+    server.switcher_fallback = fallback;
+    return true;
+}
+
 fn draw(seat: *Seat) bool {
     const state = &seat.switcher;
     const painted = presented(state) orelse return false;
@@ -202,11 +266,29 @@ fn sample(seat: *Seat, opening: bool) void {
 fn tick(raw: [*c]Seat) callconv(.c) bool {
     const seat: *Seat = raw orelse return false;
     if (!valid(seat)) return cancel(seat);
+    if (seat.switcher.circle != null) {
+        if (!drawCircle(seat, false, false, false)) _ = fallback(seat);
+        return true;
+    }
     const old = seat.switcher.offset;
     sample(seat, false);
     if (old == seat.switcher.offset) return false;
     if (!draw(seat)) _ = cancel(seat);
     return true;
+}
+
+pub fn member(seat: *Seat, reverse: bool) void {
+    if (seat.switcher.circle != null and valid(seat) and triggerHeld(seat)) stepCircle(seat, reverse, true);
+}
+
+fn stepCircle(seat: *Seat, reverse: bool, within: bool) void {
+    const state = &seat.switcher;
+    const next = circle(state).?.next(state.selected, reverse, within);
+    if (next == state.selected) return;
+    state.selected = next;
+    if (!drawCircle(seat, false, false, true)) _ = fallback(seat);
+    if (seat.server.*.switcher_tick != null) c.desktop_changed(seat.server);
+    Origin.emitDetail(seat.server, .seat_windows_seat_activate_window, Origin.detailBit(.desktop));
 }
 
 fn advance(state: *Switcher, reverse: bool) void {
@@ -222,6 +304,10 @@ pub fn step(seat: *Seat, reverse: bool) bool {
             return true;
         }
         if (!triggerHeld(seat)) return true;
+        if (seat.switcher.circle != null) {
+            stepCircle(seat, reverse, false);
+            return true;
+        }
         advance(&seat.switcher, reverse);
         sample(seat, false);
         if (seat.server.*.switcher_tick != null) c.desktop_changed(seat.server);
@@ -260,17 +346,26 @@ pub fn step(seat: *Seat, reverse: bool) bool {
         state.origin_id = original.*.map_id;
         const initial = std.mem.indexOfScalar(u64, state.ids[0..state.count], state.origin_id) orelse return false;
         state.selected = @intCast(initial);
-        advance(&state, reverse);
     } else {
         if (seat.focus != null) return false;
         state.selected = if (reverse) state.count - 1 else 0;
     }
     seat.switcher = state;
-    sample(seat, true);
-    if (!valid(seat) or !draw(seat)) {
+    if (!valid(seat)) {
         _ = cancel(seat);
         return false;
     }
+    if (!drawCircle(seat, true, reverse, true)) {
+        releaseCircle(seat);
+        seat.switcher.selected = state.selected;
+        if (state.origin_id != 0) advance(&seat.switcher, reverse);
+        sample(seat, true);
+        if (!draw(seat)) {
+            _ = cancel(seat);
+            return false;
+        }
+    }
+    if (server.switcher_tick != null) c.desktop_changed(server);
     windows.clearMenuSerial(seat);
     seat.press_serial = 0;
     // The switcher owns pointer interaction, but keyboard focus is not
@@ -294,8 +389,19 @@ pub fn press(seat: *Seat, code: u32) void {
     if (target) |window| acceptTarget(seat, window) else dismiss(seat);
 }
 
+// A disappearing child can invalidate a card before its map ID goes away.
+// The shell clears the stale fence only after rebinding the complete deck.
+fn current(seat: *Seat) bool {
+    const server: *Server = seat.server;
+    return valid(seat) and (seat.switcher.circle == null or (!seat.switcher.circle_stale and server.graphics != null and server.polar_ready != null and !server.capture_suspended and server.guard_view == null));
+}
+
 fn pointerTarget(seat: *Seat, code: u32) ?*Surface {
-    if (code != 0x110 or !seat.inside or !valid(seat)) return null;
+    if (code != 0x110 or !seat.inside or !current(seat)) return null;
+    if (circle(&seat.switcher)) |ring| {
+        const index = ring.pick(c.wl_fixed_to_double(seat.x), c.wl_fixed_to_double(seat.y)) orelse return null;
+        return find(seat.server, seat.switcher.ids[index]);
+    }
     const painted = presented(&seat.switcher) orelse return null;
     const x = c.wl_fixed_to_double(seat.x) - @as(f64, @floatFromInt(painted.box.x));
     const y = c.wl_fixed_to_double(seat.y) - @as(f64, @floatFromInt(painted.box.y));
@@ -305,7 +411,7 @@ fn pointerTarget(seat: *Seat, code: u32) ?*Surface {
 
 pub fn accept(seat: *Seat) void {
     if (!active(seat)) return;
-    if (!valid(seat)) return dismiss(seat);
+    if (!current(seat)) return dismiss(seat);
     const id = seat.switcher.ids[seat.switcher.selected];
     const target = find(seat.server, id) orelse return dismiss(seat);
     acceptTarget(seat, target);

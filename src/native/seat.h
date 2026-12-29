@@ -28,7 +28,8 @@ struct native_switcher {
   uint32_t count, selected, trigger, workspace, head, scale;
   struct rediwm_snap area, work;
   int32_t offset;
-  bool origin_desktop;
+  bool origin_desktop, circle_stale;
+  void *circle;
 };
 
 struct seat {

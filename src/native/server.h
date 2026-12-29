@@ -125,6 +125,8 @@ struct server {
   uint32_t direct_keyboard_group; // confirmed locked layout across seat pauses
   struct surface *drag_icon;
   void (*sync_focus)(struct seat *);
+  bool (*polar_ready)(struct server *, pixman_image_t *);
+  bool (*switcher_fallback)(struct seat *);
   bool (*switcher_tick)(struct seat *);
   bool (*switcher_valid)(struct seat *);
   // Seat-owned IME overlay ordering, absent from headless/nested backends.

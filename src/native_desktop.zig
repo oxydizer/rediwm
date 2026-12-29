@@ -221,6 +221,18 @@ pub const Host = struct {
     icon_service: ?*@import("icon_service.zig").IconService = null,
     icon_wake: ?*wl.EventSource = null,
 
+    fn switcherCircle(context: ?*anyopaque, now: [*c]i64, base: [*c]f32, accent: [*c]f32, background: [*c]bool) callconv(.c) bool {
+        const prefs = if (from(context).preferences) |*p| p else return false;
+        if (prefs.compositor.switcher_style != .circular) return false;
+        now[0] = ui.anim.nowMs();
+        background[0] = prefs.compositor.switcher_circle_bg;
+        const colors = ui.theme.shellPalette().switcherColors();
+        for ([_][*c]f32{ base, accent }, [_][4]f32{ colors.item_border, colors.selected_border }) |dst, rgba| {
+            dst[0..4].* = .{ rgba[0] * rgba[3], rgba[1] * rgba[3], rgba[2] * rgba[3], rgba[3] };
+        }
+        return true;
+    }
+
     fn switcherSample(context: ?*anyopaque, selected: u32, opening: bool, moving: [*c]bool) callconv(.c) i32 {
         return @import("switcher/slide.zig").sample(&from(context).switcher_scroll, ui.anim.nowMs(), selected, opening, moving orelse unreachable);
     }
@@ -809,6 +821,7 @@ pub fn main(init: std.process.Init) u8 {
         .window_open_rules = Host.windowOpenRules,
         .shortcut = Host.shortcut,
         .switcher_modifiers = keyboard_input.switcherModifiers,
+        .switcher_circle = Host.switcherCircle,
         .switcher_sample = Host.switcherSample,
         .switcher_navigation = keyboard_input.switcherNavigation,
         .move_modifier = keyboard_input.moveModifier,

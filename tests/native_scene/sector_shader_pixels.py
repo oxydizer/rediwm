@@ -241,3 +241,15 @@ double distance(const float p[8], double x, double y) {
         for row in (5, 9, 35, 39):
             check(48, row, (0, 0, 0, 0))
         print("PASS: Clint polar crop, transformed UVs, inner/outer border, short source and partial layer")
+
+        frame = bind(C.CDLL(sys.argv[2]), "circle_frame", F, P, P)
+        hits = (C.c_ubyte * (W * H))()
+        height = frame(payload, hits)
+        assert height > 80
+        v2(loc(program, b"poly[0]"), 4, payload)
+        render(0, False, height)
+        assert 0 < sum(hits) < W * H
+        for i, inside in enumerate(hits):
+            alpha = pixels[i * 4 + 3]
+            assert alpha >= 125 if inside else alpha <= 130, (i, inside, alpha)
+        print("PASS: negative-origin Frame.place and retained polar clip agree with 9216 Classic hits")

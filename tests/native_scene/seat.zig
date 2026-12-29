@@ -1748,6 +1748,8 @@ fn switcherNavigation(_: ?*anyopaque, code: u32) callconv(.c) c_int {
         28, 96 => c.SWITCHER_ACCEPT,
         30 => c.SWITCHER_LEFT,
         31 => c.SWITCHER_RIGHT,
+        41 => c.SWITCHER_ABOVE,
+        108 => c.SWITCHER_DOWN,
         else => c.SWITCHER_STAY,
     };
 }
@@ -1804,6 +1806,20 @@ test "native visual switcher freezes MRU, pairs keys and accepts only opener mod
     host.modifiers = Fixture.modifiers;
     host.switcher_modifiers = Fixture.held;
     host.switcher_navigation = switcherNavigation;
+    const Ring = struct {
+        var clock: i64 = 100;
+        fn style(_: ?*anyopaque, now: [*c]i64, base: [*c]f32, accent: [*c]f32, bg: [*c]bool) callconv(.c) bool {
+            now[0] = clock;
+            base[0..4].* = @splat(0);
+            accent[0..4].* = @splat(1);
+            bg[0] = true;
+            return true;
+        }
+        fn ready(_: [*c]Server, _: ?*c.pixman_image_t) callconv(.c) bool {
+            return true;
+        }
+    };
+    host.switcher_circle = Ring.style;
     host.switcher_sample = switcher_sample;
     switcher_time(100, false);
     defer switcher_time(0, false);
@@ -1856,6 +1872,8 @@ test "native visual switcher freezes MRU, pairs keys and accepts only opener mod
     events.modifiers.?(seat, null, 2, c.SWITCHER_ALT | c.SWITCHER_CTRL, 0, 0, 0);
     shortcut = c.SHORTCUT_NEXT;
     events.key.?(seat, null, 3, 3, 15, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    // Pixman must retain the ordinary linear viewport even when circular is requested.
+    try expect(seat.switcher.circle == null);
     try expect(seat.switcher.count == 3 and seat.switcher.head == 1);
     try std.testing.expectEqual(@as(u64, 1), switcher_rows[0]);
     try std.testing.expectEqual(@as(u64, 3), switcher_rows[1]);
@@ -2033,6 +2051,73 @@ test "native visual switcher freezes MRU, pairs keys and accepts only opener mod
     try expect(seat.keys.size == 0 and seat.switcher_keys[0] == 0);
     events.modifiers.?(seat, null, 40, c.SWITCHER_ALT, 0, 0, 0);
 
+    // Start a new MRU gesture, group two windows and pick from the
+    // exact negative-origin snapshot, without resampling the input clock.
+    const old0 = surfaces[0].app_id;
+    const old2 = surfaces[2].app_id;
+    surfaces[0].app_id = @constCast("editor");
+    surfaces[2].app_id = @constCast("editor");
+    surfaces[2].focus_order = 100;
+    surfaces[0].focus_order = 90;
+    surfaces[1].focus_order = 80;
+    server.graphics = @ptrCast(&opaque_slot);
+    server.polar_ready = Ring.ready;
+    seat.inside = true;
+    seat.x = c.wl_fixed_from_int(-550);
+    seat.y = c.wl_fixed_from_int(400);
+    shortcut = c.SHORTCUT_NEXT;
+    events.key.?(seat, null, 40, 40, 15, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    events.key.?(seat, null, 40, 40, 15, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    try expect(seat.switcher.circle != null and switcher_selection == 2 and switcher_box.x < 0);
+    shortcut = c.SHORTCUT_NONE;
+    events.key.?(seat, null, 40, 40, 30, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    events.key.?(seat, null, 40, 40, 30, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    try expect(switcher_selection == 2);
+    shortcut = c.SHORTCUT_NEXT;
+    events.key.?(seat, null, 40, 40, 15, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    events.key.?(seat, null, 40, 40, 15, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    try expect(switcher_selection == 0);
+    shortcut = c.SHORTCUT_NONE;
+    for ([_]u32{ 41, 108 }, 0..) |key, i| {
+        events.key.?(seat, null, 40, 40, key, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+        events.key.?(seat, null, 40, 40, key, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+        try expect(switcher_selection == 1 - i);
+    }
+    shortcut = c.SHORTCUT_NEXT;
+    events.key.?(seat, null, 40, 40, 15, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    events.key.?(seat, null, 40, 40, 15, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    try expect(switcher_selection == 2);
+    Ring.clock = 3000;
+    if (server.switcher_tick) |tick| try expect(tick(seat));
+    try expect(server.switcher_tick == null);
+    // A stale child at the selected sector cannot redirect a press.
+    seat.x = c.wl_fixed_from_int(switcher_box.x + 360);
+    seat.y = c.wl_fixed_from_int(switcher_box.y + 120);
+    seat.switcher.circle_stale = true;
+    c.seat_button(seat, null, 40, 40, 272, c.WL_POINTER_BUTTON_STATE_PRESSED);
+    c.seat_button(seat, null, 40, 40, 272, c.WL_POINTER_BUTTON_STATE_RELEASED);
+    try expect(seat.selected == &surfaces[2] and seat.switcher.circle == null and server.switcher_fallback == null);
+    events.key.?(seat, null, 40, 40, 15, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    events.key.?(seat, null, 40, 40, 15, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    try expect(server.switcher_fallback.?(seat));
+    try expect(seat.switcher.circle == null and switcher_selection == 2 and switcher_box.height == 284);
+    shortcut = c.SHORTCUT_NONE;
+    events.key.?(seat, null, 40, 40, 1, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    events.key.?(seat, null, 40, 40, 1, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    // With a fresh lease the identical press must actually activate the other app.
+    shortcut = c.SHORTCUT_NEXT;
+    seat.inside = true;
+    events.key.?(seat, null, 40, 40, 15, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    events.key.?(seat, null, 40, 40, 15, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    Ring.clock = 6000;
+    if (server.switcher_tick) |tick| try expect(tick(seat));
+    c.seat_button(seat, null, 40, 40, 272, c.WL_POINTER_BUTTON_STATE_PRESSED);
+    c.seat_button(seat, null, 40, 40, 272, c.WL_POINTER_BUTTON_STATE_RELEASED);
+    try expect(seat.selected == &surfaces[1] and seat.switcher.circle == null);
+    surfaces[0].app_id = old0;
+    surfaces[2].app_id = old2;
+    server.polar_ready = null;
+    server.graphics = null;
     // The existing lock reset retires the visible leaf and key ownership.
     shortcut = c.SHORTCUT_NEXT;
     events.key.?(seat, null, 41, 41, 15, c.WL_KEYBOARD_KEY_STATE_PRESSED);

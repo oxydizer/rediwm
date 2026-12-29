@@ -5,6 +5,29 @@ const ui = @import("ui");
 const layout = @import("../switcher/linear_layout.zig");
 
 pub fn paint(_: ?*anyopaque, rows: [*c]const native.struct_desktop_window, count: usize, total: usize, selected: usize, width: i32, height: i32, raw: [*c]u32) callconv(.c) bool {
+    if (rows != null and count > 0 and rows[0].sector != null) {
+        if (raw == null or width != height or width < 360 or width > 720 or count > 128) return false;
+        const pixels = raw[0..@as(usize, @intCast(width * height))];
+        @memset(pixels, 0);
+        var r = ui.paint.Renderer.init(pixels, @intCast(width), @intCast(height), 1);
+        const palette = ui.theme.shellPalette();
+        r.palette = palette;
+        const colors = palette.switcherColors();
+        const d: f32 = @floatFromInt(width);
+        if (rows[0].sector.*.background) {
+            const bg = palette.window_bg;
+            r.fillRect(4, 4, d - 8, d - 8, .{ .color = .{ bg[0], bg[1], bg[2], 1 }, .radius = d / 2, .border_width = 1, .border_color = colors.border });
+        }
+        const hub = @floor(d * 0.36 - 16);
+        const x = @floor((d - hub) / 2);
+        r.fillRect(x, x, hub, hub, .{ .color = colors.item_bg, .radius = hub / 2, .border_width = 1, .border_color = colors.border });
+        for (rows[0..count]) |row| if (row.active) {
+            r.drawTextCentered(x + 8, d / 2 - 22, hub - 16, 20, .{ .content = if (row.title != null) std.mem.span(row.title) else "", .font_size = palette.switcher_title_size, .color = colors.fg });
+            r.drawTextCentered(x + 8, d / 2 + 2, hub - 16, 20, .{ .content = if (row.app_id != null) std.mem.span(row.app_id) else "", .font_size = palette.switcher_app_size, .color = colors.dim });
+            break;
+        };
+        return true;
+    }
     if (rows == null or raw == null or count == 0 or count > 128 or total < count or selected >= total or width <= 0 or width > layout.max_width or height != layout.panel_height) return false;
     const view = layout.sampled(width, total, rows[0].switcher_offset) orelse return false;
     if (view.count != count) return false;

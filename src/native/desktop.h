@@ -44,7 +44,15 @@ struct window_open_rules {
   int8_t maximized, fullscreen; /* 1 open so, -1 never, 0 as the client asks */
 };
 
+#include "../scene_sector.h"
+struct desktop_sector {
+  struct rediwm_sector arc;
+  int32_t x, y, width, height;
+  float border_color[4];
+  bool background;
+};
 struct desktop_window {
+  const struct desktop_sector *sector;
   uint64_t id;
   const char *title, *app_id;
   bool active, minimized;
@@ -136,7 +144,8 @@ struct x11_settings {
 struct desktop_window_menu_geometry { uint32_t head; int32_t x, y, width, height; };
 
 enum desktop_switcher_navigation {
-  SWITCHER_STAY, SWITCHER_DISMISS, SWITCHER_ACCEPT, SWITCHER_LEFT, SWITCHER_RIGHT
+  SWITCHER_STAY, SWITCHER_DISMISS, SWITCHER_ACCEPT, SWITCHER_LEFT, SWITCHER_RIGHT, SWITCHER_UP, SWITCHER_DOWN,
+  SWITCHER_ACTION_MASK = 15, SWITCHER_ABOVE = 16, SWITCHER_ABOVE_REVERSE = 32
 };
 enum desktop_switcher_modifier { SWITCHER_ALT = 1, SWITCHER_CTRL = 2 };
 
@@ -203,6 +212,7 @@ struct desktop_host {
   int (*shortcut)(void *context, uint32_t key);
   /* Genuine depressed Alt/Ctrl, not IME virtual echo or latched modifiers. */
   uint32_t (*switcher_modifiers)(void *context);
+  bool (*switcher_circle)(void *, int64_t *now, float *base, float *accent, bool *background);
   int32_t (*switcher_sample)(void *, uint32_t selected, bool opening, bool *moving);
   int (*switcher_navigation)(void *context, uint32_t key);
   /* Actual keymap Logo modifier, for compositor-owned window moves. */

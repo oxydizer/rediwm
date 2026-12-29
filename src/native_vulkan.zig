@@ -338,6 +338,7 @@ export fn vulkan_start(server: *Server) ?*c.struct_graphics {
         return null;
     };
     if (gpu.interop) gpu.formats = c.dma_start(server, handle);
+    server.polar_ready = drawing.polarReady;
     return handle;
 }
 
@@ -347,6 +348,7 @@ export fn vulkan_frame(server: *Server) bool {
     drawing.compose(gpu, server, null, 0) catch {
         std.debug.print("native Vulkan frame failed, using Pixman\n", .{});
         gpu.disabled = true;
+        server.polar_ready = null;
         server.damage = c.full_frame(server);
         return false;
     };

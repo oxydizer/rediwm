@@ -113,12 +113,38 @@ fn drawable(gpu: *Graphics, item: *const c.struct_scene_draw, damage: Box) bool 
     if (!item.view.*.preview_layer or !frame_clip.sector(shape) or !(shape.sector_height > 0) or
         !std.math.isFinite(shape.sector_height) or !std.math.isFinite(shape.sector_border)) return false;
     if (!polarLinear(item)) return true;
-    const texture = attachment(item.view.*.buffer.*.image) orelse return gpu.upload_linear;
-    return Imported.from(texture.image).?.linear_filter;
+    return filterable(gpu, item.view.*.buffer.*.image);
+}
+
+fn filterable(gpu: *Graphics, image: Pixels) bool {
+    const texture = attachment(image) orelse return gpu.upload_linear;
+    const imported = Imported.from(texture.image) orelse return false;
+    return imported.linear_filter;
+}
+
+pub fn polarReady(raw: [*c]c.struct_server, image: Pixels) callconv(.c) bool {
+    const server: *c.struct_server = raw;
+    const gpu = Graphics.from(server.graphics) orelse return false;
+    if (gpu.disabled or image == null or !filterable(gpu, image)) return false;
+    const format = c.pixman_image_get_format(image);
+    if (format != c.PIXMAN_a8r8g8b8 and format != c.PIXMAN_x8r8g8b8) return false;
+    _ = vulkan.polarSampler(gpu) catch return false;
+    for ([_]bool{ false, true }) |convert| {
+        _ = pipelineFor(gpu, convert, true, false) catch return false;
+        for (server.heads[0..server.head_count]) |*head| {
+            if (head.hdr_white == 0) continue;
+            if (gpu.linear_pass == null) return false;
+            _ = pipelineFor(gpu, convert, true, true) catch return false;
+            break;
+        }
+    }
+    return true;
 }
 
 fn selectPipeline(gpu: *Graphics, convert: bool, sector: bool) Fault!c.VkPipeline {
-    const hdr = gpu.hdr_white != 0;
+    return pipelineFor(gpu, convert, sector, gpu.hdr_white != 0);
+}
+fn pipelineFor(gpu: *Graphics, convert: bool, sector: bool, hdr: bool) Fault!c.VkPipeline {
     var flags: c_uint = if (convert) c.SHADER_CLIENT_COLOR else 0;
     if (hdr) flags |= c.SHADER_LINEAR;
     var pipeline = if (hdr) (if (convert) &gpu.linear_color else &gpu.linear) else (if (convert) &gpu.converted else &gpu.pipeline);

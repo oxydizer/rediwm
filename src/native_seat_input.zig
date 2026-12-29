@@ -778,11 +778,20 @@ fn dispatchKey(seat: *Seat, time: u32, code: u32, state: u32) void {
         if (shortcut == c.SHORTCUT_PREVIOUS or shortcut == c.SHORTCUT_NEXT) {
             _ = switcher.step(seat, shortcut == c.SHORTCUT_PREVIOUS);
         } else if (shell.switcher_navigation) |navigation| {
-            switch (navigation(shell.context, code)) {
+            const action = navigation(shell.context, code);
+            const circular = seat.switcher.circle != null;
+            if (circular and action & (c.SWITCHER_ABOVE | c.SWITCHER_ABOVE_REVERSE) != 0) switcher.member(seat, action & c.SWITCHER_ABOVE_REVERSE != 0);
+            switch (action & c.SWITCHER_ACTION_MASK) {
                 c.SWITCHER_DISMISS => switcher.dismiss(seat),
                 c.SWITCHER_ACCEPT => switcher.accept(seat),
-                c.SWITCHER_LEFT => _ = switcher.step(seat, true),
-                c.SWITCHER_RIGHT => _ = switcher.step(seat, false),
+                c.SWITCHER_UP => switcher.member(seat, true),
+                c.SWITCHER_DOWN => switcher.member(seat, false),
+                c.SWITCHER_LEFT => {
+                    if (!circular) _ = switcher.step(seat, true);
+                },
+                c.SWITCHER_RIGHT => {
+                    if (!circular) _ = switcher.step(seat, false);
+                },
                 else => {},
             }
         }

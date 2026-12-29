@@ -19,6 +19,7 @@ const max_layers = geometry.max_layers;
 pub const Request = struct {
     id: u64 = 0,
     box: Box = .{},
+    polar: ?struct { sector: c.struct_desktop_sector, selected: bool } = null,
     linear_clip: ?struct { origin: i32, width: i32 } = null,
 };
 
@@ -87,6 +88,13 @@ const Slot = struct {
     view: View = .{ .preview_layer = true },
     gone: c.struct_wl_listener = .{ .notify = sourceGone },
     source_serial: u64 = 0,
+    clip: c.struct_rediwm_clip = .{},
+
+    fn resetClip(self: *Slot) void {
+        if (self.view.shell_clip == null) return;
+        self.view.shell_clip = null;
+        c.rediwm_buffer_set_sector_rect(self.view.buffer, null);
+    }
 
     fn clear(self: *Slot) void {
         if (self.view.preview_source != null) {
@@ -94,6 +102,7 @@ const Slot = struct {
             c.wl_list_remove(&self.gone.link);
             self.view.preview_source = null;
         }
+        self.resetClip();
         self.source_serial = 0;
         if (self.view.mask) |mask| _ = c.pixman_image_unref(mask);
         self.view.mask = null;
@@ -104,10 +113,15 @@ const Slot = struct {
     fn sourceGone(raw: [*c]c.struct_wl_listener, _: ?*anyopaque) callconv(.c) void {
         const listener: *c.struct_wl_listener = raw;
         const self: *Slot = @fieldParentPtr("gone", listener);
+        if (self.view.shell_clip != null) {
+            const server = self.view.preview_source.*.server;
+            if (server.*.seat != null) server.*.seat.*.switcher.circle_stale = true;
+        }
         self.clear();
     }
 
     fn bind(self: *Slot, layer: Layer, at: geometry.Placement, x: i32, y: i32) bool {
+        self.resetClip();
         const source = layer.source;
         const b = source.visual.buffer;
         const width = at.right - at.left;
@@ -208,6 +222,64 @@ pub const Deck = struct {
 
     // Call from the existing shell ordering pass after placing the backing
     // panel. None of these leaves own a refresh timer or request a frame.
+    // Atomic from the shell's perspective. A failed import, missing base
+    // layer or unsupported filter retires every leaf before linear redraw.
+    pub fn syncPolar(self: *Deck, server: *Server, requests: []const Request) bool {
+        if (self.bindPolar(server, requests)) {
+            server.seat.*.switcher.circle_stale = false;
+            return true;
+        }
+        self.clear();
+        return false;
+    }
+
+    fn bindPolar(self: *Deck, server: *Server, requests: []const Request) bool {
+        if (!allowed(server, true) or server.graphics == null or requests.len == 0) return false;
+        const ready = server.polar_ready orelse return false;
+        var next: usize = 0;
+        for (requests) |request| {
+            const polar = request.polar orelse return false;
+            const s = polar.sector;
+            const root = find(server, request.id) orelse return false;
+            const size = contentSize(root) orelse return false;
+            const w: f32 = @floatFromInt(size.width);
+            const h: f32 = @floatFromInt(size.height);
+            var layers: [max_layers]Layer = undefined;
+            var used: usize = 0;
+            collect(root, -@as(i64, root.visual.buffer.*.node.x), -@as(i64, root.visual.buffer.*.node.y), 0, &layers, &used);
+            if (used == max_layers) return false;
+            const collapsed = s.arc.radii[0] == s.arc.radii[1];
+            if (!collapsed and !c.rediwm_sector_validate(&s.arc)) return false;
+            var base = false;
+            for (layers[0..used]) |layer| {
+                const at = geometry.placement(size, layer.box, layer.crop, size) orelse continue;
+                if (layer.source == root) base = true;
+                if (!ready(server, layer.source.visual.buffer.*.image)) return false;
+                // Classic starts with a zero-width annulus. It owns neither
+                // a draw nor a hit until the opening curve grows it.
+                if (collapsed) continue;
+                if (next == self.slots.len) return false;
+                const slot_item = self.slot(server, next) orelse return false;
+                const box = request.box;
+                if (!slot_item.bind(layer, .{ .left = 0, .top = 0, .right = box.width, .bottom = box.height, .crop = at.crop }, box.x, box.y)) return false;
+                next += 1;
+                // Include newly acquired leaves in rollback on any later refusal.
+                self.active = @max(self.active, next);
+                slot_item.clip = @import("native_circle_clip.zig").resolve(s, box, polar.selected, @as(f64, w) / h);
+                slot_item.view.shell_clip = &slot_item.clip;
+                const part = [4]f32{ @as(f32, @floatFromInt(at.left)) / w, @as(f32, @floatFromInt(at.top)) / h, @as(f32, @floatFromInt(at.right - at.left)) / w, @as(f32, @floatFromInt(at.bottom - at.top)) / h };
+                c.rediwm_buffer_set_sector_rect(slot_item.view.buffer, if (at.left == 0 and at.top == 0 and at.right == size.width and at.bottom == size.height) null else &part);
+            }
+            if (!base) return false;
+        }
+        self.releaseFrom(next);
+        self.active = next;
+        if (self.root) |tree| {
+            c.rediwm_node_set_enabled(&tree.node, next != 0);
+            if (next != 0) c.rediwm_node_raise_to_top(&tree.node);
+        }
+        return true;
+    }
     pub fn sync(self: *Deck, server: *Server, lease_valid: bool, requests: []const Request) void {
         if (!allowed(server, lease_valid) or requests.len > max_cards) return self.clear();
         var next: usize = 0;
