@@ -286,7 +286,7 @@ pub const Kms = struct {
     }
 
     // Wait for the seat to say what happened to the card, but not for ever.
-    fn awaitSeat(self: *Kms) bool {
+    pub fn awaitSeat(self: *Kms) bool {
         if (!self.started or self.server.failed != 0 or !self.lost()) return false;
         if (c.wl_event_source_timer_update(self.seat_late, seat_ms) < 0) return false;
         self.away = true;
@@ -415,6 +415,7 @@ pub const Kms = struct {
         self.arming = false;
         for (self.active()) |*output| if (output.refused) return false;
         if (server.failed != 0 or !self.outputs[0].enabled) return false;
+        for (self.active()) |*output| output.startGamma();
         // The first frame used synchronous modesets on all heads. Subsequent
         // coverage is confirmed by the last pending page flip instead.
         c.lock_presented(server, c.lock_ticket(server));
@@ -930,6 +931,13 @@ fn listOutputs(server: [*c]Server, out: [*c]c.struct_desktop_output_info, capaci
     return count;
 }
 
+fn refreshGamma(server: [*c]Server) callconv(.c) void {
+    const kms = backend(server);
+    for (kms.active()) |*output| output.updateGamma();
+    // A frame that is already being drawn takes the colors with it.
+    if (kms.started and server.*.render_idle == null and !kms.submit()) kms.fail();
+}
+
 fn applyOutputs(server: [*c]Server, restoring: bool) callconv(.c) c_int {
     return @intCast(backend(server).reconfigure(restoring));
 }
@@ -1138,6 +1146,7 @@ export fn run_kms(fd: c_int, path: ?[*:0]const u8, socket: [*c]const u8, host: *
         .paint_cursor = paintCursor,
         .outputs = listOutputs,
         .apply_outputs = if (path != null) applyOutputs else null,
+        .refresh_gamma = if (path != null) refreshGamma else null,
     };
     const result = c.run_server(socket, &native);
     if (kms.fd >= 0) _ = c.close(kms.fd);

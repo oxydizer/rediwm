@@ -150,6 +150,10 @@ fn applyOutputs(server: *Server, restoring: bool) c.enum_desktop_outputs_result 
     return @intCast(apply(server, restoring));
 }
 
+export fn desktop_refresh_gamma(server: *Server) void {
+    if (server.backend != null) if (server.backend.*.refresh_gamma) |refresh| refresh(server);
+}
+
 export fn desktop_repaint(server: *Server) void {
     server.full_repaint = true;
     @import("native_repaint_origin.zig").emit(server, .auto_layout_desktop_layout_workspace_toggle);

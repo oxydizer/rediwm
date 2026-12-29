@@ -29,6 +29,7 @@ static void *cookie[2];
 static bool dual, watch_seat, configured;
 // The login manager takes the card away before it says so, as systemd does.
 static bool revoked, taken;
+bool fixture_revoked(void) { return revoked; }
 static int connected = 2;
 enum { SECOND_WIDTH = 256, SECOND_HEIGHT = 192 };
 
@@ -129,10 +130,33 @@ drmModeResPtr drmModeGetResources(int fd) {
   return result;
 }
 
+// Reports the last entry of each channel, which is what white becomes.
+// "carried": with a frame, so nothing waited for the hardware.
+enum { GAMMA = 256 };
+extern uint64_t fixture_table[2] __attribute__((weak));
+void fixture_gamma(uint32_t crtc, bool carried, const uint16_t *r, const uint16_t *g, const uint16_t *b, uint32_t size);
+void fixture_gamma(uint32_t crtc, bool carried, const uint16_t *r, const uint16_t *g, const uint16_t *b, uint32_t size) {
+  assert(!r[0] && !g[0] && !b[0]);
+  for (unsigned i = 1; i < size; i++) assert(r[i] >= r[i - 1] && g[i] >= g[i - 1] && b[i] >= b[i - 1]);
+  event(carried ? "carried" : "waited", crtc - CRTC);
+  event("gamma", crtc - CRTC);
+  event("red", r[size - 1]); event("green", g[size - 1]); event("blue", b[size - 1]);
+  event("middle", r[size / 2]);
+}
+
+int drmModeCrtcSetGamma(int fd, uint32_t crtc, uint32_t size, const uint16_t *r, const uint16_t *g, const uint16_t *b) {
+  assert(fd == card && settings_app && size == GAMMA);
+  // The kernel keeps it as a table too, also a neutral one.
+  if (fixture_table) fixture_table[crtc - CRTC] = 1;
+  fixture_gamma(crtc, false, r, g, b, size);
+  return 0;
+}
+
 drmModeCrtcPtr drmModeGetCrtc(int fd, uint32_t id) {
   assert(fd == card && (id == CRTC || id == CRTC + 1));
   drmModeCrtcPtr crtc = calloc(1, sizeof *crtc);
   crtc->crtc_id = id;
+  crtc->gamma_size = settings_app ? GAMMA : 0;
   crtc->mode_valid = !strcmp(scenario, "active") || !strcmp(scenario, "seat-active");
   if (inherited[id - CRTC]) crtc->mode_valid = 1;
   if (!strcmp(scenario, "seat-active") || inherited[id - CRTC]) crtc->buffer_id = 99; /* Previous owner's buffer, never reused. */
@@ -396,7 +420,17 @@ int drmModeSetCrtc(int fd, uint32_t crtc, uint32_t fb, uint32_t x, uint32_t y,
   return 0;
 }
 
+// An errno while the controller is at work.
+int fixture_busy(uint32_t crtc) __attribute__((weak));
+int fixture_flip(int fd, uint32_t crtc, uint32_t fb, uint32_t flags, void *data);
+
 int drmModePageFlip(int fd, uint32_t crtc, uint32_t fb, uint32_t flags, void *data) {
+  int error = settings_app && fixture_busy ? fixture_busy(crtc) : 0;
+  if (error) { event("flip-busy", head(crtc)); errno = error; return -error; }
+  return fixture_flip(fd, crtc, fb, flags, data);
+}
+
+int fixture_flip(int fd, uint32_t crtc, uint32_t fb, uint32_t flags, void *data) {
   unsigned index = head(crtc);
   if (revoked) return denied("denied");
   assert(fd == card && flags == DRM_MODE_PAGE_FLIP_EVENT && !queued[index]);
@@ -522,6 +556,12 @@ int libseat_dispatch(struct libseat *seat, int timeout) {
     taken = false;
     revoked = true;
     leave_scanout();
+    // The other session has the card already, and sets a table of its own.
+    if (fixture_table && !strcmp(scenario, "settings-app")) for (unsigned i = 0; i < 2; i++) {
+      fixture_table[i] = 1;
+      event("gamma", i);
+      event("red", 65535); event("green", 65535); event("blue", 65535);
+    }
     seat->listener->disable_seat(seat, seat->owner);
     // The other session uses both displays.
     if (!strncmp(scenario, "refused", 7)) inherited[0] = inherited[1] = true;

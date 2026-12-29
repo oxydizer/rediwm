@@ -7,8 +7,7 @@ const Output = @import("../Output.zig");
 const loader = @import("config").loader;
 const NightLightConfig = loader.NightLightConfig;
 const color = @import("color.zig");
-const schedule = @import("config").schedule;
-const solar = @import("solar.zig");
+const plan = @import("plan.zig");
 const protocol = @import("../ipc/protocol.zig");
 
 const log = std.log.scoped(.night_light);
@@ -83,77 +82,15 @@ pub const NightLight = struct {
         const utc_offset_s: i32 = if (broken_down) |found| @intCast(found.*.tm_gmtoff) else 0;
         const now_unix: i64 = @intCast(now);
 
-        if (!self.config.enabled) {
-            self.current_temperature = 6500;
-            self.current_phase = .off;
-            self.next_change_unix = null;
-            self.disarmTimer();
-            self.retargetAll();
-            return;
-        }
-
-        switch (self.config.schedule) {
-            .always => {
-                self.current_temperature = self.config.temperature;
-                self.current_phase = .night;
-                self.next_change_unix = null;
-                self.disarmTimer();
-                self.retargetAll();
-            },
-            .fixed => {
-                const eval = schedule.evaluate(self.config, now_unix, utc_offset_s);
-                self.current_temperature = eval.temperature;
-                self.current_phase = switch (eval.phase) {
-                    .off => .off,
-                    .day => .day,
-                    .to_night => .to_night,
-                    .night => .night,
-                    .to_day => .to_day,
-                };
-                self.next_change_unix = eval.next_change_unix;
-                self.retargetAll();
-
-                // Re-arm timer:
-                // 10s during a ramp; otherwise min(next_change - now, 60s)
-                if (eval.phase == .to_night or eval.phase == .to_day) {
-                    self.setTimerMs(10_000);
-                } else {
-                    const diff = if (eval.next_change_unix) |ncu| ncu - now_unix else 60;
-                    const secs = @max(1, @min(diff, 60));
-                    self.setTimerMs(@intCast(secs * 1000));
-                }
-            },
-            .sun => {
-                const lat = self.config.latitude orelse 0.0;
-                const lon = self.config.longitude orelse 0.0;
-                const elevation = solar.elevation(now_unix, lat, lon);
-                const el_next = solar.elevation(now_unix + 60, lat, lon);
-                const rising = el_next > elevation;
-
-                const day_temp = self.config.day_temperature;
-                const night_temp = self.config.temperature;
-
-                if (elevation >= 0.0) {
-                    self.current_phase = .day;
-                    self.current_temperature = day_temp;
-                } else if (elevation <= -6.0) {
-                    self.current_phase = .night;
-                    self.current_temperature = night_temp;
-                } else {
-                    self.current_phase = if (rising) .to_day else .to_night;
-                    const progress = -elevation / 6.0; // 0.0 at day (0°), 1.0 at night (-6°)
-                    // Interpolate in mireds:
-                    const mired_day = 1_000_000.0 / @as(f64, @floatFromInt(day_temp));
-                    const mired_night = 1_000_000.0 / @as(f64, @floatFromInt(night_temp));
-                    const mired = mired_day + progress * (mired_night - mired_day);
-                    self.current_temperature = @intFromFloat(@round(1_000_000.0 / mired));
-                }
-                self.next_change_unix = null;
-                self.retargetAll();
-                // Sun mode always uses the 60s cap:
-                self.setTimerMs(60_000);
-            },
-        }
+        const next = plan.at(self.config, now_unix, utc_offset_s);
+        self.current_temperature = next.temperature;
+        self.current_phase = switch (next.phase) {
+            inline else => |phase| @field(protocol.NightLightPhase, @tagName(phase)),
+        };
+        self.next_change_unix = next.next_change_unix;
+        if (next.wait_ms == null) self.disarmTimer();
+        self.retargetAll();
+        if (next.wait_ms) |wait| self.setTimerMs(wait);
     }
 
     pub fn retargetAll(self: *NightLight) void {
