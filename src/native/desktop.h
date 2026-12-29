@@ -223,6 +223,16 @@ struct desktop_host {
   void (*stop)(void *context);
   bool (*allow_global)(void *context, const char *engine, const char *app, const char *name);
   void (*monitor_settings)(void *context, const char *name, struct monitor_settings *settings);
+  /* Optional, and only on a card: before anything is asked about displays,
+   * which is before `start`. */
+  bool (*prepare)(void *context, void *loop, void *server);
+  /* Optional. Before `monitor_settings`, for each connected display on the
+   * card: its EDID, which may be absent, and the modes it offers. */
+  void (*monitor_found)(void *context, const char *name, const uint8_t *edid, size_t edid_size,
+                        const struct desktop_output_mode *modes, uint32_t mode_count);
+  /* Optional. The displays did not start with these settings. True: ask for
+   * the settings again, there are others. */
+  bool (*monitor_retreat)(void *context);
   uint32_t (*output_scale)(void *context, const char *name, int width, int height, int width_mm, int height_mm);
   /* Fills the display's gamma table. False: leave the display as it is.
    * Optional. */

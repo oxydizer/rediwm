@@ -33,6 +33,8 @@ pub const Options = struct {
     owner: *anyopaque,
     /// The picture is not current any more.
     changed: *const fn (owner: *anyopaque) void,
+    /// Another account is shown: ask for `outputs` again, though not now.
+    outputs_changed: *const fn (owner: *anyopaque) void,
     /// As `changed`, and `shown` comes once every display has it.
     quiet: *const fn (owner: *anyopaque) void,
     /// Nothing is left to do here.
@@ -44,8 +46,8 @@ const scratch_bytes = 64;
 const retry_ms = 1500;
 /// rediwm-dm let go, but a display never showed the last picture.
 const leave_ms = 500;
-/// Not one of the screen's.
-const no_focus: u8 = 255;
+/// The eye in the field.
+const focus_reveal: u8 = 1;
 
 options: Options,
 password: [512:0]u8 = @splat(0),
@@ -62,6 +64,8 @@ key_repeat: ui.key_repeat.KeyRepeat = .{},
 repeat_state: ?*gfx.xkb_state = null,
 repeat_timer: *wl.EventSource = undefined,
 leave_timer: *wl.EventSource = undefined,
+/// The displays change for the account itself, so nobody left.
+adjusting: bool = false,
 default_theme: ui.theme.Theme,
 appearance: ?login_appearance.Saved = null,
 avatar: ?png.Image = null,
@@ -69,8 +73,7 @@ avatar: ?png.Image = null,
 leaving: enum { no, painting, shown } = .no,
 released: bool = false,
 /// A shown password was hidden: the displays draw twice, because each has a
-/// second picture with it. The first of them has no focus ring, or it would
-/// not differ from the next.
+/// second picture with it. That holds for the last picture, too.
 scrubbing: bool = false,
 
 pub fn create(options: Options) !*Login {
@@ -121,7 +124,7 @@ fn hide(self: *Login) void {
 /// a sign-in that has not led to a session is given up.
 pub fn abandon(self: *Login) void {
     self.dropKeys();
-    self.focus = 0;
+    self.focus = if (self.adjusting) self.focus else 0;
     self.giveUp();
     if (self.leaving == .no) self.changed();
 }
@@ -229,7 +232,7 @@ pub fn click(self: *Login, x: f32, y: f32, width: f32, height: f32) void {
     const geo = Geometry.init(width, height);
     const eye = text_field.arrange(geo.field(), layout.fieldOptions(text_field.Options), ui.theme.shellPalette()).trailing.?;
     const greeter = self.options.greeter;
-    if (geo.fieldHit(x, y, eye.x)) |target| {
+    if (geo.fieldHit(x, y, if (self.options.reveal) eye.x else std.math.inf(f32))) |target| {
         self.focus = target;
         if (target != 0) self.activate(target);
     }
@@ -292,7 +295,9 @@ fn apply(self: *Login, action: policy.Action, typed: []const u8) void {
         .focus => |backward| {
             var order: [7]u8 = undefined;
             const greeter = self.options.greeter;
-            self.focus = policy.moveFocus(policy.focusOrder(.{ .users = greeter.users.len, .sessions = greeter.sessions.len }, false, &order), self.focus, backward);
+            const all = policy.focusOrder(.{ .users = greeter.users.len, .sessions = greeter.sessions.len }, false, &order);
+            self.focus = policy.moveFocus(all, self.focus, backward);
+            if (self.focus == focus_reveal and !self.options.reveal) self.focus = policy.moveFocus(all, self.focus, backward);
         },
         .choose => |choice| self.choose(choice.target, choice.delta),
         .left => self.input.left(),
@@ -314,7 +319,7 @@ fn apply(self: *Login, action: policy.Action, typed: []const u8) void {
 fn activate(self: *Login, target: u8) void {
     switch (target) {
         0, 2 => self.submit(),
-        1 => if (self.reveal) self.hide() else {
+        focus_reveal => if (self.reveal) self.hide() else {
             self.reveal = self.options.reveal;
         },
         // Nothing is started from here yet, not even the power commands.
@@ -332,6 +337,7 @@ fn choose(self: *Login, target: u8, delta: isize) void {
         greeter.cycleUser(delta);
         self.clear();
         self.showAccount();
+        self.options.outputs_changed(self.options.owner);
     } else if (target == policy.focus_session) greeter.cycleSession(delta);
     self.status = self.idleStatus();
 }
@@ -398,11 +404,11 @@ fn event(owner: ?*anyopaque, what: greeter_mod.Event) void {
 
 /// Every display shows the picture that `quiet` asked for.
 pub fn shown(self: *Login) void {
-    if (self.leaving != .painting) {
-        if (!self.scrubbing) return;
+    if (self.scrubbing) {
         self.scrubbing = false;
-        return self.changed();
+        return if (self.leaving == .painting) self.options.quiet(self.options.owner) else self.changed();
     }
+    if (self.leaving != .painting) return;
     self.leaving = .shown;
     self.options.greeter.reportQuiet();
     self.finish();
@@ -450,9 +456,22 @@ fn showAccount(self: *Login) void {
             self.appearance = saved;
             ui.theme.global = saved.tokens;
         } else |_| {}
-        self.avatar = @import("login_avatar.zig").load(a, self.options.io, user.name, user.home);
+        // Not from the home: only what the system keeps for a login screen.
+        self.avatar = @import("login_avatar.zig").load(a, self.options.io, user.name, "");
     }
     useFonts();
+}
+
+/// What the shown account's session last had on its displays. Null: nothing.
+pub fn outputs(self: *const Login) ?[]const login_appearance.LoginOutput {
+    return if (self.appearance) |saved| saved.outputs else null;
+}
+
+/// They do not work here. False: there were none.
+pub fn dropOutputs(self: *Login) bool {
+    if (self.outputs() == null) return false;
+    self.appearance.?.outputs = null;
+    return true;
 }
 
 fn useFonts() void {
@@ -465,6 +484,10 @@ fn borrowed(source: ?png.Image) ?ui.paint.Image {
 }
 
 pub fn paint(self: *Login, pixels: []u32, width: i32, height: i32, scale: f32) void {
+    // Or it might not differ from the next picture, which would not be drawn.
+    defer if (self.scrubbing) {
+        pixels[0] ^= 1;
+    };
     var background = screen_paint.lockBackground();
     var renderer = ui.paint.Renderer.init(pixels, width, height, scale);
     const w = @as(f32, @floatFromInt(width)) / scale;
@@ -489,10 +512,11 @@ pub fn paint(self: *Login, pixels: []u32, width: i32, height: i32, scale: f32) v
         .name = if (user) |shown_user| shown_user.real else "",
         .user = if (user) |shown_user| shown_user.name else "",
         .avatar_image = borrowed(self.avatar),
-        .focus = if (self.scrubbing) no_focus else self.focus,
+        .focus = self.focus,
         .busy = self.busy(),
         .prompting = self.prompting(),
         .reveal = self.reveal,
+        .can_reveal = self.options.reveal,
         .status = if (self.caps and std.mem.eql(u8, self.status, self.idleStatus())) i18n.tr("Caps Lock is on") else self.status,
         .layout_label = "",
         .choices = .{

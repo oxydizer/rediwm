@@ -344,7 +344,8 @@ pub const Kms = struct {
             c.kms_discover(self.fd, true, self.host, &paths, &self.inventory);
         if (found == 0 and self.started and self.session != null) {
             _ = c.output_layout(server, null, 0);
-            c.lock_presented(server, c.lock_ticket(server));
+            // A login screen waits for a display that shows it.
+            if (!self.host.guard_every_display) c.lock_presented(server, c.lock_ticket(server));
             @import("native_repaint_origin.zig").emit(server, .kms_enable_output);
             return true;
         }
@@ -417,7 +418,12 @@ pub const Kms = struct {
         self.arming = true;
         @import("native_repaint_origin.zig").emit(server, .kms_show_first_frame);
         self.arming = false;
-        for (self.active()) |*output| if (output.refused) return false;
+        for (self.active()) |*output| if (output.refused) {
+            // Going off takes the keyboard away, and a lock then repaints. Not
+            // at once, on the display that has just refused.
+            server.batch_frames = true;
+            return false;
+        };
         if (server.failed != 0 or !self.outputs[0].enabled) return false;
         for (self.active()) |*output| output.startExtras();
         // The first frame used synchronous modesets on all heads. Subsequent
@@ -550,7 +556,11 @@ pub const Kms = struct {
                 return true;
             }
             // Someone is there to be told about a change of their own.
-            if (self.trial or self.server.failed != 0 or !self.stepDown()) return false;
+            if (self.trial or self.server.failed != 0) return false;
+            if (!self.stepDown()) {
+                const retreat = self.host.monitor_retreat orelse return false;
+                if (!retreat(self.host.context)) return false;
+            }
             self.disableOutput();
             if (self.server.failed != 0) return false;
         }
@@ -1076,6 +1086,7 @@ fn changed(fd: c_int, mask: u32, data: ?*anyopaque) callconv(.c) c_int {
 fn start(server: [*c]Server) callconv(.c) bool {
     const kms = backend(server);
     kms.server = server;
+    if (kms.host.prepare) |prepare| if (!prepare(kms.host.context, c.wl_display_get_event_loop(server.*.display), server)) return false;
     if (kms.path == null) return kms.enableOutput();
     kms.session = c.libseat_open_seat(&listener, kms) orelse return false;
     const fd = c.libseat_get_fd(kms.session);

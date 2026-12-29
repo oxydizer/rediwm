@@ -19,7 +19,10 @@ const wl = @import("wayland").server.wl;
 const greeter_mod = @import("session/greeter.zig");
 const Login = @import("session/native_login.zig");
 const native_session = @import("native_session.zig");
+const hdr_login = @import("output/hdr_login.zig");
+const display_identity = @import("session/display_identity.zig");
 const a = std.heap.c_allocator;
+const max_displays = 16; // As in the display code.
 pub const gpa = @import("memory").gpa;
 
 comptime {
@@ -49,21 +52,36 @@ const Screen = struct {
     login: ?*Login = null,
     greeter: ?*greeter_mod.Greeter = null,
     wake: c_int = -1,
+    displays: [max_displays]Display = undefined,
+    display_count: usize = 0,
+    displays_timer: ?*wl.EventSource = null,
     xkb_context: ?*gfx.xkb_context = null,
     xkb_state: ?*gfx.xkb_state = null,
+
+    /// A connected display and the mode and scale that the shown account's
+    /// session had on it.
+    const Display = struct {
+        name: [48:0]u8 = @splat(0),
+        account: ?hdr_login.LoginOutput = null,
+    };
 
     fn from(context: ?*anyopaque) *Screen {
         return @ptrCast(@alignCast(context.?));
     }
 
-    fn start(context: ?*anyopaque, loop: ?*anyopaque, server: ?*anyopaque) callconv(.c) c_int {
+    // The displays start in the mode of the account that is shown first.
+    fn prepare(context: ?*anyopaque, loop: ?*anyopaque, server: ?*anyopaque) callconv(.c) bool {
         const self = from(context);
         self.server = server.?;
         self.begin(@ptrCast(@alignCast(loop.?))) catch |err| {
             std.log.err("cannot start the login screen: {t}", .{err});
-            return -1;
+            return false;
         };
-        return self.wake;
+        return true;
+    }
+
+    fn start(context: ?*anyopaque, _: ?*anyopaque, _: ?*anyopaque) callconv(.c) c_int {
+        return from(context).wake;
     }
 
     fn begin(self: *Screen, loop: *wl.EventLoop) !void {
@@ -73,6 +91,7 @@ const Screen = struct {
         const greeter = try greeter_mod.Greeter.create(self.io, loop, self.env);
         self.greeter = greeter;
         if (greeter.client == null) return error.NoLoginService;
+        self.displays_timer = try loop.addTimer(*Screen, applyDisplays, self);
         self.login = try Login.create(.{
             .greeter = greeter,
             .io = self.io,
@@ -82,6 +101,7 @@ const Screen = struct {
             .reveal = @import("greeter_options").reveal,
             .owner = self,
             .changed = changed,
+            .outputs_changed = outputsChanged,
             .quiet = quiet,
             .leave = leave,
         });
@@ -93,6 +113,8 @@ const Screen = struct {
         self.login = null;
         if (self.greeter) |greeter| greeter.destroy();
         self.greeter = null;
+        if (self.displays_timer) |timer| timer.remove();
+        self.displays_timer = null;
         if (self.xkb_state) |state| gfx.xkb_state_unref(state);
         self.xkb_state = null;
         if (self.xkb_context) |context_| gfx.xkb_context_unref(context_);
@@ -107,6 +129,77 @@ const Screen = struct {
 
     fn quiet(owner: *anyopaque) void {
         native.desktop_guard_present(from(owner).server);
+    }
+
+    // The displays take the keyboard down with them, which this is called from.
+    fn outputsChanged(owner: *anyopaque) void {
+        from(owner).displays_timer.?.timerUpdate(1) catch {};
+    }
+
+    fn applyDisplays(self: *Screen) c_int {
+        const login = self.login orelse return 0;
+        // Never under a sign-in. If it succeeds, its session decides.
+        if (self.greeter.?.phase != .idle) {
+            self.displays_timer.?.timerUpdate(200) catch {};
+            return 0;
+        }
+        login.adjusting = true;
+        defer login.adjusting = false;
+        // As at login: a refused mode gives way to another one.
+        while (native.desktop_outputs_restore(self.server) == native.OUTPUTS_REFUSED) {
+            if (login.dropOutputs()) continue;
+            native.desktop_session_failed(self.server);
+            break;
+        }
+        return 0;
+    }
+
+    fn retreat(context: ?*anyopaque) callconv(.c) bool {
+        const login = from(context).login orelse return false;
+        if (!login.dropOutputs()) return false;
+        std.log.warn("the account's display settings do not work here", .{});
+        return true;
+    }
+
+    // The classic rule (`output/modes.zig`): the same monitor on the same
+    // connector, and only a mode that it offers.
+    fn monitorFound(context: ?*anyopaque, name: [*c]const u8, edid: [*c]const u8, edid_size: usize, modes: [*c]const native.struct_desktop_output_mode, mode_count: u32) callconv(.c) void {
+        const self = from(context);
+        const known = std.mem.span(name);
+        const known_display = self.find(known) orelse new: {
+            // Names are few, but a dock can bring others.
+            if (self.display_count == self.displays.len) self.display_count = 0;
+            self.display_count += 1;
+            const added = &self.displays[self.display_count - 1];
+            added.* = .{};
+            const length = @min(known.len, added.name.len);
+            @memcpy(added.name[0..length], known[0..length]);
+            break :new added;
+        };
+        known_display.account = null;
+        const login = self.login orelse return;
+        const published = login.outputs() orelse return;
+        if (edid == null) return;
+        const monitor = display_identity.identity(edid[0..edid_size]) orelse return;
+        const entry = hdr_login.monitorSetting(published, known, monitor) orelse return;
+        if (entry.scale == null) return;
+        for (modes[0..mode_count]) |mode| {
+            if (mode.width == entry.width and mode.height == entry.height and mode.refresh_mhz == entry.refresh_mhz) {
+                known_display.account = entry;
+                known_display.account.?.name = ""; // Borrowed.
+            }
+        }
+    }
+
+    fn find(self: *Screen, name: []const u8) ?*Display {
+        for (self.displays[0..self.display_count]) |*entry| if (std.mem.eql(u8, std.mem.sliceTo(&entry.name, 0), name)) return entry;
+        return null;
+    }
+
+    fn accountDisplay(self: *Screen, name: [*c]const u8) ?hdr_login.LoginOutput {
+        const entry = self.find(std.mem.span(name)) orelse return null;
+        // Dropped since then (`retreat`), or another account's.
+        return if (self.login != null and self.login.?.outputs() != null) entry.account else null;
     }
 
     fn leave(owner: *anyopaque) void {
@@ -215,8 +308,8 @@ const Screen = struct {
         return .{};
     }
 
-    /// The displays of the greeter's own configuration, at a fixed rate and
-    /// without HDR.
+    /// The account's mode where it has one, else the greeter's own
+    /// configuration. Always at a fixed rate and without HDR.
     fn monitorSettings(context: ?*anyopaque, name: [*c]const u8, result: [*c]native.struct_monitor_settings) callconv(.c) void {
         const entry = from(context).output(name);
         result.* = .{
@@ -232,10 +325,17 @@ const Screen = struct {
             .y = entry.y orelse 0,
             .enabled = entry.enabled,
         };
+        if (from(context).accountDisplay(name)) |account| {
+            result.*.width = account.width;
+            result.*.height = account.height;
+            result.*.refresh_mhz = account.refresh_mhz;
+        }
     }
 
     fn outputScale(context: ?*anyopaque, name: [*c]const u8, width: c_int, height: c_int, width_mm: c_int, height_mm: c_int) callconv(.c) u32 {
-        const scale = from(context).output(name).scale orelse @import("output_scale.zig").calculate(width, height, width_mm, height_mm);
+        const account = from(context).accountDisplay(name);
+        const chosen = if (account) |entry| if (entry.width == width and entry.height == height) entry.scale else null else null;
+        const scale = chosen orelse from(context).output(name).scale orelse @import("output_scale.zig").calculate(width, height, width_mm, height_mm);
         return @intFromFloat(@round(std.math.clamp(scale, 1, 3) * 120));
     }
 };
@@ -301,11 +401,14 @@ const callbacks: native.struct_desktop_host = .{
     .guard_paint_physical = Screen.paint,
     .guard_clear = Screen.clear,
     .lock_covered = Screen.covered,
+    .prepare = Screen.prepare,
     .start = Screen.start,
     .stop = Screen.stop,
     .step = Screen.step,
     .allow_global = Nothing.allowGlobal,
     .monitor_settings = Screen.monitorSettings,
+    .monitor_found = Screen.monitorFound,
+    .monitor_retreat = Screen.retreat,
     .output_scale = Screen.outputScale,
     .input_settings = Screen.inputSettings,
     .pointer_info = Nothing.pointerInfo,
@@ -341,7 +444,7 @@ pub fn main(init: std.process.Init) u8 {
     @import("platform").process.denyDumps() catch return 1;
     @import("platform").process.ignoreBrokenPipes();
     var screen: Screen = .{ .io = init.io, .env = env };
-    screen.preferences = native_session.loadPreferences(env, init.io);
+    screen.preferences = @import("session/greeter_config.zig").load(a, init.io, env) catch null;
     defer if (screen.preferences) |*prefs| prefs.deinit();
     native_session.applyRegion(env, if (screen.preferences) |*prefs| prefs else null);
     if (screen.preferences) |*prefs| ui.theme.global = prefs.theme;

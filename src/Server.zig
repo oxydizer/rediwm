@@ -454,15 +454,8 @@ pub fn firstAvailableOutput(server: *Server) ?*Output {
 const setup = @import("server/setup.zig");
 pub const init = setup.init;
 
-/// The greeter never writes a config: REDIWM_CONFIG, else the administrator's
-/// <sysconfdir>/rediwm/greeter.toml, else built-in defaults.
 pub fn loadGreeterConfig(io: std.Io, environ: std.process.Environ) !config_loader.Config {
-    const allocator = @import("main.zig").gpa;
-    const path = if (environ.getPosix("REDIWM_CONFIG")) |value| (if (value.len > 0) value else null) else null;
-    const system = @import("install_paths").sysconfdir ++ "/rediwm/greeter.toml";
-    if (path) |value| return parseGreeterFile(value, allocator, io);
-    std.Io.Dir.cwd().access(io, system, .{}) catch return config_loader.default(allocator);
-    return parseGreeterFile(system, allocator, io);
+    return @import("session/greeter_config.zig").load(@import("main.zig").gpa, io, environ);
 }
 
 pub fn executeAction(server: *Server, action: config_actions.Action) void {
@@ -746,12 +739,6 @@ pub fn polkitState(owner: ?*anyopaque, state: polkit_mod.Agent.State) void {
     if (server.notifications) |mgr| {
         _ = mgr.postNotification("Authentication", 0, "", "Authentication agent unavailable", "Could not register with polkit. Another authentication agent may already be running.", &.{}, 1, false, true, 6000, "", null) catch {};
     }
-}
-
-pub fn parseGreeterFile(path: []const u8, a: std.mem.Allocator, io: std.Io) !config_loader.Config {
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(io, path, a, .limited(1 << 20));
-    defer a.free(bytes);
-    return config_loader.parse(a, bytes, path);
 }
 
 pub fn enablePolygons(context: *anyopaque) bool {

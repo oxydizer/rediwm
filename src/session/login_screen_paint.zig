@@ -28,6 +28,8 @@ pub const Screen = struct {
     busy: bool,
     prompting: bool,
     reveal: bool,
+    /// Without it the field has no eye.
+    can_reveal: bool = true,
     status: []const u8,
     layout_label: []const u8,
     choices: ?Choices,
@@ -72,7 +74,9 @@ pub fn paint(renderer: *ui.paint.Renderer, screen: Screen, input: *const ui.widg
     label(renderer, cx, y + 343 * scale, 500 * scale, 36 * scale, if (screen.name.len > 0) screen.name else screen.user, 25 * scale, foreground);
     label(renderer, cx, y + 380 * scale, 500 * scale, 30 * scale, screen.user, 18 * scale, muted);
     if (screen.choices) |choices| paintChoices(renderer, screen.focus, choices, geo, h);
-    const field = text_field.paintSecret(&zoomed, geo.field(), field_options, presentation.fieldState(text_field.State, screen.focus, screen.busy, screen.reveal), input, if (screen.prompting) i18n.tr("Response") else i18n.tr("Password"));
+    var options = field_options;
+    if (!screen.can_reveal) options.trailing = .none;
+    const field = text_field.paintSecret(&zoomed, geo.field(), options, presentation.fieldState(text_field.State, screen.focus, screen.busy, screen.reveal), input, if (screen.prompting) i18n.tr("Response") else i18n.tr("Password"));
     const action = switch (presentation.submit(screen.choices != null, screen.busy, screen.prompting)) {
         .sign_in => i18n.tr("Signing in…"),
         .continue_prompt => i18n.tr("Continue"),

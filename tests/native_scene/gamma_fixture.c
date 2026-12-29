@@ -18,11 +18,12 @@ uint64_t fixture_table[2]; // GAMMA_LUT of each controller
 
 void fixture_vrr(uint32_t crtc, bool on);
 
-enum { CRTC = 41, CONNECTOR = 59, PLANE = 71, TYPE = 1, FB, LUT, LUT_SIZE, VRR, CAPABLE, KEYS, BLOBS = 500, SIZE = 1024 };
-static const char *names[KEYS] = {NULL, "type", "FB_ID", "GAMMA_LUT", "GAMMA_LUT_SIZE", "VRR_ENABLED", "vrr_capable"};
+enum { CRTC = 41, CONNECTOR = 59, PLANE = 71, TYPE = 1, FB, LUT, LUT_SIZE, VRR, CAPABLE, EDID, KEYS, BLOBS = 500, SIZE = 1024 };
+static const char *names[KEYS] = {NULL, "type", "FB_ID", "GAMMA_LUT", "GAMMA_LUT_SIZE", "VRR_ENABLED", "vrr_capable", "EDID"};
 static bool vrr[2];
 static struct drm_color_lut *blobs[8];
 static bool at_work[2];
+static bool greeter(void) { return !strcmp(getenv("REDIWM_TEST_KMS_CASE"), "settings-greeter"); }
 static bool settings_app(void) { return !strcmp(getenv("REDIWM_TEST_KMS_CASE"), "settings-app"); }
 
 static int refusal(const char *name);
@@ -56,12 +57,14 @@ drmModePlane *drmModeGetPlane(int fd, uint32_t id) {
 
 drmModeObjectProperties *drmModeObjectGetProperties(int fd, uint32_t id, uint32_t type) {
   (void)fd;
-  if (!settings_app()) return NULL;
+  if (!settings_app() && !(greeter() && type == DRM_MODE_OBJECT_CONNECTOR)) return NULL;
   drmModeObjectProperties *props = calloc(1, sizeof *props);
   props->props = calloc(KEYS, sizeof *props->props);
   props->prop_values = calloc(KEYS, sizeof *props->prop_values);
 #define PROPERTY(key, value) (props->prop_values[props->count_props] = (value), props->props[props->count_props++] = (key))
-  if (type == DRM_MODE_OBJECT_PLANE) {
+  if (greeter()) {
+    PROPERTY(EDID, id - CONNECTOR + 1); // the blob is in greeter_fixture.c
+  } else if (type == DRM_MODE_OBJECT_PLANE) {
     PROPERTY(TYPE, DRM_PLANE_TYPE_PRIMARY);
     PROPERTY(FB, 0);
   } else if (type == DRM_MODE_OBJECT_CRTC) {

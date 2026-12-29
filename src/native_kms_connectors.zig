@@ -122,6 +122,15 @@ fn record(fd: c_int, inventory: ?*c.struct_kms_inventory, connector: *const c.dr
     known.count += 1;
 }
 
+fn introduce(fd: c_int, connector: *const c.drmModeConnector, name: *const [48]u8, host: *const Host, found: std.meta.Child(@FieldType(Host, "monitor_found"))) void {
+    var info = std.mem.zeroes(c.struct_desktop_output_info);
+    listModes(connector, &info);
+    const edid = @import("native_kms_frame.zig").property(fd, connector.connector_id, c.DRM_MODE_OBJECT_CONNECTOR, "EDID");
+    const blob: ?*c.drmModePropertyBlobRes = if (edid) |known| if (known.value != 0) c.drmModeGetPropertyBlob(fd, @truncate(known.value)) else null else null;
+    defer if (blob) |bytes| c.drmModeFreePropertyBlob(bytes);
+    found(host.context, name, if (blob) |bytes| @ptrCast(bytes.data) else null, if (blob) |bytes| bytes.length else 0, &info.modes, info.mode_count);
+}
+
 const Off = enum {
     no,
     in_settings,
@@ -154,6 +163,7 @@ fn describe(fd: c_int, connector: *const c.drmModeConnector, index: usize, host:
     mode.physical_width = @intCast(connector.mmWidth);
     mode.physical_height = @intCast(connector.mmHeight);
     if (off.* != .ignored) record(fd, inventory, connector, &mode.name);
+    if (host.monitor_found) |found| introduce(fd, connector, &mode.name, host, found);
     var settings: Settings = undefined;
     host.monitor_settings.?(host.context, &mode.name, &settings);
     if (!settings.enabled and off.* != .ignored) {

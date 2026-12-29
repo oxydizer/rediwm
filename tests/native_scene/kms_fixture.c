@@ -247,6 +247,8 @@ int drmModeCreateDumbBuffer(int fd, uint32_t w, uint32_t h, uint32_t bpp, uint32
                             uint32_t *handle, uint32_t *pitch, uint64_t *size) {
   assert(fd == card && dimensions(handles / 2, w, h) && bpp == 32 && !flags);
   if (settings_app && !live) handles = 0;
+  const char *full = getenv("REDIWM_TEST_NO_BUFFER");
+  if (full && w == (uint32_t)atoi(full)) { errno = ENOMEM; return -1; }
   *handle = ++handles;
   assert(handles <= (dual ? 4u : 2u));
   live |= 1u << handles;

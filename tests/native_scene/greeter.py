@@ -21,11 +21,13 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent)]
 from settings_app import Displays, KEYBOARD, MOUSE, PITCH, SEGMENT, TOUCHSCREEN, wait
 
-ESCAPE, BACKSPACE, TAB, ENTER, SHIFT, RIGHT = 1, 14, 15, 28, 42, 106
+ESCAPE, BACKSPACE, TAB, ENTER, SHIFT, RIGHT, DOWN = 1, 14, 15, 28, 42, 106, 108
 CODES = {letter: code for row, first in (("qwertyuiop", 16), ("asdfghjkl", 30), ("zxcvbnm", 44))
          for code, letter in enumerate(row, first)}
 WIDTH, HEIGHT = 1280, 800
-SIZES = (WIDTH, HEIGHT), (1024, 768)  # side by side, the first at the left
+# Width, height and scale of the two displays, side by side.
+DEFAULTS = (WIDTH, HEIGHT, 1), (1024, 768, 1)
+PUBLISHED = (1024, 768, 1.25), (640, 480, 1.5)
 
 
 class Service:
@@ -48,9 +50,10 @@ class Service:
 
 
 class Greeter:
-    def __init__(self, binary, driver, root):
+    def __init__(self, binary, driver, root, **env):
         self.root = root
-        root.mkdir(mode=0o700)
+        self.sizes = DEFAULTS
+        root.mkdir(mode=0o700, exist_ok=True)
         runtime = root / "runtime"
         runtime.mkdir(mode=0o700)
         for name in ("alpha", "beta"):
@@ -75,7 +78,8 @@ class Greeter:
             REDIWM_TEST_KMS_CASE="settings-greeter", REDIWM_TEST_SCANOUT_FD=str(self.storage.fileno()),
             REDIWM_TEST_MONITOR_FD=str(watched.fileno()), REDIWM_TEST_INPUT_FD=str(events.fileno()),
             LIBSEAT_BACKEND="fixture", REDIWM_TEST_SEAT_FD=str(broker.fileno()), REDIWM_TEST_DRM_FD=str(device.fileno()),
-            REDIWM_GREETER_FD=str(client.fileno()))
+            REDIWM_GREETER_FD=str(client.fileno()),
+            REDIWM_TEST_APPEARANCE=str(root / "appearance"), **env)
         self.log = root / "greeter.log"
         with self.log.open("w") as log:
             self.process = subprocess.Popen([binary, "--seat-card", "/dev/dri/fixture-only"], env=self.env,
@@ -109,8 +113,10 @@ class Greeter:
 
     def click(self, x, y, display=0, touch=False):
         """A point of one display's login panel, in the units of its design."""
-        scale, left, top = panel(display)
-        place = int(left + x * scale) + display * WIDTH, int(top + y * scale)
+        width, height, density = self.sizes[display]
+        scale, left, top = panel(width, height)
+        before = self.sizes[0][0] / self.sizes[0][2] if display else 0
+        place = int((left + x * scale) / density + before), int((top + y * scale) / density)
         if touch:
             self.send("d", *place)
             self.send("u", 0)
@@ -149,7 +155,7 @@ class Greeter:
         for action, value in reversed(self.displays.events):
             if action in ("queued", "enabled") and (value > 10) == (display == 0) and value % 10 not in slots:
                 slots.append(value % 10)
-        width, height = SIZES[display]
+        width, height, _ = self.sizes[display]
         pictures = []
         for slot in slots[:2]:
             data = os.pread(self.storage.fileno(), height * PITCH, (slot - 1) * SEGMENT)
@@ -163,16 +169,15 @@ class Greeter:
         assert "panic" not in text and "leak" not in text, text
 
 
-def panel(display):
+def panel(width, height):
     """The classic geometry: 0.85 of a 600x900 canvas that fits the height."""
-    width, height = SIZES[display]
     scale = .85 * height / 900
     return scale, (width - 390 * scale) / 2, (height - 670 * scale) / 2 - 20 * scale
 
 
 def part(picture, x, y, w, h):
     """A part of the login panel, in the units of its design."""
-    scale, left, top = panel(0 if len(picture) == HEIGHT else 1)
+    scale, left, top = panel(len(picture[0]) // 4, len(picture))
     x, y, w, h = left + x * scale, top + y * scale, w * scale, h * scale
     return [row[int(x) * 4:int(x + w) * 4] for row in picture[int(y):int(y + h)]]
 
@@ -194,6 +199,11 @@ def png(path, picture):
                      chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
 
 
+def login_accounts():
+    return [entry.pw_name for entry in sorted(pwd.getpwall(), key=lambda entry: entry.pw_uid)
+            if 1000 <= entry.pw_uid <= 60000 and not entry.pw_shell.endswith(("nologin", "false"))]
+
+
 def listening():
     return {line.split()[-1] for line in Path("/proc/net/unix").read_text().splitlines()[1:]
             if line.split()[3] == "00010000" and len(line.split()) == 8}
@@ -203,8 +213,7 @@ def check_login(binary, driver, root, pictures):
     before = listening()
     greeter = Greeter(binary, driver, root)
     service, key = greeter.service, greeter.key
-    accounts = [entry.pw_name for entry in sorted(pwd.getpwall(), key=lambda entry: entry.pw_uid)
-                if 1000 <= entry.pw_uid <= 60000 and not entry.pw_shell.endswith(("nologin", "false"))]
+    accounts = login_accounts()
     empty = greeter.settled()
     if pictures:
         png(pictures / "greeter.png", empty)
@@ -405,10 +414,206 @@ def check_given_up(binary, driver, root):
     greeter.ended()
 
 
+def check_revealed(binary, driver, root):
+    """Accepted at once while the password can be read on the displays."""
+    for held in (False, True):
+        greeter = Greeter(binary, driver, Path(f"{root}-{held}"))
+        service, key = greeter.service, greeter.key
+        greeter.type("xyz")
+        key(TAB)
+        key(ENTER)
+        shown = [typed(greeter.settled(display)) for display in (0, 1)]
+        key(TAB)
+        greeter.settled()
+        if held:
+            greeter.displays.showing.clear()
+        key(ENTER)
+        assert service.read()["type"] == "login"
+        service.write(type="ok")
+        assert service.read()["type"] == "start"
+        service.write(type="ok")
+        if held:
+            time.sleep(.3)
+            greeter.displays.showing.set()
+        assert service.read() == {"type": "quiet"}
+        for display in (0, 1):
+            pictures = [typed(picture) for picture in greeter.buffers(display)]
+            assert len(pictures) == 2 and shown[display] not in pictures, "the password is still there"
+            for picture in pictures:
+                assert len({row[i:i + 4] for row in picture for i in range(0, len(row), 4)}) == 1, "not the empty screen"
+        service.sock.close()
+        greeter.ended()
+
+
+def publish(greeter_root, theme=None, outputs=None):
+    """What a desktop session of this account would leave for the login screen."""
+    path = greeter_root / f"appearance/{os.getuid()}"
+    path.mkdir(mode=0o755, parents=True, exist_ok=True)
+    (path / "theme.toml").write_text(theme if theme is not None else '[theme]\nlock_bg = "#203040"\naccent = "#20c040"\n')
+    (path / "wallpaper.argb").write_bytes(b"RWA1" + struct.pack("<II", 4, 4) + struct.pack("<I", 0xff806020) * 16)
+    if outputs is None:
+        outputs = [(f"NATIVE-{i + 1}", f"Fixture {i + 1}", *size) for i, size in enumerate(PUBLISHED)]
+    lines = []
+    for name, model, width, height, scale in outputs:
+        identity = 0xcbf29ce484222325
+        for byte in b"Dell Inc.\0" + model.encode() + b"\0\0":
+            identity = (identity ^ byte) * 0x100000001b3 % (1 << 64)
+        lines.append(f"{name} {identity:016x} {width} {height} 60000 203 off {scale}\n")
+    (path / "hdr").write_text("rediwm-hdr 3\n" + "".join(lines))
+
+
+def check_accounts(binary, driver, root, pictures):
+    """Each account has its own look, displays and nothing of the one before."""
+    accounts = login_accounts()
+    own = pwd.getpwuid(os.getuid()).pw_name
+    if len(accounts) != 2 or accounts[1] != own:
+        return print(f"{binary}: SKIPPED the looks of accounts, which need a login account after one other")
+    root.mkdir(mode=0o700)
+    publish(root)
+    greeter = Greeter(binary, driver, root)
+    service, key, click = greeter.service, greeter.key, greeter.click
+    greeter.plug(MOUSE, TOUCHSCREEN)
+    corner = lambda picture: picture[2][8:12]
+
+    def switch(sizes):
+        """To the other account, whose displays are like this."""
+        changed = sizes != greeter.sizes
+        count = greeter.displays.count("enabled")
+        key(DOWN)
+        if changed:
+            greeter.seen("enabled", count + 2)
+        greeter.sizes = sizes
+        screens = greeter.settled(), greeter.settled(1)
+        assert changed or greeter.displays.count("enabled") == count, "dark for nothing"
+        return screens
+
+    greeter.send("p", 5, 5)
+    plain = greeter.settled(), greeter.settled(1)
+    greeter.type("secret")
+    looks = switch(PUBLISHED)
+    if pictures:
+        png(pictures / "greeter-account.png", looks[0])
+        png(pictures / "greeter-account-second.png", looks[1])
+    for old, new in zip(plain, looks):
+        assert corner(old) != corner(new), "no look of its own"
+    # Where things are drawn is where they are hit, at both densities.
+    empty = typed(looks[0])
+    greeter.type("xyz")
+    key(TAB)
+    dots = [typed(greeter.settled(display)) for display in (0, 1)]
+    assert dots[0] != empty
+    click(370, 458, display=1)
+    shown = [typed(greeter.settled(display)) for display in (0, 1)]
+    assert all(one != other for one, other in zip(shown, dots)), "the eye was missed"
+    click(370, 458, touch=True)
+    assert [typed(greeter.settled(display)) for display in (0, 1)] == dots
+    # The arrow keeps the focus although the displays change with the account.
+    count = greeter.displays.count("enabled")
+    click(195 + 110, 270)
+    greeter.seen("enabled", count + 2)
+    greeter.sizes = DEFAULTS
+    greeter.send("p", 5, 5)
+    back = greeter.settled(), greeter.settled(1)
+    assert [corner(picture) for picture in back] == [corner(picture) for picture in plain], "the look stayed"
+    count = greeter.displays.count("enabled")
+    key(RIGHT)
+    greeter.seen("enabled", count + 2)
+    greeter.sizes = PUBLISHED
+    click(200, 458)
+    greeter.send("p", 5, 5)
+    again = greeter.settled(), greeter.settled(1)
+    assert [field(picture) for picture in again] == [field(picture) for picture in looks]
+    assert [corner(picture) for picture in again] == [corner(picture) for picture in looks]
+    # In as this account, by a click on the second display.
+    greeter.type("right")
+    click(195, 534, display=1)
+    assert service.read() == {"type": "login", "user": own}
+    service.write(type="denied", text="no")
+    assert service.read() == {"type": "cancel"}
+    service.write(type="ok")
+    greeter.settled()
+    click(200, 458)
+    greeter.send("p", 5, 5)
+    greeter.type("abc")
+    back = switch(DEFAULTS)
+    assert field(back[0]) == field(plain[0]), "something typed for the other account"
+
+    # What cannot be used is ignored: the displays keep their own modes.
+    one = lambda *entry: [("NATIVE-1", "Fixture 1", *entry)]
+    unusable = {
+        "another monitor": [("NATIVE-1", "Fixture 9", *PUBLISHED[0])],
+        "another connector": [("NATIVE-2", "Fixture 1", *PUBLISHED[0])],
+        "a mode it does not have": one(1600, 900, 1),
+        "an impossible scale": one(1024, 768, 9),
+        "a refused mode": one(800, 600, 1),
+    }
+    for name, outputs in unusable.items():
+        publish(root, outputs=outputs)
+        count = greeter.displays.count("enabled")
+        key(DOWN)
+        greeter.settled()
+        assert corner(greeter.settled()) == corner(looks[0]), name
+        assert (greeter.displays.count("refused") > 0) == (name == "a refused mode"), name
+        # A refusal turns the displays off once, and they come back.
+        assert greeter.displays.count("enabled") >= count + (2 if name == "a refused mode" else 0), name
+        key(DOWN)
+        assert corner(greeter.settled()) == corner(plain[0]), name
+    publish(root, outputs=one(1280, 800, 1.5))
+    # Another density alone turns no display off.
+    count = greeter.displays.count("enabled")
+    key(DOWN)
+    greeter.sizes = (WIDTH, HEIGHT, 1.5), DEFAULTS[1]
+    greeter.type("xyz")
+    key(TAB)
+    dots = typed(greeter.settled())
+    click(370, 458)
+    assert typed(greeter.settled()) != dots, "the eye was missed"
+    assert greeter.displays.count("enabled") == count
+    service.sock.close()
+    greeter.ended()
+
+    # A look that cannot be read leaves the greeter's own.
+    for name, theme in {"broken": '[theme]\nlock_bg = "broken"\n', "no theme": "", "too long": "[theme]\n" + "#" * 70000}.items():
+        place = Path(f"{root}-{name.replace(' ', '-')}")
+        place.mkdir(mode=0o700)
+        publish(place, theme=theme)
+        greeter = Greeter(binary, driver, place)
+        greeter.key(DOWN)
+        assert corner(greeter.settled()) == corner(plain[0]), name
+        assert greeter.displays.count("enabled") == 2, name
+        greeter.service.sock.close()
+        greeter.ended()
+
+    # The account of last time is there from the first picture. Its displays
+    # may not start at all, here for want of a buffer of that size.
+    for name, sizes, env in ("first", PUBLISHED, {}), ("no-start", DEFAULTS, dict(REDIWM_TEST_NO_BUFFER="640")):
+        place = Path(f"{root}-{name}")
+        state = place / "state/rediwm"
+        state.mkdir(parents=True, mode=0o700)
+        place.chmod(0o700)
+        (state / "greeter.state").write_text(f"user={own}\n")
+        publish(place)
+        greeter = Greeter(binary, driver, place, **env)
+        assert greeter.displays.count("enabled") == 2, "two modes at the start"
+        greeter.sizes = sizes
+        for display, look in enumerate(looks if sizes == PUBLISHED else plain):
+            picture = greeter.settled(display)
+            assert corner(picture) == corner(looks[display]), name
+            if sizes == PUBLISHED:
+                assert field(picture) == field(look), name
+            # Drawn to the edge, so this is the size.
+            assert picture[-1][-4:] == corner(picture), name
+        greeter.type("right")
+        greeter.key(ENTER)
+        assert greeter.service.read() == {"type": "login", "user": own}
+        greeter.service.sock.close()
+        greeter.ended()
+
+
 def check_never_shown(binary, driver, root):
     """Accepted, but nobody can see it: no claim that a display shows anything."""
-    for name in ("seat", "displays"):
-        greeter = Greeter(binary, driver, Path(f"{root}-{name}"))
+    for name in ("seat", "displays", "displays while it is drawn"):
+        greeter = Greeter(binary, driver, Path(f"{root}-{name.replace(' ', '-')}"))
         service = greeter.service
         greeter.type("right")
         greeter.key(ENTER)
@@ -417,12 +622,23 @@ def check_never_shown(binary, driver, root):
         assert service.read()["type"] == "start"
         if name == "seat":
             greeter.leave_seat()
-        else:
+        elif name == "displays":
             greeter.kept[0].sendall(b"0")
             greeter.seen("disabled", 2)
             time.sleep(.3)
+        else:
+            greeter.settled()
+            greeter.displays.showing.clear()
         service.write(type="ok")
+        if name.endswith("drawn"):
+            time.sleep(.3)
+            greeter.kept[0].sendall(b"0")
+            time.sleep(1)
+            greeter.displays.showing.set()
         assert service.quiet(1), ("reported without a display", name)
+        if name.endswith("drawn"):
+            greeter.kept[0].sendall(b"2")
+            assert service.read() == {"type": "quiet"}, "a display is back and shows it"
         service.sock.close()
         assert greeter.process.wait(timeout=3) == 0, greeter.log.read_text()
 
@@ -432,8 +648,7 @@ def check_input(binary, driver, root, pictures):
     greeter = Greeter(binary, driver, root)
     greeter.plug(MOUSE, TOUCHSCREEN)
     service, key, click = greeter.service, greeter.key, greeter.click
-    accounts = [entry.pw_name for entry in sorted(pwd.getpwall(), key=lambda entry: entry.pw_uid)
-                if 1000 <= entry.pw_uid <= 60000 and not entry.pw_shell.endswith(("nologin", "false"))]
+    accounts = login_accounts()
     greeter.send("p", 5, 5)
     greeter.settled()
     second = greeter.settled(1)
@@ -537,9 +752,11 @@ def main():
         if subprocess.run(["pkg-config", "--atleast-version=1.33.0", "libinput"]).returncode == 0:
             flags.append("-DREDIWM_LIBINPUT_133")
         subprocess.run(["cc", "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror", *flags, HERE / "kms_fixture.c",
-                        HERE / "input_fixture.c", HERE / "gamma_fixture.c", "-o", driver, "-ldl", "-lgbm"], check=True)
+                        HERE / "input_fixture.c", HERE / "gamma_fixture.c", HERE / "greeter_fixture.c", "-o", driver, "-ldl", "-lgbm"], check=True)
         check_login(binary, driver, tmp / "login", args.pictures)
         check_given_up(binary, driver, tmp / "given-up")
+        check_revealed(binary, driver, tmp / "revealed")
+        check_accounts(binary, driver, tmp / "accounts", args.pictures)
         check_never_shown(binary, driver, tmp / "never-shown")
         check_input(binary, driver, tmp / "input", args.pictures)
         check_lost_service(binary, driver, tmp / "lost")
