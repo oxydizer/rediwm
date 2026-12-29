@@ -100,16 +100,14 @@ pub fn keyEvent(self: *Dispatcher, allocator: Allocator, key: Key, mods: Mods) !
         return .{};
     }
     if (widget.kind == .segmented) {
-        const data = widget.kind.segmented;
-        const first = if (data.selected < data.labels.len) data.selected else 0;
-        const next = switch (key) {
-            .left, .up => first -| 1,
-            .right, .down => @min(first + 1, data.labels.len -| 1),
-            .home => 0,
-            .end => data.labels.len -| 1,
+        const segmented = @import("widgets/segmented.zig");
+        switch (key) {
+            .left, .up => segmented.selectRelative(widget, false, false),
+            .right, .down => segmented.selectRelative(widget, true, false),
+            .home => segmented.selectRelative(widget, true, true),
+            .end => segmented.selectRelative(widget, false, true),
             else => return .{},
-        };
-        @import("widgets/segmented.zig").select(widget, next);
+        }
         return .{};
     }
     if (widget.kind == .stepper) {

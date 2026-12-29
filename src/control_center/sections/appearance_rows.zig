@@ -579,15 +579,10 @@ pub fn buildChromeRow(out: *Section, tokens: theme.Theme) void {
         labelWidget(i18n.tr("Other applications")),
         .{
             .name = "other_app_chrome",
-            // Segmented has no disabled state. Use the existing disabled
-            // select presentation for the effective, fixed Border value.
-            .kind = if (out.cc.server.config.compositor.window_controls == .border) .{ .select = .{
+            .kind = .{ .segmented = .{
                 .labels = panel.translatedLabels(&.{ i18n.msg("Automatic"), i18n.msg("Always"), i18n.msg("Never") }),
                 .selected = @backingInt(@import("config").chrome_policy.effective(&out.cc.server.config.compositor)),
-                .disabled = true,
-            } } else .{ .segmented = .{
-                .labels = panel.translatedLabels(&.{ i18n.msg("Automatic"), i18n.msg("Always"), i18n.msg("Never") }),
-                .selected = @backingInt(out.cc.server.config.compositor.other_app_chrome),
+                .disabled_options = if (out.cc.server.config.compositor.window_controls == .border) &.{ 0, 2 } else &.{},
                 .owner = out,
                 .on_change = &appearance_chrome.ChromeSetting("other_app_chrome").changed,
             } },
