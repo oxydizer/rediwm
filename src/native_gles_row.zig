@@ -92,6 +92,8 @@ pub fn render(raw: [*c]Server, deck: ?*anyopaque, frame: [*c]const c.struct_nati
     self.height = pixels.height;
     const lease = true;
     const scale = @as(f64, @floatFromInt(head.mode.scale)) / c.SCALE_UNIT;
+    self.beginReads();
+    defer self.holdPrivateReads(server);
     if (!self.stageRow(retained, server, &lease, frame, scale, @floatFromInt(frame.*.area.x), @floatFromInt(frame.*.area.y), picture.framebuffer)) return null;
     self.row.shown = next;
     return picture.image;

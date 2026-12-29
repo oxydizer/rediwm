@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 from PIL import Image
@@ -24,15 +25,32 @@ COLORS = {"red": (204, 0, 0), "green": (0, 204, 0), "blue": (0, 0, 204)}
 HERE = Path(__file__).resolve().parent
 
 
+def build_dma_client(tmp):
+    """After build_client: it made the xdg-shell files."""
+    base = subprocess.check_output(["pkg-config", "--variable=pkgdatadir", "wayland-protocols"], text=True).strip()
+    for mode, name in ("client-header", "linux-dmabuf-v1-client-protocol.h"), ("private-code", "linux-dmabuf-v1-protocol.c"):
+        subprocess.run(["wayland-scanner", mode, f"{base}/stable/linux-dmabuf/linux-dmabuf-v1.xml", str(tmp / name)], check=True)
+    subprocess.run(["cc", "-Wall", "-Wextra", "-Werror", f"-I{tmp}", str(HERE / "dma_card_client.c"), str(tmp / "xdg-shell-protocol.c"),
+                    str(tmp / "linux-dmabuf-v1-protocol.c"), "-lwayland-client", "-o", str(tmp / "dma-client")], check=True)
+
+
+def read_into(client):
+    for line in client.stdout:
+        client.lines.append(line.strip())
+
+
 class Desk:
-    def __init__(self, tmp, style, renderer, scale="1"):
+    def __init__(self, tmp, style, renderer, scale="1", dma=None):
         self.tmp, self.clients = tmp, {}
         config = f'[ipc]\nautomation = true\n[compositor]\nxwayland = false\nswitcher_style = "{style}"\nswitcher_opacity = 1.0\n[theme]\nswitcher_bg = "#000000"\n'
         faults = tmp / "faults.so"
         env = {"REDIWM_IPC_AUTOMATION": "1"}
         if renderer == "gles2":
-            subprocess.run(["cc", "-shared", "-fPIC", "-Wall", "-Werror", str(HERE / "cover_flow_faults.c"), "-ldl", "-o", str(faults)], check=True)
+            subprocess.run(["cc", "-shared", "-fPIC", "-Wall", "-Werror", str(HERE / "cover_flow_faults.c"), "-ldl", "-lpthread", "-lGLESv2", "-o", str(faults)], check=True)
             env.update(REDIWM_TEST_PRELOAD=str(faults), REDIWM_TEST_FAULTS=str(tmp), LIBGL_ALWAYS_SOFTWARE="1")
+        if dma:
+            env["REDIWM_TEST_DMA"] = dma
+            build_dma_client(tmp)
         self.process, self.log = spawn_compositor(tmp, renderer=renderer, scale=scale, config_content=config, env_extra=env)
         self.ipc = IPCClient(tmp, timeout=15).__enter__()
         assert self.ipc.get_runtime()["renderer"] == renderer, self.ipc.get_runtime()
@@ -43,6 +61,20 @@ class Desk:
                    REDIWM_TEST_FILL="FF%02X%02X%02X" % color, REDIWM_TEST_NO_CHILD="1", **extra)
         self.clients[name] = subprocess.Popen([str(self.tmp / "client"), "--app-id", name, "--title", name], env=env, stdout=subprocess.DEVNULL)
         wait_for(lambda: self.focused() == name, f"{name} opened")
+
+    def open_dma(self, name, kind="plain"):
+        """A window with linux-dmabuf buffers, its color under a white band."""
+        env = dict(os.environ, XDG_RUNTIME_DIR=str(self.tmp), WAYLAND_DISPLAY=wayland_display_name(self.tmp))
+        client = subprocess.Popen([str(self.tmp / "dma-client"), name, "FF%02X%02X%02X" % COLORS[name], kind],
+                                  env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        self.clients[name] = client
+        client.lines = []
+        threading.Thread(target=read_into, args=(client,), daemon=True).start()
+        wait_for(lambda: self.focused() == name, f"{name} opened")
+
+    def tell(self, name, command):
+        self.clients[name].stdin.write(command + "\n")
+        self.clients[name].stdin.flush()
 
     def focused(self):
         row = self.ipc.get_focused_window()
@@ -302,6 +334,105 @@ def lock(desk):
     assert set(row_of(shot)) == set(row_of(plain))
 
 
+def dma(desk):
+    """Windows with DMA-BUFs beside one with shared memory."""
+    desk.open("blue")
+    desk.open_dma("red", "opaque")
+    desk.open_dma("green", "inverted")
+    plain = desk.still()
+    desk.key(ALT, True)
+    desk.tab()
+    shot = desk.still()
+    row = row_of(shot)
+    assert not linear(shot, plain) and set(row) == set(COLORS), row
+    # Each picture is upright, and so mirrored below: its white band is on top.
+    for name, (x, y) in row.items():
+        if name != "blue":
+            column = [shot.getpixel((x, step)) for step in range(0, y, 2)]
+            assert any(min(pixel) > 235 for pixel in column), f"no band above {name}"
+            below = [shot.getpixel((x, step)) for step in range(y, round(shot.height * 0.53), 2)]
+            assert not any(min(pixel) > 235 for pixel in below), f"{name} is upside down"
+    r, g, b = shot.getpixel((round(shot.width * 0.4), round(shot.height * (0.42 + 0.42 * 0.46) + 6)))
+    assert r > 15 and r > max(g, b), (r, g, b)
+    desk.key(ALT, False)
+    wait_for(lambda: desk.focused() == "red", "the release takes it")
+    for name in ("green", "red", "blue"):
+        desk.key(ALT, True)
+        desk.tab()
+        shot = desk.still()
+        desk.point(shot, *row_of(shot)[name])
+        desk.still()
+        desk.ipc.click()
+        wait_for(lambda: desk.focused() == name, f"a click on {name}, not {desk.focused()}")
+        desk.key(ALT, False)
+
+    # New buffers while the row is open; the old one goes back to its client.
+    client = desk.clients["red"]
+    desk.key(ALT, True)
+    desk.tab()
+    x, y = row_of(desk.still())["red"]
+    desk.tell("red", "color 00CC00")
+    wait_for(lambda: at(desk.picture(), x, y) == "green", "the card shows the new buffer")
+    wait_for(lambda: "release 1" in client.lines, "the old buffer came back")
+    # The buffer on show is destroyed by its client. Its picture stays.
+    desk.tell("red", "drop")
+    wait_for(lambda: "dropped" in client.lines, "dropped")
+    desk.tab()
+    desk.still()
+    desk.key(ESCAPE, True)
+    desk.key(ESCAPE, False)
+    desk.key(ALT, False)
+    desk.key(ALT, True)
+    desk.tab()
+    assert set(row_of(desk.still())) >= {"green", "blue"}
+    # A client that is gone takes the row with it.
+    client.kill()
+    wait_for(lambda: "red" not in desk.windows(), "it closed")
+    assert at(desk.still(), 100, 62) != "red"
+    desk.key(ALT, False)
+
+    # A row that cannot be drawn, then a lost renderer, as with shared memory.
+    desk.open_dma("red")
+    plain = desk.still()
+    desk.key(ALT, True)
+    desk.tab()
+    assert set(row_of(desk.still())) == set(COLORS)
+    (desk.tmp / "row").touch()
+    desk.tab()
+    shot = desk.still()
+    assert set(row_of(shot)) == set(COLORS) and shot.getpixel((1270, 300)) == plain.getpixel((1270, 300)), "linear"
+    (desk.tmp / "row").unlink()
+    desk.key(ALT, False)
+
+
+def fences(desk):
+    """A buffer that a row has read stays with the desktop until the fence is over."""
+    desk.open_dma("red")
+    desk.open_dma("green")
+    client = desk.clients["red"]
+    desk.key(ALT, True)
+    desk.tab()
+    x, y = row_of(desk.still())["red"]
+    desk.log.flush()
+    before = Path(desk.log.name).read_text().count("test fence")
+    assert before, "rows have fences"
+    (desk.tmp / "hold").touch()
+    desk.tab()
+    desk.still()
+    desk.tell("red", "color 0000CC")
+    wait_for(lambda: at(desk.picture(), x, y) == "blue" or "blue" in row_of(desk.picture()), "the new buffer shows")
+    time.sleep(0.3)
+    assert "release 1" not in client.lines, "a buffer that may still be read went back"
+    (desk.tmp / "hold").unlink()
+    wait_for(lambda: "release 1" in client.lines, "it goes back after the fence")
+    # Without a fence the desktop waits itself, and the buffer is free at once.
+    (desk.tmp / "nofence").touch()
+    desk.tell("red", "color CC0000")
+    wait_for(lambda: "release 2" in client.lines, "it goes back without a fence")
+    assert "red" in row_of(desk.still())
+    desk.key(ALT, False)
+
+
 def other_style(desk):
     """Linear and circular switchers are as they were."""
     for name in ("red", "green", "blue"):
@@ -327,11 +458,11 @@ def software(desk):
     wait_for(lambda: desk.focused() == "green", "the release takes it")
 
 
-def run(scenario, style="cover_flow", renderer="gles2", scale="1"):
+def run(scenario, style="cover_flow", renderer="gles2", scale="1", dma=None):
     with tempfile.TemporaryDirectory(prefix="clint-flow-") as directory:
         tmp = Path(directory)
         build_client(tmp)
-        desk = Desk(tmp, style, renderer, scale)
+        desk = Desk(tmp, style, renderer, scale, dma)
         try:
             scenario(desk)
         except BaseException:
@@ -351,7 +482,9 @@ if __name__ == "__main__":
     cases = [(software, "cover_flow", "pixman", "1")] if os.environ.get("REDIWM_TEST_RENDERER") == "pixman" else [
         (live, "cover_flow", "gles2", "1"), (live, "cover_flow", "gles2", "1.5"), (content, "cover_flow", "gles2", "1"),
         (fallback, "cover_flow", "gles2", "1"),
-        (sources, "cover_flow", "gles2", "1"), (lock, "cover_flow", "gles2", "1"), (other_style, "linear", "gles2", "1"), (other_style, "circular", "gles2", "1")]
+        (sources, "cover_flow", "gles2", "1"), (lock, "cover_flow", "gles2", "1"),
+        (dma, "cover_flow", "gles2", "1", "node"), (dma, "cover_flow", "gles2", "1.5", "node"), (fences, "cover_flow", "gles2", "1", "fence"),
+        (other_style, "linear", "gles2", "1"), (other_style, "circular", "gles2", "1")]
     for case in cases:
         if not only or case[0].__name__ in only:
             run(*case)

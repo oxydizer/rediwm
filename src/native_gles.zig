@@ -57,7 +57,7 @@ pub const Graphics = struct {
     tracking_reads: bool = false,
     sampled_failed: bool = false,
 
-    fn beginReads(self: *Graphics) void {
+    pub fn beginReads(self: *Graphics) void {
         self.sampled.clearRetainingCapacity();
         self.sampled_failed = false;
         self.tracking_reads = true;
@@ -173,8 +173,9 @@ pub const Graphics = struct {
                 if (source.server != batch.server or source.visual.buffer == null or
                     source.visual.image_serial != serial or source.visual.buffer.*.image == null or
                     source.visual.buffer.*.image != view.*.buffer.*.image) return false;
-                // Initial admission is packed SDR SHM only. Imported DMA
-                // buffers require independent modifier and fence evidence.
+                // Packed SDR pixels: owned ones, or a client's DMA-BUF that this
+                // renderer imported, whose acquire point is over. The caller
+                // holds what was sampled until the reads are done.
                 const image = view.*.buffer.*.image;
                 const format = c.pixman_image_get_format(image);
                 if ((format != c.PIXMAN_a8r8g8b8 and format != c.PIXMAN_x8r8g8b8) or
@@ -182,8 +183,11 @@ pub const Graphics = struct {
                     c.pixman_image_get_stride(image) != c.pixman_image_get_width(image) * 4 or
                     c.pixman_image_get_data(image) == null) return false;
                 if (images.attachment(image)) |texture| {
-                    if (texture.buffer != null or texture.image != null or texture.wait != null or
-                        texture.upload_source != null or !texture.uploaded or texture.name == 0) return false;
+                    if (texture.upload_source != null) return false;
+                    if (texture.buffer != null) {
+                        if (texture.image == null or gpu_formats(batch.server.graphics) == null) return false;
+                        if (batch.server.sample_ready) |ready| if (!ready(image)) return false;
+                    } else if (texture.image != null or texture.wait != null or !texture.uploaded or texture.name == 0) return false;
                 }
                 var depth: usize = 0;
                 while (source.subsurface != null) : (depth += 1) {
@@ -335,14 +339,30 @@ pub const Graphics = struct {
     }
 
     fn publishFence(self: *Graphics, server: *Server, target: *const images.Image) bool {
-        if (self.sampled_failed) return false;
-        const export_fence = self.export_fence orelse return false;
-        if (target.fd < 0) return false;
-        const sync = c.eglCreateSync(self.display, c.EGL_SYNC_NATIVE_FENCE_ANDROID, null) orelse return false;
-        c.glFlush();
-        const fd = export_fence(self.display, sync);
-        _ = c.eglDestroySync(self.display, sync);
+        if (self.sampled_failed or target.fd < 0) return false;
+        const fd = self.exportFence() orelse return false;
         return c.dma_publish_sampled(server, target.fd, fd, @ptrCast(self.sampled.items.ptr), self.sampled.items.len);
+    }
+
+    /// A sync file that signals once everything drawn so far is done. It is
+    /// negative if the driver failed; whoever takes a fence checks that.
+    fn exportFence(self: *Graphics) ?c_int {
+        const export_fence = self.export_fence orelse return null;
+        const sync = c.eglCreateSync(self.display, c.EGL_SYNC_NATIVE_FENCE_ANDROID, null) orelse return null;
+        c.glFlush();
+        defer _ = c.eglDestroySync(self.display, sync);
+        return export_fence(self.display, sync);
+    }
+
+    /// Ends a pass into a private texture, complete or not. The client buffers
+    /// it sampled stay alive until the GPU has read them.
+    pub fn holdPrivateReads(self: *Graphics, server: *Server) void {
+        defer self.endReads();
+        if (self.sampled.items.len == 0 and !self.sampled_failed) return;
+        if (!self.sampled_failed) if (self.exportFence()) |fd| {
+            if (c.dma_hold_sampled(server, fd, @ptrCast(self.sampled.items.ptr), self.sampled.items.len)) return;
+        };
+        c.glFinish();
     }
 
     // Blend in the same FP16 BT.2020 space as the production pass. The

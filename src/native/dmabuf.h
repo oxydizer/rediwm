@@ -49,6 +49,9 @@ bool dma_publish(struct server *, int target, int fence);
 // Takes ownership of the fence, including on failure.
 bool dma_publish_sampled(struct server *, int target, int fence,
                          pixman_image_t *const *images, size_t count);
+// The same for a pass into a private texture: nothing is published, so no
+// target gets the fence and no frame waits for it.
+bool dma_hold_sampled(struct server *, int fence, pixman_image_t *const *images, size_t count);
 void dma_finish(struct dma_formats *);
 bool dma_offer(struct dma_formats *, uint32_t format, uint64_t modifier);
 const char *dma_node(struct dma_formats *);

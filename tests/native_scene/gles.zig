@@ -598,6 +598,9 @@ export fn dma_publish_sampled(server: *Server, target: c_int, fence: c_int, samp
     @memcpy(sampled_images[0..sampled_count], sampled[0..sampled_count]);
     return dma_publish(server, target, fence);
 }
+export fn dma_hold_sampled(_: *Server, _: c_int, _: [*]const *Image, _: usize) bool {
+    unreachable; // only a card row has private reads
+}
 export fn dma_publish(_: *Server, target: c_int, fence: c_int) bool {
     log(.publish, .{ target >= 0, fence >= 0 });
     if (fence >= 0) _ = std.c.close(fence);
