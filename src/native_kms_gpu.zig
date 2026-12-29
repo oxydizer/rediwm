@@ -9,6 +9,11 @@ const Path = c.struct_kms_path;
 const Cursor = c.struct_direct_cursor;
 const Bo = c.struct_gbm_bo;
 const Image = c.pixman_image_t;
+const Admission = @import("native_scanout_admission.zig");
+const Detail = c.struct_kms_scanout_admission;
+fn note(detail: ?*Detail, reason: Admission.Reason) void {
+    if (detail) |item| item.reason = @backingInt(reason);
+}
 const cursor_trace = @import("native_cursor_trace.zig");
 const CursorResult = enum { hidden, hide_failed, skipped_unchanged, moved, moved_unchanged, uploaded_moved, oversize, allocation_failed, upload_failed, move_failed };
 
@@ -324,43 +329,97 @@ const Gpu = struct {
 
     // Direct scanout is restricted to the exact, opaque, unconverted image.
     // A visible popup, cursor baked into the scene, crop or transform needs composition.
-    fn fullscreen(self: *Gpu) ?*Image {
+    fn fullscreen(self: *Gpu, detail: ?*Detail) ?*Image {
         const server = self.server;
         const box = server.heads[self.head].pixels;
-        const draw = self.onlyDraw() orelse return null;
-        if (!std.meta.eql(draw.target, box)) return null;
+        const draw = self.onlyDraw(detail) orelse return null;
+        if (!std.meta.eql(draw.target, box)) {
+            note(detail, .target_mismatch);
+            return null;
+        }
         const view: *c.struct_scene_view = draw.view;
         const content = &view.item.content;
         const crop = content.src_box;
         var conversion: [4]f32 = undefined;
-        if (view.surface == null or !view.surface.*.fullscreen or @import("native_frame_clip.zig").active(draw.frame_clip) or view.mask != null or !@import("native_inactive.zig").directAllowed(content) or content.transform != 0 or
-            c.color_uniforms(view, &conversion, 0) or draw.source.x != 0 or draw.source.y != 0 or
+        if (view.surface == null or !view.surface.*.fullscreen) {
+            note(detail, .not_fullscreen_surface);
+            return null;
+        }
+        if (@import("native_frame_clip.zig").active(draw.frame_clip) or view.mask != null) {
+            note(detail, .clip_or_mask);
+            return null;
+        }
+        if (!@import("native_inactive.zig").directAllowed(content)) {
+            note(detail, .opacity_or_dim);
+            return null;
+        }
+        if (content.transform != 0) {
+            note(detail, .content_transform);
+            return null;
+        }
+        if (c.color_uniforms(view, &conversion, 0)) {
+            note(detail, .color_conversion);
+            return null;
+        }
+        if (draw.source.x != 0 or draw.source.y != 0 or
             draw.source.width != view.item.width or draw.source.height != view.item.height or
-            crop.x != 0 or crop.y != 0 or crop.width != float(box.width) or crop.height != float(box.height)) return null;
+            crop.x != 0 or crop.y != 0 or crop.width != float(box.width) or crop.height != float(box.height))
+        {
+            note(detail, .source_crop);
+            return null;
+        }
         const pixels = view.buffer.*.image;
-        if (c.pixman_image_get_width(pixels) != box.width or c.pixman_image_get_height(pixels) != box.height or
-            c.pixman_image_get_format(pixels) != c.PIXMAN_x8r8g8b8) return null;
+        if (c.pixman_image_get_width(pixels) != box.width or c.pixman_image_get_height(pixels) != box.height) {
+            note(detail, .buffer_size);
+            return null;
+        }
+        const format = c.pixman_image_get_format(pixels);
+        if (detail) |item| item.pixel_format = @intCast(format);
+        if (format != c.PIXMAN_x8r8g8b8) {
+            note(detail, .pixel_format);
+            return null;
+        }
         return pixels;
     }
 
-    fn onlyDraw(self: *Gpu) ?*const c.struct_scene_draw {
+    fn onlyDraw(self: *Gpu, detail: ?*Detail) ?*const c.struct_scene_draw {
         const draws = &self.server.draws;
         const count = draws.size / @sizeOf(c.struct_scene_draw);
-        if (count == 0) return null;
+        if (count == 0) {
+            note(detail, .no_draw);
+            return null;
+        }
         const items: [*]const c.struct_scene_draw = @ptrCast(@alignCast(draws.data.?));
         var only: ?*const c.struct_scene_draw = null;
         for (items[0..count]) |*draw| {
             if (draw.head != self.head) continue;
-            if (only != null) return null;
+            if (only != null) {
+                if (detail) |item| item.draws_at_least = 2;
+                note(detail, .multiple_draws);
+                return null;
+            }
             only = draw;
         }
+        if (only != null) {
+            if (detail) |item| item.draws_at_least = 1;
+        } else note(detail, .no_draw);
         return only;
     }
 
-    fn clientFrame(self: *Gpu, slot: c_uint) u32 {
-        const pixels = self.fullscreen() orelse return 0;
-        const layout: *const c.struct_dma_layout = c.dma_scanout(pixels) orelse return 0;
-        if (layout.modifier == c.NATIVE_MOD_INVALID) return 0;
+    fn clientFrame(self: *Gpu, slot: c_uint, detail: ?*Detail) u32 {
+        const pixels = self.fullscreen(detail) orelse return 0;
+        const layout: *const c.struct_dma_layout = c.dma_scanout(pixels) orelse {
+            note(detail, .not_dmabuf_or_inverted);
+            return 0;
+        };
+        if (detail) |item| {
+            item.drm_format = layout.format;
+            item.modifier = layout.modifier;
+        }
+        if (layout.modifier == c.NATIVE_MOD_INVALID) {
+            note(detail, .invalid_modifier);
+            return 0;
+        }
         var data: c.struct_gbm_import_fd_modifier_data = .{
             .width = @intCast(layout.width),
             .height = @intCast(layout.height),
@@ -374,9 +433,13 @@ const Gpu = struct {
             data.offsets[i] = @intCast(layout.offset[i]);
         }
         const client = &self.clients[slot];
-        client.bo = c.gbm_bo_import(self.device, c.GBM_BO_IMPORT_FD_MODIFIER, &data, c.GBM_BO_USE_SCANOUT) orelse return 0;
+        client.bo = c.gbm_bo_import(self.device, c.GBM_BO_IMPORT_FD_MODIFIER, &data, c.GBM_BO_USE_SCANOUT) orelse {
+            note(detail, .gbm_import);
+            return 0;
+        };
         if (!self.register(client)) {
             self.drop(client);
+            note(detail, .fb_register);
             return 0;
         }
         client.client = c.pixman_image_ref(pixels);
@@ -1090,7 +1153,12 @@ export fn kms_cursor_move_only(handle: ?*c.struct_kms_gpu, cursor: *const Cursor
 }
 
 export fn kms_client_frame(handle: ?*c.struct_kms_gpu, slot: c_uint) u32 {
-    return from(handle).?.clientFrame(slot);
+    return from(handle).?.clientFrame(slot, null);
+}
+
+export fn kms_client_frame_diagnose(handle: ?*c.struct_kms_gpu, slot: c_uint, detail: *Detail) u32 {
+    detail.* = .{};
+    return from(handle).?.clientFrame(slot, detail);
 }
 
 export fn kms_gpu_frame(handle: ?*c.struct_kms_gpu, slot: c_uint, cursor: ?*const Cursor) u32 {

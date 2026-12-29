@@ -35,6 +35,12 @@ bool kms_cursor_update(struct kms_gpu *, const struct direct_cursor *);
 bool kms_cursor_move_only(struct kms_gpu *, const struct direct_cursor *);
 bool kms_cursor_hide(struct kms_gpu *);
 uint32_t kms_client_frame(struct kms_gpu *, unsigned slot);
+// Bounded diagnostic only. All fields are zero until that stage is reached.
+struct kms_scanout_admission {
+  uint32_t reason, draws_at_least, pixel_format, drm_format;
+  uint64_t modifier;
+};
+uint32_t kms_client_frame_diagnose(struct kms_gpu *, unsigned slot, struct kms_scanout_admission *);
 uint32_t kms_gpu_frame(struct kms_gpu *, unsigned slot, const struct direct_cursor *);
 uint32_t kms_gpu_repair_frame(struct kms_gpu *, unsigned slot, const struct direct_cursor *, struct rediwm_snap damage);
 void kms_gpu_invalidate_repair(struct kms_gpu *);
