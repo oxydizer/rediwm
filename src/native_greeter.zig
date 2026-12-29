@@ -57,6 +57,10 @@ const Screen = struct {
     displays_timer: ?*wl.EventSource = null,
     xkb_context: ?*gfx.xkb_context = null,
     xkb_state: ?*gfx.xkb_state = null,
+    /// What rediwm-dm may be told (`reportReady`).
+    covered: bool = false,
+    shown: bool = false,
+    input: u32 = 0,
 
     /// A connected display and the mode and scale that the shown account's
     /// session had on it.
@@ -208,8 +212,33 @@ const Screen = struct {
     }
 
     // Every display shows the cover, or its latest picture that matters.
-    fn covered(context: ?*anyopaque) callconv(.c) void {
-        if (from(context).login) |login| login.shown();
+    fn coverShown(context: ?*anyopaque) callconv(.c) void {
+        const self = from(context);
+        self.covered = true;
+        if (self.login) |login| login.shown();
+        self.reportReady();
+    }
+
+    fn monitorsShown(context: ?*anyopaque, shown: bool) callconv(.c) void {
+        const self = from(context);
+        self.shown = shown;
+        self.reportReady();
+    }
+
+    fn inputPresent(context: ?*anyopaque, capabilities: u32) callconv(.c) void {
+        const self = from(context);
+        self.input = capabilities;
+        self.reportReady();
+    }
+
+    /// The classic rule (`session/greeter_ready.zig`), as events only: the
+    /// login screen is on all displays that are on, and it can be used.
+    fn reportReady(self: *Screen) void {
+        const greeter = self.greeter orelse return;
+        const needed: u32 = @bitCast(wl.Seat.Capability{ .keyboard = true, .pointer = greeter.ready_pointer_required });
+        if (self.login == null or !self.covered or !self.shown or self.xkb_state == null or self.input & needed != needed) return;
+        if (greeter.ready_sent or !testService(self.io, greeter.client orelse return)) return;
+        greeter.reportReady();
     }
 
     fn paint(context: ?*anyopaque, pixels: [*c]u32, width: c_int, height: c_int, scale: f32) callconv(.c) bool {
@@ -341,6 +370,21 @@ const Screen = struct {
     }
 };
 
+/// Whether the other end is `rediwm-dm --test`, which refuses to run as root.
+/// The kernel says who made the connection. The real service would end the boot
+/// splash or the last session on `ready`, which is not this program's to do yet.
+fn testService(io: std.Io, client: @import("session/dm_ipc.zig").Client) bool {
+    const peer = @import("platform").peer.of(client.fd) orelse return false;
+    if (peer.uid == 0 or peer.uid != std.c.getuid()) return false;
+    var name: [40]u8 = undefined;
+    var bytes: [4096]u8 = undefined;
+    const path = std.fmt.bufPrint(&name, "/proc/{d}/cmdline", .{peer.pid}) catch return false;
+    var args = std.mem.splitScalar(u8, std.Io.Dir.cwd().readFile(io, path, &bytes) catch return false, 0);
+    if (!std.mem.eql(u8, std.fs.path.basename(args.first()), "rediwm-dm")) return false;
+    while (args.next()) |arg| if (std.mem.eql(u8, arg, "--test")) return true;
+    return false;
+}
+
 /// The rest of what the server asks a desktop. There is none, and the cover
 /// keeps clients and pointer away from it.
 const Nothing = struct {
@@ -401,7 +445,9 @@ const callbacks: native.struct_desktop_host = .{
     .guard_every_display = true,
     .guard_paint_physical = Screen.paint,
     .guard_clear = Screen.clear,
-    .lock_covered = Screen.covered,
+    .lock_covered = Screen.coverShown,
+    .monitors_shown = Screen.monitorsShown,
+    .input_present = Screen.inputPresent,
     .prepare = Screen.prepare,
     .start = Screen.start,
     .stop = Screen.stop,

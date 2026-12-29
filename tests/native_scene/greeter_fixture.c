@@ -4,6 +4,7 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <pwd.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -57,4 +58,20 @@ int mlock(const void *address, size_t size) {
     return -1;
   }
   return ((int (*)(const void *, size_t))dlsym(RTLD_NEXT, "mlock"))(address, size);
+}
+
+// Accounts that exist nowhere: "name:uid name:uid".
+static const char *accounts;
+void setpwent(void) {
+  accounts = getenv("REDIWM_TEST_ACCOUNTS");
+  if (!accounts) ((void (*)(void))dlsym(RTLD_NEXT, "setpwent"))();
+}
+struct passwd *getpwent(void) {
+  static char name[32];
+  static struct passwd entry = {.pw_name = name, .pw_passwd = "x", .pw_gecos = "", .pw_dir = "/nonexistent", .pw_shell = "/bin/sh"};
+  int used = 0;
+  if (!accounts) return ((struct passwd *(*)(void))dlsym(RTLD_NEXT, "getpwent"))();
+  if (sscanf(accounts, " %31[^:]:%u%n", name, &entry.pw_uid, &used) != 2) return NULL;
+  accounts += used;
+  return &entry;
 }

@@ -252,14 +252,14 @@ pub const Daemon = struct {
 
     // ---- greeter connection ------------------------------------------------
 
-    fn pumpGreeter(self: *Daemon) void {
+    pub fn pumpGreeter(self: *Daemon) void {
         const conn = self.greeter_conn orelse return;
         conn.fill() catch |err| {
             if (err != error.Disconnected) log.warn("greeter read failed: {}", .{err});
             return self.dropGreeter(null);
         };
         while (self.greeter_conn == conn) {
-            const payload = (conn.frame() catch return self.dropGreeter("oversized frame")) orelse return;
+            const payload = (conn.frame() catch return self.dropGreeter("oversized frame")) orelse return if (conn.ended) self.dropGreeter(null);
             self.handleGreeterFrame(payload);
             if (self.greeter_conn != conn) return;
             conn.consume(payload);

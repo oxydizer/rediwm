@@ -233,6 +233,8 @@ struct desktop_host {
   /* Optional. False: the displays change. True: since then, each has shown a
    * picture in its mode, scale and place. */
   void (*monitors_shown)(void *context, bool shown);
+  /* Optional. The seat has these wl_seat capabilities now, from real devices. */
+  void (*input_present)(void *context, uint32_t capabilities);
   /* Optional. The displays did not start with these settings. True: ask for
    * the settings again, there are others. */
   bool (*monitor_retreat)(void *context);

@@ -229,6 +229,7 @@ const Input = struct {
             c.seat_pointer_events.enter.?(seat, null, 0, null, c.wl_fixed_from_double(x), c.wl_fixed_from_double(y));
         }
         c.seat_capabilities(seat, flags);
+        if (server.desktop_input) |host| if (host.*.input_present) |tell| tell(host.*.context, flags);
         if (server.batch_frames) @import("native_repaint_origin.zig").emit(server, .direct_input_capabilities);
         return true;
     }

@@ -1,6 +1,7 @@
 //! Unit tests for rediwm-dm (`zig build test-dm`).
 const std = @import("std");
 const config = @import("config.zig");
+const daemon_mod = @import("daemon.zig");
 const state = @import("state.zig");
 const proto = @import("proto.zig");
 const dm_ipc = @import("dm_ipc");
@@ -341,4 +342,23 @@ test "readiness acknowledgment is separate from an active PAM conversation" {
     defer response.deinit();
     try std.testing.expect(response.response == .ready);
     try std.testing.expectEqual(state.Action.drop_greeter, try h.request(.ready));
+}
+
+test "a greeter that hangs up in the middle of a request is dropped" {
+    const linux = std.os.linux;
+    var daemon: daemon_mod.Daemon = .init(.{}, std.testing.io, true, null);
+    defer daemon.relay.deinit();
+    daemon.scratch = try std.testing.allocator.alloc(u8, 4096);
+    defer std.testing.allocator.free(daemon.scratch);
+    for ([_][]const u8{ "", "\x28\x00\x00\x00{\"type\"" }) |bytes| {
+        var fds: [2]i32 = undefined;
+        _ = try daemon_mod.check(linux.socketpair(linux.AF.UNIX, linux.SOCK.STREAM, 0, &fds));
+        const conn = try daemon.gpa.create(dm_ipc.Client);
+        conn.* = .fromFd(fds[0]);
+        daemon.greeter_conn = conn;
+        _ = linux.write(fds[1], bytes.ptr, bytes.len);
+        _ = linux.close(fds[1]);
+        daemon.pumpGreeter();
+        try std.testing.expect(daemon.greeter_conn == null);
+    }
 }

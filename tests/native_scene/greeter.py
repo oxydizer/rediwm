@@ -427,6 +427,9 @@ def check_no_eye(binary, driver, root, pictures):
     greeter.plug(MOUSE, TOUCHSCREEN)
     service, key = greeter.service, greeter.key
     greeter.send("p", 5, 5)
+    # Shown and usable, but only `rediwm-dm --test` is told so for now.
+    greeter.settled()
+    assert service.quiet(), "ready was reported to somebody else"
     greeter.type("xyz")
     # One Tab from the field is the Log In button, and one back the field.
     key(TAB)
