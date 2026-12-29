@@ -100,8 +100,14 @@ fn frameState(toplevel: *const Toplevel) window_shape.FrameState {
     return window_shape.FrameState.fromFlags(toplevel.isMaximized(), toplevel.isFullscreen());
 }
 
+/// The theme's radius is the content's; the border round it adds its depth, so
+/// both curves have one center. Clint uses the same rule.
 pub fn cornerRadius(toplevel: *const Toplevel) f32 {
-    return frameState(toplevel).cornerRadius(chrome.frameRadius(), toplevel.chromeDensity());
+    const inner = frameState(toplevel).cornerRadius(chrome.frameRadius(), toplevel.chromeDensity());
+    const depth = chrome.frameBorder();
+    // Before the first layout there is no size to limit the curve.
+    if (toplevel.chrome_width <= 0 or toplevel.chrome_height <= 0) return if (inner > 0) inner + @as(f32, @floatFromInt(depth)) else 0;
+    return @import("ui").control_band_raster.concentricRadius(toplevel.chrome_width - 2 * depth, toplevel.chrome_height - 2 * depth, depth, inner);
 }
 
 /// Classic and native presenters share the frame policy and outline cache.

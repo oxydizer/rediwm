@@ -112,6 +112,7 @@ pub fn syncControlBand(toplevel: *Toplevel) !void {
         .shape = toplevel.shapeKey(),
         .ring = chrome.outerBorder() + chrome.innerBorder(),
         .border = chrome.frameBorder(),
+        .backing = tokens.window_bg,
         .fill = tokens.window_band_fill orelse withAlpha(tokens.window_fg, 0.06),
         .hover_color = tokens.window_band_hover orelse withAlpha(accent, 0.4),
         .active_color = withAlpha(accent, std.math.clamp(tokens.window_band_active_alpha, 0, 1)),

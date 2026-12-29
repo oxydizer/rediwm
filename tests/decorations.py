@@ -167,6 +167,9 @@ def border_only():
 
                     wait_for(has_extra_header if mode == "server" else has_border_only,
                              f"wrong frame for {mode} in Border mode")
+                    # The border adds its depth to the theme's radius, as in Clint.
+                    debug = ipc.get_window_debug(wid)
+                    assert debug["frame_radius"] == ipc.action("get_theme")["tokens"]["radius_lg"] + debug["frame_border"], debug
                     if mode != "server":
                         # Hit the compositor strip, not a client title button.
                         frame = ipc.get_window_debug(wid)["chrome_box"]

@@ -53,6 +53,9 @@ pub const Memo = struct {
     disabled_color: [4]f32,
 
     /// This memo as one strip sees it: segment states off that strip drop out.
+    /// Fills the content corners outside the inner curve.
+    backing: ?[4]f32 = null,
+
     pub fn forEdge(memo: Memo, edge: Edge) Memo {
         var seen = memo;
         const shown = SlotSet.initMany(&stripSlots(edge));
@@ -106,13 +109,14 @@ fn outsideClient(memo: Memo, box: Rect) bool {
         box.y + box.h <= d or box.y >= memo.height - d;
 }
 
-/// `pixels` is `width` × `height` device pixels covering `box`.
+/// `pixels` is `width` × `height` device pixels covering `box`. With a backing
+/// the band also curves round the content's corners, which it covers.
 pub fn paintPixels(pixels: []u32, width: usize, height: usize, memo: Memo, polygon: ?window_shape.Resolved, box: Rect) void {
-    paintWithCorners(pixels, width, height, memo, polygon, box, false);
+    paintWithCorners(pixels, width, height, memo, polygon, box, memo.backing != null);
 }
 
-// Clint's physical rim includes small client corner patches. Preserve that
-// coverage only for nativeRim; Classic keeps its existing logical band slots.
+// Both desktops' rims include small client corner patches. A preview card
+// keeps the logical band slots. Clint's rim paints its own backing.
 fn paintWithCorners(pixels: []u32, width: usize, height: usize, memo: Memo, polygon: ?window_shape.Resolved, box: Rect, extend_corner: bool) void {
     @memset(pixels, 0);
     const scale = memo.scale;
@@ -150,6 +154,12 @@ fn paintWithCorners(pixels: []u32, width: usize, height: usize, memo: Memo, poly
             const px = (@as(f32, @floatFromInt(dx)) + 0.5) / scale + @as(f32, @floatFromInt(box.x));
             const distance = outline(polygon, memo, px, py);
             const depth = -distance;
+            if (memo.backing) |backing| if (polygon == null and px >= border and py >= border and
+                px < @as(f32, @floatFromInt(memo.width)) - border and py < @as(f32, @floatFromInt(memo.height)) - border)
+            {
+                const covered = 1 - sdf.coverage((distance + border) * scale);
+                if (covered > 0) band_ink.blend(&pixels[dy * width + dx], backing, covered);
+            };
             const coverage = sdf.coverage((@abs(depth - middle) - half) * scale);
             if (coverage <= 0) continue;
             const slot = chrome.bandSlotAt(memo.width, memo.height, memo.border, px, py) orelse
