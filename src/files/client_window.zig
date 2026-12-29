@@ -75,6 +75,7 @@ pub fn wmBaseEvent(_: *xdg.WmBase, event: xdg.WmBase.Event, self: *Client) void 
 pub fn recomputeScale(self: *Client) void {
     const new_scale = self.outputs.current().scale;
     if (new_scale != self.scale) {
+        self.momentum.interrupt();
         self.scale = new_scale;
         self.app.scale = new_scale;
         self.app.invalidate();
@@ -99,6 +100,7 @@ pub fn seatEvent(seat: *wl.Seat, event: wl.Seat.Event, self: *Client) void {
                 if (self.pointer) |pointer| pointer.setListener(*Client, pointerEvent, self);
             }
             if (!ev.capabilities.pointer) {
+                self.momentum.interrupt();
                 self.cursor.clearPointer();
                 if (self.pointer) |pointer| pointer.release();
                 self.pointer = null;
@@ -108,6 +110,7 @@ pub fn seatEvent(seat: *wl.Seat, event: wl.Seat.Event, self: *Client) void {
                 if (self.keyboard) |k| k.setListener(*Client, keyboardEvent, self);
             }
             if (!ev.capabilities.keyboard) {
+                self.momentum.interrupt();
                 if (self.keyboard) |k| k.release();
                 self.keyboard = null;
             }
@@ -143,6 +146,7 @@ pub fn titlebarHeight(self: *const Client) i32 {
 pub fn decorationEvent(_: *zxdg.ToplevelDecorationV1, event: zxdg.ToplevelDecorationV1.Event, self: *Client) void {
     switch (event) {
         .configure => |ev| {
+            self.momentum.interrupt();
             self.decoration_mode = @import("ui").decoration_policy.Mode.negotiated(ev.mode);
             self.app.invalidate();
         },
@@ -152,6 +156,7 @@ pub fn decorationEvent(_: *zxdg.ToplevelDecorationV1, event: zxdg.ToplevelDecora
 pub fn xdgToplevelEvent(_: *xdg.Toplevel, event: xdg.Toplevel.Event, self: *Client) void {
     switch (event) {
         .configure => |ev| {
+            self.momentum.interrupt();
             const tbh = self.titlebarHeight();
             const host = @import("app_conflict_host.zig");
             if (ev.width > 0 and ev.height > 0) {
@@ -170,6 +175,7 @@ pub fn xdgToplevelEvent(_: *xdg.Toplevel, event: xdg.Toplevel.Event, self: *Clie
             self.app.invalidate();
         },
         .close => {
+            self.momentum.interrupt();
             self.app.requestClose();
         },
         .configure_bounds, .wm_capabilities => {},
