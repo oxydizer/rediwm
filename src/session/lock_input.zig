@@ -86,7 +86,7 @@ pub fn modifiers(self: *Lock, mods: wlr.Keyboard.ModifierMask) void {
 /// field, and stepping through the greeter's account and session
 /// choices. Buttons, Return and Escape fire once.
 pub fn keyRepeats(self: *const Lock, sym: xkb.Keysym, utf8: []const u8) bool {
-    return focus_policy.repeats(self.focus, self.busy(), self.focus == 0 and @import("../input/repeat_keys.zig").editing(sym, utf8), sym == .Left or sym == .Right);
+    return focus_policy.repeats(self.focus, self.busy(), self.focus == 0 and @import("../input/repeat_keys.zig").editing(sym, utf8), sym == xkb.Keysym.Left or sym == xkb.Keysym.Right);
 }
 
 pub fn key(self: *Lock, sym: xkb.Keysym, utf8: []const u8, mods: wlr.Keyboard.ModifierMask) void {

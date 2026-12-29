@@ -64,23 +64,25 @@ pub const Action = union(enum) {
 /// Only classification reaches this model. Raw UTF-8 and secret state stay
 /// in the caller. The caller also owns the Escape/leave/status side effects.
 pub fn keyAction(sym: anytype, focus: u8, busy: bool, prompting: bool, shift: bool, text_allowed: bool) Action {
-    if (sym == .Escape) return .escape;
+    // Named through the type: a toolkit may declare its keys as constants.
+    const Key = @TypeOf(sym);
+    if (sym == Key.Escape) return .escape;
     if (busy) return .none;
     return switch (sym) {
-        .Tab, .ISO_Left_Tab => .{ .focus = shift or sym == .ISO_Left_Tab },
-        .Up, .Down => if (!prompting) .{ .choose = .{ .target = focus_account, .delta = if (sym == .Up) -1 else 1 } } else .none,
-        .Left, .Right => if (focus == focus_account or focus == focus_session)
-            .{ .choose = .{ .target = focus, .delta = if (sym == .Left) -1 else 1 } }
+        Key.Tab, Key.ISO_Left_Tab => .{ .focus = shift or sym == Key.ISO_Left_Tab },
+        Key.Up, Key.Down => if (!prompting) .{ .choose = .{ .target = focus_account, .delta = if (sym == Key.Up) -1 else 1 } } else .none,
+        Key.Left, Key.Right => if (focus == focus_account or focus == focus_session)
+            .{ .choose = .{ .target = focus, .delta = if (sym == Key.Left) -1 else 1 } }
         else if (focus == 0)
-            (if (sym == .Left) .left else .right)
+            (if (sym == Key.Left) .left else .right)
         else
             .none,
-        .Home => if (focus == 0) .home else .none,
-        .End => if (focus == 0) .end else .none,
-        .Return, .KP_Enter => .{ .activate = focus },
-        .space => if (focus != 0) .{ .activate = focus } else .space,
-        .BackSpace => .backspace,
-        .Delete => if (focus == 0) .delete else .none,
+        Key.Home => if (focus == 0) .home else .none,
+        Key.End => if (focus == 0) .end else .none,
+        Key.Return, Key.KP_Enter => .{ .activate = focus },
+        Key.space => if (focus != 0) .{ .activate = focus } else .space,
+        Key.BackSpace => .backspace,
+        Key.Delete => if (focus == 0) .delete else .none,
         else => if (text_allowed) .insert else .none,
     };
 }
