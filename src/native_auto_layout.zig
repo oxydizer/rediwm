@@ -255,6 +255,12 @@ pub fn anyStrip(server: *Server, id: u32, identity: u64) ?*strips.Entry {
     return if (entry.identity == identity) &entry.strip else null;
 }
 
+/// Whether the strip of this window still moves by itself.
+pub fn stripMoves(surface: *Surface) bool {
+    const entry = stripWith(surface) orelse return false;
+    return entry.strip.motion.moves();
+}
+
 /// Where the gesture that moves a strip is kept.
 pub fn gestureSlot(server: *Server) ?*?Gesture {
     const current: *State = @ptrCast(@alignCast(server.automatic_layout_state orelse return null));
@@ -284,7 +290,10 @@ pub fn motionPresented(server: *Server, head: usize) bool {
 pub fn replaceStrip(server: *Server, id: u32, identity: u64, strip: *scroll.Strip, view: ?f64) void {
     const entry = entryOf(server, id, identity) orelse return;
     const at = view orelse entry.strip.strip.view;
+    const area = entry.strip.area;
     entry.strip.deinit();
+    // The same display: the windows slide to their places.
+    entry.strip.area = area;
     entry.strip.strip = strip.*;
     entry.strip.strip.view = at;
     strip.* = .{};
@@ -994,7 +1003,8 @@ fn arrange(server: *Server) bool {
             if (entry.identity != head.mode.identity) entry.deinit();
             entry.identity = head.mode.identity;
             if (!entry.strip.sync(members[0..count], usable, gap, strips.Preferences.of(server, head, area), selected, if (installed) now else null)) continue;
-            if (current.painting and entry.strip.motion.placed()) server.frame_pending |= @as(u32, 1) << @intCast(index);
+            // A held edge moves its neighbors at once, as the pointer does.
+            const slides = entry.strip.slides and current.drag == null;
             surfaces = wl.Surfaces.init(&server.surfaces);
             while (surfaces.next()) |surface| {
                 if (!eligible(surface) or !workspace.visible(surface) or headFor(server, surface) != index) continue;
@@ -1003,7 +1013,18 @@ fn arrange(server: *Server) bool {
                     continue;
                 };
                 surface.automatic_output = head.mode.identity;
-                if (strips.place(surface, rect, all_edges)) moved = true;
+                // Not one that was elsewhere: new, floating, hidden, or on another display.
+                if (strips.place(surface, rect, all_edges, &entry.strip, slides and surface.strip_output == head.mode.identity)) moved = true;
+            }
+            if (current.painting) {
+                if (entry.strip.motion.placed()) {
+                    server.frame_pending |= @as(u32, 1) << @intCast(index);
+                    entry.strip.ran = true;
+                } else if (entry.strip.ran) {
+                    // Those that wait for its windows to rest look again.
+                    entry.strip.ran = false;
+                    note(server);
+                }
             }
             continue;
         }

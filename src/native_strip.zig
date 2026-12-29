@@ -34,7 +34,14 @@ pub const Entry = struct {
     /// False after an edit: the next pass measures the strip again.
     valid: bool = false,
 
+    /// This pass measured the strip on the same display: windows slide.
+    slides: bool = false,
+    now: i64 = 0,
+    /// The last frame asked for another.
+    ran: bool = false,
+
     pub fn deinit(self: *Entry) void {
+        self.motion.deinit();
         self.strip.deinit(alloc);
         self.members.deinit(alloc);
         self.* = .{};
@@ -46,6 +53,8 @@ pub const Entry = struct {
         // Without a clock every move is at once.
         const now = clock orelse 0;
         const fresh = !std.meta.eql(self.area, area);
+        self.now = now;
+        self.slides = false;
         if (!self.valid or !std.meta.eql(self.area, area) or self.gap != gap or !std.meta.eql(self.options, preferences.options) or !same(self.members.items, members)) {
             self.valid = false;
             self.members.ensureTotalCapacity(alloc, members.len) catch return false;
@@ -58,13 +67,14 @@ pub const Entry = struct {
             self.gap = gap;
             self.options = preferences.options;
             self.valid = true;
+            self.slides = clock != null and !fresh;
         }
         self.pan_speed = preferences.pan_speed;
         self.center = preferences.center;
         self.motion.step(&self.strip, now);
         if (selected) |key| if (self.strip.rectangle(key) != null) {
-            // Another column glides into view. What the strip itself changed,
-            // its size or a window in it, shows at once.
+            // Another column glides into view. After a change of the strip itself
+            // the view is there at once and the windows slide (`place`).
             const glide = !fresh and self.shown != null and !std.meta.eql(self.shown.?, key);
             self.shown = key;
             self.motion.show(&self.strip, key, preferences.center, clock != null and (glide or self.loose), now);
@@ -146,20 +156,37 @@ pub fn actionFor(code: c_int, preferences: *const Preferences) ?targets.Action {
 }
 
 /// Puts a strip window at `rect` of its own size and frame. Moving along the
-/// strip asks nothing of the client; only a new size does. True if it moved.
-pub fn place(surface: *Surface, rect: scroll.Box, edges: u32) bool {
+/// strip asks nothing of the client; only a new size does. A window that keeps
+/// its size, but for a pixel of rounding, slides to a new place if `slides`.
+/// True if it moved.
+pub fn place(surface: *Surface, rect: scroll.Box, edges: u32, entry: *Entry, slides: bool) bool {
     const native = @import("native_window.zig");
     const band = @import("native_band.zig");
     const box: Box = .{ .x = rect.x, .y = rect.y, .width = rect.width, .height = rect.height };
+    const motion = &entry.motion;
+    const key = surface.tile_key;
+    const last = surface.automatic_box;
+    const same_size = last.width == box.width and last.height == box.height and surface.automatic_edges == edges;
+    const keeps = @abs(last.width - box.width) <= 1 and @abs(last.height - box.height) <= 1;
     // The X server is told of every position.
-    if (surface.top == null or surface.xwayland) return c.window_auto_place(surface, box, edges);
-    if (!surface.maximized and !surface.fullscreen) {
-        if (surface.automatic_box.width == box.width and surface.automatic_box.height == box.height and surface.automatic_edges == edges) {
-            surface.automatic_box = box;
-        } else _ = c.window_auto_place(surface, box, edges);
+    if (surface.top == null or surface.xwayland) {
+        if (!keeps) motion.arrive(key) else if (slides) motion.slide(key, @as(i64, last.x) - box.x, @as(i64, last.y) - box.y, entry.now);
+        const beside = motion.beside(key, entry.now);
+        return c.window_auto_place(surface, .{ .x = box.x + beside[0], .y = box.y + beside[1], .width = box.width, .height = box.height }, edges);
+    }
+    const cover = surface.maximized or surface.fullscreen;
+    if (!cover) {
+        if (same_size) surface.automatic_box = box else _ = c.window_auto_place(surface, box, edges);
     }
     const target = if (surface.fullscreen) box else band.inset(surface, box);
-    const moved = native.stripMove(surface, target.x, target.y);
+    if (cover or !keeps or native.resizing(surface, target.width, target.height)) {
+        motion.arrive(key);
+    } else if (slides) {
+        const at = c.window_bounds(surface);
+        motion.slide(key, @as(i64, at.x) - target.x, @as(i64, at.y) - target.y, entry.now);
+    }
+    const beside = motion.beside(key, entry.now);
+    const moved = native.stripMove(surface, target.x + beside[0], target.y + beside[1]);
     if (moved.x == 0 and moved.y == 0) return false;
     // Its dialogs come along, so none ends up over another column.
     var children = wl.Surfaces.init(&surface.server.*.surfaces);

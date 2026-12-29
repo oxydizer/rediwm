@@ -333,6 +333,45 @@ def reduced(desk):
     desk.quiet()
 
 
+def slide(desk):
+    """Windows slide to a new place in the strip, each its own way, and rest."""
+    a, b, c, d = three(desk)
+    ipc, flips = desk.ipc, desk.process.flips
+    first = desk.settle()
+
+    def held(act, what):
+        """Where the windows are when the display has yet to show the first step."""
+        flips.showing.clear()
+        act()
+        time.sleep(0.1)
+        now = {wid: desk.x(wid) for wid in (a, b, c, d)}
+        before = desk.queued()
+        flips.showing.set()
+        after = desk.settle()
+        assert desk.queued() - before > 6, f"{what}: {desk.queued() - before} frames"
+        if what == "undo":
+            time.sleep(1.8)  # its message on the screen fades
+        desk.quiet()
+        return now, after
+
+    # Two columns change places: one goes right, the other left, none jumps.
+    now, after = held(lambda: ipc.action("tiling_action", {"id": a, "action": "swap_right"}), "swap")
+    assert after[b]["x"] < after[a]["x"], after
+    shift = {wid: after[wid]["x"] - first[wid]["x"] for wid in (a, b)}
+    for wid in (a, b):
+        assert shift[wid] and abs(now[wid] - first[wid]["x"]) < abs(shift[wid]) / 2, (wid, now, first, after)
+    # One undo slides them back.
+    now, back = held(lambda: ipc.action("undo", {}), "undo")
+    assert back == first and all(abs(now[wid] - after[wid]["x"]) < abs(shift[wid]) / 2 for wid in (a, b)), (now, after, back)
+
+    # A column that is hidden: the others close up without a jump.
+    ipc.focus_window(a)
+    before = desk.settle()
+    now, after = held(lambda: ipc.action("minimize_window", {"id": b}), "minimize")
+    assert after[a] == before[a] and after[c]["x"] < before[c]["x"], after
+    assert abs(now[c] - before[c]["x"]) < (before[c]["x"] - after[c]["x"]) / 2, (now, before, after)
+
+
 def edge(desk):
     """A column held near the end of the display scrolls the strip under it."""
     a, b, c, d = three(desk)
@@ -458,7 +497,7 @@ name = "NATIVE-2"
 scale = 1.25
 scroll_direction = "vertical"
 '''
-    cases = [(swipes,), (frames,), (fingers,), (others,), (taken,), (reveal,), (reduced, '[animations]\nreduced_motion = "on"\n'), (edge,), (displays, two, "2")]
+    cases = [(swipes,), (frames,), (fingers,), (others,), (taken,), (reveal,), (slide,), (reduced, '[animations]\nreduced_motion = "on"\n'), (edge,), (displays, two, "2")]
     for case in cases:
         if len(sys.argv) < 2 or case[0].__name__ in sys.argv[1:]:
             run(*case)
