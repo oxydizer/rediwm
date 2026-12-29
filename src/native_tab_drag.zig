@@ -9,6 +9,8 @@ const title_tabs = @import("ui").widgets.title_tabs;
 const landing_policy = @import("desktop_model").tab_landing;
 const Tabs = @import("native_titlebar_tabs.zig");
 const TabGroup = @import("native_tab_group.zig");
+const dwell = @import("input/drag_hover.zig");
+const ghost = @import("native_tab_ghost.zig");
 const Surface = c.struct_surface;
 const Seat = c.struct_seat;
 
@@ -70,9 +72,10 @@ pub fn wheel(seat: *Seat, delta: f64) bool {
 
 /// The pointer moved. True while a tab is pressed, which then owns the motion.
 pub fn motion(seat: *Seat) bool {
+    if (resting.window_id != null) resting = .{};
     if (pressed == 0) return false;
     const source = pressedStrip(seat.server) orelse {
-        pressed = 0;
+        cancel(seat.server);
         return false;
     };
     const drag = &source.tabs.drag;
@@ -92,6 +95,12 @@ pub fn motion(seat: *Seat) bool {
     if (snapReorder(source.surface, shown, owner)) changed = true;
     if (changed) Tabs.changed(source.surface);
     mark(seat.server, if (drag.out) dropTarget(seat, source.surface, owner) else null);
+    if (drag.out) {
+        const title = for (shown.strip.tabs) |tab| {
+            if (tab.id == drag.id) break tab.title;
+        } else "";
+        ghost.follow(owner.surface, title, shown.scale, at[0], at[1]);
+    } else ghost.hide(seat.server);
     return true;
 }
 
@@ -121,6 +130,7 @@ pub fn release(seat: *Seat) void {
 /// Ends a press without acting on it.
 pub fn cancel(server: *c.struct_server) void {
     mark(server, null);
+    ghost.hide(server);
     if (pressed == 0) return;
     if (TabGroup.find(server, pressed)) |surface| {
         if (Tabs.find(surface)) |tabs| tabs.drag.cancel();
@@ -308,7 +318,16 @@ fn windowTarget(seat: *Seat, moved: *Surface) ?Target {
 
 /// A move grab moved `moved`: the strip under the pointer shows the marker.
 pub fn windowMoved(seat: *Seat, moved: *Surface) void {
-    mark(seat.server, windowTarget(seat, moved));
+    const target = windowTarget(seat, moved);
+    mark(seat.server, target);
+    fade(seat.server, if (target != null) moved else null);
+}
+
+fn fade(server: *c.struct_server, window: ?*Surface) void {
+    const id = if (window) |moved| moved.map_id else 0;
+    if (server.joining_window == id) return;
+    server.joining_window = id;
+    @import("native_repaint_origin.zig").emit(server, .seat_grab_move_to);
 }
 
 /// The move grab ended. With `apply`, over a strip, `moved` joins that
@@ -317,8 +336,46 @@ pub fn windowMoved(seat: *Seat, moved: *Surface) void {
 pub fn windowDropped(seat: *Seat, moved: *Surface, apply: bool) bool {
     const found = if (apply) windowTarget(seat, moved) else null;
     mark(seat.server, null);
+    fade(seat.server, null);
     const target = found orelse return false;
     TabGroup.joinWindow(target.surface, moved, target.action.window) catch return false;
     c.seat_activate_window(seat, moved);
     return true;
+}
+
+/// The tab a drag of files or text rests on, and the wait before it opens.
+var resting: dwell.Hover = .{};
+var resting_timer: ?*c.struct_wl_event_source = null;
+
+/// Files or text were dragged: resting on a tab opens it, so they can be
+/// dropped in its view (`input/drag_tab_hover.zig`).
+pub fn contentDragged(seat: *Seat) void {
+    const over = tabUnderDrag(seat);
+    switch (resting.motion(if (over) |tab| tab.surface.map_id else null, if (over) |tab| tab.id else 0)) {
+        .keep => return,
+        .arm => {
+            if (resting_timer == null) resting_timer = c.wl_event_loop_add_timer(c.wl_display_get_event_loop(seat.server.*.display), opened, seat);
+            if (resting_timer) |timer| _ = c.wl_event_source_timer_update(timer, dwell.delay_ms);
+        },
+        .disarm => if (resting_timer) |timer| {
+            _ = c.wl_event_source_timer_update(timer, 0);
+        },
+    }
+    band.nestedHoverChanged(seat);
+}
+
+fn tabUnderDrag(seat: *Seat) ?struct { surface: *Surface, id: u64 } {
+    if (seat.transfer == null) return null;
+    const at = point(seat);
+    const over = band.hit(seat.server, at[0], at[1]) orelse return null;
+    const title = over.title orelse return null;
+    if (title != .tab or title.tab != .tab) return null;
+    return .{ .surface = over.surface, .id = title.tab.tab };
+}
+
+fn opened(data: ?*anyopaque) callconv(.c) c_int {
+    const seat: *Seat = @ptrCast(@alignCast(data.?));
+    const over = tabUnderDrag(seat) orelse return 0;
+    if (resting.matches(over.surface.map_id, over.id)) TabGroup.selectTab(over.surface, over.id);
+    return 0;
 }

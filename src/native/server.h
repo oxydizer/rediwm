@@ -91,6 +91,8 @@ struct server {
   struct scene_view *osd_view; // noninteractive, never a pointer target
   struct scene_view *tooltip_view; // noninteractive, never a pointer target
   struct scene_view *snap_preview_view;
+  uint64_t joining_window; // moved over a strip it would join, and faded; a map ID
+  struct scene_view *tab_ghost; // a tab dragged out of its window, under the pointer
   struct edge_snap snap_preview;
   struct pair_presentation pair_presentation;
   bool (*snap_preview_target)(struct server *, struct edge_snap *);

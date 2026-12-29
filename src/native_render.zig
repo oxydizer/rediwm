@@ -106,6 +106,7 @@ export fn repaint(server: *Server) void {
     c.desktop_order(server);
     @import("native_snap_preview.zig").snap_preview_sync(server);
     if (server.drag_icon != null) c.rediwm_node_raise_to_top(&server.drag_icon.*.tree.*.node);
+    if (server.tab_ghost != null) c.rediwm_node_raise_to_top(&server.tab_ghost.*.buffer.*.node);
     c.tree_stack(server);
     if (!views_render.render_layout_scene(server)) return c.desktop_session_failed(server);
     @import("native_auto_layout.zig").desktop_layout_sync(server);
@@ -131,6 +132,7 @@ export fn repaint(server: *Server) void {
         for (0..2) |pass| {
             if (!order(server)) break;
             if (server.drag_icon != null) c.rediwm_node_raise_to_top(&server.drag_icon.*.tree.*.node);
+            if (server.tab_ghost != null) c.rediwm_node_raise_to_top(&server.tab_ghost.*.buffer.*.node);
             c.tree_stack(server);
             if (!views_render.render_layout_scene(server)) return c.desktop_session_failed(server);
             c.cull_covered(server);

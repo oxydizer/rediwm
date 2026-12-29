@@ -59,6 +59,13 @@ pub export fn tree_init(surface: *Surface) bool {
     return true;
 }
 
+/// The window a leaf is part of: its own surfaces, rim and titlebar.
+fn windowOf(server: *Server, buffer: *c.struct_rediwm_buffer) ?*Surface {
+    var node = &buffer.node;
+    while (node.parent != null and node.parent != &server.scene.*.tree) node = &node.parent.*.node;
+    return if (node == &buffer.node) null else @ptrCast(@alignCast(node.data));
+}
+
 // The lock guard and its own surfaces are the only leaves shown while locked.
 fn collect(raw: [*c]c.struct_rediwm_buffer, x: c_int, y: c_int, data: ?*anyopaque) callconv(.c) void {
     const server: *Server = @ptrCast(@alignCast(data.?));
@@ -80,7 +87,11 @@ fn collect(raw: [*c]c.struct_rediwm_buffer, x: c_int, y: c_int, data: ?*anyopaqu
     item.kind = if (view.surface != null) c.REDIWM_ITEM_SURFACE else c.REDIWM_ITEM_BUFFER;
     item.enabled = true;
     item.scale = 1;
-    c.rediwm_item_set_buffer(item, buffer, buffer.opacity * buffer.alpha_multiplier);
+    var opacity = buffer.opacity * buffer.alpha_multiplier;
+    if (server.joining_window != 0) if (windowOf(server, buffer)) |window| if (window.map_id == server.joining_window) {
+        opacity *= @import("ui").widgets.title_tabs_paint.joining_opacity;
+    };
+    c.rediwm_item_set_buffer(item, buffer, opacity);
     item.edges = c.rediwm_xform_rect(.{ .scale = item.scale }, x, y, item.width, item.height);
     view.box = c.rediwm_edges_snap(item.edges);
     c.wl_list_insert(server.stack.prev, &view.link);

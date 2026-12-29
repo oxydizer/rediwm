@@ -702,7 +702,7 @@ fn titleTabs(s: *Surface, box: Box, st: Style, scale: f32, storage: *TabStorage)
 
 /// A window's strip as its titlebar shows it, in the coordinates of `frame`.
 /// `height` is the whole titlebar's, with the rim's `depth`.
-pub const Shown = struct { strip: title_tabs.Strip, layout: title_tabs.Geometry, frame: Box, depth: i32, height: i32 };
+pub const Shown = struct { strip: title_tabs.Strip, layout: title_tabs.Geometry, frame: Box, depth: i32, height: i32, scale: f32 };
 
 /// `storage` holds the strip's tabs. Null without a painted titlebar.
 pub fn strip(s: *Surface, storage: *TabStorage) ?Shown {
@@ -711,7 +711,7 @@ pub fn strip(s: *Surface, storage: *TabStorage) ?Shown {
     if (applied.header == 0 or Tabs.of(s) == null) return null;
     const f = Frame.find(s).?;
     const shown = titleTabs(s, f.box, f.cached.?, f.scale, storage);
-    return .{ .strip = shown, .layout = title_tabs.geometry(f.box.width, 1, shown), .frame = f.box, .depth = applied.depth, .height = applied.depth + applied.header };
+    return .{ .strip = shown, .layout = title_tabs.geometry(f.box.width, 1, shown), .frame = f.box, .depth = applied.depth, .height = applied.depth + applied.header, .scale = f.scale };
 }
 
 /// The strip's leading button in layout coordinates.
@@ -775,6 +775,7 @@ fn hitPast(server: *c.struct_server, x: f64, y: f64, moved: ?*Surface) ?Hit {
     var link: *c.struct_wl_list = server.stack.prev;
     while (link != &server.stack) : (link = link.prev) {
         const v: *View = @fieldParentPtr("link", link);
+        if (v.passive or (server.drag_icon != null and v.surface != null and v.surface.*.root == server.drag_icon)) continue;
         if (v.outputs == 0 or v == @as(?*View, server.osd_view) or v == @as(?*View, server.tooltip_view) or preview.owns(server, v) or (pair.active(server) and isFeather(v))) continue;
         if (!@import("native_frame_clip.zig").supported(v.item.clip)) continue;
         if (moved != null and belongsTo(v, moved.?)) continue;
@@ -856,10 +857,12 @@ fn hoveredTarget(server: *c.struct_server) ?Hit {
     }
     if (!installed) return null;
     const seat: *c.struct_seat = server.seat orelse return null;
-    if (!seat.active or !seat.inside or seat.panel_hover or seat.buttons != 0 or seat.grab.target != null or
-        seat.transfer != null or seat.xdg_menu_target != 0 or seat.xdg_menu_opener_grab or seat.switcher.count != 0 or
+    if (!seat.active or !seat.inside or seat.panel_hover or (seat.buttons != 0 and seat.transfer == null) or seat.grab.target != null or
+        seat.xdg_menu_target != 0 or seat.xdg_menu_opener_grab or seat.switcher.count != 0 or
         seat.switcher_pointer_grab or seat.touch.emulating or seat.protocols.active != null or c.popup_grab(server) != null) return null;
     const result = hit(server, c.wl_fixed_to_double(seat.x), c.wl_fixed_to_double(seat.y)) orelse return null;
+    // A drag of files or text can only open a tab.
+    if (seat.transfer != null and (result.title == null or result.title.? != .tab)) return null;
     if (c.window_modal(result.surface) != result.surface or (result.outer_reach and seat.hover != null)) return null;
     return result;
 }

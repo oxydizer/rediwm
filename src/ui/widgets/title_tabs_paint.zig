@@ -145,3 +145,33 @@ fn scaled(color: [4]f32, factor: f32) [4]f32 {
 fn navigationRadius(rect: Rect) f32 {
     return window_chrome.cornerRadius(theme.global.chrome_round_buttons, rect.w, rect.h, theme.global.radius);
 }
+
+/// The tile a tab becomes under the pointer once it is dragged out of its
+/// window: its application's icon and its title.
+pub const tile_width = 200;
+pub const tile_height = 34;
+
+pub fn paintTile(renderer: *Renderer, title: []const u8, icon: ?paint_mod.Image, icon_side: f32) void {
+    const palette = theme.shellPalette();
+    renderer.palette = palette;
+    var fill = palette.window_bg;
+    fill[3] = 0.95;
+    renderer.fillRect(0, 0, tile_width, tile_height, .{ .color = fill, .radius = 10, .border_width = 1.5, .border_color = palette.accent });
+    const icon_y = (tile_height - icon_side) / 2;
+    if (icon) |image| renderer.drawImageCover(12, icon_y, icon_side, icon_side, 0, image) else renderer.drawIcon(12, icon_y, icon_side, icon_side, .{ .id = .generic, .color = palette.window_fg });
+    const text_x = 12 + icon_side + 8;
+    renderer.drawText(text_x, 0, tile_width - text_x - 14, tile_height, .{
+        .content = title,
+        .font_size = theme.global.taskbar_title_size,
+        .color = palette.window_fg,
+    });
+}
+
+/// How opaque a moved window is while it would join the strip under it, so the
+/// drop marker shows through.
+pub const joining_opacity: f32 = 0.45;
+
+/// Where the tile's corner is for a pointer at `x`, `y`.
+pub fn tilePosition(x: f64, y: f64) [2]i32 {
+    return .{ @floor(x - 24), @floor(y - tile_height / 2) };
+}

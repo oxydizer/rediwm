@@ -68,7 +68,7 @@ pub fn composite(view: *View, target: ?*Image, source: Box, destination: Box, sh
     const matrix = if (view.surface != null) &view.surface.*.source_matrix else null;
     var mask = view.mask;
     const generated = !frame_clip.filled(shape, destination);
-    const fade = !generated and view.surface == null and mask == null and view.item.content.opacity < 1;
+    const fade = !generated and mask == null and view.item.content.opacity < 1;
     if (generated) mask = frame_clip.newMask(shape, destination, view.item.content.opacity) orelse return false else if (fade) mask = solid(view.item.content.opacity) orelse return false;
     defer if (generated or fade) {
         _ = c.pixman_image_unref(mask);

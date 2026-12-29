@@ -233,13 +233,18 @@ var plate: ui.chrome_plate.Mask = .{};
 var fallback: raster.FallbackIcons = .{};
 
 pub fn icon(s: *Surface, pixels: i32) ?raster.Icon {
+    return appIcon(s, pixels) orelse fallback.get(pixels);
+}
+
+/// The application's own icon.
+pub fn appIcon(s: *Surface, pixels: i32) ?raster.Icon {
     if (comptime @hasDecl(root, "Host")) {
         const bar = &root.Host.from(s.server.*.desktop_input.*.context.?).bar;
         const id: []const u8 = if (s.app_id == null) "" else std.mem.span(s.app_id);
         if (bar.lookup(@import("server/icons.zig").iconNameForEntries(bar.catalog, id), pixels)) |found|
             return .{ .id = found.id, .pixels = found.pixels, .size = found.size };
     }
-    return fallback.get(pixels);
+    return null;
 }
 
 /// The whole bar, as Classic paints it.

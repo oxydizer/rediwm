@@ -123,6 +123,7 @@ pub export fn seat_motion(data: ?*anyopaque, pointer: Pointer, time: u32, wanted
     if (stationary_real_grab) return;
     if (seat.transfer != null) {
         c.drag_motion(seat, time);
+        if (comptime installed) tab_drag.contentDragged(seat);
         return moveIcon(seat, dx, dy);
     }
     if (seat.grab.target != null) return grab.update(seat);

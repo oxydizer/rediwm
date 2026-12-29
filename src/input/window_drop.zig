@@ -10,9 +10,6 @@ const Toplevel = @import("../Toplevel.zig");
 const TabGroup = @import("../TabGroup.zig");
 const scene_data = @import("../scene_data.zig");
 
-/// How opaque the moved window is while it would join a strip under it.
-pub const faded: f32 = 0.45;
-
 const Under = struct { toplevel: *Toplevel, sx: f64, sy: f64 };
 
 /// The topmost window at the pointer other than `moved`, if the pointer is
