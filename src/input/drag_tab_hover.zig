@@ -14,17 +14,17 @@ const Toplevel = @import("../Toplevel.zig");
 const scene_data = @import("../scene_data.zig");
 
 const Self = @This();
+const dwell = @import("drag_hover.zig");
 
 /// How long the drag rests on a tab before it opens: long enough that a drag
 /// crossing the strip on its way elsewhere switches nothing.
-pub const delay_ms: c_int = 600;
+pub const delay_ms: c_int = dwell.delay_ms;
 
 input: *Input,
 /// The tab the drag rests on: its window and the client's tab id. The window
 /// is kept by id and looked up again, so a window that goes away mid-drag
 /// leaves nothing dangling.
-window_id: ?u64 = null,
-tab_id: u64 = 0,
+hover: dwell.Hover = .{},
 timer: ?*wl.EventSource = null,
 
 pub fn init(self: *Self, input: *Input) void {
@@ -34,7 +34,7 @@ pub fn init(self: *Self, input: *Input) void {
 pub fn deinit(self: *Self) void {
     if (self.timer) |timer| timer.remove();
     self.timer = null;
-    self.window_id = null;
+    self.hover.window_id = null;
 }
 
 /// The pointer moved during a drag: (re)start the wait when it reaches a
@@ -43,19 +43,16 @@ pub fn motion(self: *Self) void {
     const found = self.tabUnderDrag();
     const window_id = if (found) |hit| hit.toplevel.id else null;
     const tab_id = if (found) |hit| hit.tab_id else 0;
-    if (window_id == self.window_id and tab_id == self.tab_id) return;
-
-    self.window_id = window_id;
-    self.tab_id = tab_id;
-    if (found == null) return self.disarm();
-    self.arm();
+    switch (self.hover.motion(window_id, tab_id)) {
+        .keep => {},
+        .arm => self.arm(),
+        .disarm => self.disarm(),
+    }
 }
 
 /// A window is going away; forget it if the drag rests on one of its tabs.
 pub fn detach(self: *Self, toplevel: *Toplevel) void {
-    if (self.window_id != toplevel.id) return;
-    self.window_id = null;
-    self.disarm();
+    if (self.hover.detach(toplevel.id)) self.disarm();
 }
 
 const Found = struct { toplevel: *Toplevel, tab_id: u64 };
@@ -93,7 +90,7 @@ fn expired(self: *Self) c_int {
     // Still a drag, still on the same tab: select it. Anything else means the
     // pointer has moved on and `motion` already disarmed or re-armed.
     const found = self.tabUnderDrag() orelse return 0;
-    if (found.toplevel.id != self.window_id or found.tab_id != self.tab_id) return 0;
+    if (!self.hover.matches(found.toplevel.id, found.tab_id)) return 0;
     // In a tab group this may bring another application's window forward.
     found.toplevel.selectTab(found.tab_id);
     return 0;

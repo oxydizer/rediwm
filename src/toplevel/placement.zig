@@ -167,51 +167,25 @@ pub fn pickInitialPlacement(
     const zones = @import("../hybrid_zones.zig");
     const id = if (parent) |owner| owner.workspace_id else zones.active(&server.world.workspaces, output.workspace_id);
     const usable = if (zones.view(output, id)) |view_zone| view_zone.logical else output.usableBox();
-    var rx: i32 = undefined;
-    var ry: i32 = undefined;
-
-    if (open_rules.center orelse false) {
-        const lx = usable.x + @divTrunc(usable.width - w, 2);
-        const ly = usable.y + @divTrunc(usable.height - h, 2);
-        const point = server.world.toWorld(@floatFromInt(lx), @floatFromInt(ly));
-        rx = @intFromFloat(@round(point.x));
-        ry = @intFromFloat(@round(point.y));
-    } else if (open_rules.x != null or open_rules.y != null) {
-        const lx = usable.x + (open_rules.x orelse 0);
-        const ly = usable.y + (open_rules.y orelse 0);
-        const point = server.world.toWorld(@floatFromInt(lx), @floatFromInt(ly));
-        rx = @intFromFloat(@round(point.x));
-        ry = @intFromFloat(@round(point.y));
-    } else if (parent) |owner| {
-        if (modal) {
-            // Over the middle of the owner it holds, kept on the owner's screen.
-            const pw: i32 = @intFromFloat(@round(@as(f64, @floatFromInt(owner.chrome_width)) * owner.zoom()));
-            const ph: i32 = @intFromFloat(@round(@as(f64, @floatFromInt(owner.chrome_height)) * owner.zoom()));
-            const screen = if (zones.forWindow(owner)) |owner_zone| owner_zone.logical else (owner.currentOutput() orelse output).usableBox();
-            const low = server.world.toWorld(@floatFromInt(screen.x), @floatFromInt(screen.y));
-            const high = server.world.toWorld(@floatFromInt(screen.x + screen.width), @floatFromInt(screen.y + screen.height));
-            rx = clampSpan(owner.x + @divTrunc(pw - w, 2), low.x, high.x, w);
-            ry = clampSpan(owner.y + @divTrunc(ph - h, 2), low.y, high.y, h);
-        } else {
-            rx = owner.x + 30;
-            ry = owner.y + 30;
-        }
-    } else {
-        const cascade = @mod(@as(i32, @intCast(server.world.toplevels.length())) * 30, 240);
-        const point = server.world.toWorld(@floatFromInt(usable.x + 50 + cascade), @floatFromInt(usable.y + 50 + cascade));
-        rx = @intFromFloat(@round(point.x));
-        ry = @intFromFloat(@round(point.y));
-    }
-
-    return .{ .x = rx, .y = ry, .width = w, .height = h };
-}
-
-/// `pos` moved so that `len` from it fits between `lo` and `hi`, or to `lo`
-/// when it cannot.
-fn clampSpan(pos: i32, low: f64, high: f64, len: i32) i32 {
-    const min: i32 = @intFromFloat(@round(low));
-    const max: i32 = @max(min, @as(i32, @intFromFloat(@round(high))) - len);
-    return std.math.clamp(pos, min, max);
+    const policy = @import("desktop_model").initial_placement;
+    const size: policy.Size = .{ .width = w, .height = h };
+    const origin: policy.Point = if (policy.explicit(usable, size, open_rules.center orelse false, open_rules.x, open_rules.y)) |at| blk: {
+        const point = server.world.toWorld(@floatFromInt(at.x), @floatFromInt(at.y));
+        break :blk .{ .x = @intFromFloat(@round(point.x)), .y = @intFromFloat(@round(point.y)) };
+    } else if (parent) |owner| blk: {
+        if (!modal) break :blk policy.child(.{ .x = owner.x, .y = owner.y });
+        const pw: i32 = @intFromFloat(@round(@as(f64, @floatFromInt(owner.chrome_width)) * owner.zoom()));
+        const ph: i32 = @intFromFloat(@round(@as(f64, @floatFromInt(owner.chrome_height)) * owner.zoom()));
+        const screen = if (zones.forWindow(owner)) |owner_zone| owner_zone.logical else (owner.currentOutput() orelse output).usableBox();
+        const low = server.world.toWorld(@floatFromInt(screen.x), @floatFromInt(screen.y));
+        const high = server.world.toWorld(@floatFromInt(screen.x + screen.width), @floatFromInt(screen.y + screen.height));
+        break :blk policy.modal(.{ .x = owner.x, .y = owner.y }, .{ .width = pw, .height = ph }, size, low, high);
+    } else blk: {
+        const at = policy.cascade(.{ .x = usable.x, .y = usable.y }, @intCast(server.world.toplevels.length()));
+        const point = server.world.toWorld(@floatFromInt(at.x), @floatFromInt(at.y));
+        break :blk .{ .x = @intFromFloat(@round(point.x)), .y = @intFromFloat(@round(point.y)) };
+    };
+    return .{ .x = origin.x, .y = origin.y, .width = w, .height = h };
 }
 
 pub fn setupInitialRestoreGeometry(toplevel: *Toplevel, output: *Output) void {

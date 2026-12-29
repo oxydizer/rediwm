@@ -35,6 +35,71 @@ pub const DecorationMode = enum {
     }
 };
 
+/// Backend-neutral Classic decoration policy. The explicit window rule wins;
+/// RediWM Wayland applications negotiate their own header even when a global
+/// preference forces chrome for other applications.
+pub fn decorationPolicy(explicit: ?DecorationMode, policy: anytype, rediwm_xdg: bool) DecorationMode {
+    if (explicit) |mode| return mode;
+    if (policy == .automatic or rediwm_xdg) return .auto;
+    return if (policy == .always) .server else .client;
+}
+
+/// The offered mode is not the applied mode: the host must send it with the
+/// appropriate configure and commit ownership only when the client commits.
+pub fn offeredDecoration(policy: DecorationMode, requested_server: bool) DecorationMode {
+    return switch (policy) {
+        .server => .server,
+        .client => .client,
+        .auto => if (requested_server) .server else .client,
+    };
+}
+
+/// Presence of a decoration protocol is authoritative even before its
+/// first commit (false). Without a protocol, only an explicit server policy
+/// supplies compositor chrome. Backends without XDG use separate adapters.
+pub fn xdgServerDecorations(policy: DecorationMode, committed_server: ?bool) bool {
+    return committed_server orelse (policy == .server);
+}
+
+pub fn workspaceChromeEnabled(enabled: bool, workspace_active: bool) bool {
+    return enabled or !workspace_active;
+}
+
+/// When a global server preference supplies a rim around a client that
+/// already draws its own titlebar, do not introduce a second header.
+pub fn borderOnlyChrome(band_width: i32, explicit_rule: ?DecorationMode, policy: DecorationMode, requested_server: bool, has_tabs: bool) bool {
+    return band_width > 0 and explicit_rule == null and policy == .server and !requested_server and !has_tabs;
+}
+
+test "Classic decoration policy keeps explicit rules and committed ownership authoritative" {
+    const t = std.testing;
+    const Global = enum { automatic, always, never };
+    try t.expectEqual(DecorationMode.server, decorationPolicy(.server, Global.never, true));
+    try t.expectEqual(DecorationMode.client, decorationPolicy(.client, Global.always, false));
+    try t.expectEqual(DecorationMode.auto, decorationPolicy(.auto, Global.always, false));
+    for (std.enums.values(Global)) |policy| try t.expectEqual(DecorationMode.auto, decorationPolicy(null, policy, true));
+    try t.expectEqual(DecorationMode.auto, decorationPolicy(null, Global.automatic, false));
+    try t.expectEqual(DecorationMode.server, decorationPolicy(null, Global.always, false));
+    try t.expectEqual(DecorationMode.client, decorationPolicy(null, Global.never, false));
+    try t.expectEqual(DecorationMode.server, offeredDecoration(.auto, true));
+    try t.expectEqual(DecorationMode.client, offeredDecoration(.auto, false));
+    try t.expectEqual(DecorationMode.server, offeredDecoration(.server, false));
+    try t.expectEqual(DecorationMode.client, offeredDecoration(.client, true));
+    try t.expect(!xdgServerDecorations(.server, false));
+    try t.expect(xdgServerDecorations(.client, true));
+    try t.expect(xdgServerDecorations(.server, null));
+    try t.expect(!xdgServerDecorations(.auto, null));
+    try t.expect(!xdgServerDecorations(.client, null));
+    try t.expect(workspaceChromeEnabled(false, false));
+    try t.expect(workspaceChromeEnabled(true, true));
+    try t.expect(!workspaceChromeEnabled(false, true));
+    try t.expect(borderOnlyChrome(8, null, .server, false, false));
+    try t.expect(!borderOnlyChrome(8, .server, .server, false, false));
+    try t.expect(!borderOnlyChrome(8, null, .server, true, false));
+    try t.expect(!borderOnlyChrome(8, null, .server, false, true));
+    try t.expect(!borderOnlyChrome(0, null, .server, false, false));
+}
+
 pub const WindowRule = struct {
     // Matchers (AND across different keys, OR across elements of slice)
     app_id: ?[]const []const u8 = null,

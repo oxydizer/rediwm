@@ -5,6 +5,7 @@ const ui = @import("ui");
 const W = ui.layout.Widget;
 const zones = @import("hybrid_zones.zig");
 const format = @import("config").workspace_layout;
+const model = @import("desktop_model").zones;
 const Output = @import("Output.zig");
 const sn = @import("node.zig");
 const Box = @import("wlroots").Box;
@@ -120,7 +121,7 @@ pub fn sync(self: *Self, out: *Output) void {
         h.mode = .{ .kind = .{ .button = .{ .label = if (compact) letter else labels[@backingInt(zone.mode)].get(), .selected = key.active, .owner = out, .id = slot, .on_click = cycleMode } }, .computed_x = mode_x, .computed_y = 2, .computed_width = mode_width, .computed_height = height - 4 };
         if (mode_width >= 350) h.mode.kind = .{ .segmented = .{ .labels = i18n.labels(&labels), .selected = @backingInt(zone.mode), .owner = out, .id = slot, .on_change = selectMode } };
         h.settings = .{ .kind = .{ .button = .{ .variant = .ghost, .icon = .settings, .icon_scale = 0.56, .label = i18n.tr("Zone settings"), .owner = out, .id = slot, .on_click = openSettings } }, .computed_x = cog_x, .computed_y = 2, .computed_width = cog_width, .computed_height = height - 4 };
-        h.zoom = .{ .kind = .{ .stepper = .{ .min = 50, .max = 150, .step = 5, .unit = "%", .value = @floatFromInt(zone.zoom), .owner = out, .id = slot, .on_change = zoomChanged } }, .computed_x = w - zone_width - 4, .computed_y = 2, .computed_width = zone_width, .computed_height = height - 4 };
+        h.zoom = .{ .kind = .{ .stepper = .{ .min = model.min_zoom, .max = model.max_zoom, .step = model.zoom_step, .unit = "%", .value = @floatFromInt(zone.zoom), .owner = out, .id = slot, .on_change = zoomChanged } }, .computed_x = w - zone_width - 4, .computed_y = 2, .computed_width = zone_width, .computed_height = height - 4 };
         ui.paint.paint(&h.mode, &renderer);
         ui.paint.paint(&h.settings, &renderer);
         ui.paint.paint(&h.zoom, &renderer);
@@ -225,8 +226,7 @@ pub fn drag(server: *@import("Server.zig"), release: bool, cancel: bool) bool {
     if (out.workspace_id != grab.id) return true;
     const pair = &(server.world.workspaces.slots[grab.id - 1].zones orelse return true);
     const area = out.usableBox();
-    const ratio = if (pair.orientation == .rows) (server.input.cursor.y - zones.f(area.y)) / zones.f(@max(1, area.height)) else (server.input.cursor.x - zones.f(area.x)) / zones.f(@max(1, area.width));
-    const percent: u8 = if (cancel) grab.initial else @intFromFloat(@round(std.math.clamp(ratio, 0.15, 0.85) * 100));
+    const percent = if (cancel) grab.initial else model.percentAt(area.toModel(), pair.orientation == .rows, server.input.cursor.x, server.input.cursor.y);
     if (percent != pair.first_percent) {
         pair.first_percent = percent;
         zones.changed(server, grab.id);

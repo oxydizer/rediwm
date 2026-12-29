@@ -1,6 +1,23 @@
 //! Compositing for the per-pixel painters, which keep color types of their
 //! own: structs with straight (not premultiplied) f32 `r`, `g`, `b`, `a`.
 
+const std = @import("std");
+
+/// Pack the same rounded, clamped ARGB32 representation used by Classic's
+/// scene colors, so backend-neutral CPU rasters can use it without wlroots.
+pub fn argbFromStraight(rgba: [4]f32) u32 {
+    const alpha = std.math.clamp(rgba[3], 0, 1);
+    return argbFromPremul(.{ rgba[0] * alpha, rgba[1] * alpha, rgba[2] * alpha, alpha });
+}
+
+pub fn argbFromPremul(rgba: [4]f32) u32 {
+    return (byte(rgba[3]) << 24) | (byte(rgba[0]) << 16) | (byte(rgba[1]) << 8) | byte(rgba[2]);
+}
+
+fn byte(value: f32) u32 {
+    return @intFromFloat(@round(std.math.clamp(value, 0, 1) * 255.0));
+}
+
 /// The method `source.over(destination)` for such a type, straight alpha in
 /// and out: `pub const over = blend.sourceOver(Color);`.
 pub fn sourceOver(comptime Color: type) fn (Color, Color) Color {

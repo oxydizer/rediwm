@@ -1,5 +1,6 @@
 //! Window actions and taskbar item menus. Input owns one menu across all outputs.
 const i18n = @import("i18n");
+const picker_input = @import("picker_input.zig");
 const std = @import("std");
 const wlr = @import("wlroots");
 const sn = @import("../node.zig");
@@ -408,13 +409,11 @@ pub const Menu = struct {
     }
 
     pub fn press(self: *Menu, x: f64, y: f64, button: u32) void {
-        if (x < @as(f64, @floatFromInt(self.box.x)) or x >= @as(f64, @floatFromInt(self.box.x + self.box.width)) or
-            y < @as(f64, @floatFromInt(self.box.y)) or y >= @as(f64, @floatFromInt(self.box.y + self.box.height)))
-        {
-            self.close();
-            return;
+        switch (picker_input.press(self.box, x, y, button)) {
+            .dismiss => return self.close(),
+            .ignore => return,
+            .inspect => {},
         }
-        if (button != 0x110) return;
         if (self.closeButtonAt(x, y)) |close_button| {
             ui.widgets.button.press(close_button);
             return;
@@ -424,25 +423,24 @@ pub const Menu = struct {
     }
 
     pub fn key(self: *Menu, sym: u32) void {
-        switch (sym) {
-            0xff1b => self.close(), // Escape
-            0xff0d, 0xff8d, 0x20 => self.activate(), // Return, keypad Enter, Space
-            0xff52, 0xff54 => { // Up / Down skip the separator.
+        switch (picker_input.key(sym)) {
+            .dismiss => self.close(),
+            .activate => self.activate(),
+            .step => |down| {
                 self.close_hover = null;
                 const count = self.itemCount();
-                self.selected = if (self.selected) |i| (i + if (sym == 0xff54) @as(usize, 1) else count - 1) % count else if (sym == 0xff54) 0 else count - 1;
-                if (self.selected.? < self.first_row) self.first_row = self.selected.?;
-                if (self.selected.? >= self.first_row + self.visible_rows) self.first_row = self.selected.? + 1 - self.visible_rows;
+                const next = picker_input.step(self.selected, self.first_row, self.visible_rows, count, down);
+                self.selected = next.selected;
+                self.first_row = next.first;
                 self.paint();
             },
-            else => {},
+            .ignore => {},
         }
     }
 
     pub fn scroll(self: *Menu, delta: f32) void {
         if (self.window_ids.len == 0 or delta == 0) return;
-        const next = if (delta > 0) @min(self.first_row + 1, self.itemCount() - self.visible_rows) else self.first_row -| 1;
-        if (next == self.first_row) return;
+        const next = picker_input.scroll(self.first_row, self.visible_rows, if (delta > 0) self.itemCount() else null) orelse return;
         self.first_row = next;
         self.selected = null;
         self.close_hover = null;

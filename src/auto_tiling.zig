@@ -4,8 +4,10 @@ const welcome_app_id = @import("session/settings_app.zig").welcome_app_id;
 const wl = @import("wayland").server.wl;
 const Server = @import("Server.zig");
 const Top = @import("Toplevel.zig");
+const membership = @import("tiling_membership.zig");
 const layout = @import("auto_layout.zig");
 const scroll = @import("scroll_layout.zig");
+const tile_drag = @import("desktop_model").tile_drag;
 const scrolling = @import("scroll_tiling.zig");
 const gpa = @import("main.zig").gpa;
 const app_float = @import("app_float.zig");
@@ -20,30 +22,7 @@ pub const State = struct {
     cover: layout.Cover,
 };
 
-/// What decides whether a window floats, strongest first: this window's own
-/// choice beats rules for its app, a hand-written rule beats the choice
-/// saved for the app, and that beats the `floating_apps` patterns.
-pub const Floating = struct {
-    /// The welcome chooser stays usable while switching into tiling mode.
-    welcome: bool = false,
-    /// Super+Ctrl+V or the window menu, for this window only.
-    override: ?bool = null,
-    /// Dialogs and size-constrained windows (`auto_float`).
-    dialog: bool = false,
-    /// `[[window_rules]]`.
-    rule: ?bool = null,
-    /// "Always float/tile this app" (`app_float.zig`).
-    saved: ?bool = null,
-
-    pub fn decide(self: Floating, glob: anytype) bool {
-        if (self.welcome) return true;
-        if (self.override) |value| return value;
-        if (self.dialog) return true;
-        if (self.rule) |value| return value;
-        if (self.saved) |value| return value;
-        return glob.matches();
-    }
-};
+pub const Floating = @import("desktop_model").floating;
 
 pub fn isFloating(top: *const Top) bool {
     const facts: Floating = .{
@@ -52,16 +31,17 @@ pub fn isFloating(top: *const Top) bool {
         .dialog = top.auto_float,
         .rule = top.live_rules.floating,
     };
-    if (facts.welcome or facts.override != null or facts.dialog or facts.rule != null) return facts.decide(GlobMatch{ .top = top });
-    var with_saved = facts;
-    with_saved.saved = savedChoice(top);
-    return with_saved.decide(GlobMatch{ .top = top });
+    return facts.decide(AppPolicy{ .top = top });
 }
 
-const GlobMatch = struct {
+const AppPolicy = struct {
     top: *const Top,
 
-    fn matches(self: GlobMatch) bool {
+    pub fn saved(self: AppPolicy) ?bool {
+        return savedChoice(self.top);
+    }
+
+    pub fn matches(self: AppPolicy) bool {
         for (self.top.server.config.compositor.floating_apps) |pattern| {
             if (@import("config").window_rules.matchGlob(pattern, self.top.appId())) return true;
         }
@@ -142,38 +122,25 @@ fn state(top: *Top) State {
 
 fn layoutMember(top: *Top, tile_state: State, active: bool, cover: layout.Cover) layout.Member {
     const limits = tile_state.constraints;
-    const min_width = if (limits.control_min_width > limits.min_width and
-        (limits.max_width == 0 or limits.control_min_width <= limits.max_width))
-        limits.control_min_width
-    else
-        limits.min_width;
-    return .{
+    return layout.Member.fromClient(.{
         .key = key(top),
         .order = top.workspace_order,
         .active = active,
         .cover = cover,
-        .min_width = @max(1, min_width) +| tile_state.horizontal,
-        .min_height = @max(1, limits.min_height) +| tile_state.vertical,
-        .max_width = if (limits.max_width > 0) limits.max_width +| tile_state.horizontal else 0,
-        .max_height = if (limits.max_height > 0) limits.max_height +| tile_state.vertical else 0,
+        .min_width = limits.min_width,
+        .min_height = limits.min_height,
+        .max_width = limits.max_width,
+        .max_height = limits.max_height,
         .anchor = anchorOf(top),
-    };
-}
-
-fn mergeMember(existing: *layout.Member, member: layout.Member) void {
-    existing.active = existing.active or member.active;
-    if (member.cover != .none) existing.cover = member.cover;
-    existing.order = @min(existing.order, member.order);
-    existing.min_width = @max(existing.min_width, member.min_width);
-    existing.min_height = @max(existing.min_height, member.min_height);
-    existing.max_width = boundedMin(existing.max_width, member.max_width);
-    existing.max_height = boundedMin(existing.max_height, member.max_height);
+    }, .{
+        .control_min_width = limits.control_min_width,
+        .horizontal = tile_state.horizontal,
+        .vertical = tile_state.vertical,
+    });
 }
 
 fn floatsBySize(top: *const Top, constraints: @import("resize.zig").SizeConstraints) bool {
-    // A strip has room for fixed-size windows and respects both size limits.
-    if (scrolling.scrolling(top.server, top.workspace_id)) return false;
-    return constraints.min_width > 0 and constraints.min_height > 0 and constraints.min_width == constraints.max_width and constraints.min_height == constraints.max_height;
+    return membership.floatsBySize(scrolling.scrolling(top.server, top.workspace_id), constraints);
 }
 
 pub fn observe(top: *Top) void {
@@ -276,23 +243,11 @@ pub const Manager = struct {
             for (tops.items) |top| {
                 if (top.workspace_id != id) continue;
                 const tile_state = state(top);
-                const active = server.world.workspaces.tiles(id) and !tile_state.excluded and
-                    (if (is_scrolling) !top.minimized else !tile_state.suspended);
-                const cover = if (is_scrolling and active) tile_state.cover else .none;
-                const member = layoutMember(top, tile_state, active, cover);
-                // A launch placeholder hands its order to the window replacing
-                // it while both are mapped: they share one leaf.
-                const existing = for (members.items) |*candidate| {
-                    if (std.meta.eql(candidate.key, member.key)) break candidate;
-                } else null;
-                if (existing) |shared| mergeMember(shared, member) else if (!tile_state.excluded) try members.append(gpa, member);
+                const admission = membership.admit(server.world.workspaces.tiles(id), is_scrolling, tile_state, top.minimized);
+                const member = layoutMember(top, tile_state, admission.active, admission.cover);
+                try membership.include(&members, gpa, member, tile_state.excluded);
             }
-            for (members.items) |*member| {
-                // Conflicting size limits have no valid tile. Keep the window
-                // floating instead of violating the client's max.
-                if (member.cover == .none and ((member.max_width > 0 and member.min_width > member.max_width) or
-                    (member.max_height > 0 and member.min_height > member.max_height))) member.active = false;
-            }
+            membership.finalize(members.items);
             if (is_scrolling) {
                 if (!try scrolling.sync(server, id, members.items)) continue;
             } else try syncTree(server, tree, id, output, tops.items, members.items);
@@ -301,13 +256,14 @@ pub const Manager = struct {
                 const tile_state = state(top);
                 // Used by the sync above, or moot for a window that floats.
                 top.auto_anchor = null;
-                if (is_scrolling and !tile_state.excluded and !top.minimized) {
-                    if (!scrolling.placeWindow(top, animate)) top.clearAutoTile(true);
-                } else if (!tile_state.excluded and !tile_state.suspended) {
-                    if (tree.rectangle(key(top))) |rect| {
+                switch (membership.placement(is_scrolling, tile_state, top.minimized)) {
+                    .strip => if (!scrolling.placeWindow(top, animate)) top.clearAutoTile(true),
+                    .tree => if (tree.rectangle(key(top))) |rect| {
                         top.setAutoTile(.{ .x = rect.x, .y = rect.y, .width = rect.width, .height = rect.height }, animate and @import("workspaces.zig").visible(top), @import("toplevel/paired_resize.zig").splitDirections(top, tree));
-                    } else top.clearAutoTile(true);
-                } else if (tile_state.excluded) top.clearAutoTile(true);
+                    } else top.clearAutoTile(true),
+                    .clear => top.clearAutoTile(true),
+                    .retain => {},
+                }
                 if (top.scroll_cover and !top.minimized and (!is_scrolling or tile_state.excluded)) if (output) |out| {
                     if (top.fullscreen) top.setFullscreenOn(out) else if (top.maximized) top.setMaximizedOn(out);
                 };
@@ -352,8 +308,19 @@ fn anchorOf(top: *Top) ?layout.Key {
     return key(other);
 }
 
-fn boundedMin(first: i32, second: i32) i32 {
-    return if (first == 0) second else if (second == 0) first else @min(first, second);
+pub fn editFor(action: @import("config").keybinds.TilingAction) ?layout.Tree.Edit {
+    return switch (action) {
+        .toggle_split => .rotate,
+        .swap_left => .{ .swap = .left },
+        .swap_right => .{ .swap = .right },
+        .swap_up => .{ .swap = .up },
+        .swap_down => .{ .swap = .down },
+        .resize_split_left => .{ .resize = .left },
+        .resize_split_right => .{ .resize = .right },
+        .resize_split_up => .{ .resize = .up },
+        .resize_split_down => .{ .resize = .down },
+        .consume_left, .consume_right, .cycle_column_width, .toggle_floating, .toggle_workspace_tiling, .always_float_app, .always_tile_app, .forget_app_floating => null,
+    };
 }
 
 pub fn execute(server: *Server, target: ?*Top, action: @import("config").keybinds.TilingAction) void {
@@ -397,31 +364,8 @@ pub fn execute(server: *Server, target: ?*Top, action: @import("config").keybind
             manager.schedule(server);
             return;
         }
-        switch (action) {
-            .toggle_split => {
-                if (tree.splitFor(key(top), null) == null) return;
-                tree.rotate(key(top));
-            },
-            .swap_left, .swap_right, .swap_up, .swap_down => {
-                const direction: layout.Direction = switch (action) {
-                    .swap_left => .left,
-                    .swap_right => .right,
-                    .swap_up => .up,
-                    else => .down,
-                };
-                const other = tree.neighbor(key(top), direction) orelse return;
-                tree.swap(key(top), other);
-            },
-            .resize_split_left, .resize_split_right, .resize_split_up, .resize_split_down => {
-                const horizontal = action == .resize_split_left or action == .resize_split_right;
-                const split = tree.splitFor(key(top), if (horizontal) .horizontal else .vertical) orelse return;
-                const delta: f64 = if (action == .resize_split_left or action == .resize_split_up) -32 else 32;
-                tree.setRatio(key(top), split.axis, split.ratio + delta / @as(f64, @floatFromInt(split.span)));
-            },
-            // Strip actions; a split workspace has no columns.
-            .consume_left, .consume_right, .cycle_column_width => return,
-            else => unreachable,
-        }
+        const edit = editFor(action) orelse return;
+        if (!tree.edit(key(top), edit)) return;
     }
     manager.schedule(server);
 }
@@ -465,30 +409,20 @@ pub fn dropAt(top: *Top, lx: f64, ly: f64) ?Drop {
     }
     if (!server.world.workspaces.tiles(id)) return .{ .workspace = id };
     if (id == top.workspace_id) if (server.world.workspaces.tiler.trees[id - 1].rectangle(key(top))) |box| {
-        if (x >= @as(f64, @floatFromInt(box.x)) and y >= @as(f64, @floatFromInt(box.y)) and
-            x < @as(f64, @floatFromInt(box.x + box.width)) and y < @as(f64, @floatFromInt(box.y + box.height))) return null;
+        if (box.containsPoint(x, y)) return null;
     };
-    var nearest: ?*Top = null;
-    var distance: f64 = std.math.inf(f64);
+    var nearest: tile_drag.Nearest(*Top, u64) = .{};
     var iterator = server.world.toplevels.iterator(.forward);
     while (iterator.next()) |candidate| {
         if (candidate.workspace_id != id or candidate.minimized or candidate.maximized or candidate.fullscreen or candidate.auto_target == null) continue;
         if (std.meta.eql(key(candidate), key(top))) continue;
         const box = server.world.workspaces.tiler.trees[id - 1].rectangle(key(candidate)) orelse continue;
-        const dx = @max(0, @max(@as(f64, @floatFromInt(box.x)) - x, x - @as(f64, @floatFromInt(box.x + box.width))));
-        const dy = @max(0, @max(@as(f64, @floatFromInt(box.y)) - y, y - @as(f64, @floatFromInt(box.y + box.height))));
-        const distance_squared = dx * dx + dy * dy;
-        if (distance_squared < distance or (distance_squared == distance and nearest != null and candidate.workspace_order < nearest.?.workspace_order)) {
-            nearest = candidate;
-            distance = distance_squared;
-        }
+        nearest.consider(candidate, candidate.workspace_order, box, x, y);
     }
-    const other = nearest orelse return if (id != top.workspace_id) .{ .workspace = id } else null;
+    const other = nearest.window orelse return if (id != top.workspace_id) .{ .workspace = id } else null;
     const box = server.world.workspaces.tiler.trees[id - 1].rectangle(key(other)).?;
-    const dx = (x - @as(f64, @floatFromInt(box.x))) / @as(f64, @floatFromInt(@max(1, box.width))) - 0.5;
-    const dy = (y - @as(f64, @floatFromInt(box.y))) / @as(f64, @floatFromInt(@max(1, box.height))) - 0.5;
-    const horizontal = @abs(dx) >= @abs(dy);
-    return .{ .workspace = id, .anchor = key(other), .axis = if (horizontal) .horizontal else .vertical, .before = if (horizontal) dx < 0 else dy < 0 };
+    const side = tile_drag.sideOf(box, x, y);
+    return .{ .workspace = id, .anchor = key(other), .axis = side.axis, .before = side.before };
 }
 
 pub fn prepareDrop(top: *Top, drop: Drop) !?PreparedDrop {
@@ -500,12 +434,8 @@ pub fn prepareDrop(top: *Top, drop: Drop) !?PreparedDrop {
         const saved = top.auto_restore orelse top.rememberGeometry();
         const width = saved.width + top.horizontalFrame();
         const height = saved.height + top.titlebarHeight() + top.footerHeight();
-        return .{ .tree = null, .rect = .{
-            .x = std.math.clamp(@as(i32, @intFromFloat(server.input.cursor.x)) - @divTrunc(width, 2), usable.x, usable.x + @max(0, usable.width - width)),
-            .y = std.math.clamp(@as(i32, @intFromFloat(server.input.cursor.y)) - @divTrunc(top.titlebarHeight(), 2), usable.y, usable.y + @max(0, usable.height - height)),
-            .width = width,
-            .height = height,
-        } };
+        const rect = tile_drag.floatingRect(server.input.cursor.x, server.input.cursor.y, width, height, top.titlebarHeight(), usable);
+        return .{ .tree = null, .rect = .fromModel(rect) };
     }
     const manager = &server.world.workspaces.tiler;
     const value = (if (server.world.workspaces.layoutOf(top.workspace_id) == .scrolling)
@@ -513,24 +443,18 @@ pub fn prepareDrop(top: *Top, drop: Drop) !?PreparedDrop {
     else
         manager.trees[top.workspace_id - 1].getMember(key(top))) orelse return null;
     if (drop.strip) |place| return prepareStripDrop(top, drop.workspace, value, place, null);
-    var copy = try server.world.workspaces.tiler.trees[drop.workspace - 1].clone(gpa);
+    const at: ?layout.Placement = if (drop.anchor) |anchor| .{ .anchor = anchor, .axis = drop.axis, .before = drop.before } else null;
+    var arrival = (try tile_drag.arrive(gpa, &manager.trees[drop.workspace - 1], value, at, .{ .x = usable.x, .y = usable.y, .width = usable.width, .height = usable.height }, server.config.compositor.windowGap())) orelse return null;
     var keep = false;
-    defer if (!keep) copy.deinit(gpa);
-    copy.remove(gpa, value.key);
-    if (drop.anchor) |anchor| {
-        if (!copy.contains(anchor)) return null;
-        try copy.insertAt(gpa, value, .{ .anchor = anchor, .axis = drop.axis, .before = drop.before });
-    } else try copy.insert(gpa, value, null, .horizontal);
-    try copy.arrangeExisting(gpa, .{ .x = usable.x, .y = usable.y, .width = usable.width, .height = usable.height }, server.config.compositor.windowGap());
-    const rect = copy.rectangle(value.key) orelse return null;
+    defer if (!keep) arrival.tree.deinit(gpa);
     // Refuse an insertion that would evict any of the target's current tiles.
     var iterator = server.world.toplevels.iterator(.forward);
     while (iterator.next()) |other| {
         if (other.workspace_id != drop.workspace or other.auto_target == null or other.minimized or other.fullscreen or other.maximized) continue;
-        if (copy.rectangle(key(other)) == null) return null;
+        if (arrival.tree.rectangle(key(other)) == null) return null;
     }
     keep = true;
-    return .{ .tree = copy, .rect = .{ .x = rect.x, .y = rect.y, .width = rect.width, .height = rect.height } };
+    return .{ .tree = arrival.tree, .rect = .fromModel(arrival.rect) };
 }
 
 /// Whether a manual snap should enter the strip instead of using screen geometry.
@@ -546,8 +470,7 @@ pub fn prepareStripSnap(top: *Top, workspace: u8, tile: @import("snap.zig").Tile
     const strip = &server.world.workspaces.tiler.strips[workspace - 1];
     if (strip.viewport.width <= 0 or strip.viewport.height <= 0) return null;
     const member = layoutMember(top, state(top), true, .none);
-    if ((member.max_width > 0 and member.min_width > member.max_width) or
-        (member.max_height > 0 and member.min_height > member.max_height)) return null;
+    if (membership.conflicting(member)) return null;
 
     const target = scrolling.snapDrop(strip, member.key, tile);
     if (target.join) |join| {
@@ -560,8 +483,7 @@ pub fn prepareStripSnap(top: *Top, workspace: u8, tile: @import("snap.zig").Tile
 /// fallback column. The destination must keep every existing member.
 pub fn prepareNeighborJoin(top: *Top, anchor: scroll.Key, side: scroll.Side) !?PreparedDrop {
     const member = layoutMember(top, state(top), true, .none);
-    if ((member.max_width > 0 and member.min_width > member.max_width) or
-        (member.max_height > 0 and member.min_height > member.max_height)) return null;
+    if (membership.conflicting(member)) return null;
     return prepareStripJoinDrop(top, top.workspace_id, member, .{ .join = .{ .anchor = anchor, .side = side } });
 }
 
@@ -699,30 +621,4 @@ pub fn commitDrop(top: *Top, drop: Drop, prepared: *PreparedDrop) void {
     }
     if (drop.workspace != top.workspace_id) server.world.workspaces.moveTo(top, drop.workspace);
     server.world.workspaces.tiler.schedule(server);
-}
-
-test "floating precedence: window, dialog, rule, saved choice, patterns" {
-    const Glob = struct {
-        value: bool,
-        fn matches(self: @This()) bool {
-            return self.value;
-        }
-    };
-    const glob: Glob = .{ .value = true };
-    const no_glob: Glob = .{ .value = false };
-    // The window's own choice wins over everything below it.
-    try std.testing.expect(!(Floating{ .override = false, .dialog = true, .rule = true, .saved = true }).decide(glob));
-    try std.testing.expect((Floating{ .override = true, .rule = false, .saved = false }).decide(no_glob));
-    // Dialogs float whatever the rules or the saved choice say.
-    try std.testing.expect((Floating{ .dialog = true, .rule = false, .saved = false }).decide(no_glob));
-    // A rule beats the saved choice.
-    try std.testing.expect(!(Floating{ .rule = false, .saved = true }).decide(glob));
-    try std.testing.expect((Floating{ .rule = true, .saved = false }).decide(no_glob));
-    // A saved choice beats the patterns, both ways.
-    try std.testing.expect((Floating{ .saved = true }).decide(no_glob));
-    try std.testing.expect(!(Floating{ .saved = false }).decide(glob));
-    // Nothing else: the patterns decide.
-    try std.testing.expect((Floating{}).decide(glob));
-    try std.testing.expect(!(Floating{}).decide(no_glob));
-    try std.testing.expect((Floating{ .welcome = true, .override = false }).decide(no_glob));
 }

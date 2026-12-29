@@ -12,29 +12,9 @@ const scroll = @import("../scroll_layout.zig");
 const Seam = @import("../scroll_resize_seam.zig").Seam;
 const auto = @import("../auto_layout.zig");
 
-const Edge = enum {
-    left,
-    right,
-    top,
-    bottom,
-
-    fn horizontal(edge: Edge) bool {
-        return edge == .left or edge == .right;
-    }
-
-    fn leading(edge: Edge) bool {
-        return edge == .left or edge == .top;
-    }
-};
-
-pub const Directions = struct {
-    width: ?Edge = null,
-    height: ?Edge = null,
-
-    fn fromEdge(edge: Edge) Directions {
-        return if (edge.horizontal()) .{ .width = edge } else .{ .height = edge };
-    }
-};
+const paired = @import("desktop_model").paired_presentation;
+const Edge = paired.Edge;
+pub const Directions = paired.Directions;
 
 /// Use the same split node that receives the drag ratio, including any
 /// nested windows on either side of it.
@@ -131,16 +111,10 @@ pub fn target(top: *const Top) ?resize.ClientSize {
     return view.size;
 }
 
-fn offsetFor(toward_leading_edge: bool, desired: i32, committed: i32) i32 {
-    return if (toward_leading_edge) desired - committed else 0;
-}
-
 pub fn contentOffset(top: *const Top, committed: Box) struct { x: i32 = 0, y: i32 = 0 } {
     const view = presentation(top) orelse return .{};
-    return .{
-        .x = if (view.directions.width) |edge| offsetFor(edge.leading(), view.size.width, committed.width) else 0,
-        .y = if (view.directions.height) |edge| offsetFor(edge.leading(), view.size.height, committed.height) else 0,
-    };
+    const offset = paired.contentOffset(view.directions, .{ .width = view.size.width, .height = view.size.height }, .{ .width = committed.width, .height = committed.height });
+    return .{ .x = offset.x, .y = offset.y };
 }
 
 pub fn present(top: *Top, size: resize.ClientSize) void {
@@ -189,7 +163,6 @@ pub const Fill = struct {
 };
 
 const texture_width = 128;
-const feather_px = 6;
 
 fn inert(_: *sn.Buffer, _: *f64, _: *f64) callconv(.c) bool {
     return false;
@@ -229,39 +202,17 @@ fn place(node: *sn.Buffer, x: i32, y: i32, width: i32, height: i32) void {
     node.node.setEnabled(true);
 }
 
-const Bands = struct { gap_x: i32, gap_width: i32, feather_x: i32, feather_width: i32 };
-
-fn bands(toward_leading_edge: bool, desired: i32, committed: i32) ?Bands {
-    if (committed <= 0 or desired <= committed) return null;
-    const missing = desired - committed;
-    // Keep the overlap narrow even if the app falls far behind.
-    const feather = @min(feather_px, committed, missing);
-    return .{
-        .gap_x = if (toward_leading_edge) 0 else committed,
-        .gap_width = missing,
-        .feather_x = if (toward_leading_edge) missing else committed - feather,
-        .feather_width = feather,
-    };
-}
-
 pub fn syncFill(top: *Top, committed: Box) !void {
     const fill = &top.paired_resize_fill;
     const view = presentation(top) orelse return fill.hide();
-    const offset = contentOffset(top, committed);
-    // At a two-axis corner the vertical band owns the corner. The horizontal
-    // one extends only across the rows that the old content still covers.
-    const staged_height = if (view.directions.height != null) @min(committed.height, view.size.height) else view.size.height;
-    if (view.directions.width) |edge| {
-        try syncLayer(top, &fill.horizontal, edge, view.size.width, committed.width, @max(0, offset.y), staged_height);
-    } else fill.horizontal.hide();
-    if (view.directions.height) |edge| {
-        try syncLayer(top, &fill.vertical, edge, view.size.height, committed.height, 0, view.size.width);
-    } else fill.vertical.hide();
+    const geometry = paired.fill(view.directions, .{ .width = view.size.width, .height = view.size.height }, .{ .width = committed.width, .height = committed.height });
+    try syncLayer(top, &fill.horizontal, geometry.horizontal);
+    try syncLayer(top, &fill.vertical, geometry.vertical);
 }
 
-fn syncLayer(top: *Top, layer: *Layer, edge: Edge, desired: i32, actual: i32, across_start: i32, across_size: i32) !void {
-    if (across_size <= 0) return layer.hide();
-    const layout = bands(edge.leading(), desired, actual) orelse return layer.hide();
+fn syncLayer(top: *Top, layer: *Layer, requested: ?paired.Strips) !void {
+    const layout = requested orelse return layer.hide();
+    const edge = layout.edge;
     const colors: Colors = .{
         .body = theme.global.window_bg,
         .seam = @import("resize_seam_visual.zig").seamColor().rgba,
@@ -280,23 +231,8 @@ fn syncLayer(top: *Top, layer: *Layer, edge: Edge, desired: i32, actual: i32, ac
     }
     const x = top.clientLeft();
     const y = top.titlebarHeight();
-    if (edge.horizontal()) {
-        place(layer.gap.?, x + layout.gap_x, y + across_start, layout.gap_width, across_size);
-        place(layer.feather.?, x + layout.feather_x, y + across_start, layout.feather_width, across_size);
-    } else {
-        place(layer.gap.?, x + across_start, y + layout.gap_x, across_size, layout.gap_width);
-        place(layer.feather.?, x + across_start, y + layout.feather_x, across_size, layout.feather_width);
-    }
-}
-
-test "the missing strip follows the committed content on either side" {
-    try std.testing.expectEqual(Bands{ .gap_x = 100, .gap_width = 20, .feather_x = 94, .feather_width = 6 }, bands(false, 120, 100).?);
-    try std.testing.expectEqual(Bands{ .gap_x = 0, .gap_width = 20, .feather_x = 20, .feather_width = 6 }, bands(true, 120, 100).?);
-    try std.testing.expectEqual(@as(i32, 5), bands(true, 120, 115).?.gap_width);
-    try std.testing.expect(bands(true, 120, 120) == null);
-    try std.testing.expect(bands(false, 95, 100) == null);
-    try std.testing.expectEqual(@as(i32, -5), offsetFor(true, 95, 100));
-    try std.testing.expectEqual(@as(i32, 0), offsetFor(false, 95, 100));
+    place(layer.gap.?, x + layout.gap.x, y + layout.gap.y, layout.gap.width, layout.gap.height);
+    place(layer.feather.?, x + layout.feather.x, y + layout.feather.y, layout.feather.width, layout.feather.height);
 }
 
 test "scrolling resize follows the facing edge for columns and stacked neighbors" {

@@ -261,7 +261,7 @@ fn open(self: *Self, server: *Server) !void {
 fn expectedWidth(self: *const Self, box: wlr.Box) i32 {
     if (self.cover.enabled) return box.width;
     if (self.circle.enabled) return circular.layout.diameter(box.width, box.height);
-    return @min(linear.max_width, box.width - 2 * linear.margin);
+    return linear.surfaceWidth(box.width);
 }
 
 pub fn makeNode(self: *Self, buffer: *wlr.Buffer, w: i32, h: i32) !*sn.Buffer {
@@ -279,16 +279,12 @@ pub fn makeNode(self: *Self, buffer: *wlr.Buffer, w: i32, h: i32) !*sn.Buffer {
 /// Crop in source coordinates so partial cards slide cleanly behind the
 /// panel's edges, without allocating or repainting on animation frames.
 fn place(node: *sn.Buffer, source: wlr.FBox, x: i32, y: i32, w: i32, h: i32, viewport: i32) void {
-    const left = @max(x, 16);
-    const right = @min(x + w, viewport - 16);
-    node.node.setEnabled(right > left);
-    if (right <= left) return;
-    var crop = source;
-    crop.x += source.width * @as(f64, @floatFromInt(left - x)) / @as(f64, @floatFromInt(w));
-    crop.width = source.width * @as(f64, @floatFromInt(right - left)) / @as(f64, @floatFromInt(w));
-    node.setSourceBox(&crop);
-    node.setDestSize(right - left, h);
-    node.node.setPosition(left, y);
+    const placed = linear.clipPlacement(source, x, y, w, h, viewport);
+    node.node.setEnabled(placed != null);
+    const at = placed orelse return;
+    node.setSourceBox(&at.crop);
+    node.setDestSize(at.width, at.height);
+    node.node.setPosition(at.x, at.y);
 }
 
 /// Linear style: the window's surfaces inside its thumbnail at (x, y), each
@@ -336,7 +332,7 @@ pub fn tick(self: *Self, output: *Output, now: i64) bool {
     for (self.cards.items, 0..) |*card, i| {
         refreshIcon(self, card);
 
-        const x = @divTrunc(self.width - card_w, 2) + @as(i32, @intCast(i * stride)) - offset;
+        const x = linear.cardBaseX(self.width, i) - offset;
         place(card.label.?, card.label_source, x, 28, card_w, card_h, self.width);
         place(card.icon, card.icon_source, x + 92, 156, 40, 40, self.width);
         if (card.pw > 0) placeContent(card, x + @divTrunc(card_w - card.pw, 2), 36 + @divTrunc(140 - card.ph, 2), self.width);
@@ -387,10 +383,10 @@ pub fn updatePreview(card: *Card, window: *@import("Toplevel.zig")) void {
 
 /// Size the linear card's thumbnail for content of `sw`×`sh` logical pixels.
 fn fit(card: *Card, sw: f32, sh: f32) void {
-    card.aspect = sw / sh;
-    const factor = @min(208 / sw, 140 / sh);
-    card.pw = @max(1, @as(i32, @intFromFloat(@round(sw * factor))));
-    card.ph = @max(1, @as(i32, @intFromFloat(@round(sh * factor))));
+    const fitted = linear.fit(sw, sh);
+    card.aspect = fitted.aspect;
+    card.pw = fitted.width;
+    card.ph = fitted.height;
 }
 
 pub fn committed(self: *Self, window: *@import("Toplevel.zig")) void {
@@ -459,15 +455,7 @@ fn hit(self: *Self, output: *Output, now: i64, x: f64, y: f64) ?usize {
         return circular.hit(self, now, lx, ly);
     }
     const ly = y - @as(f64, @floatFromInt(box.y + @divTrunc(box.height - height, 2)));
-    if (ly < 28 or ly >= 28 + card_h) return null;
-    const offset: f64 = self.scroll.value(now);
-    for (0..self.cards.items.len) |i| {
-        const card_x: f64 = @floatFromInt(@divTrunc(self.width - card_w, 2) + @as(i32, @intCast(i * stride)));
-        const left = @max(card_x - offset, 16);
-        const right = @min(card_x - offset + card_w, @as(f64, @floatFromInt(self.width - 16)));
-        if (lx >= left and lx < right) return i;
-    }
-    return null;
+    return linear.hit(self.width, self.cards.items.len, self.scroll.value(now), lx, ly);
 }
 
 pub fn accept(self: *Self, server: *Server) void {

@@ -2,12 +2,11 @@
 const std = @import("std");
 const i18n = @import("i18n");
 const ui = @import("ui");
-const manager = @import("manager.zig");
+const history = @import("history.zig");
 const model = @import("center_model.zig");
 const geometry = @import("deck_geometry.zig");
 const countdown = @import("countdown.zig");
-const panel = @import("../transfers/popup.zig");
-const Popup = panel.Popup;
+const panel = @import("../transfers/panel_contract.zig");
 const Rect = ui.widgets.field.Rect;
 const button = ui.widgets.button;
 const width = panel.width;
@@ -217,12 +216,12 @@ pub fn cardHeight(m: anytype, id: u32) f32 {
     return card_height + @as(f32, @floatFromInt(rows)) * (action_height + action_gap);
 }
 
-fn recordFor(m: anytype, id: u32) ?*const manager.NotificationRecord {
+fn recordFor(m: anytype, id: u32) ?*const history.NotificationRecord {
     for (m.history.items) |*record| if (record.id == id) return record;
     return null;
 }
 
-pub fn paintList(popup: *Popup, renderer: *ui.paint.Renderer) void {
+pub fn paintList(popup: anytype, renderer: *ui.paint.Renderer) void {
     paintListFor(popup, renderer, popup.output.server.notifications, popup.output.wlr_output.scale);
 }
 
@@ -274,7 +273,7 @@ pub fn paintListFor(popup: anytype, renderer: *ui.paint.Renderer, mgr: anytype, 
     }
 }
 
-pub fn paintCard(popup: anytype, renderer: *ui.paint.Renderer, m: anytype, scale: f32, record: *const manager.NotificationRecord, y: f32, row_height: f32, hit_h: f32, count: usize, expanded: bool, artwork: ?ui.paint.Image) void {
+pub fn paintCard(popup: anytype, renderer: *ui.paint.Renderer, m: anytype, scale: f32, record: *const history.NotificationRecord, y: f32, row_height: f32, hit_h: f32, count: usize, expanded: bool, artwork: ?ui.paint.Image) void {
     const colors = renderer.palette.?;
     const card: Rect = .{ .x = inset, .y = y, .w = width - inset * 2, .h = row_height };
     const controls = cardControls(card, count > 1);

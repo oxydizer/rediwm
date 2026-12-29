@@ -60,14 +60,7 @@ pub fn landsIn(rect: wlr.Box, area: wlr.Box, tile: Tile) bool {
 /// Edges a tile touches, for xdg-shell's tiled states (clients drop their
 /// shadows and rounded corners there).
 pub fn tiledEdges(tile: Tile) wlr.Edges {
-    return switch (tile) {
-        .left => .{ .top = true, .bottom = true, .left = true },
-        .right => .{ .top = true, .bottom = true, .right = true },
-        .top_left => .{ .top = true, .left = true },
-        .top_right => .{ .top = true, .right = true },
-        .bottom_left => .{ .bottom = true, .left = true },
-        .bottom_right => .{ .bottom = true, .right = true },
-    };
+    return model.tiledEdges(wlr.Edges, tile);
 }
 
 pub const Direction = model.Direction;

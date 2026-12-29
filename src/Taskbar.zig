@@ -33,6 +33,7 @@ const Output = @import("Output.zig");
 const Server = @import("Server.zig");
 const Toplevel = @import("Toplevel.zig");
 const taskbar_metrics = @import("taskbar/metrics.zig");
+const taskbar_geometry = @import("taskbar/geometry_model.zig");
 const taskbar_clock = @import("taskbar/clock.zig");
 const taskbar_layout = @import("taskbar/layout.zig");
 const taskbar_reconcile = @import("taskbar/reconcile.zig");
@@ -52,7 +53,7 @@ const Taskbar = @This();
 
 const log = std.log.scoped(.taskbar);
 
-pub const default_bar_height: i32 = 54;
+pub const default_bar_height = taskbar_geometry.default_bar_height;
 pub const bar_height: i32 = default_bar_height;
 // taskbar/metrics.zig
 pub const barHeight = taskbar_metrics.barHeight;
@@ -76,40 +77,26 @@ pub const startIconSize = taskbar_metrics.startIconSize;
 pub const firstChipX = taskbar_metrics.firstChipX;
 pub const chipRasterPad = taskbar_metrics.chipRasterPad;
 
-/// Logical px between the bar and the output edge it sits on, kept small
-/// enough that a bad theme can't push the bar off the screen.
-pub const max_edge_gap: f32 = 64;
-pub const edge_pad: i32 = 20;
-// Anchor sizes at the original 54px bar / 8px item gap (a
-// 42px-tall chip with a 23px icon tile). Every other taskbar-item size below
-// is a function of the live bar height and item gap, scaled from these two
-// anchors, so shrinking `taskbar_size` (down to `min_bar_height`) or growing
-// `chip_gap` shrinks the pills/tiles/tray targets together instead of
-// clipping or leaving them floating in oversized empty space.
-pub const min_bar_height: i32 = 36;
-pub const base_chip_size: i32 = 42;
-pub const icon_scale: f32 = 0.8 * 1.1;
-pub const base_tile_size: f32 = 26 * icon_scale;
-pub const tile_radius: f32 = 4;
+pub const max_edge_gap = taskbar_geometry.max_edge_gap;
+pub const edge_pad = taskbar_geometry.edge_pad;
+pub const min_bar_height = taskbar_geometry.min_bar_height;
+pub const base_chip_size = taskbar_geometry.base_chip_size;
+pub const icon_scale = taskbar_geometry.icon_scale;
+pub const base_tile_size = taskbar_geometry.base_tile_size;
+pub const tile_radius = taskbar_geometry.tile_radius;
+pub const default_chip_vertical_margin = taskbar_geometry.default_chip_vertical_margin;
+pub const max_chip_vertical_margin = taskbar_geometry.max_chip_vertical_margin;
+pub const min_chip_size = taskbar_geometry.min_chip_size;
+pub const min_tile_size = taskbar_geometry.min_tile_size;
+pub const icon_text_gap = taskbar_geometry.icon_text_gap;
+pub const title_pad_right = taskbar_geometry.title_pad_right;
+pub const base_tray_hit = taskbar_geometry.base_tray_hit;
+pub const min_tray_hit = taskbar_geometry.min_tray_hit;
+pub const tray_radius = taskbar_geometry.tray_radius;
+pub const tray_gap = taskbar_geometry.tray_gap;
+pub const clock_gap = taskbar_geometry.clock_gap;
+pub const chip_clock_gap = taskbar_geometry.chip_clock_gap;
 
-// Top/bottom breathing room around each chip pill. Tied to the same
-// "Window item gap" slider that spaces pills horizontally (chipGap above),
-// so one control changes both at once; capped so a large gap can't collapse
-// the pill down to nothing.
-pub const default_chip_vertical_margin: f32 = (@as(f32, @floatFromInt(default_bar_height)) - @as(f32, @floatFromInt(base_chip_size))) / 2;
-pub const max_chip_vertical_margin: f32 = 16.0;
-pub const min_chip_size: i32 = 18;
-pub const min_tile_size: i32 = 10;
-pub const icon_text_gap: i32 = 9;
-pub const title_pad_right: i32 = 16;
-
-pub const base_tray_hit: i32 = 34;
-pub const min_tray_hit: i32 = 20;
-pub const tray_radius: f32 = 5;
-pub const tray_gap: i32 = 6;
-
-pub const clock_gap: i32 = 16;
-pub const chip_clock_gap: i32 = 16;
 pub const paint_start: u8 = 1 << 0;
 pub const paint_chips: u8 = 1 << 1;
 pub const paint_tray: u8 = 1 << 2;
@@ -279,7 +266,7 @@ pub const ChipPaint = taskbar_types.ChipPaint;
 pub const TrayKind = enum { volume, wifi, power, wired, input_source, desktop_mode, transfers, notifications };
 pub const tray_count = @typeInfo(TrayKind).@"enum".field_names.len;
 
-pub const AppKind = enum { file_explorer, notes, terminal, settings, text_doc, browser, other };
+pub const AppKind = taskbar_geometry.AppKind;
 
 pub const Target = union(enum) { none, clock, battery, start_button, chip: *Toplevel, tray: usize, capture_indicator, capture_folder, capture_dismiss };
 

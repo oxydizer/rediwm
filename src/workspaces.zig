@@ -94,15 +94,31 @@ pub fn tiles(self: *const Self, id: u8) bool {
     return self.layoutOf(id) != .floating;
 }
 
+const workspace_visibility = @import("desktop_model").workspace_visibility;
+const Visibility = struct {
+    pub const hidden = @import("TabGroup.zig").hidden;
+    pub const owner = zones.owner;
+
+    pub fn active(top: *const Top) bool {
+        return top.server.world.workspaces.active;
+    }
+
+    pub fn assigned(top: *const Top) ?*Output {
+        return top.server.world.workspaces.slots[top.workspace_id - 1].output;
+    }
+
+    pub fn panoramaOutput(top: *const Top) ?*Output {
+        return top.server.world.panorama.output;
+    }
+
+    pub fn sidePane(top: *const Top) bool {
+        const panorama = @import("world/panorama.zig");
+        return panorama.side(panorama.membership(top));
+    }
+};
+
 pub fn visible(top: *const Top) bool {
-    // A window behind another tab of its group is not shown or listed anywhere.
-    if (@import("TabGroup.zig").hidden(top)) return false;
-    const self = &top.server.world.workspaces;
-    const panorama = @import("world/panorama.zig");
-    if (!self.active) return true;
-    if (top.workspace_id == 0 or top.workspace_id > slot_count) return false;
-    const output = self.slots[top.workspace_id - 1].output orelse return false;
-    return output.isLogicallyEnabled() and (output.workspace_id == top.workspace_id or (top.server.world.panorama.output != output and output.workspace_id == zones.owner(top.workspace_id)) or panorama.side(panorama.membership(top)));
+    return workspace_visibility.onWorkspace(top, slot_count, Visibility);
 }
 
 pub fn outputFor(top: *const Top) ?*Output {
@@ -112,7 +128,7 @@ pub fn outputFor(top: *const Top) ?*Output {
 
 /// The workspace a connector shows when all displaced workspaces are home.
 pub fn nativeSelection(output: *const Output) u8 {
-    return if (output.borrowed_from_workspace != 0) output.borrowed_from_workspace else output.workspace_id;
+    return selection_policy.nativeSelection(output);
 }
 
 pub fn mapped(self: *Self, top: *Top) void {
@@ -372,6 +388,12 @@ fn announceMode(server: *Server) void {
     server.settingsChanged();
 }
 
+const selection_policy = @import("desktop_model").workspace_selection;
+
+fn initializeSlot(slot: *Workspace, output: *Output) void {
+    slot.* = .{ .exists = true, .output = output, .box = output.usableBox() };
+}
+
 fn assignOutputs(self: *Self, server: *Server) void {
     // A slot may have borrowed another display while its connector was gone.
     // Release its borrowed selection before either output chooses a workspace.
@@ -379,46 +401,12 @@ fn assignOutputs(self: *Self, server: *Server) void {
         const home = slot.displaced orelse continue;
         const output = server.findOutputByName(home.name()) orelse continue;
         if (!output.isLogicallyEnabled()) continue;
-        if (slot.output) |old| if (old.workspace_id == id) {
-            old.workspace_id = 0;
-        };
-        slot.output = output;
-        slot.displaced = null;
-        if (home.shown) {
-            output.workspace_id = @intCast(id);
-            output.borrowed_from_workspace = 0;
-        }
+        selection_policy.reconnect(slot, id, output, home.shown);
     }
     var outputs = server.outputs.iterator(.forward);
     while (outputs.next()) |output| {
         if (!output.isLogicallyEnabled() or output.workspace_id != 0) continue;
-        const previous = output.borrowed_from_workspace;
-        output.borrowed_from_workspace = 0;
-        if (previous != 0 and self.slots[previous - 1].output == output and self.slots[previous - 1].displaced == null) {
-            output.workspace_id = previous;
-            continue;
-        }
-        for (self.slots[0..count], 1..) |slot, id| {
-            if (slot.output != output or slot.displaced != null) continue;
-            output.workspace_id = @intCast(id);
-            break;
-        }
-        if (output.workspace_id != 0) continue;
-        for (self.slots[0..count], 0..) |*slot, index| {
-            if (slot.exists) continue;
-            slot.* = .{ .exists = true, .output = output, .box = output.usableBox() };
-            output.workspace_id = @intCast(index + 1);
-            break;
-        }
-        if (output.workspace_id != 0) continue;
-        // All slots exist. Show a hidden workspace, retaining any connector
-        // it is waiting for. Keep each other display's selection intact.
-        for (self.slots[0..count], 1..) |*slot, id| {
-            if (slot.output) |old| if (old.workspace_id == id or old.borrowed_from_workspace == id) continue;
-            slot.output = output;
-            output.workspace_id = @intCast(id);
-            break;
-        }
+        selection_policy.assign(&self.slots, count, output, initializeSlot);
     }
 }
 
@@ -492,13 +480,7 @@ pub fn switchTo(self: *Self, server: *Server, requested: u8) void {
     slot.exists = true;
     slot.output = output;
     slot.box = output.usableBox();
-    const previous = output.workspace_id;
-    if (slot.displaced == null) {
-        output.borrowed_from_workspace = 0;
-    } else if (previous != 0 and self.slots[previous - 1].displaced == null) {
-        output.borrowed_from_workspace = previous;
-    }
-    output.workspace_id = id;
+    const previous = selection_policy.select(&self.slots, id, output);
     // Selecting a workspace on another output focuses that output, never
     // duplicates membership onto the output under the pointer.
     if (Output.atLayout(server, server.input.cursor.x, server.input.cursor.y) != output) {
@@ -543,25 +525,14 @@ pub fn finishTransitions(server: *Server) void {
 pub fn cycle(self: *Self, server: *Server, forward: bool) void {
     const output = server.getDefaultOutput() orelse return;
     if (!self.active or output.workspace_id == 0) return;
-    const current: usize = output.workspace_id - 1;
-    for (1..count + 1) |step| {
-        const index = if (forward) (current + step) % count else (current + count - step) % count;
-        if (self.slots[index].exists) {
-            self.switchTo(server, @intCast(index + 1));
-            return;
-        }
-    }
+    const cycle_policy = @import("desktop_model").workspace_cycle;
+    const id = cycle_policy.next(self.slots[0..count], output.workspace_id, forward) orelse return;
+    self.switchTo(server, id);
 }
 
-fn root(top: *Top) *Top {
-    var result = top;
-    for (0..32) |_| {
-        result = result.parentWindow() orelse return result;
-    }
-    return result;
-}
+const transfer_policy = @import("desktop_model").workspace_transfer;
 
-const TransferView = enum { select, keep, keep_and_maximize };
+const TransferView = transfer_policy.View;
 
 pub fn moveTo(self: *Self, top: *Top, id: u8) void {
     self.transfer(top, id, true, .select);
@@ -579,7 +550,7 @@ pub fn placed(self: *Self, top: *Top, output: *Output) void {
 fn transfer(self: *Self, top: *Top, id: u8, translate: bool, view: TransferView) void {
     const server = top.server;
     if (!self.active or id == 0 or id > slot_count or server.locker != null or server.polkit_dialog != null) return;
-    const leader = root(top);
+    const leader = transfer_policy.root(top);
     if (leader.workspace_id == id) return;
     var transaction = @import("layout_undo.zig").Transaction.begin(server, &.{ leader.workspace_id, id });
     defer transaction.finish();
@@ -589,17 +560,18 @@ fn transfer(self: *Self, top: *Top, id: u8, translate: bool, view: TransferView)
     if (slot.output == null) slot.output = source orelse server.getDefaultOutput();
     const destination = slot.output orelse return;
     slot.box = destination.usableBox();
-    const carry_strip = self.layoutOf(id) == .scrolling and @import("scroll_tiling.zig").isMember(leader);
+    const carry_strip = transfer_policy.carryStrip(self.layoutOf(id) == .scrolling, leader, @import("scroll_tiling.zig").isMember);
     var tops = server.world.toplevels.iterator(.forward);
     while (tops.next()) |member| {
-        const owner = root(member);
+        const owner = transfer_policy.root(member);
         if (owner != leader) continue;
         member.workspace_id = id;
         // Joins beside the destination's focused window, as a new one would.
         member.auto_anchor = slot.focus;
-        if (carry_strip and ((!member.maximized and !member.fullscreen) or member.scroll_cover)) continue;
-        if (source) |out| {
-            if (translate and out != destination) _ = member.moveFromUsableToOutput(out.usableBox(), destination);
+        switch (transfer_policy.movement(member, carry_strip, translate, source, destination)) {
+            .strip => continue,
+            .translate_then_fit => _ = member.moveFromUsableToOutput(source.?.usableBox(), destination),
+            .fit => {},
         }
         fit(member, destination);
     }
@@ -621,22 +593,16 @@ pub fn focusFallback(server: *Server, workspace: ?u8) void {
     const applying = server.undo.applying;
     server.undo.applying = true;
     defer server.undo.applying = applying;
-    // `window_visibility.visible` also rules out a dialog hidden with its minimized
-    // owner: focusing it would restore the owner.
-    if (workspace) |id| if (id != 0) if (server.world.workspaces.slots[id - 1].focus) |remembered| {
-        if (server.findToplevelById(remembered)) |top| if (top.workspace_id == id and !top.rail.parked and @import("window_visibility.zig").visible(top)) {
-            server.world.focus(top);
-            return;
-        };
-    };
-    var tops = server.world.toplevels.iterator(.forward);
-    while (tops.next()) |top| {
-        if (top.rail.parked or !@import("window_visibility.zig").visible(top)) continue;
-        if (workspace) |id| if (top.workspace_id != id) continue;
+    if (workspace_visibility.fallback(*Top, &server.world.toplevels, workspace, server, rememberedWindow, @import("window_visibility.zig").visible)) |top| {
         server.world.focus(top);
         return;
     }
     clearFocus(server);
+}
+
+fn rememberedWindow(server: *Server, id: u8) ?*Top {
+    const remembered = server.world.workspaces.slots[id - 1].focus orelse return null;
+    return server.findToplevelById(remembered);
 }
 
 pub fn clearFocus(server: *Server) void {
@@ -645,35 +611,27 @@ pub fn clearFocus(server: *Server) void {
     server.input.seat.keyboardNotifyClearFocus();
 }
 
+fn hasZones(top: *Top) bool {
+    return zones.settings(&top.server.world.workspaces, top.workspace_id) != null;
+}
+
 fn fit(top: *Top, output: *Output) void {
-    if (top.fullscreen) {
-        top.setFullscreenOn(output);
-    } else if (top.maximized) {
-        top.setMaximizedOn(output);
-    } else if (top.tile) |tile| {
-        top.setTiledOn(output, tile);
-    } else if (zones.settings(&top.server.world.workspaces, top.workspace_id) != null) {
-        zones.fitWindow(top, false);
-    } else {
-        _ = top.moveFromUsableToOutput(output.usableBox(), output);
+    switch (transfer_policy.fit(top, hasZones)) {
+        .fullscreen => top.setFullscreenOn(output),
+        .maximized => top.setMaximizedOn(output),
+        .tiled => top.setTiledOn(output, top.tile.?),
+        .zone => zones.fitWindow(top, false),
+        .floating => _ = top.moveFromUsableToOutput(output.usableBox(), output),
     }
     top.finishMoveAnimation();
 }
 
 pub fn classicWindowReachable(top: *const Top, output: *Output) bool {
-    const usable = output.usableBox();
-    // Leave a grab area available even on windows that straddle two outputs.
-    const x: i64 = top.x;
-    const y: i64 = top.y;
-    const strip = @min(top.chrome_height, @max(top.titlebarHeight(), 24));
-    const overlap_x = @min(x + top.chrome_width, @as(i64, usable.x) + usable.width) - @max(x, usable.x);
-    const overlap_y = @min(y + strip, @as(i64, usable.y) + usable.height) - @max(y, usable.y);
-    return overlap_x >= @min(32, top.chrome_width) and overlap_y >= @min(12, strip);
+    return transfer_policy.reachable(top, output.usableBox());
 }
 
 pub fn keepClassicWindowVisible(top: *Top) void {
-    if (top.server.world.workspaces.mode != .classic or !top.in_world or
-        top.layout() != .floating or top.fullscreen or top.chrome_width <= 0 or top.chrome_height <= 0) return;
+    if (!transfer_policy.needsCheck(top.server.world.workspaces.mode == .classic, top)) return;
     var outputs = top.server.outputs.iterator(.forward);
     while (outputs.next()) |output| {
         if (output.isAvailable() and classicWindowReachable(top, output)) return;

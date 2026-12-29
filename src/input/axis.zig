@@ -109,7 +109,7 @@ pub fn processAxis(
             if (zones.edit(&input.server.world.workspaces, id)) |zone| {
                 const steps = input.zoom_scroll.feed(delta_discrete, delta, @intCast(@backingInt(source)));
                 if (steps != 0) {
-                    zone.zoom = @intCast(std.math.clamp(@as(i64, zone.zoom) - 5 * @as(i64, steps), 50, 150));
+                    zone.zoom = @import("desktop_model").zones.stepZoom(zone.zoom, -@as(i64, steps));
                     zones.changed(input.server, id);
                 }
                 return;

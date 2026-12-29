@@ -37,6 +37,67 @@ pub const Resolved = struct {
     points: [max_points][2]f64 = @splat(.{ 0, 0 }),
 };
 
+/// The desktop shape policy is independent of the compositor's placement
+/// representation. Floating, half-tiled, quarter-tiled and automatic layout
+/// frames are all windowed. Only maximized and fullscreen frames are square.
+pub const FrameState = enum {
+    windowed,
+    maximized,
+    fullscreen,
+
+    pub fn fromFlags(maximized: bool, fullscreen: bool) FrameState {
+        return if (fullscreen) .fullscreen else if (maximized) .maximized else .windowed;
+    }
+
+    pub fn cornerRadius(self: FrameState, configured: f32, density: f32) f32 {
+        return if (self == .windowed) configured * density else 0;
+    }
+};
+
+/// Classic's parsed outline and last resolved frame. A presenter supplies
+/// its real polygon capability; unsupported renderers must use the ordinary
+/// rounded rectangle instead of reporting a shape that they cannot paint.
+/// This cache is owned by the calling compositor's event loop.
+pub const FrameOutlineCache = struct {
+    text: [256]u8 = undefined,
+    len: usize = 0,
+    parsed: bool = false,
+    outline: ?Outline = null,
+    width: i32 = 0,
+    height: i32 = 0,
+    density: f32 = 0,
+    resolved: ?Resolved = null,
+
+    pub fn frame(self: *FrameOutlineCache, state: FrameState, polygon_ready: bool, text: []const u8, width: i32, height: i32, density: f32) ?Resolved {
+        if (!polygon_ready or state != .windowed or width <= 0 or height <= 0) return null;
+        if (text.len > self.text.len) {
+            const outline = (parse(text) catch return null) orelse return null;
+            return resolveFitting(outline, @floatFromInt(width), @floatFromInt(height), density);
+        }
+        if (!self.parsed or !std.mem.eql(u8, self.text[0..self.len], text)) {
+            self.outline = parse(text) catch null;
+            @memcpy(self.text[0..text.len], text);
+            self.len = text.len;
+            self.parsed = true;
+            self.width = 0;
+        }
+        const outline = self.outline orelse return null;
+        if (self.width != width or self.height != height or self.density != density) {
+            self.resolved = resolveFitting(outline, @floatFromInt(width), @floatFromInt(height), density);
+            self.width = width;
+            self.height = height;
+            self.density = density;
+        }
+        return self.resolved;
+    }
+};
+
+pub fn frameOutlineKey(text: []const u8, density: f32) u64 {
+    if (text.len == 0) return 0;
+    const density_bits: u32 = @bitCast(density);
+    return std.hash.Wyhash.hash(density_bits, text) | 1;
+}
+
 /// Null for an empty text (no polygon: the rounded rectangle). An outline of
 /// fewer than three or more than `max_points` points, a malformed coordinate, or
 /// one whose edges cross is `InvalidShape`.
@@ -249,6 +310,30 @@ fn cross(first_start: [2]f64, first_end: [2]f64, second_start: [2]f64, second_en
     const side3 = orient(second_start, second_end, first_start);
     const side4 = orient(second_start, second_end, first_end);
     return ((side1 > 0) != (side2 > 0) and side1 != 0 and side2 != 0) and ((side3 > 0) != (side4 > 0) and side3 != 0 and side4 != 0);
+}
+
+test "shared frame shape keeps windowed rounding and gates polygons by actual capability" {
+    const t = std.testing;
+    try t.expectEqual(@as(f32, 10), FrameState.fromFlags(false, false).cornerRadius(10, 1));
+    try t.expectEqual(@as(f32, 7.5), FrameState.windowed.cornerRadius(10, 0.75));
+    try t.expectEqual(@as(f32, 0), FrameState.fromFlags(true, false).cornerRadius(10, 1));
+    try t.expectEqual(@as(f32, 0), FrameState.fromFlags(false, true).cornerRadius(10, 1));
+
+    const text = "0 10, 10 0, -0 0, -0 -0, 0 -0";
+    var cache: FrameOutlineCache = .{};
+    const first = cache.frame(.windowed, true, text, 100, 60, 1).?;
+    try t.expectEqual(@as(f64, 10), first.points[0][1]);
+    try t.expectEqualDeep(first, cache.frame(.windowed, true, text, 100, 60, 1).?);
+    try t.expect(cache.frame(.windowed, false, text, 100, 60, 1) == null);
+    try t.expect(cache.frame(.maximized, true, text, 100, 60, 1) == null);
+    try t.expect(cache.frame(.fullscreen, true, text, 100, 60, 1) == null);
+    const scaled = cache.frame(.windowed, true, text, 100, 60, 1.25).?;
+    try t.expectEqual(@as(f64, 12.5), scaled.points[0][1]);
+    try t.expect(cache.frame(.windowed, true, text, 8, 8, 1) == null);
+    try t.expect(cache.frame(.windowed, true, "invalid", 100, 60, 1) == null);
+    try t.expect(cache.frame(.windowed, true, text, 100, 60, 1) != null);
+    try t.expect(frameOutlineKey(text, 1) != frameOutlineKey(text, 1.25));
+    try t.expectEqual(@as(u64, 0), frameOutlineKey("", 1));
 }
 
 test {

@@ -19,10 +19,6 @@ pub fn initBounds(world: *World, layout_x: i32, layout_y: i32, layout_w: i32, la
 pub fn keepWindowsReachable(world: *World) void {
     const bounds = world.bounds;
     if (world.workspaces.mode != .canvas or bounds.width <= 0 or bounds.height <= 0) return;
-    const left = bounds.origin_x - bounds.max_x;
-    const right = bounds.origin_x + bounds.width + bounds.max_x;
-    const upper = bounds.origin_y - bounds.max_y;
-    const bottom = bounds.origin_y + bounds.height + bounds.max_y;
     const input = &world.server.input;
     var iterator = world.toplevels.iterator(.forward);
     while (iterator.next()) |top| {
@@ -30,12 +26,9 @@ pub fn keepWindowsReachable(world: *World) void {
         // A display arrangement publishes heads individually. Carry owns
         // these positions until the complete layout is ready.
         if (top.output_arrangement_pending or input.grabbed_toplevel == top or top.isResizing()) continue;
-        const strip: f64 = 96;
-        const width = @max(1, @as(f64, @floatFromInt(top.chrome_width)) * top.zoom_scale);
-        const height = @max(1, @as(f64, @floatFromInt(top.chrome_height)) * top.zoom_scale);
-        const visible = @min(strip, width, right - left);
-        const x: i32 = @intFromFloat(@round(std.math.clamp(@as(f64, @floatFromInt(top.x)), left - width + visible, right - visible)));
-        const y: i32 = @intFromFloat(@round(std.math.clamp(@as(f64, @floatFromInt(top.y)), upper, bottom - @min(strip, height, bottom - upper))));
+        const next = camera_mod.reachablePosition(bounds, top.x, top.y, top.chrome_width, top.chrome_height, top.zoom_scale);
+        const x = next.x;
+        const y = next.y;
         if (x != top.x or y != top.y) top.setPosition(x, y);
     }
 }
@@ -69,20 +62,7 @@ pub fn holdingGlass(world: *const World, output: *@import("../Output.zig")) bool
 /// Analytic camera at `now_ms`, for IPC. Presentation still uses `world.camera`
 /// as written by the last tick / gesture.
 pub fn sampledCamera(world: *const World, now_ms: i64) camera_mod.Camera {
-    var cam = world.camera;
-    if (world.panning or world.pinching) return cam;
-    if (world.zoom_anim.active()) {
-        const zoom: f64 = camera_mod.clampZoom(world.zoom_anim.value(now_ms));
-        cam.zoom_value = zoom;
-        if (world.zoom_keeps_anchor) {
-            cam.placeZoom(world.bounds, zoom, world.zoom_world, world.zoom_anchor);
-        }
-    }
-    if (!world.zoom_keeps_anchor) {
-        if (world.pan_x.active()) cam.offset_x = world.pan_x.value(now_ms);
-        if (world.pan_y.active()) cam.offset_y = world.pan_y.value(now_ms);
-    }
-    return cam;
+    return camera_mod.sampledCamera(world.camera, world.bounds, world.panning or world.pinching, &world.zoom_anim, world.zoom_keeps_anchor, world.zoom_world, world.zoom_anchor, &world.pan_x, &world.pan_y, now_ms);
 }
 
 /// At most one camera event per output frame, even with high-rate input.
@@ -290,39 +270,7 @@ pub fn tickCamera(world: *World, now_ms: i64) bool {
     return animating;
 }
 
-pub fn tickPanAxis(
-    animation: *anim.Anim,
-    dest: *f64,
-    now_ms: i64,
-    is_x: bool,
-    bounds: camera_mod.Bounds,
-    zoom: f64,
-    constrain: bool,
-) bool {
-    if (!animation.active()) return false;
-    _ = animation.sampleChanged(now_ms, anim.quantum_px);
-    const limits = camera_mod.offsetLimits(bounds, zoom);
-    const low = if (is_x) limits.lo_x else limits.lo_y;
-    const high = if (is_x) limits.hi_x else limits.hi_y;
-    var value: f64 = animation.value(now_ms);
-    if (animation.curve == .decay) {
-        if (value < low) {
-            animation.retargetWith(now_ms, @floatCast(low), anim.curveFor(.camera_pan), animation.velocity(now_ms));
-            value = animation.value(now_ms);
-        } else if (value > high) {
-            animation.retargetWith(now_ms, @floatCast(high), anim.curveFor(.camera_pan), animation.velocity(now_ms));
-            value = animation.value(now_ms);
-        }
-    }
-    dest.* = value;
-    if (animation.settled(now_ms)) {
-        const rest: f64 = animation.to;
-        dest.* = if (!constrain) rest else if (rest < low) low else if (rest > high) high else rest;
-        animation.cancel(@floatCast(dest.*));
-        return false;
-    }
-    return true;
-}
+pub const tickPanAxis = camera_mod.tickPanAxis;
 
 /// Re-apply rubber-band against current bounds after a layout change mid-drag.
 pub fn rebindPan(world: *World) void {

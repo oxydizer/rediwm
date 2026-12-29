@@ -1150,7 +1150,10 @@ def check_refused(env, binary, server, control, source, commands, monitor, launc
         count = refused()
         commands.sendall(b"e")
         wait(lambda: mode() == (True, 1280, 800, 60000), "the same size at a calmer rate")
-        assert refused() == count + 1 and clint.config.read_bytes() == saved
+        # The fake DRM event is sent before the fallback modeset, but the
+        # Displays reader runs on a separate thread from the IPC observer.
+        wait(lambda: refused() >= count + 1, "driver refusal observed after return")
+        assert refused() == count + 1 and clint.config.read_bytes() == saved, (count, refused(), clint.config.read_bytes() == saved, displays.events[-12:])
         ui.fills(1280)
 
         # A refused change, and then the mode from before it is refused too.

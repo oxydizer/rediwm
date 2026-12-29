@@ -29,10 +29,11 @@ const secure = @import("secure_allocator.zig").allocator;
 const anim = @import("ui").anim;
 const present = @import("../panel_present.zig");
 const Rect = field.Rect;
-const width: f32 = 420;
-const header: f32 = 70;
-const footer: f32 = 64;
-const row_height: f32 = 64;
+const model = @import("popup_model.zig");
+const width = model.width;
+const header = model.header;
+const footer = model.footer;
+const row_height = model.row_height;
 const Focus = enum { toggle, row, hidden, ssid, security, security_option, password, reveal, autojoin, join, cancel, settings };
 const Hit = struct { box: Rect, focus: Focus, index: usize = 0 };
 /// One inline form region (a network row's or the hidden-network form) and
@@ -55,9 +56,7 @@ pub const Popup = struct {
     output: *Output,
     buffer_node: *sn.Buffer,
     sonar_node: *sn.Buffer,
-    sonar_step: i64 = -1,
-    sonar_shown: bool = false,
-    sonar_fade_start: i64 = -1,
+    sonar_state: model.Sonar = .{},
     node_data: scene.SceneData = undefined,
     glass_effect: ?*glass.Effect = null,
     foreground: popup_foreground.Surface = .{},
@@ -213,28 +212,14 @@ pub const Popup = struct {
         return backend.available and backend.enabled and backend.hardware and backend.device.len != 0;
     }
     fn sonarFading(self: *Popup) bool {
-        return self.sonar_shown and self.sonar_fade_start >= 0;
+        return self.sonar_state.fading();
     }
     fn paintSonar(self: *Popup, now: i64) void {
         const available = self.sonarVisible();
         const searching_now = available and self.searching();
-        var opacity: f32 = 1;
-        if (searching_now) {
-            self.sonar_shown = true;
-            self.sonar_fade_start = -1;
-        } else if (self.sonar_shown and available) {
-            if (self.sonar_fade_start < 0) self.sonar_fade_start = now;
-            const progress = @as(f32, @floatFromInt(now - self.sonar_fade_start)) / 300;
-            if (progress >= 1) self.sonar_shown = false else opacity = 1 - progress;
-        } else {
-            self.sonar_shown = false;
-        }
-        self.sonar_node.node.setEnabled(self.sonar_shown);
-        if (!self.sonar_shown) {
-            self.sonar_step = -1;
-            self.sonar_fade_start = -1;
-            return;
-        }
+        const opacity = self.sonar_state.sample(available, searching_now, now);
+        self.sonar_node.node.setEnabled(self.sonar_state.shown);
+        if (!self.sonar_state.shown) return;
         self.sonar_node.setOpacity(opacity);
         const sonar_scale: f32 = 48 / sonar.size;
         const inset = (sonar.size - 48) / 2;
@@ -242,19 +227,17 @@ pub const Popup = struct {
             self.buffer_node.node.x + @as(i32, @intFromFloat(@round((100 + inset) * self.factor))),
             self.buffer_node.node.y + @as(i32, @intFromFloat(@round((8 + inset) * self.factor))),
         );
-        if (self.sonarFading() and self.sonar_step >= 0) return;
         const moving = searching_now and anim.enabled() and !anim.reducedMotion();
-        const step = if (moving) @divTrunc(now, 32) else 0;
-        if (self.sonar_step == step) return;
+        const step = self.sonar_state.nextStep(now, moving) orelse return;
         const side: i32 = @intFromFloat(@round(sonar.size * sonar_scale * self.factor));
         const buf = PanelBuffer.createUnpooled(side, side, self.output.wlr_output.scale) catch return;
         defer buf.base.drop();
         var renderer: paint.Renderer = .{ .pixels = buf.pixels, .width = buf.width, .height = buf.height, .scale = self.output.wlr_output.scale * self.factor * sonar_scale };
         const backend = self.manager().?;
-        sonar.paint(&renderer, backend.networks[0..backend.count], if (moving) @as(f32, @floatFromInt(@mod(step, 100))) / 100 else null);
+        sonar.paint(&renderer, backend.networks[0..backend.count], model.Sonar.phase(step, moving));
         self.sonar_node.setBuffer(&buf.base);
         self.sonar_node.setDestSize(side, side);
-        self.sonar_step = step;
+        self.sonar_state.step = step;
     }
     fn clearForm(self: *Popup) void {
         self.password.clear();
@@ -322,7 +305,7 @@ pub const Popup = struct {
 
     /// The scrolled strip rows and forms are clipped to.
     fn viewportClip(self: *Popup) Rect {
-        return .{ .x = 12, .y = header, .w = width - 24, .h = self.height - header - footer - self.status_height };
+        return .{ .x = 12, .y = header, .w = width - 24, .h = model.viewportHeight(self.height, self.status_height) };
     }
 
     /// Records one control's glow surface beside the hit just added and
@@ -371,7 +354,7 @@ pub const Popup = struct {
         self.ensureFocusVisible();
     }
     pub fn scrollWheel(self: *Popup, delta: f32) void {
-        self.scroll = std.math.clamp(self.scroll + delta, 0, @max(0, self.content_height - (self.height - header - footer - self.status_height)));
+        self.scroll = std.math.clamp(self.scroll + delta, 0, model.scrollLimit(self.content_height, self.height, self.status_height));
         self.hover = null;
         self.item_hover.setTarget(anim.nowMs(), null);
         self.refresh();
@@ -381,7 +364,7 @@ pub const Popup = struct {
         for (self.hits[0..self.hit_count]) |h| if (h.focus == .cancel) {
             const extra = h.box.y + h.box.h + 8 - self.height + footer + self.status_height;
             const previous = self.scroll;
-            self.scroll = @min(self.scroll + @max(0, extra), @max(0, self.content_height - (self.height - header - footer - self.status_height)));
+            self.scroll = @min(self.scroll + @max(0, extra), model.scrollLimit(self.content_height, self.height, self.status_height));
             if (self.scroll != previous) self.refresh();
             break;
         };
@@ -403,10 +386,12 @@ pub const Popup = struct {
     fn formSecurity(self: *Popup) network.Security {
         return if (self.hidden) self.security else if (self.selected) |selected| selected.security else .open;
     }
+    fn selectedForm(self: *Popup) ?model.Form {
+        const net = self.selected orelse return null;
+        return .{ .security = net.security, .connected = net.connected, .saved = net.saved.len != 0 };
+    }
     fn needsPassword(self: *Popup) bool {
-        if (self.hidden) return self.security != .open;
-        const selected = self.selected orelse return false;
-        return (selected.security == .personal or selected.security == .sae) and !selected.connected;
+        return model.needsPassword(self.hidden, self.security, self.selectedForm());
     }
     fn activate(self: *Popup) void {
         const backend = self.manager() orelse return;
@@ -584,13 +569,7 @@ pub const Popup = struct {
         return .{ .x = 12, .y = low_y + (high_y - low_y) * (bounded - @floor(bounded)), .w = width - 24, .h = row_height };
     }
     fn formHeight(self: *Popup) f32 {
-        if (self.hidden) return @as(f32, if (self.security == .open) 220 else 292) + @as(f32, if (self.security_open) 102 else 0);
-        if (self.selected) |selected| {
-            if (selected.connected) return 44;
-            if (selected.security == .unsupported and selected.saved.len == 0) return 60;
-            return if (self.needsPassword()) 144 else if (selected.saved.len != 0) 58 else 76;
-        }
-        return 0;
+        return model.formHeight(self.hidden, self.security, self.security_open, self.selectedForm());
     }
     /// Retargets the eased form heights at the current selection; a newly
     /// opened form grows from zero while the previous one collapses.
@@ -631,20 +610,20 @@ pub const Popup = struct {
         self.output.server.output_layout.getBox(self.output.wlr_output, &output_box);
         const side = bar.position.vertical();
         if (side) output_box = self.output.taskbarPopupBounds();
-        self.factor = @min(1, @min(@as(f32, @floatFromInt(@max(1, output_box.width - 24))) / width, @as(f32, @floatFromInt(@max(1, output_box.height - @import("../Taskbar.zig").barHeight() - 24))) / 200));
         const backend = self.manager();
         const enabled = if (backend) |found| found.available and found.enabled and found.hardware and found.device.len != 0 else false;
         const count = if (enabled) backend.?.count else 0;
         self.syncExpansion(anim.nowMs());
-        self.content_height = if (enabled) @as(f32, @floatFromInt(count)) * row_height + 58 + self.opening.shown + self.closing.shown else 110;
-        if (enabled and count == 0) self.content_height += row_height;
         const status = if (self.error_message.len != 0) self.error_message else if (backend) |found| found.message else i18n.tr("NetworkManager is unavailable");
-        self.status_height = if (enabled and status.len != 0) 40 else 0;
-        self.height = @min(header + self.content_height + footer + self.status_height, @max(160, @as(f32, @floatFromInt(output_box.height - @import("../Taskbar.zig").barHeight() - 24)) / self.factor));
-        self.scroll = std.math.clamp(self.scroll, 0, @max(0, self.content_height - (self.height - header - footer - self.status_height)));
-        const w: i32 = @intFromFloat(@round(width * self.factor));
-        const h: i32 = @intFromFloat(@round(self.height * self.factor));
-        const left = std.math.clamp(anchor.x + @divTrunc(anchor.width - w, 2), output_box.x + 12, @max(output_box.x + 12, output_box.x + output_box.width - w - 12));
+        const metrics = model.metrics(output_box.width, output_box.height, @import("../Taskbar.zig").barHeight(), enabled, count, self.opening.shown, self.closing.shown, status.len != 0, self.scroll);
+        self.factor = metrics.factor;
+        self.content_height = metrics.content_height;
+        self.status_height = metrics.status_height;
+        self.height = metrics.height;
+        self.scroll = metrics.scroll;
+        const w = metrics.w;
+        const h = metrics.h;
+        const left = model.panelLeft(anchor.x, anchor.width, w, output_box.x, output_box.width);
         self.panel_box = self.output.sideTaskbarPopup(anchor.y + @divTrunc(anchor.height, 2), w, h, 12) orelse
             .{ .x = left, .y = self.output.taskbarPopupY(h, 12), .width = w, .height = h };
         const scale = self.output.wlr_output.scale;
@@ -655,7 +634,7 @@ pub const Popup = struct {
         if (self.projector.on()) renderer.projection_cutouts = &cutouts;
         const palette = theme.shellPalette();
         renderer.palette = palette;
-        const tip = std.math.clamp(@as(f32, @floatFromInt(anchor.x + @divTrunc(anchor.width, 2) - left)) / self.factor, 24, width - 24);
+        const tip = model.panelTip(anchor.x, anchor.width, left, self.factor);
         const surface = popup_style.surfaceFor(self.output.server, self.projector.on());
         popup_style.background(&renderer, buf, width, self.height, if (side) 0 else 12, tip, self.output.server.config.compositor.taskbar_position == .top, surface);
         const adaptive = popup_foreground.Surface.wanted(self.output.server);
@@ -677,7 +656,7 @@ pub const Popup = struct {
         const toggle_sample = self.addGlow(toggle_box, !toggle_disabled, palette.toggle_radius, null);
         interaction_surface.paintGlow(&renderer, toggle_box, palette.toggle_radius, toggle_sample);
         renderer.fillRect(20, 65, width - 40, 1, .{ .color = palette.border });
-        renderer.clip = .{ .x = 12, .y = header, .w = width - 24, .h = self.height - header - footer - self.status_height };
+        renderer.clip = .{ .x = 12, .y = header, .w = width - 24, .h = model.viewportHeight(self.height, self.status_height) };
         self.caret_reported = false;
         if (palette.popup_card_bg == null and self.item_hover.frame.alpha > 0) if (self.itemHoverBox(self.item_hover.frame.row)) |box| {
             var fill = palette.surface_hover;
@@ -741,7 +720,7 @@ pub const Popup = struct {
         }
         renderer.clip = null;
         if (self.status_height != 0) label(&renderer, 28, self.height - footer - self.status_height, width - 56, self.status_height, status, 11, if (backend.?.busy) palette.window_dim else palette.danger, false);
-        const viewport = self.height - header - footer - self.status_height;
+        const viewport = model.viewportHeight(self.height, self.status_height);
         const strip = scrollbar.gutter(theme.global.scrollbar_width);
         if (scrollbar.Geometry.compute(.vertical, .{ .x = width - strip, .y = header, .w = strip, .h = viewport }, viewport, self.content_height, self.scroll)) |geometry|
             scrollbar.paint(&renderer, scrollbar.look(geometry, .{}, theme.global.scrollbar_width, palette));
@@ -757,7 +736,7 @@ pub const Popup = struct {
         if (trigger(self.output)) |trigger_box| self.projector.retrigger(trigger_box);
         popup_style.configureGlass(&self.glass_effect, self.output.server.glass_engine, self.buffer_node, self.factor, surface);
         _ = self.placePanel(anim.nowMs());
-        self.sonar_step = -1;
+        self.sonar_state.step = -1;
         self.paintSonar(anim.nowMs());
         if (self.caret.placed) |*placed| {
             placed.origin_x = @floatFromInt(left);

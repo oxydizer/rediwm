@@ -121,27 +121,27 @@ fn prepareExisting(top: *Top, keep_floating: bool) void {
     top.prepareAutoTile();
 }
 
-/// Whether the strip places `top`.
-pub fn isMember(top: *const Top) bool {
-    if (top.minimized or !scrolling(top.server, top.workspace_id)) return false;
-    return if (top.fullscreen or top.maximized) top.scroll_cover else top.auto_target != null;
-}
-
-pub fn managesCover(top: *Top) bool {
-    return top.in_world and scrolling(top.server, top.workspace_id) and
-        !tiling.isFloating(top) and top.tile == null and !top.currentIdentity().dialog;
-}
-
-/// The strip member a window belongs to: itself, or the owner its dialogs
-/// move with.
-pub fn memberOf(top: *Top) ?*Top {
-    var current = top;
-    for (0..32) |_| {
-        if (isMember(current)) return current;
-        current = current.parentWindow() orelse return null;
+const ownership = @import("scroll_ownership.zig");
+const rules = ownership.Policy(Top, struct {
+    pub fn inStripMode(top: *const Top) bool {
+        return scrolling(top.server, top.workspace_id);
     }
-    return null;
-}
+
+    pub fn parent(top: *Top) ?*Top {
+        return top.parentWindow();
+    }
+
+    pub fn dialog(top: *Top) bool {
+        return top.currentIdentity().dialog;
+    }
+
+    pub const floating = tiling.isFloating;
+    pub const pinned = @import("window_stacking.zig").pinned;
+});
+
+pub const isMember = rules.isMember;
+pub const managesCover = rules.managesCover;
+pub const memberOf = rules.memberOf;
 
 /// The slot of the window workspace `id` last focused.
 fn focusedSlot(server: *Server, id: u8) ?*Top {
@@ -206,7 +206,7 @@ fn showColumnWith(server: *Server, id: u8, key: scroll.Key, centering: scroll.Ce
     const previous = strip.view;
     var changed = false;
     if (scroll_motion.settlingTo(server, id)) |target| {
-        if (target <= strip.maxView() and strip.columnCovers(at.column, target)) return false;
+        if (@import("desktop_model").strip_motion.endsShowing(strip, at.column, target)) return false;
         scroll_motion.stopSnap(server, id);
         strip.view = std.math.clamp(target, 0, strip.maxView());
         changed = true;
@@ -375,30 +375,13 @@ pub fn moving(server: *Server, id: u8) bool {
     return false;
 }
 
-/// Always on Top windows (`window_stacking.zig`) are the top layer.
-const Layer = enum(u8) { background, strip, floating, foreground, pinned };
-
-/// Dialogs stay in the same layer as their covering owner.
-fn coveringWindow(top: *Top) ?*Top {
-    var current = top;
-    var cover: ?*Top = null;
-    for (0..32) |_| {
-        if (current.maximized or current.fullscreen) cover = current;
-        current = current.parentWindow() orelse break;
-    }
-    return cover;
-}
+const Layer = ownership.Layer;
+const coveringWindow = rules.coveringWindow;
+const layer = rules.layer;
 
 fn focusedCover(server: *Server, focus_id: ?u64) ?*Top {
     const top = server.findToplevelById(focus_id orelse return null) orelse return null;
     return coveringWindow(top);
-}
-
-fn layer(top: *Top, foreground: ?*Top) Layer {
-    if (@import("window_stacking.zig").pinned(top)) return .pinned;
-    if (coveringWindow(top)) |cover| return if (cover == foreground) .foreground else .background;
-    if (isMember(top)) return .strip;
-    return .floating;
 }
 
 fn stackedWindow(node: *Node, id: u8) ?*Top {
@@ -447,71 +430,11 @@ pub fn focusChanged(top: *Top, previous: ?u64) void {
     if (focusedCover(top.server, previous) != coveringWindow(top)) restack(top.server, top.workspace_id);
 }
 
-// The move removes `moving_key` before insertion, so it cannot anchor either drop.
-pub fn snapDrop(strip: *const scroll.Strip, moving_key: scroll.Key, tile: @import("snap.zig").Tile) struct { column: scroll.Drop, join: ?scroll.Drop } {
-    const left = tile == .left or tile == .top_left or tile == .bottom_left;
-    const top = tile == .top_left or tile == .top_right;
-    const quarter = tile != .left and tile != .right;
-    const horizontal = strip.direction == .horizontal;
-    const before = if (horizontal or !quarter) left else top;
-    const above = if (horizontal) top else left;
-    const box = strip.viewport;
-    const axes = scroll.Axes.of(strip.direction);
-    const main_quarter: i64 = if (before) 1 else 3;
-    const cross_quarter: i64 = if (above) 1 else 3;
-    const target_main = @as(i64, axes.main(box)) * 4 + @as(i64, axes.mainLen(box)) * main_quarter;
-    const across = @as(i64, axes.cross(box)) * 4 + @as(i64, axes.crossLen(box)) * cross_quarter;
-
-    var anchor: ?scroll.Key = null;
-    var best_main: u64 = std.math.maxInt(u64);
-    var best_cross: u64 = std.math.maxInt(u64);
-    for (strip.columns.items) |column| {
-        for (column.cells.items) |cell| {
-            if (!cell.member.active or cell.member.cover != .none or std.meta.eql(cell.member.key, moving_key)) continue;
-            const rect = cell.rect orelse continue;
-            const main = @as(i64, axes.main(rect));
-            const end = main + axes.mainLen(rect);
-            const start_view = @as(i64, axes.main(box));
-            if (end <= start_view or main >= start_view + axes.mainLen(box)) continue;
-            // Both halves use the first visible column. The right half inserts after it.
-            if (!quarter) return .{
-                .column = .{ .column = .{ .anchor = cell.member.key, .side = if (left) .before else .after } },
-                .join = null,
-            };
-            const main_distance = @abs(main * 4 + @max(0, axes.mainLen(rect)) * @as(i64, 2) - target_main);
-            const cross_distance = @abs(@as(i64, axes.cross(rect)) * 4 + @as(i64, axes.crossLen(rect)) * 2 - across);
-            if (main_distance > best_main or (main_distance == best_main and cross_distance >= best_cross)) continue;
-            best_main = main_distance;
-            best_cross = cross_distance;
-            anchor = cell.member.key;
-        }
-    }
-    return .{
-        .column = .{ .column = .{ .anchor = anchor, .side = if (before) .before else .after } },
-        .join = if (quarter) if (anchor) |key| .{ .join = .{ .anchor = key, .side = if (above) .before else .after } } else null else null,
-    };
-}
-
-pub const Arrow = enum { left, right, up, down };
-
-/// An arrow as a strip step. On a vertical strip Up/Down move along it and
-/// Left/Right within a row, so each arrow still points where focus goes.
-pub fn stepFor(dir: scroll.Direction, arrow: Arrow) scroll.Step {
-    return switch (dir) {
-        .horizontal => switch (arrow) {
-            .left => .previous_column,
-            .right => .next_column,
-            .up => .previous_member,
-            .down => .next_member,
-        },
-        .vertical => switch (arrow) {
-            .up => .previous_column,
-            .down => .next_column,
-            .left => .previous_member,
-            .right => .next_member,
-        },
-    };
-}
+const targets = @import("scroll_targets.zig");
+pub const snapDrop = targets.snapDrop;
+pub const Arrow = targets.Arrow;
+pub const stepFor = targets.stepFor;
+const along = targets.along;
 
 /// Navigate the strip on the focused window's workspace. With no window
 /// focused, carry on from the last focus on the strip under the pointer.
@@ -578,44 +501,31 @@ pub fn windowFor(server: *Server, id: u8, key: scroll.Key) ?*Top {
 pub fn execute(server: *Server, top: *Top, action: keybinds.TilingAction) !bool {
     const strip = &server.world.workspaces.tiler.strips[top.workspace_id - 1];
     const key = tiling.key(top);
-    switch (action) {
-        .swap_left, .swap_right, .swap_up, .swap_down => {
-            const side: scroll.Side = if (action == .swap_left or action == .swap_up) .before else .after;
-            if (along(strip.direction, action == .swap_left or action == .swap_right))
+    if (tiling.editFor(action)) |edit| switch (edit) {
+        .swap => |arrow| {
+            const side: scroll.Side = if (arrow.backward()) .before else .after;
+            if (along(strip.direction, arrow.axis() == .horizontal))
                 _ = strip.moveColumn(key, side)
             else
                 _ = strip.moveInColumn(key, side);
         },
-        .resize_split_left, .resize_split_right, .resize_split_up, .resize_split_down => {
-            const pixels: i32 = if (action == .resize_split_left or action == .resize_split_up) -32 else 32;
-            if (along(strip.direction, action == .resize_split_left or action == .resize_split_right))
-                strip.stepWidth(key, pixels)
+        .resize => |arrow| {
+            if (along(strip.direction, arrow.axis() == .horizontal))
+                strip.stepWidth(key, arrow.stepPixels())
             else
-                strip.stepWeight(key, pixels);
+                strip.stepWeight(key, arrow.stepPixels());
         },
+        .rotate => return false,
+    } else switch (action) {
         .consume_left => _ = try strip.consume(gpa, key, .before),
         .consume_right => _ = try strip.consume(gpa, key, .after),
         .cycle_column_width => {
             var buffer: [@import("config").loader.max_column_widths]f64 = undefined;
             strip.cycleWidth(key, presets(server, &buffer));
         },
-        .toggle_split, .toggle_floating, .toggle_workspace_tiling, .always_float_app, .always_tile_app, .forget_app_floating => return false,
+        else => return false,
     }
     return true;
-}
-
-/// Whether a horizontal (Left/Right) or vertical arrow acts along the strip.
-fn along(dir: scroll.Direction, horizontal_arrow: bool) bool {
-    return horizontal_arrow == (dir == .horizontal);
-}
-
-test "arrows follow the strip's axis" {
-    try std.testing.expectEqual(scroll.Step.next_column, stepFor(.horizontal, .right));
-    try std.testing.expectEqual(scroll.Step.previous_member, stepFor(.horizontal, .up));
-    try std.testing.expectEqual(scroll.Step.next_column, stepFor(.vertical, .down));
-    try std.testing.expectEqual(scroll.Step.previous_member, stepFor(.vertical, .left));
-    try std.testing.expect(along(.horizontal, true) and !along(.horizontal, false));
-    try std.testing.expect(along(.vertical, false) and !along(.vertical, true));
 }
 
 test "auto scrolls along the longer side" {
@@ -626,34 +536,4 @@ test "auto scrolls along the longer side" {
     try std.testing.expectEqual(scroll.Direction.horizontal, resolve(.auto, .{ .x = 0, .y = 0, .width = 900, .height = 900 }));
     try std.testing.expectEqual(scroll.Direction.horizontal, resolve(.horizontal, portrait));
     try std.testing.expectEqual(scroll.Direction.vertical, resolve(.vertical, landscape));
-}
-
-test "a half snap can unstack the leading member onto the right" {
-    const a = std.testing.allocator;
-    const first: scroll.Member = .{ .key = .{ .id = 1 } };
-    const departing: scroll.Member = .{ .key = .{ .id = 2 } };
-    var strip: scroll.Strip = .{};
-    defer strip.deinit(a);
-
-    // The top window B and the lower window A share the left column.
-    try strip.insertColumn(a, departing, 0, 0.5);
-    try std.testing.expect(try strip.insertDrop(a, first, .{ .join = .{
-        .anchor = departing.key,
-        .side = .after,
-    } }, 0.5));
-    strip.arrange(.{ .x = 0, .y = 0, .width = 1280, .height = 672 }, 8, .horizontal);
-
-    const target = snapDrop(&strip, departing.key, .right);
-    const mirror = snapDrop(&strip, departing.key, .left);
-    try std.testing.expectEqual(first.key, target.column.column.anchor.?);
-    try std.testing.expectEqual(first.key, mirror.column.column.anchor.?);
-    try std.testing.expectEqual(scroll.Side.before, mirror.column.column.side);
-    const quarter = snapDrop(&strip, departing.key, .bottom_left);
-    try std.testing.expectEqual(first.key, quarter.join.?.join.anchor);
-    strip.remove(a, departing.key);
-    try std.testing.expect(try strip.insertDrop(a, departing, target.column, 0.5));
-    try strip.rearrange(a);
-    try std.testing.expectEqual(@as(usize, 0), strip.locate(first.key).?.column);
-    try std.testing.expectEqual(@as(usize, 1), strip.locate(departing.key).?.column);
-    try std.testing.expectEqual(strip.rectangle(first.key).?.height, strip.rectangle(departing.key).?.height);
 }

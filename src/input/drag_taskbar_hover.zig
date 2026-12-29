@@ -23,15 +23,16 @@ const scroll_tiling = @import("../scroll_tiling.zig");
 const workspaces = @import("../workspaces.zig");
 
 const Self = @This();
+const dwell = @import("drag_hover.zig");
 
 /// How long the drag rests on a chip before the strip moves: long enough that
 /// a drag sweeping along the taskbar moves nothing, the same as tab hover.
-pub const delay_ms: c_int = 600;
+pub const delay_ms: c_int = dwell.delay_ms;
 
 input: *Input,
 /// The window whose chip the drag rests on, kept by id and looked up again so
 /// a window that goes away mid-drag leaves nothing dangling.
-window_id: ?u64 = null,
+hover: dwell.Hover = .{},
 timer: ?*wl.EventSource = null,
 
 pub fn init(self: *Self, input: *Input) void {
@@ -41,24 +42,23 @@ pub fn init(self: *Self, input: *Input) void {
 pub fn deinit(self: *Self) void {
     if (self.timer) |timer| timer.remove();
     self.timer = null;
-    self.window_id = null;
+    self.hover.window_id = null;
 }
 
 /// The pointer moved: (re)start the wait when a drag reaches a chip, stop it
 /// when it leaves (or the drag has ended).
 pub fn motion(self: *Self) void {
     const window_id = if (self.chipUnderDrag()) |toplevel| toplevel.id else null;
-    if (window_id == self.window_id) return;
-    self.window_id = window_id;
-    if (window_id == null) return self.disarm();
-    self.arm();
+    switch (self.hover.motion(window_id, 0)) {
+        .keep => {},
+        .arm => self.arm(),
+        .disarm => self.disarm(),
+    }
 }
 
 /// A window is going away; forget it if the drag rests on its chip.
 pub fn detach(self: *Self, toplevel: *Toplevel) void {
-    if (self.window_id != toplevel.id) return;
-    self.window_id = null;
-    self.disarm();
+    if (self.hover.detach(toplevel.id)) self.disarm();
 }
 
 /// The window of the taskbar chip under a pointer drag, when the strip can
@@ -97,7 +97,7 @@ fn expired(self: *Self) c_int {
     // Anything else means the pointer moved on and `motion` already disarmed
     // or re-armed.
     const toplevel = self.chipUnderDrag() orelse return 0;
-    if (toplevel.id != self.window_id) return 0;
+    if (!self.hover.matches(toplevel.id, 0)) return 0;
     scroll_tiling.reveal(toplevel);
     self.input.server.scheduleFrames();
     return 0;

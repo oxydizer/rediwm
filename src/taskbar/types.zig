@@ -3,7 +3,6 @@
 const std = @import("std");
 const wlr = @import("wlroots");
 const sn = @import("../node.zig");
-const col = @import("../color.zig");
 const gpa = @import("../main.zig").gpa;
 const anim = @import("ui").anim;
 const geometry = @import("../geometry.zig");
@@ -12,6 +11,7 @@ const text = @import("ui").text;
 const ui_theme = @import("ui").theme;
 const Toplevel = @import("../Toplevel.zig");
 const taskbar_metrics = @import("metrics.zig");
+const geometry_model = @import("geometry_model.zig");
 const taskbar_classify = @import("classify.zig");
 const taskbar_paint_util = @import("paint_util.zig");
 const Anim = anim.Anim;
@@ -21,8 +21,6 @@ const tileSize = taskbar_metrics.tileSize;
 const chipPad = taskbar_metrics.chipPad;
 const chipTitle = taskbar_classify.chipTitle;
 const monogramOf = taskbar_classify.monogramOf;
-const textColor = taskbar_paint_util.textColor;
-const clamp01 = taskbar_paint_util.clamp01;
 const Taskbar = @import("../Taskbar.zig");
 const bar_height = Taskbar.bar_height;
 const base_chip_size = Taskbar.base_chip_size;
@@ -215,79 +213,9 @@ pub const TrayState = struct {
     press: Anim = .{ .to = 1 },
 };
 
-// ---- Colors (design-system tokens shared with chrome.zig where noted) ----
-pub const Color = struct {
-    r: f32,
-    g: f32,
-    b: f32,
-    a: f32,
-
-    // Exact CSS tints; glass.c supplies the filtered backdrop underneath.
-    pub fn bar_fill() Color {
-        return fromRgba(ui_theme.taskbar(.taskbar_bg));
-    }
-    pub fn hairline() Color {
-        return fromRgba(ui_theme.taskbar(.border_soft));
-    }
-    // The bar's own outline; unset it is the hairline `border_soft` always drew.
-    pub fn outline() Color {
-        return fromRgba(ui_theme.taskbar(.taskbar_outline) orelse ui_theme.taskbar(.border_soft));
-    }
-    pub fn chip_idle() Color {
-        return fromRgba(ui_theme.taskbar(.taskbar_surface));
-    }
-    pub fn hover_fill() Color {
-        return fromRgba(ui_theme.taskbar(.surface_hover));
-    }
-    pub fn active_fill() Color {
-        return fromRgba(ui_theme.taskbar(.taskbar_hover)).scaled(2.8);
-    }
-    pub fn fromRgba(channels: [4]f32) Color {
-        return .{ .r = channels[0], .g = channels[1], .b = channels[2], .a = channels[3] };
-    }
-    pub fn chip_title_idle() text.Color {
-        return textColor(fromRgba(ui_theme.taskbar(.window_fg)));
-    }
-    pub fn tray_icon() Color {
-        return fromRgba(ui_theme.taskbar(.window_fg));
-    }
-    pub fn tray_icon_hover() Color {
-        return fromRgba(ui_theme.taskbar(.window_fg));
-    }
-    pub const glyph = Color{ .r = 1, .g = 1, .b = 1, .a = 0.96 };
-    pub fn clock_time() text.Color {
-        return textColor(fromRgba(ui_theme.taskbar(.window_fg)));
-    }
-    pub fn clock_date() text.Color {
-        return textColor(fromRgba(ui_theme.taskbar(.window_dim)));
-    }
-
-    pub const fromPremultiplied = @import("ui").blend.fromPremultiplied(Color);
-    pub const over = @import("ui").blend.sourceOver(Color);
-
-    pub fn lerp(from: Color, to: Color, amount: f32) Color {
-        const clamped = clamp01(amount);
-        return .{
-            .r = from.r + (to.r - from.r) * clamped,
-            .g = from.g + (to.g - from.g) * clamped,
-            .b = from.b + (to.b - from.b) * clamped,
-            .a = from.a + (to.a - from.a) * clamped,
-        };
-    }
-
-    pub fn scaled(color: Color, alpha: f32) Color {
-        return .{ .r = color.r, .g = color.g, .b = color.b, .a = clamp01(color.a * alpha) };
-    }
-
-    pub fn argb(color: Color) u32 {
-        return (col.Straight{ .r = color.r, .g = color.g, .b = color.b, .a = color.a }).argb();
-    }
-};
-
-// ---- Tile fills, straight from the App Fills table (135deg gradients) ----
-pub const Fill = union(enum) { solid: Color, gradient: struct { a: Color, b: Color } };
-
-pub const TileStyle = struct { fill: Fill, hairline: bool };
+pub const Color = taskbar_paint_util.Color;
+pub const Fill = taskbar_paint_util.Fill;
+pub const TileStyle = taskbar_paint_util.TileStyle;
 
 // ---- The buffer itself: same data-pointer wlr.Buffer technique as
 // chrome.ChromeBuffer, recreated wholesale on every repaint. ----
@@ -384,19 +312,12 @@ pub const ChipPaint = struct {
     }
 
     pub fn tileX(paint: *const ChipPaint) f32 {
-        const inset = if (paint.icons_only) (paint.width - @as(f32, @floatFromInt(tileSize()))) / 2 else @as(f32, @floatFromInt(chipPad()));
-        return paint.x + inset;
+        return geometry_model.tileX(paint.width, paint.x, paint.icons_only);
     }
 
     /// The chip's button box in the logical coordinates of a raster whose
     /// origin is (`origin_x`, `origin_y`).
     pub fn box(paint: *const ChipPaint, origin_x: i32, origin_y: i32) @import("ui").widgets.button.Rect {
-        const chip_y: f32 = @floatFromInt(@divTrunc(paint.bar_height - chipSize(), 2));
-        return .{
-            .x = paint.x - @as(f32, @floatFromInt(origin_x)),
-            .y = chip_y - @as(f32, @floatFromInt(origin_y)),
-            .w = paint.width,
-            .h = @floatFromInt(chipSize()),
-        };
+        return geometry_model.chipBox(paint.width, paint.x, paint.bar_height, origin_x, origin_y);
     }
 };

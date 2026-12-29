@@ -143,3 +143,39 @@ fn firstMiddle(target: f64, half: f64, card_width: f64, distance: f64) f64 {
 test {
     _ = @import("cover_flow_layout_tests.zig");
 }
+
+pub const FocusBracket = struct {
+    below: usize,
+    above: usize,
+    fraction: f64,
+
+    pub fn blend(self: FocusBracket, below_width: f64, above_width: f64) f64 {
+        return below_width + (above_width - below_width) * self.fraction;
+    }
+};
+
+pub fn focusBracket(count: usize, position: f64) ?FocusBracket {
+    if (count == 0) return null;
+    const last = count - 1;
+    const clamped = std.math.clamp(position, 0, @as(f64, @floatFromInt(last)));
+    const below: usize = @intFromFloat(@floor(clamped));
+    return .{ .below = below, .above = @min(below + 1, last), .fraction = clamped - @floor(clamped) };
+}
+
+pub fn previewSize(area: Stage, present: bool, width: i32, height: i32) Size {
+    if (!present or width <= 0 or height <= 0) return fit(area, 16, 10);
+    return fit(area, @floatFromInt(width), @floatFromInt(height));
+}
+
+test "Classic cover-flow interpolates the widths of adjacent previews" {
+    try std.testing.expect(focusBracket(0, 0) == null);
+    const bracket = focusBracket(4, 1.25).?;
+    try std.testing.expectEqual(@as(usize, 1), bracket.below);
+    try std.testing.expectEqual(@as(usize, 2), bracket.above);
+    try std.testing.expectEqual(@as(f64, 275), bracket.blend(250, 350));
+    const end = focusBracket(4, 15).?;
+    try std.testing.expectEqual(@as(usize, 3), end.above);
+    try std.testing.expectEqual(@as(f64, 0), end.fraction);
+    const area = stage(.{ .x = 0, .y = 0, .width = 1920, .height = 1080 });
+    try std.testing.expectEqual(fit(area, 16, 10), previewSize(area, false, 1920, 1080));
+}

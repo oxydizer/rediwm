@@ -4,6 +4,7 @@ const Server = @import("Server.zig");
 const Top = @import("Toplevel.zig");
 const format = @import("config").workspace_layout;
 const layout = @import("auto_layout.zig");
+const model = @import("desktop_model").saved_layout;
 const scroll = @import("scroll_layout.zig");
 const gpa = @import("main.zig").gpa;
 
@@ -20,11 +21,7 @@ fn liveOptional(restore: ?format.Geometry) ?Top.RestoreGeometry {
     return if (restore) |value| liveGeometry(value) else null;
 }
 pub fn nodes(a: std.mem.Allocator, list: *std.ArrayList(format.Node), node: *const layout.Node) !void {
-    try list.append(a, .{ .id = if (node.member) |member| member.key.id else null, .axis = @enumFromInt(@intFromEnum(node.axis)), .ratio = node.ratio });
-    if (node.children) |children| {
-        try nodes(a, list, children.a);
-        try nodes(a, list, children.b);
-    }
+    try model.flatten(format.Node, a, list, node);
 }
 pub fn columns(a: std.mem.Allocator, strip: *const @import("scroll_layout.zig").Strip) ![]const format.Column {
     const result = try a.alloc(format.Column, strip.columns.items.len);
@@ -264,25 +261,15 @@ pub const Restore = struct {
     /// window. Keep keyboard focus on that window when it is already present.
     pub fn takesMapFocus(self: *const Restore, top: *Top) bool {
         if (!self.initialized or top.workspace_id == 0 or self.touched[top.workspace_id - 1]) return true;
-        const saved = for (self.matches, self.parsed.value.windows) |id, window| {
-            if (id == top.id) break window;
-        } else return true;
+        const saved = self.parsed.value;
+        if (std.mem.indexOfScalar(?u64, self.matches, top.id) == null) return true;
         // A map restoring the other zone must not take this zone's focus.
         const manager = &top.server.world.workspaces;
         const zones = @import("hybrid_zones.zig");
         if (zones.active(manager, zones.owner(top.workspace_id)) != top.workspace_id) return false;
-        for (self.parsed.value.workspaces) |workspace| {
-            if (workspace.id != saved.workspace) continue;
-            const focus = workspace.focus_order orelse break;
-            if (focus == saved.order) break;
-            for (self.matches, self.parsed.value.windows) |id, window| {
-                if (window.order != focus) continue;
-                const remembered = top.server.findToplevelById(id orelse break) orelse break;
-                return !@import("window_visibility.zig").visible(remembered);
-            }
-            break;
-        }
-        return true;
+        const focus = model.rememberedFocus(saved.workspaces, saved.windows, self.matches, top.id) orelse return true;
+        const remembered = top.server.findToplevelById(focus) orelse return true;
+        return !@import("window_visibility.zig").visible(remembered);
     }
     pub fn finish(self: *Restore, server: *Server, top: *Top) void {
         if (!self.initialized) return;
@@ -296,95 +283,47 @@ pub const Restore = struct {
         };
     }
     pub fn rebuild(self: *Restore, server: *Server) !void {
-        for (self.parsed.value.windows, self.matches) |saved, id| {
+        const windows = self.parsed.value.windows;
+        for (windows, self.matches) |saved, id| {
             const at = saved.reinsert orelse continue;
             if (at.group) continue;
             const top = server.findToplevelById(id orelse continue) orelse continue;
             if (self.touched[top.workspace_id - 1]) continue;
-            for (self.parsed.value.windows, self.matches) |anchor, anchor_id| {
-                if (anchor.order != at.anchor) continue;
-                const other = server.findToplevelById(anchor_id orelse continue) orelse continue;
-                top.auto_reinsert = .{ .anchor = @import("auto_tiling.zig").key(other), .axis = @enumFromInt(@intFromEnum(at.axis)), .ratio = at.ratio, .before = at.before };
-                break;
-            }
+            const other = server.findToplevelById(model.claimed(windows, self.matches, at.anchor) orelse continue) orelse continue;
+            top.auto_reinsert = .{ .anchor = @import("auto_tiling.zig").key(other), .axis = @fromBackingInt(@intCast(@backingInt(at.axis))), .ratio = at.ratio, .before = at.before };
         }
 
         for (self.parsed.value.workspaces) |workspace| {
             if (self.touched[workspace.id - 1]) continue;
-            var cursor: usize = 0;
-            var tree: layout.Tree = .{ .root = if (workspace.nodes.len > 0) try self.buildNode(server, workspace.nodes, &cursor) else null };
+            const live: Members = .{ .server = server };
+            var tree = try model.tree(gpa, workspace.nodes, windows, self.matches, live);
             errdefer tree.deinit(gpa);
             const target = &server.world.workspaces.tiler.trees[workspace.id - 1];
             // New unmatched windows are admitted by the normal membership sync.
-            const strip = try self.buildStrip(server, workspace);
+            const strip = try model.strip(scroll, gpa, workspace.columns, workspace.view, windows, self.matches, live);
             target.deinit(gpa);
             target.* = tree;
             const strip_target = &server.world.workspaces.tiler.strips[workspace.id - 1];
             strip_target.deinit(gpa);
             strip_target.* = strip;
             const slot = &server.world.workspaces.slots[workspace.id - 1];
-            if (workspace.focus_order) |order| for (self.parsed.value.windows, self.matches) |saved, id| {
-                if (saved.order == order and id != null and server.findToplevelById(id.?) != null) slot.focus = id;
+            if (workspace.focus_order) |order| if (model.claimed(windows, self.matches, order)) |id| {
+                if (server.findToplevelById(id) != null) slot.focus = id;
             };
         }
         server.world.workspaces.tiler.quiet = true;
         server.world.workspaces.tiler.schedule(server);
         server.world.workspaces.refresh(server);
     }
-    /// The live, tiling window a saved leaf or column member named. A tab
-    /// group's leaf from an older version names none.
-    fn liveMember(self: *Restore, server: *Server, key: u64, group: bool) ?*Top {
-        if (group) return null;
-        for (self.parsed.value.windows, self.matches) |window, id| {
-            if (id == null or window.order != key) continue;
-            const top = server.findToplevelById(id.?) orelse continue;
-            if (top.workspace_id != window.workspace or @import("auto_tiling.zig").isFloating(top)) continue;
-            return top;
-        }
-        return null;
-    }
-    fn buildStrip(self: *Restore, server: *Server, workspace: format.Workspace) !scroll.Strip {
-        var strip: scroll.Strip = .{ .view = workspace.view };
-        errdefer strip.deinit(gpa);
-        for (workspace.columns) |column| {
-            var cells: std.ArrayList(scroll.Cell) = .empty;
-            errdefer cells.deinit(gpa);
-            for (column.members) |saved| {
-                const top = self.liveMember(server, saved.id, saved.group) orelse continue;
-                const key = @import("auto_tiling.zig").key(top);
-                const known = strip.contains(key) or for (cells.items) |cell| {
-                    if (std.meta.eql(cell.member.key, key)) break true;
-                } else false;
-                if (!known) try cells.append(gpa, .{ .member = .{ .key = key, .order = top.workspace_order }, .weight = saved.weight });
-            }
-            if (cells.items.len == 0) continue;
-            try strip.columns.append(gpa, .{ .width = scroll.clampFraction(column.width), .cells = cells });
-        }
-        return strip;
-    }
-    fn buildNode(self: *Restore, server: *Server, flat: []const format.Node, cursor: *usize) !?*layout.Node {
-        const saved = flat[cursor.*];
-        cursor.* += 1;
-        if (saved.id) |key| {
-            const top = self.liveMember(server, key, saved.group) orelse return null;
-            const node = try gpa.create(layout.Node);
-            node.* = .{ .member = .{ .key = @import("auto_tiling.zig").key(top), .order = top.workspace_order } };
-            return node;
-        }
-        const first = try self.buildNode(server, flat, cursor);
-        errdefer {
-            var tree: layout.Tree = .{ .root = first };
-            tree.deinit(gpa);
-        }
-        const second = try self.buildNode(server, flat, cursor);
-        errdefer {
-            var tree: layout.Tree = .{ .root = second };
-            tree.deinit(gpa);
-        }
-        if (first == null) return second;
-        if (second == null) return first;
-        const node = try gpa.create(layout.Node);
-        node.* = .{ .children = .{ .a = first.?, .b = second.? }, .axis = @enumFromInt(@intFromEnum(saved.axis)), .ratio = saved.ratio };
-        return node;
+};
+
+/// The live windows as the tiling members they are now.
+const Members = struct {
+    server: *Server,
+
+    pub fn member(live: Members, id: u64, workspace: u8) ?layout.Member {
+        const top = live.server.findToplevelById(id) orelse return null;
+        if (top.workspace_id != workspace or @import("auto_tiling.zig").isFloating(top)) return null;
+        return .{ .key = @import("auto_tiling.zig").key(top), .order = top.workspace_order };
     }
 };

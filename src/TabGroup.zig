@@ -9,6 +9,7 @@
 //! ids pack the member's slot (`toplevel/tabs.zig`, `tabOwner`). The group
 //! is one window to the user: its place, layout, float choice and Always on
 //! Top go with the front (`handOver`).
+const group_policy = @import("desktop_model").tab_group;
 const std = @import("std");
 const wl = @import("wayland").server.wl;
 const Output = @import("Output.zig");
@@ -65,7 +66,7 @@ fn joinable(top: *Toplevel) bool {
 pub fn canJoin(target: *Toplevel, member: *Toplevel) bool {
     if (target == member or !joinable(target) or !joinable(member)) return false;
     const group = target.tab_group orelse return true;
-    return member.tab_group == group or group.members.items.len < max_members;
+    return group_policy.admission(group.members.items.len, member.tab_group == group, max_members) != .full;
 }
 
 /// Whether a window that does not exist yet (a tab torn off onto `target`'s
@@ -73,7 +74,7 @@ pub fn canJoin(target: *Toplevel, member: *Toplevel) bool {
 pub fn canTake(target: *Toplevel) bool {
     if (!joinable(target)) return false;
     const group = target.tab_group orelse return true;
-    return group.members.items.len < max_members;
+    return group_policy.fits(group.members.items.len, 1, max_members);
 }
 
 /// Whether `window` with all its tabs (every member of its group, if it is
@@ -83,7 +84,7 @@ pub fn canTakeWindow(target: *Toplevel, window: *Toplevel) bool {
     if (!joinable(target) or target.tab_group == group) return false;
     for (group.members.items) |member| if (!joinable(member)) return false;
     const there = if (target.tab_group) |other| other.members.items.len else 1;
-    return there + group.members.items.len <= max_members;
+    return group_policy.fits(there, group.members.items.len, max_members);
 }
 
 /// `window` joins `target`'s tab group at `index` (null for the end), or,
@@ -110,8 +111,11 @@ pub fn indexOf(group: *const TabGroup, top: *const Toplevel) ?usize {
 /// front. A member of the same group only moves to `index`.
 pub fn join(target: *Toplevel, member: *Toplevel, index: ?usize) Error!void {
     if (target == member or !joinable(target) or !joinable(member)) return error.NotJoinable;
-    if (target.tab_group) |group| if (member.tab_group == group) return move(member, index);
-    if (target.tab_group) |group| if (group.members.items.len >= max_members) return error.GroupFull;
+    if (target.tab_group) |group| switch (group_policy.admission(group.members.items.len, member.tab_group == group, max_members)) {
+        .reorder => return move(member, index),
+        .full => return error.GroupFull,
+        .insert => {},
+    };
     const group = target.tab_group orelse blk: {
         const made = try gpa.create(TabGroup);
         made.* = .{ .front = target };
@@ -124,7 +128,7 @@ pub fn join(target: *Toplevel, member: *Toplevel, index: ?usize) Error!void {
     };
     try group.members.ensureUnusedCapacity(gpa, 1);
     leave(member);
-    group.members.insertAssumeCapacity(@min(index orelse group.members.items.len, group.members.items.len), member);
+    group_policy.insert(&group.members, member, index);
     member.tab_group = group;
     member.minimize();
     copyPlace(group.front, member);
@@ -135,8 +139,7 @@ pub fn join(target: *Toplevel, member: *Toplevel, index: ?usize) Error!void {
 /// (clamped; null for the end). Its tabs move with it in the strip.
 pub fn move(member: *Toplevel, index: ?usize) void {
     const group = member.tab_group orelse return;
-    _ = group.members.orderedRemove(group.indexOf(member).?);
-    group.members.insertAssumeCapacity(@min(index orelse group.members.items.len, group.members.items.len), member);
+    group_policy.move(&group.members, group.indexOf(member).?, index);
     repaint(group.front);
 }
 
@@ -257,7 +260,7 @@ fn remove(member: *Toplevel) ?*Toplevel {
     member.tab_group = null;
     if (group.closing == member) group.setClosing(null);
     if (group.front == member) {
-        const next = group.members.items[@min(index, group.members.items.len - 1)];
+        const next = group.members.items[group_policy.successor(index, group.members.items.len)];
         group.front = next;
         handOver(member, next, null);
         // A minimized group stays minimized.

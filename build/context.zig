@@ -34,6 +34,7 @@ pub const Context = struct {
     platform_mod: *std.Build.Module,
     config_mod: *std.Build.Module,
     memory_mod: *std.Build.Module,
+    desktop_model: *std.Build.Module,
     trace_mod: *std.Build.Module,
     key_file_mod: *std.Build.Module,
     c: CHeaders,
@@ -45,6 +46,7 @@ pub const Context = struct {
         module.addImport("i18n", ctx.i18n_mod);
         module.addImport("config", ctx.config_mod);
         module.addImport("memory", ctx.memory_mod);
+        module.addImport("desktop_model", ctx.desktop_model);
         module.addImport("platform", ctx.platform_mod);
         module.addImport("c", ctx.c.libc);
         module.addImport("c_gfx", ctx.c.gfx);

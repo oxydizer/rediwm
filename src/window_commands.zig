@@ -13,6 +13,7 @@ const undo = @import("undo.zig");
 const Slot = @import("ui").window_chrome.Slot;
 const wlr = @import("wlroots");
 const panorama = @import("world/panorama.zig");
+const policy = @import("window_command_model.zig");
 const swaps = @import("window_command_swaps.zig");
 
 /// What a control band segment (or a window grid cell) does.
@@ -34,21 +35,14 @@ pub const Command = union(enum) {
 /// that would not land on the tile's side (a lone window becomes the first
 /// column, on the left; a quarter with no neighbor stays a full column).
 pub fn forSlot(toplevel: *Toplevel, slot: Slot) ?Command {
-    if (toplevel.minimized) return if (slot == .bottom) .restore else null;
-    const wanted: snap.Layout = switch (slot) {
-        .bottom => return .minimize,
-        .center => return null,
-        .top => .maximized,
-        .left => .{ .tiled = .left },
-        .right => .{ .tiled = .right },
-        .top_left => .{ .tiled = .top_left },
-        .top_right => .{ .tiled = .top_right },
-        .bottom_left => .{ .tiled = .bottom_left },
-        .bottom_right => .{ .tiled = .bottom_right },
+    const wanted = switch (policy.intent(toplevel.minimized, slot) orelse return null) {
+        .minimize => return .minimize,
+        .restore => return .restore,
+        .layout => |layout| layout,
     };
     // A repeated quarter restores a former strip column, not floating
     // geometry. Do this before swap resolution can claim the same corner.
-    if (toplevel.layout() == .automatic and wanted == .tiled and toplevel.strip_slot == wanted.tiled and
+    if (policy.repeatedStrip(toplevel.layout(), wanted, toplevel.strip_slot) and
         toplevel.strip_column_return != null)
     {
         return if (canTile(toplevel) and auto_tiling.stripColumnRestorePreview(toplevel) != null) .restore_strip_column else null;
@@ -60,13 +54,12 @@ pub fn forSlot(toplevel: *Toplevel, slot: Slot) ?Command {
     if (!canTile(toplevel)) return null;
     if (toplevel.layout().eql(wanted)) return .{ .layout = .floating };
     // Snapped into a scrolling strip by this segment: it reports `.automatic`.
-    if (toplevel.layout() == .automatic and wanted == .tiled and toplevel.strip_slot == wanted.tiled) return .{ .layout = .floating };
+    if (policy.repeatedStrip(toplevel.layout(), wanted, toplevel.strip_slot)) return .{ .layout = .floating };
     if (wanted == .tiled and snapsWithinStrip(toplevel.server, toplevel)) {
         const tile = wanted.tiled;
         // A quarter offered by these controls respects an explicit Float.
         // Keep the window outside the strip instead of looking for a partner.
-        if (toplevel.layout() == .floating and (toplevel.auto_float_override orelse false) and
-            tile != .left and tile != .right) return .{ .screen_tile = tile };
+        if (policy.screenQuarter(toplevel.layout(), toplevel.auto_float_override, tile)) return .{ .screen_tile = tile };
         if (!auto_tiling.stripSnapFits(toplevel, toplevel.workspace_id, tile)) return null;
     }
     return .{ .layout = wanted };
@@ -209,9 +202,7 @@ pub fn toggleFloating(server: *Server, toplevel: *Toplevel) void {
 /// Whether the window can take a tile or maximize: not a dialog, not fixed-size.
 pub fn canTile(toplevel: *Toplevel) bool {
     if (toplevel.currentIdentity().dialog) return false;
-    const limits = toplevel.sizeConstraints();
-    const fixed = limits.min_width > 0 and limits.min_height > 0 and limits.min_width == limits.max_width and limits.min_height == limits.max_height;
-    return !fixed;
+    return policy.resizable(toplevel.sizeConstraints());
 }
 
 /// Puts `toplevel` in `target` from wherever it is, as one undoable step.

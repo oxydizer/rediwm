@@ -11,11 +11,7 @@ const anim = ui.anim;
 const Self = @import("../Dock.zig");
 const max_pins = Self.max_pins;
 const Shortcut = Self.Shortcut;
-/// Pointer tolerance around a shown auto-hiding dock, independent of layout.
-const pointer_margin = 5;
-const edge_band = Self.edge_band;
-const reveal_delay_ms = Self.reveal_delay_ms;
-const hide_delay_ms = Self.hide_delay_ms;
+const auto_hide = @import("../panel_auto_hide.zig");
 const slide_distance = Self.slide_distance;
 const Metrics = Self.Metrics;
 const shownIn = Self.shownIn;
@@ -115,22 +111,11 @@ pub fn menuOpen(self: *const Self) bool {
 pub fn nearPointer(self: *const Self, output: *Output, x: f64, y: f64) bool {
     const compositor = &output.server.config.compositor;
     if (!compositor.dock_auto_hide or !self.visible) return false;
-    const full = output.cached_box;
-    const px: i32 = @intFromFloat(@floor(x));
-    const py: i32 = @intFromFloat(@floor(y));
-    if (px < full.x or py < full.y or px >= full.x + full.width or py >= full.y + full.height) return false;
-    const at_edge = switch (compositor.dock_position) {
-        .top => py < full.y + edge_band,
-        .bottom => py >= full.y + full.height - edge_band,
-        .left => px < full.x + edge_band,
-        .right => px >= full.x + full.width - edge_band,
+    return switch (auto_hide.proximity(output.cached_box, compositor.dock_position, self.box, self.shown, x, y)) {
+        .outside => false,
+        .near => true,
+        .check_content => self.buttonAt(@floatCast(x - @as(f64, @floatFromInt(self.box.x))), @floatCast(y - @as(f64, @floatFromInt(self.box.y)))) != null,
     };
-    if (at_edge) return true;
-    // Only a dock that is out can be pointed at: where it would be is windows.
-    if (!self.shown) return false;
-    return (px >= self.box.x - pointer_margin and px < self.box.x + self.box.width + pointer_margin and
-        py >= self.box.y - pointer_margin and py < self.box.y + self.box.height + pointer_margin) or
-        self.buttonAt(@floatCast(x - @as(f64, @floatFromInt(self.box.x))), @floatCast(y - @as(f64, @floatFromInt(self.box.y)))) != null;
 }
 
 /// Every pointer motion. `engaged` is false while a window is moved or resized
@@ -146,10 +131,12 @@ pub fn pointerAt(self: *Self, x: f64, y: f64, engaged: bool) void {
 /// Starts (or drops) the delay before `shown` follows what the pointer wants.
 pub fn retime(self: *Self) void {
     const wanted = self.pointer_near or self.menuOpen();
-    if (wanted == self.shown) return self.disarm();
-    if (self.timer_target == wanted) return;
+    const delay = switch (auto_hide.decide(wanted, self.shown, self.timer_target)) {
+        .disarm => return self.disarm(),
+        .keep => return,
+        .arm => |ms| ms,
+    };
     self.timer_target = wanted;
-    const delay: i32 = if (wanted) reveal_delay_ms else hide_delay_ms;
     const output = self.output.?;
     if (self.timer == null) self.timer = output.server.wl_server.getEventLoop().addTimer(*Self, onTimer, self) catch null;
     if (self.timer) |timer| {

@@ -11,8 +11,9 @@ const PanelBuffer = @import("../panel_buffer.zig").PanelBuffer;
 const StartMenu = @import("StartMenu.zig");
 const Widget = ui.layout.Widget;
 const windows_view = @import("menu_view_windows.zig");
+const geometry = @import("../switcher/preview_geometry.zig");
 
-const max_visible = 12;
+const max_visible = geometry.max_start_visible;
 const Slot = struct {
     tree: *sn.Tree,
     chrome: *sn.Buffer,
@@ -71,9 +72,11 @@ pub const Previews = struct {
     }
 
     fn claim(self: *Previews, root: *sn.Tree, id: u64) ?*Slot {
-        for (self.slots.items) |*slot| if (slot.id == id and !slot.used) return slot;
-        for (self.slots.items) |*slot| if (slot.id == null) return slot;
-        if (self.slots.items.len >= max_visible) return null;
+        switch (geometry.claim(self.slots.items, id)) {
+            .reuse, .vacant => |index| return &self.slots.items[index],
+            .full => return null,
+            .create => {},
+        }
         self.slots.ensureUnusedCapacity(gpa, 1) catch return null;
         self.slots.appendAssumeCapacity(Slot.create(root) catch return null);
         return &self.slots.items[self.slots.items.len - 1];
@@ -118,10 +121,7 @@ pub const Previews = struct {
         for (self.slots.items) |*slot| {
             slot.used = false;
             if (slot.id) |id| {
-                const still_visible = for (visible[0..visible_count]) |card| {
-                    if (card.id == id) break true;
-                } else false;
-                if (!still_visible) slot.clear();
+                if (!geometry.stillVisible(visible[0..visible_count], id)) slot.clear();
             }
         }
         for (visible[0..visible_count]) |card| {
@@ -133,8 +133,7 @@ pub const Previews = struct {
             slot.id = id;
             slot.used = true;
             const live = binding.followWindow(&slot.content, window) != null;
-            if (!live or !paintChrome(slot, card.row, box, menu.wlr_output.scale, self.chrome_stamp, menu.dispatcher.focused))
-            {
+            if (!live or !paintChrome(slot, card.row, box, menu.wlr_output.scale, self.chrome_stamp, menu.dispatcher.focused)) {
                 slot.clear();
                 continue;
             }
@@ -147,8 +146,10 @@ pub const Previews = struct {
                     continue;
                 };
                 const dst: wlr.Box = .{
-                    .x = box.x + image.x + at.left, .y = box.y + image.y + at.top,
-                    .width = at.right - at.left, .height = at.bottom - at.top,
+                    .x = box.x + image.x + at.left,
+                    .y = box.y + image.y + at.top,
+                    .width = at.right - at.left,
+                    .height = at.bottom - at.top,
                 };
                 layer.node.setSourceBox(&at.crop);
                 shown = placeClipped(layer.node, box, dst, clip) or shown;
@@ -177,27 +178,11 @@ fn noInput(_: *sn.Buffer, _: *f64, _: *f64) callconv(.c) bool {
 }
 
 fn boxOf(widget: *const Widget, inset: i32) wlr.Box {
-    const x: i32 = @intFromFloat(@ceil(widget.computed_x));
-    const y: i32 = @intFromFloat(@ceil(widget.computed_y));
-    const r: i32 = @intFromFloat(@floor(widget.computed_x + widget.computed_width));
-    const b: i32 = @intFromFloat(@floor(widget.computed_y + widget.computed_height));
-    return .{ .x = x + inset, .y = y + inset, .width = r - x - inset * 2, .height = b - y - inset * 2 };
+    return geometry.boxOf(wlr.Box, widget, inset);
 }
-
-fn intersection(a: wlr.Box, b: wlr.Box) ?wlr.Box {
-    const x = @max(a.x, b.x);
-    const y = @max(a.y, b.y);
-    const r = @min(a.x + a.width, b.x + b.width);
-    const bottom = @min(a.y + a.height, b.y + b.height);
-    if (r <= x or bottom <= y) return null;
-    return .{ .x = x, .y = y, .width = r - x, .height = bottom - y };
-}
-
+const intersection = geometry.intersection;
 fn aspectFit(w: i32, h: i32, max_w: i32, max_h: i32) wlr.Box {
-    const scale = @min(@as(f64, @floatFromInt(max_w)) / @as(f64, @floatFromInt(w)), @as(f64, @floatFromInt(max_h)) / @as(f64, @floatFromInt(h)));
-    const width = @max(1, @as(i32, @intFromFloat(@round(@as(f64, @floatFromInt(w)) * scale))));
-    const height = @max(1, @as(i32, @intFromFloat(@round(@as(f64, @floatFromInt(h)) * scale))));
-    return .{ .x = @divTrunc(max_w - width, 2), .y = @divTrunc(max_h - height, 2), .width = width, .height = height };
+    return geometry.aspectFit(wlr.Box, w, h, max_w, max_h);
 }
 
 fn placeClipped(node: *sn.Buffer, card: wlr.Box, dst: wlr.Box, viewport: wlr.Box) bool {
@@ -205,9 +190,7 @@ fn placeClipped(node: *sn.Buffer, card: wlr.Box, dst: wlr.Box, viewport: wlr.Box
         node.node.setEnabled(false);
         return false;
     };
-    const clip: ?wlr.Box = if (std.meta.eql(visible, dst)) null else .{
-        .x = visible.x - dst.x, .y = visible.y - dst.y, .width = visible.width, .height = visible.height,
-    };
+    const clip = geometry.revealClip(dst, visible);
     const x = dst.x - card.x;
     const y = dst.y - card.y;
     if (node.node.x != x or node.node.y != y) node.node.setPosition(x, y);
@@ -223,45 +206,13 @@ fn paintChrome(slot: *Slot, row: *const Widget, box: wlr.Box, scale: f32, stamp:
     defer buf.base.drop();
     var renderer = ui.paint.Renderer.init(buf.pixels, buf.width, buf.height, scale);
     renderer.palette = @import("panel.zig").menuPalette();
-    for (row.children) |*section| {
-        const name = section.name orelse continue;
-        if (std.mem.eql(u8, name, "preview_caption")) {
-            var strip = renderer.palette.?.window_bg;
-            strip[3] = 0.92;
-            renderer.fillRect(0, section.computed_y - @as(f32, @floatFromInt(box.y)) - 3, @floatFromInt(box.width), @floatFromInt(box.height), .{ .color = strip });
-            for (section.children) |*child| {
-                const node = localWidget(child, box);
-                if (node.kind != .text) continue;
-                ui.paint.paintTree(&node, &renderer);
-            }
-        } else if (std.mem.eql(u8, name, "preview_controls")) {
-            for (section.children) |*child| {
-                var node = localWidget(child, box);
-                if (node.kind != .button) continue;
-                // Paint the same widget and its current hover/proximity
-                // state, translated into this transparent card buffer.
-                var dispatcher: ui.input.Dispatcher = .{ .focused = if (focused == child) &node else null };
-                const previous = ui.input.active_dispatcher;
-                ui.input.active_dispatcher = &dispatcher;
-                defer ui.input.active_dispatcher = previous;
-                ui.paint.paintTree(&node, &renderer);
-            }
-        }
-    }
+    @import("preview_card_paint.zig").paint(&renderer, row, box, focused);
     slot.chrome.setBuffer(&buf.base);
     slot.stamp = stamp;
     slot.width = box.width;
     slot.height = box.height;
     slot.scale = scale;
     return true;
-}
-
-fn localWidget(widget: *const Widget, box: wlr.Box) Widget {
-    var copy = widget.*;
-    copy.computed_x -= @as(f32, @floatFromInt(box.x));
-    copy.computed_y -= @as(f32, @floatFromInt(box.y));
-    copy.children = &.{};
-    return copy;
 }
 
 test "Start preview fits portrait and landscape without stretching" {

@@ -97,6 +97,10 @@ test {
     _ = @import("ui").anim;
     _ = @import("taskbar/battery.zig");
     _ = @import("taskbar/shape.zig");
+    _ = @import("taskbar/geometry_model.zig");
+    _ = @import("switcher/preview_geometry.zig");
+    _ = @import("world/panorama_model.zig");
+    _ = @import("start_menu/preview_band_model.zig");
     _ = @import("config").taskbar_items;
     _ = @import("tray.zig");
     _ = @import("taskbar/battery_highlight.zig");
@@ -108,9 +112,10 @@ test {
     _ = @import("panel_paint.zig");
     _ = @import("resize.zig");
     _ = @import("camera.zig");
-    _ = @import("world/overview_layout.zig");
     _ = @import("mini_map_geometry.zig");
     _ = @import("switcher/layout.zig");
+    _ = @import("switcher/linear_layout.zig");
+    _ = @import("popup_geometry.zig");
     _ = @import("switcher/cover_flow_layout.zig");
     _ = @import("calendar.zig");
     _ = @import("start_menu/applications.zig");
@@ -180,6 +185,8 @@ test {
     _ = @import("notifications/center_model.zig");
     _ = @import("notifications/deck_geometry.zig");
     _ = @import("notifications/image.zig");
+    _ = @import("notifications/content.zig");
+    _ = @import("notifications/toast_view.zig");
     _ = @import("Input.zig");
     _ = @import("Pointer.zig");
     _ = @import("undo.zig");

@@ -11,13 +11,15 @@ const scroll = @import("scroll_layout.zig");
 const seam_resize = @import("scroll_resize_seam.zig");
 const scroll_motion = @import("scroll_motion.zig");
 const tiling = @import("auto_tiling.zig");
+const tile_drag = @import("desktop_model").tile_drag;
+const unsnap_px = @import("snap.zig").unsnap_px;
 const gpa = @import("main.zig").gpa;
 const wlr = @import("wlroots");
 const Self = @This();
 
 id: u64,
 workspace: u8,
-kind: enum { move, resize },
+kind: tile_drag.Kind,
 button: u32,
 start_x: f64,
 start_y: f64,
@@ -27,9 +29,8 @@ moved: bool = false,
 horizontal: ?layout.Split = null,
 vertical: ?layout.Split = null,
 snapshot: ?layout.Tree = null,
-/// A strip resize: which edge along the strip (width) and across it
-/// (height within the column) the pointer holds, the sizes and view it
-/// started from, and the strip to restore on Escape.
+/// A strip resize: the seam or edges the pointer holds, and the strip to
+/// restore on Escape.
 strip: ?StripResize = null,
 undo_snapshot: ?*@import("layout_undo.zig").Snapshot = null,
 drop: ?tiling.Drop = null,
@@ -37,29 +38,8 @@ drop: ?tiling.Drop = null,
 const StripResize = struct {
     snapshot: scroll.Strip,
     seam: ?seam_resize.Seam = null,
-    main: ?scroll.Side = null,
-    cross: ?scroll.Side = null,
-    main_size: i32 = 0,
-    cross_size: i32 = 0,
-    view: f64 = 0,
+    edges: tile_drag.StripEdges = .{},
 };
-
-/// The edges a strip resize holds. A member alone in its column has no
-/// neighbor to trade height with.
-fn stripResize(strip: *const scroll.Strip, key: scroll.Key, edges: wlr.Edges) ?StripResize {
-    const rect = strip.rectangle(key) orelse return null;
-    const horizontal = strip.direction == .horizontal;
-    var session: StripResize = .{ .snapshot = .{}, .view = strip.view, .main_size = strip.columnSize(key) orelse return null };
-    const lead_main = if (horizontal) edges.left else edges.top;
-    const trail_main = if (horizontal) edges.right else edges.bottom;
-    const lead_cross = if (horizontal) edges.top else edges.left;
-    const trail_cross = if (horizontal) edges.bottom else edges.right;
-    if (lead_main or trail_main) session.main = if (lead_main) .before else .after;
-    if ((lead_cross or trail_cross) and strip.columnCount(key) > 1) session.cross = if (lead_cross) .before else .after;
-    session.cross_size = if (horizontal) rect.height else rect.width;
-    if (session.main == null and session.cross == null) return null;
-    return session;
-}
 
 pub fn seamAt(input: *const Input, top: *Top) ?seam_resize.Seam {
     if (top.auto_target == null or top.workspace_id == 0 or top.minimized or top.maximized or top.fullscreen or
@@ -96,14 +76,14 @@ fn beginWithSeam(input: *Input, top: *Top, edges: ?wlr.Edges, button: u32, seam:
             var resize = if (seam != null)
                 StripResize{ .snapshot = .{}, .seam = seamAt(input, top) orelse return true }
             else
-                stripResize(strip, tiling.key(top), grabbed) orelse return true;
+                StripResize{ .snapshot = .{}, .edges = tile_drag.StripEdges.hold(strip, tiling.key(top), grabbed.toModel()) orelse return true };
             resize.snapshot = strip.clone(gpa) catch return true;
             session.strip = resize;
             session.undo_snapshot = @import("layout_undo.zig").capture(input.server, &.{top.workspace_id});
         } else {
-            if (grabbed.left or grabbed.right) session.horizontal = tree.splitFor(tiling.key(top), .horizontal);
-            if (grabbed.top or grabbed.bottom) session.vertical = tree.splitFor(tiling.key(top), .vertical);
-            if (session.horizontal == null and session.vertical == null) return true;
+            const held = tile_drag.Splits.hold(tree, tiling.key(top), grabbed.toModel()) orelse return true;
+            session.horizontal = held.horizontal;
+            session.vertical = held.vertical;
             session.snapshot = tree.clone(gpa) catch return true;
             session.undo_snapshot = @import("layout_undo.zig").capture(input.server, &.{top.workspace_id});
         }
@@ -117,34 +97,30 @@ fn beginWithSeam(input: *Input, top: *Top, edges: ?wlr.Edges, button: u32, seam:
     input.setHover(null, null);
     input.seat.pointerClearFocus();
     input.pointer_constraints.sync();
-    const sideways = session.horizontal != null or if (session.strip) |strip| (if (input.server.world.workspaces.tiler.strips[top.workspace_id - 1].direction == .horizontal) strip.main != null else strip.cross != null) else false;
-    const upright = session.vertical != null or if (session.strip) |strip| (if (input.server.world.workspaces.tiler.strips[top.workspace_id - 1].direction == .horizontal) strip.cross != null else strip.main != null) else false;
-    input.setNamedCursor(if (edges == null or session.isSeam()) "grabbing" else if (sideways and upright) "se-resize" else if (sideways) "e-resize" else "s-resize");
+    const travel = if (session.strip) |strip|
+        strip.edges.travel(input.server.world.workspaces.tiler.strips[top.workspace_id - 1].direction == .horizontal)
+    else
+        session.splits().travel();
+    input.setNamedCursor(if (edges == null or session.isSeam()) "grabbing" else travel.cursorName());
     return true;
 }
 
-/// A live strip resize from where it started: the width along the strip
-/// and the height within the column. From the leading edge, the view moves
-/// so the trailing edge stays under the pointer's side.
+fn splits(session: *const Self) tile_drag.Splits {
+    return .{ .horizontal = session.horizontal, .vertical = session.vertical };
+}
+
+/// A live strip resize from where it started.
 fn resizeStrip(input: *Input, session: *Self, top: *Top, dx: f64, dy: f64) void {
     const resize = session.strip.?;
     const strip = &input.server.world.workspaces.tiler.strips[session.workspace - 1];
-    const horizontal = strip.direction == .horizontal;
-    const along: i32 = @intFromFloat(@round(if (horizontal) dx else dy));
-    const across: i32 = @intFromFloat(@round(if (horizontal) dy else dx));
+    const delta: tile_drag.StripDelta = .from(strip.direction == .horizontal, dx, dy);
     if (resize.seam) |seam| {
-        if (seam_resize.resize(strip, &resize.snapshot, seam, if (seam.along) along else across)) {
+        if (seam_resize.resize(strip, &resize.snapshot, seam, if (seam.along) delta.along else delta.across)) {
             input.server.world.workspaces.tiler.schedule(input.server);
         }
         return;
     }
-    const key = tiling.key(top);
-    if (resize.main) |edge| {
-        const size = @max(1, resize.main_size + if (edge == .after) along else -along);
-        strip.setWidthPixels(key, size);
-        if (edge == .before) strip.view = @max(0, resize.view + @as(f64, @floatFromInt(size - resize.main_size)));
-    }
-    if (resize.cross) |edge| strip.setCrossSize(key, resize.cross_size + if (edge == .after) across else -across);
+    resize.edges.drag(strip, tiling.key(top), delta);
     input.server.world.workspaces.tiler.schedule(input.server);
 }
 
@@ -163,14 +139,13 @@ pub fn motion(input: *Input) void {
     const scale = if (@import("hybrid_zones.zig").forWindow(top)) |zone_view| zone_view.scale else 1;
     const dx = (to.x - from.x) / scale;
     const dy = (to.y - from.y) / scale;
-    if (!session.moved and @abs(dx) < @import("snap.zig").unsnap_px and @abs(dy) < @import("snap.zig").unsnap_px) return;
+    if (!session.moved and !tile_drag.passes(dx, dy, unsnap_px)) return;
     session.moved = true;
     input.title_press = null;
     if (session.kind == .resize and session.strip != null) return resizeStrip(input, session, top, dx, dy);
     if (session.kind == .resize) {
         const tree = &input.server.world.workspaces.tiler.trees[session.workspace - 1];
-        if (session.horizontal) |split| tree.setRatio(tiling.key(top), .horizontal, split.ratio + dx / @as(f64, @floatFromInt(split.span)));
-        if (session.vertical) |split| tree.setRatio(tiling.key(top), .vertical, split.ratio + dy / @as(f64, @floatFromInt(split.span)));
+        session.splits().drag(tree, tiling.key(top), dx, dy);
         input.server.world.workspaces.tiler.schedule(input.server);
         return;
     }
@@ -220,8 +195,7 @@ pub fn finish(input: *Input, commit: bool) void {
         const pending = input.tiling_grab orelse return;
         // The final motion and release can arrive in the same input batch.
         // Apply the queued split while the grab still identifies the preview.
-        const shared_split = pending.isSeam() or (pending.strip == null and pending.kind == .resize);
-        if (pending.moved and shared_split) input.server.world.workspaces.tiler.flushNow(input.server);
+        if (tile_drag.flushesBeforeRelease(pending.kind, pending.moved, pending.strip != null, pending.isSeam())) input.server.world.workspaces.tiler.flushNow(input.server);
     }
     var session = input.tiling_grab orelse return;
     input.tiling_grab = null;

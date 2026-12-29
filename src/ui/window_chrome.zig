@@ -68,6 +68,29 @@ pub fn controlInk(position: f32, opacity: f32, kind: ControlKind) [4]f32 {
 }
 
 // Charcoal header with evenly spaced, unboxed window controls.
+/// Both compositor hosts reserve the same logical ring depths. App
+/// dialogs use frameBorder() because they never have a control band.
+pub const RimWidths = struct {
+    outer: i32,
+    inner: i32,
+    band: i32,
+
+    pub fn depth(self: RimWidths) i32 {
+        return self.outer + self.inner + self.band;
+    }
+    pub fn ring(self: RimWidths) i32 {
+        return self.outer + self.inner;
+    }
+};
+
+pub fn controlBandWidth(enabled: bool) i32 {
+    return if (enabled) @intFromFloat(@round(std.math.clamp(theme.global.window_band_width, 4, 12))) else 0;
+}
+
+pub fn rimWidths(border_controls: bool) RimWidths {
+    return .{ .outer = outerBorder(), .inner = innerBorder(), .band = controlBandWidth(border_controls) };
+}
+
 pub fn frameBorder() i32 {
     return outerBorder() + innerBorder();
 }
@@ -111,6 +134,70 @@ pub const Metrics = struct {
         return @as(i32, @intFromFloat(@round(theme.global.chrome_control_gap * self.density)));
     }
 };
+
+/// Actual compositor frame extents in logical pixels. The Classic header
+/// includes the top ring; side rails add their width on exactly one side.
+/// Both hosts use the same client/outer geometry conversion.
+pub const FrameInsets = struct {
+    left: i32 = 0,
+    top: i32 = 0,
+    right: i32 = 0,
+    bottom: i32 = 0,
+
+    pub fn classic(border: i32, titlebar: i32, footer: i32, rail_extra: i32, rail_left: bool) FrameInsets {
+        return .{
+            .left = border + if (rail_left) rail_extra else @as(i32, 0),
+            .top = titlebar,
+            .right = border + if (rail_left) @as(i32, 0) else rail_extra,
+            .bottom = footer,
+        };
+    }
+
+    pub fn symmetric(depth: i32) FrameInsets {
+        return .{ .left = depth, .top = depth, .right = depth, .bottom = depth };
+    }
+
+    pub fn horizontal(self: FrameInsets) i32 {
+        return self.left + self.right;
+    }
+
+    pub fn vertical(self: FrameInsets) i32 {
+        return self.top + self.bottom;
+    }
+
+    /// The caller supplies the actual committed client allocation.
+    pub fn outerBox(self: FrameInsets, client: anytype) ?@TypeOf(client) {
+        if (client.width <= 0 or client.height <= 0) return null;
+        var outer = client;
+        outer.x = std.math.sub(i32, client.x, self.left) catch return null;
+        outer.y = std.math.sub(i32, client.y, self.top) catch return null;
+        outer.width = std.math.add(i32, client.width, std.math.add(i32, self.left, self.right) catch return null) catch return null;
+        outer.height = std.math.add(i32, client.height, std.math.add(i32, self.top, self.bottom) catch return null) catch return null;
+        return if (outer.width > 0 and outer.height > 0) outer else null;
+    }
+
+    pub fn clientBox(self: FrameInsets, outer: anytype) ?@TypeOf(outer) {
+        var client = outer;
+        client.x = std.math.add(i32, outer.x, self.left) catch return null;
+        client.y = std.math.add(i32, outer.y, self.top) catch return null;
+        client.width = std.math.sub(i32, outer.width, std.math.add(i32, self.left, self.right) catch return null) catch return null;
+        client.height = std.math.sub(i32, outer.height, std.math.add(i32, self.top, self.bottom) catch return null) catch return null;
+        return if (client.width > 0 and client.height > 0) client else null;
+    }
+};
+
+test "Classic and native shared frame extents preserve client geometry" {
+    const t = std.testing;
+    const Box = struct { x: i32, y: i32, width: i32, height: i32 };
+    const client: Box = .{ .x = -300, .y = 70, .width = 400, .height = 260 };
+    const header = FrameInsets.classic(8, 46, 8, 0, false);
+    try t.expectEqualDeep(Box{ .x = -308, .y = 24, .width = 416, .height = 314 }, header.outerBox(client).?);
+    for ([_]FrameInsets{ header, FrameInsets.symmetric(8), FrameInsets.classic(8, 46, 8, 60, true), FrameInsets.classic(8, 46, 8, 60, false) }) |frame| {
+        try t.expectEqualDeep(client, frame.clientBox(frame.outerBox(client).?).?);
+    }
+    try t.expect(FrameInsets.symmetric(8).clientBox(Box{ .x = 0, .y = 0, .width = 16, .height = 20 }) == null);
+    try t.expect(header.outerBox(Box{ .x = std.math.minInt(i32), .y = 0, .width = 1, .height = 1 }) == null);
+}
 
 pub fn frameRadius() f32 {
     return theme.global.radius_lg;

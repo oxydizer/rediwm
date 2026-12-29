@@ -5,6 +5,7 @@
 const std = @import("std");
 const wlr = @import("wlroots");
 const sn = @import("node.zig");
+const geometry = @import("popup_geometry.zig");
 
 pub const Stats = struct {
     paints: u64 = 0,
@@ -49,10 +50,7 @@ pub fn addPaint(ns: u64) void {
 
 pub const nowNs = @import("platform").clock.monotonicNs;
 
-pub fn slideOffset(progress: f32, slide_distance: f32) i32 {
-    const clamped = std.math.clamp(progress, 0, 1);
-    return @intFromFloat(@round((1 - clamped) * slide_distance));
-}
+pub const slideOffset = geometry.slideOffset;
 
 /// Positions the panel and applies a premultiplied fade via the scene graph
 /// so animation frames do not have to repaint pixels. No-ops when the node
@@ -63,13 +61,8 @@ pub fn applySlide(buffer_node: *sn.Buffer, box: wlr.Box, progress: f32, slide_di
 }
 
 pub fn applyTaskbarSlide(buffer_node: *sn.Buffer, box: wlr.Box, progress: f32, distance: f32, position: @import("config").types.TaskbarPosition) void {
-    const offset = slideOffset(progress, distance);
-    switch (position) {
-        .top => applySlideOffset(buffer_node, box, progress, 0, -offset),
-        .bottom => applySlideOffset(buffer_node, box, progress, 0, offset),
-        .left => applySlideOffset(buffer_node, box, progress, -offset, 0),
-        .right => applySlideOffset(buffer_node, box, progress, offset, 0),
-    }
+    const offset = geometry.taskbarSlide(progress, distance, position);
+    applySlideOffset(buffer_node, box, progress, offset[0], offset[1]);
 }
 
 fn applySlideOffset(buffer_node: *sn.Buffer, box: wlr.Box, progress: f32, dx: i32, dy: i32) void {

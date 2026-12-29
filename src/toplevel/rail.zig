@@ -69,24 +69,17 @@ const Overlay = struct {
         self.key = key;
     }
 };
-pub const Band = enum { none, top_tabs, side_tabs };
+const shared = ui.chrome_rail;
+pub const Band = shared.Band;
 
 pub fn secondaryBand(top: *const Toplevel) Band {
-    if (!top.hasTabStrip() or !top.hasServerDecorations()) return .none;
-    if (top.verticalChrome()) return if (top.sideTabs()) .none else .top_tabs;
-    return if (top.sideTabs()) .side_tabs else .none;
+    return shared.secondaryBand(top.hasTabStrip(), top.hasServerDecorations(), top.verticalChrome(), top.sideTabs());
 }
 
 const TitlebarVisibility = @import("config").loader.TitlebarVisibility;
 
 pub fn headerVisibility(top: *const Toplevel) TitlebarVisibility {
-    if (!top.verticalChrome() or secondaryBand(top) != .none) return .hidden;
-    const mode = top.server.config.compositor.titlebar_visibility;
-    // Apps such as Brave already draw their own top controls. Forcing a
-    // side rail should not cover them with another title on hover.
-    // An explicit Always visible choice still reserves a permanent header.
-    if (mode == .on_hover and !top.requestsServerDecorations()) return .hidden;
-    return mode;
+    return shared.headerVisibility(top.server.config.compositor.titlebar_visibility, top.verticalChrome(), secondaryBand(top), top.requestsServerDecorations());
 }
 
 pub const State = struct {
@@ -175,46 +168,29 @@ fn refresh(top: *Toplevel) void {
 
 // Work in extra frame pixels so the client limits and the existing configure
 // handshake apply equally to toggling, dragging and applying a saved width.
-const WidthRange = struct {
-    outer: i32,
-    minimum: i32,
-    maximum: i32,
+const WidthRange = shared.WidthRange;
 
-    fn forWindow(top: *Toplevel) WidthRange {
-        const state = &top.rail;
-        const base = top.horizontalFrame() - state.extra;
-        const outer = if (state.outer != 0) state.outer else top.clientGeometry().width + base + state.extra;
-        const min_client = @max(1, top.sizeConstraints().min_width);
-        return .{
-            .outer = outer,
-            .minimum = @intFromFloat(widget.label_threshold * top.chromeDensity()),
-            .maximum = @min(@divTrunc(outer * 55, 100) - base, outer - base - min_client, scaledExtra(top, widget.max_width)),
-        };
-    }
+fn widthRange(top: *Toplevel) WidthRange {
+    return WidthRange.forWindow(top.horizontalFrame(), top.rail.extra, top.rail.outer, top.clientGeometry().width, top.sizeConstraints().min_width, top.chromeDensity());
+}
 
-    fn scaledExtra(top: *Toplevel, width: i32) i32 {
-        const extra: f32 = @floatFromInt(width - widget.compact_width);
-        return @intFromFloat(@round(extra * top.chromeDensity()));
-    }
+fn preferredWidth(range: WidthRange, top: *Toplevel) i32 {
+    return range.preferred(top.chromeDensity(), top.server.config.compositor.title_rail_width);
+}
 
-    fn preferred(self: WidthRange, top: *Toplevel) i32 {
-        return @min(self.maximum, scaledExtra(top, top.server.config.compositor.title_rail_width));
-    }
-
-    fn request(self: WidthRange, top: *Toplevel, extra: i32, animate: bool) void {
-        if (extra != 0 and extra < self.minimum) return;
-        const state = &top.rail;
-        const target: f32 = @floatFromInt(extra);
-        if (state.width.to == target) return;
-        state.outer = self.outer;
-        if (animate) state.width.retarget(Toplevel.nowMs(), target, 240, .out_cubic) else state.width.cancel(target);
-        top.server.scheduleFrames();
-    }
-};
+fn requestWidth(range: WidthRange, top: *Toplevel, extra: i32, animate: bool) void {
+    if (extra != 0 and extra < range.minimum) return;
+    const state = &top.rail;
+    const target: f32 = @floatFromInt(extra);
+    if (state.width.to == target) return;
+    state.outer = range.outer;
+    if (animate) state.width.retarget(Toplevel.nowMs(), target, 240, .out_cubic) else state.width.cancel(target);
+    top.server.scheduleFrames();
+}
 
 fn toggleWidth(top: *Toplevel) void {
-    const range = WidthRange.forWindow(top);
-    range.request(top, if (top.rail.width.to > 0) 0 else range.preferred(top), true);
+    const range = widthRange(top);
+    requestWidth(range, top, if (top.rail.width.to > 0) 0 else preferredWidth(range, top), true);
     top.rail.fly_motion.cancel(0);
     top.rail.fly_id = 0;
     refresh(top);
@@ -224,8 +200,8 @@ pub fn applyWidth(server: *@import("../Server.zig")) void {
     var iterator = server.world.toplevels.iterator(.forward);
     while (iterator.next()) |top| {
         if (top.rail.width.to <= 0 or !top.sideTabs() or top.rail.width_drag != null) continue;
-        const range = WidthRange.forWindow(top);
-        range.request(top, range.preferred(top), false);
+        const range = widthRange(top);
+        requestWidth(range, top, preferredWidth(range, top), false);
     }
 }
 
@@ -238,15 +214,15 @@ fn dragPosition(top: *Toplevel) f64 {
 pub fn dragMotion(top: *Toplevel) void {
     top.server.input.setNamedCursor("ew-resize");
     const drag = top.rail.width_drag orelse return; // Parked rail reorder.
-    const range = WidthRange.forWindow(top);
+    const range = widthRange(top);
     if (range.maximum < range.minimum) return;
-    range.request(top, drag.widthAt(dragPosition(top), range.minimum, range.maximum), false);
+    requestWidth(range, top, drag.widthAt(dragPosition(top), range.minimum, range.maximum), false);
 }
 
 pub fn cancelResize(top: *Toplevel) void {
     const drag = top.rail.width_drag orelse return;
     top.rail.width_drag = null;
-    WidthRange.forWindow(top).request(top, drag.width, false);
+    requestWidth(widthRange(top), top, drag.width, false);
 }
 
 fn finishResize(top: *Toplevel, drag: ui.widgets.splitter.Drag) void {
@@ -354,9 +330,7 @@ pub fn drop(top: *Toplevel, x: f64) void {
     if (local.x >= 0 and local.x < @as(f64, @floatFromInt(top.chrome_width))) top.server.world.focus(top);
 }
 
-fn blend(start: i32, end: i32, amount: f32) i32 {
-    return start + @as(i32, @intFromFloat(@round(@as(f32, @floatFromInt(end - start)) * amount)));
-}
+const blend = shared.blend;
 pub fn frame(top: *Toplevel, width: i32, height: i32, now: i64) struct { w: i32, h: i32 } {
     const state = &top.rail;
     const outer = if (state.outer != 0) state.outer else width;
@@ -479,41 +453,17 @@ pub fn tick(top: *Toplevel, now: i64) bool {
     return running;
 }
 
-fn overlayKey(state: chrome.ChromeState, box: chrome.Rect, text: []const u8) u64 {
-    var hash = std.hash.Wyhash.init(0);
-    hash.update(std.mem.asBytes(&box));
-    hash.update(std.mem.asBytes(&state.scale));
-    hash.update(text);
-    hash.update(std.mem.asBytes(&state.tabs.hover));
-    hash.update(std.mem.asBytes(&ui.text.font_generation));
-    return hash.final();
-}
+const overlayKey = shared.overlayKey;
 // The secondary band carries tabs alone when controls and tabs use different axes.
 fn paintTabBand(top: *Toplevel, state: chrome.ChromeState, box: chrome.Rect, now: i64) !void {
     const rail = &top.rail;
-    const layout = state.tabs.rail.?;
     const highlight = rail.highlight.value(now);
     const key = overlayKey(state, box, state.title) ^ ui.widgets.title_tabs.hash(state.tabs) ^
         std.hash.Wyhash.hash(0, std.mem.asBytes(&highlight)) ^ @as(u64, @backingInt(rail.hover)) ^
         (if (state.icon) |image| image.id else 0);
     const buffer = try rail.title.show(top, box, key, chrome.fillColor().argb()) orelse return;
     var renderer = ui.paint.Renderer.init(buffer.pixels, buffer.width, buffer.height, state.scale);
-    const image_data: ?ui.paint.Image = if (state.icon) |image| .{ .pixels = image.pixels, .width = image.size, .height = image.size } else null;
-    if (layout.separate) {
-        widget.paint(&renderer, state.tabs, .{
-            .app = "",
-            .title = state.title,
-            .image = image_data,
-            .hover = rail.hover,
-            .highlight = highlight,
-            .maximized = state.maximized,
-        });
-    } else {
-        var strip = state.tabs;
-        strip.rail = null;
-        strip.drag.x -= @floatFromInt(box.x);
-        ui.widgets.title_tabs.paint(&renderer, box.w - state.inset_right, state.density, strip, .{ .image = image_data });
-    }
+    shared.paintTabBand(&renderer, state, box, rail.hover, highlight);
     rail.title.publish(buffer, box, key);
 }
 
@@ -526,10 +476,8 @@ fn paintHeader(top: *Toplevel, state: chrome.ChromeState, visible: chrome.Rect) 
     full.h = widget.header_height;
     const key = overlayKey(state, full, state.title) ^ (if (state.icon) |image| image.id else 0);
     if (try title.show(top, full, key, chrome.fillColor().argb())) |buffer| {
-        const tokens = &ui.theme.global;
         var renderer = ui.paint.Renderer.init(buffer.pixels, buffer.width, buffer.height, state.scale);
-        if (state.icon) |image| renderer.drawImageSmooth(12, 9, 15, 15, 0, .{ .pixels = image.pixels, .width = image.size, .height = image.size });
-        renderer.drawText(37, 0, @floatFromInt(@max(0, full.w - 49)), widget.header_height, .{ .content = state.title, .font_size = tokens.title_size, .color = tokens.window_fg });
+        shared.paintHeader(&renderer, state, full.w);
         const node = title.node.?;
         node.setOpacity(top.titlebar_buffer.opacity);
         // The overlay blurs client controls underneath it. The pinned bar
@@ -573,12 +521,10 @@ pub fn overlays(top: *Toplevel, state: chrome.ChromeState, now: i64) !void {
         for (state.tabs.tabs[geom.first..][0..geom.count], 0..) |entry, i| {
             if (entry.id != rail.fly_id) continue;
             const tab = geom.tab(i);
-            const join: i32 = @intFromFloat(if (layout.left) tab.x + tab.w else tab.x);
-            const w = blend(0, @min(width, 168), amount);
-            const box: chrome.Rect = .{ .x = if (layout.left) join else join - w, .y = @intFromFloat(tab.y), .w = w, .h = @intFromFloat(tab.h) };
+            const flyout = shared.flyout(tab, width, amount, layout.left);
+            const box = flyout.box;
             rail.fly_box = box;
-            const side = @min(24, @max(0, @min(box.h - 4, w - 12)));
-            rail.fly_close = .{ .x = if (layout.left) box.x + 6 else box.x + w - side - 6, .y = box.y + @divTrunc(box.h - side, 2), .w = side, .h = side };
+            rail.fly_close = flyout.close;
             const key = overlayKey(state, box, entry.title) ^ @as(u64, @intFromBool(entry.active)) ^ @as(u64, @intFromBool(layout.left)) << 1;
             if (try rail.fly.show(top, box, key, 0)) |buffer| {
                 var renderer = ui.paint.Renderer.init(buffer.pixels, buffer.width, buffer.height, state.scale);

@@ -375,3 +375,44 @@ test "camera focus respects the same floor and ceiling as manual zoom" {
     cam.focus_zoom = 0.25;
     try std.testing.expectEqual(@as(u16, 60), cam.targetPercent());
 }
+
+test "Classic floating window retains a draggable strip inside resized canvas" {
+    const bounds: Bounds = .{ .origin_x = -100, .origin_y = 50, .width = 1000, .height = 600, .max_x = 500, .max_y = 300 };
+    try std.testing.expectEqualDeep(camera_mod.Point{ .x = -904, .y = -250 }, camera_mod.reachablePosition(bounds, -5000, -5000, 400, 300, 1));
+    try std.testing.expectEqualDeep(camera_mod.Point{ .x = 1304, .y = 854 }, camera_mod.reachablePosition(bounds, 5000, 5000, 400, 300, 1));
+    try std.testing.expectEqualDeep(camera_mod.Point{ .x = 0, .y = 20 }, camera_mod.reachablePosition(bounds, 0, 20, 100, 80, 0.5));
+}
+
+test "Classic zoom stepping retains directional and epsilon precedence" {
+    const saved = camera_mod.desktop_steps;
+    defer camera_mod.desktop_steps = saved;
+    camera_mod.desktop_steps = camera_mod.DesktopSteps.init(&.{ 85, 70, 55 }, 60);
+    try std.testing.expectEqual(@as(f64, 0.85), camera_mod.stepTarget(1, 1));
+    try std.testing.expectEqual(@as(f64, 0.7), camera_mod.stepTarget(1, 2));
+    try std.testing.expectEqual(@as(f64, 0.6), camera_mod.stepTarget(0.9, 20));
+    try std.testing.expectEqual(@as(f64, 0.85), camera_mod.stepTarget(0.71, -1));
+    try std.testing.expectEqual(@as(f64, 1), camera_mod.stepTarget(0.71, -20));
+}
+
+test "Classic camera inspection samples curves without changing gesture ownership" {
+    const Anim = @import("ui").anim.Anim;
+    const bounds: Bounds = .{ .width = 1000, .height = 600, .max_x = 500, .max_y = 300 };
+    const cam: Camera = .{ .offset_x = 12, .offset_y = 30 };
+    const z: Anim = .{ .from = 1, .to = 0.7, .start_ms = 0, .settle_ms = 200, .curve = .{ .duration = .{ .ms = 200, .ease = .out_cubic } } };
+    const x: Anim = .{ .from = 12, .to = 100, .start_ms = 0, .settle_ms = 200, .curve = .{ .duration = .{ .ms = 200, .ease = .out_cubic } } };
+    const y: Anim = .{};
+    const anchor: Vec = .{ .x = 500, .y = 300 };
+    const point = cam.toWorld(bounds, anchor.x, anchor.y);
+    try std.testing.expectEqualDeep(cam, camera_mod.sampledCamera(cam, bounds, true, &z, true, point, anchor, &x, &y, 100));
+    const sampled = camera_mod.sampledCamera(cam, bounds, false, &z, false, point, anchor, &x, &y, 100);
+    try std.testing.expectEqual(@as(f64, x.value(100)), sampled.offset_x);
+    try std.testing.expectEqual(@as(f64, 30), sampled.offset_y);
+    var expected = cam;
+    expected.placeZoom(bounds, camera_mod.clampZoom(z.value(100)), point, anchor);
+    try std.testing.expectEqualDeep(expected, camera_mod.sampledCamera(cam, bounds, false, &z, true, point, anchor, &x, &y, 100));
+    var ending = x;
+    ending.to = 1000;
+    var dest: f64 = 0;
+    try std.testing.expect(!camera_mod.tickPanAxis(&ending, &dest, 300, true, bounds, 1, true));
+    try std.testing.expectEqual(@as(f64, 500), dest);
+}

@@ -2,23 +2,22 @@
 const std = @import("std");
 const ui = @import("ui");
 const ui_theme = ui.theme;
-const Taskbar = @import("../Taskbar.zig");
-const icon_service = @import("../icon_service.zig");
+const model = @import("geometry_model.zig");
+const appearance = @import("paint_util.zig");
 const start_button = @import("start_button.zig");
 const chip_button = @import("chip_button.zig");
-const Color = Taskbar.Color;
-const ChipPaint = Taskbar.ChipPaint;
-const tileSize = Taskbar.tileSize;
-const chipSize = Taskbar.chipSize;
-const chipPad = Taskbar.chipPad;
-const tile_radius = Taskbar.tile_radius;
-const tileStyle = Taskbar.tileStyle;
-const edgeCoverage = Taskbar.edgeCoverage;
-const gradientColor = Taskbar.gradientColor;
-const glyphSd = Taskbar.glyphSd;
-const icon_scale = Taskbar.icon_scale;
-const buttonSize = Taskbar.buttonSize;
-const startIconSize = Taskbar.startIconSize;
+const Color = appearance.Color;
+const tileSize = model.tileSize;
+const chipSize = model.chipSize;
+const chipPad = model.chipPad;
+const tile_radius = model.tile_radius;
+const tileStyle = appearance.tileStyle;
+const edgeCoverage = appearance.edgeCoverage;
+const gradientColor = appearance.gradientColor;
+const glyphSd = appearance.glyphSd;
+const icon_scale = model.icon_scale;
+const buttonSize = model.buttonSize;
+const startIconSize = model.startIconSize;
 pub const Layers = enum { all, body, glyph };
 
 /// Bilinear sample of an icon raster. `x`/`y` are logical offsets from the
@@ -26,7 +25,7 @@ pub const Layers = enum { all, body, glyph };
 /// output's device size lands exactly on its texels when the placement is
 /// aligned, and is filtered (not snapped) when fractional scales shift it.
 /// Texels outside the raster are transparent, which keeps the edge smooth.
-pub fn sampleIcon(icon: icon_service.Entry, x: f32, y: f32, logical: f32) Color {
+pub fn sampleIcon(icon: anytype, x: f32, y: f32, logical: f32) Color {
     const ratio = @as(f32, @floatFromInt(icon.size)) / logical;
     const fx = x * ratio - 0.5;
     const fy = y * ratio - 0.5;
@@ -52,7 +51,7 @@ pub fn sampleIcon(icon: icon_service.Entry, x: f32, y: f32, logical: f32) Color 
     return .{ .r = sum[0] / 255.0 / alpha, .g = sum[1] / 255.0 / alpha, .b = sum[2] / 255.0 / alpha, .a = alpha };
 }
 
-pub fn paintStartPixel(start_x: i32, logo: ?icon_service.Entry, sampled_start: start_button.Paint, band_h: i32, px: f32, py: f32, scale: f32, layers: Layers) Color {
+pub fn paintStartPixel(start_x: i32, logo: anytype, sampled_start: start_button.Paint, band_h: i32, px: f32, py: f32, scale: f32, layers: Layers) Color {
     const btn_size = buttonSize();
     var color = Color{ .r = 0, .g = 0, .b = 0, .a = 0 };
     if (layers != .glyph) {
@@ -80,15 +79,15 @@ pub fn paintStartPixel(start_x: i32, logo: ?icon_service.Entry, sampled_start: s
 /// A chip's pixels without its title: the shared button background
 /// (`chip_button.paintBody`), then the icon tile over it. Full and title-only
 /// repaints both start from this, so they cannot disagree.
-pub fn paintChip(paint: *const ChipPaint, pixels: []u32, width: i32, height: i32, origin_x: i32, origin_y: i32, scale: f32) void {
-    chip_button.paintBody(pixels, width, height, scale, paint.box(origin_x, origin_y), paint.palette, paint.sample);
+pub fn paintChip(paint: anytype, pixels: []u32, width: i32, height: i32, origin_x: i32, origin_y: i32, scale: f32) void {
+    chip_button.paintBody(pixels, width, height, scale, model.chipBox(paint.width, paint.x, paint.bar_height, origin_x, origin_y), paint.palette, paint.sample);
     // Only the tile's own device pixels (and a pixel of feather) pay for its
     // distance field and icon sampling; the button painter already took the
     // flat interior in runs.
     const ox: f32 = @floatFromInt(origin_x);
     const oy: f32 = @floatFromInt(origin_y);
     const chip_y: f32 = @floatFromInt(@divTrunc(paint.bar_height - chipSize(), 2));
-    const tile_x = paint.tileX();
+    const tile_x = model.tileX(paint.width, paint.x, paint.icons_only);
     const tile_y = chip_y + @as(f32, @floatFromInt(chipPad()));
     const tile: f32 = @floatFromInt(tileSize());
     const x0: usize = @intFromFloat(std.math.clamp(@floor((tile_x - 1 - ox) * scale), 0, @as(f32, @floatFromInt(width))));
@@ -108,9 +107,9 @@ pub fn paintChip(paint: *const ChipPaint, pixels: []u32, width: i32, height: i32
 
 /// The icon tile over the premultiplied pixel `under` at (`px`, `py`), or null
 /// where the tile does not reach.
-fn tileOver(paint: *const ChipPaint, px: f32, py: f32, scale: f32, under: u32) ?Color {
+fn tileOver(paint: anytype, px: f32, py: f32, scale: f32, under: u32) ?Color {
     const chip_y: f32 = @floatFromInt(@divTrunc(paint.bar_height - chipSize(), 2));
-    const tile_x = paint.tileX();
+    const tile_x = model.tileX(paint.width, paint.x, paint.icons_only);
     const tile_y = chip_y + @as(f32, @floatFromInt(chipPad()));
     const tile: f32 = @floatFromInt(tileSize());
     const tile_cov = edgeCoverage(ui.sdf.sdRoundedBox(px, py, tile_x, tile_y, tile, tile, tile_radius), scale);

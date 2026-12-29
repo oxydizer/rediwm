@@ -348,7 +348,7 @@ pub fn startResize(
 ) void {
     if (!@import("../workspaces.zig").visible(toplevel)) return;
     if (@import("../tiling_grab.zig").begin(input, toplevel, wlr_edges, initiating_button)) return;
-    const edges = resize.Edges.fromWlr(wlr_edges);
+    const edges = wlr_edges.toModel();
     if (edges.isNone()) return;
     const peer = manualHalfPeer(input, toplevel, edges);
 

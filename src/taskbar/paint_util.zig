@@ -1,12 +1,85 @@
 //! Taskbar paint helpers: colors, fills and signed-distance shapes.
 
 const std = @import("std");
-const Taskbar = @import("../Taskbar.zig");
+const ui_theme = @import("ui").theme;
+const model = @import("geometry_model.zig");
 const sdf = @import("ui").sdf;
 const text = @import("ui").text;
-const AppKind = Taskbar.AppKind;
-const Color = Taskbar.Color;
-const TileStyle = Taskbar.TileStyle;
+const AppKind = model.AppKind;
+
+// ---- Colors (design-system tokens shared with chrome.zig where noted) ----
+pub const Color = struct {
+    r: f32,
+    g: f32,
+    b: f32,
+    a: f32,
+
+    // Exact CSS tints; glass.c supplies the filtered backdrop underneath.
+    pub fn bar_fill() Color {
+        return fromRgba(ui_theme.taskbar(.taskbar_bg));
+    }
+    pub fn hairline() Color {
+        return fromRgba(ui_theme.taskbar(.border_soft));
+    }
+    // The bar's own outline; unset it is the hairline `border_soft` always drew.
+    pub fn outline() Color {
+        return fromRgba(ui_theme.taskbar(.taskbar_outline) orelse ui_theme.taskbar(.border_soft));
+    }
+    pub fn chip_idle() Color {
+        return fromRgba(ui_theme.taskbar(.taskbar_surface));
+    }
+    pub fn hover_fill() Color {
+        return fromRgba(ui_theme.taskbar(.surface_hover));
+    }
+    pub fn active_fill() Color {
+        return fromRgba(ui_theme.taskbar(.taskbar_hover)).scaled(2.8);
+    }
+    pub fn fromRgba(channels: [4]f32) Color {
+        return .{ .r = channels[0], .g = channels[1], .b = channels[2], .a = channels[3] };
+    }
+    pub fn chip_title_idle() text.Color {
+        return textColor(fromRgba(ui_theme.taskbar(.window_fg)));
+    }
+    pub fn tray_icon() Color {
+        return fromRgba(ui_theme.taskbar(.window_fg));
+    }
+    pub fn tray_icon_hover() Color {
+        return fromRgba(ui_theme.taskbar(.window_fg));
+    }
+    pub const glyph = Color{ .r = 1, .g = 1, .b = 1, .a = 0.96 };
+    pub fn clock_time() text.Color {
+        return textColor(fromRgba(ui_theme.taskbar(.window_fg)));
+    }
+    pub fn clock_date() text.Color {
+        return textColor(fromRgba(ui_theme.taskbar(.window_dim)));
+    }
+
+    pub const fromPremultiplied = @import("ui").blend.fromPremultiplied(Color);
+    pub const over = @import("ui").blend.sourceOver(Color);
+
+    pub fn lerp(from: Color, to: Color, amount: f32) Color {
+        const clamped = clamp01(amount);
+        return .{
+            .r = from.r + (to.r - from.r) * clamped,
+            .g = from.g + (to.g - from.g) * clamped,
+            .b = from.b + (to.b - from.b) * clamped,
+            .a = from.a + (to.a - from.a) * clamped,
+        };
+    }
+
+    pub fn scaled(color: Color, alpha: f32) Color {
+        return .{ .r = color.r, .g = color.g, .b = color.b, .a = clamp01(color.a * alpha) };
+    }
+
+    pub fn argb(color: Color) u32 {
+        return @import("ui").blend.argbFromStraight(.{ color.r, color.g, color.b, color.a });
+    }
+};
+
+// ---- Tile fills, straight from the App Fills table (135deg gradients) ----
+pub const Fill = union(enum) { solid: Color, gradient: struct { a: Color, b: Color } };
+
+pub const TileStyle = struct { fill: Fill, hairline: bool };
 
 pub fn hex(r: u8, g: u8, b: u8) Color {
     return .{ .r = @as(f32, @floatFromInt(r)) / 255.0, .g = @as(f32, @floatFromInt(g)) / 255.0, .b = @as(f32, @floatFromInt(b)) / 255.0, .a = 1 };

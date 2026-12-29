@@ -27,6 +27,9 @@ const button_widget = ui.widgets.button;
 const window_commands = @import("window_commands.zig");
 const snap = @import("snap.zig");
 const Slot = ui.window_chrome.Slot;
+const model = @import("desktop_model").window_grid;
+const grid_model = model.Grid(Slot);
+const Action = model.Action;
 
 pub const Level = enum {
     /// Tiles, maximize, minimize.
@@ -35,13 +38,9 @@ pub const Level = enum {
     actions,
 };
 
-const padding = 8;
-const gap = 4;
-const header = 26;
-
-/// Cells in drawing order. Labels follow the physical numeric keypad.
-const slots = [9]Slot{ .top_left, .top, .top_right, .left, .center, .right, .bottom_left, .bottom, .bottom_right };
-const digits = "789456123";
+const padding = model.padding;
+const gap = model.gap;
+const header = model.header;
 
 pub const Grid = struct {
     server: ?*Server = null,
@@ -76,13 +75,7 @@ pub const Grid = struct {
         self.close();
         const output = Output.atLayout(server, x, y) orelse return;
         const cell: i32 = @intFromFloat(@round(std.math.clamp(ui.theme.global.window_grid_cell, 40, 120)));
-        const width = 3 * cell + 2 * gap + 2 * padding;
-        const height = header + 3 * cell + 2 * gap + 2 * padding;
-        const usable = output.usableBox();
-        const center_offset_x = padding + cell + gap + @divTrunc(cell, 2);
-        const center_offset_y = header + padding + cell + gap + @divTrunc(cell, 2);
-        const left: i32 = @as(i32, @intFromFloat(@round(x))) - center_offset_x;
-        const top: i32 = @as(i32, @intFromFloat(@round(y))) - center_offset_y;
+        const opened = grid_model.Frame.at(x, y, cell, output.usableBox().toModel());
         self.* = .{
             .server = server,
             .output = output,
@@ -90,24 +83,14 @@ pub const Grid = struct {
             .cell = cell,
             .last_x = x,
             .last_y = y,
-            .box = .{
-                .x = std.math.clamp(left, usable.x, @max(usable.x, usable.x + usable.width - width)),
-                .y = std.math.clamp(top, usable.y, @max(usable.y, usable.y + usable.height - height)),
-                .width = width,
-                .height = height,
-            },
+            .box = .fromModel(opened.box),
         };
         self.node = server.overlay_tree.createSceneBuffer(null) catch {
             self.* = .{};
             return;
         };
-        // A grid moved to fit the screen is not centered on the pointer: it
-        // arms once the pointer reaches the center.
-        const dx = x - self.centerX();
-        const dy = y - self.centerY();
-        const half: f64 = @floatFromInt(@divTrunc(cell, 2));
-        self.armed = @abs(dx) <= half and @abs(dy) <= half;
-        self.hover = cellAt(dx, dy, @floatFromInt(cell), gap);
+        self.armed = opened.inCenter(x, y);
+        self.hover = opened.slotAt(x, y);
         const input = &server.input;
         input.seat.pointerClearFocus();
         input.setDefaultCursor();
@@ -136,26 +119,20 @@ pub const Grid = struct {
         if (self.target == toplevel) self.close();
     }
 
-    fn centerX(self: *const Grid) f64 {
-        return @floatFromInt(self.box.x + padding + self.cell + gap + @divTrunc(self.cell, 2));
-    }
-
-    fn centerY(self: *const Grid) f64 {
-        return @floatFromInt(self.box.y + header + padding + self.cell + gap + @divTrunc(self.cell, 2));
+    fn frame(self: *const Grid) grid_model.Frame {
+        return .{ .box = self.box.toModel(), .cell = self.cell };
     }
 
     pub fn motion(self: *Grid, x: f64, y: f64) void {
-        const dx = x - self.centerX();
-        const dy = y - self.centerY();
-        const from_dx = self.last_x - self.centerX();
-        const from_dy = self.last_y - self.centerY();
+        const cells = self.frame();
+        const from_x = self.last_x;
+        const from_y = self.last_y;
         self.last_x = x;
         self.last_y = y;
-        const half: f64 = @floatFromInt(@divTrunc(self.cell, 2));
-        if (@abs(dx) <= half and @abs(dy) <= half) self.armed = true;
+        if (cells.inCenter(x, y)) self.armed = true;
         const flick = self.server.?.config.compositor.window_grid_flick;
         if (flick and self.armed) {
-            if (exitSlot(from_dx, from_dy, dx, dy, @floatFromInt(self.cell), gap)) |slot| {
+            if (cells.leavesBy(from_x, from_y, x, y)) |slot| {
                 self.choose(slot);
                 return;
             }
@@ -164,7 +141,7 @@ pub const Grid = struct {
             @floatCast(x - @as(f64, @floatFromInt(self.box.x))),
             @floatCast(y - @as(f64, @floatFromInt(self.box.y))),
         };
-        const next = cellAt(dx, dy, @floatFromInt(self.cell), gap);
+        const next = cells.slotAt(x, y);
         // Flicks and Enter need the latest cell immediately. Once a frame
         // is pending, paint will sample the latest pointer for all nine cells.
         const changed = next != self.hover;
@@ -180,10 +157,9 @@ pub const Grid = struct {
 
     pub fn press(self: *Grid, x: f64, y: f64, button: u32) void {
         if (button == btn_right) return self.close();
-        const slot = cellAt(x - self.centerX(), y - self.centerY(), @floatFromInt(self.cell), gap) orelse {
-            const inside = x >= @as(f64, @floatFromInt(self.box.x)) and x < @as(f64, @floatFromInt(self.box.x + self.box.width)) and
-                y >= @as(f64, @floatFromInt(self.box.y)) and y < @as(f64, @floatFromInt(self.box.y + self.box.height));
-            if (!inside) self.close();
+        const cells = self.frame();
+        const slot = cells.slotAt(x, y) orelse {
+            if (!cells.box.containsPoint(x, y)) self.close();
             return;
         };
         if (button != btn_left) return;
@@ -191,12 +167,12 @@ pub const Grid = struct {
     }
 
     pub fn key(self: *Grid, sym: u32) void {
-        if (slotForKey(sym)) |slot| return self.choose(slot);
+        if (grid_model.slotForKey(sym)) |slot| return self.choose(slot);
         switch (sym) {
             0xff1b => self.close(), // Escape
             0xff0d, 0xff8d, 0x20 => if (self.hover) |slot| self.choose(slot), // Return, keypad Enter, Space
             0xff51, 0xff52, 0xff53, 0xff54 => { // Left, Up, Right, Down
-                self.hover = step(self.hover orelse .center, sym);
+                self.hover = grid_model.step(self.hover orelse .center, sym);
                 self.paint();
             },
             else => {},
@@ -244,7 +220,7 @@ pub const Grid = struct {
         popup_style.background(&renderer, buf, width, @floatFromInt(self.box.height), 0, 0, false, surface);
         renderer.drawText(padding + 4, 4, width - 2 * padding - 8, header - 4, .{ .content = target.title(), .font_size = palette.title_size, .weight = 600, .color = palette.window_fg });
         const cell: f32 = @floatFromInt(self.cell);
-        for (slots, 0..) |slot, index| {
+        for (grid_model.slots, 0..) |slot, index| {
             const column: f32 = @floatFromInt(index % 3);
             const row: f32 = @floatFromInt(index / 3);
             const x = padding + column * (cell + gap);
@@ -268,7 +244,7 @@ pub const Grid = struct {
                 .proximity_y = sample.y,
             });
             const ink = if (!face.enabled) withAlpha(palette.window_fg, 0.35) else if (face.danger) palette.danger else palette.window_fg;
-            const digit = digits[index .. index + 1];
+            const digit = grid_model.digits[index .. index + 1];
             renderer.drawText(x + 5, y + 2, 12, 14, .{ .content = digit, .font_size = palette.font_size * 0.8, .color = withAlpha(palette.window_fg, 0.45) });
             switch (face.glyph) {
                 .swap => drawSwap(&renderer, x + cell / 2, y + cell * 0.42, ink),
@@ -339,26 +315,9 @@ const Face = struct {
     danger: bool = false,
 };
 
-/// The second grid's commands.
-const Action = enum { always_on_top, fullscreen, close, workspace_prev, workspace_next, float_toggle, always_float_app, undo };
-
-fn actionAt(slot: Slot) ?Action {
-    return switch (slot) {
-        .top_left => .always_on_top,
-        .top => .fullscreen,
-        .top_right => .close,
-        .left => .workspace_prev,
-        .right => .workspace_next,
-        .bottom_left => .float_toggle,
-        .bottom => .always_float_app,
-        .bottom_right => .undo,
-        .center => null,
-    };
-}
-
 /// The action at `slot` if it can do something for `target` now.
 fn action(server: *Server, target: *Toplevel, slot: Slot) ?Action {
-    const chosen = actionAt(slot) orelse return null;
+    const chosen = grid_model.actionAt(slot) orelse return null;
     const usable = switch (chosen) {
         .always_on_top, .fullscreen, .close, .undo => true,
         .workspace_prev => neighborWorkspace(server, target, false) != null,
@@ -384,22 +343,13 @@ fn runAction(server: *Server, target: *Toplevel, chosen: Action) void {
     }
 }
 
-/// The nearest workspace that exists before or after the window's own.
 fn neighborWorkspace(server: *Server, target: *Toplevel, forward: bool) ?u8 {
     const spaces = &server.world.workspaces;
-    if (!spaces.active or target.workspace_id == 0) return null;
-    const count = spaces.slots.len;
-    const current: usize = target.workspace_id - 1;
-    for (1..count) |distance| {
-        const index = if (forward) current + distance else current -% distance;
-        if (index >= count) return null;
-        if (spaces.slots[index].exists) return @intCast(index + 1);
-    }
-    return null;
+    return if (spaces.active) model.neighborWorkspace(&spaces.slots, target.workspace_id, forward) else null;
 }
 
 fn actionFace(server: *Server, target: *Toplevel, slot: Slot) Face {
-    const chosen = actionAt(slot).?;
+    const chosen = grid_model.actionAt(slot).?;
     const enabled = action(server, target, slot) != null;
     return switch (chosen) {
         .always_on_top => .{ .label = if (@import("window_stacking.zig").alwaysOnTop(target)) i18n.tr("Not on top") else i18n.tr("On top"), .glyph = .{ .icon = .layers }, .enabled = enabled },
@@ -468,117 +418,6 @@ const btn_right = 0x111;
 fn withAlpha(rgba: [4]f32, alpha: f32) [4]f32 {
     return .{ rgba[0], rgba[1], rgba[2], rgba[3] * alpha };
 }
-
-/// The cell at offset (`dx`, `dy`) from the center cell's middle, with cells
-/// `cell` wide and `spacing` apart; null in the gaps and outside.
-pub fn cellAt(dx: f64, dy: f64, cell: f64, spacing: f64) ?Slot {
-    const pitch = cell + spacing;
-    const half = cell / 2;
-    const column = std.math.round(dx / pitch);
-    const row = std.math.round(dy / pitch);
-    if (@abs(column) > 1 or @abs(row) > 1) return null;
-    if (@abs(dx - column * pitch) > half or @abs(dy - row * pitch) > half) return null;
-    const index: usize = @intFromFloat((row + 1) * 3 + (column + 1));
-    return slots[index];
-}
-
-/// The cell a pointer moving from offset (`from_dx`, `from_dy`) to (`dx`,
-/// `dy`) leaves the grid through: where its path crosses the outer edge of
-/// the cells (`cell` wide, `spacing` apart, offsets from the center cell's
-/// middle). The margin beyond counts as outside, so a grid pushed against a
-/// screen edge can still be left there. Null while the pointer is inside.
-pub fn exitSlot(from_dx: f64, from_dy: f64, dx: f64, dy: f64, cell: f64, spacing: f64) ?Slot {
-    const edge = cell * 1.5 + spacing;
-    if (@max(@abs(dx), @abs(dy)) <= edge) return null;
-    var x = dx;
-    var y = dy;
-    if (@max(@abs(from_dx), @abs(from_dy)) <= edge) {
-        // The first point of the move on the edge.
-        var t: f64 = 1;
-        if (@abs(dx) > edge) t = @min(t, (std.math.copysign(edge, dx) - from_dx) / (dx - from_dx));
-        if (@abs(dy) > edge) t = @min(t, (std.math.copysign(edge, dy) - from_dy) / (dy - from_dy));
-        x = from_dx + (dx - from_dx) * t;
-        y = from_dy + (dy - from_dy) * t;
-    }
-    // Halfway across each gap divides the columns and rows.
-    const split = (cell + spacing) / 2;
-    const column: usize = if (x < -split) 0 else if (x > split) 2 else 1;
-    const row: usize = if (y < -split) 0 else if (y > split) 2 else 1;
-    if (column == 1 and row == 1) return null;
-    return slots[row * 3 + column];
-}
-
-/// Main-row digits and the keypad follow the same labels (7 is top left).
-/// The keypad works with or without Num Lock.
-pub fn slotForKey(sym: u32) ?Slot {
-    if (sym >= '1' and sym <= '9') return slots[std.mem.indexOfScalar(u8, digits, @intCast(sym)).?];
-    const keypad = [_]struct { syms: [2]u32, slot: Slot }{
-        .{ .syms = .{ 0xffb7, 0xff95 }, .slot = .top_left },
-        .{ .syms = .{ 0xffb8, 0xff97 }, .slot = .top },
-        .{ .syms = .{ 0xffb9, 0xff9a }, .slot = .top_right },
-        .{ .syms = .{ 0xffb4, 0xff96 }, .slot = .left },
-        .{ .syms = .{ 0xffb5, 0xff9d }, .slot = .center },
-        .{ .syms = .{ 0xffb6, 0xff98 }, .slot = .right },
-        .{ .syms = .{ 0xffb1, 0xff9c }, .slot = .bottom_left },
-        .{ .syms = .{ 0xffb2, 0xff99 }, .slot = .bottom },
-        .{ .syms = .{ 0xffb3, 0xff9b }, .slot = .bottom_right },
-    };
-    for (keypad) |entry| if (entry.syms[0] == sym or entry.syms[1] == sym) return entry.slot;
-    return null;
-}
-
-/// The cell an arrow key moves the highlight to, stopping at the edges.
-fn step(from: Slot, sym: u32) Slot {
-    const index = std.mem.indexOfScalar(Slot, &slots, from).?;
-    var column = index % 3;
-    var row = index / 3;
-    switch (sym) {
-        0xff51 => column -|= 1,
-        0xff53 => column = @min(2, column + 1),
-        0xff52 => row -|= 1,
-        0xff54 => row = @min(2, row + 1),
-        else => {},
-    }
-    return slots[row * 3 + column];
-}
-
-test "window grid cells, gaps and outside" {
-    try std.testing.expectEqual(@as(?Slot, .center), cellAt(0, 0, 64, 4));
-    try std.testing.expectEqual(@as(?Slot, .right), cellAt(68, 0, 64, 4));
-    try std.testing.expectEqual(@as(?Slot, .top_left), cellAt(-68, -68, 64, 4));
-    try std.testing.expectEqual(@as(?Slot, .bottom), cellAt(10, 90, 64, 4));
-    try std.testing.expectEqual(@as(?Slot, null), cellAt(34, 0, 64, 4)); // the gap
-    try std.testing.expectEqual(@as(?Slot, null), cellAt(200, 0, 64, 4));
-}
-
-test "window grid flicks run the cell they leave through" {
-    // Cells 64 wide, 4 apart: the outer edge is 100 from the middle.
-    try std.testing.expectEqual(@as(?Slot, null), exitSlot(0, 0, 90, -90, 64, 4));
-    try std.testing.expectEqual(@as(?Slot, .right), exitSlot(0, 0, 120, 10, 64, 4));
-    // A diagonal stroke that grazed the top cell leaves through the corner.
-    try std.testing.expectEqual(@as(?Slot, .top_right), exitSlot(30, -90, 70, -110, 64, 4));
-    // A fast flick straight from the center: where its path crosses the edge.
-    try std.testing.expectEqual(@as(?Slot, .right), exitSlot(0, 0, 300, -90, 64, 4));
-    try std.testing.expectEqual(@as(?Slot, .top_right), exitSlot(0, 0, 300, -200, 64, 4));
-    try std.testing.expectEqual(@as(?Slot, .bottom_left), exitSlot(-20, 20, -400, 380, 64, 4));
-    // Back over the top cell's own stretch of edge.
-    try std.testing.expectEqual(@as(?Slot, .top), exitSlot(10, -80, 12, -104, 64, 4));
-}
-
-test "window grid keys: digits by label, keypad by position" {
-    for (digits, slots) |digit, slot| {
-        try std.testing.expectEqual(@as(?Slot, slot), slotForKey(digit));
-        try std.testing.expectEqual(@as(?Slot, slot), slotForKey(@as(u32, 0xffb0) + (digit - '0')));
-    }
-    try std.testing.expectEqual(@as(?Slot, .bottom_left), slotForKey('1'));
-    try std.testing.expectEqual(@as(?Slot, .top_right), slotForKey('9'));
-    try std.testing.expectEqual(@as(?Slot, .top_left), slotForKey(0xffb7)); // KP_7
-    try std.testing.expectEqual(@as(?Slot, .bottom_left), slotForKey(0xff9c)); // KP_End
-    try std.testing.expectEqual(@as(?Slot, null), slotForKey('0'));
-    try std.testing.expectEqual(Slot.top, step(.center, 0xff52));
-    try std.testing.expectEqual(Slot.top_left, step(.top_left, 0xff51));
-}
-
 
 test "right-click dismisses either grid without choosing the cell" {
     for ([_]Level{ .layout, .actions }) |level| {

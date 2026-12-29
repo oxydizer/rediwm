@@ -30,9 +30,9 @@ pub const shortcut_count = std.enums.values(Shortcut).len;
 /// the pointer must stay (so a pass over the edge shows nothing) or stay away
 /// (so a slip off the dock hides nothing), and how far the dock travels while
 /// it fades.
-pub const edge_band = 2;
-pub const reveal_delay_ms = 120;
-pub const hide_delay_ms = 400;
+pub const edge_band = @import("panel_auto_hide.zig").edge_band;
+pub const reveal_delay_ms = @import("panel_auto_hide.zig").reveal_delay_ms;
+pub const hide_delay_ms = @import("panel_auto_hide.zig").hide_delay_ms;
 pub const slide_distance = 20;
 /// How long the pointer rests on an icon before its tooltip (the window title)
 /// shows.

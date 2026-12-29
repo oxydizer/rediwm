@@ -1,5 +1,6 @@
 //! Toplevel layout: maximize, fullscreen, tiling and snapping.
 
+const placement = @import("desktop_model").frame_placement;
 const std = @import("std");
 const Toplevel = @import("../Toplevel.zig");
 const wlr = @import("wlroots");
@@ -78,14 +79,7 @@ pub fn maximizeGeometry(toplevel: *Toplevel, output: *Output) ?RestoreGeometry {
     const rail_width = if (decorated) toplevel.railWidth() else 0;
     const titlebar = if (decorated) toplevel.windowedTitleHeight() else 0;
     const scale = toplevel.zoom();
-    const width = @as(i32, @intFromFloat(@floor(@as(f64, @floatFromInt(usable.width)) / scale))) - 2 * border - rail_width;
-    const height = @as(i32, @intFromFloat(@floor(@as(f64, @floatFromInt(usable.height)) / scale))) - titlebar - border;
-    if (width <= 0 or height <= 0) return null;
-
-    const point = toplevel.server.world.toWorld(@floatFromInt(usable.x), @floatFromInt(usable.y));
-    const wx: i32 = @intFromFloat(@round(point.x));
-    const wy: i32 = @intFromFloat(@round(point.y));
-    return .{ .x = wx, .y = wy, .width = width, .height = height };
+    return placement.projected(RestoreGeometry, usable, scale, .{ .horizontal = 2 * border + rail_width, .title = titlebar, .footer = border }, &toplevel.server.world);
 }
 
 pub fn setFullscreenOn(toplevel: *Toplevel, output: *Output) void {
@@ -113,12 +107,7 @@ pub fn setFullscreenOn(toplevel: *Toplevel, output: *Output) void {
     if (box.width <= 0 or box.height <= 0) return;
 
     const scale = toplevel.zoom();
-    const width = @as(i32, @intFromFloat(@floor(@as(f64, @floatFromInt(box.width)) / scale)));
-    const height = @as(i32, @intFromFloat(@floor(@as(f64, @floatFromInt(box.height)) / scale)));
-    if (width <= 0 or height <= 0) return;
-    const point = toplevel.server.world.toWorld(@floatFromInt(box.x), @floatFromInt(box.y));
-    const wx: i32 = @intFromFloat(@round(point.x));
-    const wy: i32 = @intFromFloat(@round(point.y));
+    const target = placement.projected(RestoreGeometry, box, scale, .{ .horizontal = 0, .title = 0, .footer = 0 }, &toplevel.server.world) orelse return;
     if (toplevel.fullscreen_restore == null) {
         if (!toplevel.placed and !toplevel.in_world) {
             toplevel.setupInitialRestoreGeometry(output);
@@ -126,9 +115,9 @@ pub fn setFullscreenOn(toplevel: *Toplevel, output: *Output) void {
             toplevel.fullscreen_restore = toplevel.rememberGeometry();
         }
     }
-    toplevel.fullscreen_target = .{ .x = wx, .y = wy, .width = width, .height = height };
-    _ = toplevel.requestSizeAnimated(width, height);
-    toplevel.setPositionAnimated(wx, wy);
+    toplevel.fullscreen_target = target;
+    _ = toplevel.requestSizeAnimated(target.width, target.height);
+    toplevel.setPositionAnimated(target.x, target.y);
     toplevel.scheduleForcedGeometry();
 
     toplevel.syncForeign();
@@ -206,12 +195,7 @@ pub fn setScrollingCover(toplevel: *Toplevel, rect: wlr.Box, animate: bool) void
     defer if (was_previewing) toplevel.syncChrome(true, Toplevel.nowMs()) catch {};
     const horizontal = if (toplevel.fullscreen) 0 else toplevel.horizontalFrame();
     const vertical = if (toplevel.fullscreen) 0 else toplevel.titlebarHeight() + toplevel.footerHeight();
-    const target: RestoreGeometry = .{
-        .x = rect.x,
-        .y = rect.y,
-        .width = @max(1, rect.width - horizontal),
-        .height = @max(1, rect.height - vertical),
-    };
+    const target = placement.automatic(RestoreGeometry, rect, .{ .horizontal = horizontal, .title = vertical, .footer = 0 });
     const geometry = if (toplevel.fullscreen) &toplevel.fullscreen_target else &toplevel.maximize_target;
     const previous = geometry.*;
     geometry.* = target;
@@ -262,13 +246,9 @@ pub fn setTiledOn(toplevel: *Toplevel, output: *Output, tile: tiling.Tile) void 
     // cornerRadius() still reads maximized until an xdg client acks leaving it.
     const footer = if (toplevel.hasServerDecorations()) chrome.frameBorder() else 0;
     const scale = toplevel.zoom();
-    const width = @as(i32, @intFromFloat(@floor(@as(f64, @floatFromInt(rect.width)) / scale))) - toplevel.horizontalFrame();
-    const height = @as(i32, @intFromFloat(@floor(@as(f64, @floatFromInt(rect.height)) / scale))) - toplevel.titlebarHeight() - footer;
-    if (width <= 0 or height <= 0) return;
-
-    const point = toplevel.server.world.toWorld(@floatFromInt(rect.x), @floatFromInt(rect.y));
-    const wx: i32 = @intFromFloat(@round(point.x));
-    const wy: i32 = @intFromFloat(@round(point.y));
+    const horizontal = toplevel.horizontalFrame();
+    const title = toplevel.titlebarHeight();
+    const target = placement.projected(RestoreGeometry, rect, scale, .{ .horizontal = horizontal, .title = title, .footer = footer }, &toplevel.server.world) orelse return;
     if (toplevel.maximized or toplevel.isMaximized()) {
         toplevel.tile_restore = toplevel.maximize_restore orelse toplevel.tile_restore;
         toplevel.clearMaximized();
@@ -277,10 +257,10 @@ pub fn setTiledOn(toplevel: *Toplevel, output: *Output, tile: tiling.Tile) void 
     }
     @import("../auto_tiling.zig").setFloating(toplevel, true);
     toplevel.tile = tile;
-    toplevel.tile_target = .{ .x = wx, .y = wy, .width = width, .height = height };
+    toplevel.tile_target = target;
     toplevel.syncXdgEdges();
-    _ = toplevel.requestSizeAnimated(width, height);
-    toplevel.setPositionAnimated(wx, wy);
+    _ = toplevel.requestSizeAnimated(target.width, target.height);
+    toplevel.setPositionAnimated(target.x, target.y);
     toplevel.scheduleForcedGeometry();
     toplevel.notifyLayoutChanged();
 }
@@ -293,20 +273,14 @@ pub fn setAutoTile(toplevel: *Toplevel, rect: wlr.Box, animate: bool, preview: ?
     if (!toplevel.in_world or toplevel.fullscreen or toplevel.maximized) return;
     defer toplevel.syncXdgEdges();
     const footer = if (toplevel.hasServerDecorations()) chrome.frameBorder() else 0;
-    const target: RestoreGeometry = .{
-        .x = rect.x,
-        .y = rect.y,
-        .width = @max(1, rect.width - toplevel.horizontalFrame()),
-        .height = @max(1, rect.height - toplevel.titlebarHeight() - footer),
-    };
+    const horizontal = toplevel.horizontalFrame();
+    const title = toplevel.titlebarHeight();
+    const target = placement.automatic(RestoreGeometry, rect, .{ .horizontal = horizontal, .title = title, .footer = footer });
     if (toplevel.auto_target) |previous| {
-        // The logical position already reflects any glide in flight. A tab
-        // handoff can move it independently of the cached tile, so compare both.
-        const in_place = toplevel.x == target.x and toplevel.y == target.y;
-        if (in_place and std.meta.eql(previous, target)) return;
-        // Only moved, as when a strip scrolls: the client hears nothing (X11
-        // gets its new position through commitPosition, as on a canvas pan).
-        if (previous.width == target.width and previous.height == target.height) {
+        const decision = placement.change(previous, target, toplevel.x, toplevel.y);
+        if (decision == .unchanged) return;
+        // Position-only strip moves do not request a client resize.
+        if (decision == .move) {
             toplevel.auto_target = target;
             toplevel.pending_restore = null;
             // Already a tile, so it glides even while its open animation's

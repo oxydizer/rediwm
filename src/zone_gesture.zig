@@ -1,7 +1,7 @@
 //! Pin a touchpad gesture to the Canvas zone it started in.
-const std = @import("std");
 const Input = @import("Input.zig");
 const zones = @import("hybrid_zones.zig");
+const model = @import("desktop_model").zones;
 const Zone = @import("config").workspace_layout.Zone;
 const Self = @This();
 pub const Kind = enum { pinch, swipe, three_finger_swipe };
@@ -52,15 +52,14 @@ pub fn fingerAxis(input: *Input, hit: @import("scene_data.zig").Hit, dx: f64, dy
 }
 
 fn limit(value: f64) i32 {
-    return zones.round(std.math.clamp(value, -(1 << 20), 1 << 20));
+    return zones.round(model.clampPan(value));
 }
 
 pub fn pinch(self: *Self, input: *Input, ratio: f64) void {
-    if (!std.math.isFinite(ratio) or ratio <= 0) return;
     const workspaces = &input.server.world.workspaces;
     const zone = zones.edit(workspaces, self.slot) orelse return;
     const out = workspaces.slots[self.slot - 1].output orelse return;
-    const percent: u8 = @intFromFloat(@round(std.math.clamp(zones.f(self.start.zoom) * ratio, 50, 150)));
+    const percent = model.pinchZoom(self.start.zoom, ratio) orelse return;
     if (zone.zoom == percent) return;
     zone.zoom = percent;
     const zone_view = zones.view(out, self.slot) orelse return;

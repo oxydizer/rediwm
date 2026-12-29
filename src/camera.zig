@@ -480,3 +480,91 @@ pub fn reveal(
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
+
+/// Keep a draggable part of a floating frame within a resized canvas.
+pub fn reachablePosition(bounds: Bounds, frame_x: i32, frame_y: i32, chrome_width: i32, chrome_height: i32, zoom_scale: f64) Point {
+    const left = bounds.origin_x - bounds.max_x;
+    const right = bounds.origin_x + bounds.width + bounds.max_x;
+    const upper = bounds.origin_y - bounds.max_y;
+    const bottom = bounds.origin_y + bounds.height + bounds.max_y;
+    const strip: f64 = 96;
+    const width = @max(1, @as(f64, @floatFromInt(chrome_width)) * zoom_scale);
+    const height = @max(1, @as(f64, @floatFromInt(chrome_height)) * zoom_scale);
+    const visible = @min(strip, width, right - left);
+    const x: i32 = @intFromFloat(@round(std.math.clamp(@as(f64, @floatFromInt(frame_x)), left - width + visible, right - visible)));
+    const y: i32 = @intFromFloat(@round(std.math.clamp(@as(f64, @floatFromInt(frame_y)), upper, bottom - @min(strip, height, bottom - upper))));
+    return .{ .x = x, .y = y };
+}
+
+/// Sample the existing camera curves for inspection or presentation. The caller owns the clock.
+pub fn sampledCamera(camera: Camera, bounds: Bounds, gesture_active: bool, zoom_anim: *const anim.Anim, keeps_anchor: bool, zoom_world: Vec, zoom_anchor: Vec, pan_x: *const anim.Anim, pan_y: *const anim.Anim, now_ms: i64) Camera {
+    var cam = camera;
+    if (gesture_active) return cam;
+    if (zoom_anim.active()) {
+        const zoom: f64 = clampZoom(zoom_anim.value(now_ms));
+        cam.zoom_value = zoom;
+        if (keeps_anchor) {
+            cam.placeZoom(bounds, zoom, zoom_world, zoom_anchor);
+        }
+    }
+    if (!keeps_anchor) {
+        if (pan_x.active()) cam.offset_x = pan_x.value(now_ms);
+        if (pan_y.active()) cam.offset_y = pan_y.value(now_ms);
+    }
+    return cam;
+}
+
+/// Step the existing pan curve against the camera bounds; no frame request is made here.
+pub fn tickPanAxis(
+    animation: *anim.Anim,
+    dest: *f64,
+    now_ms: i64,
+    is_x: bool,
+    bounds: Bounds,
+    zoom: f64,
+    constrain: bool,
+) bool {
+    if (!animation.active()) return false;
+    _ = animation.sampleChanged(now_ms, anim.quantum_px);
+    const limits = offsetLimits(bounds, zoom);
+    const low = if (is_x) limits.lo_x else limits.lo_y;
+    const high = if (is_x) limits.hi_x else limits.hi_y;
+    var value: f64 = animation.value(now_ms);
+    if (animation.curve == .decay) {
+        if (value < low) {
+            animation.retargetWith(now_ms, @floatCast(low), anim.curveFor(.camera_pan), animation.velocity(now_ms));
+            value = animation.value(now_ms);
+        } else if (value > high) {
+            animation.retargetWith(now_ms, @floatCast(high), anim.curveFor(.camera_pan), animation.velocity(now_ms));
+            value = animation.value(now_ms);
+        }
+    }
+    dest.* = value;
+    if (animation.settled(now_ms)) {
+        const rest: f64 = animation.to;
+        dest.* = if (!constrain) rest else if (rest < low) low else if (rest > high) high else rest;
+        animation.cancel(@floatCast(dest.*));
+        return false;
+    }
+    return true;
+}
+
+pub fn considerZoomStep(current: f64, candidate: f64, inward: bool, next: *?f64) void {
+    if (if (inward) candidate <= current + 1e-6 else candidate >= current - 1e-6) return;
+    if (next.*) |previous| {
+        if (if (inward) candidate >= previous else candidate <= previous) return;
+    }
+    next.* = candidate;
+}
+
+pub fn stepTarget(start: f64, steps: i32) f64 {
+    var target = start;
+    for (0..@abs(steps)) |_| {
+        var next: ?f64 = null;
+        for (0..desktop_steps.len) |index| {
+            considerZoomStep(target, zoomAtIndex(index), steps < 0, &next);
+        }
+        target = next orelse break;
+    }
+    return target;
+}

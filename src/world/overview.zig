@@ -11,6 +11,7 @@ const sn = @import("../node.zig");
 const Self = @This();
 const cards_mod = @import("overview_cards.zig");
 const hover_mod = @import("overview_hover.zig");
+const model = @import("desktop_model").overview;
 const gpa = @import("../main.zig").gpa;
 
 saved: ?camera.Camera = null,
@@ -290,22 +291,9 @@ pub fn press(self: *Self, world: *World, button: u32) void {
 
 pub fn navigate(self: *Self, world: *World, dx: f64, dy: f64) void {
     if (self.returning) return;
-    const current = cards_mod.find(self, self.selected orelse return) orelse return;
-    const from = current.target;
-    var score: f64 = std.math.inf(f64);
-    for (self.cards.items) |card| {
-        if (card.id == current.id) continue;
-        const x = card.target.x + card.target.width / 2 - from.x - from.width / 2;
-        const y = card.target.y + card.target.height / 2 - from.y - from.height / 2;
-        const along = x * dx + y * dy;
-        if (along <= 1) continue;
-        const across = @abs(x * dy - y * dx);
-        const distance = along + across * 2;
-        if (distance < score) {
-            score = distance;
-            self.selected = card.id;
-        }
-    }
+    const current = self.selected orelse return;
+    if (cards_mod.find(self, current) == null) return;
+    if (model.neighbor(self.cards.items, current, dx, dy)) |id| self.selected = id;
     world.server.scheduleFrames();
 }
 

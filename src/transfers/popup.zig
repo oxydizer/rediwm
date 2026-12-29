@@ -466,7 +466,7 @@ pub const Popup = struct {
         self.scroll = std.math.clamp(self.scroll, 0, self.maxScroll());
         const w: i32 = @intFromFloat(@round(width * self.factor));
         const h: i32 = @intFromFloat(@round(self.height * self.factor));
-        const left = std.math.clamp(anchor.x + @divTrunc(anchor.width - w, 2), output_box.x + 12, @max(output_box.x + 12, output_box.x + output_box.width - w - 12));
+        const left = @import("../popup_geometry.zig").centeredLeft(anchor.x, anchor.width, w, output_box.x, output_box.width, 12);
         self.panel_box = self.output.sideTaskbarPopup(anchor.y + @divTrunc(anchor.height, 2), w, h, 12) orelse
             .{ .x = left, .y = self.output.taskbarPopupY(h, 12), .width = w, .height = h };
         const scale = self.output.wlr_output.scale;
@@ -479,7 +479,7 @@ pub const Popup = struct {
         var cutouts: @import("ui").paint.ProjectionCutouts = .{};
         if (self.projector.on()) renderer.projection_cutouts = &cutouts;
         renderer.palette = tokens;
-        const tip = std.math.clamp(@as(f32, @floatFromInt(anchor.x + @divTrunc(anchor.width, 2) - left)) / self.factor, 24, width - 24);
+        const tip = @import("../popup_geometry.zig").panelTip(anchor.x, anchor.width, left, self.factor, width);
         const surface = popup_style.surfaceFor(self.output.server, self.projector.on());
         popup_style.background(&renderer, buf, width, self.height, if (side) 0 else popup_tail, tip, top, surface);
         const adaptive = popup_foreground.Surface.wanted(self.output.server);

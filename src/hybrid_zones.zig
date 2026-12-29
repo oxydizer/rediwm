@@ -1,7 +1,7 @@
 //! A numbered workspace owns two independently arranged and projected views.
 //! Its normal slot holds zone B and its companion (id + count) holds zone A.
-const std = @import("std");
 const format = @import("config").workspace_layout;
+const model = @import("desktop_model").zones;
 const WS = @import("workspaces.zig");
 const Server = @import("Server.zig");
 const Top = @import("Toplevel.zig");
@@ -44,49 +44,36 @@ pub const View = struct {
     scale: f64,
 
     pub fn source(self: View, x: f64, y: f64) Vec {
-        return .{ .x = f(self.logical.x) + (x - f(self.content.x)) / self.scale, .y = f(self.logical.y) + (y - f(self.content.y)) / self.scale };
+        const point = self.toModel().source(x, y);
+        return .{ .x = point.x, .y = point.y };
     }
     pub fn display(self: View, x: f64, y: f64) Vec {
-        return .{ .x = f(self.content.x) + (x - f(self.logical.x)) * self.scale, .y = f(self.content.y) + (y - f(self.logical.y)) * self.scale };
+        const point = self.toModel().display(x, y);
+        return .{ .x = point.x, .y = point.y };
     }
 
     pub fn geometry(area: Box, pair: format.Zones, first: bool) View {
-        var region = area;
-        const rows = pair.orientation == .rows;
-        const extent = if (rows) area.height else area.width;
-        const cut = @divTrunc(extent * @as(i32, pair.first_percent), 100);
-        const len = if (first) cut else extent - cut;
-        if (rows) {
-            region.height = len;
-            if (!first) region.y += cut;
-        } else {
-            region.width = len;
-            if (!first) region.x += cut;
-        }
-        // Leave the splitter's full pointer target between the two views.
-        const gutter = @min(4, @max(0, len - 1));
-        if (rows) {
-            region.height -= gutter;
-            if (!first) region.y += gutter;
-        } else {
-            region.width -= gutter;
-            if (!first) region.x += gutter;
-        }
-        var header = region;
-        header.height = @min(32, @max(0, region.height - 1));
-        var content = region;
-        content.y += header.height;
-        content.height = @max(1, region.height - header.height);
         const zone = if (first) pair.first else pair.second;
-        const scale = f(zone.zoom) / 100;
-        return .{ .header = header, .content = content, .scale = scale, .logical = .{
-            .x = area.x + if (zone.mode == .canvas) zone.pan_x else 0,
-            .y = area.y + if (zone.mode == .canvas) zone.pan_y else 0,
-            .width = @max(1, round(f(content.width) / scale)),
-            .height = @max(1, round(f(content.height) / scale)),
-        } };
+        const shared: model.View = .of(area.toModel(), .{ .rows = pair.orientation == .rows, .first_percent = pair.first_percent }, first, .{
+            .zoom = zone.zoom,
+            .pan = if (zone.mode == .canvas) panOf(zone) else .{},
+        });
+        return .{ .header = .fromModel(shared.header), .content = .fromModel(shared.content), .logical = .fromModel(shared.logical), .scale = shared.scale };
+    }
+
+    fn toModel(self: View) model.View {
+        return .{ .header = self.header.toModel(), .content = self.content.toModel(), .logical = self.logical.toModel(), .scale = self.scale };
     }
 };
+
+fn panOf(zone: format.Zone) model.Pan {
+    return .{ .x = zone.pan_x, .y = zone.pan_y };
+}
+
+fn setPan(zone: *format.Zone, pan: model.Pan) void {
+    zone.pan_x = pan.x;
+    zone.pan_y = pan.y;
+}
 
 pub fn view(out: *Output, id: u8) ?View {
     if (id == 0 or !out.server.world.workspaces.active or out.server.world.panorama.output == out) return null;
@@ -110,17 +97,13 @@ pub fn scaleFor(top: *const Top) f64 {
     return if (forWindow(top)) |zone_view| zone_view.scale else 1;
 }
 
-pub fn contains(box: Box, x: f64, y: f64) bool {
-    return x >= f(box.x) and y >= f(box.y) and x < f(box.x + box.width) and y < f(box.y + box.height);
-}
-
 pub fn at(out: *Output, x: f64, y: f64) ?u8 {
     const id = out.workspace_id;
     if (id == 0) return null;
     const first = view(out, id + WS.count) orelse return null;
-    if (contains(first.content, x, y) or contains(first.header, x, y)) return id + WS.count;
+    if (first.toModel().contains(x, y)) return id + WS.count;
     const second = view(out, id) orelse return null;
-    return if (contains(second.content, x, y) or contains(second.header, x, y)) id else null;
+    return if (second.toModel().contains(x, y)) id else null;
 }
 
 pub fn setArrangement(server: *Server, selected: u8, choice: usize) void {
@@ -185,11 +168,8 @@ pub fn fitWindow(top: *Top, initial: bool) void {
     const zone_view = forWindow(top) orelse return;
     const zone = settings(&top.server.world.workspaces, top.workspace_id).?;
     if (zone.mode != .classic and !initial) return;
-    const box = zone_view.logical;
-    const grip = @min(32, @max(1, top.chrome_width));
-    const x = std.math.clamp(top.x, box.x - @max(0, top.chrome_width - grip), box.x + @max(0, box.width - grip));
-    const y = std.math.clamp(top.y, box.y, box.y + @max(0, box.height - @max(24, top.titlebarHeight())));
-    if (top.x != x or top.y != y) top.setPosition(x, y);
+    const fitted = model.fit(frameOf(top), top.titlebarHeight(), zone_view.logical.toModel());
+    if (top.x != fitted.x or top.y != fitted.y) top.setPosition(fitted.x, fitted.y);
 }
 
 pub fn cameraAction(server: *Server, action: @import("config").keybinds.Action) bool {
@@ -202,8 +182,8 @@ pub fn cameraAction(server: *Server, action: @import("config").keybinds.Action) 
     switch (action) {
         .camera_zoom_in, .camera_zoom_out, .camera_zoom_reset => {
             zone.zoom = switch (action) {
-                .camera_zoom_in => @min(150, zone.zoom + 5),
-                .camera_zoom_out => @max(50, zone.zoom - 5),
+                .camera_zoom_in => model.stepZoom(zone.zoom, 1),
+                .camera_zoom_out => model.stepZoom(zone.zoom, -1),
                 else => 100,
             };
             changed(server, id);
@@ -211,15 +191,14 @@ pub fn cameraAction(server: *Server, action: @import("config").keybinds.Action) 
         .pan_left, .pan_right, .pan_up, .pan_down => {
             if (zone.mode != .canvas) return false;
             const zone_view = view(out, id) orelse return false;
-            switch (action) {
-                .pan_left => zone.pan_x -= zone_view.logical.width,
-                .pan_right => zone.pan_x += zone_view.logical.width,
-                .pan_up => zone.pan_y -= zone_view.logical.height,
-                .pan_down => zone.pan_y += zone_view.logical.height,
+            const pan = panOf(zone.*);
+            setPan(zone, switch (action) {
+                .pan_left => pan.by(-zone_view.logical.width, 0),
+                .pan_right => pan.by(zone_view.logical.width, 0),
+                .pan_up => pan.by(0, -zone_view.logical.height),
+                .pan_down => pan.by(0, zone_view.logical.height),
                 else => unreachable,
-            }
-            zone.pan_x = std.math.clamp(zone.pan_x, -(1 << 20), 1 << 20);
-            zone.pan_y = std.math.clamp(zone.pan_y, -(1 << 20), 1 << 20);
+            });
             panChanged(server, id);
         },
         else => return false,
@@ -227,18 +206,15 @@ pub fn cameraAction(server: *Server, action: @import("config").keybinds.Action) 
     return true;
 }
 
+fn frameOf(top: *const Top) @import("desktop_model").geometry.Rect {
+    return .{ .x = top.x, .y = top.y, .width = top.chrome_width, .height = top.chrome_height };
+}
+
 pub fn reveal(top: *Top) void {
     const zone = edit(&top.server.world.workspaces, top.workspace_id) orelse return;
     if (zone.mode != .canvas or !top.in_world or top.minimized) return;
     const zone_view = forWindow(top) orelse return;
-    // Keep the titlebar accessible, even for a window larger than the zone.
-    const width = @min(top.chrome_width, zone_view.logical.width);
-    const height = @min(top.chrome_height, zone_view.logical.height);
-    const x = std.math.clamp(zone_view.logical.x, top.x + width - zone_view.logical.width, top.x);
-    const y = std.math.clamp(zone_view.logical.y, top.y + height - zone_view.logical.height, top.y);
-    if (x == zone_view.logical.x and y == zone_view.logical.y) return;
-    zone.pan_x = std.math.clamp(zone.pan_x + (x - zone_view.logical.x), -(1 << 20), 1 << 20);
-    zone.pan_y = std.math.clamp(zone.pan_y + (y - zone_view.logical.y), -(1 << 20), 1 << 20);
+    setPan(zone, model.reveal(frameOf(top), zone_view.logical.toModel(), panOf(zone.*)) orelse return);
     panChanged(top.server, top.workspace_id);
 }
 

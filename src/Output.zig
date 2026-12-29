@@ -17,6 +17,7 @@ const gpa = @import("main.zig").gpa;
 const output_modes = @import("output/modes.zig");
 const output_layout = @import("output/layout.zig");
 const output_panels = @import("output/panels.zig");
+const popup_geometry = @import("popup_geometry.zig");
 const output_wallpaper = @import("output/wallpaper.zig");
 const output_frame = @import("output/frame.zig");
 const output_late = @import("output/late.zig");
@@ -447,16 +448,7 @@ pub fn dockAreaBox(output: *Output) wlr.Box {
 }
 
 fn excludeTaskbarStrip(box: *wlr.Box, bar: *const Taskbar) void {
-    switch (bar.position) {
-        .left => box.x += bar.reserved,
-        .top => box.y += bar.reserved,
-        .right, .bottom => {},
-    }
-    if (bar.position.vertical()) {
-        box.width = @max(1, box.width - bar.reserved);
-    } else {
-        box.height = @max(1, box.height - bar.reserved);
-    }
+    box.* = popup_geometry.excludeTaskbarStrip(box.*, bar.position, bar.reserved);
 }
 
 /// Popups use the fully revealed taskbar strip even when the bar overlays
@@ -475,12 +467,7 @@ pub fn sideTaskbarPopup(output: *Output, trigger_y: i32, width: i32, height: i32
     const position = output.server.config.compositor.taskbar_position;
     if (!position.vertical()) return null;
     const bounds = output.taskbarPopupBounds();
-    return .{
-        .x = if (position == .left) bounds.x + @min(gap, @max(0, bounds.width - width)) else @max(bounds.x, bounds.x + bounds.width - width - gap),
-        .y = std.math.clamp(trigger_y - @divTrunc(height, 2), bounds.y, @max(bounds.y, bounds.y + bounds.height - height)),
-        .width = width,
-        .height = height,
-    };
+    return popup_geometry.sideTaskbarPopup(bounds, position, trigger_y, width, height, gap);
 }
 
 pub const shellUsableBox = output_layout.shellUsableBox;
@@ -490,10 +477,7 @@ pub const hasFullscreenWindow = output_layout.hasFullscreenWindow;
 /// Place a taskbar popup on the inward side of the selected edge.
 pub fn taskbarPopupY(output: *Output, height: i32, gap: i32) i32 {
     const box = output.taskbarPopupBounds();
-    return if (output.server.config.compositor.taskbar_position == .top)
-        box.y + gap
-    else
-        @max(box.y, box.y + box.height - height - gap);
+    return popup_geometry.taskbarPopupY(box, output.server.config.compositor.taskbar_position, height, gap);
 }
 
 pub fn setIdleBlanked(output: *Output, requested: bool) bool {

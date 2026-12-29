@@ -1,5 +1,5 @@
 const std = @import("std");
-const wlr = @import("wlroots");
+const Box = struct { x: i32, y: i32, width: i32, height: i32 };
 const shape = @import("shape.zig");
 const place = shape.place;
 const flush = shape.flush;
@@ -31,13 +31,13 @@ const TestColor = struct {
 };
 
 test "the bar is centered, keeps its gap on the edge it sits on and never gets too short" {
-    const output: wlr.Box = .{ .x = 100, .y = 50, .width = 1920, .height = 1080 };
+    const output: Box = .{ .x = 100, .y = 50, .width = 1920, .height = 1080 };
     const flat = place(output, .{ .height = 44 });
-    try std.testing.expectEqual(wlr.Box{ .x = 100, .y = 50 + 1080 - 44, .width = 1920, .height = 44 }, flat.box);
+    try std.testing.expectEqual(Box{ .x = 100, .y = 50 + 1080 - 44, .width = 1920, .height = 44 }, flat.box);
     try std.testing.expectEqual(@as(i32, 44), flat.reserved);
 
     const floating = place(output, .{ .height = 44, .edge_gap = 12, .length = 60 });
-    try std.testing.expectEqual(wlr.Box{ .x = 100 + 384, .y = 50 + 1080 - 44 - 12, .width = 1152, .height = 44 }, floating.box);
+    try std.testing.expectEqual(Box{ .x = 100 + 384, .y = 50 + 1080 - 44 - 12, .width = 1152, .height = 44 }, floating.box);
     try std.testing.expectEqual(@as(i32, 56), floating.reserved);
 
     const top = place(output, .{ .height = 44, .edge_gap = 12, .length = 60, .top = true });
@@ -57,7 +57,7 @@ test "the bar is centered, keeps its gap on the edge it sits on and never gets t
 
     // Shorter than the items need, or than the output is wide.
     try std.testing.expectEqual(min_width, place(output, .{ .height = 44, .length = 20 }).box.width);
-    const narrow: wlr.Box = .{ .x = 0, .y = 0, .width = 300, .height = 600 };
+    const narrow: Box = .{ .x = 0, .y = 0, .width = 300, .height = 600 };
     try std.testing.expectEqual(@as(i32, 300), place(narrow, .{ .height = 44, .length = 50 }).box.width);
     // Out-of-range asks fall back into range instead of leaving the output.
     try std.testing.expectEqual(@as(i32, 1920), place(output, .{ .height = 44, .length = 400 }).box.width);
@@ -65,7 +65,7 @@ test "the bar is centered, keeps its gap on the edge it sits on and never gets t
 }
 
 test "only the original bar is flush" {
-    const output: wlr.Box = .{ .x = 0, .y = 0, .width = 1920, .height = 1080 };
+    const output: Box = .{ .x = 0, .y = 0, .width = 1920, .height = 1080 };
     const bottom = place(output, .{ .height = 44 }).box;
     try std.testing.expect(flush(output, bottom, 0, false));
     try std.testing.expect(flush(output, place(output, .{ .height = 44, .top = true }).box, 0, false));
@@ -139,7 +139,7 @@ test "a polygon outline resolves against the bar and is refused when it does not
     // Edges that cross fold the outline over itself.
     try std.testing.expectEqual(@as(?window_shape.Resolved, null), shape.polygon("0 0, 30 30, 30 0, 0 30", 1000, 44));
     // A polygon bar is never the flush one, whatever its radius.
-    const output: wlr.Box = .{ .x = 0, .y = 0, .width = 1920, .height = 1080 };
+    const output: Box = .{ .x = 0, .y = 0, .width = 1920, .height = 1080 };
     try std.testing.expect(!flush(output, place(output, .{ .height = 44 }).box, 0, true));
 }
 

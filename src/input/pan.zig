@@ -90,10 +90,11 @@ pub fn applyPanCursorDelta(input: *Input, dx: f64, dy: f64) void {
     const pan_speed = input.server.config.input.pan_speed;
     if (input.pan_session) |*session| if (session.zone_id != 0) {
         const zones = @import("../hybrid_zones.zig");
+        const clampPan = @import("desktop_model").zones.clampPan;
         const zone = zones.edit(&input.server.world.workspaces, session.zone_id) orelse return;
         const scale = zones.f(zone.zoom) / 100;
-        session.zone_pan_x = std.math.clamp(session.zone_pan_x - dx * pan_speed / scale, -(1 << 20), 1 << 20);
-        session.zone_pan_y = std.math.clamp(session.zone_pan_y - dy * pan_speed / scale, -(1 << 20), 1 << 20);
+        session.zone_pan_x = clampPan(session.zone_pan_x - dx * pan_speed / scale);
+        session.zone_pan_y = clampPan(session.zone_pan_y - dy * pan_speed / scale);
         zone.pan_x = zones.round(session.zone_pan_x);
         zone.pan_y = zones.round(session.zone_pan_y);
         zones.panChanged(input.server, session.zone_id);

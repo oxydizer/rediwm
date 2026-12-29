@@ -2,7 +2,7 @@
 const std = @import("std");
 const dbus = @import("dbus");
 const wire = dbus.wire;
-const ActionPair = @import("toast.zig").ActionPair;
+const ActionPair = @import("content.zig").ActionPair;
 const image_mod = @import("image.zig");
 
 /// Both hosts check for an existing service before starting a configured daemon.
