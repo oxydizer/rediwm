@@ -18,6 +18,48 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
     options.addOption(bool, "xwayland", xwayland);
     options.addOption(bool, "recorder", recorder);
     module.addOptions("native_options", options);
+    const target = module.resolved_target.?;
+    const native_scene = attach(ctx, module, renderer, kms, xwayland);
+    const geometry_abi = b.createModule(.{ .root_source_file = b.path("src/native_model_geometry.zig"), .target = target, .optimize = module.optimize.? });
+    geometry_abi.addImport("native_scene", native_scene);
+    geometry_abi.addImport("desktop_model", ctx.desktop_model);
+    const geometry_abi_run = b.addRunArtifact(b.addTest(.{ .root_module = geometry_abi }));
+    b.step("test-desktop-model-native", "Test neutral geometry conversions against native C ABI").dependOn(&geometry_abi_run.step);
+    // Linux foreign wallpapers decode in the separately installed sandboxed image worker.
+    // The native screenshot worker still encodes compositor-owned pixels with libpng.
+    if (target.result.os.tag == .linux) {
+        module.linkSystemLibrary("libpng16", .{});
+    } else {
+        support.addWallpaperCodec(b, module);
+    }
+    module.addImport("c_pulse", ctx.c.pulse);
+    module.linkSystemLibrary("libpulse", .{});
+    support.addBass(b, module);
+    support.addBassDsp(b, target);
+    support.addVolumes(b, module, ctx.dbus_mod, ctx.wayland, ctx.platform_mod);
+    inline for (.{ "wayland-server", "wayland-client", "pixman-1", "cairo", "freetype2", "harfbuzz", "fontconfig", "xkbcommon", "m" }) |lib| module.linkSystemLibrary(lib, .{});
+    addDesktopTests(b, module, ctx.desktop_model, &geometry_abi_run.step);
+    const strict_dwt_tests = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("src/input/strict_dwt.zig"), .target = target, .optimize = module.optimize.? }) });
+    b.step("test-native-strict-dwt", "Test strict physical touchpad event filtering and sequence lifetimes").dependOn(&b.addRunArtifact(strict_dwt_tests).step);
+    addSettingsPortalTest(b, module, use_llvm);
+    // Requires a separate installed recorder and private Wayland connection.
+    const real_recording_tests = b.addTest(.{ .root_module = module, .filters = &.{"native recording real private protocol"} });
+    const run_real_recording_tests = b.addRunArtifact(real_recording_tests);
+    b.step("test-native-recording-real", "Exercise the actual installed recorder over a private Wayland connection").dependOn(&run_real_recording_tests.step);
+    if (auth) addLockTest(b, module, use_llvm);
+    const desktop = b.addExecutable(.{
+        .name = "rediwm-native-desktop",
+        .root_module = module,
+        .use_llvm = use_llvm,
+        .use_lld = use_llvm,
+    });
+    b.installArtifact(desktop);
+    return desktop;
+}
+
+/// Clint's display, seat and drawing code, in a program's root module.
+fn attach(ctx: @import("context.zig").Context, module: *std.Build.Module, renderer: Renderer, kms: bool, xwayland: bool) *std.Build.Module {
+    const b = ctx.b;
     const host = b.graph.host.result;
     const target = module.resolved_target.?;
     const make = if (host.os.tag == .freebsd) "gmake" else "make";
@@ -134,42 +176,19 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
     }
     const native_scene = b.createModule(.{ .root_source_file = scene.getOutput() });
     module.addImport("native_scene", native_scene);
-    const geometry_abi = b.createModule(.{ .root_source_file = b.path("src/native_model_geometry.zig"), .target = target, .optimize = module.optimize.? });
-    geometry_abi.addImport("native_scene", native_scene);
-    geometry_abi.addImport("desktop_model", ctx.desktop_model);
-    const geometry_abi_run = b.addRunArtifact(b.addTest(.{ .root_module = geometry_abi }));
-    b.step("test-desktop-model-native", "Test neutral geometry conversions against native C ABI").dependOn(&geometry_abi_run.step);
     module.addImport("c_native", support.cHeader(b, module.resolved_target.?, module.optimize.?, b.path("src/native/desktop.h"), &.{}));
-    // Linux foreign wallpapers decode in the separately installed sandboxed image worker.
-    // The native screenshot worker still encodes compositor-owned pixels with libpng.
-    if (target.result.os.tag == .linux) {
-        module.linkSystemLibrary("libpng16", .{});
-    } else {
-        support.addWallpaperCodec(b, module);
-    }
-    module.addImport("c_pulse", ctx.c.pulse);
-    module.linkSystemLibrary("libpulse", .{});
-    support.addBass(b, module);
-    support.addBassDsp(b, target);
-    support.addVolumes(b, module, ctx.dbus_mod, ctx.wayland, ctx.platform_mod);
+    return native_scene;
+}
+
+/// The login screen: none of the desktop's services, no PAM and no X11. Built
+/// only by its own step, and not installed with the desktop.
+pub fn addGreeter(ctx: @import("context.zig").Context, module: *std.Build.Module, renderer: Renderer, use_llvm: bool) void {
+    const b = ctx.b;
+    _ = attach(ctx, module, renderer, true, false);
+    module.linkSystemLibrary("libpng16", .{});
     inline for (.{ "wayland-server", "wayland-client", "pixman-1", "cairo", "freetype2", "harfbuzz", "fontconfig", "xkbcommon", "m" }) |lib| module.linkSystemLibrary(lib, .{});
-    addDesktopTests(b, module, ctx.desktop_model, &geometry_abi_run.step);
-    const strict_dwt_tests = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("src/input/strict_dwt.zig"), .target = target, .optimize = module.optimize.? }) });
-    b.step("test-native-strict-dwt", "Test strict physical touchpad event filtering and sequence lifetimes").dependOn(&b.addRunArtifact(strict_dwt_tests).step);
-    addSettingsPortalTest(b, module, use_llvm);
-    // Requires a separate installed recorder and private Wayland connection.
-    const real_recording_tests = b.addTest(.{ .root_module = module, .filters = &.{"native recording real private protocol"} });
-    const run_real_recording_tests = b.addRunArtifact(real_recording_tests);
-    b.step("test-native-recording-real", "Exercise the actual installed recorder over a private Wayland connection").dependOn(&run_real_recording_tests.step);
-    if (auth) addLockTest(b, module, use_llvm);
-    const desktop = b.addExecutable(.{
-        .name = "rediwm-native-desktop",
-        .root_module = module,
-        .use_llvm = use_llvm,
-        .use_lld = use_llvm,
-    });
-    b.installArtifact(desktop);
-    return desktop;
+    const greeter = b.addExecutable(.{ .name = "rediwm-native-greeter", .root_module = module, .use_llvm = use_llvm, .use_lld = use_llvm });
+    b.step("native-greeter", "Build Clint's login screen for the simulated display test").dependOn(&b.addInstallArtifact(greeter, .{}).step);
 }
 
 /// Focused steps build just their own selection. The CI suite compiles the

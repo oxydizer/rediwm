@@ -1,0 +1,330 @@
+//! Clint's login screen, a program of its own. It draws the screen of the
+//! classic greeter and talks to rediwm-dm, which alone decides who gets in.
+//!
+//! It is not a desktop: no Wayland socket, so no client can ever connect, and
+//! no IPC, X11, tray, notifications, activation or launching. The display and
+//! seat code is Clint's, whose built-in lock covers every display before the
+//! first frame. Nothing here can lift that cover: an accepted login ends the
+//! program.
+//!
+//! Not installed, and rediwm-dm does not start it yet.
+const std = @import("std");
+const c = @import("c");
+const gfx = @import("c_gfx");
+const native = @import("c_native");
+const ui = @import("ui");
+const config = @import("config");
+const i18n = @import("i18n");
+const wl = @import("wayland").server.wl;
+const greeter_mod = @import("session/greeter.zig");
+const Login = @import("session/native_login.zig");
+const native_session = @import("native_session.zig");
+const a = std.heap.c_allocator;
+pub const gpa = @import("memory").gpa;
+
+comptime {
+    _ = @import("native_headless.zig").frame_time_ms;
+    _ = @import("native_nested.zig").native_activation_token;
+    _ = @import("native_direct_input.zig");
+    _ = @import("native_direct_pointer.zig");
+    _ = @import("native_direct_touch.zig");
+    _ = @import("native_kms_modules.zig");
+    _ = @import("native_kms.zig");
+}
+
+/// PAM's own file has this for the lock. The greeter must not link PAM.
+export fn rediwm_secret_clear(bytes: [*]u8, length: usize) void {
+    std.crypto.secureZero(u8, bytes[0..length]);
+}
+
+pub export fn native_hdr_limits(_: [*]const u8, _: usize, _: *native.struct_hdr_limits) bool {
+    return false;
+}
+
+const Screen = struct {
+    io: std.Io,
+    env: std.process.Environ,
+    preferences: ?config.loader.Config = null,
+    server: *anyopaque = undefined,
+    login: ?*Login = null,
+    greeter: ?*greeter_mod.Greeter = null,
+    wake: c_int = -1,
+    xkb_context: ?*gfx.xkb_context = null,
+    xkb_state: ?*gfx.xkb_state = null,
+
+    fn from(context: ?*anyopaque) *Screen {
+        return @ptrCast(@alignCast(context.?));
+    }
+
+    fn start(context: ?*anyopaque, loop: ?*anyopaque, server: ?*anyopaque) callconv(.c) c_int {
+        const self = from(context);
+        self.server = server.?;
+        self.begin(@ptrCast(@alignCast(loop.?))) catch |err| {
+            std.log.err("cannot start the login screen: {t}", .{err});
+            return -1;
+        };
+        return self.wake;
+    }
+
+    fn begin(self: *Screen, loop: *wl.EventLoop) !void {
+        // The server's loop also watches a wake descriptor of its desktop.
+        self.wake = @import("platform").wake.create() orelse return error.NoWake;
+        self.xkb_context = gfx.xkb_context_new(gfx.XKB_CONTEXT_NO_FLAGS) orelse return error.NoKeyboardMap;
+        const greeter = try greeter_mod.Greeter.create(self.io, loop, self.env);
+        self.greeter = greeter;
+        if (greeter.client == null) return error.NoLoginService;
+        self.login = try Login.create(.{
+            .greeter = greeter,
+            .io = self.io,
+            .locale = ui.compose.localeFromEnviron(self.env),
+            .clock_24h = if (self.preferences) |*prefs| prefs.region.clock_24h else (config.loader.RegionConfig{}).clock_24h,
+            .owner = self,
+            .changed = changed,
+            .quiet = quiet,
+            .leave = leave,
+        });
+    }
+
+    fn stop(context: ?*anyopaque) callconv(.c) void {
+        const self = from(context);
+        if (self.login) |login| login.destroy();
+        self.login = null;
+        if (self.greeter) |greeter| greeter.destroy();
+        self.greeter = null;
+        if (self.xkb_state) |state| gfx.xkb_state_unref(state);
+        self.xkb_state = null;
+        if (self.xkb_context) |context_| gfx.xkb_context_unref(context_);
+        self.xkb_context = null;
+        if (self.wake >= 0) _ = c.close(self.wake);
+        self.wake = -1;
+    }
+
+    fn changed(owner: *anyopaque) void {
+        native.desktop_guard_changed(from(owner).server);
+    }
+
+    fn quiet(owner: *anyopaque) void {
+        native.desktop_guard_present(from(owner).server);
+    }
+
+    fn leave(owner: *anyopaque) void {
+        native.desktop_session_quit(from(owner).server);
+    }
+
+    // Every display shows the cover, or its latest picture that matters.
+    fn covered(context: ?*anyopaque) callconv(.c) void {
+        if (from(context).login) |login| login.shown();
+    }
+
+    fn paint(context: ?*anyopaque, pixels: [*c]u32, width: c_int, height: c_int, scale: f32) callconv(.c) bool {
+        const login = from(context).login orelse return false;
+        login.paint(pixels[0..@intCast(width * height)], width, height, scale);
+        return true;
+    }
+
+    fn key(context: ?*anyopaque, code: u32) callconv(.c) void {
+        const self = from(context);
+        if (code > std.math.maxInt(u32) - 8) return;
+        const login = self.login orelse return;
+        login.key(self.xkb_state orelse return, code + 8);
+    }
+
+    // The keyboard is gone: another session is in front, or the device is.
+    fn clear(context: ?*anyopaque) callconv(.c) void {
+        if (from(context).login) |login| login.abandon();
+    }
+
+    fn keymap(context: ?*anyopaque, fd: c_int, size: u32) callconv(.c) void {
+        const self = from(context);
+        if (self.xkb_state) |state| gfx.xkb_state_unref(state);
+        self.xkb_state = null;
+        if (size == 0 or fd < 0) return;
+        const bytes = c.mmap(null, size, c.PROT_READ, c.MAP_PRIVATE, fd, 0);
+        if (bytes == c.MAP_FAILED) return;
+        defer _ = c.munmap(bytes, size);
+        const map = gfx.xkb_keymap_new_from_string(self.xkb_context, @ptrCast(bytes), gfx.XKB_KEYMAP_FORMAT_TEXT_V1, gfx.XKB_KEYMAP_COMPILE_NO_FLAGS) orelse return;
+        defer gfx.xkb_keymap_unref(map);
+        self.xkb_state = gfx.xkb_state_new(map);
+    }
+
+    fn modifiers(context: ?*anyopaque, depressed: u32, latched: u32, locked: u32, group: u32) callconv(.c) void {
+        const self = from(context);
+        const state = self.xkb_state orelse return;
+        _ = gfx.xkb_state_update_mask(state, depressed, latched, locked, 0, 0, group);
+        if (self.login) |login| login.modifiers(state);
+    }
+
+    fn step(context: ?*anyopaque, _: c_int, _: c_int, _: bool, delay: [*c]c_int) callconv(.c) bool {
+        delay.* = if (from(context).login) |login| login.tick() else 0;
+        return false;
+    }
+
+    fn inputSettings(context: ?*anyopaque, result: [*c]native.struct_input_settings) callconv(.c) bool {
+        const self = from(context);
+        const input = if (self.preferences) |*prefs| prefs.input else config.loader.InputConfig{};
+        const map: *gfx.xkb_keymap = if (self.preferences) |*prefs| if (prefs.keyboard_keymap) |loaded|
+            gfx.xkb_keymap_ref(@ptrCast(loaded)) orelse return false
+        else
+            @ptrCast(config.keymap.compile(a, input) catch return false) else @ptrCast(config.keymap.compile(a, input) catch return false);
+        const frame = ui.client_cursor.arrow.frames[0];
+        result.* = .{
+            .keymap = @ptrCast(map),
+            .rate = @intCast(input.key_repeat_rate),
+            .delay = @intCast(input.key_repeat_delay),
+            .arrow = frame.pixels.ptr,
+            .width = @intCast(frame.width),
+            .height = @intCast(frame.height),
+            .hotspot_x = @intCast(frame.hotspot_x),
+            .hotspot_y = @intCast(frame.hotspot_y),
+        };
+        return true;
+    }
+
+    fn output(self: *const Screen, name: [*c]const u8) config.loader.OutputConfig {
+        if (self.preferences) |*prefs| for (prefs.outputs) |entry| {
+            if (std.mem.eql(u8, entry.name, std.mem.span(name))) return entry;
+        };
+        return .{};
+    }
+
+    /// The displays of the greeter's own configuration, at a fixed rate and
+    /// without HDR.
+    fn monitorSettings(context: ?*anyopaque, name: [*c]const u8, result: [*c]native.struct_monitor_settings) callconv(.c) void {
+        const entry = from(context).output(name);
+        result.* = .{
+            .width = entry.width orelse 0,
+            .height = entry.height orelse 0,
+            .refresh_mhz = entry.refresh_mhz orelse 0,
+            .primary = entry.primary,
+            .transform = switch (entry.transform) {
+                inline else => |value| @intCast(@backingInt(@field(wl.Output.Transform, @tagName(value)))),
+            },
+            .positioned = entry.x != null or entry.y != null,
+            .x = entry.x orelse 0,
+            .y = entry.y orelse 0,
+            .enabled = entry.enabled,
+        };
+    }
+
+    fn outputScale(context: ?*anyopaque, name: [*c]const u8, width: c_int, height: c_int, width_mm: c_int, height_mm: c_int) callconv(.c) u32 {
+        const scale = from(context).output(name).scale orelse @import("output_scale.zig").calculate(width, height, width_mm, height_mm);
+        return @intFromFloat(@round(std.math.clamp(scale, 1, 3) * 120));
+    }
+};
+
+/// The rest of what the server asks a desktop. There is none, and the cover
+/// keeps clients and pointer away from it.
+const Nothing = struct {
+    fn announceLock(_: ?*anyopaque, _: bool) callconv(.c) void {}
+    fn sessionReady(_: ?*anyopaque) callconv(.c) bool {
+        return true;
+    }
+    fn allowGlobal(_: ?*anyopaque, _: [*c]const u8, _: [*c]const u8, _: [*c]const u8) callconv(.c) bool {
+        return false;
+    }
+    fn pointerInfo(_: ?*anyopaque, _: ?*anyopaque, result: [*c]native.struct_pointer_info) callconv(.c) void {
+        result.* = std.mem.zeroes(native.struct_pointer_info);
+    }
+    fn pointerSettings(_: ?*anyopaque, _: [*c]const u8, _: bool, result: [*c]native.struct_pointer_settings) callconv(.c) void {
+        result.* = std.mem.zeroes(native.struct_pointer_settings);
+    }
+    fn pointerMultiplier(_: ?*anyopaque, _: f64, _: f64) callconv(.c) f64 {
+        return 1;
+    }
+    fn touchInfo(_: ?*anyopaque, _: ?*anyopaque, result: [*c]native.struct_touch_info) callconv(.c) void {
+        result.* = std.mem.zeroes(native.struct_touch_info);
+    }
+    fn touchOutput(_: ?*anyopaque, _: [*c]const u8, _: [*c]u8, _: usize) callconv(.c) bool {
+        return false;
+    }
+    fn paint(_: ?*anyopaque, _: [*c]u32) callconv(.c) bool {
+        return false;
+    }
+    fn motion(_: ?*anyopaque, _: f64, _: f64, _: bool) callconv(.c) void {}
+    fn button(_: ?*anyopaque, _: u32, _: bool) callconv(.c) void {}
+    fn repeat(_: ?*anyopaque, _: c_int, _: c_int) callconv(.c) void {}
+    fn windowGap(_: ?*anyopaque) callconv(.c) u32 {
+        return 0;
+    }
+    fn shortcut(_: ?*anyopaque, _: u32) callconv(.c) c_int {
+        return native.SHORTCUT_NONE;
+    }
+    fn key(_: ?*anyopaque, _: u32, _: bool) callconv(.c) void {}
+    fn blur(_: ?*anyopaque) callconv(.c) void {}
+    fn panelStep(_: ?*anyopaque, _: c_int, _: c_int, _: u64, _: [*c]native.struct_panel_box, _: [*c]c_int) callconv(.c) bool {
+        return false;
+    }
+    fn panelVisibility(_: ?*anyopaque, _: bool) callconv(.c) void {}
+    fn menuOpen(_: ?*anyopaque) callconv(.c) bool {
+        return false;
+    }
+    fn panelMotion(_: ?*anyopaque, _: f64, _: f64, _: bool, _: [*c]bool) callconv(.c) bool {
+        return false;
+    }
+};
+
+const callbacks: native.struct_desktop_host = .{
+    .xwayland_fd = -1,
+    .wm_fd = -1,
+    .ready_fd = -1,
+    .startup_locked = true,
+    .session_ready = Nothing.sessionReady,
+    .announce_lock = Nothing.announceLock,
+    .guard_key = Screen.key,
+    .guard_paint_physical = Screen.paint,
+    .guard_clear = Screen.clear,
+    .lock_covered = Screen.covered,
+    .start = Screen.start,
+    .stop = Screen.stop,
+    .step = Screen.step,
+    .allow_global = Nothing.allowGlobal,
+    .monitor_settings = Screen.monitorSettings,
+    .output_scale = Screen.outputScale,
+    .input_settings = Screen.inputSettings,
+    .pointer_info = Nothing.pointerInfo,
+    .pointer_settings = Nothing.pointerSettings,
+    .pointer_multiplier = Nothing.pointerMultiplier,
+    .touch_info = Nothing.touchInfo,
+    .touch_output = Nothing.touchOutput,
+    .paint = Nothing.paint,
+    .motion = Nothing.motion,
+    .button = Nothing.button,
+    .keymap = Screen.keymap,
+    .modifiers = Screen.modifiers,
+    .repeat = Nothing.repeat,
+    .window_gap = Nothing.windowGap,
+    .shortcut = Nothing.shortcut,
+    .key = Nothing.key,
+    .blur = Nothing.blur,
+    .panel_step = Nothing.panelStep,
+    .panel_visibility = Nothing.panelVisibility,
+    .menu_open = Nothing.menuOpen,
+    .panel_motion = Nothing.panelMotion,
+};
+
+pub fn main(init: std.process.Init) u8 {
+    const args = init.minimal.args.vector;
+    const env = init.minimal.environ;
+    if (args.len != 3 or !std.mem.eql(u8, std.mem.span(args[1]), "--seat-card")) {
+        std.debug.print("usage: rediwm-native-greeter --seat-card PATH, with rediwm-dm's connection in REDIWM_GREETER_FD\n", .{});
+        return 2;
+    }
+    if (std.c.getuid() == 0 or std.c.geteuid() == 0 or env.getPosix("REDIWM_GREETER_FD") == null) return 1;
+    // Before anything can hold a secret.
+    @import("platform").process.denyDumps() catch return 1;
+    @import("platform").process.ignoreBrokenPipes();
+    var screen: Screen = .{ .io = init.io, .env = env };
+    screen.preferences = native_session.loadPreferences(env, init.io);
+    defer if (screen.preferences) |*prefs| prefs.deinit();
+    native_session.applyRegion(env, if (screen.preferences) |*prefs| prefs else null);
+    if (screen.preferences) |*prefs| ui.theme.global = prefs.theme;
+    ui.text.setFontPreferences(ui.theme.global.font, ui.theme.global.mono_font, ui.theme.global.font_rendering);
+    defer {
+        ui.compose.flushTable();
+        ui.shell_icons.deinit();
+        ui.text.deinit();
+    }
+    var host = callbacks;
+    host.context = &screen;
+    return @intCast(native.run_kms(-1, args[2], null, &host));
+}

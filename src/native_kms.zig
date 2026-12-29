@@ -1103,6 +1103,8 @@ fn finish(server: [*c]Server) callconv(.c) void {
 export fn run_kms(fd: c_int, path: ?[*:0]const u8, socket: [*c]const u8, host: *const c.struct_desktop_host) c_int {
     const valid = if (path) |device| fd == -1 and device[0] != 0 else fd >= 3;
     if (!valid or c.getenv("WAYLAND_SOCKET") != null) return 2;
+    // Only a screen that starts locked can do without clients.
+    if (socket == null and !host.startup_locked) return 2;
     const timing_env = c.getenv("REDIWM_NATIVE_KMS_TIMING");
     const repair_env = c.getenv("REDIWM_NATIVE_KMS_DAMAGE_REPAIR");
     const idle_env = c.getenv("REDIWM_NATIVE_IDLE_PROBE");

@@ -107,7 +107,7 @@ fn initProtocols(server: *Server, headless: bool) bool {
         c.scale_init(server) and c.color_init(server) and c.layer_init(server) and c.init_dialogs(server) and c.init_decorations(server) and c.init_system_bell(server) and initTabs(server) and c.init_xdg_foreign(server) and
         c.init_viewporter(server) and c.init_subcompositor(server) and c.init_pixels(server) and
         c.output_layout(server, &initial, 1) and surfaces.init(server) and
-        c.wl_display_add_socket(server.display, server.socket) == 0;
+        (server.socket == null or c.wl_display_add_socket(server.display, server.socket) == 0);
 }
 
 fn initScene(server: *Server) bool {
@@ -142,18 +142,21 @@ fn serve(server: *Server, backend: ?*const Backend) void {
     renderer.finish(server.graphics);
 }
 
-pub export fn run_server(socket: [*:0]const u8, backend: ?*const Backend) c_int {
-    const runtime = privateRuntime();
-    const name = std.mem.span(socket);
+/// Without a `socket` nobody can ever connect: the login screen, which draws
+/// and listens for itself.
+pub export fn run_server(socket: ?[*:0]const u8, backend: ?*const Backend) c_int {
     const relative_trace = @import("native_relative_trace.zig");
     relative_trace.configure();
     defer relative_trace.report();
+    const runtime = privateRuntime();
+    // The headless backend's file is named after its socket.
+    const name: []const u8 = if (socket) |given| std.mem.span(given) else if (backend != null) "native-private" else "";
     if (runtime == null or !validName(name)) {
         std.debug.print("require a private XDG_RUNTIME_DIR and socket name native-NAME\n", .{});
         return 2;
     }
     _ = c.umask(0o077);
-    if (std.c.chdir(runtime.?) != 0 or exists(socket)) {
+    if (std.c.chdir(runtime.?) != 0 or (socket != null and exists(socket.?))) {
         std.debug.print("runtime unavailable or socket already exists\n", .{});
         return 1;
     }

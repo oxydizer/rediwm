@@ -207,6 +207,8 @@ struct desktop_host {
   bool (*session_ready)(void *context);
   void (*guard_key)(void *context, uint32_t code);
   bool (*guard_paint)(void *context, uint32_t *pixels, int width, int height);
+  /* Instead of guard_paint: in the display's own pixels. */
+  bool (*guard_paint_physical)(void *context, uint32_t *pixels, int width, int height, float scale);
   void (*guard_clear)(void *context);
   void (*lock_covered)(void *context);
   void (*announce_lock)(void *context, bool locked);
@@ -386,6 +388,8 @@ bool desktop_emoji_paste(void *server, const struct emoji_target *target, uint32
 bool desktop_lock_pending(void *server);
 void desktop_request_cover(void *server);
 void desktop_guard_changed(void *server);
+/* As above, and lock_covered comes again once every display shows it. */
+void desktop_guard_present(void *server);
 void desktop_guard_authenticated(void *server);
 bool desktop_clipboard_files(void *server, const uint8_t *uris, size_t length, bool cut);
 // -2: the desktop's own file list (or no source); -1: unavailable;

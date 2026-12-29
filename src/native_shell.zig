@@ -61,6 +61,7 @@ const Shell = struct {
     scrim_color: u32 = 0,
     prompt: View = .{},
     prompt_box: Box = .{},
+    prompt_raster: ?Raster = null,
     prompt_dirty: bool = false,
     foreign_revision: u64 = 0,
     panel_visible: bool = false,
@@ -346,12 +347,23 @@ const Shell = struct {
     // in place. No ordinary desktop buffer is admitted to the locked scene.
     fn orderPrompt(self: *Shell) void {
         const server = self.server;
-        if (!builtinLock(server) or self.host.guard_paint == null or server.head_count == 0) return self.hidePrompt();
+        if (!builtinLock(server) or (self.host.guard_paint == null and self.host.guard_paint_physical == null) or server.head_count == 0) return self.hidePrompt();
         if (self.prompt.buffer == null and !self.addView(&self.prompt)) return;
-        const area = server.heads[0].box;
-        if (server.guard_view != null and !self.prompt_dirty and std.meta.eql(self.prompt_box, area)) return;
+        const head = &server.heads[0];
+        const area = head.box;
+        const raster: ?Raster = if (self.host.guard_paint_physical != null and head.pixels.width > 0 and head.pixels.height > 0)
+            Raster.forMenu(area, c.output_pixels(head, area)) orelse .{ .width = area.width, .height = area.height, .scale = 1 }
+        else
+            null;
+        if (server.guard_view != null and !self.prompt_dirty and std.meta.eql(self.prompt_box, area) and std.meta.eql(self.prompt_raster, raster)) return;
         self.prompt_box = area;
-        paintView(&self.prompt, area, paintPrompt, self) catch return self.hidePrompt();
+        self.prompt_raster = raster;
+        (if (raster) |density|
+            paintPhysical(&self.prompt, area, density, self.host.guard_paint_physical.?, self.host.context)
+        else
+            paintView(&self.prompt, area, paintPrompt, self)) catch return self.hidePrompt();
+        // It can show a password, and the memory goes back to everyone.
+        c.pixman_image_set_destroy_function(self.prompt.buffer.*.image, wipe, null);
         self.prompt_dirty = false;
         server.guard_view = &self.prompt;
         c.rediwm_node_set_enabled(nodeOf(&self.prompt), true);
@@ -751,6 +763,12 @@ export fn desktop_switcher_hide(server: *Server) void {
     shell.preview_count = 0;
     shell.switcher_previews.clear();
     if (shell.switcher.buffer != null) show(nodeOf(&shell.switcher), false);
+}
+
+fn wipe(raw: ?*c.pixman_image_t, _: ?*anyopaque) callconv(.c) void {
+    const image = raw orelse return;
+    const bytes: [*]u8 = @ptrCast(c.pixman_image_get_data(image) orelse return);
+    std.crypto.secureZero(u8, bytes[0..@intCast(c.pixman_image_get_stride(image) * c.pixman_image_get_height(image))]);
 }
 
 fn paintPrompt(data: ?*anyopaque, pixels: [*c]u32) callconv(.c) bool {

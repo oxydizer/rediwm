@@ -168,6 +168,17 @@ export fn desktop_lock_pending(server: *Server) bool {
     if (server.head_count == 0) lock_presented(server, lock_ticket(server));
     return lock_ticket(server) != 0;
 }
+/// The cover has a picture that matters: `lock_covered` comes again once every
+/// display shows it.
+export fn desktop_guard_present(server: *Server) void {
+    const guard = server.locker;
+    if (guard == null or guard.*.origin != c.LOCK_BUILTIN or guard.*.client != null) return;
+    server.lock_epoch +%= 1;
+    guard.*.covered = false;
+    guard.*.epoch = server.lock_epoch;
+    c.desktop_guard_changed(server);
+    if (server.head_count == 0) lock_presented(server, lock_ticket(server));
+}
 export fn desktop_request_cover(server: *Server) void {
     @import("native_repaint_origin.zig").emit(server, .lock_desktop_request_cover);
 }
