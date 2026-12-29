@@ -100,15 +100,25 @@ pub const Manager = struct {
         try @import("../session/file_manager_service.zig").register(conn, self.server);
         try @import("../session/screensaver_service.zig").register(conn, self.server);
         self.file_chooser = try @import("../session/file_chooser.zig").Manager.create(self.server, conn);
-        // IdleManager outlives this connection; no callback may retain it
-        // beyond connection destruction.
-        if (self.server.idle) |idle| conn.on_disconnect = .{ .owner = idle, .callback = @import("../session/screensaver_service.zig").stop };
+        // This connection serves both the chooser and the screen saver. Its
+        // owner must dispatch disconnect to both, before either is destroyed.
+        conn.on_disconnect = .{ .owner = self, .callback = disconnected };
 
         _ = try conn.hello(self, onHello);
     }
 
+    fn disconnected(owner: ?*anyopaque) void {
+        const self: *Manager = @ptrCast(@alignCast(owner.?));
+        if (self.file_chooser) |chooser| chooser.connectionLost();
+        if (self.server.idle) |idle| @import("../session/screensaver_service.zig").stop(idle);
+    }
+
     pub fn deinit(self: *Manager) void {
+        // Server teardown destroys IdleManager separately. Detach the callback
+        // before chooser destruction, and do not rearm idle timers on shutdown.
+        if (self.conn) |conn| conn.on_disconnect = null;
         if (self.file_chooser) |chooser| chooser.destroy();
+        self.file_chooser = null;
         if (self.timer) |timer| timer.remove();
         self.server.input.clearToastHover();
         for (self.toasts.items) |toast| {
@@ -125,9 +135,6 @@ pub const Manager = struct {
         self.history.deinit(self.allocator);
 
         if (self.conn) |conn| {
-            // Server teardown destroys IdleManager next; its own destructor
-            // releases inhibitors without arming another timeout.
-            conn.on_disconnect = null;
             conn.destroy();
             self.conn = null;
         }
