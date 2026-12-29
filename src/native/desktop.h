@@ -279,6 +279,9 @@ bool desktop_open_start_menu(void *server, bool launcher);
 /* This session has the displays, and is not locked. Unlike the one above, it
  * is also true without a keyboard. */
 bool desktop_in_front(void *server);
+void desktop_keep_awake(void *server, bool awake);
+/* As if there had been input. */
+void desktop_note_activity(void *server);
 bool desktop_keyboard_group_available(void *server);
 bool desktop_set_keyboard_group(void *server, uint32_t group);
 bool desktop_pointer_settings_available(void *server);

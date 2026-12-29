@@ -86,7 +86,7 @@ pub fn getIdleState(server: *Server, allocator: std.mem.Allocator) !protocol.Res
             .reason = if (tracked.reason.len > 0) try allocator.dupe(u8, tracked.reason) else null,
         });
     }
-    for (idle.bus_inhibitors.items) |inhibitor| {
+    for (idle.bus_inhibitors.items.items) |inhibitor| {
         try list.append(allocator, .{
             .surface_ptr = 0,
             .app_id = try allocator.dupe(u8, inhibitor.app),
