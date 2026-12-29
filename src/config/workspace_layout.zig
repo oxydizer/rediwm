@@ -22,6 +22,7 @@ pub const Reinsert = struct {
 };
 pub const Window = struct {
     app_id: []const u8,
+    /// Legacy read compatibility only. Titles can identify a document, page or person.
     title: []const u8 = "",
     backend: []const u8 = "xdg",
     instance: []const u8 = "",
@@ -42,6 +43,19 @@ pub const Window = struct {
     minimized: bool = false,
     canvas: ?Canvas = null,
 };
+/// Find the first unconsumed saved occurrence of the same app/backend. Only
+/// an X11 instance is a preference; titles in older files never participate.
+pub fn matchUnclaimedWindow(windows: []const Window, matches: []const ?u64, app_id: []const u8, backend: []const u8, instance: []const u8) ?usize {
+    if (windows.len != matches.len) return null;
+    var found: ?usize = null;
+    for (windows, 0..) |saved, index| {
+        if (matches[index] != null or !std.mem.eql(u8, saved.app_id, app_id) or !std.mem.eql(u8, saved.backend, backend)) continue;
+        if (found == null) found = index;
+        if (std.mem.eql(u8, backend, "xwayland") and std.mem.eql(u8, saved.instance, instance)) return index;
+    }
+    return found;
+}
+
 /// Preorder binary tree. A leaf stores a window's stable insertion ID.
 pub const Node = struct {
     id: ?u64 = null,
@@ -216,6 +230,18 @@ fn validateTree(nodes: []const Node, cursor: *usize, depth: usize) !void {
 
 /// Writes a snapshot without the fields that are absent by default.
 pub fn stringify(a: std.mem.Allocator, saved: Saved) ![]u8 {
+    // New snapshots never capture a title. Also protect the serialization
+    // boundary if a caller explicitly resaves a parsed legacy snapshot.
+    // Keep the old field readable and never mutate the source or its file.
+    for (saved.windows) |window| {
+        if (window.title.len == 0) continue;
+        const windows = try a.dupe(Window, saved.windows);
+        defer a.free(windows);
+        for (windows) |*copy| copy.title = "";
+        var sanitized = saved;
+        sanitized.windows = windows;
+        return std.json.Stringify.valueAlloc(a, sanitized, .{ .emit_null_optional_fields = false });
+    }
     return std.json.Stringify.valueAlloc(a, saved, .{ .emit_null_optional_fields = false });
 }
 
@@ -411,4 +437,50 @@ test "legacy layout keeps separate occurrences of an app" {
     const rows = try parseLegacy(arena.allocator(), "[[window]]\napp_id = \"app\"\nx = 10\n[[window]]\napp_id = \"app\"\nx = 20\n");
     try std.testing.expectEqual(@as(usize, 2), rows.len);
     try std.testing.expectEqual(@as(i32, 20), rows[1].x);
+}
+
+test "saved window titles are legacy input only, and restoration uses app backend instance and order" {
+    const a = std.testing.allocator;
+    const g: Geometry = .{ .x = 0, .y = 0, .width = 10, .height = 10 };
+    const source = Saved{ .workspaces = &.{ .{ .id = 1 }, .{ .id = 2 } }, .windows = &.{
+        .{ .app_id = "editor", .title = "Sentinel-private-Second", .instance = "unused", .workspace = 1, .order = 5, .geometry = g },
+        .{ .app_id = "editor", .title = "Sentinel-private-First", .workspace = 2, .order = 6, .geometry = g },
+        .{ .app_id = "editor", .backend = "xwayland", .title = "Sentinel-private-First", .instance = "one", .workspace = 1, .order = 7, .geometry = g },
+        .{ .app_id = "editor", .backend = "xwayland", .title = "Sentinel-private-Second", .instance = "two", .workspace = 2, .order = 8, .geometry = g },
+        .{ .app_id = "other", .workspace = 1, .order = 9, .geometry = g },
+    } };
+    // Serialize the synthetic old writer (not the new privacy boundary).
+    const older = try std.json.Stringify.valueAlloc(a, source, .{ .emit_null_optional_fields = false });
+    defer a.free(older);
+    var parsed = try parse(a, older);
+    defer parsed.deinit();
+    try std.testing.expectEqualStrings("Sentinel-private-Second", parsed.value.windows[0].title);
+    const windows = parsed.value.windows;
+    var matches: [5]?u64 = @splat(null);
+    try std.testing.expectEqual(@as(?usize, 0), matchUnclaimedWindow(windows, &matches, "editor", "xdg", ""));
+    matches[0] = 100;
+    try std.testing.expectEqual(@as(?usize, 1), matchUnclaimedWindow(windows, &matches, "editor", "xdg", ""));
+    matches[1] = 101;
+    try std.testing.expectEqual(@as(?usize, null), matchUnclaimedWindow(windows, &matches, "editor", "xdg", ""));
+    try std.testing.expectEqual(@as(?usize, 3), matchUnclaimedWindow(windows, &matches, "editor", "xwayland", "two"));
+    matches[3] = 102;
+    try std.testing.expectEqual(@as(?usize, 2), matchUnclaimedWindow(windows, &matches, "editor", "xwayland", "renamed"));
+    try std.testing.expectEqual(@as(?usize, null), matchUnclaimedWindow(windows, &matches, "editor", "unknown", "two"));
+    try std.testing.expectEqual(@as(?usize, 4), matchUnclaimedWindow(windows, &matches, "other", "xdg", ""));
+
+    const serialized = try stringify(a, parsed.value);
+    defer a.free(serialized);
+    try std.testing.expect(std.mem.indexOf(u8, serialized, "Sentinel-private") == null);
+    try std.testing.expectEqualStrings("Sentinel-private-Second", parsed.value.windows[0].title);
+    var restored = try parse(a, serialized);
+    defer restored.deinit();
+    for (restored.value.windows, source.windows) |actual, original| {
+        try std.testing.expectEqualStrings("", actual.title);
+        try std.testing.expectEqualStrings(original.app_id, actual.app_id);
+        try std.testing.expectEqualStrings(original.backend, actual.backend);
+        try std.testing.expectEqualStrings(original.instance, actual.instance);
+        try std.testing.expectEqual(original.order, actual.order);
+        try std.testing.expectEqual(original.workspace, actual.workspace);
+        try std.testing.expectEqual(original.geometry, actual.geometry);
+    }
 }

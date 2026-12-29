@@ -64,9 +64,9 @@ pub fn snapshot(server: *Server, allocator: std.mem.Allocator) ![]u8 {
         for (tops.items[0..index]) |previous| if (std.mem.eql(u8, top.appId(), previous.appId()) and std.mem.eql(u8, top.backendName(), previous.backendName())) {
             ordinal += 1;
         };
+        // A title can contain a document, page or person; do not capture it.
         try windows.append(a, .{
             .app_id = top.appId(),
-            .title = top.title(),
             .backend = top.backendName(),
             .instance = top.x11Instance() orelse "",
             .ordinal = ordinal,
@@ -212,18 +212,7 @@ pub const Restore = struct {
         if (!self.initialized) return;
         for (self.matches) |id| if (id == top.id) return;
         const windows = self.parsed.value.windows;
-        var found: ?usize = null;
-        // Prefer a title/instance match; fall back to the first unconsumed
-        // occurrence in saved insertion order when an app changes its title.
-        for (windows, 0..) |saved, index| {
-            if (self.matches[index] != null or !std.mem.eql(u8, saved.app_id, top.appId()) or !std.mem.eql(u8, saved.backend, top.backendName())) continue;
-            if (found == null) found = index;
-            if (std.mem.eql(u8, saved.title, top.title()) and std.mem.eql(u8, saved.instance, top.x11Instance() orelse "")) {
-                found = index;
-                break;
-            }
-        }
-        const index = found orelse {
+        const index = format.matchUnclaimedWindow(windows, self.matches, top.appId(), top.backendName(), top.x11Instance() orelse "") orelse {
             if (!top.in_world) {
                 top.workspace_order = server.world.workspaces.next_order;
                 server.world.workspaces.next_order += 1;
