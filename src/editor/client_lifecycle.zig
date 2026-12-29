@@ -9,6 +9,7 @@ const Inspection = @import("ui").client_inspection;
 const c = @import("c_gfx");
 const app_mod = @import("app.zig");
 const client_tabs = @import("client_tabs.zig");
+const client_kinetic = @import("client_kinetic.zig");
 const main_mod = @import("main.zig");
 const Client = main_mod.Client;
 const Setup = main_mod.Setup;
@@ -153,6 +154,7 @@ pub fn step(self: *Client) !void {
     if (!self.app.closed) self.ime.sync(self.titlebarHeight());
     if (self.app.closed) self.close();
     if (!self.running) return;
+    client_kinetic.step(self);
 
     if (self.app.title_changed) {
         self.xdg_toplevel.setTitle(self.app.getTitle());
@@ -174,6 +176,8 @@ pub fn step(self: *Client) !void {
 
 /// Takes the window down and frees it. Its `App` writes the drafts if it owns them.
 pub fn destroy(self: *Client) void {
+    client_kinetic.interrupt(self);
+    self.momentum.deinit();
     // Every object bound here has a listener that points at this window. The
     // connection outlives it, so each one goes first, or the next event for it
     // lands in freed memory.

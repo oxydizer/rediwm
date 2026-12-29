@@ -40,6 +40,12 @@ pub fn discardOffer(self: *Client, offer: *Offer) void {
 }
 
 pub fn dataEvent(_: *wl.DataDevice, event: wl.DataDevice.Event, self: *Client) void {
+    // Even an enter/leave pair drained before the next iteration breaks
+    // the content lease. Clipboard selection traffic is not a drag.
+    switch (event) {
+        .enter, .motion, .leave, .drop => self.momentum.interrupt(),
+        else => {},
+    }
     switch (event) {
         .data_offer => |ev| {
             const offer = a.create(Offer) catch return;

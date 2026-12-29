@@ -69,6 +69,8 @@ selected_output_name_len: usize = 0,
 dirty: bool = true,
 /// A resize waits for the next frame, so a drag relayouts once per frame.
 layout_pending: bool = false,
+/// The content viewport is rebuilt in place; pointer identity alone is not enough.
+content_generation: u64 = 0,
 /// Scale of the painted pixels; a new window scale repaints.
 painted_scale: f32 = 0,
 /// The last painted body, `panel_box` at `painted_scale`.

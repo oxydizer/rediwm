@@ -48,6 +48,7 @@ const ControlCenter = @import("ControlCenter.zig");
 const paintNavHighlights = ControlCenter.paintNavHighlights;
 
 pub fn buildTree(cc: *ControlCenter) void {
+    cc.content_generation +%= 1;
     cc.cancelPaste();
     if (cc.is_welcome) {
         ui.input.reset();

@@ -213,6 +213,7 @@ pub fn relayout(cc: *ControlCenter) void {
 }
 
 pub fn layoutContent(cc: *ControlCenter) void {
+    cc.content_generation +%= 1;
     cc.background.invalidate();
     const width: f32 = @floatFromInt(cc.panel_box.width);
     const height: f32 = @floatFromInt(cc.panel_box.height);

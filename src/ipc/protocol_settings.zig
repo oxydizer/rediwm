@@ -155,6 +155,8 @@ pub const State = struct {
     renderer_fallback: bool = false,
     /// `WLR_RENDERER` overrides the saved setting.
     renderer_forced: bool = false,
+    /// Experimental, explicitly enabled ABI1 client coast on a physical Clint seat.
+    touchpad_client_momentum: bool = false,
     vulkan_available: bool = false,
     lid: bool = false,
     pointers: []const Pointer = &.{},

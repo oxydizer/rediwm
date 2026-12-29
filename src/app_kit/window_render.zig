@@ -8,6 +8,7 @@ const wl = @import("wayland").client.wl;
 const c = @import("c_gfx");
 const shell_ui = ui.cairo;
 const ui_theme = ui.theme;
+const Raster = @import("raster_partition.zig").Partition;
 
 pub fn Render(comptime Client: type) type {
     return struct {
@@ -93,22 +94,26 @@ pub fn Render(comptime Client: type) type {
             defer c.cairo_destroy(cr);
 
             const sx = @as(f64, @floatFromInt(bw)) / @as(f64, @floatFromInt(w));
-            const sy = @as(f64, @floatFromInt(bh)) / @as(f64, @floatFromInt(h));
+            const raster = Raster.init(tbh, self.app.h, bh) orelse return error.CairoFailed;
             if (!repaint.covers(w, h, 0.6)) {
                 // Whole device pixels, so the clip is a pixel region.
                 for (repaint.slice()) |rect| {
-                    const x0 = @max(0, @floor(@as(f64, @floatFromInt(rect.x)) * sx));
-                    const y0 = @max(0, @floor(@as(f64, @floatFromInt(rect.y)) * sy));
-                    const x1 = @min(@as(f64, @floatFromInt(bw)), @ceil(@as(f64, @floatFromInt(rect.x + rect.w)) * sx));
-                    const y1 = @min(@as(f64, @floatFromInt(bh)), @ceil(@as(f64, @floatFromInt(rect.y + rect.h)) * sy));
-                    if (x1 > x0 and y1 > y0) c.cairo_rectangle(cr, x0, y0, x1 - x0, y1 - y0);
+                    if (raster.damageRect(w, bw, .{ .x = rect.x, .y = rect.y, .w = rect.w, .h = rect.h })) |px|
+                        c.cairo_rectangle(cr, @floatFromInt(px.x), @floatFromInt(px.y), @floatFromInt(px.w), @floatFromInt(px.h));
                 }
                 c.cairo_clip(cr);
             }
-            c.cairo_scale(cr, sx, sy);
-
             if (paint_header) {
+                c.cairo_save(cr);
+                // Each painter owns whole device rows. At a fractional
+                // shared edge two SOURCE paints with partial antialias
+                // coverage would leave a translucent seam, even if both
+                // colors are opaque.
+                c.cairo_rectangle(cr, 0, 0, @floatFromInt(bw), @floatFromInt(raster.seam));
+                c.cairo_clip(cr);
+                c.cairo_scale(cr, sx, raster.headerScale());
                 const receipt = self.renderTitlebar(cr, w, tbh);
+                c.cairo_restore(cr);
                 if (Client.has_header_tabs and Client.header_tabs.targetsChanged(self, if (receipt) |*r| r else null))
                     damage.add(.{ .x = 0, .y = 0, .w = w, .h = tbh });
                 if (Client.has_header_tabs and Client.header_tabs.install(self, receipt)) {
@@ -123,12 +128,15 @@ pub fn Render(comptime Client: type) type {
             }
 
             c.cairo_save(cr);
-            c.cairo_translate(cr, 0, @floatFromInt(tbh));
-            // The App draws below the titlebar only, even with cairo_paint.
+            // Match the header's exact device edge, including for a painter
+            // using cairo_paint or device-space layers. The body still sees
+            // the same logical origin and dimensions.
             if (tbh > 0) {
-                c.cairo_rectangle(cr, 0, 0, @floatFromInt(w), @floatFromInt(self.app.h));
+                c.cairo_rectangle(cr, 0, @floatFromInt(raster.seam), @floatFromInt(bw), @floatFromInt(bh - raster.seam));
                 c.cairo_clip(cr);
             }
+            c.cairo_translate(cr, 0, @floatFromInt(raster.seam));
+            c.cairo_scale(cr, sx, raster.bodyScale());
             self.app.render(cr);
             c.cairo_restore(cr);
 
@@ -145,7 +153,22 @@ pub fn Render(comptime Client: type) type {
             self.buffers.painted(buffer, &damage);
             self.buffers.submit(buffer);
             self.surface.attach(buffer.wl_buffer, 0, 0);
-            if (damage.full) self.surface.damage(0, 0, w, h) else for (damage.slice()) |rect| self.surface.damage(rect.x, rect.y, rect.w, rect.h);
+            // The compositor must receive the same device region we painted,
+            // not re-round a logical rectangle through a uniform transform.
+            if (self.surface.getVersion() >= 4) {
+                if (damage.full) {
+                    self.surface.damageBuffer(0, 0, bw, bh);
+                } else {
+                    for (damage.slice()) |rect| {
+                        if (raster.damageRect(w, bw, .{ .x = rect.x, .y = rect.y, .w = rect.w, .h = rect.h })) |px|
+                            self.surface.damageBuffer(px.x, px.y, px.w, px.h);
+                    }
+                }
+            } else if (damage.full or (tbh > 0 and self.viewport != null)) {
+                // Legacy wl_surface cannot express buffer coordinates.
+                // A full logical region conservatively covers the split.
+                self.surface.damage(0, 0, w, h);
+            } else for (damage.slice()) |rect| self.surface.damage(rect.x, rect.y, rect.w, rect.h);
             self.requestAnimationFrame();
             self.surface.commit();
             self.damage.clear();

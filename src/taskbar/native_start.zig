@@ -897,6 +897,29 @@ pub fn motion(self: *Start, x: f64, y: f64, inside: bool) bool {
     return true;
 }
 
+/// A stable, compositor-owned vertical viewport. Never include a window
+/// drill, launcher, search field, or a widget tree that is being replaced.
+pub fn kineticTarget(self: *Start, reason: *u64) ?native.struct_desktop_kinetic_target {
+    // These diagnostics describe the same gates, in their original order.
+    reason.* = 10;
+    if (!self.open or self.mode != .start or self.drill != null) return null;
+    reason.* = 11;
+    if (self.rebuild or self.painted_generation != self.tree_generation) return null;
+    reason.* = 12;
+    const point = self.pointer orelse return null;
+    reason.* = 13;
+    const viewport = self.resultsWidget() orelse return null;
+    if (viewport.kind != .scroll_container or viewport.direction != .column) return null;
+    reason.* = 14;
+    if (!viewport.contains(point[0], point[1])) return null;
+    reason.* = 15;
+    if (viewport.kind.scroll_container.glide.active()) return null;
+    reason.* = 16;
+    if (!Scroll.canScroll(viewport, -1) and !Scroll.canScroll(viewport, 1)) return null;
+    reason.* = 0;
+    return .{ .popup = self.ime_epoch, .tree = self.tree_generation, .geometry = 0, .panel = native.REDIWM_KINETIC_PANEL_START, .offset = viewport.kind.scroll_container.scroll_offset };
+}
+
 pub fn scroll(self: *Start, delta: f32) bool {
     if (!self.open) return false;
     const root = if (self.root) |*root| root else return false;

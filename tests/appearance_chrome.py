@@ -167,6 +167,10 @@ def run(scale, external_theme=False):
                 # The later controls save is on that same ordered disk lane
                 # and its completion displays the effective forced selection.
                 slider("window_controls", .75)
+                wait_for(lambda: ipc.action("get_theme")["tokens"]["chrome_height"] == 42,
+                         "Border did not select the automatic 42px titlebar")
+                assert ui.scroll_into_view("chrome_height")["value"] == 42
+                assert "chrome_height" not in tomllib.loads(theme_path.read_text()).get("theme", {})
                 wait_for(lambda: ui.scroll_into_view("other_app_chrome")["is_disabled"],
                          "Border did not disable the other-app preference")
                 forced = ui.scroll_into_view("other_app_chrome")
@@ -181,6 +185,8 @@ def run(scale, external_theme=False):
                 other = ui.scroll_into_view("other_app_chrome")["global_box"]
                 assert abs(title["x"] + title["width"] - other["x"] - other["width"]) <= 1
                 slider("window_controls", .25)
+                wait_for(lambda: ipc.action("get_theme")["tokens"]["chrome_height"] == 46,
+                         "Buttons did not restore its automatic 46px titlebar")
                 wait_for(lambda: ui.scroll_into_view("other_app_chrome")["selected_index"] == 2,
                          "Buttons did not restore the saved Never setting")
                 assert not ui.scroll_into_view("other_app_chrome").get("is_disabled", False)

@@ -10,6 +10,7 @@ const main_mod = @import("main.zig");
 const Client = main_mod.Client;
 const ClientCursor = @import("ui").client_cursor;
 const client_tabs = @import("client_tabs.zig");
+const client_kinetic = @import("client_kinetic.zig");
 const close = Client.close;
 
 fn geometryCurrent(self: *const Client) bool {
@@ -23,6 +24,7 @@ pub fn pointerEvent(_: *wl.Pointer, event: wl.Pointer.Event, self: *Client) void
             // The seat reports every surface of this connection; only this
             // window's own count (another window of the process has its own client).
             if (ev.surface != self.surface) return;
+            client_kinetic.interrupt(self);
             self.cursor.entered(ev.serial);
             self.input_serial = ev.serial;
             self.inside = true;
@@ -30,6 +32,7 @@ pub fn pointerEvent(_: *wl.Pointer, event: wl.Pointer.Event, self: *Client) void
         },
         .leave => |ev| {
             if (ev.surface != self.surface) return;
+            client_kinetic.interrupt(self);
             self.cursor.reset();
             self.inside = false;
             self.header_primary = .{};
@@ -41,22 +44,42 @@ pub fn pointerEvent(_: *wl.Pointer, event: wl.Pointer.Event, self: *Client) void
         },
         .motion => |ev| {
             if (!self.inside) return;
+            client_kinetic.interrupt(self);
             self.handlePointerMotion(ev.surface_x.toDouble(), ev.surface_y.toDouble());
         },
         .button => |ev| {
             if (!self.inside) return;
+            client_kinetic.interrupt(self);
             self.input_serial = ev.serial;
             self.handlePointerButton(ev.button, ev.state == .pressed);
         },
         .axis => |ev| {
             if (!self.inside) return;
+            const raw = ev.value.toDouble();
+            const before = if (ev.axis == .vertical_scroll and geometryCurrent(self))
+                client_kinetic.beforeAxis(self)
+            else
+                null;
+            // Preserve the existing live axis path, amount and timing.
             if (ev.axis == .vertical_scroll and geometryCurrent(self)) {
                 const tbh: f64 = @floatFromInt(self.titlebarHeight());
                 if (self.pointer_y >= 0 and self.pointer_y < tbh) {
-                    _ = client_tabs.scrollLocal(self, self.pointer_x, self.pointer_y, ev.value.toDouble());
-                } else if (!self.header_primary.owned) self.app.handleScroll(ev.value.toDouble());
+                    _ = client_tabs.scrollLocal(self, self.pointer_x, self.pointer_y, raw);
+                } else if (!self.header_primary.owned) self.app.handleScroll(raw);
+            }
+            if (self.momentum.enabled()) {
+                self.momentum.axisTime(ev.time);
+                client_kinetic.afterAxis(self, ev.axis == .horizontal_scroll, raw, before);
             }
         },
+        .axis_source => |ev| if (self.inside and self.momentum.enabled()) {
+            client_kinetic.axisSource(self, ev.axis_source == .finger);
+        },
+        .axis_stop => |ev| if (self.inside and self.momentum.enabled()) {
+            self.momentum.axisTime(ev.time);
+            self.momentum.stop(ev.axis == .horizontal_scroll);
+        },
+        .frame => if (self.inside and self.momentum.enabled()) client_kinetic.axisFrame(self),
         else => {},
     }
 }
@@ -220,6 +243,7 @@ pub fn appRepeats(self: *Client, key: u32) bool {
 pub fn repeatDue(self: *Client) void {
     const key = self.key_repeat.due(key_repeat.nowMs()) orelse return;
     if (!self.appRepeats(key)) return self.key_repeat.stop();
+    client_kinetic.interrupt(self);
     self.deliverKey(key);
 }
 
@@ -227,11 +251,13 @@ pub fn keyboardEvent(_: *wl.Keyboard, event: wl.Keyboard.Event, self: *Client) v
     switch (event) {
         .enter => |ev| {
             if (ev.surface != self.surface) return;
+            client_kinetic.interrupt(self);
             self.app.focused = true;
             self.app.dirty = true;
         },
         .leave => |ev| {
             if (ev.surface != self.surface) return;
+            client_kinetic.interrupt(self);
             self.app.focused = false;
             self.app.dismissMenu();
             self.compose.reset();
@@ -244,6 +270,7 @@ pub fn keyboardEvent(_: *wl.Keyboard, event: wl.Keyboard.Event, self: *Client) v
         },
         .keymap => |ev| {
             defer _ = c.close(ev.fd);
+            client_kinetic.interrupt(self);
             self.key_repeat.stop();
             if (ev.format != .xkb_v1 or ev.size == 0) return;
             const memory = c.mmap(null, ev.size, c.PROT_READ, c.MAP_PRIVATE, ev.fd, 0);
@@ -266,6 +293,7 @@ pub fn keyboardEvent(_: *wl.Keyboard, event: wl.Keyboard.Event, self: *Client) v
             self.xkb_state = c.xkb_state_new(keymap);
         },
         .modifiers => |ev| {
+            client_kinetic.interrupt(self);
             if (self.xkb_state) |state| {
                 _ = c.xkb_state_update_mask(state, ev.mods_depressed, ev.mods_latched, ev.mods_locked, 0, 0, ev.group);
                 self.app.ctrl = c.xkb_state_mod_name_is_active(state, "Control", c.XKB_STATE_MODS_EFFECTIVE) > 0;
@@ -277,6 +305,7 @@ pub fn keyboardEvent(_: *wl.Keyboard, event: wl.Keyboard.Event, self: *Client) v
         .key => |ev| {
             // Keys arrive at every window's keyboard object; the focused one takes them.
             if (!self.app.focused) return;
+            client_kinetic.interrupt(self);
             self.input_serial = ev.serial;
             if (ev.state == .pressed) {
                 const state = self.xkb_state orelse return;

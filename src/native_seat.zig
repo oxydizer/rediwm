@@ -316,6 +316,7 @@ fn resetInput(raw: [*c]Seat) callconv(.c) void {
     if (seat.server.*.cancel_test_buttons) |cancel| cancel(seat.server.*.direct_input_owner, true);
     if (seat.server.*.cancel_test_keys) |cancel| cancel(seat.server.*.direct_input_owner, true);
     if (seat.server.*.cancel_test_scroll) |cancel| cancel(seat.server.*.direct_input_owner, true);
+    if (seat.server.*.cancel_kinetic_scroll) |cancel| cancel(seat.server.*.direct_input_owner);
     seat.start_tap = 0;
     switcher.reset(seat);
     windows.resetMenu(seat);

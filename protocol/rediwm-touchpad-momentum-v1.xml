@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="rediwm_touchpad_momentum_v1">
+  <interface name="rediwm_touchpad_momentum_v1" version="1">
+    <description summary="explicit native client momentum capability">
+      This optional global identifies a managed, physical RediWM native seat
+      whose explicitly selected ABI1 momentum model has loaded. The private
+      simulated test seat does not advertise it. Clients may use local
+      momentum only with their own explicit absolute ABI1 library path,
+      and only for delivered physical finger-axis events using the native
+      monotonic millisecond timestamps. Core pointer events retain their
+      existing meaning. A registry removal revokes the capability and all
+      pending local momentum. Clients need not bind this global.
+      This interface grants no input injection or compositor authority.
+    </description>
+    <request name="destroy" type="destructor"/>
+  </interface>
+</protocol>

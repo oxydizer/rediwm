@@ -142,6 +142,8 @@ struct server {
   void (*cancel_test_keys)(void *, bool reset);
   void (*cancel_test_buttons)(void *, bool reset);
   void (*cancel_test_scroll)(void *, bool reset);
+  /* Optional physical-only Start scroll experiment, never a private IPC lease. */
+  void (*cancel_kinetic_scroll)(void *);
   size_t (*input_devices)(void *, struct desktop_input_device *, size_t capacity);
   bool settings_waiting; // for held keys or buttons, to change what they mean
   uint32_t direct_keyboard_group; // confirmed locked layout across seat pauses

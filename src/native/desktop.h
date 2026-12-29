@@ -175,6 +175,18 @@ struct desktop_strip_preferences {
   enum desktop_strip_direction direction;
 };
 
+/* Explicit retained shell viewports only, never a generic client target. */
+enum desktop_kinetic_panel {
+  REDIWM_KINETIC_PANEL_START = 1,
+  REDIWM_KINETIC_PANEL_NOTICES = 2,
+};
+struct desktop_kinetic_target {
+  uint64_t popup, tree, geometry;
+  uint32_t panel;
+  /* Logical pixels, even when a popup uses scaled design coordinates. */
+  double offset;
+};
+
 struct desktop_host {
   void *context;
   /* Optional. May come again when a session returns. */
@@ -311,6 +323,8 @@ struct desktop_host {
   bool (*panel_motion)(void *context, double x, double y, bool inside, bool *changed);
   uint64_t (*panel_button)(void *context, uint32_t code, bool pressed);
   bool (*panel_scroll)(void *context, double delta, int32_t discrete);
+  bool (*panel_kinetic_target)(void *context, struct desktop_kinetic_target *out);
+  bool (*panel_kinetic_scroll)(void *context, const struct desktop_kinetic_target *target, double delta);
   void (*bind)(void *context, void *registry, uint32_t name, const char *interface, uint32_t version);
   void (*attach)(void *context, void *surface);
   void (*unbind)(void *context);
