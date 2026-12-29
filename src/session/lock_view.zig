@@ -23,60 +23,9 @@ const Lock = lock_mod.Lock;
 const focus_account = lock_mod.focus_account;
 const focus_session = lock_mod.focus_session;
 
-pub const Geometry = struct {
-    s: f32,
-    w: f32,
-    h: f32,
-    left: f32,
-    top: f32,
-    pub fn init(w: f32, h: f32) Geometry {
-        // ui_scale trims the whole panel (fonts, field, button) down from the
-        // 600x900 design canvas's 1:1 cap — full size read as oversized on
-        // typical outputs.
-        const ui_scale: f32 = 0.85;
-        const scale = @min(1, @min(w / 600, h / 900)) * ui_scale;
-        return .{ .w = w, .h = h, .s = scale, .left = (w - 390 * scale) / 2, .top = (h - 670 * scale) / 2 - 20 * scale };
-    }
-
-    /// The password field in design units: draw through `Renderer.zoomed(s)`.
-    pub fn field(geo: Geometry) text_field.Rect {
-        return .{ .x = geo.left / geo.s, .y = geo.top / geo.s + 430, .w = 390, .h = 56 };
-    }
-
-    /// Power (0) and Restart (1), bottom right, in the same units.
-    pub fn powerAction(geo: Geometry, i: usize) text_field.Rect {
-        const center = geo.w / geo.s - 170 + @as(f32, @floatFromInt(i)) * 100;
-        return .{ .x = center - 45, .y = geo.h / geo.s - 96, .w = 90, .h = 76 };
-    }
-
-    /// The volume/brightness block of `block_h` design units, centered on the
-    /// power buttons' band and horizontally on the screen, in whole layout
-    /// pixels output-local. It never reaches the power buttons: the canvas is
-    /// at least 705 design units wide, they start 215 from its right edge.
-    pub fn controlsBox(geo: Geometry, block_h: f32) struct { x: i32, y: i32, w: i32, h: i32 } {
-        const x = (geo.w / geo.s - lock_controls.width) / 2;
-        const y = geo.h / geo.s - 58 - block_h / 2;
-        return .{
-            .x = @intFromFloat(@round(x * geo.s)),
-            .y = @intFromFloat(@round(y * geo.s)),
-            .w = @intFromFloat(@ceil(lock_controls.width * geo.s)),
-            .h = @intFromFloat(@ceil(block_h * geo.s)),
-        };
-    }
-
-    /// The keyboard layout button, bottom left, in the same units (the
-    /// greeter's session chooser sits there instead).
-    pub fn layoutButton(geo: Geometry) text_field.Rect {
-        return .{ .x = 30, .y = geo.h / geo.s - 96, .w = 90, .h = 76 };
-    }
-
-    /// The Unlock / Log In button, in the same units.
-    pub fn submit(geo: Geometry) text_field.Rect {
-        return .{ .x = geo.left / geo.s, .y = geo.top / geo.s + 508, .w = 390, .h = 52 };
-    }
-};
-
-pub const field_options: text_field.Options = .{ .size = .lg, .secret_dots = .{ .diameter = 0.46, .pitch = 1.05 }, .trailing = .reveal };
+const screen_layout = @import("login_screen_layout.zig");
+pub const Geometry = screen_layout.Geometry(text_field.Rect, lock_controls.width);
+pub const field_options = screen_layout.fieldOptions(text_field.Options);
 
 pub const View = struct {
     tree: *sn.Tree,
@@ -204,11 +153,11 @@ pub const View = struct {
             return false;
         }
         const target: ?Trace.Box = if (lock.client == null and lock.focus == 0 and !lock.busy() and
-            out.server.config.compositor.text_field_focus_trace and field_trace.ownsKeys(out.server, .lock)) blk: {
+            out.server.config.compositor.text_field_focus_trace and field_trace.ownsKeys(out.server, .lock))
+        blk: {
             const geo = Geometry.init(@floatFromInt(cached.width), @floatFromInt(cached.height));
             const box = geo.field();
-            break :blk .{ .x = box.x * geo.s, .y = box.y * geo.s, .w = box.w * geo.s, .h = box.h * geo.s,
-                .radius = text_field.metrics(.lg, ui.theme.shellPalette()).radius * geo.s, .scale = scale };
+            break :blk .{ .x = box.x * geo.s, .y = box.y * geo.s, .w = box.w * geo.s, .h = box.h * geo.s, .radius = text_field.metrics(.lg, ui.theme.shellPalette()).radius * geo.s, .scale = scale };
         } else null;
         if (self.revision == lock.revision and self.width == cached.width and self.height == cached.height and self.scale == scale) {
             const tracing = self.trace.frame(now, out.server.laser.rim, if (self.content_ready) target else null);

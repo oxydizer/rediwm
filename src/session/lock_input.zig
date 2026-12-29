@@ -220,53 +220,28 @@ pub fn click(self: *Lock, x: f64, y: f64) void {
     const geo = Geometry.init(@floatFromInt(cached.width), @floatFromInt(cached.height));
     const px: f32 = @floatCast(x - @as(f64, @floatFromInt(cached.x)));
     const py: f32 = @floatCast(y - @as(f64, @floatFromInt(cached.y)));
-    // Design units, as the field is laid out.
-    const dx = px / geo.s;
-    const dy = py / geo.s;
-    const box = geo.field();
-    const eye = text_field.arrange(box, field_options, ui.theme.shellPalette()).trailing.?;
-    if (dx >= box.x and dx <= box.x + box.w and dy >= box.y and dy <= box.y + box.h) {
-        self.focus = if (dx >= eye.x) 1 else 0;
-        if (self.focus == 1) self.activate(1);
-    } else {
-        const submit_box = geo.submit();
-        if (dx >= submit_box.x and dx <= submit_box.x + submit_box.w and dy >= submit_box.y and dy <= submit_box.y + submit_box.h) {
-            self.focus = 2;
-            self.activate(2);
-        }
+    const eye = text_field.arrange(geo.field(), field_options, ui.theme.shellPalette()).trailing.?;
+    if (geo.fieldHit(px, py, eye.x)) |target| {
+        self.focus = target;
+        if (target != 0) self.activate(target);
     }
     if (self.greeter) |greeter| if (!self.busy()) {
-        const row_y = geo.top + 214 * geo.s;
-        const center_x = geo.w / 2;
-        if (greeter.users.len > 1 and py >= row_y and py <= row_y + 120 * geo.s) {
-            if (px >= center_x - 150 * geo.s and px <= center_x - 70 * geo.s) {
-                self.focus = focus_account;
-                self.choose(focus_account, -1);
-            } else if (px >= center_x + 70 * geo.s and px <= center_x + 150 * geo.s) {
-                self.focus = focus_account;
-                self.choose(focus_account, 1);
-            }
+        if (geo.accountHit(px, py, greeter.users.len)) |delta| {
+            self.focus = focus_account;
+            self.choose(focus_account, delta);
         }
-        if (greeter.sessions.len > 1 and py >= geo.h - 100 * geo.s and py <= geo.h - 20 * geo.s and px <= 320 * geo.s) {
+        if (geo.sessionHit(px, py, greeter.sessions.len)) {
             self.focus = focus_session;
             self.choose(focus_session, 1);
         }
     };
-    if (lock_view.layoutButtonShown(self)) {
-        const button = geo.layoutButton();
-        if (dx >= button.x and dx <= button.x + button.w and dy >= button.y and dy <= button.y + button.h) {
-            self.focus = lock_mod.focus_layout;
-            self.activate(lock_mod.focus_layout);
-        }
+    if (lock_view.layoutButtonShown(self) and geo.layoutHit(px, py)) {
+        self.focus = lock_mod.focus_layout;
+        self.activate(lock_mod.focus_layout);
     }
-    if (py >= geo.h - 100 * geo.s and py <= geo.h - 20 * geo.s) {
-        if (px >= geo.w - 220 * geo.s and px < geo.w - 120 * geo.s) {
-            self.focus = 3;
-            self.activate(3);
-        } else if (px >= geo.w - 120 * geo.s and px < geo.w - 20 * geo.s) {
-            self.focus = 4;
-            self.activate(4);
-        }
+    if (geo.powerHit(px, py)) |target| {
+        self.focus = target;
+        self.activate(target);
     }
     self.changed();
 }
