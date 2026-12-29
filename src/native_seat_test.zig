@@ -11,7 +11,7 @@ pub const seat_band_fixture = struct {
     extern fn rim_resize_edges() u32;
     extern fn rim_outer_reach() bool;
     const Slot = enum { bottom };
-    pub const Hit = struct { surface: *Surface, slot: Slot = .bottom, resize_edges: u32 = 0, outer_reach: bool = false };
+    pub const Hit = struct { surface: *Surface, slot: Slot = .bottom, resize_edges: u32 = 0, outer_reach: bool = false, title: ?@import("native_band.zig").Part = null };
     var owner: ?*Surface = null;
 
     pub fn hit(_: *c.struct_server, _: f64, _: f64) ?Hit {

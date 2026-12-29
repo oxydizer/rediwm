@@ -671,7 +671,8 @@ pub fn displayedFrame(s: *Surface) ?AppliedFrame {
 }
 
 /// `title` is set on the titlebar, where `slot` means nothing.
-pub const Hit = struct { surface: *Surface, slot: chrome.Slot, resize_edges: u32 = 0, outer_reach: bool = false, title: ?titlebar.Part = null };
+pub const Hit = struct { surface: *Surface, slot: chrome.Slot, resize_edges: u32 = 0, outer_reach: bool = false, title: ?Part = null };
+pub const Part = titlebar.Part;
 
 fn titleFrame(box: Box, st: Style, scale: f32) titlebar.Frame {
     return .{ .width = box.width, .height = box.height, .depth = st.depth(), .header = st.header, .border_controls = st.band > 0, .scale = scale };
