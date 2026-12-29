@@ -1,7 +1,44 @@
-//! Local, private ABI1 scroll lease. Only observed content displacement is
-//! submitted to the engine. Explicit source and physical stop are required.
+//! Opt-in client-side momentum for explicitly negotiated native physical
+//! finger events. An app provides its own viewport identity and observed
+//! displacement; never inject a generic axis into an application.
 const std = @import("std");
-const physics = @import("../native_touchpad_physics.zig");
+const log = std.log.scoped(.client_touchpad);
+
+pub const Api = struct {
+    library: std.DynLib,
+    state: *anyopaque,
+    destroy: *const fn (*anyopaque) callconv(.c) void,
+    reset: *const fn (*anyopaque) callconv(.c) void,
+    observe: *const fn (*anyopaque, u64, f64, f64) callconv(.c) void,
+    end: *const fn (*anyopaque, u64) callconv(.c) c_int,
+    tick: *const fn (*anyopaque, u64, *f64, *f64) callconv(.c) c_int,
+
+    pub fn open(path: []const u8) !Api {
+        if (path.len == 0 or path[0] != '/') return error.AbsolutePathRequired;
+        var library = try std.DynLib.open(path);
+        errdefer library.close();
+        const abi = library.lookup(*const fn () callconv(.c) u32, "rediwm_tpp_abi") orelse return error.MissingSymbol;
+        if (abi() != 1) return error.UnsupportedAbi;
+        const create = library.lookup(*const fn () callconv(.c) ?*anyopaque, "rediwm_tpp_create") orelse return error.MissingSymbol;
+        const destroy = library.lookup(@FieldType(Api, "destroy"), "rediwm_tpp_destroy") orelse return error.MissingSymbol;
+        const reset = library.lookup(@FieldType(Api, "reset"), "rediwm_tpp_reset") orelse return error.MissingSymbol;
+        const observe = library.lookup(@FieldType(Api, "observe"), "rediwm_tpp_observe") orelse return error.MissingSymbol;
+        const end = library.lookup(@FieldType(Api, "end"), "rediwm_tpp_end") orelse return error.MissingSymbol;
+        const tick = library.lookup(@FieldType(Api, "tick"), "rediwm_tpp_tick") orelse return error.MissingSymbol;
+        return .{ .library = library, .state = create() orelse return error.CreateFailed, .destroy = destroy, .reset = reset, .observe = observe, .end = end, .tick = tick };
+    }
+
+    pub fn deinit(self: *Api) void {
+        self.destroy(self.state);
+        self.library.close();
+    }
+};
+
+/// The ABI supplies its final delta even when a tick ends. Reject non-finite
+/// or implausible output rather than narrowing it into a widget coordinate.
+pub fn validTick(status: c_int, dx: f64, dy: f64) bool {
+    return (status == 0 or status == 1) and std.math.isFinite(dx) and std.math.isFinite(dy) and dx == 0 and @abs(dy) <= 4096;
+}
 
 pub const Scope = struct {
     viewport: usize,
@@ -154,7 +191,7 @@ pub const Gesture = struct {
         var dx: f64 = 0;
         var dy: f64 = 0;
         const status = api.tick(api.state, now_ns, &dx, &dy);
-        if (!physics.validTick(status, dx, dy)) {
+        if (!validTick(status, dx, dy)) {
             self.interrupt(api);
             return null;
         }
@@ -291,7 +328,7 @@ test "coast rejects a replaced viewport rather than routing a delta to it" {
 
 test "real opt-in ABI1 runs through this gesture lease" {
     const path = std.c.getenv("REDIWM_NATIVE_TOUCHPAD_PHYSICS") orelse return error.SkipZigTest;
-    var api = try physics.Api.open(std.mem.span(path));
+    var api = try Api.open(std.mem.span(path));
     defer api.deinit();
     var g: Gesture = .{};
     const start_ns = 100 * std.time.ns_per_ms;
@@ -342,4 +379,226 @@ test "native event timestamps unwrap without accepting stale or future events" {
     g.frame(&api, 19 * ms, at(103));
     try std.testing.expect(!g.coast);
     try std.testing.expectEqual(@as(usize, 0), api.ends);
+}
+
+test "loader refuses an implicit search and invalid tick output is fail closed" {
+    const t = std.testing;
+    try t.expectError(error.AbsolutePathRequired, Api.open(""));
+    try t.expectError(error.AbsolutePathRequired, Api.open("librediwm_tpp.so"));
+    try t.expect(validTick(0, 0, 1.25));
+    try t.expect(validTick(1, 0, -2));
+    try t.expect(!validTick(-1, 0, 1));
+    try t.expect(!validTick(1, 1, 1));
+    try t.expect(!validTick(1, 0, std.math.inf(f64)));
+    try t.expect(!validTick(1, 0, 4097));
+}
+
+pub const marker_interface = "rediwm_touchpad_momentum_v1";
+
+/// Native synthetic IPC input is restricted to a verified simulated card.
+/// Do not advertise client momentum on that fixture, on nested or headless
+/// sessions, or before the explicit ABI1 model successfully loaded.
+pub fn advertisePhysical(managed_direct: bool, simulated: bool, abi_loaded: bool) bool {
+    return managed_direct and !simulated and abi_loaded;
+}
+
+/// One owner per retained app window. Authorization is explicit and separate
+/// from the environment's library path. The same model serves Settings'
+/// existing IPC capability or an app's same-connection Wayland registry
+/// marker. Neither authorization path turns core events into synthetic input.
+pub const Client = struct {
+    api: ?Api = null,
+    gesture: Gesture = .{},
+    authorized: bool = false,
+    tried: bool = false,
+    marker: ?u32 = null,
+    retired_marker: bool = false,
+    event_time: ?u32 = null,
+    time_conflict: bool = false,
+
+    pub fn enabled(self: *const Client) bool {
+        return self.authorized and self.api != null;
+    }
+
+    /// Settings already verifies its connected native Settings IPC state.
+    /// False cancels a live lease; retain the loaded library across a lock.
+    pub fn setCapability(self: *Client, path: ?[]const u8, capable: bool) void {
+        self.authorized = capable;
+        if (!capable) {
+            self.interrupt();
+            return;
+        }
+        if (self.tried or self.api != null) return;
+        const explicit_path = path orelse return;
+        self.tried = true;
+        self.api = Api.open(explicit_path) catch |err| {
+            log.warn("disabled: {t}", .{err});
+            return;
+        };
+    }
+
+    /// This marker is advertised through the same live Wayland connection.
+    /// The client need not bind it; presence authorizes only its local engine.
+    pub fn global(self: *Client, path: ?[]const u8, name: u32, interface: []const u8, version: u32) void {
+        if (version < 1 or !std.mem.eql(u8, interface, marker_interface) or self.marker != null) return;
+        self.marker = name;
+        self.setCapability(path, true);
+        if (self.retired_marker and self.enabled()) self.gesture.blocked = true;
+    }
+
+    pub fn globalRemove(self: *Client, name: u32) void {
+        if (self.marker == null or self.marker.? != name) return;
+        self.deinit();
+        self.retired_marker = true;
+    }
+
+    pub fn axisSource(self: *Client, finger: bool) void {
+        if (self.enabled()) self.gesture.axisSource(&self.api.?, finger);
+    }
+
+    pub fn axisTime(self: *Client, time: u32) void {
+        if (!self.enabled()) return;
+        if (self.event_time) |previous| {
+            if (previous != time) self.time_conflict = true;
+        } else self.event_time = time;
+    }
+
+    pub fn axis(self: *Client, horizontal: bool, delta: f64, sample: ?Sample) void {
+        if (self.enabled()) self.gesture.axis(&self.api.?, horizontal, delta, sample);
+    }
+
+    pub fn stop(self: *Client, horizontal: bool) void {
+        if (self.enabled()) self.gesture.stop(&self.api.?, horizontal);
+    }
+
+    pub fn frame(self: *Client, now_ns: u64, current: ?Scope) void {
+        defer {
+            self.event_time = null;
+            self.time_conflict = false;
+        }
+        if (!self.enabled()) return;
+        const event_ns = if (!self.time_conflict and self.event_time != null)
+            eventTimeNs(now_ns, self.event_time.?) orelse 0
+        else
+            0;
+        self.gesture.frame(&self.api.?, event_ns, current);
+    }
+
+    pub fn currentScope(self: *const Client) ?Scope {
+        return if (self.enabled()) self.gesture.scope else null;
+    }
+
+    pub fn hasScope(self: *const Client) bool {
+        return self.currentScope() != null;
+    }
+
+    pub fn coasting(self: *const Client) bool {
+        return self.enabled() and self.gesture.coast;
+    }
+
+    pub fn interrupt(self: *Client) void {
+        if (self.api) |*api| self.gesture.interrupt(api);
+    }
+
+    /// Also revokes an observation lease before coast when its app target
+    /// changed. A valid final delta may be returned after coast became false.
+    pub fn tick(self: *Client, now_ns: u64, current: ?Scope) ?f64 {
+        if (!self.enabled()) return null;
+        if (self.gesture.scope) |previous| {
+            if (current == null or !previous.matches(current.?)) {
+                self.interrupt();
+                return null;
+            }
+        }
+        return self.gesture.tick(&self.api.?, now_ns, current);
+    }
+
+    /// Only the existing view may adopt the new measured offset following an
+    /// admitted tick. A replacement view never inherits old momentum.
+    pub fn advance(self: *Client, current: ?Scope) void {
+        if (!self.coasting()) return;
+        const previous = self.gesture.scope orelse {
+            self.interrupt();
+            return;
+        };
+        if (current == null or !previous.sameView(current.?)) {
+            self.interrupt();
+            return;
+        }
+        self.gesture.scope = current;
+    }
+
+    pub fn timeoutMs(self: *const Client, now_ns: u64) ?i64 {
+        return if (self.enabled()) self.gesture.timeoutMs(now_ns) else null;
+    }
+
+    pub fn deinit(self: *Client) void {
+        if (self.api) |*api| api.deinit();
+        self.* = .{};
+    }
+};
+
+test "client capability needs both a physical server marker and an explicit library" {
+    try std.testing.expect(advertisePhysical(true, false, true));
+    try std.testing.expect(!advertisePhysical(false, false, true));
+    try std.testing.expect(!advertisePhysical(true, true, true));
+    try std.testing.expect(!advertisePhysical(true, false, false));
+    var client: Client = .{};
+    defer client.deinit();
+    client.global(null, 2, marker_interface, 1);
+    try std.testing.expect(!client.enabled());
+    client.globalRemove(2);
+    const path = std.c.getenv("REDIWM_NATIVE_TOUCHPAD_PHYSICS") orelse return error.SkipZigTest;
+    client.global(std.mem.span(path), 3, "wl_seat", 1);
+    try std.testing.expect(!client.enabled());
+    client.global(std.mem.span(path), 3, marker_interface, 1);
+    try std.testing.expect(client.enabled());
+    client.globalRemove(4);
+    try std.testing.expect(client.enabled());
+    client.globalRemove(3);
+    try std.testing.expect(!client.enabled());
+    try std.testing.expectEqual(@as(?i64, null), client.timeoutMs(0));
+    try std.testing.expectEqual(@as(?Scope, null), client.currentScope());
+    client.global(std.mem.span(path), 5, marker_interface, 1);
+    try std.testing.expect(client.enabled());
+    try std.testing.expect(client.gesture.blocked);
+}
+
+test "neutral client wrapper uses real ABI and exact wrapped frame timestamps" {
+    const path = std.c.getenv("REDIWM_NATIVE_TOUCHPAD_PHYSICS") orelse return error.SkipZigTest;
+    var client: Client = .{};
+    defer client.deinit();
+    client.global(std.mem.span(path), 7, marker_interface, 1);
+    try std.testing.expect(client.enabled());
+    const ms = std.time.ns_per_ms;
+    const start_ms: u64 = (1 << 32) - 30;
+    var offset = first.offset;
+    for (0..8) |i| {
+        const time = start_ms + @as(u64, @intCast(i)) * 10;
+        client.axisSource(true);
+        client.axisTime(@truncate(time));
+        const next = offset + 5;
+        client.axis(false, 5, .{ .before = at(offset), .after = at(next) });
+        offset = next;
+        client.frame((time + 2) * ms, at(offset));
+        try std.testing.expect(!client.coasting());
+    }
+    const stop_ms = start_ms + 80;
+    client.axisSource(true);
+    client.axisTime(@truncate(stop_ms));
+    client.stop(false);
+    client.frame((stop_ms + 2) * ms, at(offset));
+    try std.testing.expect(client.coasting());
+    const released = offset;
+    var ticks: usize = 0;
+    while (client.coasting() and ticks < 256) : (ticks += 1) {
+        const delta = client.tick(client.gesture.next_ns, at(offset)) orelse return error.MissingCoastTick;
+        offset += @as(f32, @floatCast(delta));
+        client.advance(at(offset));
+    }
+    try std.testing.expect(!client.coasting());
+    try std.testing.expect(offset > released);
+    try std.testing.expectEqual(@as(?i64, null), client.timeoutMs(0));
+    client.globalRemove(7);
+    try std.testing.expect(!client.enabled());
 }

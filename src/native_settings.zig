@@ -229,7 +229,7 @@ fn state(context: *anyopaque, a: A) !settings.State {
         const scene: *const @import("native_scene").struct_server = @ptrCast(@alignCast(self.server));
         // The native proof registers this callback only when the explicitly
         // supplied absolute ABI1 library has loaded and created its state.
-        result.touchpad_client_momentum = scene.cancel_kinetic_scroll != null;
+        result.touchpad_client_momentum = scene.cancel_kinetic_scroll != null and scene.test_fixture_card == null;
     }
     if (kms and self.managed_seat and native.desktop_pointer_settings_available(self.server))
         result.strict_disable_while_typing = self.pointerInput().strict_disable_while_typing;

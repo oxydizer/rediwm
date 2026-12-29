@@ -198,6 +198,9 @@ pub fn build(b: *std.Build) void {
     // The standalone-app kit (window host, theme settings and reloads), public
     // like `ui` for apps built outside this repository.
     const app_kit_mod = b.addModule("app_kit", .{ .root_source_file = b.path("src/app_kit/mod.zig"), .target = target, .optimize = optimize, .link_libc = true });
+    // One neutral implementation for the shell ABI and standalone app viewports.
+    const touchpad_momentum_mod = b.createModule(.{ .root_source_file = b.path("src/app_kit/touchpad_momentum.zig"), .target = target, .optimize = optimize, .link_libc = true });
+    app_kit_mod.addImport("touchpad_momentum", touchpad_momentum_mod);
     app_kit_mod.addImport("ui", ui_mod);
     app_kit_mod.addImport("i18n", i18n_mod);
     app_kit_mod.addImport("config", config_mod);
@@ -266,6 +269,7 @@ pub fn build(b: *std.Build) void {
         ctx.commonImports(desktop_module);
         desktop_module.addImport("key_file", key_file_mod);
         desktop_module.addImport("app_kit", app_kit_mod);
+        desktop_module.addImport("touchpad_momentum", touchpad_momentum_mod);
         desktop_module.addImport("wayland", wayland);
         desktop_module.addImport("dbus", dbus_mod);
         desktop_module.addImport("media", media_mod);

@@ -3,35 +3,9 @@
 //! logical pixels that have already been delivered to the one shell target.
 const std = @import("std");
 
-pub const Api = struct {
-    library: std.DynLib,
-    state: *anyopaque,
-    destroy: *const fn (*anyopaque) callconv(.c) void,
-    reset: *const fn (*anyopaque) callconv(.c) void,
-    observe: *const fn (*anyopaque, u64, f64, f64) callconv(.c) void,
-    end: *const fn (*anyopaque, u64) callconv(.c) c_int,
-    tick: *const fn (*anyopaque, u64, *f64, *f64) callconv(.c) c_int,
-
-    pub fn open(path: []const u8) !Api {
-        if (path.len == 0 or path[0] != '/') return error.AbsolutePathRequired;
-        var library = try std.DynLib.open(path);
-        errdefer library.close();
-        const abi = library.lookup(*const fn () callconv(.c) u32, "rediwm_tpp_abi") orelse return error.MissingSymbol;
-        if (abi() != 1) return error.UnsupportedAbi;
-        const create = library.lookup(*const fn () callconv(.c) ?*anyopaque, "rediwm_tpp_create") orelse return error.MissingSymbol;
-        const destroy = library.lookup(@FieldType(Api, "destroy"), "rediwm_tpp_destroy") orelse return error.MissingSymbol;
-        const reset = library.lookup(@FieldType(Api, "reset"), "rediwm_tpp_reset") orelse return error.MissingSymbol;
-        const observe = library.lookup(@FieldType(Api, "observe"), "rediwm_tpp_observe") orelse return error.MissingSymbol;
-        const end = library.lookup(@FieldType(Api, "end"), "rediwm_tpp_end") orelse return error.MissingSymbol;
-        const tick = library.lookup(@FieldType(Api, "tick"), "rediwm_tpp_tick") orelse return error.MissingSymbol;
-        return .{ .library = library, .state = create() orelse return error.CreateFailed, .destroy = destroy, .reset = reset, .observe = observe, .end = end, .tick = tick };
-    }
-
-    pub fn deinit(self: *Api) void {
-        self.destroy(self.state);
-        self.library.close();
-    }
-};
+// Use the same ABI and validation as first-party client viewports.
+pub const Api = @import("touchpad_momentum").Api;
+pub const validTick = @import("touchpad_momentum").validTick;
 
 /// The identity of the physical pad, current seat/layout, popup incarnation
 /// and exact retained widget tree. Pointer motion also revokes the lease.
@@ -90,12 +64,6 @@ pub const Frame = struct {
     }
 };
 
-/// The ABI supplies its final delta even when a tick ends. Reject non-finite
-/// or implausible output rather than narrowing it into a widget coordinate.
-pub fn validTick(status: c_int, dx: f64, dy: f64) bool {
-    return (status == 0 or status == 1) and std.math.isFinite(dx) and std.math.isFinite(dy) and dx == 0 and @abs(dy) <= 4096;
-}
-
 test "a raw finger sequence ends only after both axes stop and cannot be partially admitted" {
     const t = std.testing;
     const first = Frame.from(0, .{ 2, 3 });
@@ -120,16 +88,4 @@ test "scope rejects a new device, epoch, layout, panel, popup, tree, geometry or
         @field(changed, name) += 1;
         try t.expect(!scope.matches(changed));
     }
-}
-
-test "loader refuses an implicit search and invalid tick output is fail closed" {
-    const t = std.testing;
-    try t.expectError(error.AbsolutePathRequired, Api.open(""));
-    try t.expectError(error.AbsolutePathRequired, Api.open("librediwm_tpp.so"));
-    try t.expect(validTick(0, 0, 1.25));
-    try t.expect(validTick(1, 0, -2));
-    try t.expect(!validTick(-1, 0, 1));
-    try t.expect(!validTick(1, 1, 1));
-    try t.expect(!validTick(1, 0, std.math.inf(f64)));
-    try t.expect(!validTick(1, 0, 4097));
 }

@@ -14,6 +14,7 @@ const TestLease = @import("native_test_key_lease.zig").Lease;
 const ButtonLease = @import("native_test_button_lease.zig").Lease;
 const ScrollLease = @import("native_test_scroll_lease.zig").Lease;
 const Kinetic = @import("native_touchpad_physics.zig");
+const kinetic_capability = @import("native_touchpad_capability.zig");
 const log_kinetic = std.log.scoped(.touchpad_physics);
 const HeldKeys = @import("native_held_keys.zig").For(?*c.struct_libinput_device);
 const keyboard_group = @import("native_keyboard_group.zig");
@@ -84,6 +85,7 @@ const Input = struct {
     test_button: ?ButtonLease = null,
     test_scroll: ?ScrollLease = null,
     kinetic: ?Kinetic.Api = null,
+    kinetic_global: ?*kinetic_capability.Global = null,
     kinetic_lease: ?Kinetic.Scope = null,
     kinetic_timer: ?*c.struct_wl_event_source = null,
     coast_started_ns: u64 = 0,
@@ -1429,6 +1431,8 @@ export fn direct_input_stop(handle: ?*c.struct_direct_input) void {
         input.seat.server.*.cancel_kinetic_scroll = null;
         input.seat.server.*.input_devices = null;
     }
+    if (input.kinetic_global) |global| global.destroy();
+    input.kinetic_global = null;
     input.cancelKinetic();
     if (input.kinetic) |*api| api.deinit();
     input.kinetic = null;
@@ -1477,6 +1481,11 @@ export fn direct_input_start(server: *Server, session: ?*c.struct_libseat) ?*c.s
             };
             if (input.kinetic != null) {
                 server.cancel_kinetic_scroll = cancelKineticCallback;
+                if (@import("touchpad_momentum").advertisePhysical(session != null, server.test_fixture_card != null, true))
+                    input.kinetic_global = kinetic_capability.create(server.display) catch |err| blk: {
+                        log_kinetic.warn("client capability unavailable: {t}", .{err});
+                        break :blk null;
+                    };
                 log_kinetic.info("enabled: physical finger scroll, Start results and notification center list", .{});
             }
         }

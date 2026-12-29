@@ -14,8 +14,7 @@ const ControlCenter = @import("ControlCenter.zig");
 const instance = @import("instance.zig");
 const Widget = ui.layout.Widget;
 const ModifierMask = @import("config").keybinds.ModifierMask;
-const kinetic = @import("touchpad_gesture.zig");
-const physics = @import("../native_touchpad_physics.zig");
+const kinetic = app_kit.touchpad_momentum;
 const clock = @import("platform").clock;
 const log_kinetic = std.log.scoped(.settings_touchpad);
 
@@ -44,11 +43,7 @@ pub const App = struct {
     placed: bool = false,
     axis_source: ?@import("wayland").client.wl.Pointer.AxisSource = null,
     momentum_path: ?[]const u8 = null,
-    momentum_tried: bool = false,
-    momentum_api: ?physics.Api = null,
-    momentum: kinetic.Gesture = .{},
-    momentum_event_time: ?u32 = null,
-    momentum_time_conflict: bool = false,
+    momentum: kinetic.Client = .{},
 
     pub fn getTitle(self: *App) [*:0]const u8 {
         return if (self.cc.is_welcome) i18n.trZ("Welcome to RediWM") else i18n.trZ("RediWM Settings");
@@ -111,19 +106,19 @@ pub const App = struct {
 
     pub fn handleAxisSource(self: *App, source: @import("wayland").client.wl.Pointer.AxisSource) void {
         self.axis_source = source;
-        if (self.momentum_api) |*api| self.momentum.axisSource(api, source == .finger);
+        self.momentum.axisSource(source == .finger);
     }
 
     pub fn handleAxis(self: *App, dx: f64, dy: f64) void {
-        const before = if (self.momentum_api != null and dy != 0) self.momentumScope() else null;
+        const before = if (self.momentum.enabled() and dy != 0) self.momentumScope() else null;
         const notch = self.axis_source == null or self.axis_source.? == .wheel;
         // Never delay, reshape or replace the active scroll event.
         panel.scrollWheel(self.cc, self.px, self.py, @floatCast(dy), notch);
-        if (self.momentum_api) |*api| {
-            if (dx != 0) self.momentum.axis(api, true, dx, null);
+        if (self.momentum.enabled()) {
+            if (dx != 0) self.momentum.axis(true, dx, null);
             if (dy != 0) {
                 const after = self.momentumScope();
-                self.momentum.axis(api, false, dy, if (before != null and after != null)
+                self.momentum.axis(false, dy, if (before != null and after != null)
                     .{ .before = before.?, .after = after.? }
                 else
                     null);
@@ -132,40 +127,25 @@ pub const App = struct {
     }
 
     pub fn handleAxisStop(self: *App, horizontal: bool) void {
-        if (self.momentum_api) |*api| self.momentum.stop(api, horizontal);
+        self.momentum.stop(horizontal);
     }
 
     pub fn handleAxisTime(self: *App, time: u32) void {
-        if (self.momentum_api == null) return;
-        if (self.momentum_event_time) |previous| {
-            if (previous != time) self.momentum_time_conflict = true;
-        } else self.momentum_event_time = time;
+        self.momentum.axisTime(time);
     }
 
     pub fn handleAxisFrame(self: *App) void {
-        defer {
-            self.momentum_event_time = null;
-            self.momentum_time_conflict = false;
-        }
-        if (self.momentum_api) |*api| {
-            const current = if (self.momentum.scope != null) self.momentumScope() else null;
-            // The negotiated physical Clint path sends libinput's monotonic
-            // millisecond timestamp. Receipt times can bunch queued frames.
-            const event_ns = if (!self.momentum_time_conflict and self.momentum_event_time != null)
-                kinetic.eventTimeNs(clock.monotonicNs(), self.momentum_event_time.?) orelse 0
-            else
-                0;
-            self.momentum.frame(api, event_ns, current);
-        }
+        if (!self.momentum.enabled()) return;
+        const current = if (self.momentum.hasScope()) self.momentumScope() else null;
+        self.momentum.frame(clock.monotonicNs(), current);
     }
 
     pub fn interruptAxisGesture(self: *App) void {
-        if (self.momentum_api) |*api| self.momentum.interrupt(api);
+        self.momentum.interrupt();
     }
 
     pub fn deinitMomentum(self: *App) void {
-        if (self.momentum_api) |*api| api.deinit();
-        self.momentum_api = null;
+        self.momentum.deinit();
     }
 
     fn momentumAllowed(self: *const App) bool {
@@ -174,14 +154,10 @@ pub const App = struct {
     }
 
     fn initMomentum(self: *App) void {
-        if (self.momentum_tried or self.cc.is_welcome or !self.momentumAllowed()) return;
-        const path = self.momentum_path orelse return;
-        self.momentum_tried = true;
-        self.momentum_api = physics.Api.open(path) catch |err| {
-            log_kinetic.warn("disabled: {t}", .{err});
-            return;
-        };
-        log_kinetic.info("enabled: Settings General page content only", .{});
+        const was = self.momentum.enabled();
+        self.momentum.setCapability(self.momentum_path, !self.cc.is_welcome and self.momentumAllowed());
+        if (!was and self.momentum.enabled())
+            log_kinetic.info("enabled: Settings General page content only", .{});
     }
 
     /// One known retained vertical viewport, not an arbitrary scroll action
@@ -212,15 +188,10 @@ pub const App = struct {
     }
 
     fn stepMomentum(self: *App) void {
-        const api = if (self.momentum_api) |*value| value else return;
         // An idle opt-in adds no hit-test or timer work.
-        if (self.momentum.scope == null and !self.momentum.coast) return;
+        if (!self.momentum.hasScope() and !self.momentum.coasting()) return;
         const current = self.momentumScope();
-        if (self.momentum.scope != null and (current == null or !self.momentum.scope.?.matches(current.?))) {
-            self.momentum.interrupt(api);
-            return;
-        }
-        const delta = self.momentum.tick(api, clock.monotonicNs(), current) orelse return;
+        const delta = self.momentum.tick(clock.monotonicNs(), current) orelse return;
         if (delta == 0) return;
         // The lease has just validated the exact content viewport and offset.
         // Unlike normal scroll dispatch, this cannot invoke a menu or callback.
@@ -229,13 +200,10 @@ pub const App = struct {
         ui.widgets.scroll_container.scrollBy(viewport, @floatCast(delta));
         const moved = viewport.kind.scroll_container.scroll_offset != old;
         if (!moved) {
-            self.momentum.interrupt(api);
+            self.momentum.interrupt();
             return;
         }
-        if (self.momentum.coast) {
-            self.momentum.scope = self.momentumScope();
-            if (self.momentum.scope == null) self.momentum.interrupt(api);
-        }
+        if (self.momentum.coasting()) self.momentum.advance(self.momentumScope());
         self.cc.requestWidgetRepaint();
         self.cc.scheduleFrame();
     }
