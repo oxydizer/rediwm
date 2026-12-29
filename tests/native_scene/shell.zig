@@ -156,6 +156,7 @@ export fn layer_arrange(_: *Server, force: bool) void {
     log(.arrange, .{ server.work_area.x, server.work_area.width, force });
 }
 var switcher_pixel: u32 = 0;
+var hub_pixel: u32 = 0;
 var physical_pixels: ?*u32 = null;
 var physical_view: ?*c.struct_scene_view = null;
 export fn replace_image(view: *c.struct_scene_view, image: ?*c.pixman_image_t) void {
@@ -164,6 +165,7 @@ export fn replace_image(view: *c.struct_scene_view, image: ?*c.pixman_image_t) v
         physical_view = view;
         physical_pixels = null;
     };
+    if (c.pixman_image_get_width(image) == 450 and c.pixman_image_get_height(image) == 450) hub_pixel = c.pixman_image_get_data(image)[0];
     if (c.pixman_image_get_width(image) == 256 and c.pixman_image_get_height(image) == 284) switcher_pixel = c.pixman_image_get_data(image)[0];
 }
 export fn repaint(s: *Server) void {
@@ -841,6 +843,13 @@ test "native switcher scene follows secondary origin above fullscreen and retire
     };
     var host = App.host;
     host.switcher_paint = Fixture.paint;
+    host.switcher_hub = struct {
+        fn paint(_: ?*anyopaque, rows: [*c]const c.struct_desktop_window, count: usize, width: c_int, raw: [*c]u32, w: c_int, h: c_int, scale: f32) callconv(.c) bool {
+            if (count != 1 or rows[0].id != 7 or width != 360 or w != 450 or h != 450 or scale != 1.25) return false;
+            @memset(raw[0 .. 450 * 450], 0xffaa7733);
+            return true;
+        }
+    }.paint;
     paint_fails = false;
     bar_dirty = true;
     dirty = true;
@@ -931,7 +940,8 @@ test "native switcher scene follows secondary origin above fullscreen and retire
             return image != refused;
         }
     };
-    const sector: c.struct_desktop_sector = .{ .x = 120, .y = 36, .width = 120, .height = 100, .arc = .{ .center = .{ 60, 144 }, .radii = .{ 65, 144 }, .axis = .{ 0, -1 }, .half_angle = .{ 0.8, 0.6 } }, .border_color = .{ 0, 1, 0, 1 } };
+    server.heads[1].pixels = .{ .width = 750, .height = 500 };
+    const sector: c.struct_desktop_sector = .{ .head = 1, .fade = 0.75, .x = 120, .y = 36, .width = 120, .height = 100, .arc = .{ .center = .{ 60, 144 }, .radii = .{ 65, 144 }, .axis = .{ 0, -1 }, .half_angle = .{ 0.8, 0.6 } }, .border_color = .{ 0, 1, 0, 1 } };
     var circular = row;
     circular.sector = &sector;
     const ring_box: c.struct_rediwm_snap = .{ .x = -480, .y = 20, .width = 360, .height = 360 };
@@ -942,9 +952,13 @@ test "native switcher scene follows secondary origin above fullscreen and retire
     c.desktop_order(&server);
     try expect(leaf.enabled and live.shell_clip.*.sector_texture_height > 0 and live.shell_clip.*.border == 2 and leaf.x == -360);
     try expect(child_leaf.x == leaf.x and child_leaf.y == leaf.y and child_live.buffer.*.dst_width == 120 and child_live.buffer.*.sector_rect[2] > 0);
+    const hub_node: *c.struct_rediwm_node = @fieldParentPtr("link", @as(*c.struct_wl_list, server.scene.*.tree.children.prev));
+    const hub_view: *c.struct_scene_view = @ptrCast(@alignCast(hub_node.data.?));
+    try expect(hub_node.enabled and hub_view.physical_raster and hub_view.buffer.*.opacity == 0.75 and hub_pixel == 0xffaa7733);
     Gate.refused = child_content;
     c.desktop_order(&server);
     try expect(!leaf.enabled and !child_leaf.enabled and live.preview_source == null and child_live.preview_source == null and live.shell_clip == null);
+    try expect(!hub_node.enabled);
     server.graphics = null;
     server.polar_ready = null;
     Fixture.paint_count = 0;

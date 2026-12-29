@@ -42,6 +42,7 @@ pub export fn seat_enter(data: ?*anyopaque, pointer: Pointer, parent_serial: u32
     seat.x = x;
     seat.y = y;
     focus.sync(seat);
+    switcher.motion(seat);
     @import("native_band.zig").nestedHoverChanged(seat);
 }
 
@@ -125,6 +126,7 @@ pub export fn seat_motion(data: ?*anyopaque, pointer: Pointer, time: u32, wanted
     if (seat.grab.target != null) return grab.update(seat);
     const previous = seat.hover;
     focus.sync(seat);
+    switcher.motion(seat);
     @import("native_band.zig").nestedHoverChanged(seat);
     // Xwayland can otherwise apply the previous window's relative delta
     // after the absolute enter when moving across two of its surfaces.
@@ -141,7 +143,7 @@ fn shellButton(seat: *Seat, code: u32, pressed: bool) bool {
         if (pressed and !seat.switcher_pointer_grab) switcher.press(seat, code);
         count(seat, pressed);
         seat.switcher_pointer_grab = seat.buttons != 0;
-        switcher.dismiss(seat);
+        if (!switcher.closing(seat)) switcher.dismiss(seat);
         focus.sync(seat);
         return true;
     }
@@ -740,6 +742,7 @@ fn dispatchKey(seat: *Seat, time: u32, code: u32, state: u32) void {
     if (!seat.active) return;
     const pressed = state == c.WL_KEYBOARD_KEY_STATE_PRESSED;
     if (c.lock_key(seat.server, code, pressed)) return;
+    if (pressed and switcher.closing(seat)) switcher.dismiss(seat);
     if (pressed and switcher.active(seat)) {
         windows.clearMenuSerial(seat);
         if (std.mem.indexOfScalar(u32, heldKeys(seat), code) != null) return;
@@ -782,7 +785,7 @@ fn dispatchKey(seat: *Seat, time: u32, code: u32, state: u32) void {
             const circular = seat.switcher.circle != null;
             if (circular and action & (c.SWITCHER_ABOVE | c.SWITCHER_ABOVE_REVERSE) != 0) switcher.member(seat, action & c.SWITCHER_ABOVE_REVERSE != 0);
             switch (action & c.SWITCHER_ACTION_MASK) {
-                c.SWITCHER_DISMISS => switcher.dismiss(seat),
+                c.SWITCHER_DISMISS => switcher.userDismiss(seat),
                 c.SWITCHER_ACCEPT => switcher.accept(seat),
                 c.SWITCHER_UP => switcher.member(seat, true),
                 c.SWITCHER_DOWN => switcher.member(seat, false),

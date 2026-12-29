@@ -36,9 +36,9 @@ fn find(server: *Server, id: u64) ?*Surface {
 fn allowed(seat: *Seat) bool {
     const server: *Server = seat.server;
     const host = focus.hostOf(seat) orelse return false;
-    return seat.active and seat.keymap >= 0 and seat.buttons == 0 and seat.transfer == null and
+    return seat.active and seat.keymap >= 0 and (seat.buttons == 0 or (closing(seat) and seat.switcher_pointer_grab)) and seat.transfer == null and
         seat.grab.target == null and seat.xdg_menu_target == 0 and !seat.xdg_menu_opener_grab and
-        !seat.panel_grab and !seat.desktop_grab and !seat.dismiss_grab and !seat.switcher_pointer_grab and
+        !seat.panel_grab and !seat.desktop_grab and !seat.dismiss_grab and (!seat.switcher_pointer_grab or closing(seat)) and
         !c.touch_active(&seat.touch) and seat.text.shell_token == 0 and server.locker == null and server.pending_focus == 0 and
         c.popup_grab(server) == null and (server.layer_count == 0 or c.layer_keyboard(server) == null) and
         !host.menu_open.?(host.context) and host.switcher_paint != null and host.switcher_modifiers != null;
@@ -73,7 +73,11 @@ pub fn valid(raw: [*c]Seat) callconv(.c) bool {
     const head = &server.heads[state.head];
     if (head.global == null or head.mode.scale != state.scale or !std.meta.eql(head.box, state.area) or
         !std.meta.eql(headArea(server, head), state.work)) return false;
-    if (state.origin_id != 0) {
+    if (closing(seat) and circle(state).?.handoff != 0) {
+        const target = find(server, circle(state).?.handoff) orelse return false;
+        if (seat.selected != target or target.minimized or !c.window_visible(target) or c.window_modal(target) != target) return false;
+        if (seat.focus != target and (seat.focus == null and state.origin_id != 0 or seat.focus != null and seat.focus.*.map_id != state.origin_id)) return false;
+    } else if (state.origin_id != 0) {
         const original = find(server, state.origin_id) orelse return false;
         if (seat.selected != original or seat.focus != original or original.minimized or
             !c.window_visible(original) or c.window_modal(original) != original) return false;
@@ -82,6 +86,64 @@ pub fn valid(raw: [*c]Seat) callconv(.c) bool {
     // already selected card to a different client. No work when inactive.
     for (state.ids[0..state.count]) |id| if (find(server, id) == null) return false;
     return true;
+}
+
+pub fn closing(seat: *Seat) bool {
+    const ring = circle(&seat.switcher) orelse return false;
+    return ring.closing;
+}
+
+// Permit only the activation already chosen by this ending gesture.
+pub fn handoff(seat: *Seat, target: ?*Surface) bool {
+    return target != null and closing(seat) and seat.selected == target.? and circle(&seat.switcher).?.handoff == target.?.map_id and valid(seat);
+}
+
+fn beginClose(seat: *Seat, target: ?*Surface) bool {
+    const ring = circle(&seat.switcher) orelse return false;
+    if (ring.closing or seat.switcher.circle_stale) return false;
+    const host = focus.hostOf(seat) orelse return false;
+    const style = host.switcher_circle orelse return false;
+    var now: i64 = 0;
+    var base: [4]f32 = undefined;
+    var accent: [4]f32 = undefined;
+    var bg = false;
+    if (!style(host.context, &now, &base, &accent, &bg)) return false;
+    ring.appear.retargetTo(now, 0, @import("ui").anim.curveFor(.switcher_close));
+    if (ring.appear.settled(now)) return false;
+    ring.closing = true;
+    ring.hovered = null;
+    if (target) |window| {
+        ring.handoff = window.map_id;
+        seat.switcher.selected = @intCast(std.mem.indexOfScalar(u64, seat.switcher.ids[0..seat.switcher.count], window.map_id) orelse return false);
+    }
+    seat.server.*.switcher_tick = tick;
+    c.desktop_changed(seat.server);
+    return true;
+}
+
+pub fn userDismiss(seat: *Seat) void {
+    if (!beginClose(seat, null)) dismiss(seat);
+}
+
+fn hovered(seat: *Seat, ring: *Circle) ?usize {
+    if (!seat.inside or ring.closing) return null;
+    return ring.pick(c.wl_fixed_to_double(seat.x), c.wl_fixed_to_double(seat.y));
+}
+
+// One normal shell sample after a pending icon request completes. No
+// stored title, client pointer, polling timer or independent animation.
+export fn desktop_switcher_icon_ready(server: *Server) void {
+    const seat: *Seat = server.seat orelse return;
+    if (seat.switcher.circle == null or closing(seat) or server.switcher_tick != null) return;
+    server.switcher_tick = tick;
+    c.desktop_changed(server);
+}
+
+pub fn motion(seat: *Seat) void {
+    const ring = circle(&seat.switcher) orelse return;
+    if (ring.closing or hovered(seat, ring) == ring.hovered) return;
+    seat.server.*.switcher_tick = tick;
+    c.desktop_changed(seat.server);
 }
 
 pub fn cancel(seat: *Seat) bool {
@@ -179,6 +241,10 @@ fn releaseCircle(seat: *Seat) void {
 fn fallback(raw: [*c]Seat) callconv(.c) bool {
     const seat: *Seat = raw;
     if (seat.switcher.circle == null) return false;
+    if (closing(seat)) {
+        _ = cancel(seat);
+        return false;
+    }
     releaseCircle(seat);
     sample(seat, true);
     if (draw(seat)) return true;
@@ -211,14 +277,39 @@ fn drawCircle(seat: *Seat, opening: bool, reverse: bool, selecting: bool) bool {
     }
     const ring = circle(state).?;
     if (selecting) ring.select(state.selected, now);
-    const moving = ring.sample(now);
+    if (ring.closing and ring.appear.settled(now)) return false;
+    const sliding = ring.sample(now);
+    const moving = ring.updateHover(now, hovered(seat, ring), state.selected) or sliding;
     var rows: [c.NATIVE_SWITCHER_MAX_WINDOWS]c.struct_desktop_window = undefined;
     var specs: [c.NATIVE_SWITCHER_MAX_WINDOWS]c.struct_desktop_sector = undefined;
     for (ring.visible[0..ring.used], 0..) |v, i| {
         const window = find(server, state.ids[v.index]) orelse return false;
         const s = v.placement.sector;
         const selected = v.index == state.selected;
-        specs[i] = .{ .x = s.x, .y = s.y, .width = s.width, .height = s.height, .arc = .{ .center = s.arc.center, .radii = s.arc.radii, .axis = s.arc.axis, .half_angle = s.arc.half_angle }, .border_color = if (selected) accent else base, .background = bg };
+        const card = ring.cards[v.index];
+        const intensity: f32 = if (selected) 1 else std.math.clamp(card.hover.value(now), 0, 1);
+        var color: [4]f32 = undefined;
+        for (&color, base, accent) |*component, a, b| component.* = a + (b - a) * intensity;
+        for (color[0..3]) |*channel| channel.* *= color[3];
+        specs[i] = .{
+            .member = @intCast(card.member),
+            .members = @intCast(ring.groups[card.group].count),
+            .groups = @intCast(ring.count),
+            .page = @intCast(ring.current.? / @import("switcher/layout.zig").page_size),
+            .hub = (ring.hovered orelse state.selected) == v.index,
+            .workspace = if (server.workspace_enabled) workspace.slot(window) else 0,
+            .head = state.head,
+            .arrow = ring.arrow.value(now),
+            .fade = @import("switcher/layout.zig").hubFade(ring.appear.value(now)),
+            .intensity = intensity,
+            .x = s.x,
+            .y = s.y,
+            .width = s.width,
+            .height = s.height,
+            .arc = .{ .center = s.arc.center, .radii = s.arc.radii, .axis = s.arc.axis, .half_angle = s.arc.half_angle },
+            .border_color = color,
+            .background = bg,
+        };
         rows[i] = .{ .id = window.map_id, .title = window.title, .app_id = window.app_id, .active = selected, .sector = &specs[i] };
     }
     if (ring.used == 0 or !c.desktop_switcher_draw(server, ring.box, &rows, ring.used, state.count, state.selected)) return false;
@@ -265,9 +356,13 @@ fn sample(seat: *Seat, opening: bool) void {
 // exact rounded draw offset for pointer hits until the next changed frame.
 fn tick(raw: [*c]Seat) callconv(.c) bool {
     const seat: *Seat = raw orelse return false;
-    if (!valid(seat)) return cancel(seat);
+    if (!valid(seat)) {
+        const changed = cancel(seat);
+        if (changed) focus.sync(seat);
+        return changed;
+    }
     if (seat.switcher.circle != null) {
-        if (!drawCircle(seat, false, false, false)) _ = fallback(seat);
+        if (!drawCircle(seat, false, false, false) and !fallback(seat)) focus.sync(seat);
         return true;
     }
     const old = seat.switcher.offset;
@@ -278,7 +373,7 @@ fn tick(raw: [*c]Seat) callconv(.c) bool {
 }
 
 pub fn member(seat: *Seat, reverse: bool) void {
-    if (seat.switcher.circle != null and valid(seat) and triggerHeld(seat)) stepCircle(seat, reverse, true);
+    if (seat.switcher.circle != null and !closing(seat) and valid(seat) and triggerHeld(seat)) stepCircle(seat, reverse, true);
 }
 
 fn stepCircle(seat: *Seat, reverse: bool, within: bool) void {
@@ -298,6 +393,7 @@ fn advance(state: *Switcher, reverse: bool) void {
 // False means the host cannot provide a held visual gesture: retain the
 // pre-existing direct focus-cycle action for that configured shortcut.
 pub fn step(seat: *Seat, reverse: bool) bool {
+    if (closing(seat)) _ = cancel(seat);
     if (active(seat)) {
         if (!valid(seat)) {
             dismiss(seat);
@@ -381,12 +477,14 @@ pub fn step(seat: *Seat, reverse: bool) bool {
 /// The caller owns both button edges and never sends either to a client.
 pub fn press(seat: *Seat, code: u32) void {
     if (!active(seat)) return;
+    if (closing(seat)) return;
+    const can_close = current(seat);
     const target = pointerTarget(seat, code);
     // Install the release fence for hits and misses before either activation
     // or retirement can repick pointer focus.
     seat.switcher_pointer_grab = true;
     seat.press_serial = 0;
-    if (target) |window| acceptTarget(seat, window) else dismiss(seat);
+    if (target) |window| acceptTarget(seat, window) else if (can_close) userDismiss(seat) else dismiss(seat);
 }
 
 // A disappearing child can invalidate a card before its map ID goes away.
@@ -410,6 +508,7 @@ fn pointerTarget(seat: *Seat, code: u32) ?*Surface {
 }
 
 pub fn accept(seat: *Seat) void {
+    if (closing(seat)) return;
     if (!active(seat)) return;
     if (!current(seat)) return dismiss(seat);
     const id = seat.switcher.ids[seat.switcher.selected];
@@ -418,7 +517,7 @@ pub fn accept(seat: *Seat) void {
 }
 
 fn acceptTarget(seat: *Seat, target: *Surface) void {
-    _ = cancel(seat);
+    if (!beginClose(seat, target)) _ = cancel(seat);
     if (seat.selected == target) {
         Origin.emitDetail(seat.server, .seat_windows_seat_activate_window, Origin.detailBit(.desktop));
     } else {

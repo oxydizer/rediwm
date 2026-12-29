@@ -50,6 +50,10 @@ pub fn reloadIcons(self: *Host) void {
 pub fn iconReady(_: c_int, _: wl.EventMask, self: *Host) c_int {
     const service = self.icon_service orelse return 0;
     service.drainCompletions();
+    if (self.switcher_icon_pending) {
+        self.switcher_icon_pending = false;
+        native.desktop_switcher_icon_ready(self.server);
+    }
     self.bar.dirty = true;
     if (self.app) |*app| watcher.Worker.signal(app.worker.wake_main);
     return 0;

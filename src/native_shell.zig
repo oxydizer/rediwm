@@ -35,6 +35,7 @@ const Shell = struct {
     menu: View = .{},
     menu_tip: View = .{},
     switcher: View = .{},
+    switcher_hub: View = .{},
     switcher_visible: bool = false,
     switcher_previews: previews.Deck = .{},
     start_previews: previews.Deck = .{},
@@ -442,6 +443,7 @@ const Shell = struct {
                 }
                 if (self.switcher_visible and (self.preview_count == 0 or self.preview_requests[0].polar == null)) self.switcher_previews.sync(self.server, switcher_valid, self.preview_requests[0..self.preview_count]);
             }
+            if (self.switcher_hub.buffer != null) show(nodeOf(&self.switcher_hub), self.switcher_visible and self.preview_count != 0 and self.preview_requests[0].polar != null);
         }
     }
 
@@ -497,7 +499,7 @@ const Shell = struct {
         self.chip_previews.deinit();
         server.osd_view = null;
         server.tooltip_view = null;
-        for ([_]*View{ &self.prompt, &self.switcher, &self.tooltip, &self.osd, &self.chip_preview, &self.menu_tip, &self.menu, &self.scrim, &self.panel, &self.view }) |view| {
+        for ([_]*View{ &self.prompt, &self.switcher_hub, &self.switcher, &self.tooltip, &self.osd, &self.chip_preview, &self.menu_tip, &self.menu, &self.scrim, &self.panel, &self.view }) |view| {
             if (view.buffer != null) c.rediwm_node_destroy(nodeOf(view));
         }
         alloc.destroy(self);
@@ -576,6 +578,10 @@ fn paintPhysical(view: *View, box: Box, raster: Raster, paint: PhysicalPaint, co
 }
 
 const SwitcherPaint = struct {
+    fn hub(raw: ?*anyopaque, pixels: [*c]u32, w: c_int, h: c_int, scale: f32) callconv(.c) bool {
+        const args: *SwitcherPaint = @ptrCast(@alignCast(raw.?));
+        return args.host.switcher_hub.?(args.host.context, args.rows, args.count, args.box.width, pixels, w, h, scale);
+    }
     host: *const Host,
     rows: [*c]const c.struct_desktop_window,
     count: usize,
@@ -611,6 +617,21 @@ export fn desktop_switcher_draw(server: *Server, box: Box, rows: [*c]const c.str
         desktop_switcher_hide(server);
         return false;
     };
+    if (circular and shell.host.switcher_hub != null) {
+        const s = rows[0].sector.*;
+        if (s.head >= server.head_count or (shell.switcher_hub.buffer == null and !shell.addView(&shell.switcher_hub))) {
+            desktop_switcher_hide(server);
+            return false;
+        }
+        const head = &server.heads[s.head];
+        const raster = (if (head.pixels.width > 0 and head.pixels.height > 0) Raster.forMenu(box, c.output_pixels(head, box)) else null) orelse Raster{ .width = box.width, .height = box.height, .scale = 1 };
+        paintPhysical(&shell.switcher_hub, box, raster, SwitcherPaint.hub, &context) catch {
+            desktop_switcher_hide(server);
+            return false;
+        };
+        c.rediwm_buffer_set_opacity(shell.switcher_hub.buffer, s.fade);
+    }
+    if (shell.switcher_hub.buffer != null) show(nodeOf(&shell.switcher_hub), circular);
     shell.switcher_visible = true;
     if (circular) {
         shell.preview_count = count;
@@ -634,6 +655,7 @@ export fn desktop_switcher_draw(server: *Server, box: Box, rows: [*c]const c.str
 export fn desktop_switcher_hide(server: *Server) void {
     const shell = of(server) orelse return;
     shell.switcher_visible = false;
+    if (shell.switcher_hub.buffer != null) show(nodeOf(&shell.switcher_hub), false);
     shell.preview_count = 0;
     shell.switcher_previews.clear();
     if (shell.switcher.buffer != null) show(nodeOf(&shell.switcher), false);

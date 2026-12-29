@@ -16,16 +16,8 @@ pub fn paint(_: ?*anyopaque, rows: [*c]const native.struct_desktop_window, count
         const d: f32 = @floatFromInt(width);
         if (rows[0].sector.*.background) {
             const bg = palette.window_bg;
-            r.fillRect(4, 4, d - 8, d - 8, .{ .color = .{ bg[0], bg[1], bg[2], 1 }, .radius = d / 2, .border_width = 1, .border_color = colors.border });
+            r.fillRect(4, 4, d - 8, d - 8, .{ .color = .{ bg[0], bg[1], bg[2], bg[3] * rows[0].sector.*.fade }, .radius = d / 2, .border_width = 1, .border_color = colors.border });
         }
-        const hub = @floor(d * 0.36 - 16);
-        const x = @floor((d - hub) / 2);
-        r.fillRect(x, x, hub, hub, .{ .color = colors.item_bg, .radius = hub / 2, .border_width = 1, .border_color = colors.border });
-        for (rows[0..count]) |row| if (row.active) {
-            r.drawTextCentered(x + 8, d / 2 - 22, hub - 16, 20, .{ .content = if (row.title != null) std.mem.span(row.title) else "", .font_size = palette.switcher_title_size, .color = colors.fg });
-            r.drawTextCentered(x + 8, d / 2 + 2, hub - 16, 20, .{ .content = if (row.app_id != null) std.mem.span(row.app_id) else "", .font_size = palette.switcher_app_size, .color = colors.dim });
-            break;
-        };
         return true;
     }
     if (rows == null or raw == null or count == 0 or count > 128 or total < count or selected >= total or width <= 0 or width > layout.max_width or height != layout.panel_height) return false;
@@ -82,4 +74,65 @@ test "native visual switcher raster changes selected card and clears its transpa
     }
     try std.testing.expect(changed);
     try std.testing.expect(!paint(null, &rows, 2, 2, 2, width, height, pixels.ptr));
+}
+
+/// Foreground above retained sectors, rasterized at the selected head's
+/// physical density. Borrow only the catalog entry for this synchronous draw.
+pub fn paintHub(context: ?*anyopaque, rows: [*c]const native.struct_desktop_window, count: usize, width: c_int, raw: [*c]u32, w: c_int, h: c_int, scale: f32) callconv(.c) bool {
+    if (rows == null or count == 0 or count > 128 or width < 360 or width > 720 or raw == null or w <= 0 or h <= 0) return false;
+    const host = @import("../native_desktop.zig").Host.from(context);
+    const hub = @import("../switcher/hub.zig");
+    const i18n = @import("i18n");
+    const pixels = raw[0 .. @as(usize, @intCast(w)) * @as(usize, @intCast(h))];
+    @memset(pixels, 0);
+    var r = ui.paint.Renderer.init(pixels, w, h, scale);
+    const palette = ui.theme.shellPalette();
+    r.palette = palette;
+    const colors = palette.switcherColors();
+    const m = hub.metrics(width);
+    const x: f32 = @floatFromInt(m.x);
+    const d: f32 = @floatFromInt(m.size);
+    const text_scale = @max(0.85, m.factor);
+    hub.disc(&r, x, x, d, palette);
+    for (rows[0..count]) |row| {
+        const s = row.sector.*;
+        if (!s.hub) continue;
+        const app = if (row.app_id != null) std.mem.span(row.app_id) else "";
+        const name = @import("../server/icons.zig").iconNameForEntries(host.bar.catalog, app);
+        const icons = @import("../icon_service.zig");
+        const lookup: icons.Lookup = if (host.icon_service) |service| service.request(name, @intFromFloat(@ceil(40 * scale))) else .missing;
+        host.switcher_icon_pending = lookup == .pending;
+        const entry: ?icons.Entry = if (lookup == .ready) lookup.ready else null;
+        hub.icon(&r, m, palette, if (entry) |e| .{ .pixels = e.pixels, .width = e.size, .height = e.size } else null);
+        if (entry == null) {
+            const k = @as(f32, @floatFromInt(m.icon_size)) / 40;
+            r.drawIcon(@as(f32, @floatFromInt(m.icon_x)) + 5 * k, @as(f32, @floatFromInt(m.icon_y)) + 5 * k, 30 * k, 30 * k, .{ .id = .generic, .color = colors.fg });
+        }
+        hub.caption(&r, x, d, d / 2 - 22 * m.factor, if (row.title != null) std.mem.span(row.title) else "", palette.switcher_title_size * text_scale, colors.fg);
+        var workspace_buf: [128]u8 = undefined;
+        const workspace = if (s.workspace != 0) i18n.fmt(&workspace_buf, i18n.tr("Workspace {n}"), .{ .n = s.workspace }) catch "" else i18n.tr("Window");
+        hub.caption(&r, x, d, d / 2 + 2 * m.factor, workspace, palette.switcher_app_size * text_scale, colors.dim);
+        var count_buf: [64]u8 = undefined;
+        const counter = std.fmt.bufPrint(&count_buf, "{d} / {d}", .{ s.member + 1, s.members }) catch "";
+        hub.caption(&r, x, d, d / 2 + 24 * m.factor, counter, palette.switcher_app_size * text_scale, colors.fg);
+        hub.dots(&r, x, d, m.factor, s.groups, s.page, palette);
+        break;
+    }
+    for (rows[0..count]) |row| {
+        const s = row.sector.*;
+        if (!row.active or s.members < 2) continue;
+        const b = hub.badge(width, s);
+        const bx: f32 = @floatFromInt(b.x);
+        const by: f32 = @floatFromInt(b.y);
+        hub.badgeDisc(&r, bx, by, b.diameter, palette);
+        var buf: [8]u8 = undefined;
+        const label = std.fmt.bufPrint(&buf, "{d}", .{s.members}) catch "";
+        const tw = ui.text.measureWidthF(label, .manrope_heavy, b.font_size, scale) catch b.diameter;
+        const th = b.font_size + 6;
+        r.drawText(bx + (b.diameter - tw) / 2, by + (b.diameter - th) / 2, tw + 4, th, .{ .content = label, .font_size = b.font_size, .weight = 700, .color = palette.on_accent });
+    }
+    const angle = rows[0].sector.*.arrow;
+    const a = hub.arrow(width, angle);
+    r.drawIcon(@as(f32, @floatFromInt(a.x)) + a.off, @as(f32, @floatFromInt(a.y)) + a.off, a.size, a.size, .{ .id = .caret_up, .rotation = angle, .color = colors.selected_border });
+    return true;
 }

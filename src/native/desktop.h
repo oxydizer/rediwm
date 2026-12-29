@@ -49,7 +49,9 @@ struct desktop_sector {
   struct rediwm_sector arc;
   int32_t x, y, width, height;
   float border_color[4];
-  bool background;
+  bool background, hub;
+  uint32_t member, members, groups, page, workspace, head;
+  float arrow, fade, intensity;
 };
 struct desktop_window {
   const struct desktop_sector *sector;
@@ -218,6 +220,7 @@ struct desktop_host {
   /* Actual keymap Logo modifier, for compositor-owned window moves. */
   bool (*move_modifier)(void *context);
   /* Synchronous borrowed labels; no client image or preview capture. */
+  bool (*switcher_hub)(void *, const struct desktop_window *, size_t, int, uint32_t *, int, int, float);
   bool (*switcher_paint)(void *context, const struct desktop_window *rows, size_t count,
                          size_t total, size_t selected, int width, int height, uint32_t *pixels);
   bool (*shell_shortcut)(void *context, int action);
@@ -322,6 +325,7 @@ struct desktop_input_device {
 size_t desktop_input_devices(void *server, struct desktop_input_device *out, size_t capacity);
 void desktop_window_rules_refresh(void *server);
 void desktop_repaint(void *server);
+void desktop_switcher_icon_ready(void *server);
 void desktop_session_failed(void *server);
 void desktop_session_quit(void *server);
 bool desktop_emoji_valid(void *server, const struct emoji_target *target);

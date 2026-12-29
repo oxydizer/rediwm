@@ -1756,12 +1756,20 @@ fn switcherNavigation(_: ?*anyopaque, code: u32) callconv(.c) c_int {
 var switcher_hide_count: usize = 0;
 var switcher_box: c.struct_rediwm_snap = .{};
 var switcher_selection: usize = 0;
+var hub_id: u64 = 0;
+var hub_count: u32 = 0;
+var hub_highlight: f32 = 0;
 var switcher_rows: [128]u64 = @splat(0);
 export fn desktop_switcher_draw(_: *Server, box: c.struct_rediwm_snap, rows: [*c]const c.struct_desktop_window, count: usize, _: usize, selected: usize) bool {
     switcher_draw_count += 1;
     drawn_offset = rows[0].switcher_offset;
     switcher_box = box;
     switcher_selection = selected;
+    for (rows[0..count]) |row| if (row.sector != null and row.sector.*.hub) {
+        hub_id = row.id;
+        hub_count = row.sector.*.members;
+        hub_highlight = row.sector.*.intensity;
+    };
     for (rows[0..count], 0..) |row, i| switcher_rows[i] = row.id;
     return true;
 }
@@ -2054,6 +2062,7 @@ test "native visual switcher freezes MRU, pairs keys and accepts only opener mod
     // Start a new MRU gesture, group two windows and pick from the
     // exact negative-origin snapshot, without resampling the input clock.
     const old0 = surfaces[0].app_id;
+    constrained = false;
     const old2 = surfaces[2].app_id;
     surfaces[0].app_id = @constCast("editor");
     surfaces[2].app_id = @constCast("editor");
@@ -2090,6 +2099,17 @@ test "native visual switcher freezes MRU, pairs keys and accepts only opener mod
     Ring.clock = 3000;
     if (server.switcher_tick) |tick| try expect(tick(seat));
     try expect(server.switcher_tick == null);
+    c.seat_motion(seat, null, 40, c.wl_fixed_from_int(-550), c.wl_fixed_from_int(switcher_box.y + 600));
+    try expect(server.switcher_tick != null);
+    _ = server.switcher_tick.?(seat);
+    Ring.clock = 4500;
+    if (server.switcher_tick) |tick| _ = tick(seat);
+    try expect(hub_id == surfaces[2].map_id and hub_count == 2 and hub_highlight == 1 and switcher_selection == 2);
+    try expect(server.switcher_tick == null);
+    const before_icon = switcher_draw_count;
+    c.desktop_switcher_icon_ready(&server);
+    try expect(server.switcher_tick != null and server.switcher_tick.?(seat));
+    try expect(server.switcher_tick == null and switcher_draw_count == before_icon + 1);
     // A stale child at the selected sector cannot redirect a press.
     seat.x = c.wl_fixed_from_int(switcher_box.x + 360);
     seat.y = c.wl_fixed_from_int(switcher_box.y + 120);
@@ -2113,7 +2133,45 @@ test "native visual switcher freezes MRU, pairs keys and accepts only opener mod
     if (server.switcher_tick) |tick| try expect(tick(seat));
     c.seat_button(seat, null, 40, 40, 272, c.WL_POINTER_BUTTON_STATE_PRESSED);
     c.seat_button(seat, null, 40, 40, 272, c.WL_POINTER_BUTTON_STATE_RELEASED);
-    try expect(seat.selected == &surfaces[1] and seat.switcher.circle == null);
+    try expect(seat.selected == &surfaces[1] and seat.switcher.circle != null and server.switcher_tick != null);
+    const before_close = switcher_hide_count;
+    c.seat_motion(seat, null, 40, c.wl_fixed_from_int(-550), c.wl_fixed_from_int(switcher_box.y + 600));
+    Ring.clock += 16;
+    try expect(server.switcher_tick.?(seat) and switcher_hide_count == before_close and hub_id == surfaces[1].map_id);
+    c.seat_button(seat, null, 40, 40, 272, c.WL_POINTER_BUTTON_STATE_PRESSED);
+    c.seat_button(seat, null, 40, 40, 272, c.WL_POINTER_BUTTON_STATE_RELEASED);
+    try expect(seat.selected == &surfaces[1] and seat.switcher.circle != null);
+    Ring.clock += 3000;
+    try expect(server.switcher_tick.?(seat));
+    try expect(switcher_hide_count == before_close + 1 and seat.switcher.circle == null and server.switcher_tick == null);
+    // A disappearing member while collapsing retires without waiting for time.
+    seat.inside = true;
+    shortcut = c.SHORTCUT_NEXT;
+    events.key.?(seat, null, 40, 40, 15, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    events.key.?(seat, null, 40, 40, 15, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    Ring.clock += 3000;
+    if (server.switcher_tick) |tick| _ = tick(seat);
+    shortcut = c.SHORTCUT_NONE;
+    events.key.?(seat, null, 40, 40, 1, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    events.key.?(seat, null, 40, 40, 1, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    try expect(seat.switcher.circle != null and server.switcher_tick != null);
+    const lost_id = surfaces[0].map_id;
+    surfaces[0].map_id = 0;
+    server.sync_focus.?(seat);
+    try expect(seat.switcher.circle == null and server.switcher_tick == null);
+    surfaces[0].map_id = lost_id;
+    c.desktop_switcher_icon_ready(&server);
+    try expect(server.switcher_tick == null);
+    switcher_time(Ring.clock, true);
+    shortcut = c.SHORTCUT_NEXT;
+    events.key.?(seat, null, 40, 40, 15, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    events.key.?(seat, null, 40, 40, 15, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    try expect(seat.switcher.circle != null and server.switcher_tick == null);
+    shortcut = c.SHORTCUT_NONE;
+    events.key.?(seat, null, 40, 40, 1, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    events.key.?(seat, null, 40, 40, 1, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    try expect(seat.switcher.circle == null and server.switcher_tick == null);
+    switcher_time(Ring.clock, false);
     surfaces[0].app_id = old0;
     surfaces[2].app_id = old2;
     server.polar_ready = null;

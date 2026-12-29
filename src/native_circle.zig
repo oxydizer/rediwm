@@ -7,7 +7,7 @@ const layout = @import("switcher/layout.zig");
 const identity = @import("switcher/app_identity.zig").appIdentity;
 const Anim = ui.anim.Anim;
 const max = c.NATIVE_SWITCHER_MAX_WINDOWS;
-const Card = struct { group: usize, member: usize, stack: Anim = .{} };
+const Card = struct { group: usize, member: usize, hover: Anim = .{}, stack: Anim = .{} };
 const Group = struct { first: usize, front: usize, count: usize = 0 };
 const Snapshot = struct { index: usize, placement: layout.CardPlacement };
 const Self = @This();
@@ -20,6 +20,11 @@ current: ?usize = null,
 scroll: Anim = .{},
 expand: Anim = .{},
 appear: Anim = .{},
+arrow: Anim = .{},
+hovered: ?usize = null,
+closing: bool = false,
+handoff: u64 = 0,
+
 box: c.struct_rediwm_snap,
 visible: [max]Snapshot = undefined,
 used: usize = 0,
@@ -103,6 +108,18 @@ pub fn sample(self: *Self, now: i64) bool {
         }
     }
     return moving;
+}
+
+pub fn updateHover(self: *Self, now: i64, hovered: ?usize, selected: usize) bool {
+    self.hovered = if (self.closing) null else hovered;
+    var moving = false;
+    for (self.cards[0..self.total], 0..) |*card, i| {
+        const target: f32 = if (self.hovered == i and i != selected) 1 else 0;
+        if (card.hover.to != target) card.hover.retargetTo(now, target, ui.anim.curveFor(.titlebar_hover));
+        if (!card.hover.settled(now)) moving = true;
+    }
+    @import("switcher/hub.zig").steer(&self.arrow, now, self.count, self.current.? / layout.page_size, if (self.hovered) |i| self.cards[i].group else null, self.scroll.value(now));
+    return moving or !self.arrow.settled(now);
 }
 
 pub fn pick(self: *const Self, x: f64, y: f64) ?usize {

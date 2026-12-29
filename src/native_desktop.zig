@@ -186,6 +186,7 @@ pub const Host = struct {
     power_policy: @import("native_power_policy.zig") = .{},
     osd: @import("taskbar/native_osd.zig") = .{},
     switcher_scroll: ui.anim.Anim = .{},
+    switcher_icon_pending: bool = false,
 
     tooltip: @import("taskbar/native_tooltip.zig") = .{},
     media: @import("media/native_service.zig") = .{},
@@ -227,9 +228,9 @@ pub const Host = struct {
         now[0] = ui.anim.nowMs();
         background[0] = prefs.compositor.switcher_circle_bg;
         const colors = ui.theme.shellPalette().switcherColors();
-        for ([_][*c]f32{ base, accent }, [_][4]f32{ colors.item_border, colors.selected_border }) |dst, rgba| {
-            dst[0..4].* = .{ rgba[0] * rgba[3], rgba[1] * rgba[3], rgba[2] * rgba[3], rgba[3] };
-        }
+        // As in Classic, interpolate straight colors before premultiplying.
+        base[0..4].* = colors.item_border;
+        accent[0..4].* = colors.selected_border;
         return true;
     }
 
@@ -825,6 +826,7 @@ pub fn main(init: std.process.Init) u8 {
         .switcher_sample = Host.switcherSample,
         .switcher_navigation = keyboard_input.switcherNavigation,
         .move_modifier = keyboard_input.moveModifier,
+        .switcher_hub = @import("taskbar/native_switcher_paint.zig").paintHub,
         .switcher_paint = @import("taskbar/native_switcher_paint.zig").paint,
         .shell_shortcut = Host.shellShortcut,
         .super_tap = keyboard_input.superTap,
