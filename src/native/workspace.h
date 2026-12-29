@@ -4,7 +4,7 @@
 
 enum { NATIVE_WORKSPACE_COUNT = 32 };
 struct desktop_workspace_state {
-  bool enabled, split_mode, split_active;
+  bool enabled, split_mode, split_active, scrolling_mode;
   uint32_t current, existing, occupied, floating, scrolling;
 };
 bool desktop_workspace_select(void *server, uint32_t id);

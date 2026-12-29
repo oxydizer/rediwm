@@ -276,6 +276,7 @@ pub fn runWorkspaceSelection(self: *Host) void {
     switch (id) {
         menu.classic_id => self.setNativeLayout(false),
         menu.tiling_id => self.setNativeMode(.tiling),
+        menu.scrolling_id => self.setNativeMode(.scrolling),
         menu.floating_id => _ = native.desktop_layout_workspace_toggle(self.server),
         else => _ = native.desktop_workspace_select(self.server, id),
     }

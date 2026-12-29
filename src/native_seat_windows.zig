@@ -648,7 +648,7 @@ export fn desktop_workspace_state(server: *c.struct_server, state: *c.struct_des
     for (1..workspace.count + 1) |each| if (@import("native_auto_layout.zig").kindOf(server, @intCast(each)) == .scrolling) {
         scrolling |= workspace.bit(@intCast(each));
     };
-    state.* = .{ .enabled = server.workspace_enabled, .split_mode = server.automatic_layout, .split_active = server.automatic_layout and server.automatic_suspended & workspace.bit(id) == 0, .current = id, .existing = server.workspace_existing | workspace.bit(id), .occupied = 0, .floating = server.automatic_suspended, .scrolling = scrolling };
+    state.* = .{ .enabled = server.workspace_enabled, .split_mode = server.automatic_layout, .scrolling_mode = server.automatic_scrolling, .split_active = server.automatic_layout and server.automatic_suspended & workspace.bit(id) == 0, .current = id, .existing = server.workspace_existing | workspace.bit(id), .occupied = 0, .floating = server.automatic_suspended, .scrolling = scrolling };
     var windows = wl.Surfaces.init(&server.surfaces);
     while (windows.next()) |surface| {
         if (surface.owner != null or !presentAny(surface)) continue;

@@ -71,12 +71,7 @@ pub const Menu = struct {
                 .window => |window| window.label(),
                 .remove => i18n.tr("Remove from dock"),
                 .unpin => i18n.tr("Unpin from dock"),
-                .desktop_mode => |mode| switch (mode) {
-                    .classic => i18n.tr("Classic"),
-                    .canvas => i18n.tr("Canvas"),
-                    .tiling => i18n.tr("Tiling"),
-                    .scrolling => i18n.tr("Scrolling"),
-                },
+                .desktop_mode => |mode| @import("desktop_mode_label.zig").of(mode),
             };
         }
     };
