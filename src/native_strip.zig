@@ -4,8 +4,8 @@
 //! far outside the display, and is on that display alone. The view follows the
 //! selected window.
 //!
-//! Not here yet: gestures and gliding (the view jumps), dropping a dragged
-//! window into the strip, and Classic's Border seams.
+//! Not here yet: gestures, gliding (the view jumps), scrolling while a drag
+//! rests near the display's edge, and Classic's Border seams.
 const std = @import("std");
 const c = @import("native_scene");
 const scroll = @import("scroll_layout.zig");

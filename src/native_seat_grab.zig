@@ -192,6 +192,7 @@ pub fn update(seat: *Seat) void {
         if (!c.window_divider_drag(surface, dx, dy)) end(seat, true);
         return;
     }
+    if (grab.arrange) return arrange(seat, dx, dy);
     if (grab.restore_mode) {
         var x = c.wl_fixed_to_double(seat.x);
         var y = c.wl_fixed_to_double(seat.y);
@@ -220,9 +221,31 @@ pub fn update(seat: *Seat) void {
     c.window_resize(surface, box, grab.edges, true);
 }
 
+/// A tile or column stays where it is until the drop, as in Classic: only the
+/// preview moves.
+fn arrange(seat: *Seat, dx: f64, dy: f64) void {
+    const grab = &seat.grab;
+    const surface: *Surface = grab.target;
+    if (!c.window_arrange_can(surface)) return end(seat, true);
+    if (!grab.restore_started) {
+        if (@abs(dx) < snap.unsnap_px and @abs(dy) < snap.unsnap_px) return;
+        grab.restore_started = true;
+    }
+    if (comptime @hasDecl(root, "Host")) tabs.windowMoved(seat, surface);
+    var target: c.struct_edge_snap = .{};
+    if (!candidate(seat, &target)) target = .{};
+    if (!std.meta.eql(target, seat.server.*.snap_preview)) @import("native_repaint_origin.zig").emit(seat.server, .seat_grab_move_to);
+}
+
 fn candidate(seat: *Seat, result: *c.struct_edge_snap) bool {
     const grab = &seat.grab;
     const s: *Surface = grab.target orelse return false;
+    if (grab.arrange) {
+        // Over a tab strip the window joins that one instead.
+        if (!seat.active or !seat.inside or !grab.restore_started or seat.transfer != null or c.popup_grab(seat.server) != null or
+            seat.xdg_menu_target != 0 or seat.xdg_menu_opener_grab or seat.server.*.joining_window != 0) return false;
+        return c.window_arrange_target(s, c.wl_fixed_to_double(seat.x), c.wl_fixed_to_double(seat.y), result);
+    }
     if (!seat.active or !seat.inside or !grab.interactive or !grab.moved or grab.edges != 0 or seat.transfer != null or c.popup_grab(seat.server) != null or
         seat.xdg_menu_target != 0 or seat.xdg_menu_opener_grab or
         (grab.restore_mode and (!grab.restore_started or !s.drag_restore.held or s.drag_restore.pending))) return false;
@@ -269,7 +292,11 @@ pub fn end(seat: *Seat, cancel: bool) void {
     const trace = @import("native_cursor_trace.zig");
     if (trace.active()) trace.record("grab_end", "edges={d} moved={d} cancel={d}", .{ grab.edges, @intFromBool(grab.moved), @intFromBool(cancel) });
     band.release(grab.target, c.wl_fixed_to_double(seat.x), c.wl_fixed_to_double(seat.y), !cancel and !grab.moved and seat.active and seat.inside and seat.selected == grab.target and seat.buttons == 0 and c.popup_grab(server) == null);
-    if (grab.restore_mode) {
+    if (grab.arrange) {
+        if (cancel) if (comptime @hasDecl(root, "Host")) {
+            _ = tabs.windowDropped(seat, grab.target, false);
+        };
+    } else if (grab.restore_mode) {
         if (grab.restore_started) c.window_drag_restore_end(grab.target, cancel);
     } else if (grab.edges != 0) {
         c.window_resize(grab.target, if (cancel) grab.initial else grab.requested, grab.edges, false);
@@ -278,7 +305,9 @@ pub fn end(seat: *Seat, cancel: bool) void {
         return moveTo(grab.target, grab.initial);
     }
     const joined = if (comptime @hasDecl(root, "Host")) grab.interactive and grab.moved and grab.edges == 0 and tabs.windowDropped(seat, grab.target, true) else false;
-    if (drop and !joined) _ = c.window_edge_drop_move(grab.target, c.wl_fixed_to_double(seat.x), c.wl_fixed_to_double(seat.y), &grab.seam, &target, if (grab.restore_mode) null else &grab.initial);
+    if (drop and !joined and grab.arrange) {
+        _ = c.window_arrange_drop(grab.target, c.wl_fixed_to_double(seat.x), c.wl_fixed_to_double(seat.y), &target);
+    } else if (drop and !joined) _ = c.window_edge_drop_move(grab.target, c.wl_fixed_to_double(seat.x), c.wl_fixed_to_double(seat.y), &grab.seam, &target, if (grab.restore_mode) null else &grab.initial);
     // Retire the preview even while the size configure awaits its client.
     if (visible.kind != 0) @import("native_repaint_origin.zig").emit(server, .seat_grab_move_to);
 }
@@ -295,13 +324,22 @@ fn fixedLayout(surface: *const Surface) bool {
 // button serial is manufactured and no titlebar protocol is required.
 pub fn beginSuperMove(seat: *Seat, surface: *Surface) bool {
     const restore_mode = fixedLayout(surface);
-    if (restore_mode and !c.window_drag_restore_can(surface)) return false;
+    if (restore_mode and !movable(surface)) return false;
     const box = c.window_bounds(surface);
     if (box.width < 1 or box.height < 1 or box.width > c.MAX_SIDE or box.height > c.MAX_SIDE) return false;
     claimSuper(seat, surface);
     startGrab(seat, surface, box, 0, restore_mode, true, null, false);
     focus.sync(seat);
     return true;
+}
+
+/// Whether a drag can move a window that is not floating.
+fn movable(surface: *Surface) bool {
+    return arrangeable(surface) or c.window_drag_restore_can(surface);
+}
+
+fn arrangeable(surface: *Surface) bool {
+    return automatic(surface) and c.window_arrange_can(surface);
 }
 
 fn claimSuper(seat: *Seat, surface: *Surface) void {
@@ -352,7 +390,7 @@ pub fn begin(raw: [*c]Surface, binding: [*c]c.struct_wl_resource, event: u32, ed
     const surface: *Surface = raw;
     const seat: *Seat = surface.server.*.seat;
     const restore_mode = fixedLayout(surface);
-    if (restore_mode and edges == 0 and !c.window_drag_restore_can(surface)) return traceRefusedMove(edges, "fixed-placement");
+    if (restore_mode and edges == 0 and !movable(surface)) return traceRefusedMove(edges, "fixed-placement");
     if (c.wl_resource_get_user_data(binding) != @as(?*anyopaque, seat)) return traceRefusedMove(edges, "seat-binding");
     if (seat.buttons == 0 or event != seat.press_serial) return traceRefusedMove(edges, "press-serial");
     if (seat.hover == null or seat.hover.*.root != raw or !focus.mapped(surface)) return traceRefusedMove(edges, "pointer-owner");
@@ -388,7 +426,11 @@ pub fn beginBand(seat: *Seat, target: band.Hit, code: u32) void {
         startGrab(seat, s, c.window_bounds(s), target.resize_edges, false, true, pair, false);
     } else {
         startGrab(seat, s, c.window_bounds(s), 0, fixedLayout(s), true, null, false);
-        if (target.title == null) band.mark(s, target.slot);
+        if (target.title == null) {
+            // As in Classic, the rim of a tile takes clicks but moves nothing.
+            seat.grab.arrange = false;
+            band.mark(s, target.slot);
+        }
     }
     focus.sync(seat);
 }
@@ -446,7 +488,7 @@ fn startGrab(seat: *Seat, surface: *Surface, box: Box, edges: u32, restore_mode:
     if (comptime @hasDecl(root, "Host")) if (interactive) layout_undo.gestureBegin(seat.server, surface, edges != 0, pair != null);
     band.mark(surface, null);
     seat.press_serial = 0;
-    seat.grab = .{ .target = surface, .initial = box, .edges = edges, .restore_mode = restore_mode, .interactive = interactive, .divider = divider, .seam = .{ .has_previous = interactive, .previous_x = c.wl_fixed_to_double(seat.press_x), .previous_y = c.wl_fixed_to_double(seat.press_y) } };
+    seat.grab = .{ .target = surface, .initial = box, .edges = edges, .restore_mode = restore_mode, .interactive = interactive, .divider = divider, .arrange = restore_mode and interactive and edges == 0 and !divider and pair == null and arrangeable(surface), .seam = .{ .has_previous = interactive, .previous_x = c.wl_fixed_to_double(seat.press_x), .previous_y = c.wl_fixed_to_double(seat.press_y) } };
     if (pair) |p| {
         seat.grab.peer = p.peer;
         seat.grab.half = p.half;

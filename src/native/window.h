@@ -13,9 +13,12 @@ struct size_limits {
 
 /* An edge preview and its eventual drop refer to a live connector identity,
  * never the current largest window intersection or a reusable head slot. */
+/* A place in an automatic layout. */
+enum { EDGE_SNAP_LAYOUT = 0xff };
+
 struct edge_snap {
   uint64_t output_id;
-  uint32_t kind; /* 0 none, 1 maximize, 2 + shared tile index */
+  uint32_t kind; /* 0 none, 1 maximize, 2 + shared tile index, or EDGE_SNAP_LAYOUT */
   struct rediwm_snap box;
 };
 
@@ -126,6 +129,10 @@ bool window_layout_action(struct surface *, int action);
 bool window_divider_begin(struct surface *, uint32_t edges);
 bool window_divider_drag(struct surface *, double dx, double dy);
 void window_divider_end(struct server *, bool cancel);
+/* Moving a tile or column. It stays where it is until the drop. */
+bool window_arrange_can(struct surface *);
+bool window_arrange_target(struct surface *, double x, double y, struct edge_snap *);
+bool window_arrange_drop(struct surface *, double x, double y, const struct edge_snap *expected);
 bool window_auto_place(struct surface *, struct rediwm_snap box, uint32_t edges);
 bool window_take_configure(struct surface *, uint32_t serial);
 void window_ack(struct wl_client *client, struct wl_resource *resource, uint32_t serial);

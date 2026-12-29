@@ -541,6 +541,120 @@ pub export fn window_divider_end(server: *Server, cancel: bool) void {
     @import("native_repaint_origin.zig").emit(server, .auto_layout_window_layout_action);
 }
 
+/// Where a dragged tile or column would go: private copies, so that nothing
+/// live changes before the drop.
+const Arrival = struct {
+    from: Tile,
+    head: usize,
+    layout: union(enum) { split: layout.Tree, strip: scroll.Strip },
+    /// What the user will see there.
+    box: c.struct_rediwm_snap,
+
+    fn deinit(self: *Arrival) void {
+        switch (self.layout) {
+            inline else => |*copy| copy.deinit(alloc),
+        }
+    }
+};
+
+fn laidOut(surface: *Surface) ?Tile {
+    return stripTile(surface) orelse tileOf(surface);
+}
+
+fn arrivalAt(surface: *Surface, x: f64, y: f64) !?Arrival {
+    const server: *Server = surface.server;
+    const from = laidOut(surface) orelse return null;
+    const index = for (server.heads[0..server.head_count], 0..) |*head, i| {
+        if (c.rediwm_snap_contains(head.box, x, y)) break i;
+    } else return null;
+    const head = &server.heads[index];
+    const entry = &from.state.trees[from.slot][index];
+    if (entry.identity != head.mode.identity) return null;
+    if (from.strip) {
+        const target = &entry.strip.strip;
+        if (!entry.strip.valid) return null;
+        const source = &from.entry.strip.strip;
+        const moving = source.getMember(from.key) orelse return null;
+        const place = target.dropAt(@intFromFloat(x), @intFromFloat(y), if (index == from.head) from.key else null) orelse return null;
+        const preferences = strips.Preferences.of(server, head, workArea(server, head) orelse return null);
+        const arrival = (try targets.arrive(alloc, target, moving, place, targets.arrivalWidth(source, from.key, preferences.options.width))) orelse return null;
+        // The window has the focus, so the drop scrolls it into view.
+        const shift: i32 = @as(i32, @intFromFloat(@round(arrival.strip.view))) - @as(i32, @intFromFloat(@round(arrival.strip.revealView(from.key, preferences.center))));
+        var rect = arrival.rect;
+        if (target.direction == .horizontal) rect.x += shift else rect.y += shift;
+        const box = head.box;
+        const shown = rect.intersection(.{ .x = box.x, .y = box.y, .width = box.width, .height = box.height }) orelse rect;
+        return .{ .from = from, .head = index, .layout = .{ .strip = arrival.strip }, .box = .{ .x = shown.x, .y = shown.y, .width = shown.width, .height = shown.height } };
+    }
+    if (!entry.valid) return null;
+    const own = from.entry.tree.rectangle(from.key) orelse return null;
+    if (index == from.head and own.containsPoint(x, y)) return null;
+    var nearest: tile_drag.Nearest(layout.Key, u64) = .{};
+    for (entry.members.items) |other| {
+        if (std.meta.eql(other.key, from.key)) continue;
+        nearest.consider(other.key, other.order, entry.tree.rectangle(other.key) orelse continue, x, y);
+    }
+    const at: ?layout.Placement = if (nearest.window) |anchor| blk: {
+        const side = tile_drag.sideOf(entry.tree.rectangle(anchor).?, x, y);
+        break :blk .{ .anchor = anchor, .axis = side.axis, .before = side.before };
+    } else if (index == from.head) return null else null;
+    var arrival = (try tile_drag.arrive(alloc, &entry.tree, from.entry.tree.getMember(from.key) orelse return null, at, entry.usable, entry.gap)) orelse return null;
+    // Refuse a place that would push another tile out.
+    for (entry.members.items) |other| {
+        if (entry.tree.rectangle(other.key) == null or arrival.tree.rectangle(other.key) != null) continue;
+        arrival.tree.deinit(alloc);
+        return null;
+    }
+    const rect = arrival.rect;
+    return .{ .from = from, .head = index, .layout = .{ .split = arrival.tree }, .box = .{ .x = rect.x, .y = rect.y, .width = rect.width, .height = rect.height } };
+}
+
+/// Whether the window has a tile or column now that a drag can move.
+pub export fn window_arrange_can(surface: *Surface) bool {
+    return laidOut(surface) != null;
+}
+
+pub export fn window_arrange_target(surface: *Surface, x: f64, y: f64, result: *c.struct_edge_snap) bool {
+    var arrival = (arrivalAt(surface, x, y) catch return false) orelse return false;
+    defer arrival.deinit();
+    result.* = .{ .output_id = surface.server.*.heads[arrival.head].mode.identity, .kind = c.EDGE_SNAP_LAYOUT, .box = arrival.box };
+    return true;
+}
+
+/// Puts the window where `expected`, the preview shown last, says. False if
+/// the layout has changed since. The grab records it for undo.
+pub export fn window_arrange_drop(surface: *Surface, x: f64, y: f64, expected: *const c.struct_edge_snap) bool {
+    const server: *Server = surface.server;
+    var arrival = (arrivalAt(surface, x, y) catch return false) orelse return false;
+    const identity = server.heads[arrival.head].mode.identity;
+    if (!std.meta.eql(expected.*, c.struct_edge_snap{ .output_id = identity, .kind = c.EDGE_SNAP_LAYOUT, .box = arrival.box })) {
+        arrival.deinit();
+        return false;
+    }
+    const from = arrival.from;
+    const entry = &from.state.trees[from.slot][arrival.head];
+    // It leaves one display and arrives on the other in the same pass.
+    switch (arrival.layout) {
+        .split => |tree| {
+            if (arrival.head != from.head) from.entry.tree.remove(alloc, from.key);
+            from.entry.valid = false;
+            entry.tree.deinit(alloc);
+            entry.tree = tree;
+            entry.valid = false;
+        },
+        .strip => |strip| {
+            if (arrival.head != from.head) from.entry.strip.strip.remove(alloc, from.key);
+            from.entry.strip.valid = false;
+            entry.strip.strip.deinit(alloc);
+            entry.strip.strip = strip;
+            entry.strip.valid = false;
+        },
+    }
+    surface.automatic_output = identity;
+    @import("native_repaint_origin.zig").emit(server, .auto_layout_window_layout_action);
+    return true;
+}
+
 fn headFor(server: *Server, surface: *Surface) usize {
     if (surface.automatic_output != 0) for (server.heads[0..server.head_count], 0..) |head, index| {
         if (head.mode.identity == surface.automatic_output) return index;
