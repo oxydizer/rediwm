@@ -44,6 +44,7 @@ fn resetRole(surface: *Surface) void {
     surface.automatic_box = .{};
     surface.automatic_edges = 0;
     surface.automatic_output = 0;
+    surface.strip_return = .{};
     surface.strip_output = 0;
     surface.automatic_floating = false;
     surface.automatic_override = false;

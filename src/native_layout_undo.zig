@@ -138,6 +138,7 @@ fn capture(server: *Server, ids: []const u32) !*Snapshot {
     while (surfaces.next()) |surface| {
         if (!recorded(surface) or std.mem.indexOfScalar(u32, ids, workspace.slot(surface)) == null) continue;
         const member = membership(surface);
+        const again = layouts.remembered(surface);
         try snapshot.windows.append(alloc, .{
             .id = surface.map_id,
             .order = surface.map_id,
@@ -152,6 +153,8 @@ fn capture(server: *Server, ids: []const u32) !*Snapshot {
             .auto_restore = if (surface.restore.width != 0) geometry(surface.restore) else null,
             .tile_restore = null,
             .reinsert = null,
+            .strip_slot = if (again) |from| from.tile else null,
+            .strip_column_return = if (again) |from| if (from.column) |column| .{ .workspace = member.workspace, .placement = column } else null else null,
             .group_hidden = surface.tab_hidden,
         });
     }
@@ -341,7 +344,10 @@ fn apply(server: *Server, snapshot: *Snapshot) bool {
         if (model.restores(saved.layout, stateOf(surface))) {
             const same = saved.layout == .floating and layoutOf(surface) == .floating and std.meta.eql(geometry(c.window_bounds(surface)), saved.geometry);
             if (!same) place(surface, saved.geometry, saved.layout, saved.auto_restore, saved.output);
-            if (saved.layout == .automatic) surface.automatic_output = @intCast(saved.output);
+            if (saved.layout == .automatic) {
+                surface.automatic_output = @intCast(saved.output);
+                layouts.rememberReturn(surface, saved.strip_slot, if (saved.strip_column_return) |column| column.placement else null);
+            }
         }
         surface.automatic_floating = saved.floating;
         surface.automatic_override = saved.floating_override != null;

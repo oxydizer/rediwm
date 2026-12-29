@@ -736,12 +736,51 @@ pub fn stripSnap(surface: *Surface, index: usize, tile: @import("snap_model.zig"
     surface.automatic_output = server.heads[index].mode.identity;
     surface.automatic_override = true;
     surface.automatic_floating = false;
+    rememberReturn(surface, tile, null);
     note(server);
     @import("native_repaint_origin.zig").emit(server, .auto_layout_window_layout_action);
     return true;
 }
 
 const band_commands = @import("window_strip_command.zig");
+const quarter = @import("scroll_quarter_restore.zig");
+const Segment = @import("snap_model.zig").Tile;
+
+fn idOf(key: ?layout.Key) u64 {
+    return if (key) |value| value.id else 0;
+}
+
+/// Remembers the segment that put the window here and the column it left.
+pub fn rememberReturn(surface: *Surface, tile: ?Segment, column: ?quarter.Return) void {
+    surface.strip_return = .{};
+    const slot = tile orelse return;
+    surface.strip_return = .{ .slot = @as(u32, @backingInt(slot)) + 1, .workspace = workspace.slot(surface), .output = surface.automatic_output };
+    const saved = column orelse return;
+    const to = &surface.strip_return;
+    to.column = true;
+    to.vertical = saved.direction == .vertical;
+    to.after = saved.side == .after;
+    to.width = saved.width;
+    to.previous = idOf(saved.previous);
+    to.next = idOf(saved.next);
+    to.partner = saved.partner.id;
+}
+
+pub const Remembered = struct { tile: Segment, column: ?quarter.Return };
+
+/// Null on another workspace or display than the one it was made on.
+pub fn remembered(surface: *const Surface) ?Remembered {
+    const from = &surface.strip_return;
+    if (from.slot == 0 or from.workspace != workspace.slot(surface) or from.output != surface.automatic_output) return null;
+    return .{ .tile = @fromBackingInt(@intCast(from.slot - 1)), .column = if (from.column) .{
+        .direction = if (from.vertical) .vertical else .horizontal,
+        .width = from.width,
+        .previous = if (from.previous != 0) .{ .id = from.previous } else null,
+        .next = if (from.next != 0) .{ .id = from.next } else null,
+        .partner = .{ .id = from.partner },
+        .side = if (from.after) .after else .before,
+    } else null };
+}
 
 /// A resolved native Border tile carries only stable identities. The same
 /// command is checked again after taking the undo snapshot (which can reflow).
@@ -794,7 +833,11 @@ pub fn bandTile(surface: *Surface, tile: @import("snap_model.zig").Tile) BandTil
     if (in_strip and entry.strip.rectangle(key) == null) return .unavailable;
     const moving = strips.bounded(memberWithKey(surface, key));
     const width = targets.arrivalWidth(&entry.strip, key, entry.options.width);
-    const result = band_commands.resolve(alloc, &entry.strip, moving, tile, in_strip, may_snap, float_override, entry.center, width);
+    const repeated = if (in_strip) remembered(surface) else null;
+    const result = if (repeated != null and repeated.?.tile == tile)
+        band_commands.resolveRepeated(alloc, &entry.strip, moving, tile, repeated.?.column, width)
+    else
+        band_commands.resolve(alloc, &entry.strip, moving, tile, in_strip, may_snap, float_override, entry.center, width);
     return switch (result) {
         .manual => .manual,
         .unavailable => .unavailable,
@@ -811,7 +854,6 @@ pub fn bandTile(surface: *Surface, tile: @import("snap_model.zig").Tile) BandTil
 
 /// Both a rim click and a Start preview use this execution path. A claimed
 /// but unavailable slot cannot fall through to a manual screen snap.
-/// Repeated quarter return requires Classic's separate strip-slot provenance.
 pub fn runBandStrip(surface: *Surface, expected: StripBand) bool {
     const server: *Server = surface.server;
     if (server.locker != null or c.popup_grab(server) != null or c.window_modal(surface) != surface) return false;
@@ -826,20 +868,29 @@ pub fn runBandStrip(surface: *Surface, expected: StripBand) bool {
     const entry = shownStrip(server, expected.workspace, expected.output) orelse return false;
     const key = expected.plan.source;
     switch (expected.plan.action) {
+        .float => {
+            @import("native_window.zig").floatFromStrip(surface);
+            note(server);
+            @import("native_repaint_origin.zig").emit(server, .auto_layout_window_layout_action);
+            return true;
+        },
         .column, .member => if (!band_commands.exchange(&entry.strip, expected.plan)) return false,
-        .join, .snap => {
+        .join, .snap, .restore_column => |action| {
             const moving = strips.bounded(memberWithKey(surface, key));
             const width = targets.arrivalWidth(&entry.strip, key, entry.options.width);
             const prepared = (band_commands.arrival(alloc, &entry.strip, moving, expected.plan, width) catch return false) orelse return false;
             // Do not overwrite the original floating geometry when a tiled
             // window moves or joins another column.
             if (surface.restore.width == 0 or surface.restore.height == 0) surface.restore = c.window_bounds(surface);
+            const tile = expected.plan.tile;
+            const home = if (action == .restore_column or tile == .left or tile == .right) null else quarter.Return.fromSnap(&entry.strip, &prepared.strip, key);
             entry.strip.deinit(alloc);
             entry.strip = prepared.strip;
             surface.tile_key = key.id;
             surface.automatic_output = @intCast(expected.output);
             surface.automatic_override = true;
             surface.automatic_floating = false;
+            rememberReturn(surface, if (action == .restore_column) null else tile, home);
         },
     }
     entry.valid = false;
@@ -890,6 +941,8 @@ pub export fn window_arrange_drop(surface: *Surface, x: f64, y: f64, expected: *
         },
     }
     surface.automatic_output = identity;
+    // Dragged elsewhere in the strip: no segment stands for it now.
+    surface.strip_return = .{};
     @import("native_repaint_origin.zig").emit(server, .auto_layout_window_layout_action);
     return true;
 }
@@ -920,6 +973,7 @@ pub export fn desktop_window_area(raw: *anyopaque, id: u64, area: *c.struct_desk
 fn clear(surface: *Surface) void {
     if (surface.automatic_box.width != 0) _ = c.window_auto_place(surface, .{}, 0);
     surface.automatic_output = 0;
+    surface.strip_return = .{};
 }
 
 // Classic's floor for a Wayland window's titlebar controls.
@@ -1157,6 +1211,7 @@ fn arrange(server: *Server) bool {
                     continue;
                 };
                 surface.automatic_output = head.mode.identity;
+                if (remembered(surface) == null) surface.strip_return = .{};
                 // Not one that was elsewhere: new, floating, hidden, or on another display.
                 if (strips.place(surface, rect, all_edges, &entry.strip, slides and surface.strip_output == head.mode.identity)) moved = true;
             }

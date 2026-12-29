@@ -628,6 +628,7 @@ fn moveTo(seat: *Seat, id: u32) bool {
     server.*.workspace_id = previous;
     server.*.workspace_existing |= workspace.bit(previous) | workspace.bit(id);
     root.workspace_id = id;
+    root.strip_return = .{};
     // All owned dialogs inherit the group workspace; no separate membership
     // or geometry is lost by moving the owner.
     server.*.workspace_focus[previous - 1] = 0;
@@ -772,6 +773,7 @@ pub fn ipcMoveWorkspace(server: *c.struct_server, target_id: u64, destination: u
         } else |_| server.workspace_focus[source - 1] = 0;
     }
     root.workspace_id = destination;
+    root.strip_return = .{};
     server.workspace_focus[destination - 1] = target_id;
     server.workspace_desktop[destination - 1] = false;
     // Unlike the keyboard move shortcut, Classic IPC selects the

@@ -429,6 +429,7 @@ fn ipcLeaveAutomatic(s: *Surface) bool {
     s.automatic_box = .{};
     s.automatic_edges = 0;
     s.automatic_output = 0;
+    s.strip_return = .{};
     return automatic;
 }
 
@@ -587,6 +588,7 @@ export fn window_minimize(target: *Surface) void {
     if (s.drag_restore.held) window_drag_restore_end(s, true);
     c.popup_close_children(s);
     s.minimized = true;
+    s.strip_return = .{};
     layouts.cancelWindowSlide(s);
     c.window_refresh(s.server);
     @import("native_repaint_origin.zig").emit(s.server, .window_window_minimize);
@@ -1166,12 +1168,18 @@ fn applyBandManual(s: *Surface, tile: snap.Tile) void {
     applyLayout(s, if (restore) .floating else .{ .tiled = tile });
 }
 
+/// Out of a strip, to where it last floated.
+pub fn floatFromStrip(s: *Surface) void {
+    applyLayout(s, .floating);
+}
+
 fn applyLayout(s: *Surface, next: snap.Layout) void {
     interruptRestoreDrag(s);
     rememberFloating(s);
     s.automatic_box = .{};
     s.automatic_edges = 0;
     s.automatic_output = 0;
+    s.strip_return = .{};
     s.automatic_override = s.server.*.automatic_layout;
     s.automatic_floating = s.automatic_override;
     // A maximized window goes back to the tile it came from, as in Classic.
@@ -1202,6 +1210,7 @@ pub fn restoreFloating(s: *Surface, box: Box) void {
     s.automatic_box = .{};
     s.automatic_edges = 0;
     s.automatic_output = 0;
+    s.strip_return = .{};
     s.restore = box;
     // Only the place changes: the client has nothing to answer.
     if (free and s.serials.size == 0 and at.width == box.width and at.height == box.height) return ipcPosition(s, box.x, box.y);
@@ -1253,6 +1262,7 @@ pub fn restoreMode(s: *Surface, maximized: bool, full: bool) void {
 /// Leaves a snapped place for the split layout, which sends the new size.
 pub fn restoreAutomatic(s: *Surface, floating: Box) void {
     if (s.top == null or s.xwayland) return;
+    s.strip_return = .{};
     if (s.automatic_box.width != 0) return;
     interruptRestoreDrag(s);
     s.tile = 0;
@@ -1301,6 +1311,9 @@ export fn window_take_place(s: *Surface, from: *Surface) void {
     s.automatic_box = from.automatic_box;
     s.automatic_edges = from.automatic_edges;
     s.automatic_output = from.automatic_output;
+    // As in Classic, a new front does not take back the old one's snap.
+    s.strip_return = .{};
+    from.strip_return = .{};
     s.automatic_floating = from.automatic_floating;
     s.automatic_override = from.automatic_override;
     window_put(s, bounds.x, bounds.y);

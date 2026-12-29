@@ -323,6 +323,17 @@ struct tab_host {
   void (*committed)(struct surface *); /* a hidden member has new content */
 };
 
+/* The strip segment a window was snapped into, and the column it left for it.
+ * Classic's strip_slot and strip_column_return. Holds only on `workspace` and
+ * `output`; keys are strip keys, which a tab group keeps. */
+struct strip_return {
+  uint32_t slot; /* snap_model.Tile + 1, or 0 */
+  uint32_t workspace, output;
+  bool column, vertical, after; /* the rest is set for a column only */
+  double width;
+  uint64_t previous, next, partner; /* 0 is none */
+};
+
 struct surface {
   struct wl_resource *fifo, *commit_timer;
   struct pacing pending_pacing;
@@ -394,6 +405,7 @@ struct surface {
   uint64_t manual_snap_output;
   struct half_placement manual_half;
   uint32_t automatic_edges, automatic_output;
+  struct strip_return strip_return;
   bool automatic_floating, automatic_override;
   uint32_t strip_output; /* identity of the only display a strip window is on, or 0 */
   uint32_t window_rules, open_focus_rule;

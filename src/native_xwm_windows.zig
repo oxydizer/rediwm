@@ -58,6 +58,7 @@ const Window = struct {
         surface.automatic_box = .{};
         surface.automatic_edges = 0;
         surface.automatic_output = 0;
+        surface.strip_return = .{};
         surface.automatic_override = false;
         surface.automatic_floating = false;
         c.rediwm_node_set_enabled(&surface.tree.*.node, false);

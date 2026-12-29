@@ -7,14 +7,45 @@ const targets = @import("scroll_targets.zig");
 const snap = @import("snap_model.zig");
 const commands = @import("window_command_model.zig");
 
-pub const Action = enum { column, member, join, snap };
-pub const Plan = struct { action: Action, tile: snap.Tile, source: scroll.Key, neighbor: ?scroll.Key = null, last: ?scroll.Key = null };
+/// `restore_column` and `float` take back the snap that the same slot made.
+pub const Action = enum { column, member, join, snap, restore_column, float };
+pub const Plan = struct { action: Action, tile: snap.Tile, source: scroll.Key, neighbor: ?scroll.Key = null, last: ?scroll.Key = null, back: ?Back = null };
+pub const Back = struct { drop: scroll.Drop, width: f64 };
+const Return = @import("scroll_quarter_restore.zig").Return;
 pub const Resolution = union(enum) { manual, unavailable, ready: Plan };
+
+/// The same slot again, in the order of Classic's `forSlot`: back to the
+/// column the window left, else a swap the slot has now, else floating.
+pub fn resolveRepeated(a: std.mem.Allocator, strip: *const scroll.Strip, member: scroll.Member, tile: snap.Tile, column: ?Return, width: f64) Resolution {
+    if (column) |saved| {
+        const drop = saved.drop(strip, member.key) orelse return .unavailable;
+        const plan: Plan = .{ .action = .restore_column, .tile = tile, .source = member.key, .back = .{ .drop = drop, .width = saved.width } };
+        var prepared = (arrival(a, strip, member, plan, width) catch return .unavailable) orelse return .unavailable;
+        prepared.strip.deinit(a);
+        return .{ .ready = plan };
+    }
+    return resolveSwap(a, strip, member, tile, width) orelse .{ .ready = .{ .action = .float, .tile = tile, .source = member.key } };
+}
 
 /// Only the strip commands need geometry. Explicit floating quarters and
 /// ordinary screen tiling remain in the host's original command path.
 pub fn resolve(a: std.mem.Allocator, strip: *const scroll.Strip, member: scroll.Member, tile: snap.Tile, in_strip: bool, may_snap: bool, float_override: ?bool, center: scroll.Center, width: f64) Resolution {
-    if (in_strip and strip.direction == .horizontal) {
+    if (in_strip) if (resolveSwap(a, strip, member, tile, width)) |result| return result;
+    if (!may_snap) return .manual;
+    if (!in_strip and commands.screenQuarter(.floating, float_override, tile)) return .manual;
+    // At an unclaimed strip position, use Classic's actual snap-arrival and
+    // landsIn checks. A failed strip snap is never a different screen snap.
+    const drop = targets.snapDrop(strip, member.key, tile);
+    const plan: Plan = .{ .action = .snap, .tile = tile, .source = member.key, .neighbor = drop.column.column.anchor };
+    var prepared = (arrival(a, strip, member, plan, width) catch return .unavailable) orelse return .unavailable;
+    defer prepared.strip.deinit(a);
+    if (!snap.landsIn(scroll.Box, targets.landing(&prepared, member.key, center), strip.viewport, tile)) return .unavailable;
+    return .{ .ready = plan };
+}
+
+/// A neighbor to trade places with or to join. Null: the slot has none.
+fn resolveSwap(a: std.mem.Allocator, strip: *const scroll.Strip, member: scroll.Member, tile: snap.Tile, width: f64) ?Resolution {
+    if (strip.direction == .horizontal) {
         // The shared swap policy accepts the full nine-slot control enum.
         const Slot = enum { top_left, top, top_right, left, center, right, bottom_left, bottom, bottom_right };
         const slot: Slot = switch (tile) {
@@ -49,16 +80,7 @@ pub fn resolve(a: std.mem.Allocator, strip: *const scroll.Strip, member: scroll.
             return .{ .ready = plan };
         }
     }
-    if (!may_snap) return .manual;
-    if (!in_strip and commands.screenQuarter(.floating, float_override, tile)) return .manual;
-    // At an unclaimed strip position, use Classic's actual snap-arrival and
-    // landsIn checks. A failed strip snap is never a different screen snap.
-    const drop = targets.snapDrop(strip, member.key, tile);
-    const plan: Plan = .{ .action = .snap, .tile = tile, .source = member.key, .neighbor = drop.column.column.anchor };
-    var prepared = (arrival(a, strip, member, plan, width) catch return .unavailable) orelse return .unavailable;
-    defer prepared.strip.deinit(a);
-    if (!snap.landsIn(scroll.Box, targets.landing(&prepared, member.key, center), strip.viewport, tile)) return .unavailable;
-    return .{ .ready = plan };
+    return null;
 }
 
 /// The shared swap/column primitive is also the execution path. Never
@@ -75,8 +97,32 @@ pub fn arrival(a: std.mem.Allocator, strip: *const scroll.Strip, member: scroll.
     return switch (plan.action) {
         .join => targets.arriveJoin(a, strip, member, .{ .join = .{ .anchor = plan.neighbor.?, .side = swaps.joinSide(plan.tile) } }, width),
         .snap => targets.arriveSnap(a, strip, member, plan.tile, width),
+        .restore_column => targets.arrive(a, strip, member, plan.back.?.drop, plan.back.?.width),
         else => null,
     };
+}
+
+test "the same slot again returns to the column that was left, or floats" {
+    const a = std.testing.allocator;
+    var strip: scroll.Strip = .{};
+    defer strip.deinit(a);
+    var members = [_]scroll.Member{ .{ .key = .{ .id = 1 }, .order = 1 }, .{ .key = .{ .id = 2 }, .order = 2 }, .{ .key = .{ .id = 3 }, .order = 3 } };
+    try strip.sync(a, &members, .{ .x = 0, .y = 0, .width = 1000, .height = 600 }, 10, .{});
+    const source = members[0];
+    const join = resolve(a, &strip, source, .bottom_right, true, true, null, .never, 0.5).ready;
+    var joined = (try arrival(a, &strip, source, join, 0.5)).?;
+    defer joined.strip.deinit(a);
+    const column = Return.fromSnap(&strip, &joined.strip, source.key).?;
+    const back = resolveRepeated(a, &joined.strip, source, .bottom_right, column, 0.5);
+    try std.testing.expectEqual(Action.restore_column, back.ready.action);
+    var restored = (try arrival(a, &joined.strip, source, back.ready, 0.5)).?;
+    defer restored.strip.deinit(a);
+    try std.testing.expect(restored.strip.eql(&strip));
+    // Out of that stack already: refused, not a different command.
+    try std.testing.expect(resolveRepeated(a, &strip, source, .bottom_right, column, 0.5) == .unavailable);
+    // Snapped in from floating: a neighbor on that side still trades places.
+    try std.testing.expectEqual(Action.float, resolveRepeated(a, &strip, source, .left, null, 0.5).ready.action);
+    try std.testing.expectEqual(Action.column, resolveRepeated(a, &strip, source, .right, null, 0.5).ready.action);
 }
 
 test "Border sides move whole columns, occupied corners exchange members, lone corners join, unavailable never snap" {
