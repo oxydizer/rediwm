@@ -154,7 +154,7 @@ fn attach(ctx: @import("context.zig").Context, module: *std.Build.Module, render
     if (kms) {
         module.addImport("c_libinput", support.cHeader(b, target, module.optimize.?, b.path("src/c/libinput.h"), &.{ "libinput", "libudev" }));
         if (renderer == .pixman) module.linkSystemLibrary("drm", .{});
-        inline for (.{ "libseat", "libinput", "libudev" }) |lib| module.linkSystemLibrary(lib, .{});
+        inline for (.{ "libseat", "libinput", "libudev", "libdisplay-info" }) |lib| module.linkSystemLibrary(lib, .{});
     }
     module.addObjectFile(objects.path(b, "librediwm-native.a"));
     const scene = support.cTranslation(b, target, module.optimize.?, b.path("src/native/bindings.h"), &.{ "wayland-client", "wayland-server", "pixman-1" });
@@ -191,7 +191,6 @@ pub fn addGreeter(ctx: @import("context.zig").Context, module: *std.Build.Module
     options.addOption(bool, "reveal", renderer == .pixman);
     module.addOptions("greeter_options", options);
     module.linkSystemLibrary("libpng16", .{});
-    module.linkSystemLibrary("libdisplay-info", .{});
     inline for (.{ "wayland-server", "wayland-client", "pixman-1", "cairo", "freetype2", "harfbuzz", "fontconfig", "xkbcommon", "m" }) |lib| module.linkSystemLibrary(lib, .{});
     const greeter = b.addExecutable(.{ .name = "rediwm-native-greeter", .root_module = module, .use_llvm = use_llvm, .use_lld = use_llvm });
     b.step("native-greeter", "Build Clint's login screen for the simulated display test").dependOn(&b.addInstallArtifact(greeter, .{}).step);

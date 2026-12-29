@@ -105,7 +105,10 @@ pub fn step(context: ?*anyopaque, width: c_int, height: c_int, wake: bool, delay
     if (@import("native_options").test_waits and catalog_published != app.catalog_published)
         if (self.ipc) |ipc| ipc.windowsChanged();
     const catalog_changed = self.bar.updateCatalog(app.catalog);
-    if (revision != app.wallpaper_revision) app.invalidate();
+    if (revision != app.wallpaper_revision) {
+        app.invalidate();
+        @import("native_login_snapshot.zig").wallpaperChanged(self);
+    }
     const active = app.tick();
     const now = desktop.nowMs();
     const next = app.nextDeadline(now);

@@ -2,6 +2,7 @@
 const std = @import("std");
 const appearance = @import("login_appearance.zig");
 const hdr = @import("../output/hdr_login.zig");
+const png = @import("../png.zig");
 const OutputConfig = @import("config").loader.OutputConfig;
 const Io = std.Io;
 const a = std.heap.c_allocator;
@@ -91,6 +92,7 @@ pub const Writer = struct {
     ready: Io.Condition = .init,
     pending_theme: ?[]u8 = null,
     pending_hdr: ?HdrSnapshot = null,
+    pending_wallpaper: ?png.Image = null,
     busy: bool = false,
     closing: bool = false,
     test_gate: if (testing_build) ?*Gate else void,
@@ -119,6 +121,22 @@ pub const Writer = struct {
         if (old) |bytes| a.free(bytes);
     }
 
+    /// For a desktop whose decoder does not write it itself. Copies `shown`.
+    pub fn queueWallpaper(self: *Writer, shown: png.Image) !void {
+        var copy = shown;
+        copy.pixels = try a.dupe(u32, shown.pixels);
+        self.mutex.lockUncancelable(self.io);
+        const old = self.pending_wallpaper;
+        self.pending_wallpaper = copy;
+        self.mutex.unlock(self.io);
+        self.ready.signal(self.io);
+        if (old) |image| image.deinit(a);
+    }
+
+    fn idle(self: *const Writer) bool {
+        return self.pending_theme == null and self.pending_hdr == null and self.pending_wallpaper == null;
+    }
+
     /// Ownership transfers on success only.
     pub fn queueHdr(self: *Writer, snapshot: *HdrSnapshot) !void {
         self.mutex.lockUncancelable(self.io);
@@ -134,7 +152,7 @@ pub const Writer = struct {
     pub fn drained(self: *Writer) bool {
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
-        return !self.busy and self.pending_theme == null and self.pending_hdr == null;
+        return !self.busy and self.idle();
     }
 
     /// Only after the event loop has stopped.
@@ -151,16 +169,18 @@ pub const Writer = struct {
     const Batch = struct {
         theme: ?[]u8,
         hdr: ?HdrSnapshot,
+        wallpaper: ?png.Image,
     };
 
     fn take(self: *Writer) ?Batch {
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
         self.busy = false;
-        while (self.pending_theme == null and self.pending_hdr == null and !self.closing)
+        while (self.idle() and !self.closing)
             self.ready.waitUncancelable(self.io, &self.mutex);
-        if (self.pending_theme == null and self.pending_hdr == null) return null;
-        const batch: Batch = .{ .theme = self.pending_theme, .hdr = self.pending_hdr };
+        if (self.idle()) return null;
+        const batch: Batch = .{ .theme = self.pending_theme, .hdr = self.pending_hdr, .wallpaper = self.pending_wallpaper };
+        self.pending_wallpaper = null;
         self.pending_theme = null;
         self.pending_hdr = null;
         self.busy = true;
@@ -181,6 +201,11 @@ pub const Writer = struct {
                 defer a.free(bytes);
                 appearance.saveThemeBytes(self.path, bytes) catch |err|
                     log.warn("could not save login appearance: {s}", .{@errorName(err)});
+            }
+            if (taken.wallpaper) |image| {
+                defer image.deinit(a);
+                appearance.saveWallpaper(a, self.path, image) catch |err|
+                    log.warn("could not save login wallpaper: {s}", .{@errorName(err)});
             }
             if (taken.hdr) |snapshot| {
                 var job = snapshot;
@@ -243,6 +268,12 @@ test "blocked appearance writer accepts snapshots and drains the last appearance
     try writer.queueTheme(.{ .font = "First Theme" });
     gate.entered.waitUncancelable(io);
     try writer.queueTheme(.{ .font = "Last Theme" });
+    // The caller's pixels are free to change at once.
+    var pixels = [_]u32{ 0xff102030, 0xff405060 };
+    for (0..2) |round| {
+        try writer.queueWallpaper(.{ .pixels = pixels[round..], .width = @intCast(2 - round), .height = 1, .has_alpha = true });
+    }
+    pixels = @splat(0);
 
     const observed: hdr.Observed = .{
         .on = true,
@@ -297,6 +328,9 @@ test "blocked appearance writer accepts snapshots and drains the last appearance
     const theme_data = try tmp.dir.readFileAlloc(io, "theme.toml", alloc, .limited(64 * 1024));
     defer alloc.free(theme_data);
     try std.testing.expect(std.mem.indexOf(u8, theme_data, "Last Theme") != null);
+    const wallpaper = try tmp.dir.readFileAlloc(io, "wallpaper.argb", alloc, .limited(64));
+    defer alloc.free(wallpaper);
+    try std.testing.expectEqualSlices(u8, "RWA1\x01\x00\x00\x00\x01\x00\x00\x00\x60\x50\x40\xff", wallpaper);
     var stored = appearance.loadOutputs(alloc, path) orelse return error.MissingHdrPublication;
     defer stored.deinit();
     try std.testing.expectEqual(@as(usize, 3), stored.entries.len);

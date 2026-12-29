@@ -49,49 +49,56 @@ class Service:
         self.sock.sendall(struct.pack("=I", len(data)) + data)
 
 
-class Greeter:
-    def __init__(self, binary, driver, root, **env):
+class Machine:
+    """A simulated card with two displays, a seat and input devices."""
+    started = []
+
+    def __init__(self, root):
         self.root = root
         self.sizes = DEFAULTS
         root.mkdir(mode=0o700, exist_ok=True)
         runtime = root / "runtime"
         runtime.mkdir(mode=0o700)
-        for name in ("alpha", "beta"):
-            entry = root / f"share/wayland-sessions/{name}.desktop"
-            entry.parent.mkdir(parents=True, exist_ok=True)
-            entry.write_text(f"[Desktop Entry]\nName={name.title()}\nExec=/bin/true\nType=Application\n")
-        pair = lambda kind: socket.socketpair(socket.AF_UNIX, kind)
-        control, device = pair(socket.SOCK_SEQPACKET)
-        monitor, watched = pair(socket.SOCK_SEQPACKET)
-        self.source, events = pair(socket.SOCK_SEQPACKET)
-        self.commands, broker = pair(socket.SOCK_SEQPACKET)
-        service, client = pair(socket.SOCK_STREAM)
+        pair = lambda: socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        self.control, device = pair()
+        monitor, watched = pair()
+        self.source, events = pair()
+        self.commands, broker = pair()
         self.commands.settimeout(6)
         self.kept = [monitor]
         self.storage = tempfile.TemporaryFile(dir=root)
         self.storage.truncate(4 * SEGMENT)
-        handed = [device, watched, events, broker, client, self.storage]
+        self.handed = [device, watched, events, broker]
         self.env = dict(
             PATH=os.environ["PATH"], HOME=str(root), XDG_RUNTIME_DIR=str(runtime), XDG_STATE_HOME=str(root / "state"),
-            XDG_CONFIG_HOME=str(root / "config"), XDG_DATA_DIRS=str(root / "share"), LD_PRELOAD=str(driver),
+            XDG_CONFIG_HOME=str(root / "config"), XDG_DATA_DIRS=str(root / "share"),
             DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={root}/no-bus", DBUS_SESSION_BUS_ADDRESS=f"unix:path={root}/no-bus",
             REDIWM_TEST_KMS_CASE="settings-greeter", REDIWM_TEST_SCANOUT_FD=str(self.storage.fileno()),
             REDIWM_TEST_MONITOR_FD=str(watched.fileno()), REDIWM_TEST_INPUT_FD=str(events.fileno()),
             LIBSEAT_BACKEND="fixture", REDIWM_TEST_SEAT_FD=str(broker.fileno()), REDIWM_TEST_DRM_FD=str(device.fileno()),
-            REDIWM_GREETER_FD=str(client.fileno()),
-            REDIWM_TEST_APPEARANCE=str(root / "appearance"), **env)
-        self.log = root / "greeter.log"
+            REDIWM_TEST_APPEARANCE=str(root / "appearance"))
+
+    def run(self, command, driver, *handed, **env):
+        """`handed`: more descriptors for the program."""
+        self.env.update(env, LD_PRELOAD=str(driver))
+        self.handed += handed
+        self.log = self.root / "program.log"
         with self.log.open("w") as log:
-            self.process = subprocess.Popen([binary, "--seat-card", "/dev/dri/fixture-only"], env=self.env,
-                                            stdout=log, stderr=log, pass_fds=[item.fileno() for item in handed])
-        for item in handed[:-1]:
+            self.process = subprocess.Popen(command, env=self.env, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                                            pass_fds=[item.fileno() for item in [*self.handed, self.storage]])
+        self.started.append(self.process)
+        for item in self.handed:
             item.close()
-        self.displays = Displays(control)
+        self.displays = Displays(self.control)
         self.displays.start()
-        self.service = Service(service)
-        self.seen("enabled", 2)
-        self.plug(KEYBOARD)
-        time.sleep(.3)
+
+    @classmethod
+    def stop_all(cls):
+        """After a failed check."""
+        for process in cls.started:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
 
     def send(self, kind, first, second=0):
         self.source.sendall(struct.pack("=iii", ord(kind), first, second))
@@ -106,6 +113,37 @@ class Greeter:
     def alive(self):
         assert self.process.poll() is None, (self.process.returncode, self.log.read_text(), self.displays.events)
         return True
+
+    def leave_seat(self):
+        self.back = self.displays.count("enabled") + 2
+        self.commands.sendall(b"d")
+        assert self.commands.recv(32) == b"paused"
+
+    def return_seat(self):
+        self.commands.sendall(b"e")
+        # The devices report themselves again.
+        self.seen("enabled", self.back)
+
+    def type(self, text):
+        for letter in text:
+            self.key(CODES[letter])
+        # Keys still on their way would count for whatever comes next.
+        self.settled()
+
+
+class Greeter(Machine):
+    def __init__(self, binary, driver, root, **env):
+        super().__init__(root)
+        for name in ("alpha", "beta"):
+            entry = root / f"share/wayland-sessions/{name}.desktop"
+            entry.parent.mkdir(parents=True, exist_ok=True)
+            entry.write_text(f"[Desktop Entry]\nName={name.title()}\nExec=/bin/true\nType=Application\n")
+        service, client = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.run([binary, "--seat-card", "/dev/dri/fixture-only"], driver, client, REDIWM_GREETER_FD=str(client.fileno()), **env)
+        self.service = Service(service)
+        self.seen("enabled", 2)
+        self.plug(KEYBOARD)
+        time.sleep(.3)
 
     def key(self, code):
         for pressed in (1, 0):
@@ -124,22 +162,6 @@ class Greeter:
             self.send("p", *place)
             for pressed in (1, 0):
                 self.send("b", 0x110, pressed)
-
-    def leave_seat(self):
-        self.back = self.displays.count("enabled") + 2
-        self.commands.sendall(b"d")
-        assert self.commands.recv(32) == b"paused"
-
-    def return_seat(self):
-        self.commands.sendall(b"e")
-        # The devices report themselves again.
-        self.seen("enabled", self.back)
-
-    def type(self, text):
-        for letter in text:
-            self.key(CODES[letter])
-        # Keys still on their way would count for whatever comes next.
-        self.settled()
 
     def settled(self, display=0):
         """A display's picture, once nothing more is drawn."""
@@ -738,6 +760,16 @@ def check_lost_service(binary, driver, root):
     assert subprocess.run([binary, "--seat-card", "/dev/dri/fixture-only"], env=env, capture_output=True).returncode == 1
 
 
+def build_driver(tmp):
+    driver = tmp / "kms_fixture.so"
+    flags = shlex.split(subprocess.check_output(["pkg-config", "--cflags", "libdrm", "libinput", "libseat"], text=True))
+    if subprocess.run(["pkg-config", "--atleast-version=1.33.0", "libinput"]).returncode == 0:
+        flags.append("-DREDIWM_LIBINPUT_133")
+    subprocess.run(["cc", "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror", *flags, HERE / "kms_fixture.c", HERE / "input_fixture.c",
+                    HERE / "gamma_fixture.c", HERE / "greeter_fixture.c", "-o", driver, "-ldl", "-lgbm"], check=True)
+    return driver
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--pictures", type=Path, help="Keep what the display showed here")
@@ -747,19 +779,17 @@ def main():
     binary = args.binary.resolve(strict=True)
     with tempfile.TemporaryDirectory() as directory:
         tmp = Path(directory)
-        driver = tmp / "kms_fixture.so"
-        flags = shlex.split(subprocess.check_output(["pkg-config", "--cflags", "libdrm", "libinput", "libseat"], text=True))
-        if subprocess.run(["pkg-config", "--atleast-version=1.33.0", "libinput"]).returncode == 0:
-            flags.append("-DREDIWM_LIBINPUT_133")
-        subprocess.run(["cc", "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror", *flags, HERE / "kms_fixture.c",
-                        HERE / "input_fixture.c", HERE / "gamma_fixture.c", HERE / "greeter_fixture.c", "-o", driver, "-ldl", "-lgbm"], check=True)
-        check_login(binary, driver, tmp / "login", args.pictures)
-        check_given_up(binary, driver, tmp / "given-up")
-        check_revealed(binary, driver, tmp / "revealed")
-        check_accounts(binary, driver, tmp / "accounts", args.pictures)
-        check_never_shown(binary, driver, tmp / "never-shown")
-        check_input(binary, driver, tmp / "input", args.pictures)
-        check_lost_service(binary, driver, tmp / "lost")
+        driver = build_driver(tmp)
+        try:
+            check_login(binary, driver, tmp / "login", args.pictures)
+            check_given_up(binary, driver, tmp / "given-up")
+            check_revealed(binary, driver, tmp / "revealed")
+            check_accounts(binary, driver, tmp / "accounts", args.pictures)
+            check_never_shown(binary, driver, tmp / "never-shown")
+            check_input(binary, driver, tmp / "input", args.pictures)
+            check_lost_service(binary, driver, tmp / "lost")
+        finally:
+            Machine.stop_all()
     print(f"{binary}: signed in through a simulated rediwm-dm, and nothing typed was kept or shown")
 
 

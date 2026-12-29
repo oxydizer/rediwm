@@ -583,7 +583,8 @@ int libseat_open_device(struct libseat *seat, const char *path, int *fd) {
   }
   assert(seat->active && !seat->device);
   const char *selector = getenv("REDIWM_NATIVE_CARD");
-  assert(!strcmp(path, selector ? "/dev/dri/by-path/fixture-only-card" : "/dev/dri/fixture-only"));
+  const char *named = getenv("REDIWM_TEST_CARD");
+  assert(!strcmp(path, named ? named : selector ? "/dev/dri/by-path/fixture-only-card" : "/dev/dri/fixture-only"));
   assert(!handles || (!live && !registered));
   handles = 0;
   *fd = dup(atoi(getenv("REDIWM_TEST_DRM_FD")));
@@ -675,7 +676,8 @@ struct udev_device *udev_monitor_receive_device(struct udev_monitor *monitor) {
 }
 
 const char *udev_device_get_devnode(struct udev_device *device) {
-  return device == CHANGE ? "/dev/dri/fixture-only" : NEXT(udev_device_get_devnode)(device);
+  const char *card = getenv("REDIWM_TEST_CARD");
+  return device == CHANGE ? card ? card : "/dev/dri/fixture-only" : NEXT(udev_device_get_devnode)(device);
 }
 
 const char *udev_device_get_property_value(struct udev_device *device, const char *key) {

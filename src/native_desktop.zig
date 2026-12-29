@@ -166,6 +166,7 @@ pub const Host = struct {
     guard: ?*Guard = null,
     managed_seat: bool,
     supervised_session: bool = false,
+    login_snapshot: @import("native_login_snapshot.zig").State = .{},
     startup: @import("native_startup.zig") = .{},
     session_clients: native_session.Clients = .{},
     settings_portal: SettingsPortal.Service = .{},
@@ -716,6 +717,7 @@ pub const Host = struct {
     pub fn stop(context: ?*anyopaque) callconv(.c) void {
         const self = from(context);
         const app = &self.app.?;
+        @import("native_login_snapshot.zig").stop(self);
         @import("native_config_reload.zig").stop(self);
         if (@import("native_options").test_capture) @import("native_test_screenshot.zig").Manager.deinit(self);
         @import("native_night_light.zig").stop(self);
@@ -883,6 +885,8 @@ pub fn main(init: std.process.Init) u8 {
         .stop = Host.stop,
         .allow_global = Host.allowGlobal,
         .monitor_settings = Host.monitorSettings,
+        .monitor_found = if (kms) @import("native_login_snapshot.zig").monitorFound else null,
+        .monitors_shown = if (kms) @import("native_login_snapshot.zig").monitorsShown else null,
         .output_scale = Host.outputScale,
         .output_gamma = @import("native_night_light.zig").table,
         .input_settings = Host.inputSettings,

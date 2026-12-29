@@ -230,6 +230,9 @@ struct desktop_host {
    * card: its EDID, which may be absent, and the modes it offers. */
   void (*monitor_found)(void *context, const char *name, const uint8_t *edid, size_t edid_size,
                         const struct desktop_output_mode *modes, uint32_t mode_count);
+  /* Optional. Every display has shown a picture in its present mode, scale
+   * and place, which is new. */
+  void (*monitors_shown)(void *context);
   /* Optional. The displays did not start with these settings. True: ask for
    * the settings again, there are others. */
   bool (*monitor_retreat)(void *context);

@@ -321,6 +321,7 @@ pub fn apply(self: *Host, loaded: loader.Config, look: ?theme_settings.ThemeUpda
     const kept = applyOutputs(self, &old, now);
     // On the displays as they are now.
     if (color_changed) @import("native_night_light.zig").update(self);
+    @import("native_login_snapshot.zig").follow(self);
     if (!kept) old.deinit();
     if (self.app) |*app| Worker.signal(app.worker.wake_main);
     live.changed(self);

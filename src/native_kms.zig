@@ -467,13 +467,20 @@ pub const Kms = struct {
             self.started = true;
             self.reached(c.STARTUP_FIRST_FRAME);
             c.ready(server);
+            self.shown();
             return true;
         }
         // The synchronous modeset may already have armed callback flips.
         for (self.active()) |*output| {
             if (!output.pending) output.dirty = true;
         }
-        return self.submit();
+        if (!self.submit()) return false;
+        self.shown();
+        return true;
+    }
+
+    fn shown(self: *Kms) void {
+        if (self.host.monitors_shown) |tell| tell(self.host.context);
     }
 
     fn disableOutput(self: *Kms) void {
@@ -688,6 +695,7 @@ pub const Kms = struct {
         c.output_resized(server);
         c.direct_input_relocated(self.input);
         @import("native_repaint_origin.zig").emit(server, .kms_enable_output);
+        self.shown();
         return true;
     }
 

@@ -810,7 +810,7 @@ pub fn addZig(ctx: Context, session: Session, backend: @import("context.zig").Co
     b.step("test-theme-editor", "Test the theme editor and the widget factory").dependOn(&b.addRunArtifact(theme_editor_tests).step);
     const start_menu_view_tests = b.addTest(.{ .root_module = ui_tests_module, .filters = &.{ "start menu views", "hover reveals", "running app's windows", "centered launcher", "Start preview" } });
     b.step("test-start-menu-view", "Paint the start menu's views off screen").dependOn(&b.addRunArtifact(start_menu_view_tests).step);
-    const lock_tests = b.addTest(.{ .root_module = ui_tests_module, .filters = &.{ "lock ", "greeter " } });
+    const lock_tests = b.addTest(.{ .root_module = ui_tests_module, .filters = &.{ "lock ", "greeter ", "appearance writer" } });
     const run_lock_tests = b.addRunArtifact(lock_tests);
     const lock_step = b.step("test-lock", "Test lock isolation, password editing, rendering, PAM outcomes and the rediwm-dm greeter");
     lock_step.dependOn(&run_lock_tests.step);

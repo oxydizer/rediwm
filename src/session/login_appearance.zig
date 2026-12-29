@@ -318,6 +318,8 @@ test "greeter appearance round trip, replacement and hostile files" {
     try std.testing.expectEqual((theme.Theme{}).lock_bg, defaults.tokens.lock_bg);
     try std.testing.expectEqualStrings((theme.Theme{}).font, defaults.tokens.font);
     try std.testing.expectError(error.OpenDirectoryFailed, load(a, base, uid + 1));
+    // Neither read nor written in the name of another account.
+    try std.testing.expectError(error.UnsafeDirectory, openDirectory(path, uid + 1));
 
     // No following symlinks, blocking on FIFOs, or trusting raster dimensions.
     try std.testing.expectEqual(@as(c_int, 0), c.unlinkat(dir, "wallpaper.argb", 0));
