@@ -72,6 +72,9 @@ static int test_opaque, test_hide_cursor, test_no_child, test_opaque_region;
 // REDIWM_TEST_FILL=AARRGGBB: one solid color, painted only on configure, so
 // the window never asks for frames on its own (idle measurements).
 static unsigned test_fill;
+// REDIWM_TEST_MARGIN=N: N transparent pixels round the window geometry, where
+// toolkits that draw their own titlebar put their shadow.
+static int test_margin;
 static const char *app_id = "rediwm.zoom-fixture";
 static const char *title = "Zoom fixture";
 static int late_app_id = 0;
@@ -91,7 +94,7 @@ static void paint(struct wl_surface *s, int w, int h, unsigned color) {
   if (color)
     for (int y = 0; y < h; y++)
       for (int x = 0; x < w; x++)
-        pixels[y * w + x] = color;
+        pixels[y * w + x] = s == surface && (x < test_margin || y < test_margin || x >= w - test_margin || y >= h - test_margin) ? 0 : color;
   else if (edge_mode)
     fill_split(pixels, w, h, top_color, bot_color);
   else
@@ -279,7 +282,9 @@ static void configured(void *data, struct xdg_surface *xs, uint32_t serial) {
   if (edge_mode && width > 2 * edge_geom_inset && height > 2 * edge_geom_inset)
     xdg_surface_set_window_geometry(xdg, edge_geom_inset, edge_geom_inset,
                                     width - 2 * edge_geom_inset, height - 2 * edge_geom_inset);
-  paint(surface, width, height, test_fill);
+  if (test_margin)
+    xdg_surface_set_window_geometry(xdg, test_margin, test_margin, width, height);
+  paint(surface, width + 2 * test_margin, height + 2 * test_margin, test_fill);
   if (!child && !test_no_child) {
     child = wl_compositor_create_surface(compositor);
     struct wl_subsurface *sub =
@@ -727,6 +732,7 @@ int main(int argc, char *argv[]) {
   test_no_child = getenv("REDIWM_TEST_NO_CHILD") != NULL;
   test_opaque_region = getenv("REDIWM_TEST_OPAQUE_REGION") != NULL;
   if (getenv("REDIWM_TEST_FILL")) test_fill = (unsigned)strtoul(getenv("REDIWM_TEST_FILL"), NULL, 16);
+  if (getenv("REDIWM_TEST_MARGIN")) test_margin = atoi(getenv("REDIWM_TEST_MARGIN"));
   const char *rect = getenv("REDIWM_TEST_PERF_DAMAGE_RECT");
   perf_rect_set = rect && sscanf(rect, "%d,%d,%d,%d", &perf_rect[0], &perf_rect[1],
                                  &perf_rect[2], &perf_rect[3]) == 4;
