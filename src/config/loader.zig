@@ -705,12 +705,6 @@ pub fn loadFromBytes(
             }
         }
     }
-    cfg.theme_config = cfg.theme;
-    if (theme_mod.resolvePath(environ)) |theme_path| {
-        overlayThemeFile(cfg.arena.allocator(), io, &cfg.theme, theme_path) catch |err| {
-            log.warn("REDIWM_THEME overlay '{s}': {}", .{ theme_path, err });
-        };
-    }
     if (cfg.theme_pack != null) {
         var section: []const u8 = "";
         var lines = std.mem.splitScalar(u8, bytes, '\n');
@@ -734,7 +728,26 @@ pub fn loadFromBytes(
         }
     }
     finishCompositor(&cfg);
+    // The final layout (including theme-pack defaults and user overrides)
+    // determines the automatic titlebar height. An explicit theme token,
+    // even one equal to an old default, always wins.
+    const pack_height = if (cfg.theme_pack) |pack| theme_mod.hasExplicitKey(pack.bytes, "chrome_height") else false;
+    applyChromeHeightDefault(&cfg, pack_height, theme_mod.hasExplicitKey(bytes, "chrome_height"));
+    cfg.theme_config = cfg.theme;
+    if (theme_mod.resolvePath(environ)) |theme_path| {
+        overlayThemeFile(cfg.arena.allocator(), io, &cfg.theme, theme_path) catch |err| {
+            log.warn("REDIWM_THEME overlay '{s}': {}", .{ theme_path, err });
+        };
+    }
     return cfg;
+}
+
+/// Both compositor loaders and app settings use this fallback. Keep the
+/// save baseline mode-relative so an unrelated theme save leaves it unset.
+pub fn applyChromeHeightDefault(cfg: *Config, pack_explicit: bool, user_explicit: bool) void {
+    const automatic: f32 = if (cfg.compositor.window_controls == .border) 42 else (Theme{}).chrome_height;
+    if (!pack_explicit) cfg.theme_defaults.chrome_height = automatic;
+    if (!pack_explicit and !user_explicit) cfg.theme.chrome_height = automatic;
 }
 
 const loader_parse = @import("loader_parse.zig");

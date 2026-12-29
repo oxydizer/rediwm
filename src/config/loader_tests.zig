@@ -542,3 +542,68 @@ test "Border controls put a frame on other applications and keep the saved prefe
         }
     }
 }
+
+test "automatic titlebar height follows window controls and keeps explicit height through theme saves" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    for ([_]struct { text: []const u8, expected: f32 }{
+        .{ .text = "[compositor]\nwindow_controls = \"border\"\n", .expected = 42 },
+        .{ .text = "[compositor]\nwindow_controls = \"buttons\"\n", .expected = 46 },
+        .{ .text = "[theme]\nchrome_height = 46\n[compositor]\nwindow_controls = \"border\"\n", .expected = 46 },
+        .{ .text = "[theme]\nchrome_height = 42\n[compositor]\nwindow_controls = \"buttons\"\n", .expected = 42 },
+        .{ .text = "[theme]\nchrome_height = 42\n[compositor]\nwindow_controls = \"border\"\n", .expected = 42 },
+        .{ .text = "[theme]\nchrome_height = 46\n[compositor]\nwindow_controls = \"buttons\"\n", .expected = 46 },
+    }) |case| {
+        var cfg = try loadFromBytes(a, case.text, "/unused/rediwm-config.toml", .empty, io);
+        defer cfg.deinit();
+        try std.testing.expectEqual(case.expected, cfg.theme.chrome_height);
+        var edited = cfg.theme;
+        edited.font_size += 1;
+        const saved = try @import("loader_edit.zig").withThemeOverrides(a, case.text, edited, cfg.theme_defaults, cfg.theme_base);
+        defer a.free(saved);
+        try std.testing.expectEqual(theme_mod.hasExplicitKey(case.text, "chrome_height"), theme_mod.hasExplicitKey(saved, "chrome_height"));
+        var restored = try loadFromBytes(a, saved, "/unused/rediwm-config.toml", .empty, io);
+        defer restored.deinit();
+        try std.testing.expectEqual(case.expected, restored.theme.chrome_height);
+    }
+    try std.testing.expect(!theme_mod.hasExplicitKey(default_file.source, "chrome_height"));
+    var generated = try loadFromBytes(a, default_file.source, "/unused/rediwm-config.toml", .empty, io);
+    defer generated.deinit();
+    try std.testing.expectEqual(@as(f32, 46), generated.theme.chrome_height);
+}
+
+test "Border titlebar fallback respects theme pack and external theme precedence" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+    try tmp.dir.createDirPath(io, "themes");
+    try tmp.dir.writeFile(io, .{ .sub_path = "themes/automatic.toml", .data = "[theme]\nfont_size = 14\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "themes/pinned.toml", .data = "[theme]\nchrome_height = 46\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "external.toml", .data = "[theme]\nchrome_height = 55\n" });
+    const path = try std.fs.path.join(a, &.{ root, "config.toml" });
+    const ext = try std.fmt.allocPrintSentinel(a, "REDIWM_THEME={s}/external.toml", .{root}, 0);
+    const entries = [_:null]?[*:0]const u8{ext.ptr};
+    const env: std.process.Environ = .{ .block = .{ .slice = &entries } };
+    const automatic = "[theme]\nbase = \"automatic\"\n[compositor]\nwindow_controls = \"border\"\n";
+    const pinned = "[theme]\nbase = \"pinned\"\n[compositor]\nwindow_controls = \"border\"\n";
+    const user = "[theme]\nbase = \"pinned\"\nchrome_height = 52\n[compositor]\nwindow_controls = \"border\"\n";
+    for ([_]struct { text: []const u8, expected: f32, below: f32 }{
+        .{ .text = automatic, .expected = 42, .below = 42 },
+        .{ .text = pinned, .expected = 46, .below = 46 },
+        .{ .text = user, .expected = 52, .below = 46 },
+    }) |case| {
+        var cfg = try loadFromBytes(std.testing.allocator, case.text, path, .empty, io);
+        defer cfg.deinit();
+        try std.testing.expect(cfg.theme_pack != null);
+        try std.testing.expectEqual(case.expected, cfg.theme.chrome_height);
+        try std.testing.expectEqual(case.below, cfg.theme_defaults.chrome_height);
+        var external = try loadFromBytes(std.testing.allocator, case.text, path, env, io);
+        defer external.deinit();
+        try std.testing.expectEqual(@as(f32, 55), external.theme.chrome_height);
+        try std.testing.expectEqual(case.expected, external.theme_config.chrome_height);
+    }
+}
