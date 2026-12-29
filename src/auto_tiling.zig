@@ -9,6 +9,7 @@ const layout = @import("auto_layout.zig");
 const scroll = @import("scroll_layout.zig");
 const tile_drag = @import("desktop_model").tile_drag;
 const scrolling = @import("scroll_tiling.zig");
+const scroll_targets = @import("scroll_targets.zig");
 const gpa = @import("main.zig").gpa;
 const app_float = @import("app_float.zig");
 
@@ -585,29 +586,11 @@ fn commitStripGeometry(top: *Top, prepared: *PreparedDrop, origin: ?Top.RestoreG
 fn prepareStripDrop(top: *Top, workspace: u8, value: layout.Member, place: scroll.Drop, restore_width: ?f64) !?PreparedDrop {
     const manager = &top.server.world.workspaces.tiler;
     const strip = &manager.strips[workspace - 1];
-    // A window alone in its column keeps that column's width.
-    var width: f64 = top.server.config.compositor.scroll_column_width;
-    if (top.server.world.workspaces.layoutOf(top.workspace_id) == .scrolling) {
-        const source = &manager.strips[top.workspace_id - 1];
-        if (source.columnCount(value.key) == 1) width = source.widthOf(value.key) orelse width;
-    }
-    var copy = try strip.clone(gpa);
-    var keep = false;
-    defer if (!keep) copy.deinit(gpa);
-    copy.remove(gpa, value.key);
-    var member = value;
-    member.anchor = null;
-    if (!try copy.insertDrop(gpa, member, place, restore_width orelse width)) return null;
-    try copy.rearrange(gpa);
-    if (copy.eql(strip)) return null;
-    const at = copy.locate(value.key) orelse return null;
-    switch (place) {
-        .join => |j| if ((copy.locate(j.anchor) orelse return null).column != at.column) return null,
-        .column => {},
-    }
-    const rect = copy.rectangle(value.key) orelse return null;
-    keep = true;
-    return .{ .tree = null, .strip = copy, .rect = .{ .x = rect.x, .y = rect.y, .width = rect.width, .height = rect.height } };
+    const source = if (top.server.world.workspaces.layoutOf(top.workspace_id) == .scrolling) &manager.strips[top.workspace_id - 1] else null;
+    const width = scroll_targets.arrivalWidth(source, value.key, top.server.config.compositor.scroll_column_width);
+    const arrival = (try scroll_targets.arrive(gpa, strip, value, place, restore_width orelse width)) orelse return null;
+    const rect = arrival.rect;
+    return .{ .tree = null, .strip = arrival.strip, .rect = .{ .x = rect.x, .y = rect.y, .width = rect.width, .height = rect.height } };
 }
 
 pub fn commitDrop(top: *Top, drop: Drop, prepared: *PreparedDrop) void {

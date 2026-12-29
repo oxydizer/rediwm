@@ -88,6 +88,37 @@ pub fn act(strip: *scroll.Strip, a: std.mem.Allocator, key: scroll.Key, action: 
 }
 
 /// Whether a horizontal (Left/Right) or vertical arrow acts along the strip.
+pub const Arrival = struct { strip: scroll.Strip, rect: scroll.Box };
+
+/// A private copy of `target` with `member` moved to `place`, for a drop and
+/// its preview. Null when that changes nothing, or the column it joins cannot
+/// take it. `width` is that of a column of its own.
+pub fn arrive(a: std.mem.Allocator, target: *const scroll.Strip, member: scroll.Member, place: scroll.Drop, width: f64) !?Arrival {
+    var copy = try target.clone(a);
+    var keep = false;
+    defer if (!keep) copy.deinit(a);
+    copy.remove(a, member.key);
+    var moved = member;
+    moved.anchor = null;
+    if (!try copy.insertDrop(a, moved, place, width)) return null;
+    try copy.rearrange(a);
+    if (copy.eql(target)) return null;
+    const at = copy.locate(member.key) orelse return null;
+    switch (place) {
+        .join => |j| if ((copy.locate(j.anchor) orelse return null).column != at.column) return null,
+        .column => {},
+    }
+    const rect = copy.rectangle(member.key) orelse return null;
+    keep = true;
+    return .{ .strip = copy, .rect = rect };
+}
+
+/// A window alone in its column keeps that column's width.
+pub fn arrivalWidth(source: ?*const scroll.Strip, key: scroll.Key, default: f64) f64 {
+    const strip = source orelse return default;
+    return if (strip.columnCount(key) == 1) strip.widthOf(key) orelse default else default;
+}
+
 pub fn along(dir: scroll.Direction, horizontal_arrow: bool) bool {
     return horizontal_arrow == (dir == .horizontal);
 }
