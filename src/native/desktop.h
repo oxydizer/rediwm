@@ -195,6 +195,8 @@ struct desktop_host {
   bool (*float_app)(void *context, const char *app_id);
   /* The user's saved choice for the app: 1 floats, -1 tiles, 0 none. */
   int (*float_choice)(void *context, const char *app_id);
+  /* Saves that choice in the background, then applies it. */
+  void (*save_float_choice)(void *context, const char *app_id, uint64_t window, int choice);
   uint32_t (*window_rules)(void *context, const char *app_id, const char *title, bool dialog);
   void (*window_open_rules)(void *context, const char *app_id, const char *title, bool dialog, struct window_open_rules *out);
   int (*shortcut)(void *context, uint32_t key);
@@ -390,10 +392,12 @@ bool desktop_notification_activation_token(void *server, uint8_t *name, size_t c
 bool desktop_window_appeared(void *server, int32_t pid, const uint8_t *app_id, size_t length, uint64_t after);
 
 enum desktop_window_action {
-  WINDOW_TOGGLE_FLOATING, WINDOW_TOGGLE_ALWAYS_ON_TOP, WINDOW_CLOSE, WINDOW_FORCE_CLOSE
+  WINDOW_TOGGLE_FLOATING, WINDOW_TOGGLE_ALWAYS_ON_TOP, WINDOW_CLOSE, WINDOW_FORCE_CLOSE,
+  WINDOW_ALWAYS_FLOAT_APP, WINDOW_ALWAYS_TILE_APP, WINDOW_FORGET_APP
 };
 /* What the window menu's rows depend on (taskbar/window_menu_model.zig). */
-struct desktop_window_state { uint64_t layout_revision; bool always_on_top, tiling, can_float, floats; };
+struct desktop_window_state { uint64_t layout_revision; bool always_on_top, tiling, can_float, floats;
+  bool can_save; int app_choice; /* for the app, as float_choice */ };
 bool desktop_window_state(void *server, uint64_t id, struct desktop_window_state *state);
 void desktop_window_action(void *server, uint64_t id, enum desktop_window_action action);
 

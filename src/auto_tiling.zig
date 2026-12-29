@@ -74,11 +74,10 @@ pub fn floatsNow(top: *const Top) bool {
     return isFloating(top) or top.tile != null;
 }
 
-pub const AppAction = enum { always_float, always_tile, forget };
 
 /// Saves (or forgets) the choice for `top`'s app and applies it to the app's
 /// open windows; a window floated or tiled by hand keeps its own choice.
-pub fn applyAppChoice(server: *Server, top: *Top, action: AppAction) void {
+pub fn applyAppChoice(server: *Server, top: *Top, action: app_float.Action) void {
     if (server.locker != null or server.greeter_mode) return;
     const app_id = top.appId();
     if (app_id.len == 0) return;
@@ -86,7 +85,23 @@ pub fn applyAppChoice(server: *Server, top: *Top, action: AppAction) void {
         std.log.scoped(.tiling).warn("could not queue the floating choice: {s}", .{@errorName(err)});
 }
 
-pub fn appChoiceSaved(server: *Server, app_id: []const u8, from: u64, action: AppAction) void {
+pub const AppFloatJobs = @import("app_float_jobs.zig").Manager(Server, struct {
+    pub fn context(server: *Server) app_float.Context {
+        return app_float.contextOf(server);
+    }
+
+    pub fn loop(server: *Server) *wl.EventLoop {
+        return server.wl_server.getEventLoop();
+    }
+
+    pub fn manager(server: *Server) *AppFloatJobs {
+        return &server.app_float_jobs;
+    }
+
+    pub const saved = appChoiceSaved;
+});
+
+fn appChoiceSaved(server: *Server, app_id: []const u8, from: u64, action: app_float.Action) void {
     var iterator = server.world.toplevels.iterator(.forward);
     while (iterator.next()) |other| observe(other);
     server.world.workspaces.tiler.schedule(server);
@@ -96,11 +111,7 @@ pub fn appChoiceSaved(server: *Server, app_id: []const u8, from: u64, action: Ap
     const snapshot = server.start_menu_catalog.retainSnapshot();
     defer snapshot.release();
     const entry = @import("start_menu/applications.zig").entryForAppId(snapshot.entries, app_id);
-    const notice = @import("osd_paint.zig").AppChoice.init(switch (action) {
-        .always_float => .float,
-        .always_tile => .tile,
-        .forget => .forget,
-    }, if (entry) |found| found.name else app_id);
+    const notice = @import("osd_paint.zig").AppChoice.init(action, if (entry) |found| found.name else app_id);
     const chosen = if (server.findToplevelById(from)) |top| top.currentOutput() else null;
     const output = chosen orelse server.getDefaultOutput() orelse return;
     @import("osd.zig").showOn(server, output, .{ .kind = .app_choice, .app_choice = notice });
@@ -333,7 +344,7 @@ pub fn execute(server: *Server, target: ?*Top, action: @import("config").keybind
         @import("config_runtime/workspace_controls.zig").layout(server, id, if (server.world.workspaces.tiles(id)) .floating else null);
         return;
     }
-    const app_action: ?AppAction = switch (action) {
+    const app_action: ?app_float.Action = switch (action) {
         .always_float_app => .always_float,
         .always_tile_app => .always_tile,
         .forget_app_floating => .forget,

@@ -80,10 +80,10 @@ output placement, drags or Xwayland. General rules remain in
   window menu under the lease of `xdg_toplevel.show_window_menu`
   (`native_seat_windows.showIconMenu`).
 * `src/taskbar/window_menu_model.zig` holds the window menu's rows, order,
-  labels, size and row painting for Classic and Clint. Clint has no rows for
-  an app's saved floating choice: `app_float_jobs.zig` needs a Classic
-  `Server`. Its seat takes window actions only with no button held, so its
-  rows act on the release.
+  labels, size and row painting for Classic and Clint. Clint's
+  seat takes window actions only with no button held, so its rows act on the
+  release. Both save an app's floating choice through `app_float_jobs.zig`,
+  which changes the policy only after the file is written.
 * `Toplevel.decorationPolicy` chooses what to offer. XDG and KDE change
   frame geometry on the client commit. With neither protocol, `"always"`
   adds a frame immediately, even if the client draws its own titlebar.

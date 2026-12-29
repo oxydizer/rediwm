@@ -141,6 +141,10 @@ export fn desktop_window_state(server: *c.struct_server, id: u64, state: *c.stru
     const surface = if (seat.xdg_menu_target != 0) xdgTarget(seat, id) orelse return false else menuWindow(seat, id) orelse return false;
     state.* = .{ .layout_revision = server.capture_layout_revision, .always_on_top = c.window_always_on_top(surface) };
     c.window_floating_state(surface, state);
+    if (server.desktop_input) |host| if (surface.app_id != null and surface.app_id[0] != 0) {
+        state.can_save = host.*.save_float_choice != null;
+        if (host.*.float_choice) |choice| state.app_choice = choice(host.*.context, surface.app_id);
+    };
     return true;
 }
 
@@ -155,6 +159,12 @@ export fn desktop_window_action(server: *c.struct_server, id: u64, action: c.enu
     switch (action) {
         c.WINDOW_TOGGLE_FLOATING => _ = c.window_toggle_floating(surface),
         c.WINDOW_TOGGLE_ALWAYS_ON_TOP => c.window_toggle_always_on_top(surface),
+        c.WINDOW_ALWAYS_FLOAT_APP, c.WINDOW_ALWAYS_TILE_APP, c.WINDOW_FORGET_APP => {
+            const host = server.desktop_input orelse return;
+            const save = host.*.save_float_choice orelse return;
+            if (surface.app_id == null) return;
+            save(host.*.context, surface.app_id, surface.map_id, if (action == c.WINDOW_ALWAYS_FLOAT_APP) 1 else if (action == c.WINDOW_ALWAYS_TILE_APP) -1 else 0);
+        },
         c.WINDOW_CLOSE => c.window_close(surface),
         // This can free the surface, so nothing may follow it here.
         c.WINDOW_FORCE_CLOSE => c.window_force_close(surface),

@@ -14,6 +14,9 @@ pub const max_entries = 1024;
 const file_name = "app_float";
 const line_length = 2 * @sizeOf(app_key.Digest) + 3;
 
+/// What the user can choose for an app.
+pub const Action = enum { always_float, always_tile, forget };
+
 pub const Entry = struct { digest: app_key.Digest, floating: bool };
 
 pub const Set = struct {

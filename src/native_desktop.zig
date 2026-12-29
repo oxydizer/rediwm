@@ -169,6 +169,7 @@ pub const Host = struct {
     startup: @import("native_startup.zig") = .{},
     session_clients: native_session.Clients = .{},
     settings_portal: SettingsPortal.Service = .{},
+    app_float_jobs: AppFloatJobs = .{},
     xserver: @import("native_xserver.zig") = .{},
     power: ?PowerLink = null,
     power_actions: ?NativePower = null,
@@ -550,6 +551,38 @@ pub const Host = struct {
         return if (floats) 1 else -1;
     }
 
+    const AppFloatJobs = @import("app_float_jobs.zig").Manager(Host, struct {
+        pub fn context(self: *Host) app_float.Context {
+            return .{ .io = self.io, .environ = self.env };
+        }
+
+        pub fn loop(self: *Host) *wl.EventLoop {
+            return self.loop;
+        }
+
+        pub fn manager(self: *Host) *AppFloatJobs {
+            return &self.app_float_jobs;
+        }
+
+        /// The next scene pass lays the app's open windows out again; one
+        /// floated or tiled by hand keeps its own choice.
+        pub fn saved(self: *Host, app_id: []const u8, _: u64, action: app_float.Action) void {
+            native.desktop_repaint(self.server);
+            if (self.session_locked) return;
+            const entry = @import("start_menu/applications.zig").entryForAppId(self.bar.catalog, app_id);
+            self.osd.show(.{ .kind = .app_choice, .app_choice = .init(action, if (entry) |found| found.name else app_id) }, ui.anim.nowMs());
+            if (self.app) |*app| watcher.Worker.signal(app.worker.wake_main);
+        }
+    });
+
+    fn saveFloatChoice(context: ?*anyopaque, app_id: [*c]const u8, window: u64, choice: c_int) callconv(.c) void {
+        const self = from(context);
+        if (app_id == null) return;
+        const action: app_float.Action = if (choice > 0) .always_float else if (choice < 0) .always_tile else .forget;
+        self.app_float_jobs.submit(self, std.mem.span(app_id), window, action) catch |err|
+            std.log.scoped(.tiling).warn("could not queue the floating choice: {s}", .{@errorName(err)});
+    }
+
     fn windowRules(context: ?*anyopaque, app_id: [*c]const u8, title: [*c]const u8, dialog: bool) callconv(.c) u32 {
         const self = from(context);
         const rules: []const config.window_rules.WindowRule = if (self.preferences) |*prefs| prefs.window_rules else &.{};
@@ -627,6 +660,7 @@ pub const Host = struct {
         self.readiness.deinit();
         self.session_clients.deinit();
         self.settings_portal.deinit();
+        self.app_float_jobs.finish(self);
         if (@import("native_options").xwayland) self.xserver.deinit();
         if (self.power_actions) |*actions| actions.deinit();
         self.power_policy.deinit();
@@ -799,6 +833,7 @@ pub fn main(init: std.process.Init) u8 {
         .snap_to_edges = Host.snapToEdges,
         .float_app = Host.floatApp,
         .float_choice = Host.floatChoice,
+        .save_float_choice = Host.saveFloatChoice,
         .window_rules = Host.windowRules,
         .window_open_rules = Host.windowOpenRules,
         .shortcut = Host.shortcut,

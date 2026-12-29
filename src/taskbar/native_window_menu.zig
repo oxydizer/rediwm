@@ -35,9 +35,11 @@ pub fn show(self: *Menu, server: *anyopaque, id: u64, anchor: Box, position: Pos
     if (!native.desktop_window_state(server, id, &state)) return false;
     self.* = .{ .open = true, .id = id, .anchor = anchor, .position = position, .state = state, .xdg = head != null, .head = head orelse 0, .xdg_work = work };
     self.rows = .init(.{
-        // There is no way to save a choice for an app here yet, so no rows
-        // for it: Classic's save job belongs to its own server.
-        .tiling = if (state.tiling) .{ .can_toggle = state.can_float, .floats = state.floats, .app = null } else null,
+        .tiling = if (state.tiling) .{
+            .can_toggle = state.can_float,
+            .floats = state.floats,
+            .app = if (state.can_save) .{ .saved = if (state.app_choice == 0) null else state.app_choice > 0 } else null,
+        } else null,
     });
     self.layout(work);
     return self.open;
@@ -105,7 +107,9 @@ fn activate(self: *Menu, server: *anyopaque) void {
         .always_on_top => native.WINDOW_TOGGLE_ALWAYS_ON_TOP,
         .close => native.WINDOW_CLOSE,
         .force_close => native.WINDOW_FORCE_CLOSE,
-        .always_float_app, .always_tile_app, .forget_app => unreachable,
+        .always_float_app => native.WINDOW_ALWAYS_FLOAT_APP,
+        .always_tile_app => native.WINDOW_ALWAYS_TILE_APP,
+        .forget_app => native.WINDOW_FORGET_APP,
     };
     const current = self.valid(server);
     self.dismiss();

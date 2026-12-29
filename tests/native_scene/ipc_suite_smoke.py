@@ -448,7 +448,7 @@ def check_window_menu(tmp, ipc):
     env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=wayland_display_name(tmp), REDIWM_TEST_DECORATION="server")
     clients, ids = {}, {}
     plain = ("always_on_top", "close", "force_close")
-    tiled = ("float",) + plain
+    tiled = ("float", "always_float_app") + plain
 
     def start(name):
         clients[name] = subprocess.Popen([str(tmp / "client"), "--app-id", name, "--title", name], env=env)
@@ -640,6 +640,109 @@ def check_animation_settings(tmp, outputs):
         log.close()
 
 
+def check_app_choices(tmp):
+    """The window menu's choices for an app: applied, saved, forgotten, refused."""
+    from desktop_zoom import build_client, wait_for
+    build_client(tmp)
+    apps = "org.example.ChoiceOne", "org.example.ChoiceTwo"
+    saved = tmp / "state/rediwm/app_float"
+    config = '[compositor]\nxwayland = false\ndesktop_mode = "tiling"\n'
+
+    def session(body):
+        process, log = spawn_compositor(tmp, outputs="1", renderer="pixman", config_content=config)
+        clients = []
+        try:
+            with IPCClient(tmp, timeout=15) as ipc:
+                env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=wayland_display_name(tmp), REDIWM_TEST_DECORATION="server")
+
+                def launch(app_id):
+                    known = {w["id"] for w in ipc.get_windows()}
+                    clients.append(subprocess.Popen([str(tmp / "client"), "--app-id", app_id], env=env))
+                    return wait_for(lambda: next((w["id"] for w in ipc.get_windows() if w["id"] not in known), None), f"{app_id} did not map")
+
+                def placed(window_id, expected):
+                    wait_for(lambda: next(w for w in ipc.get_windows() if w["id"] == window_id)["placement"] == expected, f"window {window_id} is not {expected}")
+
+                def choose(window_id, rows, action):
+                    """Picks `action` in the taskbar's menu, which must have `rows` rows."""
+                    widgets = ipc.get_widget_tree("taskbar")["widgets"]
+                    chip = next(w["global_box"] for w in widgets if w["path"] == f"taskbar/window/{window_id}")
+                    x = chip["x"] + chip["width"] // 2
+                    y = widgets[0]["global_box"]["y"] - 4 - (12 + 39 * rows - 7) + 22 + 39 * action
+                    ipc.click_at(x, chip["y"] + chip["height"] // 2, 0x111)
+                    ipc.click_at(min(x, 1280 - 248) + 60, y)
+
+                body(ipc, launch, placed, choose)
+        except BaseException:
+            print((tmp / "compositor.log").read_text(errors="replace"))
+            raise
+        finally:
+            for client in clients:
+                stop_process(client)
+            stop_process(process)
+            log.close()
+
+    def lines():
+        return sorted(line.split("\t")[1] for line in saved.read_text().splitlines())
+
+    def picture(ipc):
+        shot = tmp / "choice.png"
+        shot.unlink(missing_ok=True)
+        ipc.screenshot(str(shot))
+        with Image.open(shot) as image:
+            return image.convert("RGB").crop((440, 500, 840, 670))
+
+    def first(ipc, launch, placed, choose):
+        one, two = (launch(app) for app in apps)
+        placed(one, "automatic")
+        placed(two, "automatic")
+        ipc.move_cursor(1270, 10)
+        # Float, Always float this app, Always on Top, Close, Force Close.
+        choose(one, 5, 1)
+        placed(one, "floating")
+        placed(two, "automatic")
+        assert lines() == ["1"] and saved.stat().st_mode & 0o777 == 0o600
+        # The app's next window too, and no app's name on disk.
+        placed(launch(apps[0]), "floating")
+        assert not any(b"Choice" in path.read_bytes() for path in (saved, saved.with_name("app_key")))
+        # Tile, Always tile this app, Forget choice for this app, and the rest.
+        choose(one, 6, 1)
+        placed(one, "automatic")
+        assert lines() == ["0"]
+        choose(two, 5, 1)
+        placed(two, "floating")
+        assert lines() == ["0", "1"]
+
+    def second(ipc, launch, placed, choose):
+        # Read again at the next start.
+        one, two = (launch(app) for app in apps)
+        placed(one, "automatic")
+        placed(two, "floating")
+        choose(two, 6, 2)
+        placed(two, "automatic")
+        assert lines() == ["0"], "forgetting one app touched the other"
+        # What cannot be saved is not applied either.
+        before = saved.read_bytes()
+        saved.parent.chmod(0o500)
+        try:
+            choose(two, 5, 1)
+            wait_for(lambda: "could not persist app placement" in (tmp / "compositor.log").read_text(errors="replace"), "no word of the failed save")
+            placed(two, "automatic")
+        finally:
+            saved.parent.chmod(0o700)
+        assert saved.read_bytes() == before
+        choose(two, 5, 1)
+        placed(two, "floating")
+        # Once the window rests, only the notice still leaves the picture.
+        time.sleep(0.5)
+        shown = picture(ipc)
+        wait_for(lambda: ImageChops.difference(shown, picture(ipc)).getbbox(), "no notice", timeout=5)
+
+    session(first)
+    session(second)
+    print("PASS: choices for an app are saved by app, survive a restart and are refused whole")
+
+
 def check_titlebar_halves(tmp, ipc):
     """Dragged by their titlebars onto the edges, two halves share one seam."""
     from desktop_zoom import build_client, wait_for
@@ -762,4 +865,6 @@ if __name__ == "__main__":
         run(count)
     with tempfile.TemporaryDirectory(prefix="clint-ipc-") as directory:
         check_animation_settings(Path(directory), 1)
+    with tempfile.TemporaryDirectory(prefix="clint-ipc-") as directory:
+        check_app_choices(Path(directory))
     print("PASS: shared IPC launcher against actual one- and two-output Clint")
