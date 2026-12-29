@@ -139,7 +139,9 @@ def spawn(tmp, env, log, *, scale, outputs, renderer, binary=None, start_new_ses
                notifications.fileno(), events.fileno())
         from native_scene.settings_app import Displays
         flips = Displays(control)
-        process = FixtureProcess([binary, "--seat-card", "/dev/dri/fixture-only", "native-ipc-suite"],
+        # The X server is a choice of the command line, not of the config alone.
+        x11 = ["--xwayland"] if env.pop("REDIWM_TEST_CLINT_XWAYLAND", "") else []
+        process = FixtureProcess([binary, *x11, "--seat-card", "/dev/dri/fixture-only", "native-ipc-suite"],
                                  env=env, pass_fds=fds, stdout=log, stderr=log,
                                  start_new_session=start_new_session)
         process.fixture = stack

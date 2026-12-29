@@ -84,9 +84,18 @@ const Drag = struct {
     slot: usize,
     head: usize,
     identity: u32,
-    splits: tile_drag.Splits,
-    snapshot: layout.Tree,
+    held: union(enum) {
+        split: struct { splits: tile_drag.Splits, snapshot: layout.Tree },
+        /// The edges of a strip window: its column's width, or its share of it.
+        strip: struct { edges: tile_drag.StripEdges, snapshot: scroll.Strip },
+    },
     moved: bool = false,
+
+    fn deinit(self: *Drag) void {
+        switch (self.held) {
+            inline else => |*held| held.snapshot.deinit(alloc),
+        }
+    }
 };
 
 fn state(server: *Server) ?*State {
@@ -100,7 +109,7 @@ fn state(server: *Server) ?*State {
 pub export fn desktop_layout_finish(server: *Server) void {
     const raw = server.automatic_layout_state orelse return;
     const current: *State = @ptrCast(@alignCast(raw));
-    if (current.drag) |*drag| drag.snapshot.deinit(alloc);
+    if (current.drag) |*drag| drag.deinit();
     for (&current.trees) |*group| for (group) |*entry| entry.deinit();
     alloc.destroy(current);
     server.automatic_layout_state = null;
@@ -371,7 +380,7 @@ fn editFor(action: c_int) ?layout.Tree.Edit {
     };
 }
 
-const Tile = struct { state: *State, slot: usize, head: usize, entry: *Entry, key: layout.Key };
+const Tile = struct { state: *State, slot: usize, head: usize, entry: *Entry, key: layout.Key, strip: bool = false };
 
 /// The window's place in a live split tree, if it has a tile there now.
 fn tileOf(surface: *Surface) ?Tile {
@@ -386,6 +395,14 @@ fn tileOf(surface: *Surface) ?Tile {
     const key: layout.Key = .{ .id = leaf(surface) };
     if (!entry.valid or entry.tree.rectangle(key) == null) return null;
     return .{ .state = current, .slot = slot, .head = head, .entry = entry, .key = key };
+}
+
+/// As `tileOf`, for a window in a strip.
+fn stripTile(surface: *Surface) ?Tile {
+    const entry = stripWith(surface) orelse return null;
+    if (covered(surface)) return null;
+    const server: *Server = surface.server;
+    return .{ .state = state(server) orelse return null, .slot = workspace.active(server) - 1, .head = headFor(server, surface), .entry = entry, .key = keyOf(surface), .strip = true };
 }
 
 fn rearrange(server: *Server, entry: *Entry) void {
@@ -459,28 +476,45 @@ pub export fn window_divider_begin(surface: *Surface, edges: u32) bool {
     window_divider_end(server, true);
     if (surface.automatic_box.width == 0) return false;
     desktop_layout_sync(server);
-    const tile = tileOf(surface) orelse return false;
-    const splits = tile_drag.Splits.hold(&tile.entry.tree, tile.key, .{
+    const tile = stripTile(surface) orelse tileOf(surface) orelse return false;
+    const held: @import("desktop_model").geometry.Edges = .{
         .left = edges & c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT != 0,
         .right = edges & c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT != 0,
         .top = edges & c.XDG_TOPLEVEL_RESIZE_EDGE_TOP != 0,
         .bottom = edges & c.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM != 0,
-    }) orelse return false;
-    const snapshot = tile.entry.tree.clone(alloc) catch return false;
-    tile.state.drag = .{ .key = tile.key, .slot = tile.slot, .head = tile.head, .identity = tile.entry.identity, .splits = splits, .snapshot = snapshot };
+    };
+    tile.state.drag = .{ .key = tile.key, .slot = tile.slot, .head = tile.head, .identity = tile.entry.identity, .held = if (tile.strip) .{ .strip = .{
+        .edges = tile_drag.StripEdges.hold(&tile.entry.strip.strip, tile.key, held) orelse return false,
+        .snapshot = tile.entry.strip.strip.clone(alloc) catch return false,
+    } } else .{ .split = .{
+        .splits = tile_drag.Splits.hold(&tile.entry.tree, tile.key, held) orelse return false,
+        .snapshot = tile.entry.tree.clone(alloc) catch return false,
+    } } };
     return true;
 }
 
 /// `dx` and `dy` are the whole motion since the press. False once the tile
 /// is gone: closed, covered, floated, or on another workspace.
 pub export fn window_divider_drag(surface: *Surface, dx: f64, dy: f64) bool {
-    const tile = tileOf(surface) orelse return false;
+    const tile = stripTile(surface) orelse tileOf(surface) orelse return false;
     const drag = if (tile.state.drag) |*held| held else return false;
     if (!std.meta.eql(drag.key, tile.key) or drag.slot != tile.slot or drag.head != tile.head or drag.identity != tile.entry.identity) return false;
     if (!drag.moved and !tile_drag.passes(dx, dy, unsnap_px)) return true;
     drag.moved = true;
-    drag.splits.drag(&tile.entry.tree, tile.key, dx, dy);
-    rearrange(surface.server, tile.entry);
+    switch (drag.held) {
+        .split => |held| {
+            if (tile.strip) return false;
+            held.splits.drag(&tile.entry.tree, tile.key, dx, dy);
+            rearrange(surface.server, tile.entry);
+        },
+        .strip => |held| {
+            if (!tile.strip) return false;
+            const strip = &tile.entry.strip.strip;
+            held.edges.drag(strip, tile.key, .from(strip.direction == .horizontal, dx, dy));
+            tile.entry.strip.valid = false;
+            @import("native_repaint_origin.zig").emit(surface.server, .auto_layout_window_layout_action);
+        },
+    }
     return true;
 }
 
@@ -490,11 +524,20 @@ pub export fn window_divider_end(server: *Server, cancel: bool) void {
     var drag = current.drag orelse return;
     current.drag = null;
     const entry = &current.trees[drag.slot][drag.head];
-    if (!cancel or !drag.moved or entry.identity != drag.identity) return drag.snapshot.deinit(alloc);
-    entry.tree.deinit(alloc);
-    entry.tree = drag.snapshot;
+    if (!cancel or !drag.moved or entry.identity != drag.identity) return drag.deinit();
     // The next pass drops members that closed meanwhile.
-    entry.valid = false;
+    switch (drag.held) {
+        .split => |held| {
+            entry.tree.deinit(alloc);
+            entry.tree = held.snapshot;
+            entry.valid = false;
+        },
+        .strip => |held| {
+            entry.strip.strip.deinit(alloc);
+            entry.strip.strip = held.snapshot;
+            entry.strip.valid = false;
+        },
+    }
     @import("native_repaint_origin.zig").emit(server, .auto_layout_window_layout_action);
 }
 

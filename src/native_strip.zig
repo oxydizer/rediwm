@@ -5,7 +5,7 @@
 //! selected window.
 //!
 //! Not here yet: gestures and gliding (the view jumps), dropping a dragged
-//! window into the strip, and dragging a column's edge.
+//! window into the strip, and Classic's Border seams.
 const std = @import("std");
 const c = @import("native_scene");
 const scroll = @import("scroll_layout.zig");
