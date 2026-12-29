@@ -113,7 +113,7 @@ test "scope rejects a new device, epoch, layout, popup, tree or pointer location
     const t = std.testing;
     const scope: Scope = .{ .device = 1, .epoch = 2, .layout = 3, .popup = 4, .tree = 5, .x = 6, .y = 7 };
     try t.expect(scope.matches(scope));
-    inline for (std.meta.fields(Scope)) |field| {
+    inline for (@typeInfo(Scope).@"struct".fields) |field| {
         var changed = scope;
         @field(changed, field.name) += 1;
         try t.expect(!scope.matches(changed));
