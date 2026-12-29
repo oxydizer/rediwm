@@ -748,6 +748,11 @@ fn resizeFlags(fx: f64, fy: f64, b: Box, st: Style, outside_only: bool) u32 {
         (if (edges.bottom) @as(u32, c.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM) else 0);
 }
 
+fn windowGap(server: *const c.struct_server) u32 {
+    const host = server.desktop_input orelse return 0;
+    return if (host.*.window_gap) |gap| gap(host.*.context) else 0;
+}
+
 pub fn floating(s: *const Surface) bool {
     const state = s.window.ack.state;
     return !s.maximized and !s.fullscreen and s.tile == 0 and s.automatic_box.width == 0 and s.window.ack.tiled_edges == 0 and
@@ -819,7 +824,15 @@ fn hitPast(server: *c.struct_server, x: f64, y: f64, moved: ?*Surface) ?Hit {
         if (!painted) {
             // Higher painted leaves have already blocked this scan. The
             // invisible reach belongs to this frame, not a global margin.
-            if (st.band == 0 or !floating(s) or appliedFrame(s) == null) continue;
+            if (st.band == 0 or appliedFrame(s) == null) continue;
+            // As in Classic a tile is resized from the gap beside it. The gap
+            // is all it has: its reach must not cover a neighbor's controls.
+            const tiled = s.automatic_box.width != 0 and s.tile == 0 and !s.maximized and !s.fullscreen;
+            if (!floating(s) and !tiled) continue;
+            if (tiled) {
+                const gap: f64 = @floatFromInt(windowGap(server));
+                if (fx < -gap or fy < -gap or fx >= @as(f64, @floatFromInt(b.width)) + gap or fy >= @as(f64, @floatFromInt(b.height)) + gap) continue;
+            }
             const flags = resizeFlags(fx, fy, b, st, true);
             if (flags != 0) return .{ .surface = s, .slot = .center, .resize_edges = flags, .outer_reach = true };
             continue;
