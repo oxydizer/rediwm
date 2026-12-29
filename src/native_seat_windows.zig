@@ -644,12 +644,14 @@ export fn desktop_workspace_state(server: *c.struct_server, state: *c.struct_des
 // exact requested ID through the selected window or a fabricated shortcut.
 pub const IpcWindowAction = enum { minimize, restore, maximize, fullscreen };
 
+/// A key the user holds is no obstacle: the Enter that started a command is
+/// often still down. A test's own key is, for its lease.
 fn ipcSeat(server: *c.struct_server) !*Seat {
     if (server.locker != null) return error.SessionLocked;
     const seat: *Seat = server.seat orelse return error.Unavailable;
     if (!allowed(seat) or server.guard_view != null or server.capture_suspended or server.failed != 0 or
         seat.panel_grab or seat.desktop_grab or seat.dismiss_grab or seat.switcher.count != 0 or seat.switcher_pointer_grab or
-        seat.xdg_menu_target != 0 or seat.xdg_menu_opener_grab or seat.keys.size != 0 or c.touch_active(&seat.touch) or
+        seat.xdg_menu_target != 0 or seat.xdg_menu_opener_grab or (seat.keys.size != 0 and server.cancel_test_keys != null) or c.touch_active(&seat.touch) or
         (server.layer_count != 0 and c.layer_keyboard(server) != null)) return error.Busy;
     return seat;
 }

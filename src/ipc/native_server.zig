@@ -21,6 +21,7 @@ const max_request = 64 * 1024;
 const max_backlog = 512 * 1024;
 pub const max_capture_inline = max_backlog - 16 * 1024;
 
+const window_commands = [_][]const u8{ "focus_window", "close_window", "minimize_window", "restore_window", "maximize_window", "fullscreen_window", "switch_workspace", "move_to_workspace" };
 const drag_sequence = @import("native_drag_sequence.zig");
 pub const DragPort = struct {
     prepare: *const fn (*anyopaque, u64, @FieldType(protocol.Action, "drag")) anyerror!drag_sequence.Plan,
@@ -54,6 +55,9 @@ pub const Port = struct {
     allowed: *const fn (*anyopaque, socket.SandboxCaller) bool,
     query: *const fn (*anyopaque, std.mem.Allocator, protocol.Request) anyerror!protocol.Response,
     state: *const fn (*anyopaque, std.mem.Allocator) anyerror!settings.State,
+    /// Ordinary window and workspace commands (`native_window_ipc.zig`).
+    /// A private test session answers them through `test_motion` instead.
+    window: ?*const fn (*anyopaque, std.mem.Allocator, protocol.Action) anyerror!protocol.Response = null,
     /// Volume and app streams, as Classic's commands of the same names. Null
     /// without a sound server client.
     audio: ?*const fn (*anyopaque, protocol.Action) anyerror!void = null,
@@ -470,6 +474,7 @@ pub const Client = struct {
         if (port.reload_config != null) try names.append(arena, "reload_config");
         if (port.sound != null) try names.appendSlice(arena, &.{ "get_sounds", "play_sound" });
         if (port.audio != null) try names.appendSlice(arena, &.{ "get_audio_state", "set_master_volume", "toggle_mute", "set_app_volume", "set_app_mute" });
+        if (port.window != null or (port.test_motion != null and self.sandbox == null)) try names.appendSlice(arena, &window_commands);
         if (self.sandbox != null) return names.items;
         if (port.observer) |observer| {
             try names.append(arena, "wait_for");
@@ -492,12 +497,10 @@ pub const Client = struct {
         if (port.test_click != null) try names.append(arena, "click");
         if (port.test_key != null) try names.append(arena, "key");
         if (port.test_motion != null) try names.appendSlice(arena, &.{
-            "move_cursor",     "move_cursor_relative", "focus_window",      "close_window",
-            "key_press",       "type_text",            "launch_app",        "move_window_to",
-            "set_window_size", "scroll",               "minimize_window",   "restore_window",
-            "maximize_window", "fullscreen_window",    "switch_workspace",  "move_to_workspace",
-            "tiling_action",   "set_workspace_layout", "tab_group_join",    "tab_group_leave",
-            "set_window_gap",  "set_desktop_mode",     "open_power_menu",
+            "move_cursor",      "move_cursor_relative", "key_press",      "type_text",
+            "launch_app",       "move_window_to",       "set_window_size", "scroll",
+            "tiling_action",    "set_workspace_layout", "tab_group_join", "tab_group_leave",
+            "set_window_gap",   "set_desktop_mode",     "open_power_menu",
         });
         return names.items;
     }
@@ -519,7 +522,7 @@ pub const Client = struct {
         try missing.append(arena, "event_stream: only settings_changed and config_loaded, asked for by name");
         try missing.append(arena, "get_window_rules: Wayland windows only");
         if (port.audio == null) try missing.append(arena, "audio unavailable");
-        if (port.test_motion == null or self.sandbox != null) try missing.append(arena, "window actions, synthetic input, screenshots and pixel reads exist only in private test builds");
+        if (port.test_motion == null or self.sandbox != null) try missing.append(arena, "synthetic input, screenshots, pixel reads, layout, tab group and power menu commands exist only in private test builds");
         return .{ .ok = .{ .describe_ipc = .{
             .protocol_version = "1",
             .build_version = "0.1.0",
@@ -675,7 +678,15 @@ pub const Client = struct {
                         return try panel(port.context, self.id, arena, action);
                     } else return error.Unsupported;
                 },
-                .move_cursor, .move_cursor_relative, .focus_window, .close_window, .key_press, .type_text, .launch_app, .move_window_to, .set_window_size, .scroll, .minimize_window, .restore_window, .maximize_window, .fullscreen_window, .switch_workspace, .move_to_workspace, .set_workspace_layout, .tiling_action, .tab_group_join, .tab_group_leave, .set_desktop_mode, .set_window_gap, .open_power_menu => {
+                .focus_window, .close_window, .minimize_window, .restore_window, .maximize_window, .fullscreen_window, .switch_workspace, .move_to_workspace => {
+                    if (port.test_motion) |move| {
+                        if (self.sandbox != null) return error.PermissionDenied;
+                        return try move(port.context, self.id, arena, action);
+                    }
+                    if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) return error.PermissionDenied;
+                    return try (port.window orelse return error.Unsupported)(port.context, arena, action);
+                },
+                .move_cursor, .move_cursor_relative, .key_press, .type_text, .launch_app, .move_window_to, .set_window_size, .scroll, .set_workspace_layout, .tiling_action, .tab_group_join, .tab_group_leave, .set_desktop_mode, .set_window_gap, .open_power_menu => {
                     const move = port.test_motion orelse return error.Unsupported;
                     if (self.sandbox != null) return error.PermissionDenied;
                     return try move(port.context, self.id, arena, action);
@@ -967,6 +978,39 @@ test "native read IPC samples processes once per caller, and never across a lock
     try client.handle(arena.allocator(), ask);
     client.destroy();
     for (0..12) |_| try loop.dispatch(25);
+}
+
+test "native read IPC window commands serve ordinary sessions and asks for sandboxed callers" {
+    const t = std.testing;
+    const Fixture = struct {
+        permitted: bool = false,
+        calls: usize = 0,
+        fn lock(_: *anyopaque) bool {
+            return false;
+        }
+        fn allow(raw: *anyopaque, _: socket.SandboxCaller) bool {
+            return (@as(*@This(), @ptrCast(@alignCast(raw)))).permitted;
+        }
+        fn window(raw: *anyopaque, _: std.mem.Allocator, _: protocol.Action) anyerror!protocol.Response {
+            (@as(*@This(), @ptrCast(@alignCast(raw)))).calls += 1;
+            return .{ .ok = .handled };
+        }
+    };
+    var fixture: Fixture = .{};
+    var server: Server = undefined;
+    server.port = .{ .context = &fixture, .locked = Fixture.lock, .allowed = Fixture.allow, .query = undefined, .state = undefined, .action = undefined, .spawn = undefined, .open_menu = undefined, .gone = undefined, .window = Fixture.window };
+    var client: Client = .{ .id = 1, .server = &server, .source = undefined, .fd = -1, .sandbox = null };
+    const focus: protocol.Request = .{ .action = .{ .focus_window = .{ .id = 1 } } };
+    try t.expect((try client.answer(t.allocator, null, focus)).?.ok == .handled);
+    // Input synthesis and layout stay with the private test session.
+    try t.expectError(error.Unsupported, client.answer(t.allocator, null, .{ .action = .{ .move_cursor = .{ .x = 0, .y = 0 } } }));
+    try t.expectError(error.Unsupported, client.answer(t.allocator, null, .{ .action = .{ .set_window_gap = .{ .gap = 1, .persist = false } } }));
+    client.sandbox = .{ .app_id = null, .engine = null };
+    try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, focus));
+    try t.expectEqual(@as(usize, 1), fixture.calls);
+    fixture.permitted = true;
+    try t.expect((try client.answer(t.allocator, null, focus)).?.ok == .handled);
+    try t.expectEqual(@as(usize, 2), fixture.calls);
 }
 
 test "native read IPC lists only what the connection can use" {
@@ -1563,6 +1607,7 @@ test "native read IPC window and readiness waits own envelopes, timeout, revoke 
     server.port.gone = Fixture.gone;
     server.port.observer = null;
     server.port.test_motion = null;
+    server.port.window = null;
     var pipes: [2]c_int = undefined;
     try t.expect(std.c.pipe2(&pipes, .{ .CLOEXEC = true, .NONBLOCK = true }) == 0);
     defer socket.closeFd(pipes[1]);
@@ -1890,6 +1935,7 @@ test "native read IPC motion is absent by default and authorization precedes dis
     server.port.context = &fixture;
     server.port.locked = Fixture.lock;
     server.port.test_motion = null;
+    server.port.window = null;
     var client: Client = .{ .id = 1, .server = &server, .source = undefined, .fd = -1, .sandbox = null };
     const request: protocol.Request = .{ .action = .{ .move_cursor = .{ .x = 0, .y = 0 } } };
     try t.expectError(error.Unsupported, client.answer(t.allocator, null, request));
@@ -2258,6 +2304,7 @@ test "native read IPC Settings actions require a private adapter before dispatch
     server.port.locked = Fixture.lock;
     server.port.test_settings_panel = null;
     server.port.test_motion = null;
+    server.port.window = null;
     var client: Client = .{ .id = 1, .server = &server, .source = undefined, .fd = -1, .sandbox = null };
     const open: protocol.Request = .{ .action = .{ .open_control_center = .{ .page = .input } } };
     const close: protocol.Request = .{ .action = .{ .close_panel = .{ .panel = "control_center" } } };
@@ -2496,6 +2543,7 @@ test "private window and workspace actions are gated before native WM dispatch" 
     server.port.context = &fixture;
     server.port.locked = Fixture.lock;
     server.port.test_motion = null;
+    server.port.window = null;
     var client: Client = .{ .id = 1, .server = &server, .source = undefined, .fd = -1, .sandbox = null };
     const requests = [_]protocol.Request{
         .{ .action = .{ .minimize_window = .{ .id = 1 } } },
@@ -2733,6 +2781,7 @@ test "private widget wait owns its request and does not fake readiness" {
     server.port.locked = Fixture.lock;
     server.port.gone = Fixture.gone;
     server.port.test_motion = null;
+    server.port.window = null;
     server.port.test_capture_close = null;
     server.port.test_button_close = null;
     server.port.test_key_close = null;

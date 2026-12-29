@@ -45,10 +45,38 @@ def check_capabilities(ipc, private):
         reply = raw(ipc, command)
         refused = reply.get("Err") in ("Unsupported", "PermissionDenied") or "InvalidRequest" in str(reply.get("Err"))
         assert refused == (command not in listed), (command, command in listed, reply)
-    for command in ("get_input_state", "get_widget_tree", "list_panels", "focus_window", "screenshot"):
+    for command in ("get_input_state", "get_widget_tree", "list_panels", "move_cursor", "screenshot"):
         assert (command in listed) == private, (command, private)
+    assert "focus_window" in listed and "move_to_workspace" in listed
     if not private:
-        assert raw(ipc, "focus_window", {"id": 1})["Err"] == "Unsupported"
+        assert raw(ipc, "move_cursor", {"x": 1, "y": 1})["Err"] == "Unsupported"
+
+
+def check_window_commands(ipc, windows):
+    a, b = windows["query-a"]["id"], windows["plain-b"]["id"]
+
+    def state(wid):
+        return next(row for row in ipc.get_windows() if row["id"] == wid)
+
+    def do(command, **params):
+        reply = raw(ipc, command, params)
+        assert "Ok" in reply, (command, reply)
+
+    for wid in (a, b):
+        do("focus_window", id=wid)
+        wait_for(lambda: state(wid)["is_focused"], "focus")
+    do("maximize_window", id=a)
+    wait_for(lambda: state(a)["is_maximized"], "maximize")
+    do("restore_window", id=a)
+    wait_for(lambda: not state(a)["is_maximized"], "restore from maximize")
+    do("minimize_window", id=a)
+    wait_for(lambda: state(a)["is_minimized"], "minimize")
+    do("restore_window", id=a)
+    wait_for(lambda: not state(a)["is_minimized"], "restore from minimize")
+    assert raw(ipc, "focus_window", {"id": 99999})["Err"] == "UnknownWindow: 99999"
+    assert raw(ipc, "minimize_window", {"id": 99999})["Err"] == "UnknownWindow"
+    do("close_window", id=b)
+    wait_for(lambda: all(row["id"] != b for row in ipc.get_windows()), "close")
 
 
 def run(private):
@@ -84,6 +112,7 @@ def run(private):
 
                 # Without a sound server the commands are neither listed nor taken.
                 assert raw(ipc, "toggle_mute")["Err"] == "Unsupported"
+                check_window_commands(ipc, windows)
         except BaseException:
             log.flush()
             sys.stderr.write(Path(log.name).read_text()[-3000:])

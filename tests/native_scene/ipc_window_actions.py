@@ -137,7 +137,6 @@ def check_workspaces(ipc, ids):
     wait_for(lambda: all(row(ipc, wid)["placement"] == "automatic" for wid in ids), "default native split restored")
     expect_error(lambda: ipc.action("move_to_workspace", {"id": 0, "workspace": 2}), "UnknownWindow")
     expect_error(lambda: ipc.action("tiling_action", {"id": a, "action": "consume_left"}), "Unsupported")
-    expect_error(lambda: ipc.action("tiling_action", {"id": a, "action": "always_float_app"}), "Unsupported")
     expect_error(lambda: ipc.action("set_workspace_layout", {"workspace": 1, "layout": "scrolling"}), "Unsupported")
     assert all(row(ipc, wid)["workspace_id"] == 1 for wid in ids)
     print("PASS: actual split/floating, exact nonfocused/hidden transfer, destination focus and unsupported scrolling refusal")

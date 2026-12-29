@@ -153,24 +153,9 @@ pub fn dispatch(context: *anyopaque, caller: u64, allocator: std.mem.Allocator, 
         try @import("native_ipc.zig").shellPanel(context, caller, action);
         return .{ .ok = .handled };
     }
-    if (action == .close_window) {
-        const id = action.close_window.id;
-        const target = @import("native_window.zig").closeTarget(scene, id) catch |err| return switch (err) {
-            error.UnknownWindow => .{ .err = try std.fmt.allocPrint(allocator, "UnknownWindow: {d}", .{id.?}) },
-            else => err,
-        };
-        // A close request is not an unmap: the client may ask for
-        // confirmation, ignore the request, or terminate later.
-        c.window_send_close(target);
-        return .{ .ok = .handled };
-    }
-    if (action == .focus_window) {
-        const id = action.focus_window.id;
-        return switch (c.seat_focus_window_id(seat, id)) {
-            1 => .{ .ok = .handled },
-            -1 => .{ .err = try std.fmt.allocPrint(allocator, "UnknownWindow: {d}", .{id}) },
-            else => error.Busy,
-        };
+    switch (action) {
+        .close_window, .focus_window, .minimize_window, .restore_window, .maximize_window, .fullscreen_window, .switch_workspace, .move_to_workspace => return @import("native_window_ipc.zig").perform(scene, allocator, action),
+        else => {},
     }
     if (action == .move_window_to) {
         try @import("native_seat_windows.zig").ipcMutationAllowed(scene);
@@ -200,16 +185,6 @@ pub fn dispatch(context: *anyopaque, caller: u64, allocator: std.mem.Allocator, 
     }
     const windows = @import("native_seat_windows.zig");
     switch (action) {
-        .minimize_window => |args| try windows.ipcWindowAction(scene, args.id, .minimize),
-        .restore_window => |args| try windows.ipcWindowAction(scene, args.id, .restore),
-        .maximize_window => |args| try windows.ipcWindowAction(scene, args.id, .maximize),
-        .fullscreen_window => |args| {
-            // Classic currently treats output as advisory and toggles the
-            // target on its present output. Retain that command contract.
-            try windows.ipcWindowAction(scene, args.id, .fullscreen);
-        },
-        .switch_workspace => |args| try windows.ipcSwitchWorkspace(scene, args.workspace),
-        .move_to_workspace => |args| try windows.ipcMoveWorkspace(scene, args.id, args.workspace),
         .set_workspace_layout => |args| {
             const split = if (args.layout) |layout| switch (layout) {
                 .split => true,
@@ -256,7 +231,7 @@ pub fn dispatch(context: *anyopaque, caller: u64, allocator: std.mem.Allocator, 
         else => {},
     }
     switch (action) {
-        .minimize_window, .restore_window, .maximize_window, .fullscreen_window, .switch_workspace, .move_to_workspace, .set_workspace_layout, .tiling_action, .tab_group_join, .tab_group_leave => return .{ .ok = .handled },
+        .set_workspace_layout, .tiling_action, .tab_group_join, .tab_group_leave => return .{ .ok = .handled },
         else => {},
     }
     const point: Point = switch (action) {
