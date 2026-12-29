@@ -67,7 +67,10 @@ pub fn applySizeClip(toplevel: *Toplevel) void {
     else
         toplevel.chrome_height;
     const factor = toplevel.surfaceScale();
-    toplevel.setSizeClip(.{ .x = 0, .y = 0, .width = xscale.surfaceLength(cw, factor), .height = xscale.surfaceLength(ch, factor) });
+    // Up to the frame's far edges, but in root-surface coordinates again: a
+    // shadow margin comes before the window geometry, and is not part of `cw`.
+    const margin = toplevel.clientSurfaceGeometry();
+    toplevel.setSizeClip(.{ .x = 0, .y = 0, .width = margin.x + xscale.surfaceLength(cw, factor), .height = margin.y + xscale.surfaceLength(ch, factor) });
 }
 
 pub fn beginOpenAnimation(toplevel: *Toplevel, launch_origin: ?LaunchOrigin) void {
