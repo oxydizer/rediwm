@@ -147,6 +147,23 @@ def run(scale, external_theme=False):
                     wait_for(lambda: (ipc.get_window_debug(win_id)["titlebar_height"] > 0) == (policy != "never"),
                              f"live {policy} chrome")
                     assert tomllib.loads((tmp / "rediwm-config.toml").read_text())["compositor"]["other_app_chrome"] == policy
+                # Border shows effective Always, but must not overwrite Never.
+                slider("other_app_chrome", 2.5 / 3)
+                wait_for(lambda: ipc.get_window_debug(win_id)["titlebar_height"] == 0,
+                         "Never did not remove the header")
+                slider("window_controls", .75)
+                wait_for(lambda: ui.scroll_into_view("other_app_chrome")["is_disabled"],
+                         "Border did not disable the other-app preference")
+                forced = ui.scroll_into_view("other_app_chrome")
+                assert forced["selected_index"] == 1, forced
+                assert tomllib.loads((tmp / "rediwm-config.toml").read_text())["compositor"]["other_app_chrome"] == "never"
+                slider("window_controls", .25)
+                wait_for(lambda: ui.scroll_into_view("other_app_chrome")["selected_index"] == 2,
+                         "Buttons did not restore the saved Never setting")
+                assert not ui.scroll_into_view("other_app_chrome").get("is_disabled", False)
+                slider("other_app_chrome", .5 / 3)
+                wait_for(lambda: ipc.get_window_debug(win_id)["titlebar_height"] > 0,
+                         "Automatic did not restore the negotiated header")
                 assert ui.scroll_into_view("chrome_height")["value"] == 46
                 assert ui.scroll_into_view("chrome_control_gap")["value"] == 4
                 close_settings()

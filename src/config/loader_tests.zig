@@ -521,3 +521,24 @@ test "default inheritance preserves override noop and deliberate slot state" {
         try std.testing.expect(cfg.lookupKeybind(f.modifiers, f.sym) != null);
     }
 }
+
+test "Border controls put a frame on other applications and keep the saved preference" {
+    const loader = @import("loader.zig");
+    const Saved = @FieldType(loader.CompositorConfig, "other_app_chrome");
+    const Mode = window_rules.DecorationMode;
+    var compositor: loader.CompositorConfig = .{};
+    for ([_]Saved{ .automatic, .always, .never }, [_]Mode{ .auto, .server, .client }) |saved, with_buttons| {
+        compositor.other_app_chrome = saved;
+        for ([_]types.WindowControls{ .buttons, .border, .buttons }) |controls| {
+            compositor.window_controls = controls;
+            const effective = compositor.otherAppChrome();
+            try std.testing.expectEqual(if (controls == .border) Saved.always else saved, effective);
+            try std.testing.expectEqual(saved, compositor.other_app_chrome);
+            try std.testing.expectEqual(if (controls == .border) Mode.server else with_buttons, window_rules.decorationPolicy(null, effective, false));
+            // RediWM applications negotiate, and a window rule decides alone.
+            try std.testing.expectEqual(Mode.auto, window_rules.decorationPolicy(null, effective, true));
+            for (std.enums.values(Mode)) |rule| for ([_]bool{ false, true }) |rediwm|
+                try std.testing.expectEqual(rule, window_rules.decorationPolicy(rule, effective, rediwm));
+        }
+    }
+}

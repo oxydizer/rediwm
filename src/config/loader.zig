@@ -419,6 +419,12 @@ pub const CompositorConfig = struct {
         return @intFromFloat(std.math.clamp(@round(self.camera_zoom_min * 100), 1, 100));
     }
 
+    /// The preference in effect: Border controls always need the compositor's
+    /// rim. The saved value stays, and applies again with Buttons.
+    pub fn otherAppChrome(self: *const CompositorConfig) @FieldType(CompositorConfig, "other_app_chrome") {
+        return if (self.window_controls == .border) .always else self.other_app_chrome;
+    }
+
     pub fn windowGap(self: CompositorConfig) u32 {
         return self.window_gap orelse if (self.desktop_mode.tiled()) 8 else 0;
     }

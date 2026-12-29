@@ -78,9 +78,7 @@ fn nonFullscreenStyle(s: *Surface) ?Style {
         .title = if (s.title == null) "" else std.mem.span(s.title),
         .dialog = s.owner != null,
     });
-    if (rules.decorations) |mode| {
-        if (mode == .client) return null;
-    } else if (cfg.other_app_chrome == .never and !std.mem.startsWith(u8, id, "rediwm-")) return null;
+    if (@import("config").window_rules.decorationPolicy(rules.decorations, cfg.otherAppChrome(), std.mem.startsWith(u8, id, "rediwm-")) == .client) return null;
     const theme = &@import("ui").theme.global;
     // Classic paints the three translucent rings over its window chrome
     // fill, not directly over the wallpaper. Keep the configured alpha:

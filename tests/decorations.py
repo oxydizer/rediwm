@@ -130,9 +130,10 @@ def border_only():
         tmp = Path(directory)
         build_client(tmp)
 
-        def config(controls):
-            return ('[compositor]\nxwayland = false\nother_app_chrome = "always"\n'
-                    f'window_controls = "{controls}"\n[animations]\nenabled = false\n')
+        def config(controls, policy="always"):
+            return ('[compositor]\nxwayland = false\n'
+                    f'other_app_chrome = "{policy}"\nwindow_controls = "{controls}"\n'
+                    '[animations]\nenabled = false\n')
 
         compositor, log = spawn_compositor(tmp, config_content=config("border"))
         clients = []
@@ -140,6 +141,10 @@ def border_only():
             with IPCClient(tmp) as ipc:
                 display = wait_for(lambda: find_wayland_display_name(tmp), "display")
                 for mode in ("absent", "client", "server"):
+                    # The preceding iteration deliberately leaves a different
+                    # saved policy. Restore the initial scenario.
+                    (tmp / "rediwm-config.toml").write_text(config("border"))
+                    ipc.action("reload_config")
                     client_env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display,
                                       REDIWM_TEST_DECORATION=mode)
                     client = subprocess.Popen([str(tmp / "client"), "--app-id", f"border-test.{mode}"],
@@ -176,7 +181,25 @@ def border_only():
                         (tmp / "rediwm-config.toml").write_text(config("border"))
                         ipc.action("reload_config")
                         wait_for(has_border_only, "Border did not remove the duplicate titlebar")
-                    ipc.wait_for("window_geometry_settled", window_id=wid)
+                    # Live reload of controls changes negotiation without touching
+                    # the saved preference. Cover missing, client and server
+                    # decoration protocol requests on the same mapped window.
+                    def has_no_header():
+                        return ipc.get_window_debug(wid)["titlebar_height"] == 0
+
+                    for saved in ("never", "automatic"):
+                        (tmp / "rediwm-config.toml").write_text(config("buttons", saved))
+                        ipc.action("reload_config")
+                        expect_header = saved == "automatic" and mode == "server"
+                        wait_for(has_extra_header if expect_header else has_no_header,
+                                 f"Buttons did not restore {saved} for {mode}")
+                        ipc.wait_for("window_geometry_settled", window_id=wid)
+                        (tmp / "rediwm-config.toml").write_text(config("border", saved))
+                        ipc.action("reload_config")
+                        wait_for(has_extra_header if mode == "server" else has_border_only,
+                                 f"Border did not override saved {saved} for {mode}")
+                        ipc.wait_for("window_geometry_settled", window_id=wid)
+
                     tree = ipc.get_widget_tree(f"window/{wid}")["widgets"]
                     buttons = {w["name"] for w in tree if w["role"] == "button"}
                     if mode == "server":

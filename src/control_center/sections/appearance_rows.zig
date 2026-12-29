@@ -596,7 +596,12 @@ pub fn buildChromeRow(out: *Section, tokens: theme.Theme) void {
         labelWidget(i18n.tr("Other applications")),
         .{
             .name = "other_app_chrome",
-            .kind = .{ .segmented = .{
+            // Border fixes the value; a select can show that, disabled.
+            .kind = if (out.cc.server.config.compositor.window_controls == .border) .{ .select = .{
+                .labels = panel.translatedLabels(&.{ i18n.msg("Automatic"), i18n.msg("Always"), i18n.msg("Never") }),
+                .selected = @backingInt(out.cc.server.config.compositor.otherAppChrome()),
+                .disabled = true,
+            } } else .{ .segmented = .{
                 .labels = panel.translatedLabels(&.{ i18n.msg("Automatic"), i18n.msg("Always"), i18n.msg("Never") }),
                 .selected = @backingInt(out.cc.server.config.compositor.other_app_chrome),
                 .owner = out,
