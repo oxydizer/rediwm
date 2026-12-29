@@ -131,8 +131,10 @@ pub fn addPad(self: *Self, device: *wlr.InputDevice) void {
     self.pads.append(pad);
 }
 
-fn tabletDestroyed(listener: *wl.Listener(*wlr.InputDevice), _: *wlr.InputDevice) void {
-    releaseTablet(@fieldParentPtr("destroy", listener));
+fn tabletDestroyed(listener: *wl.Listener(*wlr.InputDevice), device: *wlr.InputDevice) void {
+    const tablet: *Tablet = @fieldParentPtr("destroy", listener);
+    if (@import("devices.zig").heard(device)) tablet.owner.input.server.sounds.deviceChanged(false);
+    releaseTablet(tablet);
 }
 
 fn releaseTablet(tablet: *Tablet) void {
@@ -141,8 +143,10 @@ fn releaseTablet(tablet: *Tablet) void {
     gpa.destroy(tablet);
 }
 
-fn padDestroyed(listener: *wl.Listener(*wlr.InputDevice), _: *wlr.InputDevice) void {
-    releasePad(@fieldParentPtr("destroy", listener));
+fn padDestroyed(listener: *wl.Listener(*wlr.InputDevice), device: *wlr.InputDevice) void {
+    const pad: *Pad = @fieldParentPtr("destroy", listener);
+    if (@import("devices.zig").heard(device)) pad.owner.input.server.sounds.deviceChanged(false);
+    releasePad(pad);
 }
 
 fn releasePad(pad: *Pad) void {
