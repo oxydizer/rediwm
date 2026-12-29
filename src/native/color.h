@@ -14,6 +14,7 @@ enum transfer { TRANSFER_GAMMA22 = 0, TRANSFER_SRGB = 1, TRANSFER_PQ = 2, TRANSF
 struct color_signal {
   enum transfer transfer;
   bool wide;
+  bool tagged; /* explicit client description, independent of conversion */
 };
 
 bool color_init(struct server *);

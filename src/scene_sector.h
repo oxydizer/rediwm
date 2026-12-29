@@ -26,6 +26,10 @@ static inline bool rediwm_sector_valid(const struct rediwm_sector *s) {
       s->half_angle[0] >= 0 && s->half_angle[1] > 0;
 }
 
+// Foreign-language callers use this exported C entry point: translating the
+// libc isfinite macro in the inline predicate is not portable across libc headers.
+bool rediwm_sector_validate(const struct rediwm_sector *s);
+
 // Exact signed distance to the two circular arcs and the finite radial sides.
 // Fold about the wedge's axis so the nearer straight side is always the same.
 // The shader's sdsector follows the same arithmetic in scene_pass.c.

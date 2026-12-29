@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Headless decoration negotiation and client-control regression tests."""
+from wayland_test_socket import find_wayland_display_name, wayland_display_name
 import json
 import os
 from pathlib import Path
@@ -27,7 +28,7 @@ def run():
             compositor = subprocess.Popen([str(ROOT / "zig-out/bin/rediwm")], env=env, stdout=log, stderr=log)
         try:
             ipc = wait_for(lambda: next(tmp.glob("rediwm-*.sock"), None), "IPC unavailable")
-            display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+            display = wayland_display_name(tmp)
             with socket.socket(socket.AF_UNIX) as sock:
                 sock.settimeout(10)
                 sock.connect(str(ipc))
@@ -137,8 +138,7 @@ def border_only():
         clients = []
         try:
             with IPCClient(tmp) as ipc:
-                display = wait_for(lambda: next((p.name for p in tmp.glob("wayland-*")
-                                                if not p.name.endswith(".lock")), None), "display")
+                display = wait_for(lambda: find_wayland_display_name(tmp), "display")
                 for mode in ("absent", "client", "server"):
                     client_env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display,
                                       REDIWM_TEST_DECORATION=mode)
@@ -214,8 +214,7 @@ def border_picking():
         client = peer = None
         try:
             with IPCClient(tmp) as ipc:
-                display = wait_for(lambda: next((p.name for p in tmp.glob("wayland-*")
-                                                if not p.name.endswith(".lock")), None), "display")
+                display = wait_for(lambda: find_wayland_display_name(tmp), "display")
                 env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display,
                            REDIWM_TEST_DECORATION="absent", REDIWM_TEST_EDGE="1")
                 client = subprocess.Popen([str(tmp / "client"), "--app-id", "border-picking.overhang"],

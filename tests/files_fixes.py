@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Real Files peers: text editing, external clipboard, partial moves and retained buffers."""
+from wayland_test_socket import wayland_display_name
 import argparse
 import os
 from pathlib import Path
@@ -36,7 +37,7 @@ def run(scale="1", cut_remainder_only=False):
         logs = []
         try:
             sock = wait_for(lambda: next(tmp.glob("rediwm-*.sock"), None), "IPC unavailable")
-            display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+            display = wayland_display_name(tmp)
             env = dict(os.environ, **env_extra, XDG_RUNTIME_DIR=directory, XDG_DATA_HOME=str(tmp / "data"), WAYLAND_DISPLAY=display)
             with IPCClient(sock) as ipc:
                 ui = UIDriver(ipc)

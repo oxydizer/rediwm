@@ -14,6 +14,7 @@ buffer's format through the wrapper, so it scans out even without the fix.
 Needs a render node (WLR_RENDER_DRM_DEVICE on multi-GPU machines). Isolated
 compositor, no host display. Run after zig build.
 """
+from wayland_test_socket import find_wayland_display_name
 import os
 from pathlib import Path
 import subprocess
@@ -51,8 +52,7 @@ def fullscreen_log(tmp, label, client_env):
     try:
         with IPCClient(run, timeout=15) as ipc:
             ipc.wait_for("wallpaper_presented", timeout_ms=10000)
-            display = wait_for(lambda: next((p.name for p in run.glob("wayland-*")
-                                             if not p.name.endswith(".lock")), None), "display unavailable")
+            display = wait_for(lambda: find_wayland_display_name(run), "display unavailable")
             env = dict(os.environ, XDG_RUNTIME_DIR=str(run), WAYLAND_DISPLAY=display, REDIWM_TEST_DECORATION="server",
                        REDIWM_TEST_PERF="1", REDIWM_TEST_PERF_DAMAGE="1", REDIWM_TEST_NO_CHILD="1",
                        REDIWM_TEST_HIDE_CURSOR="1", **client_env)

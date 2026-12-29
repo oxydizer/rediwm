@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Rounded window borders must not develop a bright antialiasing fringe."""
+from wayland_test_socket import wayland_display_name
 import math
 import os
 from pathlib import Path
@@ -36,7 +37,7 @@ def border_glow_resize(scale):
         try:
             with IPCClient(tmp) as ipc:
                 ipc.wait_for("wallpaper_presented", timeout_ms=10000)
-                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                display = wayland_display_name(tmp)
                 client = subprocess.Popen([str(tmp / "client"), "--app-id", "resize-glow"],
                     env=dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display,
                              REDIWM_TEST_DECORATION="server"))
@@ -173,7 +174,7 @@ def workspace_focus(scale):
         try:
             with IPCClient(tmp) as ipc:
                 ipc.wait_for("wallpaper_presented", timeout_ms=10000)
-                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                display = wayland_display_name(tmp)
                 ids, paths = [], []
                 for mode in ("server", "client"):
                     path = tmp / f"{mode}.log"
@@ -294,7 +295,7 @@ def run(scale, background=(48, 50, 56), chrome_alpha=0.98):
         try:
             with IPCClient(tmp) as ipc:
                 ipc.wait_for("wallpaper_presented", timeout_ms=10000)
-                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                display = wayland_display_name(tmp)
                 live = tmp / "live"
                 live.write_text("ff101215 400 260 Corner test")
                 with (tmp / "client.log").open("w") as client_log:

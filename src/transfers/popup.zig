@@ -41,12 +41,8 @@ pub const header = contract.header;
 pub const graph_height = contract.graph_height;
 pub const footer = contract.footer;
 const slide_distance: f32 = 20;
-const popup_tail: f32 = 12;
-
-// The bottom pointer occupies buffer space, not usable panel space.
-fn footerHeight(blur: bool, top: bool) f32 {
-    return footer + (if (!blur and !top) popup_tail else 0);
-}
+const popup_tail = contract.tail;
+const footerHeight = contract.footerHeight;
 
 test "footer reserves the bottom pointer outside the controls" {
     try std.testing.expectEqual(footer + popup_tail, footerHeight(false, false));

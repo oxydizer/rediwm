@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """MIME icons, app-icon fallback and real GIO opening with private associations."""
+from wayland_test_socket import wayland_display_name
 import os
 import json
 from pathlib import Path
@@ -251,7 +252,7 @@ def run():
         try:
             with IPCClient(tmp).connect() as ipc:
                 ui = UIDriver(ipc)
-                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                display = wayland_display_name(tmp)
                 with (tmp / "files.log").open("w") as out:
                     client = subprocess.Popen([str(ROOT / "zig-out/bin/rediwm-files"), str(home)],
                         env=dict(env, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display,

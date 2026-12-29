@@ -315,14 +315,15 @@ test "capture sessions replay the recorded events and pixels" {
 const CaptureResult = struct {
     count: usize = 0,
     id: u64 = 0,
+    ticket: u64 = 0,
     width: u32 = 0,
     height: u32 = 0,
     first: ?u32 = null,
     last: ?u32 = null,
 
-    fn receive(raw: ?*anyopaque, id: u64, pixels: [*c]u32, width: u32, height: u32) callconv(.c) void {
+    fn receive(raw: ?*anyopaque, id: u64, presented_ticket: u64, pixels: [*c]u32, width: u32, height: u32) callconv(.c) void {
         const self: *@This() = @ptrCast(@alignCast(raw.?));
-        self.* = .{ .count = self.count + 1, .id = id, .width = width, .height = height };
+        self.* = .{ .count = self.count + 1, .id = id, .ticket = presented_ticket, .width = width, .height = height };
         if (pixels != null) {
             const owned = pixels[0 .. @as(usize, width) * height];
             self.first = owned[0];
@@ -377,6 +378,7 @@ test "native screenshot publishes only the selected head region after presentati
     try std.testing.expectEqual(@as(usize, 0), result.count);
     fill(server.output, 99); // later rendered frame must not replace staged pixels
     c.capture_presented(&server, staged, 0, 0, 0);
+    try std.testing.expectEqual(staged, result.ticket);
     try std.testing.expectEqual(@as(usize, 1), result.count);
     try std.testing.expectEqual(@as(u64, 7), result.id);
     try std.testing.expectEqual(@as(u32, 8), result.width);
@@ -477,7 +479,6 @@ test "managed recorder resolves exact upright pixels, stable window identifier a
     try expect(!c.desktop_recording_source(&server, &request, &resolved));
     try expect(c.desktop_recording_client_create(&server, -1) == null);
 }
-
 
 // The same output session sends successive frames, with a cursor, a nonzero
 // atlas offset and a delayed presentation. Reuse must not leak old pixels or

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """UI font selection, live rendering and persistence in isolated compositors."""
+from wayland_test_socket import wayland_display_name
 from pathlib import Path
 import os
 import subprocess
@@ -55,7 +56,7 @@ def run(external_theme):
         files = None
         try:
             with IPCClient(tmp, timeout=15) as ipc:
-                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                display = wayland_display_name(tmp)
                 files_env = dict(os.environ, **env, XDG_RUNTIME_DIR=str(tmp),
                                  XDG_STATE_HOME=str(tmp / "state"),
                                  REDIWM_CONFIG=str(tmp / "rediwm-config.toml"),

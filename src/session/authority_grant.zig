@@ -75,11 +75,11 @@ const Text = struct {
 };
 
 pub const Subscription = enum(u3) { owner_change, selected_state, selected_lock, session_removed, sleep, shutdown };
-pub const Field = enum(u3) { id, uid, active, remote, locked_hint };
+pub const Field = enum(u3) { id, uid, active, remote, locked_hint, seat };
 // Keep the required sets explicit. Zig 0.17 changed enum reflection;
 // verify the actual enumerated bits using the typed values API instead.
 const all_subscriptions: u8 = 0b0011_1111;
-const all_fields: u8 = 0b0001_1111;
+const all_fields: u8 = 0b0011_1111;
 
 fn mask(comptime E: type) u8 {
     var result: u8 = 0;
@@ -108,6 +108,7 @@ pub const Observation = struct {
     uid: u32,
     owner: Text,
     path: Text = .{},
+    seat: Text = .{},
     subscriptions: u8 = 0,
     fields: u8 = 0,
     input_confirmed: bool = false,
@@ -177,6 +178,19 @@ pub const Observation = struct {
             .id => std.mem.eql(u8, variant, "s") and std.mem.eql(u8, body.string() catch return self.reject(), self.session.value()),
             .active => std.mem.eql(u8, variant, "b") and (body.boolean() catch return self.reject()),
             .remote, .locked_hint => std.mem.eql(u8, variant, "b") and !(body.boolean() catch return self.reject()),
+            .seat => blk: {
+                if (!std.mem.eql(u8, variant, "(so)")) break :blk false;
+                body.alignTo(8) catch return self.reject();
+                const name = body.string() catch return self.reject();
+                const path = body.objectPath() catch return self.reject();
+                // Only canonical, unescaped login1 seat names in this slice.
+                const prefix = "/org/freedesktop/login1/seat/";
+                if (!std.mem.startsWith(u8, name, "seat") or name.len <= 4 or
+                    !std.mem.startsWith(u8, path, prefix) or !std.mem.eql(u8, path[prefix.len..], name)) break :blk false;
+                for (name[4..]) |ch| if (!std.ascii.isAlphanumeric(ch)) break :blk false;
+                self.seat = Text.init(name) catch return self.reject();
+                break :blk true;
+            },
             .uid => blk: {
                 if (!std.mem.eql(u8, variant, "(uo)")) break :blk false;
                 body.alignTo(8) catch return self.reject();
@@ -215,6 +229,14 @@ pub const Observation = struct {
 
     pub fn stateComplete(self: *const Observation) bool {
         return !self.retired and self.path.len != 0 and self.subscriptions == all_subscriptions and self.fields == all_fields;
+    }
+
+    // Negative identity filter only. Never confirms input or unlocks a gate.
+    pub fn tracks(self: *const Observation, ticket: Ticket, lease: Lease, publication: u64, manager: u64, seat_name: []const u8) bool {
+        return self.matches(ticket) and self.stateComplete() and checked.current(manager, ticket.manager_generation) and
+            ticket.challenge.publication_generation == publication and ticket.challenge.lease_generation == lease.generation and
+            self.uid == lease.uid and std.mem.eql(u8, self.session.value(), lease.session) and
+            self.seat.len != 0 and std.mem.eql(u8, self.seat.value(), seat_name);
     }
 
     pub fn ready(self: *const Observation, challenge: Challenge, lease: Lease, current_manager_generation: u64) bool {

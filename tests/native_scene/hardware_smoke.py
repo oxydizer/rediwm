@@ -219,6 +219,7 @@ def main() -> int:
     overlay.add_argument("--overlay-probe", action="store_true", help="Controlled startup-only RGB overlay motion on a single native output")
     overlay.add_argument("--overlay-pointer-probe", action="store_true", help="Follow real pointer with an atomic overlay bullseye and real cursor for eight seconds")
     parser.add_argument("--cursor-probe", choices=("frame", "immediate"), help="Physical manual pointer-to-hardware-cursor ioctl A/B; not photon timing")
+    parser.add_argument("--cursor-transition-trace", action="store_true", help="Record bounded cursor ownership and KMS results after each left click")
     parser.add_argument("--profile-kms", action="store_true", help="Print bounded physical KMS timing summaries on exit")
     parser.add_argument("--profile-kms-target", action="store_true", help="Also query each SDR flip's next nominal vblank sequence (fixed refresh only)")
     parser.add_argument("--adaptive-reserve", action="store_true", help="Train a bounded adaptive render reserve from completed writer fences")
@@ -323,6 +324,8 @@ def main() -> int:
         parser.error("--overlay-probe requires an isolated supervised manual run")
     if args.overlay_live and (args.profile_kms or args.profile_kms_target or args.profile_kms_fence or args.profile_move_latency):
         parser.error("--overlay-live is a visual qualification, not a timing probe")
+    if args.cursor_transition_trace and (args.wlroots or not args.supervised or args.idle_benchmark or args.benchmark or args.overlay_resize_benchmark or complex_drag):
+        parser.error("--cursor-transition-trace requires an isolated supervised native manual workload")
     if args.cursor_probe and (args.wlroots or args.idle_benchmark or args.benchmark or not args.supervised):
         parser.error("--cursor-probe requires a supervised native manual workload")
     if args.cursor_probe:
@@ -549,6 +552,9 @@ def main() -> int:
         env["REDIWM_NATIVE_OVERLAY_POINTER"] = "1"
     if args.overlay_probe:
         env["REDIWM_NATIVE_OVERLAY_PROBE"] = "1"
+    if args.cursor_transition_trace:
+        env["REDIWM_NATIVE_CURSOR_TRACE"] = "1"
+        env["REDIWM_NATIVE_CURSOR_DIAGNOSTICS"] = "1"
     env.pop("REDIWM_NATIVE_CURSOR_PROBE", None)
     env.pop("REDIWM_NATIVE_CURSOR_IMMEDIATE", None)
     if args.cursor_probe:

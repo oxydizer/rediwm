@@ -14,6 +14,7 @@ const Self = @This();
 const theme = @import("ui").theme;
 const circular = @import("switcher/circular.zig");
 const preview_binding = @import("switcher/preview.zig");
+const preview_geometry = @import("switcher/preview_geometry.zig");
 const cover_flow = @import("switcher/cover_flow.zig");
 const linear = @import("switcher/linear_layout.zig");
 const card_w = linear.card_width;

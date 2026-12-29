@@ -11,13 +11,15 @@ const keybinds = @import("config").keybinds;
 const media_keys = @import("desktop_model").media_keys;
 const switcher_keys = @import("desktop_model").switcher_keys;
 const Keyboard = @import("../Keyboard.zig");
+const start_tap = @import("../input/start_tap.zig");
+const StartTap = start_tap.Lease(*Keyboard);
 const shell_text_input = @import("../input/shell_text_input.zig");
 const ShellTarget = Keyboard.ShellTarget;
 
 pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state: wl.Keyboard.KeyState) void {
+    if (keyboard.server.prompt_capture.blocked) return;
     const server = keyboard.server;
-    const pending_start = server.input.start_key;
-    server.input.start_key = null;
+    const pending_start = StartTap.take(&server.input.start_key);
 
     // Media owns the complete key gesture, even across modal transitions.
     if (event_keycode < keyboard.media_consumed.len and
@@ -56,18 +58,16 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
         return;
     };
 
-    if (state == .pressed and isLoneSuper(keyboard, xkb_state.keyGetOneSym(keycode)) and canToggleStart(keyboard)) {
-        server.input.start_key = .{ .keyboard = keyboard, .code = event_keycode };
+    if (state == .pressed) {
+        server.input.start_key = armStartTap(keyboard, event_keycode, xkb_state.keyGetOneSym(keycode));
     }
     // Deliver the release to its usual recipient before changing shell input routing.
     defer if (state == .released) {
-        if (pending_start) |key| {
-            if (key.keyboard == keyboard and key.code == event_keycode and canToggleStart(keyboard)) {
-                if (server.input.open_start_menu) |menu| {
-                    if (Output.fromWlr(menu.wlr_output)) |output| output.closeStartMenu();
-                } else if (server.getDefaultOutput()) |output| {
-                    output.openStartMenu();
-                }
+        if (StartTap.matchesRelease(pending_start, keyboard, event_keycode, false, true) and canToggleStart(keyboard)) {
+            if (server.input.open_start_menu) |menu| {
+                if (Output.fromWlr(menu.wlr_output)) |output| output.closeStartMenu();
+            } else if (server.getDefaultOutput()) |output| {
+                output.openStartMenu();
             }
         }
     };
@@ -615,12 +615,15 @@ fn clientWantsTabCycle(keyboard: *Keyboard, mods: wlr.Keyboard.ModifierMask, sym
     return tabs.cycle_shortcut;
 }
 
-fn isLoneSuper(keyboard: *Keyboard, sym: xkb.Keysym) bool {
-    if (sym != xkb.Keysym.Super_L and sym != xkb.Keysym.Super_R) return false;
+fn armStartTap(keyboard: *Keyboard, code: u32, sym: xkb.Keysym) ?StartTap {
+    const keysym = @backingInt(sym);
+    if (!start_tap.superSymbol(keysym)) return null;
     const text_input = @import("../input/text_input.zig");
-    if (text_input.isVirtual(keyboard.device)) return false;
+    const genuine = !text_input.isVirtual(keyboard.device);
+    if (!genuine) return null;
     const wlr_keyboard = keyboard.device.toKeyboard();
-    if (keyboard.server.config.lookupKeybind(wlr_keyboard.getModifiers(), sym) != null) return false;
+    const symbol_allowed = start_tap.symbolAllowed(keysym, !genuine, keyboard.server.config.lookupKeybind(wlr_keyboard.getModifiers(), sym) != null);
+    if (!symbol_allowed) return null;
 
     // wlroots has registered this press in keycodes, but hasn't updated XKB yet.
     var keyboards = keyboard.server.input.keyboards.iterator(.forward);
@@ -628,9 +631,15 @@ fn isLoneSuper(keyboard: *Keyboard, sym: xkb.Keysym) bool {
         if (text_input.isVirtual(other.device)) continue;
         const kbd = other.device.toKeyboard();
         const expected: usize = if (other == keyboard) 1 else 0;
-        if (kbd.num_keycodes != expected or kbd.modifiers.depressed != 0 or kbd.modifiers.latched != 0) return false;
+        if (kbd.num_keycodes != expected or kbd.modifiers.depressed != 0 or kbd.modifiers.latched != 0) return null;
     }
-    return true;
+    return StartTap.arm(keyboard, code, .{
+        .pressed = true,
+        .genuine = genuine,
+        .lone = true,
+        .unmodified = true,
+        .permitted = canToggleStart(keyboard),
+    }, symbol_allowed);
 }
 
 fn canToggleStart(keyboard: *Keyboard) bool {
@@ -649,8 +658,9 @@ fn canToggleStart(keyboard: *Keyboard) bool {
 
 pub fn handleDestroy(listener: *wl.Listener(*wlr.InputDevice), _: *wlr.InputDevice) void {
     const keyboard: *Keyboard = @fieldParentPtr("destroy", listener);
+    keyboard.server.prompt_capture.removed(keyboard.device);
     if (keyboard.server.input.start_key) |key| {
-        if (key.keyboard == keyboard) keyboard.server.input.start_key = null;
+        if (key.owner == keyboard) keyboard.server.input.start_key = null;
     }
     if (keyboard.repeat_timer) |timer| timer.remove();
     if (keyboard.switcher_timer) |timer| timer.remove();
@@ -698,6 +708,7 @@ pub fn capsActive(keyboard: *wlr.Keyboard) bool {
 }
 
 pub fn repeatHardware(keyboard: *Keyboard) c_int {
+    if (keyboard.server.prompt_capture.blocked) return 0;
     const code = keyboard.repeat_code orelse return 0;
     if (keyboard.server.locker != null and keyboard.server.virtual_input != null and keyboard.device == &keyboard.server.virtual_input.?.keyboard.wlr_kbd.base) {
         keyboard.stopRepeat();
@@ -723,6 +734,7 @@ pub fn stopSwitcherRepeat(keyboard: *Keyboard) void {
 }
 
 pub fn repeatSwitcher(keyboard: *Keyboard) c_int {
+    if (keyboard.server.prompt_capture.blocked) return 0;
     const code = keyboard.switcher_code orelse return 0;
     const device_keyboard = keyboard.device.toKeyboard();
     const mods = device_keyboard.getModifiers();

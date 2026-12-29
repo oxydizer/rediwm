@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Theme packs: isolated installs, live assets, layering and hostile archives."""
+from wayland_test_socket import wayland_display_name
 import json
 import os
 from pathlib import Path
@@ -312,7 +313,7 @@ def run():
                 wait_for(desktop_has_icons, "desktop folder, Home or Trash did not use pack icons")
                 assert colors.get((33, 219, 175), 0) > 10, "pack start logo pixels missing"
                 # App clients resolve base through their normal settings worker.
-                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                display = wayland_display_name(tmp)
                 # Missing bookmarks draw at half opacity. Supply the standard
                 # folders so the sidebar color checks work with an empty HOME.
                 for name in ("Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos", "Projects"):

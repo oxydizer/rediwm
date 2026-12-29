@@ -8,6 +8,7 @@ actionable diagnostics, transport failures and window destruction surface
 as errors instead of hangs, waits are deadline-bounded, and the legacy
 shell-panel helpers still work beside the new ones.
 """
+from wayland_test_socket import find_wayland_display_name, wayland_display_name
 import os
 import signal
 import subprocess
@@ -90,8 +91,7 @@ def run():
             ui = UIDriver(ipc)
 
             def start_files(folder):
-                display = wait_for(lambda: next((p.name for p in tmp.glob("wayland-*")
-                                                 if not p.name.endswith(".lock")), None),
+                display = wait_for(lambda: find_wayland_display_name(tmp),
                                   "compositor made no Wayland display")
                 env = dict(env_files, WAYLAND_DISPLAY=display)
                 proc = subprocess.Popen([str(ROOT / "zig-out/bin/rediwm-files"), str(folder)], env=env,
@@ -222,7 +222,7 @@ def run():
             print("PASS: window resolution is strict", flush=True)
 
             # --- Transport failures surface instead of hanging. ---
-            display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+            display = wayland_display_name(tmp)
             term = subprocess.Popen([str(ROOT / "zig-out/bin/rediwm-terminal")],
                                     env=dict(env_files, WAYLAND_DISPLAY=display),
                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

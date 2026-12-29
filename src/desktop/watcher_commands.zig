@@ -88,6 +88,8 @@ pub fn execute(self: *Worker, cmd: Command) !void {
                 }.less);
                 self.catalog = entries;
             }
+            // A successful empty scan also publishes a valid catalog.
+            self.catalog_published = true;
         },
         .settings => {
             const path = try std.fmt.allocPrint(a, "{s}/config.toml", .{std.fs.path.dirname(self.layout).?});
@@ -396,10 +398,14 @@ fn launchApp(self: *Worker, cmd: Command) !void {
     else
         null;
     if (selected) |cached| {
+        const uris: []const []const u8 = if (cmd.kind == .catalog_launch)
+            if (cmd.paths) |owned| owned.items[0..owned.len] else &.{}
+        else
+            &.{};
         const launch = @import("../start_menu/launch.zig");
         const entry = try launch.revalidate(mem, self.io, self.environ, "", cached);
         terminal_intent = terminal_intent or entry.terminal or defaults.matches(entry, .terminal);
-        if (entry.dbus_activatable and try @import("../start_menu/open_files.zig").activate(mem, self.environ, entry.id, &.{})) {
+        if (entry.dbus_activatable and try @import("../start_menu/open_files.zig").activate(mem, self.environ, entry.id, uris)) {
             if (cmd.token != 0) {
                 var launched = Launched{ .token = cmd.token, .pid = 0 };
                 launched.setApp(std.fs.path.stem(entry.id));
@@ -411,7 +417,7 @@ fn launchApp(self: *Worker, cmd: Command) !void {
             return;
         }
         if (entry.terminal) try args.appendSlice(mem, try defaults.terminalPrefix(mem, defaults.find(self.catalog, preferences.terminal), self.environ));
-        const parsed = try launch.parseExec(mem, entry.exec, &entry);
+        const parsed = try launch.parseExecUris(mem, entry.exec, &entry, uris);
         if (parsed.len == 0) return error.EmptyCommand;
         try args.appendSlice(mem, parsed);
         if (entry.path) |path| {
@@ -470,6 +476,7 @@ fn launchApp(self: *Worker, cmd: Command) !void {
             return error.VolumeGone;
     }
     var child = try @import("launch_directory.zig").spawn(self.io, self.native_terminal_home, terminal_intent and args.items.len == 1, self.environ.getPosix("HOME"), .{ .argv = themed, .cwd = cwd, .environ_map = &self.child_env });
+    if (cmd.fixture_launch and child.id == null) return error.SpawnFailed;
     var launched = Launched{ .token = cmd.token, .pid = child.id orelse 0 };
     launched.setApp(if (cmd.kind == .shortcut_launch)
         if (selected) |entry| std.fs.path.stem(entry.id) else std.fs.path.basename(args.items[0])
@@ -604,9 +611,9 @@ test "native shortcut launch worker owns command and tracks real child in sessio
 
 fn waitLaunchCwd(worker: *Worker, cmd: Command, dir: std.Io.Dir, expected: []const u8) !void {
     const t = std.testing;
-    // Keep the actual worker launch/child tracking path. The fake terminal
-    // writes only to the disposable report; no Wayland client or shell login.
-    try execute(worker, cmd);
+    // Keep the actual worker launch/child tracking and completion path.
+    // The fake terminal writes only to the disposable report.
+    try worker.executeCommand(cmd);
     var children: [8]Launched = undefined;
     const started = worker.takeStarted(&children);
     try t.expectEqual(@as(usize, 1), started.len);
@@ -635,7 +642,7 @@ test "native worker defaults terminal launches to session HOME and preserves exp
     try tmp.dir.createDirPath(t.io, "explicit");
     try tmp.dir.writeFile(t.io, .{
         .sub_path = "rediwm-terminal",
-        .data = "#!/bin/sh\npwd -P > \"$TEST_CWD_REPORT\"\n",
+        .data = "#!/bin/sh\npwd -P > \"$TEST_CWD_REPORT\"\nprintf '%s' \"$1\" > \"$TEST_CWD_REPORT.argv\"\n",
         .flags = .{ .permissions = .fromMode(0o700) },
     });
     const program = try tmp.dir.realPathFileAlloc(t.io, "rediwm-terminal", mem);
@@ -681,6 +688,51 @@ test "native worker defaults terminal launches to session HOME and preserves exp
     try tmp.dir.writeFile(t.io, .{ .sub_path = "rediwm-terminal.desktop", .data = try std.fmt.allocPrint(mem, "[Desktop Entry]\nType=Application\nName=Fixture Terminal\nExec={s}\nPath={s}\nCategories=System;TerminalEmulator;\n", .{ program, explicit }) });
     try waitLaunchCwd(&worker, .{ .kind = .catalog_launch, .path = desktop, .value = entry.id }, tmp.dir, explicit);
 
+    // The private IPC adapter queues this exact worker path. Prove URI
+    // ownership across request memory reuse and actual shared Exec expansion.
+    try tmp.dir.writeFile(t.io, .{ .sub_path = "rediwm-terminal.desktop", .data = try std.fmt.allocPrint(mem, "[Desktop Entry]\nType=Application\nName=Fixture Terminal\nExec={s} %u\nPath={s}\nCategories=System;TerminalEmulator;\n", .{ program, explicit }) });
+    var uri = "https://fixture.invalid/a%20b".*;
+    try t.expectError(error.InvalidUri, worker.launchCatalog(&entry, &.{"invalid uri"}, 0));
+    try t.expectEqual(@as(usize, 0), worker.commands.items.len);
+    try worker.launchCatalog(&entry, &.{&uri}, 77);
+    @memset(&uri, 'x');
+    try t.expectEqual(@as(usize, 1), worker.commands.items.len);
+    const queued = worker.commands.pop().?;
+    defer a.free(queued.path);
+    defer a.free(queued.value);
+    var owned = queued.paths.?;
+    defer owned.deinit();
+    defer worker.commands.deinit(a);
+    try waitLaunchCwd(&worker, queued, tmp.dir, explicit);
+    const recorded = try tmp.dir.readFileAlloc(t.io, "cwd.txt.argv", mem, .limited(4096));
+    try t.expectEqualStrings("https://fixture.invalid/a%20b", recorded);
+    // Failure is a distinct terminal receipt; the successful one survives
+    // a later failure instead of being overwritten by the busy cursor.
+    var missing = entry;
+    missing.id = "missing.desktop";
+    try worker.launchCatalog(&missing, &.{}, 78);
+    const rejected = worker.commands.pop().?;
+    defer a.free(rejected.path);
+    defer a.free(rejected.value);
+    var rejected_uris = rejected.paths.?;
+    defer rejected_uris.deinit();
+    try t.expectError(error.EntryNoLongerAvailable, worker.executeCommand(rejected));
+    try worker.launchCatalog(&entry, &.{}, 79);
+    const cancelled = worker.commands.pop().?;
+    defer a.free(cancelled.path);
+    defer a.free(cancelled.value);
+    var cancelled_uris = cancelled.paths.?;
+    defer cancelled_uris.deinit();
+    worker.cancelFixtureLaunch(79);
+    try t.expectError(error.Cancelled, worker.executeCommand(cancelled));
+    var receipt_buf: [8]watcher_mod.FixtureLaunch = undefined;
+    const receipts = worker.takeFixtureLaunches(&receipt_buf);
+    try t.expectEqual(@as(usize, 3), receipts.len);
+    try t.expectEqualDeep(watcher_mod.FixtureLaunch{ .token = 77, .accepted = true }, receipts[0]);
+    try t.expectEqualDeep(watcher_mod.FixtureLaunch{ .token = 78, .accepted = false }, receipts[1]);
+    try t.expectEqualDeep(watcher_mod.FixtureLaunch{ .token = 79, .accepted = false }, receipts[2]);
+    try t.expectEqual(@as(usize, 0), worker.fixture_launch_outstanding);
+
     // Arbitrary shell commands and Classic worker launches retain inherited cwd.
     try waitLaunchCwd(&worker, .{ .kind = .shortcut_launch, .shortcut_kind = .shell, .path = "", .value = "pwd -P > \"$TEST_CWD_REPORT\"" }, tmp.dir, inherited);
     worker.native_terminal_home = false;
@@ -723,4 +775,32 @@ test "native shortcut launch worker shows selected files, or the folder without 
         try t.expectEqual(expected.args.len, args.items.len);
         for (expected.args, args.items) |want, got| try t.expectEqualStrings(want, got);
     }
+}
+
+
+// The native worker's readiness does not infer completion from entry count.
+test "native catalog command publishes a successful isolated empty scan" {
+    const t = std.testing;
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const mem = arena.allocator();
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try tmp.dir.realPathFileAlloc(t.io, ".", mem);
+    const home = try std.fmt.allocPrintSentinel(mem, "HOME={s}", .{dir}, 0);
+    const data = try std.fmt.allocPrintSentinel(mem, "XDG_DATA_HOME={s}", .{dir}, 0);
+    const dirs = try std.fmt.allocPrintSentinel(mem, "XDG_DATA_DIRS={s}", .{dir}, 0);
+    var worker: Worker = .{
+        .io = t.io,
+        .environ = .{ .block = .{ .slice = &.{ home.ptr, data.ptr, dirs.ptr } } },
+        .child_env = .init(mem),
+        .dir = dir,
+        .layout = dir,
+        .theme_cfg = .{ .theme_name = "", .generation = 1, .base_dirs = &.{} },
+    };
+    defer worker.child_env.deinit();
+    defer worker.catalog_arena.deinit();
+    try t.expect(!worker.catalog_published and worker.catalog.len == 0);
+    try execute(&worker, .{ .kind = .catalog, .path = "" });
+    try t.expect(worker.catalog_published and worker.catalog.len == 0);
 }

@@ -84,12 +84,62 @@ fn void4(comptime name: []const u8, comptime A: type) void {
     }.f, .{ .name = name });
 }
 comptime {
-    for (.{ "glEnableVertexAttribArray", "glUseProgram", "glCompileShader", "glLinkProgram" }) |name| void1(name, I);
+    for (.{ "glEnableVertexAttribArray", "glCompileShader", "glLinkProgram" }) |name| void1(name, I);
     for (.{ "glBlendFunc", "glAttachShader", "glDetachShader" }) |name| void2(name, I, I);
-    void2("glUniform1f", I, F);
     void2("glUniform1i", I, I);
-    void3("glUniform2f", I, F, F);
-    void3("glTexParameteri", I, I, I);
+}
+var filter_probe = false;
+var linear_filters: u32 = 0;
+var last_filter_min: I = 0;
+var last_filter_mag: I = 0;
+export fn glTexParameteri(target: I, pname: I, value: I) void {
+    call("glTexParameteri", .{ target, pname, value });
+    if (!filter_probe or target != c.GL_TEXTURE_2D) return;
+    if (pname == c.GL_TEXTURE_MIN_FILTER) last_filter_min = value else if (pname == c.GL_TEXTURE_MAG_FILTER) last_filter_mag = value else return;
+    if (value == c.GL_LINEAR) linear_filters += 1;
+}
+// Opt-in assertion of the actual shaped shader inputs, not fake pixels.
+var shape_probe = false;
+var shape_use: f32 = 0;
+// Loose GL uniforms belong to the linked program, not the context. A
+// program starts at zero and switching back preserves its cached value.
+var shape_program: usize = 0;
+var shape_use_by_program: [256]f32 = @splat(0);
+export fn glUseProgram(program: I) void {
+    call("glUseProgram", .{program});
+    if (shape_probe) {
+        shape_program = @intCast(program);
+        shape_use = shape_use_by_program[shape_program];
+    }
+}
+var shape_origin: [2]f32 = .{ 0, 0 };
+var shape_size: [2]f32 = .{ 0, 0 };
+var shape_radii: [4]f32 = @splat(0);
+var shape_npoly: f32 = 0;
+var shape_poly: [8]f32 = @splat(0);
+var shape_sector_map: [2]f32 = @splat(0);
+const shape_location = struct {
+    const use: I = 9101;
+    const origin: I = 9102;
+    const size: I = 9103;
+    const radii: I = 9104;
+    const npoly: I = 9105;
+    const poly: I = 9106;
+    const sector_map: I = 9107;
+};
+export fn glUniform1f(location: I, value: F) void {
+    call("glUniform1f", .{ location, value });
+    if (shape_probe and location == shape_location.use) {
+        shape_use = value;
+        shape_use_by_program[shape_program] = value;
+    }
+    if (shape_probe and location == shape_location.npoly) shape_npoly = value;
+}
+export fn glUniform2f(location: I, x: F, y: F) void {
+    call("glUniform2f", .{ location, x, y });
+    if (shape_probe and location == shape_location.origin) shape_origin = .{ x, y };
+    if (shape_probe and location == shape_location.size) shape_size = .{ x, y };
+    if (shape_probe and location == shape_location.sector_map) shape_sector_map = .{ x, y };
 }
 // A small exact RGBA model only for the opt-in copy test. Legacy replay
 // continues to mix the same calls and arguments as before.
@@ -185,9 +235,15 @@ export fn glTexSubImage2D(target: I, level: I, x: I, y: I, width: I, height: I, 
         }
     }
 }
+export fn glUniform2fv(location: I, count: I, values: [*]const F) void {
+    log(.uniform, .{ location, count });
+    for (values[0..@intCast(2 * count)]) |value| trace.mix("value", .{value});
+    if (shape_probe and location == shape_location.poly and count == 4) shape_poly = values[0..8].*;
+}
 export fn glUniform4fv(location: I, count: I, values: [*]const F) void {
     log(.uniform, .{ location, count });
     for (values[0..@intCast(4 * count)]) |value| trace.mix("value", .{value});
+    if (shape_probe and location == shape_location.radii and count == 1) shape_radii = values[0..4].*;
 }
 export fn glUniformMatrix3fv(location: I, count: I, transpose: u8, values: [*]const F) void {
     log(.uniform, .{ location, count, transpose });
@@ -272,6 +328,7 @@ export fn glDeleteShader(name: u32) void {
 export fn glCreateProgram() u32 {
     var name: [1]u32 = undefined;
     generate(.program, 1, &name);
+    if (shape_probe) shape_use_by_program[name[0]] = 0;
     return name[0];
 }
 export fn glDeleteProgram(name: u32) void {
@@ -301,6 +358,15 @@ export fn glGetUniformLocation(program: u32, name: [*:0]const u8) I {
     const text = std.mem.span(name);
     log(.uniform, .{program});
     trace.mix(text, .{});
+    if (shape_probe) {
+        if (std.mem.eql(u8, text, "use_shape")) return shape_location.use;
+        if (std.mem.eql(u8, text, "origin")) return shape_location.origin;
+        if (std.mem.eql(u8, text, "size")) return shape_location.size;
+        if (std.mem.eql(u8, text, "radii")) return shape_location.radii;
+        if (std.mem.eql(u8, text, "npoly")) return shape_location.npoly;
+        if (std.mem.eql(u8, text, "poly[0]")) return shape_location.poly;
+        if (std.mem.eql(u8, text, "sector_map")) return shape_location.sector_map;
+    }
     return if (text.len % 5 == 4) -1 else @intCast(std.hash.Crc32.hash(text) % 5000);
 }
 
@@ -699,6 +765,12 @@ test "the GLES renderer drives its driver like the recording" {
 
 test "window-only GPU target clears transparent and avoids readback or background" {
     trace.reset();
+    shape_probe = true;
+    defer shape_probe = false;
+    shape_use = 0;
+    shape_origin = .{ 0, 0 };
+    shape_size = .{ 0, 0 };
+    shape_radii = @splat(0);
     prng = .init(623);
     trouble = 1_000_000_000;
     missing = 0;
@@ -766,6 +838,20 @@ test "window-only GPU target clears transparent and avoids readback or backgroun
     try std.testing.expectEqual(@as(u64, 1), draw_calls - before_draws);
     try std.testing.expectEqual(before_reads, calls.count(.read));
     try std.testing.expectEqual(@as(f32, 0), clear_alpha);
+
+    // Actual GPU overlay path maps the same logical clip into this local
+    // framebuffer, and resets the shape flag on the next ordinary draw.
+    const spec: c.struct_rediwm_clip_spec = .{ .width = 12, .height = 8, .radii = @splat(4) };
+    const clip = c.rediwm_clip_resolve(.{ .scale = 1 }, 102, 112, &spec);
+    selected.item.clip = &clip;
+    try expect(c.gles_window_overlay(&server, &window, destination, selected.box));
+    try std.testing.expectEqual(@as(f32, 1), shape_use);
+    try std.testing.expectEqualDeep([2]f32{ 2, 2 }, shape_origin);
+    try std.testing.expectEqualDeep([2]f32{ 12, 8 }, shape_size);
+    try std.testing.expectEqualDeep([4]f32{ 4, 4, 4, 4 }, shape_radii);
+    selected.item.clip = null;
+    try expect(c.gles_window_overlay(&server, &window, destination, selected.box));
+    try std.testing.expectEqual(@as(f32, 0), shape_use);
 
     // Reuse a larger backing at the same origin. Both clear and rendering
     // must be clipped to the committed size, not the allocation extent.
@@ -1146,4 +1232,122 @@ test "retired names require final reference and signaled fence, use exact dirty 
     server.graphics = null;
     try std.testing.expectEqual(@as(i32, 0), alive.getPtr(.sync).*);
     try std.testing.expectEqual(@as(i32, 0), alive.getPtr(.texture).*);
+}
+
+test "flat annular sector reaches native GLES POLY uniforms" {
+    trace.reset();
+    shape_probe = true;
+    defer shape_probe = false;
+    shape_npoly = 0;
+    shape_poly = @splat(0);
+    shape_sector_map = @splat(-1);
+    prng = .init(955);
+    trouble = 1_000_000_000;
+    missing = 0;
+    pending_error = 0;
+    next_name = 1;
+    strict_bgra = false;
+    extensions = all_extensions;
+    gl_extensions = "GL_EXT_read_format_bgra";
+    gl_version = "OpenGL ES 3.2 fixture";
+    node_path = "/dev/null";
+    _ = unsetenv("REDIWM_RENDER_DRM_DEVICE");
+    var server: Server = .{};
+    server.graphics = c.gles_start(&server) orelse return error.NoGraphics;
+    defer c.gles_finish(server.graphics);
+    server.output = c.pixman_image_create_bits(c.PIXMAN_x8r8g8b8, 48, 48, null, 0).?;
+    defer _ = c.pixman_image_unref(server.output);
+    const box: Box = .{ .x = 4, .y = 5, .width = 40, .height = 40 };
+    var buffer: c.struct_rediwm_buffer = .{ .image = c.pixman_image_create_bits(c.PIXMAN_x8r8g8b8, 40, 40, null, 0) };
+    defer _ = c.pixman_image_unref(buffer.image);
+    var view: c.struct_scene_view = .{ .buffer = &buffer, .box = box };
+    view.item.width = 40;
+    view.item.height = 40;
+    view.item.content.src_box = .{ .width = 40, .height = 40 };
+    view.item.content.opacity = 1;
+    var draw: c.struct_scene_draw = .{
+        .view = &view,
+        .target = box,
+        .source = .{ .width = 40, .height = 40, .dest_width = 40, .dest_height = 40 },
+        .frame_clip = .{ .box = box, .sector = .{
+            .center = .{ 20, 20 },
+            .radii = .{ 6, 17 },
+            .axis = .{ 0, -1 },
+            .half_angle = .{ 0.8, 0.6 },
+        } },
+    };
+    server.draws = .{ .data = &draw, .size = @sizeOf(c.struct_scene_draw), .alloc = @sizeOf(c.struct_scene_draw) };
+    server.damage = .{ .width = 48, .height = 48 };
+    try expect(c.gles_frame(&server));
+    try std.testing.expectEqual(@as(f32, -1), shape_npoly);
+    try std.testing.expectEqualDeep([8]f32{ 20, 20, 6, 17, 0, -1, 0.8, 0.6 }, shape_poly);
+    try std.testing.expectEqualDeep([2]f32{ 0, 1 }, shape_sector_map);
+    try std.testing.expectEqualDeep([2]f32{ 4, 5 }, shape_origin);
+    try std.testing.expectEqual(@as(f32, 1), shape_use);
+    const sector_program = shape_program;
+    const sector_clip = draw.frame_clip;
+    draw.frame_clip = .{};
+    try expect(c.gles_frame(&server));
+    try expect(shape_program != sector_program);
+    try std.testing.expectEqual(@as(f32, 0), shape_use);
+    // The original program can reuse its cached enabled uniform, even
+    // though the intervening ordinary program correctly used zero.
+    draw.frame_clip = sector_clip;
+    try expect(c.gles_frame(&server));
+    try std.testing.expectEqual(sector_program, shape_program);
+    try std.testing.expectEqual(@as(f32, 1), shape_use);
+}
+
+test "resampled client GLES draw scopes bilinear and restores exact copy filter" {
+    trace.reset();
+    prng = .init(955);
+    trouble = 1_000_000_000;
+    missing = 0;
+    pending_error = 0;
+    next_name = 1;
+    strict_bgra = false;
+    extensions = all_extensions;
+    gl_extensions = "GL_EXT_read_format_bgra";
+    gl_version = "OpenGL ES 3.2 fixture";
+    node_path = "/dev/null";
+    _ = unsetenv("REDIWM_RENDER_DRM_DEVICE");
+    var server: Server = .{};
+    server.graphics = c.gles_start(&server) orelse return error.NoGraphics;
+    defer c.gles_finish(server.graphics);
+    filter_probe = true;
+    defer filter_probe = false;
+    linear_filters = 0;
+    last_filter_min = 0;
+    last_filter_mag = 0;
+    server.output = c.pixman_image_create_bits(c.PIXMAN_x8r8g8b8, 160, 16, null, 0).?;
+    defer _ = c.pixman_image_unref(server.output);
+    var buffer: c.struct_rediwm_buffer = .{ .image = c.pixman_image_create_bits(c.PIXMAN_x8r8g8b8, 126, 10, null, 0) };
+    defer _ = c.pixman_image_unref(buffer.image);
+    var surface: c.struct_surface = .{};
+    var view: c.struct_scene_view = .{ .buffer = &buffer, .surface = &surface };
+    view.item.width = 101;
+    view.item.height = 8;
+    view.item.content.src_box = .{ .width = 126, .height = 10 };
+    view.item.content.opacity = 1;
+    view.item.content.filter_mode = c.REDIWM_FILTER_BILINEAR;
+    var draw: c.struct_scene_draw = .{
+        .view = &view,
+        .target = .{ .x = 1, .width = 127, .height = 10 },
+        .source = .{ .width = 101, .height = 8, .dest_width = 101, .dest_height = 8 },
+    };
+    server.draws = .{ .data = &draw, .size = @sizeOf(c.struct_scene_draw), .alloc = @sizeOf(c.struct_scene_draw) };
+    server.damage = .{ .width = 160, .height = 16 };
+    try expect(c.gles_frame(&server));
+    try std.testing.expectEqual(@as(u32, 2), linear_filters);
+    try std.testing.expectEqual(@as(I, c.GL_NEAREST), last_filter_min);
+    try std.testing.expectEqual(@as(I, c.GL_NEAREST), last_filter_mag);
+    // The same client/texture, now one-to-one, gets no new linear calls.
+    draw.target.width = 126;
+    try expect(c.gles_frame(&server));
+    try std.testing.expectEqual(@as(u32, 2), linear_filters);
+    // Shell artwork and other compositor-owned buffers are still nearest.
+    draw.target.width = 127;
+    view.surface = null;
+    try expect(c.gles_frame(&server));
+    try std.testing.expectEqual(@as(u32, 2), linear_filters);
 }

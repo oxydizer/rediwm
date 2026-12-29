@@ -9,6 +9,20 @@ const Cursor = c.struct_cursor;
 const Surface = c.struct_surface;
 const alloc = std.heap.c_allocator;
 const default_shape = c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT;
+const trace = @import("native_cursor_trace.zig");
+
+fn imageReady(cursor: *const Cursor) bool {
+    return cursor.image != null and cursor.image.*.visual.buffer != null and cursor.image.*.visual.buffer.*.image != null;
+}
+
+fn traceState(cursor: *const Cursor, comptime site: []const u8, previous_image: bool, previous_hidden: bool) void {
+    if (!cursor.local or !trace.active()) return;
+    trace.record(site, "revision={d} focus={d} old_client_image={d} client_image={d} image_ready={d} old_hidden={d} hidden={d} hotspot={d},{d}", .{
+        cursor.revision,                  @intFromBool(cursor.client != null), @intFromBool(previous_image), @intFromBool(cursor.image != null),
+        @intFromBool(imageReady(cursor)), @intFromBool(previous_hidden),       @intFromBool(cursor.hidden),  cursor.x,
+        cursor.y,
+    });
+}
 
 fn detach(cursor: *Cursor) void {
     if (cursor.image == null) return;
@@ -26,16 +40,31 @@ fn shape(cursor: *Cursor, value: u32) void {
     c.nested_flush(cursor.server);
 }
 
+// Called only for a real compositor-owned pointer target. Never replace
+// a client's authorized shape or image with a server-side resize cue.
+pub export fn cursor_compositor_shape(cursor: *Cursor, value: u32) void {
+    if (cursor.client != null) return;
+    if (cursor.shape == value and cursor.image == null and !cursor.hidden) return;
+    shape(cursor, value);
+    if (cursor.local) refresh(cursor);
+}
+
 pub export fn cursor_focus(cursor: *Cursor, target: ?*Surface, serial: u32) void {
+    const previous_image = cursor.image != null;
+    const previous_hidden = cursor.hidden;
     cursor.client = if (target) |surface| c.wl_resource_get_client(surface.base) else null;
     cursor.child_serial = serial;
     shape(cursor, default_shape);
+    traceState(cursor, "focus", previous_image, previous_hidden);
 }
 
 fn destroyed(listener: [*c]c.struct_wl_listener, _: ?*anyopaque) callconv(.c) void {
     const ptr: *c.struct_wl_listener = listener;
     const cursor: *Cursor = @fieldParentPtr("destroyed", ptr);
+    const previous_image = cursor.image != null;
+    const previous_hidden = cursor.hidden;
     shape(cursor, default_shape);
+    traceState(cursor, "destroyed", previous_image, previous_hidden);
     if (cursor.local) @import("native_repaint_origin.zig").emit(cursor.server, .cursor_destroyed);
 }
 
@@ -48,6 +77,7 @@ fn committed(surface: [*c]Surface, dx: i32, dy: i32) callconv(.c) void {
     cursor.revision +%= 1;
     cursor.x = c.rediwm_node_coordinate(@as(i64, cursor.x) - dx);
     cursor.y = c.rediwm_node_coordinate(@as(i64, cursor.y) - dy);
+    traceState(cursor, "image_commit", cursor.image != null, cursor.hidden);
     refresh(cursor);
 }
 
@@ -64,6 +94,9 @@ pub export fn cursor_set(client: Client, pointer: Resource, serial: u32, resourc
         if (s.role != null or s.lock_role or s.drag_role or s.constructed or s.was_child)
             return c.wl_resource_post_error(pointer, c.WL_POINTER_ERROR_ROLE, "surface already has a role");
     }
+    const previous_image = cursor.image != null;
+    const previous_hidden = cursor.hidden;
+    const same_surface = surface != null and cursor.image == @as([*c]Surface, surface);
     detach(cursor);
     cursor.revision +%= 1;
     cursor.hidden = surface == null;
@@ -77,6 +110,8 @@ pub export fn cursor_set(client: Client, pointer: Resource, serial: u32, resourc
         c.wl_resource_add_destroy_listener(resource, &cursor.destroyed);
         c.schedule_callbacks(s.server);
     }
+    if (cursor.local and trace.active()) trace.record("surface_request", "same_surface={d}", .{@intFromBool(same_surface)});
+    traceState(cursor, "set_cursor", previous_image, previous_hidden);
     refresh(cursor);
 }
 
@@ -103,7 +138,11 @@ fn setShape(client: Client, resource: Resource, serial: u32, value: u32) callcon
     if (value < default_shape or value > c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_ZOOM_OUT)
         return c.wl_resource_post_error(resource, c.WP_CURSOR_SHAPE_DEVICE_V1_ERROR_INVALID_SHAPE, "invalid shape");
     const same = cursor.shape == value and cursor.image == null and !cursor.hidden;
+    const previous_image = cursor.image != null;
+    const previous_hidden = cursor.hidden;
     shape(cursor, value);
+    if (cursor.local and trace.active()) trace.record("shape_request", "shape={d}", .{value});
+    traceState(cursor, "set_shape", previous_image, previous_hidden);
     if (cursor.local and !same) @import("native_repaint_origin.zig").emit(cursor.server, .cursor_set_shape);
 }
 

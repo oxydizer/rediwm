@@ -15,6 +15,7 @@ pub fn x11Settings(context: ?*anyopaque, highest: u32, result: [*c]native.struct
     const self = from(context);
     const prefs = if (self.preferences) |*value| value else null;
     const scale = @import("xwayland_scale.zig");
+    self.xserver.native_scaling = if (prefs) |loaded| loaded.compositor.xwayland_native_scaling else false;
     const factor: ?f64 = if (prefs) |loaded| blk: {
         const cfg = &loaded.compositor;
         if (!cfg.xwayland_native_scaling and cfg.xwayland_scale == 0) break :blk null;
@@ -45,6 +46,10 @@ pub fn x11Display(context: ?*anyopaque, number: [*c]const u8) callconv(.c) bool 
     return true;
 }
 
+pub fn startupReached(context: ?*anyopaque, step: native.enum_startup_step) callconv(.c) void {
+    from(context).startup.reached(@fromBackingInt(step));
+}
+
 pub fn sessionReady(context: ?*anyopaque) callconv(.c) bool {
     const self = from(context);
     var map = self.app.?.worker.cloneChildEnv() catch return false;
@@ -57,6 +62,7 @@ pub fn acknowledged(context: *anyopaque, result: session_activation.Readiness.Fa
     const self = from(context);
     result catch return native.desktop_session_failed(self.server);
     std.log.info("native session ready on {s}", .{self.socket});
+    self.startup.reached(.session_ready);
     self.session_clients.start(self.verifiedLogin(), if (self.preferences) |*prefs| prefs else null, self.app.?.worker, self.loop, self.env);
     if (self.benchmark_fd) |fd| {
         self.benchmark_source = self.loop.addFd(*Host, fd, .{ .readable = true }, benchmarkFd, self) catch blk: {
@@ -73,6 +79,7 @@ pub fn announceLock(context: ?*anyopaque, locked: bool) callconv(.c) void {
     if (locked) {
         self.closeBenchmark();
         self.screenshot.retire();
+        if (@import("native_options").test_capture) @import("native_test_screenshot.zig").Manager.revoke(self);
         self.recording.retire();
         self.text_paste.cancel();
         self.clipboard_writers.cancel();
@@ -113,6 +120,7 @@ pub fn powerUnavailable(context: *anyopaque, err: @import("dbus").Connection.Fai
 
 pub fn powerSessionResolved(context: *anyopaque) void {
     from(context).brightness.sessionResolved();
+    from(context).keyboard_brightness.sessionResolved();
     powerChanged(context);
 }
 

@@ -2,6 +2,7 @@
 """Portal packaging, picker, child environment and Stop sharing integration.
 The live portal and PipeWire probe runs when its dependencies are available.
 """
+from wayland_test_socket import find_wayland_display_name
 import os
 from pathlib import Path
 import sys
@@ -132,8 +133,7 @@ def test_capture_indicator_stops_sharing(client_binary):
         client = None
         client_log = tmp / "client.log"
         try:
-            display = wait_for(lambda: next((p.name for p in tmp.glob("wayland-*")
-                                             if not p.name.endswith(".lock")), None),
+            display = wait_for(lambda: find_wayland_display_name(tmp),
                                "WAYLAND_DISPLAY missing")
             env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display)
             with client_log.open("w") as output:
@@ -252,8 +252,7 @@ def test_picker_gui_select_and_escape():
             picker = None
             picker_err = tmp / "picker.err"
             try:
-                display = wait_for(lambda: next((p.name for p in tmp.glob("wayland-*")
-                                                 if not p.name.endswith(".lock")), None),
+                display = wait_for(lambda: find_wayland_display_name(tmp),
                                    "WAYLAND_DISPLAY missing")
                 env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display)
                 with picker_err.open("w") as err:

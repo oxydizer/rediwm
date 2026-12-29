@@ -1,7 +1,13 @@
 // Scene ownership, geometry and picking shared by both backends.
 #include "node_core.h"
+#include "scene_sector.h"
 #include <stdlib.h>
 #include <string.h>
+
+// Keep sector validation in C when the translated binding cannot inline libc math.
+bool rediwm_sector_validate(const struct rediwm_sector *s) {
+  return rediwm_sector_valid(s);
+}
 
 // A change to `node`'s own state; `structural` when the tree's shape changed (nodes made,
 // moved, stacked or destroyed), which the owner treats as a change of everything.

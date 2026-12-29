@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Layer clients survive screen blanking; disconnect leaves no stale entries."""
+from wayland_test_socket import wayland_display_name
 import os
 from pathlib import Path
 import subprocess
@@ -113,8 +114,7 @@ def run():
         client = None
         try:
             with IPCClient(tmp) as ipc:
-                display = next(p.name for p in tmp.glob("wayland-*")
-                               if not p.name.endswith(".lock"))
+                display = wayland_display_name(tmp)
                 env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display)
                 for _ in range(3):
                     client = subprocess.Popen([str(layer_client)],

@@ -5,6 +5,7 @@ const std = @import("std");
 const sn = @import("../node.zig");
 const wlr = @import("wlroots");
 const gpa = @import("../main.zig").gpa;
+const geometry = @import("preview_geometry.zig");
 
 extern fn rediwm_switcher_preview_set_surface(preview: *sn.Buffer, surface: ?*wlr.Surface) bool;
 
@@ -19,8 +20,8 @@ extern fn rediwm_switcher_preview_get_surface(preview: *sn.Buffer) ?*wlr.Surface
 pub const getSurface = rediwm_switcher_preview_get_surface;
 
 /// A client that nests deeper or stacks more than this shows its first layers.
-const max_depth = 8;
-const max_layers = 32;
+const max_depth = geometry.max_depth;
+const max_layers = geometry.max_layers;
 
 /// One surface of a window, shown by its own node: the toplevel's surface or a
 /// mapped subsurface. Browsers of the Firefox family, video players and GTK's
@@ -137,10 +138,10 @@ pub const Stack = struct {
 };
 
 /// The shared crop and destination calculation; only the FBox type is backend-specific.
-const geometry = @import("preview_geometry.zig");
-pub const Placement = geometry.PlacementFor(wlr.FBox);
+pub const Placement = struct { left: i32, top: i32, right: i32, bottom: i32, crop: wlr.FBox };
 pub fn placement(stack: *const Stack, layer: Layer, pw: i32, ph: i32) ?Placement {
-    return geometry.placement(wlr.FBox, stack.width, stack.height, layer, pw, ph);
+    const at = geometry.placement(.{ .width = stack.width, .height = stack.height }, .{ .x = layer.x, .y = layer.y, .width = layer.width, .height = layer.height }, layer.source.toModel(), .{ .width = pw, .height = ph }) orelse return null;
+    return .{ .left = at.left, .top = at.top, .right = at.right, .bottom = at.bottom, .crop = .fromModel(at.crop) };
 }
 
 /// What `window` shows now: its surfaces, which the nodes then follow by

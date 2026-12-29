@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Cursor-shape protocol and policy tests on an isolated headless compositor."""
+from wayland_test_socket import wayland_display_name
 import io
 import os
 from pathlib import Path
@@ -110,7 +111,7 @@ def run():
         clients = []
         try:
             socket_path = wait_for(lambda: next(tmp.glob("rediwm-*.sock"), None), "IPC unavailable")
-            display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+            display = wayland_display_name(tmp)
             with IPCClient(str(socket_path)) as ipc:
                 def spawn(name, version=2):
                     client = Client(tmp, display, name, version)

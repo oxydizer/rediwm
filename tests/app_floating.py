@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """A floating choice saved for an app applies when it opens again, and is
 stored without the app's name (plans/per-window-floating.md)."""
+from wayland_test_socket import wayland_display_name
 import os
 from pathlib import Path
 import subprocess
@@ -23,7 +24,7 @@ def main():
         try:
             with IPCClient(tmp, timeout=15) as ipc:
                 ipc.wait_for("wallpaper_presented", timeout_ms=10000)
-                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                display = wayland_display_name(tmp)
                 env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display,
                     XDG_STATE_HOME=str(tmp / "client-state"), REDIWM_TEST_DECORATION="server")
 

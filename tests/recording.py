@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Record real Wayland frames from the desktop picker and verify the saved MP4s."""
+from wayland_test_socket import find_wayland_socket, wayland_display_name
 import json
 import os
 import re
@@ -120,7 +121,7 @@ def run_hdr():
                 ipc.screenshot(path=str(clean_path), output="HEADLESS-1")
                 clean = Image.open(clean_path).convert("RGB")
 
-                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                display = wayland_display_name(tmp)
                 movie = tmp / "hdr.mp4"
                 with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
                     connection.connect(str(tmp / display))
@@ -209,7 +210,7 @@ def run_software_fallback():
                 ipc.screenshot(path=str(baseline), output=output)
                 clean = Image.open(baseline).convert("RGB")
 
-                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                display = wayland_display_name(tmp)
                 movie = tmp / "software.mp4"
                 with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
                     connection.connect(str(tmp / display))
@@ -275,7 +276,7 @@ def run_failpoints():
                 baseline = tmp / "screen.png"
                 ipc.screenshot(path=str(baseline), output=output)
                 clean = Image.open(baseline).convert("RGB")
-                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                display = wayland_display_name(tmp)
 
                 fallback = expected_backend(clean.size, vaapi=False)
 
@@ -551,9 +552,9 @@ def run_dmabuf_blit():
         )
         fixture = None
         try:
-            wait_for(lambda: next(tmp.glob("wayland-*"), None) is not None,
+            wait_for(lambda: find_wayland_socket(tmp) is not None,
                      "the compositor did not create its Wayland socket")
-            display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+            display = wayland_display_name(tmp)
             client_log = tmp / "client.log"
             with client_log.open("w") as output:
                 fixture = subprocess.Popen(
@@ -753,7 +754,7 @@ def run_concurrent_recordings():
                 clean_path = tmp / "screen.png"
                 ipc.screenshot(path=str(clean_path), output=output)
                 clean = Image.open(clean_path).convert("RGB")
-                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                display = wayland_display_name(tmp)
                 base = tmp / "race.mp4"
                 for _ in range(2):
                     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
@@ -865,7 +866,7 @@ def run():
 
                 # An independent Wayland capture must outlive the taskbar stop
                 # button for the RediWM-owned recording.
-                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                display = wayland_display_name(tmp)
                 other_path = tmp / "independent.mp4"
                 with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
                     connection.connect(str(tmp / display))
@@ -954,7 +955,7 @@ def run_window():
         try:
             with IPCClient(tmp, timeout=15) as ipc:
                 ipc.wait_for("wallpaper_presented", timeout_ms=10000)
-                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                display = wayland_display_name(tmp)
                 env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display)
                 windows = []
                 for app_id, green in (("rediwm.window-video-bottom", False), ("rediwm.window-video-top", True)):

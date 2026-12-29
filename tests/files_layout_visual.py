@@ -15,6 +15,7 @@ Needs the audio player fixture (the same one tests/files_audio.py uses,
 built by `zig build test-files-audio`) as the first argument, because two
 of the views need a playback session. Screenshots land in --shots DIR.
 """
+from wayland_test_socket import wayland_display_name
 import json
 import os
 import shutil
@@ -125,7 +126,7 @@ def run():
                     return [w for w in request({"version": 1, "command": "windows"}).get("Windows", [])
                             if w["app_id"] == "rediwm-files"]
 
-                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                display = wayland_display_name(tmp)
                 start("rediwm-files", str(music), WAYLAND_DISPLAY=display)
                 win = wait_for(lambda: next(iter(windows()), None), "file manager did not map")
                 action("focus_window", {"id": win["id"]})

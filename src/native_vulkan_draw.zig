@@ -3,6 +3,7 @@
 const std = @import("std");
 const c = @import("native_scene");
 const mapping = @import("native_texture_mapping.zig");
+const frame_clip = @import("native_frame_clip.zig");
 const vulkan = @import("native_vulkan.zig");
 const memory = @import("native_vulkan_memory.zig");
 const dma = @import("native_vulkan_dma.zig");
@@ -99,11 +100,16 @@ fn bindSets(gpu: *Graphics, sets: *[2]c.VkDescriptorSet, image: c.VkImageView, u
     c.vkUpdateDescriptorSets(gpu.device, writes.len, &writes, 0, null);
 }
 
-fn selectPipeline(gpu: *Graphics, convert: bool) Fault!c.VkPipeline {
+fn selectPipeline(gpu: *Graphics, convert: bool, sector: bool) Fault!c.VkPipeline {
     const hdr = gpu.hdr_white != 0;
     var flags: c_uint = if (convert) c.SHADER_CLIENT_COLOR else 0;
     if (hdr) flags |= c.SHADER_LINEAR;
-    const pipeline = if (hdr) (if (convert) &gpu.linear_color else &gpu.linear) else (if (convert) &gpu.converted else &gpu.pipeline);
+    var pipeline = if (hdr) (if (convert) &gpu.linear_color else &gpu.linear) else (if (convert) &gpu.converted else &gpu.pipeline);
+    if (sector) {
+        const index: usize = @as(usize, @intFromBool(convert)) + 2 * @as(usize, @intFromBool(hdr));
+        pipeline = &gpu.sectors[index];
+        flags |= c.SHADER_POLY;
+    }
     if (pipeline.* == null) try gpu.buildPipeline(if (hdr) gpu.linear_pass else gpu.pass, c.SHADER_SHAPED, flags, true, pipeline);
     return pipeline.*;
 }
@@ -138,11 +144,24 @@ const Frame = struct {
             .@"opaque" = if (c.pixman_image_get_format(pixels) == c.PIXMAN_x8r8g8b8) 1 else 0,
         };
         const convert = c.color_uniforms(view, &params.source_color, gpu.hdr_white);
-        slot.pipeline = try selectPipeline(gpu, convert);
+        const shape = item.frame_clip;
+        slot.pipeline = try selectPipeline(gpu, convert, frame_clip.sector(shape));
         const inverted = if (imported) |texture| texture.inverted else false;
         const corners = mapping.map(item, inverted) orelse return error.Vulkan;
         params.coords = @bitCast(corners.uv);
         params.dst = corners.dst;
+        if (frame_clip.active(shape)) {
+            params.use_shape = 1;
+            params.origin = .{ @floatFromInt(shape.box.x), @floatFromInt(shape.box.y) };
+            params.size = .{ @floatFromInt(shape.box.width), @floatFromInt(shape.box.height) };
+            params.radii = @splat(shape.radius);
+            if (frame_clip.sector(shape)) {
+                params.npoly = -1;
+                params.sector_map = .{ 0, 1 };
+                const payload = frame_clip.sectorUniforms(shape);
+                for (payload, 0..) |pair, i| params.poly[i] = .{ pair[0], pair[1], 0, 0 };
+            }
+        }
         const view_handle = if (imported) |texture| Imported.from(texture.image).?.picture.view else slot.texture.view;
         store(gpu, uniforms, &params);
         try bindSets(gpu, &slot.sets, view_handle, uniforms, @sizeOf(Shaped));
@@ -154,6 +173,7 @@ const Frame = struct {
                 var local = item.*;
                 local.target.x -= self.box.x;
                 local.target.y -= self.box.y;
+                local.frame_clip = frame_clip.translate(item.frame_clip, self.box.x, self.box.y);
                 try self.bindDraw(gpu, slot, &local, self.uniforms_at + i * self.stride);
             } else {
                 // An insertion can move an unrelated snapshot into this slot.
@@ -275,8 +295,9 @@ fn plan(gpu: *Graphics, server: *c.struct_server, items: []const c.struct_scene_
     for (items, 0..) |*item, i| {
         // One device allocation per texture plus the target and staging buffer.
         if (i + 2 >= gpu.limits.maxMemoryAllocationCount) return error.Vulkan;
+        if (!c.draw_intersects(item, frame.damage)) continue;
         const image = item.view.*.buffer.*.image;
-        if (attachment(image) != null or !c.draw_intersects(item, frame.damage) or (i < gpu.used and gpu.draws[i].source == image)) continue;
+        if (attachment(image) != null or (i < gpu.used and gpu.draws[i].source == image)) continue;
         bytes += @as(u64, side(c.pixman_image_get_width(image))) * side(c.pixman_image_get_height(image)) * 4;
     }
     frame.readback_at = bytes;

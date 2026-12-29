@@ -11,6 +11,7 @@ With the rediwm-player-test fixture path as the first argument it also
 qualifies the player section and playlist rows (built by
 `zig build test-files-audio`); without it those sections are skipped.
 """
+from wayland_test_socket import find_wayland_display_name
 import json
 import os
 import subprocess
@@ -85,8 +86,7 @@ def run():
         with IPCClient(tmp) as ipc:
             def start_files(folder, **extra):
                 env = dict(env_files, **extra)
-                display = wait_for(lambda: next((p.name for p in tmp.glob("wayland-*")
-                                                 if not p.name.endswith(".lock")), None),
+                display = wait_for(lambda: find_wayland_display_name(tmp),
                                    "compositor made no Wayland display")
                 env["WAYLAND_DISPLAY"] = display
                 binary = tmp / "bin" / "rediwm-files" if fixture else ROOT / "zig-out/bin/rediwm-files"
@@ -275,8 +275,7 @@ def run():
             print("PASS: bounded windows and explicit off-screen ranges", flush=True)
 
             # --- A window whose application publishes nothing says so. ---
-            terminal_display = wait_for(lambda: next((p.name for p in tmp.glob("wayland-*")
-                                                     if not p.name.endswith(".lock")), None),
+            terminal_display = wait_for(lambda: find_wayland_display_name(tmp),
                                        "compositor made no Wayland display")
             term = subprocess.Popen([str(ROOT / "zig-out/bin/rediwm-terminal")],
                                     env=dict(env_files, WAYLAND_DISPLAY=terminal_display),
@@ -354,8 +353,7 @@ def run():
                                                    if k != "WAYLAND_DISPLAY"})
             processes.append(comp3)
             with IPCClient(audio_tmp) as ipc3:
-                display = wait_for(lambda: next((p.name for p in audio_tmp.glob("wayland-*")
-                                                 if not p.name.endswith(".lock")), None),
+                display = wait_for(lambda: find_wayland_display_name(audio_tmp),
                                    "compositor made no Wayland display")
                 files3 = subprocess.Popen([str(tmp / "bin" / "rediwm-files"), str(music)],
                                           env=dict(audio_env, WAYLAND_DISPLAY=display),

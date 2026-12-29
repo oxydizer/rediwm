@@ -1,5 +1,24 @@
 # Input
 
+* **Shortcut actions**: `config/shortcut_actions.zig` owns the serialized
+  action vocabulary and typed semantic routes for both dispatchers. Admission
+  (including physical keys, lock, grabs, inhibitors and device state),
+  backend support and real service results still belong to each dispatcher.
+  Clint's configured seat-code adapter and its separate hardware/source/profile
+  dispatch must not report success for routes without real implementations.
+  `keybinds.zig` remains the public parser and action-type alias.
+
+* **Lone Super** (start_tap.zig): the shared receipt reducer owns symbolic
+  eligibility and the one-shot owner/code lease. Classic and Clint keep
+  backend-specific physical-key receipts, focus/lock/grab admission, and
+  cancel on intervening input. Never substitute the client-delivered key
+  list for physical held keys; Clint checks distinct devices before
+  libinput collapses duplicates. A matching genuine release is delivered
+  to its ordinary recipient before opening or closing Start. Win+Space
+  remains a normal configured launcher shortcut. Tests: reducer unit tests,
+  tests/native_scene/seat.zig, Classic tests/start_menu.py, and
+  installed nested tests/native_scene/desktop.py.
+
 * **Per-device pointer settings:** `Pointer` owns its stable identity and a
   monotonic live token. Settings resolves the token on every callback; no UI
   state may retain a device pointer. `persistentId` rejects missing/ambiguous
@@ -169,3 +188,33 @@
   and wait 500 ms, and check resumed motion. Check a mouse during typing,
   hold/release a touchpad click across typing, and lift a touchpad scroll
   during typing. Virtual input cannot qualify the physical device policy.
+
+* **Clint relative pointer diagnostics (#855):** set
+  `REDIWM_NATIVE_RELATIVE_TRACE=1` in the native compositor's launch
+  environment *before login* for one reproduction. From an appropriate
+  local VT after logging out of the prior desktop, the equivalent manual
+  session launch is
+  `REDIWM_NATIVE_RELATIVE_TRACE=1 rediwm-native-session --xwayland-gl --seat-card /dev/dri/card1`
+  (use the actual card for that host). Do not start a second compositor
+  on the same seat. The ordinary login must inherit the flag from the
+  display manager, not from a terminal opened after login. Confirm the
+  `clint-relative-trace enabled=1` line in
+  `${XDG_STATE_HOME:-$HOME/.local/state}/rediwm-native/session.log`.
+  Launch Warframe and briefly reproduce the jumping camera, then exit the
+  game. Extract only diagnostic lines:
+  `grep -E '^clint-relative(-trace|-summary| )' "${XDG_STATE_HOME:-$HOME/.local/state}/rediwm-native/session.log" > ~/clint-relative-pointer.log`.
+  A normal compositor exit includes the final counter summary; capture the
+  file before the next login restarts its log. Remove the flag before
+  benchmarking or returning to ordinary use. No diagnostic timer is armed.
+  The trace has separate detail caps for open/constrained input and wire
+  packets, absolute input and client motions, enters/leaves, and constraints.
+  Match source and wire by `time_us`; the raw fixed values in wire rows
+  have units of 1/256. The `sent` count is the number of relative-pointer
+  objects to which the production code sent the event, not a receipt from
+  Wine. A zero surface scale means the client never requested fractional
+  scale; output scale is reported separately. Surface tokens are anonymous
+  compositor map IDs, not app titles. The verified physical touchpad flag
+  uses the existing strict-DWT device inventory. The trace records no key
+  codes, text, client strings or device names, and skips locked desktop
+  input. Detailed logging may affect latency; it is not a performance test.
+  A matching source/wire sample does not prove the game processed it.

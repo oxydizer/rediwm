@@ -97,6 +97,12 @@ export fn gpu_enumerate(opaque_graphics: ?*c.struct_graphics, formats: ?*Formats
     return path;
 }
 
+pub fn clientFilter(linear: bool) void {
+    const filter: c_int = if (linear) c.GL_LINEAR else c.GL_NEAREST;
+    c.glTexParameteri(c.GL_TEXTURE_2D, c.GL_TEXTURE_MIN_FILTER, filter);
+    c.glTexParameteri(c.GL_TEXTURE_2D, c.GL_TEXTURE_MAG_FILTER, filter);
+}
+
 pub fn sampling() void {
     c.glTexParameteri(c.GL_TEXTURE_2D, c.GL_TEXTURE_WRAP_S, c.GL_CLAMP_TO_EDGE);
     c.glTexParameteri(c.GL_TEXTURE_2D, c.GL_TEXTURE_WRAP_T, c.GL_CLAMP_TO_EDGE);

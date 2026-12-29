@@ -19,6 +19,7 @@ kept FP16 image and encodes it back to sRGB. Checks, by IPC screenshots:
 Creates its own headless session; never connects to the host desktop.
 Set REDIWM_TEST_SCALE (1 by default) to repeat at a fractional scale.
 """
+from wayland_test_socket import wayland_display_name
 import argparse
 import os
 from pathlib import Path
@@ -170,7 +171,7 @@ def captures(hdr, deep=False):
             with IPCClient(tmp, timeout=15) as ipc:
                 ipc.require_renderer()
                 ipc.wait_for("wallpaper_presented", timeout_ms=10000)
-                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                display = wayland_display_name(tmp)
                 env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display)
                 env.pop("REDIWM_SOCKET", None)
                 assert output(ipc)["hdr_linear"] == (hdr == "on")

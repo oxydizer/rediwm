@@ -3,6 +3,7 @@
 Set REDIWM_TEST_RENDERER=gles2 for GPU integration.
 Creates its own Wayland runtime and clients; never connects to the host desktop.
 """
+from wayland_test_socket import wayland_display_name
 import os
 from pathlib import Path
 import re
@@ -25,7 +26,7 @@ def wait_for(check, message, timeout=15):
     raise AssertionError(message)
 
 
-def build_client(tmp):
+def build_client(tmp, *, modal_confirmation=False):
     protocol_dir = subprocess.check_output(["pkg-config", "--variable=pkgdatadir", "wayland-protocols"], text=True).strip()
     protocol = Path(protocol_dir) / "stable/xdg-shell/xdg-shell.xml"
     for mode, target in [("client-header", "xdg-shell-client-protocol.h"), ("private-code", "xdg-shell-protocol.c")]:
@@ -33,7 +34,13 @@ def build_client(tmp):
     decoration_protocol = Path(protocol_dir) / "unstable/xdg-decoration/xdg-decoration-unstable-v1.xml"
     for mode, target in [("client-header", "xdg-decoration-client-protocol.h"), ("private-code", "xdg-decoration-protocol.c")]:
         subprocess.run(["wayland-scanner", mode, str(decoration_protocol), str(tmp / target)], check=True)
-    subprocess.run(["cc", "-Wall", "-Wextra", f"-I{tmp}", str(ROOT / "tests/zoom_client.c"), str(tmp / "xdg-shell-protocol.c"), str(tmp / "xdg-decoration-protocol.c"), "-lwayland-client", "-o", str(tmp / "client")], check=True)
+    extra = []
+    if modal_confirmation:
+        dialog = Path(protocol_dir) / "staging/xdg-dialog/xdg-dialog-v1.xml"
+        for mode, target in [("client-header", "xdg-dialog.h"), ("private-code", "xdg-dialog.c")]:
+            subprocess.run(["wayland-scanner", mode, str(dialog), str(tmp / target)], check=True)
+        extra = ["-DTEST_MODAL_CONFIRMATION", str(tmp / "xdg-dialog.c")]
+    subprocess.run(["cc", "-Wall", "-Wextra", f"-I{tmp}", *extra, str(ROOT / "tests/zoom_client.c"), str(tmp / "xdg-shell-protocol.c"), str(tmp / "xdg-decoration-protocol.c"), "-lwayland-client", "-o", str(tmp / "client")], check=True)
 
 
 def run():
@@ -126,7 +133,7 @@ off = true
                     return ((x-c["x"])*c["zoom_percent"]/100, (y-c["y"])*c["zoom_percent"]/100)
 
                 empty_output = screenshot("empty-output")
-                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                display = wayland_display_name(tmp)
                 env = dict(os.environ, **private, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display,
                            REDIWM_TEST_DECORATION="server")
                 env.pop("REDIWM_SOCKET", None)

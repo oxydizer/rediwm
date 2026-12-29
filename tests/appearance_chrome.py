@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Live chrome geometry, icon/glyph pixels, hit targets and saved settings."""
+from wayland_test_socket import find_wayland_display_name
 import math
 import os
 from pathlib import Path
@@ -47,8 +48,7 @@ def run(scale, external_theme=False):
         focus_client = None
         try:
             with IPCClient(tmp, timeout=15) as ipc:
-                display = wait_for(lambda: next((p.name for p in tmp.glob("wayland-*")
-                                                if not p.name.endswith(".lock")), None), "display")
+                display = wait_for(lambda: find_wayland_display_name(tmp), "display")
                 with (tmp / "client.log").open("w") as client_log:
                     client = subprocess.Popen(
                         [str(tmp / "client"), "--app-id", "chrome-test", "--title", "Chrome test"],

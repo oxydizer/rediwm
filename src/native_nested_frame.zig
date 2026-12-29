@@ -40,6 +40,7 @@ fn parentTick(data: ?*anyopaque, callback: ?*c.struct_wl_callback, _: u32) callc
     // only callbacks that traveled with the previous submission, even if
     // another render is already waiting, then collect the new batch.
     c.complete_frames(server, 0, true);
+    c.desktop_animation_presented(server, 0);
     server.frame_pending = 0;
     if (nested.deferred and !nested.closed) {
         nested.deferred = false;

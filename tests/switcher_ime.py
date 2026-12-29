@@ -9,6 +9,7 @@ switcher counted that echo as a held trigger: it was never dismissed. The
 switcher must end on the physical release, and the grab must keep receiving
 modifier updates and the release of keys it was sent.
 """
+from wayland_test_socket import wayland_display_name
 import os
 import subprocess
 import tempfile
@@ -43,7 +44,7 @@ def run(scale, style):
         try:
             with IPCClient(tmp) as ipc:
                 ipc.wait_for("wallpaper_presented", timeout_ms=10000)
-                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                display = wayland_display_name(tmp)
                 env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display)
                 env.pop("WAYLAND_DEBUG", None)
 

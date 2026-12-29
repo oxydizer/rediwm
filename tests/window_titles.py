@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Malformed titles stay connected and become valid UTF-8.
 
-Requires the patched private wlroots build; see patches/wlroots/README.md.
-Runs entirely on an isolated headless compositor.
+Classic requires the patched private wlroots build; see patches/wlroots/README.md.
+Both Classic and Clint must repair the same byte sequences.
+Runs entirely on an isolated test compositor.
 """
 import os
 from pathlib import Path
@@ -39,7 +40,11 @@ def run():
                         assert client.poll() is None, (tmp / "client.log").read_text()
                         return next((w for w in ipc.get_windows()
                                      if w["title"] == expected), None)
-                    return wait_for(check, f"title did not become {expected!r}")
+                    try:
+                        return wait_for(check, f"title did not become {expected!r}")
+                    except AssertionError:
+                        print("Observed titles:", repr([w.get("title") for w in ipc.get_windows()]))
+                        raise
 
                 window = expect_title("Initial ? title")
                 cases = [

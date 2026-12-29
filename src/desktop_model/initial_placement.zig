@@ -5,6 +5,17 @@ const std = @import("std");
 pub const Point = struct { x: i32, y: i32 };
 pub const Size = struct { width: i32, height: i32 };
 
+pub const PlacementSizes = struct { client: Size, outer: Size };
+
+/// Placement uses the future frame extent. Restore configures still request
+/// the original client size, even when the live fullscreen frame is absent.
+pub fn placementSizes(client: Size, frame: @import("frame_placement.zig").Insets) PlacementSizes {
+    return .{ .client = client, .outer = .{
+        .width = client.width +| frame.horizontal,
+        .height = client.height +| frame.title +| frame.footer,
+    } };
+}
+
 pub fn explicit(usable: anytype, size: Size, center: bool, x: ?i32, y: ?i32) ?Point {
     if (center) return .{
         .x = usable.x + @divTrunc(usable.width - size.width, 2),
@@ -51,4 +62,21 @@ test "explicit center wins over offsets and oversized dialogs anchor to the lowe
     const low = .{ .x = -120.5, .y = 13.75 };
     const high = .{ .x = 90.2, .y = 200.5 };
     try t.expectEqual(Point{ .x = -121, .y = 14 }, modal(origin, size, size, low, high));
+}
+
+test "covered restore centers the outer frame and preserves client dimensions and explicit offsets" {
+    const t = std.testing;
+    const area = .{ .x = @as(i32, 800), .y = @as(i32, 0), .width = @as(i32, 640), .height = @as(i32, 480) };
+    const client: Size = .{ .width = 300, .height = 180 };
+    const Case = struct { frame: @import("frame_placement.zig").Insets, corner: Point };
+    for ([_]Case{
+        .{ .frame = .{ .horizontal = 0, .title = 0, .footer = 0 }, .corner = .{ .x = 970, .y = 150 } },
+        .{ .frame = .{ .horizontal = 12, .title = 6, .footer = 6 }, .corner = .{ .x = 964, .y = 144 } },
+        .{ .frame = .{ .horizontal = 76, .title = 46, .footer = 8 }, .corner = .{ .x = 932, .y = 123 } },
+    }) |case| {
+        const sizes = placementSizes(client, case.frame);
+        try t.expectEqual(client, sizes.client);
+        try t.expectEqual(case.corner, explicit(area, sizes.outer, true, 21, 37).?);
+        try t.expectEqual(Point{ .x = 821, .y = 37 }, explicit(area, sizes.outer, false, 21, 37).?);
+    }
 }

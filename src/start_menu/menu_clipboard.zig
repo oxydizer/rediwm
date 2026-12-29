@@ -7,6 +7,7 @@ const wlr = @import("wlroots");
 const Output = @import("../Output.zig");
 const StartMenu = @import("StartMenu.zig");
 const view = @import("clipboard_view.zig");
+const model = @import("desktop_model").clipboard_history;
 
 pub const Picker = struct {
     focus_generation: u64 = 0,
@@ -57,11 +58,7 @@ pub fn search(menu: *StartMenu, value: []const u8) void {
 
 fn move(menu: *StartMenu, delta: isize) void {
     const picker = &menu.clipboard_picker;
-    const ids = picker.visible;
-    if (ids.len == 0) return;
-    const at = std.mem.indexOfScalar(usize, ids, picker.selected orelse 0) orelse 0;
-    const index = std.math.clamp(@as(isize, @intCast(at)) + delta, 0, @as(isize, @intCast(ids.len - 1)));
-    picker.selected = ids[@intCast(index)];
+    picker.selected = model.moved(picker.visible, picker.selected, delta) orelse return;
     picker.searching = false;
     refresh(menu);
     reveal(menu);
@@ -129,7 +126,7 @@ pub fn remove(owner: ?*anyopaque, id: usize) void {
     const picker = &menu.clipboard_picker;
     const ids = picker.visible;
     const index = std.mem.indexOfScalar(usize, ids, id) orelse return;
-    picker.selected = if (ids.len > 1) ids[if (index + 1 < ids.len) index + 1 else index - 1] else null;
+    picker.selected = model.afterRemoval(ids, index);
     menu.server.clipboard_history.forget(id);
     refresh(menu);
     reveal(menu);

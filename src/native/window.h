@@ -19,6 +19,18 @@ struct edge_snap {
   struct rediwm_snap box;
 };
 
+/* Fixed placement and its rim must become visible on the same commit. */
+struct window_rim {
+  bool fixed;
+  int outer, band, inner;
+  uint32_t backing;
+  float outer_color[4], inner_color[4], fill[4], hover_color[4], active_color[4];
+  uint32_t rest_relief, hover_relief;
+  float relief_depth, light_angle, relief_dark[4], relief_light[4];
+  float glow_reach, glow_radius, glow_depth, glow_color[4];
+  float radius;
+};
+
 /* Geometry snapshots for a move-only logical seam lease. Pointer coordinates
  * remain untouched. side 0 means unarmed. */
 struct move_seam_output {
@@ -34,6 +46,7 @@ struct move_seam_state {
 };
 
 struct window_configure {
+  struct window_rim rim;
   uint32_t serial, edges, state, tiled_edges, restore_drag;
   struct rediwm_snap box;
 };
@@ -48,13 +61,33 @@ struct window_restore_drag {
   double fraction_x, offset_y, pointer_x, pointer_y;
 };
 
+/* Manual half intent is scoped to its exact connector, usable area,
+ * configured gap and workspace. */
+struct half_placement {
+  struct rediwm_snap area, base, box;
+  uint64_t output_id;
+  uint32_t tile, workspace, gap;
+  int32_t rim_depth; /* box and base are outer geometry; configure is client geometry */
+};
+
+/* A desired two-window presentation is separate from the acquired states.
+ * Identifiers, never borrowed surface pointers, survive release/settlement. */
+struct pair_presentation {
+  uint64_t ids[2];
+  struct half_placement halves[2];
+  bool settling;
+};
+
 struct window_state {
   struct rediwm_snap geometry;
   struct size_limits limits;
   struct window_configure ack;
+  /* Only pending_window owns this watermark, even after ack capture. */
+  int requested_depth;
 };
 
 bool init_dialogs(struct server *);
+bool init_xdg_foreign(struct server *);
 struct surface *window_owner(struct surface *);
 struct surface *window_modal(struct surface *);
 bool window_visible(struct surface *);
@@ -72,6 +105,10 @@ bool window_toggle_mode(struct surface *surface, bool fullscreen);
 bool window_tile_step(struct surface *surface, int action);
 bool window_toggle_floating(struct surface *);
 bool window_layout_action(struct surface *, int action);
+/* One divider drag at a time, between tiles of the automatic layout. */
+bool window_divider_begin(struct surface *, uint32_t edges);
+bool window_divider_drag(struct surface *, double dx, double dy);
+void window_divider_end(struct server *, bool cancel);
 bool window_auto_place(struct surface *, struct rediwm_snap box, uint32_t edges);
 bool window_take_configure(struct surface *, uint32_t serial);
 void window_ack(struct wl_client *client, struct wl_resource *resource, uint32_t serial);
@@ -80,6 +117,8 @@ void window_geometry(struct wl_client *client, struct wl_resource *resource,
 void window_apply(struct surface *surface, struct update *update);
 struct rediwm_snap window_bounds(struct surface *surface);
 void window_resize(struct surface *surface, struct rediwm_snap box, uint32_t edges, bool active);
+bool window_half_target(struct surface *, struct half_placement *, bool settled);
+bool window_half_resize(struct surface *, const struct half_placement *, struct rediwm_snap, bool active);
 bool window_edge_target(struct surface *, double x, double y, struct edge_snap *);
 bool window_edge_drop(struct surface *, double x, double y, const struct edge_snap *, const struct rediwm_snap *floating_origin);
 void window_move_seam(struct surface *, struct move_seam_state *, double, double, double *, double *);

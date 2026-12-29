@@ -2,7 +2,13 @@
 //! the wlroots compositor; only membership and XDG configure transport differ.
 const std = @import("std");
 const c = @import("native_scene");
+const geometry = @import("native_model_geometry.zig");
 const layout = @import("auto_layout.zig");
+const membership = @import("tiling_membership.zig");
+const Floating = @import("desktop_model").floating;
+const tile_drag = @import("desktop_model").tile_drag;
+const unsnap_px = @import("snap_model.zig").unsnap_px;
+const frameInsets = @import("native_placement.zig").frameInsets;
 const workspace = @import("native_workspace.zig");
 const wl = @import("native_resource.zig");
 const isWindow = @import("native_surface_role.zig").isWindow;
@@ -54,6 +60,18 @@ const Entry = struct {
 
 const State = struct {
     trees: [workspace.count][c.MAX_HEADS]Entry = @splat(@splat(.{})),
+    drag: ?Drag = null,
+};
+
+/// A held divider: where it was at the press, and the tree to go back to.
+const Drag = struct {
+    key: layout.Key,
+    slot: usize,
+    head: usize,
+    identity: u32,
+    splits: tile_drag.Splits,
+    snapshot: layout.Tree,
+    moved: bool = false,
 };
 
 fn state(server: *Server) ?*State {
@@ -67,6 +85,7 @@ fn state(server: *Server) ?*State {
 pub export fn desktop_layout_finish(server: *Server) void {
     const raw = server.automatic_layout_state orelse return;
     const current: *State = @ptrCast(@alignCast(raw));
+    if (current.drag) |*drag| drag.snapshot.deinit(alloc);
     for (&current.trees) |*group| for (group) |*entry| entry.deinit();
     alloc.destroy(current);
     server.automatic_layout_state = null;
@@ -100,21 +119,46 @@ fn covered(surface: *Surface) bool {
 }
 
 fn floating(surface: *const Surface) bool {
-    if (surface.automatic_override) return surface.automatic_floating;
-    if (surface.window_rules & c.DESKTOP_RULE_FLOAT != 0) return true;
-    if (surface.window_rules & c.DESKTOP_RULE_TILE != 0) return false;
-    const host = surface.server.*.desktop_input;
-    if (host != null and surface.app_id != null) if (host.*.float_app) |rule| return rule(host.*.context, surface.app_id);
-    return false;
+    const app_id = if (surface.app_id != null) std.mem.span(surface.app_id) else "";
+    const facts: Floating = .{
+        .welcome = std.mem.eql(u8, app_id, @import("session/settings_ids.zig").welcome),
+        .override = if (surface.automatic_override) surface.automatic_floating else null,
+        .rule = if (surface.window_rules & c.DESKTOP_RULE_FLOAT != 0) true else if (surface.window_rules & c.DESKTOP_RULE_TILE != 0) false else null,
+    };
+    return facts.decide(AppPolicy{ .surface = surface });
+}
+
+/// What the desktop host knows about the window's app.
+const AppPolicy = struct {
+    surface: *const Surface,
+
+    pub fn saved(self: AppPolicy) ?bool {
+        const host = self.surface.server.*.desktop_input;
+        if (host == null or self.surface.app_id == null) return null;
+        const lookup = host.*.float_choice orelse return null;
+        const choice = lookup(host.*.context, self.surface.app_id);
+        return if (choice == 0) null else choice > 0;
+    }
+
+    pub fn matches(self: AppPolicy) bool {
+        const host = self.surface.server.*.desktop_input;
+        if (host == null or self.surface.app_id == null) return false;
+        return (host.*.float_app orelse return false)(host.*.context, self.surface.app_id);
+    }
+};
+
+/// Dialogs and fixed-size windows never tile, whatever was chosen.
+fn neverTiles(surface: *const Surface) bool {
+    return surface.owner != null or membership.floatsBySize(false, surface.window.limits);
 }
 
 fn eligible(surface: *const Surface) bool {
-    return mapped(surface) and surface.owner == null and surface.tile == 0 and !floating(surface);
+    return mapped(surface) and !neverTiles(surface) and surface.tile == 0 and !floating(surface);
 }
 
 pub export fn window_toggle_floating(target: ?*Surface) bool {
     const requested = target orelse return false;
-    if (requested.owner != null) return false;
+    if (neverTiles(requested)) return false;
     const surface = requested;
     const server: *Server = surface.server;
     if (!server.automatic_layout or server.locker != null or !mapped(surface) or !workspace.visible(surface) or surface.minimized or covered(surface)) return false;
@@ -150,46 +194,98 @@ pub export fn desktop_layout_workspace_set(raw: *anyopaque, id: u32, split: bool
     return true;
 }
 
-pub export fn window_layout_action(target: ?*Surface, action: c_int) bool {
-    const surface = target orelse return false;
+fn editFor(action: c_int) ?layout.Tree.Edit {
+    return switch (action) {
+        c.SHORTCUT_LAYOUT_ROTATE => .rotate,
+        c.SHORTCUT_LAYOUT_SWAP_LEFT => .{ .swap = .left },
+        c.SHORTCUT_LAYOUT_SWAP_RIGHT => .{ .swap = .right },
+        c.SHORTCUT_LAYOUT_SWAP_UP => .{ .swap = .up },
+        c.SHORTCUT_LAYOUT_SWAP_DOWN => .{ .swap = .down },
+        c.SHORTCUT_LAYOUT_RESIZE_LEFT => .{ .resize = .left },
+        c.SHORTCUT_LAYOUT_RESIZE_RIGHT => .{ .resize = .right },
+        c.SHORTCUT_LAYOUT_RESIZE_UP => .{ .resize = .up },
+        c.SHORTCUT_LAYOUT_RESIZE_DOWN => .{ .resize = .down },
+        else => null,
+    };
+}
+
+const Tile = struct { state: *State, slot: usize, head: usize, entry: *Entry, key: layout.Key };
+
+/// The window's place in a live split tree, if it has a tile there now.
+fn tileOf(surface: *Surface) ?Tile {
     const server: *Server = surface.server;
     if (!server.automatic_layout or server.locker != null or !eligible(surface) or !workspace.visible(surface) or
-        surface.minimized or covered(surface) or server.head_count == 0) return false;
-    desktop_layout_sync(server);
-    const current = state(server) orelse return false;
+        surface.minimized or covered(surface) or server.head_count == 0) return null;
+    const current = state(server) orelse return null;
     const slot = workspace.active(server) - 1;
-    if (server.automatic_suspended & workspace.bit(slot + 1) != 0) return false;
-    const entry = &current.trees[slot][headFor(server, surface)];
-    if (!entry.valid) return false;
+    if (server.automatic_suspended & workspace.bit(slot + 1) != 0) return null;
+    const head = headFor(server, surface);
+    const entry = &current.trees[slot][head];
     const key: layout.Key = .{ .id = surface.map_id };
-    if (entry.tree.rectangle(key) == null) return false;
-    switch (action) {
-        c.SHORTCUT_LAYOUT_ROTATE => {
-            if (entry.tree.splitFor(key, null) == null) return false;
-            entry.tree.rotate(key);
-        },
-        c.SHORTCUT_LAYOUT_SWAP_LEFT, c.SHORTCUT_LAYOUT_SWAP_RIGHT, c.SHORTCUT_LAYOUT_SWAP_UP, c.SHORTCUT_LAYOUT_SWAP_DOWN => {
-            const direction: layout.Direction = switch (action) {
-                c.SHORTCUT_LAYOUT_SWAP_LEFT => .left,
-                c.SHORTCUT_LAYOUT_SWAP_RIGHT => .right,
-                c.SHORTCUT_LAYOUT_SWAP_UP => .up,
-                else => .down,
-            };
-            const other = entry.tree.neighbor(key, direction) orelse return false;
-            entry.tree.swap(key, other);
-        },
-        c.SHORTCUT_LAYOUT_RESIZE_LEFT, c.SHORTCUT_LAYOUT_RESIZE_RIGHT, c.SHORTCUT_LAYOUT_RESIZE_UP, c.SHORTCUT_LAYOUT_RESIZE_DOWN => {
-            const horizontal = action == c.SHORTCUT_LAYOUT_RESIZE_LEFT or action == c.SHORTCUT_LAYOUT_RESIZE_RIGHT;
-            const split = entry.tree.splitFor(key, if (horizontal) .horizontal else .vertical) orelse return false;
-            if (split.span <= 0) return false;
-            const delta: f64 = if (action == c.SHORTCUT_LAYOUT_RESIZE_LEFT or action == c.SHORTCUT_LAYOUT_RESIZE_UP) -32 else 32;
-            entry.tree.setRatio(key, split.axis, split.ratio + delta / @as(f64, @floatFromInt(split.span)));
-        },
-        else => return false,
-    }
+    if (!entry.valid or entry.tree.rectangle(key) == null) return null;
+    return .{ .state = current, .slot = slot, .head = head, .entry = entry, .key = key };
+}
+
+fn rearrange(server: *Server, entry: *Entry) void {
     entry.tree.arrange(entry.members.items, entry.usable, entry.gap);
     @import("native_repaint_origin.zig").emit(server, .auto_layout_window_layout_action);
+}
+
+pub export fn window_layout_action(target: ?*Surface, action: c_int) bool {
+    const surface = target orelse return false;
+    const edit = editFor(action) orelse return false;
+    if (!surface.server.*.automatic_layout) return false;
+    desktop_layout_sync(surface.server);
+    const tile = tileOf(surface) orelse return false;
+    if (!tile.entry.tree.edit(tile.key, edit)) return false;
+    rearrange(surface.server, tile.entry);
     return true;
+}
+
+/// Hold the dividers behind `edges` of a tile. The next scene pass sends
+/// what a drag changes, one configure per window, like any other reflow.
+pub export fn window_divider_begin(surface: *Surface, edges: u32) bool {
+    const server: *Server = surface.server;
+    window_divider_end(server, true);
+    if (surface.automatic_box.width == 0) return false;
+    desktop_layout_sync(server);
+    const tile = tileOf(surface) orelse return false;
+    const splits = tile_drag.Splits.hold(&tile.entry.tree, tile.key, .{
+        .left = edges & c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT != 0,
+        .right = edges & c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT != 0,
+        .top = edges & c.XDG_TOPLEVEL_RESIZE_EDGE_TOP != 0,
+        .bottom = edges & c.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM != 0,
+    }) orelse return false;
+    const snapshot = tile.entry.tree.clone(alloc) catch return false;
+    tile.state.drag = .{ .key = tile.key, .slot = tile.slot, .head = tile.head, .identity = tile.entry.identity, .splits = splits, .snapshot = snapshot };
+    return true;
+}
+
+/// `dx` and `dy` are the whole motion since the press. False once the tile
+/// is gone: closed, covered, floated, or on another workspace.
+pub export fn window_divider_drag(surface: *Surface, dx: f64, dy: f64) bool {
+    const tile = tileOf(surface) orelse return false;
+    const drag = if (tile.state.drag) |*held| held else return false;
+    if (!std.meta.eql(drag.key, tile.key) or drag.slot != tile.slot or drag.head != tile.head or drag.identity != tile.entry.identity) return false;
+    if (!drag.moved and !tile_drag.passes(dx, dy, unsnap_px)) return true;
+    drag.moved = true;
+    drag.splits.drag(&tile.entry.tree, tile.key, dx, dy);
+    rearrange(surface.server, tile.entry);
+    return true;
+}
+
+pub export fn window_divider_end(server: *Server, cancel: bool) void {
+    const raw = server.automatic_layout_state orelse return;
+    const current: *State = @ptrCast(@alignCast(raw));
+    var drag = current.drag orelse return;
+    current.drag = null;
+    const entry = &current.trees[drag.slot][drag.head];
+    if (!cancel or !drag.moved or entry.identity != drag.identity) return drag.snapshot.deinit(alloc);
+    entry.tree.deinit(alloc);
+    entry.tree = drag.snapshot;
+    // The next pass drops members that closed meanwhile.
+    entry.valid = false;
+    @import("native_repaint_origin.zig").emit(server, .auto_layout_window_layout_action);
 }
 
 fn headFor(server: *Server, surface: *Surface) usize {
@@ -204,17 +300,25 @@ fn clear(surface: *Surface) void {
     surface.automatic_output = 0;
 }
 
+// Classic's floor for a Wayland window's titlebar controls.
+const control_min_width = 100;
+
 fn member(surface: *Surface) layout.Member {
     const limits = surface.window.limits;
-    return .{
+    const frame = frameInsets(surface);
+    return layout.Member.fromClient(.{
         .key = .{ .id = surface.map_id },
         .order = surface.map_id,
         .active = !surface.minimized and !covered(surface),
-        .min_width = @max(1, limits.min_width),
-        .min_height = @max(1, limits.min_height),
+        .min_width = limits.min_width,
+        .min_height = limits.min_height,
         .max_width = limits.max_width,
         .max_height = limits.max_height,
-    };
+    }, .{
+        .control_min_width = if (surface.xwindow == null) control_min_width else 0,
+        .horizontal = frame.horizontal,
+        .vertical = frame.title + frame.footer,
+    });
 }
 
 fn before(_: void, a: layout.Member, b: layout.Member) bool {
@@ -255,7 +359,7 @@ pub export fn desktop_layout_sync(server: *Server) void {
         const head = &server.heads[index];
         const area = if (head.usable.width > 0) head.usable else if (index == 0 and server.work_area.width > 0) server.work_area else head.box;
         if (area.width <= 0 or area.height <= 0) continue;
-        const usable: layout.Box = .{ .x = area.x, .y = area.y, .width = area.width, .height = area.height };
+        const usable: layout.Box = geometry.toModel(area);
         var members: [max_members]layout.Member = undefined;
         var count: usize = 0;
         surfaces = wl.Surfaces.init(&server.surfaces);
@@ -276,6 +380,7 @@ pub export fn desktop_layout_sync(server: *Server) void {
             }
         }
         std.mem.sort(layout.Member, members[0..count], {}, before);
+        membership.finalize(members[0..count]);
         const entry = &current.trees[active - 1][index];
         if (!entry.sync(members[0..count], usable, gap, head.mode.identity)) continue;
         surfaces = wl.Surfaces.init(&server.surfaces);

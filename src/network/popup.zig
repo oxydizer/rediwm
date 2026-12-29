@@ -724,8 +724,9 @@ pub const Popup = struct {
         const strip = scrollbar.gutter(theme.global.scrollbar_width);
         if (scrollbar.Geometry.compute(.vertical, .{ .x = width - strip, .y = header, .w = strip, .h = viewport }, viewport, self.content_height, self.scroll)) |geometry|
             scrollbar.paint(&renderer, scrollbar.look(geometry, .{}, theme.global.scrollbar_width, palette));
-        renderer.fillRect(20, self.height - footer + 2, width - 40, 1, .{ .color = palette.border });
-        const settings_box: Rect = .{ .x = 22, .y = self.height - footer + 7, .w = width - 44, .h = 40 };
+        const controls = model.footerLayout(Rect, self.height);
+        renderer.fillRect(controls.separator.x, controls.separator.y, controls.separator.w, controls.separator.h, .{ .color = palette.border });
+        const settings_box = controls.button;
         const settings_hovered = self.addHit(settings_box, .settings, 0);
         const settings_sample = self.addGlow(settings_box, true, 0, null);
         button.paint(&renderer, settings_box, .{ .variant = .ghost, .leading_icon = .settings, .label = i18n.tr("Network Settings"), .alignment = .left }, .{ .focused = self.focus == .settings, .pointer = if (settings_hovered) .hover else .idle, .proximity_distance = settings_sample.distance, .proximity_x = settings_sample.x, .proximity_y = settings_sample.y });

@@ -6,6 +6,7 @@ points; if the compositor stops signaling them, vkcube runs out of images and
 stalls. The window is also moved under the glass taskbar so backdrop captures
 read its buffers (ReadFence). Skips without vkcube, wayland-info or a GPU.
 """
+from wayland_test_socket import wayland_display_name
 import os
 from pathlib import Path
 import shutil
@@ -35,7 +36,7 @@ def run_case(disabled):
             config_content="[compositor]\nxwayland = false\n", env_extra=extra)
         try:
             socket_path = wait_for(lambda: next(tmp.glob("rediwm-*.sock"), None), "IPC unavailable")
-            display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+            display = wayland_display_name(tmp)
             env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display)
             env.pop("DISPLAY", None)
             advertised = "wp_linux_drm_syncobj_manager_v1" in globals_of(env)

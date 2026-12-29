@@ -28,37 +28,7 @@ pub fn computeTargetPoint(gbox: protocol.RectData, at: protocol.FractionCoord) p
     return .{ .x = target_x, .y = target_y };
 }
 
-pub fn findWidgetInNodes(
-    nodes: []const protocol.WidgetNodeData,
-    target_path: []const u8,
-    subpath: []const u8,
-) ?protocol.WidgetNodeData {
-    // 1. Try matching full path first
-    for (nodes) |node| {
-        if (node.path) |path| {
-            if (std.mem.eql(u8, path, target_path)) return node;
-        }
-    }
-    // 2. Try matching widget name (either target_path or subpath)
-    for (nodes) |node| {
-        if (node.name) |name| {
-            if (std.mem.eql(u8, name, target_path) or std.mem.eql(u8, name, subpath)) return node;
-        }
-    }
-    // 3. Try matching semantic_id (either target_path or subpath)
-    for (nodes) |node| {
-        if (node.semantic_id) |semantic_id| {
-            if (std.mem.eql(u8, semantic_id, target_path) or std.mem.eql(u8, semantic_id, subpath)) return node;
-        }
-    }
-    // 4. Try matching label (either target_path or subpath)
-    for (nodes) |node| {
-        if (node.label) |label| {
-            if (std.mem.eql(u8, label, target_path) or std.mem.eql(u8, label, subpath)) return node;
-        }
-    }
-    return null;
-}
+pub const findWidgetInNodes = @import("widget_predicate.zig").findWidgetInNodes;
 
 pub const ResolveWidgetOutcome = union(enum) {
     ok: protocol.WidgetNodeData,

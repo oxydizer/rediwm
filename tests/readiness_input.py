@@ -5,6 +5,7 @@ Parent IPC injects keyboard/pointer events into the child's wl_seat. The
 greeter itself has no IPC or test hook; a socketpair stands in for the DM and
 checks the selected session and typed dummy secret. No PAM or host bus is used.
 """
+from wayland_test_socket import find_wayland_socket
 import json
 import os
 from pathlib import Path
@@ -137,8 +138,7 @@ def nested_case(root, share):
     child = peer = None
     try:
         with IPCClient(parent_dir / "runtime") as ipc:
-            display = wait_for(lambda: next((p for p in (parent_dir / "runtime").glob("wayland-*")
-                                            if not p.name.endswith(".lock")), None), "parent Wayland socket")
+            display = wait_for(lambda: find_wayland_socket(parent_dir / "runtime"), "parent Wayland socket")
             directory = root / "nested"
             env, user = environment(directory, share)
             env.update(WLR_BACKENDS="wayland", WAYLAND_DISPLAY=str(display), WAYLAND_DEBUG="client")

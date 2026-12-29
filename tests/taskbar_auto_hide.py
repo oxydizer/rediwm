@@ -5,6 +5,7 @@ a button is held, and the start menu keeping the bar out.
 
 `shown()` asks the compositor what is under the bar's center: a parked bar has
 its tree disabled, so the window beneath takes the hit."""
+from wayland_test_socket import find_wayland_display_name
 import os
 from pathlib import Path
 import subprocess
@@ -53,8 +54,7 @@ def run():
                 def hidden():
                     return not shown()
 
-                display = wait_for(lambda: next((p.name for p in tmp.glob("wayland-*")
-                                                 if not p.name.endswith(".lock")), None), "display")
+                display = wait_for(lambda: find_wayland_display_name(tmp), "display")
                 with (tmp / "client.log").open("w") as client_log:
                     client = subprocess.Popen(
                         [str(tmp / "client"), "--app-id", "autohide", "--title", "Auto hide"],

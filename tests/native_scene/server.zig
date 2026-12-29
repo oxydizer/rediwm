@@ -116,7 +116,7 @@ fn yes(_: *Server) callconv(.c) bool {
     return true;
 }
 comptime {
-    for (.{ "scale_init", "color_init", "layer_init", "init_dialogs", "init_viewporter", "init_subcompositor", "init_pixels" }) |name| @export(&yes, .{ .name = name });
+    for (.{ "scale_init", "color_init", "layer_init", "init_dialogs", "init_xdg_foreign", "init_viewporter", "init_subcompositor", "init_pixels" }) |name| @export(&yes, .{ .name = name });
 }
 export fn init_presentation(_: *Server, clock: u32) bool {
     return clock == 1;
@@ -273,6 +273,11 @@ export fn window_configure(surface: *Surface) void {
 // collaborator must still satisfy the imported symbol. Other protocol and
 // workspace fixtures exercise real window_auto_place and the split tree.
 export fn window_auto_place(_: *Surface, _: Box, _: u32) bool {
+    unreachable;
+}
+// The narrow server replay also never acquires a paired visual intent.
+// The real pair/transaction fixtures own window bounds and eligibility.
+export fn window_bounds(_: *Surface) Box {
     unreachable;
 }
 export fn window_ack(_: ?*c.struct_wl_client, resource: Resource, _: u32) void {

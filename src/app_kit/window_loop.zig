@@ -51,7 +51,7 @@ pub fn run(comptime App: type, comptime Client: type, app: *App, init: std.proce
             }
             window.syncTitle();
             window.syncRequests();
-            if (Client.has_tabs) window.app.publishTitlebarTabs(&window.tabs);
+            if (Client.has_header_tabs) window.app.publishTitlebarTabs(&window.tabs, window.serverTabs()) else if (Client.has_tabs) window.app.publishTitlebarTabs(&window.tabs);
             window.syncClipboard();
             if (Client.has_text_input) window.text_input.sync(window.titlebarHeight());
             try window.render();

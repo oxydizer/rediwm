@@ -5,6 +5,7 @@ const c = @import("native_scene");
 const Kms = @import("native_kms.zig").Kms;
 const Timing = @import("native_kms_timing.zig");
 const CursorLatency = @import("native_cursor_latency.zig");
+const cursor_trace = @import("native_cursor_trace.zig");
 const Fence = @import("native_kms_fence.zig");
 const dmabuf_sync = @import("platform").dmabuf_sync;
 const nowNs = @import("platform").clock.monotonicNs;
@@ -55,6 +56,43 @@ fn same(a: Box, b: Box) bool {
     return a.width == b.width and a.height == b.height;
 }
 
+const SampleReceipt = struct { epoch: u64, layout: u64 };
+
+fn sampleCopy(source: Image, x: i32, y: i32, width: u32, height: u32, result: []u32) bool {
+    const image = source orelse return false;
+    if (x < 0 or y < 0 or width == 0 or height == 0 or width > 1024 or height > 1024 or
+        @as(i64, x) + width > c.pixman_image_get_width(image) or @as(i64, y) + height > c.pixman_image_get_height(image) or
+        result.len != @as(usize, width) * height or result.len > 32768 or
+        c.pixman_image_get_format(image) != c.PIXMAN_x8r8g8b8) return false;
+    const stride_bytes = c.pixman_image_get_stride(image);
+    if (stride_bytes <= 0 or @mod(stride_bytes, 4) != 0) return false;
+    const stride: usize = @intCast(@divTrunc(stride_bytes, 4));
+    if (stride < @as(usize, @intCast(x)) + width) return false;
+    const pixels = c.pixman_image_get_data(image);
+    if (pixels == null) return false;
+    for (0..height) |row| {
+        const start = (@as(usize, @intCast(y)) + row) * stride + @as(usize, @intCast(x));
+        for (0..width) |column| {
+            // XRGB's unused high byte is unspecified. The displayed RGB
+            // scanout is opaque, matching Classic's packed AARRGGBB.
+            result[row * width + column] = 0xff000000 | (pixels[start + column] & 0x00ffffff);
+        }
+    }
+    return true;
+}
+
+test "software sample uses presented row stride, crop and opaque XRGB packing" {
+    const t = std.testing;
+    var pixels: [8]u32 = .{ 0x11223344, 0x00556677, 0xdeadcafe, 0xdeadcafe, 0x99887766, 0x00abcdef, 0xdeadcafe, 0xdeadcafe };
+    const image = c.pixman_image_create_bits(c.PIXMAN_x8r8g8b8, 2, 2, &pixels, 16) orelse return error.OutOfMemory;
+    defer _ = c.pixman_image_unref(image);
+    var sample: [2]u32 = undefined;
+    try t.expect(sampleCopy(image, 1, 0, 1, 2, &sample));
+    try t.expectEqualSlices(u32, &.{ 0xff556677, 0xffabcdef }, &sample);
+    try t.expect(!sampleCopy(image, -1, 0, 1, 2, &sample));
+    try t.expect(!sampleCopy(image, 2, 0, 1, 2, &sample));
+}
+
 pub const Controller = struct {
     kms: *Kms,
     index: c_uint,
@@ -100,10 +138,19 @@ pub const Controller = struct {
     capture_ticket: u64 = 0,
     barrier_serial: u64 = 0,
     frame_receipt: @import("native_frame_receipt.zig").Ticket = .{},
+    sample_submitted: ?SampleReceipt = null,
+    sample_front: ?SampleReceipt = null,
     timing: Timing.Trace = .{},
     move_latency: @import("native_kms_move_latency.zig").Trace = .{},
     move_queue_ns: u64 = 0,
     probe_fences: [2]?c_int = @splat(null),
+
+    pub fn samplePresented(self: *Controller, x: i32, y: i32, width: u32, height: u32, result: []u32, epoch: u64, layout: u64) bool {
+        const front = self.sample_front orelse return false;
+        if (front.epoch != epoch or front.layout != layout or !self.enabled or self.refused or self.disabled or self.pending or
+            self.gpu_front or self.hardware_front or self.bypass or self.hdr != null or self.path.mode.transform != 0) return false;
+        return sampleCopy(self.buffers[self.front].target, x, y, width, height, result);
+    }
 
     fn head(self: *Controller) *c.struct_output_head {
         return &self.kms.server.heads[self.index];
@@ -209,6 +256,8 @@ pub const Controller = struct {
         }
         if (has_gpu and self.kms.overlay_live and !self.live.stop(self.kms.fd)) self.kms.cardRefused();
         self.frame_receipt = .{};
+        self.sample_front = null;
+        self.sample_submitted = null;
         c.complete_frames(server, self.index, false);
         c.discard_samples(&self.feedback, false);
         if (has_gpu and self.hdr != null) {
@@ -440,7 +489,7 @@ pub const Controller = struct {
         const target = if (seat != null and !seat.*.grab.restore_mode and server.snap_preview.kind == 0 and (seat.*.grab.edges == 0 or resizing)) seat.*.grab.target else null;
         if (!resizing) self.live.resize_id = 0;
         const slot = 1 - self.front;
-        if (target != null and kms.session != null and kms.count == 1 and self.enabled and self.usesGpu() and self.gpu_front and
+        if (target != null and !@import("native_pair_presentation.zig").active(server) and kms.session != null and kms.count == 1 and self.enabled and self.usesGpu() and self.gpu_front and
             self.hdr == null and !self.bypass and !server.capture_suspended and server.locker == null and
             !c.desktop_capturing(server) and !c.capture_requested(server, self.index) and
             seat.*.transfer == null and c.popup_grab(server) == null)
@@ -620,6 +669,10 @@ pub const Controller = struct {
         const whole: Box = .{ .width = box.width, .height = box.height };
         const buffer = &self.buffers[1 - self.front];
         const cursor = c.direct_input_cursor(kms.input, self.head(), null);
+        defer if (cursor_trace.active()) cursor_trace.record("output_submit", "head={d} result={s} image={d} revision={d} size={d}x{d} source_size={d}x{d} hardware_front={d} hardware_request={d} gpu_pending={d} flip_pending={d}", .{
+            self.index,          @tagName(outcome),    @intFromBool(cursor.image != null), cursor.stamp.revision,              cursor.stamp.position.width,    cursor.stamp.position.height,
+            cursor.source.width, cursor.source.height, @intFromBool(self.hardware_front),  @intFromBool(self.hardware_cursor), @intFromBool(self.gpu_pending), @intFromBool(self.pending),
+        });
         var damage = whole;
         if (self.enabled) {
             if (!c.sample_feedback(server, &self.feedback, self.index)) return false;
@@ -662,13 +715,27 @@ pub const Controller = struct {
                 if (hardware) self.cursor_promoted_frames += 1 else self.cursor_demoted_frames += 1;
             }
         }
+        if (server.test_sample_presented != null) {
+            // Freeze permission and layout at this actual submission.
+            // A later unlock or hotplug cannot make an old front readable.
+            self.sample_submitted = if (server.locker == null and server.guard_view == null and !server.capture_suspended and
+                !c.desktop_capturing(server) and !self.gpu_pending and self.hdr == null and
+                self.path.mode.transform == 0) .{ .epoch = server.capture_epoch, .layout = server.capture_layout_revision } else null;
+        }
         if (!self.enabled) {
             self.pending_damage = .{};
             self.gpu_front = self.gpu_pending;
             self.hardware_front = self.gpu_pending and self.hardware_cursor;
             self.front = 1 - self.front;
             self.enabled = true;
+            self.sample_front = self.sample_submitted;
+            self.sample_submitted = null;
             outcome = .modeset;
+            // Only the successfully rendered modeset, never tryMode's
+            // provisional empty buffer. Do not resolve async frame waits.
+            if (server.desktop_input) |host| {
+                if (host.*.wallpaper_modeset) |observe| observe(host.*.context, self.index);
+            }
             return true;
         }
         c.submit_frames(server, self.index);
@@ -739,9 +806,17 @@ pub const Controller = struct {
         const hold_primary = has_gpu and (position_only or self.live.background_held_pending);
         self.front = if (has_gpu) @import("native_overlay_reuse.zig").presentedFront(self.front, hold_primary) else 1 - self.front;
         self.pending = false;
+        self.sample_front = self.sample_submitted;
+        self.sample_submitted = null;
         if (self.timing.availability_enabled) self.timing.last_release_ns = nowNs();
         self.gpu_front = self.gpu_pending;
         self.hardware_front = self.gpu_pending and self.hardware_cursor;
+        if (cursor_trace.active()) {
+            const stamp = self.buffers[self.front].cursor;
+            cursor_trace.record("output_flip", "head={d} revision={d} size={d}x{d} hardware_front={d} gpu_front={d}", .{
+                self.index, stamp.revision, stamp.position.width, stamp.position.height, @intFromBool(self.hardware_front), @intFromBool(self.gpu_front),
+            });
+        }
         if (has_gpu) {
             if (!hold_primary) c.kms_gpu_release(self.gpu, 1 - self.front);
             if (self.gpu_front and self.kms.primary_modifier and c.kms_gpu_primary_experiment(self.gpu) and !c.kms_gpu_primary_presented(self.gpu, self.front)) {
@@ -797,6 +872,7 @@ pub const Controller = struct {
         c.complete_frames(server, self.index, true);
         self.frame_receipt.presented(server);
         self.frame_receipt = .{};
+        c.desktop_animation_presented(server, self.index);
         if (self.timing.availability_enabled) self.timing.last_callback_done_ns = nowNs();
     }
 

@@ -40,3 +40,50 @@ pub fn probe(width: f32, height: f32, radius: f32, px: f32, py: f32, reach: f32)
     const falloff = 1 - distance / reach;
     return .{ .near = falloff * falloff * (3 - 2 * falloff), .x = ex, .y = ey };
 }
+
+/// Same retained sample quantization as Classic's setGlow.
+pub fn quantized(value: ?Probe) ?Probe {
+    const p = value orelse return null;
+    const near = @round(p.near * 64) / 64;
+    if (near <= 0) return null;
+    return .{ .near = near, .x = @round(p.x), .y = @round(p.y) };
+}
+
+/// CPU equivalent of the radial/depth falloff in shaped.frag.glsl. The
+/// native rim owns only its own pixels; it never paints into client content.
+pub const Light = struct {
+    reach: f32 = 0,
+    radius: f32 = 0,
+    depth: f32 = 0,
+    color: [4]f32 = @splat(0),
+
+    pub fn coverage(self: Light, p: Probe, x: f32, y: f32, inward: f32, border: f32) f32 {
+        if (!(self.radius > 0)) return 0;
+        const dx = x - p.x;
+        const dy = y - p.y;
+        const squared = dx * dx + dy * dy;
+        if (squared >= self.radius * self.radius) return 0;
+        const g = ease(1 - @sqrt(squared) / self.radius);
+        // The shader's border coverage for a one-device-pixel AA ramp.
+        const t = if (self.depth > 0)
+            1 - ease(std.math.clamp((inward - border) / self.depth, 0, 1))
+        else
+            std.math.clamp(border - inward + 0.5, 0, 1);
+        return p.near * g * t;
+    }
+};
+
+fn ease(t: f32) f32 {
+    return t * t * (3 - 2 * t);
+}
+
+test "edge light decays along the rim and inward after the border" {
+    const light: Light = .{ .reach = 56, .radius = 36, .depth = 3 };
+    const p = quantized(probe(100, 60, 0, 30, 0, light.reach)).?;
+    try std.testing.expectEqual(@as(f32, 1), light.coverage(p, 30, 0, 0, 1));
+    try std.testing.expectApproxEqAbs(@as(f32, 0.5), light.coverage(p, 48, 0, 0, 1), 0.001);
+    try std.testing.expectEqual(@as(f32, 0), light.coverage(p, 66, 0, 0, 1));
+    try std.testing.expectApproxEqAbs(@as(f32, 0.5), light.coverage(p, 30, 0, 2.5, 1), 0.001);
+    try std.testing.expectEqual(@as(f32, 0), light.coverage(p, 30, 0, 4, 1));
+    try std.testing.expectEqual(p, quantized(probe(100, 60, 0, 30.1, 0, light.reach)).?);
+}

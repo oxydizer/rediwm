@@ -1,11 +1,13 @@
 #pragma once
 #include "../surface_layout.h"
+#include "../scene_sector_device.h"
 #include "popup.h"
 #include "output.h"
 #include "layer.h"
 #include "color.h"
 #include "lock.h"
 #include "capture.h"
+#include "desktop.h"
 #include "workspace.h"
 #include <stdbool.h>
 #include <wayland-server-core.h>
@@ -66,6 +68,13 @@ struct server {
   bool (*capture_gpu_valid)(struct server *, unsigned, struct wl_resource *, int, int);
   bool (*capture_gpu_copy)(struct server *, unsigned, struct wl_resource *, struct gpu_image *,
                            pixman_image_t *, struct rediwm_snap, int, int);
+  /* Private simulated KMS only: read an already presented software front.
+   * No render, flip, capture request, client buffer or real DRM access. */
+  /* Private qualification: revalidate the actual managed fake-card FD. */
+  bool (*test_fixture_card)(struct server *);
+  bool (*test_sample_presented)(struct server *, unsigned head, int x, int y,
+                                uint32_t width, uint32_t height, uint32_t *pixels,
+                                size_t capacity, uint64_t epoch, uint64_t layout);
   uint64_t capture_layout_revision;
   void *desktop_capture_pending;
   pixman_image_t *output;
@@ -82,6 +91,7 @@ struct server {
   struct scene_view *tooltip_view; // noninteractive, never a pointer target
   struct scene_view *snap_preview_view;
   struct edge_snap snap_preview;
+  struct pair_presentation pair_presentation;
   bool (*snap_preview_target)(struct server *, struct edge_snap *);
   const struct desktop_host *desktop_input;
   bool desktop_selected;
@@ -106,6 +116,10 @@ struct server {
   bool (*change_keyboard_group)(void *, uint32_t);
   void (*refresh_pointer_settings)(void *);
   bool (*refresh_keyboard)(void *);
+  // Installed only while private simulated input owns a keyboard chord.
+  void (*cancel_test_keys)(void *, bool reset);
+  void (*cancel_test_buttons)(void *, bool reset);
+  void (*cancel_test_scroll)(void *, bool reset);
   size_t (*input_devices)(void *, struct desktop_input_device *, size_t capacity);
   bool settings_waiting; // for held keys or buttons, to change what they mean
   uint32_t direct_keyboard_group; // confirmed locked layout across seat pauses
@@ -190,6 +204,7 @@ struct update {
   pixman_region32_t input;
   int width, height;
   int client_width, client_height;
+  int32_t buffer_scale;
   uint32_t opacity;
   bool limited, dirty;
 };
@@ -203,14 +218,33 @@ struct scene_view {
   bool upload_predecessor;
   /* A compositor-owned menu image has physical pixels, not logical pixels. */
   bool physical_raster;
+  /* A shell menu on its way out: a picture that takes no input. */
+  bool passive;
   struct wl_list link;
   struct surface *surface;
+  // Shell preview leaves are not client surfaces. The retained preview slot
+  // owns a source-destroy listener and its own committed-image reference.
+  bool preview_layer;
+  struct surface *preview_source;
+  pixman_transform_t preview_matrix;
   struct rediwm_buffer *buffer;
   struct rediwm_item item;
+  /* Optional clip owned by a compositor leaf's presenter; never a client
+   * request. The owner retains it through collection/render and clears it
+   * before destruction. It is ignored while the session is locked. */
+  const struct rediwm_clip *shell_clip;
   struct rediwm_snap box;
   pixman_image_t *mask;
   uint32_t outputs, visible_outputs;
   unsigned primary;
+};
+
+/* Output-pixel projection of the shared frame clip. A positive sector
+ * outer radius selects analytic annular coverage instead of rounded corners. */
+struct native_frame_clip {
+  struct rediwm_snap box;
+  float radius;
+  struct rediwm_pass_sector sector;
 };
 
 // A scene leaf contributes one clipped draw per intersected physical
@@ -220,6 +254,7 @@ struct scene_draw {
   unsigned head;
   struct surface_layout source;
   struct rediwm_snap target;
+  struct native_frame_clip frame_clip;
 };
 
 void cull_covered(struct server *);
@@ -238,11 +273,14 @@ struct surface {
   struct server *server;
   struct wl_list link, frames, committed_frames, submitted_frames;
   unsigned submitted_head;
+  // Preview-only frame pacing; never advertised as output membership.
+  uint32_t preview_visible_outputs;
   struct scene_view visual;
   struct wl_list pending_feedback, feedback;
   struct wl_list children, pending_link, placements;
   struct rediwm_tree *tree;
   struct surface *parent, *root, *owner;
+  void *foreign_parent; /* the xdg-foreign import that gave the owner */
   struct wl_resource *dialog;
   bool modal;
   struct popup popup;
@@ -283,18 +321,21 @@ struct surface {
   enum { INITIAL, CONFIGURED, ACKED } phase;
   struct wl_array serials;
   struct window_state pending_window, window;
+  uint32_t debug_configure_serial, debug_applied_ack_serial;
   struct rediwm_snap restore, automatic_box;
   struct window_restore_drag drag_restore;
   uint64_t manual_snap_output;
+  struct half_placement manual_half;
   uint32_t automatic_edges, automatic_output;
   bool automatic_floating, automatic_override;
   uint32_t window_rules, open_focus_rule;
+  struct window_open_rules open_rules;
   bool maximized, fullscreen, minimized;
   uint32_t tile; /* 0 is floating; otherwise snap_model.Tile + 1 */
   struct output_head *fullscreen_head;
   int32_t dx, dy;
   pixman_image_t *latest;
-  int32_t pending_scale, pending_transform;
+  int32_t pending_scale, pending_transform, committed_buffer_scale;
   struct wl_resource *viewport, *alpha_modifier;
   uint32_t opacity, pending_opacity;
   struct surface_layout view;
@@ -321,6 +362,7 @@ void xwm_finish(struct server *server);
 void xwm_associate(struct surface *surface);
 void xwm_mapped(struct surface *surface);
 void xwm_commit_mode(struct surface *surface);
+bool xwm_geometry_settled(struct surface *surface);
 void xwm_reconfigure(struct surface *surface);
 bool xwm_toggle_mode(struct surface *surface, bool fullscreen);
 bool xwm_layout_blocked(struct surface *surface);
@@ -342,8 +384,10 @@ void pacing_latched(struct server *, unsigned head, uint64_t serial);
 void tree_cancel(struct surface *surface);
 void tree_destroy(struct surface *surface);
 void tree_commit(struct surface *surface, bool dirty);
+bool tree_geometry_pending(struct surface *);
 void tree_stack(struct server *server);
 bool surface_local(struct surface *, wl_fixed_t, wl_fixed_t, bool, wl_fixed_t *, wl_fixed_t *);
+struct scene_view *scene_view_at(struct server *, wl_fixed_t, wl_fixed_t, wl_fixed_t *, wl_fixed_t *);
 struct surface *surface_at(struct server *, wl_fixed_t, wl_fixed_t, wl_fixed_t *, wl_fixed_t *);
 void discard_frames(struct wl_list *frames);
 void schedule_callbacks(struct server *server);
@@ -381,9 +425,12 @@ struct desktop_host;
 bool desktop_configure(struct server *server, const struct desktop_host *host);
 void desktop_motion(struct server *server, double x, double y, bool inside);
 void desktop_changed(struct server *server);
+void desktop_animation_presented(struct server *server, unsigned head);
 void desktop_finish(struct server *server);
 
 void desktop_windows_changed(struct server *server);
 void desktop_order(struct server *server);
 bool desktop_panel_motion(struct server *server, double x, double y, bool inside);
+enum desktop_scene_hit_kind { DESKTOP_HIT_OTHER, DESKTOP_HIT_BACKGROUND, DESKTOP_HIT_PANEL, DESKTOP_HIT_MENU };
+enum desktop_scene_hit_kind desktop_scene_hit_kind(const struct server *, const struct scene_view *);
 void window_minimize(struct surface *surface);

@@ -349,7 +349,7 @@ fn drawStyledTextRaster(
     text.drawOpts(pixels, w_dev, h_dev, str, .{ .r = @floatCast(red), .g = @floatCast(green), .b = @floatCast(blue), .a = @floatCast(alpha) }, density, font, size_f, options) catch return;
 
     // The glyph mask carries the fractional X. Composite its surface 1:1.
-    composite(cr, pixels, w_dev, h_dev, surface_x, @round(dy) - @as(f64, @floatFromInt(baseline)));
+    _ = composite(cr, pixels, w_dev, h_dev, surface_x, @round(dy) - @as(f64, @floatFromInt(baseline)));
 }
 
 /// Adds the box from (`x0`, `y0`) to (`x1`, `y1`) in user space to the path,
@@ -402,14 +402,16 @@ pub const ClipRects = struct {
     }
 };
 
-fn composite(cr: *c.cairo_t, pixels: []u32, w: i32, h: i32, device_x: f64, device_y: f64) void {
-    const surface = c.cairo_image_surface_create_for_data(@ptrCast(pixels.ptr), c.CAIRO_FORMAT_ARGB32, w, h, w * 4) orelse return;
+fn composite(cr: *c.cairo_t, pixels: []u32, w: i32, h: i32, device_x: f64, device_y: f64) bool {
+    const surface = c.cairo_image_surface_create_for_data(@ptrCast(pixels.ptr), c.CAIRO_FORMAT_ARGB32, w, h, w * 4) orelse return false;
     defer c.cairo_surface_destroy(surface);
+    if (c.cairo_surface_status(surface) != c.CAIRO_STATUS_SUCCESS or c.cairo_status(cr) != c.CAIRO_STATUS_SUCCESS) return false;
     c.cairo_save(cr);
     defer c.cairo_restore(cr);
     c.cairo_identity_matrix(cr);
     c.cairo_set_source_surface(cr, surface, device_x, device_y);
     c.cairo_paint(cr);
+    return c.cairo_status(cr) == c.CAIRO_STATUS_SUCCESS;
 }
 
 /// Whether any of `box` (user space) lies inside the context's clip.
@@ -476,17 +478,24 @@ pub const Layer = struct {
     }
 
     pub fn finish(self: *Layer) void {
-        composite(self.cr, self.pixels, self.width, self.height, self.device_x, self.device_y);
+        _ = self.finishChecked();
+    }
+
+    /// Retained interactive geometry may only be published if the rendered
+    /// layer was really composited, even if a Cairo surface allocation fails.
+    pub fn finishChecked(self: *Layer) bool {
+        const painted = composite(self.cr, self.pixels, self.width, self.height, self.device_x, self.device_y);
         allocator.free(self.pixels);
         self.pixels = &.{};
         cut_text.origin = self.outer_origin;
+        return painted;
     }
 
     /// Do not keep revealed sensitive glyph pixels in the temporary heap
     /// layer once it has been composited. The caller still owns the visible
     /// output surface and must replace its content when reveal ends.
     pub fn finishSensitive(self: *Layer) void {
-        composite(self.cr, self.pixels, self.width, self.height, self.device_x, self.device_y);
+        _ = composite(self.cr, self.pixels, self.width, self.height, self.device_x, self.device_y);
         std.crypto.secureZero(u32, self.pixels);
         allocator.free(self.pixels);
         self.pixels = &.{};

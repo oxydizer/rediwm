@@ -83,6 +83,9 @@ pub const Preview = struct {
     phase: Phase = .idle,
     id: ?u32 = null,
     deadline_ms: i64 = 0,
+    hold_ms: u32 = 0,
+    hovered: bool = false,
+    retiring: bool = false,
     fold_started_ms: i64 = 0,
 
     pub fn show(self: *Preview, id: u32, now_ms: i64, hold_ms: u32, allowed: bool) void {
@@ -91,11 +94,38 @@ pub const Preview = struct {
             .phase = .showing,
             .id = id,
             .deadline_ms = now_ms +| @as(i64, hold_ms),
+            .hold_ms = hold_ms,
         };
     }
 
     pub fn clear(self: *Preview) void {
         self.* = .{};
+    }
+
+    /// Hover holds only the exact visible record; a stationary pointer
+    /// does not require a timer wake. Leaving grants one fresh hold.
+    pub fn setHovered(self: *Preview, id: u32, hovered: bool, now_ms: i64) bool {
+        if (self.phase != .showing or self.retiring or self.id != id or self.hovered == hovered) return false;
+        self.hovered = hovered;
+        self.deadline_ms = now_ms +| @as(i64, self.hold_ms);
+        return true;
+    }
+
+    /// Application expiry still folds the preview and rejects old hover.
+    pub fn retire(self: *Preview) void {
+        if (self.phase != .showing) return;
+        self.retiring = true;
+        self.hovered = false;
+        self.deadline_ms = 0;
+    }
+
+    pub fn deadlineWake(self: *const Preview, now_ms: i64) ?i64 {
+        if (self.phase != .showing or self.hovered) return null;
+        return if (self.retiring) 1 else @max(1, self.deadline_ms -| now_ms);
+    }
+
+    pub fn nextWake(self: *const Preview, now_ms: i64) ?i64 {
+        return if (self.phase == .folding) 16 else self.deadlineWake(now_ms);
     }
 
     /// When the full center opens or the session locks, clear immediately.
@@ -107,6 +137,7 @@ pub const Preview = struct {
             return;
         }
         self.phase = .folding;
+        self.hovered = false;
         self.fold_started_ms = now_ms;
     }
 
@@ -117,13 +148,9 @@ pub const Preview = struct {
     pub fn due(self: Preview, now_ms: i64, reduced_motion: bool) Transition {
         return switch (self.phase) {
             .idle => .keep,
-            .showing => if (now_ms < self.deadline_ms) .keep else if (reduced_motion) .clear else .fold,
+            .showing => if (self.hovered or (!self.retiring and now_ms < self.deadline_ms)) .keep else if (reduced_motion) .clear else .fold,
             .folding => if (reduced_motion or now_ms -| self.fold_started_ms >= fold_ms) .clear else .keep,
         };
-    }
-
-    pub fn hold(self: *Preview, now_ms: i64, hold_ms: u32) void {
-        if (self.phase == .showing) self.deadline_ms = now_ms + hold_ms;
     }
 
     /// Record expiry can precede the presentation deadline.
@@ -240,7 +267,8 @@ test "new preview interrupts fold, suppressed notification stays silent, reduced
 test "hover extends only showing previews and expiry keeps the ID until host cleanup" {
     var preview: Preview = .{};
     preview.show(7, 0, 5000, true);
-    preview.hold(4999, 5000);
+    try std.testing.expect(preview.setHovered(7, true, 4999));
+    try std.testing.expect(preview.deadlineWake(60000) == null);
     try std.testing.expect(preview.due(5000, false) == .keep);
     try std.testing.expect(preview.onExpiry(8, true) == .keep);
     try std.testing.expect(preview.onExpiry(7, true) == .clear);
@@ -248,11 +276,38 @@ test "hover extends only showing previews and expiry keeps the ID until host cle
     try std.testing.expect(preview.retirement(7) == .check_close);
     try std.testing.expect(preview.onExpiry(7, false) == .fold);
     preview.beginFold(5000, false);
-    preview.hold(5110, 5000);
+    try std.testing.expect(!preview.setHovered(7, false, 5110));
     try std.testing.expectEqual(@as(i64, 9999), preview.deadline_ms);
     try std.testing.expect(preview.retirement(7) == .wait_for_fold);
     try std.testing.expect(preview.retirement(8) == .remove);
     try std.testing.expect(preview.due(5179, false) == .keep);
     try std.testing.expect(preview.due(5180, false) == .clear);
     try std.testing.expect(preview.id == 7);
+}
+
+test "hover leaves once, ignores replacement identity, and cannot prevent retirement" {
+    const t = std.testing;
+    var p: Preview = .{};
+    p.show(7, 100, 5000, true);
+    try t.expect(p.setHovered(7, true, 1000));
+    try t.expect(!p.advance(60000, false));
+    try t.expect(p.deadlineWake(60000) == null and p.nextWake(60000) == null);
+    try t.expect(!p.setHovered(7, true, 60000));
+    try t.expect(!p.setHovered(8, false, 60000));
+    try t.expect(p.setHovered(7, false, 60001));
+    try t.expectEqual(@as(?i64, 5000), p.deadlineWake(60001));
+    try t.expect(!p.advance(65000, false));
+    try t.expect(p.advance(65001, false));
+    try t.expectEqual(@as(?i64, 16), p.nextWake(65001));
+    try t.expect(!p.setHovered(7, true, 65002));
+    p.show(8, 65002, 5000, true);
+    try t.expect(!p.setHovered(7, true, 65003));
+    try t.expect(p.setHovered(8, true, 65003));
+    p.retire();
+    try t.expect(!p.setHovered(8, true, 65004));
+    try t.expect(p.due(65004, false) == .fold);
+    try t.expectEqual(@as(?u32, 8), p.id); // host can still detach it
+    try t.expect(p.advance(65004, false));
+    p.show(9, 65005, 5000, true);
+    try t.expect(!p.hovered and !p.retiring);
 }

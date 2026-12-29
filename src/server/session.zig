@@ -15,6 +15,7 @@ const handleAudioWake = Server.handleAudioWake;
 pub fn terminate(server: *Server) void {
     if (server.shutting_down) return;
     server.shutting_down = true;
+    server.prompt_capture.lose(.end);
     @import("../storage/session_owner.zig").configure(server, false);
     log.info("terminating compositor session", .{});
     if (server.layout_autosave) |autosave| autosave.saveNow();
@@ -25,6 +26,7 @@ pub fn terminate(server: *Server) void {
 }
 
 pub fn deactivateSession(server: *Server) void {
+    server.prompt_capture.lose(.deactivate);
     if (server.power) |power| power.link.syncInhibitors();
     if (server.polkit) |agent| {
         if (server.locker != null) agent.pauseForLock() else agent.cancelAll();
@@ -186,9 +188,14 @@ pub fn startDesktopService(server: *Server, step: usize) bool {
         },
         7 => {
             if (@import("builtin").os.tag != .linux) return false;
-            server.keyboard_backlight_watch = @import("../keyboard_backlight.zig").create(server, @import("../main.zig").gpa) catch null;
+            server.keyboard_backlight_watch = @import("../keyboard_backlight.zig").create(@import("../main.zig").gpa, server.wl_server.getEventLoop(), server.environ, .{ .context = server, .changed = keyboardLightChanged }) catch null;
         },
         else => return false,
     }
     return true;
+}
+
+fn keyboardLightChanged(context: *anyopaque, current: u32, maximum: u32) void {
+    const server: *Server = @ptrCast(@alignCast(context));
+    @import("../osd.zig").show(server, .{ .kind = .keyboard_backlight, .keyboard = .{ .current = current, .maximum = maximum } });
 }

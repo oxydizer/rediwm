@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Opt-in workspaces, group undo, automatic layout, visibility and presets."""
+from wayland_test_socket import wayland_display_name
 import os
 import signal
 from pathlib import Path
@@ -40,7 +41,7 @@ desktop_switch_ms = 3000
         try:
             with IPCClient(tmp, timeout=15) as ipc:
                 ipc.wait_for("wallpaper_presented", timeout_ms=10000)
-                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                display = wayland_display_name(tmp)
                 env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), XDG_STATE_HOME=str(tmp / "state"),
                     WAYLAND_DISPLAY=display, REDIWM_TEST_DECORATION="server", REDIWM_TEST_CLOSE_MARKER=str(tmp / "confirm-close"))
 
@@ -339,7 +340,7 @@ enabled = false
         try:
             with IPCClient(tmp, timeout=15) as ipc:
                 ipc.wait_for("wallpaper_presented", timeout_ms=10000)
-                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                display = wayland_display_name(tmp)
                 env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display,
                     XDG_STATE_HOME=str(tmp / "state"), REDIWM_TEST_DECORATION="server", REDIWM_TEST_COMMANDS="1")
                 def launch(name):
@@ -720,7 +721,7 @@ window_gap = 8
         try:
             with IPCClient(tmp, timeout=15) as ipc:
                 ipc.wait_for("wallpaper_presented", timeout_ms=10000)
-                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                display = wayland_display_name(tmp)
                 env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display,
                     XDG_STATE_HOME=str(tmp / "state"), REDIWM_TEST_DECORATION="server")
                 def launch(name, constraints=None):
@@ -919,7 +920,7 @@ def rollout_acceptance():
             with IPCClient(tmp, timeout=15) as ipc:
                 ipc.wait_for("wallpaper_presented", timeout_ms=10000)
                 ipc.wait_for("catalog_published", timeout_ms=10000)
-                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                display = wayland_display_name(tmp)
                 env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display,
                     XDG_STATE_HOME=str(tmp / "state"), REDIWM_TEST_DECORATION="server")
                 output_name = "HEADLESS-1"
@@ -1225,7 +1226,7 @@ def persistence_controls():
             try:
                 with IPCClient(runtime, timeout=15) as ipc:
                     ipc.wait_for("wallpaper_presented", timeout_ms=10000)
-                    display = next(p.name for p in runtime.glob("wayland-*") if not p.name.endswith(".lock"))
+                    display = wayland_display_name(runtime)
                     env = dict(os.environ, XDG_RUNTIME_DIR=str(runtime), XDG_STATE_HOME=str(state),
                         WAYLAND_DISPLAY=display, REDIWM_TEST_DECORATION="server")
                     def launch(app, title):

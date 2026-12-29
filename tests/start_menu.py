@@ -4,6 +4,7 @@ Uses the installed application catalog to exercise cold icon lookup.
 Also checks that open/close animations reuse the painted panel instead of
 repainting it, including a frozen-clock fixture and a 1.5 scale run.
 """
+from wayland_test_socket import find_wayland_display_name, wayland_display_name
 from pathlib import Path
 import os
 import subprocess
@@ -556,7 +557,7 @@ def run_selection():
                 chord(KEY["c"], "ctrl")
                 time.sleep(.2)
 
-                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                display = wayland_display_name(tmp)
                 env = dict(os.environ, WAYLAND_DISPLAY=display, XDG_RUNTIME_DIR=str(tmp))
                 try:
                     dragged_text = subprocess.run(["wl-paste", "-n"], env=env,
@@ -1049,7 +1050,7 @@ def run_windows(controls="buttons", launcher=False):
         try:
             with IPCClient(tmp) as client:
                 client.wait_for("catalog_published", timeout_ms=10000)
-                display = wait_for(lambda: next((p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock")), None), "display")
+                display = wait_for(lambda: find_wayland_display_name(tmp), "display")
                 ui = UIDriver(client)
                 fixture_ids = {}
                 for title in ("Fixture A", "Fixture B"):

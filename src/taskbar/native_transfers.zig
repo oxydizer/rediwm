@@ -8,6 +8,8 @@ const panel = @import("../transfers/panel_contract.zig");
 const rows = @import("../transfers/popup_rows.zig");
 const model_mod = @import("../transfers/model.zig");
 const Box = @import("native.zig").Box;
+const Position = @import("config").types.TaskbarPosition;
+const placement = @import("native_popup.zig");
 const Rect = ui.widgets.field.Rect;
 const Button = ui.widgets.button;
 const Model = model_mod.Model;
@@ -21,6 +23,7 @@ pub const Intent = struct { role: Focus, id: u64, epoch: u64, stamp: u64 };
 open: bool = false,
 box: Box = .{},
 factor: f32 = 1,
+tail: placement.Tail = .{},
 height: f32 = 300,
 footer_height: f32 = panel.footer,
 list_top: f32 = panel.header,
@@ -123,7 +126,7 @@ fn makeIntent(self: *const Menu, model: *const Model, index: usize) ?Intent {
     return if (valid(intent, model, self.epoch)) intent else null;
 }
 
-pub fn layout(self: *Menu, work: Box, anchor: Box, model: *const Model, epoch: u64) void {
+pub fn layout(self: *Menu, work: Box, anchor: Box, position: Position, model: *const Model, epoch: u64) void {
     const previous = self.box;
     self.box = .{};
     defer if (!std.meta.eql(previous, self.box)) {
@@ -154,16 +157,15 @@ pub fn layout(self: *Menu, work: Box, anchor: Box, model: *const Model, epoch: u
     // At least one list row remains visible even with the speed graph.
     self.list_top = panel.header + (if (model.liveJobs().len > 0) panel.graph_height else 0);
     self.factor = @min(1, @min(room_w / panel.width, room_h / (self.list_top + panel.footer + 78)));
+    self.tail = .on(position, panel.tail);
+    self.footer_height = panel.footerHeight(ui.theme.shellPalette().popup_blur, position == .top);
     self.content_height = rows.contentHeight(self, model);
     self.height = @min(self.list_top + self.content_height + self.footer_height, room_h / self.factor);
     self.scroll = std.math.clamp(self.scroll, 0, self.maxScroll());
     const w: i32 = @min(work.width, @max(1, @as(i32, @intFromFloat(@round(panel.width * self.factor)))));
     const h: i32 = @min(work.height, @max(1, @as(i32, @intFromFloat(@round(self.height * self.factor)))));
-    const ax = anchor.x + @divTrunc(anchor.width, 2);
-    const ay = anchor.y + @divTrunc(anchor.height, 2);
-    const x = if (anchor.x + anchor.width <= work.x) work.x + 12 else if (anchor.x >= work.x + work.width) work.x + work.width - w - 12 else ax - @divTrunc(w, 2);
-    const y = if (anchor.y + anchor.height <= work.y) work.y + 12 else if (anchor.y >= work.y + work.height) work.y + work.height - h - 12 else ay - @divTrunc(h, 2);
-    self.box = .{ .x = std.math.clamp(x, work.x, work.x + work.width - w), .y = std.math.clamp(y, work.y, work.y + work.height - h), .width = w, .height = h };
+    self.box = placement.place(work, anchor, position, w, h, .difference);
+    self.tail.aim(anchor, self.box, self.factor, panel.width);
 }
 
 fn maxScroll(self: *const Menu) f32 {
@@ -204,7 +206,7 @@ pub fn paint(self: *Menu, model: *const Model, pixels: [*c]u32) bool {
     var renderer = ui.paint.Renderer.init(buf, self.box.width, self.box.height, self.factor);
     const colors = ui.theme.shellPalette();
     renderer.palette = colors;
-    renderer.fillRect(0, 0, panel.width, self.height, .{ .color = colors.popup_bg orelse colors.window_bg, .radius = colors.popup_radius });
+    self.tail.paint(&renderer, panel.width, self.height);
     self.hit_count = 0;
     self.paint_epoch = self.epoch;
     self.painting_model = model;
@@ -331,7 +333,10 @@ test "native transfer panel shares real row paint, stable progress hits and two-
     menu.show(&model, 9);
     const work: Box = .{ .width = 800, .height = 560 };
     const anchor: Box = .{ .x = 700, .y = 560, .width = 30, .height = 36 };
-    menu.layout(work, anchor, &model, 9);
+    menu.layout(work, anchor, .bottom, &model, 9);
+    // Near the corner of the display the panel stays 12 px off its edge.
+    try t.expectEqual(work.width - 12, menu.box.x + menu.box.width);
+    try t.expectEqual(work.height - 12, menu.box.y + menu.box.height);
     const pixels = try t.allocator.alloc(u32, @intCast(menu.box.width * menu.box.height));
     defer t.allocator.free(pixels);
     try t.expect(menu.paint(&model, pixels.ptr) and pixels[pixels.len / 2] != 0);
@@ -363,6 +368,6 @@ test "native transfer panel shares real row paint, stable progress hits and two-
     try t.expect(canceled.role == .cancel and menu.armed_cancel == null);
     model.live[0].state = .completed;
     try t.expect(!valid(canceled, &model, 9));
-    menu.layout(work, anchor, &model, 10);
+    menu.layout(work, anchor, .bottom, &model, 10);
     try t.expect(menu.hit_count == 0 and menu.pressed == null);
 }

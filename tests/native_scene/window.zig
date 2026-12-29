@@ -90,8 +90,12 @@ test "Xwayland hooks follow the build option, root focus and close" {
     var server: c.struct_server = .{};
     c.wl_list_init(&server.surfaces);
     server.xwm = @ptrCast(&server);
-    var root: c.struct_surface = .{ .server = &server, .map_id = 45, .xwindow = @ptrCast(&server) };
+    const image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 1, 1, null, 0) orelse return error.OutOfMemory;
+    defer _ = c.pixman_image_unref(image);
+    var buffer: c.struct_rediwm_buffer = .{ .image = image };
+    var root: c.struct_surface = .{ .server = &server, .map_id = 45, .xwindow = @ptrCast(&server), .base = h.entries[1].handle() };
     root.root = &root;
+    root.visual.buffer = &buffer;
     var child: c.struct_surface = .{ .server = &server, .root = &root };
     focused = null;
     closed = null;
@@ -99,8 +103,51 @@ test "Xwayland hooks follow the build option, root focus and close" {
     c.window_close(&root);
     const enabled = @hasDecl(c, "REDIWM_NATIVE_XWAYLAND");
     try expect((focused == &root) == enabled and (closed == &root) == enabled);
+    // A hidden live X window is still closable; a retired or locked one
+    // cannot deliver the XWM close hook.
+    root.root = null;
+    closed = null;
+    c.window_close(&root);
+    try expect((closed == &root) == enabled and root.map_id == 45 and buffer.image == image);
+    closed = null;
+    server.locker = &server.guard;
+    c.window_close(&root);
+    try expect(closed == null);
+    server.locker = null;
+    root.x_unmanaged = true;
+    c.window_close(&root);
+    try expect(closed == null);
+    root.x_unmanaged = false;
+    root.map_id = 0;
+    c.window_close(&root);
+    try expect(closed == null);
     c.window_focus(&server, null);
     try expect(focused == null);
+}
+
+test "polite XDG close does not remove a hidden mapped client or target a retired role" {
+    var server: c.struct_server = .{};
+    const image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 1, 1, null, 0) orelse return error.OutOfMemory;
+    defer _ = c.pixman_image_unref(image);
+    var buffer: c.struct_rediwm_buffer = .{ .image = image };
+    var window: c.struct_surface = .{ .server = &server, .map_id = 46, .base = h.entries[1].handle(), .top = h.entries[4].handle(), .minimized = true };
+    window.visual.buffer = &buffer;
+    h.watch_toplevel = window.top;
+    h.toplevel_close_count = 0;
+    defer h.watch_toplevel = null;
+
+    // This is the actual xdg_toplevel_send_close path in the socket-free
+    // protocol fixture, not a simulated close acknowledgement.
+    c.window_close(&window);
+    try expect(h.toplevel_close_count == 1);
+    try expect(window.map_id == 46 and buffer.image == image and window.top != null);
+    server.locker = &server.guard;
+    c.window_close(&window);
+    try expect(h.toplevel_close_count == 1);
+    server.locker = null;
+    window.map_id = 0;
+    c.window_close(&window);
+    try expect(h.toplevel_close_count == 1);
 }
 
 test "native compositor mode shortcut shares configure intent and preserves floating restore" {
@@ -874,4 +921,201 @@ test "native XDG show_window_menu passes requesting client, seat and exact surfa
     Recorder.received = false;
     c.window_requests.show_window_menu.?(null, h.entries[1].handle(), h.entries[2].handle(), 1234, -7, 12);
     try expect(!Recorder.received);
+}
+
+test "paired half intent retains tiled flags, outer anchors, restore and settled reconfiguration" {
+    const Host = struct {
+        fn gap(_: ?*anyopaque) callconv(.c) u32 {
+            return 8;
+        }
+    };
+    var host: c.struct_desktop_host = .{ .window_gap = Host.gap };
+    var server: c.struct_server = .{ .head_count = 1, .desktop_input = &host };
+    c.wl_list_init(&server.surfaces);
+    c.wl_list_init(&server.popups);
+    server.heads[0].mode.identity = 17;
+    server.heads[0].box = .{ .width = 800, .height = 600 };
+    const image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 1, 1, null, 0).?;
+    defer _ = c.pixman_image_unref(image);
+    var trees: [2]c.struct_rediwm_tree = @splat(.{});
+    var buffers: [2]c.struct_rediwm_buffer = @splat(.{ .image = image });
+    var windows: [2]c.struct_surface = @splat(.{});
+    var halves: [2]c.struct_half_placement = @splat(.{});
+    for (&windows, &trees, &buffers, 0..) |*s, *tree, *buffer, i| {
+        s.* = .{
+            .server = &server,
+            .tree = tree,
+            .base = h.entries[1 + 2 * i].handle(),
+            .role = h.entries[1 + 2 * i].handle(),
+            .top = h.entries[2 + 2 * i].handle(),
+            .map_id = i + 1,
+            .phase = c.ACKED,
+            .tile = @intCast(i + 1),
+            .restore = .{ .x = 40, .y = 50, .width = 300, .height = 220 },
+        };
+        s.root = s;
+        s.visual.buffer = buffer;
+        c.wl_list_insert(&server.surfaces, &s.link);
+        c.window_configure(s);
+        try expect(c.window_take_configure(s, entries(s)[0].serial));
+        var update: c.struct_update = .{ .window = s.pending_window, .image = image };
+        update.window.geometry = .{ .width = update.window.ack.box.width, .height = update.window.ack.box.height };
+        c.window_apply(s, &update);
+        s.pending_window.ack = .{};
+        try expect(c.window_half_target(s, &halves[i], true));
+    }
+    defer for (&windows) |*s| c.wl_array_release(&s.serials);
+    var left = halves[0].box;
+    var right = halves[1].box;
+    left.width += 70;
+    right.x += 70;
+    right.width -= 70;
+    h.entries[4].version = c.XDG_TOPLEVEL_STATE_TILED_LEFT_SINCE_VERSION;
+    h.watch_toplevel = windows[1].top;
+    defer {
+        h.watch_toplevel = null;
+        h.entries[4] = .{};
+    }
+    try expect(c.window_half_resize(&windows[0], &halves[0], left, true));
+    try expect(c.window_half_resize(&windows[1], &halves[1], right, true));
+    try expect(entries(&windows[0])[0].tiled_edges != 0 and entries(&windows[1])[0].tiled_edges != 0);
+    try expect(entries(&windows[0])[0].state == c.XDG_TOPLEVEL_STATE_RESIZING);
+    try expect(std.mem.indexOfScalar(u32, h.toplevel_states[0..h.toplevel_state_count], c.XDG_TOPLEVEL_STATE_RESIZING) != null);
+    try expect(std.mem.indexOfScalar(u32, h.toplevel_states[0..h.toplevel_state_count], c.XDG_TOPLEVEL_STATE_TILED_RIGHT) != null);
+    // Preserve old pixels and origin until the respective client's commit.
+    try expect(std.meta.eql(c.window_bounds(&windows[1]), halves[1].box));
+    var desired: [2]c.struct_rediwm_snap = .{ left, right };
+    for (&windows, &halves, &desired) |*s, *half, *box| {
+        half.box = box.*;
+        try expect(c.window_half_resize(s, half, box.*, false));
+        try expect(c.window_take_configure(s, entries(s)[1].serial));
+        var update: c.struct_update = .{ .window = s.pending_window, .image = image };
+        update.window.geometry = .{ .width = box.width, .height = box.height };
+        c.window_apply(s, &update);
+        s.pending_window.ack = .{};
+        try expect(std.meta.eql(c.window_bounds(s), box.*));
+        try expect(c.window_half_target(s, half, true));
+        update.window.ack = .{}; // A normal redraw after the acknowledged resize.
+        c.window_apply(s, &update);
+        try expect(c.window_half_target(s, half, true));
+        c.window_configure(s);
+        try expect(std.meta.eql(entries(s)[0].box, box.*) and s.restore.width == 300);
+    }
+    try expect(right.x - (left.x + left.width) == 8);
+    // Output geometry changing invalidates the old grab's placement token.
+    // A one-pixel change can leave one default half unchanged. The whole
+    // output-area fingerprint must still retire BOTH custom intentions.
+    server.heads[0].box.width += 1;
+    try expect(!c.window_half_resize(&windows[0], &halves[0], left, false));
+    c.window_configure(&windows[0]);
+    try expect(windows[0].manual_half.output_id == 0);
+}
+
+test "fixed-size windows and saved choices float, tiles respect client limits" {
+    const Choice = struct {
+        fn saved(_: ?*anyopaque, id: [*c]const u8) callconv(.c) c_int {
+            return if (id[0] == 'f') 1 else if (id[0] == 't') -1 else 0;
+        }
+        fn pattern(_: ?*anyopaque, id: [*c]const u8) callconv(.c) bool {
+            return id[0] == 't';
+        }
+    };
+    const host: c.struct_desktop_host = .{ .float_choice = Choice.saved, .float_app = Choice.pattern };
+    var server: c.struct_server = .{ .head_count = 1, .desktop_input = &host, .workspace_enabled = true, .workspace_id = 1 };
+    c.wl_list_init(&server.surfaces);
+    c.wl_list_init(&server.popups);
+    server.heads[0].box = .{ .width = 800, .height = 600 };
+    var trees: [2]c.struct_rediwm_tree = @splat(.{});
+    var windows: [2]c.struct_surface = @splat(.{});
+    for (&windows, &trees, 0..) |*s, *tree, i| {
+        s.* = .{ .server = &server, .tree = tree, .base = h.entries[1 + i * 2].handle(), .role = h.entries[1 + i * 2].handle(), .top = h.entries[2 + i * 2].handle(), .map_id = i + 1, .workspace_id = 1, .phase = c.ACKED };
+        s.root = s;
+        s.window.geometry = .{ .width = 320, .height = 240 };
+        c.wl_list_insert(&server.surfaces, &s.link);
+    }
+    defer for (&windows) |*s| c.wl_array_release(&s.serials);
+    defer c.desktop_layout_finish(&server);
+    c.desktop_layout_set(&server, true);
+    // A minimum over half the screen is met, and its neighbor gives way.
+    windows[0].window.limits = .{ .min_width = 500 };
+    c.desktop_layout_sync(&server);
+    try expect(windows[0].automatic_box.width == 500 and windows[1].automatic_box.width == 276);
+    try expect(entries(&windows[0])[0].box.width == 500);
+    // Nor is any Wayland window made narrower than its controls.
+    windows[0].window.limits = .{ .min_width = 690 };
+    c.desktop_layout_sync(&server);
+    try expect(windows[0].automatic_box.width == 784 and windows[1].automatic_box.width == 0);
+    // A fixed-size window floats, also against an explicit choice.
+    windows[0].window.limits = .{ .min_width = 320, .min_height = 240, .max_width = 320, .max_height = 240 };
+    c.desktop_layout_sync(&server);
+    try expect(windows[0].automatic_box.width == 0 and windows[1].automatic_box.width == 784);
+    try expect(!c.window_toggle_floating(&windows[0]) and !windows[0].automatic_override);
+    windows[0].window.limits = .{};
+    // The saved choice counts below a rule and above the patterns.
+    var floats = "floats".*;
+    var tiles = "tiles".*;
+    windows[0].app_id = &floats;
+    c.desktop_layout_sync(&server);
+    try expect(windows[0].automatic_box.width == 0);
+    windows[0].window_rules = c.DESKTOP_RULE_TILE;
+    c.desktop_layout_sync(&server);
+    try expect(windows[0].automatic_box.width == 388);
+    windows[0].window_rules = 0;
+    windows[0].app_id = &tiles;
+    c.desktop_layout_sync(&server);
+    try expect(windows[0].automatic_box.width == 388);
+    windows[0].app_id = null;
+}
+
+test "a divider drag resizes both tiles from the press, and cancel or a lost tile restores it" {
+    const right = c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT;
+    var server: c.struct_server = .{ .head_count = 1, .workspace_enabled = true, .workspace_id = 1 };
+    c.wl_list_init(&server.surfaces);
+    c.wl_list_init(&server.popups);
+    server.heads[0].box = .{ .width = 800, .height = 600 };
+    var trees: [2]c.struct_rediwm_tree = @splat(.{});
+    var windows: [2]c.struct_surface = @splat(.{});
+    for (&windows, &trees, 0..) |*s, *tree, i| {
+        s.* = .{ .server = &server, .tree = tree, .base = h.entries[1 + i * 2].handle(), .role = h.entries[1 + i * 2].handle(), .top = h.entries[2 + i * 2].handle(), .map_id = i + 1, .workspace_id = 1, .phase = c.ACKED };
+        s.root = s;
+        s.window.geometry = .{ .width = 320, .height = 240 };
+        c.wl_list_insert(&server.surfaces, &s.link);
+    }
+    defer for (&windows) |*s| c.wl_array_release(&s.serials);
+    defer c.desktop_layout_finish(&server);
+    try expect(!c.window_divider_begin(&windows[0], right));
+    c.desktop_layout_set(&server, true);
+    c.desktop_layout_sync(&server);
+    const first = windows[0].automatic_box;
+    try expect(first.width == 388);
+    // No divider on that axis, so nothing is held.
+    try expect(!c.window_divider_begin(&windows[0], c.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM));
+    try expect(c.window_divider_begin(&windows[0], right));
+    try expect(c.window_divider_drag(&windows[0], 11, 0));
+    c.desktop_layout_sync(&server);
+    try expect(std.meta.eql(windows[0].automatic_box, first) and entries(&windows[0]).len == 1);
+    // Whole motion since the press, so steps do not add up. Both windows
+    // are asked once per pass.
+    try expect(c.window_divider_drag(&windows[0], 90, 0));
+    try expect(c.window_divider_drag(&windows[0], 40, 0));
+    c.desktop_layout_sync(&server);
+    try expect(windows[0].automatic_box.width == 428 and windows[1].automatic_box.x == 444 and windows[1].automatic_box.width == 348);
+    try expect(entries(&windows[0]).len == 2 and entries(&windows[1]).len == 2 and entries(&windows[1])[1].box.width == 348);
+    c.window_divider_end(&server, true);
+    c.desktop_layout_sync(&server);
+    try expect(std.meta.eql(windows[0].automatic_box, first));
+    try expect(!c.window_divider_drag(&windows[0], 40, 0));
+    // A released drag stays, and stops at the neighbor's minimum.
+    windows[1].window.limits.min_width = 300;
+    try expect(c.window_divider_begin(&windows[0], right));
+    try expect(c.window_divider_drag(&windows[0], 500, 0));
+    c.window_divider_end(&server, false);
+    c.desktop_layout_sync(&server);
+    try expect(windows[0].automatic_box.width == 476 and windows[1].automatic_box.width == 300);
+    // A tile that is covered meanwhile ends the drag.
+    try expect(c.window_divider_begin(&windows[0], right));
+    windows[0].maximized = true;
+    try expect(!c.window_divider_drag(&windows[0], 60, 0));
+    windows[0].maximized = false;
+    c.window_divider_end(&server, true);
 }

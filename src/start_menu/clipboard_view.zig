@@ -75,9 +75,7 @@ fn body(menu: *StartMenu, a: Allocator, theme: Theme, width: f32) !Widget {
         if (!collapsed) for (items) |entry| try ids.append(a, entry.id);
     }
     picker.visible = ids.items;
-    if (std.mem.indexOfScalar(usize, ids.items, picker.selected orelse 0) == null) {
-        picker.selected = if (ids.items.len > 0) ids.items[0] else null;
-    }
+    picker.selected = @import("desktop_model").clipboard_history.selection(ids.items, picker.selected);
     inline for (groups) |group| {
         const items, const collapsed, const pinned = group;
         if (items.len > 0) {

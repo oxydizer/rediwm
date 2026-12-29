@@ -1,0 +1,865 @@
+//! Native XDG border controls. A tree attachment owns four non-overlapping
+//! strips around the committed window geometry, with a concentric inner cutout. Never attach to a popup.
+const std = @import("std");
+const c = @import("native_scene");
+const root = @import("root");
+const installed = @hasDecl(root, "Host");
+const fixture = @hasDecl(root, "fixture_band");
+const ui = @import("ui");
+const chrome = if (installed or fixture) ui.window_chrome else struct {
+    pub const Slot = void;
+};
+const Surface = c.struct_surface;
+const View = c.struct_scene_view;
+const Box = c.struct_rediwm_snap;
+const preview = @import("native_snap_preview.zig");
+const alloc = std.heap.c_allocator;
+// UI owns all painter code and its transitively imported geometry and blend
+// functions. The fixture also imports that same module, not these files
+// through the native root (Zig rejects dual ownership even in a lazy branch).
+pub const band_ink = ui.control_band_ink;
+pub const band_raster = ui.control_band_raster;
+pub const border_glow = ui.border_glow;
+const Surfaces = @import("native_resource.zig").Surfaces;
+const pair = @import("native_pair_presentation.zig");
+const pair_model = @import("desktop_model").paired_presentation;
+
+const Style = struct {
+    outer: i32,
+    band: i32,
+    inner: i32,
+    radius: f32 = 0,
+    backing: u32,
+    outer_color: [4]f32,
+    inner_color: [4]f32,
+    fill: [4]f32,
+    hover_color: [4]f32 = @splat(0),
+    active_color: [4]f32 = @splat(0),
+    lighting: band_ink.Lighting = .{},
+    glow: border_glow.Light = .{},
+    fn depth(self: Style) i32 {
+        return self.outer + self.band + self.inner;
+    }
+};
+
+fn style(s: *Surface) ?Style {
+    return if (s.fullscreen) null else nonFullscreenStyle(s);
+}
+
+/// Query future floating geometry without changing the live fullscreen rim.
+pub fn restoreDepth(s: *Surface) i32 {
+    return (nonFullscreenStyle(s) orelse return 0).depth();
+}
+
+fn nonFullscreenStyle(s: *Surface) ?Style {
+    if (s.top == null or s.xwayland) return null;
+    if (fixture and root.fixture_band) return .{
+        .outer = 1,
+        .band = root.fixtureWidth(s),
+        .inner = 1,
+        .radius = if (@hasDecl(root, "fixture_radius")) root.fixture_radius else 0,
+        .backing = root.fixture_backing,
+        .outer_color = band_ink.straight(root.fixture_ink[0]),
+        .inner_color = band_ink.straight(root.fixture_ink[2]),
+        .fill = band_ink.straight(root.fixture_fill),
+        .hover_color = band_ink.straight(root.fixture_hover_tint),
+        .active_color = band_ink.straight(root.fixture_active_tint),
+        .lighting = root.fixture_lighting,
+        .glow = root.fixture_glow,
+    };
+    if (!installed) return null;
+    const host = s.server.*.desktop_input orelse return null;
+    const prefs = if (root.Host.from(host.*.context orelse return null).preferences) |*prefs| prefs else return null;
+    const cfg = &prefs.compositor;
+    if (!cfg.workspace_window_chrome and s.server.*.automatic_layout) return null;
+    const id: []const u8 = if (s.app_id == null) "" else std.mem.span(s.app_id);
+    const rules = @import("config").window_rules.resolve(prefs.window_rules, .{
+        .app_id = id,
+        .title = if (s.title == null) "" else std.mem.span(s.title),
+        .dialog = s.owner != null,
+    });
+    if (rules.decorations) |mode| {
+        if (mode == .client) return null;
+    } else if (cfg.other_app_chrome == .never and !std.mem.startsWith(u8, id, "rediwm-")) return null;
+    const theme = &@import("ui").theme.global;
+    // Classic paints the three translucent rings over its window chrome
+    // fill, not directly over the wallpaper. Keep the configured alpha:
+    // a deliberately transparent window_bg must remain transparent.
+    const backing = preview.pixel(theme.window_bg, 1);
+    const widths = chrome.rimWidths(cfg.window_controls == .border);
+    return .{
+        .outer = widths.outer,
+        .inner = widths.inner,
+        .band = widths.band,
+        .radius = chrome.frameRadius(),
+        .backing = backing,
+        .outer_color = theme.window_border,
+        .inner_color = theme.window_inner_border,
+        .fill = theme.window_band_fill orelse band_ink.withAlpha(theme.window_fg, 0.06),
+        .hover_color = theme.window_band_hover orelse band_ink.withAlpha(theme.accent, 0.4),
+        .active_color = band_ink.withAlpha(theme.accent, std.math.clamp(theme.window_band_active_alpha, 0, 1)),
+        .lighting = .{
+            .rest = band_ink.reliefFor(theme.window_band_relief),
+            .hover = band_ink.reliefFor(theme.window_band_hover_relief),
+            .depth = theme.relief_depth,
+            .angle = theme.relief_light_angle,
+            .dark = theme.relief_dark,
+            .light = theme.relief_light,
+        },
+        .glow = if (theme.border_glow_enabled) .{
+            .reach = theme.border_glow_reach,
+            .radius = @max(0.5 * theme.border_glow_length, 1),
+            .depth = @max(theme.border_glow_depth, 0),
+            .color = theme.border_glow,
+        } else .{},
+    };
+}
+
+pub const Rim = c.struct_window_rim;
+pub fn snapshot(s: *Surface) Rim {
+    const st = style(s) orelse return .{ .fixed = true };
+    return .{
+        .fixed = true,
+        .outer = st.outer,
+        .inner = st.inner,
+        .band = st.band,
+        .radius = st.radius,
+        .backing = st.backing,
+        .outer_color = st.outer_color,
+        .inner_color = st.inner_color,
+        .fill = st.fill,
+        .hover_color = st.hover_color,
+        .active_color = st.active_color,
+        .rest_relief = @backingInt(st.lighting.rest),
+        .hover_relief = @backingInt(st.lighting.hover),
+        .relief_depth = st.lighting.depth,
+        .light_angle = st.lighting.angle,
+        .relief_dark = st.lighting.dark,
+        .relief_light = st.lighting.light,
+        .glow_reach = st.glow.reach,
+        .glow_radius = st.glow.radius,
+        .glow_depth = st.glow.depth,
+        .glow_color = st.glow.color,
+    };
+}
+
+pub fn depth(r: Rim) i32 {
+    return r.outer + r.band + r.inner;
+}
+
+// A newer request can already be in the transaction queue when an older
+// buffer lands. Never infer the latest request from the applied serial.
+fn committed(s: *Surface) ?Style {
+    const live = style(s);
+    const d = if (live) |st| st.depth() else 0;
+    if (s.top != null and !s.fullscreen and !s.xwayland and s.server.*.head_count != 0 and
+        (s.maximized or s.tile != 0 or s.automatic_box.width != 0) and d != s.pending_window.requested_depth)
+        c.window_configure(s);
+    const r = s.window.ack.rim;
+    if (!r.fixed or depth(r) == d) return live;
+    if (depth(r) == 0) return null;
+    return .{
+        .outer = r.outer,
+        .inner = r.inner,
+        .band = r.band,
+        .radius = r.radius,
+        .backing = r.backing,
+        .outer_color = r.outer_color,
+        .inner_color = r.inner_color,
+        .fill = r.fill,
+        .hover_color = r.hover_color,
+        .active_color = r.active_color,
+        .lighting = .{ .rest = @fromBackingInt(@intCast(r.rest_relief)), .hover = @fromBackingInt(@intCast(r.hover_relief)), .depth = r.relief_depth, .angle = r.light_angle, .dark = r.relief_dark, .light = r.relief_light },
+        .glow = .{ .reach = r.glow_reach, .radius = r.glow_radius, .depth = r.glow_depth, .color = r.glow_color },
+    };
+}
+
+// Only fixed placements reserve the rim. Floating restores already describe
+// client geometry, and a fullscreen request always consumes the full head.
+pub fn inset(s: *Surface, b: Box) Box {
+    const d = (style(s) orelse return b).depth();
+    if (b.width <= 2 * d or b.height <= 2 * d) return b;
+    return .{ .x = b.x + d, .y = b.y + d, .width = b.width - 2 * d, .height = b.height - 2 * d };
+}
+
+const Highlight = struct {
+    active: ?chrome.Slot = null,
+    hovered: ?chrome.Slot = null,
+    pressed: ?chrome.Slot = null,
+    glow: ?border_glow.Probe = null,
+
+    // Only repaint strips that actually show the changed segments.
+    fn forSide(self: Highlight, side: usize, frame: Box, st: Style) Highlight {
+        if (!installed and !fixture) return .{};
+        const edge: usize = if (side < 4) side else if (side < 6) 0 else 1;
+        const slots = band_raster.stripSlots(band_raster.edges[edge]);
+        var result: Highlight = .{};
+        inline for (.{ "active", "hovered", "pressed" }) |field| {
+            if (@field(self, field)) |slot| for (slots) |shown| {
+                if (shown == slot) @field(result, field) = slot;
+            };
+        }
+        if (self.glow) |p| {
+            const d: f32 = @floatFromInt(st.depth());
+            const w: f32 = @floatFromInt(frame.width);
+            const h: f32 = @floatFromInt(frame.height);
+            const distance = switch (edge) {
+                0 => @max(0, p.y - d),
+                1 => @max(0, h - d - p.y),
+                2 => @max(0, p.x - d),
+                else => @max(0, w - d - p.x),
+            };
+            if (distance < st.glow.radius) result.glow = p;
+        }
+        return result;
+    }
+};
+
+fn activeSlot(s: *const Surface) ?chrome.Slot {
+    if (!installed and !fixture) return null;
+    const ack = s.window.ack;
+    if (s.automatic_box.width != 0) return null;
+    if (ack.state == c.XDG_TOPLEVEL_STATE_MAXIMIZED) return .top;
+    const l = c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT;
+    const r = c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT;
+    const t = c.XDG_TOPLEVEL_RESIZE_EDGE_TOP;
+    const b = c.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM;
+    return switch (ack.tiled_edges) {
+        l | t | b => .left,
+        r | t | b => .right,
+        l | t => .top_left,
+        r | t => .top_right,
+        l | b => .bottom_left,
+        r | b => .bottom_right,
+        else => null,
+    };
+}
+
+const attachment_type = c.struct_rediwm_attachment_type{ .name = "control band", .destroy = destroy };
+const Frame = struct {
+    attachment: c.struct_rediwm_attachment = .{},
+    sides: [8]View = @splat(.{}),
+    strips: [2]View = @splat(.{}),
+    strip_colors: ?StripColors = null,
+    visual_only: bool = false,
+    cached: ?Style = null,
+    box: Box = .{},
+    scale: f32 = 1,
+    pressed: ?chrome.Slot = null,
+    hovered: ?chrome.Slot = null,
+    glow: ?border_glow.Probe = null,
+    painted: [8]Highlight = @splat(.{}),
+    map_id: u64 = 0,
+    clip: c.struct_rediwm_clip = .{},
+
+    fn find(s: *Surface) ?*Frame {
+        if (s.tree == null) return null;
+        const item: *c.struct_rediwm_attachment = c.rediwm_attachment_find(&s.tree.*.node.attachments, s, &attachment_type) orelse return null;
+        return @fieldParentPtr("attachment", item);
+    }
+    fn create(s: *Surface) ?*Frame {
+        const f = alloc.create(Frame) catch return null;
+        f.* = .{};
+        c.rediwm_attachment_init(&f.attachment, &s.tree.*.node.attachments, s, &attachment_type);
+        return f;
+    }
+    fn hide(f: *Frame) void {
+        f.pressed = null;
+        f.hovered = null;
+        f.glow = null;
+        f.cached = null;
+        f.clip = .{};
+        f.visual_only = false;
+        f.hideStrips();
+        f.painted = @splat(.{});
+        for (&f.sides) |*v| if (v.buffer != null) {
+            c.rediwm_node_set_enabled(&v.buffer.*.node, false);
+        };
+    }
+    fn hideStrips(f: *Frame) void {
+        for (&f.strips) |*v| if (v.buffer != null) c.rediwm_node_set_enabled(&v.buffer.*.node, false);
+    }
+};
+fn destroy(raw: [*c]c.struct_rediwm_attachment) callconv(.c) void {
+    const item: *c.struct_rediwm_attachment = raw;
+    c.rediwm_attachment_finish(item);
+    alloc.destroy(@as(*Frame, @fieldParentPtr("attachment", item)));
+}
+
+fn paint(v: *View, box: ui.window_chrome.Rect, st: Style, frame: Box, scale: f32, highlight: Highlight, radius: f32) bool {
+    const width: i32 = @max(1, @as(i32, @intFromFloat(@round(@as(f32, @floatFromInt(box.w)) * scale))));
+    const height: i32 = @max(1, @as(i32, @intFromFloat(@round(@as(f32, @floatFromInt(box.h)) * scale))));
+    if (width > c.MAX_SIDE or height > c.MAX_SIDE) return false;
+    const image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, width, height, null, 0) orelse return false;
+    defer _ = c.pixman_image_unref(image);
+    const data = c.pixman_image_get_data(image);
+    const stride: usize = @intCast(@divTrunc(c.pixman_image_get_stride(image), 4));
+    if (stride != width) return false;
+    const d = st.depth();
+    const memo: band_raster.Memo = .{
+        .width = frame.width,
+        .height = frame.height,
+        .scale = scale,
+        .radius = radius,
+        .shape = 0,
+        .ring = st.outer + st.inner,
+        .border = d,
+        .fill = st.fill,
+        .hover_color = st.hover_color,
+        .active_color = st.active_color,
+        .rest_relief = st.lighting.rest,
+        .hover_relief = st.lighting.hover,
+        .relief_depth = st.lighting.depth,
+        .light_angle = st.lighting.angle,
+        .relief_dark = st.lighting.dark,
+        .relief_light = st.lighting.light,
+        .hover = highlight.hovered,
+        .pressed = highlight.pressed,
+        .active = highlight.active,
+        .disabled = null,
+        .disabled_color = @splat(0),
+    };
+    band_raster.paintNativeRim(data[0 .. stride * @as(usize, @intCast(height))], stride, @intCast(height), memo, box, .{
+        .backing = st.backing,
+        .outer = st.outer,
+        .inner = st.inner,
+        .outer_color = st.outer_color,
+        .inner_color = st.inner_color,
+        .light = st.glow,
+        .probe = highlight.glow,
+    });
+    // Like the physical shell/pair rasters, sample the complete image.
+    // Clamp bilinear reconstruction at each disjoint piece's texture edge.
+    c.pixman_image_set_repeat(image, c.PIXMAN_REPEAT_PAD);
+    _ = c.pixman_image_set_filter(image, c.PIXMAN_FILTER_BILINEAR, null, 0);
+    v.physical_raster = true;
+    c.replace_image(v, image);
+    c.rediwm_buffer_set_source(v.buffer, .{ .width = @floatFromInt(width), .height = @floatFromInt(height) });
+    c.rediwm_buffer_set_dest_size(v.buffer, box.w, box.h);
+    c.rediwm_buffer_set_filter(v.buffer, c.REDIWM_FILTER_BILINEAR);
+    return true;
+}
+
+fn frameScale(server: *const c.struct_server, box: Box, previous: f32) f32 {
+    var scale: f32 = 0;
+    for (server.heads[0..server.head_count]) |head| {
+        const h = head.box;
+        if (@as(i64, box.x) + box.width <= h.x or @as(i64, h.x) + h.width <= box.x or
+            @as(i64, box.y) + box.height <= h.y or @as(i64, h.y) + h.height <= box.y) continue;
+        scale = @max(scale, @as(f32, @floatFromInt(head.mode.scale)) / c.SCALE_UNIT);
+    }
+    if (scale == 0) scale = previous;
+    // Retain logical geometry and cap pathological raster allocation.
+    return @max(1, @min(scale, @as(f32, @floatFromInt(c.MAX_SIDE)) / @as(f32, @floatFromInt(@max(box.width, box.height)))));
+}
+
+const StripColors = struct { body: [4]f32, seam: [4]f32, edge: pair_model.Edge };
+
+fn stripColors(edge: pair_model.Edge) StripColors {
+    if (fixture) return .{ .body = .{ 0.12, 0.18, 0.24, 1 }, .seam = .{ 0.6, 0.7, 0.8, 1 }, .edge = edge };
+    if (!installed) return .{ .body = @splat(0), .seam = @splat(0), .edge = edge };
+    const t = ui.theme.global;
+    const fill = t.window_band_fill orelse t.window_fg;
+    const amount = std.math.clamp(if (t.window_band_fill != null) fill[3] else 0.17, 0, 1);
+    var seam_color = t.window_bg;
+    for (0..3) |i| seam_color[i] += (fill[i] - seam_color[i]) * amount;
+    seam_color[3] = 1;
+    return .{ .body = t.window_bg, .seam = seam_color, .edge = edge };
+}
+
+fn syncStrips(s: *Surface, f: *Frame, placement: ?pair.Plan) bool {
+    const plan = placement orelse {
+        f.hideStrips();
+        return true;
+    };
+    const strips = plan.fill orelse {
+        f.hideStrips();
+        return true;
+    };
+    const colors = stripColors(strips.edge);
+    const refresh = !std.meta.eql(f.strip_colors, @as(?StripColors, colors));
+    for (&f.strips, [_]@import("desktop_model").geometry.Rect{ strips.gap, strips.feather }, 0..) |*v, b, index| {
+        if (v.buffer == null) {
+            v.buffer = c.rediwm_buffer_create_bound(s.tree, null, null) orelse return false;
+            v.buffer.*.node.data = v;
+            v.physical_raster = true;
+        }
+        if (refresh or v.buffer.*.image == null) {
+            const image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 128, 1, null, 0) orelse return false;
+            defer _ = c.pixman_image_unref(image);
+            for (c.pixman_image_get_data(image)[0..128], 0..) |*pixel, i| {
+                const sample = if (colors.edge.leading()) 127 - i else i;
+                const t: f32 = @as(f32, @floatFromInt(sample)) / 127;
+                var color = colors.body;
+                if (index == 0) {
+                    for (0..3) |channel| color[channel] += (colors.seam[channel] - color[channel]) * t;
+                    color[3] = 1;
+                } else color[3] = t;
+                pixel.* = preview.pixel(color, 1);
+            }
+            c.pixman_image_set_repeat(image, c.PIXMAN_REPEAT_PAD);
+            _ = c.pixman_image_set_filter(image, c.PIXMAN_FILTER_BILINEAR, null, 0);
+            c.replace_image(v, image);
+            c.rediwm_buffer_set_source(v.buffer, .{ .width = 128, .height = 1 });
+            c.rediwm_buffer_set_filter(v.buffer, c.REDIWM_FILTER_BILINEAR);
+        }
+        const x = std.math.cast(i32, @as(i64, plan.client.x) + b.x - s.tree.*.node.x) orelse return false;
+        const y = std.math.cast(i32, @as(i64, plan.client.y) + b.y - s.tree.*.node.y) orelse return false;
+        c.rediwm_node_set_position(&v.buffer.*.node, x, y);
+        c.rediwm_buffer_set_dest_size(v.buffer, b.width, b.height);
+        c.rediwm_node_set_enabled(&v.buffer.*.node, true);
+    }
+    f.strip_colors = colors;
+    return true;
+}
+
+// The feather lies over real old pixels; only the missing gap blocks input.
+fn frameOf(view: *const View) ?*const Frame {
+    if (!installed and !fixture) return null;
+    if (view.surface != null or view.buffer == null) return null;
+    const tree = view.buffer.*.node.parent orelse return null;
+    const item = c.rediwm_attachment_find(&tree.*.node.attachments, tree.*.node.data, &attachment_type) orelse return null;
+    return @fieldParentPtr("attachment", @as(*c.struct_rediwm_attachment, item));
+}
+
+pub fn rimHit(view: *const View, x: f64, y: f64) bool {
+    const f = frameOf(view) orelse return true;
+    const st = f.cached orelse return true;
+    for (&f.sides) |*side| {
+        if (side == view) {
+            const d = st.depth();
+            const client: Box = .{ .x = f.box.x + d, .y = f.box.y + d, .width = f.box.width - 2 * d, .height = f.box.height - 2 * d };
+            return !c.rediwm_snap_contains(client, x, y);
+        }
+    }
+    return true;
+}
+
+pub fn isFeather(view: *const View) bool {
+    const f = frameOf(view) orelse return false;
+    return &f.strips[1] == view;
+}
+
+// During release settlement a visual-only rim/missing strip is inert.
+// It must not leak the press to an unseen desktop icon or client below.
+pub fn stagedNonClient(view: *const View) bool {
+    const f = frameOf(view) orelse return false;
+    if (&f.strips[0] == view) return true;
+    if (!f.visual_only) return false;
+    for (&f.sides) |*side| if (side == view) return true;
+    return false;
+}
+
+pub fn sync(s: *Surface) bool {
+    if ((!installed and !fixture) or s.tree == null) return true;
+    const placement = pair.plan(s);
+    const prior = Frame.find(s);
+    const st = if (s.visual.buffer.*.image != null and !s.minimized and s.tree.*.node.enabled and !c.window_fullscreen(s) and @import("native_workspace.zig").visible(s)) committed(s) else null;
+    const tokens = st orelse {
+        if (prior) |f| f.hide();
+        return placement == null;
+    };
+    const actual = c.window_bounds(s);
+    const client = if (placement) |p| p.client else actual;
+    const d = tokens.depth();
+    if (client.width < 1 or client.height < 1 or client.width > c.MAX_SIDE - 2 * d or client.height > c.MAX_SIDE - 2 * d) {
+        if (prior) |f| f.hide();
+        return placement == null;
+    }
+    const f = prior orelse Frame.create(s) orelse return placement == null;
+    // Reject geometry whose outer edge or local offset is not representable.
+    for ([_]i64{ client.x, client.y, @as(i64, client.x) - s.tree.*.node.x, @as(i64, client.y) - s.tree.*.node.y }) |axis| {
+        if (axis < std.math.minInt(i32) + d or axis > std.math.maxInt(i32) - @max(client.width, client.height) - d) {
+            f.hide();
+            return placement == null;
+        }
+    }
+    const box: Box = .{ .x = client.x - d, .y = client.y - d, .width = client.width + 2 * d, .height = client.height + 2 * d };
+    const scale = frameScale(s.server, box, f.scale);
+    // Appearance follows acquired placement, not a pending resize/drop
+    // intent. The stricter floating() predicate is for input authority.
+    const ack = s.window.ack;
+    const rounded = placement == null and !ack.rim.fixed and ack.state == 0 and ack.tiled_edges == 0;
+    const radius = if (rounded) band_raster.concentricRadius(client.width, client.height, d, tokens.radius) else 0;
+    const redraw = f.clip.radii[0] != radius or f.box.width != box.width or f.box.height != box.height or scale != f.scale or !std.meta.eql(f.cached, st);
+    if (f.map_id != s.map_id or redraw) {
+        f.pressed = null;
+        f.hovered = null;
+        f.glow = null;
+    }
+    const x = box.x - s.tree.*.node.x;
+    const y = box.y - s.tree.*.node.y;
+    for (&f.sides, band_raster.nativeRimStrips(box.width, box.height, d, radius), 0..) |*v, b, i| {
+        if (b.w <= 0 or b.h <= 0) {
+            if (v.buffer != null) c.rediwm_node_set_enabled(&v.buffer.*.node, false);
+            continue;
+        }
+        if (v.buffer == null) {
+            v.buffer = c.rediwm_buffer_create_bound(s.tree, null, null) orelse {
+                f.hide();
+                return placement == null;
+            };
+            v.buffer.*.node.data = v;
+        }
+        const state = highlights(s, f).forSide(i, box, tokens);
+        if (redraw or !std.meta.eql(f.painted[i], state)) {
+            if (!paint(v, b, tokens, box, scale, state, radius)) {
+                f.hide();
+                return placement == null;
+            }
+            f.painted[i] = state;
+        }
+        c.rediwm_node_set_position(&v.buffer.*.node, x + b.x, y + b.y);
+        c.rediwm_node_set_enabled(&v.buffer.*.node, true);
+    }
+    f.clip = @import("native_frame_clip.zig").resolve(box, radius);
+    f.map_id = s.map_id;
+    f.box = box;
+    f.scale = scale;
+    f.cached = st;
+    f.visual_only = !std.meta.eql(client, actual);
+    if (!syncStrips(s, f, placement)) {
+        f.hide();
+        return false;
+    }
+    return true;
+}
+
+// During stack collection, root assignment is not yet guaranteed for the
+// parent (a below-parent subsurface may be visited first). Only the actual
+// applied frame attachment may supply a clip, and no popup inherits it.
+pub fn groupClip(owner: *Surface, view: *View) ?*const c.struct_rediwm_clip {
+    if ((!installed and !fixture) or owner.xwayland or owner.minimized or owner.tree == null) return null;
+    const f = Frame.find(owner) orelse return null;
+    if (f.cached == null or f.map_id != owner.map_id or f.clip.radii[0] <= 0 or !owner.tree.*.node.enabled) return null;
+    if (view.surface) |surface| {
+        var root_surface = surface;
+        while (root_surface.*.parent != null) root_surface = root_surface.*.parent;
+        if (root_surface != owner) return null;
+    } else {
+        for (&f.sides) |*side| {
+            if (side == view) break;
+        } else return null;
+    }
+    return &f.clip;
+}
+
+pub fn rimClip(view: *View) ?*const c.struct_rediwm_clip {
+    if ((!installed and !fixture) or view.buffer == null or view.surface != null) return null;
+    const tree = view.buffer.*.node.parent orelse return null;
+    const item: *c.struct_rediwm_attachment = c.rediwm_attachment_find(&tree.*.node.attachments, tree.*.node.data, &attachment_type) orelse return null;
+    const owner: *Surface = @ptrCast(@alignCast(tree.*.node.data.?));
+    const f: *Frame = @fieldParentPtr("attachment", item);
+    if (f.clip.radii[0] <= 0) return null;
+    return groupClip(owner, view);
+}
+
+// Read the applied scene attachment, never a new config or pending ACK.
+// This does not call sync/committed (which may configure a window).
+pub const AppliedFrame = struct { box: Box, depth: i32 };
+pub fn appliedFrame(s: *Surface) ?AppliedFrame {
+    if (!installed and !fixture) return null;
+    const f = Frame.find(s) orelse return null;
+    if (f.visual_only) return null;
+    return displayedFrame(s);
+}
+
+pub fn displayedFrame(s: *Surface) ?AppliedFrame {
+    if ((!installed and !fixture) or s.xwayland or s.root != s or s.minimized or s.tree == null) return null;
+    const f = Frame.find(s) orelse return null;
+    const st = f.cached orelse return null;
+    if (f.map_id != s.map_id or !s.tree.*.node.enabled) return null;
+    const radius: f32 = @floatCast(f.clip.radii[0]);
+    for (&f.sides, band_raster.nativeRimStrips(f.box.width, f.box.height, st.depth(), radius)) |*view, b| {
+        if (b.w <= 0 or b.h <= 0) continue;
+        const buffer = view.buffer orelse return null;
+        if (!buffer.*.node.enabled or buffer.*.image == null) return null;
+    }
+    return .{ .box = f.box, .depth = st.depth() };
+}
+
+pub const Hit = struct { surface: *Surface, slot: chrome.Slot, resize_edges: u32 = 0, outer_reach: bool = false };
+
+// The physical Border pixels stay controls. Classic's shared geometry
+// supplies only the reach outside the applied frame, in logical pixels.
+fn resizeFlags(fx: f64, fy: f64, b: Box, st: Style, outside_only: bool) u32 {
+    const edges = @import("resize.zig").detectResizeEdges(fx, fy, b.width, b.height, st.depth(), st.depth(), st.depth(), outside_only) orelse return 0;
+    return (if (edges.left) @as(u32, c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT) else 0) |
+        (if (edges.right) @as(u32, c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT) else 0) |
+        (if (edges.top) @as(u32, c.XDG_TOPLEVEL_RESIZE_EDGE_TOP) else 0) |
+        (if (edges.bottom) @as(u32, c.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM) else 0);
+}
+
+pub fn floating(s: *const Surface) bool {
+    const state = s.window.ack.state;
+    return !s.maximized and !s.fullscreen and s.tile == 0 and s.automatic_box.width == 0 and s.window.ack.tiled_edges == 0 and
+        state != c.XDG_TOPLEVEL_STATE_MAXIMIZED and state != c.XDG_TOPLEVEL_STATE_FULLSCREEN;
+}
+
+pub fn hit(server: *c.struct_server, x: f64, y: f64) ?Hit {
+    // Test the painted band and its invisible floating reach in scene
+    // order. The top frame owns its reach before a lower client is seen.
+    if ((!installed and !fixture) or server.locker != null or !c.output_contains(server, x, y)) return null;
+    var link: *c.struct_wl_list = server.stack.prev;
+    while (link != &server.stack) : (link = link.prev) {
+        const v: *View = @fieldParentPtr("link", link);
+        if (v.outputs == 0 or v == @as(?*View, server.osd_view) or v == @as(?*View, server.tooltip_view) or preview.owns(server, v) or (pair.active(server) and isFeather(v))) continue;
+        if (!@import("native_frame_clip.zig").supported(v.item.clip)) continue;
+        const retained_hit = if (v.surface) |surface| blk: {
+            if (pair.plan(surface)) |plan| break :blk plan.retained.containsPoint(x, y);
+            break :blk true;
+        } else true;
+        const painted = retained_hit and rimHit(v, x, y) and c.rediwm_snap_contains(v.box, x, y) and (v.item.clip == null or c.rediwm_clip_distance(v.item.clip, x, y) <= 0);
+        if (v.surface != null) {
+            if (painted) return null;
+            continue;
+        }
+        const tree = v.buffer.*.node.parent orelse {
+            if (painted) return null;
+            continue;
+        };
+        const item: *c.struct_rediwm_attachment = c.rediwm_attachment_find(&tree.*.node.attachments, tree.*.node.data, &attachment_type) orelse {
+            if (painted) return null;
+            continue;
+        };
+        const f: *Frame = @fieldParentPtr("attachment", item);
+        for (&f.sides) |*side| {
+            if (side == v) break;
+        } else {
+            if (painted) return null;
+            continue;
+        }
+        const s: *Surface = @ptrCast(@alignCast(tree.*.node.data.?));
+        if (f.visual_only) {
+            if (painted) return null;
+            continue;
+        }
+        if (s.root != s or s.minimized or s.map_id != f.map_id or f.cached == null or !std.meta.eql(f.cached, style(s)) or !@import("native_workspace.zig").visible(s)) {
+            if (painted) return null;
+            continue;
+        }
+        const b = f.box;
+        const fx = x - @as(f64, @floatFromInt(b.x));
+        const fy = y - @as(f64, @floatFromInt(b.y));
+        const st = f.cached.?;
+        if (!painted) {
+            // Higher painted leaves have already blocked this scan. The
+            // invisible reach belongs to this frame, not a global margin.
+            if (st.band == 0 or !floating(s) or appliedFrame(s) == null) continue;
+            const flags = resizeFlags(fx, fy, b, st, true);
+            if (flags != 0) return .{ .surface = s, .slot = .center, .resize_edges = flags, .outer_reach = true };
+            continue;
+        }
+        const slot = chrome.bandSlotAt(b.width, b.height, st.depth(), fx, fy) orelse return null;
+        if (st.band == 0) {
+            const flags = resizeFlags(fx, fy, b, st, false);
+            if (flags == 0) return null;
+            return .{ .surface = s, .slot = slot, .resize_edges = flags };
+        }
+        return .{ .surface = s, .slot = slot };
+    }
+    return null;
+}
+
+// Layout refreshes output membership and surface stacking before this
+// query. Use the same hit path as the press, so an occluding window or a
+// popup cannot light a control behind it.
+fn hoveredTarget(server: *c.struct_server) ?Hit {
+    if (fixture) {
+        const pos = root.fixture_hover orelse return null;
+        return hit(server, pos[0], pos[1]);
+    }
+    if (!installed) return null;
+    const seat: *c.struct_seat = server.seat orelse return null;
+    if (!seat.active or !seat.inside or seat.panel_hover or seat.buttons != 0 or seat.grab.target != null or
+        seat.transfer != null or seat.xdg_menu_target != 0 or seat.xdg_menu_opener_grab or seat.switcher.count != 0 or
+        seat.switcher_pointer_grab or seat.touch.emulating or seat.protocols.active != null or c.popup_grab(server) != null) return null;
+    const result = hit(server, c.wl_fixed_to_double(seat.x), c.wl_fixed_to_double(seat.y)) orelse return null;
+    if (c.window_modal(result.surface) != result.surface or (result.outer_reach and seat.hover != null)) return null;
+    return result;
+}
+
+fn glowFor(s: *Surface, f: *const Frame, st: Style, target: ?Hit) ?border_glow.Probe {
+    if (!(st.glow.reach > 0 and st.glow.radius > 0 and st.glow.color[3] > 0) or
+        s.window.ack.state == c.XDG_TOPLEVEL_STATE_MAXIMIZED or s.server.*.locker != null or
+        !@import("native_workspace.zig").visible(s)) return null;
+    const point: [2]f64 = if (fixture) root.fixture_hover orelse return null else blk: {
+        if (!installed) return null;
+        const seat: *c.struct_seat = s.server.*.seat orelse return null;
+        if (!seat.active or !seat.inside or seat.panel_hover or seat.buttons != 0 or seat.grab.target != null or
+            seat.transfer != null or seat.xdg_menu_target != 0 or seat.xdg_menu_opener_grab or seat.switcher.count != 0 or
+            seat.switcher_pointer_grab or seat.touch.emulating or seat.protocols.active != null or c.popup_grab(s.server) != null)
+            return null;
+        // Like Classic, a picked band owns the glow. Otherwise only the
+        // focused window can light, and never through another surface.
+        if (target) |hit_target| {
+            if (hit_target.surface != s) return null;
+        } else {
+            if (seat.focus == null or seat.focus.*.root != s) return null;
+            if (seat.hover != null and seat.hover.*.root != s) return null;
+        }
+        if (c.window_modal(s) != s) return null;
+        break :blk .{ c.wl_fixed_to_double(seat.x), c.wl_fixed_to_double(seat.y) };
+    };
+    if (fixture and (target == null or target.?.surface != s)) return null;
+    if (!c.output_contains(s.server, point[0], point[1])) return null;
+    const w: f32 = @floatFromInt(f.box.width);
+    const h: f32 = @floatFromInt(f.box.height);
+    const x: f32 = @floatCast(point[0] - @as(f64, @floatFromInt(f.box.x)));
+    const y: f32 = @floatCast(point[1] - @as(f64, @floatFromInt(f.box.y)));
+    return border_glow.quantized(border_glow.probe(w, h, 0, x, y, st.glow.reach));
+}
+
+fn highlights(s: *const Surface, f: *const Frame) Highlight {
+    return .{ .active = activeSlot(s), .hovered = f.hovered, .pressed = f.pressed, .glow = f.glow };
+}
+
+// Pixels only change: the existing layout, source rectangles, input and
+// frame geometry remain valid. On allocations failing leave the old
+// strip visible, then retry from its stale memo on the next real repaint.
+pub fn refreshHighlights(server: *c.struct_server) void {
+    if (!installed and !fixture) return;
+    const target = hoveredTarget(server);
+    var it = Surfaces.init(&server.surfaces);
+    while (it.next()) |s| {
+        const f = Frame.find(s) orelse continue;
+        const st = f.cached orelse continue;
+        f.hovered = if (st.band > 0 and target != null and target.?.surface == s and target.?.resize_edges == 0) target.?.slot else null;
+        f.glow = glowFor(s, f, st, target);
+        const state = highlights(s, f);
+        const radius: f32 = @floatCast(f.clip.radii[0]);
+        for (&f.sides, band_raster.nativeRimStrips(f.box.width, f.box.height, st.depth(), radius), 0..) |*v, b, i| {
+            const shown = state.forSide(i, f.box, st);
+            if (std.meta.eql(f.painted[i], shown)) continue;
+            if (b.w <= 0 or b.h <= 0) continue;
+            if (paint(v, b, st, f.box, f.scale, shown, radius)) f.painted[i] = shown;
+        }
+    }
+}
+
+// The fixed 64-bit provenance table has no spare Site; tag band-only
+// requests with an explicit Detail so the established IDs remain stable.
+fn repaintBand(server: *c.struct_server) void {
+    const origin = @import("native_repaint_origin.zig");
+    origin.emitDetail(server, .unknown, origin.detailBit(.band_visual));
+}
+
+// Compare the final pointer state with the retained highlight. This works
+// even when a button release or keyboard focus transition produces no motion.
+pub fn hoverNeedsFrame(server: *c.struct_server) bool {
+    if ((!installed and !fixture) or server.publish == null or server.failed != 0 or server.scene == null) return false;
+    const target = hoveredTarget(server);
+    var it = Surfaces.init(&server.surfaces);
+    while (it.next()) |s| {
+        const f = Frame.find(s) orelse continue;
+        const st = f.cached orelse continue;
+        const next = if (st.band > 0 and target != null and target.?.surface == s and target.?.resize_edges == 0) target.?.slot else null;
+        if (next != f.hovered or !std.meta.eql(glowFor(s, f, st, target), f.glow)) return true;
+    }
+    return false;
+}
+
+pub fn inputHoverChanged(seat: *c.struct_seat) void {
+    if (!installed) return;
+    const server: *c.struct_server = seat.server;
+    if (hoverNeedsFrame(server)) repaintBand(server);
+}
+
+// Real KMS motion and capability changes already request a normal repaint.
+// Nested motion/keyboard focus may not. A final button dispatch in either
+// backend also calls inputHoverChanged after all ownership bookkeeping.
+pub fn nestedHoverChanged(seat: *c.struct_seat) void {
+    if (!installed or seat.cursor.local) return;
+    inputHoverChanged(seat);
+}
+
+pub fn mark(s: *Surface, slot: ?chrome.Slot) void {
+    if ((installed or fixture) and s.tree != null) if (Frame.find(s)) |f| {
+        if (slot != null and (f.cached == null or f.cached.?.band == 0)) return;
+        if (f.pressed == slot) return;
+        f.pressed = slot;
+        if (installed) repaintBand(s.server);
+    };
+}
+pub fn release(s: *Surface, x: f64, y: f64, click: bool) void {
+    if (!installed and !fixture) return;
+    if (s.tree == null) return;
+    const f = Frame.find(s) orelse return;
+    const slot = f.pressed orelse return;
+    f.pressed = null;
+    // Process the existing action first; do not repick the input before
+    // validating the press. Clearing the tint afterwards is a visual-only
+    // repaint, even when the click did not queue a configure.
+    defer if (installed) {
+        repaintBand(s.server);
+    };
+    if (!click or c.window_modal(s) != s) return;
+    const current = hit(s.server, x, y) orelse return;
+    if (current.surface != s or current.slot != slot or current.resize_edges != 0) return;
+    runControl(s, slot);
+}
+
+const control_policy = @import("start_menu/preview_band_policy.zig");
+
+/// The ordinary on-window click and the Start preview use one native
+/// command runner. The trusted launcher handles restore through seat focus.
+fn runControl(s: *Surface, slot: chrome.Slot) void {
+    switch (control_policy.intent(s.minimized, slot) orelse return) {
+        .restore => {},
+        .minimize => c.window_minimize(s),
+        .maximize => _ = c.window_toggle_mode(s, false),
+        .tile => @import("native_window.zig").bandTile(s, control_policy.tileFor(slot, @import("snap_model.zig").Tile).?),
+    }
+}
+
+/// Bit 31 is decoration eligibility, low bits are the real available
+/// control slots. Inactive workspaces keep the rim, but do not expose a
+/// command that requires a visible scene root. A minimized card can restore
+/// via the established launcher activation (including another workspace).
+pub fn previewMask(s: *Surface) u32 {
+    if (comptime !installed) return 0;
+    if (style(s) == null or s.owner != null or s.server.*.head_count == 0) return 0;
+    var mask: u32 = @as(u32, 1) << 31;
+    if (s.minimized) return mask | slotBit(.bottom);
+    if (s.root != s or !@import("native_workspace.zig").visible(s) or c.window_modal(s) != s) return mask;
+    const limits = s.window.limits;
+    const fixed = limits.min_width > 0 and limits.min_height > 0 and limits.min_width == limits.max_width and limits.min_height == limits.max_height;
+    for (std.enums.values(chrome.Slot)) |slot| {
+        const allow = switch (control_policy.intent(false, slot) orelse continue) {
+            .restore => false,
+            .minimize => true,
+            .maximize => !fixed,
+            .tile => !fixed and @import("native_window.zig").bandTileAvailable(s, control_policy.tileFor(slot, @import("snap_model.zig").Tile).?),
+        };
+        if (allow) mask |= slotBit(slot);
+    }
+    return mask;
+}
+
+fn slotBit(slot: chrome.Slot) u32 {
+    return @as(u32, 1) << @intCast(@intFromEnum(slot));
+}
+
+pub fn previewAvailable(s: *Surface, raw: u32) bool {
+    if (comptime !installed) return false;
+    if (raw >= std.enums.values(chrome.Slot).len) return false;
+    return previewMask(s) & slotBit(@enumFromInt(raw)) != 0;
+}
+
+pub fn previewRun(s: *Surface, raw: u32) bool {
+    if (comptime !installed) return false;
+    if (!previewAvailable(s, raw) or s.minimized) return false;
+    runControl(s, @enumFromInt(raw));
+    return true;
+}
+
+// The renderer and Classic painter must belong to the exact same Zig
+// module. Both direct desktop roots and desktop-as-an-import build this.
+test "native band uses UI-owned painter and glow modules" {
+    comptime {
+        if (band_ink != ui.control_band_ink or
+            band_raster != ui.control_band_raster or
+            border_glow != ui.border_glow)
+            @compileError("native and Classic band painters must have one module owner");
+    }
+}

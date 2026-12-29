@@ -284,7 +284,7 @@ pub const Manager = struct {
     fn syncTree(server: *Server, tree: *layout.Tree, id: u8, output: ?*@import("Output.zig"), tops: []const *Top, members: []const layout.Member) !void {
         const box = if (output) |out| @import("world/panorama.zig").workspaceBox(out, id) else @import("wlroots").Box{ .x = 0, .y = 0, .width = 0, .height = 0 };
         if (@import("hybrid_zones.zig").settings(&server.world.workspaces, id)) |zone| if (zone.mode == .master_stack) {
-            return tree.syncMaster(gpa, members, .{ .x = box.x, .y = box.y, .width = box.width, .height = box.height }, server.config.compositor.windowGap());
+            return tree.syncMaster(gpa, members, box.toModel(), server.config.compositor.windowGap());
         };
         for (tops) |top| {
             if (top.workspace_id != id or tree.contains(key(top))) continue;
@@ -296,7 +296,7 @@ pub const Manager = struct {
                 break;
             };
         }
-        try tree.sync(gpa, members, .{ .x = box.x, .y = box.y, .width = box.width, .height = box.height }, server.config.compositor.windowGap());
+        try tree.sync(gpa, members, box.toModel(), server.config.compositor.windowGap());
     }
 };
 

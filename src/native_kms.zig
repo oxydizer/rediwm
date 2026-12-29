@@ -384,6 +384,8 @@ pub const Kms = struct {
         if (self.events == null or (server.seat == null and !c.seat_init(server))) return false;
         if (!self.started and !c.text_init_direct(server.seat orelse return false)) return false;
         server.publish = publish;
+        server.test_fixture_card = if (fixtureCard(self)) fixtureCardLive else null;
+        server.test_sample_presented = if (sampleFixture(self)) samplePresented else null;
         if (self.availability_enabled) {
             server.causal_repaint = causalRepaint;
             server.causal_transaction = causalTransaction;
@@ -452,6 +454,7 @@ pub const Kms = struct {
                 @import("native_repaint_origin.zig").emit(server, .kms_show_first_frame_2);
             }
             self.started = true;
+            self.reached(c.STARTUP_FIRST_FRAME);
             c.ready(server);
             return true;
         }
@@ -466,6 +469,8 @@ pub const Kms = struct {
         if (self.fd < 0) return;
         const server = self.server;
         server.capture_suspended = true;
+        server.test_fixture_card = null;
+        server.test_sample_presented = null;
         if (server.clipboard_access_changed) |notify| notify(server.seat);
         server.idle_probe = null;
         server.move_probe = null;
@@ -509,6 +514,10 @@ pub const Kms = struct {
         _ = c.close(self.fd);
         self.fd = -1;
         self.away = false;
+    }
+
+    fn reached(self: *const Kms, step: c.enum_startup_step) void {
+        if (self.host.startup) |tell| tell(self.host.context, step);
     }
 
     // Also true if the card was lost again while it was being set up, by a
@@ -689,6 +698,42 @@ pub const Kms = struct {
         return node != null and c.strcmp(node, self.path.?) == 0 and value != null and c.strcmp(value, "1") == 0;
     }
 };
+
+// Real DRM devices are character devices, never AF_UNIX SEQPACKET
+// sockets. Verify the actual managed backend FD, not just a test variable.
+// The ipc-suite interposer duplicates its private socketpair as the card.
+fn fixtureCard(kms: *const Kms) bool {
+    if (kms.session == null or kms.fd < 0) return false;
+    const backend_name = std.c.getenv("LIBSEAT_BACKEND") orelse return false;
+    if (!std.mem.eql(u8, std.mem.span(backend_name), "fixture")) return false;
+    var kind: c_int = 0;
+    var len: c.socklen_t = @sizeOf(c_int);
+    if (c.getsockopt(kms.fd, c.SOL_SOCKET, c.SO_TYPE, &kind, &len) != 0 or len != @sizeOf(c_int) or kind != c.SOCK_SEQPACKET) return false;
+    var address: c.struct_sockaddr_storage = std.mem.zeroes(c.struct_sockaddr_storage);
+    len = @sizeOf(c.struct_sockaddr_storage);
+    if (c.getsockname(kms.fd, @ptrCast(&address), &len) != 0 or address.ss_family != c.AF_UNIX) return false;
+    len = @sizeOf(c.struct_sockaddr_storage);
+    return c.getpeername(kms.fd, @ptrCast(&address), &len) == 0 and address.ss_family == c.AF_UNIX;
+}
+
+fn fixtureCardLive(server: [*c]Server) callconv(.c) bool {
+    return fixtureCard(backend(server));
+}
+
+fn sampleFixture(kms: *const Kms) bool {
+    const scenario = std.c.getenv("REDIWM_TEST_KMS_CASE") orelse return false;
+    return std.mem.eql(u8, std.mem.span(scenario), "ipc-suite") and fixtureCard(kms);
+}
+
+fn samplePresented(raw: [*c]Server, head: c_uint, x: c_int, y: c_int, width: u32, height: u32, pixels: [*c]u32, capacity: usize, epoch: u64, layout: u64) callconv(.c) bool {
+    const server: *Server = raw;
+    const kms = backend(raw);
+    if (!sampleFixture(kms) or !kms.started or kms.away or kms.lost() or server.failed != 0 or server.locker != null or
+        server.guard_view != null or server.capture_suspended or !server.presentation_available or c.desktop_capturing(server) or
+        server.desktop_capture_pending != null or epoch != server.capture_epoch or layout != server.capture_layout_revision or
+        head >= server.head_count or head >= kms.count or pixels == null or capacity != @as(usize, width) * height or capacity > 32768) return false;
+    return kms.outputs[head].samplePresented(x, y, width, height, pixels[0..capacity], epoch, layout);
+}
 
 fn cursorMotionProbe(server: [*c]Server, event_ns: u64, dispatch_ns: u64) callconv(.c) void {
     const kms = backend(server);
@@ -904,7 +949,9 @@ fn dispatch(fd: c_int, mask: u32, data: ?*anyopaque) callconv(.c) c_int {
 const listener: c.struct_libseat_seat_listener = .{ .enable_seat = enableSeat, .disable_seat = disableSeat };
 
 fn enableSeat(_: ?*c.struct_libseat, data: ?*anyopaque) callconv(.c) void {
-    from(data).requested = true;
+    const kms = from(data);
+    kms.requested = true;
+    kms.reached(c.STARTUP_SEAT_ACTIVE);
 }
 
 fn disableSeat(session: ?*c.struct_libseat, data: ?*anyopaque) callconv(.c) void {
@@ -971,7 +1018,11 @@ fn start(server: [*c]Server) callconv(.c) bool {
     const fd = c.libseat_get_fd(kms.session);
     if (fd < 0) return false;
     kms.seat_events = c.wl_event_loop_add_fd(c.wl_display_get_event_loop(server.*.display), fd, c.WL_EVENT_READABLE, seatEvent, kms);
-    return kms.seat_events != null and kms.watchConnectors() and c.libseat_dispatch(kms.session, 0) >= 0 and
+    if (kms.seat_events == null or !kms.watchConnectors()) return false;
+    // The VT is in graphics mode, and the event of the seat will be heard, so
+    // the VT can come to the front. The seat may become active only after that.
+    kms.reached(c.STARTUP_SEAT_OPEN);
+    return c.libseat_dispatch(kms.session, 0) >= 0 and
         server.*.failed == 0 and kms.openCard();
 }
 

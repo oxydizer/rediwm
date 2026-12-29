@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """KDE decoration negotiation, lifecycle, rule overrides and real chrome controls."""
+from wayland_test_socket import wayland_display_name
 import os
 from pathlib import Path
 import subprocess
@@ -38,7 +39,7 @@ def run():
         clients = []
         try:
             with IPCClient(tmp) as ipc:
-                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                display = wayland_display_name(tmp)
                 env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display)
 
                 def start(order, mode):

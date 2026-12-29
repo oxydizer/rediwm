@@ -149,15 +149,23 @@ fn collect(server: *Server, state: *Switcher) bool {
     return true;
 }
 
-fn draw(seat: *Seat) bool {
-    const state = &seat.switcher;
-    const viewport = layout.viewport(state.work.width, state.work.height, state.count, state.selected) orelse return false;
-    const box: Box = .{
+const Painted = struct { viewport: layout.Viewport, box: Box };
+
+fn presented(state: *const Switcher) ?Painted {
+    const viewport = layout.viewport(state.work.width, state.work.height, state.count, state.selected) orelse return null;
+    return .{ .viewport = viewport, .box = .{
         .x = state.work.x + @divTrunc(state.work.width - viewport.width, 2),
         .y = state.work.y + @divTrunc(state.work.height - viewport.height, 2),
         .width = viewport.width,
         .height = viewport.height,
-    };
+    } };
+}
+
+fn draw(seat: *Seat) bool {
+    const state = &seat.switcher;
+    const painted = presented(state) orelse return false;
+    const viewport = painted.viewport;
+    const box = painted.box;
     var rows: [c.NATIVE_SWITCHER_MAX_WINDOWS]c.struct_desktop_window = undefined;
     for (0..viewport.count) |row| {
         const index = viewport.first + row;
@@ -242,11 +250,37 @@ pub fn step(seat: *Seat, reverse: bool) bool {
     return true;
 }
 
+/// A left press can select only the currently painted viewport, with a live
+/// frozen map-ID lease. Reuse the actual draw geometry, not a second layout.
+/// The caller owns both button edges and never sends either to a client.
+pub fn press(seat: *Seat, code: u32) void {
+    if (!active(seat)) return;
+    const target = pointerTarget(seat, code);
+    // Install the release fence for hits and misses before either activation
+    // or retirement can repick pointer focus.
+    seat.switcher_pointer_grab = true;
+    seat.press_serial = 0;
+    if (target) |window| acceptTarget(seat, window) else dismiss(seat);
+}
+
+fn pointerTarget(seat: *Seat, code: u32) ?*Surface {
+    if (code != 0x110 or !seat.inside or !valid(seat)) return null;
+    const painted = presented(&seat.switcher) orelse return null;
+    const x = c.wl_fixed_to_double(seat.x) - @as(f64, @floatFromInt(painted.box.x));
+    const y = c.wl_fixed_to_double(seat.y) - @as(f64, @floatFromInt(painted.box.y));
+    const index = painted.viewport.hit(x, y) orelse return null;
+    return find(seat.server, seat.switcher.ids[index]);
+}
+
 pub fn accept(seat: *Seat) void {
     if (!active(seat)) return;
     if (!valid(seat)) return dismiss(seat);
     const id = seat.switcher.ids[seat.switcher.selected];
     const target = find(seat.server, id) orelse return dismiss(seat);
+    acceptTarget(seat, target);
+}
+
+fn acceptTarget(seat: *Seat, target: *Surface) void {
     _ = cancel(seat);
     if (seat.selected == target) {
         Origin.emitDetail(seat.server, .seat_windows_seat_activate_window, Origin.detailBit(.desktop));

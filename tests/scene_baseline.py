@@ -23,6 +23,7 @@ Machine-dependent: only compare runs from the same machine, preferably interleav
 keep a laptop on AC power (the harness refuses to start on battery, records the power
 state at the start and end of every session and warns if it changed).
 """
+from wayland_test_socket import find_wayland_display_name
 import argparse
 import json
 import math
@@ -179,7 +180,7 @@ class Session:
             self.log.close()
             raise
         self.ipc.wait_for("wallpaper_presented", timeout_ms=15000)
-        self.display = wait_for(lambda: next((p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock")), None),
+        self.display = wait_for(lambda: find_wayland_display_name(tmp),
                                 "wayland display")
         self.outputs = sorted(self.ipc.get_outputs(), key=lambda o: o["x"])
         self.clients = {}

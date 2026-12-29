@@ -13,6 +13,7 @@ minimized. Explicit sync skips without a render node, GBM or a
 timeline-capable renderer; the vkcube case without vkcube or a driver that
 uses fifo-v1.
 """
+from wayland_test_socket import wayland_display_name
 import os
 from pathlib import Path
 import shutil
@@ -165,7 +166,7 @@ def run():
         client_log = tmp / "client.log"
         try:
             socket_path = wait_for(lambda: next(tmp.glob("rediwm-*.sock"), None), "IPC unavailable")
-            display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+            display = wayland_display_name(tmp)
             env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display)
             if node:
                 env["FIFO_RENDER_NODE"] = node

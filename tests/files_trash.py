@@ -4,6 +4,7 @@
 The trash is a fixture under a scratch XDG_DATA_HOME, so
 nothing touches the host's trash. Ground truth is the filesystem.
 """
+from wayland_test_socket import wayland_display_name
 import os
 from pathlib import Path
 import subprocess
@@ -69,7 +70,7 @@ def run():
         peers = []
         try:
             with IPCClient(tmp).connect() as ipc:
-                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                display = wayland_display_name(tmp)
                 env = dict(os.environ, HOME=str(home), XDG_RUNTIME_DIR=str(tmp), XDG_DATA_HOME=str(data),
                            XDG_STATE_HOME=str(tmp / "state"), XDG_CONFIG_HOME=str(tmp / "config"),
                            REDIWM_CONFIG=str(tmp / "rediwm-config.toml"), WAYLAND_DISPLAY=display,

@@ -190,7 +190,8 @@ pub fn glowProbe(toplevel: *const Toplevel, lx: f64, ly: f64) ?border_glow.Probe
 /// a change of strength or of the whole-pixel place repaints, so a still pointer
 /// costs nothing. Facing edges can share the same pointer position.
 pub fn setGlow(toplevel: *Toplevel, probe: ?border_glow.Probe) void {
-    const near: f32 = if (probe) |found| @round(found.near * 64) / 64 else 0;
+    const sample = border_glow.quantized(probe);
+    const near: f32 = if (sample) |found| found.near else 0;
     const now = nowMs();
     var changed = false;
     if (near != toplevel.glow_near) {
@@ -198,9 +199,9 @@ pub fn setGlow(toplevel: *Toplevel, probe: ?border_glow.Probe) void {
         toplevel.glow_anim.retargetTo(now, near, anim.curveFor(.titlebar_hover));
         changed = true;
     }
-    if (probe) |found| {
-        const x = @round(found.x);
-        const y = @round(found.y);
+    if (sample) |found| {
+        const x = found.x;
+        const y = found.y;
         if (near > 0 and (x != toplevel.glow_x or y != toplevel.glow_y)) {
             toplevel.glow_x = x;
             toplevel.glow_y = y;
@@ -218,7 +219,7 @@ pub fn tickGlow(toplevel: *Toplevel, now_ms: i64) bool {
 }
 
 pub fn tickHover(toplevel: *Toplevel, now_ms: i64) bool {
-    const rail_active = @import("rail.zig").tick(toplevel,now_ms);
+    const rail_active = @import("rail.zig").tick(toplevel, now_ms);
     const corners = toplevel.tickCornerAccents(now_ms);
     // Every sampler must run each frame (they track their own last value).
     const border = toplevel.hover_anim.sampleChanged(now_ms, anim.rasterAlphaQuantum());

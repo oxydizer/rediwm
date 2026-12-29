@@ -1,5 +1,6 @@
 """Exercise the nested executable under an isolated RediWM headless session."""
 from contextlib import ExitStack
+from fixture_placement import place
 from seat import Observer, exercise, exercise_grabs
 import os
 from pathlib import Path
@@ -24,8 +25,10 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
     config = root / "config.toml"
     config.write_text('[compositor]\nxwayland = false\nother_app_chrome = "never"\n'
                       # The host inherits Ctrl+period even with an empty bindings table.
-                      # Pass it through to the nested emoji picker.
-                      '[animations]\nenabled = false\n[keybinds]\n"Ctrl+period" = "noop"\n"Super+space" = "noop"\n')
+                      # Pass it through to the nested emoji picker. Explicit lone Super
+                      # no-ops keep Classic from opening its own Start while
+                      # delivering the real nested keyboard gesture.
+                      '[animations]\nenabled = false\n[keybinds]\n"Ctrl+period" = "noop"\n"Super+space" = "noop"\n"Super_L" = "noop"\n"Super_R" = "noop"\n')
     x11_scale = sys.argv[sys.argv.index("--x11-scale") + 1] if "--x11-scale" in sys.argv else None
     if x11_scale:
         assert "--xwayland" in sys.argv
@@ -127,8 +130,30 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
         # An ordinary second client covers what a new window does by itself.
         nested = Path(env.setdefault("REDIWM_CONFIG", str(root / "native.toml")))
         with nested.open("a") as settings:
-            settings.write('\n[[window_rules]]\napp_id = "native.fixture.hole"\n'
-                           'always_on_top = true\nfocus = false\n')
+            # The nested host exposes only its own client_box to parent IPC.
+            # Keep the SHM hit, grab, density and lock probes on the same
+            # logical pixel. Screenshot and recording pickers locate real
+            # painted content themselves and should exercise the cascade.
+            if not (recording or screenshot):
+                place(settings, "sample", 40, 40)
+            place(settings, "native.fixture.hole", 40, 40)
+            settings.write('always_on_top = true\nfocus = false\n')
+            if "--security" in sys.argv:
+                for probe in ("capture.red", "capture.green"):
+                    place(settings, probe, 0, 0)
+            if "--interop" in sys.argv:
+                for probe in ("native.popup", "rediwm.pointer-constraints",
+                              "rediwm.desktop-transfer", "rediwm.single-pixel-fixture"):
+                    place(settings, probe, 0, 0)
+                # Keep the edge pixel outside the modal on the owner.
+                # No placement override for the transient itself.
+                settings.write('[[window_rules]]\napp_id = "native.popup"\ndialog = true\ndecorations = "client"\n')
+            if "--dmabuf" in sys.argv:
+                place(settings, "rediwm.presentation-fixture", 0, 0)
+            # Only the expression probe samples a fixed right-aligned strip.
+            # The running-app drill uses this ID with synthetic titles.
+            place(settings, "rediwm-calculator", 0, 0)
+            settings.write('title = "Calculator"\n')
     command = [desktop_binary or out / app, parent, child]
     if "--supervised" in sys.argv and "--owned-xwayland" not in sys.argv:
         import supervised
@@ -787,7 +812,7 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
         desktop.exercise_running_choices(ipc, identity, client, observe)
     if desktop_binary:
         ipc.focus_window(identity)
-        ordinary = observe("inset")
+        ordinary = observe("inset", "native.fixture.ordinary", "SHM sample")
         if "focus 0" not in ordinary.events:
             ordinary.expect("focus 0")
         client.expect("blur")

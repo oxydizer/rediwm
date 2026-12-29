@@ -22,6 +22,7 @@ the first argument). Runs a private headless compositor and session bus;
 nothing reaches host audio. Pass --width/--height to qualify another
 supported layout configuration (default 960x540).
 """
+from wayland_test_socket import wayland_display_name
 import os
 import shutil
 import struct
@@ -129,7 +130,7 @@ def run():
                         time.sleep(.12)
                     raise TimeoutError("the sidebar width never settled")
 
-                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                display = wayland_display_name(tmp)
 
                 def launch():
                     """A fresh Files process on Music, its window found by

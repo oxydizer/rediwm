@@ -22,7 +22,7 @@ const properties = "org.freedesktop.DBus.Properties";
 const daemon = "org.freedesktop.DBus";
 const daemon_path = "/org/freedesktop/DBus";
 
-const Mode = enum { offline, relay_delay_replace, relay_delay_async, relay_delay_session, relay_delay_lock, relay_delay_sleep, relay_delay_owner, relay_delay_disconnect, relay_delay_timeout, relay_delay_wrong, relay_delay_reader, relay_delay_stale, relay_session, relay_lock, relay_sleep, relay_owner, relay_disconnect, relay_lease, relay_stale, events, wrong_sender, wrong_serial, wrong_path, wrong_identity, inactive, stale_reply, denied_subscription, disconnect, sleep_owner_loss, sleep_malformed, sleep_disconnect, query_disconnect };
+const Mode = enum { offline, relay_delay_replace, relay_delay_async, relay_delay_session, relay_delay_lock, relay_delay_sleep, relay_delay_owner, relay_delay_disconnect, relay_delay_timeout, relay_delay_wrong, relay_delay_reader, relay_delay_stale, relay_session, relay_lock, relay_sleep, relay_owner, relay_disconnect, relay_lease, relay_stale, events, wrong_sender, wrong_serial, wrong_path, wrong_identity, wrong_seat, foreign_seat, seat_sender, seat_missing, seat_lock, inactive, stale_reply, denied_subscription, disconnect, sleep_owner_loss, sleep_malformed, sleep_disconnect, query_disconnect };
 
 const LeaseBus = @import("secret_supervisor_fixture_main.zig").FixtureBus;
 
@@ -162,6 +162,21 @@ const Mock = struct {
             try body.uint32(uid);
             var buf: [64]u8 = undefined;
             try body.objectPath(try std.fmt.bufPrint(&buf, "/org/freedesktop/login1/user/_{d}", .{uid}));
+        } else if (std.mem.eql(u8, field, "Seat")) {
+            try body.variant("(so)");
+            try body.alignTo(8);
+            try body.string(switch (self.mode) {
+                .seat_missing => "",
+                .foreign_seat => "seat1",
+                else => "seat0",
+            });
+            try body.objectPath(switch (self.mode) {
+                .seat_missing => "/",
+                .wrong_seat, .foreign_seat => "/org/freedesktop/login1/seat/seat1",
+                else => "/org/freedesktop/login1/seat/seat0",
+            });
+            if (self.mode == .seat_sender) return self.alternate.reply(request, "v", &body);
+            if (self.mode == .seat_lock) try lockSignal(conn, selected_path);
         } else if (std.mem.eql(u8, field, "Active")) {
             try body.variant("b");
             try body.boolean(self.mode != .inactive and self.active);
@@ -229,6 +244,51 @@ fn expectObserved(loop: *wl.EventLoop, observer: *transport.Observer, address: [
     const obs = if (observer.observation) |*value| value else return error.NoObservation;
     if (!obs.stateComplete() or obs.input_confirmed or obs.ready(challenge, lease, observer.generation)) return error.UnexpectedPositiveAuthority;
     return challenge;
+}
+
+const Modal = @import("secret_service/prompt_privacy.zig").Modal(.classic);
+
+fn loseSession(context: *anyopaque) void {
+    const modal: *Modal = @ptrCast(@alignCast(context));
+    modal.event(.bus_lost);
+}
+
+// Synthetic seat, sealing and output receipts. Only the bus observation,
+// locked buffers and synchronous revocation are real in this fixture.
+const seat_fixture = @import("secret_service/seat_fixture.zig");
+
+fn openSynthetic(observer: *transport.Observer, modal: *Modal) !Modal.Permit {
+    const permit = try prepareSynthetic(observer, modal);
+    try seat_fixture.exercise(observer, modal, permit, null);
+    const view = modal.view(permit, 3) orelse return error.NoMask;
+    if (!std.mem.eql(u8, view.password, "•") or !std.mem.eql(u8, view.confirmation.?, "•") or
+        observer.observation.?.input_confirmed) return error.BadMaskOrAuthority;
+    return permit;
+}
+
+fn prepareSynthetic(observer: *transport.Observer, modal: *Modal) !Modal.Permit {
+    const permit = try seat_fixture.begin(observer, modal, .{ .context = modal, .revoke = loseSession });
+    if (!modal.sealed(permit, 1) or modal.key(permit, .virtual_keyboard, .password, "x", 2)) return error.BadSeat;
+    return permit;
+}
+
+fn checkLoss(observer: *transport.Observer, modal: *Modal, permit: Modal.Permit) !void {
+    // Check memory before any subsequent input, view, timer or teardown.
+    if (modal.phase != .retiring or modal.guard.interactive or observer.loss != null or
+        modal.password.len != 0 or modal.confirmation.len != 0 or
+        !std.mem.allEqual(u8, modal.password.bytes, 0) or
+        !std.mem.allEqual(u8, modal.confirmation.bytes, 0)) return error.PromptStillLive;
+    if (modal.key(permit, .physical_seat, .password, "x", 4) or modal.acquire() != null) return error.StaleInput;
+    modal.replacement(permit, 0, 11);
+    modal.presented(permit, 0, 11, true);
+    modal.replacement(permit, 1, 12);
+    modal.presented(permit, 1, 12, false);
+    modal.resourcesGone(permit);
+    modal.presented(permit, 1, 12, true);
+    if (modal.phase != .retiring) return error.DiscardReleasedPrompt;
+    modal.replacement(permit, 1, 13);
+    modal.presented(permit, 1, 13, true);
+    if (modal.phase != .idle or modal.acquire() != null) return error.BadRetirement;
 }
 
 fn expectLifecycleRefused(observer: *transport.Observer, address: []const u8, lease: grant.Lease, serial: u64) !void {
@@ -461,29 +521,52 @@ pub fn main(init: std.process.Init) !void {
     defer loop.destroy();
     if (mode == .offline) {
         try offlineDelay(root);
+        try @import("secret_service/prompt_host_fixture.zig").offline(loop);
         // Exercise the lease fence independently of transport availability.
         // Seed pending metadata only. No child, D-Bus query or grant.
         const supervision = @import("session/secret_service_supervision.zig");
         var inactive: supervision.Owned = .{ .pid = 0, .handle = null, .sender = .{ .fd = null } };
-        for (0..5) |scenario| {
+        // Repeat each pending case with checked synthetic replies and a
+        // visible modal. The synthetic replies omit input confirmation.
+        const faults = std.enums.values(seat_fixture.Fault);
+        for (0..10 + faults.len) |index| {
+            const scenario = index % 5;
+            const current_lease = published.verifiedLease() orelse return error.FixtureLeaseFailed;
             var watch = transport.Observer.init(allocator, loop);
             defer watch.deinit();
             watch.status = .checking;
             watch.generation = 1;
-            watch.lease = lease;
-            watch.challenge = .{ .serial = 1, .publication_generation = 1, .lease_generation = lease.generation, .nonce = @splat(1) };
+            watch.lease = current_lease;
+            watch.challenge = .{ .serial = 1, .publication_generation = 1, .lease_generation = current_lease.generation, .nonce = @splat(1) };
+            var modal = try Modal.init();
+            defer modal.deinit();
+            defer watch.loss = null;
+            const permit = if (index >= 5) blk: {
+                const evidence = @import("secret_service/authority_fixture_evidence.zig");
+                const verified = evidence.build(watch.challenge.?, current_lease, .missing_input) orelse return error.NoObservation;
+                watch.observation = verified.observation;
+                watch.status = .observed;
+                if (index >= 10) {
+                    const active = try prepareSynthetic(&watch, &modal);
+                    try seat_fixture.exercise(&watch, &modal, active, faults[index - 10]);
+                    watch.cancel();
+                    try checkLoss(&watch, &modal, active);
+                    continue;
+                }
+                break :blk try openSynthetic(&watch, &modal);
+            } else null;
             var owner: supervision.Relay = .{
                 .owned = &inactive,
                 .watch = .{ .observer = &watch, .address = address },
                 .watch_generation = 1,
                 .published = true,
                 .publication_generation = 1,
-                .published_lease = lease,
+                .published_lease = current_lease,
             };
             try owner.dispatchObservation(&published, 0);
             if (owner.retired) return error.CurrentLeaseRefused;
             switch (scenario) {
-                0 => try owner.lockChanged(true, lease),
+                0 => try owner.lockChanged(true, current_lease),
                 1 => try owner.suspended(),
                 2 => try owner.beforePublication(),
                 3 => owner.publication_generation += 1,
@@ -493,6 +576,7 @@ pub fn main(init: std.process.Init) !void {
                 },
             }
             try owner.dispatchObservation(&published, 0);
+            if (permit) |current| try checkLoss(&watch, &modal, current);
             if (watch.status != .retired or watch.challenge != null or owner.watch_generation != null or
                 (scenario >= 3 and !owner.retired)) return error.ObservationSurvivedRevocation;
         }
@@ -658,16 +742,38 @@ pub fn main(init: std.process.Init) !void {
             if (mode == .relay_owner and observer.reason != .owner_change) return error.WrongRetirementCause;
             if (mode == .relay_stale and observer.reason != .lock) return error.WrongRetirementCause;
         }
+    } else if (mode == .foreign_seat) {
+        // A valid session on another seat can be observed, never admitted.
+        const challenge = try expectObserved(loop, &observer, address, lease, 1);
+        var modal = try Modal.init();
+        defer modal.deinit();
+        defer observer.loss = null;
+        if (prepareSynthetic(&observer, &modal)) |_| return error.ForeignSeatAdmitted else |err| {
+            if (err != error.WrongLoginSeat) return err;
+        }
+        if (observer.loss != null or modal.phase != .idle or modal.guard.interactive or
+            mock.path_calls != 1 or mock.property_calls != 6) return error.ForeignSeatSideEffects;
+        if (observer.start(address, transport.fixture_service, lease, challenge)) |_| return error.ReusedChallenge else |err| {
+            if (err != error.StaleObservation or observer.status != .retired or observer.reason != .stale_request)
+                return error.WrongRetirementCause;
+        }
     } else if (mode == .events or mode == .disconnect or mode == .sleep_owner_loss or mode == .sleep_malformed or mode == .sleep_disconnect) {
         _ = try expectObserved(loop, &observer, address, lease, 1);
+        var modal = try Modal.init();
+        defer modal.deinit();
+        defer observer.loss = null;
+        const old_ticket = observer.observation.?.ticket;
+        var permit = try openSynthetic(&observer, &modal);
         if (mode == .disconnect) {
             try stdout.interface.print("OBSERVED\n", .{});
             try stdout.interface.flush();
             try expectDisconnected(loop, &observer);
+            try checkLoss(&observer, &modal, permit);
             try expectLifecycleRefused(&observer, address, lease, 2);
         } else if (mode != .events) {
             try phaseSignal(primary, "PrepareForSleep", true);
             try waitStatus(loop, &observer, .retired);
+            try checkLoss(&observer, &modal, permit);
             if (observer.reason != .sleep) return error.WrongRetirementCause;
             try expectLifecycleRefused(&observer, address, lease, 2);
             if (mode == .sleep_disconnect) {
@@ -696,7 +802,7 @@ pub fn main(init: std.process.Init) !void {
                 const resume_settle = platform.clock.monotonicMs() + 500;
                 while (platform.clock.monotonicMs() < resume_settle) try loop.dispatch(25);
             }
-            if (observer.resume_seen or mock.path_calls != 1 or mock.property_calls != 5) return error.UnexpectedResume;
+            if (observer.resume_seen or mock.path_calls != 1 or mock.property_calls != 6) return error.UnexpectedResume;
             try expectLifecycleRefused(&observer, address, lease, 3);
         } else {
             try lockSignal(primary, other_path);
@@ -705,19 +811,25 @@ pub fn main(init: std.process.Init) !void {
             if (observer.status != .observed) return error.ForeignPathAffectedObservation;
             try lockSignal(primary, selected_path);
             try waitStatus(loop, &observer, .retired);
+            try checkLoss(&observer, &modal, permit);
             if (observer.reason != .lock) return error.WrongRetirementCause;
 
             _ = try expectObserved(loop, &observer, address, lease, 2);
+            if (observer.watchLoss(old_ticket, .{ .context = &modal, .revoke = loseSession })) return error.StaleWatch;
+            permit = try openSynthetic(&observer, &modal);
             mock.active = false;
             try activeLost(primary);
             try waitStatus(loop, &observer, .retired);
+            try checkLoss(&observer, &modal, permit);
             if (observer.reason != .selected_change) return error.WrongRetirementCause;
             mock.active = true;
 
             const before_sleep = try expectObserved(loop, &observer, address, lease, 3);
+            permit = try openSynthetic(&observer, &modal);
             const old_generation = observer.generation;
             try phaseSignal(primary, "PrepareForSleep", true);
             try waitStatus(loop, &observer, .retired);
+            try checkLoss(&observer, &modal, permit);
             if (observer.reason != .sleep) return error.WrongRetirementCause;
             try expectLifecycleRefused(&observer, address, lease, 4);
             try phaseSignal(primary, "PrepareForSleep", false);
@@ -730,27 +842,33 @@ pub fn main(init: std.process.Init) !void {
                 if (err != error.StaleObservation) return err;
             }
             _ = try expectObserved(loop, &observer, address, lease, 4);
+            permit = try openSynthetic(&observer, &modal);
             if (observer.generation <= old_generation) return error.ReusedGeneration;
             try removed(primary);
             try waitStatus(loop, &observer, .retired);
+            try checkLoss(&observer, &modal, permit);
             if (observer.reason != .removed) return error.WrongRetirementCause;
 
             _ = try expectObserved(loop, &observer, address, lease, 5);
+            permit = try openSynthetic(&observer, &modal);
             try release(loop, primary);
             try claim(loop, alternate);
             try waitStatus(loop, &observer, .retired);
+            try checkLoss(&observer, &modal, permit);
             if (observer.reason != .owner_change) return error.WrongRetirementCause;
             _ = try expectObserved(loop, &observer, address, lease, 6);
+            permit = try openSynthetic(&observer, &modal);
             if (!std.mem.eql(u8, observer.observation.?.uniqueOwner(), alternate.unique_name.?)) return error.WrongNewOwner;
             try phaseSignal(alternate, "PrepareForShutdown", true);
             try waitStatus(loop, &observer, .retired);
+            try checkLoss(&observer, &modal, permit);
             if (observer.reason != .shutdown) return error.WrongRetirementCause;
             try expectLifecycleRefused(&observer, address, lease, 7);
             try phaseSignal(alternate, "PrepareForShutdown", false);
             const shutdown_settle = platform.clock.monotonicMs() + 100;
             while (platform.clock.monotonicMs() < shutdown_settle) try loop.dispatch(10);
             try expectLifecycleRefused(&observer, address, lease, 8);
-            if (mock.path_calls != 6 or mock.property_calls != 30) return error.IncompleteActualQueries;
+            if (mock.path_calls != 6 or mock.property_calls != 36) return error.IncompleteActualQueries;
         }
     } else if (mode == .query_disconnect) {
         _ = try issue(&observer, address, lease, 1);
@@ -767,8 +885,9 @@ pub fn main(init: std.process.Init) !void {
     } else {
         _ = try issue(&observer, address, lease, 1);
         try waitStatus(loop, &observer, .retired);
+        if ((mode == .wrong_seat or mode == .seat_sender or mode == .seat_missing or mode == .seat_lock) and mock.property_calls != 6) return error.MissingSeatQuery;
         if (mode == .denied_subscription and mock.path_calls != 0) return error.UnconfirmedSubscriptionUsed;
-        if (mode == .stale_reply) {
+        if (mode == .stale_reply or mode == .seat_lock) {
             const deadline = platform.clock.monotonicMs() + 5000;
             while (observer.late_replies == 0) {
                 if (platform.clock.monotonicMs() >= deadline) return error.MissingLateReply;
@@ -777,7 +896,7 @@ pub fn main(init: std.process.Init) !void {
             if (observer.reason != .lock) return error.WrongRetirementCause;
         }
         if (mode == .wrong_serial and observer.reason != .transport) return error.WrongRetirementCause;
-        if (mode != .wrong_serial and mode != .stale_reply and observer.reason != .bad_reply) return error.WrongRetirementCause;
+        if (mode != .wrong_serial and mode != .stale_reply and mode != .seat_lock and observer.reason != .bad_reply) return error.WrongRetirementCause;
         if (observer.observation) |*obs| if (obs.stateComplete() or obs.input_confirmed) return error.UnexpectedPositiveAuthority;
     }
     try stdout.interface.print("PASS {s} reason={s} path_calls={d} property_calls={d} late={d}\n", .{ @tagName(mode), @tagName(observer.reason), mock.path_calls, mock.property_calls, observer.late_replies });

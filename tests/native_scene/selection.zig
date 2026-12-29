@@ -51,6 +51,80 @@ test "selection offers lose authority permanently and serial reuse is scoped to 
     }
 }
 
+test "ordinary image selection reassertion is inert after replacement, rejection, and clear" {
+    var seat: c.struct_seat = .{};
+    const client: *c.struct_wl_client = @ptrCast(&seat);
+    var surface: c.struct_surface = .{ .base = h.entries[7].handle() };
+    surface.base.*.client = client;
+    seat.focus = &surface;
+    h.globals = 0;
+    h.errors = 0;
+    h.events = @splat(0);
+    try expect(c.clipboard_init(&seat, null));
+    const clip = &seat.clipboard;
+    c.clipboard_focus(&seat, client);
+    h.bindings[0].?(client, clip, 3, 1);
+    const m = h.entries[1].handle();
+    const manager = h.entries[1].requests(c.struct_wl_data_device_manager_interface);
+    manager.get_data_device.?(client, m, 2, null);
+    const d = h.entries[2].handle();
+    const set = h.entries[2].requests(c.struct_wl_data_device_interface).set_selection.?;
+    const ids = [_]u32{ 3, 4, 5, 6, 8, 9 };
+    defer {
+        for (ids) |id| c.wl_resource_destroy(h.entries[id].handle());
+        for ([_]usize{ 0, 2, 1 }) |id| c.wl_resource_destroy(h.entries[id].handle());
+        h.entries[7] = .{};
+    }
+    for (ids) |id| {
+        manager.create_data_source.?(client, m, id);
+        const r = h.entries[id].handle();
+        const offer = h.entries[id].requests(c.struct_wl_data_source_interface).offer.?;
+        for ([_][*:0]const u8{ "image/png", "text/html", "text/uri-list" }) |mime| offer(client, r, mime);
+    }
+    const first = h.entries[3].handle();
+    const replacement = h.entries[4].handle();
+    const fresh = h.entries[5].handle();
+    const rejected = h.entries[6].handle();
+    const fresh_after_reject = h.entries[8].handle();
+    const fresh_after_clear = h.entries[9].handle();
+    c.remember_input(&seat, d, 42);
+    set(client, d, first, 42);
+    try expect(clip.source != null and clip.source.*.resource == first);
+    try expect(c.source_advertised(clip.source, "image/png") and c.source_advertised(clip.source, "text/html") and c.source_advertised(clip.source, "text/uri-list"));
+    set(client, d, first, 42);
+    try expect(h.errors == 0 and clip.source.*.resource == first);
+    c.remember_input(&seat, d, 43);
+    set(client, d, replacement, 43);
+    try expect(clip.source.*.resource == replacement);
+    const cancellation_count = h.events[c.WL_DATA_SOURCE_CANCELLED];
+    try expect(cancellation_count == 1);
+    c.remember_input(&seat, d, 44);
+    const revision_after_replace = clip.revision;
+    set(client, d, first, 44);
+    try expect(h.errors == 0 and h.events[c.WL_DATA_SOURCE_CANCELLED] == cancellation_count);
+    try expect(clip.source.*.resource == replacement and clip.revision == revision_after_replace and clip.owner_serial == 43);
+    // The replay did not consume the valid new serial.
+    set(client, d, fresh, 44);
+    try expect(clip.source.*.resource == fresh and clip.owner_serial == 44);
+    set(client, d, rejected, 0);
+    try expect(h.errors == 0 and clip.source.*.resource == fresh);
+    c.remember_input(&seat, d, 45);
+    const revision_after_reject = clip.revision;
+    set(client, d, rejected, 45);
+    try expect(h.errors == 0 and clip.source.*.resource == fresh and clip.revision == revision_after_reject);
+    set(client, d, fresh_after_reject, 45);
+    try expect(clip.source.*.resource == fresh_after_reject);
+    c.remember_input(&seat, d, 46);
+    set(client, d, null, 46);
+    try expect(clip.source == null);
+    c.remember_input(&seat, d, 47);
+    const revision_after_clear = clip.revision;
+    set(client, d, first, 47);
+    try expect(h.errors == 0 and clip.source == null and clip.revision == revision_after_clear);
+    set(client, d, fresh_after_clear, 47);
+    try expect(clip.source != null and clip.source.*.resource == fresh_after_clear);
+}
+
 extern fn pipe(*[2]c_int) c_int;
 extern fn close(c_int) c_int;
 var received: c_int = -1;

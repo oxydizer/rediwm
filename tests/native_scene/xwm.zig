@@ -731,6 +731,7 @@ test "native XWM advertises and applies real EWMH cover geometry only after X an
     surface.client_height = 240;
     state.commit(0);
     try expect(surface.xwindow != null);
+    try expect(c.xwm_geometry_settled(surface));
     try t.expectEqual(@as(i32, 77), surface.x_pid);
     try t.expectEqual(@as(i32, 50), surface.tree.*.node.x);
     try t.expectEqual(@as(i32, 60), surface.tree.*.node.y);
@@ -740,13 +741,16 @@ test "native XWM advertises and applies real EWMH cover geometry only after X an
     try t.expectEqual(@as(u32, 1200), fixture_config.width);
     try t.expectEqual(@as(u32, 900), fixture_config.height);
     try expect(surface.fullscreen and surface.window.ack.state == 0);
+    try expect(!c.xwm_geometry_settled(surface));
     notifyGeometry(fixture_sequence, true);
     commitGeometry(surface);
     try expect(surface.window.ack.state == 0);
     notifyGeometry(fixture_sequence - 1, false);
     try expect(surface.window.ack.state == 0);
+    try expect(!c.xwm_geometry_settled(surface));
     notifyGeometry(fixture_sequence, false);
     try t.expectEqual(@as(u32, c.XDG_TOPLEVEL_STATE_FULLSCREEN), surface.window.ack.state);
+    try expect(c.xwm_geometry_settled(surface));
     try t.expectEqual(@as(i32, 0), surface.tree.*.node.x);
     try t.expectEqual(@as(i32, 0), surface.tree.*.node.y);
     const initial_configures = fixture_configures;

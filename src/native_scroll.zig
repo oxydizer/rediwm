@@ -69,6 +69,7 @@ fn menuHost(s: *Seat) ?*const c.struct_desktop_host {
 
 fn axis(data: Data, parent: Pointer, time: u32, id: u32, value: i32) callconv(.c) void {
     const s = seat(data);
+    if (value != 0) s.start_tap = 0;
     c.idle_activity(s);
     if (menuHost(s)) |host| {
         if (id == c.WL_POINTER_AXIS_VERTICAL_SCROLL) {
@@ -107,6 +108,7 @@ fn direction(data: Data, _: Pointer, id: u32, relative: u32) callconv(.c) void {
 
 fn value120(data: Data, _: Pointer, id: u32, value: i32) callconv(.c) void {
     const s = seat(data);
+    if (value != 0) s.start_tap = 0;
     if (menuHost(s) != null) {
         if (id == c.WL_POINTER_AXIS_VERTICAL_SCROLL) s.panel_v120 +|= value;
         return;
@@ -128,4 +130,27 @@ fn value120(data: Data, _: Pointer, id: u32, value: i32) callconv(.c) void {
 fn discrete(data: Data, parent: Pointer, id: u32, steps: i32) callconv(.c) void {
     const result = @mulWithOverflow(steps, @as(i32, step));
     if (result[1] == 0) value120(data, parent, id, result[0]);
+}
+
+// Classic test scroll sends continuous/finger units directly, never wheel
+// detents. A finger zero request ends both axes in a single pointer frame.
+// Use the same listener functions as actual libinput and nested Wayland.
+pub export fn seat_test_scroll(s: *Seat, time: u32, dx: i32, dy: i32, finger: bool, ending: bool) void {
+    if (dx == 0 and dy == 0 and !ending) return;
+    const hovered = s.hover;
+    const panel = menuHost(s) != null;
+    if (!panel) source(s, null, if (finger) c.WL_POINTER_AXIS_SOURCE_FINGER else c.WL_POINTER_AXIS_SOURCE_CONTINUOUS);
+    for ([_]i32{ dy, dx }, 0..) |delta, id| {
+        const axis_id: u32 = @intCast(id);
+        if (ending) {
+            if (!panel) stop(s, null, time, axis_id);
+        } else if (delta != 0) {
+            if (!panel) direction(s, null, axis_id, c.WL_POINTER_AXIS_RELATIVE_DIRECTION_IDENTICAL);
+            axis(s, null, time, axis_id, delta);
+        }
+        // A shell callback may retire the old hover. Never forward the next
+        // axis or frame to a different client in the same IPC request.
+        if (s.hover != hovered or (menuHost(s) != null) != panel) return;
+    }
+    frame(s, null);
 }
