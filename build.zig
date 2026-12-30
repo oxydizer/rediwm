@@ -315,6 +315,8 @@ pub fn build(b: *std.Build) void {
             if (target.result.os.tag != .linux or renderer != .gles or !native_kms or !xwayland or !native_apps or !native_session_enabled or !native_recorder or ctx.transfers or ctx.display_manager or ctx.login_session or wlroots_prefix != null)
                 @panic("native-package requires Linux GLES, KMS, Xwayland, apps, recorder and native-session; no Classic login/DM/wlroots/transfers");
             const protocol = b.createModule(.{ .root_source_file = b.path("src/ipc/protocol.zig"), .target = target, .optimize = optimize });
+            // The shared protocol references config, UI, and platform types.
+            ctx.commonImports(protocol);
             addMessageCli(ctx, protocol);
             _ = addThemeHelper(ctx);
             qt_style.add(ctx);
