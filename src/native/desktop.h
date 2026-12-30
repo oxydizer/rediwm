@@ -397,6 +397,7 @@ struct desktop_input_device {
   uint64_t token;
   void *handle;
   bool touch, touch_mapped;
+  bool touch_reported; /* the device itself names a display */
   char id[NATIVE_POINTER_ID_CAPACITY]; /* empty: not editable */
   char output[NATIVE_OUTPUT_NAME_CAPACITY];
 };

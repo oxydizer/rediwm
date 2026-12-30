@@ -157,7 +157,7 @@ pub fn list(touches: *Touches, server: *const c.struct_server, out: []c.struct_d
     while (it.next()) |touch| {
         if (count == out.len) break;
         const item = &out[count];
-        item.* = .{ .token = touch.token, .handle = touch.device, .touch = true };
+        item.* = .{ .token = touch.token, .handle = touch.device, .touch = true, .touch_reported = touch.info.reported };
         if (!touch.ambiguous) item.id = touch.info.id;
         var mapping: Mapping = undefined;
         if (direct_touch_select(&server.heads, server.head_count, server.logical, touch.configured, &touch.wanted, touch.info.reported, &touch.info.reported_output, &mapping)) {

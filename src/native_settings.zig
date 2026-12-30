@@ -10,6 +10,7 @@ const ui = @import("ui");
 const config = @import("config");
 const platform = @import("platform");
 const settings = @import("ipc/protocol_settings.zig");
+const protocol = @import("ipc/protocol.zig");
 const Ipc = @import("ipc/native_server.zig");
 const SandboxCaller = @import("ipc/socket.zig").SandboxCaller;
 const reload = @import("native_config_reload.zig");
@@ -306,6 +307,54 @@ fn idOf(device: *const native.struct_desktop_input_device) ?[]const u8 {
     return if (id.len == 0) null else id;
 }
 
+fn assignedOutput(self: *Host, id: ?[]const u8) ?[]const u8 {
+    const prefs = if (self.preferences) |*value| value else return null;
+    return config.input_device.findOutput(prefs.input_devices, id orelse return null);
+}
+
+/// Why a touchscreen works where it does, as `direct_touch_select` chose.
+fn touchTarget(device: *const native.struct_desktop_input_device, assigned: bool) settings.TouchTarget {
+    if (assigned) return if (device.touch_mapped) .configured else .suspended;
+    if (device.output[0] == 0) return .layout;
+    return if (device.touch_reported) .backend else .builtin;
+}
+
+/// IPC's `get_touchscreens`: with the name that the hardware has, like Classic.
+pub fn touchList(self: *Host, a: A) ![]const protocol.TouchscreenData {
+    if (comptime !kms) return &.{};
+    var buffer: [max_devices]native.struct_desktop_input_device = undefined;
+    var rows: std.ArrayList(protocol.TouchscreenData) = .empty;
+    for (liveDevices(self, &buffer)) |*device| {
+        if (!device.touch) continue;
+        const id = if (idOf(device)) |text| try a.dupe(u8, text) else null;
+        const assigned = assignedOutput(self, id);
+        const output = std.mem.sliceTo(&device.output, 0);
+        try rows.append(a, .{
+            .id = id,
+            .name = try a.dupe(u8, std.mem.span(c.libinput_device_get_name(@ptrCast(device.handle.?)))),
+            .configured_output = assigned,
+            .effective_output = if (output.len > 0) try a.dupe(u8, output) else null,
+            .mapping = switch (touchTarget(device, assigned != null)) {
+                inline else => |target| @field(@FieldType(protocol.TouchscreenData, "mapping"), @tagName(target)),
+            },
+        });
+    }
+    return rows.items;
+}
+
+test "native read IPC touchscreen says whether it, the panel or the user chose its display" {
+    const t = std.testing;
+    var device: native.struct_desktop_input_device = .{ .touch = true, .touch_mapped = true };
+    try t.expect(touchTarget(&device, false) == .layout);
+    try t.expect(touchTarget(&device, true) == .configured);
+    @memcpy(device.output[0..5], "eDP-1");
+    try t.expect(touchTarget(&device, false) == .builtin);
+    device.touch_reported = true;
+    try t.expect(touchTarget(&device, false) == .backend);
+    device.touch_mapped = false;
+    try t.expect(touchTarget(&device, true) == .suspended);
+}
+
 fn devices(self: *Host, a: A, result: *settings.State) !void {
     if (comptime !kms) return;
     var buffer: [max_devices]native.struct_desktop_input_device = undefined;
@@ -318,7 +367,7 @@ fn devices(self: *Host, a: A, result: *settings.State) !void {
         const sysname = try a.dupe(u8, std.mem.span(c.libinput_device_get_sysname(handle)));
         const id = if (idOf(device)) |text| try a.dupe(u8, text) else null;
         if (device.touch) {
-            const wanted = if (self.preferences) |*prefs| if (id) |key| config.input_device.findOutput(prefs.input_devices, key) else null else null;
+            const wanted = assignedOutput(self, id);
             const output = std.mem.sliceTo(&device.output, 0);
             try touchscreens.append(a, .{
                 .id = device.token,
@@ -326,7 +375,7 @@ fn devices(self: *Host, a: A, result: *settings.State) !void {
                 .sysname = sysname,
                 .persistent_id = id,
                 .configured_output = wanted,
-                .target = if (wanted != null) (if (device.touch_mapped) .configured else .suspended) else if (output.len > 0) .backend else .layout,
+                .target = touchTarget(device, wanted != null),
                 .target_output = try a.dupe(u8, output),
             });
             continue;

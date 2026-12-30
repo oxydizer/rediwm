@@ -494,7 +494,7 @@ pub const Client = struct {
             "get_theme",        "get_config_status",  "get_runtime_info",   "get_layer_surfaces",
             "get_processes",    "get_settings_state", "settings_action",    "spawn",
             "open_launcher",    "open_start_menu",    "event_stream",
-            "get_input_sources", "get_keyboard_layouts",
+            "get_input_sources", "get_keyboard_layouts", "get_touchscreens",
         });
         if (port.reload_config != null) try names.append(arena, "reload_config");
         if (port.sound != null) try names.appendSlice(arena, &.{ "get_sounds", "play_sound" });
@@ -589,7 +589,7 @@ pub const Client = struct {
                 try @import("native_processes.zig").start(self, id);
                 return null;
             },
-            .version, .windows, .focused_window, .outputs, .workspaces, .get_state, .get_shell_state, .get_window_debug, .get_window_rules, .match_window_rules, .get_config_status, .get_theme, .get_runtime_info, .get_layer_surfaces, .get_keyboard_layouts, .get_input_sources => {
+            .version, .windows, .focused_window, .outputs, .workspaces, .get_state, .get_shell_state, .get_window_debug, .get_window_rules, .match_window_rules, .get_config_status, .get_theme, .get_runtime_info, .get_layer_surfaces, .get_keyboard_layouts, .get_input_sources, .get_touchscreens => {
                 if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) return error.PermissionDenied;
                 const response = try port.query(port.context, arena, request);
                 self.snapshot = true;
@@ -1288,8 +1288,8 @@ test "native read IPC lists only what the connection can use" {
     const private = [_][]const u8{ "get_input_state", "hit_test", "get_widget_tree", "get_notifications", "list_panels", "screenshot", "sample_pixels", "key", "click", "focus_window" };
     const plain = try client.capabilities(arena.allocator());
     for (private) |name| try t.expect(!Has.name(plain, name));
-    for ([_][]const u8{ "switch_layout", "switch_input_source" }) |name| try t.expect(!Has.name(plain, name));
-    try t.expect(Has.name(plain, "get_keyboard_layouts") and Has.name(plain, "get_input_sources"));
+    for ([_][]const u8{ "switch_layout", "switch_input_source", "set_touch_mapping", "get_wallpaper" }) |name| try t.expect(!Has.name(plain, name));
+    try t.expect(Has.name(plain, "get_keyboard_layouts") and Has.name(plain, "get_input_sources") and Has.name(plain, "get_touchscreens"));
     try t.expect(Has.name(plain, "get_processes") and !Has.name(plain, "set_master_volume"));
     for (plain) |name| {
         const known = for (&protocol.commands.descriptions) |description| {
@@ -1367,7 +1367,7 @@ test "native read IPC desktop envelopes, access checks and queued lock" {
     try std.testing.expect(std.mem.indexOf(u8, client.output.items, "\"RuntimeInfo\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, client.output.items, "\"renderer\":\"gles2\"") != null);
     client.output.clearRetainingCapacity();
-    for ([_]protocol.Request{ .get_runtime_info, .get_keyboard_layouts, .get_input_sources }) |query| {
+    for ([_]protocol.Request{ .get_runtime_info, .get_keyboard_layouts, .get_input_sources, .get_touchscreens }) |query| {
         client.sandbox = .{};
         try std.testing.expectError(error.PermissionDenied, client.answer(arena.allocator(), null, query));
         client.sandbox = null;
