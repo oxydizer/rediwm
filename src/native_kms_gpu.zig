@@ -53,6 +53,7 @@ const Gpu = struct {
     overlay_padding_pixels: [2]u64 = @splat(0),
     clients: [2]Scan = @splat(.{}),
     admission_draw_history: Admission.DrawHistory = .{},
+    admission_import_history: Admission.DrawHistory = .{},
     cursor: ?*Bo = null,
     stamp: c.struct_cursor_stamp = .{},
     cursor_width: u32 = 0,
@@ -510,6 +511,29 @@ const Gpu = struct {
         return only;
     }
 
+    // A bounded, default-off observation of a rejected client import. Unlike
+    // the experimental atomic probe, this changes no property or framebuffer.
+    fn reportImportFailure(self: *Gpu, layout: *const c.struct_dma_layout, err: c_int) void {
+        var hash = std.hash.Wyhash.init(0);
+        inline for (.{ layout.format, layout.modifier, layout.width, layout.height, layout.planes, err }) |value|
+            hash.update(std.mem.asBytes(&value));
+        for (0..layout.planes) |i| {
+            hash.update(std.mem.asBytes(&layout.stride[i]));
+            hash.update(std.mem.asBytes(&layout.offset[i]));
+        }
+        if (!self.admission_import_history.changed(hash.final())) return;
+
+        const report = self.admission_import_history.emitted;
+        std.debug.print("clint-scanout-import head={d} report={d} errno={d} width={d} height={d} format={x} modifier={x} planes={d}\n", .{
+            self.head, report, err, layout.width, layout.height, layout.format, layout.modifier, layout.planes,
+        });
+        for (0..layout.planes) |i| std.debug.print("clint-scanout-import head={d} report={d} plane={d} stride={d} offset={d}\n", .{
+            self.head, report, i, layout.stride[i], layout.offset[i],
+        });
+        const support = importPlaneSupport(self, layout.format, layout.modifier, report);
+        std.debug.print("clint-scanout-import head={d} report={d} primary_support={s}\n", .{ self.head, report, @tagName(support) });
+    }
+
     fn clientFrame(self: *Gpu, slot: c_uint, detail: ?*Detail) u32 {
         const pixels = self.fullscreen(detail) orelse return 0;
         const layout: *const c.struct_dma_layout = c.dma_scanout(pixels) orelse {
@@ -537,7 +561,15 @@ const Gpu = struct {
             data.offsets[i] = @intCast(layout.offset[i]);
         }
         const client = &self.clients[slot];
+        // errno may be left unchanged by a driver. In trace mode, zero
+        // means it did not supply an error number.
+        if (detail != null) std.c._errno().* = 0;
         client.bo = c.gbm_bo_import(self.device, c.GBM_BO_IMPORT_FD_MODIFIER, &data, c.GBM_BO_USE_SCANOUT) orelse {
+            if (detail != null) {
+                const err = std.c._errno().*;
+                self.reportImportFailure(layout, err);
+                std.c._errno().* = err;
+            }
             note(detail, .gbm_import);
             return 0;
         };
@@ -838,6 +870,73 @@ fn primaryPlane(gpu: *Gpu, path: *const Path, active_fb: u32) ?u32 {
         chosen = id;
     }
     return chosen;
+}
+
+// The ordinary KMS path uses legacy flips; it need not advertise universal
+// planes on its file description. Open a separate read-only file description
+// of the same DRM node to inspect the live primary plane. Client capability
+// changes are local to that diagnostic description. Failure means unknown;
+// never alter the live FD, import flags, scanout admission or mode.
+const PlaneSupport = enum { yes, no, unknown };
+
+fn importPlaneSupport(gpu: *Gpu, fourcc: u32, modifier: u64, report: u8) PlaneSupport {
+    const name = c.drmGetDeviceNameFromFd2(gpu.fd) orelse return .unknown;
+    defer c.free(name);
+    const fd = c.open(name, c.O_RDONLY | c.O_CLOEXEC | c.O_NOFOLLOW);
+    if (fd < 0) return .unknown;
+    defer _ = c.close(fd);
+    var original: c.struct_stat = undefined;
+    var observed: c.struct_stat = undefined;
+    if (c.fstat(gpu.fd, &original) != 0 or c.fstat(fd, &observed) != 0 or
+        observed.st_mode & c.S_IFMT != c.S_IFCHR or original.st_rdev != observed.st_rdev) return .unknown;
+    if (c.drmSetClientCap(fd, c.DRM_CLIENT_CAP_UNIVERSAL_PLANES, 1) != 0) return .unknown;
+    const crtc = c.drmModeGetCrtc(fd, gpu.crtc) orelse return .unknown;
+    defer c.drmModeFreeCrtc(crtc);
+    const active_fb = crtc.*.buffer_id;
+    if (active_fb == 0) return .unknown;
+    const planes = c.drmModeGetPlaneResources(fd) orelse return .unknown;
+    defer c.drmModeFreePlaneResources(planes);
+    var primary: ?u32 = null;
+    if (planes.*.count_planes > 256) return .unknown;
+    for (0..planes.*.count_planes) |i| {
+        const id = planes.*.planes[i];
+        const plane = c.drmModeGetPlane(fd, id) orelse return .unknown;
+        defer c.drmModeFreePlane(plane);
+        if (plane.*.crtc_id != gpu.crtc or plane.*.fb_id != active_fb) continue;
+        const kind = planeProperty(fd, id, "type") orelse return .unknown;
+        if (kind.value != c.DRM_PLANE_TYPE_PRIMARY) continue;
+        if (primary != null) return .unknown;
+        primary = id;
+    }
+    const id = primary orelse return .unknown;
+    const fmt = planeProperty(fd, id, "IN_FORMATS") orelse return .unknown;
+    if (fmt.value == 0 or fmt.value > std.math.maxInt(u32)) return .unknown;
+    const raw = c.drmModeGetPropertyBlob(fd, @intCast(fmt.value)) orelse return .unknown;
+    defer c.drmModeFreePropertyBlob(raw);
+    if (raw.*.data == null) return .unknown;
+    const bytes: [*]const u8 = @ptrCast(raw.*.data);
+    const blob = modifier_model.Blob.parse(bytes[0..raw.*.length]) orelse return .unknown;
+    if (blob.modifiers > 256) return .unknown;
+    const formats: *const @import("native_dmabuf.zig").Formats = @ptrCast(@alignCast(c.gpu_formats(gpu.server.graphics) orelse return .unknown));
+
+    // The modifier intersection is evidence for a future per-surface scanout
+    // feedback tranche, not a promise of GBM import or scanout success.
+    var support: PlaneSupport = .no;
+    var intersection: u32 = 0;
+    for (0..blob.modifiers) |i| {
+        if (!blob.supports(i, fourcc)) continue;
+        const candidate_modifier = blob.modifier(i);
+        if (candidate_modifier == modifier) support = .yes;
+        if (!formats.supports(fourcc, candidate_modifier)) continue;
+        if (intersection < 32) std.debug.print("clint-scanout-import-plane head={d} report={d} primary={d} format={x} modifier={x}\n", .{
+            gpu.head, report, id, fourcc, candidate_modifier,
+        });
+        intersection += 1;
+    }
+    std.debug.print("clint-scanout-import-plane head={d} report={d} primary={d} format={x} intersection={d}\n", .{
+        gpu.head, report, id, fourcc, intersection,
+    });
+    return support;
 }
 
 fn intersectPlane(gpu: *Gpu, plane: u32, fourcc: u32, modifier: u64) bool {
