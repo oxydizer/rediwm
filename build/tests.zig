@@ -259,6 +259,7 @@ pub fn addZig(ctx: Context, session: Session, backend: @import("context.zig").Co
         .link_libc = true,
     });
     classic_capture.addImport("wayland", wayland);
+    classic_capture.addImport("wlroots", wlroots);
     classic_capture.addImport("platform", ctx.platform_mod);
     classic_capture.addImport("c", ctx.c.libc);
     classic_capture.addImport("c_png", ctx.c.png);
@@ -395,6 +396,7 @@ pub fn addZig(ctx: Context, session: Session, backend: @import("context.zig").Co
     authority_observer_fixture.root_module.addImport("platform", ctx.platform_mod);
     authority_observer_fixture.root_module.addImport("dbus", dbus_mod);
     authority_observer_fixture.root_module.addImport("wayland", wayland);
+    authority_observer_fixture.root_module.addImport("wlroots", wlroots);
     authority_observer_fixture.root_module.linkSystemLibrary("wayland-server", .{});
     authority_observer_fixture.root_module.addImport("c", ctx.c.libc);
     authority_observer_fixture.root_module.addCSourceFile(.{

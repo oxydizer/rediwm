@@ -1,36 +1,57 @@
-//! Classic compositor thread. No production producer. A future protected
-//! renderer must pin a distinct, exclusively owned empty buffer per head
-//! and freeze its exact intended commit before submitting. An ordinary
-//! commit, a lock frame or a successful present cannot create this ledger.
+//! Only a dedicated empty scene bound to this ledger can qualify. The
+//! producer retains each buffer through present and revokes it on loss.
+const Scene = @import("prompt_scene.zig");
 const Lease = @import("prompt_lease.zig");
 const grant = @import("../session/authority_grant.zig");
 const Ledger = @This();
 
-pub const Submission = struct { head: Lease.Head, buffer: *const anyopaque };
+pub const Submission = struct { head: Lease.Head, scene: Scene = .{} };
 pub const Event = union(enum) {
     // Null denotes a failed or unclassifiable commit.
-    commit: ?*const anyopaque,
+    commit: ?*@import("wlroots").Buffer,
     present: bool,
 };
 const Phase = enum { pending, committed, presented };
 
 owner: *const anyopaque,
-challenge: grant.Challenge,
+ticket: grant.Ticket,
+fence: *const anyopaque,
 topology: u64,
 seat_epoch: u64,
-submissions: []const Submission,
+submissions: []Submission,
 phases: [64]Phase = @splat(.pending),
 receipts: [64]Lease.Receipt = undefined,
 failed: bool = false,
 
+pub fn binding(self: *const Ledger, index: usize) Scene.Binding {
+    return .{
+        .ledger = self,
+        .owner = self.owner,
+        .ticket = self.ticket,
+        .seat_epoch = self.seat_epoch,
+        .topology = self.topology,
+        .head = self.submissions[index].head,
+    };
+}
+
+pub fn buffer(self: *const Ledger, index: usize) ?*@import("wlroots").Buffer {
+    if (self.failed or index >= self.submissions.len) return null;
+    return self.submissions[index].scene.buffer(self.binding(index));
+}
+
+pub fn revoke(self: *Ledger) void {
+    self.failed = true;
+    for (self.submissions) |*item| item.scene.revoke();
+}
+
 fn slot(self: *const Ledger, active: []const usize, head: Lease.Head) ?usize {
-    if (self.failed or !self.challenge.valid() or self.topology == 0 or self.seat_epoch == 0 or
+    if (self.failed or !self.ticket.challenge.valid() or self.topology == 0 or self.seat_epoch == 0 or
         active.len == 0 or active.len > self.phases.len or active.len != self.submissions.len) return null;
     var found: ?usize = null;
     for (self.submissions, active, 0..) |item, id, i| {
-        if (id == 0 or item.head.id != id) return null;
+        if (id == 0 or item.head.id != id or self.buffer(i) == null) return null;
         for (self.submissions[0..i]) |prior| {
-            if (prior.head.id == id or prior.buffer == item.buffer) return null;
+            if (prior.head.id == id) return null;
         }
         if (head.id == id and head.commit == item.head.commit) found = i;
     }
@@ -38,6 +59,7 @@ fn slot(self: *const Ledger, active: []const usize, head: Lease.Head) ?usize {
 }
 
 fn reject(self: *Ledger) bool {
+    // The fence detaches the ledger before dropping any buffers.
     self.failed = true;
     return false;
 }
@@ -46,14 +68,15 @@ fn reject(self: *Ledger) bool {
 // be exactly one observed commit followed by exactly one matching present.
 pub fn observe(self: *Ledger, active: []const usize, head: Lease.Head, event: Event) bool {
     const i = self.slot(active, head) orelse return self.reject();
+    if (!self.submissions[i].scene.isEmpty(self.binding(i))) return self.reject();
     switch (event) {
-        .commit => |buffer| {
-            if (self.phases[i] != .pending or buffer != self.submissions[i].buffer) return self.reject();
+        .commit => |candidate| {
+            if (self.phases[i] != .pending or candidate == null or candidate != self.buffer(i)) return self.reject();
             self.phases[i] = .committed;
         },
         .present => |success| {
             if (!success or self.phases[i] != .committed) return self.reject();
-            self.receipts[i] = .{ .head = head, .topology = self.topology, .challenge = self.challenge, .presented = true };
+            self.receipts[i] = .{ .head = head, .topology = self.topology, .challenge = self.ticket.challenge, .presented = true };
             self.phases[i] = .presented;
         },
     }
@@ -63,6 +86,6 @@ pub fn observe(self: *Ledger, active: []const usize, head: Lease.Head, event: Ev
 pub fn complete(self: *const Ledger) ?[]const Lease.Receipt {
     const n = self.submissions.len;
     if (self.failed or n == 0 or n > self.phases.len) return null;
-    for (self.phases[0..n]) |phase| if (phase != .presented) return null;
+    for (self.phases[0..n], 0..) |phase, i| if (phase != .presented or self.buffer(i) == null) return null;
     return self.receipts[0..n];
 }

@@ -545,6 +545,10 @@ pub fn handlePromptCommit(listener: *wl.Listener(*wlr.Output.event.Commit), even
     fields.damage = false;
     if (@as(u32, @bitCast(fields)) != 0) return fence.invalidateLease();
     const buffer = state.buffer orelse return fence.invalidateLease();
+    if (buffer.width != event.output.width or buffer.height != event.output.height or
+        state.buffer_src_box.width != 0 or state.buffer_src_box.height != 0 or
+        state.buffer_dst_box.width != 0 or state.buffer_dst_box.height != 0)
+        return fence.invalidateLease();
     promptFeedback(output, event.output.commit_seq, .{ .commit = buffer });
 }
 

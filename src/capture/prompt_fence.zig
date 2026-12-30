@@ -30,14 +30,19 @@ pub fn keyboardAdded(self: *Fence, comptime C: type, seat: *const anyopaque, dev
 }
 
 pub fn invalidateLease(self: *Fence) void {
+    const detached = self.presentation;
     self.presentation = null;
     if (self.lease != null) self.lease = null;
+    // Detach first. Releasing the last producer reference can run listeners.
+    if (detached) |ledger| {
+        if (ledger.fence == self) ledger.revoke();
+    }
 }
 
 fn pending(self: *const Fence) ?*Presentation {
     const ledger = self.presentation orelse return null;
     const watcher = self.owner orelse return null;
-    if (!self.blocked or self.loss != null or watcher.context != ledger.owner or
+    if (!self.blocked or self.loss != null or watcher.context != ledger.owner or ledger.fence != self or
         self.roster.seat == null or ledger.seat_epoch != self.roster.epoch) return null;
     return ledger;
 }
@@ -60,6 +65,11 @@ pub fn validateLease(self: *Fence, live: Lease.Live) bool {
             if (watcher.context == bound.owner and watcher.device == bound.registration.device and
                 self.roster.current(live.registration, live.seat_name) and bound.matches(live)) {
                 if (self.protectedReceipts()) |actual| {
+                    const ledger = self.presentation orelse return false;
+                    if (ledger.ticket.manager_generation != bound.ticket.manager_generation) {
+                        self.invalidateLease();
+                        return false;
+                    }
                     // Both sets must independently match the frozen lease.
                     var observed = live;
                     observed.receipts = actual;

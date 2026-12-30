@@ -221,6 +221,7 @@ pub const Fault = enum { replug, other_device, seat_change, deactivated, foreign
 // Synthetic counterpart of Classic's early keyboard isolation point. No
 // listener or callback grants a route. The host owns one stable instance
 // until the observer and both output slots have retired.
+const wlr = @import("wlroots");
 const Fence = @import("../capture/prompt_fence.zig");
 const Handoff = @import("authority_handoff_fixture.zig").Handoff;
 const Exchange = @import("authority_process_fixture.zig").Exchange;
@@ -234,9 +235,7 @@ pub const Exclusive = struct {
     handoff: *Handoff,
     peer: *Exchange,
     relay: *Relay,
-    buffers: [2]u8 = .{ 0, 0 },
-    submissions: [2]Fence.Presentation.Submission = undefined,
-    presentation: Fence.Presentation = undefined,
+    batch: Batch = .{},
     topology: u64 = 1,
     modifiers: u32 = 0,
 
@@ -264,31 +263,117 @@ pub const Exclusive = struct {
             self.handoff.gate.current(lease, self.relay.publication_generation);
     }
 
-    // Nonsecret stand-ins for two pinned, independently classified empty
-    // buffers. No renderer, output device or real pixels are involved.
+    // A fresh pair of real wlroots buffers for each independent trial.
+    // The output IDs, dimensions, commit and present events remain synthetic.
+    const Batch = struct {
+        frames: [2]Fence.Presentation.Submission = .{ .{ .head = submitted[0] }, .{ .head = submitted[1] } },
+        ledger: Fence.Presentation = undefined,
+
+        fn attach(batch: *Batch, host: *Exclusive, target: *Fence) !void {
+            if (target.presentation != null) return error.AlreadyAttached;
+            batch.ledger = .{
+                .owner = host,
+                .ticket = host.binding.ticket,
+                .fence = target,
+                .seat_epoch = target.roster.epoch,
+                .topology = host.topology,
+                .submissions = &batch.frames,
+            };
+            errdefer batch.ledger.revoke();
+            for (&batch.frames, 0..) |*item, i|
+                try item.scene.constructEmpty(batch.ledger.binding(i), 64, 64);
+            target.presentation = &batch.ledger;
+        }
+
+        fn commits(batch: *Batch, target: *Fence) !void {
+            for (submitted, 0..) |head, i| {
+                var state = wlr.Output.State.init();
+                defer state.finish();
+                state.setBuffer(batch.ledger.buffer(i) orelse return error.NoEmptyFrame);
+                target.observePresentation(&active_ids, head, .{ .commit = state.buffer });
+            }
+        }
+    };
+
+    fn checkOwnership(self: *Exclusive) !void {
+        var probe = self.fence;
+        probe.presentation = null;
+        var trial: Batch = .{};
+        try trial.attach(self, &probe);
+        defer probe.invalidateLease();
+        const base = trial.ledger.buffer(0) orelse return error.MissingBuffer;
+        var data: *anyopaque = undefined;
+        var format: u32 = 0;
+        var stride: usize = 0;
+        if (base.beginDataPtrAccess(wlr.Buffer.data_ptr_access_flag.write, &data, &format, &stride)) {
+            base.endDataPtrAccess();
+            return error.WritableEmptyFrame;
+        }
+        {
+            if (!base.beginDataPtrAccess(wlr.Buffer.data_ptr_access_flag.read, &data, &format, &stride))
+                return error.UnreadableEmptyFrame;
+            defer base.endDataPtrAccess();
+            const pixels: [*]const u32 = @ptrCast(@alignCast(data));
+            if (format != 0x34325241 or stride != 256 or !std.mem.allEqual(u32, pixels[0 .. 64 * 64], 0xff000000))
+                return error.NotEmpty;
+        }
+        const original = trial.ledger.binding(0);
+        var wrong = original;
+        wrong.ticket.manager_generation +%= 1;
+        if (trial.frames[0].scene.buffer(wrong) != null) return error.StaleObserver;
+        wrong = original;
+        wrong.ticket.challenge.nonce[0] ^= 1;
+        if (trial.frames[0].scene.buffer(wrong) != null) return error.StaleChallenge;
+        wrong = original;
+        wrong.seat_epoch +%= 1;
+        if (trial.frames[0].scene.buffer(wrong) != null) return error.StaleSeat;
+        wrong = original;
+        wrong.topology +%= 1;
+        if (trial.frames[0].scene.buffer(wrong) != null) return error.StaleTopology;
+        var state = wlr.Output.State.init();
+        defer state.finish();
+        state.setBuffer(base);
+        probe.invalidateLease();
+        // The real output state still owns a lock. Its retained pointer
+        // must no longer classify, even for the original challenge.
+        if (!base.dropped or base.n_locks == 0 or trial.frames[0].scene.buffer(original) != null or
+            trial.ledger.complete() != null) return error.StaleBuffer;
+        if (trial.frames[0].scene.constructEmpty(original, 64, 64)) |_| return error.ReusedScene else |err| {
+            if (err != error.InvalidEmptyScene) return err;
+        }
+    }
+
     fn startEmpty(self: *Exclusive) !void {
         if (self.modal.phase != .sealing or self.fence.presentation != null) return error.NotSealing;
-        for (submitted, 0..) |head, i| {
-            self.submissions[i] = .{ .head = head, .buffer = &self.buffers[i] };
-        }
-        self.presentation = .{
-            .owner = self,
-            .challenge = self.binding.ticket.challenge,
-            .seat_epoch = self.fence.roster.epoch,
-            .topology = self.topology,
-            .submissions = &self.submissions,
+        try self.checkOwnership();
+        try self.batch.attach(self, &self.fence);
+        const Ordinary = struct {
+            fn destroy(base: *wlr.Buffer) callconv(.c) void {
+                base.finish();
+            }
+            const impl = wlr.Buffer.Impl{
+                .destroy = destroy,
+                .get_dmabuf = null,
+                .get_shm = null,
+                .begin_data_ptr_access = null,
+                .end_data_ptr_access = null,
+            };
         };
-        // Only this disposable host supplies a protected submission.
-        self.fence.presentation = &self.presentation;
-        const FaultCase = enum { ordinary, failed, early, stale, discarded, duplicate, duplicate_commit, missing, replaced, seat, invalidated };
+        var ordinary: wlr.Buffer = undefined;
+        ordinary.init(&Ordinary.impl, 64, 64);
+        defer ordinary.drop();
+        const FaultCase = enum { ordinary, wrong_owner, failed, early, stale, discarded, duplicate, duplicate_commit, missing, replaced, seat, invalidated };
         for (std.enums.values(FaultCase)) |fault| {
-            var trial = self.presentation;
             var probe = self.fence;
-            probe.presentation = &trial;
+            probe.presentation = null;
+            var trial: Batch = .{};
+            try trial.attach(self, &probe);
+            defer probe.invalidateLease();
             const head = submitted[0];
-            const commit = Fence.Presentation.Event{ .commit = &self.buffers[0] };
+            const commit = Fence.Presentation.Event{ .commit = trial.ledger.buffer(0) };
             switch (fault) {
-                .ordinary => probe.observePresentation(&active_ids, head, .{ .commit = &self.buffers[1] }),
+                .ordinary => probe.observePresentation(&active_ids, head, .{ .commit = &ordinary }),
+                .wrong_owner => probe.observePresentation(&active_ids, head, .{ .commit = self.batch.ledger.buffer(0) }),
                 .failed => probe.observePresentation(&active_ids, head, .{ .commit = null }),
                 .early => probe.observePresentation(&active_ids, head, .{ .present = true }),
                 .missing => probe.observePresentation(active_ids[0..1], head, commit),
@@ -312,8 +397,7 @@ pub const Exclusive = struct {
             }
             if (probe.presentation != null or probe.protectedReceipts() != null) return error.BadPresentationSurvived;
         }
-        for (self.submissions) |item|
-            self.fence.observePresentation(&active_ids, item.head, .{ .commit = item.buffer });
+        try self.batch.commits(&self.fence);
         if (self.fence.protectedReceipts() != null) return error.CommitWithoutPresent;
         // Independent heads may complete in reverse order.
         self.fence.observePresentation(&active_ids, submitted[1], .{ .present = true });
@@ -345,6 +429,13 @@ pub const Exclusive = struct {
         const FaultCase = enum { revoked, challenge, publication, observer, wrong_device, registration_epoch, seat, topology, missing, duplicate, stale, discarded, other_owner };
         for (std.enums.values(FaultCase)) |fault| {
             var probe = self.fence;
+            probe.presentation = null;
+            var trial: Batch = .{};
+            try trial.attach(self, &probe);
+            defer probe.invalidateLease();
+            try trial.commits(&probe);
+            for (submitted) |head| probe.observePresentation(&active_ids, head, .{ .present = true });
+            if (!probe.validateLease(live)) return error.MissingBaselineReceipt;
             var sample = live;
             var gate = live.gate.*;
             var receipts = live.receipts[0..2].*;
