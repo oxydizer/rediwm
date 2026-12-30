@@ -30,16 +30,29 @@ pub fn keyboardAdded(self: *Fence, comptime C: type, seat: *const anyopaque, dev
 }
 
 pub fn invalidateLease(self: *Fence) void {
+    self.detach(.output);
+}
+
+fn detach(self: *Fence, cause: Cause) void {
     const detached = self.presentation;
     self.presentation = null;
     if (self.lease != null) self.lease = null;
     // Detach first. Releasing the last producer reference can run listeners.
     if (detached) |ledger| {
+        const cancel = ledger.output_transaction and self.blocked and self.loss == null;
+        const target = self.owner;
+        if (cancel) {
+            self.owner = null;
+            self.loss = cause;
+        }
         if (ledger.fence == self) ledger.revoke();
+        if (cancel) {
+            if (target) |watcher| watcher.cancel(watcher.context, cause);
+        }
     }
 }
 
-fn pending(self: *const Fence) ?*Presentation {
+pub fn pending(self: *const Fence) ?*Presentation {
     const ledger = self.presentation orelse return null;
     const watcher = self.owner orelse return null;
     if (!self.blocked or self.loss != null or watcher.context != ledger.owner or ledger.fence != self or
@@ -84,7 +97,7 @@ pub fn validateLease(self: *Fence, live: Lease.Live) bool {
 
 // One compositor-thread cancellation target per closed fence. No grant,
 // key handling, renewal or capture release. Device identity only revokes.
-pub const Cause = enum { lock, deactivate, focus, device, end };
+pub const Cause = enum { lock, deactivate, focus, device, end, output };
 pub const Watch = struct {
     context: *anyopaque,
     cancel: *const fn (*anyopaque, Cause) void,
@@ -106,7 +119,7 @@ pub fn removed(self: *Fence, device: *const anyopaque) void {
 }
 
 pub fn lose(self: *Fence, cause: Cause) void {
-    self.invalidateLease();
+    self.detach(cause);
     if (cause == .deactivate or cause == .end) self.roster.leave(cause == .end);
     // Latch even before registration. Closing admission cancels other
     // producers synchronously and those callbacks can invalidate the host.

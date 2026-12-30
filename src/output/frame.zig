@@ -21,6 +21,52 @@ const syncLayout = Output.syncLayout;
 const scaled = Output.scaled;
 const timestamp = Output.timestamp;
 
+extern fn wlr_output_is_headless(output: *wlr.Output) bool;
+
+fn isolatedOutput(raw: *wlr.Output) bool {
+    // No assurance about retained planes on DRM or a nested host.
+    return wlr_output_is_headless(raw) and raw.hardware_cursor == null and
+        raw.cursor_front_buffer == null and raw.attach_render_locks == 0;
+}
+
+// Private compositor-thread entry, once per head of an already attached
+// batch. No production caller. The owner keeps the batch alive across
+// synchronous callbacks. Success means commit observed, never presentation.
+pub fn submitPrivateEmpty(output: *Output) error{ProtectedOutputRejected}!void {
+    const server = output.server;
+    const fence = &server.prompt_capture;
+    const ledger = fence.presentation orelse return error.ProtectedOutputRejected;
+    ledger.output_transaction = true;
+    if (fence.pending() != ledger) {
+        fence.invalidateLease();
+        return error.ProtectedOutputRejected;
+    }
+    errdefer if (fence.presentation == ledger) fence.invalidateLease();
+    const raw = output.wlr_output;
+    const id = output.id;
+    if (server.locker != null or server.greeter_mode or fence.lease != null or
+        !output.isAvailable() or raw.frame_pending or output.flip_pending)
+        return error.ProtectedOutputRejected;
+
+    var ids: [64]usize = undefined;
+    var count: usize = 0;
+    var it = server.outputs.iterator(.forward);
+    while (it.next()) |item| {
+        if (!item.isAvailable() or !isolatedOutput(item.wlr_output) or count == ids.len)
+            return error.ProtectedOutputRejected;
+        ids[count] = item.id;
+        count += 1;
+    }
+    var state: wlr.Output.State = undefined;
+    if (!isolatedOutput(raw) or !ledger.prepareOutput(ids[0..count], id, raw.commit_seq, raw.width, raw.height, &state))
+        return error.ProtectedOutputRejected;
+    defer state.finish();
+    // Never fall back to the ordinary scene, retry or synthesize feedback.
+    if (!raw.testState(&state) or fence.pending() != ledger or !isolatedOutput(raw) or
+        !raw.commitState(&state) or fence.pending() != ledger or !ledger.observedCommit(id))
+        return error.ProtectedOutputRejected;
+}
+
 pub fn commitFrameState(output: *Output, state: *wlr.Output.State) bool {
     // This path has no protected scene classification, including retries.
     if (output.server.prompt_capture.presentation != null) output.server.prompt_capture.invalidateLease();
@@ -519,10 +565,14 @@ pub fn handleRequestState(
 // outstanding. IDs are stable for the lifetime of each live Output.
 fn promptFeedback(output: *Output, seq: u32, event: @import("../capture/prompt_fence.zig").Presentation.Event) void {
     const fence = &output.server.prompt_capture;
+    const batch = fence.presentation orelse return;
+    if (batch.output_transaction and !isolatedOutput(output.wlr_output)) return fence.invalidateLease();
     var ids: [64]usize = undefined;
     var count: usize = 0;
     var it = output.server.outputs.iterator(.forward);
     while (it.next()) |item| {
+        if (batch.output_transaction and (!item.isAvailable() or !isolatedOutput(item.wlr_output)))
+            return fence.invalidateLease();
         if (!item.isAvailable()) continue;
         if (count == ids.len) return fence.invalidateLease();
         ids[count] = item.id;

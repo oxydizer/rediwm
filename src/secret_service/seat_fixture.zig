@@ -280,16 +280,17 @@ pub const Exclusive = struct {
                 .submissions = &batch.frames,
             };
             errdefer batch.ledger.revoke();
-            for (&batch.frames, 0..) |*item, i|
-                try item.scene.constructEmpty(batch.ledger.binding(i), 64, 64);
+            for (0..batch.frames.len) |i|
+                try batch.ledger.constructHead(i, 64, 64);
             target.presentation = &batch.ledger;
         }
 
         fn commits(batch: *Batch, target: *Fence) !void {
-            for (submitted, 0..) |head, i| {
-                var state = wlr.Output.State.init();
+            for (submitted) |head| {
+                var state: wlr.Output.State = undefined;
+                if (!batch.ledger.prepareOutput(&active_ids, head.id, head.commit - 1, 64, 64, &state))
+                    return error.NoEmptyFrame;
                 defer state.finish();
-                state.setBuffer(batch.ledger.buffer(i) orelse return error.NoEmptyFrame);
                 target.observePresentation(&active_ids, head, .{ .commit = state.buffer });
             }
         }
@@ -330,10 +331,19 @@ pub const Exclusive = struct {
         wrong = original;
         wrong.topology +%= 1;
         if (trial.frames[0].scene.buffer(wrong) != null) return error.StaleTopology;
-        var state = wlr.Output.State.init();
+        var state: wlr.Output.State = undefined;
+        if (trial.ledger.prepareOutput(&active_ids, 11, 31, 64, 64, &state) or
+            trial.ledger.prepareOutput(&active_ids, 11, 30, 65, 64, &state)) return error.InvalidOutputAccepted;
+        if (!trial.ledger.prepareOutput(&active_ids, 11, 30, 64, 64, &state)) return error.OutputRejected;
         defer state.finish();
-        state.setBuffer(base);
+        var duplicate: wlr.Output.State = undefined;
+        if (state.buffer != base or trial.ledger.prepareOutput(&active_ids, 11, 30, 64, 64, &duplicate))
+            return error.ReissuedOutput;
+        // Isolate this cancellation from the enclosing live fixture owner.
+        probe.owner = null;
+        trial.ledger.output_transaction = true;
         probe.invalidateLease();
+        if (!probe.blocked or probe.loss != .output or probe.presentation != null) return error.UnfencedLoss;
         // The real output state still owns a lock. Its retained pointer
         // must no longer classify, even for the original challenge.
         if (!base.dropped or base.n_locks == 0 or trial.frames[0].scene.buffer(original) != null or

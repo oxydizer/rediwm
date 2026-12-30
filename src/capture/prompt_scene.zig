@@ -61,6 +61,7 @@ pub fn constructEmpty(self: *Scene, binding: Binding, width: i32, height: i32) !
         binding.topology == 0 or binding.seat_epoch == 0 or binding.ticket.manager_generation == 0 or
         !binding.ticket.challenge.valid()) return error.InvalidEmptyScene;
     const count = try std.math.mul(usize, @intCast(width), @intCast(height));
+    if (count > 4096 * 2160) return error.EmptySceneTooLarge;
     const storage = try allocator.create(Storage);
     errdefer allocator.destroy(storage);
     const pixels = try allocator.alloc(u32, count);

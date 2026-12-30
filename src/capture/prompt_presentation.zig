@@ -22,6 +22,38 @@ submissions: []Submission,
 phases: [64]Phase = @splat(.pending),
 receipts: [64]Lease.Receipt = undefined,
 failed: bool = false,
+output_transaction: bool = false,
+issued: [64]bool = @splat(false),
+
+// Divide a fixed 128 MiB budget across the frozen roster before allocating.
+pub fn constructHead(self: *Ledger, i: usize, width: i32, height: i32) !void {
+    const n = self.submissions.len;
+    if (self.failed or i >= n or n > self.phases.len or width <= 0 or height <= 0 or
+        @as(i64, width) * height > @as(i64, @intCast((@as(usize, 32) * 1024 * 1024) / n)))
+        return error.InvalidHeadBudget;
+    try self.submissions[i].scene.constructEmpty(self.binding(i), width, height);
+}
+
+// In-place initialization matters for the embedded damage region. On
+// success the caller must finish the state even if the fence is revoked.
+pub fn prepareOutput(self: *Ledger, active: []const usize, id: usize, previous: u32, width: i32, height: i32, state: *@import("wlroots").Output.State) bool {
+    if (previous == 0xffffffff) return false;
+    const i = self.slot(active, .{ .id = id, .commit = previous + 1 }) orelse return false;
+    const base = self.buffer(i) orelse return false;
+    if (self.issued[i] or self.phases[i] != .pending or base.width != width or base.height != height or
+        !self.submissions[i].scene.isEmpty(self.binding(i))) return false;
+    self.issued[i] = true;
+    state.* = @import("wlroots").Output.State.init();
+    state.setBuffer(base);
+    return true;
+}
+
+pub fn observedCommit(self: *const Ledger, id: usize) bool {
+    for (self.submissions, 0..) |item, i| {
+        if (item.head.id == id) return self.issued[i] and self.phases[i] != .pending;
+    }
+    return false;
+}
 
 pub fn binding(self: *const Ledger, index: usize) Scene.Binding {
     return .{
@@ -71,7 +103,7 @@ pub fn observe(self: *Ledger, active: []const usize, head: Lease.Head, event: Ev
     if (!self.submissions[i].scene.isEmpty(self.binding(i))) return self.reject();
     switch (event) {
         .commit => |candidate| {
-            if (self.phases[i] != .pending or candidate == null or candidate != self.buffer(i)) return self.reject();
+            if ((self.output_transaction and !self.issued[i]) or self.phases[i] != .pending or candidate == null or candidate != self.buffer(i)) return self.reject();
             self.phases[i] = .committed;
         },
         .present => |success| {
