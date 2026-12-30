@@ -401,6 +401,12 @@ pub fn addZig(ctx: Context, session: Session, backend: @import("context.zig").Co
         .file = b.path("src/secret_service/supervisor_spawn.c"),
         .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" },
     });
+    if (target.result.os.tag == .linux) {
+        authority_observer_fixture.root_module.addCSourceFile(.{
+            .file = b.path("src/secret_service/authority_process_fixture.c"),
+            .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" },
+        });
+    }
     const observer_offline = b.addSystemCommand(&.{"python3"});
     observer_offline.addFileArg(b.path("tests/secret_authority_observer.py"));
     observer_offline.addArtifactArg(authority_observer_fixture);

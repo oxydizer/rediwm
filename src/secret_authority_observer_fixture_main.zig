@@ -466,6 +466,12 @@ fn offlineRetirement(loop: *wl.EventLoop, published: *publication.Publication(Le
 
 pub fn main(init: std.process.Init) !void {
     const args = init.minimal.args.vector;
+    if (@import("builtin").os.tag == .linux and args.len == 2 and
+        std.mem.eql(u8, std.mem.span(args[1]), "--synthetic-handoff-child"))
+        return @import("secret_service/authority_process_fixture.zig").child(false);
+    if (@import("builtin").os.tag == .linux and args.len == 2 and
+        std.mem.eql(u8, std.mem.span(args[1]), "--synthetic-handoff-echo"))
+        return @import("secret_service/authority_process_fixture.zig").child(true);
     // A non-serving lifecycle sink. No bus access, environment or secrets.
     const gated = args.len == 2 and std.mem.eql(u8, std.mem.span(args[1]), "--gated-sink");
     const delay_sink = gated or (args.len == 2 and std.mem.eql(u8, std.mem.span(args[1]), "--delay-sink"));
@@ -705,7 +711,12 @@ pub fn main(init: std.process.Init) !void {
             try relay.publishResult(true, published.verifiedLease());
             try handoff.issue(&relay, &published);
             if (observer.status != .checking) return error.UnboundSupervisorObserver;
+            const linux_process = @import("builtin").os.tag == .linux;
+            const Exchange = @import("secret_service/authority_process_fixture.zig").Exchange;
+            var old_exchange: ?Exchange = null;
+            defer if (old_exchange) |*old| old.owned.deinit();
             if (mode == .relay_stale) {
+                if (linux_process) old_exchange = try Exchange.start(&published, &relay, allocator, address, path, false);
                 // Destroy an outstanding Hello, then reuse the same lease.
                 const first = observer.generation;
                 handoff.revoke();
@@ -723,7 +734,36 @@ pub fn main(init: std.process.Init) !void {
             if (!observed.stateComplete() or observed.input_confirmed or relay.grant.pending != null or
                 relay.grant.accepted != null or sequence != owned.sender.sequence.next) return error.UnexpectedPositiveAuthority;
 
+            var exchange: ?Exchange = null;
+            defer {
+                handoff.revoke();
+                if (exchange) |*peer| peer.owned.deinit();
+            }
+            if (linux_process) {
+                if (old_exchange) |*old| {
+                    if (old.take(&published, &relay, &handoff.gate, registration)) return error.ReplacedChildGranted;
+                    try old.finish();
+                }
+                if (mode == .relay_sleep) {
+                    var echo = try Exchange.start(&published, &relay, allocator, address, path, true);
+                    defer echo.owned.deinit();
+                    if (!echo.live(&relay) or echo.take(&published, &relay, &handoff.gate, registration))
+                        return error.ChildEchoGranted;
+                    try echo.finish();
+                }
+                if (mode == .relay_lock) {
+                    var gone = try Exchange.start(&published, &relay, allocator, address, path, false);
+                    defer gone.owned.deinit();
+                    try gone.finish();
+                    if (gone.take(&published, &relay, &handoff.gate, registration)) return error.DeadChildGranted;
+                }
+                exchange = try Exchange.start(&published, &relay, allocator, address, path, false);
+                const peer = &exchange.?;
+                if (!peer.take(&published, &relay, &handoff.gate, registration) or
+                    peer.take(&published, &relay, &handoff.gate, registration)) return error.BadProcessReceipt;
+            }
             try handoff.respond(&relay, &published, registration);
+            if (linux_process and !exchange.?.live(&relay)) return error.LostProcessCustody;
             if (mode == .relay_owner or mode == .relay_disconnect) {
                 if (!handoff.accept(&relay, &published, &device, registration.generation) or
                     handoff.pair != null or handoff.proof != null) return error.NoPrivateHandoff;
@@ -770,6 +810,7 @@ pub fn main(init: std.process.Init) !void {
             }
             try pump(&relay, &published, &observer, .retired);
             if (!handoff.retired()) return error.HandoffSurvivedLoss;
+            if (linux_process) try exchange.?.finish();
             if (!relay.retired or owned.handle != null or observer.observation != null or observer.conn != null or
                 relay.published_lease != null) return error.IncompleteRetirement;
             if (mode == .relay_owner and observer.reason != .owner_change) return error.WrongRetirementCause;
