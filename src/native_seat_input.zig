@@ -258,7 +258,7 @@ pub fn bandTarget(seat: *Seat) ?grab.band.Hit {
 fn superGrabTarget(seat: *Seat) ?*Surface {
     const server: *Server = seat.server;
     if (!seat.active or !seat.inside or seat.buttons != 0 or seat.grab.target != null or
-        seat.inhibited or seat.touch.emulating or seat.transfer != null or seat.panel_hover or seat.panel_grab or seat.desktop_grab or
+        seat.shortcuts_active != null or seat.touch.emulating or seat.transfer != null or seat.panel_hover or seat.panel_grab or seat.desktop_grab or
         seat.xdg_menu_target != 0 or seat.xdg_menu_opener_grab or seat.switcher.count != 0 or seat.switcher_pointer_grab or
         seat.dismiss_grab or seat.protocols.active != null or server.locker != null or c.popup_grab(server) != null) return null;
     const host = focus.hostOf(seat) orelse return null;
@@ -609,7 +609,13 @@ fn escape(seat: *Seat, pressed: bool) bool {
 // matching releases even when dismissal restores the child immediately.
 fn shellKey(seat: *Seat, host: *const c.struct_desktop_host, time: u32, code: u32) bool {
     if (host.audio_key) |audio_key| if (audio_key(host.context, code)) return true;
-    const shortcut = host.shortcut.?(host.context, code);
+    var shortcut = host.shortcut.?(host.context, code);
+    // A virtual machine or remote desktop gets every shortcut but System
+    // Monitor and the end of an application's own tabs (`restore_shortcuts`
+    // came before). A shell menu still takes its own keys.
+    const inhibited = seat.shortcuts_active != null;
+    if (shortcut == c.SHORTCUT_RESTORE or (inhibited and shortcut != c.SHORTCUT_MONITOR and
+        shortcut != c.SHORTCUT_TAB_NEXT and shortcut != c.SHORTCUT_TAB_PREVIOUS)) shortcut = c.SHORTCUT_NONE;
     if (shortcut == c.SHORTCUT_NOOP) return true;
     if (shortcut == c.SHORTCUT_LOCK) {
         c.lock_local(seat.server);
@@ -647,7 +653,7 @@ fn shellKey(seat: *Seat, host: *const c.struct_desktop_host, time: u32, code: u3
     }
     // Playback is a fallback, never an override of an existing shell
     // shortcut, popup grab, drag or focused layer's own key handling.
-    if (shortcut == c.SHORTCUT_NONE and seat.buttons == 0 and c.popup_grab(seat.server) == null and
+    if (shortcut == c.SHORTCUT_NONE and !inhibited and seat.buttons == 0 and c.popup_grab(seat.server) == null and
         (seat.focus == null or seat.focus.*.root.*.layer == null))
     {
         if (host.media_key) |media_key| if (media_key(host.context, code)) return true;
@@ -657,6 +663,7 @@ fn shellKey(seat: *Seat, host: *const c.struct_desktop_host, time: u32, code: u3
             (seat.focus != null and seat.focus.*.root.*.layer != null)) return false;
         const launch = host.launch_shortcut orelse return false;
         if (!launch(host.context, code, shortcut)) return false;
+        if (shortcut == c.SHORTCUT_MONITOR) _ = c.shortcuts_revoke(seat);
         focus.sync(seat);
         c.desktop_changed(seat.server);
         return true;
@@ -742,7 +749,7 @@ fn shellKey(seat: *Seat, host: *const c.struct_desktop_host, time: u32, code: u3
 
 fn tapAllowed(seat: *Seat) bool {
     const server = seat.server;
-    return seat.active and c.desktop_in_front(server) and seat.buttons == 0 and
+    return seat.active and seat.shortcuts_active == null and c.desktop_in_front(server) and seat.buttons == 0 and
         seat.grab.target == null and seat.transfer == null and !seat.panel_grab and !seat.desktop_grab and !seat.dismiss_grab and
         seat.xdg_menu_target == 0 and !seat.xdg_menu_opener_grab and !switcher.active(seat) and !seat.switcher_pointer_grab and
         !c.touch_active(&seat.touch) and c.popup_grab(server) == null and
@@ -814,6 +821,10 @@ fn dispatchKey(seat: *Seat, time: u32, code: u32, state: u32) void {
     if (!seat.active) return;
     const pressed = state == c.WL_KEYBOARD_KEY_STATE_PRESSED;
     if (c.lock_key(seat.server, code, pressed)) return;
+    // Ahead of every menu and grab, so that no client can keep the user in.
+    if (pressed and seat.shortcuts_active != null) if (focus.hostOf(seat)) |host| {
+        if (host.shortcut.?(host.context, code) == c.SHORTCUT_RESTORE and c.shortcuts_revoke(seat)) return;
+    };
     if (pressed and switcher.closing(seat)) switcher.dismiss(seat);
     if (pressed and switcher.active(seat)) {
         windows.clearMenuSerial(seat);

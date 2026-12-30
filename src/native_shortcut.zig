@@ -70,9 +70,10 @@ pub fn configured(action: ?keybinds.Action, auth: bool, recorder: bool) c_int {
             .output => native.SHORTCUT_SCREENSHOT_OUTPUT,
             .record => if (recorder) native.SHORTCUT_RECORD_SCREEN else native.SHORTCUT_NONE,
         },
+        .restore_shortcuts => native.SHORTCUT_RESTORE,
         // These service actions retain their separate admission path in
         // native_desktop_services; they are not seat shortcut codes.
-        .hardware, .power_profile, .input_source, .camera, .layout_snapshot, .undo, .restore_shortcuts => native.SHORTCUT_NONE,
+        .hardware, .power_profile, .input_source, .camera, .layout_snapshot, .undo => native.SHORTCUT_NONE,
     };
 }
 
@@ -121,6 +122,7 @@ pub fn fallback(mods: keybinds.ModifierMask, sym: u32, auth: bool, recorder: boo
         c.XKB_KEY_f => native.SHORTCUT_FULLSCREEN,
         c.XKB_KEY_m => native.SHORTCUT_MAXIMIZE,
         c.XKB_KEY_space => native.SHORTCUT_START,
+        c.XKB_KEY_Escape => native.SHORTCUT_RESTORE,
         else => native.SHORTCUT_NONE,
     };
     if (mods.ctrl and !mods.logo and !mods.alt and !mods.shift and sym == c.XKB_KEY_period) return native.SHORTCUT_EMOJI;
@@ -223,6 +225,7 @@ fn legacyConfigured(action: ?keybinds.Action, auth: bool, recorder: bool) c_int 
         .toggle_power_menu => native.SHORTCUT_POWER,
         .toggle_emoji => native.SHORTCUT_EMOJI,
         .lock_screen => if (auth) native.SHORTCUT_LOCK else native.SHORTCUT_NONE,
+        .restore_shortcuts => native.SHORTCUT_RESTORE,
         .record_screen => if (recorder) native.SHORTCUT_RECORD_SCREEN else native.SHORTCUT_NONE,
         .screenshot_region => native.SHORTCUT_SCREENSHOT_REGION,
         .screenshot_output => native.SHORTCUT_SCREENSHOT_OUTPUT,
@@ -256,7 +259,7 @@ test "native shortcut mapping equals the prior seat code for every action and ca
         try t.expectEqual(legacyConfigured(null, auth, recorder), configured(null, auth, recorder));
 }
 
-test "native shortcut mapping retains 43 seat codes and nine separate service routes" {
+test "native shortcut mapping retains 44 seat codes and nine separate service routes" {
     const t = std.testing;
     var seat: usize = 0;
     var service: usize = 0;
@@ -281,7 +284,7 @@ test "native shortcut mapping retains 43 seat codes and nine separate service ro
             },
         }
     }
-    try t.expectEqual(@as(usize, 43), seat);
+    try t.expectEqual(@as(usize, 44), seat);
     try t.expectEqual(@as(usize, 9), service);
-    try t.expectEqual(@as(usize, 30), unsupported);
+    try t.expectEqual(@as(usize, 29), unsupported);
 }

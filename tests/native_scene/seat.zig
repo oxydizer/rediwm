@@ -149,6 +149,14 @@ export fn virtual_pointer_init(_: *Seat) bool {
 export fn idle_init(_: *Seat) bool {
     return true;
 }
+export fn shortcuts_init(_: *Seat) bool {
+    return true;
+}
+export fn shortcuts_sync(_: *Seat) void {}
+export fn shortcuts_revoke(seat: *Seat) bool {
+    defer seat.shortcuts_active = null;
+    return seat.shortcuts_active != null;
+}
 export fn activation_init(_: *Seat) bool {
     return true;
 }
@@ -746,8 +754,11 @@ test "emoji paste is fenced to the original mapped window and selection generati
     try expect(!c.desktop_emoji_valid(&isolated_server, &current));
     try expect(!c.desktop_emoji_paste(&isolated_server, &current, 47, 1, 0));
     isolated_server.locker = null;
-    seat.inhibited = true;
+    seat.shortcuts_active = &seat;
     try expect(!c.desktop_emoji_valid(&isolated_server, &current));
+    seat.shortcuts_active = null;
+    seat.inhibited = true; // A playing video only holds off idle.
+    try expect(c.desktop_emoji_valid(&isolated_server, &current));
     seat.inhibited = false;
     seat.active = false;
     try expect(!c.desktop_emoji_valid(&isolated_server, &current));
@@ -979,6 +990,63 @@ fn appChoiceKeys(seat: *Seat, events: *const c.struct_wl_keyboard_listener) !voi
     events.key.?(seat, null, 11, 11, 37, c.WL_KEYBOARD_KEY_STATE_PRESSED);
     events.key.?(seat, null, 12, 12, 37, c.WL_KEYBOARD_KEY_STATE_RELEASED);
     try expect(Saved.count == 3 and seat.keys.size == 0);
+}
+
+test "a shortcut inhibitor gets every shortcut but System Monitor and its own end" {
+    const Fixture = struct {
+        var launches: usize = 0;
+        var media: usize = 0;
+        fn launch(_: ?*anyopaque, _: u32, action: c_int) callconv(.c) bool {
+            launches += @intFromBool(action == c.SHORTCUT_MONITOR);
+            return true;
+        }
+        fn mediaKey(_: ?*anyopaque, _: u32) callconv(.c) bool {
+            media += 1;
+            return true;
+        }
+        /// Whether the client got the press.
+        fn tap(seat: *Seat, action: c_int) bool {
+            shortcut = action;
+            const events = &c.seat_keyboard_events;
+            events.key.?(seat, null, 1, 1, 30, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+            defer events.key.?(seat, null, 2, 2, 30, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+            return seat.keys.size != 0;
+        }
+    };
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    var host = Host.table;
+    host.launch_shortcut = Fixture.launch;
+    host.media_key = Fixture.mediaKey;
+    seat.server.*.desktop_input = &host;
+    seat.active = true;
+    seat.desktop_focus = false;
+    seat.server.*.locker = null;
+    locks_key = false;
+    popup = null;
+    menu = false;
+    seat.buttons = 0;
+    seat.grab.target = null;
+    seat.transfer = null;
+    seat.selected = &surfaces[0];
+    toggle_modes = 0;
+    // Without an inhibitor the key that ends one is ordinary.
+    host.media_key = null;
+    try expect(Fixture.tap(seat, c.SHORTCUT_RESTORE));
+    host.media_key = Fixture.mediaKey;
+    seat.shortcuts_active = seat;
+    for ([_]c_int{ c.SHORTCUT_NONE, c.SHORTCUT_NOOP, c.SHORTCUT_LOCK, c.SHORTCUT_FULLSCREEN, c.SHORTCUT_START, c.SHORTCUT_NEXT, c.SHORTCUT_SCREENSHOT_REGION, c.SHORTCUT_WORKSPACE_NEXT, c.SHORTCUT_SPAWN }) |action|
+        try expect(Fixture.tap(seat, action));
+    try expect(toggle_modes == 0 and Fixture.media == 0 and Fixture.launches == 0);
+    try expect(!Fixture.tap(seat, c.SHORTCUT_RESTORE) and seat.shortcuts_active == null);
+    try expect(!Fixture.tap(seat, c.SHORTCUT_FULLSCREEN) and toggle_modes == 1);
+    // The user's way out comes before a menu that has the keys.
+    menu = true;
+    seat.shortcuts_active = seat;
+    try expect(!Fixture.tap(seat, c.SHORTCUT_RESTORE) and seat.shortcuts_active == null);
+    menu = false;
+    seat.shortcuts_active = seat;
+    try expect(!Fixture.tap(seat, c.SHORTCUT_MONITOR) and Fixture.launches == 1 and seat.shortcuts_active == null);
 }
 
 test "native configured menu and mode shortcuts consume presses and matching releases" {
@@ -3263,6 +3331,8 @@ test "Super+left moves the selected floating client without exposing the press s
     seat.hover = &surfaces[0];
     seat.x = 10 * 256;
     seat.y = 10 * 256;
+    seat.inhibited = true; // A playing video only holds off idle.
+    defer seat.inhibited = false;
     c.seat_button(seat, null, 1, 1, 0x110, c.WL_POINTER_BUTTON_STATE_PRESSED);
     try expect(seat.band_buttons and seat.buttons == 1 and seat.press_serial == 0 and seat.grab.target == &surfaces[0]);
     c.seat_motion(seat, null, 2, 30 * 256, 40 * 256);
@@ -3273,11 +3343,11 @@ test "Super+left moves the selected floating client without exposing the press s
     try expect(!seat.band_buttons and seat.buttons == 0 and seat.grab.target == null);
 
     seat.hover = &surfaces[0];
-    seat.inhibited = true;
+    seat.shortcuts_active = seat; // Super is the client's.
     c.seat_button(seat, null, 4, 4, 0x110, c.WL_POINTER_BUTTON_STATE_PRESSED);
     try expect(!seat.band_buttons and seat.grab.target == null);
     c.seat_button(seat, null, 5, 5, 0x110, c.WL_POINTER_BUTTON_STATE_RELEASED);
-    seat.inhibited = false;
+    seat.shortcuts_active = null;
 }
 
 test "client title drag requires the actual first button serial and moves its own window" {

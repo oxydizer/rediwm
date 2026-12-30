@@ -2442,6 +2442,7 @@ def check_outside_typing(clint, ui, launch, env, locker, directory):
     for protocol, name in ((ROOT / "protocol/virtual-keyboard-unstable-v1.xml", "virtual-keyboard"),
                            (ROOT / "protocol/input-method-unstable-v2.xml", "input-method"),
                            (Path(shared) / "unstable/text-input/text-input-unstable-v3.xml", "text-input"),
+                           (Path(shared) / "unstable/keyboard-shortcuts-inhibit/keyboard-shortcuts-inhibit-unstable-v1.xml", "shortcuts-inhibit"),
                            (Path(shared) / "stable/xdg-shell/xdg-shell.xml", "xdg-shell")):
         subprocess.run(["wayland-scanner", "client-header", protocol, directory / f"{name}-client-protocol.h"], check=True)
         subprocess.run(["wayland-scanner", "private-code", protocol, directory / f"{name}.c"], check=True)
@@ -2651,6 +2652,181 @@ def check_outside_typing(clint, ui, launch, env, locker, directory):
     window.process.terminate()
     window.process.wait(timeout=5)
     ui.fills(1280)
+
+
+def check_inhibited_shortcuts(clint, ui, launch, env, locker, typing):
+    """A virtual machine's window gets the shell's shortcuts while it has the
+    keyboard, but the user can always take them back."""
+    def tell(window, order):
+        window.process.stdin.write(order + "\n")
+        window.process.stdin.flush()
+
+    def real(code):
+        ui.inject("k", KEY_SUPER, 1)
+        ui.key(code)
+        ui.inject("k", KEY_SUPER, 0)
+
+    def away_and_back():
+        """The shell has its shortcuts."""
+        real(KEY_2)
+        wait(lambda: clint.state()["active_workspace"] == 2, "the shell's shortcut")
+        real(KEY_1)
+        wait(lambda: clint.state()["active_workspace"] == 1, "and back")
+
+    def start(environment=env):
+        window = Observer(launch([typing, "window"], env=environment))
+        window.expect("focus")
+        ui.key(KEY_A)
+        window.expect("released a")
+        window.drain()
+        window.events.clear()
+        return window
+
+    def workspace(number):
+        assert clint.state()["active_workspace"] == number
+
+    machine = start()
+    tell(machine, "inhibit")
+    machine.expect("shortcuts mine")
+    machine.events.clear()
+    # The real keyboard and one from outside, and a tap of Super.
+    ui.inject("k", KEY_SUPER, 1)
+    ui.key(KEY_2)
+    ui.inject("k", KEY_SUPER, 0)
+    time.sleep(.2)
+    machine.drain()
+    assert machine.events == ["typed ", "typed 2", "released 2", "released "], machine.events
+    machine.events.clear()
+    keyboard = Observer(launch([typing, "keyboard"], env=env))
+    keyboard.expect("ok")
+    def outside(line):
+        keyboard.process.stdin.write(line + "\n")
+        keyboard.process.stdin.flush()
+        keyboard.expect("ok")
+    outside("@super 2")
+    ui.key(KEY_SUPER)
+    time.sleep(.2)
+    machine.drain()
+    assert [line for line in machine.events if line != "layout"] == ["typed 2", "released 2", "typed ", "released "], machine.events
+    machine.events.clear()
+    workspace(1)
+
+    # Two for one window are an error, which costs only that client.
+    greedy = start()
+    machine.expect("shortcuts lost")
+    machine.events.clear()
+    away_and_back()  # the machine asked, but this window did not
+    tell(greedy, "inhibit")
+    greedy.expect("shortcuts mine")
+    tell(greedy, "inhibit")
+    greedy.expect("error zwp_keyboard_shortcuts_inhibit_manager_v1 0")
+    assert greedy.process.wait(timeout=5) == 0
+    machine.expect("shortcuts mine")
+
+    # Each window's own, by the keyboard focus. Taking them back lasts until
+    # the focus leaves, and the key for it reaches nobody.
+    rival = start()
+    tell(rival, "inhibit")
+    rival.expect("shortcuts mine")
+    rival.events.clear()
+    real(KEY_ESCAPE)
+    rival.expect("shortcuts lost")
+    time.sleep(.2)
+    rival.drain()
+    assert not any(line.endswith("\x1b") for line in rival.events), rival.events
+    real(KEY_2)
+    wait(lambda: clint.state()["active_workspace"] == 2, "the shell's shortcut")
+    rival.events.clear()
+    outside("@super 1")
+    rival.expect("shortcuts mine")
+    # From outside too, and another request of the client is a new one.
+    outside("@super Escape")
+    rival.expect("shortcuts lost")
+    tell(rival, "drop")
+    tell(rival, "inhibit")
+    rival.expect("shortcuts mine")
+    # A window that is gone has none, and the other one's come back.
+    tell(rival, "hide")
+    rival.expect("shortcuts lost")
+    machine.expect("shortcuts mine")
+    rival.process.terminate()
+    rival.process.wait(timeout=5)
+
+    # The lock screen has the keyboard for itself.
+    screen = launch([locker, "lock"], env=env)
+    clint.next_change(locked=True)
+    machine.expect("shortcuts lost")
+    screen.stdin.write("unlock\n")
+    screen.stdin.flush()
+    assert screen.wait(timeout=5) == 0
+    clint.next_change()
+    machine.expect("shortcuts mine")
+    machine.events.clear()
+    outside("@super 2")
+    machine.expect("released 2")
+    workspace(1)
+    # A client that ends while it has them leaves nothing behind.
+    machine.process.kill()
+    machine.process.wait(timeout=5)
+    away_and_back()
+
+    # As in Classic, a sandboxed virtual machine may ask as well.
+    private = Path(env["XDG_RUNTIME_DIR"]) / "machine-sandbox"
+    broker = launch([locker, "security-context", str(private), "org.rediwm.test", "org.example.Machine"], env=env)
+    assert broker.stdout.readline().strip() == "listening"
+    inside = start(dict(env, WAYLAND_DISPLAY=str(private)))
+    tell(inside, "inhibit")
+    inside.expect("shortcuts mine")
+    inside.process.terminate()
+    inside.process.wait(timeout=5)
+    broker.stdin.write("exit\n")
+    broker.stdin.flush()
+    broker.wait(timeout=5)
+    keyboard.process.stdin.close()
+    assert keyboard.process.wait(timeout=5) == 0
+    away_and_back()
+    ui.fills(1280)
+
+
+def check_recording(clint, ui):
+    """While Settings records a shortcut, Clint's own go to it."""
+    def switch(code):
+        ui.inject("k", KEY_SUPER, 1)
+        ui.key(code)
+        ui.inject("k", KEY_SUPER, 0)
+
+    says = lambda text: any(widget["label"] == text for widget in ui.tree()["widgets"])
+    log = lambda event: ui.log.read_text(errors="replace").count(event)
+    active, inactive = ".active()", ".inactive()"
+    ui.page("shortcuts")
+    ui.click("shortcut_search")
+    for code in (46, 38, 24, 31, 18):  # close
+        ui.key(code)
+    # Once with Escape, which Settings takes, and once ended by Clint.
+    for ending in ((), (KEY_SUPER,)):
+        granted, ended = log(active), log(inactive)
+        ui.click("shortcut_primary")
+        wait(lambda: log(active) == granted + 1, "Settings got the shortcuts")
+        switch(KEY_2)
+        wait(lambda: says("Shortcut already in use. Try another."), "Settings recorded Super+2")
+        assert clint.state()["active_workspace"] == 1, "Clint took the shortcut from the recorder"
+        for code in ending:
+            ui.inject("k", code, 1)
+        ui.key(KEY_ESCAPE)
+        for code in ending:
+            ui.inject("k", code, 0)
+        if ending:
+            wait(lambda: log(inactive) == ended + 1, "Super+Escape took the shortcuts back")
+            assert says("Cancel"), "Settings got the Escape too"
+        else:
+            wait(lambda: not says("Cancel"), "Escape ended the recording")
+        switch(KEY_2)
+        wait(lambda: clint.state()["active_workspace"] == 2, "Clint has its shortcuts back")
+        switch(KEY_1)
+        wait(lambda: clint.state()["active_workspace"] == 1, "first workspace")
+        if ending:
+            wait(lambda: not says("Cancel"), "losing the focus ended the recording")
+    ui.page("displays")
 
 
 def check_spawn(clint, root):
@@ -3162,7 +3338,9 @@ def check(root, env, binary, server, displays, storage, source, commands, launch
     check_dock(clint, ui, launch, env, root, locker, monitor)
     check_virtual_pointer(clint, ui, launch, env, locker, monitor, root / "remote")
     check_outside_typing(clint, ui, launch, env, locker, root / "typing")
+    check_inhibited_shortcuts(clint, ui, launch, env, locker, root / "typing/typing")
     check_held_keys(clint, ui, commands)
+    check_recording(clint, ui)
     check_lost_keyboard(clint, ui, path.parent)
     check_held_touch(clint, ui, path.parent)
     check_new_windows(clint, ui, launch, env, root)

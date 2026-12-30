@@ -97,7 +97,8 @@ fn held(seat: *Seat) Source {
 
 pub fn swipeBegin(seat: *Seat, fingers: c_int) void {
     end(seat, false);
-    if (fingers == 3) _ = begin(seat, .swipe);
+    // Not from a client that took the shell's shortcuts, as in Classic.
+    if (fingers == 3 and seat.shortcuts_active == null) _ = begin(seat, .swipe);
 }
 
 pub fn swipeUpdate(seat: *Seat, dx: f64, dy: f64) void {

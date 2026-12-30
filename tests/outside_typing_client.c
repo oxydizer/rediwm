@@ -1,5 +1,6 @@
 /* All ends of typing from outside. "window" shows a text field and prints what
- * its keys mean by the layout it was given. "method" is an input method that
+ * its keys mean by the layout it was given. On stdin, "inhibit" asks for the
+ * shell's shortcuts, "drop" gives them back and "hide" unmaps it. "method" is an input method that
  * prints the keys it gets and hands them on. "keyboard" types without
  * hardware: each character of a line on stdin, through a layout made up for
  * it. "ok" answers each line once the compositor saw it. Instead of text:
@@ -10,6 +11,8 @@
  *   @bad, @short, @pipe      layouts that are none */
 #define _GNU_SOURCE
 #include <assert.h>
+#include <errno.h>
+#include <poll.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,6 +26,7 @@
 #include "xdg-shell-client-protocol.h"
 #include "input-method-client-protocol.h"
 #include "text-input-client-protocol.h"
+#include "shortcuts-inhibit-client-protocol.h"
 
 static struct wl_display *display;
 static struct wl_compositor *compositor;
@@ -32,6 +36,8 @@ static struct xdg_wm_base *wm;
 static struct zwp_virtual_keyboard_manager_v1 *keyboards;
 static struct zwp_input_method_manager_v2 *methods;
 static struct zwp_text_input_manager_v3 *fields;
+static struct zwp_keyboard_shortcuts_inhibit_manager_v1 *shortcuts;
+static struct zwp_keyboard_shortcuts_inhibitor_v1 *inhibitor;
 /* Of the input method: its own, and one from before it was that. */
 static struct zwp_virtual_keyboard_v1 *echo, *early;
 static struct xkb_context *context;
@@ -138,6 +144,7 @@ static void global(void *d, struct wl_registry *r, uint32_t id, const char *inte
   if (!strcmp(interface, zwp_virtual_keyboard_manager_v1_interface.name)) keyboards = wl_registry_bind(r, id, &zwp_virtual_keyboard_manager_v1_interface, 1);
   if (!strcmp(interface, zwp_input_method_manager_v2_interface.name)) methods = wl_registry_bind(r, id, &zwp_input_method_manager_v2_interface, 1);
   if (!strcmp(interface, zwp_text_input_manager_v3_interface.name)) fields = wl_registry_bind(r, id, &zwp_text_input_manager_v3_interface, 1);
+  if (!strcmp(interface, zwp_keyboard_shortcuts_inhibit_manager_v1_interface.name)) shortcuts = wl_registry_bind(r, id, &zwp_keyboard_shortcuts_inhibit_manager_v1_interface, 1);
   if (!strcmp(interface, xdg_wm_base_interface.name)) {
     wm = wl_registry_bind(r, id, &xdg_wm_base_interface, 1);
     xdg_wm_base_add_listener(wm, &wm_events, NULL);
@@ -164,6 +171,45 @@ static void size(void *d, struct xdg_toplevel *t, int32_t w, int32_t h, struct w
 static void closed(void *d, struct xdg_toplevel *t) { (void)d, (void)t, exit(0); }
 static const struct xdg_toplevel_listener top_events = {.configure = size, .close = closed};
 
+static void granted(void *d, struct zwp_keyboard_shortcuts_inhibitor_v1 *i) { (void)d, (void)i; puts("shortcuts mine"); }
+static void taken(void *d, struct zwp_keyboard_shortcuts_inhibitor_v1 *i) { (void)d, (void)i; puts("shortcuts lost"); }
+static const struct zwp_keyboard_shortcuts_inhibitor_v1_listener inhibitor_events = {granted, taken};
+
+static void order(const char *line) {
+  if (!strcmp(line, "inhibit")) {
+    if (!shortcuts) puts("no shortcuts");
+    else {
+      inhibitor = zwp_keyboard_shortcuts_inhibit_manager_v1_inhibit_shortcuts(shortcuts, surface, seat);
+      zwp_keyboard_shortcuts_inhibitor_v1_add_listener(inhibitor, &inhibitor_events, NULL);
+    }
+  } else if (!strcmp(line, "drop")) {
+    zwp_keyboard_shortcuts_inhibitor_v1_destroy(inhibitor);
+  } else if (!strcmp(line, "hide")) {
+    wl_surface_attach(surface, NULL, 0, 0);
+    wl_surface_commit(surface);
+  } else assert(!"unknown order");
+}
+
+static int serve(void) {
+  struct pollfd ends[] = {{wl_display_get_fd(display), POLLIN, 0}, {STDIN_FILENO, POLLIN, 0}};
+  char line[64];
+  size_t used = 0;
+  while (wl_display_flush(display) >= 0) {
+    if (poll(ends, 2, -1) < 0 && errno != EINTR) return 1;
+    if (ends[0].revents && wl_display_dispatch(display) < 0) break;
+    if (ends[1].revents) {
+      char byte;
+      if (read(STDIN_FILENO, &byte, 1) != 1) ends[1].fd = -1;
+      else if (byte != '\n') assert(used < sizeof(line) - 1), line[used++] = byte;
+      else line[used] = 0, used = 0, order(line);
+    }
+  }
+  const struct wl_interface *what = NULL;
+  uint32_t id, code = wl_display_get_protocol_error(display, &what, &id);
+  if (what) printf("error %s %u\n", what->name, code);
+  return 0;
+}
+
 static int window(void) {
   surface = wl_compositor_create_surface(compositor);
   int fd = buffer_file(NULL, 300 * 200 * 4);
@@ -177,8 +223,7 @@ static int window(void) {
   wl_surface_commit(surface);
   wl_seat_add_listener(seat, &seat_events, NULL);
   zwp_text_input_v3_add_listener(zwp_text_input_manager_v3_get_text_input(fields, seat), &field_events, NULL);
-  while (wl_display_dispatch(display) >= 0) {}
-  return 0;
+  return serve();
 }
 
 static void layout(struct zwp_virtual_keyboard_v1 *keyboard, const char *text) {

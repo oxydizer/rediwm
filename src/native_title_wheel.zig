@@ -18,9 +18,12 @@ pub fn turn(seat: *Seat, time_ms: u32, direction: f64) bool {
     if (direction == 0) return false;
     const host: *const c.struct_desktop_host = seat.server.*.desktop_input orelse return false;
     if (!enabled(host)) return false;
-    // Alt, Ctrl and Super with the wheel are other commands.
-    if (host.switcher_modifiers) |held| if (held(host.context) != 0) return false;
-    if (host.move_modifier) |held| if (held(host.context)) return false;
+    // Alt, Ctrl and Super with the wheel are other commands, unless a client
+    // took the shell's shortcuts.
+    if (seat.shortcuts_active == null) {
+        if (host.switcher_modifiers) |held| if (held(host.context) != 0) return false;
+        if (host.move_modifier) |held| if (held(host.context)) return false;
+    }
     const target = input.bandTarget(seat) orelse return false;
     if (target.outer_reach or target.title == null or target.title.? != .title) return false;
     const surface = target.surface;
