@@ -10514,6 +10514,10 @@ msgstr "Os limites de carga exigem permissão de escrita do administrador do sis
 msgid "Could not save power settings."
 msgstr "Não foi possível salvar as configurações de energia."
 
+#: src/control_center/sections/network_proxy.zig
+msgid "Could not save the proxy settings."
+msgstr "Não foi possível salvar as configurações de proxy."
+
 #: src/control_center/sections/power.zig
 msgid "Critical battery level"
 msgstr "Nível crítico da bateria"
