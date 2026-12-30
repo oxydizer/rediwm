@@ -370,6 +370,10 @@ pub const Controller = struct {
         if (self.gamma.prepare(self.kms.fd, &self.path, self.gammaSource(false))) self.dirty = true;
     }
 
+    pub fn gammaState(self: *Controller) ?c.struct_desktop_gamma {
+        return self.gamma.state(&self.path, self.gammaSource(false));
+    }
+
     fn dropHdr(self: *Controller) void {
         c.kms_hdr_destroy(self.hdr);
         self.hdr = null;

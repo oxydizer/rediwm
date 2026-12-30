@@ -46,6 +46,8 @@ pub const Port = struct {
     test_button: ?*const fn (*anyopaque, u64, @FieldType(protocol.Action, "pointer_button")) anyerror!protocol.Response = null,
     test_button_close: ?*const fn (*anyopaque, u64) void = null,
     test_drag: ?DragPort = null,
+    /// Off in a window of another desktop, whose displays are not ours.
+    night_light: bool = false,
     reload_config: ?*const fn (*anyopaque, Caller) anyerror!void = null,
     config_loaded: ?*const fn (*anyopaque, u64) protocol.ConfigLoadedEvent = null,
     // The Settings window uses the real desktop launch/close path. Only a
@@ -495,7 +497,9 @@ pub const Client = struct {
             "get_processes",    "get_settings_state", "settings_action",    "spawn",
             "open_launcher",    "open_start_menu",    "event_stream",
             "get_input_sources", "get_keyboard_layouts", "get_touchscreens", "get_wallpaper",
+            "get_camera",        "get_capture_state",
         });
+        if (port.night_light) try names.append(arena, "get_night_light");
         if (port.reload_config != null) try names.append(arena, "reload_config");
         if (port.sound != null) try names.appendSlice(arena, &.{ "get_sounds", "play_sound" });
         if (port.audio != null) try names.appendSlice(arena, &.{ "get_audio_state", "set_master_volume", "toggle_mute", "set_app_volume", "set_app_mute" });
@@ -589,7 +593,7 @@ pub const Client = struct {
                 try @import("native_processes.zig").start(self, id);
                 return null;
             },
-            .version, .windows, .focused_window, .outputs, .workspaces, .get_state, .get_shell_state, .get_window_debug, .get_window_rules, .match_window_rules, .get_config_status, .get_theme, .get_runtime_info, .get_layer_surfaces, .get_keyboard_layouts, .get_input_sources, .get_touchscreens, .get_wallpaper => {
+            .version, .windows, .focused_window, .outputs, .workspaces, .get_state, .get_shell_state, .get_window_debug, .get_window_rules, .match_window_rules, .get_config_status, .get_theme, .get_runtime_info, .get_layer_surfaces, .get_keyboard_layouts, .get_input_sources, .get_touchscreens, .get_wallpaper, .get_night_light, .get_capture_state => {
                 if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) return error.PermissionDenied;
                 const response = try port.query(port.context, arena, request);
                 self.snapshot = true;
@@ -688,7 +692,7 @@ pub const Client = struct {
                 if (config_events or window_stream) return null;
             },
             .action => |action| switch (action) {
-                .get_audio_state => {
+                .get_audio_state, .get_camera => {
                     if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) return error.PermissionDenied;
                     const response = try port.query(port.context, arena, request);
                     self.snapshot = true;
@@ -1290,6 +1294,9 @@ test "native read IPC lists only what the connection can use" {
     for (private) |name| try t.expect(!Has.name(plain, name));
     for ([_][]const u8{ "switch_layout", "switch_input_source", "set_touch_mapping", "set_wallpaper" }) |name| try t.expect(!Has.name(plain, name));
     try t.expect(Has.name(plain, "get_keyboard_layouts") and Has.name(plain, "get_input_sources") and Has.name(plain, "get_touchscreens") and Has.name(plain, "get_wallpaper"));
+    try t.expect(Has.name(plain, "get_camera") and Has.name(plain, "get_capture_state") and !Has.name(plain, "get_night_light"));
+    server.port.night_light = true;
+    try t.expect(Has.name(try client.capabilities(arena.allocator()), "get_night_light"));
     try t.expect(Has.name(plain, "get_processes") and !Has.name(plain, "set_master_volume"));
     for (plain) |name| {
         const known = for (&protocol.commands.descriptions) |description| {
@@ -1367,7 +1374,7 @@ test "native read IPC desktop envelopes, access checks and queued lock" {
     try std.testing.expect(std.mem.indexOf(u8, client.output.items, "\"RuntimeInfo\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, client.output.items, "\"renderer\":\"gles2\"") != null);
     client.output.clearRetainingCapacity();
-    for ([_]protocol.Request{ .get_runtime_info, .get_keyboard_layouts, .get_input_sources, .get_touchscreens, .get_wallpaper }) |query| {
+    for ([_]protocol.Request{ .get_runtime_info, .get_keyboard_layouts, .get_input_sources, .get_touchscreens, .get_wallpaper, .get_night_light, .get_capture_state, .{ .action = .get_camera } }) |query| {
         client.sandbox = .{};
         try std.testing.expectError(error.PermissionDenied, client.answer(arena.allocator(), null, query));
         client.sandbox = null;

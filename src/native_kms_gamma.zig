@@ -146,6 +146,36 @@ pub fn pending(self: *const Gamma) bool {
     return self.next != null;
 }
 
+/// What became of the table this display should have now. Only compares.
+/// Null without memory for that.
+pub fn state(self: *const Gamma, path: *Path, source: Source) ?c.struct_desktop_gamma {
+    const size = if (self.atomic) |atomic| atomic.size else self.legacy_size;
+    var result: c.struct_desktop_gamma = .{ .size = @intCast(size), .status = c.GAMMA_NEUTRAL };
+    // The table is asked for its smallest size, only to hear if there is one.
+    var values = Values.create(@max(size, 2)) orelse return null;
+    defer values.destroy();
+    const wanted = values.fill(path, source);
+    if (size < 2) {
+        if (wanted != .neutral) result.status = c.GAMMA_UNSUPPORTED;
+        return result;
+    }
+    result.status = if (self.next != null)
+        c.GAMMA_PENDING
+    else if (self.current) |now| status: {
+        if (std.meta.eql(now, wanted)) break :status if (wanted == .neutral) c.GAMMA_NEUTRAL else c.GAMMA_APPLIED;
+        if (self.refused) |no| if (std.meta.eql(no, wanted)) break :status c.GAMMA_REJECTED;
+        // Asked for again at the next change of colors or of the mode.
+        break :status c.GAMMA_PENDING;
+    } else if (self.refused != null and std.meta.eql(self.refused.?, wanted))
+        c.GAMMA_REJECTED
+    else if (wanted == .neutral and self.atomic == null)
+        // Nothing of ours, and no way to know of anything else.
+        c.GAMMA_NEUTRAL
+    else
+        c.GAMMA_PENDING;
+    return result;
+}
+
 /// An HDR signal has taken the table off, or is about to.
 pub fn cleared(self: *Gamma, fd: c_int) void {
     self.forget(fd);
@@ -198,3 +228,50 @@ const Values = struct {
         return .neutral;
     }
 };
+
+test "native read IPC tells what became of a display's color table" {
+    const t = std.testing;
+    const Colors = struct {
+        warm: bool = true,
+
+        fn fill(context: ?*anyopaque, _: [*c]const u8, size: u32, r: [*c]u16, g: [*c]u16, b: [*c]u16) callconv(.c) bool {
+            const self: *@This() = @ptrCast(@alignCast(context.?));
+            for ([_][*c]u16{ r, g, b }) |channel| @memset(channel[0..size], 7);
+            return self.warm;
+        }
+    };
+    var colors: Colors = .{};
+    const host: c.struct_desktop_host = .{ .context = &colors, .output_gamma = Colors.fill };
+    var path: Path = std.mem.zeroes(Path);
+    var source: Source = .{ .host = &host, .enabled = true };
+    const Case = struct {
+        fn is(gamma: Gamma, at: *Path, from: Source, size: u32, status: c_uint) !void {
+            const got = gamma.state(at, from).?;
+            try t.expectEqual(size, got.size);
+            try t.expectEqual(status, @as(c_uint, @intCast(got.status)));
+        }
+    };
+    var values = Values.create(4).?;
+    defer values.destroy();
+    const table = values.fill(&path, source);
+    const other: Table = .{ .hash = 1 };
+    const atomic: Atomic = .{ .lut = 3, .size = 4 };
+
+    try Case.is(.{}, &path, source, 0, c.GAMMA_UNSUPPORTED);
+    try Case.is(.{ .atomic = atomic, .current = table }, &path, source, 4, c.GAMMA_APPLIED);
+    try Case.is(.{ .atomic = atomic, .current = other, .next = .{ .table = table, .blob = 0 } }, &path, source, 4, c.GAMMA_PENDING);
+    try Case.is(.{ .atomic = atomic, .current = other, .refused = table }, &path, source, 4, c.GAMMA_REJECTED);
+    try Case.is(.{ .atomic = atomic, .refused = table }, &path, source, 4, c.GAMMA_REJECTED);
+    // Another one was refused, and then the one it still has was chosen again.
+    try Case.is(.{ .atomic = atomic, .current = table, .refused = other }, &path, source, 4, c.GAMMA_APPLIED);
+    // Without atomic commits it waits for the next change of the mode.
+    try Case.is(.{ .legacy_size = 4, .current = other }, &path, source, 4, c.GAMMA_PENDING);
+    colors.warm = false;
+    try Case.is(.{}, &path, source, 0, c.GAMMA_NEUTRAL);
+    try Case.is(.{ .legacy_size = 4 }, &path, source, 4, c.GAMMA_NEUTRAL);
+    try Case.is(.{ .atomic = atomic, .current = .neutral }, &path, source, 4, c.GAMMA_NEUTRAL);
+    // An HDR signal has no table, whatever the colors are.
+    colors.warm = true;
+    source.enabled = false;
+    try Case.is(.{ .atomic = atomic, .current = .neutral }, &path, source, 4, c.GAMMA_NEUTRAL);
+}

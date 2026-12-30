@@ -154,6 +154,11 @@ export fn desktop_refresh_gamma(server: *Server) void {
     if (server.backend != null) if (server.backend.*.refresh_gamma) |refresh| refresh(server);
 }
 
+export fn desktop_gamma_state(server: *Server, name: [*c]const u8, out: *c.struct_desktop_gamma) bool {
+    const read = (server.backend orelse return false).*.gamma_state orelse return false;
+    return read(server, name, out);
+}
+
 export fn desktop_repaint(server: *Server) void {
     server.full_repaint = true;
     @import("native_repaint_origin.zig").emit(server, .auto_layout_desktop_layout_workspace_toggle);

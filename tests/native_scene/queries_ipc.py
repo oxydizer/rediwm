@@ -40,7 +40,7 @@ def check_capabilities(ipc, private):
     assert described["backend"] == "drm" and described["unavailable_reasons"], described
     # What is not listed is refused, and what is listed is not. Only queries
     # without parameters are tried: an action might really act.
-    for command in ("get_scene_tree", "get_text_input", "get_client_tree", "get_idle_state", "get_night_light", "get_services",
+    for command in ("get_scene_tree", "get_text_input", "get_client_tree", "get_idle_state", "get_night_light", "get_services", "get_camera", "get_capture_state",
                     "get_wallpaper", "get_touchscreens", "get_state", "get_theme", "get_runtime_info", "get_sounds", "get_processes",
                     "get_layer_surfaces", "get_input_state", "get_notifications", "list_panels", "windows", "outputs", "workspaces"):
         reply = raw(ipc, command)

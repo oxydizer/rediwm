@@ -998,6 +998,15 @@ fn refreshGamma(server: [*c]Server) callconv(.c) void {
     if (kms.started and server.*.render_idle == null and !kms.submit()) kms.fail();
 }
 
+fn gammaState(server: [*c]Server, name: [*c]const u8, out: [*c]c.struct_desktop_gamma) callconv(.c) bool {
+    for (backend(server).active()) |*output| {
+        if (!output.enabled or c.strcmp(&output.path.mode.name, name) != 0) continue;
+        out.* = output.gammaState() orelse return false;
+        return true;
+    }
+    return false;
+}
+
 fn applyOutputs(server: [*c]Server, restoring: bool) callconv(.c) c_int {
     return @intCast(backend(server).reconfigure(restoring));
 }
@@ -1209,6 +1218,7 @@ export fn run_kms(fd: c_int, path: ?[*:0]const u8, socket: [*c]const u8, host: *
         .outputs = listOutputs,
         .apply_outputs = if (path != null) applyOutputs else null,
         .refresh_gamma = if (path != null) refreshGamma else null,
+        .gamma_state = if (path != null) gammaState else null,
     };
     const result = c.run_server(socket, &native);
     if (kms.fd >= 0) _ = c.close(kms.fd);

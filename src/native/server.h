@@ -33,6 +33,7 @@ struct graphics;
 struct gpu_image;
 struct desktop_idle_sample;
 struct desktop_output_info;
+struct desktop_gamma;
 struct desktop_input_device;
 struct desktop_window;
 
@@ -52,6 +53,7 @@ struct native_output {
   size_t (*outputs)(struct server *, struct desktop_output_info *, size_t capacity);
   int (*apply_outputs)(struct server *, bool restoring);
   void (*refresh_gamma)(struct server *);
+  bool (*gamma_state)(struct server *, const char *name, struct desktop_gamma *);
 };
 
 /* A workspace that a bar from outside asked for, and when: neither a lock, a

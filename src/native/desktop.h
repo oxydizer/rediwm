@@ -391,6 +391,11 @@ enum desktop_outputs_result desktop_outputs_apply(void *server);
 enum desktop_outputs_result desktop_outputs_restore(void *server);
 /* Asks output_gamma again for every display. No frame is drawn. */
 void desktop_refresh_gamma(void *server);
+enum desktop_gamma_status { GAMMA_NEUTRAL, GAMMA_PENDING, GAMMA_APPLIED, GAMMA_UNSUPPORTED, GAMMA_REJECTED };
+struct desktop_gamma { uint32_t size; enum desktop_gamma_status status; };
+/* What became of output_gamma's table on a display that is on. Changes nothing.
+ * False: nobody here has color tables, or the display is not on. */
+bool desktop_gamma_state(void *server, const char *name, struct desktop_gamma *out);
 /* Live devices for Settings. Handles are struct libinput_device, borrowed for
  * the call; `token` names the device until it goes. */
 struct desktop_input_device {

@@ -64,6 +64,7 @@ pub fn start(self: *Host) !void {
         .locked = locked,
         .allowed = allowed,
         .query = @import("native_ipc.zig").query,
+        .night_light = self.managed_seat,
         .reload_config = reload.reloadForClient,
         .config_loaded = reload.configLoaded,
         .state = state,

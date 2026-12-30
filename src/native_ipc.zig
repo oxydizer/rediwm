@@ -13,6 +13,9 @@ const Desktop = @This();
 host: *Host,
 scene: *c.struct_server,
 
+/// Clint has fixed stacking views and no pannable camera.
+const viewport: p.CameraData = .{ .x = 0, .y = 0, .max_x = 0, .max_y = 0 };
+
 pub fn query(context: *anyopaque, a: A, request: p.Request) !p.Response {
     const host = Host.from(context);
     const self = Desktop{ .host = host, .scene = @ptrCast(@alignCast(host.server)) };
@@ -21,6 +24,10 @@ pub fn query(context: *anyopaque, a: A, request: p.Request) !p.Response {
         const manager = host.audio.manager orelse return error.Unsupported;
         return .{ .ok = .{ .audio_state = try @import("ipc/audio_state.zig").makeAudioStateData(manager, a) } };
     }
+    if (request == .action and request.action == .get_camera)
+        return .{ .ok = .{ .camera = .{ .x = viewport.x, .y = viewport.y, .max_x = viewport.max_x, .max_y = viewport.max_y, .zoom_percent = viewport.zoom_percent } } };
+    if (request == .get_night_light) return .{ .ok = .{ .night_light = try @import("native_night_light.zig").query(host, a) } };
+    if (request == .get_capture_state) return .{ .ok = .{ .capture_state = try self.captureState(a) } };
     if (request == .get_config_status) {
         const state = &host.config_reload;
         return .{ .ok = .{ .config_status = .{
@@ -84,14 +91,45 @@ pub fn query(context: *anyopaque, a: A, request: p.Request) !p.Response {
                     .focused_window_id = focus,
                     .outputs = try self.outputs(a),
                     .workspaces = try self.workspaces(a),
-                    // Clint has fixed stacking views and no pannable camera.
-                    .camera = .{ .x = 0, .y = 0, .max_x = 0, .max_y = 0 },
+                    .camera = viewport,
                     .shell = self.shellSnapshot(),
                 },
             },
         };
     }
     return @import("ipc/desktop_queries.zig").answer(self, a, request);
+}
+
+/// How many captures run and of what, like Classic: never pixels or titles.
+/// Clint keeps no record of why one ended, so `last_failure` is always null.
+fn captureState(self: Desktop, a: A) !p.CaptureStateResult {
+    const Session = @import("native_capture_session.zig").Session;
+    var rows: std.ArrayList(p.CaptureSessionData) = .empty;
+    var it = @import("native_resource.zig").Iterator(Session, "link").init(&self.scene.captures);
+    while (it.next()) |session| {
+        const source = &session.source;
+        const head = if (source.window == 0) source.head else null;
+        try rows.append(a, .{
+            .window_id = if (source.window != 0) source.window else null,
+            .output = if (head) |found| (if (found.global != null) std.mem.sliceTo(&found.mode.name, 0) else null) else null,
+        });
+    }
+    const bar = &self.host.bar;
+    const shown = rows.items.len > 0 and self.scene.head_count > 0 and bar.visible and !bar.dirty and bar.capturing and bar.capture_box.width > 0;
+    return .{
+        // Whether apps are offered the capture protocols at all.
+        .supported = self.scene.presentation_available,
+        .active_sessions = rows.items.len,
+        .sessions = rows.items,
+        .indicator = if (shown) indicator: {
+            const head = self.scene.heads[0].box;
+            const box = bar.outputBox(bar.capture_box);
+            break :indicator .{
+                .output = headName(self.scene, 0).?,
+                .box = .{ .x = head.x + box.x, .y = head.y + box.y, .width = box.width, .height = box.height },
+            };
+        } else null,
+    };
 }
 
 fn layerSurfaces(self: Desktop, a: A) !p.Response {
