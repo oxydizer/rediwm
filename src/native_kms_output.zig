@@ -358,6 +358,9 @@ pub const Controller = struct {
     /// After the first frame of a mode, which waited for the hardware too.
     pub fn startExtras(self: *Controller) void {
         self.route = Frame.Route.init(self.kms.fd, &self.path);
+        if (has_gpu and self.gpu_front and self.usesGpu() and self.hdr == null and !self.kms.primary_modifier) {
+            if (self.route) |route| @import("native_kms_gpu.zig").scanoutOffer(self.gpu, route.plane);
+        }
         Frame.startRate(&self.vrr, self.kms.fd, &self.path, @fromBackingInt(@intCast(self.path.vrr)), self.route != null);
         if (self.vrr.on) self.segmentTiming();
         self.gamma.init(self.kms.fd, &self.path, self.route != null);
@@ -866,6 +869,7 @@ pub const Controller = struct {
         const reason: []const u8 = if (rendered == 0) "renderer could not produce a target" else "DRM rejected the rendered framebuffer";
         std.debug.print("native KMS GPU head={d} disabled: {s}; using software scanout\n", .{ self.index, reason });
         self.disabled = true;
+        if (has_gpu) c.dma_scanout_remove(server, self.index);
         if (self.hdr != null and !self.enabled) self.dropHdr();
         if (kms.cpu_stale) {
             server.damage = c.full_frame(server);

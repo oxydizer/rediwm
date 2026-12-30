@@ -840,6 +840,34 @@ fn primaryPlane(gpu: *Gpu, path: *const Path, active_fb: u32) ?u32 {
     return chosen;
 }
 
+// Called exactly once after the first synchronous modeset and existing
+// Frame.Route selection. Neither import nor modeset is attempted here.
+// The live KMS node's dev_t is the scanout target; the DMA module keeps the
+// renderer node as the main device and retains its unfiltered table.
+pub fn scanoutOffer(handle: ?*c.struct_kms_gpu, plane: u32) void {
+    const gpu = from(handle) orelse return;
+    const server = gpu.server;
+    if (gpu.hdr_white != 0 or gpu.head >= server.head_count or gpu.primary_experiment) return;
+    var node: c.struct_stat = undefined;
+    if (c.fstat(gpu.fd, &node) != 0 or node.st_mode & c.S_IFMT != c.S_IFCHR) return;
+    const fmt = planeProperty(gpu.fd, plane, "IN_FORMATS") orelse return;
+    if (fmt.value == 0 or fmt.value > std.math.maxInt(u32)) return;
+    const raw = c.drmModeGetPropertyBlob(gpu.fd, @intCast(fmt.value)) orelse return;
+    defer c.drmModeFreePropertyBlob(raw);
+    if (raw.*.data == null) return;
+    const bytes: [*]const u8 = @ptrCast(raw.*.data);
+    const blob = modifier_model.Blob.parse(bytes[0..raw.*.length]) orelse return;
+    var modifiers: [256]u64 = undefined;
+    if (blob.modifiers > modifiers.len) return;
+    var count: usize = 0;
+    for (0..blob.modifiers) |i| {
+        if (!blob.supports(i, c.DRM_FORMAT_XRGB8888)) continue;
+        modifiers[count] = blob.modifier(i);
+        count += 1;
+    }
+    c.dma_scanout_offer(server, gpu.head, node.st_rdev, &modifiers, count);
+}
+
 fn intersectPlane(gpu: *Gpu, plane: u32, fourcc: u32, modifier: u64) bool {
     const fmt = planeProperty(gpu.fd, plane, "IN_FORMATS") orelse return false;
     if (fmt.value == 0 or fmt.value > std.math.maxInt(u32)) return false;

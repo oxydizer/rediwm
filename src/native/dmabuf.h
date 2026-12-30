@@ -54,6 +54,12 @@ bool dma_publish_sampled(struct server *, int target, int fence,
 bool dma_hold_sampled(struct server *, int fence, pixman_image_t *const *images, size_t count);
 void dma_finish(struct dma_formats *);
 bool dma_offer(struct dma_formats *, uint32_t format, uint64_t modifier);
+// Preferred XRGB scanout layouts from a known live primary plane.
+void dma_scanout_offer(struct server *, unsigned head, dev_t device,
+                       const uint64_t *modifiers, size_t count);
+void dma_scanout_remove(struct server *, unsigned head);
+void dma_scanout_clear(struct server *);
+void dma_scanout_refresh(struct server *);
 const char *dma_node(struct dma_formats *);
 bool dma_resource(struct wl_resource *);
 bool dma_capture_device(struct graphics *, dev_t *);
