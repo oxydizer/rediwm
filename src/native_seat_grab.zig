@@ -231,10 +231,10 @@ fn travelRim(seat: *Seat, dx: f64, dy: f64) void {
     band.mark(surface, null);
     seat.grab = .{};
     // The rim of a tile is a control, not a handle.
-    if (surface.tile != 0 or surface.automatic_box.width != 0 or !focus.mapped(surface)) return;
+    if (!band.rimMoves(surface) or !focus.mapped(surface)) return;
     seat.server.*.desktop_selected = false;
     seat.selected = surface;
-    startGrab(seat, surface, c.window_bounds(surface), 0, fixedLayout(surface), true, null, false);
+    startGrab(seat, surface, c.window_bounds(surface), 0, fixedLayout(surface), true, null, .none);
 }
 
 /// A tile or column stays where it is until the drop, as in Classic: only the
@@ -354,7 +354,7 @@ pub fn beginSuperMove(seat: *Seat, surface: *Surface) bool {
     const box = c.window_bounds(surface);
     if (box.width < 1 or box.height < 1 or box.width > c.MAX_SIDE or box.height > c.MAX_SIDE) return false;
     claimSuper(seat, surface);
-    startGrab(seat, surface, box, 0, restore_mode, true, null, false);
+    startGrab(seat, surface, box, 0, restore_mode, true, null, .none);
     focus.sync(seat);
     return true;
 }
@@ -404,7 +404,7 @@ pub fn beginSuperDivider(seat: *Seat, surface: *Surface) bool {
 fn beginDivider(seat: *Seat, surface: *Surface, edges: u32) bool {
     if (!seat.active or !seat.inside or seat.buttons == 0 or seat.grab.target != null or
         seat.grab.peer != null or !automatic(surface) or !c.window_divider_begin(surface, edges)) return false;
-    startGrab(seat, surface, c.window_bounds(surface), edges, false, true, null, true);
+    startGrab(seat, surface, c.window_bounds(surface), edges, false, true, null, .edge);
     return true;
 }
 
@@ -428,7 +428,7 @@ pub fn begin(raw: [*c]Surface, binding: [*c]c.struct_wl_resource, event: u32, ed
         _ = beginDivider(seat, surface, edges);
         return;
     }
-    startGrab(seat, surface, box, edges, restore_mode and pair == null, true, pair, false);
+    startGrab(seat, surface, box, edges, restore_mode and pair == null, true, pair, .none);
 }
 
 pub fn acceptsBandResize(target: band.Hit) bool {
@@ -449,6 +449,10 @@ pub fn beginBand(seat: *Seat, target: band.Hit, code: u32) void {
         c.pointer_sync(seat);
         return focus.sync(seat);
     }
+    if (target.seam and automatic(s) and c.window_seam_begin(s, c.wl_fixed_to_double(seat.x), c.wl_fixed_to_double(seat.y))) {
+        startGrab(seat, s, c.window_bounds(s), target.resize_edges, false, true, null, .seam);
+        return focus.sync(seat);
+    }
     seat.server.*.desktop_selected = false;
     seat.selected = s;
     if (target.title) |part| if (titlePress(seat, s, part, code)) return focus.sync(seat);
@@ -459,9 +463,9 @@ pub fn beginBand(seat: *Seat, target: band.Hit, code: u32) void {
             focus.sync(seat);
             return;
         } else null;
-        startGrab(seat, s, c.window_bounds(s), target.resize_edges, false, true, pair, false);
+        startGrab(seat, s, c.window_bounds(s), target.resize_edges, false, true, pair, .none);
     } else {
-        startGrab(seat, s, c.window_bounds(s), 0, fixedLayout(s), true, null, false);
+        startGrab(seat, s, c.window_bounds(s), 0, fixedLayout(s), true, null, .none);
     }
     focus.sync(seat);
 }
@@ -515,11 +519,13 @@ fn titlePress(seat: *Seat, s: *Surface, part: @FieldType(band.Hit, "title"), cod
     }
 }
 
-fn startGrab(seat: *Seat, surface: *Surface, box: Box, edges: u32, restore_mode: bool, interactive: bool, pair: ?Pair, divider: bool) void {
+const Divider = enum { none, edge, seam };
+
+fn startGrab(seat: *Seat, surface: *Surface, box: Box, edges: u32, restore_mode: bool, interactive: bool, pair: ?Pair, divider: Divider) void {
     if (comptime @hasDecl(root, "Host")) if (interactive) layout_undo.gestureBegin(seat.server, surface, edges != 0, pair != null);
     band.mark(surface, null);
     seat.press_serial = 0;
-    seat.grab = .{ .target = surface, .initial = box, .edges = edges, .restore_mode = restore_mode, .interactive = interactive, .divider = divider, .arrange = restore_mode and interactive and edges == 0 and !divider and pair == null and arrangeable(surface), .seam = .{ .has_previous = interactive, .previous_x = c.wl_fixed_to_double(seat.press_x), .previous_y = c.wl_fixed_to_double(seat.press_y) } };
+    seat.grab = .{ .target = surface, .initial = box, .edges = edges, .restore_mode = restore_mode, .interactive = interactive, .divider = divider != .none, .paired = divider == .seam, .arrange = restore_mode and interactive and edges == 0 and divider == .none and pair == null and arrangeable(surface), .seam = .{ .has_previous = interactive, .previous_x = c.wl_fixed_to_double(seat.press_x), .previous_y = c.wl_fixed_to_double(seat.press_y) } };
     if (pair) |p| {
         seat.grab.peer = p.peer;
         seat.grab.half = p.half;
@@ -533,7 +539,8 @@ fn startGrab(seat: *Seat, surface: *Surface, box: Box, edges: u32, restore_mode:
     if (interactive) border_trace.grabStart(seat, false);
     focus.hover(seat, null);
     c.pointer_sync(seat);
-    c.window_raise(surface);
+    // The handle belongs to both windows: their order and the focus stay.
+    if (divider != .seam) c.window_raise(surface);
     if (edges != 0 or restore_mode) @import("native_repaint_origin.zig").emit(surface.server, .seat_grab_start_grab);
     update(seat);
 }
@@ -575,7 +582,7 @@ pub fn benchmark(raw: [*c]c.struct_server, target: [*c]Surface, id: u64, action:
             seat.y = py;
             seat.press_x = px;
             seat.press_y = py;
-            startGrab(seat, surface, box, edges, false, false, null, false);
+            startGrab(seat, surface, box, edges, false, false, null, .none);
             return true;
         }
         if (seat.grab.target != target or seat.grab.edges != edges or seat.grab.initial.x != 128 or seat.grab.initial.y != 128) return false;
@@ -597,7 +604,7 @@ pub fn benchmark(raw: [*c]c.struct_server, target: [*c]Surface, id: u64, action:
         seat.y = py;
         seat.press_x = px;
         seat.press_y = py;
-        startGrab(seat, surface, box, 0, false, false, null, false);
+        startGrab(seat, surface, box, 0, false, false, null, .none);
         return true;
     }
     if (action != 2 or seat.grab.target != target or seat.grab.edges != 0) return false;

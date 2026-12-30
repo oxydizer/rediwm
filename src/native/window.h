@@ -85,6 +85,7 @@ struct pair_presentation {
   uint64_t ids[2];
   struct half_placement halves[2];
   bool settling;
+  bool strip; /* some windows of a strip have a `staged_edge` */
 };
 
 struct window_state {
@@ -131,6 +132,8 @@ bool window_layout_action(struct surface *, int action);
 /* One divider drag at a time, between tiles of the automatic layout. */
 bool window_divider_begin(struct surface *, uint32_t edges);
 bool window_divider_drag(struct surface *, double dx, double dy);
+/* The handle between two tiles of a strip, at a point of their gutter. */
+bool window_seam_begin(struct surface *, double x, double y);
 void window_divider_end(struct server *, bool cancel);
 /* Moving a tile or column. It stays where it is until the drop. */
 bool window_arrange_can(struct surface *);

@@ -5,6 +5,7 @@ const c = @import("native_scene");
 const geometry = @import("native_model_geometry.zig");
 const layout = @import("auto_layout.zig");
 const strips = @import("native_strip.zig");
+const seams = @import("native_seam.zig");
 const scroll = @import("scroll_layout.zig");
 const targets = @import("scroll_targets.zig");
 const membership = @import("tiling_membership.zig");
@@ -95,6 +96,8 @@ const Drag = struct {
         split: struct { splits: tile_drag.Splits, snapshot: layout.Tree },
         /// The edges of a strip window: its column's width, or its share of it.
         strip: struct { edges: tile_drag.StripEdges, snapshot: scroll.Strip },
+        /// The handle between two of them: one gets what the other gives.
+        seam: struct { seam: seams.Seam, snapshot: scroll.Strip },
     },
     moved: bool = false,
 
@@ -490,6 +493,17 @@ pub export fn window_layout_action(target: ?*Surface, action: c_int) bool {
     return true;
 }
 
+pub fn stripEntry(surface: *Surface) ?*strips.Entry {
+    return if (stripWith(surface)) |entry| &entry.strip else null;
+}
+
+/// The seam that a drag holds.
+pub fn heldSeam(server: *Server) ?seams.Seam {
+    const current: *const State = @ptrCast(@alignCast(server.automatic_layout_state orelse return null));
+    const drag = current.drag orelse return null;
+    return if (drag.held == .seam) drag.held.seam.seam else null;
+}
+
 /// The strip that has the window's column, if it shows on this workspace now.
 fn stripWith(surface: *Surface) ?*Entry {
     const server: *Server = surface.server;
@@ -581,6 +595,30 @@ pub export fn window_divider_begin(surface: *Surface, edges: u32) bool {
     return true;
 }
 
+pub export fn window_seam_begin(surface: *Surface, x: f64, y: f64) bool {
+    const server: *Server = surface.server;
+    window_divider_end(server, true);
+    desktop_layout_sync(server);
+    const tile = stripTile(surface) orelse return false;
+    const seam = seams.at(surface, x, y) orelse return false;
+    tile.state.drag = .{ .key = tile.key, .slot = tile.slot, .head = tile.head, .identity = tile.entry.identity, .held = .{ .seam = .{
+        .seam = seam,
+        .snapshot = tile.entry.strip.strip.clone(alloc) catch return false,
+    } } };
+    return true;
+}
+
+/// Every window that a seam resizes shows its new frame at once, over the
+/// pixels its client has now.
+fn stageSeam(server: *Server, strip: *const scroll.Strip, seam: seams.Seam) void {
+    for (strip.columns.items) |column| for (column.cells.items) |cell| {
+        const edge = @import("scroll_resize_seam.zig").movingEdge(strip, seam, cell.member.key) orelse continue;
+        const surface = windowOf(server, cell.member.key) orelse continue;
+        if (covered(surface)) continue;
+        @import("native_pair_presentation.zig").stage(surface, edge);
+    };
+}
+
 /// `dx` and `dy` are the whole motion since the press. False once the tile
 /// is gone: closed, covered, floated, or on another workspace.
 pub export fn window_divider_drag(surface: *Surface, dx: f64, dy: f64) bool {
@@ -602,6 +640,18 @@ pub export fn window_divider_drag(surface: *Surface, dx: f64, dy: f64) bool {
             tile.entry.strip.valid = false;
             @import("native_repaint_origin.zig").emit(surface.server, .auto_layout_window_layout_action);
         },
+        .seam => |*held| {
+            if (!tile.strip) return false;
+            const server: *Server = surface.server;
+            // Either can be maximized meanwhile, or close.
+            if (seams.members(server, held.seam) == null) return true;
+            const strip = &tile.entry.strip.strip;
+            const delta: tile_drag.StripDelta = .from(strip.direction == .horizontal, dx, dy);
+            if (!@import("scroll_resize_seam.zig").resize(strip, &held.snapshot, held.seam, if (held.seam.along) delta.along else delta.across)) return true;
+            stageSeam(server, strip, held.seam);
+            tile.entry.strip.valid = false;
+            @import("native_repaint_origin.zig").emit(server, .auto_layout_window_layout_action);
+        },
     }
     return true;
 }
@@ -620,7 +670,7 @@ pub export fn window_divider_end(server: *Server, cancel: bool) void {
             entry.tree = held.snapshot;
             entry.valid = false;
         },
-        .strip => |held| {
+        inline .strip, .seam => |held| {
             entry.strip.strip.deinit(alloc);
             entry.strip.strip = held.snapshot;
             entry.strip.valid = false;
@@ -1229,6 +1279,8 @@ fn arrange(server: *Server) bool {
                 if (remembered(surface) == null) surface.strip_return = .{};
                 // Not one that was elsewhere: new, floating, hidden, or on another display.
                 if (strips.place(surface, rect, all_edges, &entry.strip, slides and surface.strip_output == head.mode.identity)) moved = true;
+                // It has been asked for its last size.
+                if (surface.staged_edge != 0 and current.drag == null) surface.staged_settling = true;
             }
             if (current.painting) {
                 if (entry.strip.motion.placed()) {

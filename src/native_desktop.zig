@@ -583,6 +583,7 @@ pub const Host = struct {
         const cfg = &prefs.compositor;
         out.*.width = cfg.scroll_column_width;
         out.*.pan_speed = prefs.input.pan_speed;
+        out.*.border_seams = cfg.window_controls == .border;
         out.*.center = switch (cfg.scroll_center) {
             .never => native.STRIP_CENTER_NEVER,
             .on_overflow => native.STRIP_CENTER_ON_OVERFLOW,

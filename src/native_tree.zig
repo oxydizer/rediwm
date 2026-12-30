@@ -129,8 +129,8 @@ pub export fn tree_stack(server: *Server) void {
 }
 
 pub export fn surface_local(surface: *Surface, x: Fixed, y: Fixed, grabbed: bool, sx: *Fixed, sy: *Fixed) bool {
-    if (!grabbed) if (pair.plan(surface)) |p| {
-        if (!p.retained.containsPoint(c.wl_fixed_to_double(x), c.wl_fixed_to_double(y))) return false;
+    if (!grabbed) if (pair.retained(surface)) |kept| {
+        if (!kept.containsPoint(c.wl_fixed_to_double(x), c.wl_fixed_to_double(y))) return false;
     };
     var local_x: f64 = undefined;
     var local_y: f64 = undefined;

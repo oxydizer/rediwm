@@ -191,6 +191,7 @@ struct desktop_strip_preferences {
   double width, widths[8];
   double pan_speed; /* the view's way for a finger's */
   uint32_t width_count;
+  bool border_seams; /* tiles leave a gutter for the handle between them */
   enum desktop_strip_center center;
   enum desktop_strip_direction direction;
 };

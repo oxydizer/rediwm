@@ -460,6 +460,10 @@ struct surface {
   uint64_t manual_snap_output;
   struct half_placement manual_half;
   uint32_t automatic_edges, automatic_output;
+  /* The side that the handle between two tiles moves: the frame is at
+   * `automatic_box` before the client answers. 0 for none. */
+  uint32_t staged_edge;
+  bool staged_settling; /* released: until the client has answered */
   struct strip_return strip_return;
   bool automatic_floating, automatic_override;
   uint32_t strip_output; /* identity of the only display a strip window is on, or 0 */
