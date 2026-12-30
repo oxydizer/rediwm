@@ -235,8 +235,12 @@ pub const Exclusive = struct {
     peer: *Exchange,
     relay: *Relay,
     ready: [2]bool = .{ false, false },
+    receipts: [2]Fence.Lease.Receipt = undefined,
+    seat_epoch: u64 = 1,
     topology: u64 = 1,
     modifiers: u32 = 0,
+
+    const submitted = [_]Fence.Lease.Head{ .{ .id = 11, .commit = 31 }, .{ .id = 12, .commit = 42 } };
 
     pub fn deinit(self: *Exclusive) void {
         self.handoff.revoke();
@@ -267,15 +271,99 @@ pub const Exclusive = struct {
             12 => 1,
             else => return false,
         };
-        if (self.ready[slot] or seq != ([_]u32{ 31, 42 })[slot]) return false;
+        if (self.ready[slot] or seq != submitted[slot].commit) return false;
+        self.receipts[slot] = .{
+            .head = .{ .id = head, .commit = seq },
+            .topology = self.topology,
+            .challenge = self.binding.ticket.challenge,
+            .presented = success,
+        };
         self.ready[slot] = true;
         return true;
     }
 
+    // Only the private fixture maps its synthetic device and seat to the
+    // opaque Classic identities. No physical registration is implied.
+    fn registration(self: *Exclusive) Fence.Lease.Registration {
+        const source = self.binding.source;
+        return .{ .device = source.device, .generation = source.generation, .seat = source.seat, .seat_epoch = self.seat_epoch };
+    }
+
+    fn evidence(self: *Exclusive, published: anytype) ?Fence.Lease.Live {
+        const observer = self.binding.observer;
+        if (!self.ready[0] or !self.ready[1] or observer.status != .observed or observer.observation == null)
+            return null;
+        return .{
+            .gate = &self.handoff.gate,
+            .observer = &observer.observation.?,
+            .manager = observer.generation,
+            .selected = published.verifiedLease() orelse return null,
+            .publication = self.relay.publication_generation,
+            .seat_name = self.binding.source.seat.name,
+            .registration = self.registration(),
+            .topology = self.topology,
+            .receipts = &self.receipts,
+        };
+    }
+
+    // Mutate isolated copies only. Rejection must empty each copy and a
+    // later correct sample must not resurrect it.
+    fn checkEvidence(self: *Exclusive, live: Fence.Lease.Live) !void {
+        const FaultCase = enum { revoked, challenge, publication, observer, wrong_device, registration_epoch, seat, topology, missing, duplicate, stale, discarded, other_owner };
+        for (std.enums.values(FaultCase)) |fault| {
+            var probe = self.fence;
+            var sample = live;
+            var gate = live.gate.*;
+            var receipts = self.receipts;
+            sample.receipts = &receipts;
+            switch (fault) {
+                .revoked => {
+                    gate.revoke();
+                    sample.gate = &gate;
+                },
+                .wrong_device => sample.registration.device = &probe,
+                .challenge => receipts[0].challenge.nonce[0] ^= 1,
+                .publication => sample.publication +%= 1,
+                .observer => sample.manager +%= 1,
+                .registration_epoch => sample.registration.generation +%= 1,
+                .seat => sample.registration.seat_epoch +%= 1,
+                .topology => sample.topology +%= 1,
+                .missing => sample.receipts = receipts[0..1],
+                .duplicate => receipts[1] = receipts[0],
+                .stale => receipts[1].head.commit -%= 1,
+                .discarded => receipts[1].presented = false,
+                .other_owner => probe.owner.?.context = &probe,
+            }
+            if (probe.validateLease(sample) or probe.lease != null or probe.validateLease(live))
+                return error.InvalidLeaseSurvived;
+        }
+        var removed = self.fence;
+        removed.owner = null; // Even if the cancellation watch has already detached.
+        removed.removed(self.binding.source.device);
+        if (removed.lease != null) return error.DetachedLeaseSurvived;
+    }
+
     fn seal(self: *Exclusive, published: anytype) bool {
+        if (self.modal.phase != .sealing or self.fence.lease != null) return false;
         if (!self.current(published) or !self.ready[0] or !self.ready[1] or self.ledger.any() or
             self.modifiers != 0 or self.ledger.down(self.binding.source.device, 45) != false) return false;
-        return self.modal.sealed(self.binding.permit, 1);
+        const live = self.evidence(published) orelse return false;
+        // The only population site. Preserve the submitted sequence
+        // independently of the receipts delivered through empty().
+        var snapshot: Fence.Lease = .{
+            .owner = self,
+            .ticket = self.binding.ticket,
+            .registration = self.registration(),
+            .topology = self.topology,
+            .count = submitted.len,
+        };
+        @memcpy(snapshot.heads[0..submitted.len], &submitted);
+        self.fence.lease = snapshot;
+        if (!self.fence.validateLease(live) or !self.modal.sealed(self.binding.permit, 1)) {
+            self.fence.invalidateLease();
+            return false;
+        }
+        return true;
     }
 
     const Delivery = enum { ordinary, blocked, typed, released };
@@ -304,6 +392,14 @@ pub const Exclusive = struct {
             return .blocked;
         }
         if (self.modal.phase != .visible) return .blocked;
+        const live = self.evidence(published) orelse {
+            self.handoff.revoke();
+            return .blocked;
+        };
+        if (!self.fence.validateLease(live)) {
+            self.handoff.revoke();
+            return .blocked;
+        }
         const edge = self.ledger.tapTransition(key.device, key.code, key.pressed);
         const typed = self.binding.route(input, .password);
         if (self.modal.phase != .visible) self.handoff.revoke();
@@ -325,6 +421,8 @@ pub const Exclusive = struct {
         const ticket = (observer.observation orelse return error.NoObservation).ticket;
         if (self.handoff.modal != null or !self.fence.close() or
             !self.fence.watch(.{ .context = self, .cancel = cancel, .device = source.device })) return error.RouteAlreadyOwned;
+        if (self.fence.lease != null) return error.UnexpectedLease;
+        self.handoff.fence = &self.fence;
         self.handoff.modal = &self.modal;
         self.binding = .{ .source = source, .ticket = ticket, .observer = observer, .modal = &self.modal,
             .permit = undefined, .last_us = 1000, .ledger = &self.ledger };
@@ -354,6 +452,7 @@ pub const Exclusive = struct {
         if (self.seal(published)) return error.HeldModifierAdmitted;
         self.modifiers = 0;
         if (!self.seal(published) or self.seal(published)) return error.BadSeal;
+        try self.checkEvidence(self.evidence(published) orelse return error.MissingLeaseEvidence);
         for ([_]Ingress{ .virtual_keyboard, .ipc, .ime, .nested, .repeat, .synthetic_release }) |input|
             if (self.dispatch(published, input) != .blocked) return error.ForeignDelivery;
         if (self.dispatch(published, event) != .blocked) return error.ReplayedBeforeSeal;
@@ -380,7 +479,7 @@ pub const Exclusive = struct {
     }
 
     pub fn checkRetired(self: *Exclusive, published: anytype, drain_first: bool) !void {
-        if (!self.handoff.retired() or self.modal.phase != .retiring or self.modal.guard.interactive or
+        if (self.fence.lease != null or !self.handoff.retired() or self.modal.phase != .retiring or self.modal.guard.interactive or
             !std.mem.allEqual(u8, self.modal.password.bytes, 0) or !std.mem.allEqual(u8, self.modal.confirmation.bytes, 0) or
             self.dispatch(published, self.press()) != .blocked) return error.RouteSurvived;
         const permit = self.binding.permit;

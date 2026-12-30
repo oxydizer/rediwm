@@ -65,6 +65,7 @@ pub fn createSynthetic(server: *Server, device: *wlr.InputDevice) !void {
 }
 
 fn createInternal(server: *Server, device: *wlr.InputDevice, synthetic: bool) !void {
+    server.prompt_capture.invalidateLease();
     const keyboard = try gpa.create(Keyboard);
     errdefer gpa.destroy(keyboard);
 

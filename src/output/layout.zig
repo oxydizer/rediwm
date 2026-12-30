@@ -291,6 +291,7 @@ pub fn applyConfig(output: *Output) void {
 
 /// Automatic layout can move existing outputs when a neighbor changes size.
 pub fn syncLayout(server: *Server) void {
+    server.prompt_capture.invalidateLease();
     server.session_startup.refreshFrameWait();
     auto_place.arrange(server);
     server.world.mini_map.reconfigure();

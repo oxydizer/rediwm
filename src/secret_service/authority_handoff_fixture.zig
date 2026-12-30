@@ -15,9 +15,12 @@ pub const Handoff = struct {
     pair: ?Pair = null,
     source: ?identity.Registration = null,
     proof: ?grant.Verification = null,
+    fence: ?*@import("../capture/prompt_fence.zig") = null,
     modal: ?*@import("prompt_privacy.zig").Modal(.classic) = null,
 
     pub fn revoke(self: *Handoff) void {
+        if (self.fence) |fence| fence.invalidateLease();
+        self.fence = null;
         self.gate.revoke();
         const modal = self.modal;
         self.modal = null;
@@ -39,7 +42,7 @@ pub const Handoff = struct {
     }
 
     pub fn retired(self: *const Handoff) bool {
-        return self.modal == null and self.pair == null and self.source == null and self.proof == null and
+        return self.fence == null and self.modal == null and self.pair == null and self.source == null and self.proof == null and
             self.gate.pending == null and self.gate.accepted == null;
     }
 

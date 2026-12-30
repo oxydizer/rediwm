@@ -2,12 +2,30 @@
 //! this fence. A future trusted modal owner must prove retirement first.
 const worker = @import("../screenshot/worker.zig");
 const Fence = @This();
+pub const Lease = @import("prompt_lease.zig");
 
 blocked: bool = false,
 first_allowed_job: u64 = 1,
 next_job: u64 = 1,
 owner: ?Watch = null,
 loss: ?Cause = null,
+lease: ?Lease = null,
+
+pub fn invalidateLease(self: *Fence) void {
+    if (self.lease != null) self.lease = null;
+}
+
+pub fn validateLease(self: *Fence, live: Lease.Live) bool {
+    const bound = if (self.lease) |*value| value else return false;
+    if (self.blocked and self.loss == null) {
+        if (self.owner) |watcher| {
+            if (watcher.context == bound.owner and watcher.device == bound.registration.device and
+                bound.matches(live)) return true;
+        }
+    }
+    self.invalidateLease();
+    return false;
+}
 
 // One compositor-thread cancellation target per closed fence. No grant,
 // key handling, renewal or capture release. Device identity only revokes.
@@ -25,11 +43,14 @@ pub fn watch(self: *Fence, target: Watch) bool {
 }
 
 pub fn removed(self: *Fence, device: *const anyopaque) void {
+    // Any roster change invalidates the previous neutral-seat check.
+    self.invalidateLease();
     const target = self.owner orelse return;
     if (target.device == device) self.lose(.device);
 }
 
 pub fn lose(self: *Fence, cause: Cause) void {
+    self.invalidateLease();
     // Latch even before registration. Closing admission cancels other
     // producers synchronously and those callbacks can invalidate the host.
     if (!self.blocked or self.loss != null) return;

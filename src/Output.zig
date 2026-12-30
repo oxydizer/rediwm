@@ -319,6 +319,7 @@ fn virtualGpuDriver(wlr_output: *wlr.Output) ?[]const u8 {
 }
 
 pub fn create(server: *Server, wlr_output: *wlr.Output) !void {
+    server.prompt_capture.invalidateLease();
     const output = try gpa.create(Output);
     errdefer gpa.destroy(output); // listeners are attached last, so this cannot double-free with handleDestroy
 
@@ -639,6 +640,7 @@ pub const CursorState = struct {
 
 pub fn handleDestroy(listener: *wl.Listener(*wlr.Output), _: *wlr.Output) void {
     const output: *Output = @fieldParentPtr("destroy", listener);
+    output.server.prompt_capture.invalidateLease();
     output.server.world.overview.cancel(&output.server.world);
     output_tearing.deinit(output);
     output_vrr.deinit(output);
