@@ -466,6 +466,10 @@ export fn window_arrange_target(_: *Surface, _: f64, _: f64, _: *c.struct_edge_s
 export fn window_arrange_drop(_: *Surface, _: f64, _: f64, _: *const c.struct_edge_snap) bool {
     return false;
 }
+// The traces have no strips.
+export fn window_seam_begin(_: *Surface, _: f64, _: f64) bool {
+    return false;
+}
 export fn window_divider_begin(_: *Surface, _: u32) bool {
     divider_held = divider_allowed;
     return divider_held;
