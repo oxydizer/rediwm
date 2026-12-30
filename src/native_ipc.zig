@@ -48,6 +48,8 @@ pub fn query(context: *anyopaque, a: A, request: p.Request) !p.Response {
     if (request == .get_notifications) return @import("native_notification_ipc.zig").query(host, self.scene, a);
     if (request == .get_runtime_info) return self.runtimeInfo();
     if (request == .get_layer_surfaces) return self.layerSurfaces(a);
+    if (request == .get_keyboard_layouts) return .{ .ok = .{ .keyboard_layouts = try self.keyboardLayouts(a) } };
+    if (request == .get_input_sources) return .{ .ok = .{ .input_sources = try inputSources(host, a) } };
     if (request == .list_panels) return @import("native_list_panels.zig").query(host, self.scene, a);
     if (request == .hit_test) return self.hitTest(a, request.hit_test);
     if (request == .get_window_rules) return self.windowRules(a, request.get_window_rules.id);
@@ -165,6 +167,27 @@ fn row(self: Desktop, s: *c.struct_surface) ?p.WindowData {
         .width = box.width,
         .height = box.height,
     };
+}
+
+/// Every layout of the seat's own keymap by its XKB name, like Classic's
+/// `input/layouts.zig`. None without a keyboard, whose keymap the seat keeps.
+fn keyboardLayouts(self: Desktop, a: A) !p.KeyboardLayoutsData {
+    const g = @import("c_gfx");
+    const seat = self.scene.seat orelse return .{};
+    if (seat.*.capabilities & c.WL_SEAT_CAPABILITY_KEYBOARD == 0) return .{};
+    const state = self.host.keys.xkb_state orelse return .{};
+    const map = g.xkb_state_get_keymap(state) orelse return .{};
+    const names = try a.alloc([]const u8, g.xkb_keymap_num_layouts(map));
+    for (names, 0..) |*name, i| name.* = if (g.xkb_keymap_layout_get_name(map, @intCast(i))) |found| std.mem.span(found) else "";
+    const current = g.xkb_state_serialize_layout(state, g.XKB_STATE_LAYOUT_EFFECTIVE);
+    return .{ .names = names, .current_idx = if (current < names.len) current else null };
+}
+
+/// As the taskbar's own list shows them. Null: the keyboard's group is unknown.
+fn inputSources(host: *Host, a: A) !p.InputSourcesData {
+    const sources = &host.sources;
+    const running = if (sources.client) |client| client.running() else false;
+    return @import("ipc/input_state.zig").sources(a, sources.list, sources.activeIndex(), sources.group, running);
 }
 
 /// Coordinates use the selected output's logical origin, just like Classic.

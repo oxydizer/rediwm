@@ -1063,6 +1063,7 @@ test {
     _ = @import("native_keyboard_group.zig");
     _ = @import("input_sources/native.zig");
     _ = @import("input_sources/model.zig");
+    _ = @import("ipc/input_state.zig");
     _ = @import("taskbar/native_input_source.zig");
     _ = @import("network/native_host_test.zig");
     _ = @import("taskbar/native_network.zig");

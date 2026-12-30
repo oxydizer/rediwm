@@ -524,15 +524,8 @@ test {
 pub fn inputSourcesData(server: *Server, allocator: std.mem.Allocator) !protocol.InputSourcesData {
     const manager = server.input_sources orelse return .{};
     const list = manager.sources();
-    const out = try allocator.alloc(protocol.InputSourceData, list.len);
-    for (list, out) |source, *item| item.* = .{ .kind = @tagName(source.kind), .id = source.id, .name = source.name, .label = source.label };
     const active_layout: ?u32 = if (list.len == 0) null else @intCast(@min(manager.active_group, manager.layoutCount() -| 1));
-    return .{
-        .sources = out,
-        .active = if (manager.activeIndex()) |index| @intCast(index) else null,
-        .active_layout = active_layout,
-        .fcitx_running = manager.fcitxRunning(),
-    };
+    return @import("input_state.zig").sources(allocator, list, manager.activeIndex(), active_layout, manager.fcitxRunning());
 }
 
 const Desktop = struct {
