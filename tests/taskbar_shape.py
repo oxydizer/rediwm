@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Floating taskbar: gap from the edge, length and corner radius from Appearance,
 the theme file and the strip a maximized window leaves."""
+from wayland_test_socket import find_wayland_display_name
 import os
 from pathlib import Path
 import subprocess
@@ -59,8 +60,7 @@ def run():
                 # The default is the original bar: flush, full width, square.
                 assert bar_box() == expected_box(output, 0, 100), bar_box()
 
-                display = wait_for(lambda: next((p.name for p in tmp.glob("wayland-*")
-                                                 if not p.name.endswith(".lock")), None), "display")
+                display = wait_for(lambda: find_wayland_display_name(tmp), "display")
                 with (tmp / "client.log").open("w") as client_log:
                     client = subprocess.Popen(
                         [str(tmp / "client"), "--app-id", "shape", "--title", "Shape"],

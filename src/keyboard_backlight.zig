@@ -2,8 +2,7 @@
 const std = @import("std");
 const dbus = @import("dbus");
 const wire = dbus.wire;
-const Server = @import("Server.zig");
-const osd = @import("osd.zig");
+const wl = @import("wayland").server.wl;
 
 const Watch = @This();
 const bus = dbus.connection.bus_name;
@@ -16,19 +15,25 @@ const owner_rule = "type='signal',sender='" ++ bus ++ "',interface='" ++ bus ++ 
 const brightness_rule = "type='signal',sender='" ++ service ++ "',interface='" ++ backlight ++ "',member='" ++ changed ++ "',path_namespace='" ++ path_root ++ "'";
 const eq = std.mem.eql;
 
-server: *Server,
+/// The firmware changed the light, for a key on the keyboard.
+pub const Port = struct {
+    context: *anyopaque,
+    changed: *const fn (*anyopaque, current: u32, maximum: u32) void,
+};
+
+port: Port,
 conn: *dbus.Connection,
 service_owner: ?[]u8 = null,
 owner_changed: bool = false,
 pending_serial: ?u32 = null,
 pending_level: u32 = 0,
 
-pub fn create(server: *Server, allocator: std.mem.Allocator) !*Watch {
-    const conn = try dbus.Connection.openSystem(allocator, server.wl_server.getEventLoop(), server.environ);
+pub fn create(allocator: std.mem.Allocator, loop: *wl.EventLoop, environ: std.process.Environ, port: Port) !*Watch {
+    const conn = try dbus.Connection.openSystem(allocator, loop, environ);
     errdefer conn.destroy();
     const self = try allocator.create(Watch);
     errdefer allocator.destroy(self);
-    self.* = .{ .server = server, .conn = conn };
+    self.* = .{ .port = port, .conn = conn };
     _ = try conn.hello(self, onHello);
     return self;
 }
@@ -118,8 +123,5 @@ fn onMaximum(owner: ?*anyopaque, _: *dbus.Connection, result: dbus.Connection.Fa
     const max = msg.body.int(i32) catch return;
     if (max <= 0) return;
     const maximum: u32 = @intCast(max);
-    osd.show(self.server, .{ .kind = .keyboard_backlight, .keyboard = .{
-        .current = @min(self.pending_level, maximum),
-        .maximum = maximum,
-    } });
+    self.port.changed(self.port.context, @min(self.pending_level, maximum), maximum);
 }

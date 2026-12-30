@@ -88,22 +88,6 @@ pub const Snapshot = struct {
     }
 };
 
-pub const Drill = struct {
-    id: [512]u8 = undefined,
-    len: usize = 0,
-    // A stable map ID, or zero for the explicit New Window action.
-    selected: u64 = 0,
+pub const Drill = @import("../start_menu/drill_model.zig").Drill;
 
-    pub fn init(id: []const u8, first: u64) ?Drill {
-        if (id.len == 0 or id.len > 512 or first == 0) return null;
-        var result: Drill = .{ .len = id.len, .selected = first };
-        @memcpy(result.id[0..id.len], id);
-        return result;
-    }
-
-    pub fn desktopId(self: *const Drill) []const u8 {
-        return self.id[0..self.len];
-    }
-};
-
-pub const Pick = struct { id: u64, app_id: []const u8 };
+pub const Pick = struct { id: u64, app_id: []const u8, band_mask: u32 = 0 };

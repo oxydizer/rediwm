@@ -8,6 +8,8 @@ const grab = @import("native_seat_grab.zig");
 const switcher = @import("native_switcher.zig");
 const windows = @import("native_seat_windows.zig");
 const settled = @import("native_state_note.zig").settled;
+const start_tap = @import("input/start_tap.zig");
+const StartTap = start_tap.Lease(u8); // per-device receipt checked in direct input
 const Seat = c.struct_seat;
 const Server = c.struct_server;
 const Surface = c.struct_surface;
@@ -32,6 +34,7 @@ fn count(seat: *Seat, pressed: bool) void {
 
 pub export fn seat_enter(data: ?*anyopaque, pointer: Pointer, parent_serial: u32, _: Window, x: c.wl_fixed_t, y: c.wl_fixed_t) void {
     const seat = from(data);
+    seat.start_tap = 0;
     interruptTouch(seat, pointer);
     seat.cursor.parent_serial = parent_serial;
     seat.cursor.inside = true;
@@ -39,10 +42,12 @@ pub export fn seat_enter(data: ?*anyopaque, pointer: Pointer, parent_serial: u32
     seat.x = x;
     seat.y = y;
     focus.sync(seat);
+    @import("native_band.zig").nestedHoverChanged(seat);
 }
 
 pub export fn seat_leave(data: ?*anyopaque, pointer: Pointer, _: u32, _: Window) void {
     const seat = from(data);
+    seat.start_tap = 0;
     interruptTouch(seat, pointer);
     seat.cursor.inside = false;
     switcher.dismiss(seat);
@@ -53,20 +58,27 @@ pub export fn seat_leave(data: ?*anyopaque, pointer: Pointer, _: u32, _: Window)
     grab.end(seat, true);
     seat.press_serial = 0;
     seat.buttons = 0;
+    seat.band_buttons = false;
     seat.dismiss_grab = false;
     seat.desktop_grab = false;
     seat.panel_grab = false;
     seat.panel_hover = false;
     _ = c.desktop_panel_motion(seat.server, 0, 0, false);
     focus.hover(seat, null);
+    focus.syncResizeCursor(seat);
     c.pointer_sync(seat);
     c.desktop_motion(seat.server, 0, 0, false);
+    @import("native_band.zig").nestedHoverChanged(seat);
 }
 
 fn sendMotion(seat: *Seat, time: u32) void {
     var pointers = Devices.init(&seat.pointers);
     while (pointers.next()) |resource| {
         if (!wl.owns(resource, seat.hover)) continue;
+        const trace = @import("native_relative_trace.zig");
+        if (trace.interested(seat)) trace.note(trace.absoluteKind(seat), "event=motion time_ms={d} surface={d} x256={d} y256={d}", .{
+            time, trace.surfaceId(seat.hover), seat.sx, seat.sy,
+        });
         c.wl_pointer_send_motion(resource, time, seat.sx, seat.sy);
         focus.sendFrame(resource);
     }
@@ -96,6 +108,7 @@ pub export fn seat_motion(data: ?*anyopaque, pointer: Pointer, time: u32, wanted
     const seat = from(data);
     c.idle_activity(seat);
     interruptTouch(seat, pointer);
+    if (wanted_x != seat.x or wanted_y != seat.y) seat.start_tap = 0;
     var x = wanted_x;
     var y = wanted_y;
     if (!c.pointer_constrain(seat, &x, &y)) return;
@@ -112,6 +125,7 @@ pub export fn seat_motion(data: ?*anyopaque, pointer: Pointer, time: u32, wanted
     if (seat.grab.target != null) return grab.update(seat);
     const previous = seat.hover;
     focus.sync(seat);
+    @import("native_band.zig").nestedHoverChanged(seat);
     // Xwayland can otherwise apply the previous window's relative delta
     // after the absolute enter when moving across two of its surfaces.
     if (seat.hover == null or (previous != seat.hover and !seat.hover.*.xwayland)) return;
@@ -121,6 +135,10 @@ pub export fn seat_motion(data: ?*anyopaque, pointer: Pointer, time: u32, wanted
 // Shell-owned presses: a drag, a popup dismissal or a panel.
 fn shellButton(seat: *Seat, code: u32, pressed: bool) bool {
     if (switcher.active(seat) or seat.switcher_pointer_grab) {
+        // Validate a new press before incrementing the held-button count:
+        // the opener lease requires no buttons. A valid card click sets
+        // the release fence itself before any activation/repick.
+        if (pressed and !seat.switcher_pointer_grab) switcher.press(seat, code);
         count(seat, pressed);
         seat.switcher_pointer_grab = seat.buttons != 0;
         switcher.dismiss(seat);
@@ -152,6 +170,13 @@ fn shellButton(seat: *Seat, code: u32, pressed: bool) bool {
         return true;
     }
     if (seat.panel_grab or (pressed and seat.buttons == 0 and seat.panel_hover)) {
+        const physical = seat.notification_hardware and !seat.touch.emulating;
+        // Only a completed physical primary panel gesture can mint a token.
+        // Any chord, non-physical event or ownership retirement cancels it.
+        if (pressed) seat.notification_press = physical and code == 0x110 and seat.buttons == 0;
+        seat.notification_dispatch = !pressed and physical and code == 0x110 and seat.buttons == 1 and seat.notification_press;
+        if (!pressed or !physical) seat.notification_press = false;
+        defer seat.notification_dispatch = false;
         count(seat, pressed);
         seat.panel_grab = seat.buttons != 0;
         const host = focus.hostOf(seat).?;
@@ -186,16 +211,129 @@ fn selectPressed(seat: *Seat) ?*Surface {
     return target;
 }
 
+// One authorization path for the scene pick, the resize cue and press.
+// This candidate can retire a *lower* pointer focus only for outer reach.
+pub fn bandCandidate(seat: *Seat) ?grab.band.Hit {
+    if (comptime !@hasDecl(@import("root"), "Host") and !@hasDecl(@import("root"), "seat_band_fixture")) return null;
+    const server: *Server = seat.server;
+    if (!seat.active or !seat.inside or seat.buttons != 0 or seat.grab.target != null or
+        seat.touch.emulating or seat.transfer != null or seat.panel_hover or seat.panel_grab or seat.desktop_grab or
+        seat.xdg_menu_target != 0 or seat.xdg_menu_opener_grab or seat.switcher.count != 0 or seat.switcher_pointer_grab or
+        seat.dismiss_grab or seat.protocols.active != null or server.locker != null or c.popup_grab(server) != null) return null;
+    if (focus.hostOf(seat)) |host| if (host.menu_open != null and host.menu_open.?(host.context)) return null;
+    if (server.layer_count != 0 and c.layer_keyboard(server) != null) return null;
+    const target = grab.band.hit(server, c.wl_fixed_to_double(seat.x), c.wl_fixed_to_double(seat.y)) orelse return null;
+    if (target.outer_reach and (!focus.mapped(target.surface) or c.window_modal(target.surface) != target.surface or !grab.acceptsBandResize(target))) return null;
+    return target;
+}
+
+// A cue or press wins only after the pointer focus transition has run.
+// A live client (including IME) keeps its cursor and press authority.
+pub fn bandTarget(seat: *Seat) ?grab.band.Hit {
+    if (seat.hover != null) return null;
+    return bandCandidate(seat);
+}
+
+// Classic's Super gestures precede client pointer delivery. Only a
+// selectable, visible actual window under the pointer may be moved. Preserve
+// lock, popup, shell and constraints. Native currently exposes idle (not
+// keyboard-shortcuts) inhibition; conservatively use the same inhibit
+// guard as the existing native window-menu route.
+fn superGrabTarget(seat: *Seat) ?*Surface {
+    const server: *Server = seat.server;
+    if (!seat.active or !seat.inside or seat.buttons != 0 or seat.grab.target != null or
+        seat.inhibited or seat.touch.emulating or seat.transfer != null or seat.panel_hover or seat.panel_grab or seat.desktop_grab or
+        seat.xdg_menu_target != 0 or seat.xdg_menu_opener_grab or seat.switcher.count != 0 or seat.switcher_pointer_grab or
+        seat.dismiss_grab or seat.protocols.active != null or server.locker != null or c.popup_grab(server) != null) return null;
+    const host = focus.hostOf(seat) orelse return null;
+    if (host.menu_open != null and host.menu_open.?(host.context)) return null;
+    if (host.move_modifier == null or !host.move_modifier.?(host.context)) return null;
+    if (server.layer_count != 0 and c.layer_keyboard(server) != null) return null;
+    const clicked: *Surface = seat.hover orelse return null;
+    if (clicked.popup.parent != null) return null;
+    const target: *Surface = clicked.root orelse return null;
+    if (!@import("native_surface_role.zig").isWindow(target) or target.map_id == 0 or target.lock_head != null or
+        !focus.selectable(target) or !focus.mapped(target) or !c.window_visible(target) or c.window_modal(target) != target) return null;
+    return target;
+}
+
 pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32, code: u32, state: u32) void {
     const seat = from(data);
+    const pressed = state == c.WL_POINTER_BUTTON_STATE_PRESSED;
+    const pair = @import("native_pair_presentation.zig");
+    const had_presentation = pair.active(seat.server);
+    defer if (comptime @hasDecl(@import("root"), "Host")) {
+        if (had_presentation and !pair.active(seat.server)) @import("native_repaint_origin.zig").emit(seat.server, .seat_grab_move_to);
+    };
+    if (!seat.panel_grab or !seat.notification_hardware or seat.server.*.locker != null) seat.notification_press = false;
+    if (seat.cursor.local) @import("native_cursor_trace.zig").button(code, pressed, seat.cursor.revision, seat.cursor.image != null, seat.cursor.hidden, seat.cursor.x, seat.cursor.y);
+    // Keep the visual hit in step with held button ownership even if this
+    // dispatch had no client, grab or window action to request a frame.
+    defer @import("native_band.zig").inputHoverChanged(seat);
     c.idle_activity(seat);
     interruptTouch(seat, pointer);
     // An IME role may retire between pointer motion and the next button.
     // Drop its stale hit before accepting a new press or any held release.
     if (seat.hover != null and seat.hover.*.root != null and seat.hover.*.root.*.ime_role and !seat.hover.*.root.*.ime_visible) focus.sync(seat);
-    const pressed = state == c.WL_POINTER_BUTTON_STATE_PRESSED;
-    if (pressed) windows.clearMenuSerial(seat);
+    if (pressed) {
+        seat.start_tap = 0;
+        windows.clearMenuSerial(seat);
+    }
+    // Ownership survives Escape, unmap and lock, even if the grab no
+    // longer has a target. Ending the grab may synchronously repick a
+    // different client. Never issue a button or input serial to it.
+    if (seat.band_buttons) {
+        if (seat.grab.target != null and (pressed or code != 0x110)) grab.band.mark(seat.grab.target, null);
+        count(seat, pressed);
+        if (seat.buttons == 0) {
+            seat.band_buttons = false;
+            grab.end(seat, false);
+            focus.sync(seat);
+        }
+        return;
+    }
     if (shellButton(seat, code, pressed)) return;
+    if (comptime @hasDecl(@import("root"), "Host")) {
+        if (pressed and seat.active and seat.inside and seat.buttons == 0 and seat.hover == null and seat.grab.target == null and !seat.touch.emulating) {
+            var sx: c.wl_fixed_t = 0;
+            var sy: c.wl_fixed_t = 0;
+            if (c.scene_view_at(seat.server, seat.x, seat.y, &sx, &sy)) |view| {
+                if (@import("native_band.zig").stagedNonClient(view)) {
+                    seat.band_buttons = true;
+                    seat.press_serial = 0;
+                    count(seat, true);
+                    return;
+                }
+            }
+        }
+    }
+    if (pressed) if (bandTarget(seat)) |target| band_press: {
+        // Exposed reach retains the desktop's non-left actions. When
+        // covering a lower client, consume a non-left press as a no-op
+        // rather than activating that client or a hidden desktop action.
+        if (target.outer_reach and code != 0x110) {
+            var sx: c.wl_fixed_t = undefined;
+            var sy: c.wl_fixed_t = undefined;
+            if (c.surface_at(seat.server, seat.x, seat.y, &sx, &sy) == null) break :band_press;
+        }
+        seat.band_buttons = true;
+        seat.press_serial = 0;
+        count(seat, true);
+        if (code == 0x110 and focus.mapped(target.surface) and c.window_modal(target.surface) == target.surface) {
+            grab.beginBand(seat, target);
+        }
+        return;
+    };
+    // Direct hardware dispatch marks the press. Nested dispatch supplies
+    // the parent pointer. Private test clicks have neither provenance.
+    const divider_press = code == 0x111 and (pointer != null or seat.notification_hardware);
+    if (pressed and (code == 0x110 or divider_press)) {
+        if (superGrabTarget(seat)) |target| {
+            if (code == 0x110) {
+                if (grab.beginSuperMove(seat, target)) return;
+            } else if (grab.beginSuperDivider(seat, target)) return;
+        }
+    }
     const completed_press = seat.menu_press_serial;
     var raise: ?*Surface = null;
     if (pressed) {
@@ -241,8 +379,57 @@ pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32
     focus.sync(seat);
 }
 
+// Forced retirement is not a normal release. In particular do not activate a
+// panel button, commit a snap/drop, or deliver a release to a replacement
+// pointer client. The pointer leave retires the old client's implicit grab.
+pub export fn seat_cancel_test_button(seat: *Seat) void {
+    if (seat.buttons != 1) return;
+    seat.buttons = 0;
+    seat.press_serial = 0;
+    windows.resetMenu(seat);
+    switcher.dismiss(seat);
+    seat.switcher_pointer_grab = false;
+    seat.dismiss_grab = false;
+    seat.desktop_grab = false;
+    seat.panel_grab = false;
+    seat.panel_hover = false;
+    c.drag_cancel(seat);
+    grab.end(seat, true);
+    focus.hover(seat, null);
+    _ = c.desktop_panel_motion(seat.server, 0, 0, false);
+    c.desktop_motion(seat.server, 0, 0, false);
+    settled(seat.server);
+}
+
+// No held-button state escapes an atomic fixture click. Press and release
+// use the real seat path, including client serials, grabs and panel actions.
+pub export fn seat_test_click(seat: *Seat, time: u32, code: u32) bool {
+    const server = seat.server;
+    if (!seat.active or !seat.inside or seat.buttons != 0 or seat.grab.target != null or
+        c.touch_active(&seat.touch) or server.*.locker != null or server.*.capture_suspended or server.*.failed != 0 or
+        server.*.reset_input == null or code < 0x110 or code > 0x117) return false;
+    const epoch = server.*.capture_epoch;
+    seat_button(seat, null, 0, time, code, c.WL_POINTER_BUTTON_STATE_PRESSED);
+    if (seat.buttons != 1 or !seat.active or !seat.inside or server.*.locker != null or server.*.capture_suspended or
+        server.*.capture_epoch != epoch or server.*.failed != 0)
+    {
+        // Lock and reset normally retire the press themselves. If the
+        // synchronous dispatch revoked it otherwise, retire without
+        // delivering a release to a replacement client or lock surface.
+        if (seat.buttons != 0) if (server.*.reset_input) |reset| reset(seat);
+        return false;
+    }
+    seat_button(seat, null, 0, time, code, c.WL_POINTER_BUTTON_STATE_RELEASED);
+    if (seat.buttons != 0) {
+        if (server.*.reset_input) |reset| reset(seat);
+        return false;
+    }
+    return server.*.failed == 0;
+}
+
 fn keymapChanged(data: ?*anyopaque, _: Keyboard, format: u32, fd: i32, size: u32) callconv(.c) void {
     const seat = from(data);
+    seat.start_tap = 0;
     switcher.dismiss(seat); // A new modifier map cannot accept the old lease.
     if (seat.keymap >= 0) _ = std.c.close(seat.keymap);
     seat.keymap = fd;
@@ -257,14 +444,20 @@ fn keymapChanged(data: ?*anyopaque, _: Keyboard, format: u32, fd: i32, size: u32
 
 fn keyboardIn(data: ?*anyopaque, _: Keyboard, _: u32, _: Window, held: [*c]c.struct_wl_array) callconv(.c) void {
     const seat = from(data);
+    seat.start_tap = 0;
+    seat.gesture_keys = @splat(0);
     if (c.wl_array_copy(&seat.keys, held) < 0) return;
+    for (heldKeys(seat)) |code| _ = setGestureKey(seat, code, true);
     seat.active = true;
     if (seat.server.*.clipboard_access_changed) |notify| notify(seat);
     focus.sync(seat);
+    @import("native_band.zig").nestedHoverChanged(seat);
 }
 
 pub fn keyboardOut(data: ?*anyopaque, _: Keyboard, _: u32, _: Window) callconv(.c) void {
     const seat = from(data);
+    seat.start_tap = 0;
+    seat.gesture_keys = @splat(0);
     seat.active = false;
     @import("native_state_note.zig").windows(seat.server);
     if (seat.server.*.clipboard_access_changed) |notify| notify(seat);
@@ -286,6 +479,7 @@ pub fn keyboardOut(data: ?*anyopaque, _: Keyboard, _: u32, _: Window) callconv(.
     seat.locked = 0;
     seat.group = 0;
     focus.focus(seat, null);
+    @import("native_band.zig").nestedHoverChanged(seat);
 }
 
 fn heldKeys(seat: *Seat) []u32 {
@@ -304,13 +498,37 @@ fn release(seat: *Seat, code: u32) bool {
     return true;
 }
 
+// Forced private lease retirement: never run the shortcut, switcher, menu
+// or lock key handlers. A client only receives releases for keys it knew
+// through its press or keyboard.enter. The IME owns its own held-key list.
+pub fn cancelTestKey(seat: *Seat, time: u32, code: u32, route: bool) void {
+    const recorded = release(seat, code);
+    if (!route or !seat.active or seat.server.*.locker != null) return;
+    if (seat.text.key_event) |key_event| if (key_event(seat, time, code, c.WL_KEYBOARD_KEY_STATE_RELEASED)) return;
+    if (seat.desktop_focus) {
+        if (focus.hostOf(seat)) |host| host.key.?(host.context, code, false);
+        return;
+    }
+    if (!recorded) return;
+    const event = focus.nextSerial(seat);
+    var keyboards = Devices.init(&seat.keyboards);
+    while (keyboards.next()) |resource| {
+        if (wl.owns(resource, seat.focus)) c.wl_keyboard_send_key(resource, event, time, code, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    }
+}
+
 // Escape cancels a grab or drag. Its release is swallowed with it.
 fn escape(seat: *Seat, pressed: bool) bool {
     if (seat.grab.target == null and seat.transfer == null and !seat.consumed_escape) return false;
     seat.consumed_escape = pressed;
     if (pressed) {
+        const pair = @import("native_pair_presentation.zig");
+        const had_presentation = pair.active(seat.server);
         c.drag_cancel(seat);
         grab.end(seat, true);
+        if (comptime @hasDecl(@import("root"), "Host")) if (had_presentation and !pair.active(seat.server)) {
+            @import("native_repaint_origin.zig").emit(seat.server, .seat_grab_move_to);
+        };
     }
     return true;
 }
@@ -448,8 +666,76 @@ fn shellKey(seat: *Seat, host: *const c.struct_desktop_host, time: u32, code: u3
     return true;
 }
 
+fn tapAllowed(seat: *Seat) bool {
+    const server = seat.server;
+    return seat.active and c.desktop_in_front(server) and seat.buttons == 0 and
+        seat.grab.target == null and seat.transfer == null and !seat.panel_grab and !seat.desktop_grab and !seat.dismiss_grab and
+        seat.xdg_menu_target == 0 and !seat.xdg_menu_opener_grab and !switcher.active(seat) and !seat.switcher_pointer_grab and
+        !c.touch_active(&seat.touch) and c.popup_grab(server) == null and
+        (seat.focus == null or seat.focus.*.root.*.layer == null) and
+        (server.*.layer_count == 0 or c.layer_keyboard(server) == null);
+}
+
+fn setGestureKey(seat: *Seat, code: u32, pressed: bool) bool {
+    if (code >= seat.gesture_keys.len * 64) return false;
+    const mask = @as(u64, 1) << @as(u6, @truncate(code));
+    const word = &seat.gesture_keys[code / 64];
+    const changed = (word.* & mask != 0) != pressed;
+    if (pressed) word.* |= mask else word.* &= ~mask;
+    return changed;
+}
+
+fn gesturesEmpty(seat: *const Seat) bool {
+    for (seat.gesture_keys) |word| if (word != 0) return false;
+    return true;
+}
+
 fn keyChanged(data: ?*anyopaque, _: Keyboard, _: u32, time: u32, code: u32, state: u32) callconv(.c) void {
-    const seat = from(data);
+    seat_physical_key(from(data), time, code, state, true);
+}
+
+// For direct input, the caller additionally validates identity and all
+// physical keyboards before libinput's seat-wide duplicate collapse.
+// For a nested parent the compositor receives only its aggregate key stream.
+pub export fn seat_physical_key(seat: *Seat, time: u32, code: u32, state: u32, genuine: bool) void {
+    const pressed = state == c.WL_KEYBOARD_KEY_STATE_PRESSED;
+    // Keep the C ABI field compact; logical ownership is the single
+    // aggregate seat after direct input verifies device identity.
+    var stored: ?StartTap = if (seat.start_tap == 0) null else .{ .owner = 0, .code = seat.start_tap - 1 };
+    const pending = StartTap.take(&stored);
+    const empty_before = gesturesEmpty(seat);
+    const was_allowed = (pending != null or (pressed and empty_before and seat.depressed == 0 and seat.latched == 0)) and tapAllowed(seat);
+    const previous_focus = seat.focus;
+    const previous_desktop = seat.desktop_focus;
+    seat.start_tap = 0;
+    const transition = setGestureKey(seat, code, pressed);
+    const real = genuine and transition and code < seat.gesture_keys.len * 64;
+    const receipt: start_tap.PressReceipt = .{
+        .pressed = pressed,
+        .genuine = real,
+        .lone = empty_before,
+        .unmodified = seat.depressed == 0 and seat.latched == 0,
+        .permitted = was_allowed,
+    };
+    if (receipt.physicalAllowed()) {
+        if (focus.hostOf(seat)) |host| if (host.super_tap) |tap| {
+            if (StartTap.arm(0, code, receipt, tap(host.context, code, true))) |lease| seat.start_tap = lease.code + 1;
+        };
+    }
+    dispatchKey(seat, time, code, state);
+    if (StartTap.matchesRelease(pending, 0, code, pressed, real) and
+        was_allowed and gesturesEmpty(seat) and tapAllowed(seat) and previous_focus == seat.focus and previous_desktop == seat.desktop_focus)
+    {
+        if (focus.hostOf(seat)) |host| if (host.super_tap) |tap| {
+            if (tap(host.context, code, false)) {
+                focus.sync(seat);
+                c.desktop_changed(seat.server);
+            }
+        };
+    }
+}
+
+fn dispatchKey(seat: *Seat, time: u32, code: u32, state: u32) void {
     c.idle_activity(seat);
     if (!seat.active) return;
     const pressed = state == c.WL_KEYBOARD_KEY_STATE_PRESSED;
@@ -548,6 +834,7 @@ fn keyChanged(data: ?*anyopaque, _: Keyboard, _: u32, time: u32, code: u32, stat
 
 fn modifiersChanged(data: ?*anyopaque, _: Keyboard, _: u32, depressed: u32, latched: u32, locked: u32, group: u32) callconv(.c) void {
     const seat = from(data);
+    if (latched != seat.latched or locked != seat.locked or group != seat.group) seat.start_tap = 0;
     seat.depressed = depressed;
     seat.latched = latched;
     seat.locked = locked;

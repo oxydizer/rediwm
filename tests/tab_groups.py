@@ -16,6 +16,7 @@ Phase 2, single tabs between applications: a tab dropped on another
 client's strip is torn off by its client into a window that joins that
 strip's group before it is ever shown on its own; over a segment of its own
 client it moves into that window's strip (drop_on), in a group or not."""
+from wayland_test_socket import find_wayland_display_name
 import os
 from pathlib import Path
 import subprocess
@@ -42,7 +43,7 @@ def run_session(prefix, config, scenario):
         try:
             with IPCClient(tmp) as ipc:
                 ipc.wait_for("wallpaper_presented", timeout_ms=10000)
-                display = wait_for(lambda: next((p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock")), None), "display")
+                display = wait_for(lambda: find_wayland_display_name(tmp), "display")
                 env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display)
                 env.pop("WAYLAND_DEBUG", None)
 

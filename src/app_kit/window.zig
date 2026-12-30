@@ -59,6 +59,10 @@
 //!   `dirty`, so animations step with the display instead of a timer.
 //!   titlebarTabHandler(*App) ui.client_tabs.Handler, setTitlebarTabs(*App, bool)
 //!   and publishTitlebarTabs(*App, *ui.client_tabs) for a client-owned tab strip;
+//!   Opt in to checked local header tabs with headerTabList, headerSelectedId,
+//!   headerAction, takeHeaderDamage, header_strip, header_dirty, and the
+//!   extended setTitlebarTabs(*App, bool, f64) and publishTitlebarTabs(*App,
+//!   *ui.client_tabs, bool) methods (the last bool is actual SSD ownership).
 //!   canTransferTab(*const App, u32) bool, initDetached(*const App) App,
 //!   transferTab(*App, *App, u32, u32) !bool, deinit(*App), and a `tab_transfer`
 //!   field of type ?TabTransfer for moving live tabs between windows. The host
@@ -110,13 +114,17 @@ const a = std.heap.c_allocator;
 // A window with no server-side decorations must draw its own titlebar so it
 // stays usable (movable, closable) on compositors that don't implement
 // zxdg-decoration, e.g. GNOME/Mutter.
-const CSD_TITLEBAR_H: i32 = 32;
+pub fn csdTitlebarHeight() i32 {
+    return ui.decoration_policy.headerHeight(.client_side, false);
+}
 
-const DecorationMode = enum { unknown, client_side, server_side };
+const DecorationMode = @import("ui").decoration_policy.Mode;
 
 pub const Options = struct {
     /// xdg app id; also names the desktop entry the shell matches.
     app_id: [:0]const u8,
+    header_icon_context: ?*anyopaque = null,
+    header_icon: ?*const fn (?*anyopaque, f64) ui.tab_strip.Leading = null,
     /// First size when the compositor leaves it to us, shrunk to fit the output.
     default_width: i32 = 640,
     default_height: i32 = 480,
@@ -167,6 +175,8 @@ pub fn Host(comptime App: type) type {
         decoration_mode: DecorationMode = .unknown,
         fullscreen: bool = false,
         tabs: ui.client_tabs = .{},
+        header_painted: if (has_header_tabs) ?ui.tab_strip.Painted else void = if (has_header_tabs) null else {},
+        chrome_primary: ui.decoration_policy.Primary = .{},
         inspection: if (has_inspection) ui.client_inspection else void = if (has_inspection) .{} else {},
         pointer_x: f64 = 0,
         pointer_y: f64 = 0,
@@ -190,6 +200,7 @@ pub fn Host(comptime App: type) type {
         system_bell: ?*xdg.SystemBellV1 = null,
         text_input: if (has_text_input) text_input.TextInput(App) else void = if (has_text_input) .{} else {},
         clipboard_revision: u64 = 0,
+        minimum_header_sent: i32 = -1,
         minimum_sent: [2]i32 = .{ 0, 0 },
         /// The title last sent, to resend only a changed one.
         title: ?[:0]u8 = null,
@@ -206,6 +217,7 @@ pub fn Host(comptime App: type) type {
         pub const primary_slots = if (has_primary) clipboard.slots else 0;
         pub const has_inspection = @hasDecl(App, "inspectionSnapshot");
         pub const has_tabs = @hasDecl(App, "titlebarTabHandler");
+        pub const has_header_tabs = has_tabs and @hasDecl(App, "headerTabList");
         pub const has_text_input = @hasDecl(App, "composition");
         pub const poll_slots = if (@hasDecl(App, "poll_slots")) App.poll_slots else app_poll_slots;
         pub const has_damage = @hasDecl(App, "frameDamage");
@@ -244,7 +256,7 @@ pub fn Host(comptime App: type) type {
             self.app.dirty = true;
         }
 
-        fn invalidateTitlebar(self: *Client) void {
+        pub fn invalidateTitlebar(self: *Client) void {
             self.damage.add(.{ .x = 0, .y = 0, .w = self.app.w, .h = self.titlebarHeight() });
             self.app.dirty = true;
         }
@@ -390,25 +402,29 @@ pub fn Host(comptime App: type) type {
         // mode and that mode isn't server_side. Per the xdg-decoration spec, a
         // mode that hasn't been negotiated yet is assumed to be client_side.
         fn wantsCsd(self: *const Client) bool {
-            return self.decoration_mode != .server_side;
+            return self.decoration_mode.wantsCsd();
         }
 
         pub fn titlebarHeight(self: *const Client) i32 {
-            return if (self.wantsCsd()) CSD_TITLEBAR_H else 0;
+            return ui.decoration_policy.headerHeight(self.decoration_mode, false);
+        }
+
+        pub fn serverTabs(self: *const Client) bool {
+            return self.decoration_mode.serverTabs(self.tabs.strip != null, !self.fullscreen);
         }
 
         fn updateTitlebarTabs(self: *Client) void {
-            if (has_tabs) self.app.setTitlebarTabs(self.tabs.strip != null and !self.wantsCsd() and !self.fullscreen);
+            if (has_header_tabs) {
+                if (self.serverTabs()) self.app.setTitlebarTabs(true, 0);
+            } else if (has_tabs) self.app.setTitlebarTabs(self.serverTabs());
+            // A client header keeps the previous content placement until the
+            // replacement frame really paints, even across a configure.
         }
 
         fn decorationEvent(_: *zxdg.ToplevelDecorationV1, event: zxdg.ToplevelDecorationV1.Event, self: *Client) void {
             switch (event) {
                 .configure => |ev| {
-                    self.decoration_mode = switch (ev.mode) {
-                        .server_side => .server_side,
-                        .client_side => .client_side,
-                        else => .client_side,
-                    };
+                    self.decoration_mode = @import("ui").decoration_policy.Mode.negotiated(ev.mode);
                     self.updateTitlebarTabs();
                     self.invalidate();
                 },
@@ -466,6 +482,10 @@ pub fn Host(comptime App: type) type {
                     self.cursor.reset();
                     self.inside = false;
                     self.app.cancelDrag();
+                    if (has_header_tabs) {
+                        _ = self.chrome_primary.release();
+                        header_tabs.motion(self, null);
+                    }
                     if (@hasDecl(App, "pointerLeave")) self.app.pointerLeave();
                 },
                 .motion => |ev| {
@@ -482,6 +502,7 @@ pub fn Host(comptime App: type) type {
                 .axis => |ev| if (@hasDecl(App, "handleAxis")) {
                     if (!self.inside) return;
                     const value = ev.value.toDouble();
+                    if (has_header_tabs and header_tabs.scroll(self, self.pointer_x, self.pointer_y, if (ev.axis == .vertical_scroll) value else 0)) return;
                     if (ev.axis == .vertical_scroll) self.app.handleAxis(0, value) else self.app.handleAxis(value, 0);
                 },
                 .axis_source => |ev| if (@hasDecl(App, "handleAxisSource")) {
@@ -520,6 +541,7 @@ pub fn Host(comptime App: type) type {
                 self.arrangeClose();
                 self.chrome_input.pointerMotion(&self.close_button, @floatCast(x), @floatCast(y));
             }
+            if (has_header_tabs) header_tabs.motion(self, .{ x, y });
             self.app.handleMotion(x, y - tbh);
             self.updateCursor();
             if (tbh > 0 and y < tbh) self.invalidateTitlebar();
@@ -527,8 +549,14 @@ pub fn Host(comptime App: type) type {
 
         fn handlePointerButton(self: *Client, button: u32, pressed: bool) void {
             if (button == 0x110 and !pressed and self.chrome_input.pressed != null) {
+                if (has_header_tabs) _ = self.chrome_primary.release();
                 self.chrome_input.pointerButtonUp(&self.close_button, @floatCast(self.pointer_x), @floatCast(self.pointer_y));
                 self.invalidateTitlebar();
+                return;
+            }
+            if (has_header_tabs and button == 0x110 and !pressed and self.chrome_primary.release()) return;
+            if (has_header_tabs and button == 0x110 and pressed and !self.wantsCsd() and header_tabs.press(self, self.pointer_x, self.pointer_y)) {
+                self.chrome_primary.claim();
                 return;
             }
             if (button == 0x110 and pressed and self.wantsCsd()) {
@@ -536,10 +564,15 @@ pub fn Host(comptime App: type) type {
                 const w_f: f64 = @floatFromInt(self.app.w);
                 const h_f: f64 = @as(f64, @floatFromInt(self.app.h)) + tbh_f;
                 if (ClientCursor.edgeAt(self.pointer_x, self.pointer_y, w_f, h_f)) |edge| {
+                    if (has_header_tabs) self.chrome_primary.claim();
                     if (self.seat) |seat| self.xdg_toplevel.resize(seat, self.input_serial, edge);
                     return;
                 }
                 if (self.pointer_y < tbh_f) {
+                    if (has_header_tabs) {
+                        self.chrome_primary.claim();
+                        if (header_tabs.press(self, self.pointer_x, self.pointer_y)) return;
+                    }
                     self.handleTitlebarClick();
                     return;
                 }
@@ -561,6 +594,7 @@ pub fn Host(comptime App: type) type {
         pub const repeatDue = keyboard_group.repeatDue;
         pub const keyboardEvent = keyboard_group.keyboardEvent;
 
+        pub const header_tabs = @import("window_header_tabs.zig").HeaderTabs(Client);
         const render_group = @import("window_render.zig").Render(Client);
         pub const requestAnimationFrame = render_group.requestAnimationFrame;
         pub const frameDone = render_group.frameDone;
@@ -598,15 +632,15 @@ pub fn Host(comptime App: type) type {
         fn sendMinimumSize(self: *Client) void {
             const size: [2]i32 = if (@hasDecl(App, "minimumSize")) self.app.minimumSize() else .{ self.options.min_width, self.options.min_height };
             self.minimum_sent = size;
-            self.xdg_toplevel.setMinSize(size[0], size[1] + self.titlebarHeight());
+            self.minimum_header_sent = self.titlebarHeight();
+            self.xdg_toplevel.setMinSize(size[0], size[1] + self.minimum_header_sent);
         }
 
         pub fn syncRequests(self: *Client) void {
-            if (@hasDecl(App, "minimumSize")) {
-                if (!std.meta.eql(self.minimum_sent, self.app.minimumSize())) {
-                    self.sendMinimumSize();
-                    self.surface.commit();
-                }
+            const desired_minimum: [2]i32 = if (@hasDecl(App, "minimumSize")) self.app.minimumSize() else .{ self.options.min_width, self.options.min_height };
+            if (!std.meta.eql(self.minimum_sent, desired_minimum) or self.minimum_header_sent != self.titlebarHeight()) {
+                self.sendMinimumSize();
+                self.surface.commit();
             }
             if (@hasDecl(App, "inhibitShortcuts")) {
                 const wanted = self.app.inhibitShortcuts();
@@ -789,7 +823,7 @@ pub fn Host(comptime App: type) type {
             // Real min size is set from xdgToplevelEvent once the decoration mode
             // (and thus titlebar height) is known; this is just a safe pre-configure
             // default sized for the worst case (self-decorated).
-            self.xdg_toplevel.setMinSize(options.min_width, options.min_height + CSD_TITLEBAR_H);
+            self.xdg_toplevel.setMinSize(options.min_width, options.min_height + csdTitlebarHeight());
 
             // Prefer server-side decorations; the compositor may still tell us via
             // decorationEvent to self-decorate (e.g. it has no SSD implementation),

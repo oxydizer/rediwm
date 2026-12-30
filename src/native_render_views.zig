@@ -8,23 +8,31 @@ const View = c.struct_scene_view;
 const Draw = c.struct_scene_draw;
 const Box = c.struct_rediwm_snap;
 const Image = c.pixman_image_t;
+const frame_clip = @import("native_frame_clip.zig");
 const Views = wl.Iterator(View, "link");
+const pair = @import("native_pair_presentation.zig");
+const geometry = @import("native_model_geometry.zig");
 
 // One draw for each output that a view touches, cropped to that output.
 fn layoutView(server: *Server, view: *View) bool {
     view.visible_outputs = 0;
     c.output_membership(view, c.output_intersections(server, view));
-    if (view.item.content.opacity == 0) return true;
+    if (view.item.content.opacity == 0 or !frame_clip.supported(view.item.clip)) return true;
     const box = view.box;
+    var clipping: ?Box = null;
+    if (view.surface) |surface| if (pair.plan(surface)) |p| {
+        clipping = geometry.fromModel(geometry.toModel(box).intersection(p.retained) orelse return true);
+    };
+    const visible = clipping orelse box;
     for (server.heads[0..server.head_count], 0..) |*head, i| {
         if (view.outputs & @as(u32, 1) << @intCast(i) == 0) continue;
-        const x = @max(box.x, head.box.x);
-        const y = @max(box.y, head.box.y);
+        const x = @max(visible.x, head.box.x);
+        const y = @max(visible.y, head.box.y);
         const crop: c.struct_surface_crop = .{
             .x = x - box.x,
             .y = y - box.y,
-            .width = head.box.x + head.box.width - x,
-            .height = head.box.y + head.box.height - y,
+            .width = if (clipping != null) @min(head.box.x + head.box.width, visible.x + visible.width) - x else head.box.x + head.box.width - x,
+            .height = if (clipping != null) @min(head.box.y + head.box.height, visible.y + visible.height) - y else head.box.y + head.box.height - y,
         };
         var source: c.struct_surface_layout = .{
             .width = @floatFromInt(box.width),
@@ -42,20 +50,43 @@ fn layoutView(server: *Server, view: *View) bool {
             .head = @intCast(i),
             .source = source,
             .target = c.output_pixels(head, .{ .x = x, .y = y, .width = source.dest_width, .height = source.dest_height }),
+            .frame_clip = frame_clip.physical(view.item.clip, head),
         };
     }
     return true;
 }
 
-pub fn composite(view: *View, target: ?*Image, source: Box, destination: Box) bool {
+pub fn composite(view: *View, target: ?*Image, source: Box, destination: Box, shape: frame_clip.Shape) bool {
+    if (view.preview_layer and (view.preview_source == null or view.buffer.*.image == null or view.buffer.*.image != view.preview_source.*.visual.buffer.*.image)) return true;
     if (@hasDecl(c, "gpu_materialize")) {
         if (!c.gpu_materialize(view.buffer.*.image)) return false;
     }
-    const image = c.color_software(view) orelse return false;
+    const preview = view.preview_source;
+    const image = c.color_software(if (preview != null) &preview.*.visual else view) orelse return false;
     const matrix = if (view.surface != null) &view.surface.*.source_matrix else null;
+    var mask = view.mask;
+    const generated = !frame_clip.filled(shape, destination);
+    const fade = !generated and view.surface == null and mask == null and view.item.content.opacity < 1;
+    if (generated) mask = frame_clip.newMask(shape, destination, view.item.content.opacity) orelse return false else if (fade) mask = solid(view.item.content.opacity) orelse return false;
+    defer if (generated or fade) {
+        _ = c.pixman_image_unref(mask);
+    };
+    if (preview != null) {
+        // The ordinary window and preview share a Pixman image. Use the
+        // preview's own crop transform for this draw and always restore the
+        // source's matrix, including failure paths and equal-size draws.
+        if (c.pixman_image_set_transform(image, &view.preview_matrix) == 0) return false;
+        defer _ = c.pixman_image_set_transform(image, &preview.*.source_matrix);
+        return c.output_blit(image, mask, target, &view.preview_matrix, source, destination);
+    }
     if (view.physical_raster)
-        return @import("native_shell_raster.zig").blit(image, view.mask, target, source, destination, view.item.width, view.item.height);
-    return c.output_blit(image, view.mask, target, matrix, source, destination);
+        return @import("native_shell_raster.zig").blit(image, mask, target, source, destination, view.item.width, view.item.height);
+    return c.output_blit(image, mask, target, matrix, source, destination);
+}
+
+fn solid(opacity: f32) ?*Image {
+    const color: c.pixman_color_t = .{ .red = 0, .green = 0, .blue = 0, .alpha = @intFromFloat(@round(std.math.clamp(opacity, 0, 1) * 65535)) };
+    return c.pixman_image_create_solid_fill(&color);
 }
 
 fn clear(image: ?*Image, area: Box) void {
@@ -90,7 +121,7 @@ pub export fn software_frame(server: *Server) void {
         if (!c.draw_intersects(draw, area)) continue;
         const layout = &draw.source;
         const source: Box = .{ .x = @trunc(layout.x), .y = @trunc(layout.y), .width = layout.dest_width, .height = layout.dest_height };
-        if (composite(draw.view, output, source, draw.target)) continue;
+        if (composite(draw.view, output, source, draw.target, draw.frame_clip)) continue;
         std.debug.print("native software composition failed\n", .{});
         return c.desktop_session_failed(server);
     }
@@ -99,6 +130,7 @@ pub export fn software_frame(server: *Server) void {
 pub export fn render_layout_scene(server: *Server) bool {
     var surfaces = wl.Surfaces.init(&server.surfaces);
     while (surfaces.next()) |surface| {
+        surface.preview_visible_outputs = 0;
         if (surface.root != null) continue;
         surface.visual.visible_outputs = 0;
         c.output_membership(&surface.visual, 0);
@@ -106,5 +138,6 @@ pub export fn render_layout_scene(server: *Server) bool {
     server.draws.size = 0;
     var views = Views.init(&server.stack);
     while (views.next()) |view| if (!layoutView(server, view)) return false;
+    @import("native_band.zig").refreshHighlights(server);
     return true;
 }

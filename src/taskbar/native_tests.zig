@@ -82,7 +82,7 @@ test "native settings entry requests switch retained hosts after dispatch" {
 test "native settings entry opens the Settings app where it is installed" {
     var bar: Bar = .{ .work = .{ .width = 960, .height = 700 } };
     defer bar.deinit();
-    const Page = @import("native_settings.zig").Page;
+    const Page = @import("../ipc/protocol_settings.zig").Page;
     var opened: ?Page = null;
     bar.settings_app = .{ .context = &opened, .open = struct {
         fn open(context: *anyopaque, page: Page) void {
@@ -94,6 +94,77 @@ test "native settings entry opens the Settings app where it is installed" {
     bar.runMenuRequests();
     try std.testing.expectEqual(@as(?Page, .audio), opened);
     try std.testing.expect(!bar.settings.open and !bar.menuOpen());
+}
+
+test "native network view opens the shared Settings page even without NetworkManager" {
+    const t = std.testing;
+    const Page = @import("../ipc/protocol_settings.zig").Page;
+    const Popup = @import("native_network.zig");
+    const keys = @import("c_gfx");
+    // A retained network chip requires a manager object even if its service
+    // is unavailable. Closing prevents any system bus connection in this fixture.
+    const manager = try t.allocator.create(@import("../network/manager.zig").Manager);
+    defer t.allocator.destroy(manager);
+    manager.* = .{ .port = undefined, .closing = true };
+    var bar: Bar = .{ .output = .{ .width = 960, .height = 700 }, .visible = true };
+    bar.network.manager = manager;
+    defer bar.deinit();
+    var app: @import("../desktop/app.zig").App = .{ .worker = undefined };
+    const Opened = struct {
+        page: ?Page = null,
+        count: usize = 0,
+        fn open(context: *anyopaque, page: Page) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.page = page;
+            self.count += 1;
+        }
+    };
+    var opened: Opened = .{};
+    bar.settings_app = .{ .context = &opened, .open = Opened.open };
+    bar.network_presence = .{ .wifi = true, .wired = true };
+    bar.sections.setVisible(.wifi, true);
+    bar.sections.setVisible(.wired, true);
+    bar.arrange();
+    try t.expect(bar.wifi_box.width > 0 and bar.wired_box.width > 0);
+    try t.expect(manager.conn == null and !manager.available);
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    for ([_]Popup.Mode{ .wifi, .wired }, 0..) |mode, i| {
+        bar.hover = if (mode == .wifi) Bar.wifi_id else Bar.wired_id;
+        _ = bar.button(@ptrCast(&bar), 0x110, true, &app);
+        _ = bar.button(@ptrCast(&bar), 0x110, false, &app);
+        try t.expect(bar.network.open and bar.network.settings_available);
+        const state = bar.network.snapshot(arena.allocator()) orelse return error.MissingNetworkPopup;
+        const id = if (mode == .wifi) "wifi/settings" else "wired/settings";
+        const row = for (state.rows) |row| {
+            if (std.mem.eql(u8, row.id, id)) break row;
+        } else return error.MissingNetworkSettings;
+        try t.expect(row.enabled);
+        try t.expect(row.rect.y + row.rect.h <= @as(f64, @floatFromInt(bar.network.box.y + bar.network.box.height)));
+        if (mode == .wifi) {
+            _ = bar.network.motion(row.rect.x + row.rect.w / 2, row.rect.y + row.rect.h / 2, true);
+            _ = bar.button(@ptrCast(&bar), 0x110, true, &app);
+            try t.expectEqual(i, opened.count);
+            _ = bar.button(@ptrCast(&bar), 0x110, false, &app);
+        } else {
+            bar.network.key(keys.XKB_KEY_Tab, "", false, false, false);
+            bar.network.key(keys.XKB_KEY_Return, "", false, false, false);
+            bar.runMenuRequests();
+        }
+        try t.expectEqual(@as(?Page, .network), opened.page);
+        try t.expectEqual(i + 1, opened.count);
+        try t.expect(!bar.network.open and !bar.network.settings_requested and !bar.settings.open);
+        bar.runMenuRequests();
+        try t.expectEqual(i + 1, opened.count);
+    }
+    // The uninstalled-app fallback has no bogus Network page.
+    bar.settings_app = null;
+    bar.hover = Bar.wifi_id;
+    _ = bar.button(@ptrCast(&bar), 0x110, true, &app);
+    _ = bar.button(@ptrCast(&bar), 0x110, false, &app);
+    try t.expect(bar.network.open and !bar.network.settings_available);
+    const state = bar.network.snapshot(arena.allocator()) orelse return error.MissingNetworkPopup;
+    for (state.rows) |row| try t.expect(!std.mem.eql(u8, row.id, "wifi/settings"));
 }
 
 test "native capture receipt fits each bar edge and does not replace active capture control" {
@@ -474,4 +545,146 @@ test "native taskbar raster unread badge uses the taskbar danger override" {
     const at = std.mem.indexOfScalar(u32, pixels, 0xffff00ff) orelse return error.MissingDangerBadge;
     const stride: usize = @intCast(bar.box.width);
     try t.expect(b.contains(@floatFromInt(at % stride), @floatFromInt(at / stride)));
+}
+
+test "native menu slide places every taskbar menu and its tail by Classic's rules" {
+    const t = std.testing;
+    const geometry = @import("../popup_geometry.zig");
+    var bar: Bar = .{ .output = .{ .width = 1280, .height = 800 } };
+    defer bar.deinit();
+    for (std.enums.values(@import("config").types.TaskbarPosition)) |position| {
+        bar.position = position;
+        const work: Box = switch (position) {
+            .top => .{ .y = 48, .width = 1280, .height = 752 },
+            .bottom => .{ .width = 1280, .height = 752 },
+            .left => .{ .x = 48, .width = 1232, .height = 800 },
+            .right => .{ .width = 1232, .height = 800 },
+        };
+        // The last button before each end of the bar, and one in the middle.
+        for ([_]i32{ 4, 600, 1240 }) |along| {
+            const anchor: Box = switch (position) {
+                .top => .{ .x = along, .y = 6, .width = 36, .height = 36 },
+                .bottom => .{ .x = along, .y = 758, .width = 36, .height = 36 },
+                .left => .{ .x = 6, .y = @min(along, 760), .width = 36, .height = 36 },
+                .right => .{ .x = 1238, .y = @min(along, 760), .width = 36, .height = 36 },
+            };
+            const center = anchor.x + 18;
+
+            bar.calendar.open = true;
+            bar.calendar.year = 2026;
+            bar.calendar.month = 12;
+            bar.calendar.layout(work, anchor, position);
+            var box = bar.calendar.box;
+            if (geometry.sideTaskbarPopup(work, position, anchor.y + 18, box.width, box.height, 12)) |side| {
+                try t.expectEqual(side, box);
+                try t.expectEqual(@as(f32, 0), bar.calendar.tail.height);
+            } else {
+                try t.expectEqual(std.math.clamp(anchor.x + @divTrunc(36 - box.width, 2), 12, 1280 - box.width - 12), box.x);
+                try t.expectEqual(if (position == .top) 60 else 740 - box.height, box.y);
+                try t.expectEqual(std.math.clamp(@as(f32, @floatFromInt(center - box.x)), 24, 344), bar.calendar.tail.tip);
+            }
+
+            bar.volume.show();
+            bar.volume.layout(work, anchor, position);
+            box = bar.volume.box;
+            const panel = geometry.volumePanel(work, work, anchor, position, @import("../volume_view.zig").width, bar.volume.height).?;
+            try t.expectEqual(panel.box, box);
+            // 8 px from the taskbar, 12 px from the display's other edges.
+            switch (position) {
+                .top => try t.expectEqual(@as(i32, 56), box.y),
+                .bottom => try t.expectEqual(@as(i32, 744), box.y + box.height),
+                .left => try t.expectEqual(@as(i32, 56), box.x),
+                .right => try t.expectEqual(@as(i32, 1224), box.x + box.width),
+            }
+            if (!position.vertical()) try t.expect(box.x >= 12 and box.x + box.width <= 1268);
+            bar.volume.dismiss();
+        }
+    }
+}
+
+test "native menu slide paints the tail under the panel, over the button" {
+    const t = std.testing;
+    const saved = ui.theme.global;
+    defer ui.theme.global = saved;
+    ui.theme.global.popup_blur = false;
+    ui.theme.global.popup_bg = .{ 0.1, 0.1, 0.1, 1 };
+    var popup: @import("native_battery.zig") = .{ .open = true, .state = .{ .percent = 50 } };
+    const work: Box = .{ .width = 1280, .height = 752 };
+    const anchor: Box = .{ .x = 900, .y = 752, .width = 36, .height = 48 };
+    for ([_]@import("config").types.TaskbarPosition{ .bottom, .top, .left }) |position| {
+        popup.layout(work, anchor, position);
+        const w: usize = @intCast(popup.box.width);
+        const h: usize = @intCast(popup.box.height);
+        const pixels = try t.allocator.alloc(u32, w * h);
+        defer t.allocator.free(pixels);
+        try t.expect(popup.paint(pixels.ptr));
+        const row = if (position == .top) 3 else h - 4;
+        const tip: usize = @intFromFloat(popup.tail.tip);
+        if (position == .left) {
+            try t.expect(pixels[row * w + 60] != 0);
+        } else {
+            try t.expectEqual(@as(i32, 918), popup.box.x + @as(i32, @intCast(tip)));
+            try t.expect(pixels[row * w + tip] >> 24 == 255);
+            try t.expectEqual(@as(u32, 0), pixels[row * w + 60]);
+        }
+    }
+}
+
+test "native taskbar raster paints chip glyphs at device density while keeping hit boxes logical" {
+    const t = std.testing;
+    const mem = t.allocator;
+    var bar: Bar = .{ .output = .{ .width = 400, .height = 300 }, .box = .{ .x = 7, .y = 245, .width = 386, .height = 54 } };
+    defer bar.deinit();
+    const chip: Bar.Chip = .{ .id = 99, .box = .{ .x = 13, .width = 180, .height = 54 }, .active = true, .minimized = false, .title = "Sample glyph fi 123", .app_id = "firefox" };
+    try bar.chips.append(std.heap.c_allocator, chip);
+    const logical = bar.box;
+    const count: usize = @intCast(logical.width * logical.height);
+    const baseline = try mem.alloc(u32, count);
+    defer mem.free(baseline);
+    const blank = try mem.alloc(u32, count);
+    defer mem.free(blank);
+    try bar.paint(baseline.ptr);
+    bar.chips.items[0].title = "";
+    try bar.paint(blank.ptr);
+    bar.chips.items[0].title = chip.title;
+    var stub: u8 = 0;
+    for ([_]f32{ 1.25, 1.5, 1 }) |scale| {
+        const width: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(logical.width)) * scale));
+        const height: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(logical.height)) * scale));
+        const size: usize = @intCast(width * height);
+        const pixels = try mem.alloc(u32, size + 1);
+        defer mem.free(pixels);
+        const without = try mem.alloc(u32, size);
+        defer mem.free(without);
+        pixels[size] = 0x12345678;
+        try bar.paintAtScale(pixels.ptr, width, height, scale);
+        try t.expectEqual(@as(u32, 0x12345678), pixels[size]);
+        bar.chips.items[0].title = "";
+        try bar.paintAtScale(without.ptr, width, height, scale);
+        bar.chips.items[0].title = chip.title;
+        var ink: usize = 0;
+        var mismatch: usize = 0;
+        for (0..@as(usize, @intCast(height))) |y| for (0..@as(usize, @intCast(width))) |x| {
+            const at = y * @as(usize, @intCast(width)) + x;
+            const old_x = @min(@as(usize, @intCast(logical.width - 1)), @as(usize, @intFromFloat((@as(f32, @floatFromInt(x)) + 0.5) / scale)));
+            const old_y = @min(@as(usize, @intCast(logical.height - 1)), @as(usize, @intFromFloat((@as(f32, @floatFromInt(y)) + 0.5) / scale)));
+            const old = old_y * @as(usize, @intCast(logical.width)) + old_x;
+            const actual_ink = pixels[at] != without[at];
+            const old_ink = baseline[old] != blank[old];
+            ink += @intFromBool(actual_ink);
+            mismatch += @intFromBool(actual_ink != old_ink);
+        };
+        try t.expect(ink > 0);
+        if (scale == 1) {
+            try t.expectEqualSlices(u32, baseline, pixels[0..size]);
+        } else try t.expect(mismatch > 0);
+        try t.expectEqual(logical, bar.box);
+        try t.expectEqual(chip.box, bar.chips.items[0].box);
+        try t.expect(!bar.dirty);
+        const target = bar.outputBox(bar.chips.items[0].box);
+        var changed = false;
+        try t.expect(bar.motion(&stub, @floatFromInt(target.x + @divTrunc(target.width, 2)), @floatFromInt(target.y + @divTrunc(target.height, 2)), true, &changed));
+        try t.expectEqual(chip.id, bar.hover);
+        _ = bar.motion(&stub, 0, 0, false, &changed);
+    }
 }

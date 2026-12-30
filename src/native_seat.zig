@@ -35,13 +35,18 @@ export fn desktop_hardware_active(server: *Server) bool {
 // An IPC opener is not a physical shortcut. Never steal a held input
 // sequence, a popup/layer grab, a switcher or a private/locked desktop.
 // Commit the menu and keyboard ownership together in the seat event loop.
-export fn desktop_open_start_menu(server: *Server, launcher: bool) bool {
-    const seat: *Seat = server.seat orelse return false;
+pub fn shellMenuSeat(server: *Server) ?*Seat {
+    const seat: *Seat = server.seat orelse return null;
     if (!desktop_hardware_active(server) or seat.keymap < 0 or seat.keys.size != 0 or seat.buttons != 0 or
         seat.grab.target != null or seat.transfer != null or seat.panel_grab or seat.desktop_grab or seat.dismiss_grab or
         seat.xdg_menu_target != 0 or seat.xdg_menu_opener_grab or switcher.active(seat) or seat.switcher_pointer_grab or
         c.touch_active(&seat.touch) or c.popup_grab(server) != null or
-        (server.layer_count != 0 and c.layer_keyboard(server) != null)) return false;
+        (server.layer_count != 0 and c.layer_keyboard(server) != null)) return null;
+    return seat;
+}
+
+export fn desktop_open_start_menu(server: *Server, launcher: bool) bool {
+    const seat = shellMenuSeat(server) orelse return false;
     const host = focus.hostOf(seat) orelse return false;
     const open = host.shell_shortcut orelse return false;
     const opened = open(host.context, if (launcher) c.SHORTCUT_OPEN_LAUNCHER else c.SHORTCUT_OPEN_START);
@@ -307,11 +312,17 @@ fn bind(client: Client, data: ?*anyopaque, version: u32, id: u32) callconv(.c) v
 // The session lock starts from a clean seat; nothing held may reach it.
 fn resetInput(raw: [*c]Seat) callconv(.c) void {
     const seat: *Seat = raw;
+    if (comptime @hasDecl(@import("root"), "Host")) @import("native_pair_presentation.zig").clear(seat.server, true);
+    if (seat.server.*.cancel_test_buttons) |cancel| cancel(seat.server.*.direct_input_owner, true);
+    if (seat.server.*.cancel_test_keys) |cancel| cancel(seat.server.*.direct_input_owner, true);
+    if (seat.server.*.cancel_test_scroll) |cancel| cancel(seat.server.*.direct_input_owner, true);
+    seat.start_tap = 0;
     switcher.reset(seat);
     windows.resetMenu(seat);
     seat.touch.emulating = false;
     c.seat_touch_events.cancel.?(&seat.touch, null);
-    seat.buttons = 0;
+    // A cancelled rim grab still owns its outstanding physical releases.
+    if (!seat.band_buttons) seat.buttons = 0;
     seat.press_serial = 0;
     inline for (.{ "panel_hover", "panel_grab", "desktop_grab", "dismiss_grab", "consumed_escape" }) |flag| @field(seat, flag) = false;
     seat.keys.size = 0;

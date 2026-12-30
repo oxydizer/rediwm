@@ -1,6 +1,7 @@
 // Replays the desktop adapter on the real scene graph: App steps, panel and
 // menu, the lock prompt, stacking and window queries. The expected hash was
-// recorded from the original desktop.c at 49a3a2cd.
+// recorded from the original desktop.c at 49a3a2cd. Two differences since:
+// animations wait for a shown frame, and a hidden empty menu follows its box.
 const std = @import("std");
 const c = @import("native_scene");
 const trace = @import("trace.zig");
@@ -9,7 +10,7 @@ const expect = std.testing.expect;
 const Surface = c.struct_surface;
 const Server = c.struct_server;
 const Box = c.struct_rediwm_snap;
-const recorded: u64 = 8090313188135461364;
+const recorded: u64 = 17008208880763967297;
 
 const calls = trace.Log(enum { start, stop, step, panel_step, paint, panel_paint, menu_paint, guard_paint, motion, panel_motion, visibility, foreign, arrange, image, repaint, terminate, security, timer, idle, remove, window, node, state });
 const log = calls.log;
@@ -755,7 +756,8 @@ test "native shell battery state publishes once but static decoration owns no sh
     battery_fixture.change(true);
     _ = worker.?(0, 1, sources[1].data);
     try std.testing.expectEqual(@as(usize, 3), observed_calls);
-    try std.testing.expectEqual(@as(c_int, 16), last_timer_delay);
+    try std.testing.expectEqual(@as(c_int, 100), last_timer_delay);
+    // No frame came: the sweep goes on by the timer.
     _ = timer.?(sources[0].data);
     try std.testing.expectEqual(@as(usize, 4), observed_calls);
     try std.testing.expectEqual(@as(c_int, 16), last_timer_delay);
@@ -849,8 +851,9 @@ test "native switcher scene follows secondary origin above fullscreen and retire
     server.heads[1].global = @ptrCast(&word);
     server.heads[1].index = 1;
     server.heads[1].box = .{ .x = -600, .width = 600, .height = 400 };
-    // Synthetic seat identity: only the fixture validity callback sees it.
-    server.seat = @ptrCast(@alignCast(&word));
+    // Real seat storage is required for the preview's active-seat gate.
+    var seat: c.struct_seat = .{ .active = true };
+    server.seat = &seat;
     defer server.seat = null;
     server.switcher_valid = Fixture.valid;
     Fixture.active = true;
@@ -861,6 +864,69 @@ test "native switcher scene follows secondary origin above fullscreen and retire
     c.desktop_order(&server);
     const node: *c.struct_rediwm_node = @fieldParentPtr("link", @as(*c.struct_wl_list, server.scene.*.tree.children.prev));
     try expect(node.enabled and node.x == -428 and node.y == 58 and Fixture.paint_count == 1 and switcher_pixel == 0xff336699);
+    // Unlike the other fake shell windows, this root has a real retained
+    // committed image and an actual scene node. It is minimized and its
+    // normal scene tree is disabled, so no screenshot could find its pixels.
+    var root: Surface = .{ .server = &server, .map_id = 7, .base = surfaces[0].base, .top = surfaces[0].top, .minimized = true };
+    root.tree = c.rediwm_tree_create(&server.scene.*.tree) orelse return error.OutOfMemory;
+    c.wl_list_init(&root.children);
+    c.wl_list_insert(server.surfaces.prev, &root.link);
+    var root_alive = true;
+    defer if (root_alive) {
+        c.wl_list_remove(&root.link);
+        c.rediwm_node_destroy(&root.tree.*.node);
+    };
+    root.visual.buffer = c.rediwm_buffer_create_bound(root.tree, null, null) orelse return error.OutOfMemory;
+    const content = c.pixman_image_create_bits(c.PIXMAN_x8r8g8b8, 200, 100, null, 0) orelse return error.OutOfMemory;
+    defer _ = c.pixman_image_unref(content);
+    c.pixman_image_get_data(content)[0] = 0xff123456;
+    c.rediwm_buffer_set_image(root.visual.buffer, content);
+    c.rediwm_buffer_set_source(root.visual.buffer, .{ .width = 200, .height = 100 });
+    c.rediwm_buffer_set_dest_size(root.visual.buffer, 200, 100);
+    var child: Surface = .{ .server = &server, .base = root.base, .subsurface = root.base, .parent = &root };
+    c.wl_list_init(&child.children);
+    child.tree = c.rediwm_tree_create(root.tree) orelse return error.OutOfMemory;
+    c.wl_list_insert(root.children.prev, &child.pending_link);
+    child.visual.buffer = c.rediwm_buffer_create_bound(child.tree, null, null) orelse return error.OutOfMemory;
+    const child_content = c.pixman_image_create_bits(c.PIXMAN_x8r8g8b8, 80, 30, null, 0) orelse return error.OutOfMemory;
+    defer _ = c.pixman_image_unref(child_content);
+    c.rediwm_buffer_set_image(child.visual.buffer, child_content);
+    c.rediwm_buffer_set_source(child.visual.buffer, .{ .width = 80, .height = 30 });
+    c.rediwm_buffer_set_dest_size(child.visual.buffer, 80, 30);
+    c.rediwm_node_set_position(&child.tree.*.node, -20, 10);
+    c.rediwm_node_set_enabled(&root.tree.*.node, false);
+    c.desktop_order(&server);
+    const preview_root_node: *c.struct_rediwm_node = @fieldParentPtr("link", @as(*c.struct_wl_list, server.scene.*.tree.children.prev));
+    const preview_root: *c.struct_rediwm_tree = c.rediwm_tree_from_node(preview_root_node) orelse return error.NoPreviewTree;
+    const leaf: *c.struct_rediwm_node = @fieldParentPtr("link", @as(*c.struct_wl_list, preview_root.children.next));
+    const child_leaf: *c.struct_rediwm_node = @fieldParentPtr("link", @as(*c.struct_wl_list, preview_root.children.prev));
+    const child_live: *c.struct_scene_view = @ptrCast(@alignCast(child_leaf.data.?));
+    const live: *c.struct_scene_view = @ptrCast(@alignCast(leaf.data.?));
+    try expect(live.preview_layer and live.preview_source == &root and live.surface == null);
+    try expect(leaf.enabled and live.buffer.*.image == content and live.buffer.*.dst_width == 208 and live.buffer.*.dst_height == 104);
+    try expect(!root.tree.*.node.enabled and c.pixman_image_get_data(live.buffer.*.image)[0] == 0xff123456);
+    try expect(child_leaf != leaf and child_live.preview_source == &child and child_live.surface == null);
+    try expect(child_live.buffer.*.image == child_content and child_live.buffer.*.src_box.x == 20 and child_live.buffer.*.src_box.width == 60);
+    try expect(child_leaf.x == leaf.x and child_leaf.y == leaf.y + 10);
+    const next_content = c.pixman_image_create_bits(c.PIXMAN_x8r8g8b8, 200, 100, null, 0) orelse return error.OutOfMemory;
+    defer _ = c.pixman_image_unref(next_content);
+    c.rediwm_buffer_set_image(root.visual.buffer, next_content);
+    root.visual.image_serial += 1;
+    c.desktop_order(&server);
+    try expect(live.buffer.*.image == next_content);
+    server.capture_suspended = true;
+    c.desktop_order(&server);
+    try expect(!preview_root.node.enabled and !leaf.enabled and live.buffer.*.image == null and live.preview_source == null);
+    try expect(!child_leaf.enabled and child_live.buffer.*.image == null and child_live.preview_source == null);
+    server.capture_suspended = false;
+    c.desktop_order(&server);
+    try expect(leaf.enabled and live.buffer.*.image == next_content);
+    // Source destruction retires the binding even before another order pass.
+    c.wl_list_remove(&root.link);
+    c.rediwm_node_destroy(&root.tree.*.node);
+    root_alive = false;
+    try expect(!leaf.enabled and live.buffer.*.image == null and live.preview_source == null);
+    try expect(!child_leaf.enabled and child_live.buffer.*.image == null and child_live.preview_source == null);
     fullscreen = true;
     c.desktop_order(&server);
     try expect(node.enabled and Fixture.paint_count == 1);
@@ -961,4 +1027,354 @@ test "physical Start raster tracks output scale without moving logical geometry 
     _ = timer.?(sources[0].data);
     try expect(Probe.paints == before and !menu.physical_raster);
     try expect(menu.buffer.*.dst_width == 17 and menu.buffer.*.src_box.width == 17);
+}
+
+fn passiveViews() usize {
+    var count: usize = 0;
+    var link = server.scene.*.tree.children.next;
+    while (link != &server.scene.*.tree.children) : (link = link.*.next) {
+        const node: *c.struct_rediwm_node = @fieldParentPtr("link", @as(*c.struct_wl_list, link));
+        if (node.type != c.REDIWM_NODE_BUFFER) continue;
+        const view: *c.struct_scene_view = @ptrCast(@alignCast(node.data orelse continue));
+        count += @intFromBool(view.passive);
+    }
+    return count;
+}
+
+test "shown frames of the primary display drive shell animations, the timer only without them" {
+    paint_fails = false;
+    dirty = false;
+    bar_dirty = false;
+    menu_open = true;
+    fullscreen = false;
+    other_output = false;
+    selection_retired = false;
+    delays = .{ 0, 0 };
+    panel = .{ .width = 32, .height = 6, .menu_x = 4, .menu_y = 8, .menu_width = 16, .menu_height = 10, .work_width = 32, .work_height = 18 };
+    try setup();
+    defer c.rediwm_node_destroy(&server.scene.*.tree.node);
+    defer c.desktop_finish(&server);
+    defer menu_open = false;
+    // The menu is painted once, a whole slide away and invisible.
+    bar_dirty = true;
+    delays[1] = 16;
+    panel.menu_dy = 20;
+    panel.menu_fade = 1;
+    _ = worker.?(0, 1, sources[1].data);
+    bar_dirty = false;
+    const paints = calls.count(.menu_paint);
+    const repaints = calls.count(.repaint);
+    // The display owes a frame although no pixel may have changed.
+    try expect(server.frame_pending & 1 == 1 and last_timer_delay == 100);
+    // Another display is not the clock.
+    c.desktop_animation_presented(&server, 1);
+    try expect(idle == null);
+    for (1..11) |frame| {
+        panel.menu_dy = @intCast(20 - 2 * frame);
+        panel.menu_fade = 1 - @as(f32, @floatFromInt(frame)) / 10;
+        if (frame == 10) delays[1] = 0;
+        server.frame_pending = 0;
+        c.desktop_animation_presented(&server, 0);
+        const ready = idle orelse return error.TestUnexpectedResult;
+        idle = null;
+        ready(sources[2].data);
+        try expect(calls.count(.repaint) == repaints + frame);
+        try expect(server.frame_pending == @intFromBool(frame != 10));
+        try std.testing.expectEqual(@as(c_int, if (frame == 10) 0 else 100), last_timer_delay);
+    }
+    // On its way out the picture is kept and lets clicks through.
+    panel.menu_retained = true;
+    bar_dirty = true;
+    _ = worker.?(0, 1, sources[1].data);
+    bar_dirty = false;
+    try expect(passiveViews() == 1);
+    panel.menu_retained = false;
+    _ = worker.?(0, 1, sources[1].data);
+    try expect(passiveViews() == 0);
+    // Only the finished picture moved, and nothing goes on after the end.
+    try expect(calls.count(.menu_paint) == paints);
+    c.desktop_animation_presented(&server, 0);
+    try expect(idle == null);
+    // A frame that never comes leaves the timer in charge until one does.
+    delays[1] = 16;
+    panel.menu_fade = 0.5;
+    _ = worker.?(0, 1, sources[1].data);
+    try std.testing.expectEqual(@as(c_int, 100), last_timer_delay);
+    panel.menu_fade = 0.4;
+    _ = timer.?(sources[0].data);
+    try std.testing.expectEqual(@as(c_int, 16), last_timer_delay);
+    panel.menu_fade = 0.3;
+    c.desktop_animation_presented(&server, 0);
+    const ready = idle orelse return error.TestUnexpectedResult;
+    idle = null;
+    ready(sources[2].data);
+    try std.testing.expectEqual(@as(c_int, 100), last_timer_delay);
+    // A step that changed nothing owes no frame.
+    _ = timer.?(sources[0].data);
+    try std.testing.expectEqual(@as(c_int, 16), last_timer_delay);
+}
+
+test "physical panel raster follows output density and keeps work area and input logical" {
+    const Probe = struct {
+        var paints: usize = 0;
+        var width: i32 = 0;
+        var height: i32 = 0;
+        var scale: f32 = 0;
+        var px: f64 = 0;
+        var py: f64 = 0;
+        fn paint(_: ?*anyopaque, pixels: [*c]u32, w: c_int, h: c_int, density: f32) callconv(.c) bool {
+            paints += 1;
+            width = w;
+            height = h;
+            scale = density;
+            physical_pixels = @ptrCast(pixels);
+            return true;
+        }
+        fn motion(_: ?*anyopaque, x: f64, y: f64, inside: bool, changed: [*c]bool) callconv(.c) bool {
+            px = x;
+            py = y;
+            changed.* = false;
+            return inside;
+        }
+    };
+    var host = App.host;
+    host.panel_paint_physical = Probe.paint;
+    host.panel_motion = Probe.motion;
+    paint_fails = false;
+    bar_dirty = true;
+    dirty = false;
+    menu_open = false;
+    fullscreen = false;
+    other_output = false;
+    delays = .{ 60_000, 60_000 };
+    panel = .{ .x = 2, .y = 19, .width = 28, .height = 5, .work_width = 32, .work_height = 19 };
+    try setupWithHost(&host);
+    defer c.rediwm_node_destroy(&server.scene.*.tree.node);
+    defer c.desktop_finish(&server);
+    defer {
+        physical_pixels = null;
+        physical_view = null;
+        fullscreen = false;
+    }
+    server.heads[0].box.x = -40;
+    server.heads[0].box.y = 10;
+    bar_dirty = false;
+    const logical = Box{ .x = -38, .y = 29, .width = 28, .height = 5 };
+    const menu_paints = calls.count(.menu_paint);
+    for ([_]i32{ 32, 40, 48, 32 }) |pixels| {
+        server.heads[0].pixels = .{ .x = 80, .width = pixels, .height = @divTrunc(pixels * 3, 4) };
+        const before = Probe.paints;
+        _ = timer.?(sources[0].data);
+        try expect(Probe.paints == before + 1);
+        const view = physical_view orelse return error.TestUnexpectedResult;
+        const buffer: *c.struct_rediwm_buffer = view.buffer;
+        const expected = output_pixels(&server.heads[0], logical);
+        try expect(Probe.width == expected.width and Probe.height == expected.height);
+        try expect(Probe.scale == @as(f32, @floatFromInt(expected.width)) / 28);
+        try expect(view.physical_raster and buffer.node.x == logical.x and buffer.node.y == logical.y);
+        try expect(buffer.dst_width == logical.width and buffer.dst_height == logical.height);
+        try expect(buffer.src_box.width == @as(f64, @floatFromInt(expected.width)) and buffer.src_box.height == @as(f64, @floatFromInt(expected.height)));
+        try expect(std.meta.eql(server.work_area, Box{ .x = -40, .y = 10, .width = 32, .height = 19 }));
+        c.desktop_order(&server);
+        try expect(buffer.node.enabled);
+        try expect(c.desktop_panel_motion(&server, -30, 31, true));
+        try expect(Probe.px == 10 and Probe.py == 21);
+        _ = timer.?(sources[0].data);
+        try expect(Probe.paints == before + 1 and calls.count(.menu_paint) == menu_paints and last_timer_delay == 60_000);
+    }
+}
+
+test "Start preview deck borrows retained content only inside a visible painted menu slot" {
+    const Fixture = struct {
+        var calls_count: usize = 0;
+        var invalid_only = false;
+        fn cards(_: ?*anyopaque, x: c_int, y: c_int, width: c_int, height: c_int, out: [*c]c.struct_desktop_preview_card, capacity: usize) callconv(.c) usize {
+            if (x != 3 or y != 2 or width != 17 or height != 13 or capacity < 2) return 0;
+            calls_count += 1;
+            out[0] = .{ .id = 7, .x = 2, .y = 3, .width = 10, .height = 6 };
+            out[1] = .{ .id = 7, .x = 15, .y = 3, .width = 10, .height = 6 };
+            if (invalid_only) {
+                out[0] = out[1];
+                return 1;
+            }
+            return 2;
+        }
+    };
+    var host = App.host;
+    host.menu_preview_cards = Fixture.cards;
+    paint_fails = false;
+    bar_dirty = true;
+    dirty = true;
+    menu_open = true;
+    fullscreen = false;
+    other_output = false;
+    delays = .{ 60_000, 60_000 };
+    panel = .{ .width = 32, .height = 6, .menu_x = 3, .menu_y = 2, .menu_width = 17, .menu_height = 13, .work_width = 32, .work_height = 18 };
+    try setupWithHost(&host);
+    defer c.rediwm_node_destroy(&server.scene.*.tree.node);
+    defer c.desktop_finish(&server);
+    defer menu_open = false;
+    var seat: c.struct_seat = .{ .active = true, .desktop_focus = true };
+    server.seat = &seat;
+    defer server.seat = null;
+    var root: Surface = .{ .server = &server, .map_id = 7, .base = surfaces[0].base, .top = surfaces[0].top, .minimized = true };
+    root.tree = c.rediwm_tree_create(&server.scene.*.tree) orelse return error.OutOfMemory;
+    c.wl_list_init(&root.children);
+    c.wl_list_insert(server.surfaces.prev, &root.link);
+    defer {
+        c.wl_list_remove(&root.link);
+        c.rediwm_node_destroy(&root.tree.*.node);
+    }
+    root.visual.buffer = c.rediwm_buffer_create_bound(root.tree, null, null) orelse return error.OutOfMemory;
+    const content = c.pixman_image_create_bits(c.PIXMAN_x8r8g8b8, 200, 100, null, 0) orelse return error.OutOfMemory;
+    defer _ = c.pixman_image_unref(content);
+    c.rediwm_buffer_set_image(root.visual.buffer, content);
+    c.rediwm_buffer_set_source(root.visual.buffer, .{ .width = 200, .height = 100 });
+    c.rediwm_buffer_set_dest_size(root.visual.buffer, 200, 100);
+    c.rediwm_node_set_enabled(&root.tree.*.node, false);
+    Fixture.calls_count = 0;
+    Fixture.invalid_only = false;
+    c.desktop_order(&server);
+    const preview_root_node: *c.struct_rediwm_node = @fieldParentPtr("link", @as(*c.struct_wl_list, server.scene.*.tree.children.prev));
+    const preview_root: *c.struct_rediwm_tree = c.rediwm_tree_from_node(preview_root_node) orelse return error.NoPreviewTree;
+    const leaf: *c.struct_rediwm_node = @fieldParentPtr("link", @as(*c.struct_wl_list, preview_root.children.next));
+    const live: *c.struct_scene_view = @ptrCast(@alignCast(leaf.data.?));
+    try expect(Fixture.calls_count == 1 and preview_root.children.next == preview_root.children.prev);
+    try expect(live.preview_layer and live.preview_source == &root and live.surface == null and live.buffer.*.image == content);
+    try expect(leaf.x == 5 and leaf.y == 5 and live.buffer.*.dst_width == 10 and live.buffer.*.dst_height == 5);
+    try expect(!root.tree.*.node.enabled);
+    const timer_before = last_timer_delay;
+    Fixture.invalid_only = true;
+    c.desktop_order(&server);
+    try expect(!preview_root.node.enabled and !leaf.enabled and live.buffer.*.image == null);
+    Fixture.invalid_only = false;
+    c.desktop_order(&server);
+    try expect(leaf.enabled and live.buffer.*.image == content);
+    const before_protected = Fixture.calls_count;
+    server.capture_suspended = true;
+    c.desktop_order(&server);
+    try expect(Fixture.calls_count == before_protected and !preview_root.node.enabled and live.buffer.*.image == null);
+    server.capture_suspended = false;
+    c.desktop_order(&server);
+    try expect(leaf.enabled);
+    menu_open = false;
+    c.desktop_order(&server);
+    try expect(!preview_root.node.enabled and !leaf.enabled and live.preview_source == null);
+    try expect(last_timer_delay == timer_before);
+}
+
+test "a taskbar preview puts the window's retained picture over its panel and leaves nothing behind" {
+    const Fixture = struct {
+        var box: c.struct_osd_box = .{};
+        var allowed = true;
+        var paints: usize = 0;
+        var changed = true;
+        fn step(_: ?*anyopaque, out: [*c]c.struct_osd_box, delay: [*c]c_int) callconv(.c) bool {
+            out.* = box;
+            delay.* = 70;
+            defer changed = false;
+            return changed;
+        }
+        fn paint(_: ?*anyopaque, pixels: [*c]u32, width: c_int, height: c_int, _: f32) callconv(.c) bool {
+            paints += 1;
+            @memset(pixels[0..@intCast(width * height)], 0xff112233);
+            return true;
+        }
+        fn startCards(_: ?*anyopaque, _: c_int, _: c_int, _: c_int, _: c_int, out: [*c]c.struct_desktop_preview_card, capacity: usize) callconv(.c) usize {
+            if (!menu_open or capacity == 0) return 0;
+            out[0] = .{ .id = 7, .x = 2, .y = 2, .width = 10, .height = 5 };
+            return 1;
+        }
+        fn card(_: ?*anyopaque, out: [*c]c.struct_desktop_preview_card) callconv(.c) bool {
+            out.* = .{ .id = 7, .x = box.x + 1, .y = box.y + 1, .width = box.width - 2, .height = box.height - 2 };
+            return allowed;
+        }
+    };
+    var host = App.host;
+    host.menu_preview_cards = Fixture.startCards;
+    host.chip_preview_step = Fixture.step;
+    host.chip_preview_paint = Fixture.paint;
+    host.chip_preview_card = Fixture.card;
+    Fixture.box = .{ .x = 4, .y = 3, .width = 12, .height = 7 };
+    Fixture.paints = 0;
+    Fixture.changed = true;
+    Fixture.allowed = true;
+    paint_fails = false;
+    bar_dirty = true;
+    dirty = true;
+    menu_open = false;
+    fullscreen = false;
+    other_output = false;
+    delays = .{ 60_000, 60_000 };
+    panel = .{ .width = 32, .height = 6, .menu_width = 32, .menu_height = 24, .work_width = 32, .work_height = 18 };
+    try setupWithHost(&host);
+    defer c.rediwm_node_destroy(&server.scene.*.tree.node);
+    defer c.desktop_finish(&server);
+    var seat: c.struct_seat = .{ .active = true };
+    server.seat = &seat;
+    defer server.seat = null;
+    // The preview's deadline rides on the shell's one timer.
+    try expect(Fixture.paints == 1 and last_timer_delay == 70);
+    var root: Surface = .{ .server = &server, .map_id = 7, .base = surfaces[0].base, .top = surfaces[0].top, .minimized = true };
+    root.tree = c.rediwm_tree_create(&server.scene.*.tree) orelse return error.OutOfMemory;
+    c.wl_list_init(&root.children);
+    c.wl_list_insert(server.surfaces.prev, &root.link);
+    var alive = true;
+    defer if (alive) {
+        c.wl_list_remove(&root.link);
+        c.rediwm_node_destroy(&root.tree.*.node);
+    };
+    root.visual.buffer = c.rediwm_buffer_create_bound(root.tree, null, null) orelse return error.OutOfMemory;
+    const content = c.pixman_image_create_bits(c.PIXMAN_x8r8g8b8, 200, 100, null, 0) orelse return error.OutOfMemory;
+    defer _ = c.pixman_image_unref(content);
+    c.rediwm_buffer_set_image(root.visual.buffer, content);
+    c.rediwm_buffer_set_source(root.visual.buffer, .{ .width = 200, .height = 100 });
+    c.rediwm_buffer_set_dest_size(root.visual.buffer, 200, 100);
+    c.rediwm_node_set_enabled(&root.tree.*.node, false);
+    c.desktop_order(&server);
+    const children = &server.scene.*.tree.children;
+    const deck_node: *c.struct_rediwm_node = @fieldParentPtr("link", @as(*c.struct_wl_list, children.prev));
+    const panel_node: *c.struct_rediwm_node = @fieldParentPtr("link", @as(*c.struct_wl_list, deck_node.link.prev));
+    const deck = c.rediwm_tree_from_node(deck_node) orelse return error.NoPreviewTree;
+    const leaf: *c.struct_rediwm_node = @fieldParentPtr("link", @as(*c.struct_wl_list, deck.*.children.next));
+    const live: *c.struct_scene_view = @ptrCast(@alignCast(leaf.data.?));
+    try expect(panel_node.enabled and panel_node.x == 4 and panel_node.y == 3);
+    try expect(live.preview_layer and live.preview_source == &root and live.buffer.*.image == content);
+    // Twice as wide as high, centered in the 10 by 5 card.
+    try expect(leaf.x == 5 and leaf.y == 4 and live.buffer.*.dst_width == 10 and live.buffer.*.dst_height == 5);
+    try expect(!root.tree.*.node.enabled);
+    // Even a stale chip callback offering the same window cannot
+    // borrow its content while Start owns the menu.
+    menu_open = true;
+    defer menu_open = false;
+    seat.desktop_focus = true;
+    c.desktop_order(&server);
+    try expect(!panel_node.enabled and !deck_node.enabled and live.preview_source == null and live.buffer.*.image == null);
+    const start_node: *c.struct_rediwm_node = @fieldParentPtr("link", @as(*c.struct_wl_list, children.prev));
+    const start_deck = c.rediwm_tree_from_node(start_node) orelse return error.NoPreviewTree;
+    const start_leaf: *c.struct_rediwm_node = @fieldParentPtr("link", @as(*c.struct_wl_list, start_deck.*.children.next));
+    const start_live: *c.struct_scene_view = @ptrCast(@alignCast(start_leaf.data.?));
+    try expect(start_node.enabled and start_live.preview_source == &root and start_live.buffer.*.image == content);
+    menu_open = false;
+    seat.desktop_focus = false;
+    c.desktop_order(&server);
+    try expect(!start_node.enabled and start_live.preview_source == null and start_live.buffer.*.image == null);
+    try expect(panel_node.enabled and deck_node.enabled and live.preview_source == &root);
+    // Refused at a scene pass: the panel goes with the picture.
+    Fixture.allowed = false;
+    c.desktop_order(&server);
+    try expect(!panel_node.enabled and !deck_node.enabled and live.preview_source == null and live.buffer.*.image == null);
+    Fixture.allowed = true;
+    c.desktop_order(&server);
+    try expect(panel_node.enabled and live.buffer.*.image == content);
+    server.capture_suspended = true;
+    c.desktop_order(&server);
+    try expect(!panel_node.enabled and live.preview_source == null);
+    server.capture_suspended = false;
+    // A window that is gone leaves no empty panel.
+    c.wl_list_remove(&root.link);
+    c.rediwm_node_destroy(&root.tree.*.node);
+    alive = false;
+    c.desktop_order(&server);
+    try expect(!panel_node.enabled and !deck_node.enabled and Fixture.paints == 1);
 }

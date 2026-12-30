@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Headless file-manager toolbar, search, sort, view and context-menu checks."""
+from wayland_test_socket import wayland_display_name
 import json
 import os
 from pathlib import Path
@@ -131,7 +132,7 @@ def run():
                     return [w for w in request({'version': 1, 'command': 'windows'}).get("Windows", [])
                             if w["app_id"] == "rediwm-files"]
 
-                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                display = wayland_display_name(tmp)
                 start("rediwm-files", str(home), WAYLAND_DISPLAY=display)
                 win = wait_for(lambda: next(iter(windows()), None), "file manager did not map")
                 action('focus_window', {"id": win["id"]})

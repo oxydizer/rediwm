@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Optional dock: settings persistence, input, window lifecycle and scaling."""
+from wayland_test_socket import find_wayland_display_name
 import os
 import signal
 import shutil
@@ -390,7 +391,7 @@ enabled = false
                     restored = pill(shortcut, f'{app_id}-closed')
                     difference = ImageChops.difference(idle, restored)
                     assert max(high for low, high in difference.getextrema()) <= 1, 'pill survived the last window'
-                display = wait_for(lambda: next((p.name for p in tmp.glob('wayland-*') if not p.name.endswith('.lock')), None), 'display')
+                display = wait_for(lambda: find_wayland_display_name(tmp), 'display')
                 clients.append(subprocess.Popen([str(tmp / 'client'), '--app-id', 'dock.test', '--title', 'Dock test'],
                     env=dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
                 win = wait_for(lambda: next((w for w in ipc.get_windows() if w['app_id'] == 'dock.test'), None), 'test window')
@@ -525,8 +526,7 @@ def context_menu():
             with IPCClient(tmp) as ipc:
                 ipc.wait_for('wallpaper_presented', timeout_ms=10000)
                 ui = UIDriver(ipc)
-                display = wait_for(lambda: next((p.name for p in tmp.glob('wayland-*')
-                    if not p.name.endswith('.lock')), None), 'display')
+                display = wait_for(lambda: find_wayland_display_name(tmp), 'display')
 
                 def names():
                     return {w['name'] for w in ui.widgets('dock') if w['name']}
@@ -642,8 +642,7 @@ def context_menu():
             with IPCClient(tmp) as ipc:
                 ipc.wait_for('wallpaper_presented', timeout_ms=10000)
                 ui = UIDriver(ipc)
-                display = wait_for(lambda: next((p.name for p in tmp.glob('wayland-*')
-                    if not p.name.endswith('.lock')), None), 'display after restart')
+                display = wait_for(lambda: find_wayland_display_name(tmp), 'display after restart')
                 assert not names(), 'removed shortcuts returned after restart'
                 client, reopened = launch('dock.removed')
                 wait_for(lambda: names() == {f'window_{reopened}'}, 'running app hidden after restart')
@@ -688,8 +687,7 @@ def pill_animation():
                 ipc.wait_for('wallpaper_presented', timeout_ms=10000)
                 primary = ipc.get_outputs()[0]['name']
                 prefix = f'dock.{primary}.terminal.pill_'
-                display = wait_for(lambda: next((p.name for p in tmp.glob('wayland-*')
-                    if not p.name.endswith('.lock')), None), 'display')
+                display = wait_for(lambda: find_wayland_display_name(tmp), 'display')
                 ui = UIDriver(ipc)
                 clock = 1000
                 ipc.action('set_anim_time', {'ms': clock})
@@ -966,8 +964,7 @@ def pinning():
             with IPCClient(tmp) as ipc:
                 ipc.wait_for('wallpaper_presented', timeout_ms=10000)
                 ui = UIDriver(ipc)
-                display = wait_for(lambda: next((p.name for p in tmp.glob('wayland-*')
-                    if not p.name.endswith('.lock')), None), 'display')
+                display = wait_for(lambda: find_wayland_display_name(tmp), 'display')
                 left, right = 272, 273
 
                 def names():
@@ -1201,8 +1198,7 @@ def positions():
             with IPCClient(tmp) as ipc:
                 ipc.wait_for('wallpaper_presented', timeout_ms=10000)
                 ui = UIDriver(ipc)
-                display = wait_for(lambda: next((p.name for p in tmp.glob('wayland-*')
-                    if not p.name.endswith('.lock')), None), 'display')
+                display = wait_for(lambda: find_wayland_display_name(tmp), 'display')
                 # Transmission uses a per-instance GTK ID, unlike its desktop
                 # file and Icon= name. The dock must still show that artwork.
                 app_id = 'com.transmissionbt.transmission_1000_12345'

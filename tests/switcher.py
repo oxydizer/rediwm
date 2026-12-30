@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Linear/circular Alt/Ctrl+Tab MRU switching and pixels on an isolated compositor; cover flow's content and pointer (its taskbar order is in scrolling.py)."""
+from wayland_test_socket import wayland_display_name
 import os
 from pathlib import Path
 import subprocess
@@ -24,7 +25,7 @@ def run(scale, modifier=56, style='linear'):
             with IPCClient(tmp) as ipc:
                 ipc.require_renderer()
                 ipc.wait_for('wallpaper_presented', timeout_ms=10000)
-                display = next(p.name for p in tmp.glob('wayland-*') if not p.name.endswith('.lock'))
+                display = wayland_display_name(tmp)
                 for i in range(7):
                     # One shared app: for circular this keeps every window in a
                     # single group, so Tab/Shift+Tab exhausting that group's
@@ -217,7 +218,7 @@ def run_group_cycle(scale):
             with IPCClient(tmp) as ipc:
                 ipc.require_renderer()
                 ipc.wait_for('wallpaper_presented', timeout_ms=10000)
-                display = next(p.name for p in tmp.glob('wayland-*') if not p.name.endswith('.lock'))
+                display = wayland_display_name(tmp)
                 # alpha1..alpha4 share one app; Beta and Gamma are each alone.
                 specs = [('Alpha 1', 'org.rediwm.group.alpha'), ('Alpha 2', 'org.rediwm.group.alpha'),
                          ('Alpha 3', 'org.rediwm.group.alpha'), ('Alpha 4', 'org.rediwm.group.alpha'),
@@ -329,7 +330,7 @@ def run_pagination(scale):
             with IPCClient(tmp) as ipc:
                 ipc.require_renderer()
                 ipc.wait_for('wallpaper_presented', timeout_ms=10000)
-                display = next(p.name for p in tmp.glob('wayland-*') if not p.name.endswith('.lock'))
+                display = wayland_display_name(tmp)
                 ids = []
                 for i in range(10):
                     title = f'Group {i}'
@@ -383,7 +384,7 @@ def run_content_and_pointer(scale, style):
             with IPCClient(tmp) as ipc:
                 ipc.require_renderer()
                 ipc.wait_for('wallpaper_presented', timeout_ms=10000)
-                display = next(p.name for p in tmp.glob('wayland-*') if not p.name.endswith('.lock'))
+                display = wayland_display_name(tmp)
                 env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display)
                 # "Hider" hides the cursor whenever the pointer enters it, like
                 # a terminal after a key press or a player during playback.

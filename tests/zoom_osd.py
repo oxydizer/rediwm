@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Camera and window zoom overlays show their levels and let input pass through."""
+from wayland_test_socket import wayland_display_name
 import os
 from pathlib import Path
 import subprocess
@@ -13,7 +14,7 @@ from ipc_client import IPCClient, spawn_compositor, stop_process
 
 def check_window_zoom(ipc, tmp, scale, clear_corner):
     build_client(tmp)
-    display = next(p.name for p in tmp.glob('wayland-*') if not p.name.endswith('.lock'))
+    display = wayland_display_name(tmp)
     client = subprocess.Popen([str(tmp/'client')],
         env=dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display),
         stdout=subprocess.DEVNULL)

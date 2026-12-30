@@ -315,6 +315,7 @@ fn mapsBehindGame(toplevel: *Toplevel) bool {
 }
 
 pub fn handleUnmapped(toplevel: *Toplevel) void {
+    @import("paired_resize.zig").clearBacking(toplevel);
     @import("rail.zig").cancelHide(toplevel);
     @import("../TabGroup.zig").gone(toplevel);
     if (toplevel.closing) return;

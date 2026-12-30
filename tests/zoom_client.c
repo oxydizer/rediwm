@@ -2,6 +2,11 @@
 #define _GNU_SOURCE
 #include "xdg-shell-client-protocol.h"
 #include "xdg-decoration-client-protocol.h"
+#ifdef TEST_MODAL_CONFIRMATION
+#include "xdg-dialog.h"
+static struct xdg_wm_dialog_v1 *dialogs;
+static struct xdg_dialog_v1 *confirmation;
+#endif
 #include <assert.h>
 #include <poll.h>
 #include <errno.h>
@@ -337,6 +342,10 @@ static void confirm_close(void *data, struct xdg_toplevel *t) {
   (void)data; (void)t;
   if (confirm_decoration) zxdg_toplevel_decoration_v1_destroy(confirm_decoration);
   confirm_decoration = NULL;
+#ifdef TEST_MODAL_CONFIRMATION
+  xdg_dialog_v1_destroy(confirmation);
+  confirmation = NULL;
+#endif
   xdg_toplevel_destroy(confirm_top);
   xdg_surface_destroy(confirm_xdg);
   wl_surface_destroy(confirm_surface);
@@ -358,6 +367,12 @@ static void show_confirm(void) {
   confirm_top = xdg_surface_get_toplevel(confirm_xdg);
   xdg_toplevel_add_listener(confirm_top, &confirm_top_listener, NULL);
   xdg_toplevel_set_parent(confirm_top, toplevel);
+#ifdef TEST_MODAL_CONFIRMATION
+  // Classic centers modal dialogs. A parent alone requests a sibling offset.
+  assert(dialogs);
+  confirmation = xdg_wm_dialog_v1_get_xdg_dialog(dialogs, confirm_top);
+  xdg_dialog_v1_set_modal(confirmation);
+#endif
   xdg_toplevel_set_app_id(confirm_top, app_id);
   xdg_toplevel_set_title(confirm_top, "Confirm close");
   wl_surface_commit(confirm_surface);
@@ -666,6 +681,10 @@ static void global(void *d, struct wl_registry *r, uint32_t id,
     subcompositor = wl_registry_bind(r, id, &wl_subcompositor_interface, 1);
   else if (!strcmp(interface, "wl_shm"))
     shm = wl_registry_bind(r, id, &wl_shm_interface, 1);
+#ifdef TEST_MODAL_CONFIRMATION
+  else if (!strcmp(interface, "xdg_wm_dialog_v1"))
+    dialogs = wl_registry_bind(r, id, &xdg_wm_dialog_v1_interface, 1);
+#endif
   else if (!strcmp(interface, "zxdg_decoration_manager_v1"))
     decoration_manager = wl_registry_bind(r, id, &zxdg_decoration_manager_v1_interface, 1);
   else if (!strcmp(interface, "xdg_wm_base")) {

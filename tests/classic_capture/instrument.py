@@ -27,7 +27,7 @@ replace("main.zig", """    try server.startup_tasks.start(&server);
 replace("main.zig", "    if (!server.renderer_device_lost) server.wl_server.run();",
         '    try @import("classic_fixture.zig").run(&server);')
 replace("output/frame.zig", "            committed = output.commitFrameState(&state);",
-        """            @import("../classic_fixture.zig").before(output, state.committed.buffer);
+        """            @import("../classic_fixture.zig").before(output, &state);
             committed = output.commitFrameState(&state);
             @import("../classic_fixture.zig").after(output, committed);""")
 replace("output/frame.zig", "    trace.presented(event);",
@@ -36,6 +36,61 @@ replace("output/frame.zig", "    trace.presented(event);",
 for function, hook in [("onWorkerComplete", "raw"), ("publishResult", "published")]:
     line = f"fn {function}(res: worker.Result) void {{"
     replace("screenshot/capture.zig", line, line + f'\n    @import("../classic_fixture.zig").{hook}(res);')
+
+# Exercise the actual deny paths. Only add observations inside the return.
+line = "    if (keyboard.server.prompt_capture.blocked) return;"
+for path, observer in [("keyboard/process.zig", "../classic_fixture.zig"), ("Keyboard.zig", "classic_fixture.zig")]:
+    method = "rejectFixtureKeyboard" if path.startswith("keyboard/") else "observeModifiers"
+    replace(path, line,
+            '    if (keyboard.server.prompt_capture.blocked) {\n'
+            f'        if (keyboard.synthetic) _ = @import("{observer}").{method}(keyboard.device);\n'
+            '        return;\n    }')
+
+# Observe destruction only after the real cancellation path.
+line = "    keyboard.server.prompt_capture.removed(keyboard.device);"
+replace("keyboard/process.zig", line,
+        line + '\n    if (keyboard.synthetic) @import("../classic_fixture.zig").fixtureKeyboardDestroyed(keyboard.device);')
+
+# Only the isolated compositor. Retain the real lock request callback
+# and stop at the boundary before account lookup or PAM.
+replace("session/power.zig", "        mgr.ensureConnected();", "        mgr.link.closing = true;")
+replace("session/lock.zig",
+        '        _ = create(server, .builtin) catch |err| std.log.err("Cannot lock: {}", .{err});',
+        '        return; // Stop before account lookup.')
+
+# Disposable probes only. No GPU wait is introduced in the normal compositor.
+zero = "            std.crypto.secureZero(u32, buf.storage);"
+replace("panel_buffer.zig", zero, zero + '\n            @import("classic_fixture.zig").afterWipe(base, buf.storage);')
+replace("node_wlr.c", "  else wlr_texture_destroy(b->texture);", """  else {
+    extern void classic_fixture_destroyed(uintptr_t, uintptr_t);
+    const uintptr_t id = (uintptr_t)b->texture;
+    wlr_texture_destroy(b->texture);
+    if (id) classic_fixture_destroyed((uintptr_t)b, id);
+  }""")
+anchor = "bool scene_pass_enter(struct rediwm_scene_renderer *r, struct gl_state *s) {"
+replace("scene_pass.c", anchor, """bool classic_fixture_finish_pass(struct rediwm_scene_renderer *r, struct wlr_renderer *expected) {
+    if (!r || r->vk || r->active || r->renderer != expected || r->egl.context == EGL_NO_CONTEXT)
+        return false;
+    struct gl_state state;
+    if (!scene_pass_enter(r, &state)) return false;
+    bool ok = eglGetCurrentContext() == r->egl.context &&
+        eglGetCurrentDisplay() == r->egl.display && glGetError() == GL_NO_ERROR;
+    if (ok) {
+        glFinish();
+        ok = glGetError() == GL_NO_ERROR;
+    }
+    scene_pass_leave(r, &state);
+    return ok;
+}
+
+""" + anchor)
+anchor = "struct wlr_texture *rediwm_output_buffer_texture(struct rediwm_output_renderer *r, struct rediwm_buffer *b) {"
+replace("scene_output_draw.c", anchor, """bool classic_fixture_finish(struct rediwm_output_renderer *out, struct wlr_renderer *expected) {
+    extern bool classic_fixture_finish_pass(struct rediwm_scene_renderer *, struct wlr_renderer *);
+    return out && expected && out->wlr_renderer == expected && classic_fixture_finish_pass(out->pass, expected);
+}
+
+""" + anchor)
 
 fixture = root / "src/classic_fixture.zig"
 if fixture.exists():

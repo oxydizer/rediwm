@@ -67,6 +67,20 @@ fn commit(client: Client, resource: Resource) callconv(.c) void {
 export fn desktop_activation_token(server: *c.struct_server, out: [*c]u8, capacity: usize) bool {
     const seat: *Seat = server.seat orelse return false;
     if (!seat.active or !seat.desktop_focus or server.locker != null or seat.buttons != 0 or seat.transfer != null or seat.grab.target != null or c.popup_grab(server) != null or out == null) return false;
+    return issueDesktopToken(seat, out, capacity);
+}
+
+// This capability exists only while completing a physical shell panel
+// click. The app need not have keyboard focus when its notification is shown.
+export fn desktop_notification_activation_token(server: *c.struct_server, out: [*c]u8, capacity: usize) bool {
+    const seat: *Seat = server.seat orelse return false;
+    if (!seat.notification_dispatch or !seat.active or server.locker != null or server.capture_suspended or server.failed != 0 or seat.buttons != 0 or seat.transfer != null or seat.grab.target != null or
+        seat.protocols.active != null or c.popup_grab(server) != null or (server.layer_count != 0 and c.layer_keyboard(server) != null) or out == null) return false;
+    seat.notification_dispatch = false; // One token per completed click.
+    return issueDesktopToken(seat, out, capacity);
+}
+
+fn issueDesktopToken(seat: *Seat, out: [*c]u8, capacity: usize) bool {
     var name: [c.TOKEN_BYTES * 2 + 1]u8 = @splat(0);
     if (capacity < name.len or !native_activation_token(&name, name.len)) return false;
     const index = seat.activation.next;

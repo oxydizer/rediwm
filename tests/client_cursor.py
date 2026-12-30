@@ -1,4 +1,5 @@
 """Shared real-client cursor transition checks (Files and Images)."""
+from wayland_test_socket import wayland_display_name
 import os
 from pathlib import Path
 import re
@@ -97,7 +98,7 @@ def run():
         client = None
         try:
             with IPCClient(tmp) as ipc:
-                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                display = wayland_display_name(tmp)
                 log = tmp / "files.log"
                 with log.open("w") as output:
                     client = subprocess.Popen(
@@ -170,7 +171,7 @@ def fallback():
         client = None
         try:
             with IPCClient(tmp) as ipc:
-                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                display = wayland_display_name(tmp)
                 env = dict(os.environ, HOME=str(tmp), WAYLAND_DISPLAY=display,
                            XDG_RUNTIME_DIR=str(tmp), XDG_DATA_HOME=str(tmp / "data"),
                            XDG_STATE_HOME=str(tmp / "state"), XDG_CACHE_HOME=str(tmp / "cache"),

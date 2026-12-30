@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Prove both native apps use the isolated decoder, not a silent fallback."""
+from wayland_test_socket import find_wayland_display_name
 import argparse
 import hashlib
 import os
@@ -100,8 +101,7 @@ def have_heif(source, real):
 
 
 def wait_display(tmp):
-    return wait_for(lambda: next((p.name for p in tmp.glob("wayland-*")
-                                 if not p.name.endswith(".lock")), None), "Wayland socket unavailable")
+    return wait_for(lambda: find_wayland_display_name(tmp), "Wayland socket unavailable")
 
 
 def run(prefix, allow_old_tiff):

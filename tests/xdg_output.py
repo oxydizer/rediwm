@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """xdg-output wire metadata checked against an isolated compositor's IPC layout."""
+from wayland_test_socket import wayland_display_name
 import argparse
 import json
 import math
@@ -35,7 +36,7 @@ def run_case(binary, scale, count, placements="", xwayland=False):
         live = None
         try:
             socket_path = wait_for(lambda: next(tmp.glob("rediwm-*.sock"), None), "IPC unavailable")
-            display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+            display = wayland_display_name(tmp)
             env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display)
             with IPCClient(socket_path) as ipc:
                 expected = wait_for(lambda: ipc.get_outputs() if len(ipc.get_outputs()) == count else None,

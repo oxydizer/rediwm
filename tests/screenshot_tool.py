@@ -2,6 +2,7 @@
 """Native screenshot picker, PNG clipboard and clean capture regression checks.
 Uses only a private headless session. Requires Pillow and wl-paste.
 """
+from wayland_test_socket import wayland_display_name
 import os
 from pathlib import Path
 import re
@@ -61,7 +62,7 @@ def run(scale, displays="1"):
                 ipc.wait_for("wallpaper_presented", timeout_ms=10000)
                 ipc.wait_for_frame()
                 time.sleep(.3)
-                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                display = wayland_display_name(tmp)
                 env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display)
 
                 output = ipc.get_outputs()[-1]

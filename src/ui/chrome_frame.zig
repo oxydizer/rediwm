@@ -8,6 +8,7 @@ const sdf = @import("sdf.zig");
 const text = @import("text.zig");
 const rail_widget = @import("widgets/title_rail.zig");
 const Rect = window_chrome.Rect;
+const frame_ring = @import("frame_ring.zig");
 
 pub const CloseLayout = struct {
     width: i32,
@@ -88,30 +89,7 @@ pub const InnerMemo = struct {
 };
 
 pub fn innerStrips(memo: InnerMemo, polygon: ?window_shape.Resolved) [4]Rect {
-    const w: f64 = @floatFromInt(memo.width);
-    const h: f64 = @floatFromInt(memo.height);
-    var reach: f64 = @min(memo.radius, @min(w, h) / 2);
-    if (polygon) |polygon_shape| {
-        reach = 0;
-        for (polygon_shape.points[0..polygon_shape.count], 0..) |from, i| {
-            const to = polygon_shape.points[(i + 1) % polygon_shape.count];
-            // Every edge is wholly in at least one strip, even a concave
-            // title step. Grow that strip by the ring width and AA fringe.
-            const edge_reach = @min(@max(from[0], to[0]), @max(w - from[0], w - to[0]), @max(from[1], to[1]), @max(h - from[1], h - to[1]));
-            reach = @max(reach, edge_reach);
-        }
-    }
-    const band: i32 = @intFromFloat(@ceil(reach + @as(f64, @floatFromInt(memo.outer + memo.inner)) + 1));
-    const sx = @min(band, @divTrunc(memo.width + 1, 2));
-    const sy = @min(band, @divTrunc(memo.height + 1, 2));
-    const right = @min(band, memo.width - sx);
-    const bottom = @min(band, memo.height - sy);
-    return .{
-        .{ .x = 0, .y = 0, .w = memo.width, .h = sy },
-        .{ .x = 0, .y = memo.height - bottom, .w = memo.width, .h = bottom },
-        .{ .x = 0, .y = sy, .w = sx, .h = memo.height - sy - bottom },
-        .{ .x = memo.width - right, .y = sy, .w = right, .h = memo.height - sy - bottom },
-    };
+    return frame_ring.strips(Rect, memo.width, memo.height, memo.radius, memo.outer + memo.inner, polygon);
 }
 
 pub fn paintInner(pixels: []u32, width: i32, height: i32, memo: InnerMemo, polygon: ?window_shape.Resolved, box: Rect) void {
@@ -125,7 +103,7 @@ pub fn paintInner(pixels: []u32, width: i32, height: i32, memo: InnerMemo, polyg
         while (dx < stride) : (dx += 1) {
             const px = (@as(f32, @floatFromInt(dx)) + 0.5) / memo.scale + @as(f32, @floatFromInt(box.x));
             const distance: f32 = if (polygon) |polygon_shape| @floatCast(window_shape.sdPolygon(polygon_shape, px, py)) else sdf.sdRoundedBox(px, py, 0, 0, @floatFromInt(memo.width), @floatFromInt(memo.height), memo.radius);
-            const band_distance = (@abs(distance + outer + inner / 2) - inner / 2) * memo.scale;
+            const band_distance = frame_ring.innerRingDistance(distance, outer, inner, memo.scale);
             const run = @min(window_shape.saturatedRun(band_distance), stride - dx - 1);
             const coverage = sdf.coverage(band_distance);
             if (coverage > 0) {

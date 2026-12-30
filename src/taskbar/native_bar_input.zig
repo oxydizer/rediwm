@@ -1,5 +1,6 @@
 //! Native taskbar pointer dispatch and menu transitions.
 
+const ui = @import("ui");
 const native = @import("c_native");
 const start_button = @import("start_button.zig");
 const Bar = @import("native.zig");
@@ -18,7 +19,51 @@ const source_id = Bar.source_id;
 const transfer_id = Bar.transfer_id;
 const workspace_id = Bar.workspace_id;
 
+/// Pure lookup using the same retained layout as pointer motion.
+pub fn targetAt(self: *const Bar, x: f64, y: f64) u64 {
+    return if (self.box.contains(x, y)) targetInside(self, x, y) else 0;
+}
+
+fn targetInside(self: *const Bar, x: f64, y: f64) u64 {
+    const local_x = x - @as(f64, @floatFromInt(self.box.x));
+    const local_y = y - @as(f64, @floatFromInt(self.box.y));
+    var id: u64 = 0;
+    for (self.chips.items) |chip| {
+        if (chip.box.contains(local_x, local_y)) {
+            id = chip.id;
+            break;
+        }
+    }
+    if (self.start_box.width > 0 and start_button.hitTest(local_x, local_y - @as(f64, @floatFromInt(self.start_box.y)), self.start_box.height, self.start_box.x, self.start_box.width)) id = start_id;
+    if (self.capture_box.contains(local_x, local_y)) id = capture_id;
+    if (self.capture_folder_box.contains(local_x, local_y)) id = capture_folder_id;
+    if (self.capture_dismiss_box.contains(local_x, local_y)) id = capture_dismiss_id;
+    if (self.notice_box.contains(local_x, local_y)) id = notice_id;
+    if (self.transfer_box.contains(local_x, local_y)) id = transfer_id;
+    if (self.workspace_box.contains(local_x, local_y)) id = workspace_id;
+    if (self.power_box.contains(local_x, local_y)) id = power_id;
+    if (self.clock_box.contains(local_x, local_y)) id = clock_id;
+    if (self.volume_box.contains(local_x, local_y)) id = volume_id;
+    if (self.battery_box.contains(local_x, local_y)) id = battery_id;
+    if (self.wifi_box.contains(local_x, local_y)) id = wifi_id;
+    if (self.wired_box.contains(local_x, local_y)) id = wired_id;
+    if (self.source_box.contains(local_x, local_y)) id = source_id;
+    return id;
+}
+
 pub fn motion(self: *Bar, server: *anyopaque, x: f64, y: f64, inside: bool, changed: *bool) bool {
+    const hit = menuMotion(self, server, x, y, inside, changed);
+    if (!inside) self.chip_preview.pressed = 0;
+    const free = inside and self.activeMenu() == .none;
+    const over = free and !hit and self.chip_preview.contains(x, y);
+    const chip = if (free and hit) for (self.chips.items) |item| {
+        if (item.id == self.hover) break item.id;
+    } else 0 else 0;
+    if (self.chip_preview.motion(self, server, chip, over, ui.anim.nowMs())) changed.* = true;
+    return hit or over;
+}
+
+fn menuMotion(self: *Bar, server: *anyopaque, x: f64, y: f64, inside: bool, changed: *bool) bool {
     const menu = self.activeMenu();
     if (menu == .window_menu and self.window_menu.xdg) {
         changed.* = self.window_menu.motion(x, y, inside) or self.hover != 0;
@@ -32,29 +77,7 @@ pub fn motion(self: *Bar, server: *anyopaque, x: f64, y: f64, inside: bool, chan
         return inside;
     }
     const hit = inside and self.box.contains(x, y);
-    const local_x = x - @as(f64, @floatFromInt(self.box.x));
-    const local_y = y - @as(f64, @floatFromInt(self.box.y));
-    var id: u64 = 0;
-    if (hit) for (self.chips.items) |chip| {
-        if (chip.box.contains(local_x, local_y)) {
-            id = chip.id;
-            break;
-        }
-    };
-    if (hit and self.start_box.width > 0 and start_button.hitTest(local_x, local_y - @as(f64, @floatFromInt(self.start_box.y)), self.start_box.height, self.start_box.x, self.start_box.width)) id = start_id;
-    if (hit and self.capture_box.contains(local_x, local_y)) id = capture_id;
-    if (hit and self.capture_folder_box.contains(local_x, local_y)) id = capture_folder_id;
-    if (hit and self.capture_dismiss_box.contains(local_x, local_y)) id = capture_dismiss_id;
-    if (hit and self.notice_box.contains(local_x, local_y)) id = notice_id;
-    if (hit and self.transfer_box.contains(local_x, local_y)) id = transfer_id;
-    if (hit and self.workspace_box.contains(local_x, local_y)) id = workspace_id;
-    if (hit and self.power_box.contains(local_x, local_y)) id = power_id;
-    if (hit and self.clock_box.contains(local_x, local_y)) id = clock_id;
-    if (hit and self.volume_box.contains(local_x, local_y)) id = volume_id;
-    if (hit and self.battery_box.contains(local_x, local_y)) id = battery_id;
-    if (hit and self.wifi_box.contains(local_x, local_y)) id = wifi_id;
-    if (hit and self.wired_box.contains(local_x, local_y)) id = wired_id;
-    if (hit and self.source_box.contains(local_x, local_y)) id = source_id;
+    const id = if (hit) targetInside(self, x, y) else 0;
     const tray_changed = self.tray.motion(x, y, self.box, inside and (menu == .none or menu == .tray));
     const notices_changed = self.notices.motion(x, y, inside and menu.allowsNotices());
     const menu_changed = switch (menu) {
@@ -69,6 +92,10 @@ pub fn motion(self: *Bar, server: *anyopaque, x: f64, y: f64, inside: bool, chan
 }
 
 pub fn button(self: *Bar, server: *anyopaque, code: u32, pressed: bool, app: *@import("../desktop/app.zig").App) u64 {
+    if (self.chip_preview.button(self, server, code == 0x110, pressed)) {
+        self.pressed = 0;
+        return 0;
+    }
     const menu = self.activeMenu();
     if (menu == .picker or menu == .emoji) {
         if (menu == .picker) {
@@ -126,6 +153,10 @@ pub fn button(self: *Bar, server: *anyopaque, code: u32, pressed: bool, app: *@i
                 self.volume.button(pressed);
                 self.runMenuRequests();
             },
+            .network => {
+                self.network.button(pressed);
+                self.runMenuRequests();
+            },
             .none, .notices => {
                 _ = self.notices.click(pressed);
                 self.pressed = 0;
@@ -179,6 +210,7 @@ pub fn button(self: *Bar, server: *anyopaque, code: u32, pressed: bool, app: *@i
         return 0;
     }
     if (last == wifi_id or last == wired_id) {
+        self.network.settings_available = self.settings_app != null;
         self.network.show(if (last == wifi_id) .wifi else .wired);
         self.layoutMenu();
         return 0;
@@ -215,20 +247,29 @@ pub fn runMenuRequests(self: *Bar) void {
     } else if (self.volume.settings_requested) {
         self.volume.settings_requested = false;
         self.openSettings(.audio);
+    } else if (self.network.settings_requested) {
+        self.network.settings_requested = false;
+        self.openSettings(.network);
     } else if (self.start.power_requested) {
         self.start.power_requested = false;
         self.openPower();
     }
 }
 
-pub fn openSettings(self: *Bar, page: @import("native_settings.zig").Page) void {
+pub fn openSettings(self: *Bar, page: @import("../ipc/protocol_settings.zig").Page) void {
     self.dismiss();
     if (self.settings_app) |app| {
         self.layoutMenu();
         self.dirty = true;
         return app.open(app.context, page);
     }
-    self.settings.show(page);
+    // The interim retained panel is only available for these three pages.
+    switch (page) {
+        .general => self.settings.show(.general),
+        .audio => self.settings.show(.audio),
+        .input => self.settings.show(.input),
+        else => {},
+    }
     self.layoutMenu();
     self.dirty = true;
 }

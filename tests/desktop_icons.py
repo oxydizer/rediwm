@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """The compositor-drawn desktop: inotify, input, transfers and persistence on an isolated headless output."""
+from wayland_test_socket import wayland_display_name
 import argparse
 import json
 import os
@@ -96,7 +97,7 @@ def run(new_file_only=False):
                 return Image.open(path).convert('RGB')
             background=capture('background')
             bottom_exclusion=action('outputs')['Outputs'][0]['bottom_exclusion']
-            display=next(p.name for p in tmp.glob('wayland-*') if not p.name.endswith('.lock'))
+            display=wayland_display_name(tmp)
             def check_new_file(baseline):
                 layout = tmp/'config/rediwm-desktop/layout.toml'
                 click(600,300,273)

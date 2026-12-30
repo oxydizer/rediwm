@@ -15,6 +15,7 @@ pub const SettingsPortal = @import("session/native_settings_portal.zig");
 const desktop = @import("desktop/app.zig");
 const watcher = @import("desktop/watcher.zig");
 const desktop_host = @import("desktop/host.zig");
+const app_float = @import("app_float.zig");
 const a = std.heap.c_allocator;
 pub const gpa = @import("memory").gpa;
 
@@ -48,6 +49,7 @@ const NativeBrightness = backlight.For(Host, struct {
     pub fn active(host: *Host) bool {
         return allowed(host);
     }
+    pub const automatic_helper = false;
     pub fn allowHelper(host: *Host) bool {
         // Never invoke a helper on a nested or unverified session. On a
         // verified active login the existing fallback has the same bounds.
@@ -68,11 +70,22 @@ const NativeBrightness = backlight.For(Host, struct {
     pub fn allocator(_: *Host) std.mem.Allocator {
         return a;
     }
-    pub fn manual(_: *Host) void {}
-    pub fn changed(host: *Host, _: backlight.Kind, request: backlight.Request, level: ?f32) void {
+    pub fn manual(host: *Host) void {
+        host.power_policy.screen.manual();
+    }
+    pub fn changed(host: *Host, kind: backlight.Kind, request: backlight.Request, level: ?f32) void {
         @import("native_settings.zig").changed(host);
+        const device = if (kind == .keyboard) &host.keyboard_brightness else &host.brightness;
+        if (request != .query and device.active_auto) {
+            // Settings says if it failed. No notification at every login of a
+            // computer without such a light.
+            const policy = &host.power_policy;
+            if (kind == .screen) Host.notificationChanged(host);
+            return (if (kind == .keyboard) &policy.keyboard else &policy.screen).finished(device, level);
+        }
+        if (kind == .keyboard) return;
         if (level) |confirmed| {
-            if (request == .steps and allowed(host)) host.osd.show(.{ .kind = .brightness, .level = confirmed }, ui.anim.nowMs());
+            if (request == .steps and allowed(host)) host.osd.show(.{ .kind = .brightness, .level = confirmed }, @import("platform").clock.monotonicMs());
         }
         if (request != .query and level == null and allowed(host)) {
             _ = host.notifications.postNotification(@import("i18n").tr("Power"), 0, "", @import("i18n").tr("Brightness could not be changed. Check backlight support and permissions."), "", &.{}, 1, false, true, 4000, "", null) catch return;
@@ -128,6 +141,10 @@ pub const Host = struct {
     /// rediwm-settings' connection to this desktop.
     ipc: ?*@import("ipc/native_server.zig") = null,
     session_locked: bool = false,
+    wallpaper_receipt: @import("native_wallpaper_receipt.zig").State = .{},
+    test_catalog_requested: bool = false,
+    test_menu_painted: @import("native_menu_wait.zig").Painted = .{},
+    fixture_launches: @import("native_launch_receipt.zig").Book = .{},
     /// Display settings on trial, not saved yet. Borrowed from the trial.
     output_trial: ?[]const config.loader.OutputConfig = null,
     /// Radios as Settings' airplane mode found them.
@@ -149,6 +166,7 @@ pub const Host = struct {
     guard: ?*Guard = null,
     managed_seat: bool,
     supervised_session: bool = false,
+    startup: @import("native_startup.zig") = .{},
     session_clients: native_session.Clients = .{},
     settings_portal: SettingsPortal.Service = .{},
     xserver: @import("native_xserver.zig") = .{},
@@ -164,10 +182,13 @@ pub const Host = struct {
     network_private: bool = false,
     network_last_available: bool = false,
     brightness: NativeBrightness = .{},
+    keyboard_brightness: NativeBrightness = .{ .kind = .keyboard },
+    power_policy: @import("native_power_policy.zig") = .{},
     osd: @import("taskbar/native_osd.zig") = .{},
     tooltip: @import("taskbar/native_tooltip.zig") = .{},
     media: @import("media/native_service.zig") = .{},
     screenshot: @import("native_screenshot_host.zig").Manager = .{},
+    test_screenshot: @import("native_test_screenshot.zig").Manager = .{},
     recording: @import("native_recording.zig") = .{},
     capture_disk: ?*@import("config_runtime/disk_lane.zig").For(Host) = null,
     capture_save_pending: bool = false,
@@ -240,6 +261,7 @@ pub const Host = struct {
     const startX11 = session_callbacks.startX11;
     const x11Display = session_callbacks.x11Display;
     const sessionReady = session_callbacks.sessionReady;
+    const startupReached = session_callbacks.startupReached;
     const announceLock = session_callbacks.announceLock;
     const wantsInhibitor = session_callbacks.wantsInhibitor;
     const lockForSleep = session_callbacks.lockForSleep;
@@ -301,9 +323,7 @@ pub const Host = struct {
         self.bar.init(self.io, self.env, if (self.preferences) |*prefs| prefs else null);
         // Private physical A/B only; the normal native desktop uses a
         // static charging icon and has no decoration-only deadline.
-        self.bar.configureBatteryDiagnostic(self.env.getPosix("REDIWM_NATIVE_BATTERY_DIAGNOSTIC"), self.managed_seat and self.supervised_session,
-            std.mem.eql(u8, self.env.getPosix("REDIWM_NATIVE_DRAG_BENCH") orelse "", "1"),
-            std.mem.eql(u8, self.env.getPosix("REDIWM_NATIVE_ORIGIN_PROBE") orelse "", "1"));
+        self.bar.configureBatteryDiagnostic(self.env.getPosix("REDIWM_NATIVE_BATTERY_DIAGNOSTIC"), self.managed_seat and self.supervised_session, std.mem.eql(u8, self.env.getPosix("REDIWM_NATIVE_DRAG_BENCH") orelse "", "1"), std.mem.eql(u8, self.env.getPosix("REDIWM_NATIVE_ORIGIN_PROBE") orelse "", "1"));
         self.bar.capture_history = &self.screenshot.history;
         self.bar.recording = &self.recording;
         self.bar.power_menu.allow_lock = auth_enabled;
@@ -329,6 +349,7 @@ pub const Host = struct {
         if (self.bar.sections.shown(.tray)) self.bar.tray.start(self.loop, self.env, self.managed_seat);
         self.notifications.context = self;
         self.notifications.changed = notificationChanged;
+        self.notifications.activation_token = notificationActivationToken;
         self.bar.notices.manager = &self.notifications;
         var external_daemon = false;
         if (self.preferences) |*prefs| {
@@ -340,7 +361,11 @@ pub const Host = struct {
         // not take ownership of the desktop-wide name.
         if (self.bar.sections.shown(.notifications)) self.notifications.connect(self.loop, self.env, external_daemon) catch |err|
             std.log.warn("native notification service unavailable: {t}", .{err});
-        if (self.preferences) |*prefs| self.battery_warning.threshold = prefs.power.low_battery_percent;
+        if (self.preferences) |*prefs| {
+            self.battery_warning.threshold = prefs.power.low_battery_percent;
+            self.battery.wanted_limit = .init(prefs.power.chargeLimit());
+            self.power_policy.power = prefs.power;
+        }
         self.battery.start(self.io, self.loop, self.managed_seat, .{ .context = self, .changed = batteryChanged }) catch |err|
             std.log.warn("native battery observation unavailable: {t}", .{err});
         const network_view = @import("taskbar/native_network.zig");
@@ -392,8 +417,7 @@ pub const Host = struct {
         // Only an authenticated, seat-managed backend participates in
         // system sleep. Never claim inhibitors from a nested desktop.
         const fixture_policy = @import("session/launch_policy.zig");
-        const fixture_no_login = fixture_policy.fixtureDisablesService(
-            self.env, "REDIWM_TEST_NO_LOGIN_MANAGER", self.verifiedLogin() or !fixture_policy.simulatedKmsFixture(self.env));
+        const fixture_no_login = fixture_policy.fixtureDisablesService(self.env, "REDIWM_TEST_NO_LOGIN_MANAGER", self.verifiedLogin() or !fixture_policy.simulatedKmsFixture(self.env));
         if (auth_enabled and self.managed_seat and !fixture_no_login) {
             self.power = .{
                 .allocator = a,
@@ -422,6 +446,7 @@ pub const Host = struct {
             _ = self.power.?.connection() catch |err| {
                 std.log.warn("native login manager unavailable: {t}", .{err});
             };
+            self.power_policy.start(self);
         }
         // Begin before activation publication or autostart can launch a client.
         self.settings_portal.start(self.verifiedLogin(), self.loop, self.io, self.env, if (self.preferences) |*prefs| prefs.compositor.dark_mode else false, session_callbacks.chooserHost(self), session_callbacks.folderHost(self)) catch |err|
@@ -518,10 +543,26 @@ pub const Host = struct {
         return false;
     }
 
+    fn floatChoice(context: ?*anyopaque, app_id: [*c]const u8) callconv(.c) c_int {
+        const self = from(context);
+        if (app_id == null) return 0;
+        const floats = app_float.lookup(.{ .io = self.io, .environ = self.env }, std.mem.span(app_id)) orelse return 0;
+        return if (floats) 1 else -1;
+    }
+
     fn windowRules(context: ?*anyopaque, app_id: [*c]const u8, title: [*c]const u8, dialog: bool) callconv(.c) u32 {
         const self = from(context);
         const rules: []const config.window_rules.WindowRule = if (self.preferences) |*prefs| prefs.window_rules else &.{};
         return windowRuleFlags(rules, .{
+            .app_id = if (app_id == null) "" else std.mem.span(app_id),
+            .title = if (title == null) "" else std.mem.span(title),
+            .dialog = dialog,
+        });
+    }
+
+    fn windowOpenRules(context: ?*anyopaque, app_id: [*c]const u8, title: [*c]const u8, dialog: bool, out: [*c]native.struct_window_open_rules) callconv(.c) void {
+        const self = from(context);
+        out.* = openRules(if (self.preferences) |*prefs| prefs.window_rules else &.{}, .{
             .app_id = if (app_id == null) "" else std.mem.span(app_id),
             .title = if (title == null) "" else std.mem.span(title),
             .dialog = dialog,
@@ -553,7 +594,9 @@ pub const Host = struct {
     pub const menuOpen = panel_callbacks.menuOpen;
     pub const menuVisible = panel_callbacks.menuVisible;
     const menuScrim = panel_callbacks.menuScrim;
+    const menuTipPaint = panel_callbacks.menuTipPaint;
     const panelPaint = panel_callbacks.panelPaint;
+    const panelPaintPhysical = panel_callbacks.panelPaintPhysical;
     const panelMotion = panel_callbacks.panelMotion;
     const panelScroll = panel_callbacks.panelScroll;
     const panelButton = panel_callbacks.panelButton;
@@ -570,6 +613,7 @@ pub const Host = struct {
         const self = from(context);
         const app = &self.app.?;
         @import("native_config_reload.zig").stop(self);
+        if (@import("native_options").test_capture) @import("native_test_screenshot.zig").Manager.deinit(self);
         if (self.ipc) |ipc| ipc.destroy();
         self.ipc = null;
         self.properties.retire();
@@ -585,7 +629,9 @@ pub const Host = struct {
         self.settings_portal.deinit();
         if (@import("native_options").xwayland) self.xserver.deinit();
         if (self.power_actions) |*actions| actions.deinit();
+        self.power_policy.deinit();
         self.brightness.deinit(self);
+        self.keyboard_brightness.deinit(self);
         if (self.power) |*power| power.deinit();
         if (auth_enabled) self.guard.?.destroy();
         self.keys.deinit();
@@ -683,7 +729,7 @@ pub fn main(init: std.process.Init) u8 {
         std.fmt.bufPrintSentinel(&name, "native-session-{d}", .{@import("c").getpid()}, 0) catch return 1
     else
         std.mem.span(args[args.len - 1]);
-    var host = Host{ .io = init.io, .env = env, .socket = socket, .managed_seat = managed, .supervised_session = supervised };
+    var host = Host{ .startup = .init(env), .io = init.io, .env = env, .socket = socket, .managed_seat = managed, .supervised_session = supervised };
     host.xserver.launch.glamor = x11 == .gl;
     if (env.getPosix("REDIWM_NATIVE_BENCH_FD")) |value| {
         // Only a deliberately isolated supervised KMS launch may opt in.
@@ -702,11 +748,13 @@ pub fn main(init: std.process.Init) u8 {
     defer @import("cursor_theme.zig").deinit(a);
     defer host.properties.finish();
     host.preferences = native_session.loadPreferences(env, init.io);
+    app_float.preload(.{ .io = init.io, .environ = env });
     defer if (host.preferences) |*prefs| prefs.deinit();
     defer @import("native_config_reload.zig").deinit(&host);
     native_session.applyRegion(env, if (host.preferences) |*prefs| prefs else null);
     const callbacks = native.struct_desktop_host{
         .context = &host,
+        .startup = Host.startupReached,
         .clipboard_limit = kit.window.clipboard_limit,
         .clipboard_send = Host.clipboardSend,
         .clipboard_retire = Host.clipboardRetire,
@@ -739,6 +787,7 @@ pub fn main(init: std.process.Init) u8 {
         .window_wait_changed = if (@import("native_options").test_waits) @import("native_settings.zig").windowWaitChanged else null,
         .frame_wait_submitted = if (@import("native_options").test_waits) @import("native_ipc.zig").frameSubmitted else null,
         .frame_wait_presented = if (@import("native_options").test_waits) @import("native_ipc.zig").framePresented else null,
+        .wallpaper_modeset = if (@import("native_options").test_waits) @import("native_ipc.zig").wallpaperModeset else null,
         .step = Host.step,
         .paint = Host.paint,
         .motion = Host.motion,
@@ -749,11 +798,15 @@ pub fn main(init: std.process.Init) u8 {
         .window_gap = Host.windowGap,
         .snap_to_edges = Host.snapToEdges,
         .float_app = Host.floatApp,
+        .float_choice = Host.floatChoice,
         .window_rules = Host.windowRules,
+        .window_open_rules = Host.windowOpenRules,
         .shortcut = Host.shortcut,
         .switcher_modifiers = keyboard_input.switcherModifiers,
+        .move_modifier = keyboard_input.moveModifier,
         .switcher_paint = @import("taskbar/native_switcher_paint.zig").paint,
         .shell_shortcut = Host.shellShortcut,
+        .super_tap = keyboard_input.superTap,
         .launch_shortcut = Host.launchShortcut,
         .ime_field = Host.imeField,
         .ime_clear = Host.imeClear,
@@ -770,6 +823,7 @@ pub fn main(init: std.process.Init) u8 {
         .panel_step = Host.panelStep,
         .panel_visibility = Host.panelVisibility,
         .panel_paint = Host.panelPaint,
+        .panel_paint_physical = Host.panelPaintPhysical,
         .show_window_menu = panel_callbacks.showWindowMenu,
         .xdg_window_menu = panel_callbacks.xdgWindowMenu,
         .dismiss_xdg_window_menu = panel_callbacks.dismissXdgWindowMenu,
@@ -778,8 +832,13 @@ pub fn main(init: std.process.Init) u8 {
         .capture_picker_open = Host.capturePickerOpen,
         .capture_picker_head = Host.capturePickerHead,
         .menu_scrim = Host.menuScrim,
+        .menu_tip_paint = Host.menuTipPaint,
         .menu_paint = Host.menuPaint,
         .menu_paint_physical = Host.menuPaintPhysical,
+        .menu_preview_cards = panel_callbacks.menuPreviewCards,
+        .chip_preview_step = panel_callbacks.chipPreviewStep,
+        .chip_preview_paint = panel_callbacks.chipPreviewPaint,
+        .chip_preview_card = panel_callbacks.chipPreviewCard,
         .osd_step = Host.osdStep,
         .osd_paint = Host.osdPaint,
         .tooltip_step = Host.tooltipStep,
@@ -812,11 +871,14 @@ pub export fn native_hdr_limits(data: [*]const u8, len: usize, limits: *native.s
 test {
     _ = @import("ipc/native_server.zig");
     _ = @import("native_ipc.zig");
+    _ = @import("native_menu_wait.zig");
+    _ = @import("native_launch_receipt.zig");
     _ = @import("native_output_change.zig");
     _ = @import("native_config_reload.zig");
     _ = @import("pointer_change.zig");
     _ = @import("native_held_keys.zig");
     _ = @import("input/console_key.zig");
+    _ = @import("input/start_tap.zig");
     _ = @import("native_kms_refusals.zig");
     _ = @import("output/last_display.zig");
     _ = @import("snap_model.zig");
@@ -854,11 +916,15 @@ test {
     _ = @import("capture/recording_receipt.zig");
     _ = @import("native_recording.zig");
     _ = @import("taskbar/native_tooltip.zig");
+    _ = @import("taskbar/native_chip_preview.zig");
+    _ = @import("taskbar/preview_frame.zig");
+    _ = @import("taskbar/preview_hover.zig");
     _ = @import("brightness.zig");
     _ = @import("taskbar/native_osd.zig");
     _ = @import("taskbar/native_switcher_paint.zig");
     _ = @import("session/native_battery.zig");
     _ = @import("power_profiles.zig");
+    _ = @import("session/power_mode.zig");
     _ = @import("native_keyboard_group.zig");
     _ = @import("input_sources/native.zig");
     _ = @import("input_sources/model.zig");
@@ -893,4 +959,47 @@ test "native window rules reuse browser PiP policy, allow user overrides and do 
     try t.expectEqual(@as(u32, 0), windowRuleFlags(&.{}, .{ .app_id = id.app_id, .title = "Firefox" }));
     const override = [_]config.window_rules.WindowRule{.{ .app_id = &.{"org.mozilla.firefox"}, .always_on_top = false, .floating = false }};
     try t.expectEqual(@as(u32, native.DESKTOP_RULE_TILE | native.DESKTOP_RULE_NO_FOCUS), windowRuleFlags(&override, id));
+}
+
+fn notificationActivationToken(context: ?*anyopaque) ?[]const u8 {
+    const self: *Host = @ptrCast(@alignCast(context orelse return null));
+    if (!native.desktop_notification_activation_token(self.server, &self.transfer_token, self.transfer_token.len)) return null;
+    return std.mem.sliceTo(&self.transfer_token, 0);
+}
+
+fn openRules(rules: []const config.window_rules.WindowRule, identity: config.window_rules.WindowIdentity) native.struct_window_open_rules {
+    const ids = @import("session/settings_ids.zig");
+    const wanted = config.window_rules.OpenRules.fromResolved(config.window_rules.resolve(rules, identity));
+    const state = struct {
+        fn of(value: ?bool) i8 {
+            return if (value) |on| (if (on) 1 else -1) else 0;
+        }
+    }.of;
+    var out: native.struct_window_open_rules = .{
+        // Settings opens in the middle, unless a rule places it.
+        .center = wanted.center orelse (std.mem.eql(u8, identity.app_id, ids.settings) or std.mem.eql(u8, identity.app_id, ids.welcome)),
+        .has_x = wanted.x != null,
+        .has_y = wanted.y != null,
+        .x = wanted.x orelse 0,
+        .y = wanted.y orelse 0,
+        .width = wanted.width orelse 0,
+        .height = wanted.height orelse 0,
+        .maximized = state(wanted.maximized),
+        .fullscreen = state(wanted.fullscreen),
+    };
+    // A longer name cannot be one of ours, so it counts as no output rule.
+    if (wanted.getOutput()) |name| if (name.len < out.output.len) @memcpy(out.output[0..name.len], name);
+    return out;
+}
+
+test "native window rules carry open-time position, size, output and state" {
+    const t = std.testing;
+    const rules = [_]config.window_rules.WindowRule{.{ .app_id = &.{"tool"}, .output = "DP-2", .x = -5, .width = 900, .maximized = false, .fullscreen = true }};
+    const out = openRules(&rules, .{ .app_id = "tool", .title = "" });
+    try t.expectEqualStrings("DP-2", std.mem.sliceTo(&out.output, 0));
+    try t.expect(out.has_x and !out.has_y and !out.center and out.x == -5 and out.width == 900 and out.height == 0);
+    try t.expect(out.maximized == -1 and out.fullscreen == 1);
+    try t.expect(openRules(&.{}, .{ .app_id = "rediwm-settings", .title = "" }).center);
+    const placed = [_]config.window_rules.WindowRule{.{ .app_id = &.{"rediwm-settings"}, .center = false }};
+    try t.expect(!openRules(&placed, .{ .app_id = "rediwm-settings", .title = "" }).center);
 }

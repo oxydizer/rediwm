@@ -98,6 +98,8 @@ def check(binary, path, env, launch, send, expect):
             file.write('[theme]\nbase = "native-wallpaper-fixture"\n')
         else:
             raise AssertionError(f"unknown wallpaper case {case}")
+        # Exercise the cascade while comparing the raw 4x3 SHM pixels.
+        file.write('[[window_rules]]\napp_id = "sample"\ndecorations = "client"\n')
     if "--session" in sys.argv:
         from supervised import ready_socket
         env["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={root}/no-user-bus"
@@ -134,9 +136,12 @@ def check(binary, path, env, launch, send, expect):
     wait_for(lambda: exposed() == empty.tobytes(), "removed desktop entry stayed visible", timeout=5)
     client = launch("client", "mapped", "base")
     expected = empty[:]
-    for y in range(2):
-        for x in range(3):
-            expected[y * width + x] = 0xff000000 | ((y + 1) << 8) | (x + 1)
+    # The first window opens at the start of Classic's cascade, whatever
+    # offset its client attached the buffer with.
+    cascade = 50
+    for y in range(3):
+        for x in range(4):
+            expected[(y + cascade) * width + x + cascade] = 0xff000000 | (y << 8) | x
     wait_for(lambda: exposed() == expected.tobytes(), "client did not cover desktop", timeout=3)
     send(client, "u")
     expect(client, "unmapped")
@@ -392,6 +397,34 @@ def exercise_start(ipc, identity, client, root, child):
     ipc.key_down_up(1)  # Escape
     wait_for(lambda: rows() is None, "Escape did not dismiss Start")
     client.expect("focus 0")
+    # Real parent keyboard events: a lone Super is not a chord. The
+    # focused application receives its press and release before Start
+    # takes focus. Both left and right Super toggle only on release.
+    for super_key in (125, 126):
+        ipc.key(super_key, True)
+        client.expect(f"key {super_key} 1")
+        assert kind() is None, "Super press opened Start before release"
+        ipc.key(super_key, False)
+        client.expect(f"key {super_key} 0")
+        client.expect("blur")
+        wait_for(lambda: kind() == "start" and rows() == [CALCULATOR_ROW],
+                 "lone Super did not open anchored Start", timeout=5)
+        ipc.key(super_key, True)
+        assert kind() == "start", "Super press closed Start before release"
+        ipc.key(super_key, False)
+        wait_for(lambda: kind() is None, "lone Super did not close Start")
+        client.expect("focus 0")
+    # A non-Super key in the gesture cancels the tap, while the
+    # application's ordinary input pair remains intact.
+    ipc.key(125, True)
+    ipc.key_down_up(37)  # K, unbound in both default keymaps.
+    ipc.key(125, False)
+    client.expect("key 125 1")
+    client.expect("key 37 1")
+    client.expect("key 37 0")
+    client.expect("key 125 0")
+    assert kind() is None, "Super+K incorrectly toggled Start"
+
     # The configured shortcut opens the centered launcher, not anchored
     # Start. Repeating it dismisses that same mode; a held Super does not
     # turn a newly opened menu into a client keyboard event.

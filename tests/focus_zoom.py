@@ -3,6 +3,7 @@
 
 Uses real clients, a private headless compositor and a pinned animation clock.
 """
+from wayland_test_socket import wayland_display_name
 import os
 from pathlib import Path
 import subprocess
@@ -30,7 +31,7 @@ def run():
         try:
             with IPCClient(tmp) as ipc:
                 ipc.wait_for("wallpaper_presented", timeout_ms=10000)
-                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                display = wayland_display_name(tmp)
                 for i in range(2):
                     handle = (tmp / f"client-{i}.log").open("w")
                     handles.append(handle)

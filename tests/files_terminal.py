@@ -4,6 +4,7 @@
 No production test hooks: the engine fixture calls the same C API as Files,
 and the UI suite uses normal Wayland input, screenshots and /proc evidence.
 """
+from wayland_test_socket import wayland_display_name
 import ctypes as C
 import os
 from pathlib import Path
@@ -312,7 +313,7 @@ def ui_tests(tmp, home, env):
     logs = []
     try:
         sock = wait_for(lambda: next(tmp.glob('rediwm-*.sock'), None), 'compositor socket')
-        display = next(p.name for p in tmp.glob('wayland-*') if not p.name.endswith('.lock'))
+        display = wayland_display_name(tmp)
         def start():
             output = (tmp / f'files-{len(procs)}.log').open('w')
             logs.append(output)
@@ -573,7 +574,7 @@ def terminal_drop_test(tmp, home, env, list_view=False):
     proc = None
     try:
         with IPCClient(tmp).connect() as ipc:
-            display = next(p.name for p in tmp.glob('wayland-*') if not p.name.endswith('.lock'))
+            display = wayland_display_name(tmp)
             with (tmp / 'files.log').open('w') as files_log:
                 proc = subprocess.Popen([str(BIN / 'rediwm-files'), str(source)],
                                         env=dict(env, WAYLAND_DISPLAY=display), stdout=files_log, stderr=files_log)

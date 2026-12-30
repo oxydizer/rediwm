@@ -16,7 +16,10 @@ const Result = c.VkResult;
 // integrated shared YUV shader sources/SPIR-V and program headers replaced.
 // Unchanged 1e9e7cf2 Zig renderer with those inputs emits the same trace.
 // See docs/plans/native-qualification.md (integrated shader replay).
-const recorded: u64 = 5902868542531136952;
+// That full trace was 5902868542531136952. This one leaves out the culling
+// queries, which reach no driver: ac0051c6, which emits the full trace, emits
+// this one with only that line removed.
+const recorded: u64 = 17878586292213602740;
 
 const calls = trace.Log(enum { session, started, create, destroy, call, command, info, submit, fence, memory, offer, publish, frame, render, materialize, failed, hdr, pixels, stat });
 const log = calls.log;
@@ -617,8 +620,9 @@ export fn color_uniforms(view: *const c.struct_scene_view, color: [*]f32, white:
     color[0..4].* = .{ 1, 2, white, view.item.content.opacity };
     return view.primary != 0;
 }
+// A pure query. Its answer shows in the uploads and draws; how often and in
+// what order the renderer asks does not matter, so it is not recorded.
 export fn draw_intersects(draw: *const c.struct_scene_draw, area: Box) bool {
-    trace.mix("intersects", .{ draw.target.x, draw.target.y, area.x, area.width });
     return draw.target.x < area.x + area.width and draw.target.x + draw.target.width > area.x;
 }
 export fn full_frame(server: *const Server) Box {

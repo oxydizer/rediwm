@@ -29,9 +29,12 @@ pointer: ?[2]f32 = null,
 hits: [768]Hit = undefined,
 hit_count: usize = 0,
 paint_revision: u64 = 0,
+hover_preview_id: ?u32 = null,
+hover_preview_revision: u64 = 0,
 pressed: ?Hit = null,
 press_revision: u64 = 0,
 icon_service: ?*@import("../icon_service.zig").IconService = null,
+preview_artwork_size: ?struct { id: u32, pixels: i32 } = null,
 focus: ?Hit = null,
 revision: u64 = 0,
 enabled: bool = false,
@@ -71,8 +74,10 @@ fn updateDelay(delay: *c_int, next: i64) void {
 pub fn tick(self: *Popup, delay: *c_int) bool {
     const m = self.manager orelse return false;
     const now = ui.anim.nowMs();
-    if (!self.open and self.pointer != null and m.preview.phase == .showing)
-        m.preview.deadline_ms = now +| 5000;
+    if (m.preview.id) |id| {
+        const held = !self.open and self.pointer != null and self.hover_preview_id == id and self.hover_preview_revision == m.history_revision;
+        _ = m.previewHoverChanged(id, held, now);
+    }
     var changed = m.tick(now, ui.anim.reducedMotion() or !ui.anim.enabled());
     changed = changed or self.revision != m.history_revision;
     self.revision = m.history_revision;
@@ -102,6 +107,10 @@ pub fn layout(self: *Popup, work: Box, anchor: Box) void {
         // A previous pointer position belongs to the old geometry.
         self.pointer = null;
         self.pressed = null;
+        self.hover_preview_id = null;
+        if (self.manager) |manager| if (manager.preview.id) |id| {
+            _ = manager.previewHoverChanged(id, false, ui.anim.nowMs());
+        };
     };
     const m = self.manager orelse return;
     if (!self.enabled or anchor.width <= 0 or work.width <= 0 or work.height <= 0 or m.locked) return;
@@ -191,9 +200,18 @@ pub fn motion(self: *Popup, x: f64, y: f64, inside: bool) bool {
         .{ @as(f32, @floatCast(x - @as(f64, @floatFromInt(self.box.x)))) / self.factor, @as(f32, @floatCast(y - @as(f64, @floatFromInt(self.box.y)))) / self.factor }
     else
         null;
-    const changed = !std.meta.eql(next, self.pointer);
+    var changed = !std.meta.eql(next, self.pointer);
     self.pointer = next;
     if (!inside) self.pressed = null;
+    self.hover_preview_id = null;
+    if (self.manager) |manager| if (manager.preview.id) |id| {
+        const held = !self.open and next != null and self.paint_revision == manager.history_revision;
+        if (held) {
+            self.hover_preview_id = id;
+            self.hover_preview_revision = self.paint_revision;
+        }
+        changed = manager.previewHoverChanged(id, held, ui.anim.nowMs()) or changed;
+    };
     return changed;
 }
 
@@ -237,7 +255,15 @@ pub fn click(self: *Popup, pressed: bool) bool {
                 .notification_action, .notification_dismiss => self.center.run(b, self.manager, ui.anim.nowMs()),
                 else => self.show(),
             }
-        } else self.center.run(b, self.manager, ui.anim.nowMs());
+        } else {
+            // A menu holds keyboard focus. Release it only after a valid
+            // trusted default click queued both the private token and action.
+            m.last_default_activation = null;
+            self.center.run(b, self.manager, ui.anim.nowMs());
+            const receipt = m.last_default_activation;
+            m.last_default_activation = null;
+            if (receipt != null and receipt == view.recordId(b)) self.dismiss();
+        }
     };
     return true;
 }
@@ -285,11 +311,32 @@ pub fn key(self: *Popup, sym: u32, shift: bool) bool {
 }
 
 pub fn paint(self: *Popup, ptr: [*c]u32) bool {
+    return self.paintAtScale(ptr, self.box.width, self.box.height, 1);
+}
+
+/// Request the display-density artwork once for a shrinking preview. The
+/// physical raster's rounded extent may vary slightly on each fold frame;
+/// the existing smooth sampler shrinks the cached source without asking
+/// the asynchronous icon worker to load more sizes.
+fn previewArtworkSize(self: *Popup, id: u32, density: f32, folding: bool) i32 {
+    if (self.preview_artwork_size) |previous| {
+        if (folding and previous.id == id) return previous.pixels;
+    }
+    const pixels: i32 = @intFromFloat(@max(1, @round(24 * density)));
+    self.preview_artwork_size = .{ .id = id, .pixels = pixels };
+    return pixels;
+}
+
+/// The fold factor belongs to logical layout, not the pixel density. Keep
+/// the same hit boxes and preview lifetime when the device raster changes.
+pub fn paintAtScale(self: *Popup, ptr: [*c]u32, width: i32, height: i32, density: f32) bool {
     const m = self.manager orelse return false;
-    if (!self.visible()) return false;
-    const pixels = ptr[0..@intCast(self.box.width * self.box.height)];
+    const scale = self.factor * density;
+    if (!self.visible() or ptr == null or width <= 0 or height <= 0 or scale <= 0 or !std.math.isFinite(scale)) return false;
+    const count = std.math.mul(usize, @intCast(width), @intCast(height)) catch return false;
+    const pixels = ptr[0..count];
     @memset(pixels, 0);
-    var renderer = ui.paint.Renderer.init(pixels, self.box.width, self.box.height, self.factor);
+    var renderer = ui.paint.Renderer.init(pixels, width, height, scale);
     var colors = ui.theme.shellPalette();
     // Native currently has no popup backdrop filter. Use the existing
     // popup/window token instead of a nearly transparent glass surface.
@@ -307,7 +354,7 @@ pub fn paint(self: *Popup, ptr: [*c]u32) bool {
         renderer.fillRect(0, 0, panel.width, self.height, .{ .color = colors.popup_bg orelse colors.window_bg, .radius = colors.popup_radius });
         view.paintHeader(self, &renderer);
         renderer.clip = self.listClip();
-        view.paintListFor(self, &renderer, self.manager, self.factor);
+        view.paintListFor(self, &renderer, self.manager, scale);
         renderer.clip = null;
         view.paintFooter(self, &renderer);
         const scrollbar = ui.widgets.scrollbar;
@@ -321,12 +368,12 @@ pub fn paint(self: *Popup, ptr: [*c]u32) bool {
             const rec = &m.history.items[index];
             var artwork: ?ui.paint.Image = if (m.preview_image) |image| .{ .pixels = image.pixels, .width = image.width, .height = image.height } else null;
             if (artwork == null and rec.app_icon.len != 0) if (self.icon_service) |service| {
-                switch (service.request(rec.app_icon, 24)) {
+                switch (service.request(rec.app_icon, self.previewArtworkSize(id, density, m.preview.phase == .folding))) {
                     .ready => |icon| artwork = .{ .pixels = icon.pixels, .width = icon.size, .height = icon.size },
                     else => {},
                 }
             };
-            view.paintCard(self, &renderer, m, self.factor, rec, 8, h, h, 0, false, artwork);
+            view.paintCard(self, &renderer, m, scale, rec, 8, h, h, 0, false, artwork);
             // Preview hits use State.run too, but never build a deck projection.
             // Bind dispatch to the revision that actually painted this card.
             self.center.revision = self.paint_revision;
@@ -686,9 +733,340 @@ test "native countdown runs only for a painted finite card and uses the panel wa
     ui.anim.setNowMs(4000);
     delay = 0;
     _ = popup.tick(&delay);
-    try std.testing.expectEqual(@as(i64, 9000), m.preview.deadline_ms);
+    try std.testing.expect(m.preview.hovered and m.preview.deadlineWake(4000) == null);
     try std.testing.expectApproxEqAbs(@as(f64, 0.9), m.countdown(preview, 4000).?.fraction, 0.0001);
     ui.anim.setReducedMotion(true);
     try renderForTest(&popup, work, anchor);
     try std.testing.expect(!popup.countdown_running);
+}
+
+test "native notification center preview paints the countdown at physical density without moving controls" {
+    const t = std.testing;
+    const previous_enabled = ui.anim.enabled();
+    const previous_reduced = ui.anim.reducedMotion();
+    defer {
+        ui.anim.setEnabled(previous_enabled);
+        ui.anim.setReducedMotion(previous_reduced);
+        ui.anim.setNowMs(null);
+    }
+    ui.anim.setEnabled(true);
+    ui.anim.setReducedMotion(false);
+    ui.anim.setNowMs(1000);
+    var m: Manager = .{ .allocator = t.allocator };
+    defer m.deinit();
+    const id = try m.postNotification("Browser", 0, "", "Timed preview", "Clear text", &.{}, 1, false, false, 20000, "browser", null);
+    var popup: Popup = .{ .manager = &m, .enabled = true };
+    const work: Box = .{ .width = 900, .height = 650 };
+    const anchor: Box = .{ .x = 850, .y = 650, .width = 40, .height = 40 };
+    popup.layout(work, anchor);
+    try t.expectEqual(@as(f32, 1), popup.factor);
+    const logical = popup.box;
+    var original_hits: [768]Hit = undefined;
+    const count: usize = @intCast(logical.width * logical.height);
+    const reference = try t.allocator.alloc(u32, count);
+    defer t.allocator.free(reference);
+    const reference_blank = try t.allocator.alloc(u32, count);
+    defer t.allocator.free(reference_blank);
+    try t.expect(popup.paint(reference.ptr));
+    try t.expect(popup.countdown_running);
+    const original_count = popup.hit_count;
+    @memcpy(original_hits[0..original_count], popup.hits[0..original_count]);
+    ui.anim.setReducedMotion(true);
+    try t.expect(popup.paint(reference_blank.ptr));
+    try t.expect(!popup.countdown_running);
+    ui.anim.setReducedMotion(false);
+    for ([_]f32{ 1.25, 1.5, 1 }) |density| {
+        const width: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(logical.width)) * density));
+        const height: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(logical.height)) * density));
+        const size: usize = @intCast(width * height);
+        const pixels = try t.allocator.alloc(u32, size + 1);
+        defer t.allocator.free(pixels);
+        const blank = try t.allocator.alloc(u32, size);
+        defer t.allocator.free(blank);
+        pixels[size] = 0x12345678;
+        try t.expect(popup.paintAtScale(pixels.ptr, width, height, density));
+        try t.expect(popup.countdown_running);
+        try t.expectEqual(@as(u32, 0x12345678), pixels[size]);
+        try t.expectEqual(logical, popup.box);
+        try t.expectEqual(@as(f32, 1), popup.factor);
+        try t.expectEqual(original_count, popup.hit_count);
+        for (original_hits[0..original_count], popup.hits[0..popup.hit_count]) |a, b| try t.expect(std.meta.eql(a, b));
+        ui.anim.setReducedMotion(true);
+        try t.expect(popup.paintAtScale(blank.ptr, width, height, density));
+        try t.expect(!popup.countdown_running);
+        ui.anim.setReducedMotion(false);
+        var ring_pixels: usize = 0;
+        var mismatch: usize = 0;
+        for (0..@as(usize, @intCast(height))) |y| for (0..@as(usize, @intCast(width))) |x| {
+            const at = y * @as(usize, @intCast(width)) + x;
+            const old_x = @min(@as(usize, @intCast(logical.width - 1)), @as(usize, @intFromFloat((@as(f32, @floatFromInt(x)) + 0.5) / density)));
+            const old_y = @min(@as(usize, @intCast(logical.height - 1)), @as(usize, @intFromFloat((@as(f32, @floatFromInt(y)) + 0.5) / density)));
+            const old = old_y * @as(usize, @intCast(logical.width)) + old_x;
+            const ring = pixels[at] != blank[at];
+            const old_ring = reference[old] != reference_blank[old];
+            ring_pixels += @intFromBool(ring);
+            mismatch += @intFromBool(ring != old_ring);
+        };
+        try t.expect(ring_pixels > 0);
+        if (density != 1) try t.expect(mismatch > 0);
+        try pointAt(&popup, .notification_dismiss, id);
+        try t.expect(popup.hitAt().?.focus == .notification_dismiss and popup.hitAt().?.id == id);
+        _ = popup.motion(0, 0, false);
+    }
+
+    // The same production painter receives the device raster of a partly
+    // folded preview. Density never changes the logical shrink factor and
+    // no visible controls become interactive again during retirement.
+    m.preview.beginFold(1000, false);
+    ui.anim.setNowMs(1090);
+    popup.layout(work, anchor);
+    const folding = popup.box;
+    const factor = popup.factor;
+    try t.expect(factor > 0 and factor < 1);
+    const w: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(folding.width)) * 1.25));
+    const h: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(folding.height)) * 1.25));
+    const size: usize = @intCast(w * h);
+    const folded = try t.allocator.alloc(u32, size + 1);
+    defer t.allocator.free(folded);
+    folded[size] = 0x12345678;
+    try t.expect(popup.paintAtScale(folded.ptr, w, h, 1.25));
+    try t.expectEqual(@as(u32, 0x12345678), folded[size]);
+    try t.expectEqual(folding, popup.box);
+    try t.expectEqual(factor, popup.factor);
+    _ = popup.motion(@floatFromInt(folding.x + @divTrunc(folding.width, 2)), @floatFromInt(folding.y + @divTrunc(folding.height, 2)), true);
+    try t.expect(popup.pointer == null and popup.snapshot(t.allocator) == null);
+
+    // The full center shares this painter. Hit its real dismissal control
+    // at logical coordinates after a physical-scale repaint.
+    popup.show();
+    popup.layout(work, anchor);
+    const center = popup.box;
+    const cw: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(center.width)) * 1.5));
+    const ch: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(center.height)) * 1.5));
+    const center_pixels = try t.allocator.alloc(u32, @intCast(cw * ch));
+    defer t.allocator.free(center_pixels);
+    try t.expect(popup.paintAtScale(center_pixels.ptr, cw, ch, 1.5));
+    try clickTest(&popup, .notification_dismiss, id);
+    try t.expect(m.historyIndex(id) == null);
+}
+
+test "native notification center preview artwork keeps its density cache size while folding" {
+    const t = std.testing;
+    var popup: Popup = .{};
+    try t.expectEqual(@as(i32, 30), popup.previewArtworkSize(7, 1.25, false));
+    // Even when physical edge rounding changes the apparent density of the
+    // shrinking rectangle, there is no new source-size request.
+    try t.expectEqual(@as(i32, 30), popup.previewArtworkSize(7, 1.17, true));
+    try t.expectEqual(@as(i32, 30), popup.previewArtworkSize(7, 1.4, true));
+    // A visible preview can move to a different density; a new preview
+    // starts its own request even if its first painted frame is folding.
+    try t.expectEqual(@as(i32, 36), popup.previewArtworkSize(7, 1.5, false));
+    try t.expectEqual(@as(i32, 30), popup.previewArtworkSize(8, 1.25, true));
+}
+
+test "native notification center larger text keeps the action and dismissal geometry across densities" {
+    const t = std.testing;
+    const a = t.allocator;
+    var m: Manager = .{ .allocator = a };
+    defer m.deinit();
+    const actions = [_]@import("../notifications/toast.zig").ActionPair{.{ .key = "default", .label = "Open" }};
+    const id = try m.postNotification("Messaging", 0, "", "A longer notification title", "Save your work before continuing.\n更新が完了しました。保存してください。\nThe third line folds.", &actions, 1, false, false, 20000, "messages", null);
+    var popup: Popup = .{ .manager = &m, .enabled = true };
+    popup.show();
+    const work: Box = .{ .width = 900, .height = 650 };
+    const anchor: Box = .{ .x = 850, .y = 650, .width = 40, .height = 40 };
+    popup.layout(work, anchor);
+    try t.expectEqual(@as(f32, 1), popup.factor);
+    const logical = popup.box;
+    var original_hits: [768]Hit = undefined;
+    var original_count: usize = 0;
+    for ([_]f32{ 1, 1.25, 1.5 }, 0..) |density, index| {
+        const w = ui.text.devicePixels(logical.width, density);
+        const h = ui.text.devicePixels(logical.height, density);
+        const pixels = try a.alloc(u32, @intCast(w * h));
+        defer a.free(pixels);
+        try t.expect(popup.paintAtScale(pixels.ptr, w, h, density));
+        try t.expectEqual(logical, popup.box);
+        if (index == 0) {
+            original_count = popup.hit_count;
+            @memcpy(original_hits[0..original_count], popup.hits[0..original_count]);
+        } else {
+            try t.expectEqual(original_count, popup.hit_count);
+            for (original_hits[0..original_count], popup.hits[0..popup.hit_count]) |expected, actual| {
+                try t.expectEqual(expected.focus, actual.focus);
+                try t.expectEqual(expected.id, actual.id);
+                try t.expectEqual(expected.box, actual.box);
+            }
+        }
+        var card_box: ?Rect = null;
+        var action_box: ?Rect = null;
+        var dismiss_box: ?Rect = null;
+        for (popup.hits[0..popup.hit_count]) |hit| {
+            if (hit.focus == .notification_read and hit.id == id) card_box = hit.box;
+            if (hit.focus == .notification_dismiss and hit.id == id) dismiss_box = hit.box;
+            if (hit.focus == .notification_action and hit.id == (@as(u64, id) << 32)) action_box = hit.box;
+        }
+        try t.expect(card_box != null and action_box != null and dismiss_box != null);
+        try t.expectEqual(@as(f32, 96), card_box.?.h);
+        try t.expectEqual(@as(f32, 48), action_box.?.y - card_box.?.y);
+        try t.expectEqual(@as(f32, 44), action_box.?.h);
+        try t.expectEqual(@as(f32, 44), action_box.?.w);
+        try t.expectEqual(dismiss_box.?.x, action_box.?.x);
+        try t.expectEqual(dismiss_box.?.y + dismiss_box.?.h, action_box.?.y);
+        try t.expectEqual(@as(f32, 4), dismiss_box.?.y - card_box.?.y);
+        try t.expectEqual(@as(f32, 44), dismiss_box.?.h);
+    }
+    try clickTest(&popup, .notification_action, @as(u64, id) << 32);
+    try t.expectEqual(@as(usize, 0), m.liveActions(id).len);
+}
+
+test "native default icon and named action retain packed hit identities and dispatch" {
+    const t = std.testing;
+    var m: Manager = .{ .allocator = t.allocator };
+    defer m.deinit();
+    const actions = [_]@import("../notifications/toast.zig").ActionPair{
+        .{ .key = "default", .label = "Activate" },
+        .{ .key = "archive", .label = "Archive" },
+    };
+    const id = try m.postNotification("Fixture", 0, "", "Update", "Synthetic", &actions, 1, false, false, -1, "fixture", null);
+    var popup: Popup = .{ .manager = &m, .enabled = true };
+    const work: Box = .{ .width = 900, .height = 650 };
+    const anchor: Box = .{ .x = 850, .y = 650, .width = 40, .height = 40 };
+    popup.show();
+    try renderForTest(&popup, work, anchor);
+    const default_id = @as(u64, id) << 32;
+    try pointAt(&popup, .notification_action, default_id);
+    const default_hit = popup.hitAt().?;
+    try pointAt(&popup, .notification_action, default_id | 1);
+    const named_hit = popup.hitAt().?;
+    try t.expect(default_hit.box.w < named_hit.box.w);
+    try t.expectEqual(@as(f32, 44), default_hit.box.h);
+    try t.expectEqual(@as(f32, 34), named_hit.box.h);
+    try t.expectEqual(@as(f32, 45), named_hit.box.y - default_hit.box.y);
+    try t.expectEqual(default_id, default_hit.id);
+    try t.expectEqual(default_id | 1, named_hit.id);
+    try t.expectEqualStrings("default", m.liveActions(id)[0].key);
+    try t.expectEqualStrings("archive", m.liveActions(id)[1].key);
+    // A keyboard activation of the symbol invokes its actual default key.
+    const before_hint = popup.hit_count;
+    popup.focus = default_hit;
+    try renderForTest(&popup, work, anchor);
+    try t.expectEqual(before_hint, popup.hit_count); // label hint is paint-only
+    try t.expect(popup.key(@import("c_gfx").XKB_KEY_Return, false));
+    try t.expectEqual(@as(usize, 0), m.liveActions(id).len);
+}
+
+test "native notification center retired body is history; only chevron unfolds" {
+    var m: Manager = .{ .allocator = std.testing.allocator };
+    defer m.deinit();
+    const actions = [_]@import("../notifications/toast.zig").ActionPair{.{ .key = "default", .label = "Activate" }};
+    const old = try m.postNotification("Browser", 0, "", "Live older", "", &actions, 1, false, false, -1, "browser", null);
+    const newest = try m.postNotification("Browser", 0, "", "Retired front", "", &actions, 1, false, false, -1, "browser", null);
+    m.closeNotification(newest, 3);
+    var popup: Popup = .{ .manager = &m, .enabled = true };
+    const work: Box = .{ .width = 900, .height = 650 };
+    const anchor: Box = .{ .x = 850, .y = 650, .width = 40, .height = 40 };
+    popup.show();
+    try renderForTest(&popup, work, anchor);
+    try clickTest(&popup, .notification_read, newest);
+    try std.testing.expect(popup.open and !popup.center.slots[0].open);
+    try std.testing.expect(!m.history.items[m.historyIndex(newest).?].unread);
+    try std.testing.expectEqual(@as(usize, 0), m.liveActions(newest).len);
+    try std.testing.expectEqual(@as(usize, 1), m.liveActions(old).len);
+    try renderForTest(&popup, work, anchor);
+    try clickTest(&popup, .deck_toggle, newest);
+    try std.testing.expect(popup.center.slots[0].open);
+    _ = popup.center.step(ui.anim.nowMs() + 10000, popup.manager);
+    try renderForTest(&popup, work, anchor);
+    try clickTest(&popup, .notification_read, old);
+    try std.testing.expectEqual(@as(?u32, 2), m.history.items[m.historyIndex(old).?].close_reason);
+    try std.testing.expect(popup.open); // No trusted activation token yet.
+}
+
+test "native notification center closes only for queued trusted default activation" {
+    const dbus = @import("dbus");
+    const Fixture = struct {
+        var grant = false;
+        fn token(_: ?*anyopaque) ?[]const u8 {
+            if (!grant) return null;
+            grant = false;
+            return "inert-private-token";
+        }
+    };
+    var conn: dbus.Connection = .{ .allocator = std.testing.allocator, .fd = -1, .unique_name = ":1.3" };
+    defer conn.write_buf.deinit(std.testing.allocator);
+    var m: Manager = .{ .allocator = std.testing.allocator, .conn = &conn, .activation_token = Fixture.token };
+    defer {
+        m.conn = null;
+        m.deinit();
+    }
+    const actions = [_]@import("../notifications/toast.zig").ActionPair{.{ .key = "default", .label = "Activate" }};
+    const id = try m.postNotification("Browser", 0, "", "Live", "", &actions, 1, true, false, -1, "browser", null);
+    m.history.items[m.historyIndex(id).?].activation_owner = try m.allocator.dupe(u8, ":1.8");
+    var popup: Popup = .{ .manager = &m, .enabled = true };
+    const work: Box = .{ .width = 900, .height = 650 };
+    const anchor: Box = .{ .x = 850, .y = 650, .width = 40, .height = 40 };
+    popup.show();
+    try renderForTest(&popup, work, anchor);
+    Fixture.grant = false;
+    try clickTest(&popup, .notification_read, id);
+    try std.testing.expect(popup.open);
+    try renderForTest(&popup, work, anchor);
+    // No bus can enqueue an action/token, so the center remains open.
+    m.conn = null;
+    Fixture.grant = true;
+    try clickTest(&popup, .notification_action, @as(u64, id) << 32);
+    try std.testing.expect(popup.open and Fixture.grant);
+    m.conn = &conn;
+    try renderForTest(&popup, work, anchor);
+    try clickTest(&popup, .notification_action, @as(u64, id) << 32);
+    try std.testing.expect(!popup.open and m.last_default_activation == null and !Fixture.grant);
+}
+
+test "native temporary preview compact default is below X at all physical densities" {
+    const t = std.testing;
+    var m: Manager = .{ .allocator = t.allocator };
+    defer m.deinit();
+    const actions = [_]@import("../notifications/toast.zig").ActionPair{
+        .{ .key = "archive", .label = "Archive" },
+        .{ .key = "default", .label = "Activate" },
+        .{ .key = "reply", .label = "Reply" },
+    };
+    const id = try m.postNotification("Browser", 0, "", "Long title", "A first line and a second line of synthetic notification body text.", &actions, 1, false, false, -1, "browser", null);
+    var popup: Popup = .{ .manager = &m, .enabled = true };
+    const work: Box = .{ .width = 900, .height = 650 };
+    const anchor: Box = .{ .x = 850, .y = 650, .width = 40, .height = 40 };
+    popup.layout(work, anchor);
+    try t.expect(!popup.open and popup.visible());
+    // One named row, not two rows for three actions.
+    try t.expectEqual(@as(f32, 136), view.cardHeight(&m, id));
+    const logical = popup.box;
+    const packed_id = @as(u64, id) << 32;
+    for ([_]f32{ 1, 1.25, 1.5 }) |density| {
+        const w = ui.text.devicePixels(logical.width, density);
+        const h = ui.text.devicePixels(logical.height, density);
+        const pixels = try t.allocator.alloc(u32, @intCast(w * h));
+        defer t.allocator.free(pixels);
+        try t.expect(popup.paintAtScale(pixels.ptr, w, h, density));
+        try t.expectEqual(logical, popup.box);
+        try pointAt(&popup, .notification_dismiss, id);
+        const close = popup.hitAt().?;
+        try pointAt(&popup, .notification_action, packed_id | 1);
+        const open = popup.hitAt().?;
+        try pointAt(&popup, .notification_action, packed_id);
+        const archive = popup.hitAt().?;
+        try pointAt(&popup, .notification_action, packed_id | 2);
+        const reply = popup.hitAt().?;
+        try t.expectEqual(close.box.x, open.box.x);
+        try t.expectEqual(close.box.y + close.box.h, open.box.y);
+        try t.expectEqual(@as(f32, 44), open.box.w);
+        try t.expectEqual(@as(f32, 44), open.box.h);
+        try t.expectEqual(archive.box.y, reply.box.y);
+        try t.expect(archive.box.x + archive.box.w < reply.box.x);
+        try t.expect(open.box.y + open.box.h <= archive.box.y);
+        try t.expectEqual(@as(f32, 34), archive.box.h);
+        _ = popup.motion(0, 0, false);
+    }
+    try clickTest(&popup, .notification_action, packed_id | 1);
+    try t.expectEqual(@as(usize, 0), m.liveActions(id).len);
 }

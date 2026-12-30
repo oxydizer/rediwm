@@ -20,6 +20,7 @@ const Widget = ui.layout.Widget;
 
 const content_model = @import("content.zig");
 const toast_view = @import("toast_view.zig");
+const action_layout = @import("card_actions.zig");
 pub const ActionPair = content_model.ActionPair;
 pub const Content = content_model.Content;
 const Tree = toast_view.Tree;
@@ -58,6 +59,7 @@ pub const Toast = struct {
     age_widget: ?*Widget = null,
     icon_widget: *Widget = undefined,
     close_widget: ?*Widget = null,
+    default_widget: ?*Widget = null,
     countdown_painted: bool = false,
     countdown_painted_ms: i64 = 0,
     height: f32 = 0,
@@ -67,6 +69,7 @@ pub const Toast = struct {
     close_reason: u32 = 1, // 1 = expired, 2 = dismissed by user, 3 = closed by call
     dirty: bool = true,
     button_clicked: bool = false,
+    activation_press_revision: ?u64 = null,
 
     background: panel_paint.Background = .{},
     root: Widget = undefined,
@@ -188,6 +191,7 @@ pub const Toast = struct {
         toast.age_minute = -1;
         toast.icon_widget = next.icon;
         toast.close_widget = next.close;
+        toast.default_widget = next.default;
         toast.dirty = true;
     }
 
@@ -254,6 +258,16 @@ pub const Toast = struct {
             toast.countdown_painted = countdown_mod.paint(&renderer, .{ .x = box.computed_x, .y = box.computed_y, .w = box.computed_width, .h = box.computed_height }, current);
         };
 
+        if (toast.default_widget) |widget| {
+            const focused = ui.input.current.focused == widget;
+            if (focused or widget.kind.button.state == .hover) {
+                @import("center_view.zig").paintActionHint(&renderer, .{ .x = 0, .y = 0, .w = toast.width, .h = toast.height }, .{
+                    .box = .{ .x = widget.computed_x, .y = widget.computed_y, .w = widget.computed_width, .h = widget.computed_height },
+                    .label = widget.kind.button.label,
+                });
+            }
+        }
+
         toast.buffer_node.setBuffer(&buf.base);
         toast.buffer_node.setDestSize(pw, ph);
         buf.base.drop();
@@ -284,6 +298,10 @@ pub const Toast = struct {
     pub fn setHovered(toast: *Toast, hovered: bool, now_ms: i64) void {
         if (toast.hovered == hovered) return;
         toast.hovered = hovered;
+        if (toast.manager_ptr) |owner| {
+            const mgr: *@import("manager.zig").Manager = @ptrCast(@alignCast(owner));
+            mgr.previewHoverChanged(toast.id, hovered, now_ms);
+        }
         if (toast.expire_at_ms != null) toast.dirty = true;
         if (hovered) {
             toast.paused = true;
@@ -307,18 +325,27 @@ pub const Toast = struct {
     /// retained buffer otherwise keeps the last painted glow until the
     /// next age update repaints it.
     pub fn pointerLeave(toast: *Toast) void {
+        toast.activation_press_revision = null;
         const revision = ui.layout.paint_revision;
         ui.input.pointerLeave(&toast.root);
         if (revision != ui.layout.paint_revision) toast.dirty = true;
     }
 
-    pub fn pointerButtonDown(toast: *Toast, sx: f64, sy: f64) void {
+    pub fn pointerButtonDown(toast: *Toast, sx: f64, sy: f64, trusted: bool) void {
+        const mgr: ?*@import("manager.zig").Manager = @ptrCast(@alignCast(toast.manager_ptr));
+        toast.activation_press_revision = if (trusted and mgr != null) mgr.?.history_revision else null;
         toast.button_clicked = false;
         ui.input.pointerButtonDown(&toast.root, @floatCast(sx), @floatCast(sy));
         toast.dirty = true;
     }
 
-    pub fn pointerButtonUp(toast: *Toast, sx: f64, sy: f64) void {
+    pub fn pointerButtonUp(toast: *Toast, sx: f64, sy: f64, trusted: bool) void {
+        const mgr: ?*@import("manager.zig").Manager = @ptrCast(@alignCast(toast.manager_ptr));
+        if (mgr) |m| m.activation_click = trusted and toast.activation_press_revision != null and toast.activation_press_revision.? == m.history_revision;
+        toast.activation_press_revision = null;
+        defer if (mgr) |m| {
+            m.activation_click = false;
+        };
         toast.button_clicked = false;
         ui.input.pointerButtonUp(&toast.root, @floatCast(sx), @floatCast(sy));
         toast.dirty = true;
@@ -369,6 +396,7 @@ fn handleActionClick(owner: ?*anyopaque, action_idx: usize) void {
 
 test "classic countdown freezes on hover and uses the actual unhover deadline policy" {
     var toast: Toast = undefined;
+    toast.manager_ptr = null;
     toast.closing = false;
     toast.hovered = false;
     toast.paused = false;
@@ -396,4 +424,58 @@ test "classic countdown freezes on hover and uses the actual unhover deadline po
     try std.testing.expect(toast.countdown(15000) == null);
     toast.expire_at_ms = null;
     try std.testing.expect(toast.countdown(15000) == null);
+}
+
+test "Classic toast builds a compact default control under X without consuming a named row" {
+    const t = std.testing;
+    var toast: Toast = undefined;
+    toast.arena = .init(t.allocator);
+    defer toast.arena.deinit();
+    const actions = [_]ActionPair{
+        .{ .key = "archive", .label = "Archive" },
+        .{ .key = "default", .label = "Activate" },
+        .{ .key = "reply", .label = "Reply" },
+    };
+    const data: Content = .{
+        .app_name = "Browser",
+        .app_icon = "",
+        .summary = "Synthetic notification",
+        .body = "A notification body that occupies its own text column.",
+        .actions = &actions,
+    };
+    var tree = try toast.prepareTree(data, null, 1, 480);
+    defer tree.arena.deinit();
+    tree.root.linkParents();
+    ui.measure.measure(&tree.root, 480, 2000);
+    ui.arrange.arrange(&tree.root, 0, 0, 480, tree.root.computed_height);
+    const open = tree.default orelse return error.MissingDefaultAction;
+    try t.expectEqual(@as(?ui.layout.IconId, .open), open.kind.button.icon);
+    try t.expectEqualStrings("Activate", open.kind.button.label);
+    try t.expectEqual(@as(usize, 1), open.kind.button.id);
+    try t.expectEqual(tree.close.computed_x, open.computed_x);
+    try t.expectEqual(tree.close.computed_y + tree.close.computed_height + action_layout.inset, open.computed_y);
+    try t.expectEqual(action_layout.visual_side, open.computed_width);
+    try t.expectEqual(action_layout.visual_side, open.computed_height);
+    try t.expect(ui.input.hitTest(&tree.root, open.computed_x + open.computed_width / 2, open.computed_y + open.computed_height / 2) == open);
+    try t.expect(ui.input.hitTest(&tree.root, tree.close.computed_x + tree.close.computed_width / 2, tree.close.computed_y + tree.close.computed_height / 2) == tree.close);
+    const text_column = &tree.root.children[1];
+    const named = text_column.children[text_column.children.len - 1].children;
+    try t.expectEqual(@as(usize, 2), named.len);
+    try t.expectEqual(@as(usize, 0), named[0].kind.button.id);
+    try t.expectEqual(@as(usize, 2), named[1].kind.button.id);
+    try t.expectEqual(named[0].computed_y, named[1].computed_y);
+    try t.expect(text_column.computed_x + text_column.computed_width < open.computed_x);
+    for ([_]f32{ 1, 1.25, 1.5 }) |scale| {
+        const w = ui.text.devicePixels(480, scale);
+        const h = ui.text.devicePixels(@intFromFloat(@ceil(tree.root.computed_height)), scale);
+        const pixels = try t.allocator.alloc(u32, @intCast(w * h));
+        defer t.allocator.free(pixels);
+        @memset(pixels, 0);
+        var renderer = ui.paint.Renderer.init(pixels, w, h, scale);
+        renderer.palette = theme.global;
+        ui.paint.paintTree(&tree.root, &renderer);
+        const x: usize = @intCast(ui.text.devicePixels(@intFromFloat(open.computed_x + open.computed_width / 2), scale));
+        const y: usize = @intCast(ui.text.devicePixels(@intFromFloat(open.computed_y + open.computed_height / 2), scale));
+        try t.expect(pixels[y * @as(usize, @intCast(w)) + x] != 0);
+    }
 }

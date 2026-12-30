@@ -295,7 +295,10 @@ pub fn render(self: *Client) !void {
     if (tbh > 0) self.renderTitlebar(cr, w, tbh);
 
     c.cairo_save(cr);
-    c.cairo_translate(cr, 0, @floatFromInt(tbh));
+    // App.render paints its background with cairo_paint, which fills the
+    // current clip irrespective of the translation. Keep it inside the
+    // application body: otherwise every full repaint erases the CSD header.
+    @import("client_paint_boundary.zig").beginBody(cr, w, self.app.h, tbh);
     // FIXME(progress-only rendering): Cairo clipping limits pixel writes, but
     // App.render() still traverses the full UI (including layout, visible-item
     // iteration, text measurement and sidebar rendering) for a tiny progress
@@ -467,12 +470,14 @@ pub fn renderTitlebar(self: *Client, cr: *c.cairo_t, w: i32, h: i32) void {
     c.cairo_line_to(cr, w_f, h_f - 0.5);
     c.cairo_stroke(cr);
 
-    const title = std.mem.span(self.app.getTitle());
-    shell_ui.setSource(cr, ui_theme.global.window_fg);
-    const text_width = app_mod.measureText(cr, title, 12, true);
-    app_mod.drawText(cr, title, (w_f - text_width) / 2.0, h_f / 2.0 + 4, 12, true);
+    if (!@import("client_tabs.zig").paintLocal(self, cr)) {
+        const title = std.mem.span(self.app.getTitle());
+        shell_ui.setSource(cr, ui_theme.global.window_fg);
+        const text_width = app_mod.measureText(cr, title, 12, true);
+        app_mod.drawText(cr, title, (w_f - text_width) / 2.0, h_f / 2.0 + 4, 12, true);
+    }
 
-    const close_w: f64 = @min(h_f, 32);
+    const close_w: f64 = h_f;
     const hovered = self.inside and self.pointer_y < h_f and self.pointer_x >= w_f - close_w;
     if (hovered) {
         shell_ui.setSource(cr, ui_theme.global.window_close_hover);
@@ -484,10 +489,11 @@ pub fn renderTitlebar(self: *Client, cr: *c.cairo_t, w: i32, h: i32) void {
     }
     const cx = w_f - close_w / 2.0;
     const cy = h_f / 2.0;
-    c.cairo_set_line_width(cr, 1.5);
-    c.cairo_move_to(cr, cx - 5, cy - 5);
-    c.cairo_line_to(cr, cx + 5, cy + 5);
-    c.cairo_move_to(cr, cx + 5, cy - 5);
-    c.cairo_line_to(cr, cx - 5, cy + 5);
+    const arm = h_f * 5 / 32;
+    c.cairo_set_line_width(cr, h_f * 1.5 / 32);
+    c.cairo_move_to(cr, cx - arm, cy - arm);
+    c.cairo_line_to(cr, cx + arm, cy + arm);
+    c.cairo_move_to(cr, cx + arm, cy - arm);
+    c.cairo_line_to(cr, cx - arm, cy + arm);
     c.cairo_stroke(cr);
 }

@@ -1,6 +1,7 @@
 // Geometry controls density and input. Coverage only affects drawing and
 // the choice of output that releases a presentation barrier.
 const c = @import("native_scene");
+const frame_clip = @import("native_frame_clip.zig");
 const View = c.struct_scene_view;
 const Head = c.struct_output_head;
 const Draw = c.struct_scene_draw;
@@ -60,9 +61,30 @@ pub export fn cull_covered(server: *c.struct_server) void {
             continue;
         }
         draw.view.*.visible_outputs |= bit(draw.head);
+        if (draw.view.*.preview_source) |source| source.*.preview_visible_outputs |= bit(draw.head);
         // If region allocation fails, draw every remaining lower layer.
-        if (valid and covers(draw.view))
-            valid = c.pixman_region32_union_rect(&covered, &covered, box.x, box.y, @intCast(box.width), @intCast(box.height)) != 0;
+        if (valid and covers(draw.view)) {
+            const shape = draw.frame_clip;
+            if (frame_clip.sector(shape)) continue; // never treat an annular wedge as opaque
+            if (!frame_clip.active(shape)) {
+                valid = c.pixman_region32_union_rect(&covered, &covered, box.x, box.y, @intCast(box.width), @intCast(box.height)) != 0;
+            } else {
+                const clip = frame_clip.resolve(shape.box, shape.radius);
+                var safe: [3]c.struct_rediwm_snap = undefined;
+                const n = c.rediwm_clip_opaque(&clip, &safe);
+                for (safe[0..@intCast(n)]) |core| {
+                    const x = @max(box.x, core.x);
+                    const y = @max(box.y, core.y);
+                    const right = @min(@as(i64, box.x) + box.width, @as(i64, core.x) + core.width);
+                    const bottom = @min(@as(i64, box.y) + box.height, @as(i64, core.y) + core.height);
+                    if (right <= x or bottom <= y) continue;
+                    if (c.pixman_region32_union_rect(&covered, &covered, x, y, @intCast(right - x), @intCast(bottom - y)) == 0) {
+                        valid = false;
+                        break;
+                    }
+                }
+            }
+        }
     }
     var kept: usize = 0;
     for (draws[0..count], 0..) |*draw, index| {

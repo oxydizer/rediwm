@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Taskbar preview and window context menu in isolated headless sessions."""
+from wayland_test_socket import find_wayland_display_name
 import os
 import signal
 from pathlib import Path
@@ -28,7 +29,7 @@ opacity = 0.7
         try:
             with IPCClient(tmp) as ipc:
                 ipc.wait_for("wallpaper_presented", timeout_ms=10000)
-                display = wait_for(lambda: next((p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock")), None), "display")
+                display = wait_for(lambda: find_wayland_display_name(tmp), "display")
                 for name in ("peek.a", "peek.b"):
                     client_logs[name] = (tmp / f"{name}.log").open("w")
                     clients.append(subprocess.Popen([str(tmp / "client"), "--app-id", name],
@@ -174,7 +175,7 @@ def context_menu():
         try:
             with IPCClient(tmp) as ipc:
                 ipc.wait_for("wallpaper_presented", timeout_ms=10000)
-                display = wait_for(lambda: next((p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock")), None), "display")
+                display = wait_for(lambda: find_wayland_display_name(tmp), "display")
 
                 def launch(name):
                     client = subprocess.Popen([str(tmp / "client"), "--app-id", name],
@@ -268,7 +269,7 @@ def always_on_top():
         try:
             with IPCClient(tmp) as ipc:
                 ipc.wait_for("wallpaper_presented", timeout_ms=10000)
-                display = wait_for(lambda: next((p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock")), None), "display")
+                display = wait_for(lambda: find_wayland_display_name(tmp), "display")
 
                 def launch(name):
                     clients.append(subprocess.Popen([str(tmp / "client"), "--app-id", name],

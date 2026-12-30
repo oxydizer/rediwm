@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Window outline pixels, geometry and lifetime in an isolated minimap."""
+from wayland_test_socket import wayland_display_name
 import math
 import os
 from pathlib import Path
@@ -40,7 +41,7 @@ def run():
                         return image.convert('RGB').crop(tuple(round(v*scale) for v in (mx, my, mx+mw, my+mh)))
 
                 empty = capture()
-                display = next(p.name for p in tmp.glob('wayland-*') if not p.name.endswith('.lock'))
+                display = wayland_display_name(tmp)
                 env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display)
                 for n in range(2):
                     clients.append(subprocess.Popen([str(tmp/'client'), '--app-id', f'map-test-{n}'],

@@ -31,6 +31,11 @@ pub const Config = struct {
     charge_limit: u32 = 0,
     critical_action: Critical = .notify,
 
+    /// What to ask of the firmware; 0 leaves it alone.
+    pub fn chargeLimit(self: Config) u32 {
+        return if (self.enabled == false) 0 else self.charge_limit;
+    }
+
     pub fn profile(self: Config, source: Source) Profile {
         return switch (source) {
             .plugged_in => self.plugged_in,

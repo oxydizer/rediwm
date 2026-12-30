@@ -94,6 +94,7 @@ fn publish(clip: *Clip) void {
 }
 export fn clipboard_focus(seat: *c.struct_seat, client: Client) void {
     if (client == seat.clipboard.focus) return;
+    seat.selection_enter_serial = 0;
     var devices = Resources.init(&seat.primary.devices);
     while (devices.next()) |device| {
         if (c.wl_resource_get_client(device) == seat.primary.focus) c.zwp_primary_selection_device_v1_send_selection(device, null);
@@ -107,6 +108,7 @@ export fn clipboard_focus(seat: *c.struct_seat, client: Client) void {
     publish(&seat.primary);
 }
 fn changed(clip: *Clip) void {
+    if (!clip.primary) clip.seat.*.selection_enter_serial = 0;
     clip.revision +%= 1;
     if (clip.changed) |notify| notify(clip);
     publish(clip);
@@ -171,13 +173,21 @@ fn select(client: Client, device: R, r: R, serial: u32) callconv(.c) void {
     if (source) |s| {
         // GTK can repeat the same source after announcing SAVE_TARGETS.
         if (clip.source == s) return;
+        // GTK clients can reassert an already-cancelled ordinary selection.
+        // It is inert: never replace the current owner, send another cancel,
+        // or consume a new input serial. Drag and control sources stay strict.
+        if (!clip.primary and s.ordinary_selection_used) return;
         if (clip.primary and s.used) return cancel(s);
         if (s.used or s.actions_set) return c.wl_resource_post_error(r, c.WL_DATA_SOURCE_ERROR_INVALID_SOURCE, "selection source already used");
         s.used = true;
+        s.ordinary_selection_used = !clip.primary;
     }
     // Only a live primary owner may reuse its serial within a focus interval.
     const replace = clip.primary and clip.source != null and clip.source.*.resource != null and serial != 0 and serial == clip.owner_serial and c.wl_resource_get_client(clip.source.*.resource) == client;
-    if (client != clip.focus or (!replace and !c.seat_take_serial(clip.seat, client, serial, if (clip.primary) c.PRIMARY_SELECTION else c.INPUT_ACTION))) {
+    const authorized = client == clip.focus and (replace or
+        c.seat_take_serial(clip.seat, client, serial, if (clip.primary) c.PRIMARY_SELECTION else c.INPUT_ACTION) or
+        (!clip.primary and source != null and c.seat_take_selection_enter(clip.seat, client, serial)));
+    if (!authorized) {
         if (source) |s| cancel(s);
         return;
     }
@@ -282,6 +292,7 @@ fn controlPublish(clip: *Clip) void {
 fn controlRefresh(seat_ptr: [*c]Seat) callconv(.c) void {
     const seat: *Seat = seat_ptr;
     const current = controlAccess(seat);
+    if (!current) seat.selection_enter_serial = 0;
     if (seat.clipboard.control_available == current) return;
     seat.clipboard.control_available = current;
     controlPublish(&seat.clipboard);

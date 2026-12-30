@@ -4,11 +4,15 @@ const std = @import("std");
 const c = @import("native_scene");
 const wl = @import("native_resource.zig");
 const motions = @import("native_direct_motion.zig");
+const relative_trace = @import("native_relative_trace.zig");
 const strict_dwt = @import("input/strict_dwt.zig");
 const pointer_devices = @import("native_direct_pointer.zig");
 const touch_devices = @import("native_direct_touch.zig");
 const state_note = @import("native_state_note.zig");
 const note = state_note.changed;
+const TestLease = @import("native_test_key_lease.zig").Lease;
+const ButtonLease = @import("native_test_button_lease.zig").Lease;
+const ScrollLease = @import("native_test_scroll_lease.zig").Lease;
 const HeldKeys = @import("native_held_keys.zig").For(?*c.struct_libinput_device);
 const keyboard_group = @import("native_keyboard_group.zig");
 const switcher = @import("native_switcher.zig");
@@ -60,6 +64,13 @@ const Input = struct {
     held: HeldKeys = .{},
     // Keys that asked for a console, until each is up again.
     console_keys: std.StaticBitSet(key_count) = .empty,
+    test_keys: TestLease = .{},
+    test_button: ?ButtonLease = null,
+    test_scroll: ?ScrollLease = null,
+    test_button_dispatching: bool = false,
+    test_button_reset_pending: bool = false,
+    test_dispatching: bool = false,
+    test_reset_pending: bool = false,
     // Only verified, live physical keyboards and touchpads appear here.
     physical: std.AutoHashMapUnmanaged(*c.struct_libinput_device, Physical) = .empty,
     collecting_probe: bool = false,
@@ -279,16 +290,19 @@ const Input = struct {
     // libinput normally releases keys before it removes their keyboard. Finish
     // what it did not, so that no key stays down for the seat or a client.
     fn releaseKeys(self: *Input, device: ?*c.struct_libinput_device) void {
+        self.cancelTestKeys(null, false);
         const time: u32 = @truncate(@import("platform").clock.monotonicNs() / std.time.ns_per_ms);
+        self.seat.start_tap = 0;
         const left = self.held.remove(device);
         // Losing the keyboard is not a choice of the window that was selected.
         if (left.findFirstSet() != null) switcher.dismiss(self.seat);
         var codes = left.iterator(.{});
-        while (codes.next()) |code| self.sendKey(@intCast(code), false, time);
+        while (codes.next()) |code| self.sendKey(@intCast(code), false, time, false);
         if (!self.held.any()) state_note.settled(self.seat.server);
     }
 
     fn key(self: *Input, device: ?*c.struct_libinput_device, event: ?*c.struct_libinput_event_keyboard) void {
+        self.cancelTestKeys(null, false);
         const pressed = c.libinput_event_keyboard_get_key_state(event) == c.LIBINPUT_KEY_STATE_PRESSED;
         const code = c.libinput_event_keyboard_get_key(event);
         // Observe real physical key transitions before libinput's seat-wide
@@ -297,11 +311,15 @@ const Input = struct {
             if (physical.keyboard) |*keyboard|
                 keyboard.observe(code, pressed, c.libinput_event_keyboard_get_time_usec(event));
         };
+        // Inspect each device before the aggregate event is collapsed. A
+        // second keyboard holding the same Super invalidates the first tap.
+        const genuine = self.held.tapTransition(device, code, pressed);
         self.held.observe(device, code, pressed);
+        if (!genuine or c.libinput_event_keyboard_get_seat_key_count(event) != @intFromBool(pressed)) self.seat.start_tap = 0;
         // After the release has been delivered with the keymap of its press.
         defer if (!pressed and !self.held.any()) state_note.settled(self.seat.server);
         if (c.libinput_event_keyboard_get_seat_key_count(event) != @intFromBool(pressed)) return;
-        self.sendKey(code, pressed, c.libinput_event_keyboard_get_time(event));
+        self.sendKey(code, pressed, c.libinput_event_keyboard_get_time(event), genuine);
     }
 
     // Before anyone else, also while locked. Nobody hears of the key.
@@ -322,13 +340,80 @@ const Input = struct {
         return true;
     }
 
-    fn sendKey(self: *Input, code: u32, pressed: bool, time: u32) void {
+    fn sendKey(self: *Input, code: u32, pressed: bool, time: u32, genuine: bool) void {
         const state = self.state orelse return;
-        if (self.consoleKey(state, code, pressed)) return;
-        const handlers = &c.seat_keyboard_events;
-        handlers.key.?(self.seat, null, 0, time, code, @intFromBool(pressed));
+        // The aggregate console lease owns both press and final release.
+        // Never forward either to a client, XKB or the Start gesture. The
+        // physical held-key ledger upstream still prevents a lone-Super
+        // candidate while any consumed console key is physically down.
+        if (self.consoleKey(state, code, pressed)) {
+            self.seat.start_tap = 0;
+            return;
+        }
+        c.seat_physical_key(self.seat, time, code, @intFromBool(pressed), genuine);
         if (c.xkb_state_update_key(state, code + 8, if (pressed) c.XKB_KEY_DOWN else c.XKB_KEY_UP) == 0) return;
         self.emitModifiers();
+    }
+
+    fn cancelTestKeys(self: *Input, caller: ?u64, reset: bool) void {
+        if (self.test_dispatching) {
+            // A key can itself lock the session. Finish retiring it after
+            // the current handler returns; normal focus changes caused by
+            // an explicitly injected shortcut retain ordinary seat semantics.
+            if (reset) self.test_reset_pending = true;
+            return;
+        }
+        const held = self.test_keys.cancel(caller);
+        if (held.findFirstSet() == null) return;
+        self.seat.server.*.cancel_test_keys = null;
+        switcher.dismiss(self.seat);
+        const windows = @import("native_seat_windows.zig");
+        windows.dismissXdgMenu(self.seat);
+        self.seat.switcher_keys = @splat(0);
+        self.seat.xdg_menu_keys = @splat(0);
+        self.seat.consumed_escape = false;
+        const time: u32 = @truncate(@import("platform").clock.monotonicNs() / std.time.ns_per_ms);
+        var codes = held.iterator(.{});
+        while (codes.next()) |code| {
+            @import("native_seat_input.zig").cancelTestKey(self.seat, time, @intCast(code), !reset);
+            if (self.state) |state| _ = c.xkb_state_update_key(state, @as(u32, @intCast(code)) + 8, c.XKB_KEY_UP);
+        }
+        self.emitModifiers();
+        if (!self.held.any()) state_note.settled(self.seat.server);
+    }
+
+    fn testKey(self: *Input, caller: u64, code: u32, pressed: bool) !void {
+        const seat = self.seat;
+        const server: *Server = seat.server;
+        const state = self.state orelse return error.Unavailable;
+        if (server.failed != 0 or server.capture_suspended or server.locker != null or server.publish == null or
+            server.head_count == 0 or !seat.active or self.keyboards == 0) return error.Unavailable;
+        if (self.held.any() or self.test_dispatching or (self.test_button != null and self.test_button.?.owner != caller)) return error.Busy;
+        if (self.test_scroll) |lease| {
+            if (lease.owner != caller) return error.Busy;
+            cancelTestScroll(self, caller, false);
+        }
+        try self.test_keys.transition(caller, code, pressed);
+        server.cancel_test_keys = testSeatCancel;
+        const time: u32 = @truncate(@import("platform").clock.monotonicNs() / std.time.ns_per_ms);
+        self.test_dispatching = true;
+        c.seat_keyboard_events.key.?(seat, null, 0, time, code, @intFromBool(pressed));
+        _ = c.xkb_state_update_key(state, code + 8, if (pressed) c.XKB_KEY_DOWN else c.XKB_KEY_UP);
+        // The modifier release can complete an intentionally opened
+        // switcher. Keep the dispatch fence until that focus change ends.
+        if (!self.test_reset_pending) self.emitModifiers();
+        self.test_dispatching = false;
+        if (self.test_reset_pending) {
+            self.test_reset_pending = false;
+            self.cancelTestKeys(null, true);
+            server.cancel_test_keys = null;
+            self.emitModifiers();
+            return error.Unavailable;
+        }
+        if (self.test_keys.owner == null) {
+            server.cancel_test_keys = null;
+            state_note.settled(server);
+        }
     }
 
     fn emitModifiers(self: *Input) void {
@@ -364,7 +449,11 @@ const Input = struct {
                         }
                         if (!axes[0] and !axes[1]) return;
                     },
-                    else => if (blocked) return,
+                    else => if (blocked) {
+                        if (kind == c.LIBINPUT_EVENT_POINTER_MOTION and relative_trace.interested(self.seat))
+                            relative_trace.note(relative_trace.sourceKind(self.seat), "event=strict_dwt_drop time_us={d} touchpad=1", .{c.libinput_event_pointer_get_time_usec(event)});
+                        return;
+                    },
                 }
             }
         };
@@ -376,6 +465,8 @@ const Input = struct {
         const absolute = switch (kind) {
             c.LIBINPUT_EVENT_POINTER_BUTTON => {
                 const pressed = c.libinput_event_pointer_get_button_state(event) == c.LIBINPUT_BUTTON_STATE_PRESSED;
+                seat.notification_hardware = true;
+                defer seat.notification_hardware = false;
                 return c.seat_button(seat, null, 0, time, c.libinput_event_pointer_get_button(event), @intFromBool(pressed));
             },
             c.LIBINPUT_EVENT_POINTER_MOTION => false,
@@ -388,16 +479,28 @@ const Input = struct {
         const free = seat.protocols.active == null;
         if (absolute) {
             self.motion.valid = false;
+            if (relative_trace.interested(seat))
+                relative_trace.note(.absolute_input, "event=libinput_absolute time_us={d} surface={d} constrained={d}", .{
+                    c.libinput_event_pointer_get_time_usec(event), relative_trace.surfaceId(seat.hover), @intFromBool(!free),
+                });
             x = @as(f64, @floatFromInt(layout.x)) + c.libinput_event_pointer_get_absolute_x_transformed(event, @intCast(layout.width));
             y = @as(f64, @floatFromInt(layout.y)) + c.libinput_event_pointer_get_absolute_y_transformed(event, @intCast(layout.height));
         } else {
             const host = server.desktop_input;
-            var dx = c.libinput_event_pointer_get_dx(event);
-            var dy = c.libinput_event_pointer_get_dy(event);
-            const multiplier = host.*.pointer_multiplier.?(host.*.context, dx, dy);
-            dx *= multiplier;
-            dy *= multiplier;
-            c.pointer_relative(seat, c.libinput_event_pointer_get_time_usec(event), dx, dy, c.libinput_event_pointer_get_dx_unaccelerated(event), c.libinput_event_pointer_get_dy_unaccelerated(event));
+            const sample_x = c.libinput_event_pointer_get_dx(event);
+            const sample_y = c.libinput_event_pointer_get_dy(event);
+            if (sample_x != 0 or sample_y != 0) seat.start_tap = 0;
+            const multiplier = host.*.pointer_multiplier.?(host.*.context, sample_x, sample_y);
+            const dx = sample_x * multiplier;
+            const dy = sample_y * multiplier;
+            const raw_x = c.libinput_event_pointer_get_dx_unaccelerated(event);
+            const raw_y = c.libinput_event_pointer_get_dy_unaccelerated(event);
+            const usec = c.libinput_event_pointer_get_time_usec(event);
+            if (relative_trace.interested(seat)) {
+                const pad = if (device) |source| if (self.physical.getPtr(source)) |physical| physical.pad != null else false else false;
+                relative_trace.note(relative_trace.sourceKind(seat), "time_us={d} touchpad={d} surface={d} scale120={d} output_scale120={d} sample_dx={d} sample_dy={d} multiplier={d} dx={d} dy={d} raw_x={d} raw_y={d}", .{ usec, @intFromBool(pad), relative_trace.surfaceId(seat.hover), relative_trace.preferredScale(seat), relative_trace.outputScale(seat), sample_x, sample_y, multiplier, dx, dy, raw_x, raw_y });
+            }
+            c.pointer_relative(seat, usec, dx, dy, raw_x, raw_y);
             motions.direct_motion_begin(&self.motion, free, seat.x, seat.y, dx, dy, &x, &y);
         }
         c.output_clamp(server, &x, &y);
@@ -444,6 +547,9 @@ const Input = struct {
     }
 
     fn handle(self: *Input, event: ?*c.struct_libinput_event) bool {
+        // A real device event takes precedence over a private button hold.
+        if (self.test_button != null) cancelTestButton(self, null, false);
+        if (self.test_scroll != null) cancelTestScroll(self, null, false);
         const kind = c.libinput_event_get_type(event);
         switch (kind) {
             c.LIBINPUT_EVENT_DEVICE_ADDED, c.LIBINPUT_EVENT_DEVICE_REMOVED => return self.changeDevice(c.libinput_event_get_device(event), kind == c.LIBINPUT_EVENT_DEVICE_ADDED),
@@ -455,6 +561,7 @@ const Input = struct {
             c.LIBINPUT_EVENT_POINTER_SCROLL_FINGER,
             c.LIBINPUT_EVENT_POINTER_SCROLL_CONTINUOUS,
             => self.pointer(c.libinput_event_get_device(event), c.libinput_event_get_pointer_event(event), kind),
+            c.LIBINPUT_EVENT_GESTURE_SWIPE_BEGIN, c.LIBINPUT_EVENT_GESTURE_PINCH_BEGIN, c.LIBINPUT_EVENT_GESTURE_HOLD_BEGIN => self.seat.start_tap = 0,
             c.LIBINPUT_EVENT_TOUCH_DOWN,
             c.LIBINPUT_EVENT_TOUCH_MOTION,
             c.LIBINPUT_EVENT_TOUCH_UP,
@@ -576,7 +683,7 @@ fn refreshPointerSettings(context: ?*anyopaque) callconv(.c) void {
 
 fn refreshKeyboard(context: ?*anyopaque) callconv(.c) bool {
     const input: *Input = @ptrCast(@alignCast(context orelse return false));
-    if (input.held.any()) {
+    if (input.held.any() or input.test_keys.owner != null or input.test_dispatching) {
         input.seat.server.*.settings_waiting = true;
         return false;
     }
@@ -589,11 +696,387 @@ fn listDevices(context: ?*anyopaque, out: [*c]c.struct_desktop_input_device, cap
     return pointers + touch_devices.list(&input.touch_settings, input.seat.server, out[pointers..capacity]);
 }
 
+// Absolute motion through the same constraint, focus, drag and repaint path
+// as the direct pointer. No device event, cursor-probe sample or relative
+// delta is fabricated. The IPC host is the private-fixture authority.
+export fn direct_input_test_warp(handle: ?*c.struct_direct_input, caller: u64, requested_x: f64, requested_y: f64) c_int {
+    const input: *Input = @ptrCast(@alignCast(handle orelse return -1));
+    if (input.test_button) |lease| if (lease.owner != caller) return -3;
+    if (input.test_scroll) |lease| {
+        if (lease.owner != caller) return -3;
+        cancelTestScroll(input, caller, false);
+    }
+    const seat = input.seat;
+    const server: *Server = seat.server;
+    if (server.failed != 0 or server.capture_suspended or server.locker != null or server.publish == null or
+        server.head_count == 0 or !seat.active or !seat.inside or input.pointers == 0 or
+        !std.math.isFinite(requested_x) or !std.math.isFinite(requested_y)) return -1;
+    c.touch_interrupt(&seat.touch);
+    input.motion.valid = false;
+    var x = requested_x;
+    var y = requested_y;
+    c.output_clamp(server, &x, &y);
+    const time: u32 = @truncate(@import("platform").clock.monotonicNs() / std.time.ns_per_ms);
+    input.test_button_dispatching = true;
+    c.seat_motion(seat, null, time, c.wl_fixed_from_double(x), c.wl_fixed_from_double(y));
+    @import("native_repaint_origin.zig").emit(server, .pointer_warp);
+    input.test_button_dispatching = false;
+    if (input.test_button_reset_pending) {
+        input.test_button_reset_pending = false;
+        cancelTestButton(input, null, true);
+        return -1;
+    }
+    if (input.test_button) |lease| if (!buttonScope(input, lease)) {
+        cancelTestButton(input, null, false);
+        return -1;
+    };
+    return if (server.failed == 0) 0 else -1;
+}
+
+fn testSeatCancel(context: ?*anyopaque, reset: bool) callconv(.c) void {
+    const input: *Input = @ptrCast(@alignCast(context orelse return));
+    input.cancelTestKeys(null, reset);
+}
+
+fn buttonScope(input: *Input, lease: ButtonLease) bool {
+    const seat = input.seat;
+    const server = seat.server;
+    if (seat.buttons != 1 or !seat.active or !seat.inside or server.*.locker != null or server.*.capture_suspended or
+        server.*.failed != 0 or !lease.scope(server.*.capture_epoch, server.*.capture_layout_revision)) return false;
+    // The real client can consume a valid press to begin a compositor
+    // grab. Retain ownership of that exact mapped root; do not require
+    // the consumed serial or hover to survive the legitimate transition.
+    if (seat.grab.target != null) return lease.root_id != 0 and seat.grab.target.*.map_id == lease.root_id and
+        seat.grab.interactive and seat.press_serial == 0 and seat.hover == null;
+    if (seat.transfer != null) return lease.target != 0 and @intFromPtr(c.drag_test_origin(seat)) == lease.target and
+        seat.press_serial == 0 and seat.hover == null;
+    if (seat.xdg_menu_opener_grab) return lease.root_id != 0 and
+        (seat.xdg_menu_target == lease.root_id or seat.xdg_menu_target == 0) and seat.press_serial == 0 and seat.hover == null;
+    return lease.valid(server.*.capture_epoch, server.*.capture_layout_revision, seat.press_serial, @intFromPtr(seat.hover)) and
+        (lease.serial != 0 or seat.hover == null or seat.desktop_grab or seat.panel_grab or seat.dismiss_grab or seat.switcher_pointer_grab);
+}
+
+fn cancelTestButton(input: *Input, caller: ?u64, reset: bool) void {
+    const lease = input.test_button orelse return;
+    if (caller != null and lease.owner != caller.?) return;
+    if (input.test_button_dispatching) {
+        if (reset) input.test_button_reset_pending = true;
+        return;
+    }
+    input.test_button = null;
+    input.seat.server.*.cancel_test_buttons = null;
+    if (!reset) c.seat_cancel_test_button(input.seat);
+}
+
+fn cancelButtonCallback(context: ?*anyopaque, reset: bool) callconv(.c) void {
+    const input: *Input = @ptrCast(@alignCast(context orelse return));
+    cancelTestButton(input, null, reset);
+}
+
+fn holdButton(input: *Input, caller: u64, code: u32, pressed: bool) !void {
+    const seat = input.seat;
+    const server: *Server = seat.server;
+    if (server.failed != 0 or server.capture_suspended or server.locker != null or server.publish == null or
+        server.head_count == 0 or !seat.active or !seat.inside or input.pointers == 0) return error.Unavailable;
+    if (input.test_scroll) |lease| {
+        if (lease.owner != caller) return error.Busy;
+        cancelTestScroll(input, caller, false);
+    }
+    if (input.held.any() or input.test_dispatching or input.test_button_dispatching or
+        (input.test_keys.owner != null and input.test_keys.owner != caller) or c.touch_active(&seat.touch)) return error.Busy;
+    if (pressed) {
+        if (input.test_button) |lease| return if (lease.owner == caller and lease.code == code) error.ButtonAlreadyHeld else error.Busy;
+        if (seat.buttons != 0 or seat.grab.target != null) return error.Busy;
+        input.test_button = try ButtonLease.begin(caller, code, server.capture_epoch, server.capture_layout_revision);
+        server.cancel_test_buttons = cancelButtonCallback;
+    } else {
+        const lease = input.test_button orelse return error.ButtonNotHeld;
+        try lease.release(caller, code);
+        if (!buttonScope(input, lease)) {
+            cancelTestButton(input, null, false);
+            return error.Unavailable;
+        }
+        // A normal owner release consumes the lease before invoking any
+        // action on release, so it cannot be mistaken for forced retirement.
+        input.test_button = null;
+        server.cancel_test_buttons = null;
+    }
+    input.test_button_dispatching = true;
+    const time: u32 = @truncate(@import("platform").clock.monotonicNs() / std.time.ns_per_ms);
+    c.seat_button(seat, null, 0, time, code, @intFromBool(pressed));
+    input.test_button_dispatching = false;
+    if (input.test_button_reset_pending) {
+        input.test_button_reset_pending = false;
+        cancelTestButton(input, null, true);
+        return error.Unavailable;
+    }
+    if (pressed) {
+        if (input.test_button) |*lease| {
+            lease.serial = seat.press_serial;
+            lease.target = @intFromPtr(seat.hover);
+            lease.root_id = if (seat.grab.target != null) seat.grab.target.*.map_id else if (seat.hover != null and seat.hover.*.root != null) seat.hover.*.root.*.map_id else 0;
+            if (buttonScope(input, lease.*)) return;
+        }
+        cancelTestButton(input, null, false);
+        return error.Unavailable;
+    }
+    if (seat.buttons != 0) {
+        c.seat_cancel_test_button(seat);
+        return error.Unavailable;
+    }
+}
+
+export fn direct_input_test_button(handle: ?*c.struct_direct_input, caller: u64, code: u32, pressed: bool) c_int {
+    const input: *Input = @ptrCast(@alignCast(handle orelse return -1));
+    holdButton(input, caller, code, pressed) catch |err| return switch (err) {
+        error.InvalidButton => -2,
+        error.Busy => -3,
+        error.ButtonAlreadyHeld => -4,
+        error.ButtonNotHeld => -5,
+        else => -1,
+    };
+    return 0;
+}
+
+export fn direct_input_test_button_close(handle: ?*c.struct_direct_input, caller: u64) void {
+    const input: *Input = @ptrCast(@alignCast(handle orelse return));
+    cancelTestButton(input, caller, input.seat.server.*.locker != null or input.seat.server.*.capture_suspended);
+}
+
+// Only the private IPC authority can reach this on a simulated direct seat.
+// A different caller's held chord or a physical key/button cannot be mixed
+// into the paired click.
+export fn direct_input_test_click(handle: ?*c.struct_direct_input, caller: u64, code: u32) c_int {
+    const input: *Input = @ptrCast(@alignCast(handle orelse return -1));
+    const seat = input.seat;
+    const server: *Server = seat.server;
+    if (code < 0x110 or code > 0x117) return -2;
+    if (server.failed != 0 or server.capture_suspended or server.locker != null or server.publish == null or
+        server.head_count == 0 or !seat.active or !seat.inside or input.pointers == 0) return -1;
+    if (input.test_scroll) |lease| {
+        if (lease.owner != caller) return -3;
+        cancelTestScroll(input, caller, false);
+    }
+    if (input.held.any() or input.test_dispatching or input.test_button != null or seat.buttons != 0 or seat.grab.target != null or
+        (input.test_keys.owner != null and input.test_keys.owner != caller) or c.touch_active(&seat.touch)) return -3;
+    const time: u32 = @truncate(@import("platform").clock.monotonicNs() / std.time.ns_per_ms);
+    input.test_dispatching = true;
+    defer {
+        input.test_dispatching = false;
+        if (input.test_reset_pending) {
+            input.test_reset_pending = false;
+            input.cancelTestKeys(null, true);
+            server.cancel_test_keys = null;
+            input.emitModifiers();
+        }
+    }
+    return if (c.seat_test_click(seat, time, code) and !input.test_reset_pending) 0 else -1;
+}
+
+fn scrollScope(input: *Input) @import("native_test_scroll_lease.zig").Scope {
+    const seat = input.seat;
+    const server: *Server = seat.server;
+    return .{
+        .epoch = server.capture_epoch,
+        .layout = server.capture_layout_revision,
+        .target = @intFromPtr(seat.hover),
+        .mapping = if (seat.hover != null) seat.hover.*.map_id else 0,
+        .panel = seat.panel_hover,
+    };
+}
+
+fn scrollAvailable(input: *Input) bool {
+    const seat = input.seat;
+    const server: *Server = seat.server;
+    return server.failed == 0 and !server.capture_suspended and server.locker == null and server.publish != null and
+        server.head_count != 0 and seat.active and seat.inside and input.pointers != 0;
+}
+
+fn cancelTestScroll(input: *Input, caller: ?u64, reset: bool) void {
+    const lease = input.test_scroll orelse return;
+    if (caller != null and caller.? != lease.owner) return;
+    input.test_scroll = null;
+    input.seat.server.*.cancel_test_scroll = null;
+    if (reset or !scrollAvailable(input) or !lease.matches(scrollScope(input))) return;
+    const time: u32 = @truncate(@import("platform").clock.monotonicNs() / std.time.ns_per_ms);
+    c.seat_test_scroll(input.seat, time, 0, 0, true, true);
+}
+
+fn cancelScrollCallback(context: ?*anyopaque, reset: bool) callconv(.c) void {
+    const input: *Input = @ptrCast(@alignCast(context orelse return));
+    cancelTestScroll(input, null, reset);
+}
+
+export fn direct_input_test_scroll_close(handle: ?*c.struct_direct_input, caller: u64) void {
+    const input: *Input = @ptrCast(@alignCast(handle orelse return));
+    cancelTestScroll(input, caller, false);
+}
+
+export fn direct_input_test_scroll(handle: ?*c.struct_direct_input, caller: u64, dx: f64, dy: f64, finger: bool) c_int {
+    const input: *Input = @ptrCast(@alignCast(handle orelse return -1));
+    const seat = input.seat;
+    const server: *Server = seat.server;
+    const wire = @import("native_test_scroll_lease.zig");
+    if (!wire.validDelta(dx) or !wire.validDelta(dy)) return -2;
+    if (!scrollAvailable(input)) {
+        cancelTestScroll(input, null, true);
+        return -1;
+    }
+    if (input.held.any() or input.test_dispatching or input.test_button_dispatching or input.test_button != null or seat.buttons != 0 or
+        seat.grab.target != null or seat.transfer != null or c.touch_active(&seat.touch) or
+        (input.test_keys.owner != null and input.test_keys.owner != caller)) return -3;
+    const ending = finger and dx == 0 and dy == 0;
+    // An old caller must not send a stop to a new client after revocation.
+    if (ending and input.test_scroll == null) return -1;
+    if (input.test_scroll) |lease| {
+        if (lease.owner != caller) return -3;
+        if (!lease.matches(scrollScope(input))) {
+            cancelTestScroll(input, caller, true);
+            return -1;
+        }
+        if (!finger) cancelTestScroll(input, caller, false);
+    }
+    const fixed_x = c.wl_fixed_from_double(dx);
+    const fixed_y = c.wl_fixed_from_double(dy);
+    if (!ending and fixed_x == 0 and fixed_y == 0) return 0;
+    const scope = scrollScope(input);
+    if (finger and !wire.supportsFinger(scope)) return -1;
+    if (finger and !ending) {
+        input.test_scroll = .{ .owner = caller, .scope = scope };
+        server.cancel_test_scroll = cancelScrollCallback;
+    } else if (ending) {
+        input.test_scroll = null;
+        server.cancel_test_scroll = null;
+    }
+    const time: u32 = @truncate(@import("platform").clock.monotonicNs() / std.time.ns_per_ms);
+    c.seat_test_scroll(seat, time, fixed_x, fixed_y, finger, ending);
+    if (!scrollAvailable(input) or !std.meta.eql(scope, scrollScope(input))) {
+        cancelTestScroll(input, caller, true);
+        return -1;
+    }
+    return 0;
+}
+
+export fn direct_input_test_key(handle: ?*c.struct_direct_input, caller: u64, code: u32, pressed: bool) c_int {
+    const input: *Input = @ptrCast(@alignCast(handle orelse return -1));
+    input.testKey(caller, code, pressed) catch |err| return switch (err) {
+        error.InvalidKey => -2,
+        error.Busy => -3,
+        error.KeyAlreadyHeld => -4,
+        error.KeyNotHeld => -5,
+        else => -1,
+    };
+    return 0;
+}
+
+
+// One named key or a bounded ASCII text sequence. All symbol lookups and
+// lease conflicts are checked before the first event. Every transition
+// still goes through testKey, including temporary Shift and its release.
+fn testTyping(input: *Input, caller: u64, bytes: []const u8, text_mode: bool) !void {
+    const keys = @import("native_test_typing.zig");
+    const seat = input.seat;
+    const server: *Server = seat.server;
+    const state = input.state orelse return error.Unavailable;
+    if (server.failed != 0 or server.capture_suspended or server.locker != null or server.publish == null or
+        server.head_count == 0 or !seat.active or input.keyboards == 0) return error.Unavailable;
+    if (input.held.any() or input.test_dispatching or input.test_button != null or
+        (input.test_keys.owner != null and input.test_keys.owner != caller)) return error.Busy;
+    if (text_mode) {
+        if (bytes.len > keys.max_text or !std.unicode.utf8ValidateSlice(bytes)) return error.InvalidText;
+        // Text is not a shortcut. Never borrow a held chord or sticky
+        // depressed/latched modifiers from another request.
+        if (input.test_keys.owner != null or c.xkb_state_serialize_mods(state, c.XKB_STATE_MODS_DEPRESSED) != 0 or
+            c.xkb_state_serialize_mods(state, c.XKB_STATE_MODS_LATCHED) != 0) return error.Busy;
+    }
+    const map = c.xkb_state_get_keymap(state) orelse return error.Unavailable;
+    _ = c.xkb_keymap_ref(map);
+    defer c.xkb_keymap_unref(map);
+    const group = c.xkb_state_serialize_layout(state, c.XKB_STATE_LAYOUT_EFFECTIVE);
+    const may_shift = !input.test_keys.keys.isSet(keys.shift_code) and !input.test_keys.keys.isSet(54);
+    const strokes = try alloc.alloc(keys.Stroke, if (text_mode) bytes.len else 1);
+    defer alloc.free(strokes);
+    if (text_mode) {
+        var cache: [128]?keys.Stroke = @splat(null);
+        for (bytes, strokes) |byte, *stroke| {
+            if (byte >= cache.len) return error.UnsupportedCharacter;
+            if (cache[byte] == null) cache[byte] = keys.textByte(c, state, byte) orelse return error.UnsupportedCharacter;
+            stroke.* = cache[byte].?;
+        }
+    } else {
+        const symbol = keys.named(c, bytes);
+        strokes[0] = keys.resolve(c, state, symbol, may_shift) orelse
+            (if (!may_shift) keys.baseNamed(c, state, symbol) else null) orelse return error.UnknownKey;
+    }
+    var lease = input.test_keys;
+    for (strokes) |stroke| {
+        if (stroke.shift) try lease.transition(caller, keys.shift_code, true);
+        try lease.transition(caller, stroke.code, true);
+        try lease.transition(caller, stroke.code, false);
+        if (stroke.shift) try lease.transition(caller, keys.shift_code, false);
+    }
+    const epoch = server.capture_epoch;
+    const focus = seat.focus;
+    // Once dispatch starts any failure must retire this caller's lease.
+    // Existing testKey handles lock and VT reset without forwarding releases.
+    errdefer input.cancelTestKeys(caller, server.locker != null or server.capture_suspended);
+    for (strokes) |stroke| {
+        const current = input.state orelse return error.Unavailable;
+        if (c.xkb_state_get_keymap(current) != map or c.xkb_state_serialize_layout(current, c.XKB_STATE_LAYOUT_EFFECTIVE) != group or
+            server.capture_epoch != epoch or (text_mode and seat.focus != focus)) return error.Unavailable;
+        if (stroke.shift) try input.testKey(caller, keys.shift_code, true);
+        try input.testKey(caller, stroke.code, true);
+        try input.testKey(caller, stroke.code, false);
+        if (stroke.shift) try input.testKey(caller, keys.shift_code, false);
+    }
+}
+
+export fn direct_input_test_typing(handle: ?*c.struct_direct_input, caller: u64, bytes: [*c]const u8, len: usize, text_mode: bool) c_int {
+    const input: *Input = @ptrCast(@alignCast(handle orelse return -1));
+    if (bytes == null and len != 0) return -1;
+    const value = if (len == 0) "" else bytes[0..len];
+    testTyping(input, caller, value, text_mode) catch |err| return switch (err) {
+        error.UnknownKey => -2,
+        error.Busy => -3,
+        error.KeyAlreadyHeld => -4,
+        error.KeyNotHeld => -5,
+        error.UnsupportedCharacter => -6,
+        error.InvalidText => -7,
+        else => -1,
+    };
+    return 0;
+}
+
+export fn direct_input_test_key_close(handle: ?*c.struct_direct_input, caller: u64) void {
+    const input: *Input = @ptrCast(@alignCast(handle orelse return));
+    input.cancelTestKeys(caller, input.seat.server.*.locker != null or input.seat.server.*.capture_suspended);
+}
+
+// A read of the exact private test lease. Never enumerate input.held,
+// seat.keys, physical touch state or another caller's synthetic chord.
+export fn direct_input_test_held(handle: ?*c.struct_direct_input, caller: u64, keys: [*c]u32, capacity: usize, button: [*c]u32) c_int {
+    const input: *Input = @ptrCast(@alignCast(handle orelse return -1));
+    const seat = input.seat;
+    const server = seat.server;
+    if (keys == null or button == null or capacity > TestLease.Codes.bit_length or
+        server.*.failed != 0 or server.*.capture_suspended or server.*.locker != null or
+        server.*.publish == null or !seat.active or input.test_dispatching or input.test_button_dispatching) return -1;
+    button.* = 0;
+    const count = input.test_keys.readHeld(caller, keys[0..capacity]) catch return -1;
+    if (input.test_button) |lease| {
+        if (lease.owner == caller and buttonScope(input, lease)) button.* = lease.code;
+    }
+    return @intCast(count);
+}
+
 // The layout changed with the devices running: finish touches begun in the
 // old coordinates and keep the pointer on a display.
 export fn direct_input_relocated(handle: ?*c.struct_direct_input) void {
     const input: *Input = @ptrCast(@alignCast(handle orelse return));
     const seat = input.seat;
+    cancelTestButton(input, null, false);
+    cancelTestScroll(input, null, false);
+    input.cancelTestKeys(null, false);
     if (input.touches != 0) input.cancelTouch();
     if (input.pointers == 0 and input.touches == 0) return;
     input.motion.valid = false;
@@ -652,9 +1135,16 @@ export fn direct_input_stop(handle: ?*c.struct_direct_input) void {
         input.seat.server.*.change_keyboard_group = null;
         input.seat.server.*.refresh_pointer_settings = null;
         input.seat.server.*.refresh_keyboard = null;
+        input.seat.server.*.cancel_test_keys = null;
+        input.seat.server.*.cancel_test_buttons = null;
+        input.seat.server.*.cancel_test_scroll = null;
         input.seat.server.*.input_devices = null;
     }
+    cancelTestButton(input, null, false);
+    cancelTestScroll(input, null, true);
+    input.cancelTestKeys(null, true);
     if (input.events) |events| _ = c.wl_event_source_remove(events);
+    input.seat.start_tap = 0;
     input.keyboards = 0;
     input.pointers = 0;
     input.touches = 0;
@@ -710,7 +1200,12 @@ export fn direct_input_cursor(handle: ?*c.struct_direct_input, head: *const c.st
         const scale = if (window == null) head.mode.scale else c.SCALE_UNIT;
         if (input.pictures.get(seat.server.*.desktop_input, cursor.shape, scale)) |picture| {
             const revision = (1 << 63) | (input.arrow_revision << 32) | (@as(u64, scale) << 8) | cursor.shape;
-            return picture.place(revision, seat, if (window) |target| c.window_bounds(target) else head.box, if (window == null) head.pixels else null);
+            const result = picture.place(revision, seat, if (window) |target| c.window_bounds(target) else head.box, if (window == null) head.pixels else null);
+            const trace = @import("native_cursor_trace.zig");
+            if (window == null and result.image != null and trace.active()) trace.record("image_sample", "source=theme revision={d} logical_size={d}x{d} physical_size={d}x{d} hotspot={d},{d}", .{
+                result.stamp.revision, picture.source.width, picture.source.height, result.stamp.position.width, result.stamp.position.height, picture.source.hotspot_x, picture.source.hotspot_y,
+            });
+            return result;
         }
     }
     var result: Cursor = .{ .image = input.arrow };
@@ -755,6 +1250,10 @@ export fn direct_input_cursor(handle: ?*c.struct_direct_input, head: *const c.st
         position.x <= -position.width or position.y <= -position.height) return .{};
     result.stamp.position = position;
     result.source = .{ .width = width, .height = height };
+    const trace = @import("native_cursor_trace.zig");
+    if (window == null and trace.active()) trace.record("image_sample", "source={s} revision={d} logical_size={d}x{d} physical_size={d}x{d} hotspot={d},{d}", .{
+        if (cursor.image != null) "client" else "fallback", result.stamp.revision, width, height, position.width, position.height, x, y,
+    });
     return result;
 }
 

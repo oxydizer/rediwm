@@ -31,7 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ipc_client import IPCClient, spawn_compositor, stop_process
 
 FAKE_PPD = r'''
-import json, os, sys, warnings
+import json, os, sys, time, warnings
 warnings.simplefilter("ignore", DeprecationWarning)
 from gi.repository import Gio, GLib
 
@@ -66,7 +66,10 @@ def get_property(c, sender, path, iface, prop):
 def set_property(c, sender, path, iface, prop, value):
     profile = value.get_string()
     print(json.dumps({"set": profile}), flush=True)
-    if profile not in offered:
+    refuse = os.environ.get("FAKE_PPD_REFUSE", "/nonexistent")
+    if profile not in offered or os.path.exists(refuse):
+        # The file can hold how long the answer takes.
+        time.sleep(float(open(refuse).read() or 0) if os.path.exists(refuse) else 0)
         return False
     state["active"] = profile
     changed(conn, profile)

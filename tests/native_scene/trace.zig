@@ -50,6 +50,19 @@ const log = wire.log;
 
 /// How many leading integer arguments of an event or request to record.
 pub var event_arguments: *const fn (slot: usize, opcode: u32) usize = none;
+// Optional, fixture-only wire receipts for keyboard enter/key/modifier order.
+// Capture held key identity synchronously while the enter array is valid.
+pub const KeyboardReceipt = struct {
+    slot: usize,
+    opcode: u32,
+    code: u32 = 0,
+    state: u32 = 0,
+    depressed: u32 = 0,
+    alt: bool = false,
+    shift: bool = false,
+    tab: bool = false,
+};
+pub var keyboard_receipt: ?*const fn (KeyboardReceipt) void = null;
 pub var request_arguments: *const fn (proxy: usize, opcode: u32) usize = none;
 fn none(_: usize, _: u32) usize {
     return 0;
@@ -134,6 +147,40 @@ export fn wl_client_post_no_memory(_: ?*c.struct_wl_client) void {}
 export fn wl_resource_post_no_memory(_: Resource) void {}
 export fn wl_resource_post_event(resource: Resource, opcode: u32, ...) void {
     log(.event, .{ number(resource), opcode });
+    if (keyboard_receipt) |observe_keyboard| if (slotOf(resource).interface == &c.wl_keyboard_interface) {
+        var keys = @cVaStart();
+        defer @cVaEnd(&keys);
+        var receipt: KeyboardReceipt = .{ .slot = number(resource), .opcode = opcode };
+        switch (opcode) {
+            c.WL_KEYBOARD_ENTER => {
+                _ = @cVaArg(&keys, c_uint); // serial
+                _ = @cVaArg(&keys, [*c]c.struct_wl_resource); // surface
+                const array = @cVaArg(&keys, [*c]const c.struct_wl_array);
+                if (array != null and array.*.size != 0) {
+                    const held: [*]const u32 = @ptrCast(@alignCast(array.*.data.?));
+                    for (held[0 .. array.*.size / @sizeOf(u32)]) |code| {
+                        receipt.alt = receipt.alt or code == 56 or code == 100;
+                        receipt.shift = receipt.shift or code == 42 or code == 54;
+                        receipt.tab = receipt.tab or code == 15;
+                    }
+                }
+            },
+            c.WL_KEYBOARD_KEY => {
+                _ = @cVaArg(&keys, c_uint); // serial
+                _ = @cVaArg(&keys, c_uint); // time
+                receipt.code = @cVaArg(&keys, c_uint);
+                receipt.state = @cVaArg(&keys, c_uint);
+            },
+            c.WL_KEYBOARD_MODIFIERS => {
+                _ = @cVaArg(&keys, c_uint); // serial
+                receipt.depressed = @cVaArg(&keys, c_uint);
+            },
+            c.WL_KEYBOARD_LEAVE => {},
+            else => {},
+        }
+        if (opcode == c.WL_KEYBOARD_ENTER or opcode == c.WL_KEYBOARD_KEY or opcode == c.WL_KEYBOARD_MODIFIERS or opcode == c.WL_KEYBOARD_LEAVE)
+            observe_keyboard(receipt);
+    };
     var arguments = @cVaStart();
     defer @cVaEnd(&arguments);
     for (0..event_arguments(number(resource), opcode)) |_| mix("argument", .{@cVaArg(&arguments, c_int)});

@@ -73,7 +73,7 @@ comptime {
     var seen: [std.enums.values(Action).len]bool = @splat(false);
     for (menu_rows) |row| {
         if (row.needs_window_state) hiding = true else if (hiding) @compileError("a menu row that can hide must be last");
-        const index = @intFromEnum(row.action);
+        const index = @backingInt(row.action);
         if (seen[index]) @compileError("menu action listed twice");
         seen[index] = true;
     }
@@ -171,8 +171,8 @@ pub const App = struct {
     recent: std.ArrayList([:0]u8) = .empty,
     environ: std.process.Environ = .empty,
     has_titlebar: bool = true,
-    /// The compositor draws the tabs in its titlebar (`client_tabs.zig`), so the
-    /// window has no strip of its own and its content starts at the top.
+    /// The actual server titlebar or a painted client titlebar owns the tabs;
+    /// content starts at the top only while one of those owners exists.
     strip_in_titlebar: bool = false,
     dragging: bool = false,
     drag_word: ?[2]usize = null,

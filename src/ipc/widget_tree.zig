@@ -2,7 +2,25 @@
 const std = @import("std");
 const ui = @import("ui");
 const protocol = @import("protocol.zig");
-const ClipRect = @import("handlers_panels.zig").ClipRect;
+pub const ClipRect = struct {
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+
+    pub fn intersect(first: ClipRect, second: ClipRect) ClipRect {
+        const x1 = @max(first.x, second.x);
+        const y1 = @max(first.y, second.y);
+        const x2 = @min(first.x + first.width, second.x + second.width);
+        const y2 = @min(first.y + first.height, second.y + second.height);
+        return .{
+            .x = x1,
+            .y = y1,
+            .width = @max(0, x2 - x1),
+            .height = @max(0, y2 - y1),
+        };
+    }
+};
 
 fn widgetTextWidth(w: *const ui.layout.Widget, label: []const u8) f64 {
     return switch (w.kind) {
@@ -13,27 +31,27 @@ fn widgetTextWidth(w: *const ui.layout.Widget, label: []const u8) f64 {
     };
 }
 
-fn describe(w: *ui.layout.Widget, node: *protocol.WidgetNodeData, allocator: std.mem.Allocator) !void {
+fn describe(w: *ui.layout.Widget, focused: ?*const ui.layout.Widget, node: *protocol.WidgetNodeData, allocator: std.mem.Allocator) !void {
     switch (w.kind) {
         .button => |button| {
             node.label = button.label;
             node.semantic_id = try std.fmt.allocPrint(allocator, "btn_{s}", .{button.label});
-            node.is_focused = ui.input.isFocused(w);
+            node.is_focused = focused == w;
             node.is_disabled = button.state == .disabled;
         },
         .text => |text| {
-            node.label = text.content;
+            if (!text.sensitive) node.label = text.content;
         },
         .row => |row| {
             node.label = row.label;
             node.semantic_id = try std.fmt.allocPrint(allocator, "row_{d}", .{row.id});
-            node.is_focused = if (row.radio) ui.input.isFocused(w) else row.selected;
+            node.is_focused = if (row.radio) focused == w else row.selected;
             node.is_disabled = row.state == .disabled;
             node.selected = row.selected;
             if (row.radio) node.checked = row.selected;
         },
         .checkbox => |checkbox| {
-            node.is_focused = ui.input.isFocused(w);
+            node.is_focused = focused == w;
             node.is_disabled = checkbox.disabled;
             node.label = checkbox.label;
             node.semantic_id = try std.fmt.allocPrint(allocator, "cb_{s}", .{checkbox.label});
@@ -47,7 +65,7 @@ fn describe(w: *ui.layout.Widget, node: *protocol.WidgetNodeData, allocator: std
         },
         .slider => |slider| {
             node.is_disabled = slider.disabled;
-            node.is_focused = ui.input.isFocused(w);
+            node.is_focused = focused == w;
             node.value = slider.value;
             node.min = slider.min;
             node.max = slider.max;
@@ -73,13 +91,13 @@ fn describe(w: *ui.layout.Widget, node: *protocol.WidgetNodeData, allocator: std
             node.selected = swatch.selected;
         },
         .text_input => |text_input| {
-            node.is_focused = ui.input.isFocused(w);
+            node.is_focused = focused == w;
             node.label = text_input.placeholder;
             node.semantic_id = "text_input";
             node.text_length = text_input.value.len;
         },
         // Expose focus for automation, never a secret's value or length.
-        .secret_input => node.is_focused = ui.input.isFocused(w),
+        .secret_input => node.is_focused = focused == w,
         .scroll_container => |scroll_container| {
             node.scroll_offset = scroll_container.scroll_offset;
             node.content_size = scroll_container.content_size;
@@ -101,6 +119,22 @@ pub fn walkWidgetTree(
     panel_x: i32,
     panel_y: i32,
     scroll_clip: ?ClipRect,
+) !void {
+    try walkRetained(w, list, allocator, ancestor_path, parent_index, panel_x, panel_y, scroll_clip, ui.input.activeDispatcher().focused);
+}
+
+/// Explicit dispatcher focus lets native inspect its own retained tree without
+/// changing global input routing. Geometry and state use the same Classic walk.
+pub fn walkRetained(
+    w: *ui.layout.Widget,
+    list: *std.ArrayList(protocol.WidgetNodeData),
+    allocator: std.mem.Allocator,
+    ancestor_path: []const u8,
+    parent_index: ?usize,
+    panel_x: i32,
+    panel_y: i32,
+    scroll_clip: ?ClipRect,
+    focused: ?*const ui.layout.Widget,
 ) !void {
     var path: ?[]const u8 = null;
     var child_ancestor_path = ancestor_path;
@@ -160,7 +194,7 @@ pub fn walkWidgetTree(
         .visible = visible,
         .clipped = clipped,
     };
-    try describe(w, &node, allocator);
+    try describe(w, focused, &node, allocator);
     if (w.automation_id) |id| node.semantic_id = id;
     try list.append(allocator, node);
 
@@ -202,6 +236,6 @@ pub fn walkWidgetTree(
     } else scroll_clip;
 
     for (w.children) |*child| {
-        try walkWidgetTree(child, list, allocator, child_ancestor_path, current_index, panel_x, panel_y, child_clip);
+        try walkRetained(child, list, allocator, child_ancestor_path, current_index, panel_x, panel_y, child_clip, focused);
     }
 }

@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import socket
 import struct
+import subprocess
 import sys
 import threading
 import time
@@ -22,16 +23,27 @@ KEYBOARD, MOUSE, TOUCHPAD, TOUCHSCREEN = range(4)
 LEFT = 0x110
 KEY_ESCAPE, KEY_DOWN, KEY_UP, KEY_ENTER, KEY_BACKSPACE = 1, 108, 103, 28, 14
 KEY_1, KEY_2, KEY_SUPER, KEY_ALT, KEY_TAB = 2, 3, 125, 56, 15
+LIMIT = "charge_control_end_threshold"
 TITLEBAR = 32  # app_kit's, above the content that the widget tree describes
 # Continues the harness's [input] section.
 CONFIG = """pointer_speed = 0.25
 key_repeat_rate = 30
 [animations]
 reduced_motion = "on"
+[power]
+charge_limit = 90
+"""
+# A frame would take a pixel from each side of the window's tile.
+FRAMELESS = """
+[[window_rules]]
+app_id = "rediwm-settings"
+decorations = "client"
 """
 
 
 WINDOW_WAITS = os.environ.get("REDIWM_TEST_WINDOW_WAITS") == "1"
+MOTION_IPC = os.environ.get("REDIWM_TEST_MOTION_IPC") == "1"
+SCREENSHOT_IPC = os.environ.get("REDIWM_TEST_SCREENSHOT_IPC") == "1"
 
 
 def pending(ipc, request_id, predicate):
@@ -57,10 +69,28 @@ def prepare(directory, env):
     config = Path(env["REDIWM_CONFIG"])
     text = config.read_text()
     assert text.startswith("[compositor]\n") and "\n[input]\n" in text, text
-    # One window fills the display above the taskbar, so a widget's place in
-    # the window is its place on the screen.
+    # One window fills the display above the taskbar.
     text = text.replace("[compositor]\n", '[compositor]\ndesktop_mode = "tiling"\nwindow_gap = 0\n')
-    config.write_text(text + CONFIG + ("\n[ipc]\nautomation = true\n" if WINDOW_WAITS else ""))
+    if WINDOW_WAITS:
+        from PIL import Image
+        wallpaper = directory / "ipc-wallpaper.png"
+        Image.new("RGB", (16, 16), (42, 83, 129)).save(wallpaper)
+        text = text.replace("[compositor]\n", f'[compositor]\nwallpaper = "{wallpaper}"\n')
+    config.write_text(text + CONFIG + ("\n[ipc]\nautomation = true\n" if WINDOW_WAITS or MOTION_IPC or SCREENSHOT_IPC else "") + FRAMELESS)
+
+
+def laptop(root, driver, env):
+    """A battery whose firmware can stop charging early."""
+    hook = driver.with_name("battery_hook.so")
+    subprocess.run(["cc", "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror",
+                    Path(__file__).resolve().parent.parent / "battery_hook.c", "-ldl", "-o", hook], check=True)
+    battery = root / "power_supply/BAT0"
+    battery.mkdir(parents=True)
+    (battery / "type").write_text("Battery\n")
+    (battery / "uevent").write_text("POWER_SUPPLY_NAME=BAT0\nPOWER_SUPPLY_TYPE=Battery\nPOWER_SUPPLY_PRESENT=1\n"
+                                    "POWER_SUPPLY_STATUS=Not charging\nPOWER_SUPPLY_CAPACITY=64\n")
+    (battery / LIMIT).write_text("100\n")
+    env.update(LD_PRELOAD=f"{driver} {hook}", REDIWM_TEST_BATTERY_DIR=str(battery.parent))
 
 
 def wait(predicate, description, timeout=15):
@@ -109,8 +139,11 @@ class Settings:
     """The Settings window: its widget tree, and real pointer and key events."""
 
     def __init__(self, path, source, launch, command, env):
+        self.compositor = path
         self.path = path.with_name("settings." + path.name)
         self.source = source
+        self.motion_client = None
+        self.key_client = None
         # What Clint tells it, to see when a keymap really arrives.
         self.log = path.with_name("settings.log")
         with self.log.open("w") as log:
@@ -122,6 +155,19 @@ class Settings:
     def fills(self, width):
         """Settled at the size of the display, so its boxes are where they will stay."""
         wait(lambda: (self.settled() or {}).get("width") == width, f"Settings {width} wide", 30)
+
+    def floats(self):
+        """Settled at its own size, which is narrower than the display."""
+        wait(lambda: 0 < (self.settled() or {}).get("width", 0) < 1280, "Settings floats", 30)
+
+    def on_screen(self, x, y):
+        """A place in the window's content, where Clint shows it now."""
+        def window():
+            with IPCClient(self.compositor) as ipc:
+                shown = next(w for w in ipc.get_windows() if w["pid"] == self.process.pid)
+            return shown if shown["width"] == self.tree().get("width") else None
+        shown = wait(window, "Clint and Settings agree on the size")
+        return shown["x"] + x, shown["y"] + TITLEBAR + y
 
     def takes_input(self):
         self.click("settings_search")
@@ -167,7 +213,7 @@ class Settings:
             if widget["visible"] and not widget["clipped"]:
                 return widget
             view = self.widget("nav" if role == "row" else "settings_content", "scroll_container")["box"]
-            self.inject("p", view["x"] + 6, TITLEBAR + view["y"] + view["height"] // 2)
+            self.inject("p", *self.on_screen(view["x"] + 6, view["y"] + view["height"] // 2))
             below = widget["box"]["y"] + widget["box"]["height"] - view["y"] - view["height"]
             # Below the view, or under its upper edge, which can cover a little more.
             above = min(0, widget["box"]["y"] - view["y"])
@@ -178,14 +224,27 @@ class Settings:
 
     def point(self, name, role=None, fraction=.5):
         box = self.reveal(name, role)["box"]
-        return round(box["x"] + box["width"] * fraction), TITLEBAR + round(box["y"] + box["height"] / 2)
+        return self.on_screen(round(box["x"] + box["width"] * fraction), round(box["y"] + box["height"] / 2))
 
     def click(self, name, role=None, fraction=.5):
-        self.inject("p", *self.point(name, role, fraction))
+        x, y = self.point(name, role, fraction)
+        if self.motion_client is not None and name == "scale":
+            # Start well outside the scale widget. Only the IPC absolute
+            # and relative actions can bring the pointer to its target.
+            assert self.motion_client.move_cursor(4, 4, "NATIVE-1") == "Handled"
+            assert self.motion_client.move_cursor_relative(x - 4, y - 4) == "Handled"
+            self.motion_client = None
+        else:
+            self.inject("p", x, y)
         self.inject("b", LEFT, 1)
         self.inject("b", LEFT, 0)
 
     def key(self, code):
+        # Confirming a mode can asynchronously replace focus/layout before
+        # the separate release arrives. Leave that fixture event atomic.
+        if self.key_client is not None and code != KEY_ENTER:
+            self.key_client.key_down_up(code)
+            return
         self.inject("k", code, 1)
         self.inject("k", code, 0)
 
@@ -417,6 +476,34 @@ def check_save_failure(clint, displays):
 
 def check_pointers(clint, ui):
     ui.page("input")
+    # Strict DWT is a global native policy, not a selected-device libinput
+    # property. Exercise the real standalone Settings row and saved reload.
+    assert clint.state()["strict_disable_while_typing"] is False
+    # The global strict policy must sit immediately below normal DWT,
+    # above the unrelated click-lock and tap-mapping controls.
+    wait(ui.settled, "pointer rows settled")
+    toggles = {w["name"]: w["box"]["y"] for w in ui.tree()["widgets"] if w["role"] == "toggle"}
+    assert toggles["disable_while_typing"] < toggles["strict_disable_while_typing"] < toggles["click_lock"], toggles
+    ui.choose("pointer_device", "Fixture touchpad")
+    wait(lambda: ui.settled() and ui.chosen("pointer_device").startswith("Fixture touchpad"), "touchpad selected for independent DWT")
+    normal_dwt = lambda: clint.pointer("Fixture touchpad")["values"]["disable_while_typing"]
+    previous_normal = normal_dwt()
+    assert isinstance(previous_normal, bool), previous_normal
+    if previous_normal:
+        ui.click("disable_while_typing")
+        wait(lambda: normal_dwt() is False, "normal DWT disabled")
+    records = clint.saved().get("input_device", [])
+    for enabled in (True, False):
+        ui.click("strict_disable_while_typing")
+        wait(lambda: clint.saved()["input"].get("strict_disable_while_typing", False) is enabled
+             and clint.state()["strict_disable_while_typing"] is enabled,
+             f"strict DWT saved and accepted: {enabled}")
+        assert clint.saved().get("input_device", []) == records
+        assert normal_dwt() is False, "strict policy changed normal DWT"
+    if previous_normal:
+        ui.click("disable_while_typing")
+        wait(lambda: normal_dwt() is True, "normal DWT restored")
+    assert clint.state()["strict_disable_while_typing"] is False
     mouse = clint.pointer("Fixture mouse")
     for name in ("Fixture touchpad", "Fixture mouse"):
         ui.choose("pointer_device", name)
@@ -451,12 +538,20 @@ def check_pointer_requests(clint, ui, record):
     # The save after `pointer` failed: back to what the file says.
     assert clint.ask({"pointer": {"id": mouse["id"], "values": {"pointer_speed": -.5}}}) is None
     assert values()["pointer_speed"] == -.5
+    # Settings may just have saved. Once a later save is in effect, Clint has
+    # read that one too, and a single request restores it.
+    for rate in (31, 30):
+        clint.edit(f"key_repeat_rate = {61 - rate}", f"key_repeat_rate = {rate}")
+        wait(lambda: clint.state()["key_repeat_rate"] == rate, "a later save")
+    # Those saves can have restored it already.
+    assert clint.ask({"pointer": {"id": mouse["id"], "values": {"pointer_speed": -.5}}}) is None
+    assert values()["pointer_speed"] == -.5
     assert clint.ask({"pointer_restore": mouse["id"]}) is None
     assert abs(values()["pointer_speed"] - record()["pointer_speed"]) < .001
     # Never under a held button. Hold it where it clicks nothing: Settings must
     # not save while this test edits the file.
     view = ui.widget("settings_content", "scroll_container")["box"]
-    ui.inject("p", view["x"] + 6, TITLEBAR + view["y"] + 6)
+    ui.inject("p", *ui.on_screen(view["x"] + 6, view["y"] + 6))
     ui.inject("b", LEFT, 1)
     wait(lambda: clint.ask({"pointer": {"id": mouse["id"], "values": {"pointer_speed": 0}}}) == "Busy", "a held button refuses")
     # Nor its undo. Settings asks for that once, so the release does it.
@@ -494,16 +589,19 @@ def check_workspaces(clint, ui):
     ui.click("desktop_mode", fraction=1 / 8)
     wait(lambda: not clint.state()["workspaces"]["active"], "Classic from the page")
     assert clint.saved()["compositor"]["desktop_mode"] == "classic"
+    ui.floats()
     ui.click("desktop_mode", fraction=5 / 8)
     wait(lambda: clint.state()["workspaces"]["active"], "Tiling from the page")
     assert clint.state()["temporary_mode"] is None
-    wait(ui.settled, "Desktop page")
+    ui.fills(1280)
     # The active workspace, floating for now: only Clint knows, nothing is saved.
     before = clint.config.read_bytes()
     ui.choose("workspace_layout", "Floating")
     wait(lambda: clint.state()["workspaces"]["items"][0]["layout"] == "floating", "layout from the page")
+    ui.floats()
     ui.choose("workspace_layout", "Automatic")
     wait(lambda: clint.state()["workspaces"]["items"][0]["layout"] == "split", "back to split")
+    ui.fills(1280)
     assert clint.ask({"workspace_layout": {"workspace": 2, "layout": "floating"}}) is None
     assert clint.state()["workspaces"]["items"][1]["layout"] == "floating"
     assert clint.state()["workspaces"]["items"][0]["layout"] == "split"
@@ -525,6 +623,7 @@ def check_workspaces(clint, ui):
     wait(lambda: clint.state()["temporary_mode"] is None, "saved mode is in effect")
     clint.edit('desktop_mode = "classic"', 'desktop_mode = "tiling"')
     wait(lambda: clint.state()["workspaces"]["active"], "split windows from the file")
+    ui.fills(1280)
     for action in ({"desktop_mode": "scrolling"}, {"desktop_mode": "canvas"}, {"toggle_panorama": {}},
                    {"zone_arrangement": {"workspace": 1, "choice": 0}}):
         assert clint.ask(action) == "Unsupported", action
@@ -605,6 +704,60 @@ def check_live_look(clint, ui, displays, storage):
     clint.edit('\nxkb_layout = "de"\ncursor_size = 48', "")
 
 
+def check_private_screenshot(clint, root):
+    first_path = root / "ipc-first.png"
+    second_path = root / "ipc-second.png"
+    first = clint.ipc.screenshot(str(first_path), output="NATIVE-1")
+    second = clint.ipc.screenshot(str(second_path), output="NATIVE-1")
+    for reply, path in ((first, first_path), (second, second_path)):
+        data = path.read_bytes()
+        assert data[:8] == b"\x89PNG\r\n\x1a\n", path
+        assert struct.unpack(">II", data[16:24]) == (1280, 800), reply
+        assert reply["width"] == 1280 and reply["height"] == 800, reply
+        assert reply["output_name"] == "NATIVE-1" and reply["capture_mode"] == "output", reply
+        assert reply["frame_seq"] > 0 and reply["path"] == str(path), reply
+    assert second["frame_seq"] > first["frame_seq"], (first, second)
+    before = first_path.read_bytes()
+    for args in ({"output": "nonexistent"}, {"mode": "isolated-window"}, {"include_cursor": True},
+                 {"path": "relative.png"}, {"path": str(first_path)}):
+        reply = clint.ipc.send_raw(json.dumps({"version": 1, "id": 43, "command": "screenshot", "params": args}))
+        assert "Err" in reply, reply
+    assert first_path.read_bytes() == before, "an existing capture was overwritten"
+
+
+def check_private_keyboard(path, ui):
+    def ask(peer, code, pressed):
+        return peer.send_raw(json.dumps({"version": 1, "id": 42, "command": "key",
+            "params": {"keycode": code, "pressed": pressed}}))
+
+    with IPCClient(path) as observer:
+        with IPCClient(path) as owner:
+            assert ask(owner, KEY_ALT, True) == {"id": 42, "Ok": "Handled"}
+            assert ask(owner, KEY_ALT, True) == {"id": 42, "Err": "KeyAlreadyHeld"}
+            assert ask(observer, KEY_ALT, False) == {"id": 42, "Err": "Busy"}
+            assert ask(observer, 768, True) == {"id": 42, "Err": "InvalidKey"}
+        # The owner disconnected while Alt was held. A new lease must become
+        # available without accepting a switcher or sending a foreign release.
+        def acquire():
+            reply = ask(observer, KEY_ALT, True)
+            if reply == {"id": 42, "Err": "Busy"}:
+                return False
+            assert reply == {"id": 42, "Ok": "Handled"}, reply
+            return True
+        wait(acquire, "private keyboard owner retired")
+        assert ask(observer, KEY_ALT, False) == {"id": 42, "Ok": "Handled"}
+        assert ask(observer, KEY_ALT, False) == {"id": 42, "Err": "KeyNotHeld"}
+        # A real fixture keyboard event wins over the private lease. The
+        # other peer can take a lease only after the real key is released.
+        with IPCClient(path) as owner:
+            assert ask(owner, KEY_ALT, True) == {"id": 42, "Ok": "Handled"}
+            ui.inject("k", KEY_ALT, 1)
+            ui.inject("k", KEY_ALT, 0)
+            wait(acquire, "physical input retired the private chord")
+            assert ask(observer, KEY_ALT, False) == {"id": 42, "Ok": "Handled"}
+            assert ask(owner, KEY_ALT, False) == {"id": 42, "Err": "KeyNotHeld"}
+
+
 def check_held_keys(clint, ui, commands):
     """A new keymap waits for the last key to come up, whoever consumed it."""
     base = clint.config.read_text()
@@ -659,6 +812,17 @@ def check_held_keys(clint, ui, commands):
     wait(lambda: ui.keymaps() > before, "new keymap after the return")
     wait(lambda: len(clint.state()["pointers"]) == 2, "devices after the return")
     back()
+    if MOTION_IPC:
+        # Exercise the same genuine compositor shortcut and the consumed-key
+        # keymap fence with IPC, not synthetic state in the query response.
+        clint.ipc.key(KEY_SUPER, True)
+        clint.ipc.key(KEY_2, True)
+        clint.ipc.key(KEY_SUPER, False)
+        wait(lambda: clint.state()["active_workspace"] == 2, "IPC shortcut routed")
+        before = layout("gb")
+        clint.ipc.key(KEY_2, False)
+        wait(lambda: ui.keymaps() > before, "keymap after IPC release")
+        back()
     clint.write(base)
     wait(lambda: clint.saved()["input"]["key_repeat_rate"] == clint.state()["key_repeat_rate"], "file as before")
 
@@ -890,6 +1054,51 @@ def check_spawn(clint, root):
     assert "Err" in clint.ipc.send_raw(json.dumps({"version": 1, "id": 5, "command": "spawn", "params": {"argv": []}}))
 
 
+def check_charge_limit(clint, ui, root):
+    """The firmware gets the limit at login and from Settings, not more often."""
+    limit = root / "power_supply/BAT0" / LIMIT
+    firmware = lambda: int(limit.read_text() or 0)
+    power = lambda: clint.state()["power"]
+    assert firmware() == 90, "the saved limit at login"
+    assert power()["battery"] and power()["charge_supported"] and power()["charge_writable"], power()
+    ui.page("power")
+    ui.choose("power_charge_limit", "80%")
+    wait(lambda: firmware() == 80 and power()["charge_percent"] == 80, "80%, and Settings knows")
+    assert clint.saved()["power"]["charge_limit"] == 80 and power()["message"] == ""
+    # Another save does not ask again, and what another program set stays.
+    limit.write_text("55\n")
+    rate = clint.state()["key_repeat_rate"]
+    clint.edit(f"key_repeat_rate = {rate}", f"key_repeat_rate = {rate + 1}")
+    wait(lambda: clint.state()["key_repeat_rate"] == rate + 1, "file applied")
+    clint.edit(f"key_repeat_rate = {rate + 1}", f"key_repeat_rate = {rate}")
+    wait(lambda: clint.state()["key_repeat_rate"] == rate, "file applied")
+    assert firmware() == 55
+    limit.chmod(0o400)
+    clint.edit("charge_limit = 80", "charge_limit = 70")
+    wait(lambda: power()["message"] and not power()["charge_writable"], "the firmware cannot be told")
+    assert power()["charge_percent"] == 55 and firmware() == 55
+    limit.chmod(0o600)
+    clint.edit("charge_limit = 70", "charge_limit = 0")
+    wait(lambda: not power()["message"] and power()["charge_writable"], "nothing to tell it")
+    assert firmware() == 55, "Off leaves the firmware alone"
+    # A preview is not a decision: neither while it shows nor when it ends.
+    base = clint.config.read_text()
+    for leaves in (False, True):
+        with IPCClient(clint.path) as other:
+            text = base.replace("charge_limit = 0", "charge_limit = 60")
+            rate = clint.state()["key_repeat_rate"]
+            text = text.replace(f"key_repeat_rate = {rate}", f"key_repeat_rate = {rate + 7}")
+            assert clint.ask({"preview": text}, other) is None
+            wait(lambda: clint.state()["key_repeat_rate"] == rate + 7, "preview shown")
+            if not leaves:
+                assert clint.ask({"end_preview": {}}, other) is None
+                wait(lambda: clint.state()["key_repeat_rate"] == rate, "preview ended")
+        wait(lambda: clint.state()["key_repeat_rate"] == rate, "preview gone")
+        assert firmware() == 55
+    clint.edit("charge_limit = 0", "charge_limit = 60")
+    wait(lambda: firmware() == 60, "saved")
+
+
 def check_preview(clint):
     before = clint.config.read_text()
     with IPCClient(clint.path) as other:
@@ -901,15 +1110,88 @@ def check_preview(clint):
     assert clint.config.read_text() == before
 
 
+
+def check_explicit_reload(clint, runtime):
+    """The public command waits for the real config worker, not a queued read."""
+    saved = clint.config.read_text()
+    rate = clint.state()["key_repeat_rate"]
+    line = f"key_repeat_rate = {rate}"
+    assert saved.count(line) == 1
+
+    def command(peer, request_id, name):
+        peer.sock.sendall((json.dumps({"version": 1, "id": request_id, "command": name}) + "\n").encode())
+
+    def read_event(events, accepts):
+        while True:
+            event = json.loads(events.reader.readline())["ConfigLoaded"]
+            if accepts(event):
+                return event
+
+    with IPCClient(clint.path) as events, IPCClient(clint.path) as owner, IPCClient(clint.path) as request:
+        status = request.get_config()
+        assert status["config_path"] == str(clint.config)
+        assert events.request(raw_cmd={"version": 1, "command": "event_stream",
+                                       "params": {"events": ["config_loaded"]}}) == "Handled"
+        assert "StateSnapshot" in json.loads(events.reader.readline())
+        initial = json.loads(events.reader.readline())["ConfigLoaded"]
+        assert initial["generation"] >= status["generation"] and not initial["failed"], initial
+
+        # No disk save induces a watcher event here. Only the explicit reload
+        # can replace this preview with the real settings.
+        assert clint.ask({"preview": saved.replace(line, "key_repeat_rate = 77")}, owner) is None
+        wait(lambda: clint.state()["key_repeat_rate"] == 77, "manual reload preview")
+        with (runtime / "rediwm-config.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            try:
+                command(request, "reload-config", "reload_config")
+                command(request, "responsive", "version")
+                reply = json.loads(request.reader.readline())
+                assert reply["id"] == "responsive" and "Ok" in reply, reply
+                assert clint.state()["key_repeat_rate"] == 77, "reload overtook disk read"
+            finally:
+                fcntl.flock(lock, fcntl.LOCK_UN)
+        reply = json.loads(request.reader.readline())
+        assert reply == {"id": "reload-config", "Ok": "Handled"}, reply
+        assert clint.state()["key_repeat_rate"] == rate
+        loaded = read_event(events, lambda e: e["generation"] > initial["generation"] and not e["failed"])
+        applied = request.get_config()
+        assert applied["generation"] >= loaded["generation"] and applied["last_reload_result"] == "ok", applied
+
+        clint.write(saved + "\n[[outputs]]\nscale = = 3\n")
+        failed = read_event(events, lambda e: e["failed"])
+        assert failed["generation"] >= loaded["generation"], failed
+        assert clint.state()["key_repeat_rate"] == rate
+        assert request.reload_config() == "Handled"
+        failed_again = json.loads(events.reader.readline())["ConfigLoaded"]
+        assert failed_again["seq"] > failed["seq"] and failed_again["failed"], failed_again
+        assert failed_again["generation"] == failed["generation"]
+        bad = request.get_config()
+        assert bad["last_reload_result"] == "failed" and bad["last_reload_error"] == failed_again["error_name"]
+        clint.write(saved)
+        assert request.reload_config() == "Handled"
+        recovered = request.get_config()
+        assert recovered["last_reload_result"] == "ok" and recovered.get("last_reload_error") is None
+        assert recovered["generation"] > failed_again["generation"]
+        assert clint.state()["key_repeat_rate"] == rate
+    print("PASS: explicit config reload waits for disk completion, restores preview, reports failure and recovers")
+
 def check_nonsense(clint, server):
     actions = [{kind: value} for kind in ("brightness", "bass", "treble", "balance") for value in (-1e30, 0, 1e30, "nan", None)]
     actions += [{"cursor_theme": {"xcursor": "../../etc", "hyprcursor": "x" * 5000}}, {"no_such_action": {}}, {}, None, 5, []]
     for action in actions:
         clint.ask(action)
     assert clint.ask({"cursor_theme": {"xcursor": "default", "hyprcursor": "a-theme"}}) == "Unsupported"
-    for command in ("get_scene_tree", "quit", "reload_config", "get_shell_state", "get_input_state"):
+    for command in ("get_scene_tree", "quit", "get_input_state"):
         reply = clint.ipc.send_raw(json.dumps({"version": 1, "id": 3, "command": command}))
         assert "Err" in reply, (command, reply)
+    # Shell state is now a real read-only query, even outside the private
+    # simulated-input capability. Check the actual visible taskbar instead
+    # of treating the implemented command as unsupported.
+    reply = clint.ipc.send_raw(json.dumps({"version": 1, "id": 3, "command": "get_shell_state"}))
+    assert reply["id"] == 3 and "ShellState" in reply["Ok"], reply
+    bars = reply["Ok"]["ShellState"]["taskbars"]
+    assert any(bar["output"] == "NATIVE-1" and bar["box"]["width"] > 0 and
+               bar["box"]["height"] > 0 for bar in bars), bars
     for data in (b"\n", b"{}\n", b"[]\n", b"\xff\xfe\n", b"{\"version\":2}\n", b"x" * 70000):
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
             sock.connect(str(clint.path))
@@ -934,6 +1216,10 @@ def check_nonsense(clint, server):
 
 
 def check_lock(clint, launch, env, locker):
+    settings_id = next(window["id"] for window in clint.ipc.get_windows()
+                       if window["app_id"] == "rediwm-settings")
+    if MOTION_IPC:
+        clint.ipc.key(KEY_ALT, True)
     if WINDOW_WAITS:
         pending(clint.ipc, "locked", {"window_mapped": {"app_id": "never.maps"}})
     process = launch([locker, "lock"], env=env)
@@ -943,6 +1229,14 @@ def check_lock(clint, launch, env, locker):
         assert reply == {"id": "locked", "Err": "SessionLocked"}, reply
     before = clint.config.read_bytes()
     for request in ({"command": "windows"}, {"command": "focused_window"}, {"command": "get_settings_state"},
+                    {"command": "get_shell_state"}, {"command": "get_config_status"}, {"command": "reload_config"},
+                    {"command": "open_control_center", "params": {"page": "input"}},
+                    {"command": "close_panel", "params": {"panel": "control_center"}},
+                    {"command": "close_window", "params": {"id": settings_id}},
+                    {"command": "close_window"},
+                    {"command": "move_cursor", "params": {"x": 0, "y": 0}},
+                    {"command": "screenshot", "params": {}},
+                    {"command": "key", "params": {"keycode": KEY_ALT, "pressed": True}},
                     {"command": "settings_action", "params": {"action": {"output": {"output": "NATIVE-1", "scale": 2}}}},
                     {"command": "spawn", "params": {"argv": ["true"]}}):
         reply = clint.ipc.send_raw(json.dumps({"version": 1, "id": 4, **request}))
@@ -952,6 +1246,12 @@ def check_lock(clint, launch, env, locker):
     process.stdin.flush()
     clint.next_change()
     assert clint.output("NATIVE-1")["scale"] == 1
+    assert settings_id in {window["id"] for window in clint.ipc.get_windows()}, "close under lock removed Settings"
+    if MOTION_IPC:
+        stale = clint.ipc.send_raw(json.dumps({"version": 1, "id": 42, "command": "key",
+            "params": {"keycode": KEY_ALT, "pressed": False}}))
+        assert stale == {"id": 42, "Err": "KeyNotHeld"}, stale
+        clint.ipc.key_down_up(KEY_ALT)
 
 
 def switches(process):
@@ -984,11 +1284,26 @@ def check(root, env, binary, server, control, storage, source, commands, launch,
     check_state(clint)
     check_empty_desktop(clint.ipc)
     if WINDOW_WAITS:
+        ready = clint.ipc.wait_for("wallpaper_presented", timeout_ms=10000)
+        assert ready["condition"] == "wallpaper_presented", ready
+        if SCREENSHOT_IPC:
+            from PIL import Image
+            proof = root / "wallpaper-proof.png"
+            clint.ipc.screenshot(str(proof), output="NATIVE-1")
+            pixel = Image.open(proof).convert("RGB").getpixel((640, 400))
+            assert pixel == (42, 83, 129), pixel
+    if WINDOW_WAITS:
         with IPCClient(path) as abandoned:
             pending(abandoned, "gone", {"window_mapped": {"app_id": "rediwm-settings"}})
         pending(clint.ipc, "map", {"window_mapped": {"app_id": "rediwm-settings"}})
         pending(clint.ipc, 42, {"window_mapped": {}})
     ui = Settings(path, source, launch, [binary.parent / "rediwm-settings", "--page", "displays"], env)
+    # The standalone app shares the real Network page with Classic, even
+    # when no NetworkManager service is present in this fixture.
+    ui.page("network")
+    for card in ("network_overview", "wifi_card", "ethernet_card"):
+        ui.widget(card)
+    ui.page("displays")
     if WINDOW_WAITS:
         completed(clint.ipc, "map", "window_mapped")
         completed(clint.ipc, 42, "window_mapped")
@@ -1004,6 +1319,16 @@ def check(root, env, binary, server, control, storage, source, commands, launch,
     window = clint.ipc.get_focused_window()
     assert window["app_id"] == "rediwm-settings" and window["pid"] == ui.process.pid, window
     if WINDOW_WAITS:
+        debug = clint.ipc.get_window_debug(window["id"])
+        assert debug["id"] == window["id"] and debug["pid"] == ui.process.pid, debug
+        assert debug["client_box"] == {key: window[key] for key in ("x", "y", "width", "height")}, debug
+        assert debug["buffer_width"] > 0 and debug["buffer_height"] > 0 and debug["buffer_scale"] >= 1, debug
+        assert debug["configure_serial"] > 0 and debug["ack_serial"] > 0, debug
+        assert debug["source_box"]["width"] > 0 and debug["source_box"]["height"] > 0, debug
+        assert debug["surface_colors"][0]["root"], debug
+        assert "NATIVE-1" in debug["outputs"], debug
+        assert clint.ipc.wait_for("window_geometry_settled", window_id=window["id"])["condition"] == "window_geometry_settled"
+    if WINDOW_WAITS:
         assert clint.ipc.wait_for("window_focused", window_id=window["id"])["condition"] == "window_focused"
     with IPCClient(path) as other:
         assert window in other.get_windows()
@@ -1011,7 +1336,22 @@ def check(root, env, binary, server, control, storage, source, commands, launch,
         assert window in snapshot["windows"] and snapshot["focused_window_id"] == window["id"]
         assert snapshot["session_id"] and snapshot["session_id"] == clint.ipc.get_state()["session_id"]
         assert [w["id"] for w in other.get_workspaces() if w["is_focused"]] == [window["workspace_id"]]
+    if SCREENSHOT_IPC:
+        check_private_screenshot(clint, root)
+    if MOTION_IPC:
+        invalid = clint.ipc.send_raw(json.dumps({"version": 1, "id": 100, "command": "move_cursor",
+            "params": {"x": -1, "y": 0, "output": "NATIVE-1"}}))
+        assert invalid == {"id": 100, "Err": "InvalidCoordinates: out of bounds"}, invalid
+        # The existing real Settings scale-change acceptance now depends
+        # on the private motion commands, not an additional fake mouse.
+        ui.motion_client = clint.ipc
+    if MOTION_IPC:
+        ui.key_client = clint.ipc
     check_displays(clint, ui, displays)
+    ui.key_client = None
+    assert ui.motion_client is None
+    if MOTION_IPC:
+        check_private_keyboard(path, ui)
     check_output_requests(clint, displays)
     check_display_switch(clint, ui, monitor)
     check_save_failure(clint, displays)
@@ -1021,7 +1361,9 @@ def check(root, env, binary, server, control, storage, source, commands, launch,
     check_outside_changes(clint, ui, displays)
     check_live_look(clint, ui, displays, storage)
     check_spawn(clint, root)
+    check_charge_limit(clint, ui, root)
     check_preview(clint)
+    check_explicit_reload(clint, Path(env["XDG_RUNTIME_DIR"]))
     check_preview_theme(clint, displays, storage)
     check_preview_race(clint, path.parent)
     check_preview_owner(clint, path.parent)
@@ -1065,84 +1407,6 @@ def check(root, env, binary, server, control, storage, source, commands, launch,
     assert server.wait(timeout=6) == 0
     assert not path.exists(), "the socket outlived its compositor"
     assert displays.events[-1] == ("released", 0), displays.events[-4:]
-
-
-def check_seat(env, server, control, source, commands, monitor):
-    """The card goes to another session before Clint is told, or without a word."""
-    displays = Displays(control)
-    displays.start()
-    path = Path(env["XDG_RUNTIME_DIR"]) / "rediwm-native-kms.sock"
-    wait(path.exists, "Clint's socket")
-    clint = Clint(path, Path(env["REDIWM_CONFIG"]))
-    def plug():
-        for device in (KEYBOARD, MOUSE):
-            source.sendall(struct.pack("=iii", ord("a"), device, 0))
-        wait(lambda: clint.state()["pointers"], "devices")
-
-    plug()
-    rate = lambda: clint.output("NATIVE-1")["refresh_mhz"]
-    faster = {"output": {"output": "NATIVE-1", "width": 1280, "height": 800, "refresh_mhz": 75000}}
-
-    def draw():
-        """A frame that the card refuses: Clint finds out by itself."""
-        before = displays.count("denied")
-        for x in (300, 340):
-            source.sendall(struct.pack("=iii", ord("p"), x, 300))
-        wait(lambda: displays.count("denied") > before, "a refused frame")
-
-    def told():
-        commands.sendall(b"d")
-        assert commands.recv(32) == b"paused"
-
-    def back(count=2):
-        lit = displays.count("enabled")
-        commands.sendall(b"e")
-        wait(lambda: displays.count("enabled") >= lit + count and len(clint.state()["outputs"]) == count, "back")
-
-    wait(lambda: rate() == 60000, "first frame")
-    # Before a frame was refused, and after: nothing is applied or saved.
-    saved = clint.config.read_bytes()
-    for notice in (lambda: time.sleep(.1), draw):
-        commands.sendall(b"r")
-        notice()
-        for change in (faster, {"output": {"output": "NATIVE-1", "scale": 1.25}}):
-            reply = clint.ask(change)
-            assert reply == "OutputUnavailable", (change, reply)
-        assert clint.config.read_bytes() == saved
-        # A display is unplugged meanwhile. That can wait, too.
-        monitor.sendall(b"1")
-        time.sleep(.3)
-        assert server.poll() is None and len(clint.state()["outputs"]) == 2
-        told()
-        back(1)
-        monitor.sendall(b"2")
-        wait(lambda: len(clint.state()["outputs"]) == 2, "both displays")
-        assert rate() == 60000 and clint.config.read_bytes() == saved
-    # Back, but away again before the card is open, twice.
-    told()
-    for _ in range(2):
-        lit = displays.count("enabled")
-        commands.sendall(b"x")
-        time.sleep(.2)
-        assert server.poll() is None and displays.count("enabled") == lit
-        assert clint.ask(faster) == "Unavailable"
-        told()
-    back()
-    # Nobody says why it is gone. Clint opens the card afresh, all of it.
-    commands.sendall(b"r")
-    draw()
-    lit = displays.count("enabled")
-    time.sleep(2)
-    assert displays.count("enabled") == lit, "too early"
-    wait(lambda: displays.count("enabled") == lit + 2, "the card taken back")
-    frames = displays.count("queued")
-    source.sendall(struct.pack("=iii", ord("p"), 500, 300))
-    wait(lambda: displays.count("queued") > frames, "frames again")
-    assert clint.ask(faster) is None and rate() == 75000
-    # Nor does it come back: the session ends instead of staying dark.
-    commands.sendall(b"R")
-    draw()
-    assert server.wait(timeout=8) == 1
 
 
 REFUSED = """[[outputs]]
@@ -1295,3 +1559,81 @@ def check_refused(env, binary, server, control, source, commands, monitor, launc
     server.terminate()
     assert server.wait(timeout=6) == 0
     assert displays.events[-1] == ("released", 0), displays.events[-4:]
+
+
+def check_seat(env, server, control, source, commands, monitor):
+    """The card goes to another session before Clint is told, or without a word."""
+    displays = Displays(control)
+    displays.start()
+    path = Path(env["XDG_RUNTIME_DIR"]) / "rediwm-native-kms.sock"
+    wait(path.exists, "Clint's socket")
+    clint = Clint(path, Path(env["REDIWM_CONFIG"]))
+    def plug():
+        for device in (KEYBOARD, MOUSE):
+            source.sendall(struct.pack("=iii", ord("a"), device, 0))
+        wait(lambda: clint.state()["pointers"], "devices")
+
+    plug()
+    rate = lambda: clint.output("NATIVE-1")["refresh_mhz"]
+    faster = {"output": {"output": "NATIVE-1", "width": 1280, "height": 800, "refresh_mhz": 75000}}
+
+    def draw():
+        """A frame that the card refuses: Clint finds out by itself."""
+        before = displays.count("denied")
+        for x in (300, 340):
+            source.sendall(struct.pack("=iii", ord("p"), x, 300))
+        wait(lambda: displays.count("denied") > before, "a refused frame")
+
+    def told():
+        commands.sendall(b"d")
+        assert commands.recv(32) == b"paused"
+
+    def back(count=2):
+        lit = displays.count("enabled")
+        commands.sendall(b"e")
+        wait(lambda: displays.count("enabled") >= lit + count and len(clint.state()["outputs"]) == count, "back")
+
+    wait(lambda: rate() == 60000, "first frame")
+    # Before a frame was refused, and after: nothing is applied or saved.
+    saved = clint.config.read_bytes()
+    for notice in (lambda: time.sleep(.1), draw):
+        commands.sendall(b"r")
+        notice()
+        for change in (faster, {"output": {"output": "NATIVE-1", "scale": 1.25}}):
+            reply = clint.ask(change)
+            assert reply == "OutputUnavailable", (change, reply)
+        assert clint.config.read_bytes() == saved
+        # A display is unplugged meanwhile. That can wait, too.
+        monitor.sendall(b"1")
+        time.sleep(.3)
+        assert server.poll() is None and len(clint.state()["outputs"]) == 2
+        told()
+        back(1)
+        monitor.sendall(b"2")
+        wait(lambda: len(clint.state()["outputs"]) == 2, "both displays")
+        assert rate() == 60000 and clint.config.read_bytes() == saved
+    # Back, but away again before the card is open, twice.
+    told()
+    for _ in range(2):
+        lit = displays.count("enabled")
+        commands.sendall(b"x")
+        time.sleep(.2)
+        assert server.poll() is None and displays.count("enabled") == lit
+        assert clint.ask(faster) == "Unavailable"
+        told()
+    back()
+    # Nobody says why it is gone. Clint opens the card afresh, all of it.
+    commands.sendall(b"r")
+    draw()
+    lit = displays.count("enabled")
+    time.sleep(2)
+    assert displays.count("enabled") == lit, "too early"
+    wait(lambda: displays.count("enabled") == lit + 2, "the card taken back")
+    frames = displays.count("queued")
+    source.sendall(struct.pack("=iii", ord("p"), 500, 300))
+    wait(lambda: displays.count("queued") > frames, "frames again")
+    assert clint.ask(faster) is None and rate() == 75000
+    # Nor does it come back: the session ends instead of staying dark.
+    commands.sendall(b"R")
+    draw()
+    assert server.wait(timeout=8) == 1

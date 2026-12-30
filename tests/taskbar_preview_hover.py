@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Taskbar preview deadlines, interaction and invalidation on private GLES2 outputs."""
+from wayland_test_socket import wayland_display_name
 import argparse
 import os
 from pathlib import Path
@@ -298,7 +299,7 @@ def run(binary, scale, edge):
             with IPCClient(tmp, timeout=10) as ipc:
                 ipc.wait_for("wallpaper_presented", timeout_ms=10000)
                 primary, *others = sorted(outputs(ipc))
-                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                display = wayland_display_name(tmp)
                 client_env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display)
                 windows = []
                 for index in range(3):

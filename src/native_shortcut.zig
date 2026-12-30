@@ -6,48 +6,70 @@ const c = @import("c_gfx");
 const keybinds = @import("config").keybinds;
 
 pub fn configured(action: ?keybinds.Action, auth: bool, recorder: bool) c_int {
-    return switch (action orelse return native.SHORTCUT_NONE) {
+    return switch (keybinds.routes.resolve(action orelse return native.SHORTCUT_NONE)) {
         .noop => native.SHORTCUT_NOOP,
-        .spawn => native.SHORTCUT_SPAWN,
-        .custom_command => native.SHORTCUT_CUSTOM_COMMAND,
-        .open_system_monitor => native.SHORTCUT_MONITOR,
+        .launch => |launch| switch (launch) {
+            .spawn => native.SHORTCUT_SPAWN,
+            .custom => native.SHORTCUT_CUSTOM_COMMAND,
+            .monitor => native.SHORTCUT_MONITOR,
+        },
         .workspace => |id| workspaceCode(id, false),
         .move_to_workspace => |id| workspaceCode(id, true),
-        .workspace_next => native.SHORTCUT_WORKSPACE_NEXT,
-        .workspace_prev => native.SHORTCUT_WORKSPACE_PREV,
-        .focus_next => native.SHORTCUT_NEXT,
-        .focus_prev => native.SHORTCUT_PREVIOUS,
-        .close_window => native.SHORTCUT_CLOSE,
-        .toggle_desktop_mode => native.SHORTCUT_LAYOUT_MODE,
-        .toggle_floating => native.SHORTCUT_LAYOUT_FLOAT,
-        .toggle_workspace_tiling => native.SHORTCUT_LAYOUT_WORKSPACE,
-        .toggle_split => native.SHORTCUT_LAYOUT_ROTATE,
-        .swap_left => native.SHORTCUT_LAYOUT_SWAP_LEFT,
-        .swap_right => native.SHORTCUT_LAYOUT_SWAP_RIGHT,
-        .swap_up => native.SHORTCUT_LAYOUT_SWAP_UP,
-        .swap_down => native.SHORTCUT_LAYOUT_SWAP_DOWN,
-        .resize_split_left => native.SHORTCUT_LAYOUT_RESIZE_LEFT,
-        .resize_split_right => native.SHORTCUT_LAYOUT_RESIZE_RIGHT,
-        .resize_split_up => native.SHORTCUT_LAYOUT_RESIZE_UP,
-        .resize_split_down => native.SHORTCUT_LAYOUT_RESIZE_DOWN,
-        .toggle_maximize => native.SHORTCUT_MAXIMIZE,
-        .toggle_fullscreen => native.SHORTCUT_FULLSCREEN,
-        .tile_left => native.SHORTCUT_TILE_LEFT,
-        .tile_right => native.SHORTCUT_TILE_RIGHT,
-        .tile_up => native.SHORTCUT_TILE_UP,
-        .tile_down => native.SHORTCUT_TILE_DOWN,
-        .focus_left => native.SHORTCUT_FOCUS_LEFT,
-        .focus_right => native.SHORTCUT_FOCUS_RIGHT,
-        .focus_up => native.SHORTCUT_FOCUS_UP,
-        .focus_down => native.SHORTCUT_FOCUS_DOWN,
-        .toggle_start_menu => native.SHORTCUT_START,
-        .toggle_power_menu => native.SHORTCUT_POWER,
-        .toggle_emoji => native.SHORTCUT_EMOJI,
-        .lock_screen => if (auth) native.SHORTCUT_LOCK else native.SHORTCUT_NONE,
-        .record_screen => if (recorder) native.SHORTCUT_RECORD_SCREEN else native.SHORTCUT_NONE,
-        .screenshot_region => native.SHORTCUT_SCREENSHOT_REGION,
-        .screenshot_output => native.SHORTCUT_SCREENSHOT_OUTPUT,
-        else => native.SHORTCUT_NONE,
+        .workspace_cycle => |cycle| if (cycle == .next) native.SHORTCUT_WORKSPACE_NEXT else native.SHORTCUT_WORKSPACE_PREV,
+        .desktop_mode => native.SHORTCUT_LAYOUT_MODE,
+        .tiling => |tiling| switch (tiling) {
+            .toggle_floating => native.SHORTCUT_LAYOUT_FLOAT,
+            .toggle_workspace_tiling => native.SHORTCUT_LAYOUT_WORKSPACE,
+            .toggle_split => native.SHORTCUT_LAYOUT_ROTATE,
+            .swap_left => native.SHORTCUT_LAYOUT_SWAP_LEFT,
+            .swap_right => native.SHORTCUT_LAYOUT_SWAP_RIGHT,
+            .swap_up => native.SHORTCUT_LAYOUT_SWAP_UP,
+            .swap_down => native.SHORTCUT_LAYOUT_SWAP_DOWN,
+            .resize_split_left => native.SHORTCUT_LAYOUT_RESIZE_LEFT,
+            .resize_split_right => native.SHORTCUT_LAYOUT_RESIZE_RIGHT,
+            .resize_split_up => native.SHORTCUT_LAYOUT_RESIZE_UP,
+            .resize_split_down => native.SHORTCUT_LAYOUT_RESIZE_DOWN,
+            .consume_left, .consume_right, .cycle_column_width, .always_float_app, .always_tile_app, .forget_app_floating => native.SHORTCUT_NONE,
+        },
+        .window => |window| switch (window) {
+            .close => native.SHORTCUT_CLOSE,
+            .maximize => native.SHORTCUT_MAXIMIZE,
+            .fullscreen => native.SHORTCUT_FULLSCREEN,
+            .tile => |dir| switch (dir) {
+                .left => native.SHORTCUT_TILE_LEFT,
+                .right => native.SHORTCUT_TILE_RIGHT,
+                .up => native.SHORTCUT_TILE_UP,
+                .down => native.SHORTCUT_TILE_DOWN,
+            },
+            .focus => |focus| switch (focus) {
+                .cycle => |cycle| if (cycle == .next) native.SHORTCUT_NEXT else native.SHORTCUT_PREVIOUS,
+                .direction => |dir| switch (dir) {
+                    .left => native.SHORTCUT_FOCUS_LEFT,
+                    .right => native.SHORTCUT_FOCUS_RIGHT,
+                    .up => native.SHORTCUT_FOCUS_UP,
+                    .down => native.SHORTCUT_FOCUS_DOWN,
+                },
+            },
+            .grid, .depth, .zoom => native.SHORTCUT_NONE,
+        },
+        .shell => |shell| switch (shell) {
+            .launcher => native.SHORTCUT_START,
+            .power => native.SHORTCUT_POWER,
+            .emoji => native.SHORTCUT_EMOJI,
+            .clipboard, .overview, .panorama => native.SHORTCUT_NONE,
+        },
+        .session => |session| switch (session) {
+            .lock => if (auth) native.SHORTCUT_LOCK else native.SHORTCUT_NONE,
+            .logout, .poweroff, .reboot, .suspend_normal, .poweroff_auto, .reboot_auto, .suspend_auto, .restart_shell => native.SHORTCUT_NONE,
+        },
+        .capture => |capture| switch (capture) {
+            .region => native.SHORTCUT_SCREENSHOT_REGION,
+            .output => native.SHORTCUT_SCREENSHOT_OUTPUT,
+            .record => if (recorder) native.SHORTCUT_RECORD_SCREEN else native.SHORTCUT_NONE,
+        },
+        // These service actions retain their separate admission path in
+        // native_desktop_services; they are not seat shortcut codes.
+        .hardware, .power_profile, .input_source, .camera, .layout_snapshot, .undo, .restore_shortcuts => native.SHORTCUT_NONE,
     };
 }
 
@@ -150,4 +172,108 @@ test "native shortcut mapping honors configured actions, noop and unsupported mo
     try t.expectEqual(native.SHORTCUT_PREVIOUS, fallback(.{ .alt = true, .shift = true }, c.XKB_KEY_ISO_Left_Tab, true, true));
     try t.expectEqual(native.SHORTCUT_NONE, fallback(.{ .alt = true, .logo = true }, c.XKB_KEY_F4, true, true));
     try t.expectEqual(native.SHORTCUT_START, fallback(.{ .logo = true }, c.XKB_KEY_space, true, true));
+}
+
+// Frozen 3ea1a23d configured mapper, test-only comparison of the exact
+// C ABI results before and after the semantic-route extraction.
+fn legacyConfigured(action: ?keybinds.Action, auth: bool, recorder: bool) c_int {
+    return switch (action orelse return native.SHORTCUT_NONE) {
+        .noop => native.SHORTCUT_NOOP,
+        .spawn => native.SHORTCUT_SPAWN,
+        .custom_command => native.SHORTCUT_CUSTOM_COMMAND,
+        .open_system_monitor => native.SHORTCUT_MONITOR,
+        .workspace => |id| workspaceCode(id, false),
+        .move_to_workspace => |id| workspaceCode(id, true),
+        .workspace_next => native.SHORTCUT_WORKSPACE_NEXT,
+        .workspace_prev => native.SHORTCUT_WORKSPACE_PREV,
+        .focus_next => native.SHORTCUT_NEXT,
+        .focus_prev => native.SHORTCUT_PREVIOUS,
+        .close_window => native.SHORTCUT_CLOSE,
+        .toggle_desktop_mode => native.SHORTCUT_LAYOUT_MODE,
+        .toggle_floating => native.SHORTCUT_LAYOUT_FLOAT,
+        .toggle_workspace_tiling => native.SHORTCUT_LAYOUT_WORKSPACE,
+        .toggle_split => native.SHORTCUT_LAYOUT_ROTATE,
+        .swap_left => native.SHORTCUT_LAYOUT_SWAP_LEFT,
+        .swap_right => native.SHORTCUT_LAYOUT_SWAP_RIGHT,
+        .swap_up => native.SHORTCUT_LAYOUT_SWAP_UP,
+        .swap_down => native.SHORTCUT_LAYOUT_SWAP_DOWN,
+        .resize_split_left => native.SHORTCUT_LAYOUT_RESIZE_LEFT,
+        .resize_split_right => native.SHORTCUT_LAYOUT_RESIZE_RIGHT,
+        .resize_split_up => native.SHORTCUT_LAYOUT_RESIZE_UP,
+        .resize_split_down => native.SHORTCUT_LAYOUT_RESIZE_DOWN,
+        .toggle_maximize => native.SHORTCUT_MAXIMIZE,
+        .toggle_fullscreen => native.SHORTCUT_FULLSCREEN,
+        .tile_left => native.SHORTCUT_TILE_LEFT,
+        .tile_right => native.SHORTCUT_TILE_RIGHT,
+        .tile_up => native.SHORTCUT_TILE_UP,
+        .tile_down => native.SHORTCUT_TILE_DOWN,
+        .focus_left => native.SHORTCUT_FOCUS_LEFT,
+        .focus_right => native.SHORTCUT_FOCUS_RIGHT,
+        .focus_up => native.SHORTCUT_FOCUS_UP,
+        .focus_down => native.SHORTCUT_FOCUS_DOWN,
+        .toggle_start_menu => native.SHORTCUT_START,
+        .toggle_power_menu => native.SHORTCUT_POWER,
+        .toggle_emoji => native.SHORTCUT_EMOJI,
+        .lock_screen => if (auth) native.SHORTCUT_LOCK else native.SHORTCUT_NONE,
+        .record_screen => if (recorder) native.SHORTCUT_RECORD_SCREEN else native.SHORTCUT_NONE,
+        .screenshot_region => native.SHORTCUT_SCREENSHOT_REGION,
+        .screenshot_output => native.SHORTCUT_SCREENSHOT_OUTPUT,
+        else => native.SHORTCUT_NONE,
+    };
+}
+
+test "native shortcut mapping equals the prior seat code for every action and capability combination" {
+    const t = std.testing;
+    inline for (@typeInfo(keybinds.Action).@"union".field_names) |field| {
+        const T = @FieldType(keybinds.Action, field);
+        for ([_]bool{ false, true }) |auth| {
+            for ([_]bool{ false, true }) |recorder| {
+                if (T == u8) {
+                    for (0..256) |id| {
+                        const action = @unionInit(keybinds.Action, field, @as(u8, @intCast(id)));
+                        try t.expectEqual(legacyConfigured(action, auth, recorder), configured(action, auth, recorder));
+                    }
+                } else {
+                    const action = @unionInit(keybinds.Action, field, switch (T) {
+                        void => {},
+                        []const u8 => "custom value",
+                        else => @compileError("add a shortcut test payload"),
+                    });
+                    try t.expectEqual(legacyConfigured(action, auth, recorder), configured(action, auth, recorder));
+                }
+            }
+        }
+    }
+    for ([_]bool{ false, true }) |auth| for ([_]bool{ false, true }) |recorder|
+        try t.expectEqual(legacyConfigured(null, auth, recorder), configured(null, auth, recorder));
+}
+
+test "native shortcut mapping retains 40 seat codes and nine separate service routes" {
+    const t = std.testing;
+    var seat: usize = 0;
+    var service: usize = 0;
+    var unsupported: usize = 0;
+    inline for (@typeInfo(keybinds.Action).@"union".field_names) |field| {
+        const action = @unionInit(keybinds.Action, field, switch (@FieldType(keybinds.Action, field)) {
+            void => {},
+            u8 => 1,
+            []const u8 => "command-1",
+            else => @compileError("add an action fixture"),
+        });
+        const mapped = configured(action, true, true);
+        switch (keybinds.routes.resolve(action)) {
+            .hardware, .input_source, .power_profile => {
+                try t.expectEqual(native.SHORTCUT_NONE, mapped);
+                service += 1;
+            },
+            else => if (mapped == native.SHORTCUT_NONE) {
+                unsupported += 1;
+            } else {
+                seat += 1;
+            },
+        }
+    }
+    try t.expectEqual(@as(usize, 40), seat);
+    try t.expectEqual(@as(usize, 9), service);
+    try t.expectEqual(@as(usize, 33), unsupported);
 }

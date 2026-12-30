@@ -7,9 +7,8 @@ const default_apps = @import("../config_runtime/default_apps.zig");
 const anim = ui.anim;
 const gpa = @import("../main.zig").gpa;
 const Self = @import("../Dock.zig");
-const max_pins = Self.max_pins;
+const model = @import("desktop_model").dock;
 const Shortcut = Self.Shortcut;
-const hidden = Self.hidden;
 
 /// Where a dragged application would be pinned for a pointer at layout
 /// position `x`, `y`: the gap before that pin. Null when it is not over the dock.
@@ -19,20 +18,13 @@ pub fn dropSlotAt(self: *const Self, x: f64, y: f64) ?usize {
     const local_y = y - @as(f64, @floatFromInt(self.box.y));
     if (local_x < 0 or local_y < 0 or local_x >= @as(f64, @floatFromInt(self.box.width)) or local_y >= @as(f64, @floatFromInt(self.box.height))) return null;
     const metrics = self.metrics();
-    return slotFor(if (self.position.vertical()) local_y else local_x, metrics.padding(), metrics.itemStep(), self.pin_base, self.pin_count);
+    return model.slotFor(if (self.position.vertical()) local_y else local_x, metrics.padding(), metrics.itemStep(), self.pin_base, self.pin_count);
 }
 
 /// The dock is on screen enough to be pointed at: an auto-hidden one is not
 /// there until it has mostly faded in.
 pub fn reachable(self: *const Self) bool {
     return self.visible and !self.parked and self.reveal.value(anim.nowMs()) >= 0.5;
-}
-
-/// The nearest gap between buttons, as a pin position: icons sit one `step`
-/// apart after `padding`, the first pin at button `base`.
-pub fn slotFor(along: f64, padding: i32, step: i32, base: usize, pins: usize) usize {
-    const gap = @round((along - @as(f64, @floatFromInt(padding))) / @as(f64, @floatFromInt(step)));
-    return @intFromFloat(std.math.clamp(gap - @as(f64, @floatFromInt(base)), 0, @as(f64, @floatFromInt(pins))));
 }
 
 pub fn pinIndex(self: *const Self, app_id: []const u8) ?usize {
@@ -44,7 +36,7 @@ pub fn pinIndex(self: *const Self, app_id: []const u8) ?usize {
 /// nothing: the gaps on either side of the pin itself, or it is gone.
 pub fn staysPut(self: *const Self, app_id: []const u8, slot: usize) bool {
     const from = self.pinIndex(app_id) orelse return true;
-    return slot == from or slot == from + 1;
+    return model.staysPut(from, slot);
 }
 
 /// The icon a pinned application's button shows, once it is loaded.
@@ -63,24 +55,12 @@ pub fn movePin(self: *Self, app_id: []const u8, slot: usize) void {
     const server = self.output.?.server;
     const old = server.config.compositor.dock_pinned_apps;
     const moving = self.pins[from].config_index;
-    const items = server.config.arena.allocator().alloc([]const u8, old.len) catch return;
-    var len: usize = 0;
-    var placed = false;
-    for (old, 0..) |id, i| {
-        if (i == moving) continue;
-        if (!placed and slot < self.pin_count and i == self.pins[slot].config_index) {
-            items[len] = old[moving];
-            len += 1;
-            placed = true;
-        }
-        items[len] = id;
-        len += 1;
-    }
-    if (!placed) {
-        items[len] = old[moving];
-        len += 1;
-    }
-    self.savePinned(items[0..len]);
+    self.savePinned(model.withMoved(server.config.arena.allocator(), old, moving, savedIndex(self, slot)) catch return);
+}
+
+/// Where pin `slot` is in the saved list; null after the last pin.
+fn savedIndex(self: *const Self, slot: usize) ?usize {
+    return if (slot < self.pin_count) self.pins[slot].config_index else null;
 }
 
 /// Shows (or clears) the drop marker of a drag in progress.
@@ -96,7 +76,7 @@ pub fn setDropSlot(self: *Self, slot: ?usize) void {
 pub fn pinApp(self: *Self, app_id: []const u8, slot: usize) void {
     const server = self.output.?.server;
     const old = server.config.compositor.dock_pinned_apps;
-    if (old.len >= max_pins or hidden(old, app_id)) return;
+    if (!model.takesPin(old, app_id)) return;
     {
         const snapshot = server.start_menu_catalog.retainSnapshot();
         defer snapshot.release();
@@ -108,28 +88,13 @@ pub fn pinApp(self: *Self, app_id: []const u8, slot: usize) void {
             if (self.shortcutShown(shortcut) and std.mem.eql(u8, matches[@intFromEnum(shortcut)].id, entry.id)) return;
         }
     }
-    const at = if (slot < self.pin_count) self.pins[slot].config_index else old.len;
-    const a = server.config.arena.allocator();
-    const items = a.alloc([]const u8, old.len + 1) catch return;
-    @memcpy(items[0..at], old[0..at]);
-    items[at] = a.dupe(u8, app_id) catch return;
-    @memcpy(items[at + 1 ..], old[at..]);
-    self.savePinned(items);
+    self.savePinned(model.withAdded(server.config.arena.allocator(), old, app_id, savedIndex(self, slot)) catch return);
 }
 
 pub fn unpinApp(self: *Self, app_id: []const u8) void {
     const server = self.output.?.server;
     const old = server.config.compositor.dock_pinned_apps;
-    const a = server.config.arena.allocator();
-    const items = a.alloc([]const u8, old.len) catch return;
-    var len: usize = 0;
-    for (old) |id| {
-        if (std.mem.eql(u8, id, app_id)) continue;
-        items[len] = id;
-        len += 1;
-    }
-    if (len == old.len) return;
-    self.savePinned(items[0..len]);
+    self.savePinned((model.without(server.config.arena.allocator(), old, app_id) catch return) orelse return);
 }
 
 pub fn savePinned(self: *Self, items: []const []const u8) void {

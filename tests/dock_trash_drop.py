@@ -4,6 +4,7 @@
 A real wl_data_device source (tests/desktop_transfer.c) drags a URI list onto the
 dock. The Trash is a real one under a scratch XDG_DATA_HOME, on the files' filesystem.
 """
+from wayland_test_socket import find_wayland_display_name
 import os
 import subprocess
 import tempfile
@@ -38,7 +39,7 @@ def run(auto_hide):
             with IPCClient(tmp) as ipc:
                 ipc.wait_for('wallpaper_presented', timeout_ms=10000)
                 ui = UIDriver(ipc)
-                display = wait_for(lambda: next((p.name for p in tmp.glob('wayland-*') if not p.name.endswith('.lock')), None), 'display')
+                display = wait_for(lambda: find_wayland_display_name(tmp), 'display')
 
                 def dock():
                     return ui.widgets('dock')

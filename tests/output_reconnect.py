@@ -5,6 +5,7 @@ output it was on before the first of them dropped, at the same place, even when
 several outputs (or all of them) drop before any comes back.
 
 `python3 tests/output_reconnect.py [case index ...]` runs the chosen cases."""
+from wayland_test_socket import wayland_display_name
 import os
 from pathlib import Path
 import shlex
@@ -63,7 +64,7 @@ def run_case(name, output_count, homes, drops, returns, maximize=(), primary=Non
         try:
             with IPCClient(tmp) as ipc:
                 wait_for(lambda: len(ipc.get_outputs()) == output_count, "outputs missing")
-                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                display = wayland_display_name(tmp)
                 ipc.action("set_camera", {"x": 0, "y": 0})
                 windows = []
                 for index, home in enumerate(homes):

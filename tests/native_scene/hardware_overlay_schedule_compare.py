@@ -213,6 +213,7 @@ ORIGIN_SITES = (
     'xwm_windows_handle',
     'xwm_windows_handle_2',
     'xwm_windows_xwm_apply_snap',
+    'window_rules_changed',
 )
 
 ORIGIN_DETAILS = (
@@ -235,6 +236,7 @@ ORIGIN_DETAILS = (
     'panel_battery_shimmer',
     'panel_settings',
     'panel_geometry',
+    'band_visual',
 )
 
 def origin_coverage(lines):

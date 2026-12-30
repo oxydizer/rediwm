@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Calculator keyboard/keypad arithmetic and layout in a private compositor."""
+from wayland_test_socket import wayland_display_name
 import os
 from pathlib import Path
 import subprocess
@@ -30,7 +31,7 @@ def run(scale):
         app = None
         try:
             with IPCClient(tmp, timeout=20) as ipc:
-                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                display = wayland_display_name(tmp)
                 app_env = dict(os.environ, **env, XDG_RUNTIME_DIR=directory,
                                WAYLAND_DISPLAY=display, REDIWM_CONFIG=str(tmp / "rediwm-config.toml"))
                 app_env.pop("REDIWM_THEME", None)

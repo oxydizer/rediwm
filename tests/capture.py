@@ -4,6 +4,7 @@ Check SHM pixels, optional GBM/DMA-BUF frames, native-window isolation,
 source lifetime, capture status, Stop sharing and screenshot coexistence.
 See docs/screen-sharing.md for the contract and qualification limits.
 """
+from wayland_test_socket import wayland_display_name
 import os
 from pathlib import Path
 import shlex
@@ -58,7 +59,7 @@ def run_case(client_binary, renderer, command, valid_formats, argb_format, label
         client_log = tmp / "client.log"
         try:
             socket_path = wait_for(lambda: next(tmp.glob("rediwm-*.sock"), None), "IPC unavailable")
-            display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+            display = wayland_display_name(tmp)
             env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display)
             with client_log.open("w") as output:
                 client = subprocess.Popen([str(client_binary)], stdin=subprocess.PIPE,
@@ -180,7 +181,7 @@ def run_window_capture_case(client_binary):
         client_log = tmp / "client.log"
         try:
             socket_path = wait_for(lambda: next(tmp.glob("rediwm-*.sock"), None), "IPC unavailable")
-            display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+            display = wayland_display_name(tmp)
             env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display)
             env["CAPTURE_DECORATE"] = "1"
             with client_log.open("w") as output:
@@ -298,7 +299,7 @@ def run_window_occlusion_case(client_binary):
         top_log = tmp / "top.log"
         try:
             socket_path = wait_for(lambda: next(tmp.glob("rediwm-*.sock"), None), "IPC unavailable")
-            display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+            display = wayland_display_name(tmp)
             base_env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display)
 
             with bottom_log.open("w") as out:
@@ -450,7 +451,7 @@ def run_window_camera_case(client_binary):
         client_log = tmp / "client.log"
         try:
             socket_path = wait_for(lambda: next(tmp.glob("rediwm-*.sock"), None), "IPC unavailable")
-            display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+            display = wayland_display_name(tmp)
             env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display)
             with client_log.open("w") as output:
                 client = subprocess.Popen([str(client_binary)], stdin=subprocess.PIPE,
@@ -548,7 +549,7 @@ def run_window_minimize_case(client_binary):
         client_log = tmp / "client.log"
         try:
             socket_path = wait_for(lambda: next(tmp.glob("rediwm-*.sock"), None), "IPC unavailable")
-            display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+            display = wayland_display_name(tmp)
             env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display)
             with client_log.open("w") as output:
                 client = subprocess.Popen([str(client_binary)], stdin=subprocess.PIPE,
@@ -636,7 +637,7 @@ def run_window_resize_case(client_binary):
         client_log = tmp / "client.log"
         try:
             socket_path = wait_for(lambda: next(tmp.glob("rediwm-*.sock"), None), "IPC unavailable")
-            display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+            display = wayland_display_name(tmp)
             env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display)
             with client_log.open("w") as output:
                 client = subprocess.Popen([str(client_binary)], stdin=subprocess.PIPE,
@@ -737,7 +738,7 @@ def run_window_destroy_case(client_binary):
         watcher_log = tmp / "watcher.log"
         try:
             socket_path = wait_for(lambda: next(tmp.glob("rediwm-*.sock"), None), "IPC unavailable")
-            display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+            display = wayland_display_name(tmp)
             base_env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display)
 
             with owner_log.open("w") as out:
@@ -842,7 +843,7 @@ def run_stop_all_case(client_binary):
         client_log = tmp / "client.log"
         try:
             socket_path = wait_for(lambda: next(tmp.glob("rediwm-*.sock"), None), "IPC unavailable")
-            display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+            display = wayland_display_name(tmp)
             env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display)
             with client_log.open("w") as output:
                 client = subprocess.Popen([str(client_binary)], stdin=subprocess.PIPE,
@@ -926,7 +927,7 @@ def run_capture_state_case(client_binary):
         client_log = tmp / "client.log"
         try:
             socket_path = wait_for(lambda: next(tmp.glob("rediwm-*.sock"), None), "IPC unavailable")
-            display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+            display = wayland_display_name(tmp)
             env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display)
             with client_log.open("w") as output:
                 client = subprocess.Popen([str(client_binary)], stdin=subprocess.PIPE,
@@ -1011,7 +1012,7 @@ def run_idle_blank_case(client_binary):
         second_client_log = tmp / "client2.log"
         try:
             socket_path = wait_for(lambda: next(tmp.glob("rediwm-*.sock"), None), "IPC unavailable")
-            display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+            display = wayland_display_name(tmp)
             env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display)
             with client_log.open("w") as output:
                 client = subprocess.Popen([str(client_binary)], stdin=subprocess.PIPE,
@@ -1120,7 +1121,7 @@ def run_output_destroy_case(client_binary):
         client_log = tmp / "client.log"
         try:
             socket_path = wait_for(lambda: next(tmp.glob("rediwm-*.sock"), None), "IPC unavailable")
-            display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+            display = wayland_display_name(tmp)
             env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display)
             with client_log.open("w") as output:
                 client = subprocess.Popen([str(client_binary)], stdin=subprocess.PIPE,
@@ -1188,7 +1189,7 @@ def run_screenshot_coexistence_case(client_binary):
         client_log = tmp / "client.log"
         try:
             socket_path = wait_for(lambda: next(tmp.glob("rediwm-*.sock"), None), "IPC unavailable")
-            display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+            display = wayland_display_name(tmp)
             env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display)
             with client_log.open("w") as output:
                 client = subprocess.Popen([str(client_binary)], stdin=subprocess.PIPE,

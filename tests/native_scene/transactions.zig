@@ -50,6 +50,8 @@ export fn wl_resource_create(_: ?*c.struct_wl_client, _: [*c]const c.struct_wl_i
 export fn wl_resource_get_client(_: Resource) ?*c.struct_wl_client {
     return null;
 }
+extern fn test_window_open(surface: *Surface) void;
+
 export fn wl_client_post_no_memory(_: ?*c.struct_wl_client) void {}
 export fn wl_resource_set_implementation(resource: Resource, requests: ?*const anyopaque, data: ?*anyopaque, gone: c.wl_resource_destroy_func_t) void {
     const target = slot(resource);
@@ -259,15 +261,25 @@ test "a delayed commit blocks only its own window tree and keeps commit order" {
     const child = fixture.child(1, 0);
     child.set_desync.?(null, surfaces[1].subsurface);
     held = fixture.attach(0);
+    surfaces[0].pending_scale = 2;
+    surfaces[0].pending_window.ack.serial = 77;
+    surfaces[0].pending_color = .{ .transfer = c.TRANSFER_PQ, .wide = true, .tagged = true };
     c.tree_commit(&surfaces[0], true);
+    // New pending state is not the delayed commit's live state.
+    surfaces[0].pending_scale = 1;
+    surfaces[0].pending_color = .{};
     const child_image = fixture.attach(1);
     c.tree_commit(&surfaces[1], true);
     const other = fixture.attach(3);
     c.tree_commit(&surfaces[3], true);
     try expect(fixture.shown(0) == null and fixture.shown(1) == null and fixture.shown(3) == other);
+    try expect(c.tree_geometry_pending(&surfaces[0]));
     held = null;
     c.tree_resume(&fixture.server);
     try expect(fixture.shown(0) != null and fixture.shown(1) == child_image and repaints == 3);
+    try expect(surfaces[0].committed_buffer_scale == 2 and surfaces[0].debug_applied_ack_serial == 77);
+    try expect(!c.tree_geometry_pending(&surfaces[0]));
+    try expect(surfaces[0].color.tagged and surfaces[0].color.transfer == c.TRANSFER_PQ);
 
     // A child captured by a synchronized parent can delay the parent too.
     child.set_sync.?(null, surfaces[1].subsurface);
@@ -283,6 +295,8 @@ test "a delayed commit blocks only its own window tree and keeps commit order" {
     fixture.server.failed = 0;
     c.tree_resume(&fixture.server);
     try expect(fixture.shown(0) == parent_image);
+    try expect(surfaces[0].committed_buffer_scale == 1 and surfaces[0].debug_applied_ack_serial == 77);
+    try expect(!surfaces[0].color.tagged);
 
     // Cancelling removes the surface's queued commits and their images.
     held = fixture.attach(3);
@@ -471,6 +485,8 @@ test "live native Wayland pinning preserves owner order, focus, geometry and loc
     for (0..4) |i| {
         _ = fixture.attach(i);
         c.tree_commit(&surfaces[i], true);
+        // Stacked, wherever each of them opened.
+        c.rediwm_node_set_position(&surfaces[i].tree.*.node, 0, 0);
         surfaces[i].visual.outputs = 1;
     }
     try expect(surfaces[1].window_rules == (c.DESKTOP_RULE_PINNED | c.DESKTOP_RULE_FLOAT));
@@ -521,7 +537,266 @@ test "live native Wayland pinning preserves owner order, focus, geometry and loc
     try fixture.deinit();
 }
 
+// These resources are fixture slots. Inspect the actual configure queue
+// rather than handing synthetic resource pointers to libwayland.
+export fn wl_display_next_serial(_: ?*c.struct_wl_display) u32 {
+    const Serial = struct {
+        var next: u32 = 0;
+    };
+    Serial.next += 1;
+    return Serial.next;
+}
+export fn wl_resource_get_version(_: Resource) c_int {
+    return 6;
+}
+export fn wl_resource_post_event(_: Resource, _: u32, ...) void {}
+extern fn bandClick(server: *Server, x: f64, y: f64, up_x: f64, click: bool) void;
+extern fn fixtureBand(enabled: bool) void;
+extern fn bandHit(server: *Server, x: f64, y: f64) i32;
+extern fn fixtureAccent(enabled: bool) void;
+
 test "actual snap preview scene produces exact scaled pixels, damage and transparent input" {
+    try scaledWindow(.preview);
+}
+
+test "border rim covers only exterior pixels and click queues inset tile then exact floating restore" {
+    try scaledWindow(.controls);
+    try scaledWindow(.reach);
+}
+
+extern fn fixtureStyle(width: i32, fill: u32) void;
+extern fn fixtureChrome(backing: u32, outer: u32, inner: u32, tint: u32, active: u32) void;
+extern fn fixtureHover(x: f64, y: f64, inside: bool) void;
+extern fn fixtureHoverNeedsFrame(server: *Server) bool;
+extern fn fixtureSculpt(enabled: bool) void;
+extern fn fixturePressed(server: *Server, x: f64, y: f64, pressed: bool) void;
+
+test "translucent rim retains chrome backing and actual hovered segment at 125 percent" {
+    try scaledWindow(.themed_controls);
+}
+
+test "125 percent native rim paints relief and a retained moving edge light without touching client pixels" {
+    try scaledWindow(.sculpted_controls);
+}
+
+test "125 percent fixed rims follow acquired maximized and tiled configures across reload" {
+    try scaledWindow(.maximized);
+    try scaledWindow(.tiled);
+}
+
+fn commitFixed(s: *Surface, w: i32, d: i32, delay: bool) !void {
+    try expect(s.serials.size == @sizeOf(c.struct_window_configure));
+    const entry: *c.struct_window_configure = @ptrCast(@alignCast(s.serials.data.?));
+    const b = entry.box;
+    try expect(b.x == d and b.y == d and b.width == w - 2 * d and b.height == 80 - 2 * d);
+    try expect(c.window_take_configure(s, entry.serial));
+    s.pending_window.geometry = .{ .width = b.width, .height = b.height };
+    if (s.latest) |old| _ = c.pixman_image_unref(old);
+    const img = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, b.width, b.height, null, 0).?;
+    @memset(c.pixman_image_get_data(img)[0..@intCast(b.width * b.height)], 0xffffffff);
+    s.latest = img;
+    s.attached = true;
+    s.geometry_dirty = true;
+    if (delay) held = img;
+    c.tree_commit(s, true);
+}
+
+extern fn fixtureButtonsSurface(surface: ?*Surface) void;
+extern fn fixtureResizeEdges(server: *Server, x: f64, y: f64) u32;
+
+extern fn fixturePairPublish(server: *Server, a: *Surface, first: *const c.struct_half_placement, b: *Surface, second: *const c.struct_half_placement) bool;
+extern fn fixturePairSettle(server: *Server) void;
+extern fn fixturePairActive(server: *Server) bool;
+extern fn fixturePairFrame(s: *Surface, out: *c.struct_rediwm_snap, acquired: bool) bool;
+
+test "live paired half intent uses actual rendered unequal Buttons and Border rims and client ACKs" {
+    const Box = c.struct_rediwm_snap;
+    const Policy = struct {
+        fn gap(_: ?*anyopaque) callconv(.c) u32 {
+            return 8;
+        }
+        fn frame(server: *Server) !Box {
+            c.tree_stack(server);
+            try expect(c.render_layout_scene(server));
+            c.cull_covered(server);
+            server.damage = c.frame_damage(server);
+            if (server.damage.width != 0) c.software_frame(server);
+            try expect(server.failed == 0);
+            return server.damage;
+        }
+        fn last(s: *Surface) c.struct_window_configure {
+            const entries: [*]const c.struct_window_configure = @ptrCast(@alignCast(s.serials.data.?));
+            return entries[s.serials.size / @sizeOf(c.struct_window_configure) - 1];
+        }
+        fn commit(s: *Surface, entry: c.struct_window_configure, delay: bool) !void {
+            try expect(c.window_take_configure(s, entry.serial));
+            const b = entry.box;
+            s.pending_window.geometry = .{ .width = b.width, .height = b.height };
+            if (s.latest) |old| _ = c.pixman_image_unref(old);
+            const img = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, b.width, b.height, null, 0).?;
+            @memset(c.pixman_image_get_data(img)[0..@intCast(b.width * b.height)], 0xffffffff);
+            s.latest = img;
+            s.attached = true;
+            s.geometry_dirty = true;
+            if (delay) held = img;
+            c.tree_commit(s, true);
+        }
+    };
+    var fixture: Fixture = .{};
+    try fixture.init();
+    defer fixture.deinit() catch unreachable;
+    const server = &fixture.server;
+    c.wl_array_init(&server.draws);
+    defer c.wl_array_release(&server.draws);
+    c.wl_array_init(&server.draw_history);
+    defer c.wl_array_release(&server.draw_history);
+    server.scene.*.buffer_damaged = c.image_changed;
+    server.scene.*.changed_data = server;
+    c.wl_list_init(&server.output_bindings);
+    server.head_count = 1;
+    server.heads[0].box = .{ .width = 800, .height = 600 };
+    server.heads[0].usable = server.heads[0].box;
+    server.heads[0].pixels = .{ .width = 1000, .height = 750 };
+    server.heads[0].mode.identity = 19;
+    server.heads[0].mode.scale = 150;
+    server.logical = server.heads[0].box;
+    server.output = c.pixman_image_create_bits(c.PIXMAN_x8r8g8b8, 1000, 750, null, 0).?;
+    defer _ = c.pixman_image_unref(server.output);
+    var host: c.struct_desktop_host = .{ .window_gap = Policy.gap };
+    server.desktop_input = &host;
+    const pair = [_]*Surface{ &fixture.surfaces[0], &fixture.surfaces[3] };
+    defer for (pair) |s| c.wl_array_release(&s.serials);
+    fixtureBand(true);
+    fixtureStyle(4, 0xff00ff00);
+    fixtureRadius(10); // Theme radius must not round the acquired fixed pair.
+    defer fixtureRadius(0);
+    fixtureButtonsSurface(pair[0]);
+    defer fixtureButtonsSurface(null);
+    defer fixtureBand(false);
+    defer fixtureStyle(4, 0xff00ff00);
+    for (pair, [_]usize{ 0, 3 }, 0..) |s, i, position| {
+        _ = fixture.attach(i);
+        c.tree_commit(s, true);
+        s.phase = c.ACKED;
+        // The fixture's resource is a real toplevel role slot.
+        s.role = s.base;
+        s.tile = @intCast(position + 1);
+        s.restore = .{ .x = 40, .y = 50, .width = 300, .height = 220 };
+        c.window_configure(s);
+        try Policy.commit(s, Policy.last(s), false);
+    }
+    server.full_repaint = true;
+    _ = try Policy.frame(server);
+    var halves: [2]c.struct_half_placement = @splat(.{});
+    for (pair, &halves) |s, *half| try expect(c.window_half_target(s, half, true));
+    try expect(halves[0].rim_depth == 2 and halves[1].rim_depth == 6);
+    try expect(halves[0].box.x == 8 and halves[0].box.width == 388 and halves[1].box.x == 404 and halves[1].box.width == 388);
+    // The actual rendered Buttons inner edge emits a normal resize edge;
+    // the complementary Border rim remains a band command, never resize.
+    try expect(fixtureResizeEdges(server, 395, 200) == c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT);
+    try expect(bandHit(server, 405, 200) >= 0 and fixtureResizeEdges(server, 405, 200) == 0);
+
+    var desired = [_]Box{ halves[0].box, halves[1].box };
+    desired[0].width += 76;
+    desired[1].x += 76;
+    desired[1].width -= 76;
+    const prior = [_]Box{ c.window_bounds(pair[0]), c.window_bounds(pair[1]) };
+    for (pair, &halves, desired) |s, *half, outer| {
+        try expect(c.window_half_resize(s, half, outer, true));
+        const req = Policy.last(s);
+        try expect(req.box.x == outer.x + half.rim_depth and req.box.width == outer.width - 2 * half.rim_depth);
+        try expect(req.box.y == outer.y + half.rim_depth and req.box.height == outer.height - 2 * half.rim_depth);
+        try expect(req.rim.outer + req.rim.band + req.rim.inner == half.rim_depth);
+        half.box = outer;
+    }
+    try expect(fixturePairPublish(server, pair[0], &halves[0], pair[1], &halves[1]));
+    const receipt = struct {
+        fn check(members: [2]*Surface, expected: [2]Box) !void {
+            for (members, expected) |s, outer| {
+                var shown: Box = undefined;
+                try expect(fixturePairFrame(s, &shown, false));
+                try expect(std.meta.eql(shown, outer));
+            }
+        }
+    }.check;
+    _ = try Policy.frame(server);
+    try receipt(pair, desired);
+    try expect(pair[0].visual.item.clip == null and pair[1].visual.item.clip == null);
+    // Both desired rims are presented while neither client has ACKed. The
+    // acquired bounds are real, untouched and intentionally different.
+    try expect(std.meta.eql(c.window_bounds(pair[0]), prior[0]) and std.meta.eql(c.window_bounds(pair[1]), prior[1]));
+    var actual_frame: Box = undefined;
+    try expect(!fixturePairFrame(pair[0], &actual_frame, true) and !fixturePairFrame(pair[1], &actual_frame, true));
+    const pixels = c.pixman_image_get_data(server.output);
+    const stride: usize = @intCast(@divTrunc(c.pixman_image_get_stride(server.output), 4));
+    // A missing strip is themed; the old shrinking peer is clipped behind
+    // it even before the peer commits. Retained outer pixels stay white.
+    try expect(pixels[250 * stride + 475] == 0xffffffff);
+    try expect(pixels[250 * stride + 525] != 0xffffffff and pixels[250 * stride + 525] != pixels[250 * stride + 562]);
+    var sx: c.wl_fixed_t = 0;
+    var sy: c.wl_fixed_t = 0;
+    try expect(c.surface_at(server, 420 * 256, 200 * 256, &sx, &sy) == null);
+    try expect(c.surface_at(server, 500 * 256, 200 * 256, &sx, &sy) == @as([*c]Surface, pair[1]) and sx == (500 - prior[1].x) * 256);
+    // Release the divider while the growing client is still stopped.
+    for (pair, &halves, desired) |s, *half, outer| try expect(c.window_half_resize(s, half, outer, false));
+    fixturePairSettle(server);
+    try Policy.commit(pair[1], Policy.last(pair[1]), false);
+    _ = try Policy.frame(server);
+    try receipt(pair, desired);
+    try expect(fixturePairActive(server) and std.meta.eql(c.window_bounds(pair[0]), prior[0]));
+    try expect(fixturePairFrame(pair[1], &actual_frame, true));
+    try expect((try Policy.frame(server)).width == 0);
+    // An ACK with a blocked acquire still cannot replace retained pixels.
+    try Policy.commit(pair[0], Policy.last(pair[0]), true);
+    _ = try Policy.frame(server);
+    try receipt(pair, desired);
+    try expect(fixturePairActive(server) and std.meta.eql(c.window_bounds(pair[0]), prior[0]));
+    held = null;
+    c.tree_resume(server);
+    _ = try Policy.frame(server);
+    try receipt(pair, desired);
+    try expect(!fixturePairActive(server) and pixels[250 * stride + 525] == 0xffffffff);
+    for (pair, &halves, desired) |s, *half, outer| {
+        try expect(c.window_half_target(s, half, true) and std.meta.eql(half.box, outer));
+        try expect(s.restore.width == 300 and s.serials.size == 0);
+    }
+    try expect(halves[1].box.x - (halves[0].box.x + halves[0].box.width) == 8);
+    try expect(c.window_bounds(pair[1]).width == 300);
+    try expect((try Policy.frame(server)).width == 0);
+    // A later movement must clear BOTH staged rims if either peer retires.
+    var more = desired;
+    more[0].width -= 20;
+    more[1].x -= 20;
+    more[1].width += 20;
+    for (pair, &halves, more) |s, *half, box| {
+        try expect(c.window_half_resize(s, half, box, true));
+        half.box = box;
+    }
+    try expect(fixturePairPublish(server, pair[0], &halves[0], pair[1], &halves[1]));
+    _ = try Policy.frame(server);
+    try receipt(pair, more);
+    pair[1].minimized = true;
+    _ = try Policy.frame(server);
+    try expect(!fixturePairActive(server));
+    try expect(fixturePairFrame(pair[0], &actual_frame, true) and std.meta.eql(actual_frame, desired[0]));
+}
+
+test "acquired Buttons rim stays painted until the next border configure is acquired" {
+    try scaledWindow(.buttons);
+}
+
+// Compare independently calculated bilinear coverage at 125% rather than
+// treating a resampled device texel as an exact source pixel. A tolerance
+// of two channel values covers Pixman fixed-point rounding only.
+fn expectColorNear(want: u32, got: u32, tolerance: u32) !void {
+    for ([_]u5{ 0, 8, 16, 24 }) |shift| {
+        const a: i32 = @intCast((want >> shift) & 255);
+        const b: i32 = @intCast((got >> shift) & 255);
+        try expect(@abs(a - b) <= tolerance);
+    }
+}
+
+fn scaledWindow(which: enum { preview, controls, themed_controls, sculpted_controls, maximized, tiled, buttons, reach }) !void {
     const Box = c.struct_rediwm_snap;
     const Policy = struct {
         var wanted: bool = true;
@@ -563,6 +838,7 @@ test "actual snap preview scene produces exact scaled pixels, damage and transpa
     server.heads[0].usable = server.heads[0].box;
     server.heads[0].pixels = .{ .width = 125, .height = 100 };
     server.heads[0].mode.identity = 19;
+    if (which == .buttons or which == .controls or which == .themed_controls or which == .sculpted_controls or which == .reach) server.heads[0].mode.scale = 150;
     server.logical = server.heads[0].box;
     server.output = c.pixman_image_create_bits(c.PIXMAN_x8r8g8b8, 125, 100, null, 0).?;
     defer _ = c.pixman_image_unref(server.output);
@@ -574,6 +850,7 @@ test "actual snap preview scene produces exact scaled pixels, damage and transpa
     const image = fixture.attach(0);
     @memset(c.pixman_image_get_data(image)[0..64], 0xffffffff);
     c.tree_commit(surface, true);
+    c.rediwm_node_set_position(&surface.tree.*.node, 0, 0);
     surface.phase = c.ACKED;
     surface.window.geometry = .{ .width = 8, .height = 8 };
     Policy.window = surface;
@@ -590,6 +867,283 @@ test "actual snap preview scene produces exact scaled pixels, damage and transpa
     const at = 3 * 256;
     try expect(c.surface_at(server, at, at, &sx, &sy) == @as([*c]Surface, surface));
 
+    if (which == .reach) {
+        fixtureBand(true);
+        fixtureStyle(4, 0xff00ff00);
+        defer fixtureBand(false);
+        c.rediwm_node_set_position(&surface.tree.*.node, 32, 32);
+        _ = try Policy.frame(server);
+        if (surface.latest) |old| _ = c.pixman_image_unref(old);
+        surface.latest = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 40, 40, null, 0).?;
+        surface.pending_window.geometry = .{ .width = 40, .height = 40 };
+        surface.attached = true;
+        surface.geometry_dirty = true;
+        c.tree_commit(surface, true);
+        _ = try Policy.frame(server);
+        // Actual rendered frame: x/y 26..78, all four painted rims.
+        // Fractional physical coordinate 25.6 logical is outside the rim.
+        try expect(fixtureResizeEdges(server, 25.6, 52) == c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT);
+        try expect(fixtureResizeEdges(server, 16, 52) == c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT);
+        try expect(fixtureResizeEdges(server, 15.75, 52) == 0);
+        try expect(fixtureResizeEdges(server, 25.6, 25.6) == c.XDG_TOPLEVEL_RESIZE_EDGE_TOP_LEFT);
+        try expect(bandHit(server, 26.4, 52) >= 0 and fixtureResizeEdges(server, 26.4, 52) == 0);
+        try expect(bandHit(server, 36, 52) == -1);
+        // A higher real client wins; the identical client underneath the
+        // floating frame loses to its invisible reach.
+        const cover = &fixture.surfaces[3];
+        _ = fixture.attach(3);
+        c.tree_commit(cover, true);
+        c.rediwm_node_set_position(&cover.tree.*.node, 21, 49);
+        _ = try Policy.frame(server);
+        try expect(fixtureResizeEdges(server, 25.6, 52) == 0);
+        c.rediwm_node_raise_to_top(&surface.tree.*.node);
+        _ = try Policy.frame(server);
+        try expect(c.surface_at(server, c.wl_fixed_from_double(25.6), 52 * 256, &sx, &sy) == @as([*c]Surface, cover));
+        try expect(fixtureResizeEdges(server, 25.6, 52) == c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT);
+        try expect(fixtureResizeEdges(server, 15.75, 52) == 0);
+        c.rediwm_node_raise_to_top(&cover.tree.*.node);
+        _ = try Policy.frame(server);
+        try expect(fixtureResizeEdges(server, 25.6, 52) == 0);
+        c.rediwm_node_set_enabled(&cover.tree.*.node, false);
+        _ = try Policy.frame(server);
+        surface.tile = 1;
+        try expect(fixtureResizeEdges(server, 25.6, 52) == 0);
+        return;
+    }
+    if (which == .buttons) {
+        fixtureBand(true);
+        fixtureStyle(0, 0xff00ff00);
+        defer fixtureBand(false);
+        defer fixtureStyle(4, 0xff00ff00);
+        defer c.wl_array_release(&surface.serials);
+        const row = 50 * stride;
+        surface.maximized = true;
+        c.window_configure(surface);
+        try commitFixed(surface, 100, 2, false);
+        _ = try Policy.frame(server);
+        const first = data[row];
+        try expect((first >> 16 & 255) > (first & 255));
+        try expect(data[row + 4] == 0xffffffff);
+        try expect(c.window_bounds(surface).x == 2 and surface.serials.size == 0);
+        try expect((try Policy.frame(server)).width == 0);
+        // A Buttons frame has resize edges, not an actionable snap band.
+        bandClick(server, 0.5, 40, 0.5, true);
+        try expect(surface.maximized and surface.serials.size == 0);
+        fixtureStyle(8, 0xff00ff00);
+        _ = try Policy.frame(server);
+        // A configure request is not a committed visual transaction.
+        try expect(data[row] == first and c.window_bounds(surface).x == 2);
+        try expect(data[row + 4] == 0xffffffff);
+        try commitFixed(surface, 100, 10, false);
+        _ = try Policy.frame(server);
+        try expect(c.window_bounds(surface).x == 10 and data[row + 14] == 0xffffffff);
+        try expect((try Policy.frame(server)).width == 0);
+        return;
+    }
+
+    if (which == .maximized or which == .tiled) {
+        defer c.wl_array_release(&surface.serials);
+        defer fixtureBand(false);
+        defer fixtureStyle(4, 0xff00ff00);
+        const w: i32 = if (which == .maximized) 100 else 50;
+        const right: usize = if (which == .maximized) 124 else 62;
+        const row = 50 * stride;
+        surface.maximized = which == .maximized;
+        surface.tile = if (which == .tiled) 1 else 0;
+        c.window_configure(surface);
+        try commitFixed(surface, w, 0, false);
+        _ = try Policy.frame(server);
+        fixtureBand(true);
+        _ = try Policy.frame(server);
+        try expect(data[row] == 0xffffffff and data[row + right] == 0xffffffff);
+        try commitFixed(surface, w, 6, true);
+        _ = try Policy.frame(server);
+        try expect(surface.serials.size == 0 and data[row] == 0xffffffff);
+        // Queue another size while the first ACK is waiting for acquisition.
+        fixtureStyle(6, 0xff00ff00);
+        _ = try Policy.frame(server);
+        held = null;
+        c.tree_resume(server);
+        _ = try Policy.frame(server);
+        try expect(data[row] == 0xffff0000 and data[row + right] == 0xffff0000 and data[row + 8] == 0xffffffff);
+        try commitFixed(surface, w, 8, false);
+        _ = try Policy.frame(server);
+        try expect(data[row + 7] == 0xff00ff00 and data[row + 10] == 0xffffffff);
+        try expectColorNear(0xff00b300, data[row + 8], 2);
+        fixtureStyle(6, 0xffffff00);
+        _ = try Policy.frame(server);
+        try expect(surface.serials.size == 0 and data[row + 7] == 0xffffff00);
+        try expectColorNear(0xffb3b300, data[row + 8], 2);
+        fixtureBand(false);
+        _ = try Policy.frame(server);
+        try expect(data[row] == 0xffff0000);
+        try commitFixed(surface, w, 0, false);
+        _ = try Policy.frame(server);
+        try expect(data[row] == 0xffffffff and data[row + right] == 0xffffffff);
+        if (which == .tiled) try expect(data[row + right + 1] == 0xff000000);
+        try expect((try Policy.frame(server)).width == 0 and surface.serials.size == 0);
+        return;
+    }
+    if (which == .sculpted_controls) {
+        fixtureBand(true);
+        fixtureStyle(4, 0xff808080);
+        fixtureChrome(0, 0xff505050, 0xff505050, 0, 0);
+        defer fixtureBand(false);
+        defer fixtureStyle(4, 0xff00ff00);
+        defer fixtureChrome(0, 0xffff0000, 0xff0000ff, 0, 0);
+        defer fixtureHover(0, 0, false);
+        defer fixtureSculpt(false);
+        c.rediwm_node_set_position(&surface.tree.*.node, 16, 16);
+        _ = try Policy.frame(server);
+        const row = 25 * stride;
+        const old_outer = data[row + 16];
+        const old_inner = data[row + 17];
+        const old_edge = data[row + 13];
+        try expectColorNear(0xff4f4f4f, old_outer, 2);
+        try std.testing.expectEqual(@as(u32, 0xff808080), old_inner);
+        fixtureSculpt(true);
+        _ = try Policy.frame(server);
+        // Raised left edge is dark on the outside, bright on the inside.
+        try expect((data[row + 16] & 255) < (old_outer & 255));
+        try expect((data[row + 17] & 255) > (old_inner & 255));
+        const sculpted = data[row + 16];
+        const sculpted_inner = data[row + 17];
+        try expect(data[row + 20] == 0xffffffff);
+        try expect((try Policy.frame(server)).width == 0);
+        fixtureHover(12, 20, true);
+        try expect(fixtureHoverNeedsFrame(server));
+        _ = try Policy.frame(server);
+        const lit = data[row + 13];
+        try expect((lit >> 16 & 255) > (old_edge >> 16 & 255));
+        // Inside edge lies beyond the light depth: inset switches the old
+        // raised highlight to shadow, independent of the red edge light.
+        try expect((data[row + 17] & 255) < (sculpted_inner & 255));
+        try expect(data[row + 20] == 0xffffffff);
+        try expect(!fixtureHoverNeedsFrame(server));
+        try expect((try Policy.frame(server)).width == 0);
+        // Still in the same segment; the retained glow point moves.
+        fixtureHover(12, 21, true);
+        try expect(fixtureHoverNeedsFrame(server));
+        try expect((try Policy.frame(server)).width != 0);
+        try expect(!fixtureHoverNeedsFrame(server));
+        fixtureHover(12, 21.01, true);
+        try expect(!fixtureHoverNeedsFrame(server));
+        fixtureHover(0, 0, false);
+        _ = try Policy.frame(server);
+        try expect(data[row + 13] == old_edge and data[row + 16] == sculpted and data[row + 17] == sculpted_inner);
+        try expect((try Policy.frame(server)).width == 0);
+        return;
+    }
+    if (which == .themed_controls) {
+        fixtureBand(true);
+        fixtureStyle(4, 0x10101010);
+        fixtureChrome(0xcc080a0c, 0x18181818, 0, 0x66006600, 0x66000066);
+        defer fixtureBand(false);
+        defer fixtureStyle(4, 0xff00ff00);
+        defer fixtureChrome(0, 0xffff0000, 0xff0000ff, 0, 0);
+        defer fixtureHover(0, 0, false);
+        c.rediwm_node_set_position(&surface.tree.*.node, 16, 16);
+        _ = try Policy.frame(server);
+        const row = 25 * stride;
+        // 80%-opaque chrome backing with 6%-alpha decoration is visibly
+        // stronger than the old 6%-only white over black. The client stays white.
+        try std.testing.expectEqual(@as(u32, 0xff17191b), data[row + 17]);
+        try expectColorNear(0xff0e1012, data[row + 18], 2);
+        try expectColorNear(0xff090b0d, data[row + 15], 2);
+        const opposite = data[row + 31];
+        try std.testing.expectEqual(@as(u32, 0xffffffff), data[row + 20]);
+        try expect(bandHit(server, 12, 20) == 3);
+        try expect((try Policy.frame(server)).width == 0);
+        try expect(!fixtureHoverNeedsFrame(server));
+        fixtureHover(12, 20, true);
+        try expect(fixtureHoverNeedsFrame(server));
+        try expect((try Policy.frame(server)).width != 0);
+        try expect(!fixtureHoverNeedsFrame(server));
+        const hovered = data[row + 17];
+        try expect((hovered & 0x0000ff00) > (0xff17191b & 0x0000ff00));
+        try expect(data[row + 31] == opposite);
+        try expect((try Policy.frame(server)).width == 0);
+        fixtureHover(12, 20.5, true); // same retained segment
+        try expect(!fixtureHoverNeedsFrame(server));
+        try expect((try Policy.frame(server)).width == 0);
+        fixturePressed(server, 12, 20, true);
+        fixtureHover(0, 0, false);
+        _ = try Policy.frame(server);
+        try expect((data[row + 17] & 0x0000ff00) > (hovered & 0x0000ff00)); // Classic uses stronger pressed ink
+        fixturePressed(server, 12, 20, false);
+        try expect((try Policy.frame(server)).width != 0);
+        try std.testing.expectEqual(@as(u32, 0xff17191b), data[row + 17]);
+        // A cancelled/non-primary press or an inactive parent keyboard
+        // makes the pointer ineligible while held. Restoring eligibility
+        // at the same coordinates must ask for a frame once, not wait
+        // for independent pointer motion or render repeatedly.
+        fixtureHover(12, 20, true);
+        try expect(fixtureHoverNeedsFrame(server));
+        _ = try Policy.frame(server);
+        try expect(!fixtureHoverNeedsFrame(server));
+        fixtureHover(12, 20, false);
+        try expect(fixtureHoverNeedsFrame(server));
+        _ = try Policy.frame(server);
+        try expect(!fixtureHoverNeedsFrame(server));
+        fixtureHover(12, 20, true);
+        try expect(fixtureHoverNeedsFrame(server));
+        _ = try Policy.frame(server);
+        try std.testing.expectEqual(hovered, data[row + 17]);
+        try expect(!fixtureHoverNeedsFrame(server));
+        fixtureHover(0, 0, false);
+        _ = try Policy.frame(server);
+        // The active slot follows a genuinely acquired maximized configure.
+        defer c.wl_array_release(&surface.serials);
+        surface.maximized = true;
+        c.window_configure(surface);
+        try commitFixed(surface, 100, 6, false);
+        _ = try Policy.frame(server);
+        try expect((data[5 * stride + 62] & 0xff) > (data[5 * stride + 10] & 0xff));
+        try expect((try Policy.frame(server)).width == 0);
+        // A fully transparent theme still has the explicitly requested alpha.
+        fixtureChrome(0, 0x18181818, 0, 0, 0);
+        _ = try Policy.frame(server);
+        try std.testing.expectEqual(@as(u32, 0xff101010), data[5 * stride + 62]);
+        try expect((try Policy.frame(server)).width == 0);
+        return;
+    }
+    if (which == .controls) {
+        fixtureBand(true);
+        defer fixtureBand(false);
+        c.rediwm_node_set_position(&surface.tree.*.node, 16, 16);
+        _ = try Policy.frame(server);
+        // Classic's inner blue ring precedes its green control band.
+        // A quarter-scaled coverage sample need not have full alpha.
+        const row = 25 * stride;
+        try expectColorNear(0xffee000d, data[row + 13], 2);
+        try expect((data[row + 15] & 255) > (data[row + 15] >> 16 & 255));
+        try expect(data[row + 17] == 0xff00ff00);
+        try expectColorNear(0xff006900, data[row + 18], 2);
+        try expect(data[row + 20] == 0xffffffff);
+        try expect(bandHit(server, 10, 20) == 3 and bandHit(server, 15.99, 20) == 3 and bandHit(server, 16, 20) == -1);
+        try expect(bandHit(server, 10, 10) == 0);
+        // The first coordinate just beyond the painted right edge now owns
+        // a resize reach, not a band command.
+        try expect(fixtureResizeEdges(server, 30, 20) != 0);
+        try expect((try Policy.frame(server)).width == 0);
+        bandClick(server, 10, 20, 10, false);
+        bandClick(server, 10, 20, 26, true);
+        try expect(surface.serials.size == 0);
+        defer c.wl_array_release(&surface.serials);
+        bandClick(server, 10, 20, 10, true);
+        try expect(surface.tile != 0 and surface.serials.size == @sizeOf(c.struct_window_configure));
+        const entries: [*]c.struct_window_configure = @ptrCast(@alignCast(surface.serials.data.?));
+        try expect(std.meta.eql(entries[0].box, @as(Box, .{ .x = 6, .y = 6, .width = 38, .height = 68 })));
+        bandClick(server, 10, 20, 10, true);
+        try expect(surface.tile == 0 and surface.serials.size == 2 * @sizeOf(c.struct_window_configure));
+        const restored_entries: [*]c.struct_window_configure = @ptrCast(@alignCast(surface.serials.data.?));
+        try expect(std.meta.eql(restored_entries[1].box, c.window_bounds(surface)));
+        surface.fullscreen = true;
+        _ = try Policy.frame(server);
+        try expect(bandHit(server, 10, 20) == -1 and data[25 * stride + 16] == 0xff000000);
+        return;
+    }
+
     server.snap_preview_target = Policy.candidate;
     const first = try Policy.frame(server);
     try expect(std.meta.eql(first, @as(Box, .{ .width = 63, .height = 50 })));
@@ -603,12 +1157,22 @@ test "actual snap preview scene produces exact scaled pixels, damage and transpa
     try expect(c.surface_at(server, at, at, &sx, &sy) == @as([*c]Surface, surface));
     try expect((try Policy.frame(server)).width == 0 and server.snap_preview_view == view and view.*.buffer.*.image == pixel);
 
+    fixtureAccent(true);
+    defer fixtureAccent(false);
+    try expect((try Policy.frame(server)).width == 63);
+    try expect(data[30 * stride + 20] == 0xff290000 and data[49 * stride + 62] == 0xff9e0000);
+    try expect(c.surface_at(server, 256, 256, &sx, &sy) == @as([*c]Surface, surface));
+    try expect((try Policy.frame(server)).width == 0);
+    fixtureAccent(false);
+    _ = try Policy.frame(server);
+    const restored = view.*.buffer.*.image;
+
     // Only the old and new target areas require repair when moving to a
     // different corner, with the same 1x1 immutable backing image.
     Policy.pointer_y = 79.5;
     const second = try Policy.frame(server);
     try expect(std.meta.eql(second, @as(Box, .{ .width = 63, .height = 100 })));
-    try expect(view.*.buffer.*.image == pixel and data[3 * stride + 3] == 0xffffffff and data[70 * stride + 20] == 0xff183b35);
+    try expect(view.*.buffer.*.image == restored and data[3 * stride + 3] == 0xffffffff and data[70 * stride + 20] == 0xff183b35);
     Policy.wanted = false;
     const hidden = try Policy.frame(server);
     try expect(std.meta.eql(hidden, @as(Box, .{ .y = 50, .width = 63, .height = 50 })));
@@ -714,5 +1278,496 @@ test "a new window takes the keyboard like in Classic, but not from a game" {
         for ([_]*Surface{ front, new }) |surface| surface.xwindow = null;
         server.seat = null;
         try fixture.deinit();
+    }
+}
+
+extern fn fixtureRadius(value: f32) void;
+
+test "125 percent native rim joins the actual CSD rounded contour without covering client alpha" {
+    const Policy = struct {
+        fn frame(server: *Server) !c.struct_rediwm_snap {
+            c.tree_stack(server);
+            try expect(c.render_layout_scene(server));
+            c.cull_covered(server);
+            server.damage = c.frame_damage(server);
+            if (server.damage.width != 0) c.software_frame(server);
+            try expect(server.failed == 0);
+            return server.damage;
+        }
+        fn at(server: *Server, x: usize, y: usize) u32 {
+            const stride: usize = @intCast(@divTrunc(c.pixman_image_get_stride(server.output), 4));
+            return c.pixman_image_get_data(server.output)[y * stride + x];
+        }
+    };
+    var fixture: Fixture = .{};
+    try fixture.init();
+    defer fixture.deinit() catch unreachable;
+    const server = &fixture.server;
+    c.wl_array_init(&server.draws);
+    defer c.wl_array_release(&server.draws);
+    c.wl_array_init(&server.draw_history);
+    defer c.wl_array_release(&server.draw_history);
+    server.scene.*.buffer_damaged = c.image_changed;
+    server.scene.*.changed_data = server;
+    c.wl_list_init(&server.output_bindings);
+    server.head_count = 1;
+    server.heads[0].box = .{ .width = 100, .height = 80 };
+    server.heads[0].usable = server.heads[0].box;
+    server.heads[0].pixels = .{ .width = 125, .height = 100 };
+    server.heads[0].mode.identity = 19;
+    server.heads[0].mode.scale = 150;
+    server.logical = server.heads[0].box;
+    server.output = c.pixman_image_create_bits(c.PIXMAN_x8r8g8b8, 125, 100, null, 0).?;
+    defer _ = c.pixman_image_unref(server.output);
+    // An actual opaque scene leaf behind the window. Culling must preserve
+    // its color at every clipped pixel, not reveal black or stale pixels.
+    var back: c.struct_scene_view = .{};
+    back.buffer = c.rediwm_buffer_create_bound(&server.scene.*.tree, null, null).?;
+    back.buffer.*.node.data = &back;
+    const blue = c.pixman_image_create_bits(c.PIXMAN_x8r8g8b8, 100, 80, null, 0).?;
+    @memset(c.pixman_image_get_data(blue)[0..8000], 0xff123456);
+    c.replace_image(&back, blue);
+    _ = c.pixman_image_unref(blue);
+    c.rediwm_buffer_set_dest_size(back.buffer, 100, 80);
+    c.rediwm_node_lower_to_bottom(&back.buffer.*.node);
+
+    fixtureBand(true);
+    fixtureStyle(4, 0xff00ff00);
+    fixtureRadius(14);
+    fixtureChrome(0xff303030, 0xffff0000, 0xff0000ff, 0, 0);
+    defer {
+        fixtureRadius(0);
+        fixtureBand(false);
+        fixtureStyle(4, 0xff00ff00);
+        fixtureChrome(0, 0xffff0000, 0xff0000ff, 0, 0);
+    }
+    const surface = &fixture.surfaces[0];
+    defer c.wl_array_release(&surface.serials);
+    const im = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 40, 40, null, 0).?;
+    const pixels = c.pixman_image_get_data(im);
+    // Editor uses the configured radius when painting its own CSD.
+    for (0..40) |yy| for (0..40) |xx| {
+        const x = @as(f64, @floatFromInt(xx)) + 0.5;
+        const y = @as(f64, @floatFromInt(yy)) + 0.5;
+        const dx = @max(0, @abs(x - 20) - 6);
+        const dy = @max(0, @abs(y - 20) - 6);
+        pixels[yy * 40 + xx] = if (dx * dx + dy * dy <= 14 * 14) 0xffffffff else 0;
+    };
+    for (18..24) |yy| @memset(pixels[yy * 40 + 18 ..][0..6], 0);
+    surface.latest = im;
+    surface.attached = true;
+    surface.geometry_dirty = true;
+    surface.pending_window.geometry = .{ .width = 40, .height = 40 };
+    c.tree_commit(surface, true);
+    surface.phase = c.ACKED;
+    c.rediwm_node_set_position(&surface.tree.*.node, 20, 20);
+    server.full_repaint = true;
+    _ = try Policy.frame(server);
+    // The old four depth-only strips did not own this pixel (inside
+    // rectangular client bounds, outside the client's circular contour).
+    const wedge = Policy.at(server, 26, 26);
+    try expect(wedge != 0xff123456 and wedge != 0xffffffff);
+    try expect(Policy.at(server, 18, 18) == 0xff123456);
+    try expect(Policy.at(server, 50, 50) == 0xff123456);
+    try expect(Policy.at(server, 45, 40) == 0xffffffff);
+    var sx: c.wl_fixed_t = undefined;
+    var sy: c.wl_fixed_t = undefined;
+    try expect(c.surface_at(server, 36 * 256, 32 * 256, &sx, &sy) == surface);
+    try expect((try Policy.frame(server)).width == 0);
+
+    // Change only the background twice at each phase: a straight opaque
+    // rim's last device pixel must be identical with both backgrounds.
+    // The genuine client alpha hole must still reveal the new background.
+    for (0..4) |phase| {
+        const y: i32 = 20 + @as(i32, @intCast(phase));
+        c.rediwm_node_set_position(&surface.tree.*.node, 20, y);
+        const client = c.window_bounds(surface);
+        const target = c.output_pixels(&server.heads[0], client);
+        const sample_x: usize = @intCast(target.x + @divTrunc(target.width, 2));
+        const sample_y: usize = @intCast(target.y - 1);
+        var before: u32 = 0;
+        for ([_]u32{ 0xff123456, 0xffefc9a3 }, 0..) |color, i| {
+            const next_background = c.pixman_image_create_bits(c.PIXMAN_x8r8g8b8, 100, 80, null, 0).?;
+            @memset(c.pixman_image_get_data(next_background)[0..8000], color);
+            c.replace_image(&back, next_background);
+            _ = c.pixman_image_unref(next_background);
+            server.full_repaint = true;
+            _ = try Policy.frame(server);
+            const current = Policy.at(server, sample_x, sample_y);
+            if (i == 0) before = current else try expect(current == before);
+            try expect(Policy.at(server, sample_x, @intCast(target.y + @divTrunc(target.height, 2))) == color);
+        }
+        try expect((try Policy.frame(server)).width == 0);
+    }
+}
+
+test "floating frame, client and subsurface share rounded pixel coverage, input and damage" {
+    const Policy = struct {
+        fn frame(server: *Server) !c.struct_rediwm_snap {
+            c.tree_stack(server);
+            try expect(c.render_layout_scene(server));
+            c.cull_covered(server);
+            server.damage = c.frame_damage(server);
+            if (server.damage.width != 0) c.software_frame(server);
+            try expect(server.failed == 0);
+            return server.damage;
+        }
+        fn at(server: *Server, x: usize, y: usize) u32 {
+            const stride: usize = @intCast(@divTrunc(c.pixman_image_get_stride(server.output), 4));
+            return c.pixman_image_get_data(server.output)[y * stride + x];
+        }
+    };
+    var fixture: Fixture = .{};
+    try fixture.init();
+    defer fixture.deinit() catch unreachable;
+    const server = &fixture.server;
+    c.wl_array_init(&server.draws);
+    defer c.wl_array_release(&server.draws);
+    c.wl_array_init(&server.draw_history);
+    defer c.wl_array_release(&server.draw_history);
+    server.scene.*.buffer_damaged = c.image_changed;
+    server.scene.*.changed_data = server;
+    c.wl_list_init(&server.output_bindings);
+    server.head_count = 1;
+    server.heads[0].box = .{ .width = 100, .height = 80 };
+    server.heads[0].usable = server.heads[0].box;
+    server.heads[0].pixels = .{ .width = 125, .height = 100 };
+    server.heads[0].mode.identity = 19;
+    server.heads[0].mode.scale = 150;
+    server.logical = server.heads[0].box;
+    server.output = c.pixman_image_create_bits(c.PIXMAN_x8r8g8b8, 125, 100, null, 0).?;
+    defer _ = c.pixman_image_unref(server.output);
+    // An actual opaque scene leaf behind the window. Culling must preserve
+    // its color at every clipped pixel, not reveal black or stale pixels.
+    var back: c.struct_scene_view = .{};
+    back.buffer = c.rediwm_buffer_create_bound(&server.scene.*.tree, null, null).?;
+    back.buffer.*.node.data = &back;
+    const blue = c.pixman_image_create_bits(c.PIXMAN_x8r8g8b8, 100, 80, null, 0).?;
+    @memset(c.pixman_image_get_data(blue)[0..8000], 0xff123456);
+    c.replace_image(&back, blue);
+    _ = c.pixman_image_unref(blue);
+    c.rediwm_buffer_set_dest_size(back.buffer, 100, 80);
+    c.rediwm_node_lower_to_bottom(&back.buffer.*.node);
+
+    fixtureBand(true);
+    fixtureStyle(0, 0xff00ff00);
+    fixtureRadius(10);
+    defer {
+        fixtureRadius(0);
+        fixtureBand(false);
+        fixtureStyle(4, 0xff00ff00);
+    }
+    const surface = &fixture.surfaces[0];
+    defer c.wl_array_release(&surface.serials);
+    const im = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 40, 40, null, 0).?;
+    const pixels = c.pixman_image_get_data(im);
+    @memset(pixels[0..1600], 0xffffffff);
+    // A genuine client alpha hole well inside the shape stays transparent;
+    // no synthesized wallpaper-coloured or opaque chrome patch.
+    for (18..26) |y| @memset(pixels[y * 40 + 18 ..][0..8], 0);
+    surface.latest = im;
+    surface.attached = true;
+    surface.geometry_dirty = true;
+    surface.pending_window.geometry = .{ .width = 40, .height = 40 };
+    c.tree_commit(surface, true);
+    surface.phase = c.ACKED;
+    c.rediwm_node_set_position(&surface.tree.*.node, 20, 20);
+    // A real attached subsurface shares the parent's clip.
+    const child = fixture.child(1, 0);
+    child.set_position.?(null, &slots[5].resource, 0, 0);
+    const child_image = fixture.attach(1);
+    @memset(c.pixman_image_get_data(child_image)[0..64], 0xffff0000);
+    c.tree_commit(&fixture.surfaces[1], true);
+    c.tree_commit(surface, true);
+    server.full_repaint = true;
+    _ = try Policy.frame(server);
+    try expect(Policy.at(server, 23, 23) == 0xff123456); // outside rounded rim
+    try expect(Policy.at(server, 25, 25) == 0xff123456); // outside rounded client + child
+    try expect(Policy.at(server, 33, 33) == 0xffff0000); // inside: child preserved
+    try expect(Policy.at(server, 45, 40) == 0xffffffff); // inside: client preserved
+    try expect(Policy.at(server, 51, 51) == 0xff123456); // genuine alpha stays transparent
+    var sx: c.wl_fixed_t = undefined;
+    var sy: c.wl_fixed_t = undefined;
+    try expect(c.scene_view_at(server, 20 * 256, 20 * 256, &sx, &sy) == &back);
+    try expect(c.surface_at(server, 27 * 256, 27 * 256, &sx, &sy) == &fixture.surfaces[1]);
+    try expect((try Policy.frame(server)).width == 0);
+    // A tile request is not an acquired buffer. Keep the floating contour
+    // until the matching client ACK and commit actually arrive.
+    surface.role = surface.base;
+    surface.restore = c.window_bounds(surface);
+    surface.tile = 1;
+    c.window_configure(surface);
+    try expect(surface.serials.size >= @sizeOf(c.struct_window_configure));
+    try expect((try Policy.frame(server)).width == 0);
+    try expect(Policy.at(server, 23, 23) == 0xff123456);
+    // Radius-only theme change (without buffer replacement) must damage the
+    // old contour and clear both paint and hit restrictions immediately.
+    fixtureRadius(0);
+    try expect((try Policy.frame(server)).width > 0);
+    try expect(Policy.at(server, 23, 23) != 0xff123456);
+    try expect(Policy.at(server, 25, 25) == 0xffff0000);
+    try expect(c.surface_at(server, 20 * 256, 20 * 256, &sx, &sy) == &fixture.surfaces[1]);
+    try expect((try Policy.frame(server)).width == 0);
+    fixtureRadius(10);
+    _ = try Policy.frame(server);
+    try expect(surface.visual.item.clip != null);
+    const entries: [*]const c.struct_window_configure = @ptrCast(@alignCast(surface.serials.data.?));
+    const req = entries[surface.serials.size / @sizeOf(c.struct_window_configure) - 1];
+    try expect(c.window_take_configure(surface, req.serial));
+    if (surface.latest) |old| _ = c.pixman_image_unref(old);
+    surface.latest = c.pixman_image_create_bits(c.PIXMAN_x8r8g8b8, req.box.width, req.box.height, null, 0).?;
+    surface.pending_window.geometry = .{ .width = req.box.width, .height = req.box.height };
+    surface.attached = true;
+    surface.geometry_dirty = true;
+    c.tree_commit(surface, true);
+    _ = try Policy.frame(server);
+    try expect(surface.visual.item.clip == null and fixture.surfaces[1].visual.item.clip == null);
+}
+
+test "flat shared sector clips upright packed scene pixels, hit and retained damage" {
+    const Policy = struct {
+        fn frame(server: *Server) !c.struct_rediwm_snap {
+            c.tree_stack(server);
+            try expect(c.render_layout_scene(server));
+            c.cull_covered(server);
+            server.damage = c.frame_damage(server);
+            if (server.damage.width != 0) c.software_frame(server);
+            try expect(server.failed == 0);
+            return server.damage;
+        }
+        fn at(server: *Server, x: usize, y: usize) u32 {
+            const stride: usize = @intCast(@divTrunc(c.pixman_image_get_stride(server.output), 4));
+            return c.pixman_image_get_data(server.output)[y * stride + x];
+        }
+    };
+    var fixture: Fixture = .{};
+    try fixture.init();
+    defer fixture.deinit() catch unreachable;
+    const server = &fixture.server;
+    c.wl_array_init(&server.draws);
+    defer c.wl_array_release(&server.draws);
+    c.wl_array_init(&server.draw_history);
+    defer c.wl_array_release(&server.draw_history);
+    server.scene.*.buffer_damaged = c.image_changed;
+    server.scene.*.changed_data = server;
+    c.wl_list_init(&server.output_bindings);
+    server.head_count = 1;
+    server.heads[0].box = .{ .x = -20, .y = 10, .width = 80, .height = 80 };
+    server.heads[0].usable = server.heads[0].box;
+    server.heads[0].pixels = .{ .x = 7, .width = 100, .height = 100 };
+    server.heads[0].mode.identity = 9;
+    server.heads[0].mode.scale = 150;
+    // In native composition the upright packed head already uses rotated mode spans.
+    server.heads[0].mode.transform = c.WL_OUTPUT_TRANSFORM_90;
+    server.logical = server.heads[0].box;
+    server.output = c.pixman_image_create_bits(c.PIXMAN_x8r8g8b8, 107, 100, null, 0).?;
+    defer _ = c.pixman_image_unref(server.output);
+
+    var back: c.struct_scene_view = .{};
+    back.buffer = c.rediwm_buffer_create_bound(&server.scene.*.tree, null, null).?;
+    back.buffer.*.node.data = &back;
+    const blue = c.pixman_image_create_bits(c.PIXMAN_x8r8g8b8, 80, 80, null, 0).?;
+    @memset(c.pixman_image_get_data(blue)[0..6400], 0xff123456);
+    c.replace_image(&back, blue);
+    _ = c.pixman_image_unref(blue);
+    c.rediwm_buffer_set_dest_size(back.buffer, 80, 80);
+    c.rediwm_node_set_position(&back.buffer.*.node, -20, 10);
+    c.rediwm_node_lower_to_bottom(&back.buffer.*.node);
+
+    var front: c.struct_scene_view = .{};
+    front.buffer = c.rediwm_buffer_create_bound(&server.scene.*.tree, null, null).?;
+    front.buffer.*.node.data = &front;
+    const red = c.pixman_image_create_bits(c.PIXMAN_x8r8g8b8, 60, 60, null, 0).?;
+    @memset(c.pixman_image_get_data(red)[0..3600], 0xffee2200);
+    c.replace_image(&front, red);
+    _ = c.pixman_image_unref(red);
+    c.rediwm_buffer_set_dest_size(front.buffer, 60, 60);
+    c.rediwm_node_set_position(&front.buffer.*.node, -10, 20);
+    var spec: c.struct_rediwm_clip_spec = .{ .width = 60, .height = 60, .sector = .{
+        .center = .{ 30, 30 },
+        .radii = .{ 10, 25 },
+        .axis = .{ 0, -1 },
+        .half_angle = .{ 0.8, 0.6 },
+    } };
+    var clip = c.rediwm_clip_resolve(.{ .scale = 1 }, -10, 20, &spec);
+    front.shell_clip = &clip;
+    defer front.shell_clip = null;
+    server.full_repaint = true;
+    _ = try Policy.frame(server);
+    // At 125% upright packed coordinates center=(57,50), ring above.
+    try expect(Policy.at(server, 57, 27) == 0xffee2200);
+    try expect(Policy.at(server, 57, 50) == 0xff123456); // hub hole
+    try expect(Policy.at(server, 57, 73) == 0xff123456); // wrong side
+    var sx: c.wl_fixed_t = undefined;
+    var sy: c.wl_fixed_t = undefined;
+    try expect(c.scene_view_at(server, 20 * 256, 31 * 256, &sx, &sy) == &front);
+    try expect(c.scene_view_at(server, 20 * 256, 50 * 256, &sx, &sy) == &back);
+    try expect((try Policy.frame(server)).width == 0);
+    // Same image and box, new axis: old and new coverage must be damaged.
+    spec.sector.axis = .{ 0, 1 };
+    clip = c.rediwm_clip_resolve(.{ .scale = 1 }, -10, 20, &spec);
+    try expect((try Policy.frame(server)).width > 0);
+    try expect(Policy.at(server, 57, 27) == 0xff123456);
+    try expect(Policy.at(server, 57, 73) == 0xffee2200);
+    try expect((try Policy.frame(server)).width == 0);
+    // A radial image is not a flat sector. Until all renderers can warp it,
+    // neither its bounding rectangle nor its former hit may survive.
+    spec.sector_texture_height = 60;
+    clip = c.rediwm_clip_resolve(.{ .scale = 1 }, -10, 20, &spec);
+    try expect((try Policy.frame(server)).width > 0);
+    try expect(Policy.at(server, 57, 73) == 0xff123456);
+    try expect(c.scene_view_at(server, 20 * 256, 68 * 256, &sx, &sy) == &back);
+}
+
+test "new windows open where Classic puts them: cascade, owner, rules and covers" {
+    const Box = c.struct_rediwm_snap;
+    const Rules = struct {
+        fn open(_: ?*anyopaque, app_id: [*c]const u8, _: [*c]const u8, _: bool, out: [*c]c.struct_window_open_rules) callconv(.c) void {
+            if (app_id == null) return;
+            @memcpy(out.*.output[0..4], "DP-2");
+            if (app_id[0] == 'F' or app_id[0] == 'M') {
+                if (app_id[0] == 'F') out.*.fullscreen = 1 else out.*.maximized = 1;
+                out.*.width = 300;
+                out.*.height = 180;
+                out.*.center = app_id[1] == 'c';
+                out.*.has_x = true;
+                out.*.has_y = true;
+                out.*.x = 21;
+                out.*.y = 37;
+            } else if (app_id[0] == 'm') {
+                out.*.maximized = 1;
+            } else {
+                out.*.center = true;
+                out.*.width = 300;
+            }
+        }
+    };
+    const host: c.struct_desktop_host = .{ .window_open_rules = Rules.open };
+    const Case = struct {
+        fixture: Fixture = .{},
+
+        fn init(self: *@This(), with: ?*const c.struct_desktop_host) !void {
+            try self.fixture.init();
+            const server = &self.fixture.server;
+            server.desktop_input = with;
+            server.head_count = 2;
+            server.heads[0].box = .{ .width = 800, .height = 600 };
+            server.heads[0].usable = .{ .y = 40, .width = 800, .height = 560 };
+            server.heads[1].index = 1;
+            server.heads[1].box = .{ .x = 800, .width = 640, .height = 480 };
+            @memcpy(server.heads[1].mode.name[0..4], "DP-2");
+        }
+        // First commit, configure, ack, then the first buffer.
+        fn map(self: *@This(), i: usize) !Box {
+            const surface = &self.fixture.surfaces[i];
+            surface.top = surface.base;
+            surface.role = surface.base;
+            test_window_open(surface);
+            const entries: [*]const c.struct_window_configure = @ptrCast(@alignCast(surface.serials.data.?));
+            const asked = entries[0].box;
+            try expect(c.window_take_configure(surface, entries[0].serial));
+            _ = self.fixture.attach(i);
+            c.tree_commit(surface, true);
+            return asked;
+        }
+        fn at(self: *@This(), i: usize, x: i32, y: i32) !void {
+            const node = &self.fixture.surfaces[i].tree.*.node;
+            try std.testing.expectEqual([2]i32{ x, y }, [2]i32{ node.x, node.y });
+        }
+        fn deinit(self: *@This()) !void {
+            for (&self.fixture.surfaces) |*surface| c.wl_array_release(&surface.serials);
+            self.fixture.server.head_count = 0;
+            try self.fixture.deinit();
+        }
+    };
+    {
+        var case: Case = .{};
+        try case.init(&host);
+        const surfaces = &case.fixture.surfaces;
+        try std.testing.expectEqual(Box{}, try case.map(0));
+        try case.at(0, 50, 90);
+        _ = try case.map(3);
+        try case.at(3, 80, 120);
+        // Only a modal dialog is centered on its owner.
+        surfaces[1].top = surfaces[1].base;
+        try expect(c.window_set_owner(&surfaces[1], &surfaces[0]));
+        _ = try case.map(1);
+        try case.at(1, 80, 120);
+        surfaces[2].top = surfaces[2].base;
+        surfaces[2].modal = true;
+        surfaces[0].window.geometry = .{ .width = 108, .height = 58 };
+        try expect(c.window_set_owner(&surfaces[2], &surfaces[0]));
+        _ = try case.map(2);
+        try case.at(2, 100, 115);
+        try case.deinit();
+    }
+    {
+        var case: Case = .{};
+        try case.init(&host);
+        const surfaces = &case.fixture.surfaces;
+        var centered = "center".*;
+        var maximized = "maximized".*;
+        surfaces[0].app_id = &centered;
+        surfaces[3].app_id = &maximized;
+        try std.testing.expectEqual(Box{ .width = 300 }, try case.map(0));
+        // Centered by the size the client took, not the one it was asked for.
+        try case.at(0, 800 + 316, 236);
+        try expect(surfaces[0].restore.width == 0);
+        try std.testing.expectEqual(Box{ .x = 800, .width = 640, .height = 480 }, try case.map(3));
+        try case.at(3, 800, 0);
+        try expect(surfaces[3].maximized);
+        try std.testing.expectEqual(Box{ .x = 880, .y = 80, .width = 640, .height = 480 }, surfaces[3].restore);
+        surfaces[0].app_id = null;
+        surfaces[3].app_id = null;
+        try case.deinit();
+    }
+    {
+        // The cascade anchors the outer frame. Two rings and a four
+        // pixel band inset the first client by six logical pixels.
+        fixtureBand(true);
+        defer fixtureBand(false);
+        fixtureStyle(4, 0xff00ff00);
+        var case: Case = .{};
+        try case.init(&host);
+        _ = try case.map(0);
+        try case.at(0, 56, 96);
+        try case.deinit();
+    }
+    // DP-2 begins at (800,0). Centering the future 300x180 client
+    // with a symmetric rim cancels its inset. Offsets anchor the rim.
+    for ([_]bool{ false, true }) |decorated| {
+        fixtureBand(decorated);
+        defer fixtureBand(false);
+        fixtureStyle(4, 0xff00ff00);
+        const d: i32 = if (decorated) 6 else 0;
+        for ([_]u8{ 'M', 'F' }) |cover| {
+            for ([_]u8{ 'c', 'p' }) |position| {
+                var case: Case = .{};
+                try case.init(&host);
+                const surface = &case.fixture.surfaces[0];
+                var id = [_:0]u8{ cover, position };
+                surface.app_id = &id;
+                const asked = try case.map(0);
+                const live = if (cover == 'F') 0 else d;
+                try std.testing.expectEqual(Box{ .x = 800 + live, .y = live, .width = 640 - 2 * live, .height = 480 - 2 * live }, asked);
+                try expect(surface.fullscreen == (cover == 'F') and surface.maximized == (cover == 'M'));
+                try std.testing.expectEqual(Box{
+                    .x = if (position == 'c') 970 else 821 + d,
+                    .y = if (position == 'c') 150 else 37 + d,
+                    .width = 300,
+                    .height = 180,
+                }, surface.restore);
+                surface.app_id = null;
+                try case.deinit();
+            }
+        }
+    }
+    {
+        // Without a desktop, plain windows stay at the origin.
+        var case: Case = .{};
+        try case.init(null);
+        _ = try case.map(0);
+        try case.at(0, 0, 0);
+        try case.deinit();
     }
 }

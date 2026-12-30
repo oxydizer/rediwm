@@ -340,7 +340,7 @@ fn materialBlur(menu: *const StartMenu) f32 {
 }
 
 /// The popups' tail and gap (`battery_popup.zig` and the rest).
-const chevron_tail: i32 = 16;
+const chevron_tail = @import("../popup_geometry.zig").start_tail;
 const popup_gap: i32 = 12;
 
 /// Unprojected Start always keeps its conventional tail, including over
@@ -366,18 +366,10 @@ fn syncChevron(menu: *StartMenu) void {
         break :blk node;
     };
     const button = bar.?.startButtonBox();
-    const margin: i32 = @as(i32, @intFromFloat(@ceil(theme.global.start_menu_radius))) + chevron_tail;
-    const tip = std.math.clamp(button.x + @divTrunc(button.width, 2), menu.panel_box.x + margin, @max(menu.panel_box.x + margin, menu.panel_box.x + menu.panel_box.width - margin));
     const top = menu.server.config.compositor.taskbar_position == .top;
-    // One row over the panel's edge, as the popups' tail covers its border.
-    const width = 2 * chevron_tail + 2;
-    const height = chevron_tail + 1;
-    menu.chevron_box = .{
-        .x = tip - chevron_tail - 1,
-        .y = if (top) menu.panel_box.y - chevron_tail else menu.panel_box.y + menu.panel_box.height - 1,
-        .width = width,
-        .height = height,
-    };
+    menu.chevron_box = @import("../popup_geometry.zig").startTail(menu.panel_box, button.x, button.width, theme.global.start_menu_radius, top);
+    const width = menu.chevron_box.width;
+    const height = menu.chevron_box.height;
     const scale = menu.wlr_output.scale;
     const buf = PanelBuffer.create(width, height, scale) catch return;
     defer buf.base.drop();

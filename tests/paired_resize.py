@@ -152,11 +152,110 @@ def scenario(mode, grow_first, vertical=False):
                 session.stop()
 
 
+def ordinary_backing():
+    """A delayed XDG resize shows an opaque matte only outside committed ink."""
+    from PIL import Image
+
+    # Three colors that share no channel, so each sample names its source.
+    fill, backing = 0xff2468ac, 0xff36a45c
+    with tempfile.TemporaryDirectory(prefix="rediwm-ordinary-backing-") as directory:
+        tmp = Path(directory)
+        build_client(tmp)
+        wallpaper = tmp / "matte-test.png"
+        Image.new("RGB", (8, 8), (255, 0, 255)).save(wallpaper)
+        session = Session(tmp, BASE.format(mode="classic") + f'''wallpaper = "{wallpaper}"
+window_controls = "buttons"
+inactive_dim = false
+focus_zoom = "keep"
+[desktop]
+enabled = false
+[animations]
+enabled = true
+reduced_motion = "off"
+[theme]
+window_bg = "#{backing & 0xffffff:06x}"
+shadow = "#00000000"
+''', scale="1")
+        ipc = session.ipc
+        paused = None
+
+        def pixel(x, y):
+            sample = ipc.sample_pixels(round(x), round(y), 1, 1)
+            return sample.get("SamplePixels", sample)["pixels"][0]
+
+        def sample():
+            return {name: pixel(*point) for name, point in points.items()}
+
+        def check(stage, expected):
+            got = sample()
+            assert got == expected, (stage, {
+                name: f"{points[name]} got {got[name]:08x}, expected {color:08x}" for name, color in expected.items()})
+
+        try:
+            wallpaper_color = pixel(32, 32)
+            wid = session.launch("ordinary-backing", REDIWM_TEST_NO_CHILD="1",
+                                 REDIWM_TEST_FILL=f"{fill:08x}")
+            ipc.focus_window(wid)
+            ipc.action("move_window_to", {"id": wid, "x": 100, "y": 100})
+            ipc.move_cursor(8, 300)
+            session.settled(wid)
+            start = ipc.get_window_debug(wid)
+            assert start["decoration_mode"] == "server", start
+            client = start["client_box"]
+            frame = start["chrome_box"]
+            x = client["x"] + client["width"] // 2
+            y = client["y"] + client["height"] // 2
+            right, bottom = client["x"] + client["width"] + 32, client["y"] + client["height"] + 40
+            points = {"outside": (32, 32), "retained": (x, y), "right": (right, y), "bottom": (x, bottom), "corner": (right, bottom)}
+            exposed = ("right", "bottom", "corner")
+            assert wallpaper_color not in (fill, backing), f"{wallpaper_color:08x}"
+            check("before", {"outside": wallpaper_color, "retained": fill, **dict.fromkeys(exposed, wallpaper_color)})
+
+            child = session.clients["ordinary-backing"]
+            child.send_signal(signal.SIGSTOP)
+            paused = child
+            os.waitid(os.P_PID, child.pid, os.WSTOPPED)
+            ipc.action("set_window_size", {"id": wid, "width": client["width"] + 80,
+                                           "height": client["height"] + 64})
+
+            def grows():
+                current = ipc.get_window_debug(wid)
+                shown = current["chrome_box"]
+                return shown["width"] >= frame["width"] + 65 and shown["height"] >= frame["height"] + 52
+
+            wait_for(grows, "frame grows while the client is paused")
+            ipc.wait_for_frame()
+            assert ipc.get_window_debug(wid)["client_box"] == client
+            check("paused", {"outside": wallpaper_color, "retained": fill, **dict.fromkeys(exposed, backing)})
+
+            child.send_signal(signal.SIGCONT)
+            paused = None
+            session.settled(wid)
+            ipc.wait_for_frame()
+            settled = {"outside": wallpaper_color, "retained": fill, **dict.fromkeys(exposed, fill)}
+            try:
+                wait_for(lambda: sample() == settled, "client replaces temporary backing")
+            except AssertionError:
+                check("settled", settled)
+                raise
+            print("PASS: ordinary resize with paused client, only exposed strips backed")
+        except Exception:
+            session.dump_log()
+            raise
+        finally:
+            if paused is not None:
+                paused.send_signal(signal.SIGCONT)
+            session.stop()
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", choices=("all", "classic", "tiling"), default="all")
+    parser.add_argument("--mode", choices=("all", "classic", "tiling", "ordinary"), default="all")
     args = parser.parse_args()
-    for mode in ("classic", "tiling") if args.mode == "all" else (args.mode,):
-        for vertical in (False, True) if mode == "tiling" else (False,):
-            for grow_first in (True, False):
-                scenario(mode, grow_first, vertical)
+    if args.mode != "ordinary":
+        for mode in ("classic", "tiling") if args.mode == "all" else (args.mode,):
+            for vertical in (False, True) if mode == "tiling" else (False,):
+                for grow_first in (True, False):
+                    scenario(mode, grow_first, vertical)
+    if args.mode in ("all", "classic", "ordinary"):
+        ordinary_backing()

@@ -27,6 +27,7 @@ pub fn finishSizeAnimation(toplevel: *Toplevel) void {
     const size = chromeSizeForClient(toplevel, geom.width, geom.height);
     toplevel.size_w.cancel(@floatFromInt(size.w));
     toplevel.size_h.cancel(@floatFromInt(size.h));
+    @import("paired_resize.zig").clearBacking(toplevel);
     applySizeClip(toplevel);
 }
 

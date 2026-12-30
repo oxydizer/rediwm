@@ -29,9 +29,12 @@ fn resetRole(surface: *Surface) void {
     surface.phase = c.INITIAL;
     surface.pending_window = .{};
     surface.window = .{};
+    surface.debug_configure_serial = 0;
+    surface.debug_applied_ack_serial = 0;
     surface.restore = .{};
     surface.drag_restore = .{};
     surface.manual_snap_output = 0;
+    surface.manual_half = .{};
     surface.fullscreen_head = null;
     surface.maximized = false;
     surface.tile = 0;
@@ -42,6 +45,7 @@ fn resetRole(surface: *Surface) void {
     surface.automatic_override = false;
     surface.window_rules = 0;
     surface.open_focus_rule = 0;
+    surface.open_rules = .{};
     surface.fullscreen = false;
     surface.minimized = false;
     if (surface.map_id != 0) c.desktop_windows_changed(surface.server);
@@ -155,7 +159,10 @@ fn commit(client: Client, resource: Resource) callconv(.c) void {
     if (surface.attached) {
         if (!commitBuffer(client, surface)) return;
     } else if ((surface.top != null or surface.popup.parent != null) and surface.phase == c.INITIAL) {
-        if (surface.top != null) @import("native_window_rules.zig").captureMapFocus(surface);
+        if (surface.top != null) {
+            @import("native_window_rules.zig").captureMapFocus(surface);
+            @import("native_placement.zig").open(surface);
+        }
         c.window_configure(surface);
     }
     c.tree_commit(surface, dirty);
@@ -288,6 +295,7 @@ fn createSurface(client: Client, resource: Resource, id: u32) callconv(.c) void 
         .opacity = std.math.maxInt(u32),
         .pending_opacity = std.math.maxInt(u32),
         .pending_scale = 1,
+        .committed_buffer_scale = 1,
         .server = wl.owner(Server, resource).?,
     };
     if (!c.tree_init(surface)) {

@@ -216,6 +216,7 @@ pub fn arrange(self: *Bar) void {
 
 pub fn layoutMenu(self: *Bar) void {
     const anchor = self.outputBox(self.start_box);
+    self.start.position = self.position;
     self.start.layout(self.work, anchor, self.output);
     const workspace_anchor = self.outputBox(self.workspace_box);
     self.window_menu.layout(self.work);
@@ -226,7 +227,7 @@ pub fn layoutMenu(self: *Bar) void {
         self.notices.layout(self.work, notice_anchor);
     } else self.notices.box = .{};
     const transfer_anchor = self.outputBox(self.transfer_box);
-    if (self.transfer_model) |model| self.transfers.layout(self.work, transfer_anchor, model, self.transfer_epoch) else self.transfers.dismiss();
+    if (self.transfer_model) |model| self.transfers.layout(self.work, transfer_anchor, self.position, model, self.transfer_epoch) else self.transfers.dismiss();
     self.power_menu.layout(self.output);
     self.emoji.layout(self.output);
     const clock_anchor = self.outputBox(self.clock_box);

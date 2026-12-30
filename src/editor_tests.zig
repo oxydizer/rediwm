@@ -1,4 +1,5 @@
 test {
+    _ = @import("editor/client_tabs.zig");
     _ = @import("editor/caret.zig");
     _ = @import("editor/caret_geometry.zig");
     _ = @import("editor/formats.zig");

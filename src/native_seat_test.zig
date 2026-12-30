@@ -1,0 +1,27 @@
+//! Linked seat replay has no scene or theme. Supply only a bottom rim hit
+//! and its minimize collaborator. The actual scene is tested in transactions.
+const c = @import("native_scene");
+comptime {
+    _ = @import("native_seat.zig");
+}
+
+pub const seat_band_fixture = struct {
+    const Surface = c.struct_surface;
+    extern fn bottom_control() ?*Surface;
+    extern fn rim_resize_edges() u32;
+    extern fn rim_outer_reach() bool;
+    const Slot = enum { bottom };
+    pub const Hit = struct { surface: *Surface, slot: Slot = .bottom, resize_edges: u32 = 0, outer_reach: bool = false };
+    var owner: ?*Surface = null;
+
+    pub fn hit(_: *c.struct_server, _: f64, _: f64) ?Hit {
+        return .{ .surface = bottom_control() orelse return null, .resize_edges = rim_resize_edges(), .outer_reach = rim_outer_reach() };
+    }
+    pub fn mark(s: *Surface, slot: ?Slot) void {
+        owner = if (slot != null) s else null;
+    }
+    pub fn release(s: *Surface, _: f64, _: f64, click: bool) void {
+        defer owner = null;
+        if (click and owner == s and bottom_control() == s) c.window_minimize(s);
+    }
+};

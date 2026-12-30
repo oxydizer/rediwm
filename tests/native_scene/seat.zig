@@ -90,6 +90,7 @@ var locks_key = false;
 var serial_ok = true;
 var shortcut: c_int = 0;
 var panel_id: u64 = 0;
+var notification_grants: usize = 0;
 
 fn index(surface: [*c]const Surface) i64 {
     if (surface == null) return -1;
@@ -182,8 +183,16 @@ export fn text_sync(_: *Seat) void {
 export fn text_finish(_: *Seat) void {
     log(.text_finish, .{});
 }
-export fn cursor_focus(_: *c.struct_cursor, surface: [*c]Surface, serial: u32) void {
+export fn cursor_focus(cursor: *c.struct_cursor, surface: [*c]Surface, serial: u32) void {
+    if (RimProbe.outer_reach) {
+        cursor.client = if (surface != null) surface.*.base.*.client else null;
+        cursor.child_serial = serial;
+        cursor.shape = c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT;
+    }
     log(.cursor_focus, .{ index(surface), serial });
+}
+export fn cursor_compositor_shape(cursor: *c.struct_cursor, value: u32) void {
+    if (cursor.client == null) cursor.shape = value;
 }
 export fn cursor_pointer(_: *c.struct_cursor, pointer: ?*c.struct_wl_pointer) void {
     log(.cursor_pointer, .{pointer != null});
@@ -238,7 +247,16 @@ export fn layer_accepts_focus(surface: *Surface) bool {
     return surface.layer == null or exclusive != null;
 }
 export fn remember_input(_: *Seat, resource: Resource, serial: u32) void {
+    if (RimProbe.enabled and (number(resource) == 12 or number(resource) == 13)) RimProbe.remembered[number(resource) - 12] += 1;
     log(.remember, .{ number(resource), serial });
+}
+var selection_enter_count: usize = 0;
+var selection_enter_resource: Resource = null;
+var selection_enter_event_count: usize = 0;
+export fn remember_selection_enter(_: *Seat, resource: Resource, _: u32) void {
+    selection_enter_count += 1;
+    selection_enter_resource = resource;
+    selection_enter_event_count = trace.wire.count(.event);
 }
 export fn seat_reset_scroll(_: *Seat) void {
     log(.reset_scroll, .{});
@@ -261,6 +279,10 @@ export fn surface_local(_: [*c]Surface, x: Fixed, y: Fixed, _: bool, sx: *Fixed,
     sx.* = x;
     sy.* = y;
     return true;
+}
+export fn rediwm_buffer_size(_: [*c]c.struct_rediwm_buffer, width: *c_int, height: *c_int) void {
+    width.* = 100;
+    height.* = 80;
 }
 var resize_fixture_bounds: ?c.struct_rediwm_snap = null;
 export fn window_bounds(surface: [*c]Surface) c.struct_rediwm_snap {
@@ -321,6 +343,13 @@ export fn window_focus(_: *Server, surface: [*c]Surface) void {
 export fn window_minimize(surface: [*c]Surface) void {
     log(.window_minimize, .{index(surface)});
     surface.*.minimized = true;
+    // Match window_minimize -> repaint -> sceneChanged before returning.
+    if (RimProbe.enabled and surface == &surfaces[0]) {
+        under = 1;
+        surface.*.root = null;
+        server.seat.*.selected = &surfaces[1];
+        server.sync_focus.?(server.seat);
+    }
 }
 var raise_probe = false;
 var raised: i64 = -1;
@@ -394,16 +423,37 @@ export fn window_drag_restore_end(_: [*c]Surface, cancel: bool) void {
     restore_cancelled = cancel;
 }
 
+var divider_allowed = true;
+var divider_held = false;
+var divider_steps: usize = 0;
+var divider_cancelled = false;
+var divider_ends: usize = 0;
+export fn window_divider_begin(_: *Surface, _: u32) bool {
+    divider_held = divider_allowed;
+    return divider_held;
+}
+export fn window_divider_drag(_: *Surface, _: f64, _: f64) bool {
+    divider_steps += 1;
+    return divider_held;
+}
+export fn window_divider_end(_: *Server, cancel: bool) void {
+    divider_held = false;
+    divider_cancelled = cancel;
+    divider_ends += 1;
+}
 export fn window_resize(surface: [*c]Surface, box: c.struct_rediwm_snap, edges: u32, active: bool) void {
     log(.window_resize, .{ index(surface), box.x, box.y, box.width, box.height, edges, active });
 }
 
+var revoke_click_on_press = false;
+var move_modifier = false;
 const Host = struct {
     fn blur(_: ?*anyopaque) callconv(.c) void {
         log(.host_blur, .{});
     }
     fn button(_: ?*anyopaque, code: u32, pressed: bool) callconv(.c) void {
         log(.host_button, .{ code, pressed });
+        if (pressed and revoke_click_on_press) server.capture_epoch += 1;
     }
     fn key(_: ?*anyopaque, code: u32, pressed: bool) callconv(.c) void {
         log(.host_key, .{ code, pressed });
@@ -425,6 +475,9 @@ const Host = struct {
     fn guard(_: ?*anyopaque) callconv(.c) void {
         log(.host_guard, .{});
     }
+    fn moveModifier(_: ?*anyopaque) callconv(.c) bool {
+        return move_modifier;
+    }
     fn menuOpen(_: ?*anyopaque) callconv(.c) bool {
         return menu;
     }
@@ -433,6 +486,7 @@ const Host = struct {
     }
     fn panelButton(_: ?*anyopaque, code: u32, pressed: bool) callconv(.c) u64 {
         log(.host_panel, .{ code, pressed });
+        if (server.seat != null and server.seat.*.notification_dispatch) notification_grants += 1;
         return if (pressed) panel_id else 0;
     }
     const table: c.struct_desktop_host = .{
@@ -444,6 +498,7 @@ const Host = struct {
         .repeat = repeat,
         .guard_clear = guard,
         .menu_open = menuOpen,
+        .move_modifier = moveModifier,
         .shortcut = shortcutFor,
         .panel_button = panelButton,
     };
@@ -1175,6 +1230,77 @@ test "native workspace moves owner group, restores per-workspace selection and f
     try expect(seat.selection_generation == old_epoch and seat.server.*.workspace_id == 4);
 }
 
+test "private exact-id focus follows workspace and modal policy and refuses active grabs" {
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    seat.active = true;
+    seat.desktop_focus = false;
+    seat.server.*.locker = null;
+    locks_key = false;
+    menu = false;
+    popup = null;
+    modal = null;
+    seat.buttons = 0;
+    seat.grab.target = null;
+    seat.transfer = null;
+    seat.focus = &surfaces[0];
+    seat.selected = &surfaces[0];
+    seat.server.*.workspace_enabled = true;
+    seat.server.*.workspace_id = 1;
+    surfaces[0].workspace_id = 4;
+    surfaces[0].minimized = true;
+    surfaces[1].minimized = true;
+    try expect(c.seat_focus_window_id(seat, 999999) == -1);
+    try expect(c.seat_focus_window_id(seat, surfaces[1].map_id) == 1);
+    try expect(seat.server.*.workspace_id == 4 and seat.selected == &surfaces[1]);
+    try expect(!surfaces[0].minimized and !surfaces[1].minimized);
+    modal = 1;
+    try expect(c.seat_focus_window_id(seat, surfaces[0].map_id) == 1);
+    try expect(seat.selected == &surfaces[1]);
+    seat.buttons = 1;
+    try expect(c.seat_focus_window_id(seat, surfaces[0].map_id) == 0);
+    seat.buttons = 0;
+    seat.server.*.locker = &seat.server.*.guard;
+    try expect(c.seat_focus_window_id(seat, surfaces[0].map_id) == 0);
+}
+
+test "atomic private click pairs the real seat path and retires a revoked press" {
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    defer revoke_click_on_press = false;
+    seat.active = true;
+    seat.inside = true;
+    seat.desktop_focus = false;
+    seat.server.*.locker = null;
+    locks_key = false;
+    menu = false;
+    popup = null;
+    modal = null;
+    under = null;
+    seat.buttons = 0;
+    seat.grab.target = null;
+    seat.transfer = null;
+    var prior = calls.count(.host_button);
+    try expect(c.seat_test_click(seat, 100, 0x110));
+    try expect(calls.count(.host_button) == prior + 2 and seat.buttons == 0 and !seat.desktop_grab);
+    try expect(!c.seat_test_click(seat, 100, 1));
+    seat.buttons = 1;
+    try expect(!c.seat_test_click(seat, 100, 0x110));
+    seat.buttons = 0;
+    prior = calls.count(.host_button);
+    revoke_click_on_press = true;
+    try expect(!c.seat_test_click(seat, 101, 0x110));
+    try expect(calls.count(.host_button) == prior + 1 and seat.buttons == 0 and !seat.desktop_grab);
+    revoke_click_on_press = false;
+    prior = calls.count(.host_button);
+    c.seat_button(seat, null, 0, 102, 0x110, c.WL_POINTER_BUTTON_STATE_PRESSED);
+    try expect(seat.buttons == 1 and seat.desktop_grab);
+    c.seat_cancel_test_button(seat);
+    try expect(seat.buttons == 0 and !seat.desktop_grab and seat.press_serial == 0);
+    try expect(calls.count(.host_button) == prior + 1); // never activate on a cancelled release
+    try expect(c.seat_test_click(seat, 103, 0x110));
+}
+
 test "configured numbered workspace keys consume paired presses only after physical guards" {
     const seat = try setup();
     defer c.seat_finish(seat);
@@ -1321,7 +1447,17 @@ test "manual restore move consumes valid serial, holds through click slop and di
     try expect(seat.grab.target == null);
     server.begin_grab.?(&surfaces[0], binding, 99, c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT);
     try expect(seat.grab.target == null);
+    const LeaseFixture = struct {
+        var cancellations: usize = 0;
+        fn cancel(_: ?*anyopaque, _: bool) callconv(.c) void {
+            cancellations += 1;
+        }
+    };
+    LeaseFixture.cancellations = 0;
+    server.cancel_test_buttons = LeaseFixture.cancel;
     server.begin_grab.?(&surfaces[0], binding, 99, 0);
+    try expect(LeaseFixture.cancellations == 0);
+    server.cancel_test_buttons = null;
     try expect(seat.grab.target == &surfaces[0] and seat.grab.restore_mode and seat.press_serial == 0);
     c.seat_motion(seat, null, 1, 21 * 256, 10 * 256);
     try expect(restore_starts == 0);
@@ -1759,10 +1895,28 @@ test "native visual switcher freezes MRU, pairs keys and accepts only opener mod
     events.key.?(seat, null, 21, 21, 15, c.WL_KEYBOARD_KEY_STATE_PRESSED);
     events.key.?(seat, null, 22, 22, 15, c.WL_KEYBOARD_KEY_STATE_RELEASED);
     under = 1;
+    seat.x = c.wl_fixed_from_int(switcher_box.x);
+    seat.y = c.wl_fixed_from_int(switcher_box.y);
     c.seat_button(seat, null, 23, 23, 272, c.WL_POINTER_BUTTON_STATE_PRESSED);
     try expect(seat.switcher.count == 0 and seat.switcher_pointer_grab and seat.hover == null and seat.selected == &surfaces[2]);
     c.seat_button(seat, null, 24, 24, 272, c.WL_POINTER_BUTTON_STATE_RELEASED);
     try expect(!seat.switcher_pointer_grab and seat.buttons == 0 and seat.press_serial == 0 and seat.selected == &surfaces[2]);
+
+    // Click the actual painted card, not the client behind it. Both edges
+    // stay shell-owned, including the activation's synchronous repick.
+    for ([_]usize{ 0, 2 }) |target| {
+        shortcut = c.SHORTCUT_NEXT;
+        events.key.?(seat, null, 25, 25, 15, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+        events.key.?(seat, null, 26, 26, 15, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+        try expect(seat.switcher.count == 3);
+        const row = std.mem.indexOfScalar(u64, switcher_rows[0..3], surfaces[target].map_id) orelse return error.MissingPaintedCard;
+        seat.x = c.wl_fixed_from_int(switcher_box.x + 16 + @as(i32, @intCast(row)) * 244 + 20);
+        seat.y = c.wl_fixed_from_int(switcher_box.y + 28 + 20);
+        c.seat_button(seat, null, 23, 23, 272, c.WL_POINTER_BUTTON_STATE_PRESSED);
+        try expect(seat.switcher.count == 0 and seat.switcher_pointer_grab and seat.hover == null and seat.selected == &surfaces[target] and seat.press_serial == 0);
+        c.seat_button(seat, null, 24, 24, 272, c.WL_POINTER_BUTTON_STATE_RELEASED);
+        try expect(!seat.switcher_pointer_grab and seat.buttons == 0 and seat.press_serial == 0 and seat.selected == &surfaces[target]);
+    }
 
     // A remapped member must never inherit another map's captured selection.
     events.key.?(seat, null, 25, 25, 15, c.WL_KEYBOARD_KEY_STATE_PRESSED);
@@ -1834,6 +1988,104 @@ test "native visual switcher freezes MRU, pairs keys and accepts only opener mod
     shortcut = c.SHORTCUT_NONE;
     under = 0;
     Fixture.mods = 0;
+}
+
+const RimProbe = struct {
+    var enabled = false;
+    var resize_edges: u32 = 0;
+    var outer_reach = false;
+    var wire: [2]usize = .{ 0, 0 };
+    var remembered: [2]usize = .{ 0, 0 };
+    fn event(id: usize, opcode: u32) usize {
+        if ((id == 12 or id == 13) and opcode == c.WL_POINTER_BUTTON) wire[id - 12] += 1;
+        return 0;
+    }
+    fn button(seat: *Seat, code: u32, down: bool) void {
+        c.seat_button(seat, null, 0, 1, code, @intFromBool(down));
+    }
+};
+export fn rim_outer_reach() bool {
+    return RimProbe.outer_reach;
+}
+export fn rim_resize_edges() u32 {
+    return RimProbe.resize_edges;
+}
+export fn bottom_control() ?*Surface {
+    return if (RimProbe.enabled) &surfaces[0] else null;
+}
+
+test "minimizing A by its rim cannot give B a release or input serial" {
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    const saved = trace.event_arguments;
+    trace.event_arguments = RimProbe.event;
+    defer trace.event_arguments = saved;
+    seat.active = true;
+    seat.inside = true;
+    seat.keymap = 0;
+    defer seat.keymap = -1;
+    popup = null;
+    panel = false;
+    menu = false;
+    modal = null;
+    exclusive = null;
+    under = null;
+    defer under = null;
+    surfaces[1].owner = null;
+    seat.observed |= c.WL_SEAT_CAPABILITY_POINTER;
+    device(0, 0);
+    device(0, 1);
+    RimProbe.enabled = true;
+    defer RimProbe.enabled = false;
+    RimProbe.wire = @splat(0);
+    RimProbe.remembered = @splat(0);
+    // Losing the target or keyboard cancels the action, not ownership.
+    const Cancel = enum { unmap, keyboard, lock };
+    for (std.enums.values(Cancel)) |why| {
+        RimProbe.button(seat, 272, true);
+        try expect(seat.band_buttons and seat.grab.target == &surfaces[0]);
+        switch (why) {
+            .unmap => server.forget_grab.?(seat, &surfaces[0]),
+            .keyboard => c.seat_keyboard_events.leave.?(seat, null, 0, null),
+            .lock => {
+                server.locker = &server.guard;
+                server.reset_input.?(seat);
+            },
+        }
+        try expect(seat.band_buttons and seat.buttons == 1 and seat.grab.target == null);
+        RimProbe.button(seat, 272, false);
+        try expect(!seat.band_buttons and seat.buttons == 0 and !surfaces[0].minimized);
+        server.locker = null;
+        seat.active = true;
+        server.sync_focus.?(seat);
+    }
+    // Parent leave resets the entire pointer stream, including ownership.
+    RimProbe.button(seat, 272, true);
+    c.seat_leave(seat, null, 0, null);
+    try expect(!seat.band_buttons and seat.buttons == 0 and seat.grab.target == null);
+    c.seat_enter(seat, null, 1, null, 0, 0);
+    // A chord cancels the click but all its buttons remain compositor-owned.
+    for ([_]bool{ false, true }) |left_first| {
+        RimProbe.button(seat, 272, true);
+        RimProbe.button(seat, 273, true);
+        RimProbe.button(seat, if (left_first) 272 else 273, false);
+        try expect(seat.buttons == 1);
+        RimProbe.button(seat, if (left_first) 273 else 272, false);
+        try expect(seat.buttons == 0 and seat.grab.target == null and !surfaces[0].minimized);
+    }
+    RimProbe.button(seat, 272, true);
+    try expect(seat.grab.target == &surfaces[0] and seat.buttons == 1);
+    RimProbe.button(seat, 272, false);
+    try expect(surfaces[0].minimized and seat.hover == &surfaces[1] and seat.focus == &surfaces[1]);
+    try std.testing.expectEqualDeep([2]usize{ 0, 0 }, RimProbe.wire);
+    try std.testing.expectEqualDeep([2]usize{ 0, 0 }, RimProbe.remembered);
+    try expect(seat.menu_release_serial == 0 and seat.buttons == 0);
+    // A regular press and release still go to B after the consumed interval.
+    RimProbe.button(seat, 272, true);
+    try expect(seat.press_serial != 0);
+    RimProbe.button(seat, 272, false);
+    try std.testing.expectEqualDeep([2]usize{ 0, 2 }, RimProbe.wire);
+    try std.testing.expectEqualDeep([2]usize{ 0, 2 }, RimProbe.remembered);
 }
 
 test "physical first press raises the managed modal target only after the original pointer delivery" {
@@ -2088,6 +2340,30 @@ test "launcher snapshots stable owner roots across workspaces and only activates
     const different = rows[2].id;
     // Invalid or lost authority cannot focus, restore, raise or switch.
     const raises = calls.count(.window_raise);
+    // A regular launcher action is not a completed physical preview rim
+    // gesture. Even an eligible-looking minimized card may not restore.
+    const bottom: u32 = 7; // ui.window_chrome.Slot.bottom
+    try expect(c.desktop_launcher_action_allowed(&server, false));
+    try expect(c.desktop_launcher_preview_valid(&server, first, app, app.len, revision));
+    try expect(c.desktop_launcher_preview_valid(&server, second, app, app.len, revision)); // another workspace
+    try expect(!c.desktop_launcher_preview_valid(&server, first, app, app.len, revision - 1));
+    try expect(!c.desktop_launcher_preview_valid(&server, different, app, app.len, revision));
+    server.capture_suspended = true;
+    try expect(!c.desktop_launcher_preview_valid(&server, first, app, app.len, revision));
+    server.capture_suspended = false;
+    try expect(!seat.notification_dispatch);
+    try expect(!c.desktop_launcher_band_action(&server, first, app, app.len, revision, bottom));
+    try t.expectEqual(@as(u32, 0), c.desktop_launcher_band_mask(&server, first, app, app.len, revision - 1));
+    try t.expectEqual(@as(u32, 0), c.desktop_launcher_band_mask(&server, different, app, app.len, revision));
+    // Even within the bounded gesture fence, stale rows and wrong raw app
+    // identities cannot reach the native command path.
+    seat.notification_dispatch = true;
+    try expect(!c.desktop_launcher_band_action(&server, first, app, app.len, revision - 1, bottom));
+    try expect(!seat.notification_dispatch);
+    seat.notification_dispatch = true;
+    try expect(!c.desktop_launcher_band_action(&server, different, app, app.len, revision, bottom));
+    try expect(!seat.notification_dispatch);
+    try expect(surfaces[0].minimized);
     try expect(!c.desktop_launcher_activate(&server, second, app, app.len, revision - 1, false));
     try expect(!c.desktop_launcher_activate(&server, different, app, app.len, revision, false));
     try expect(!c.desktop_launcher_activate(&server, surfaces[5].map_id, app, app.len, revision, false));
@@ -2205,4 +2481,875 @@ test "launcher snapshots stable owner roots across workspaces and only activates
     surfaces[1].app_id = @constCast(other);
     try expect(!c.desktop_launcher_activate(&server, 99, app, app.len, server.windows_revision, false));
     try expect(server.workspace_id == 1 and seat.selected == &surfaces[2]);
+}
+
+test "native lone Super tap follows normal key release and cancels on intervening input" {
+    const Fixture = struct {
+        var toggles: usize = 0;
+        var launches: usize = 0;
+        var released_first: bool = false;
+        fn launch(_: ?*anyopaque, action: c_int) callconv(.c) bool {
+            if (action != c.SHORTCUT_START) return false;
+            launches += 1;
+            return true;
+        }
+        fn tap(_: ?*anyopaque, code: u32, pressed: bool) callconv(.c) bool {
+            if (code != 125 and code != 126) return false;
+            if (pressed) return shortcut == c.SHORTCUT_NONE;
+            released_first = server.seat.*.keys.size == 0;
+            toggles += 1;
+            return true;
+        }
+        fn send(seat: *Seat, code: u32, pressed: bool, genuine: bool) void {
+            c.seat_physical_key(seat, 10, code, @intFromBool(pressed), genuine);
+        }
+    };
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    var host = Host.table;
+    host.super_tap = Fixture.tap;
+    host.shell_shortcut = Fixture.launch;
+    seat.server.*.desktop_input = &host;
+    seat.active = true;
+    seat.desktop_focus = false;
+    seat.focus = &surfaces[0];
+    seat.selected = &surfaces[0];
+    seat.keymap = -1; // Fixture callback supplies the actual symbol decision.
+    seat.server.*.locker = null;
+    locks_key = false;
+    popup = null;
+    exclusive = null;
+    menu = false;
+    shortcut = c.SHORTCUT_NONE;
+    seat.observed |= c.WL_SEAT_CAPABILITY_KEYBOARD;
+    device(1, 0);
+    try expect(slots[14].requests != null);
+    Fixture.toggles = 0;
+    const before = calls.count(.remember);
+    Fixture.send(seat, 125, true, true);
+    try expect(Fixture.toggles == 0 and seat.keys.size == 4);
+    Fixture.send(seat, 125, false, true);
+    try expect(Fixture.toggles == 1 and Fixture.released_first and calls.count(.remember) == before + 2);
+    // Return to the selected client to test the other key and cancellations.
+    seat.desktop_focus = false;
+    seat.focus = &surfaces[0];
+    Fixture.send(seat, 126, true, true);
+    Fixture.send(seat, 126, false, true);
+    try expect(Fixture.toggles == 2);
+    seat.desktop_focus = false;
+    seat.focus = &surfaces[0];
+
+    // A consumed chord still cancels (it never enters delivered seat.keys).
+    Fixture.send(seat, 125, true, true);
+    shortcut = c.SHORTCUT_NOOP;
+    Fixture.send(seat, 30, true, false);
+    Fixture.send(seat, 30, false, true);
+    shortcut = c.SHORTCUT_NONE;
+    Fixture.send(seat, 125, false, true);
+    try expect(Fixture.toggles == 2);
+    // A configured Super+Space retains its press-time launcher dispatch.
+    // Releasing Super afterward must not also open anchored Start.
+    Fixture.launches = 0;
+    Fixture.send(seat, 125, true, true);
+    shortcut = c.SHORTCUT_START;
+    Fixture.send(seat, 57, true, false);
+    Fixture.send(seat, 57, false, true);
+    shortcut = c.SHORTCUT_NONE;
+    Fixture.send(seat, 125, false, true);
+    try expect(Fixture.launches == 1 and Fixture.toggles == 2);
+    // An inherited depressed modifier or suspended/failed front cannot arm.
+    seat.depressed = 1;
+    Fixture.send(seat, 125, true, true);
+    Fixture.send(seat, 125, false, true);
+    seat.depressed = 0;
+    seat.server.*.capture_suspended = true;
+    Fixture.send(seat, 125, true, true);
+    Fixture.send(seat, 125, false, true);
+    seat.server.*.capture_suspended = false;
+    seat.server.*.failed = 1;
+    Fixture.send(seat, 125, true, true);
+    Fixture.send(seat, 125, false, true);
+    seat.server.*.failed = 0;
+    try expect(Fixture.toggles == 2);
+    // A held key from a previously consumed shortcut prevents a later tap.
+    shortcut = c.SHORTCUT_NOOP;
+    Fixture.send(seat, 30, true, true);
+    shortcut = c.SHORTCUT_NONE;
+    Fixture.send(seat, 125, true, false);
+    Fixture.send(seat, 125, false, true);
+    Fixture.send(seat, 30, false, true);
+    try expect(Fixture.toggles == 2);
+    // Pointer movement, captured before any hit testing.
+    Fixture.send(seat, 125, true, true);
+    c.seat_motion(seat, null, 11, seat.x + 256, seat.y);
+    Fixture.send(seat, 125, false, true);
+    try expect(Fixture.toggles == 2);
+    seat.desktop_focus = false;
+    seat.focus = &surfaces[0];
+    // An unplug-generated release can never complete a gesture.
+    Fixture.send(seat, 125, true, true);
+    Fixture.send(seat, 125, false, false);
+    try expect(Fixture.toggles == 2);
+    // Reset on lock engagement, even if the lock disappears before release.
+    Fixture.send(seat, 125, true, true);
+    seat.server.*.reset_input.?(seat);
+    Fixture.send(seat, 125, false, true);
+    try expect(Fixture.toggles == 2);
+    // An existing popup cannot be stolen by this gesture.
+    popup = 4;
+    Fixture.send(seat, 125, true, true);
+    Fixture.send(seat, 125, false, true);
+    try expect(Fixture.toggles == 2);
+    popup = null;
+}
+
+var pair_fixture: bool = false;
+var half_boxes: [3]c.struct_half_placement = @splat(.{});
+var half_writes: usize = 0;
+
+export fn window_half_target(surface: *Surface, half: *c.struct_half_placement, _: bool) bool {
+    if (!pair_fixture or surface.tile == 0 or surface.tile > 2 or surface.maximized or surface.minimized) return false;
+    const id: usize = @intCast(index(surface));
+    if (id >= half_boxes.len or half_boxes[id].output_id == 0) return false;
+    half.* = half_boxes[id];
+    return true;
+}
+
+export fn window_half_resize(surface: *Surface, expected: *const c.struct_half_placement, box: c.struct_rediwm_snap, _: bool) bool {
+    const id: usize = @intCast(index(surface));
+    if (!pair_fixture or id >= half_boxes.len or !std.meta.eql(expected.*, half_boxes[id])) return false;
+    half_boxes[id].box = box;
+    half_writes += 1;
+    return true;
+}
+
+test "manual half inner edge resizes both clients and cancels safely on unmap" {
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    seat.active = true;
+    seat.inside = true;
+    locks_key = false;
+    popup = null;
+    panel = false;
+    under = 0;
+    defer under = null;
+    menu = false;
+    exclusive = null;
+    modal = null;
+    inside_target = true;
+    pair_fixture = true;
+    defer pair_fixture = false;
+    const left = c.struct_rediwm_snap{ .x = 8, .y = 8, .width = 388, .height = 560 };
+    const right = c.struct_rediwm_snap{ .x = 404, .y = 8, .width = 388, .height = 560 };
+    half_boxes = .{
+        .{ .base = left, .box = left, .tile = 1, .workspace = 1, .output_id = 17 },
+        .{ .base = right, .box = right, .tile = 2, .workspace = 1, .output_id = 17 },
+        .{},
+    };
+    half_writes = 0;
+    surfaces[0].tile = 1;
+    surfaces[1].tile = 2;
+    surfaces[1].owner = null;
+    surfaces[0].window.limits = .{ .min_width = 200, .max_width = 600 };
+    surfaces[1].window.limits = .{ .min_width = 300 };
+    resize_fixture_bounds = left;
+    defer resize_fixture_bounds = null;
+    seat.hover = &surfaces[0];
+    seat.buttons = 1;
+    seat.press_serial = 99;
+    seat.x = 395 * 256;
+    seat.y = 200 * 256;
+    seat.press_x = seat.x;
+    seat.press_y = seat.y;
+    const binding = &slots[8].resource;
+    server.begin_grab.?(&surfaces[0], binding, 99, c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT);
+    try expect(seat.grab.target == null);
+    server.begin_grab.?(&surfaces[0], binding, 99, c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT);
+    try expect(seat.grab.target == &surfaces[0] and seat.grab.peer == &surfaces[1]);
+    c.seat_motion(seat, null, 1, 595 * 256, 230 * 256);
+    try expect(half_boxes[0].box.width == 476 and half_boxes[1].box.width == 300 and half_boxes[1].box.x == 492 and half_boxes[0].box.height == 560);
+    c.seat_keyboard_events.key.?(seat, null, 2, 2, 1, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    try expect(seat.grab.target == null and std.meta.eql(half_boxes[0].box, left) and std.meta.eql(half_boxes[1].box, right));
+    c.seat_keyboard_events.key.?(seat, null, 3, 3, 1, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+
+    // Mirror the drag from the right edge of the pair; the disappearing
+    // peer is never configured after resetRole's lifetime callback.
+    resize_fixture_bounds = right;
+    seat.hover = &surfaces[1];
+    seat.buttons = 1;
+    seat.press_serial = 100;
+    seat.x = 405 * 256;
+    seat.press_x = seat.x;
+    seat.press_y = seat.y;
+    server.begin_grab.?(&surfaces[1], &slots[9].resource, 100, c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT);
+    try expect(seat.grab.target == &surfaces[1] and seat.grab.peer == &surfaces[0]);
+    c.seat_motion(seat, null, 4, 305 * 256, seat.y);
+    try expect(half_boxes[0].box.width == 288 and half_boxes[1].box.width == 488 and half_boxes[1].box.x == 304);
+    const before = half_writes;
+    server.forget_grab.?(seat, &surfaces[0]);
+    try expect(seat.grab.target == null and half_writes == before + 1 and std.meta.eql(half_boxes[1].box, right));
+
+    half_boxes[0].box = left;
+    resize_fixture_bounds = left;
+    seat.hover = &surfaces[0];
+    seat.press_serial = 101;
+    seat.press_x = seat.x;
+    seat.press_y = seat.y;
+    // Multiple matching peers must not pick an arbitrary window.
+    surfaces[2].tile = 2;
+    half_boxes[2] = half_boxes[1];
+    server.begin_grab.?(&surfaces[0], binding, 101, c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT);
+    try expect(seat.grab.target == null);
+    half_boxes[2].output_id = 18; // Different connector is never a peer.
+    server.begin_grab.?(&surfaces[0], binding, 101, c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT);
+    try expect(seat.grab.peer == &surfaces[1]);
+    c.seat_motion(seat, null, 5, seat.x - 40 * 256, seat.y);
+    c.seat_button(seat, null, 6, 6, 272, c.WL_POINTER_BUTTON_STATE_RELEASED);
+    try expect(seat.grab.target == null and half_boxes[0].box.width == 348 and half_boxes[1].box.width == 428);
+    try expect(half_boxes[1].box.x - (half_boxes[0].box.x + half_boxes[0].box.width) == 8);
+
+    // The outer frames, not the inset client rectangles, share the gap.
+    // When the right client has a 7px rim, its 300px minimum requires a
+    // 314px outer width. The left client has a different 5px rim.
+    half_boxes[0].box = left;
+    half_boxes[0].rim_depth = 5;
+    half_boxes[1].box = right;
+    half_boxes[1].rim_depth = 7;
+    resize_fixture_bounds = .{ .x = left.x + 5, .y = left.y + 5, .width = left.width - 10, .height = left.height - 10 };
+    seat.hover = &surfaces[0];
+    seat.buttons = 1;
+    seat.press_serial = 102;
+    seat.x = 395 * 256;
+    seat.press_x = seat.x;
+    seat.press_y = seat.y;
+    server.begin_grab.?(&surfaces[0], binding, 102, c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT);
+    try expect(seat.grab.peer == &surfaces[1] and std.meta.eql(seat.grab.initial, left));
+    c.seat_motion(seat, null, 7, 595 * 256, seat.y);
+    try expect(half_boxes[0].box.width == 462 and half_boxes[1].box.width == 314);
+    try expect(half_boxes[1].box.x - (half_boxes[0].box.x + half_boxes[0].box.width) == 8);
+    try expect(seat.grab.seam.side == 0); // Resistance never consumes a resize.
+    c.seat_button(seat, null, 8, 8, 272, c.WL_POINTER_BUTTON_STATE_RELEASED);
+    try expect(seat.grab.target == null and half_boxes[0].box.width == 462 and half_boxes[1].box.width == 314);
+}
+
+test "Buttons rim authorizes only inner paired resize and consumes the whole input stream" {
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    const saved = trace.event_arguments;
+    trace.event_arguments = RimProbe.event;
+    defer trace.event_arguments = saved;
+    seat.active = true;
+    seat.inside = true;
+    seat.keymap = 0;
+    defer seat.keymap = -1;
+    popup = null;
+    panel = false;
+    menu = false;
+    modal = null;
+    exclusive = null;
+    under = null;
+    defer under = null;
+    surfaces[1].owner = null;
+    seat.observed |= c.WL_SEAT_CAPABILITY_POINTER;
+    device(0, 0);
+    device(0, 1);
+    RimProbe.enabled = true;
+    defer RimProbe.enabled = false;
+    defer RimProbe.resize_edges = 0;
+    RimProbe.wire = @splat(0);
+    RimProbe.remembered = @splat(0);
+    pair_fixture = true;
+    defer pair_fixture = false;
+    const left = c.struct_rediwm_snap{ .x = 8, .y = 8, .width = 388, .height = 560 };
+    const right = c.struct_rediwm_snap{ .x = 404, .y = 8, .width = 388, .height = 560 };
+    half_boxes = .{
+        .{ .base = left, .box = left, .tile = 1, .workspace = 1, .output_id = 17, .rim_depth = 2 },
+        .{ .base = right, .box = right, .tile = 2, .workspace = 1, .output_id = 17, .rim_depth = 6 },
+        .{},
+    };
+    half_writes = 0;
+    surfaces[0].tile = 1;
+    surfaces[1].tile = 2;
+    surfaces[0].window.limits = .{ .min_width = 200, .max_width = 600 };
+    surfaces[1].window.limits = .{ .min_width = 300 };
+    resize_fixture_bounds = .{ .x = left.x + 2, .y = left.y + 2, .width = left.width - 4, .height = left.height - 4 };
+    defer resize_fixture_bounds = null;
+    seat.x = 395 * 256;
+    seat.y = 200 * 256;
+
+    // Outer and corner rims are not pair requests even with a valid peer.
+    for ([_]u32{ c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT, c.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM_RIGHT }) |edge| {
+        RimProbe.resize_edges = edge;
+        RimProbe.button(seat, 272, true);
+        try expect(seat.band_buttons and seat.grab.target == null and seat.press_serial == 0);
+        RimProbe.button(seat, 272, false);
+        try expect(!seat.band_buttons and seat.buttons == 0);
+    }
+    // A peer on another connector cannot acquire the pair.
+    RimProbe.resize_edges = c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT;
+    half_boxes[1].output_id = 19;
+    RimProbe.button(seat, 272, true);
+    try expect(seat.band_buttons and seat.grab.target == null);
+    RimProbe.button(seat, 272, false);
+    half_boxes[1].output_id = 17;
+    try expect(half_writes == 0);
+
+    RimProbe.button(seat, 272, true);
+    try expect(seat.band_buttons and seat.grab.target == &surfaces[0] and seat.grab.peer == &surfaces[1] and seat.press_serial == 0);
+    c.seat_motion(seat, null, 1, 595 * 256, seat.y);
+    try expect(half_boxes[0].box.width == 464 and half_boxes[1].box.width == 312);
+    try expect(half_boxes[1].box.x - (half_boxes[0].box.x + half_boxes[0].box.width) == 8);
+    try expect(seat.grab.seam.side == 0);
+    RimProbe.button(seat, 272, false);
+    try expect(!seat.band_buttons and seat.grab.target == null and seat.buttons == 0);
+    try expect(half_boxes[0].box.width == 464 and half_boxes[1].box.width == 312);
+    try expect(!surfaces[0].minimized and surfaces[0].tile == 1 and surfaces[1].tile == 2);
+    try std.testing.expectEqualDeep([2]usize{ 0, 0 }, RimProbe.wire);
+    try std.testing.expectEqualDeep([2]usize{ 0, 0 }, RimProbe.remembered);
+    try expect(seat.menu_release_serial == 0);
+
+    // An invalid fixed edge is not advertised by the compositor.
+    RimProbe.resize_edges = c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT;
+    server.sync_focus.?(seat);
+    try expect(seat.cursor.shape == c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT);
+    RimProbe.resize_edges = c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT;
+    server.sync_focus.?(seat);
+    try expect(seat.cursor.shape == c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_E_RESIZE);
+    // Ordinary floating Buttons resize still follows the normal grab,
+    // without manufacturing a pair or invoking a band command.
+    surfaces[0].tile = 0;
+    server.sync_focus.?(seat);
+    try expect(seat.cursor.shape == c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_E_RESIZE);
+    RimProbe.button(seat, 272, true);
+    try expect(seat.band_buttons and seat.grab.target == &surfaces[0] and seat.grab.peer == null and seat.grab.edges == c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT);
+    try expect(seat.cursor.shape == c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_E_RESIZE);
+    RimProbe.enabled = false;
+    RimProbe.button(seat, 272, false);
+    try expect(!seat.band_buttons and seat.grab.target == null and !surfaces[0].minimized);
+    try expect(seat.cursor.shape == c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT);
+}
+
+test "only a real hover transition records a normal selection enter and retires the previous grant" {
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    defer {
+        for (12..14) |i| if (slots[i].requests != null) trace.wl_resource_destroy(&slots[i].resource);
+        under = null;
+    }
+    server.publish = retirementPublish;
+    popup = null;
+    panel = false;
+    menu = false;
+    exclusive = null;
+    modal = null;
+    fixture_locked = false;
+    inside_target = true;
+    seat.active = true;
+    seat.inside = true;
+    seat.observed = c.WL_SEAT_CAPABILITY_POINTER;
+    seat.focus = &surfaces[0];
+    seat.hover = &surfaces[0];
+    surfaces[4].root = &surfaces[0];
+    const count = selection_enter_count;
+    device(0, 0);
+    // A newly bound pointer can receive a replayed enter, never a grant.
+    try expect(selection_enter_count == count);
+    seat.selection_enter_serial = 123;
+    under = 4;
+    const events = trace.wire.count(.event);
+    c.seat_pointer_lock_released(seat);
+    try expect(seat.hover == &surfaces[4] and seat.selection_enter_serial == 0);
+    try expect(selection_enter_count == count + 1 and selection_enter_resource == &slots[12].resource);
+    try expect(selection_enter_event_count > events);
+    // Return from the client popup to the existing keyboard owner.
+    under = 0;
+    c.seat_pointer_lock_released(seat);
+    try expect(seat.hover == &surfaces[0] and selection_enter_count == count + 2);
+    // No new wire enter means no grant.
+    c.seat_pointer_lock_released(seat);
+    try expect(selection_enter_count == count + 2);
+    // Pointer leaves the client without entering another resource.
+    seat.selection_enter_serial = 456;
+    under = null;
+    c.seat_pointer_lock_released(seat);
+    try expect(seat.hover == null and seat.selection_enter_serial == 0 and selection_enter_count == count + 2);
+}
+
+test "Super+left moves the selected floating client without exposing the press serial" {
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    seat.active = true;
+    seat.inside = true;
+    locks_key = false;
+    popup = null;
+    panel = false;
+    under = 0;
+    defer under = null;
+    menu = false;
+    exclusive = null;
+    modal = null;
+    inside_target = true;
+    move_modifier = true;
+    defer move_modifier = false;
+    seat.hover = &surfaces[0];
+    seat.x = 10 * 256;
+    seat.y = 10 * 256;
+    c.seat_button(seat, null, 1, 1, 0x110, c.WL_POINTER_BUTTON_STATE_PRESSED);
+    try expect(seat.band_buttons and seat.buttons == 1 and seat.press_serial == 0 and seat.grab.target == &surfaces[0]);
+    c.seat_motion(seat, null, 2, 30 * 256, 40 * 256);
+    try expect(seat.grab.moved);
+    try expect(trees[0].node.x == seat.grab.initial.x + 20 - surfaces[0].window.geometry.x);
+    try expect(trees[0].node.y == seat.grab.initial.y + 30 - surfaces[0].window.geometry.y);
+    c.seat_button(seat, null, 3, 3, 0x110, c.WL_POINTER_BUTTON_STATE_RELEASED);
+    try expect(!seat.band_buttons and seat.buttons == 0 and seat.grab.target == null);
+
+    seat.hover = &surfaces[0];
+    seat.inhibited = true;
+    c.seat_button(seat, null, 4, 4, 0x110, c.WL_POINTER_BUTTON_STATE_PRESSED);
+    try expect(!seat.band_buttons and seat.grab.target == null);
+    c.seat_button(seat, null, 5, 5, 0x110, c.WL_POINTER_BUTTON_STATE_RELEASED);
+    seat.inhibited = false;
+}
+
+test "client title drag requires the actual first button serial and moves its own window" {
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    seat.active = true;
+    seat.inside = true;
+    locks_key = false;
+    popup = null;
+    panel = false;
+    under = 0;
+    defer under = null;
+    menu = false;
+    exclusive = null;
+    modal = null;
+    inside_target = true;
+    seat.hover = &surfaces[0];
+    seat.x = 10 * 256;
+    seat.y = 10 * 256;
+    device(0, 0);
+    c.seat_button(seat, null, 1, 1, 0x110, c.WL_POINTER_BUTTON_STATE_PRESSED);
+    const serial = seat.press_serial;
+    try expect(serial != 0 and seat.buttons == 1);
+    server.begin_grab.?(&surfaces[1], &slots[9].resource, serial, 0);
+    try expect(seat.grab.target == null and seat.press_serial == serial);
+    server.begin_grab.?(&surfaces[0], &slots[8].resource, serial +% 1, 0);
+    try expect(seat.grab.target == null and seat.press_serial == serial);
+    server.begin_grab.?(&surfaces[0], &slots[8].resource, serial, 0);
+    try expect(seat.grab.target == &surfaces[0] and seat.press_serial == 0);
+    const initial = seat.grab.initial;
+    c.seat_motion(seat, null, 2, 30 * 256, 40 * 256);
+    try expect(trees[0].node.x == initial.x + 20 - surfaces[0].window.geometry.x);
+    try expect(trees[0].node.y == initial.y + 30 - surfaces[0].window.geometry.y);
+    c.seat_button(seat, null, 3, 3, 0x110, c.WL_POINTER_BUTTON_STATE_RELEASED);
+    try expect(seat.grab.target == null and seat.buttons == 0);
+}
+
+test "top floating reach retires the lower cursor but not its keyboard focus" {
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    const saved = trace.event_arguments;
+    trace.event_arguments = RimProbe.event;
+    defer trace.event_arguments = saved;
+    seat.active = true;
+    seat.inside = true;
+    seat.keymap = 0;
+    defer seat.keymap = -1;
+    popup = null;
+    panel = false;
+    menu = false;
+    modal = null;
+    exclusive = null;
+    under = 1;
+    defer under = null;
+    surfaces[1].owner = null;
+    seat.observed |= c.WL_SEAT_CAPABILITY_POINTER;
+    device(0, 0);
+    device(0, 1);
+    RimProbe.outer_reach = true;
+    defer RimProbe.outer_reach = false;
+    RimProbe.resize_edges = c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT;
+    defer RimProbe.resize_edges = 0;
+    RimProbe.enabled = false;
+    defer RimProbe.enabled = false;
+    RimProbe.wire = @splat(0);
+    RimProbe.remembered = @splat(0);
+    seat.selected = &surfaces[1];
+    server.sync_focus.?(seat);
+    try expect(seat.hover == &surfaces[1] and seat.focus == &surfaces[1] and seat.cursor.client != null);
+    const old_serial = seat.cursor.child_serial;
+    RimProbe.enabled = true;
+    server.sync_focus.?(seat);
+    try expect(seat.hover == null and seat.focus == &surfaces[1] and seat.cursor.client == null);
+    try expect(seat.cursor.child_serial != old_serial and seat.cursor.shape == c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_E_RESIZE);
+    // Neither a right nor a middle press leaks to the covered client,
+    // opens a desktop grab, changes keyboard focus or creates a serial.
+    for ([_]u32{ 273, 274 }) |code| {
+        RimProbe.button(seat, code, true);
+        try expect(seat.band_buttons and seat.grab.target == null and seat.focus == &surfaces[1] and !seat.desktop_grab and seat.press_serial == 0);
+        RimProbe.button(seat, code, false);
+        try expect(seat.buttons == 0 and !seat.band_buttons);
+    }
+    // Removing the reach restores the lower client's pointer authority.
+    RimProbe.enabled = false;
+    server.sync_focus.?(seat);
+    try expect(seat.hover == &surfaces[1] and seat.focus == &surfaces[1] and seat.cursor.client != null);
+    try expect(seat.cursor.shape == c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT);
+    RimProbe.enabled = true;
+    // A modal owner blocks its parent even when the frame is topmost.
+    modal = 1;
+    server.sync_focus.?(seat);
+    try expect(seat.hover == &surfaces[1] and seat.cursor.client != null);
+    modal = null;
+    server.sync_focus.?(seat);
+    try expect(seat.hover == null and seat.cursor.client == null);
+    RimProbe.button(seat, 272, true);
+    try expect(seat.band_buttons and seat.grab.target == &surfaces[0] and seat.grab.edges == c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT);
+    try expect(seat.focus == &surfaces[0] and seat.press_serial == 0 and seat.cursor.shape == c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_E_RESIZE);
+    RimProbe.enabled = false;
+    RimProbe.button(seat, 272, false);
+    try expect(!seat.band_buttons and seat.buttons == 0 and seat.hover == &surfaces[1] and seat.cursor.client != null);
+    try std.testing.expectEqualDeep([2]usize{ 0, 0 }, RimProbe.wire);
+    try std.testing.expectEqualDeep([2]usize{ 0, 0 }, RimProbe.remembered);
+}
+
+test "physical panel completion alone holds a scoped notification action grant" {
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    seat.active = true;
+    seat.inside = true;
+    seat.keymap = 0;
+    defer seat.keymap = -1;
+    popup = null;
+    panel = true;
+    defer panel = false;
+    menu = false;
+    modal = null;
+    exclusive = null;
+    under = null;
+    panel_id = 0;
+    server.sync_focus.?(seat);
+    notification_grants = 0;
+    c.seat_button(seat, null, 0, 1, 272, 1); // private/synthetic input
+    c.seat_button(seat, null, 0, 2, 272, 0);
+    try expect(notification_grants == 0 and !seat.notification_dispatch);
+    seat.notification_hardware = true;
+    c.seat_button(seat, null, 0, 3, 272, 1);
+    try expect(notification_grants == 0 and seat.notification_press);
+    c.seat_button(seat, null, 0, 4, 272, 0);
+    try expect(notification_grants == 1 and !seat.notification_dispatch and !seat.notification_press);
+    c.seat_button(seat, null, 0, 5, 272, 1);
+    c.seat_button(seat, null, 0, 6, 273, 1);
+    c.seat_button(seat, null, 0, 7, 273, 0);
+    c.seat_button(seat, null, 0, 8, 272, 0);
+    try expect(notification_grants == 1 and !seat.notification_dispatch and !seat.notification_press);
+}
+
+
+test "wire receipt distinguishes normal Alt release handoff from early switcher acceptance" {
+    const Fixture = struct {
+        var mods: u32 = 0;
+        var len: usize = 0;
+        var wire: [128]trace.KeyboardReceipt = undefined;
+        // This synthetic bit is independent of SWITCHER_ALT/CTRL.
+        const shift_mask: u32 = 0x80;
+        fn observe(event: trace.KeyboardReceipt) void {
+            if (len >= wire.len) return;
+            wire[len] = event;
+            len += 1;
+        }
+        fn modifiers(_: ?*anyopaque, depressed: u32, _: u32, _: u32, _: u32) callconv(.c) void {
+            mods = depressed;
+        }
+        fn held(_: ?*anyopaque) callconv(.c) u32 {
+            return mods;
+        }
+        fn paint(_: ?*anyopaque, _: [*c]const c.struct_desktop_window, _: usize, _: usize, _: usize, _: i32, _: i32, _: [*c]u32) callconv(.c) bool {
+            return true;
+        }
+        fn key(seat: *Seat, code: u32, down: bool) void {
+            c.seat_keyboard_events.key.?(seat, null, 0, 1, code, @intFromBool(down));
+        }
+        fn mod(seat: *Seat, mask: u32) void {
+            c.seat_keyboard_events.modifiers.?(seat, null, 0, mask, 0, 0, 0);
+        }
+        fn enter(slot: usize) ?trace.KeyboardReceipt {
+            for (wire[0..len]) |event| if (event.slot == slot and event.opcode == c.WL_KEYBOARD_ENTER) return event;
+            return null;
+        }
+        fn countKey(slot: usize, code: u32, down: bool) usize {
+            var count: usize = 0;
+            for (wire[0..len]) |event| {
+                if (event.slot == slot and event.opcode == c.WL_KEYBOARD_KEY and event.code == code and event.state == @intFromBool(down)) count += 1;
+            }
+            return count;
+        }
+    };
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    var host = Host.table;
+    host.modifiers = Fixture.modifiers;
+    host.switcher_modifiers = Fixture.held;
+    host.switcher_paint = Fixture.paint;
+    server.desktop_input = &host;
+    seat.active = true;
+    seat.inside = true;
+    seat.keymap = std.c.dup(0);
+    try expect(seat.keymap >= 0);
+    seat.selected = &surfaces[0];
+    seat.focus = &surfaces[0];
+    seat.hover = &surfaces[0];
+    server.head_count = 1;
+    server.heads[0].box = .{ .width = 1280, .height = 800 };
+    server.heads[0].global = @ptrCast(&opaque_slot);
+    surfaces[1].owner = null;
+    surfaces[2].lock_head = null;
+    surfaces[2].minimized = true;
+    surfaces[5].map_id = 0;
+    surfaces[0].focus_order = 10;
+    surfaces[1].focus_order = 9; // distinct Wayland client, next MRU
+    surfaces[2].focus_order = 4;
+    popup = null;
+    modal = null;
+    exclusive = null;
+    menu = false;
+    panel = false;
+    under = 0;
+    inside_target = true;
+    locks_key = false;
+    seat.observed |= c.WL_SEAT_CAPABILITY_KEYBOARD;
+    device(1, 0);
+    device(1, 1);
+    try expect(slots[14].requests != null and slots[15].requests != null);
+    const saved = trace.keyboard_receipt;
+    defer trace.keyboard_receipt = saved;
+    trace.keyboard_receipt = Fixture.observe;
+    Fixture.len = 0;
+    Fixture.mods = 0;
+    shortcut = c.SHORTCUT_NONE;
+    Fixture.key(seat, 42, true);
+    Fixture.mod(seat, Fixture.shift_mask);
+    Fixture.key(seat, 56, true);
+    Fixture.mod(seat, c.SWITCHER_ALT | Fixture.shift_mask);
+    shortcut = c.SHORTCUT_NEXT;
+    Fixture.key(seat, 15, true);
+    Fixture.key(seat, 15, false);
+    try expect(seat.switcher.count == 3 and seat.focus == &surfaces[0]);
+    shortcut = c.SHORTCUT_NONE;
+    Fixture.key(seat, 56, false);
+    Fixture.mod(seat, Fixture.shift_mask);
+    try expect(seat.focus == &surfaces[1]);
+    const destination = Fixture.enter(15) orelse return error.MissingDestinationEnter;
+    try expect(destination.shift and !destination.alt and !destination.tab);
+    try expect(Fixture.countKey(14, 56, true) == 1 and Fixture.countKey(14, 56, false) == 1);
+    try expect(Fixture.countKey(14, 15, true) == 0 and Fixture.countKey(15, 15, true) == 0);
+    try expect(Fixture.countKey(15, 56, true) == 0 and Fixture.countKey(15, 56, false) == 0);
+    var receipt_step: u8 = 0;
+    for (Fixture.wire[0..Fixture.len]) |event| {
+        if (receipt_step == 0 and event.slot == 14 and event.opcode == c.WL_KEYBOARD_KEY and event.code == 56 and event.state == 0) receipt_step = 1
+        else if (receipt_step == 1 and event.slot == 14 and event.opcode == c.WL_KEYBOARD_MODIFIERS and event.depressed == Fixture.shift_mask) receipt_step = 2
+        else if (receipt_step == 2 and event.slot == 14 and event.opcode == c.WL_KEYBOARD_LEAVE) receipt_step = 3
+        else if (receipt_step == 3 and event.slot == 15 and event.opcode == c.WL_KEYBOARD_ENTER) receipt_step = 4
+        else if (receipt_step == 4 and event.slot == 15 and event.opcode == c.WL_KEYBOARD_MODIFIERS and event.depressed == Fixture.shift_mask) receipt_step = 5;
+    }
+    try expect(receipt_step == 5);
+    Fixture.key(seat, 42, false);
+    Fixture.mod(seat, 0);
+    try expect(Fixture.countKey(15, 42, false) == 1 and seat.keys.size == 0);
+
+    // Observed current behavior, not a proposed policy: accepting Return
+    // while Alt is held hands the already-delivered Alt to the next client.
+    // This fixture exposes the distinction; never suppress just the release.
+    Fixture.len = 0;
+    surfaces[1].focus_order = 11;
+    shortcut = c.SHORTCUT_NONE;
+    Fixture.key(seat, 56, true);
+    Fixture.mod(seat, c.SWITCHER_ALT);
+    shortcut = c.SHORTCUT_NEXT;
+    Fixture.key(seat, 15, true);
+    Fixture.key(seat, 15, false);
+    try expect(seat.switcher.count == 3);
+    shortcut = c.SHORTCUT_NONE;
+    Fixture.key(seat, 28, true);
+    Fixture.key(seat, 28, false);
+    try expect(seat.focus == &surfaces[0]);
+    const early = Fixture.enter(14) orelse return error.MissingEarlyEnter;
+    try expect(early.alt and !early.tab);
+    Fixture.key(seat, 56, false);
+    Fixture.mod(seat, 0);
+    try expect(Fixture.countKey(14, 56, false) == 1 and seat.keys.size == 0);
+
+    // Escape cancellation keeps the origin's real modifier pair and never
+    // enters the selected card. A parent keyboard leave also retires it.
+    Fixture.len = 0;
+    Fixture.key(seat, 56, true);
+    Fixture.mod(seat, c.SWITCHER_ALT);
+    shortcut = c.SHORTCUT_NEXT;
+    Fixture.key(seat, 15, true);
+    Fixture.key(seat, 15, false);
+    shortcut = c.SHORTCUT_NONE;
+    Fixture.key(seat, 1, true);
+    Fixture.key(seat, 1, false);
+    Fixture.key(seat, 56, false);
+    Fixture.mod(seat, 0);
+    try expect(seat.focus == &surfaces[0] and Fixture.enter(15) == null);
+    try expect(Fixture.countKey(14, 56, true) == 1 and Fixture.countKey(14, 56, false) == 1);
+    Fixture.key(seat, 56, true);
+    Fixture.mod(seat, c.SWITCHER_ALT);
+    shortcut = c.SHORTCUT_NEXT;
+    Fixture.key(seat, 15, true);
+    try expect(seat.switcher.count == 3);
+    c.seat_keyboard_events.leave.?(seat, null, 0, null);
+    try expect(seat.switcher.count == 0 and seat.keys.size == 0 and seat.focus == null and Fixture.enter(15) == null);
+    shortcut = c.SHORTCUT_NONE;
+}
+
+test "an automatic tile's edge holds its divider, never the window's own resize" {
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    seat.active = true;
+    locks_key = false;
+    seat.inside = true;
+    popup = null;
+    panel = false;
+    under = 0;
+    defer under = null;
+    menu = false;
+    exclusive = null;
+    modal = null;
+    inside_target = true;
+    surfaces[0].automatic_box = .{ .width = 388, .height = 584 };
+    const binding = &slots[8].resource;
+    const edge = c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT;
+    seat.x = 10 * 256;
+    seat.y = 10 * 256;
+    const End = enum { refused, release, tile_lost, window_gone };
+    for (std.enums.values(End), 200..) |how, press| {
+        errdefer std.debug.print("{t}\n", .{how});
+        divider_allowed = how != .refused;
+        divider_steps = 0;
+        divider_ends = 0;
+        seat.hover = &surfaces[0];
+        seat.buttons = 1;
+        seat.press_serial = @intCast(press);
+        seat.press_x = seat.x;
+        seat.press_y = seat.y;
+        server.begin_grab.?(&surfaces[0], binding, @intCast(press), edge);
+        try expect((seat.grab.target != null) == (how != .refused) and seat.grab.divider == (how != .refused));
+        if (how == .refused) continue;
+        try expect(seat.grab.edges == edge and !seat.grab.restore_mode);
+        c.seat_motion(seat, null, 1, seat.x + 20 * 256, seat.y);
+        try expect(divider_steps >= 2 and seat.grab.requested.width == 0);
+        switch (how) {
+            .refused => unreachable,
+            .release => c.seat_button(seat, null, 2, 2, 272, c.WL_POINTER_BUTTON_STATE_RELEASED),
+            .tile_lost => {
+                divider_held = false;
+                c.seat_motion(seat, null, 3, seat.x + 256, seat.y);
+            },
+            .window_gone => server.forget_grab.?(seat, &surfaces[0]),
+        }
+        try expect(divider_ends == 1 and divider_cancelled == (how != .release) and seat.grab.target == null);
+        seat.buttons = 0;
+    }
+    surfaces[0].automatic_box = .{};
+}
+
+test "automatic divider accepts the physical Super quadrant and painted rim without a client serial" {
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    seat.active = true;
+    seat.inside = true;
+    locks_key = false;
+    popup = null;
+    panel = false;
+    under = 0;
+    defer under = null;
+    menu = false;
+    exclusive = null;
+    modal = null;
+    inside_target = true;
+    move_modifier = true;
+    defer move_modifier = false;
+    seat.hover = &surfaces[0];
+    seat.x = 10 * 256;
+    seat.y = 10 * 256;
+    surfaces[0].automatic_box = .{ .width = 388, .height = 584 };
+    divider_allowed = true;
+    divider_ends = 0;
+    RimProbe.button(seat, 0x111, true);
+    try expect(!seat.band_buttons and !seat.grab.divider);
+    RimProbe.button(seat, 0x111, false);
+    seat.hover = &surfaces[0];
+    seat.notification_hardware = true;
+    RimProbe.button(seat, 0x111, true);
+    seat.notification_hardware = false;
+    try expect(seat.band_buttons and seat.buttons == 1 and seat.press_serial == 0);
+    try expect(seat.grab.divider and seat.grab.peer == null and seat.grab.edges == c.XDG_TOPLEVEL_RESIZE_EDGE_TOP_LEFT);
+    RimProbe.button(seat, 0x111, false);
+    try expect(!seat.band_buttons and seat.buttons == 0 and divider_ends == 1 and !divider_cancelled);
+
+    under = null;
+    seat.hover = null;
+    RimProbe.enabled = true;
+    defer RimProbe.enabled = false;
+    RimProbe.resize_edges = c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT;
+    defer RimProbe.resize_edges = 0;
+    RimProbe.button(seat, 272, true);
+    try expect(seat.band_buttons and seat.grab.divider and seat.grab.peer == null and seat.press_serial == 0);
+    try expect(seat.grab.edges == RimProbe.resize_edges);
+    RimProbe.button(seat, 272, false);
+    try expect(!seat.band_buttons and seat.buttons == 0 and divider_ends == 2 and !divider_cancelled);
+}
+
+test "a taskbar preview shows and focuses only this workspace's windows while the shell owns the input" {
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    popup = null;
+    exclusive = null;
+    modal = null;
+    under = null;
+    panel = false;
+    menu = false;
+    seat.active = true;
+    // A client has the keyboard: the desktop does not have to.
+    seat.desktop_focus = false;
+    seat.keymap = 0;
+    defer seat.keymap = -1;
+    server.workspace_enabled = true;
+    server.workspace_id = 1;
+    surfaces[0].workspace_id = 1;
+    surfaces[0].minimized = true;
+    surfaces[1].owner = null;
+    surfaces[1].workspace_id = 2;
+    const id = surfaces[0].map_id;
+    var width: c_int = 0;
+    var height: c_int = 0;
+    try expect(c.desktop_chip_preview_source(&server, id, &width, &height) and width > 0 and height > 0);
+    try expect(!c.desktop_chip_preview_source(&server, surfaces[1].map_id, &width, &height));
+    try expect(!c.desktop_chip_preview_source(&server, 0, &width, &height));
+    const Owner = enum { capture, drag, switcher, popup, held };
+    for (std.enums.values(Owner)) |owner| {
+        errdefer std.debug.print("{t}\n", .{owner});
+        switch (owner) {
+            .capture => server.capture_suspended = true,
+            .drag => seat.grab.target = &surfaces[2],
+            .switcher => seat.switcher.count = 1,
+            .popup => popup = 4,
+            .held => seat.buttons = 1,
+        }
+        // A held button only delays the focus.
+        try expect(c.desktop_chip_preview_source(&server, id, &width, &height) == (owner == .held));
+        try expect(!c.desktop_chip_preview_activate(&server, id) and surfaces[0].minimized);
+        server.capture_suspended = false;
+        seat.grab.target = null;
+        seat.switcher.count = 0;
+        popup = null;
+        seat.buttons = 0;
+    }
+    try expect(c.desktop_chip_preview_activate(&server, id));
+    try expect(!surfaces[0].minimized and seat.selected == &surfaces[0]);
+    // Again on the focused window: unlike its chip, never a minimize.
+    try expect(c.desktop_chip_preview_activate(&server, id) and !surfaces[0].minimized);
 }

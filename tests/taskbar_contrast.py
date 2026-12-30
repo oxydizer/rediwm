@@ -42,6 +42,7 @@ the config file and the D-Bus addresses are private to each session.
 """
 from __future__ import annotations
 
+from wayland_test_socket import find_wayland_display_name
 import argparse
 import json
 import math
@@ -335,8 +336,7 @@ class Session:
         self.ipc = IPCClient(self.dir, timeout=15).connect()
         self.assert_config_loaded()
         self.ipc.wait_for("wallpaper_presented", timeout_ms=15000)
-        self.display = wait_until(lambda: next((p.name for p in self.dir.glob("wayland-*")
-                                                if not p.name.endswith(".lock")), None), "the Wayland socket")
+        self.display = wait_until(lambda: find_wayland_display_name(self.dir), "the Wayland socket")
         self.renderer = self.ipc.get_runtime().get("renderer", "gles2")
         self.cursor_to_top(self.outputs()[0])
         self.background(LIGHT)

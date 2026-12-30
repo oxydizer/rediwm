@@ -26,10 +26,18 @@ pub const Manager = struct {
     game_dnd: bool = false,
     center_open: bool = false,
     preview: model.Preview = .{},
+    // Immutable receipt of the preview's original delivery hints. Keep it
+    // only until that preview clears, including its closing animation.
+    preview_delivery: ?struct { id: u32, resident: bool, transient: bool, expire_at_ms: ?i64 } = null,
+    fixture_inspection_bus: bool = false,
+    owned_name_once: bool = false,
     preview_image: ?image_mod.DecodedImage = null,
     conn: ?*dbus.Connection = null,
     context: ?*anyopaque = null,
     changed: ?*const fn (?*anyopaque) void = null,
+    activation_token: ?*const fn (?*anyopaque) ?[]const u8 = null,
+    // Synchronous receipt for the one center click that queued both signals.
+    last_default_activation: ?u32 = null,
 
     const History = history_mod.Operations(Manager);
     pub const reserveHistory = History.reserveHistory;
@@ -69,6 +77,7 @@ pub const Manager = struct {
         const force = if (env.getPosix("REDIWM_FORCE_DBUS")) |value| !std.mem.eql(u8, value, "0") else false;
         const activation = @import("../session/activation.zig");
         if (external_daemon or (!force and !activation.shouldPublish(activation.viewFromEnviron(env)))) return;
+        const fixture_inspection_bus = @import("private_inspection.zig").fixtureBus(env);
         const conn = try dbus.Connection.openSession(self.allocator, loop, env);
         errdefer conn.destroy();
         const method = handlers.For(Manager);
@@ -80,12 +89,16 @@ pub const Manager = struct {
         try conn.register(.{ .path = path, .interface = interface, .member = "CloseNotification", .owner = self, .callback = method.handleCloseNotification });
         _ = try conn.hello(self, onHello);
         self.conn = conn;
+        self.fixture_inspection_bus = fixture_inspection_bus;
+        self.owned_name_once = false;
         conn.on_disconnect = .{ .owner = self, .callback = onDisconnect };
     }
 
     fn onDisconnect(owner: ?*anyopaque) void {
         const self: *Manager = @ptrCast(@alignCast(owner orelse return));
         self.action_owner_watch_ready = false;
+        self.fixture_inspection_bus = false;
+        self.owned_name_once = false;
         self.retireActionOwner(null);
     }
 
@@ -104,11 +117,14 @@ pub const Manager = struct {
         };
     }
 
-    fn onName(_: ?*anyopaque, _: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
+    fn onName(owner: ?*anyopaque, _: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
         const message = result catch return;
         var body = message.body;
         const status = body.uint32() catch return;
-        if (status != 1 and status != 4) log.info("notification service already owned", .{});
+        if (status == 1 or status == 4) {
+            const self: *Manager = @ptrCast(@alignCast(owner orelse return));
+            self.owned_name_once = true;
+        } else log.info("notification service already owned", .{});
     }
 
     pub fn postNotification(self: *Manager, app_name: []const u8, replaces_id: u32, app_icon: []const u8, summary: []const u8, body: []const u8, actions: []const toast.ActionPair, urgency_arg: u8, resident: bool, transient: bool, timeout_ms: i32, desktop_entry: []const u8, image: ?image_mod.DecodedImage) !u32 {
@@ -129,7 +145,8 @@ pub const Manager = struct {
         try self.reserveHistory(id);
         var record = try self.prepareHistory(id, content, decision.urgency, now, desktop_entry);
         errdefer record.deinit(self.allocator);
-        record.quiet = try history_mod.Quiet.init(self.allocator, actions, resident, policy.actionExpiry(decision.urgency, timeout_ms, transient, actions, now));
+        const expire_at_ms = policy.actionExpiry(decision.urgency, timeout_ms, transient, actions, now);
+        record.quiet = try history_mod.Quiet.init(self.allocator, actions, resident, expire_at_ms);
         if (!replacement) {
             self.next_id +%= 1;
             if (self.next_id == 0) self.next_id = 1;
@@ -138,6 +155,7 @@ pub const Manager = struct {
         if (decision.show and !self.locked and !self.center_open) {
             self.clearPreview();
             self.preview.show(id, now, 5000, true);
+            self.preview_delivery = .{ .id = id, .resident = resident, .transient = transient, .expire_at_ms = expire_at_ms };
             self.preview_image = owned_image;
             owned_image = null;
         } else if (self.preview.id == id) self.clearPreview();
@@ -146,6 +164,7 @@ pub const Manager = struct {
 
     fn clearPreview(self: *Manager) void {
         self.preview.clear();
+        self.preview_delivery = null;
         if (self.preview_image) |*image| image.deinit(self.allocator);
         self.preview_image = null;
     }
@@ -161,7 +180,7 @@ pub const Manager = struct {
             // to fold into the retained deck. Explicit dismissal removes
             // the presentation immediately.
             if (reason == 1 and self.preview.phase == .showing)
-                self.preview.deadline_ms = 0
+                self.preview.retire()
             else if (reason != 1) self.clearPreview();
         }
         self.updateHistoryClosed(id, reason);
@@ -183,11 +202,19 @@ pub const Manager = struct {
     }
 
     pub fn invokeAction(self: *Manager, id: u32, key: []const u8) void {
+        self.last_default_activation = null;
         if (self.locked) return;
         const index = self.historyIndex(id) orelse return;
         const live = self.history.items[index].quiet orelse return;
         for (self.liveActions(id)) |action| if (std.mem.eql(u8, action.key, key)) {
-            handlers.emitActionInvoked(self.allocator, self.conn, id, key);
+            var token_queued = false;
+            if (self.history.items[index].activation_owner) |owner| if (self.conn) |conn| {
+                if (!conn.closed and conn.unique_name != null) if (self.activation_token) |issue| {
+                    if (issue(self.context)) |token| token_queued = handlers.emitActivationToken(self.allocator, conn, id, owner, token);
+                };
+            };
+            const action_queued = handlers.emitActionInvoked(self.allocator, self.conn, id, key);
+            if (token_queued and action_queued and std.mem.eql(u8, key, "default")) self.last_default_activation = id;
             if (!live.resident) self.closeNotification(id, 2);
             return;
         };
@@ -231,13 +258,17 @@ pub const Manager = struct {
         return before != self.history_revision or self.preview.needsAnimation();
     }
 
+    /// Notify the host of a hover edge without changing its painted history
+    /// revision or the underlying record's action lifetime.
+    pub fn previewHoverChanged(self: *Manager, id: u32, hovered: bool, now: i64) bool {
+        if (!self.preview.setHovered(id, hovered, now)) return false;
+        if (self.changed) |callback| callback(self.context);
+        return true;
+    }
+
     pub fn nextDelay(self: *const Manager, now: i64) ?i64 {
         var delay = self.quietWake(now);
-        switch (self.preview.phase) {
-            .idle => {},
-            .showing => delay = @min(delay orelse 60000, @max(1, self.preview.deadline_ms - now)),
-            .folding => delay = @min(delay orelse 16, 16),
-        }
+        if (self.preview.nextWake(now)) |wake| delay = @min(delay orelse wake, wake);
         return delay;
     }
 };
@@ -372,4 +403,126 @@ test "native bus disconnect immediately retires tracked quiet actions without ti
     try std.testing.expectEqual(@as(usize, 0), m.liveActions(id).len);
     Manager.onDisconnect(&m);
     try std.testing.expectEqual(revision + 1, m.history_revision);
+}
+
+test "native notification model sends a private token before the exact ordinary action" {
+    const t = std.testing;
+    const Fixture = struct {
+        var granted = false;
+        var calls: usize = 0;
+        fn issue(_: ?*anyopaque) ?[]const u8 {
+            if (!granted) return null;
+            granted = false;
+            calls += 1;
+            return "inert-test-token";
+        }
+        fn next(conn: *dbus.Connection, offset: *usize) !wire.Message {
+            const rest = conn.write_buf.items[offset.*..];
+            const len = (try wire.frameLength(rest)) orelse return error.IncompleteFrame;
+            offset.* += len;
+            return wire.decode(rest[0..len]);
+        }
+    };
+    anim.setNowMs(100);
+    defer anim.setNowMs(null);
+    var conn: dbus.Connection = .{ .allocator = t.allocator, .fd = -1, .unique_name = ":1.7" };
+    defer conn.write_buf.deinit(t.allocator);
+    var m: Manager = .{ .allocator = t.allocator, .conn = &conn, .action_owner_watch_ready = true, .activation_token = Fixture.issue };
+    defer {
+        m.conn = null;
+        m.deinit();
+    }
+    var body: wire.Writer = .{ .allocator = t.allocator };
+    defer body.deinit();
+    try body.string("Fixture");
+    try body.uint32(0);
+    for ([_][]const u8{ "", "Inert", "" }) |value| try body.string(value);
+    const actions = try body.beginArray(4);
+    try body.string("default");
+    try body.string("Activate");
+    try body.endArray(actions);
+    const hints = try body.beginArray(8);
+    try body.endArray(hints);
+    try body.int(i32, 20000); // Finite action, not the retained default policy.
+    var req = try wire.encode(t.allocator, .method_call, 0, 77, .{ .sender = ":1.18", .path = "/org/freedesktop/Notifications", .interface = "org.freedesktop.Notifications", .member = "Notify", .signature = "susssasa{sv}i" }, &body);
+    defer req.deinit();
+    try handlers.For(Manager).handleNotify(&m, &conn, try wire.decode(req.bytes.items));
+    const id = m.history.items[0].id;
+    try t.expectEqualStrings(":1.18", m.history.items[0].activation_owner.?);
+    try t.expect(m.history.items[0].action_owner == null);
+    m.history.items[0].quiet.?.resident = true;
+    var offset: usize = 0;
+    _ = try Fixture.next(&conn, &offset); // Notify reply.
+    Fixture.calls = 0;
+    Fixture.granted = false;
+    m.invokeAction(id, "default"); // Existing IPC/untrusted path, no grant.
+    var event = try Fixture.next(&conn, &offset);
+    try t.expectEqualStrings("ActionInvoked", event.headers.member.?);
+    try t.expect(event.headers.destination == null);
+    Fixture.granted = true;
+    m.invokeAction(id, "unknown"); // Invalid hit cannot consume the grant.
+    try t.expect(Fixture.granted and offset == conn.write_buf.items.len);
+    m.invokeAction(id, "default");
+    event = try Fixture.next(&conn, &offset);
+    try t.expectEqualStrings("ActivationToken", event.headers.member.?);
+    try t.expectEqualStrings(":1.18", event.headers.destination.?);
+    try t.expectEqualStrings("us", event.headers.signature);
+    try t.expectEqual(id, try event.body.uint32());
+    try t.expectEqualStrings("inert-test-token", try event.body.string());
+    try event.body.done();
+    event = try Fixture.next(&conn, &offset);
+    try t.expectEqualStrings("ActionInvoked", event.headers.member.?);
+    try t.expectEqual(id, try event.body.uint32());
+    try t.expectEqualStrings("default", try event.body.string());
+    try t.expectEqual(@as(usize, 1), Fixture.calls);
+    try t.expectEqual(offset, conn.write_buf.items.len);
+    m.retireActionOwner(":1.18");
+    Fixture.granted = true;
+    m.invokeAction(id, "default");
+    event = try Fixture.next(&conn, &offset);
+    try t.expectEqualStrings("ActionInvoked", event.headers.member.?);
+    try t.expect(Fixture.granted and offset == conn.write_buf.items.len);
+    Fixture.granted = false;
+}
+
+test "private IPC projection reports only the witnessed preview, real lifetime and bounded history" {
+    const t = std.testing;
+    var manager: Manager = .{ .allocator = t.allocator };
+    defer manager.deinit();
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const read = @import("private_inspection.zig").snapshot;
+    const actions = [_]toast.ActionPair{.{ .key = "default", .label = "" }};
+    const id = try manager.postAtTransient("fixture", 0, "", "first", "body", &actions, 1, true, true, 20000, "", null, 100);
+    const hidden = try read(&manager, a, null);
+    try t.expectEqual(@as(usize, 0), hidden.toasts.len);
+    try t.expectEqual(@as(usize, 1), hidden.history.len);
+    const shown = try read(&manager, a, id);
+    try t.expectEqual(@as(usize, 1), shown.toasts.len);
+    try t.expect(shown.toasts[0].transient and shown.toasts[0].resident and !shown.toasts[0].closing);
+    try t.expectEqual(@as(?i64, 20100), shown.toasts[0].expire_at_ms);
+    try t.expectError(error.Busy, read(&manager, a, id + 1));
+    try t.expectEqual(id, try manager.postAt("fixture", id, "", "replacement", "", &actions, 1, false, 20000, "", null, 110));
+    const replaced = try read(&manager, a, id);
+    try t.expectEqualStrings("replacement", replaced.toasts[0].summary);
+    try t.expect(!replaced.toasts[0].transient and !replaced.toasts[0].resident);
+    try t.expectEqual(@as(usize, 1), replaced.history.len);
+    try t.expect(manager.tick(5110, false));
+    try t.expect((try read(&manager, a, id)).toasts[0].closing);
+    try t.expect(manager.tick(5290, false));
+    const folded = try read(&manager, a, null);
+    try t.expectEqual(@as(usize, 0), folded.toasts.len);
+    try t.expect(!folded.history[0].closed and manager.preview_delivery == null);
+    manager.closeNotification(id, 3);
+    const closed = try read(&manager, a, null);
+    try t.expectEqual(@as(?u32, 3), closed.history[0].close_reason);
+    manager.setDnd(true);
+    _ = try manager.postAt("fixture", 0, "", "quiet", "", &.{}, 1, false, 0, "", null, 5300);
+    const quiet = try read(&manager, a, null);
+    try t.expect(quiet.dnd and quiet.toasts.len == 0 and quiet.history.len == 2);
+    const large = try a.alloc(u8, 49 * 1024);
+    @memset(large, 'x');
+    _ = try manager.postAt("fixture", 0, "", "oversized", large, &.{}, 1, false, 0, "", null, 5301);
+    try t.expectError(error.ResponseTooLarge, read(&manager, a, null));
 }

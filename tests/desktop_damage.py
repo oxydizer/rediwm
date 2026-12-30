@@ -5,6 +5,7 @@ Compare identical settled states reached through different repaint histories.
 The fixture exercises the compositor-drawn desktop and synthetic IPC input;
 it never connects to the host display or session bus.
 """
+from wayland_test_socket import find_wayland_display_name
 import argparse
 import math
 import os
@@ -63,8 +64,7 @@ def run(args):
         try:
             start("rediwm", "compositor.log")
             socket = wait_for(lambda: next(tmp.glob("rediwm-*.sock"), None), "IPC unavailable")
-            display = wait_for(lambda: next((p.name for p in tmp.glob("wayland-*")
-                                            if not p.name.endswith(".lock")), None), "display unavailable")
+            display = wait_for(lambda: find_wayland_display_name(tmp), "display unavailable")
             with IPCClient(socket) as ipc:
                 ipc.action('wait_for', {"condition": "wallpaper_presented", "timeout_ms": 10000})
                 ipc.action('wait_for', {"condition": "catalog_published", "timeout_ms": 10000})

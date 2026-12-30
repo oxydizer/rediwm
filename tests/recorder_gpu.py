@@ -1,4 +1,5 @@
 """Native integration and qualification for GPU-resident recording."""
+from wayland_test_socket import wayland_display_name
 import json
 import os
 from pathlib import Path
@@ -52,7 +53,7 @@ def run_gpu_capture():
                 ipc.screenshot(path=str(baseline), output=output)
                 screen = Image.open(baseline).convert("RGB")
                 expected = screen.crop(crop)
-                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                display = wayland_display_name(tmp)
 
                 def record(label, expected_backend_name, peak, *, failpoint="", fallback=None,
                            change=False, gpu=True, fixed_time=False):
@@ -260,7 +261,7 @@ def run_timings(*, gpu=False, duration=12, qualify=False, stress=False, profile=
                 if qualify:
                     assert clean.size == (1920, 1080), f"wrong qualification size: {clean.size}"
                 timing_log_start = Path(log.name).stat().st_size
-                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                display = wayland_display_name(tmp)
 
                 movie = tmp / "timings.mp4"
                 with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:

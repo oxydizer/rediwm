@@ -229,6 +229,7 @@ pub fn noteShellKey(keyboard: *Keyboard, event_keycode: u32, state: wl.Keyboard.
 }
 
 pub fn repeatShell(keyboard: *Keyboard) c_int {
+    if (keyboard.server.prompt_capture.blocked) return 0;
     const held = keyboard.shell_repeat orelse return 0;
     // Whatever took the keyboard since the press (a dialog, the lock, a
     // client) or moved the target's focus off a repeating field ends it.

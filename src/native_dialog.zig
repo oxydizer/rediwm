@@ -88,6 +88,7 @@ pub export fn window_set_owner(surface: *Surface, requested: ?*Surface) bool {
     while (cursor) |ancestor| : (cursor = ancestor.owner) {
         if (ancestor == surface) return false;
     }
+    surface.foreign_parent = null; // The latest request decides who may undo it.
     const owner = if (requested != null and requested.?.map_id != 0) requested else null;
     if (surface.owner == owner) return true;
     const old_workspace = workspace.slot(surface);
@@ -123,33 +124,21 @@ pub export fn window_unparent(surface: *Surface) void {
         if (child.owner == surface) {
             child.workspace_id = slot;
             child.owner = surface.owner;
+            child.foreign_parent = null;
             _ = rules.update(child);
         }
     }
     surface.workspace_id = slot;
     surface.owner = null;
+    surface.foreign_parent = null;
     _ = rules.update(surface);
     rules.reconcile(server);
     window_refresh(server);
 }
 
-fn center(origin: i32, extent: i32, size: i32, start: i32, available: i32) i64 {
-    const at = @as(i64, origin) + @divTrunc(@as(i64, extent) - size, 2);
-    const last = @as(i64, start) + available - size;
-    return c.rediwm_node_coordinate(@max(start, @min(at, last)));
-}
-
 pub export fn window_place_dialog(surface: *Surface) void {
     const owner: *Surface = surface.owner;
-    // X11 clients position transients in X root coordinates.
-    if (surface.xwindow == null and !surface.fullscreen and !surface.maximized and surface.tile == 0) {
-        const parent = c.window_bounds(owner);
-        const box = c.window_bounds(surface);
-        const area = c.output_area(owner, c.window_fullscreen(owner));
-        const x = center(parent.x, parent.width, box.width, area.x, area.width);
-        const y = center(parent.y, parent.height, box.height, area.y, area.height);
-        c.rediwm_node_set_position(&surface.tree.*.node, c.rediwm_node_coordinate(x - surface.window.geometry.x), c.rediwm_node_coordinate(y - surface.window.geometry.y));
-    }
+    @import("native_placement.zig").place(surface);
     orderOwners(surface);
     if (surface.server.*.focused_window == owner.map_id) @import("native_pending_focus.zig").grant(surface.server, surface.map_id);
 }

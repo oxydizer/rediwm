@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Mini Map focus, modal cancellation, multiple outputs and idle behavior."""
+from wayland_test_socket import wayland_display_name
 import os
 from pathlib import Path
 import subprocess
@@ -50,7 +51,7 @@ def run():
                 time.sleep(.6)
                 assert switches()-before <= 3, 'hidden map leaves periodic main-thread wakeups'
                 build_client(tmp)
-                display=next(p.name for p in tmp.glob('wayland-*') if not p.name.endswith('.lock'))
+                display=wayland_display_name(tmp)
                 env=dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display)
                 with (tmp/'client.log').open('w') as stream:
                     client=subprocess.Popen([str(tmp/'client')],env=env,stdout=stream,stderr=stream)
