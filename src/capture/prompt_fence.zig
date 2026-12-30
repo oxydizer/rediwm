@@ -45,7 +45,7 @@ fn detach(self: *Fence, cause: Cause) void {
             self.owner = null;
             self.loss = cause;
         }
-        if (ledger.fence == self) ledger.revoke();
+        if (ledger.fence == @as(*const anyopaque, @ptrCast(self))) ledger.revoke();
         if (cancel) {
             if (target) |watcher| watcher.cancel(watcher.context, cause);
         }
@@ -55,7 +55,7 @@ fn detach(self: *Fence, cause: Cause) void {
 pub fn pending(self: *const Fence) ?*Presentation {
     const ledger = self.presentation orelse return null;
     const watcher = self.owner orelse return null;
-    if (!self.blocked or self.loss != null or watcher.context != ledger.owner or ledger.fence != self or
+    if (!self.blocked or self.loss != null or watcher.context != ledger.owner or ledger.fence != @as(*const anyopaque, @ptrCast(self)) or
         self.roster.seat == null or ledger.seat_epoch != self.roster.epoch) return null;
     return ledger;
 }
