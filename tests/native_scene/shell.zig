@@ -28,8 +28,6 @@ var dirty = false;
 var bar_dirty = false;
 var paint_fails = false;
 var menu_open = false;
-var fullscreen = false;
-var other_output = false;
 var selection_retired = false;
 var retirement_calls: usize = 0;
 var repick_during_repaint = false;
@@ -216,19 +214,22 @@ export fn window_visible(surface: ?*Surface) bool {
     const s = surface orelse return false;
     return !s.minimized and s.base != null and s.top != null and s.visual.buffer.*.image != null;
 }
-export fn window_bounds(surface: *Surface) Box {
-    var box = surface.window.geometry;
-    box.x += @intCast(surface.tree.*.node.x);
-    box.y += @intCast(surface.tree.*.node.y);
-    return box;
+// Every replayed owner follows the same acknowledged state, even when
+// random stacking changes which one covers the primary panel.
+fn setFullscreen(active: bool) void {
+    for (&surfaces) |*surface| {
+        surface.window.ack.state = if (active) c.XDG_TOPLEVEL_STATE_FULLSCREEN else 0;
+    }
 }
-export fn window_fullscreen(_: *const Surface) bool {
-    return fullscreen;
+
+fn setOtherOutput(other: bool) void {
+    for (&surfaces) |*surface| {
+        surface.fullscreen_head = if (other) &server.heads[1] else null;
+    }
 }
-// The isolated shell adapter normally links no output backend. Match its
-// shared-edge geometry contract here; the physical raster test separately
-// links the real output_pixels/output_blit implementation.
-export fn output_pixels(head: *const c.struct_output_head, logical: Box) Box {
+
+// Independent shared-edge expectation for the real output_pixels path.
+fn expectedPixels(head: *const c.struct_output_head, logical: Box) Box {
     const dx = @as(f64, @floatFromInt(head.pixels.width)) / @as(f64, @floatFromInt(head.box.width));
     const dy = @as(f64, @floatFromInt(head.pixels.height)) / @as(f64, @floatFromInt(head.box.height));
     const x = @as(f64, @floatFromInt(logical.x - head.box.x));
@@ -237,10 +238,6 @@ export fn output_pixels(head: *const c.struct_output_head, logical: Box) Box {
     box.x += head.pixels.x;
     box.y += head.pixels.y;
     return box;
-}
-export fn output_area(_: *Surface, whole: bool) Box {
-    std.debug.assert(whole);
-    return .{ .x = if (other_output) 640 else server.heads[0].box.x, .y = server.heads[0].box.y };
 }
 export fn wl_client_get_credentials(client: ?*const c.struct_wl_client, pid: *c.pid_t, _: ?*c.uid_t, _: ?*c.gid_t) void {
     pid.* = @intCast(@intFromPtr(client) >> 4);
@@ -304,6 +301,9 @@ fn setupWithHost(host: *const c.struct_desktop_host) !void {
         surface.* = .{ .server = &server, .root = surface, .map_id = i + 1 };
         surface.tree = c.rediwm_tree_create(&server.scene.*.tree);
         surface.tree.*.node.data = surface;
+        // The image is an identity token. Give window_bounds explicit
+        // geometry so it never queries Pixman for the token's dimensions.
+        surface.window.geometry = .{ .width = 1, .height = 1 };
         image.* = .{ .image = @ptrCast(&word) };
         surface.visual.buffer = image;
         surface.top = &trace.slots[i].resource;
@@ -369,8 +369,8 @@ fn change(random: std.Random) void {
         3 => bar_dirty = random.boolean(),
         4 => paint_fails = random.uintLessThan(u32, 6) == 0,
         5 => menu_open = random.boolean(),
-        6 => fullscreen = random.boolean(),
-        7 => other_output = random.uintLessThan(u32, 3) == 0,
+        6 => setFullscreen(random.boolean()),
+        7 => setOtherOutput(random.uintLessThan(u32, 3) == 0),
         8, 9 => {
             guard = .{ .origin = if (random.uintLessThan(u32, 4) == 0) c.LOCK_CLIENT else c.LOCK_BUILTIN };
             server.locker = if (random.boolean()) &guard else null;
@@ -421,6 +421,8 @@ fn advance(random: std.Random) void {
 
 test "the desktop adapter replays the recorded steps, painting and stacking" {
     try setup();
+    // A pinned secondary area, independent of the live head-count churn.
+    server.heads[1].box = .{ .x = 640, .width = 32, .height = 24 };
     var prng = std.Random.DefaultPrng.init(541);
     for (0..60_000) |_| {
         advance(prng.random());
@@ -508,7 +510,6 @@ test "capture picker scene and pointer use the chosen output origin independentl
     dirty = true;
     selection_retired = false;
     menu_open = true;
-    fullscreen = false;
     panel = .{ .width = 32, .height = 6, .menu_width = 32, .menu_height = 24, .work_width = 32, .work_height = 18 };
     try setupWithHost(&host);
     defer c.rediwm_node_destroy(&server.scene.*.tree.node);
@@ -796,8 +797,6 @@ test "one XDG menu popup follows secondary output and remains above a covered pr
     bar_dirty = true;
     dirty = true;
     menu_open = true;
-    fullscreen = false;
-    other_output = false;
     panel = .{ .width = 32, .height = 6, .menu_width = 32, .menu_height = 24, .work_width = 32, .work_height = 18 };
     try setupWithHost(&host);
     defer c.rediwm_node_destroy(&server.scene.*.tree.node);
@@ -815,7 +814,7 @@ test "one XDG menu popup follows secondary output and remains above a covered pr
     try expect(node.enabled and node.x == -50 and node.y == -20);
     const panel_node: *c.struct_rediwm_node = @fieldParentPtr("link", @as(*c.struct_wl_list, node.link.prev));
     try expect(panel_node.enabled);
-    fullscreen = true;
+    setFullscreen(true);
     c.desktop_order(&server);
     try expect(node.enabled and !panel_node.enabled);
     try expect(c.desktop_panel_motion(&server, -40, -13, true));
@@ -825,7 +824,7 @@ test "one XDG menu popup follows secondary output and remains above a covered pr
     try expect(!node.enabled);
     server.locker = null;
     Helper.active = false;
-    fullscreen = false;
+    setFullscreen(false);
     menu_open = false;
 }
 
@@ -860,8 +859,6 @@ test "native switcher scene follows secondary origin above fullscreen and retire
     bar_dirty = true;
     dirty = true;
     menu_open = false;
-    fullscreen = false;
-    other_output = false;
     panel = .{ .width = 32, .height = 6, .menu_width = 32, .menu_height = 24, .work_width = 32, .work_height = 18 };
     try setupWithHost(&host);
     defer c.rediwm_node_destroy(&server.scene.*.tree.node);
@@ -977,7 +974,7 @@ test "native switcher scene follows secondary origin above fullscreen and retire
     root_alive = false;
     try expect(!leaf.enabled and live.buffer.*.image == null and live.preview_source == null);
     try expect(!child_leaf.enabled and child_live.buffer.*.image == null and child_live.preview_source == null);
-    fullscreen = true;
+    setFullscreen(true);
     c.desktop_order(&server);
     try expect(node.enabled and Fixture.paint_count == 1);
     server.locker = &server.guard;
@@ -987,7 +984,7 @@ test "native switcher scene follows secondary origin above fullscreen and retire
     Fixture.active = false;
     c.desktop_order(&server);
     try expect(!node.enabled and Fixture.paint_count == 1);
-    fullscreen = false;
+    setFullscreen(false);
 }
 
 test "physical Start raster tracks output scale without moving logical geometry or starting idle paint" {
@@ -1022,8 +1019,6 @@ test "physical Start raster tracks output scale without moving logical geometry 
     bar_dirty = true;
     dirty = false;
     menu_open = true;
-    fullscreen = false;
-    other_output = false;
     delays = .{ 60_000, 60_000 };
     panel = .{ .width = 32, .height = 6, .menu_x = 3, .menu_y = 2, .menu_width = 17, .menu_height = 13, .work_width = 32, .work_height = 18, .menu_physical_raster = true };
     try setupWithHost(&host);
@@ -1033,7 +1028,7 @@ test "physical Start raster tracks output scale without moving logical geometry 
         physical_pixels = null;
         physical_view = null;
         menu_open = false;
-        fullscreen = false;
+        setFullscreen(false);
         panel.menu_physical_raster = false;
     }
     server.heads[0].box.x = -40;
@@ -1051,7 +1046,7 @@ test "physical Start raster tracks output scale without moving logical geometry 
         try expect(Probe.paints == before + 1);
         const menu = physical_view orelse return error.TestUnexpectedResult;
         const buffer: *c.struct_rediwm_buffer = menu.buffer;
-        const expected = output_pixels(&server.heads[0], original);
+        const expected = expectedPixels(&server.heads[0], original);
         try expect(Probe.width == expected.width and Probe.height == expected.height);
         try expect(Probe.scale == @min(@as(f32, @floatFromInt(expected.width)) / 17, @as(f32, @floatFromInt(expected.height)) / 13));
         try expect(menu.physical_raster and buffer.node.x == original.x and buffer.node.y == original.y);
@@ -1067,11 +1062,11 @@ test "physical Start raster tracks output scale without moving logical geometry 
     }
     try expect(Probe.paints == initial + 3);
     const menu = physical_view.?;
-    fullscreen = true;
+    setFullscreen(true);
     c.desktop_order(&server);
     try expect(!menu.buffer.*.node.enabled);
     // No dense raster leaks into ordinary menu painting.
-    fullscreen = false;
+    setFullscreen(false);
     panel.menu_physical_raster = false;
     const before = Probe.paints;
     _ = timer.?(sources[0].data);
@@ -1096,8 +1091,6 @@ test "shown frames of the primary display drive shell animations, the timer only
     dirty = false;
     bar_dirty = false;
     menu_open = true;
-    fullscreen = false;
-    other_output = false;
     selection_retired = false;
     delays = .{ 0, 0 };
     panel = .{ .width = 32, .height = 6, .menu_x = 4, .menu_y = 8, .menu_width = 16, .menu_height = 10, .work_width = 32, .work_height = 18 };
@@ -1199,8 +1192,6 @@ test "physical panel raster follows output density and keeps work area and input
     bar_dirty = true;
     dirty = false;
     menu_open = false;
-    fullscreen = false;
-    other_output = false;
     delays = .{ 60_000, 60_000 };
     panel = .{ .x = 2, .y = 19, .width = 28, .height = 5, .work_width = 32, .work_height = 19 };
     try setupWithHost(&host);
@@ -1209,7 +1200,7 @@ test "physical panel raster follows output density and keeps work area and input
     defer {
         physical_pixels = null;
         physical_view = null;
-        fullscreen = false;
+        setFullscreen(false);
     }
     server.heads[0].box.x = -40;
     server.heads[0].box.y = 10;
@@ -1223,7 +1214,7 @@ test "physical panel raster follows output density and keeps work area and input
         try expect(Probe.paints == before + 1);
         const view = physical_view orelse return error.TestUnexpectedResult;
         const buffer: *c.struct_rediwm_buffer = view.buffer;
-        const expected = output_pixels(&server.heads[0], logical);
+        const expected = expectedPixels(&server.heads[0], logical);
         try expect(Probe.width == expected.width and Probe.height == expected.height);
         try expect(Probe.scale == @as(f32, @floatFromInt(expected.width)) / 28);
         try expect(view.physical_raster and buffer.node.x == logical.x and buffer.node.y == logical.y);
@@ -1263,8 +1254,6 @@ test "Start preview deck borrows retained content only inside a visible painted 
     bar_dirty = true;
     dirty = true;
     menu_open = true;
-    fullscreen = false;
-    other_output = false;
     delays = .{ 60_000, 60_000 };
     panel = .{ .width = 32, .height = 6, .menu_x = 3, .menu_y = 2, .menu_width = 17, .menu_height = 13, .work_width = 32, .work_height = 18 };
     try setupWithHost(&host);
@@ -1368,8 +1357,6 @@ test "a taskbar preview puts the window's retained picture over its panel and le
     bar_dirty = true;
     dirty = true;
     menu_open = false;
-    fullscreen = false;
-    other_output = false;
     delays = .{ 60_000, 60_000 };
     panel = .{ .width = 32, .height = 6, .menu_width = 32, .menu_height = 24, .work_width = 32, .work_height = 18 };
     try setupWithHost(&host);
