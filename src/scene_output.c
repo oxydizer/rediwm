@@ -1,5 +1,8 @@
 // Owned output assembly, wlroots 0.20 ABI. Geometry is resolved by projection;
 // scene nodes below are resource/feedback transports, never world geometry.
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE
+#endif
 #include "scene_output_internal.h"
 
 // The parts: scene_output_collect.c turns the graph into this frame's entries,
@@ -11,6 +14,7 @@ struct rediwm_output_renderer *rediwm_output_renderer_create(struct wlr_renderer
     struct rediwm_output_renderer *r = calloc(1, sizeof(*r));
     if (!r) return NULL;
     r->wlr_renderer = renderer;
+    r->prompt_allocator = allocator;
     r->pass = rediwm_scene_renderer_create_for_output(renderer, allocator, loop);
     if (!r->pass) { free(r); return NULL; }
     wl_array_init(&r->entries);
@@ -603,6 +607,7 @@ done:
 #endif
 
 #ifdef REDIWM_PROMPT_SYNC_FILE
+#include <fcntl.h>
 #include <unistd.h>
 #include <wlr/backend.h>
 #include <wlr/render/wlr_renderer.h>
@@ -617,7 +622,8 @@ struct prompt_gpu {
     bool (*bind_display)(struct prompt_gpu *);
     int (*status)(struct prompt_gpu *, bool);
     // C-private tail. No references to a ledger or output after release.
-    int render_fd, display_fd;
+    struct rediwm_output_renderer *owner;
+    int drm_fd, render_fd, display_fd;
     bool submitted, staged, bound, fault;
     size_t pixels;
     struct prompt_gpu *next;
@@ -625,8 +631,6 @@ struct prompt_gpu {
 
 // Compositor thread only. Retired entries still charge the allocation cap.
 // Never infer release from a present, or a present from a release fence.
-static struct prompt_gpu *prompt_retired;
-static size_t prompt_pixels, prompt_count;
 
 static int prompt_gpu_status(struct prompt_gpu *gpu, bool display) {
     const int fd = display ? gpu->display_fd : gpu->render_fd;
@@ -655,42 +659,50 @@ static bool prompt_gpu_idle(struct prompt_gpu *gpu) {
 }
 
 static void prompt_gpu_destroy(struct prompt_gpu *gpu) {
-    prompt_count--;
-    prompt_pixels -= gpu->pixels;
+    struct rediwm_output_renderer *r = gpu->owner;
     if (gpu->render_fd >= 0) close(gpu->render_fd);
     if (gpu->display_fd >= 0) close(gpu->display_fd);
     if (gpu->buffer) wlr_buffer_drop(gpu->buffer);
     if (gpu->render) wlr_drm_syncobj_timeline_unref(gpu->render);
     if (gpu->display) wlr_drm_syncobj_timeline_unref(gpu->display);
+    // wlroots timeline handles borrow their DRM file. Keep the duplicate
+    // alive through both unrefs and all buffer destruction callbacks.
+    if (gpu->drm_fd >= 0) close(gpu->drm_fd);
+    r->prompt_pixels -= gpu->pixels;
+    r->prompt_count--;
     free(gpu);
 }
 
-// One bounded sweep on the next private allocation, never on normal frames.
+// One bounded sweep on private allocation or terminal shutdown. Detach
+// first so release callbacks cannot extend this pass or reuse its slots.
 // Missing points (including a rejected/ambiguous staged commit), device
 // errors and failed exports stay quarantined. Exhaustion denies new work.
-static void prompt_gpu_reap(void) {
-    struct prompt_gpu *batch = prompt_retired;
-    prompt_retired = NULL;
+static void prompt_gpu_reap(struct rediwm_output_renderer *r) {
+    r->prompt_sweeping = true;
+    struct prompt_gpu *batch = r->prompt_retired;
+    r->prompt_retired = NULL;
     while (batch) {
         struct prompt_gpu *gpu = batch;
         batch = gpu->next;
         if (prompt_gpu_idle(gpu)) {
             prompt_gpu_destroy(gpu);
         } else {
-            gpu->next = prompt_retired;
-            prompt_retired = gpu;
+            gpu->next = r->prompt_retired;
+            r->prompt_retired = gpu;
         }
     }
+    r->prompt_sweeping = false;
 }
 
 static void prompt_gpu_release(struct prompt_gpu *gpu) {
+    struct rediwm_output_renderer *r = gpu->owner;
     gpu->output = NULL;
     if (prompt_gpu_idle(gpu)) {
         prompt_gpu_destroy(gpu);
         return;
     }
-    gpu->next = prompt_retired;
-    prompt_retired = gpu;
+    gpu->next = r->prompt_retired;
+    r->prompt_retired = gpu;
 }
 
 static void prompt_gpu_stage(struct prompt_gpu *gpu, struct wlr_output_state *state) {
@@ -701,7 +713,10 @@ static void prompt_gpu_stage(struct prompt_gpu *gpu, struct wlr_output_state *st
 
 struct prompt_gpu *rediwm_prompt_gpu_black(struct rediwm_output_renderer *r,
         struct wlr_output *output) {
-    if (!output->enabled || !output->allocator || !output->swapchain ||
+    if (r->prompt_closing || r->prompt_sweeping) return NULL;
+    prompt_gpu_reap(r);
+    if (r->prompt_closing || output->allocator != r->prompt_allocator ||
+            !output->enabled || !output->allocator || !output->swapchain ||
             !output->renderer || output->renderer != r->wlr_renderer ||
             !output->renderer->features.timeline || !output->backend->features.timeline)
         return NULL;
@@ -712,12 +727,13 @@ struct prompt_gpu *rediwm_prompt_gpu_black(struct rediwm_output_renderer *r,
     if (fd < 0) return NULL;
     if (output->width <= 0 || output->height <= 0) return NULL;
     const uint64_t pixels = (uint64_t)output->width * output->height;
-    prompt_gpu_reap();
-    if (prompt_count >= 64 || pixels > 32u * 1024u * 1024u - prompt_pixels) return NULL;
+    if (r->prompt_count >= 64 ||
+            pixels > 32u * 1024u * 1024u - r->prompt_pixels) return NULL;
     struct prompt_gpu *gpu = calloc(1, sizeof(*gpu));
     if (!gpu) return NULL;
-    prompt_count++;
-    prompt_pixels += pixels;
+    gpu->owner = r;
+    r->prompt_count++;
+    r->prompt_pixels += pixels;
     gpu->pixels = pixels;
     gpu->render_fd = gpu->display_fd = -1;
     gpu->bind_display = prompt_gpu_bind_display;
@@ -725,8 +741,12 @@ struct prompt_gpu *rediwm_prompt_gpu_black(struct rediwm_output_renderer *r,
     gpu->output = output;
     gpu->release = prompt_gpu_release;
     gpu->stage = prompt_gpu_stage;
-    gpu->render = wlr_drm_syncobj_timeline_create(fd);
-    gpu->display = wlr_drm_syncobj_timeline_create(fd);
+    // Hot-unplug may close the backend fd before a quarantined timeline
+    // is destroyed. Duplicate the same DRM file, never reopen by device.
+    gpu->drm_fd = fcntl(fd, F_DUPFD_CLOEXEC, 0);
+    if (gpu->drm_fd < 0) goto fail;
+    gpu->render = wlr_drm_syncobj_timeline_create(gpu->drm_fd);
+    gpu->display = wlr_drm_syncobj_timeline_create(gpu->drm_fd);
     if (!gpu->render || !gpu->display) goto fail;
     gpu->buffer = wlr_allocator_create_buffer(output->allocator, output->width, output->height, format);
     struct wlr_dmabuf_attributes dma;
@@ -758,3 +778,14 @@ struct prompt_gpu *rediwm_prompt_gpu_black(struct rediwm_output_renderer *r,
     return NULL;
 }
 #endif
+
+// The owner seals allocation before callbacks can run. A detached ledger
+// alone is insufficient: even an active, unqueued producer pins its owner.
+bool rediwm_output_prompt_shutdown(struct rediwm_output_renderer *r) {
+    r->prompt_closing = true;
+    if (r->prompt_sweeping) return false;
+#ifdef REDIWM_PROMPT_SYNC_FILE
+    prompt_gpu_reap(r);
+#endif
+    return r->prompt_count == 0 && r->prompt_pixels == 0 && !r->prompt_retired;
+}

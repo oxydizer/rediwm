@@ -102,7 +102,14 @@ struct entry {
     struct effect_cache *cache;
     bool reblur;
 };
+struct prompt_gpu;
 struct rediwm_output_renderer {
+    // The server owns the allocator and backend. This renderer must quiesce
+    // before either goes away. Counts include active and quarantined leases.
+    struct wlr_allocator *prompt_allocator;
+    struct prompt_gpu *prompt_retired;
+    size_t prompt_pixels, prompt_count;
+    bool prompt_closing, prompt_sweeping;
     struct wlr_renderer *wlr_renderer;
     struct rediwm_scene_renderer *pass;
     struct wl_array entries; // reusable scratch; no retained resource references

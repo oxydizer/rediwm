@@ -235,6 +235,10 @@ fn destroyServices(server: *Server) void {
 }
 
 fn destroyRenderer(server: *Server) void {
+    // The display loop has stopped and lose(.end) detached the lease.
+    // No safe in-process restart or allocator teardown with an unresolved
+    // producer. Leave the intact device graph to kernel process teardown.
+    server.output_renderer.shutdownPrompt();
     // Device/output destroy callbacks can still end gestures and hit-test.
     // Keep the seat and cursor alive until those callbacks have finished.
     // Detach this backend listener now; Input.deinit can then remove the

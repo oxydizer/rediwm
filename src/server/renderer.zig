@@ -58,6 +58,7 @@ pub const Selection = struct {
     }
 
     pub fn deinit(self: Selection) void {
+        self.output.shutdownPrompt();
         self.output.destroy();
         self.allocator.destroy();
         self.renderer.destroy();
