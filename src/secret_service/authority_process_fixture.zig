@@ -51,6 +51,7 @@ pub const Exchange = struct {
     challenge: grant.Challenge,
     manager: u64,
     reply: ?Frame,
+    admitted: ?identity.Registration = null,
 
     pub fn start(published: anytype, relay: *const supervision.Relay, allocator: std.mem.Allocator, address: []const u8, path: [:0]const u8, echo: bool) !Exchange {
         const lease = published.verifiedLease() orelse return error.NoLease;
@@ -101,6 +102,8 @@ pub const Exchange = struct {
             !(observer.challenge orelse return false).eql(self.challenge) or
             !obs.tracks(.{ .challenge = self.challenge, .manager_generation = self.manager }, lease,
                 relay.publication_generation, self.manager, registration.seat.name)) return false;
-        return self.live(relay);
+        if (!self.live(relay)) return false;
+        self.admitted = registration;
+        return true;
     }
 };

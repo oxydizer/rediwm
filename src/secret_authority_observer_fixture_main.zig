@@ -22,7 +22,7 @@ const properties = "org.freedesktop.DBus.Properties";
 const daemon = "org.freedesktop.DBus";
 const daemon_path = "/org/freedesktop/DBus";
 
-const Mode = enum { offline, relay_delay_replace, relay_delay_async, relay_delay_session, relay_delay_lock, relay_delay_sleep, relay_delay_owner, relay_delay_disconnect, relay_delay_timeout, relay_delay_wrong, relay_delay_reader, relay_delay_stale, relay_session, relay_lock, relay_sleep, relay_owner, relay_disconnect, relay_lease, relay_stale, events, wrong_sender, wrong_serial, wrong_path, wrong_identity, wrong_seat, foreign_seat, seat_sender, seat_missing, seat_lock, inactive, stale_reply, denied_subscription, disconnect, sleep_owner_loss, sleep_malformed, sleep_disconnect, query_disconnect };
+const Mode = enum { offline, relay_delay_replace, relay_delay_async, relay_delay_session, relay_delay_lock, relay_delay_sleep, relay_delay_owner, relay_delay_disconnect, relay_delay_timeout, relay_delay_wrong, relay_delay_reader, relay_delay_stale, relay_session, relay_lock, relay_sleep, relay_owner, relay_disconnect, relay_lease, relay_stale, relay_route_generation, relay_route_child, relay_route_topology, relay_route_seat, relay_route_lock, relay_route_observer, events, wrong_sender, wrong_serial, wrong_path, wrong_identity, wrong_seat, foreign_seat, seat_sender, seat_missing, seat_lock, inactive, stale_reply, denied_subscription, disconnect, sleep_owner_loss, sleep_malformed, sleep_disconnect, query_disconnect };
 
 const LeaseBus = @import("secret_supervisor_fixture_main.zig").FixtureBus;
 
@@ -789,7 +789,9 @@ pub fn main(init: std.process.Init) !void {
             }
             try handoff.respond(&relay, &published, registration);
             if (linux_process and !exchange.?.live(&relay)) return error.LostProcessCustody;
-            if (mode == .relay_owner or mode == .relay_disconnect) {
+            const routing = std.mem.startsWith(u8, @tagName(mode), "relay_route_");
+            if (routing and !linux_process) return error.ProcessFixtureRequiresLinux;
+            if (routing or mode == .relay_owner or mode == .relay_disconnect) {
                 if (!handoff.accept(&relay, &published, &device, registration.generation) or
                     handoff.pair != null or handoff.proof != null) return error.NoPrivateHandoff;
                 if (mode == .relay_disconnect and
@@ -799,7 +801,30 @@ pub fn main(init: std.process.Init) !void {
             if (observer.observation.?.input_confirmed or relay.grant.accepted != null or
                 relay.grant.pending != null or owned.sender.sequence.next != sequence) return error.LeakedHandoff;
 
+            var route: ?seat_fixture.Exclusive = null;
+            defer if (route) |*owner| owner.deinit();
+            if (routing) {
+                route = .{ .modal = try Modal.init(), .handoff = &handoff, .peer = &exchange.?, .relay = &relay };
+                try route.?.exercise(&published);
+            }
             switch (mode) {
+                .relay_route_generation, .relay_route_child, .relay_route_topology, .relay_route_seat, .relay_route_lock, .relay_route_observer => {
+                    const owner = &route.?;
+                    switch (mode) {
+                        .relay_route_generation => try owner.invalidate(&published, .generation),
+                        .relay_route_child => try owner.invalidate(&published, .child),
+                        .relay_route_topology => try owner.invalidate(&published, .topology),
+                        .relay_route_seat => owner.fence.lose(.deactivate),
+                        .relay_route_lock => owner.fence.lose(.lock),
+                        .relay_route_observer => {
+                            if (handoff.retired() or owner.modal.phase != .visible) return error.PrematureLoss;
+                        },
+                        else => unreachable,
+                    }
+                    if (mode != .relay_route_observer and (!handoff.retired() or owner.modal.phase != .retiring))
+                        return error.DeferredSeatLoss;
+                    try lockSignal(primary, selected_path);
+                },
                 .relay_lock, .relay_sleep => {
                     if (mode == .relay_lock) try relay.lockChanged(true, lease) else try relay.suspended();
                     if (!handoff.retired() or handoff.accept(&relay, &published, &device, registration.generation))
@@ -835,7 +860,11 @@ pub fn main(init: std.process.Init) !void {
             }
             try pump(&relay, &published, &observer, .retired);
             if (!handoff.retired()) return error.HandoffSurvivedLoss;
-            if (linux_process) try exchange.?.finish();
+            if (route) |*owner| {
+                if (observer.reason != .lock) return error.WrongRouteRetirement;
+                try owner.checkRetired(&published, mode == .relay_route_observer);
+            }
+            if (linux_process and mode != .relay_route_child) try exchange.?.finish();
             if (!relay.retired or owned.handle != null or observer.observation != null or observer.conn != null or
                 relay.published_lease != null) return error.IncompleteRetirement;
             if (mode == .relay_owner and observer.reason != .owner_change) return error.WrongRetirementCause;

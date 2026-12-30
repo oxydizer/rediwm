@@ -15,9 +15,13 @@ pub const Handoff = struct {
     pair: ?Pair = null,
     source: ?identity.Registration = null,
     proof: ?grant.Verification = null,
+    modal: ?*@import("prompt_privacy.zig").Modal(.classic) = null,
 
     pub fn revoke(self: *Handoff) void {
         self.gate.revoke();
+        const modal = self.modal;
+        self.modal = null;
+        if (modal) |owner| owner.event(.compositor_lost);
         self.source = null;
         self.proof = null;
         if (self.pair) |*pair| pair.close();
@@ -35,7 +39,7 @@ pub const Handoff = struct {
     }
 
     pub fn retired(self: *const Handoff) bool {
-        return self.pair == null and self.source == null and self.proof == null and
+        return self.modal == null and self.pair == null and self.source == null and self.proof == null and
             self.gate.pending == null and self.gate.accepted == null;
     }
 
@@ -54,7 +58,7 @@ pub const Handoff = struct {
         try send(self.pair.?.sender.fd.?, .challenge, challenge);
     }
 
-    fn checked(self: *const Handoff, relay: *const Relay, published: anytype, challenge: grant.Challenge, device: *const identity.Device, generation: u64) ?grant.Lease {
+    pub fn checked(self: *const Handoff, relay: *const Relay, published: anytype, challenge: grant.Challenge, device: *const identity.Device, generation: u64) ?grant.Lease {
         const source = self.source orelse return null;
         const lease = published.verifiedLease() orelse return null;
         const observer = (relay.watch orelse return null).observer;

@@ -24,6 +24,7 @@ const Ingress = union(enum) {
     },
     virtual_keyboard,
     ipc,
+    ime,
     nested,
     repeat,
     synthetic_release,
@@ -216,3 +217,186 @@ fn sequence(observer: *Observer, modal: *Modal, permit: Modal.Permit, fault: ?Fa
 }
 
 pub const Fault = enum { replug, other_device, seat_change, deactivated, foreign_seat, virtual, unknown, tag_lost, challenge, owner, focus, unplug, unenrolled, already_held, foreign_held };
+
+// Synthetic counterpart of Classic's early keyboard isolation point. No
+// listener or callback grants a route. The host owns one stable instance
+// until the observer and both output slots have retired.
+const Fence = @import("../capture/prompt_fence.zig");
+const Handoff = @import("authority_handoff_fixture.zig").Handoff;
+const Exchange = @import("authority_process_fixture.zig").Exchange;
+const Relay = @import("../session/secret_service_supervision.zig").Relay;
+
+pub const Exclusive = struct {
+    modal: Modal,
+    fence: Fence = .{},
+    ledger: Held = .{},
+    binding: Binding = undefined,
+    handoff: *Handoff,
+    peer: *Exchange,
+    relay: *Relay,
+    ready: [2]bool = .{ false, false },
+    topology: u64 = 1,
+    modifiers: u32 = 0,
+
+    pub fn deinit(self: *Exclusive) void {
+        self.handoff.revoke();
+        self.ledger.deinit(std.heap.page_allocator);
+        self.modal.deinit();
+    }
+
+    fn cancel(raw: *anyopaque, _: Fence.Cause) void {
+        const self: *Exclusive = @ptrCast(@alignCast(raw));
+        self.handoff.revoke();
+    }
+
+    fn current(self: *Exclusive, published: anytype) bool {
+        const source = self.binding.source;
+        const challenge = self.handoff.gate.accepted orelse return false;
+        const lease = self.handoff.checked(self.relay, published, challenge, source.device, source.generation) orelse return false;
+        return self.handoff.modal == &self.modal and self.fence.blocked and self.fence.loss == null and
+            self.topology == 1 and self.peer.manager == self.binding.ticket.manager_generation and
+            self.peer.challenge.eql(challenge) and self.peer.live(self.relay) and
+            self.handoff.gate.current(lease, self.relay.publication_generation);
+    }
+
+    // Frozen synthetic output IDs and exact empty-frame commit sequences.
+    fn empty(self: *Exclusive, head: usize, seq: u32, success: bool) bool {
+        if (!success or self.modal.phase != .sealing or self.topology != 1) return false;
+        const slot: usize = switch (head) {
+            11 => 0,
+            12 => 1,
+            else => return false,
+        };
+        if (self.ready[slot] or seq != ([_]u32{ 31, 42 })[slot]) return false;
+        self.ready[slot] = true;
+        return true;
+    }
+
+    fn seal(self: *Exclusive, published: anytype) bool {
+        if (!self.current(published) or !self.ready[0] or !self.ready[1] or self.ledger.any() or
+            self.modifiers != 0 or self.ledger.down(self.binding.source.device, 45) != false) return false;
+        return self.modal.sealed(self.binding.permit, 1);
+    }
+
+    const Delivery = enum { ordinary, blocked, typed, released };
+
+    fn dispatch(self: *Exclusive, published: anytype, input: Ingress) Delivery {
+        if (!self.fence.blocked) return .ordinary;
+        if (!self.current(published) or self.modifiers != 0) {
+            self.handoff.revoke();
+            return .blocked;
+        }
+        const key = switch (input) {
+            .direct => |key| key,
+            else => return .blocked,
+        };
+        if (!self.binding.source.matches(key.device, key.generation)) {
+            self.handoff.revoke();
+            return .blocked;
+        }
+        // Drain held state during sealing. Neither a pre-seal press nor
+        // its release can be replayed into the visible prompt.
+        if (self.modal.phase == .sealing) {
+            if (key.time_us > self.binding.last_us) {
+                self.binding.last_us = key.time_us;
+                self.ledger.observe(key.device, key.code, key.pressed);
+            }
+            return .blocked;
+        }
+        if (self.modal.phase != .visible) return .blocked;
+        const edge = self.ledger.tapTransition(key.device, key.code, key.pressed);
+        const typed = self.binding.route(input, .password);
+        if (self.modal.phase != .visible) self.handoff.revoke();
+        if (typed) return .typed;
+        if (!key.pressed and edge and key.seat_key_count == 0 and self.ledger.down(key.device, key.code) == false)
+            return .released;
+        return .blocked;
+    }
+
+    fn press(self: *Exclusive) Ingress {
+        const source = self.binding.source;
+        return .{ .direct = .{ .device = source.device, .generation = source.generation, .time_us = 1001, .code = 45, .seat_key_count = 1, .pressed = true } };
+    }
+
+    pub fn exercise(self: *Exclusive, published: anytype) !void {
+        const source = self.peer.admitted orelse return error.NoProcessRegistration;
+        self.peer.admitted = null;
+        const observer = (self.relay.watch orelse return error.NoWatch).observer;
+        const ticket = (observer.observation orelse return error.NoObservation).ticket;
+        if (self.handoff.modal != null or !self.fence.close() or
+            !self.fence.watch(.{ .context = self, .cancel = cancel, .device = source.device })) return error.RouteAlreadyOwned;
+        self.handoff.modal = &self.modal;
+        self.binding = .{ .source = source, .ticket = ticket, .observer = observer, .modal = &self.modal,
+            .permit = undefined, .last_us = 1000, .ledger = &self.ledger };
+        if (!self.current(published)) return error.UnverifiedRoute;
+        try self.ledger.add(std.heap.page_allocator, source.device);
+        const other: Device = .{ .seat = source.seat };
+        try self.ledger.add(std.heap.page_allocator, &other);
+        defer _ = self.ledger.remove(&other);
+        self.modal.event(.desktop_confirmed_unlocked);
+        const read = self.modal.acquire() orelse return error.NoBaselineRead;
+        self.binding.permit = self.modal.begin(.normal_desktop, .{ .generation = ticket.challenge.serial, .mode = .setup }, 3, 0) orelse return error.NoModal;
+        var event = self.press();
+        if (self.modal.publish(read) or !self.empty(11, 31, true) or self.empty(11, 31, true) or
+            self.empty(12, 41, true) or self.empty(12, 42, false) or self.seal(published))
+            return error.BadEmptyReceipt;
+        if (self.dispatch(published, event) != .blocked or !self.empty(12, 42, true)) return error.EarlyDelivery;
+        if (self.seal(published)) return error.PrePromptHold;
+        var up = event;
+        up.direct.time_us += 1;
+        up.direct.pressed = false;
+        up.direct.seat_key_count = 0;
+        if (self.dispatch(published, up) != .blocked or self.ledger.any()) return error.UndrainedPress;
+        self.ledger.observe(&other, 45, true);
+        if (self.seal(published)) return error.HeldKeyAdmitted;
+        self.ledger.observe(&other, 45, false);
+        self.modifiers = 1;
+        if (self.seal(published)) return error.HeldModifierAdmitted;
+        self.modifiers = 0;
+        if (!self.seal(published) or self.seal(published)) return error.BadSeal;
+        for ([_]Ingress{ .virtual_keyboard, .ipc, .ime, .nested, .repeat, .synthetic_release }) |input|
+            if (self.dispatch(published, input) != .blocked) return error.ForeignDelivery;
+        if (self.dispatch(published, event) != .blocked) return error.ReplayedBeforeSeal;
+        event.direct.time_us += 2;
+        if (self.dispatch(published, event) != .typed) return error.NoExclusivePress;
+        event.direct.time_us += 1;
+        if (self.dispatch(published, event) != .blocked) return error.RepeatDelivery;
+        event.direct.time_us += 1;
+        event.direct.pressed = false;
+        event.direct.seat_key_count = 0;
+        if (self.dispatch(published, event) != .released or self.ledger.any() or
+            self.modal.password.len != 1 or self.modal.acquire() != null) return error.NoExclusiveRelease;
+    }
+
+    pub fn invalidate(self: *Exclusive, published: anytype, cause: enum { generation, child, topology }) !void {
+        var event = self.press();
+        event.direct.time_us = 1006;
+        switch (cause) {
+            .generation => event.direct.generation += 1,
+            .child => try self.peer.finish(),
+            .topology => self.topology += 1,
+        }
+        if (self.dispatch(published, event) != .blocked or !self.handoff.retired()) return error.StaleRoute;
+    }
+
+    pub fn checkRetired(self: *Exclusive, published: anytype, drain_first: bool) !void {
+        if (!self.handoff.retired() or self.modal.phase != .retiring or self.modal.guard.interactive or
+            !std.mem.allEqual(u8, self.modal.password.bytes, 0) or !std.mem.allEqual(u8, self.modal.confirmation.bytes, 0) or
+            self.dispatch(published, self.press()) != .blocked) return error.RouteSurvived;
+        const permit = self.binding.permit;
+        if (drain_first) self.modal.resourcesGone(permit);
+        self.modal.replacement(permit, 0, 32);
+        self.modal.presented(permit, 0, 32, true);
+        self.modal.replacement(permit, 1, 43);
+        self.modal.presented(permit, 1, 42, true);
+        self.modal.presented(permit, 1, 43, false);
+        if (self.modal.phase != .retiring or self.modal.remaining != 2) return error.EarlyClean;
+        self.modal.replacement(permit, 1, 44);
+        self.modal.presented(permit, 1, 44, true);
+        if (!drain_first) {
+            if (self.modal.phase != .retiring) return error.Undrained;
+            self.modal.resourcesGone(permit);
+        }
+        if (self.modal.phase != .idle or self.modal.acquire() != null or !self.fence.blocked) return error.UnsafeReopen;
+    }
+};
