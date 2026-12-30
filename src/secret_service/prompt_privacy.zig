@@ -36,6 +36,9 @@ pub fn Modal(comptime backend: Backend) type {
         remaining: u64 = 0,
         clean: [64]?Serial = @splat(null),
         drained: bool = false,
+        // Test-only Classic producer callbacks, independent of clean flips.
+        protected_serial: [64]?Serial = @splat(null),
+        unreleased: u64 = 0,
 
         pub fn init() !Self {
             var password = try local.Input.init();
@@ -69,6 +72,8 @@ pub fn Modal(comptime backend: Backend) type {
             self.phase = .sealing;
             self.worker = ticket;
             self.remaining = outputs;
+            self.protected_serial = @splat(null);
+            self.unreleased = 0;
             self.started = now;
             self.last = now;
             self.drained = false;
@@ -159,11 +164,32 @@ pub fn Modal(comptime backend: Backend) type {
             self.confirmation.clear();
         }
 
+        pub fn trackProtected(self: *Self, permit: Permit, slot: u6, serial: Serial) bool {
+            const bit = @as(u64, 1) << slot;
+            if (backend != .classic or !self.matches(permit) or self.phase != .sealing or
+                self.remaining & bit == 0 or self.protected_serial[slot] != null) return false;
+            self.protected_serial[slot] = serial;
+            self.unreleased |= bit;
+            return true;
+        }
+
+        // The host must revoke before reporting release. A clear is never
+        // a clean frame. Retain the old serial to reject a replay.
+        pub fn released(self: *Self, permit: Permit, slot: u6, serial: Serial) void {
+            if (!self.matches(permit) or self.phase != .retiring or
+                self.protected_serial[slot] != serial) return;
+            self.unreleased &= ~(@as(u64, 1) << slot);
+            self.finish();
+        }
+
         /// Record a successful prompt-free submission after detaching the
         /// modal. Retrying a discarded frame replaces the expected serial.
         pub fn replacement(self: *Self, permit: Permit, slot: u6, serial: Serial) void {
             if (!self.matches(permit) or self.phase != .retiring) return;
             if (backend == .clint and serial == 0) return;
+            if (self.protected_serial[slot]) |old| {
+                if (serial <= old) return; // Refuse wrap within this transaction.
+            }
             if (self.remaining & (@as(u64, 1) << slot) != 0) self.clean[slot] = serial;
         }
 
@@ -184,7 +210,7 @@ pub fn Modal(comptime backend: Backend) type {
         }
 
         fn finish(self: *Self) void {
-            if (self.remaining == 0 and self.drained) self.phase = .idle;
+            if (self.remaining == 0 and self.unreleased == 0 and self.drained) self.phase = .idle;
         }
     };
 }

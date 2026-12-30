@@ -597,6 +597,7 @@ done:
 #if __has_include(<linux/sync_file.h>) && __has_include(<sys/ioctl.h>)
 #include <sys/ioctl.h>
 #include <linux/sync_file.h>
+#include <xf86drm.h>
 #ifdef SYNC_IOC_FILE_INFO
 #define REDIWM_PROMPT_SYNC_FILE 1
 #endif
@@ -638,6 +639,18 @@ struct prompt_gpu {
 // Never infer release from a present, or a present from a release fence.
 
 static int prompt_gpu_status(struct prompt_gpu *gpu, bool display) {
+    // While attached, release is only a veto. The primary plane normally
+    // materializes point 1 when replaced, superseded or cleared. Never
+    // export an absent point. WAIT_AVAILABLE uses a zero timeout in 0.20.2.
+    if (display && gpu->display_fd < 0) {
+        bool available = false;
+        if (gpu->fault || !gpu->staged || !wlr_drm_syncobj_timeline_check(
+                gpu->display, 1, DRM_SYNCOBJ_WAIT_FLAGS_WAIT_AVAILABLE, &available)) {
+            gpu->fault = true;
+            return -1;
+        }
+        return available ? 1 : 0;
+    }
     const int fd = display ? gpu->display_fd : gpu->render_fd;
     struct sync_file_info info = {0};
     // Snapshot the original sync_file, not a later export of a timeline
@@ -651,16 +664,26 @@ static int prompt_gpu_status(struct prompt_gpu *gpu, bool display) {
 }
 
 static bool prompt_gpu_bind_display(struct prompt_gpu *gpu) {
-    if (!gpu->staged || gpu->bound) return false;
+    if (!gpu->staged || gpu->bound || prompt_gpu_status(gpu, true) != 0) return false;
     gpu->bound = true;
-    gpu->display_fd = wlr_drm_syncobj_timeline_export_sync_file(gpu->display, 1);
-    return gpu->display_fd >= 0;
+    return true;
 }
 
 static bool prompt_gpu_idle(struct prompt_gpu *gpu) {
     if (gpu->buffer && gpu->buffer->n_locks != 0) return false;
     if (gpu->submitted && prompt_gpu_status(gpu, false) != 1) return false;
-    return !gpu->staged || prompt_gpu_status(gpu, true) == 1;
+    if (!gpu->staged) return true;
+    // Detached custody only. This permits producer cleanup, never a
+    // presentation receipt or a clean replacement for the modal fence.
+    if (gpu->display_fd < 0) {
+        if (prompt_gpu_status(gpu, true) != 1) return false;
+        gpu->display_fd = wlr_drm_syncobj_timeline_export_sync_file(gpu->display, 1);
+        if (gpu->display_fd < 0) {
+            gpu->fault = true;
+            return false;
+        }
+    }
+    return prompt_gpu_status(gpu, true) == 1;
 }
 
 static void prompt_gpu_destroy(struct prompt_gpu *gpu) {

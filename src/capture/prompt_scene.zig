@@ -75,10 +75,11 @@ pub const Sync = struct {
         self.phase = .dead;
     }
 
-    // A read-only predicate: a late signal can unblock the same receipt,
-    // but cannot transition the commit state or mint another receipt.
-    pub fn ready(self: *const Sync, presented: bool, render_status: c_int, display_status: c_int) bool {
-        return self.phase == .observed and presented and render_status == 1 and display_status == 1;
+    // Only the ledger's exact protected present establishes visibility.
+    // A materialized release (including plane clear) vetoes that receipt.
+    // Absence is never completion evidence for cleanup.
+    pub fn ready(self: *const Sync, presented: bool, render_status: c_int, release_available: c_int) bool {
+        return self.phase == .observed and presented and render_status == 1 and release_available == 0;
     }
 
     pub fn issue(self: *Sync) bool {

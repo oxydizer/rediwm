@@ -314,16 +314,17 @@ pub const Exclusive = struct {
         // Controlled kernel status values only. No sync_file or GPU is
         // constructed here. A display release without present earns nothing.
         var late = Sync{ .render = &render, .display = &display };
-        if (late.ready(true, 1, 1) or !late.issue() or late.ready(true, 1, 1) or
-            !late.observe(&candidate) or late.ready(false, 1, 1) or late.ready(true, 0, 1) or
-            late.ready(true, 1, 0) or late.ready(true, 1, -5) or late.ready(true, -1, 1) or
-            !late.ready(true, 1, 1)) return error.UnverifiedCompletion;
+        if (late.ready(true, 1, 0) or !late.issue() or late.ready(true, 1, 0) or
+            !late.observe(&candidate) or late.ready(false, 1, 0) or late.ready(true, 0, 0) or
+            late.ready(true, 1, -5) or late.ready(true, -1, 0) or !late.ready(true, 1, 0))
+            return error.UnverifiedCompletion;
+        if (late.ready(true, 1, 1) or late.ready(false, 1, 1)) return error.ReleaseWasVisible;
         late.cancel();
-        if (late.ready(true, 1, 1) or late.issue() or late.observe(&candidate)) return error.RevivedCompletion;
+        if (late.ready(true, 1, 0) or late.issue() or late.observe(&candidate)) return error.RevivedCompletion;
         var cancelled = Sync{ .render = &render, .display = &display };
         if (!cancelled.issue()) return error.NoProducer;
         cancelled.cancel();
-        if (cancelled.observe(&candidate) or cancelled.ready(true, 1, 1)) return error.LateCompletion;
+        if (cancelled.observe(&candidate) or cancelled.ready(true, 1, 0)) return error.LateCompletion;
         var good = Sync{ .render = &render, .display = &display };
         if (!good.issue() or !good.observe(&candidate) or good.observe(&candidate) or good.issue())
             return error.ReusedProducer;
@@ -338,7 +339,7 @@ pub const Exclusive = struct {
                 else => wrong.committed.signal_timeline = false,
             }
             var sync = Sync{ .render = &render, .display = &display };
-            if (!sync.issue() or sync.observe(&wrong) or sync.observe(&candidate) or sync.ready(true, 1, 1)) return error.InvalidProducerSync;
+            if (!sync.issue() or sync.observe(&wrong) or sync.observe(&candidate) or sync.ready(true, 1, 0)) return error.InvalidProducerSync;
         }
     }
 
@@ -455,6 +456,10 @@ pub const Exclusive = struct {
             if (probe.presentation != null or probe.protectedReceipts() != null) return error.BadPresentationSurvived;
         }
         try self.batch.commits(&self.fence);
+        for (submitted, 0..) |head, i| {
+            if (!self.modal.trackProtected(self.binding.permit, @intCast(i), head.commit))
+                return error.MissingReleaseTracking;
+        }
         if (self.fence.protectedReceipts() != null) return error.CommitWithoutPresent;
         // Independent heads may complete in reverse order.
         self.fence.observePresentation(&active_ids, submitted[1], .{ .present = true });
@@ -670,6 +675,11 @@ pub const Exclusive = struct {
             self.dispatch(published, self.press()) != .blocked) return error.RouteSurvived;
         const permit = self.binding.permit;
         if (drain_first) self.modal.resourcesGone(permit);
+        self.modal.released(permit, 0, 31);
+        self.modal.released(permit, 1, 41);
+        self.modal.replacement(permit, 0, 31);
+        self.modal.presented(permit, 0, 31, true);
+        if (self.modal.unreleased != 2 or self.modal.remaining != 3) return error.StaleReplacement;
         self.modal.replacement(permit, 0, 32);
         self.modal.presented(permit, 0, 32, true);
         self.modal.replacement(permit, 1, 43);
@@ -678,6 +688,8 @@ pub const Exclusive = struct {
         if (self.modal.phase != .retiring or self.modal.remaining != 2) return error.EarlyClean;
         self.modal.replacement(permit, 1, 44);
         self.modal.presented(permit, 1, 44, true);
+        if (self.modal.phase != .retiring or self.modal.remaining != 0) return error.EarlyRetirement;
+        self.modal.released(permit, 1, 42);
         if (!drain_first) {
             if (self.modal.phase != .retiring) return error.Undrained;
             self.modal.resourcesGone(permit);
