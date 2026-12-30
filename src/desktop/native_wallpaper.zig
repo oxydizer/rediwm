@@ -21,6 +21,8 @@ pub const Status = struct {
     loaded: ?[]const u8 = null,
     /// It was not the chosen one, or there was none.
     failed: bool = false,
+    /// There was none, and `loaded` is the picture from before.
+    kept: bool = false,
 
     /// What there is no memory for stays unknown.
     pub fn copy(self: Status, mem: std.mem.Allocator) Status {
@@ -30,6 +32,7 @@ pub const Status = struct {
             .resolved = dupe(mem, self.resolved),
             .loaded = dupe(mem, self.loaded),
             .failed = self.failed,
+            .kept = self.kept,
         };
     }
 

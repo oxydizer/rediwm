@@ -203,7 +203,7 @@ fn wallpaperState(host: *Host) !p.WallpaperResult {
         .resolved_path = if (current) status.resolved else null,
         .displayed_path = if (image != null) status.loaded else null,
         .loading = loading,
-        .failed = !loading and (lost or status.failed or image == null),
+        .failed = !loading and (lost or status.failed),
         .width = if (image) |shown| @intCast(shown.w) else null,
         .height = if (image) |shown| @intCast(shown.h) else null,
     };

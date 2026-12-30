@@ -250,6 +250,42 @@ pub const App = struct {
             self.volume_card_target != null and std.meta.eql(self.volume_card_target.?, result.target);
     }
 
+    /// The native desktop's own (`status`) stays when nothing took its place,
+    /// like the compositor's in Classic. The desktop's local one goes.
+    pub fn takeWallpaper(self: *App, next: ?@import("wallpaper.zig").Image, status: ?@import("native_wallpaper.zig").Status) void {
+        // Every rescan reloads the wallpaper; only a different image counts
+        // as a change for hosts that draw it elsewhere too.
+        var kept = next == null and status != null;
+        if (!kept and !sameImage(self.wallpaper, next)) swap: {
+            const owned: ?@import("wallpaper.zig").Image = if (next) |image| .{
+                .pixels = a.dupe(u32, image.pixels) catch {
+                    kept = true;
+                    break :swap;
+                },
+                .w = image.w,
+                .h = image.h,
+                .mode = image.mode,
+            } else null;
+            if (self.wallpaper) |old| a.free(old.pixels);
+            self.wallpaper = owned;
+            self.wallpaper_revision +%= 1;
+        }
+        // Two files can hold the same picture, so this is no part of the image.
+        const told = status orelse return;
+        var now = told.copy(a);
+        const before = self.wallpaper_status;
+        if (kept) {
+            if (now.loaded) |path| a.free(path);
+            now.loaded = before.loaded;
+            now.failed = true;
+            now.kept = true;
+        }
+        var gone = before;
+        if (kept) gone.loaded = null;
+        gone.free(a);
+        self.wallpaper_status = now;
+    }
+
     pub fn sync(self: *App) void {
         if (self.worker.takeVolumeCapacityResult()) |result| {
             if (self.acceptsVolumeCapacity(result)) {
@@ -297,23 +333,7 @@ pub const App = struct {
         const snap = self.worker.take() orelse return;
         defer snap.destroy();
         const now = nowMs();
-        // Two files can hold the same picture, so this is no part of the image.
-        if (snap.wallpaper_status) |status| {
-            self.wallpaper_status.free(a);
-            self.wallpaper_status = status.copy(a);
-        }
-        // Every rescan reloads the wallpaper; only a different image counts
-        // as a change for hosts that draw it elsewhere too.
-        if (!sameImage(self.wallpaper, snap.wallpaper)) {
-            if (self.wallpaper) |wallpaper| a.free(wallpaper.pixels);
-            self.wallpaper = null;
-            self.wallpaper_revision +%= 1;
-            if (snap.wallpaper) |wallpaper| {
-                var owned = wallpaper;
-                owned.pixels = a.dupe(u32, wallpaper.pixels) catch return;
-                self.wallpaper = owned;
-            }
-        }
+        self.takeWallpaper(snap.wallpaper, snap.wallpaper_status);
         self.bottom_config = snap.bottom;
         self.refreshBottom();
         self.icon_only = snap.icon_only;
