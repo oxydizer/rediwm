@@ -83,12 +83,19 @@ enum libinput_event_type libinput_event_get_type(struct libinput_event *event) {
     case 'u': return LIBINPUT_EVENT_TOUCH_UP;
     case 'b': return LIBINPUT_EVENT_POINTER_BUTTON;
     case 'w': return LIBINPUT_EVENT_POINTER_SCROLL_WHEEL;
-    // The touchpad: two fingers scroll, or some swipe or pinch.
+    // The touchpad: two fingers scroll, or some swipe, pinch or rest.
     case 'f': return LIBINPUT_EVENT_POINTER_SCROLL_FINGER;
     case 's': return LIBINPUT_EVENT_GESTURE_SWIPE_BEGIN;
     case 'S': return LIBINPUT_EVENT_GESTURE_SWIPE_UPDATE;
     case 'e': return LIBINPUT_EVENT_GESTURE_SWIPE_END;
     case 'i': return LIBINPUT_EVENT_GESTURE_PINCH_BEGIN;
+    case 'I': return LIBINPUT_EVENT_GESTURE_PINCH_UPDATE;
+    case 'n': return LIBINPUT_EVENT_GESTURE_PINCH_END;
+    case 'h': return LIBINPUT_EVENT_GESTURE_HOLD_BEGIN;
+    case 'H': return LIBINPUT_EVENT_GESTURE_HOLD_END;
+    // Another device swipes at the same time.
+    case 'x': return LIBINPUT_EVENT_GESTURE_SWIPE_UPDATE;
+    case 'X': return LIBINPUT_EVENT_GESTURE_HOLD_BEGIN;
     default: abort();
   }
 }
@@ -141,7 +148,7 @@ struct libinput_device *libinput_event_get_device(struct libinput_event *event) 
       return (struct libinput_device *)&app_devices[event->first];
     case 'k': return (struct libinput_device *)&app_devices[KEYBOARD];
     case 'd': case 'u': return (struct libinput_device *)&app_devices[TOUCHSCREEN];
-    case 'f': case 's': case 'S': case 'e': case 'i': return (struct libinput_device *)&app_devices[TOUCHPAD];
+    case 'f': case 's': case 'S': case 'e': case 'i': case 'I': case 'n': case 'h': case 'H': return (struct libinput_device *)&app_devices[TOUCHPAD];
     default: return (struct libinput_device *)&app_devices[MOUSE];
   }
 }
@@ -369,6 +376,14 @@ double libinput_event_pointer_get_scroll_value_v120(struct libinput_event_pointe
 struct libinput_event_gesture *libinput_event_get_gesture_event(struct libinput_event *event) {
   return (struct libinput_event_gesture *)event;
 }
+uint32_t libinput_event_gesture_get_time(struct libinput_event_gesture *event) {
+  struct timespec now;
+  assert(event);
+  clock_gettime(CLOCK_MONOTONIC, &now);
+  return (uint32_t)(now.tv_sec * 1000 + now.tv_nsec / 1000000);
+}
+double libinput_event_gesture_get_scale(struct libinput_event_gesture *event) { assert(event); return 1.5; }
+double libinput_event_gesture_get_angle_delta(struct libinput_event_gesture *event) { assert(event); return -2; }
 uint64_t libinput_event_gesture_get_time_usec(struct libinput_event_gesture *event) { assert(event); return 103000; }
 int libinput_event_gesture_get_finger_count(struct libinput_event_gesture *event) { return EVENT(first); }
 int libinput_event_gesture_get_cancelled(struct libinput_event_gesture *event) { return EVENT(first); }

@@ -6,6 +6,7 @@ comptime {
     _ = @import("native_drag.zig");
     _ = @import("native_cursor.zig");
     _ = @import("native_idle.zig");
+    _ = @import("native_gestures.zig");
     _ = @import("native_shortcuts_inhibit.zig");
     _ = @import("native_virtual_pointer.zig");
     _ = @import("native_protocols.zig");

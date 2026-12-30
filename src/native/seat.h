@@ -81,6 +81,7 @@ struct seat {
   bool held_awake;
   struct activation activation;
   struct pointer_protocols protocols;
+  struct wl_list gestures; /* clients' objects for them */
   struct cursor cursor;
   struct touch touch;
   struct text_relay text;
@@ -114,6 +115,12 @@ void seat_reset_serials(struct seat *);
 bool seat_take_serial(struct seat *, struct wl_client *, uint32_t serial, enum serial_use);
 void remember_selection_enter(struct seat *, struct wl_resource *, uint32_t serial);
 bool seat_take_selection_enter(struct seat *, struct wl_client *, uint32_t serial);
+enum seat_gesture { GESTURE_SWIPE, GESTURE_PINCH, GESTURE_HOLD };
+bool gestures_init(struct seat *);
+void gestures_leave(struct seat *, struct surface *target);
+void gesture_begin(struct seat *, enum seat_gesture, uint32_t time, uint32_t fingers);
+void gesture_update(struct seat *, uint32_t time, wl_fixed_t dx, wl_fixed_t dy, wl_fixed_t scale, wl_fixed_t rotation);
+void gesture_end(struct seat *, uint32_t time, bool cancelled);
 bool idle_init(struct seat *);
 bool virtual_pointer_init(struct seat *);
 void seat_cancel_buttons(struct seat *);

@@ -85,6 +85,7 @@ const Input = struct {
     touches: i32 = 0,
     // Every keyboard, and the keys down on it whoever consumed them.
     held: HeldKeys = .{},
+    gesturing: ?struct { device: ?*c.struct_libinput_device, kind: c.enum_seat_gesture, shell: bool } = null,
     // Keys that asked for a console, until each is up again.
     console_keys: std.StaticBitSet(key_count) = .empty,
     test_keys: TestLease = .{},
@@ -318,7 +319,10 @@ const Input = struct {
         if (device) |physical_device| {
             if (added) {
                 if (!self.addPhysical(physical_device)) return false;
-            } else self.removePhysical(physical_device);
+            } else {
+                self.removePhysical(physical_device);
+                if (self.gesturing) |running| if (running.device == device) self.endGesture(true);
+            }
         }
         const delta: i32 = if (added) 1 else -1;
         if (c.libinput_device_has_capability(device, c.LIBINPUT_DEVICE_CAP_KEYBOARD) != 0) {
@@ -612,26 +616,67 @@ const Input = struct {
         @import("native_repaint_origin.zig").emit(server, .direct_input_pointer);
     }
 
+    /// The seat has one gesture at a time, from the device that began the last
+    /// one, and whoever got the begin keeps it to the end.
     fn gesture(self: *Input, device: ?*c.struct_libinput_device, event: ?*c.struct_libinput_event_gesture, kind: EventType) void {
         const seat = self.seat;
-        const beginning = kind != c.LIBINPUT_EVENT_GESTURE_SWIPE_UPDATE and kind != c.LIBINPUT_EVENT_GESTURE_SWIPE_END;
-        if (beginning) seat.start_tap = 0;
-        if (comptime !@hasDecl(@import("root"), "Host")) return;
-        const strips = @import("native_strip_gesture.zig");
-        switch (kind) {
-            c.LIBINPUT_EVENT_GESTURE_SWIPE_UPDATE => strips.swipeUpdate(seat, c.libinput_event_gesture_get_dx(event), c.libinput_event_gesture_get_dy(event)),
-            c.LIBINPUT_EVENT_GESTURE_SWIPE_END => strips.swipeEnd(seat, c.libinput_event_gesture_get_cancelled(event) != 0),
-            c.LIBINPUT_EVENT_GESTURE_SWIPE_BEGIN => {
-                c.idle_activity(seat);
-                // A palm that rests while its owner types swipes nothing.
-                if (device) |source| if (self.physical.getPtr(source)) |physical| if (physical.pad != null and
-                    pointer_devices.strictEnabled(&self.pointer_settings, source) and self.typing(physical.seat, c.libinput_event_gesture_get_time_usec(event))) return;
-                strips.swipeBegin(seat, c.libinput_event_gesture_get_finger_count(event));
-            },
-            // Another gesture takes over, as in Classic.
-            c.LIBINPUT_EVENT_GESTURE_PINCH_BEGIN => strips.end(seat, false),
-            else => {},
+        const time = c.libinput_event_gesture_get_time(event);
+        const Step = enum { begin, update, end };
+        const what: c.enum_seat_gesture, const step: Step = switch (kind) {
+            c.LIBINPUT_EVENT_GESTURE_SWIPE_BEGIN => .{ c.GESTURE_SWIPE, .begin },
+            c.LIBINPUT_EVENT_GESTURE_SWIPE_UPDATE => .{ c.GESTURE_SWIPE, .update },
+            c.LIBINPUT_EVENT_GESTURE_SWIPE_END => .{ c.GESTURE_SWIPE, .end },
+            c.LIBINPUT_EVENT_GESTURE_PINCH_BEGIN => .{ c.GESTURE_PINCH, .begin },
+            c.LIBINPUT_EVENT_GESTURE_PINCH_UPDATE => .{ c.GESTURE_PINCH, .update },
+            c.LIBINPUT_EVENT_GESTURE_PINCH_END => .{ c.GESTURE_PINCH, .end },
+            c.LIBINPUT_EVENT_GESTURE_HOLD_BEGIN => .{ c.GESTURE_HOLD, .begin },
+            c.LIBINPUT_EVENT_GESTURE_HOLD_END => .{ c.GESTURE_HOLD, .end },
+            else => return,
+        };
+        const installed = comptime @hasDecl(@import("root"), "Host");
+        const strips = if (installed) @import("native_strip_gesture.zig") else {};
+        if (step == .begin) {
+            seat.start_tap = 0;
+            if (what != c.GESTURE_HOLD) c.idle_activity(seat);
+            // A palm that rests while its owner types begins nothing.
+            if (device) |source| if (self.physical.getPtr(source)) |physical| if (physical.pad != null and
+                pointer_devices.strictEnabled(&self.pointer_settings, source) and self.typing(physical.seat, c.libinput_event_gesture_get_time_usec(event))) return;
+            // Fingers that rest elsewhere take nothing over; a swipe or pinch does.
+            if (what == c.GESTURE_HOLD) if (self.gesturing) |running| if (running.device != device) return;
+            self.endGesture(false);
+            const fingers = c.libinput_event_gesture_get_finger_count(event);
+            var shell = false;
+            if (installed) switch (what) {
+                c.GESTURE_SWIPE => shell = strips.swipeBegin(seat, fingers),
+                c.GESTURE_PINCH => strips.end(seat, false),
+                else => {},
+            };
+            self.gesturing = .{ .device = device, .kind = what, .shell = shell };
+            if (!shell) c.gesture_begin(seat, what, time, @intCast(fingers));
+            return;
         }
+        const running = self.gesturing orelse return;
+        if (running.device != device or running.kind != what) return;
+        const dx = if (step == .update) c.libinput_event_gesture_get_dx(event) else 0;
+        const dy = if (step == .update) c.libinput_event_gesture_get_dy(event) else 0;
+        const canceled = step == .end and c.libinput_event_gesture_get_cancelled(event) != 0;
+        if (step == .end) self.gesturing = null;
+        if (running.shell) {
+            if (installed) if (step == .update) strips.swipeUpdate(seat, dx, dy) else strips.swipeEnd(seat, canceled);
+            return;
+        }
+        if (step == .end) return c.gesture_end(seat, time, canceled);
+        const pinch = what == c.GESTURE_PINCH;
+        c.gesture_update(seat, time, c.wl_fixed_from_double(dx), c.wl_fixed_from_double(dy), c.wl_fixed_from_double(if (pinch) c.libinput_event_gesture_get_scale(event) else 1), c.wl_fixed_from_double(if (pinch) c.libinput_event_gesture_get_angle_delta(event) else 0));
+    }
+
+    /// Without the fingers: another gesture came, or (`lost`) its touchpad went.
+    /// A strip comes to rest; a client hears that it was cancelled.
+    fn endGesture(self: *Input, lost: bool) void {
+        const running = self.gesturing orelse return;
+        self.gesturing = null;
+        if (!running.shell) return c.gesture_end(self.seat, c.frame_time_ms(), true);
+        if (comptime @hasDecl(@import("root"), "Host")) @import("native_strip_gesture.zig").swipeEnd(self.seat, lost);
     }
 
     fn touch(self: *Input, device: ?*c.struct_libinput_device, event: ?*c.struct_libinput_event_touch, kind: EventType) void {
@@ -698,7 +743,10 @@ const Input = struct {
             c.LIBINPUT_EVENT_GESTURE_SWIPE_UPDATE,
             c.LIBINPUT_EVENT_GESTURE_SWIPE_END,
             c.LIBINPUT_EVENT_GESTURE_PINCH_BEGIN,
+            c.LIBINPUT_EVENT_GESTURE_PINCH_UPDATE,
+            c.LIBINPUT_EVENT_GESTURE_PINCH_END,
             c.LIBINPUT_EVENT_GESTURE_HOLD_BEGIN,
+            c.LIBINPUT_EVENT_GESTURE_HOLD_END,
             => self.gesture(c.libinput_event_get_device(event), c.libinput_event_get_gesture_event(event), kind),
             c.LIBINPUT_EVENT_TOUCH_DOWN,
             c.LIBINPUT_EVENT_TOUCH_MOTION,
@@ -877,6 +925,7 @@ const Input = struct {
         if (self.context == null or c.libinput_udev_assign_seat(self.context, c.libseat_seat_name(self.session)) != 0) return false;
         // Globals outlive a console switch, which starts input again.
         if (!self.seat.protocols.local and !c.cursor_local_init(&self.seat.cursor)) return false;
+        if (!self.seat.protocols.local and !c.gestures_init(self.seat)) return false;
         if (!c.pointer_local_init(self.seat)) return false;
         self.seat.cursor.local = true;
         const server: *Server = self.seat.server;
@@ -1562,6 +1611,7 @@ export fn direct_input_stop(handle: ?*c.struct_direct_input) void {
     if (input.events) |events| _ = c.wl_event_source_remove(events);
     input.events = null;
     input.seat.start_tap = 0;
+    input.endGesture(true);
     input.keyboards = 0;
     input.pointers = 0;
     input.touches = 0;

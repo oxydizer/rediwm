@@ -95,10 +95,11 @@ fn held(seat: *Seat) Source {
     return if (slot.*) |gesture| gesture.source else .none;
 }
 
-pub fn swipeBegin(seat: *Seat, fingers: c_int) void {
+/// Whether the strip has it; otherwise it is the client's.
+pub fn swipeBegin(seat: *Seat, fingers: c_int) bool {
     end(seat, false);
     // Not from a client that took the shell's shortcuts, as in Classic.
-    if (fingers == 3 and seat.shortcuts_active == null) _ = begin(seat, .swipe);
+    return fingers == 3 and seat.shortcuts_active == null and begin(seat, .swipe);
 }
 
 pub fn swipeUpdate(seat: *Seat, dx: f64, dy: f64) void {

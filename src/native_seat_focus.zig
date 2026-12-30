@@ -63,6 +63,7 @@ pub fn hover(seat: *Seat, target: ?*Surface) void {
     // Finish an authorized test finger sequence on its old hover, never on
     // the new client. The callback is null outside the private fixture.
     if (seat.server.*.cancel_test_scroll) |cancel| cancel(seat.server.*.direct_input_owner, false);
+    c.gestures_leave(seat, target);
     const trace_before = border_trace.focusBefore(seat, target, false);
     var left: u32 = 0;
     var entered: u32 = 0;
