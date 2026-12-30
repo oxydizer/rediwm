@@ -1612,6 +1612,10 @@ if __name__ == "__main__":
     if only in (None, "border-offscreen-neighbors"): border_offscreen_neighbors()
     if only in (None, "grid-card-offscreen-neighbors"): grid_and_card_offscreen_neighbors()
     if only in (None, "border-resize-seam"): border_resize_seam()
+    if only in (None, "border-seam-curves"):
+        from scrolling_seam_curves import seam_curves
+        for scale in (1, 1.25, 1.5):
+            for direction in ("horizontal", "vertical"): seam_curves(direction, scale)
     if only in (None, "lattice-swaps"): lattice_swaps()
     if only in (None, "taskbar-reorder"): taskbar_reorder()
     if only in (None, "taskbar-wheel"): taskbar_wheel_order()

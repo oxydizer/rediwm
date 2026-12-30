@@ -426,6 +426,7 @@ pub const x11Class = toplevel_configure.x11Class;
 pub const x11Instance = toplevel_configure.x11Instance;
 pub const owner = toplevel_configure.owner;
 pub const cornerRadius = toplevel_configure.cornerRadius;
+pub const cornerRadiusFor = toplevel_configure.cornerRadiusFor;
 pub const shapePolygon = toplevel_configure.shapePolygon;
 pub const shapeKey = toplevel_configure.shapeKey;
 pub const controlInsets = toplevel_configure.controlInsets;

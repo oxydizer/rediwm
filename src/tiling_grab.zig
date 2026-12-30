@@ -9,6 +9,7 @@ const panorama = @import("world/panorama.zig");
 const layout = @import("auto_layout.zig");
 const scroll = @import("scroll_layout.zig");
 const seam_resize = @import("scroll_resize_seam.zig");
+const SeamShapes = @import("toplevel/resize_seam_visual.zig").Shapes;
 const scroll_motion = @import("scroll_motion.zig");
 const tiling = @import("auto_tiling.zig");
 const tile_drag = @import("desktop_model").tile_drag;
@@ -46,7 +47,7 @@ pub fn seamAt(input: *const Input, top: *Top) ?seam_resize.Seam {
         !@import("scroll_tiling.zig").scrolling(input.server, top.workspace_id)) return null;
     const strip = &input.server.world.workspaces.tiler.strips[top.workspace_id - 1];
     const point = panorama.worldFor(top, input.cursor.x, input.cursor.y);
-    return seam_resize.pick(strip, tiling.key(top), @intFromFloat(@floor(point.x)), @intFromFloat(@floor(point.y)));
+    return seam_resize.pick(strip, SeamShapes{ .server = input.server, .workspace = top.workspace_id }, tiling.key(top), @intFromFloat(@floor(point.x)), @intFromFloat(@floor(point.y)));
 }
 
 pub fn isSeam(grab: *const Self) bool {
