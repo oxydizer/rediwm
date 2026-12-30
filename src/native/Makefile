@@ -194,6 +194,8 @@ test-transactions: $(out)/seat.zig $(out)/node.o $(foreach name,$(scene_protocol
 	zig test $(ZIG_FLAGS) -lc --dep native_scene --dep desktop_model -Mroot=../../tests/native_scene/transactions.zig -Mnative_scene=$< $(out)/transactions-test.o $(filter %.o,$^) $(shell pkg-config --libs wayland-client wayland-server pixman-1) -Mdesktop_model=../desktop_model/mod.zig
 
 .PHONY: test-shell test-server
+# The border of a window brings in the window protocols.
+test-shell: $(out)/server-decoration.o $(out)/xdg-decoration.o
 test-shell test-server: test-%: $(out)/seat.zig $(out)/node.o $(out)/xdg.o
 	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene $(band_ui_dep) --dep desktop_model -Mroot=../native_$*.zig -Mnative_scene=$< $(band_ui_modules) -femit-bin=$(out)/$*-test.o -Mdesktop_model=../desktop_model/mod.zig
 	zig test $(ZIG_FLAGS) -lc --dep native_scene $(if $(filter shell,$*),--dep battery_decoration) --dep desktop_model -Mroot=../../tests/native_scene/$*.zig -Mnative_scene=$< $(if $(filter shell,$*),-Mbattery_decoration=../taskbar/native_battery_decoration.zig) $(out)/$*-test.o $(filter %.o,$^) $(shell pkg-config --libs wayland-server pixman-1) -Mdesktop_model=../desktop_model/mod.zig

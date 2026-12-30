@@ -214,6 +214,23 @@ export fn window_visible(surface: ?*Surface) bool {
     const s = surface orelse return false;
     return !s.minimized and s.base != null and s.top != null and s.visual.buffer.*.image != null;
 }
+// The linked native_window names these for requests of clients and for popups,
+// which no step here makes. Reaching one is a failure, not a no-op.
+export fn window_parent(_: ?*c.struct_wl_client, _: ?*c.struct_wl_resource, _: ?*c.struct_wl_resource) void {
+    @panic("the shell replay sets no parent");
+}
+export fn window_refresh(_: *Server) void {
+    @panic("the shell replay changes no window state");
+}
+export fn popup_placement(_: *Surface) Box {
+    @panic("the shell replay has no popup");
+}
+export fn popup_close_children(_: *Surface) void {
+    @panic("the shell replay has no popup");
+}
+export fn scale_membership(_: ?*Surface, _: u32) void {
+    @panic("the shell replay moves no surface between outputs");
+}
 // Every replayed owner follows the same acknowledged state, even when
 // random stacking changes which one covers the primary panel.
 fn setFullscreen(active: bool) void {
