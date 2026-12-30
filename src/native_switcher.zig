@@ -328,6 +328,8 @@ fn flowReady(server: *Server, row: *Flow) bool {
 // the existing native member/owner/minimized policy, or manufacture saved
 // chip positions. A dialog keeps its map ID and gets its owner's strip key.
 fn orderScrollingFlow(server: *Server, state: *Switcher) void {
+    // Only the whole desktop has a layout; the seat alone is tested without one.
+    if (comptime !@hasDecl(@import("root"), "Host")) return;
     const layouts = @import("native_auto_layout.zig");
     if (!server.workspace_enabled or !server.automatic_layout or
         layouts.kindOf(server, state.workspace) != .scrolling) return;

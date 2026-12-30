@@ -10,6 +10,29 @@
 #include <string.h>
 #include <xf86drm.h>
 #include <xf86drmMode.h>
+#include <dlfcn.h>
+#include <sys/file.h>
+#include <unistd.h>
+
+// The config worker unlocks once a display change is staged, and again once it
+// is saved, each before the compositor hears of it. It waits here for as long
+// as the test has a file with the word "staged" or "saved".
+static bool held(void) {
+  const char *path = getenv("REDIWM_TEST_HOLD_SAVE"), *config = getenv("REDIWM_CONFIG");
+  FILE *file = path && config ? fopen(path, "r") : NULL;
+  char word[16] = "", temporary[4096];
+  if (!file) return false;
+  if (fscanf(file, "%15s", word) != 1) *word = 0;
+  fclose(file);
+  snprintf(temporary, sizeof temporary, "%s.display-save.tmp", config);
+  return !strcmp(word, access(temporary, F_OK) ? "saved" : "staged");
+}
+int flock(int fd, int operation) {
+  static int (*real)(int, int);
+  if (!real) real = (int (*)(int, int))dlsym(RTLD_NEXT, "flock");
+  if (operation == LOCK_UN) for (int i = 0; i < 1000 && held(); i++) usleep(5000);
+  return real(fd, operation);
+}
 
 void fixture_gamma(uint32_t crtc, bool carried, const uint16_t *r, const uint16_t *g, const uint16_t *b, uint32_t size);
 int fixture_flip(int fd, uint32_t crtc, uint32_t fb, uint32_t flags, void *data);

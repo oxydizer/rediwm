@@ -33,8 +33,10 @@ INHERITED_PROXY = "http://inherited.test:1"
 REFUSE_COLOR, REFUSE_REQUEST, REFUSE_FLIP = "refuse color", "refuse request", "refuse flip"
 REFUSE_VRR, REFUSE_VRR_TEST = "refuse variable refresh", "refuse variable refresh test"
 REFUSE_ATOMIC, REFUSE_ASYNC = "refuse atomic", "refuse async"
+# And one that keeps the config worker busy: "staged" or "saved".
+HOLD_SAVE = "hold save"
 REFUSALS = {"REDIWM_TEST_REFUSE_COLOR": REFUSE_COLOR, "REDIWM_TEST_REFUSE_REQUEST": REFUSE_REQUEST,
-            "REDIWM_TEST_REFUSE_FLIP": REFUSE_FLIP, "REDIWM_TEST_REFUSE_VRR": REFUSE_VRR,
+            "REDIWM_TEST_REFUSE_FLIP": REFUSE_FLIP, "REDIWM_TEST_REFUSE_VRR": REFUSE_VRR, "REDIWM_TEST_HOLD_SAVE": HOLD_SAVE,
             "REDIWM_TEST_REFUSE_VRR_TEST": REFUSE_VRR_TEST, "REDIWM_TEST_REFUSE_ATOMIC": REFUSE_ATOMIC,
             "REDIWM_TEST_REFUSE_ASYNC": REFUSE_ASYNC}
 KEY_F = 33
@@ -379,6 +381,12 @@ class Clint:
         temporary.write_text(text)
         temporary.replace(self.config)
 
+    def ready(self):
+        """No display change is under way. A saved file does not mean that: the
+        compositor hears of it later, and refuses another change until then."""
+        places = [{"name": output["name"], "x": output["x"], "y": output["y"]} for output in self.state()["outputs"] if output["enabled"]]
+        wait(lambda: self.ask({"arrange": places}) is None, "the last display change is over")
+
     def next_change(self, locked=False):
         while True:
             event = json.loads(self.events.reader.readline())["SettingsChanged"]
@@ -478,6 +486,19 @@ def check_display_switch(clint, ui, monitor):
 
 
 def check_output_requests(clint, displays):
+    # A change is on disk before it is over, and until then there is no other.
+    clint.ready()
+    clint.hold.write_text("saved")
+    for x in (8, 0):
+        with IPCClient(clint.path) as other:
+            other.sock.sendall((json.dumps({"version": 1, "id": 7, "command": "settings_action", "params": {
+                "action": {"arrange": [{"name": "NATIVE-2", "x": x, "y": 800}]}}}) + "\n").encode())
+            wait(lambda: clint.saved_output("NATIVE-2").get("x") == x, "saved")
+            if x:
+                assert clint.ask({"output": {"output": "NATIVE-1", "scale": 1.5}}) == "ConfigTransactionBusy"
+                threading.Timer(.2, clint.hold.unlink).start()
+            assert "Ok" in json.loads(other.reader.readline())
+    clint.ready()
     before = clint.config.read_bytes()
     big = 2**31 - 1
     for patch, error in (
@@ -717,11 +738,65 @@ def check_display_tool(clint, displays, launch, env, locker, monitor, directory)
     clint.next_change(locked=True)
     for verb in ("test", "apply"):
         assert ask(f"{verb} NATIVE-1 on scale 1.5 ; NATIVE-2 on") == "failed"
-    screen.stdin.write("unlock\n")
-    screen.stdin.flush()
-    assert screen.wait(timeout=5) == 0
-    clint.next_change()
+
+    def unlock():
+        assert screen.poll() is None
+        screen.stdin.write("unlock\n")
+        screen.stdin.flush()
+        assert screen.wait(timeout=5) == 0
+        clint.next_change()
+
+    unlock()
     untouched(state, saved)
+    # Accepted before, and the lock came first: nothing is changed.
+    request = "start NATIVE-1 on scale 1.5 ; NATIVE-2 on scale 1.5"
+    clint.hold.write_text("staged")
+    send(tool, request)
+    tool.expect("started")
+    send(tool, "await")
+    wait(lambda: list(clint.config.parent.glob("*.display-save.tmp")), "prepared")
+    screen = launch([locker, "lock"], env=env)
+    clint.next_change(locked=True)
+    clint.hold.unlink()
+    tool.expect("failed")
+    tool.expect("sync")
+    unlock()
+    untouched(state, saved)
+    # In effect, and the lock came before anybody saw it: all of it goes back,
+    # and the screen stays locked.
+    displays.showing.clear()
+    send(tool, request)
+    tool.expect("started")
+    send(tool, "await")
+    wait(lambda: clint.output("NATIVE-2")["scale"] == 1.5, "in effect")
+    screen = launch([locker, "lock"], env=env)
+    clint.next_change(locked=True)
+    displays.showing.set()
+    tool.expect("failed")
+    tool.expect("sync")
+    assert clint.config.read_bytes() == saved
+    unlock()
+    untouched(state, saved)
+    # Seen and on disk: it is done, as in Classic, whoever hears of it when.
+    displays.showing.clear()
+    send(tool, request)
+    tool.expect("started")
+    send(tool, "await")
+    wait(lambda: clint.output("NATIVE-2")["scale"] == 1.5, "in effect")
+    clint.hold.write_text("saved")
+    displays.showing.set()
+    wait(lambda: clint.saved_output("NATIVE-2")["scale"] == 1.5, "on disk")
+    screen = launch([locker, "lock"], env=env)
+    clint.next_change(locked=True)
+    clint.hold.unlink()
+    tool.expect("succeeded")
+    tool.expect("sync")
+    learn(0)
+    unlock()
+    agrees()
+    assert [clint.output(name)["scale"] for name in names] == [1.5, 1.5]
+    clint.ready()
+    state, saved = live(), clint.config.read_bytes()
 
     # Another display has the name now. The tool did not look since.
     assert ask("sync") is None
@@ -731,7 +806,7 @@ def check_display_tool(clint, displays, launch, env, locker, monitor, directory)
     wait(lambda: len(clint.state()["outputs"]) == 2, "back")
     time.sleep(.3)
     start = len(tool.events)
-    assert ask("apply NATIVE-1 on ; NATIVE-2 on scale 1.5") == "cancelled"
+    assert ask("apply NATIVE-1 on ; NATIVE-2 on scale 1") == "cancelled"
     assert "finished NATIVE-2" in tool.events[start:] and "head NATIVE-2" in tool.events[start:], tool.events[start:]
     untouched(state, saved)
 
@@ -2991,6 +3066,7 @@ def check(root, env, binary, server, displays, storage, source, commands, launch
     for device in (KEYBOARD, MOUSE, TOUCHPAD, TOUCHSCREEN):
         source.sendall(struct.pack("=iii", ord("a"), device, 0))
     clint = Clint(path, Path(env["REDIWM_CONFIG"]))
+    clint.hold = root / HOLD_SAVE
     wait(lambda: len(clint.state()["touchscreens"]) == 1, "devices")
     check_state(clint)
     check_empty_desktop(clint.ipc)
