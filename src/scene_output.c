@@ -1,8 +1,5 @@
 // Owned output assembly, wlroots 0.20 ABI. Geometry is resolved by projection;
 // scene nodes below are resource/feedback transports, never world geometry.
-#if defined(__linux__) && !defined(_GNU_SOURCE)
-#define _GNU_SOURCE
-#endif
 #include "scene_output_internal.h"
 
 // The parts: scene_output_collect.c turns the graph into this frame's entries,
@@ -607,41 +604,18 @@ done:
 #endif
 
 #ifdef REDIWM_PROMPT_SYNC_FILE
-#include <fcntl.h>
 #include <unistd.h>
 #include <wlr/backend.h>
 #include <wlr/render/wlr_renderer.h>
 #include <wlr/render/dmabuf.h>
 
-// Compositor thread only. wlroots 0.20 timelines borrow the DRM descriptor
-// until final unref, which can occur after buffer unlock or producer teardown.
-// No public last-borrower notification exists. Pin at most eight distinct
-// open file descriptions across all renderer generations until exec/exit.
-// Never evict on loss or cancellation: a backend may still own a timeline.
-static int prompt_timeline_fd(int source) {
-#ifdef F_DUPFD_QUERY
-    static int pinned[8];
-    static size_t count;
-    if (source < 0) return -1;
-    for (size_t i = 0; i < count; i++) {
-        const int same = fcntl(pinned[i], F_DUPFD_QUERY, source);
-        if (same == 1) return pinned[i];
-        if (same != 0) return -1;
-    }
-    if (count == sizeof(pinned) / sizeof(pinned[0])) return -1;
-    const int owned = fcntl(source, F_DUPFD_CLOEXEC, 3);
-    if (owned < 0) return -1;
-    // Also verify support on the first allocation, before any borrower.
-    if (fcntl(owned, F_DUPFD_QUERY, source) != 1) {
-        close(owned);
-        return -1;
-    }
-    pinned[count++] = owned;
-    return owned;
-#else
-    (void)source;
+// wlroots 0.20.2 borrows the DRM fd through the final timeline unref.
+// The backend fd is the seat device itself. A retained dup shares its
+// authority across VT changes, while closing on loss can strand borrowers.
+// No public last-unref notification or independently revocable timeline
+// owner has been established. Refuse before touching any session device.
+static int prompt_timeline_fd(void) {
     return -1;
-#endif
 }
 
 struct prompt_gpu {
@@ -742,6 +716,8 @@ static void prompt_gpu_stage(struct prompt_gpu *gpu, struct wlr_output_state *st
 
 struct prompt_gpu *rediwm_prompt_gpu_black(struct rediwm_output_renderer *r,
         struct wlr_output *output) {
+    const int timeline_fd = prompt_timeline_fd();
+    if (timeline_fd < 0) return NULL;
     if (r->prompt_closing || r->prompt_sweeping) return NULL;
     prompt_gpu_reap(r);
     if (r->prompt_closing || output->allocator != r->prompt_allocator ||
@@ -752,8 +728,6 @@ struct prompt_gpu *rediwm_prompt_gpu_black(struct rediwm_output_renderer *r,
     const struct wlr_drm_format *format = &output->swapchain->format;
     if (format->format != DRM_FORMAT_XRGB8888 && format->format != DRM_FORMAT_ARGB8888)
         return NULL;
-    const int fd = wlr_backend_get_drm_fd(output->backend);
-    if (fd < 0) return NULL;
     if (output->width <= 0 || output->height <= 0) return NULL;
     const uint64_t pixels = (uint64_t)output->width * output->height;
     if (r->prompt_count >= 64 ||
@@ -770,8 +744,6 @@ struct prompt_gpu *rediwm_prompt_gpu_black(struct rediwm_output_renderer *r,
     gpu->output = output;
     gpu->release = prompt_gpu_release;
     gpu->stage = prompt_gpu_stage;
-    const int timeline_fd = prompt_timeline_fd(fd);
-    if (timeline_fd < 0) goto fail;
     gpu->render = wlr_drm_syncobj_timeline_create(timeline_fd);
     gpu->display = wlr_drm_syncobj_timeline_create(timeline_fd);
     if (!gpu->render || !gpu->display) goto fail;
