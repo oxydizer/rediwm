@@ -59,6 +59,8 @@ struct seat {
   bool switcher_pointer_grab;
   wl_fixed_t press_x, press_y;
   struct grab grab;
+  /* While queued input is read, a held seam waits for its last motion. */
+  bool gather_motion, motion_waiting;
   struct data_drag *transfer;
   bool consumed_escape;
   // Scoped only to synchronous dispatch of a clean menu-owned Enter press.

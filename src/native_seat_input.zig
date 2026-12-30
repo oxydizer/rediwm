@@ -132,7 +132,13 @@ pub export fn seat_motion(data: ?*anyopaque, pointer: Pointer, time: u32, wanted
         if (comptime installed) tab_drag.contentDragged(seat);
         return moveIcon(seat, dx, dy);
     }
-    if (seat.grab.target != null) return grab.update(seat);
+    if (seat.grab.target != null) {
+        if (seat.gather_motion and grab.gathers(seat)) {
+            seat.motion_waiting = true;
+            return;
+        }
+        return grab.update(seat);
+    }
     if (comptime installed) if (tab_drag.motion(seat)) return;
     const previous = seat.hover;
     focus.sync(seat);
