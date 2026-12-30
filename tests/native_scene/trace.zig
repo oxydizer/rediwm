@@ -63,6 +63,18 @@ pub const KeyboardReceipt = struct {
     tab: bool = false,
 };
 pub var keyboard_receipt: ?*const fn (KeyboardReceipt) void = null;
+
+// DMA-BUF feedback carries arrays rather than integer arguments. Observe
+// their copied contents synchronously in the focused fixture only.
+pub const DmaFeedbackReceipt = struct {
+    slot: usize,
+    opcode: u32,
+    flags: u32 = 0,
+    device: u64 = 0,
+    count: usize = 0,
+    indices: [32]u16 = @splat(0),
+};
+pub var dmabuf_feedback_receipt: ?*const fn (DmaFeedbackReceipt) void = null;
 pub var request_arguments: *const fn (proxy: usize, opcode: u32) usize = none;
 fn none(_: usize, _: u32) usize {
     return 0;
@@ -181,6 +193,34 @@ export fn wl_resource_post_event(resource: Resource, opcode: u32, ...) void {
         if (opcode == c.WL_KEYBOARD_ENTER or opcode == c.WL_KEYBOARD_KEY or opcode == c.WL_KEYBOARD_MODIFIERS or opcode == c.WL_KEYBOARD_LEAVE)
             observe_keyboard(receipt);
     };
+    if (comptime @hasDecl(c, "zwp_linux_dmabuf_feedback_v1_interface")) {
+        if (dmabuf_feedback_receipt) |observe| if (slotOf(resource).interface == &c.zwp_linux_dmabuf_feedback_v1_interface) {
+            var args = @cVaStart();
+            defer @cVaEnd(&args);
+            var receipt: DmaFeedbackReceipt = .{ .slot = number(resource), .opcode = opcode };
+            switch (opcode) {
+                c.ZWP_LINUX_DMABUF_FEEDBACK_V1_TRANCHE_FLAGS => receipt.flags = @cVaArg(&args, c_uint),
+                c.ZWP_LINUX_DMABUF_FEEDBACK_V1_MAIN_DEVICE, c.ZWP_LINUX_DMABUF_FEEDBACK_V1_TRANCHE_TARGET_DEVICE => {
+                    const array = @cVaArg(&args, [*c]const c.struct_wl_array);
+                    if (array != null and array.*.size == @sizeOf(c.dev_t)) {
+                        const bytes: [*]const u8 = @ptrCast(array.*.data.?);
+                        receipt.device = @intCast(std.mem.readInt(c.dev_t, bytes[0..@sizeOf(c.dev_t)], @import("builtin").cpu.arch.endian()));
+                    }
+                },
+                c.ZWP_LINUX_DMABUF_FEEDBACK_V1_TRANCHE_FORMATS => {
+                    const array = @cVaArg(&args, [*c]const c.struct_wl_array);
+                    if (array != null and array.*.size != 0) {
+                        const bytes: [*]const u8 = @ptrCast(array.*.data.?);
+                        receipt.count = array.*.size / @sizeOf(u16);
+                        for (0..@min(receipt.count, receipt.indices.len)) |i|
+                            receipt.indices[i] = std.mem.readInt(u16, bytes[i * 2 ..][0..2], @import("builtin").cpu.arch.endian());
+                    }
+                },
+                else => {},
+            }
+            observe(receipt);
+        };
+    }
     var arguments = @cVaStart();
     defer @cVaEnd(&arguments);
     for (0..event_arguments(number(resource), opcode)) |_| mix("argument", .{@cVaArg(&arguments, c_int)});

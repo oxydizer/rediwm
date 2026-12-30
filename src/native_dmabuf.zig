@@ -1,5 +1,5 @@
-// Linux DMA-BUF v4. Advertise the rendering device and only 2D-sampleable
-// RGB layouts. The native path does not claim direct scanout.
+// Linux DMA-BUF v4: keep the complete renderer table as a fallback, and
+// suggest a proven primary-plane layout for an eligible fullscreen surface.
 const std = @import("std");
 const c = @import("native_scene");
 const wl = @import("native_resource.zig");
@@ -17,9 +17,30 @@ comptime {
     std.debug.assert(@sizeOf(Pair) == 16);
 }
 
+// Only the format/modifier pairs in the immutable renderer table may be
+// referenced by a preferred tranche. At most as many layouts as DRM exposes
+// in a bounded IN_FORMATS inventory are retained for this live head.
+const ScanoutOffer = struct {
+    identity: u64 = 0,
+    device: c.dev_t = 0,
+    count: usize = 0,
+    indices: [256]u16 = @splat(0),
+
+    fn equal(a: *const ScanoutOffer, b: *const ScanoutOffer) bool {
+        // If a different head offers the same parameters no reallocation helps.
+        if (a.count == 0 and b.count == 0) return true;
+        return a.device == b.device and std.mem.eql(u16, a.indices[0..a.count], b.indices[0..b.count]);
+    }
+};
+
 pub const Formats = struct {
     gpu: *c.struct_graphics,
+    server: *Server,
     reads: c.struct_wl_list = .{},
+    feedbacks: c.struct_wl_list = .{},
+    scanout: [c.MAX_HEADS]ScanoutOffer = @splat(.{}),
+    trace_feedback: bool = false,
+    traced_feedbacks: u8 = 0,
     timelines: ?*timeline.Manager = null,
     device: c.dev_t = 0,
     node: ?[*:0]const u8 = null,
@@ -76,14 +97,23 @@ fn arrayOf(bytes: []const u8) c.struct_wl_array {
 
 const feedback_requests: c.struct_zwp_linux_dmabuf_feedback_v1_interface = .{ .destroy = wl.destroy_request };
 
-fn feedback(client: Client, manager: Resource, id: u32) callconv(.c) void {
-    const formats = wl.owner(Formats, manager).?;
-    const resource = wl.create_version(client, id, @intCast(c.wl_resource_get_version(manager)), &c.zwp_linux_dmabuf_feedback_v1_interface, &feedback_requests, null, null);
-    if (resource == null) return;
-    var device = arrayOf(std.mem.asBytes(&formats.device));
-    var indices = arrayOf(std.mem.sliceAsBytes(formats.indices.items));
+fn sendTable(formats: *Formats, resource: Resource) void {
+    // A complete immutable table once, before any indexed tranches.
     c.zwp_linux_dmabuf_feedback_v1_send_format_table(resource, formats.table, @intCast(formats.pairs.items.len * @sizeOf(Pair)));
+}
+
+fn sendParameters(formats: *Formats, resource: Resource, offer: *const ScanoutOffer) void {
+    var device = arrayOf(std.mem.asBytes(&formats.device));
     c.zwp_linux_dmabuf_feedback_v1_send_main_device(resource, &device);
+    if (offer.count != 0) {
+        var target = arrayOf(std.mem.asBytes(&offer.device));
+        var preferred = arrayOf(std.mem.sliceAsBytes(offer.indices[0..offer.count]));
+        c.zwp_linux_dmabuf_feedback_v1_send_tranche_target_device(resource, &target);
+        c.zwp_linux_dmabuf_feedback_v1_send_tranche_flags(resource, c.ZWP_LINUX_DMABUF_FEEDBACK_V1_TRANCHE_FLAGS_SCANOUT);
+        c.zwp_linux_dmabuf_feedback_v1_send_tranche_formats(resource, &preferred);
+        c.zwp_linux_dmabuf_feedback_v1_send_tranche_done(resource);
+    }
+    var indices = arrayOf(std.mem.sliceAsBytes(formats.indices.items));
     c.zwp_linux_dmabuf_feedback_v1_send_tranche_target_device(resource, &device);
     c.zwp_linux_dmabuf_feedback_v1_send_tranche_flags(resource, 0);
     c.zwp_linux_dmabuf_feedback_v1_send_tranche_formats(resource, &indices);
@@ -91,9 +121,146 @@ fn feedback(client: Client, manager: Resource, id: u32) callconv(.c) void {
     c.zwp_linux_dmabuf_feedback_v1_send_done(resource);
 }
 
-// One render device, with the same sampling capabilities for every surface.
-fn surfaceFeedback(client: Client, manager: Resource, id: u32, _: Resource) callconv(.c) void {
-    feedback(client, manager, id);
+fn feedback(client: Client, manager: Resource, id: u32) callconv(.c) void {
+    const formats = wl.owner(Formats, manager).?;
+    const resource = wl.create_version(client, id, @intCast(c.wl_resource_get_version(manager)), &c.zwp_linux_dmabuf_feedback_v1_interface, &feedback_requests, null, null);
+    if (resource == null) return;
+    sendTable(formats, resource);
+    sendParameters(formats, resource, &.{});
+}
+
+const SurfaceFeedback = struct {
+    link: c.struct_wl_list = .{},
+    destroyed: c.struct_wl_listener = .{ .notify = surfaceGone },
+    surface: ?*c.struct_surface,
+    resource: Resource = null,
+    formats: *Formats,
+    last: ScanoutOffer = .{},
+    last_map_id: u64 = 0,
+
+    fn desired(self: *const SurfaceFeedback) ScanoutOffer {
+        const surface = self.surface orelse return .{};
+        const server: *Server = surface.server;
+        // This is an allocation preference, not an admission decision.
+        // Never require current buffer geometry, opacity, format, or DMA
+        // importability, or the client could never allocate a better buffer.
+        if (server.locker != null or server.guard_view != null or server.capture_suspended or server.failed != 0 or
+            c.gpu_formats(server.graphics) == null or
+            surface.base == null or surface.map_id == 0 or surface.root != surface or surface.owner != null or
+            !surface.fullscreen or surface.minimized or surface.tab_hidden or
+            !@import("native_surface_role.zig").isWindow(surface) or !@import("native_workspace.zig").visible(surface)) return .{};
+        // Initial promotion follows keyboard focus. Once advertised, keep
+        // the same preference through temporarily lost focus (e.g. menus)
+        // while this root remains structurally eligible. Real scanout still
+        // requires every existing draw/opacity/geometry/capture/cursor guard.
+        if (server.focused_window != surface.map_id and (self.last.count == 0 or self.last_map_id != surface.map_id)) return .{};
+        const index = if (surface.fullscreen_head != null) blk: {
+            for (server.heads[0..server.head_count], 0..) |*head, i| {
+                if (head == surface.fullscreen_head) break :blk i;
+            }
+            return .{}; // output_remove_head clears explicit anchors before reuse
+        } else surface.visual.primary;
+        if (index >= server.head_count or index >= self.formats.scanout.len) return .{};
+        const head = &server.heads[index];
+        const offer = &self.formats.scanout[index];
+        if (offer.identity == 0 or offer.identity != head.mode.identity) return .{};
+        return offer.*;
+    }
+
+    fn refresh(self: *SurfaceFeedback, first: bool) void {
+        if (self.surface == null) return;
+        const wanted = self.desired();
+        self.last_map_id = self.surface.?.map_id;
+        if (!first and wanted.equal(&self.last)) return;
+        if ((wanted.count != 0 or self.last.count != 0) and self.formats.trace_feedback and self.formats.traced_feedbacks < 128) {
+            self.formats.traced_feedbacks += 1;
+            std.debug.print("clint-scanout-feedback root={d} preferred={d} device={d}\\n", .{ self.surface.?.map_id, wanted.count, wanted.device });
+        }
+        self.last = wanted;
+        sendParameters(self.formats, self.resource, &self.last);
+    }
+};
+
+fn surfaceGone(listener: [*c]c.struct_wl_listener, _: ?*anyopaque) callconv(.c) void {
+    const entry: *SurfaceFeedback = @fieldParentPtr("destroyed", @as(*c.struct_wl_listener, listener));
+    // Wayland sends the destroy signal before freeing the surface. An
+    // orphaned feedback object stays inert until its own destructor runs.
+    c.wl_list_remove(&entry.destroyed.link);
+    entry.surface = null;
+}
+
+fn feedbackGone(resource: Resource) callconv(.c) void {
+    const entry = wl.owner(SurfaceFeedback, resource).?;
+    if (entry.surface != null) c.wl_list_remove(&entry.destroyed.link);
+    c.wl_list_remove(&entry.link);
+    alloc.destroy(entry);
+}
+
+fn surfaceFeedback(client: Client, manager: Resource, id: u32, target: Resource) callconv(.c) void {
+    const formats = wl.owner(Formats, manager).?;
+    const surface = wl.owner(c.struct_surface, target) orelse return feedback(client, manager, id);
+    const entry = alloc.create(SurfaceFeedback) catch return c.wl_client_post_no_memory(client);
+    entry.* = .{ .surface = surface, .formats = formats };
+    entry.resource = wl.create_version(client, id, @intCast(c.wl_resource_get_version(manager)), &c.zwp_linux_dmabuf_feedback_v1_interface, &feedback_requests, entry, feedbackGone);
+    if (entry.resource == null) {
+        alloc.destroy(entry);
+        return;
+    }
+    c.wl_list_insert(&formats.feedbacks, &entry.link);
+    c.wl_resource_add_destroy_listener(target, &entry.destroyed);
+    sendTable(formats, entry.resource);
+    entry.refresh(true);
+}
+
+// The KMS adapter supplies the exact XRGB8888 modifier set of the active
+// primary plane once for this controller lifetime. Intersect against actual
+// renderer table indices; implicit/invalid modifiers cannot enter this hint.
+export fn dma_scanout_offer(server: *Server, head: c_uint, device: c.dev_t, modifiers: [*]const u64, count: usize) void {
+    const formats = from(server.dma_feedback) orelse return;
+    if (head >= formats.scanout.len) return;
+    var offer: ScanoutOffer = .{};
+    if (c.gpu_formats(server.graphics) != null and head < server.head_count and device != 0 and count <= offer.indices.len) {
+        offer.identity = server.heads[head].mode.identity;
+        offer.device = device;
+        for (formats.pairs.items, 0..) |pair, i| {
+            if (pair.format != c.DRM_FORMAT_XRGB8888 or pair.modifier == c.NATIVE_MOD_INVALID or
+                std.mem.indexOfScalar(u64, modifiers[0..count], pair.modifier) == null) continue;
+            if (offer.count == offer.indices.len) {
+                offer = .{};
+                break;
+            }
+            offer.indices[offer.count] = @intCast(i);
+            offer.count += 1;
+        }
+    }
+    formats.scanout[head] = offer;
+    refreshFeedbacks(formats);
+}
+
+export fn dma_scanout_remove(server: *Server, head: c_uint) void {
+    const formats = from(server.dma_feedback) orelse return;
+    if (head >= formats.scanout.len) return;
+    formats.scanout[head] = .{};
+    refreshFeedbacks(formats);
+}
+
+export fn dma_scanout_clear(server: *Server) void {
+    const formats = from(server.dma_feedback) orelse return;
+    formats.scanout = @splat(.{});
+    refreshFeedbacks(formats);
+}
+
+// Called after the native KMS scene publication. All selection uses current
+// surface and output authority; retained objects never hold a head pointer.
+export fn dma_scanout_refresh(server: *Server) void {
+    const formats = from(server.dma_feedback) orelse return;
+    if (c.gpu_formats(server.graphics) == null) formats.scanout = @splat(.{});
+    refreshFeedbacks(formats);
+}
+
+fn refreshFeedbacks(formats: *Formats) void {
+    var entries = wl.Iterator(SurfaceFeedback, "link").init(&formats.feedbacks);
+    while (entries.next()) |entry| entry.refresh(false);
 }
 
 const manager_requests: c.struct_zwp_linux_dmabuf_v1_interface = .{
@@ -238,9 +405,13 @@ export fn dma_hold_sampled(server: *Server, fence: c_int, sampled: [*]const *c.p
 
 export fn dma_finish(handle: ?*c.struct_dma_formats) void {
     const formats = from(handle) orelse return;
+    if (formats.server.dma_feedback == handle) formats.server.dma_feedback = null;
     // The caller has drained the device before destroying its context.
     var pending = wl.Iterator(PendingReads, "link").init(&formats.reads);
     while (pending.next()) |reads| reads.retire(0);
+    // Normal shutdown destroys clients first; this also covers partial init.
+    var feedbacks = wl.Iterator(SurfaceFeedback, "link").init(&formats.feedbacks);
+    while (feedbacks.next()) |entry| c.wl_resource_destroy(entry.resource);
     if (formats.timelines) |timelines| timeline.finish(timelines);
     if (formats.table >= 0) _ = std.c.close(formats.table);
     formats.pairs.deinit(alloc);
@@ -250,9 +421,16 @@ export fn dma_finish(handle: ?*c.struct_dma_formats) void {
 
 export fn dma_start(server: *Server, gpu: *c.struct_graphics) ?*c.struct_dma_formats {
     const formats = alloc.create(Formats) catch return null;
-    formats.* = .{ .gpu = gpu };
+    formats.* = .{ .gpu = gpu, .server = server };
     c.wl_list_init(&formats.reads);
-    if (formats.init(server)) return @ptrCast(formats);
+    c.wl_list_init(&formats.feedbacks);
+    if (std.c.getenv("REDIWM_NATIVE_SCANOUT_TRACE")) |trace|
+        formats.trace_feedback = std.mem.eql(u8, std.mem.span(trace), "1");
+    if (formats.init(server)) {
+        const handle: *c.struct_dma_formats = @ptrCast(formats);
+        server.dma_feedback = handle;
+        return handle;
+    }
     dma_finish(@ptrCast(formats));
     return null;
 }
