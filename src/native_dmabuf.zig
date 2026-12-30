@@ -181,7 +181,8 @@ const SurfaceFeedback = struct {
                 const part = std.fmt.bufPrint(layouts[length..], " {x:0>16}", .{self.formats.pairs.items[index].modifier}) catch break;
                 length += part.len;
             }
-            const xwayland = surface.server.xwayland != null and c.wl_resource_get_client(self.resource) == surface.server.xwayland;
+            const server: *Server = surface.server;
+            const xwayland = server.xwayland != null and c.wl_resource_get_client(self.resource) == server.xwayland;
             std.debug.print("clint-scanout-feedback root={d} preferred={d} device={d} main_device={d} serial={d} wl_surface={d} feedback={d} xwayland={} modifiers=[{s}]\n", .{
                 surface.map_id, wanted.count, wanted.device, self.formats.device, surface.xserial,
                 if (surface.base != null) c.wl_resource_get_id(surface.base) else 0,
