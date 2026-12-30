@@ -454,6 +454,13 @@ fn mapRequested(manager: *Manager, window: *Window) void {
     for ([_]Atom{ manager.atoms.net_state, c.XCB_ATOM_WM_TRANSIENT_FOR, c.XCB_ATOM_WM_NAME, c.XCB_ATOM_WM_CLASS }) |atom| window.readProperty(manager, atom);
     window.readPid(manager);
     window.readHints(manager);
+    // A border lies outside the size that a window is given: with one, as xterm
+    // asks for, it reaches over its tile and never has the size that is waited
+    // for. Clients cannot set another one from here on (`geometry_mask`).
+    if (window.border_width != 0) {
+        const none: u32 = 0;
+        _ = c.xcb_configure_window(manager.connection, window.id, c.XCB_CONFIG_WINDOW_BORDER_WIDTH, &none);
+    }
     _ = c.xcb_map_window(manager.connection, window.id);
 }
 

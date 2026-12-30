@@ -900,6 +900,21 @@ pub fn titleAt(server: *c.struct_server, x: f64, y: f64, moved: ?*Surface) ?*Sur
     return if (y < @as(f64, @floatFromInt(applied.box.y + applied.depth + applied.header))) target.surface else null;
 }
 
+/// X11 windows and those that a rule leaves to their client have no frame here
+/// to answer for the gutter beside them, but the seam is there all the same.
+fn framelessSeam(s: *Surface, x: f64, y: f64) ?Hit {
+    if (!installed or s.root != s or s.tree == null or !s.tree.*.node.enabled or s.map_id == 0) return null;
+    if (Frame.find(s)) |f| if (f.cached != null) return null;
+    if (!@import("native_workspace.zig").visible(s) or seams.at(s, x, y) == null) return null;
+    const b = s.automatic_box;
+    const edges: u32 = if (x < @as(f64, @floatFromInt(b.x)))
+        c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT
+    else if (x >= @as(f64, @floatFromInt(b.x)) + @as(f64, @floatFromInt(b.width)))
+        c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT
+    else if (y < @as(f64, @floatFromInt(b.y))) c.XDG_TOPLEVEL_RESIZE_EDGE_TOP else c.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM;
+    return .{ .surface = s, .slot = .center, .resize_edges = edges, .outer_reach = true, .seam = true };
+}
+
 fn hitPast(server: *c.struct_server, x: f64, y: f64, moved: ?*Surface) ?Hit {
     // Test the painted band and its invisible floating reach in scene
     // order. The top frame owns its reach before a lower client is seen.
@@ -916,8 +931,9 @@ fn hitPast(server: *c.struct_server, x: f64, y: f64, moved: ?*Surface) ?Hit {
             break :blk true;
         } else true;
         const painted = retained_hit and rimHit(v, x, y) and c.rediwm_snap_contains(v.box, x, y) and (v.item.clip == null or c.rediwm_clip_distance(v.item.clip, x, y) <= 0);
-        if (v.surface != null) {
+        if (v.surface) |surface| {
             if (painted) return null;
+            if (framelessSeam(surface, x, y)) |target| return target;
             continue;
         }
         const tree = v.buffer.*.node.parent orelse {
