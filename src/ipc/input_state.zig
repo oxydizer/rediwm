@@ -16,7 +16,7 @@ pub fn sources(allocator: std.mem.Allocator, list: []const Source, active: ?usiz
     };
 }
 
-test "IPC input sources tell an active input method from the layout under it" {
+test "native read IPC input sources tell an active input method from the layout under it" {
     const t = std.testing;
     var arena: std.heap.ArenaAllocator = .init(t.allocator);
     defer arena.deinit();
