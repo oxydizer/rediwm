@@ -139,6 +139,7 @@ pub const Host = struct {
     preferences: ?config.loader.Config = null,
     config_reload: @import("native_config_reload.zig").State = .{},
     theme_lists_waiting: u8 = 0,
+    services: ?*@import("systemd.zig").Client = null,
     /// rediwm-settings' connection to this desktop.
     ipc: ?*@import("ipc/native_server.zig") = null,
     session_locked: bool = false,
@@ -744,6 +745,7 @@ pub const Host = struct {
         self.settings_portal.deinit();
         self.app_float_jobs.finish(self);
         self.keep_awake.deinit();
+        @import("native_services.zig").stop(self);
         if (@import("native_options").xwayland) self.xserver.deinit();
         if (self.power_actions) |*actions| actions.deinit();
         self.power_policy.deinit();

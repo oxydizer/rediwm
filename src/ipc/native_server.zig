@@ -500,7 +500,7 @@ pub const Client = struct {
             "get_processes",    "get_settings_state", "settings_action",    "spawn",
             "open_launcher",    "open_start_menu",    "event_stream",
             "get_input_sources", "get_keyboard_layouts", "get_touchscreens", "get_wallpaper",
-            "get_camera",        "get_capture_state",
+            "get_camera",        "get_capture_state", "get_services",
         });
         if (port.night_light) try names.append(arena, "get_night_light");
         if (port.reload_config != null) try names.append(arena, "reload_config");
@@ -597,7 +597,7 @@ pub const Client = struct {
                 try @import("native_processes.zig").start(self, id);
                 return null;
             },
-            .version, .windows, .focused_window, .outputs, .workspaces, .get_state, .get_shell_state, .get_window_debug, .get_window_rules, .match_window_rules, .get_config_status, .get_theme, .get_runtime_info, .get_layer_surfaces, .get_keyboard_layouts, .get_input_sources, .get_touchscreens, .get_wallpaper, .get_night_light, .get_capture_state => {
+            .version, .windows, .focused_window, .outputs, .workspaces, .get_state, .get_shell_state, .get_window_debug, .get_window_rules, .match_window_rules, .get_config_status, .get_theme, .get_runtime_info, .get_layer_surfaces, .get_keyboard_layouts, .get_input_sources, .get_touchscreens, .get_wallpaper, .get_night_light, .get_capture_state, .get_services => {
                 if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) return error.PermissionDenied;
                 const response = try port.query(port.context, arena, request);
                 self.snapshot = true;
@@ -1304,7 +1304,7 @@ test "native read IPC lists only what the connection can use" {
     for (private) |name| try t.expect(!Has.name(plain, name));
     for ([_][]const u8{ "switch_layout", "switch_input_source", "set_touch_mapping", "set_wallpaper" }) |name| try t.expect(!Has.name(plain, name));
     try t.expect(Has.name(plain, "get_keyboard_layouts") and Has.name(plain, "get_input_sources") and Has.name(plain, "get_touchscreens") and Has.name(plain, "get_wallpaper"));
-    try t.expect(Has.name(plain, "get_camera") and Has.name(plain, "get_capture_state") and !Has.name(plain, "get_night_light"));
+    try t.expect(Has.name(plain, "get_camera") and Has.name(plain, "get_capture_state") and Has.name(plain, "get_services") and !Has.name(plain, "get_night_light"));
     try t.expect(!Has.name(plain, "theme.list"));
     server.port.themes = Has.themes;
     try t.expect(Has.name(try client.capabilities(arena.allocator()), "theme.list"));
@@ -1387,7 +1387,7 @@ test "native read IPC desktop envelopes, access checks and queued lock" {
     try std.testing.expect(std.mem.indexOf(u8, client.output.items, "\"RuntimeInfo\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, client.output.items, "\"renderer\":\"gles2\"") != null);
     client.output.clearRetainingCapacity();
-    for ([_]protocol.Request{ .get_runtime_info, .get_keyboard_layouts, .get_input_sources, .get_touchscreens, .get_wallpaper, .get_night_light, .get_capture_state, .theme_list, .{ .action = .get_camera } }) |query| {
+    for ([_]protocol.Request{ .get_runtime_info, .get_keyboard_layouts, .get_input_sources, .get_touchscreens, .get_wallpaper, .get_night_light, .get_capture_state, .get_services, .theme_list, .{ .action = .get_camera } }) |query| {
         client.sandbox = .{};
         try std.testing.expectError(error.PermissionDenied, client.answer(arena.allocator(), null, query));
         client.sandbox = null;

@@ -95,6 +95,8 @@ def spawn(tmp, env, log, *, scale, outputs, renderer, binary=None, start_new_ses
     config.write_text(prepare_config(config.read_text(), scale, outputs,
                                      env.get("REDIWM_IPC_AUTOMATION") in ("1", "true")))
     env = dict(env)
+    # Never the host's: a test that wants one brings its own.
+    env.setdefault("DBUS_SYSTEM_BUS_ADDRESS", f"unix:path={tmp}/no-system-bus")
     env["DBUS_SESSION_BUS_ADDRESS"] = session_bus or f"unix:path={tmp}/no-session-bus"
     # Keep caller-selected XDG data/config/cache paths for fixture-specific
     # content, but never let inherited host paths become session state.

@@ -57,6 +57,7 @@ pub fn query(context: *anyopaque, a: A, request: p.Request) !p.Response {
     if (request == .get_layer_surfaces) return self.layerSurfaces(a);
     if (request == .get_keyboard_layouts) return .{ .ok = .{ .keyboard_layouts = try self.keyboardLayouts(a) } };
     if (request == .get_touchscreens) return .{ .ok = .{ .touchscreens = try settings.touchList(host, a) } };
+    if (request == .get_services) return @import("native_services.zig").query(host, a);
     if (request == .get_wallpaper) return .{ .ok = .{ .wallpaper = try wallpaperState(host) } };
     if (request == .get_input_sources) return .{ .ok = .{ .input_sources = try inputSources(host, a) } };
     if (request == .list_panels) return @import("native_list_panels.zig").query(host, self.scene, a);
