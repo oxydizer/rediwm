@@ -1,0 +1,167 @@
+//! Only a dedicated empty scene bound to this ledger can qualify. The
+//! producer retains each buffer through present and revokes it on loss.
+const wlr = @import("wlroots");
+pub const ProducerSync = Scene.Sync;
+const Scene = @import("prompt_scene.zig");
+const Lease = @import("prompt_lease.zig");
+const grant = @import("../session/authority_grant.zig");
+const Ledger = @This();
+
+pub const Submission = struct { head: Lease.Head, scene: Scene = .{} };
+pub const Event = union(enum) {
+    // Null denotes a failed or unclassifiable commit.
+    commit: ?*@import("wlroots").Buffer,
+    gpu_commit: struct { output: *wlr.Output, state: *const wlr.Output.State },
+    present: bool,
+};
+const Phase = enum { pending, committed, presented };
+
+owner: *const anyopaque,
+ticket: grant.Ticket,
+fence: *const anyopaque,
+topology: u64,
+seat_epoch: u64,
+submissions: []Submission,
+phases: [64]Phase = @splat(.pending),
+receipts: [64]Lease.Receipt = undefined,
+failed: bool = false,
+output_transaction: bool = false,
+issued: [64]bool = @splat(false),
+
+// Divide a fixed 128 MiB budget across the frozen roster before allocating.
+pub fn constructHead(self: *Ledger, i: usize, width: i32, height: i32) !void {
+    const n = self.submissions.len;
+    if (self.failed or i >= n or n > self.phases.len or width <= 0 or height <= 0 or
+        @as(i64, width) * height > @as(i64, @intCast((@as(usize, 32) * 1024 * 1024) / n)))
+        return error.InvalidHeadBudget;
+    try self.submissions[i].scene.constructEmpty(self.binding(i), width, height);
+}
+
+// Dormant. The caller owns the active roster and must never treat a staged
+// state as output admission. No ordinary scene or CPU producer fallback.
+pub fn constructGpuHead(self: *Ledger, i: usize, renderer: *anyopaque, output: *wlr.Output) !void {
+    errdefer self.revoke();
+    const n = self.submissions.len;
+    if (self.failed or i >= n or n > self.phases.len or output.width <= 0 or output.height <= 0 or
+        @as(i64, output.width) * output.height > @as(i64, @intCast(@as(usize, 32 * 1024 * 1024) / n)))
+        return error.InvalidHeadBudget;
+    for (self.submissions) |*entry| {
+        if (entry.scene.gpu) |gpu| {
+            if (gpu.producer.output == output) return error.DuplicateOutput;
+        } else if (entry.scene.origin != null) return error.MixedProducer;
+    }
+    try self.submissions[i].scene.constructGpu(self.binding(i), renderer, output);
+}
+
+pub fn prepareGpu(self: *Ledger, active: []const usize, id: usize, output: *wlr.Output, state: *wlr.Output.State) !void {
+    errdefer self.revoke();
+    if (output.commit_seq == 0xffffffff) return error.InvalidSequence;
+    const i = self.slot(active, .{ .id = id, .commit = output.commit_seq + 1 }) orelse return error.InvalidRoster;
+    for (self.submissions) |*item| if (item.scene.gpu == null) return error.MixedProducer;
+    const base = self.buffer(i) orelse return error.MissingProducer;
+    if (self.issued[i] or self.phases[i] != .pending or base.width != output.width or base.height != output.height or
+        !self.submissions[i].scene.isEmpty(self.binding(i))) return error.InvalidProducer;
+    self.output_transaction = true;
+    self.issued[i] = true;
+    state.* = wlr.Output.State.init();
+    errdefer state.finish();
+    state.setBuffer(base);
+    if (!self.submissions[i].scene.stageGpu(output, state)) return error.InvalidSync;
+}
+
+// In-place initialization matters for the embedded damage region. On
+// success the caller must finish the state even if the fence is revoked.
+pub fn prepareOutput(self: *Ledger, active: []const usize, id: usize, previous: u32, width: i32, height: i32, state: *@import("wlroots").Output.State) bool {
+    for (self.submissions) |*item| if (item.scene.gpu != null) return false;
+    if (previous == 0xffffffff) return false;
+    const i = self.slot(active, .{ .id = id, .commit = previous + 1 }) orelse return false;
+    const base = self.buffer(i) orelse return false;
+    if (self.issued[i] or self.phases[i] != .pending or base.width != width or base.height != height or
+        !self.submissions[i].scene.isEmpty(self.binding(i))) return false;
+    self.issued[i] = true;
+    state.* = @import("wlroots").Output.State.init();
+    state.setBuffer(base);
+    return true;
+}
+
+pub fn observedCommit(self: *const Ledger, id: usize) bool {
+    for (self.submissions, 0..) |item, i| {
+        if (item.head.id == id) return self.issued[i] and self.phases[i] != .pending;
+    }
+    return false;
+}
+
+pub fn binding(self: *const Ledger, index: usize) Scene.Binding {
+    return .{
+        .ledger = self,
+        .owner = self.owner,
+        .ticket = self.ticket,
+        .seat_epoch = self.seat_epoch,
+        .topology = self.topology,
+        .head = self.submissions[index].head,
+    };
+}
+
+pub fn buffer(self: *const Ledger, index: usize) ?*@import("wlroots").Buffer {
+    if (self.failed or index >= self.submissions.len) return null;
+    return self.submissions[index].scene.buffer(self.binding(index));
+}
+
+pub fn revoke(self: *Ledger) void {
+    self.failed = true;
+    for (self.submissions) |*item| item.scene.revoke();
+}
+
+fn slot(self: *const Ledger, active: []const usize, head: Lease.Head) ?usize {
+    if (self.failed or !self.ticket.challenge.valid() or self.topology == 0 or self.seat_epoch == 0 or
+        active.len == 0 or active.len > self.phases.len or active.len != self.submissions.len) return null;
+    var found: ?usize = null;
+    for (self.submissions, active, 0..) |item, id, i| {
+        if (id == 0 or item.head.id != id or self.buffer(i) == null) return null;
+        for (self.submissions[0..i]) |prior| {
+            if (prior.head.id == id) return null;
+        }
+        if (head.id == id and head.commit == item.head.commit) found = i;
+    }
+    return found;
+}
+
+fn reject(self: *Ledger) bool {
+    // The fence detaches the ledger before dropping any buffers.
+    self.failed = true;
+    return false;
+}
+
+// Different heads may complete in any order. Within one head there must
+// be exactly one observed commit followed by exactly one matching present.
+pub fn observe(self: *Ledger, active: []const usize, head: Lease.Head, event: Event) bool {
+    const i = self.slot(active, head) orelse return self.reject();
+    if (!self.submissions[i].scene.isEmpty(self.binding(i))) return self.reject();
+    switch (event) {
+        .gpu_commit => |event_state| {
+            if (!self.output_transaction or !self.issued[i] or self.phases[i] != .pending or
+                !self.submissions[i].scene.observeGpu(event_state.output, event_state.state)) return self.reject();
+            self.phases[i] = .committed;
+        },
+        .commit => |candidate| {
+            if (self.submissions[i].scene.gpu != null) return self.reject();
+            if ((self.output_transaction and !self.issued[i]) or self.phases[i] != .pending or candidate == null or candidate != self.buffer(i)) return self.reject();
+            self.phases[i] = .committed;
+        },
+        .present => |success| {
+            if (!success or self.phases[i] != .committed) return self.reject();
+            self.receipts[i] = .{ .head = head, .topology = self.topology, .challenge = self.ticket.challenge, .presented = true };
+            self.phases[i] = .presented;
+        },
+    }
+    return true;
+}
+
+pub fn complete(self: *const Ledger) ?[]const Lease.Receipt {
+    const n = self.submissions.len;
+    if (self.failed or n == 0 or n > self.phases.len) return null;
+    for (self.phases[0..n], 0..) |phase, i| {
+        if (self.buffer(i) == null or !self.submissions[i].scene.completionReady(phase == .presented)) return null;
+    }
+    return self.receipts[0..n];
+}

@@ -22,7 +22,7 @@ const properties = "org.freedesktop.DBus.Properties";
 const daemon = "org.freedesktop.DBus";
 const daemon_path = "/org/freedesktop/DBus";
 
-const Mode = enum { offline, relay_delay_replace, relay_delay_async, relay_delay_session, relay_delay_lock, relay_delay_sleep, relay_delay_owner, relay_delay_disconnect, relay_delay_timeout, relay_delay_wrong, relay_delay_reader, relay_delay_stale, relay_session, relay_lock, relay_sleep, relay_owner, relay_disconnect, relay_lease, relay_stale, events, wrong_sender, wrong_serial, wrong_path, wrong_identity, wrong_seat, foreign_seat, seat_sender, seat_missing, seat_lock, inactive, stale_reply, denied_subscription, disconnect, sleep_owner_loss, sleep_malformed, sleep_disconnect, query_disconnect };
+const Mode = enum { offline, relay_delay_replace, relay_delay_async, relay_delay_session, relay_delay_lock, relay_delay_sleep, relay_delay_owner, relay_delay_disconnect, relay_delay_timeout, relay_delay_wrong, relay_delay_reader, relay_delay_stale, relay_session, relay_lock, relay_sleep, relay_owner, relay_disconnect, relay_lease, relay_stale, relay_route_generation, relay_route_child, relay_route_topology, relay_route_seat, relay_route_lock, relay_route_observer, events, wrong_sender, wrong_serial, wrong_path, wrong_identity, wrong_seat, foreign_seat, seat_sender, seat_missing, seat_lock, inactive, stale_reply, denied_subscription, disconnect, sleep_owner_loss, sleep_malformed, sleep_disconnect, query_disconnect };
 
 const LeaseBus = @import("secret_supervisor_fixture_main.zig").FixtureBus;
 
@@ -325,6 +325,27 @@ fn pump(relay: *@import("session/secret_service_supervision.zig").Relay, publish
     }
 }
 
+// Each supervisor startup probe opens and closes a private bus connection.
+// The observer subscribes to NameOwnerChanged and must classify that traffic
+// before the one-use receipt is consumed. Never drain the child socket here.
+fn settleReceipt(relay: *@import("session/secret_service_supervision.zig").Relay, published: *publication.Publication(LeaseBus), observer: *transport.Observer, expected: grant.Ticket) !void {
+    // Bound dispatch work even under continuous traffic. No waits or retries
+    // of a failed receipt. The final live() check still requires quiet.
+    for (0..8) |_| {
+        if (observer.status != .observed or observer.generation != expected.manager_generation or
+            relay.watch_generation != expected.manager_generation or
+            !(observer.challenge orelse return error.LostReceiptChallenge).eql(expected.challenge))
+            return error.ReceiptObservationChanged;
+        var fds = [_]std.posix.pollfd{.{ .fd = relay.observationFd(), .events = std.posix.POLL.IN, .revents = 0 }};
+        if (fds[0].fd < 0) return error.ReceiptObserverClosed;
+        const ready = c.poll(&fds, 1, 0);
+        if (ready < 0) return error.ReceiptObserverPoll;
+        if (ready == 0) return;
+        try relay.dispatchObservation(published, fds[0].revents);
+    }
+    return error.ReceiptObserverBusy;
+}
+
 const Delay = @import("session/secret_delay.zig").Delay;
 
 fn expectPipe(reader: c_int, closed: bool) !void {
@@ -466,6 +487,12 @@ fn offlineRetirement(loop: *wl.EventLoop, published: *publication.Publication(Le
 
 pub fn main(init: std.process.Init) !void {
     const args = init.minimal.args.vector;
+    if (@import("builtin").os.tag == .linux and args.len == 2 and
+        std.mem.eql(u8, std.mem.span(args[1]), "--synthetic-handoff-child"))
+        return @import("secret_service/authority_process_fixture.zig").child(false);
+    if (@import("builtin").os.tag == .linux and args.len == 2 and
+        std.mem.eql(u8, std.mem.span(args[1]), "--synthetic-handoff-echo"))
+        return @import("secret_service/authority_process_fixture.zig").child(true);
     // A non-serving lifecycle sink. No bus access, environment or secrets.
     const gated = args.len == 2 and std.mem.eql(u8, std.mem.span(args[1]), "--gated-sink");
     const delay_sink = gated or (args.len == 2 and std.mem.eql(u8, std.mem.span(args[1]), "--delay-sink"));
@@ -520,6 +547,7 @@ pub fn main(init: std.process.Init) !void {
     const loop = try wl.EventLoop.create();
     defer loop.destroy();
     if (mode == .offline) {
+        try @import("secret_service/seat_identity_fixture.zig").checkRoster();
         try offlineDelay(root);
         try @import("secret_service/prompt_host_fixture.zig").offline(loop);
         // Exercise the lease fence independently of transport availability.
@@ -693,15 +721,33 @@ pub fn main(init: std.process.Init) !void {
                 try expectPipe(mock.pipe_peer orelse return error.NoPipe, true);
             }
         } else {
+            const identity = @import("secret_service/seat_identity_fixture.zig");
+            const seat: identity.Seat = .{ .id = 1 };
+            const device: identity.Device = .{ .seat = &seat };
+            var registration_fence: @import("capture/prompt_fence.zig") = .{};
+            const registration = try identity.initial(&registration_fence, &device);
+            var handoff: @import("secret_service/authority_handoff_fixture.zig").Handoff = .{};
+            defer {
+                if (observer.loss != null) observer.cancel();
+                handoff.revoke();
+            }
             try relay.publishResult(true, published.verifiedLease());
+            try handoff.issue(&relay, &published);
             if (observer.status != .checking) return error.UnboundSupervisorObserver;
+            const linux_process = @import("builtin").os.tag == .linux;
+            const Exchange = @import("secret_service/authority_process_fixture.zig").Exchange;
+            var old_exchange: ?Exchange = null;
+            defer if (old_exchange) |*old| old.owned.deinit();
             if (mode == .relay_stale) {
+                if (linux_process) old_exchange = try Exchange.start(&published, &relay, allocator, address, path, false);
                 // Destroy an outstanding Hello, then reuse the same lease.
                 const first = observer.generation;
+                handoff.revoke();
                 try relay.beforePublication();
                 if (observer.conn != null or observer.generation == first or observer.pending != null)
                     return error.PendingObservationSurvived;
                 try relay.publishResult(true, published.verifiedLease());
+                try handoff.issue(&relay, &published);
                 if (observer.challenge.?.publication_generation != 2) return error.ReusedPublication;
             }
             try pump(&relay, &published, &observer, .observed);
@@ -711,9 +757,80 @@ pub fn main(init: std.process.Init) !void {
             if (!observed.stateComplete() or observed.input_confirmed or relay.grant.pending != null or
                 relay.grant.accepted != null or sequence != owned.sender.sequence.next) return error.UnexpectedPositiveAuthority;
 
+            var exchange: ?Exchange = null;
+            defer {
+                handoff.revoke();
+                if (exchange) |*peer| peer.owned.deinit();
+            }
+            if (linux_process) {
+                if (old_exchange) |*old| {
+                    if (old.take(&published, &relay, &handoff.gate, registration)) return error.ReplacedChildGranted;
+                    try old.finish();
+                }
+                if (mode == .relay_sleep) {
+                    var echo = try Exchange.start(&published, &relay, allocator, address, path, true);
+                    defer echo.owned.deinit();
+                    try settleReceipt(&relay, &published, &observer, observed.ticket);
+                    if (!echo.live(&relay) or echo.take(&published, &relay, &handoff.gate, registration))
+                        return error.ChildEchoGranted;
+                    try echo.finish();
+                }
+                if (mode == .relay_lock) {
+                    var gone = try Exchange.start(&published, &relay, allocator, address, path, false);
+                    defer gone.owned.deinit();
+                    try gone.finish();
+                    try settleReceipt(&relay, &published, &observer, observed.ticket);
+                    if (gone.take(&published, &relay, &handoff.gate, registration)) return error.DeadChildGranted;
+                }
+                exchange = try Exchange.start(&published, &relay, allocator, address, path, false);
+                const peer = &exchange.?;
+                try settleReceipt(&relay, &published, &observer, observed.ticket);
+                if (!peer.live(&relay)) return error.ProcessCustodyBeforeReceipt;
+                if (!peer.take(&published, &relay, &handoff.gate, registration)) return error.FirstProcessReceiptRejected;
+                if (peer.take(&published, &relay, &handoff.gate, registration)) return error.ProcessReceiptReplayed;
+            }
+            try handoff.respond(&relay, &published, registration);
+            if (linux_process and !exchange.?.live(&relay)) return error.LostProcessCustody;
+            const routing = std.mem.startsWith(u8, @tagName(mode), "relay_route_");
+            if (routing and !linux_process) return error.ProcessFixtureRequiresLinux;
+            if (routing or mode == .relay_owner or mode == .relay_disconnect) {
+                if (!handoff.accept(&relay, &published, &device, registration.generation) or
+                    handoff.pair != null or handoff.proof != null) return error.NoPrivateHandoff;
+                if (mode == .relay_disconnect and
+                    (handoff.accept(&relay, &published, &device, registration.generation) or !handoff.retired()))
+                    return error.HandoffReplay;
+            }
+            if (observer.observation.?.input_confirmed or relay.grant.accepted != null or
+                relay.grant.pending != null or owned.sender.sequence.next != sequence) return error.LeakedHandoff;
+
+            var route: ?seat_fixture.Exclusive = null;
+            defer if (route) |*owner| owner.deinit();
+            if (routing) {
+                route = .{ .modal = try Modal.init(), .fence = registration_fence, .handoff = &handoff, .peer = &exchange.?, .relay = &relay };
+                try route.?.exercise(&published);
+            }
             switch (mode) {
+                .relay_route_generation, .relay_route_child, .relay_route_topology, .relay_route_seat, .relay_route_lock, .relay_route_observer => {
+                    const owner = &route.?;
+                    switch (mode) {
+                        .relay_route_generation => try owner.invalidate(&published, .generation),
+                        .relay_route_child => try owner.invalidate(&published, .child),
+                        .relay_route_topology => try owner.invalidate(&published, .topology),
+                        .relay_route_seat => owner.fence.lose(.deactivate),
+                        .relay_route_lock => owner.fence.lose(.lock),
+                        .relay_route_observer => {
+                            if (handoff.retired() or owner.modal.phase != .visible) return error.PrematureLoss;
+                        },
+                        else => unreachable,
+                    }
+                    if (mode != .relay_route_observer and (!handoff.retired() or owner.modal.phase != .retiring))
+                        return error.DeferredSeatLoss;
+                    try lockSignal(primary, selected_path);
+                },
                 .relay_lock, .relay_sleep => {
                     if (mode == .relay_lock) try relay.lockChanged(true, lease) else try relay.suspended();
+                    if (!handoff.retired() or handoff.accept(&relay, &published, &device, registration.generation))
+                        return error.PendingGrantSurvived;
                     try relay.lockChanged(false, lease);
                     if (!relay.active() or owned.sender.sequence.next != sequence + 1 or relay.observationFd() >= 0 or
                         observer.conn != null or observer.observation != null) return error.LifecycleNotFenced;
@@ -731,12 +848,25 @@ pub fn main(init: std.process.Init) !void {
                 .relay_lease => {
                     try published.close();
                     try published.acquire();
+                    if (handoff.accept(&relay, &published, &device, registration.generation) or !handoff.retired())
+                        return error.StaleLeaseGranted;
                     try relay.dispatchObservation(&published, 0);
                 },
-                .relay_stale => try lockSignal(primary, selected_path),
+                .relay_stale => {
+                    handoff.unplug(&device);
+                    if (!handoff.retired() or handoff.accept(&relay, &published, &device, registration.generation))
+                        return error.UnplugGranted;
+                    try lockSignal(primary, selected_path);
+                },
                 else => unreachable,
             }
             try pump(&relay, &published, &observer, .retired);
+            if (!handoff.retired()) return error.HandoffSurvivedLoss;
+            if (route) |*owner| {
+                if (observer.reason != .lock) return error.WrongRouteRetirement;
+                try owner.checkRetired(&published, mode == .relay_route_observer);
+            }
+            if (linux_process and mode != .relay_route_child) try exchange.?.finish();
             if (!relay.retired or owned.handle != null or observer.observation != null or observer.conn != null or
                 relay.published_lease != null) return error.IncompleteRetirement;
             if (mode == .relay_owner and observer.reason != .owner_change) return error.WrongRetirementCause;

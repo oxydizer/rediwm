@@ -153,6 +153,13 @@ if __name__ == "__main__":
         print("PASS offline delay custody, lease, generation, lock, suspend and publication revocation")
     if sys.argv[2:]:
         sys.exit(0)
+    if sys.platform.startswith("linux"):
+        MODES += ("relay_route_generation",
+                  "relay_route_child",
+                  "relay_route_topology",
+                  "relay_route_seat",
+                  "relay_route_lock",
+                  "relay_route_observer")
     for mode in MODES:
         run(binary, mode)
     print(f"PASS: {len(MODES)} actual private-bus authority observer scenarios; no positive input proof")

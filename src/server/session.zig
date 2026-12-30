@@ -70,6 +70,7 @@ pub fn deactivateSession(server: *Server) void {
 }
 
 pub fn reactivateSession(server: *Server) void {
+    @import("../Keyboard.zig").refreshPromptSeat(server);
     server.power_policy.refresh();
     if (server.idle) |idle| idle.notifyActivity(.lid);
     log.info("reactivating session: restoring output layout, damage and presentation", .{});
@@ -88,6 +89,7 @@ pub fn reactivateSession(server: *Server) void {
 
 pub fn handleSessionActive(listener: *wl.Listener(void)) void {
     const server: *Server = @fieldParentPtr("session_active", listener);
+    server.prompt_capture.leaveSeat(false);
     const session = server.session orelse return;
     server.session_startup.refreshFrameWait();
     @import("../storage/session_owner.zig").configure(server, server.config.automount_removable);

@@ -166,6 +166,7 @@ committed_cursor: CursorState = .{},
 link: wl.list.Link = undefined,
 
 frame: wl.Listener(*wlr.Output) = .init(handleFrame),
+prompt_commit: wl.Listener(*wlr.Output.event.Commit) = .init(output_frame.handlePromptCommit),
 present: wl.Listener(*wlr.Output.event.Present) = .init(handlePresent),
 request_state: wl.Listener(*wlr.Output.event.RequestState) = .init(handleRequestState),
 workspace_id: u8 = 0,
@@ -320,6 +321,7 @@ fn virtualGpuDriver(wlr_output: *wlr.Output) ?[]const u8 {
 }
 
 pub fn create(server: *Server, wlr_output: *wlr.Output) !void {
+    server.prompt_capture.invalidateLease();
     const output = try gpa.create(Output);
     errdefer gpa.destroy(output); // listeners are attached last, so this cannot double-free with handleDestroy
 
@@ -377,6 +379,7 @@ pub fn create(server: *Server, wlr_output: *wlr.Output) !void {
     // double-free us.
     wlr_output.data = output;
     wlr_output.events.frame.add(&output.frame);
+    wlr_output.events.commit.add(&output.prompt_commit);
     wlr_output.events.present.add(&output.present);
     wlr_output.events.request_state.add(&output.request_state);
     wlr_output.events.destroy.add(&output.destroy);
@@ -484,6 +487,7 @@ pub fn setIdleBlanked(output: *Output, requested: bool) bool {
     const blanked = requested or output.lid_blanked;
     if (output.user_disabled) return false;
     if (output.idle_blanked == blanked) return true;
+    output.server.prompt_capture.invalidateLease();
     defer output.server.session_startup.refreshFrameWait();
     output.commit_refresh = .{};
     output.idle_blanked = blanked;
@@ -623,6 +627,7 @@ pub const CursorState = struct {
 
 pub fn handleDestroy(listener: *wl.Listener(*wlr.Output), _: *wlr.Output) void {
     const output: *Output = @fieldParentPtr("destroy", listener);
+    output.server.prompt_capture.invalidateLease();
     output.server.world.overview.cancel(&output.server.world);
     output_tearing.deinit(output);
     output_vrr.deinit(output);
@@ -719,6 +724,7 @@ pub fn handleDestroy(listener: *wl.Listener(*wlr.Output), _: *wlr.Output) void {
     if (output.callback_idle) |idle| idle.remove();
     output.link.remove();
     output.frame.link.remove();
+    output.prompt_commit.link.remove();
     output.present.link.remove();
     output.request_state.link.remove();
     output.destroy.link.remove();
