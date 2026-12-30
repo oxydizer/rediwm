@@ -1,49 +1,176 @@
-//! Watches one file by its path, also through symbolic links: every folder on
-//! the way is watched for the name in it. A link that is put somewhere else,
-//! a file that is replaced at the end, and a folder that is made later are all
-//! noticed. Links are looked at, no file is opened.
+//! Watches a file by its path, also through symbolic links, of the file as of
+//! any folder on the way. Each folder with a link, or with the file, is watched
+//! for that name; the folders that are only passed are watched for being moved
+//! or deleted themselves, which stays silent about what goes on in them. So a
+//! link that is put somewhere else, a folder that is exchanged, a file that is
+//! replaced and a folder that is made later are all noticed, without any event
+//! from the place it was before. Links are looked at, no file is opened.
+//!
+//! What this cannot tell: whether a file that is there when its folder or link
+//! turns up is still being written. It is told of at once, and again when its
+//! writer closes it. A folder that may not be read cannot be watched, and
+//! something mounted over a folder is not noticed.
 const std = @import("std");
 const fs = @import("fs.zig");
 const watch = @import("watch.zig");
-const max_links = @import("replace.zig").max_links;
 
-/// A name on the way to a file.
-pub const Place = struct { folder: []const u8, name: []const u8, link: bool };
+/// As many as the system follows.
+const max_links = 40;
+/// Of one path. Beyond it, only the last folder is watched.
+pub const max_places = 64;
 
-/// `path`, then where its links lead. The last one may not exist.
+/// Something on the way to a file. `folder` has no links in it.
+pub const Place = struct {
+    folder: []const u8,
+    /// Empty for a folder that is only passed.
+    name: []const u8,
+    kind: enum { passed, link, missing, file },
+
+    fn eql(self: Place, other: Place) bool {
+        return self.kind == other.kind and std.mem.eql(u8, self.folder, other.folder) and std.mem.eql(u8, self.name, other.name);
+    }
+};
+
+/// The way of `path`. It ends with the file, which may not exist, with a
+/// folder on the way that is missing, or at a loop of links.
 pub fn places(a: std.mem.Allocator, path: []const u8) error{OutOfMemory}![]const Place {
     var result: std.ArrayList(Place) = .empty;
-    var at = path;
+    var buffer: [std.posix.PATH_MAX]u8 = undefined;
+    var folder: []const u8 = "/";
+    if (!std.fs.path.isAbsolute(path)) {
+        folder = if (std.c.getcwd(&buffer, buffer.len)) |cwd| try a.dupe(u8, std.mem.sliceTo(cwd, 0)) else ".";
+    }
+    var rest = path;
+    var links: usize = 0;
     while (true) {
-        const folder = std.fs.path.dirname(at) orelse ".";
-        var buffer: [std.posix.PATH_MAX]u8 = undefined;
-        const length = std.c.readlink(try a.dupeSentinel(u8, at, 0), &buffer, buffer.len);
-        const link = length > 0 and length < buffer.len and result.items.len < max_links;
-        try result.append(a, .{ .folder = folder, .name = std.fs.path.basename(at), .link = link });
-        if (!link) return result.items;
-        const text = buffer[0..@intCast(length)];
-        // Joined as it is: the system takes `..` from where the folder really is.
-        at = if (text[0] == '/') try a.dupe(u8, text) else try std.fmt.allocPrint(a, "{s}/{s}", .{ folder, text });
+        rest = std.mem.trimStart(u8, rest, "/");
+        if (rest.len == 0) return result.items;
+        const name = rest[0 .. std.mem.indexOfScalar(u8, rest, '/') orelse rest.len];
+        const after = std.mem.trimStart(u8, rest[name.len..], "/");
+        if (std.mem.eql(u8, name, ".")) {
+            rest = after;
+            continue;
+        }
+        if (std.mem.eql(u8, name, "..")) {
+            folder = std.fs.path.dirname(folder) orelse "/";
+            rest = after;
+            continue;
+        }
+        if (result.items.len == max_places - 1) {
+            const whole = try std.fs.path.join(a, &.{ folder, rest });
+            try result.append(a, .{ .folder = std.fs.path.dirname(whole) orelse "/", .name = std.fs.path.basename(whole), .kind = .file });
+            return result.items;
+        }
+        const at = try std.fs.path.joinZ(a, &.{ folder, name });
+        const length = std.c.readlink(at, &buffer, buffer.len);
+        if (length > 0 and length < buffer.len) {
+            try result.append(a, .{ .folder = folder, .name = name, .kind = .link });
+            links += 1;
+            if (links == max_links) return result.items;
+            const text = buffer[0..@intCast(length)];
+            if (text[0] == '/') folder = "/";
+            rest = try std.fmt.allocPrint(a, "{s}/{s}", .{ text, after });
+            continue;
+        }
+        const gone = length < 0 and switch (std.posix.errno(length)) {
+            .NOENT, .NOTDIR => true,
+            else => false,
+        };
+        if (after.len == 0 or gone) {
+            try result.append(a, .{ .folder = folder, .name = name, .kind = if (after.len == 0) .file else .missing });
+            return result.items;
+        }
+        try result.append(a, .{ .folder = at, .name = "", .kind = .passed });
+        folder = at;
+        rest = after;
     }
 }
+
+const interest: watch.Flags = .{ .written = true, .moved_to = true, .created = true, .deleted = true, .moved_from = true };
+
+/// The watches for some paths, no more than their ways have folders.
+pub const Watches = struct {
+    arena: std.heap.ArenaAllocator,
+    points: []const Point = &.{},
+
+    const Point = struct { place: Place, handle: watch.Watch };
+
+    pub fn init(child: std.mem.Allocator) Watches {
+        return .{ .arena = .init(child) };
+    }
+
+    /// Leaves the watches to the end of their watcher.
+    pub fn deinit(self: *Watches) void {
+        self.arena.deinit();
+        self.points = &.{};
+    }
+
+    /// Follows the paths again. Folders that stay keep their watch, the others
+    /// lose it. Looks once more afterwards, as a link can move just before its
+    /// folder is watched; what moves all the time is left to the next event.
+    pub fn arm(self: *Watches, watcher: watch.Watcher, paths: []const []const u8) error{OutOfMemory}!void {
+        for (0..4) |_| if (try self.once(watcher, paths)) return;
+    }
+
+    /// True when the ways are the ones that are watched already.
+    fn once(self: *Watches, watcher: watch.Watcher, paths: []const []const u8) error{OutOfMemory}!bool {
+        var arena = std.heap.ArenaAllocator.init(self.arena.child_allocator);
+        errdefer arena.deinit();
+        const a = arena.allocator();
+        var points: std.ArrayList(Point) = .empty;
+        for (paths) |path| for (try places(a, path)) |place| try points.append(a, .{ .place = place, .handle = watch.none });
+        for (points.items) |*point| {
+            if (point.place.kind != .passed) point.handle = watcher.add(point.place.folder, interest) orelse watch.none;
+        }
+        for (points.items) |*point| {
+            if (point.place.kind != .passed) continue;
+            // One watch has one interest: the fuller one stays.
+            for (points.items) |other| {
+                if (other.place.kind == .passed or !std.mem.eql(u8, other.place.folder, point.place.folder)) continue;
+                point.handle = other.handle;
+                break;
+            } else {
+                point.handle = watcher.add(point.place.folder, .{}) orelse watch.none;
+                // The same folder by another name, as a bind mount gives it.
+                for (points.items) |other| {
+                    if (other.place.kind == .passed or other.handle != point.handle or point.handle == watch.none) continue;
+                    _ = watcher.add(other.place.folder, interest);
+                    break;
+                }
+            }
+        }
+        for (self.points) |old| {
+            for (points.items) |new| {
+                if (new.handle == old.handle) break;
+            } else if (old.handle != watch.none) watcher.remove(old.handle);
+        }
+        const same = self.points.len == points.items.len and for (self.points, points.items) |old, new| {
+            if (old.handle != new.handle or !old.place.eql(new.place)) break false;
+        } else true;
+        self.arena.deinit();
+        self.arena = arena;
+        self.points = points.items;
+        return same;
+    }
+};
 
 pub const File = struct {
     watcher: watch.Watcher,
     path: []const u8,
-    arena: std.heap.ArenaAllocator,
-    points: []const Point = &.{},
+    watches: Watches,
+    /// Where the file is. Another folder under the same name counts as another
+    /// place.
+    end: ?End = null,
 
-    const Point = struct {
-        place: Place,
-        handle: watch.Watch,
-        /// The folder is missing; its nearest parent is watched.
-        waiting: bool,
+    const End = struct {
+        dev: u64,
+        ino: u64,
+        name: [std.posix.NAME_MAX]u8 = @splat(0),
     };
-    const interest: watch.Flags = .{ .written = true, .moved_to = true, .created = true, .deleted = true, .moved_from = true };
 
     /// `path` is borrowed.
     pub fn init(child: std.mem.Allocator, path: []const u8) error{ Unavailable, OutOfMemory }!File {
-        var self: File = .{ .watcher = try watch.Watcher.init(), .path = path, .arena = .init(child) };
+        var self: File = .{ .watcher = try watch.Watcher.init(), .path = path, .watches = .init(child) };
         errdefer self.deinit();
         _ = try self.arm();
         return self;
@@ -51,43 +178,29 @@ pub const File = struct {
 
     pub fn deinit(self: *File) void {
         self.watcher.deinit();
-        self.arena.deinit();
-        self.points = &.{};
+        self.watches.deinit();
     }
 
-    /// Follows the links again. Folders that stay keep their watch. True: the
-    /// links lead another way than before.
+    /// Follows the links again. True: the way ends in another place than
+    /// before.
     fn arm(self: *File) error{OutOfMemory}!bool {
-        var arena = std.heap.ArenaAllocator.init(self.arena.child_allocator);
-        errdefer arena.deinit();
-        const a = arena.allocator();
-        const way = try places(a, self.path);
-        const points = try a.alloc(Point, way.len);
-        for (way, points) |place, *point| {
-            const found = self.watcher.add(place.folder, interest);
-            point.* = .{ .place = place, .waiting = found == null, .handle = found orelse self.watcher.addOrParent(place.folder, interest) orelse watch.none };
-        }
-        for (self.points) |old| {
-            for (points) |new| {
-                if (new.handle == old.handle) break;
-            } else if (old.handle != watch.none) self.watcher.remove(old.handle);
-        }
-        const other = other: {
-            if (self.points.len != points.len) break :other true;
-            for (self.points, points) |old, new| {
-                if (!std.mem.eql(u8, old.place.folder, new.place.folder) or !std.mem.eql(u8, old.place.name, new.place.name)) break :other true;
-            }
-            break :other false;
-        };
-        self.arena.deinit();
-        self.arena = arena;
-        self.points = points;
-        return other;
+        try self.watches.arm(self.watcher, &.{self.path});
+        const end = self.findEnd();
+        defer self.end = end;
+        return !std.meta.eql(end, self.end);
     }
 
-    fn waits(self: *const File) bool {
-        for (self.points) |point| if (point.waiting) return true;
-        return false;
+    fn findEnd(self: *const File) ?End {
+        const points = self.watches.points;
+        if (points.len == 0) return null;
+        const last = points[points.len - 1].place;
+        if (last.kind != .file) return null;
+        var buffer: [std.posix.PATH_MAX]u8 = undefined;
+        const folder = fs.stat(std.fmt.bufPrintSentinel(&buffer, "{s}", .{last.folder}, 0) catch return null) orelse return null;
+        var end: End = .{ .dev = folder.dev, .ino = folder.ino };
+        if (last.name.len > end.name.len) return null;
+        @memcpy(end.name[0..last.name.len], last.name);
+        return end;
     }
 
     const Seen = struct {
@@ -101,15 +214,20 @@ pub const File = struct {
                 self.moved = true;
                 return;
             }
-            for (self.file.points) |point| {
+            for (self.file.watches.points) |point| {
                 if (point.handle != ev.watch) continue;
-                if (point.waiting or ev.flags.lost()) {
+                if (ev.flags.lost()) {
                     self.moved = true;
-                } else if (std.mem.eql(u8, ev.name, point.place.name)) {
+                } else if (point.place.kind != .passed and std.mem.eql(u8, ev.name, point.place.name)) {
+                    if (point.place.kind != .file) {
+                        self.moved = true;
+                        continue;
+                    }
                     // Completed writes and replacements only: never a file
                     // that is half written.
                     if (ev.flags.matches(.{ .written = true, .moved_to = true })) self.changed = true;
-                    if (point.place.link or ev.flags.matches(.{ .created = true, .moved_to = true })) self.moved = true;
+                    // It may be a link now.
+                    if (ev.flags.matches(.{ .created = true, .moved_to = true })) self.moved = true;
                 }
             }
         }
@@ -122,7 +240,6 @@ pub const File = struct {
         var seen: Seen = .{ .file = self };
         self.watcher.drain(&seen, Seen.event) catch {};
         if (!seen.moved) return seen.changed;
-        const waited = self.waits();
         var elsewhere = false;
         // Between looking and watching the way can change again.
         for (0..4) |_| {
@@ -132,17 +249,22 @@ pub const File = struct {
             seen.changed = seen.changed or more.changed;
             if (!more.moved) break;
         }
-        // A new link leads to a whole file at once, and a folder that was
-        // waited for can have it already. A file that is only just made in a
-        // known folder is still being written: that is told later.
-        const linked = elsewhere and self.points.len > 1;
-        return seen.changed or ((linked or (waited and !self.waits())) and self.exists());
+        // Another place can have the whole file at once. One that is only just
+        // made in the same folder is still being written: that is told later.
+        return seen.changed or (elsewhere and self.exists());
     }
 
     fn exists(self: *const File) bool {
         var buffer: [std.posix.PATH_MAX]u8 = undefined;
         const name = std.fmt.bufPrintSentinel(&buffer, "{s}", .{self.path}, 0) catch return false;
         return fs.stat(name) != null;
+    }
+
+    /// The watches the system keeps for it. Linux only, for tests.
+    fn count(self: *const File, a: std.mem.Allocator) !usize {
+        var buffer: [64]u8 = undefined;
+        const text = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, try std.fmt.bufPrint(&buffer, "/proc/self/fdinfo/{d}", .{self.watcher.fd}), a, .limited(1 << 16));
+        return std.mem.count(u8, text, "inotify wd:");
     }
 };
 
@@ -188,8 +310,10 @@ test "a followed file is told of at the end of its links, wherever they lead now
     try f.link("../one/current", "home/config");
     const path = try std.fs.path.join(f.arena.allocator(), &.{ f.root, "home/config" });
     const way = try places(f.arena.allocator(), path);
-    try t.expectEqual(@as(usize, 3), way.len);
-    try t.expect(way[0].link and way[1].link and !way[2].link);
+    var links: usize = 0;
+    for (way) |place| links += @intFromBool(place.kind == .link);
+    try t.expectEqual(@as(usize, 2), links);
+    try t.expect(way[way.len - 1].kind == .file);
 
     var file = try File.init(t.allocator, path);
     defer file.deinit();
@@ -261,5 +385,100 @@ test "a followed file may be plain, or in a folder that is not there yet" {
     try f.tmp.dir.deleteFile(t.io, "a/b/config");
     try t.expect(!file.changed());
     try f.write("a/b/config");
+    try t.expect(file.changed());
+}
+
+test "a followed file is told of when a folder on its way is another one" {
+    const t = std.testing;
+    var f: Fixture = undefined;
+    try f.init();
+    defer f.deinit();
+    const a = f.arena.allocator();
+    for ([_][]const u8{ "home", "dots", "one/deep/desk", "two/deep/desk" }) |name| try f.tmp.dir.createDirPath(t.io, name);
+    for ([_][]const u8{ "one/deep/desk/file", "two/deep/desk/file" }) |name| try f.write(name);
+    // `~/.config/rediwm` is a link, and a folder above where it leads another.
+    try f.link("../one", "dots/current");
+    try f.link("../dots/current/deep/desk", "home/rediwm");
+    var file = try File.init(t.allocator, try std.fs.path.join(a, &.{ f.root, "home/rediwm/file" }));
+    defer file.deinit();
+    const linux = @import("builtin").os.tag == .linux;
+    const watches = if (linux) try file.count(a) else 0;
+    try t.expect(!file.changed());
+    // Back and forth, by a new link and by one that is moved over it. Nothing
+    // happens in the folder that was left.
+    for (0..3) |_| for ([_][]const u8{ "two", "one" }) |name| {
+        const old = if (name[0] == 't') "one/deep/desk/file" else "two/deep/desk/file";
+        const new = if (name[0] == 't') "two/deep/desk/file" else "one/deep/desk/file";
+        const to = try std.fmt.allocPrint(a, "../{s}", .{name});
+        if (name[0] == 't') try f.link(to, "dots/current") else {
+            try f.link(to, "dots/new");
+            try f.tmp.dir.rename("dots/new", f.tmp.dir, "dots/current", t.io);
+        }
+        try t.expect(file.changed());
+        try t.expect(!file.changed());
+        try f.write(old);
+        try f.replace(old);
+        try t.expect(!file.changed());
+        try f.write(new);
+        try t.expect(file.changed());
+        try f.replace(new);
+        try t.expect(file.changed());
+        if (linux) try t.expectEqual(watches, try file.count(a));
+    };
+    // The first link, then a plain folder far above that is exchanged.
+    try f.link("../two/deep/desk", "home/rediwm");
+    try t.expect(file.changed());
+    try f.tmp.dir.rename("two", f.tmp.dir, "old", t.io);
+    try t.expect(!file.changed());
+    try f.tmp.dir.rename("one", f.tmp.dir, "two", t.io);
+    try t.expect(file.changed());
+    try f.write("old/deep/desk/file");
+    try t.expect(!file.changed());
+    try f.write("two/deep/desk/file");
+    try t.expect(file.changed());
+    // What goes on in the folders that are passed is nobody's business.
+    try f.write("two/deep/other");
+    try f.write("two/other");
+    if (linux) {
+        var none: std.posix.pollfd = .{ .fd = file.watcher.fd, .events = std.posix.POLL.IN, .revents = 0 };
+        try t.expectEqual(@as(usize, 0), try std.posix.poll((&none)[0..1], 0));
+    }
+    // Gone, back with nothing in it, then a file that takes its time.
+    try f.tmp.dir.deleteTree(t.io, "two");
+    try t.expect(!file.changed());
+    try f.tmp.dir.createDir(t.io, "two", .default_dir);
+    try t.expect(!file.changed());
+    try f.tmp.dir.createDirPath(t.io, "two/deep/desk");
+    try t.expect(!file.changed());
+    {
+        const made = try f.tmp.dir.createFile(t.io, "two/deep/desk/file", .{});
+        defer made.close(t.io);
+        try made.writeStreamingAll(t.io, "ha");
+        try t.expect(!file.changed());
+    }
+    try t.expect(file.changed());
+    // The same folder, away for a while.
+    try f.tmp.dir.rename("two", f.tmp.dir, "away", t.io);
+    try t.expect(!file.changed());
+    try f.tmp.dir.rename("away", f.tmp.dir, "two", t.io);
+    try t.expect(file.changed());
+}
+
+test "a very long way is still watched at its end" {
+    const t = std.testing;
+    var f: Fixture = undefined;
+    try f.init();
+    defer f.deinit();
+    const a = f.arena.allocator();
+    var path: []const u8 = "d";
+    for (0..max_places + 10) |_| path = try std.fmt.allocPrint(a, "{s}/d", .{path});
+    try f.tmp.dir.createDirPath(t.io, path);
+    const name = try std.fmt.allocPrint(a, "{s}/file", .{path});
+    try f.write(name);
+    const whole = try std.fs.path.join(a, &.{ f.root, name });
+    try t.expectEqual(@as(usize, max_places), (try places(a, whole)).len);
+    var file = try File.init(t.allocator, whole);
+    defer file.deinit();
+    try f.replace(name);
     try t.expect(file.changed());
 }

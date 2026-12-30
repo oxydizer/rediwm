@@ -137,6 +137,7 @@ pub const Settings = struct {
     env: ?std.process.Environ = null,
     config_path: ?[:0]const u8 = null,
     theme_path: ?[:0]const u8 = null,
+    watches: platform.followed.Watches = .init(std.heap.c_allocator),
     stamps: [2]?Stamp = .{ null, null },
     animations: anim.Settings = .{},
     caret_motion_ms: u32 = (config.InputConfig{}).caret_motion_ms,
@@ -161,21 +162,20 @@ pub const Settings = struct {
     pub fn deinit(self: *Settings, a: std.mem.Allocator) void {
         if (self.config_path) |path| a.free(path);
         if (self.theme_path) |path| a.free(path);
+        self.watches.deinit();
     }
 
-    /// Watches the directories holding the config and theme files, so atomic
-    /// saves are seen too. A missing directory is replaced by its nearest
-    /// existing parent: call again after events, so a created directory gets
-    /// its own watch (re-adding a watch is harmless). Links are followed, and
-    /// the folders on their way watched too.
-    pub fn watch(self: *const Settings, watcher: platform.watch.Watcher) void {
-        for ([_]?[:0]const u8{ self.config_path, self.theme_path }) |maybe_path| {
-            const path = maybe_path orelse continue;
-            var arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
-            defer arena.deinit();
-            for (platform.followed.places(arena.allocator(), path) catch continue) |place|
-                _ = watcher.addOrParent(place.folder, .{ .written = true, .moved_to = true, .created = true, .deleted = true });
-        }
+    /// Watches the folders on the way to the config and theme files, so atomic
+    /// saves, moved links and folders that are made later are seen too. Call
+    /// again after events, with the same watcher.
+    pub fn watch(self: *Settings, watcher: platform.watch.Watcher) void {
+        var paths: [2][]const u8 = undefined;
+        var count: usize = 0;
+        for ([_]?[:0]const u8{ self.config_path, self.theme_path }) |maybe_path| if (maybe_path) |path| {
+            paths[count] = path;
+            count += 1;
+        };
+        self.watches.arm(watcher, paths[0..count]) catch {};
     }
 
     /// `poll` without its once-a-second pacing, for after `watch` saw events.
