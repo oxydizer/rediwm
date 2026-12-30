@@ -23,6 +23,8 @@ const Window = struct {
     modal: bool = false,
     mapped: bool = false,
     iconic: bool = false,
+    /// `_NET_WM_STATE` has the atom for that.
+    hidden: bool = false,
     override_redirect: bool = false,
     // Names the surface that shows this window.
     serial: u64 = 0,
@@ -89,11 +91,35 @@ const Window = struct {
     // ICCCM acknowledgement of a managed MapNotify/UnmapNotify, as in
     // Classic's XWM. Wine, for example, waits for NormalState before it
     // sends a later EWMH fullscreen request. This is not geometry intent.
-    fn publishWmState(self: *const Window, manager: *Manager, mapped: bool) void {
+    fn publishWmState(self: *Window, manager: *Manager, mapped: bool) void {
         if (self.override_redirect) return;
         const atom = manager.atoms.wm_state;
         const property = [_]u32{ if (!mapped) 0 else if (self.iconic) iconic_state else 1, c.XCB_NONE };
         _ = c.xcb_change_property(manager.connection, c.XCB_PROP_MODE_REPLACE, self.id, atom, atom, 32, property.len, &property);
+        self.publishHidden(manager, mapped and self.iconic);
+    }
+
+    /// EWMH's word for minimized, beside the states that are there. Only the
+    /// window manager says it; a client that asks for it changes nothing.
+    fn publishHidden(self: *Window, manager: *Manager, wanted: bool) void {
+        const atom = manager.atoms.hidden;
+        if (atom == 0 or self.hidden == wanted) return;
+        const reply = getProperty(manager, self.id, manager.atoms.net_state, c.XCB_ATOM_ATOM) orelse return;
+        defer c.free(reply);
+        if (!validStateReply(reply)) return;
+        const current: [*]const Atom = @ptrCast(@alignCast(c.xcb_get_property_value(reply).?));
+        var buffer: [1025]Atom = undefined;
+        var count: u32 = 0;
+        for (current[0..reply.value_len]) |held| if (held != atom) {
+            buffer[count] = held;
+            count += 1;
+        };
+        if (wanted) {
+            buffer[count] = atom;
+            count += 1;
+        }
+        _ = c.xcb_change_property(manager.connection, c.XCB_PROP_MODE_REPLACE, self.id, manager.atoms.net_state, c.XCB_ATOM_ATOM, 32, count, &buffer);
+        self.hidden = wanted;
     }
 
     fn drop(self: *Window, manager: *Manager) void {
@@ -288,6 +314,7 @@ const Window = struct {
     fn observeStates(self: *Window, manager: *Manager, atoms: []const Atom, managed_map_request: bool) void {
         if (self.override_redirect and !managed_map_request) return;
         const flags = manager.atoms.modeAtoms().flags(atoms);
+        self.hidden = manager.atoms.hidden != 0 and std.mem.indexOfScalar(Atom, atoms, manager.atoms.hidden) != null;
         if (self.modes.requested.eql(flags)) return;
         const was = self.modes.requested;
         self.modes.requested = flags;

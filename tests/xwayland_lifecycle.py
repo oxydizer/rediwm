@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""What X11 clients are told about their window: ICCCM's WM_STATE while it is
-shown, minimized and withdrawn, a first map that starts minimized, and a client
+"""What X11 clients are told about their window: ICCCM's WM_STATE and EWMH's
+_NET_WM_STATE_HIDDEN while it is shown, minimized and withdrawn, a first map that starts minimized, and a client
 that minimizes its own window. Runs against Classic, or Clint with
 REDIWM_TEST_BACKEND=clint. Needs Xwayland.
 """
@@ -23,6 +23,16 @@ def is_state(window, wanted, what):
         answer = wait_for(lambda: window.said("wm-state")[count:], f"{window.name} answers")[-1]
         return int(answer.split()[1])
     wait_for(lambda: seen() == wanted, lambda: f"{what}: WM_STATE is {seen()}, not {wanted}")
+    if wanted != WITHDRAWN:
+        wait_for(lambda: hidden(window)[0] == (wanted == ICONIC), lambda: f"{what}: hidden is {hidden(window)}")
+
+
+def hidden(window):
+    """Whether the atom is set, whether it is supported, and how many others are set."""
+    count = len(window.said("hidden-state"))
+    window.tell("hidden-state")
+    answer = wait_for(lambda: window.said("hidden-state")[count:], f"{window.name} answers")[-1]
+    return tuple(int(word) for word in answer.split()[1:])
 
 
 def focused(ipc):
@@ -93,6 +103,24 @@ def minimizes_itself(s, window, other):
     ipc.focus_window(window.id)
     is_state(window, NORMAL, "restored")
     wait_for(lambda: window.boxes() == before and focused(ipc) == window.id, "back in its place, with the focus")
+    if not CLINT:  # Its Xwayland library minimizes on such a request.
+        return
+    assert hidden(window)[1] == 1, "supported"
+    # Behind a fullscreen that lasts, and never at the client's word.
+    window.tell("mode-change 1 1")
+    wait_for(lambda: hidden(window)[2] == 1, "it is fullscreen")
+    window.tell("ask-hidden 1")
+    is_state(window, NORMAL, "asked to be hidden")
+    ipc.action("minimize_window", {"id": window.id})
+    is_state(window, ICONIC, "minimized in fullscreen")
+    assert hidden(window)[2] == 1, "still fullscreen"
+    window.tell("ask-hidden 0", "activate")
+    is_state(window, ICONIC, "asked to be shown")
+    assert focused(ipc) == other.id, "it takes no focus from the background"
+    ipc.focus_window(window.id)
+    is_state(window, NORMAL, "restored in fullscreen")
+    assert hidden(window)[2] == 1, "fullscreen again"
+    window.tell("mode-change 0 1")
 
 
 def main():

@@ -212,6 +212,27 @@ static unsigned mode_bits(xcb_window_t window, xcb_atom_t property) {
     return bits;
 }
 
+// _NET_WM_STATE_HIDDEN: set, supported, and how many atoms are beside it.
+static void hidden_state(xcb_screen_t *screen) {
+    xcb_atom_t hidden = intern("_NET_WM_STATE_HIDDEN");
+    const xcb_window_t windows[2] = {win, screen->root};
+    const xcb_atom_t properties[2] = {intern("_NET_WM_STATE"), intern("_NET_SUPPORTED")};
+    int found[2] = {0, 0}, others = 0;
+    for (int i = 0; i < 2; i++) {
+        xcb_get_property_reply_t *reply = xcb_get_property_reply(conn,
+            xcb_get_property(conn, 0, windows[i], properties[i], XCB_ATOM_ATOM, 0, 128), NULL);
+        if (!reply) continue;
+        const xcb_atom_t *atoms = xcb_get_property_value(reply);
+        for (unsigned j = 0; j < reply->value_len; j++) {
+            if (atoms[j] == hidden) found[i]++;
+            else if (i == 0) others++;
+        }
+        free(reply);
+    }
+    printf("hidden-state %d %d %d\n", found[0], found[1], others);
+    fflush(stdout);
+}
+
 static int mode_info(xcb_screen_t *screen) {
     xcb_get_geometry_reply_t *box = xcb_get_geometry_reply(conn, xcb_get_geometry(conn, win), NULL);
     if (!box) return 1;
@@ -300,6 +321,10 @@ static int handle_command(xcb_screen_t *screen, const char *line) {
     if (strcmp(line, "display-info") == 0) return display_info(screen);
     if (strcmp(line, "mode-info") == 0) return mode_info(screen);
     if (strncmp(line, "mode-change ", 12) == 0) return mode_change(screen, line + 12);
+    if (strcmp(line, "hidden-state") == 0) {
+        hidden_state(screen);
+        return 0;
+    }
     if (strcmp(line, "wm-state") == 0) {
         uint32_t icon = 0;
         int state = wm_state(&icon);
@@ -380,6 +405,19 @@ static int handle_command(xcb_screen_t *screen, const char *line) {
         }
         printf("demands-state %d\n", found);
         fflush(stdout);
+    } else if (strncmp(line, "ask-hidden ", 11) == 0) {
+        xcb_client_message_event_t event = {0};
+        event.response_type = XCB_CLIENT_MESSAGE;
+        event.format = 32;
+        event.window = win;
+        event.type = intern("_NET_WM_STATE");
+        event.data.data32[0] = atoi(line + 11) ? 1 : 0;
+        event.data.data32[1] = intern("_NET_WM_STATE_HIDDEN");
+        event.data.data32[3] = 1;
+        xcb_send_event(conn, 0, screen->root,
+                       XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT | XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY,
+                       (const char *)&event);
+        xcb_flush(conn);
     } else if (strncmp(line, "demands ", 8) == 0 || strcmp(line, "activate") == 0) {
         xcb_client_message_event_t event = {0};
         event.response_type = XCB_CLIENT_MESSAGE;

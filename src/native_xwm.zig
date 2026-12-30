@@ -28,6 +28,7 @@ pub const Atoms = struct {
     change_state: Atom = 0,
     motif: Atom = 0,
     move_resize: Atom = 0,
+    hidden: Atom = 0,
 
     pub fn modeAtoms(self: Atoms) @import("native_xwm_mode.zig").Atoms {
         return .{ .fullscreen = self.fullscreen, .horizontal = self.horizontal, .vertical = self.vertical, .modal = self.modal };
@@ -107,6 +108,7 @@ pub const Manager = struct {
         self.atoms.pid = xwm_atom(self.connection, "_NET_WM_PID");
         self.atoms.motif = xwm_atom(self.connection, "_MOTIF_WM_HINTS");
         self.atoms.move_resize = xwm_atom(self.connection, "_NET_WM_MOVERESIZE");
+        self.atoms.hidden = xwm_atom(self.connection, "_NET_WM_STATE_HIDDEN");
         self.atoms.change_state = xwm_atom(self.connection, "WM_CHANGE_STATE");
         self.atoms.fullscreen = xwm_atom(self.connection, "_NET_WM_STATE_FULLSCREEN");
         self.atoms.horizontal = xwm_atom(self.connection, "_NET_WM_STATE_MAXIMIZED_HORZ");
@@ -117,7 +119,7 @@ pub const Manager = struct {
         const utf8 = xwm_atom(self.connection, "UTF8_STRING");
         if (self.atoms.fullscreen == 0 or self.atoms.horizontal == 0 or self.atoms.vertical == 0 or supported == 0 or wm_check == 0 or name == 0 or utf8 == 0) return;
         // Only what is implemented, not the rest of EWMH.
-        const list = [_]Atom{ wm_check, name, self.atoms.move_resize, self.atoms.net_state, self.atoms.modal, self.atoms.fullscreen, self.atoms.horizontal, self.atoms.vertical };
+        const list = [_]Atom{ wm_check, name, self.atoms.move_resize, self.atoms.net_state, self.atoms.modal, self.atoms.fullscreen, self.atoms.horizontal, self.atoms.vertical, self.atoms.hidden };
         _ = c.xcb_change_property(self.connection, c.XCB_PROP_MODE_REPLACE, self.root, supported, c.XCB_ATOM_ATOM, 32, list.len, &list);
         _ = c.xcb_change_property(self.connection, c.XCB_PROP_MODE_REPLACE, self.root, wm_check, c.XCB_ATOM_WINDOW, 32, 1, &owner);
         _ = c.xcb_change_property(self.connection, c.XCB_PROP_MODE_REPLACE, owner, wm_check, c.XCB_ATOM_WINDOW, 32, 1, &owner);
