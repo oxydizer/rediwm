@@ -14,7 +14,7 @@ pub fn save(allocator: std.mem.Allocator, io: Io, path: []const u8, id: []const 
     defer allocator.free(original);
     const result = try patch(allocator, original, id, key, value);
     defer allocator.free(result);
-    try setting_save.writeValidated(allocator, io, path, result);
+    try setting_save.writeChecked(allocator, io, path, result, original);
 }
 
 /// Write a touchscreen's `output` assignment, creating the record if needed.
@@ -51,7 +51,7 @@ pub fn reset(allocator: std.mem.Allocator, io: Io, path: []const u8, id: []const
     const result = try resetPatch(allocator, original, id);
     defer allocator.free(result);
     if (std.mem.eql(u8, original, result)) return;
-    try setting_save.writeValidated(allocator, io, path, result);
+    try setting_save.writeChecked(allocator, io, path, result, original);
 }
 
 pub fn patch(a: std.mem.Allocator, original: []const u8, id: []const u8, comptime key: []const u8, value: device.Value(key)) ![]u8 {

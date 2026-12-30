@@ -1,4 +1,4 @@
-// Watches the compositor config file's directory, wired into the Wayland event loop.
+// Watches the compositor config file, also behind links, wired into the Wayland event loop.
 const std = @import("std");
 const wl = @import("wayland").server.wl;
 const platform = @import("platform");
@@ -10,9 +10,8 @@ const loader = @import("config").loader;
 const log = std.log.scoped(.config);
 
 pub const ConfigWatcher = struct {
-    watcher: platform.watch.Watcher,
+    file: platform.followed.File,
     path: []const u8,
-    basename: []const u8,
     source: ?*wl.EventSource = null,
 
     pub fn deinit(self: *ConfigWatcher, allocator: std.mem.Allocator) void {
@@ -20,7 +19,7 @@ pub const ConfigWatcher = struct {
             src.remove();
             self.source = null;
         }
-        self.watcher.deinit();
+        self.file.deinit();
         allocator.free(self.path);
     }
 };
@@ -30,46 +29,31 @@ pub fn init(path: []const u8, server: *Server) !ConfigWatcher {
     const owned_path = try allocator.dupe(u8, path);
     errdefer allocator.free(owned_path);
 
-    var watcher = platform.watch.Watcher.init() catch return error.WatchFailed;
-    errdefer watcher.deinit();
-
     // Completed writes and atomic replacements only: a modification can
     // observe an editor's empty or half-written file, and a transient empty
     // config would reset live display scales and placement.
-    _ = watcher.add(std.fs.path.dirname(path) orelse ".", .{ .written = true, .moved_to = true }) orelse return error.WatchFailed;
+    var file = platform.followed.File.init(allocator, owned_path) catch return error.WatchFailed;
+    errdefer file.deinit();
 
     const event_loop = server.wl_server.getEventLoop();
     const source = event_loop.addFd(
         *Server,
-        watcher.fd,
+        file.watcher.fd,
         .{ .readable = true },
         handleFd,
         server,
     ) catch return error.EventLoopFailed;
 
     return .{
-        .watcher = watcher,
+        .file = file,
         .path = owned_path,
-        .basename = std.fs.path.basename(owned_path),
         .source = source,
     };
 }
 
-const Pending = struct {
-    basename: []const u8,
-    reload: bool = false,
-
-    fn event(self: *Pending, ev: platform.watch.Event) void {
-        if (ev.name.len != 0 and !std.mem.eql(u8, ev.name, self.basename)) return;
-        if (ev.flags.matches(.{ .written = true, .moved_to = true })) self.reload = true;
-    }
-};
-
 fn handleFd(_: c_int, _: wl.EventMask, server: *Server) c_int {
     const watcher = &(server.config_watcher orelse return 0);
-    var pending: Pending = .{ .basename = watcher.basename };
-    watcher.watcher.drain(&pending, Pending.event) catch {};
-    if (pending.reload) requestFromWatch(server);
+    if (watcher.file.changed()) requestFromWatch(server);
     return 0;
 }
 

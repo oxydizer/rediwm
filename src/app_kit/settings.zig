@@ -166,11 +166,15 @@ pub const Settings = struct {
     /// Watches the directories holding the config and theme files, so atomic
     /// saves are seen too. A missing directory is replaced by its nearest
     /// existing parent: call again after events, so a created directory gets
-    /// its own watch (re-adding a watch is harmless).
+    /// its own watch (re-adding a watch is harmless). Links are followed, and
+    /// the folders on their way watched too.
     pub fn watch(self: *const Settings, watcher: platform.watch.Watcher) void {
         for ([_]?[:0]const u8{ self.config_path, self.theme_path }) |maybe_path| {
-            const parent = std.fs.path.dirname(maybe_path orelse continue) orelse continue;
-            _ = watcher.addOrParent(parent, .{ .written = true, .moved_to = true, .created = true, .deleted = true });
+            const path = maybe_path orelse continue;
+            var arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
+            defer arena.deinit();
+            for (platform.followed.places(arena.allocator(), path) catch continue) |place|
+                _ = watcher.addOrParent(place.folder, .{ .written = true, .moved_to = true, .created = true, .deleted = true });
         }
     }
 

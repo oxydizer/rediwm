@@ -196,7 +196,8 @@ fn run(init: std.process.Init) !void {
         // Notify readers after deletion, including a pack shadowing a built-in ID.
         if (changed_config) |config_path| {
             const bytes = try @import("config").path.read(a, config_path);
-            try @import("platform").fs.writeRegular(a, config_path, bytes);
+            const paths = @import("config").path;
+            try paths.replace(a, io, config_path, paths.save_suffix, bytes, bytes);
         }
         return;
     }

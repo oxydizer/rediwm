@@ -19,6 +19,7 @@ pub const Stat = struct {
     dev: u64,
     ino: u64,
     uid: u32,
+    gid: u32,
     /// The type and permission bits, as `st_mode`.
     mode: u32,
 };
@@ -37,14 +38,14 @@ pub fn statAt(dir: c_int, path: [*:0]const u8, follow: bool) ?Stat {
     switch (builtin.os.tag) {
         .linux => {
             var info: linux.Statx = undefined;
-            const result = linux.statx(dir, path, if (follow) 0 else linux.AT.SYMLINK_NOFOLLOW, .{ .UID = true, .MODE = true, .INO = true }, &info);
+            const result = linux.statx(dir, path, if (follow) 0 else linux.AT.SYMLINK_NOFOLLOW, .{ .UID = true, .GID = true, .MODE = true, .TYPE = true, .INO = true }, &info);
             if (linux.errno(result) != .SUCCESS) return null;
-            return .{ .dev = @as(u64, info.dev_major) << 32 | info.dev_minor, .ino = info.ino, .uid = info.uid, .mode = info.mode };
+            return .{ .dev = @as(u64, info.dev_major) << 32 | info.dev_minor, .ino = info.ino, .uid = info.uid, .gid = info.gid, .mode = info.mode };
         },
         .freebsd => {
             var info: std.c.Stat = undefined;
             if (std.c.fstatat(dir, path, &info, if (follow) 0 else std.c.AT.SYMLINK_NOFOLLOW) != 0) return null;
-            return .{ .dev = @intCast(info.dev), .ino = @intCast(info.ino), .uid = info.uid, .mode = info.mode };
+            return .{ .dev = @intCast(info.dev), .ino = @intCast(info.ino), .uid = info.uid, .gid = info.gid, .mode = info.mode };
         },
         else => unreachable,
     }
@@ -166,15 +167,6 @@ pub fn writeRegular(a: std.mem.Allocator, path: []const u8, data: []const u8) Wr
     try writeAll(fd, data);
 }
 
-/// Before a new file is moved over `path`. Moving opens and waits for nothing,
-/// but would put a file where a pipe or a device was.
-pub fn checkReplaceable(a: std.mem.Allocator, path: []const u8) error{ OutOfMemory, NotRegular }!void {
-    const name = try a.dupeSentinel(u8, path, 0);
-    defer a.free(name);
-    const named = statAt(cwd, name, true) orelse return;
-    if (named.mode & std.posix.S.IFMT != std.posix.S.IFREG) return error.NotRegular;
-}
-
 test "only a regular file is read, and nothing else is waited for" {
     const t = std.testing;
     const io = t.io;
@@ -232,9 +224,6 @@ test "only a regular file is read, and nothing else is waited for" {
     try t.expectError(error.NotRegular, writeRegular(a, try at(a, root, "to-pipe"), "x"));
     var byte: [1]u8 = undefined;
     try t.expectEqual(@as(isize, 0), std.c.read(reader, &byte, 1));
-    try t.expectError(error.NotRegular, checkReplaceable(a, try at(a, root, "to-pipe")));
-    try checkReplaceable(a, try at(a, root, "link"));
-    try checkReplaceable(a, try at(a, root, "none"));
 }
 
 pub const AttributeError = error{

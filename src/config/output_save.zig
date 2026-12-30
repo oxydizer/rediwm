@@ -1,7 +1,8 @@
 //! Patch only the selected connector's mode, scale or position fields, then atomically replace
 //! the config. Validate both versions so an invalid file is never overwritten.
 const std = @import("std");
-const readConfig = @import("path.zig").read;
+const config_path = @import("path.zig");
+const readConfig = config_path.read;
 const Io = std.Io;
 const loader = @import("loader.zig");
 const theme = @import("ui").theme;
@@ -12,26 +13,21 @@ pub const Patch = @import("output_config.zig").Patch;
 /// A validated file staged before the display commit; publish only after it succeeds.
 pub const Prepared = struct {
     allocator: std.mem.Allocator,
-    io: Io,
     path: []const u8,
-    temporary: []const u8,
+    staged: @import("platform").replace.Staged,
     original: []const u8,
     config: ?loader.Config,
 
-    pub fn publish(self: Prepared) !void {
+    pub fn publish(self: *Prepared) !void {
         // Do not overwrite an external editor's newer state while the
         // compositor was testing the staged output change.
-        const current = try readConfig(self.allocator, self.path);
-        defer self.allocator.free(current);
-        if (!std.mem.eql(u8, self.original, current)) return error.ConfigChanged;
-        try @import("platform").fs.checkReplaceable(self.allocator, self.path);
-        try Io.Dir.rename(.cwd(), self.temporary, .cwd(), self.path, self.io);
+        try config_path.unchanged(self.allocator, self.path, self.original);
+        try config_path.publish(&self.staged);
     }
 
     pub fn deinit(self: *Prepared) void {
         if (self.config) |*config| config.deinit();
-        Io.Dir.cwd().deleteFile(self.io, self.temporary) catch {};
-        self.allocator.free(self.temporary);
+        self.staged.deinit();
         self.allocator.free(self.original);
     }
 };
@@ -64,15 +60,8 @@ pub fn prepareAll(allocator: std.mem.Allocator, io: Io, path: []const u8, patche
     }
     var checked = try loader.loadFromBytes(allocator, result, path, environ, io);
     errdefer checked.deinit();
-    const stat = try Io.Dir.cwd().statFile(io, path, .{});
-    const temporary = try std.fmt.allocPrint(allocator, "{s}.display-save.tmp", .{path});
-    errdefer allocator.free(temporary);
-    const file = try Io.Dir.cwd().createFile(io, temporary, .{ .exclusive = true, .permissions = stat.permissions });
-    defer file.close(io);
-    errdefer Io.Dir.cwd().deleteFile(io, temporary) catch {};
-    try file.writeStreamingAll(io, result);
-    try file.sync(io);
-    return .{ .allocator = allocator, .io = io, .path = path, .temporary = temporary, .original = original, .config = checked };
+    const staged = try @import("platform").replace.Staged.init(allocator, io, path, ".display-save.tmp", result);
+    return .{ .allocator = allocator, .path = path, .staged = staged, .original = original, .config = checked };
 }
 
 fn patchText(allocator: std.mem.Allocator, original: []const u8, name: []const u8, patch: Patch) ![]u8 {

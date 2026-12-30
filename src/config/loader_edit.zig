@@ -1,8 +1,8 @@
 //! Config file editing: rewrite or splice one section of the TOML in place.
 
 const std = @import("std");
-const writeRegular = @import("platform").fs.writeRegular;
-const readConfig = @import("path.zig").read;
+const config_path = @import("path.zig");
+const readConfig = config_path.read;
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const theme_mod = @import("ui").theme;
@@ -87,12 +87,12 @@ pub fn replaceTaskbarThemeSection(allocator: Allocator, io: Io, path: []const u8
 /// Replaces the section starting with `header` by `body` (a whole section,
 /// header line included), or removes it for null, leaving everything else as
 /// it was. A section that is not there yet goes at the end.
-pub fn rewriteSection(allocator: Allocator, _: Io, path: []const u8, header: []const u8, body: ?[]const u8) void {
+pub fn rewriteSection(allocator: Allocator, io: Io, path: []const u8, header: []const u8, body: ?[]const u8) void {
     const existing = readConfig(allocator, path) catch |err| {
         // A file that is there and cannot be read keeps what it has.
         if (err != error.FileNotFound) return log.warn("rewrite '{s}' in '{s}': {}", .{ header, path, err });
         const text = body orelse return;
-        writeRegular(allocator, path, text) catch return;
+        config_path.create(allocator, io, path, text) catch |failure| log.warn("write '{s}' to '{s}': {}", .{ header, path, failure });
         return;
     };
     defer allocator.free(existing);
@@ -100,7 +100,7 @@ pub fn rewriteSection(allocator: Allocator, _: Io, path: []const u8, header: []c
     var out: std.ArrayList(u8) = .empty;
     defer out.deinit(allocator);
     spliceSection(allocator, &out, existing, header, body) catch return;
-    writeRegular(allocator, path, out.items) catch |err| {
+    config_path.replace(allocator, io, path, config_path.save_suffix, out.items, existing) catch |err| {
         log.warn("rewrite '{s}' in '{s}': {}", .{ header, path, err });
     };
 }

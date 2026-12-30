@@ -618,10 +618,7 @@ pub fn default(allocator: Allocator) !Config {
 }
 
 pub fn generateDefault(io: Io, path: []const u8) !void {
-    if (std.fs.path.dirname(path)) |dir| {
-        try Io.Dir.cwd().createDirPath(io, dir);
-    }
-    try @import("platform").fs.writeRegular(std.heap.page_allocator, path, default_file.source);
+    try @import("path.zig").create(std.heap.page_allocator, io, path, default_file.source);
 }
 
 pub fn loadDefault(allocator: Allocator, io: Io, environ: std.process.Environ) !Config {
