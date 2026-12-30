@@ -27,7 +27,7 @@ const icons = @import("../icon_service.zig");
 
 pub const Mode = enum { start, launcher };
 
-const Action = union(enum) { open_app: usize, launch: usize, pin: usize, forget: usize, show: view.View, power, settings, drill_back, drill_focus: usize, drill_close: usize, drill_new, drill_close_all };
+const Action = union(enum) { open_app: usize, launch: usize, pin: usize, forget: usize, show: view.View, power, settings, drill_back, drill_focus: usize, drill_float: usize, drill_close: usize, drill_action: usize };
 
 open: bool = false,
 mode: Mode = .start,
@@ -77,6 +77,7 @@ window_server: ?*anyopaque = null,
 window_snapshot: groups.Snapshot = .{},
 drill: ?groups.Drill = null,
 drill_picks: []const groups.Pick = &.{},
+drill_actions: []const view.windows_view.ActionRow = &.{},
 window_counts: [][]const u8 = &.{},
 tree_generation: u64 = 0,
 painted_generation: u64 = 0,
@@ -135,6 +136,7 @@ pub fn showMode(self: *Start, app: *App, mode: Mode) void {
     self.window_snapshot.clear();
     self.drill = null;
     self.drill_picks = &.{};
+    self.drill_actions = &.{};
     self.painted_generation = 0;
     if (self.window_server) |server| _ = self.window_snapshot.refresh(server) catch {
         self.dismiss();
@@ -178,6 +180,7 @@ pub fn dismiss(self: *Start) void {
     self.tip = .{};
     self.drill = null;
     self.drill_picks = &.{};
+    self.drill_actions = &.{};
     self.window_counts = &.{};
     self.window_snapshot.clear();
     self.painted_generation = 0;
@@ -390,6 +393,7 @@ fn endDrill(self: *Start) void {
     if (self.drill == null) return;
     self.drill = null;
     self.drill_picks = &.{};
+    self.drill_actions = &.{};
     self.drillChanged();
 }
 
@@ -421,25 +425,27 @@ fn drillFocusClick(ctx: ?*anyopaque, index: usize) void {
     callbackOwner(ctx).pending = .{ .drill_focus = index };
 }
 fn drillActionClick(ctx: ?*anyopaque, index: usize) void {
-    if (index >= native_drill_actions.len) return;
-    callbackOwner(ctx).pending = switch (native_drill_actions[index]) {
-        .close_all => .drill_close_all,
-        else => .drill_new,
-    };
+    callbackOwner(ctx).pending = .{ .drill_action = index };
+}
+fn drillFloatClick(ctx: ?*anyopaque, index: usize) void {
+    callbackOwner(ctx).pending = .{ .drill_float = index };
 }
 fn drillCloseClick(ctx: ?*anyopaque, index: usize) void {
     callbackOwner(ctx).pending = .{ .drill_close = index };
 }
-// The native float row button is not implemented here.
-// The shared preview rim has its own validated window command path.
-fn unavailableDrillControl(_: ?*anyopaque, _: usize) void {}
 
 const drill_model = @import("../start_menu/drill_model.zig");
-const native_drill_actions = [_]drill_model.Action{ .new_window, .close_all };
 
 fn drillPosition(self: *const Start) usize {
     const drill = self.drill orelse return 0;
-    return drill.position(self.drill_picks, &native_drill_actions);
+    return drill.position(self.drill_picks, self.drill_actions);
+}
+
+/// The workspace in view, while they are numbered.
+fn hereWorkspace(self: *const Start) ?u32 {
+    var state: native.struct_desktop_workspace_state = .{};
+    native.desktop_workspace_state(self.window_server orelse return null, &state);
+    return if (state.enabled) state.current else null;
 }
 
 fn drillSpec(self: *Start, mem: std.mem.Allocator) !?view.windows_view.Spec {
@@ -457,6 +463,9 @@ fn drillSpec(self: *Start, mem: std.mem.Allocator) !?view.windows_view.Spec {
     const picks = try mem.alloc(groups.Pick, count);
     const windows = try mem.alloc(view.windows_view.Window, count);
     var used: usize = 0;
+    const here = self.hereWorkspace();
+    var elsewhere = false;
+    var split: ?bool = null; // Of the window in use, or else the first.
     for (self.window_snapshot.rows) |row| {
         if (!row.matches(entry) or self.drill.?.isClosing(row.id)) continue;
         const mask = if (self.window_server) |server| if (self.window_snapshot.revision) |revision|
@@ -468,9 +477,14 @@ fn drillSpec(self: *Start, mem: std.mem.Allocator) !?view.windows_view.Spec {
         windows[used] = .{
             .id = row.id,
             .title = try mem.dupe(u8, if (row.title.len != 0) row.title else result.name),
-            .detail = try mem.dupe(u8, view.windows_view.detail(&detail, row.workspace, null, row.minimized, row.active)),
+            .detail = try mem.dupe(u8, view.windows_view.detail(&detail, row.workspace, if (row.tiling) row.floats else null, row.minimized, row.active)),
             .focused = row.active,
+            .floating = if (row.can_float) row.floats else null,
         };
+        if (here) |number| if (row.workspace) |own| if (own != number) {
+            elsewhere = true;
+        };
+        if (split == null or row.active) split = row.can_split;
         used += 1;
     }
     if (used == 0) {
@@ -478,12 +492,9 @@ fn drillSpec(self: *Start, mem: std.mem.Allocator) !?view.windows_view.Spec {
         return null;
     }
     self.drill_picks = picks[0..used];
-    const position = self.drill.?.reconcile(self.drill_picks, &native_drill_actions);
-    const actions = try mem.alloc(view.windows_view.ActionRow, native_drill_actions.len);
-    for (native_drill_actions, actions) |action, *row| row.* = .{
-        .action = action,
-        .label = if (action == .close_all) i18n.tr("Close All Windows") else i18n.tr("Open New Window"),
-    };
+    const actions = try view.windows_view.actionRows(mem, if (elsewhere) here else null, split orelse false);
+    self.drill_actions = actions;
+    const position = self.drill.?.reconcile(self.drill_picks, actions);
     return .{
         .app_index = index,
         .app_name = result.name,
@@ -495,7 +506,7 @@ fn drillSpec(self: *Start, mem: std.mem.Allocator) !?view.windows_view.Spec {
         .callbacks = .{
             .back = drillBackClick,
             .focus = drillFocusClick,
-            .toggle_float = unavailableDrillControl,
+            .toggle_float = drillFloatClick,
             .close = drillCloseClick,
             .action = drillActionClick,
         },
@@ -522,33 +533,62 @@ fn focusDrill(self: *Start, index: usize, keyboard: bool) void {
     _ = native.desktop_launcher_activate(server, pick.id, &raw, pick.app_id.len, revision, keyboard);
 }
 
-/// Asks a listed window to close; the list goes on without it.
-fn closePick(self: *Start, index: usize, revision: u64, keyboard: bool) void {
-    const server = self.window_server orelse return;
+fn command(self: *Start, index: usize, revision: u64, keyboard: bool, what: native.enum_desktop_launcher_command) bool {
+    const server = self.window_server orelse return false;
     const pick = self.drill_picks[index];
-    if (native.desktop_launcher_close(server, pick.id, pick.app_id.ptr, pick.app_id.len, revision, keyboard))
-        self.drill.?.markClosing(pick.id);
+    return native.desktop_launcher_command(server, pick.id, pick.app_id.ptr, pick.app_id.len, revision, keyboard, what);
 }
 
-fn closeDrill(self: *Start, index: usize) void {
-    if (!self.actionCurrent(false) or self.drill == null or index >= self.drill_picks.len) return;
-    self.closePick(index, self.window_snapshot.revision orelse return, false);
+/// The menu stays open and shows what came of it.
+fn commandOne(self: *Start, index: usize, keyboard: bool, what: native.enum_desktop_launcher_command) void {
+    if (!self.actionCurrent(keyboard) or self.drill == null or index >= self.drill_picks.len) return;
+    if (!self.command(index, self.window_snapshot.revision orelse return, keyboard, what)) return;
+    // Closing: the list goes on without it, also while its client asks.
+    if (what == native.LAUNCHER_CLOSE) self.drill.?.markClosing(self.drill_picks[index].id);
+    self.commanded();
+}
+
+fn commandAll(self: *Start, keyboard: bool, what: native.enum_desktop_launcher_command) void {
+    if (!self.actionCurrent(keyboard) or self.drill == null) return;
+    const server = self.window_server orelse return;
+    var revision = self.window_snapshot.revision orelse return;
+    for (0..self.drill_picks.len) |index| {
+        _ = self.command(index, revision, keyboard, what);
+        // Each can change the list. The others are still found by their own
+        // identity.
+        if (native.desktop_launcher_windows(server, null, 0, &revision) == std.math.maxInt(usize)) break;
+    }
+    self.commanded();
+}
+
+/// Whether it floats is no part of the list's revision.
+fn commanded(self: *Start) void {
+    self.window_snapshot.revision = null;
+    if (self.window_server) |server| _ = self.window_snapshot.refresh(server) catch return self.dismiss();
     self.rebuild = true;
 }
 
-fn closeAllDrill(self: *Start, keyboard: bool) void {
-    if (!self.actionCurrent(keyboard) or self.drill == null) return;
-    const server = self.window_server orelse return;
-    var revision: u64 = 0;
-    if (native.desktop_launcher_windows(server, null, 0, &revision) == std.math.maxInt(usize) or
-        self.window_snapshot.revision != revision) return;
-    for (0..self.drill_picks.len) |index| {
-        self.closePick(index, revision, keyboard);
-        // One that closes at once changes the list. Every other is still
-        // found by its own identity.
-        _ = native.desktop_launcher_windows(server, null, 0, &revision);
+fn runDrillAction(self: *Start, app: *App, index: usize, keyboard: bool) void {
+    if (index >= self.drill_actions.len) return;
+    switch (self.drill_actions[index].action) {
+        .new_window => self.newDrillWindow(app, keyboard),
+        .move_here => self.commandAll(keyboard, native.LAUNCHER_MOVE_HERE),
+        .toggle_split => {
+            const target = for (self.drill_picks, 0..) |pick, at| {
+                if (self.isActive(pick.id)) break at;
+            } else 0;
+            self.commandOne(target, keyboard, native.LAUNCHER_TOGGLE_SPLIT);
+        },
+        .close_all => {
+            self.commandAll(keyboard, native.LAUNCHER_CLOSE);
+            self.endDrill();
+        },
     }
-    self.endDrill();
+}
+
+fn isActive(self: *const Start, id: u64) bool {
+    for (self.window_snapshot.rows) |row| if (row.id == id) return row.active;
+    return false;
 }
 
 fn newDrillWindow(self: *Start, app: *App, keyboard: bool) void {
@@ -568,15 +608,15 @@ fn drillKey(self: *Start, app: *App, sym: u32) bool {
                 c.XKB_KEY_Page_Up, c.XKB_KEY_Home => .first,
                 else => .last,
             };
-            if (self.drill.?.navigate(direction, self.drill_picks, &native_drill_actions)) {
+            if (self.drill.?.navigate(direction, self.drill_picks, self.drill_actions)) {
                 self.rebuild = true;
                 self.ensure_selection = true;
             }
         },
         c.XKB_KEY_Return, c.XKB_KEY_KP_Enter => {
-            switch (self.drill.?.activation(self.drill_picks, &native_drill_actions) orelse return true) {
+            switch (self.drill.?.activation(self.drill_picks, self.drill_actions) orelse return true) {
                 .focus => |index| self.focusDrill(index, true),
-                .action => |index| if (native_drill_actions[index] == .close_all) self.closeAllDrill(true) else self.newDrillWindow(app, true),
+                .action => |index| self.runDrillAction(app, index, true),
             }
         },
         else => return false,
@@ -609,6 +649,7 @@ fn buildTree(self: *Start) !void {
     self.indices = &.{};
     self.pinned_count = 0;
     self.drill_picks = &.{};
+    self.drill_actions = &.{};
     self.window_counts = &.{};
     self.hover_item = null;
     _ = self.arena.reset(.retain_capacity);
@@ -1059,9 +1100,9 @@ fn apply(self: *Start, app: *App) void {
         .launch => |index| if (self.actionCurrent(false)) self.launch(app, index),
         .drill_back => self.endDrill(),
         .drill_focus => |index| self.focusDrill(index, false),
-        .drill_close => |index| self.closeDrill(index),
-        .drill_new => self.newDrillWindow(app, false),
-        .drill_close_all => self.closeAllDrill(false),
+        .drill_float => |index| self.commandOne(index, false, native.LAUNCHER_TOGGLE_FLOATING),
+        .drill_close => |index| self.commandOne(index, false, native.LAUNCHER_CLOSE),
+        .drill_action => |index| self.runDrillAction(app, index, false),
         .show => |mode| {
             self.endDrill();
             self.tile_len = 0;
@@ -1379,6 +1420,13 @@ pub fn appendFooterControls(self: *Start, mem: std.mem.Allocator, controls: *std
     }
 }
 
+/// Of the buttons in the header, whose number varies.
+fn newWindowButton(root: *Widget) ?*Widget {
+    const buttons = findNamed(root, "drill_actions") orelse return null;
+    for (buttons.children) |*item| if (item.kind.button.id == 0) return item;
+    return null;
+}
+
 pub fn snapshot(self: *Start, mem: std.mem.Allocator) ?Inspection.MenuState {
     if (!self.open) return null;
     const viewport = self.resultsWidget() orelse return null;
@@ -1387,7 +1435,7 @@ pub fn snapshot(self: *Start, mem: std.mem.Allocator) ?Inspection.MenuState {
     if (self.drill != null) {
         const root = if (self.root) |*r| r else return null;
         if (findNamed(root, "drill_back")) |back| self.appendWidgetRow(back, root, mem, &rows, "start/drill/back") catch return null;
-        if (findNamed(root, "drill_window_action")) |action| self.appendWidgetRow(action, root, mem, &rows, "start/drill/new") catch return null;
+        if (newWindowButton(root)) |action| self.appendWidgetRow(action, root, mem, &rows, "start/drill/new") catch return null;
     }
     return .{ .kind = if (self.mode == .launcher) "launcher" else "start", .rows = rows.items };
 }

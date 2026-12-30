@@ -70,6 +70,10 @@ pub fn apply(surface: *Surface) bool {
     // A dialog may have been promised the focus of its owner.
     if (server.*.pending_focus == surface.map_id) pending.clear(server);
     if (front) |window| {
+        // Next to it also in the order of last use, as in Classic's list.
+        surface.focus_order = window.focus_order;
+        server.*.focus_sequence +|= 1;
+        window.focus_order = server.*.focus_sequence;
         // Behind it, out of sight too; a pinned window comes back up by its
         // own rule, and a dialog stays with its owner.
         if (surface.owner == null and window != surface) c.rediwm_node_place_below(&surface.tree.*.node, &window.tree.*.node);

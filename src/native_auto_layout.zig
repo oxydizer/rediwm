@@ -381,6 +381,11 @@ pub export fn window_floating_state(surface: *Surface, out: *c.struct_desktop_wi
     out.floats = floating(surface) or surface.tile != 0;
 }
 
+/// Whether the window is a tile of a split layout that shows now.
+pub fn inSplit(surface: *Surface) bool {
+    return tileOf(surface) != null;
+}
+
 pub export fn window_toggle_floating(target: ?*Surface) bool {
     const requested = target orelse return false;
     if (neverTiles(requested)) return false;

@@ -2807,9 +2807,9 @@ test "launcher snapshots stable owner roots across workspaces and only activates
     try expect(!seat.notification_dispatch);
     try expect(surfaces[0].minimized);
     // Closing answers to the same row, identity and revision.
-    try expect(!c.desktop_launcher_close(&server, second, app, app.len, revision - 1, false));
-    try expect(!c.desktop_launcher_close(&server, different, app, app.len, revision, false));
-    try expect(!c.desktop_launcher_close(&server, second, app, app.len, revision, true));
+    try expect(!c.desktop_launcher_command(&server, second, app, app.len, revision - 1, false, c.LAUNCHER_CLOSE));
+    try expect(!c.desktop_launcher_command(&server, different, app, app.len, revision, false, c.LAUNCHER_MOVE_HERE));
+    try expect(!c.desktop_launcher_command(&server, second, app, app.len, revision, true, c.LAUNCHER_CLOSE));
     try expect(!c.desktop_launcher_activate(&server, second, app, app.len, revision - 1, false));
     try expect(!c.desktop_launcher_activate(&server, different, app, app.len, revision, false));
     try expect(!c.desktop_launcher_activate(&server, surfaces[5].map_id, app, app.len, revision, false));

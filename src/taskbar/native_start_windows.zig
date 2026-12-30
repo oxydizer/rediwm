@@ -14,6 +14,10 @@ pub const Row = struct {
     focus_order: u64 = 0,
     active: bool,
     minimized: bool,
+    tiling: bool = false,
+    floats: bool = false,
+    can_float: bool = false,
+    can_split: bool = false,
 
     /// Classic's list: the last one used comes first, and a window that is
     /// minimized goes to the end.
@@ -78,6 +82,10 @@ pub const Snapshot = struct {
                 .focus_order = row.focus_order,
                 .active = row.active,
                 .minimized = row.minimized,
+                .tiling = row.tiling,
+                .floats = row.floats,
+                .can_float = row.can_float,
+                .can_split = row.can_split,
             };
             valid += 1;
         }

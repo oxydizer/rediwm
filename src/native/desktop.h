@@ -535,6 +535,9 @@ struct desktop_launcher_window {
   uint32_t workspace;
   uint64_t focus_order; /* the higher, the later it had the focus; 0 never */
   bool active, minimized;
+  /* On a workspace that tiles; whether it floats there; whether that can be
+   * changed now; and whether it is a tile of a split layout in view. */
+  bool tiling, floats, can_float, can_split;
 };
 /* SIZE_MAX means refused/unavailable, not an empty desktop. */
 size_t desktop_launcher_windows(void *server, struct desktop_launcher_window *out,
@@ -548,9 +551,16 @@ bool desktop_launcher_action_allowed(void *server, bool keyboard);
 bool desktop_launcher_activate(void *server, uint64_t id, const uint8_t *app_id,
                                size_t length, uint64_t revision, bool keyboard);
 
-/* Ask the listed window to close, as its titlebar does, by the same rules. */
-bool desktop_launcher_close(void *server, uint64_t id, const uint8_t *app_id,
-                            size_t length, uint64_t revision, bool keyboard);
+/* What a card or its app's buttons do to a listed window, by the same rules. The
+ * menu stays open, and the focus where it is. */
+enum desktop_launcher_command {
+  LAUNCHER_CLOSE, /* asks it, as its titlebar does */
+  LAUNCHER_TOGGLE_FLOATING,
+  LAUNCHER_TOGGLE_SPLIT,
+  LAUNCHER_MOVE_HERE, /* to the workspace in view */
+};
+bool desktop_launcher_command(void *server, uint64_t id, const uint8_t *app_id, size_t length,
+                              uint64_t revision, bool keyboard, enum desktop_launcher_command command);
 
 /* Private Start/Launcher rim host. Bit 31 means decorated, low bits use
  * ui.window_chrome.Slot. The action requires an actual physical primary
