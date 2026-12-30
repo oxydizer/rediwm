@@ -15,7 +15,7 @@ const Host = struct {
             .lock => .screen_locked,
             .deactivate => .suspended,
             .end => .session_ended,
-            .device, .focus => .compositor_lost,
+            .device, .focus, .output => .compositor_lost,
         });
         // Teardown can re-enter during notification.
         self.fence.lose(.end);

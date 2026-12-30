@@ -453,6 +453,7 @@ fn initProtocols(server: *Server) CompositorError!void {
     server.backend.events.new_output.add(&server.new_output);
     if (server.session) |session| {
         session.events.active.add(&server.session_active);
+        @import("../Keyboard.zig").refreshPromptSeat(server);
     }
     @import("../global_filter.zig").install(server);
 }

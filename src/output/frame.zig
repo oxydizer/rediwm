@@ -21,7 +21,55 @@ const syncLayout = Output.syncLayout;
 const scaled = Output.scaled;
 const timestamp = Output.timestamp;
 
+extern fn wlr_output_is_headless(output: *wlr.Output) bool;
+
+fn isolatedOutput(raw: *wlr.Output) bool {
+    // No assurance about retained planes on DRM or a nested host.
+    return wlr_output_is_headless(raw) and raw.hardware_cursor == null and
+        raw.cursor_front_buffer == null and raw.attach_render_locks == 0;
+}
+
+// Private compositor-thread entry, once per head of an already attached
+// batch. No production caller. The owner keeps the batch alive across
+// synchronous callbacks. Success means commit observed, never presentation.
+pub fn submitPrivateEmpty(output: *Output) error{ProtectedOutputRejected}!void {
+    const server = output.server;
+    const fence = &server.prompt_capture;
+    const ledger = fence.presentation orelse return error.ProtectedOutputRejected;
+    ledger.output_transaction = true;
+    if (fence.pending() != ledger) {
+        fence.invalidateLease();
+        return error.ProtectedOutputRejected;
+    }
+    errdefer if (fence.presentation == ledger) fence.invalidateLease();
+    const raw = output.wlr_output;
+    const id = output.id;
+    if (server.locker != null or server.greeter_mode or fence.lease != null or
+        !output.isAvailable() or raw.frame_pending or output.flip_pending)
+        return error.ProtectedOutputRejected;
+
+    var ids: [64]usize = undefined;
+    var count: usize = 0;
+    var it = server.outputs.iterator(.forward);
+    while (it.next()) |item| {
+        if (!item.isAvailable() or !isolatedOutput(item.wlr_output) or count == ids.len)
+            return error.ProtectedOutputRejected;
+        ids[count] = item.id;
+        count += 1;
+    }
+    var state: wlr.Output.State = undefined;
+    if (!isolatedOutput(raw) or !ledger.prepareOutput(ids[0..count], id, raw.commit_seq, raw.width, raw.height, &state))
+        return error.ProtectedOutputRejected;
+    defer state.finish();
+    // Never fall back to the ordinary scene, retry or synthesize feedback.
+    if (!raw.testState(&state) or fence.pending() != ledger or !isolatedOutput(raw) or
+        !raw.commitState(&state) or fence.pending() != ledger or !ledger.observedCommit(id))
+        return error.ProtectedOutputRejected;
+}
+
 pub fn commitFrameState(output: *Output, state: *wlr.Output.State) bool {
+    // This path has no protected scene classification, including retries.
+    if (output.server.prompt_capture.presentation != null) output.server.prompt_capture.invalidateLease();
     if (output.color.pending) {
         var copy = state.*;
         // The test borrows the rest of the state and owns only its LUT reference.
@@ -467,6 +515,7 @@ fn presentScene(output: *Output, scene_output: *SceneOutput, timing: *trace.Fram
 pub fn setDisplayMode(output: *Output, mode: @import("../output_modes.zig").Choice) bool {
     var state = wlr.Output.State.init();
     defer state.finish();
+    output.server.prompt_capture.invalidateLease();
     mode.setState(&state);
     if (!output.wlr_output.testState(&state) or !output.wlr_output.commitState(&state)) return false;
     output.frame_retry.reset();
@@ -483,6 +532,7 @@ pub fn handleRequestState(
     event: *wlr.Output.event.RequestState,
 ) void {
     const output: *Output = @fieldParentPtr("request_state", listener);
+    output.server.prompt_capture.invalidateLease();
 
     var state = wlr.Output.State.init();
     defer state.finish();
@@ -511,8 +561,67 @@ pub fn handleRequestState(
     if (output.server.idle) |idle| idle.recheckInhibitors();
 }
 
+// Walk the active Classic roster only while a verified submission is
+// outstanding. IDs are stable for the lifetime of each live Output.
+fn promptFeedback(output: *Output, seq: u32, event: @import("../capture/prompt_fence.zig").Presentation.Event) void {
+    const fence = &output.server.prompt_capture;
+    const batch = fence.presentation orelse return;
+    if (batch.output_transaction and !isolatedOutput(output.wlr_output)) return fence.invalidateLease();
+    var ids: [64]usize = undefined;
+    var count: usize = 0;
+    var it = output.server.outputs.iterator(.forward);
+    while (it.next()) |item| {
+        if (batch.output_transaction and (!item.isAvailable() or !isolatedOutput(item.wlr_output)))
+            return fence.invalidateLease();
+        if (!item.isAvailable()) continue;
+        if (count == ids.len) return fence.invalidateLease();
+        ids[count] = item.id;
+        count += 1;
+    }
+    fence.observePresentation(ids[0..count], .{ .id = output.id, .commit = seq }, event);
+}
+
+pub fn handlePromptCommit(listener: *wl.Listener(*wlr.Output.event.Commit), event: *wlr.Output.event.Commit) void {
+    const output: *Output = @fieldParentPtr("prompt_commit", listener);
+    const fence = &output.server.prompt_capture;
+    if (fence.presentation == null) return;
+    const state = event.state;
+    var fields = state.committed;
+    if (event.output != output.wlr_output or !fields.buffer or state.tearing_page_flip)
+        return fence.invalidateLease();
+    // Only a dedicated GPU producer may claim the paired timeline fields.
+    // The ledger checks both object identities and points. The headless
+    // admission guard in promptFeedback remains unchanged.
+    const synced = fields.wait_timeline and fields.signal_timeline;
+    if (synced) {
+        fields.wait_timeline = false;
+        fields.signal_timeline = false;
+    }
+    fields.buffer = false;
+    fields.damage = false;
+    if (@as(u32, @bitCast(fields)) != 0) return fence.invalidateLease();
+    const buffer = state.buffer orelse return fence.invalidateLease();
+    if (buffer.width != event.output.width or buffer.height != event.output.height or
+        state.buffer_src_box.width != 0 or state.buffer_src_box.height != 0 or
+        state.buffer_dst_box.width != 0 or state.buffer_dst_box.height != 0)
+        return fence.invalidateLease();
+    if (synced) {
+        promptFeedback(output, event.output.commit_seq, .{ .gpu_commit = .{ .output = event.output, .state = state } });
+    } else {
+        promptFeedback(output, event.output.commit_seq, .{ .commit = buffer });
+    }
+}
+
 pub fn handlePresent(listener: *wl.Listener(*wlr.Output.event.Present), event: *wlr.Output.event.Present) void {
     const output: *Output = @fieldParentPtr("present", listener);
+    const fence = &output.server.prompt_capture;
+    if (fence.presentation != null) {
+        if (event.output != output.wlr_output or event.commit_seq != event.output.commit_seq) {
+            fence.invalidateLease();
+        } else {
+            promptFeedback(output, event.commit_seq, .{ .present = event.presented });
+        }
+    }
     trace.presented(event);
     if (vrr.active(output)) output.commit_refresh = .{} else output.commit_refresh.presented(event);
     late.notePresent(output, event);

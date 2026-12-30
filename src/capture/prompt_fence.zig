@@ -3,16 +3,102 @@
 const std = @import("std");
 const worker = @import("../screenshot/worker.zig");
 const Fence = @This();
+pub const Presentation = @import("prompt_presentation.zig");
+pub const Lease = @import("prompt_lease.zig");
 
 blocked: bool = false,
 first_allowed_job: u64 = 1,
 next_job: u64 = 1,
 owner: ?Watch = null,
 loss: ?Cause = null,
+lease: ?Lease = null,
+presentation: ?*Presentation = null,
+roster: @import("../input/prompt_roster.zig") = .{},
+
+pub fn leaveSeat(self: *Fence, terminal: bool) void {
+    self.invalidateLease();
+    self.roster.leave(terminal);
+}
+
+pub fn enterSeat(self: *Fence, seat: *const anyopaque, name: []const u8) void {
+    self.invalidateLease();
+    self.roster.enter(seat, name);
+}
+
+pub fn keyboardAdded(self: *Fence, comptime C: type, seat: *const anyopaque, device: *const anyopaque, handle: anytype) void {
+    self.invalidateLease();
+    self.roster.add(C, seat, device, handle);
+}
+
+pub fn invalidateLease(self: *Fence) void {
+    self.detach(.output);
+}
+
+fn detach(self: *Fence, cause: Cause) void {
+    const detached = self.presentation;
+    self.presentation = null;
+    if (self.lease != null) self.lease = null;
+    // Detach first. Releasing the last producer reference can run listeners.
+    if (detached) |ledger| {
+        const cancel = ledger.output_transaction and self.blocked and self.loss == null;
+        const target = self.owner;
+        if (cancel) {
+            self.owner = null;
+            self.loss = cause;
+        }
+        if (ledger.fence == @as(*const anyopaque, @ptrCast(self))) ledger.revoke();
+        if (cancel) {
+            if (target) |watcher| watcher.cancel(watcher.context, cause);
+        }
+    }
+}
+
+pub fn pending(self: *const Fence) ?*Presentation {
+    const ledger = self.presentation orelse return null;
+    const watcher = self.owner orelse return null;
+    if (!self.blocked or self.loss != null or watcher.context != ledger.owner or ledger.fence != @as(*const anyopaque, @ptrCast(self)) or
+        self.roster.seat == null or ledger.seat_epoch != self.roster.epoch) return null;
+    return ledger;
+}
+
+pub fn observePresentation(self: *Fence, active: []const usize, head: Lease.Head, event: Presentation.Event) void {
+    if (self.presentation == null) return;
+    const ledger = self.pending() orelse return self.invalidateLease();
+    if (!ledger.observe(active, head, event)) self.invalidateLease();
+}
+
+pub fn protectedReceipts(self: *const Fence) ?[]const Lease.Receipt {
+    const ledger = self.pending() orelse return null;
+    return ledger.complete();
+}
+
+pub fn validateLease(self: *Fence, live: Lease.Live) bool {
+    const bound = if (self.lease) |*value| value else return false;
+    if (self.blocked and self.loss == null) {
+        if (self.owner) |watcher| {
+            if (watcher.context == bound.owner and watcher.device == bound.registration.device and
+                self.roster.current(live.registration, live.seat_name) and bound.matches(live)) {
+                if (self.protectedReceipts()) |actual| {
+                    const ledger = self.presentation orelse return false;
+                    if (ledger.ticket.manager_generation != bound.ticket.manager_generation) {
+                        self.invalidateLease();
+                        return false;
+                    }
+                    // Both sets must independently match the frozen lease.
+                    var observed = live;
+                    observed.receipts = actual;
+                    if (bound.matches(observed)) return true;
+                }
+            }
+        }
+    }
+    self.invalidateLease();
+    return false;
+}
 
 // One compositor-thread cancellation target per closed fence. No grant,
 // key handling, renewal or capture release. Device identity only revokes.
-pub const Cause = enum { lock, deactivate, focus, device, end };
+pub const Cause = enum { lock, deactivate, focus, device, end, output };
 pub const Watch = struct {
     context: *anyopaque,
     cancel: *const fn (*anyopaque, Cause) void,
@@ -45,11 +131,16 @@ pub fn watch(self: *Fence, target: Watch) bool {
 }
 
 pub fn removed(self: *Fence, device: *const anyopaque) void {
+    // Any roster change invalidates the previous neutral-seat check.
+    self.invalidateLease();
+    self.roster.remove(device);
     const target = self.owner orelse return;
     if (target.device == device) self.lose(.device);
 }
 
 pub fn lose(self: *Fence, cause: Cause) void {
+    self.detach(cause);
+    if (cause == .deactivate or cause == .end) self.roster.leave(cause == .end);
     // Latch even before registration. Closing admission cancels other
     // producers synchronously and those callbacks can invalidate the host.
     if (!self.blocked or self.loss != null) return;

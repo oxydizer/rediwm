@@ -296,6 +296,7 @@ test "greeter signs in through rediwm-dm and exits only once the session starts"
     const display = try wl.Server.create();
     defer display.destroy();
     var server: Server = undefined;
+    server.prompt_capture = .{};
     server.outputs.init();
     server.wl_server = display;
     server.io = std.testing.io;
@@ -433,6 +434,7 @@ test "greeter fades at display cadence and reports quiet only after both outputs
     var fixture = try sn.TestScene.create();
     defer fixture.destroy();
     var server: Server = undefined;
+    server.prompt_capture = .{};
     server.wl_server = display;
     server.outputs.init();
     server.input.cursor_holds = .{};
@@ -492,6 +494,7 @@ test "greeter reports a lost login service and exits to be replaced" {
     const display = try wl.Server.create();
     defer display.destroy();
     var server: Server = undefined;
+    server.prompt_capture = .{};
     server.outputs.init();
     server.wl_server = display;
     server.shutting_down = false;
