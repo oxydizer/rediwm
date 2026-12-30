@@ -21,12 +21,22 @@ const syncLayout = Output.syncLayout;
 const scaled = Output.scaled;
 const timestamp = Output.timestamp;
 
-extern fn wlr_output_is_headless(output: *wlr.Output) bool;
+extern fn rediwm_prompt_output_isolated(output: *wlr.Output) bool;
+const isolatedOutput = rediwm_prompt_output_isolated;
 
-fn isolatedOutput(raw: *wlr.Output) bool {
-    // No assurance about retained planes on DRM or a nested host.
-    return wlr_output_is_headless(raw) and raw.hardware_cursor == null and
-        raw.cursor_front_buffer == null and raw.attach_render_locks == 0;
+// Recheck the frozen roster after backend testing, before consuming the
+// one-use submission. A sibling head can invalidate the entire batch.
+fn stillIsolated(output: *Output, ids: []const usize) bool {
+    var it = output.server.outputs.iterator(.forward);
+    var i: usize = 0;
+    var found = false;
+    while (it.next()) |item| {
+        if (i >= ids.len or item.id != ids[i] or !item.isAvailable() or
+            !isolatedOutput(item.wlr_output)) return false;
+        if (item == output) found = true;
+        i += 1;
+    }
+    return found and i == ids.len;
 }
 
 // Private compositor-thread entry, once per head of an already attached
@@ -73,7 +83,7 @@ fn submitEmpty(output: *Output, clean: bool) error{ProtectedOutputRejected}!void
         return error.ProtectedOutputRejected;
     defer state.finish();
     // Never fall back to the ordinary scene, retry or synthesize feedback.
-    if (!raw.testState(&state) or fence.outputBatch() != ledger or !isolatedOutput(raw) or
+    if (!raw.testState(&state) or fence.outputBatch() != ledger or !stillIsolated(output, ids[0..count]) or
         server.locker != null or fence.lease != null or !output.isAvailable() or
         !ledger.takePrivate(ids[0..count], id, raw.commit_seq, raw.width, raw.height, &state) or
         !raw.commitState(&state) or fence.outputBatch() != ledger or !ledger.observedCommit(id))

@@ -1,6 +1,18 @@
 // Owned output assembly, wlroots 0.20 ABI. Geometry is resolved by projection;
 // scene nodes below are resource/feedback transports, never world geometry.
 #include "scene_output_internal.h"
+#include <wlr/backend/headless.h>
+
+// Negative screen for both private and clean CPU submissions. Only the
+// headless backend has no physical planes here. Even a hidden cursor can
+// acquire a new image asynchronously. Never mutate cursor policy to pass.
+bool rediwm_prompt_output_isolated(struct wlr_output *out) {
+    return wlr_output_is_headless(out) && !out->non_desktop &&
+        !out->hardware_cursor && !out->cursor_front_buffer &&
+        out->attach_render_locks == 0 &&
+        out->cursors.next == &out->cursors && out->cursors.prev == &out->cursors &&
+        out->layers.next == &out->layers && out->layers.prev == &out->layers;
+}
 
 // The parts: scene_output_collect.c turns the graph into this frame's entries,
 // scene_output_effects.c decides which glass blurs are re-taken and
