@@ -171,3 +171,55 @@ test "event sounds: arguments, choices, a missing player and the installed theme
     try t.expectEqualStrings("zulu", themes[1].id);
     try t.expectEqualStrings("Zulu Bells", themes[1].name);
 }
+
+extern "c" fn mkfifo([*:0]const u8, std.c.mode_t) c_int;
+
+test "event sounds: an index or a sound that is no regular file is passed over, never waited for" {
+    var f: Fixture = undefined;
+    try f.init();
+    defer f.deinit();
+    const a = f.arena.allocator();
+    const at = struct {
+        fn at(arena: std.mem.Allocator, root: []const u8, path: []const u8) ![:0]u8 {
+            return std.fmt.allocPrintSentinel(arena, "{s}/{s}", .{ root, path }, 0);
+        }
+    }.at;
+    const good = "[Sound Theme]\nName=Good\nDirectories=kept\n";
+    // Nobody writes to the pipes, so opening one to read would last forever.
+    for ([_][]const u8{ "pipe", "link-to-pipe", "folder", "large", "dangling" }) |name| {
+        try f.temp.dir.createDirPath(t.io, try std.fmt.allocPrint(a, "own/sounds/{s}", .{name}));
+        try f.write(try std.fmt.allocPrint(a, "shared/sounds/{s}/index.theme", .{name}), good);
+        try f.write(try std.fmt.allocPrint(a, "shared/sounds/{s}/kept/bell.oga", .{name}), "");
+    }
+    try t.expectEqual(0, mkfifo(try at(a, f.root, "own/sounds/pipe/index.theme"), 0o600));
+    try f.temp.dir.symLink(t.io, "../pipe/index.theme", "own/sounds/link-to-pipe/index.theme", .{});
+    try f.temp.dir.createDirPath(t.io, "own/sounds/folder/index.theme");
+    const filler: [64 * 1024]u8 = @splat('#');
+    try f.write("own/sounds/large/index.theme", "[Sound Theme]\nName=Large\n" ++ filler);
+    try f.temp.dir.symLink(t.io, "nothing", "own/sounds/dangling/index.theme", .{});
+    // The index of the next data directory counts, as if this one had none.
+    for ([_][]const u8{ "pipe", "link-to-pipe", "folder", "large", "dangling" }) |name|
+        try f.expect(try std.fmt.allocPrint(a, "shared/sounds/{s}/kept/bell.oga", .{name}), name, "C", .bell);
+
+    // An index with nothing in it, and one that is not text, are plain themes.
+    try f.write("own/sounds/garbled/index.theme", "\x00\xff[[Sound Theme\nDirectories=../..,/,\x01\n=\n[Sound Theme]\nInherits=/etc,..,\xff\x00\n");
+    try f.write("own/sounds/garbled/stereo/bell.oga", "");
+    try f.expect("own/sounds/garbled/stereo/bell.oga", "garbled", "C", .bell);
+
+    // A linked index is read, and linked sounds play: both stay regular files.
+    try f.write("elsewhere/index.theme", "[Sound Theme]\nName=Linked\nDirectories=set\n");
+    try f.write("elsewhere/bell.oga", "");
+    try f.temp.dir.createDirPath(t.io, "own/sounds/linked/set");
+    try f.temp.dir.symLink(t.io, "../../../elsewhere/index.theme", "own/sounds/linked/index.theme", .{});
+    try f.temp.dir.symLink(t.io, "../../../../elsewhere/bell.oga", "own/sounds/linked/set/bell-window-system.wav", .{});
+    try t.expectEqual(0, mkfifo(try at(a, f.root, "own/sounds/linked/set/bell-window-system.oga"), 0o600));
+    try f.temp.dir.createDirPath(t.io, "own/sounds/linked/set/bell-window-system.ogg");
+    try t.expectEqual(0, mkfifo(try at(a, f.root, "own/sounds/linked/set/bell-window-system.disabled"), 0o600));
+    try f.expect("own/sounds/linked/set/bell-window-system.wav", "linked", "C", .bell);
+
+    // Settings lists every theme that has a readable index somewhere.
+    const themes = try catalog.installed(f.context("linked", "C"), a);
+    try t.expectEqual(7, themes.len);
+    try t.expectEqualStrings("Linked", themes[6].name);
+    for (themes[1..6]) |theme| try t.expectEqualStrings("Good", theme.name);
+}

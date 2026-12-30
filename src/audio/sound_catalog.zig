@@ -8,6 +8,7 @@ const std = @import("std");
 const protocol = @import("../ipc/protocol.zig");
 const config = @import("config");
 const key_file = @import("key_file");
+const platform = @import("platform");
 
 /// The sounds RediWM knows. `bell` stands for the standard bell names, which
 /// it prefers; `message`, `complete` and `window-attention` are older names.
@@ -202,7 +203,9 @@ pub const Search = struct {
     }
 
     /// The first file or marker wins, so `<name>.disabled` silences an event
-    /// that a parent theme has a sound for.
+    /// that a parent theme has a sound for. Only regular files are offered to
+    /// the player, but it opens the path itself: one replaced by a pipe in
+    /// between holds that player until the service's limit, never a worker.
     pub fn find(self: Search, event: Event) !Match {
         const names = try namesOf(self.a, event);
         for (self.themes) |theme| for (theme.places) |place| for (names) |name| for (place.languages) |dir| {
@@ -247,15 +250,20 @@ fn addPlace(context: Context, a: std.mem.Allocator, places: *std.ArrayList(Place
     try places.append(a, .{ .path = path, .languages = found.items });
 }
 
-fn readIndex(context: Context, a: std.mem.Allocator, bases: []const []const u8, name: []const u8) !?[]const u8 {
-    for (bases) |base| {
-        const path = try std.fmt.allocPrint(a, "{s}/{s}/index.theme", .{ base, name });
-        return std.Io.Dir.cwd().readFileAlloc(context.io, path, a, .limited(max_index)) catch |err| switch (err) {
-            error.OutOfMemory => return error.OutOfMemory,
-            else => continue,
-        };
-    }
+/// The first index that can be read, in data directory order. One that is a
+/// pipe, a device, a directory or too long counts as missing.
+fn readIndex(a: std.mem.Allocator, bases: []const []const u8, name: []const u8) !?[]const u8 {
+    for (bases) |base| if (try readOneIndex(a, base, name)) |index| return index;
     return null;
+}
+
+/// Distributions link indexes, so links count, but only to a regular file.
+fn readOneIndex(a: std.mem.Allocator, base: []const u8, name: []const u8) !?[]const u8 {
+    const path = try std.fmt.allocPrint(a, "{s}/{s}/index.theme", .{ base, name });
+    return platform.fs.readRegular(a, path, max_index, true) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => null,
+    };
 }
 
 const Subdir = struct { path: []const u8, profile: []const u8 };
@@ -263,7 +271,7 @@ const Subdir = struct { path: []const u8, profile: []const u8 };
 fn loadTheme(context: Context, a: std.mem.Allocator, bases: []const []const u8, languages: []const []const u8, name: []const u8) std.mem.Allocator.Error!Theme {
     var subdirs: std.ArrayList(Subdir) = .empty;
     var parents: std.ArrayList([]const u8) = .empty;
-    if (try readIndex(context, a, bases, name)) |index| {
+    if (try readIndex(a, bases, name)) |index| {
         var listed = std.mem.tokenizeAny(u8, key_file.get(index, "Sound Theme", "Directories") orelse "", ",;");
         while (listed.next()) |raw| {
             const path = std.mem.trimEnd(u8, std.mem.trim(u8, raw, " \t\r"), "/");
@@ -332,8 +340,7 @@ pub fn installed(context: Context, a: std.mem.Allocator) ![]const Installed {
             if (result.items.len == max_listed) break;
             if ((entry.kind != .directory and entry.kind != .sym_link and entry.kind != .unknown) or !validName(entry.name)) continue;
             for (result.items) |known| if (std.mem.eql(u8, known.id, entry.name)) continue :next;
-            const path = try std.fmt.allocPrint(a, "{s}/{s}/index.theme", .{ base, entry.name });
-            const index = std.Io.Dir.cwd().readFileAlloc(context.io, path, a, .limited(max_index)) catch continue;
+            const index = try readOneIndex(a, base, entry.name) orelse continue;
             if (std.mem.eql(u8, key_file.get(index, "Sound Theme", "Hidden") orelse "", "true")) continue;
             const id = try a.dupe(u8, entry.name);
             const title = std.mem.trim(u8, key_file.get(index, "Sound Theme", "Name") orelse "", " \t\r");

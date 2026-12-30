@@ -207,6 +207,21 @@ test "event sounds: requests are answered, bounded and still answered without a 
     try t.expectEqualStrings("SoundPlayerUnavailable", f.host.last_error[0..f.host.last_error_len]);
 }
 
+extern "c" fn mkfifo([*:0]const u8, std.c.mode_t) c_int;
+
+test "event sounds: a theme whose index is a pipe does not hold the worker" {
+    var f: Fixture = undefined;
+    try f.init(recorder);
+    defer f.deinit();
+    const root = try f.temp.dir.realPathFileAlloc(t.io, ".", f.arena.allocator());
+    try t.expectEqual(0, mkfifo(try std.fmt.allocPrintSentinel(f.arena.allocator(), "{s}/sounds/test/index.theme", .{root}, 0), 0o600));
+    try f.service.inspect(f.host.reply());
+    try f.service.play("bell", f.host.reply());
+    try t.expectEqualStrings("bell", try f.played());
+    try t.expectEqual(2, f.host.replies);
+    try t.expect(f.host.pid != null);
+}
+
 test "event sounds: ending with work queued and a player running" {
     var f: Fixture = undefined;
     try f.init("#!/bin/sh\nexec /bin/sleep 1\n");
