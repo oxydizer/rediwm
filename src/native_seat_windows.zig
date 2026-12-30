@@ -29,7 +29,11 @@ pub export fn seat_activate_window(seat: *Seat, surface: *Surface) void {
     if (hidden.*.tab_hidden) seat.server.*.tab_host.*.show.?(hidden);
     if (!workspace.visible(surface)) return;
     var owner: ?*Surface = surface;
-    while (owner) |window| : (owner = window.owner) window.minimized = false;
+    while (owner) |window| : (owner = window.owner) {
+        if (!window.minimized) continue;
+        window.minimized = false;
+        if (@hasDecl(c, "xwm_set_minimized") and window.xwindow != null) c.xwm_set_minimized(window, false);
+    }
     c.window_refresh(seat.server);
     const target = c.window_modal(surface);
     c.window_raise(target);

@@ -191,7 +191,9 @@ pub export fn map_content(surface: *Surface) void {
         }
         if (surface.owner != null) c.window_place_dialog(surface) else if (surface.titlebar_tabs == null or !server.tab_host.*.place.?(surface)) @import("native_placement.zig").place(surface);
         _ = rules.update(surface);
-        const chosen = @import("native_map_focus.zig").apply(surface);
+        // A managed X11 window may start iconic. It still receives a
+        // map ID/taskbar entry but never takes focus while hidden.
+        const chosen = if (surface.minimized) true else @import("native_map_focus.zig").apply(surface);
         rules.reconcile(server);
         c.desktop_windows_changed(server);
         if (!chosen and workspace.visible(surface)) server.desktop_selected = false;
@@ -201,7 +203,7 @@ pub export fn map_content(surface: *Surface) void {
         }
     }
     if (surface.x_unmanaged and surface.workspace_id == 0) surface.workspace_id = if (surface.owner != null) workspace.slot(surface.owner) else workspace.active(server);
-    if (!workspace.visible(surface)) enabled = false;
+    if (surface.minimized or !workspace.visible(surface)) enabled = false;
     if (surface.owner != null and !c.window_visible(surface.owner)) enabled = false;
     c.rediwm_node_set_enabled(&surface.tree.*.node, enabled);
 }

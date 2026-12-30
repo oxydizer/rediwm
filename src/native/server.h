@@ -465,6 +465,7 @@ bool xwm_init(struct server *server);
 void xwm_finish(struct server *server);
 void xwm_associate(struct surface *surface);
 void xwm_mapped(struct surface *surface);
+void xwm_set_minimized(struct surface *surface, bool minimized);
 void xwm_commit_mode(struct surface *surface);
 bool xwm_geometry_settled(struct surface *surface);
 void xwm_reconfigure(struct surface *surface);

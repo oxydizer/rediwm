@@ -588,6 +588,7 @@ export fn window_minimize(target: *Surface) void {
     if (s.drag_restore.held) window_drag_restore_end(s, true);
     c.popup_close_children(s);
     s.minimized = true;
+    if (xwayland and s.xwindow != null) c.xwm_set_minimized(s, true);
     s.strip_return = .{};
     layouts.cancelWindowSlide(s);
     c.window_refresh(s.server);

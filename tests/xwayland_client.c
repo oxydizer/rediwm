@@ -290,6 +290,14 @@ static int handle_command(xcb_screen_t *screen, const char *line) {
         maybe_request_fullscreen();
         return 0;
     }
+    if (strcmp(line, "mode-premap-iconic") == 0 || strcmp(line, "mode-premap-normal") == 0) {
+        if (mapped) return 1;
+        uint32_t hints[9] = {2, 0, strcmp(line, "mode-premap-iconic") == 0 ? 3 : 1};
+        xcb_change_property(conn, XCB_PROP_MODE_REPLACE, win, XCB_ATOM_WM_HINTS,
+                            XCB_ATOM_WM_HINTS, 32, 9, hints);
+        xcb_flush(conn);
+        return 0;
+    }
     if (strcmp(line, "mode-premap-fullscreen") == 0) {
         if (mapped) return 1;
         xcb_atom_t atom = intern(mode_names[0]);
