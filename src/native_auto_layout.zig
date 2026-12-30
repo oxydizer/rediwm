@@ -662,7 +662,11 @@ pub export fn window_divider_end(server: *Server, cancel: bool) void {
     var drag = current.drag orelse return;
     current.drag = null;
     const entry = &current.trees[drag.slot][drag.head];
-    if (!cancel or !drag.moved or entry.identity != drag.identity) return drag.deinit();
+    if (!cancel or !drag.moved or entry.identity != drag.identity) {
+        // Its windows go back to the sizes that their clients have.
+        if (drag.held == .seam and drag.moved) @import("native_repaint_origin.zig").emit(server, .auto_layout_window_layout_action);
+        return drag.deinit();
+    }
     // The next pass drops members that closed meanwhile.
     switch (drag.held) {
         .split => |held| {
@@ -1279,8 +1283,12 @@ fn arrange(server: *Server) bool {
                 if (remembered(surface) == null) surface.strip_return = .{};
                 // Not one that was elsewhere: new, floating, hidden, or on another display.
                 if (strips.place(surface, rect, all_edges, &entry.strip, slides and surface.strip_output == head.mode.identity)) moved = true;
-                // It has been asked for its last size.
-                if (surface.staged_edge != 0 and current.drag == null) surface.staged_settling = true;
+                // It has been asked for its last size, and may have answered:
+                // then no commit follows that would look at it again.
+                if (surface.staged_edge != 0 and !surface.staged_settling and current.drag == null) {
+                    surface.staged_settling = true;
+                    moved = true;
+                }
             }
             if (current.painting) {
                 if (entry.strip.motion.placed()) {

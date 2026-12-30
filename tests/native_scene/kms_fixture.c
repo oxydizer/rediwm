@@ -111,12 +111,13 @@ drmModeResPtr drmModeGetResources(int fd) {
   begun = true;
   ipc_suite = !strcmp(scenario, "ipc-suite");
   settings_app = refused || !strncmp(scenario, "settings-", 9) || ipc_suite;
-  if (ipc_suite) {
+  static int suite_outputs;
+  if (ipc_suite && !suite_outputs) {
     const char *requested = getenv("REDIWM_TEST_IPC_OUTPUTS");
     assert(requested && (!strcmp(requested, "1") || !strcmp(requested, "2")));
-    connected = atoi(requested);
+    connected = suite_outputs = atoi(requested); // The monitor changes it later.
   }
-  bool pair = configured || (settings_app && (!ipc_suite || connected == 2)) || !strcmp(scenario, "sleep") || !strcmp(scenario, "login") || !strcmp(scenario, "poweroff") || !strcmp(scenario, "unproven") || !strcmp(scenario, "keylight") || !strcmp(scenario, "dual") || !strcmp(scenario, "lock") || hotplug;
+  bool pair = configured || (settings_app && (!ipc_suite || suite_outputs == 2)) || !strcmp(scenario, "sleep") || !strcmp(scenario, "login") || !strcmp(scenario, "poweroff") || !strcmp(scenario, "unproven") || !strcmp(scenario, "keylight") || !strcmp(scenario, "dual") || !strcmp(scenario, "lock") || hotplug;
   if (!live) dual = pair && connected == 2;
   result->count_crtcs = result->count_connectors = pair ? 2 : 1;
   result->crtcs = malloc(2 * sizeof(uint32_t));

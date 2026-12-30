@@ -76,6 +76,7 @@ static unsigned test_fill;
 // REDIWM_TEST_MARGIN=N: N transparent pixels round the window geometry, where
 // toolkits that draw their own titlebar put their shadow.
 static int test_margin;
+static int test_size_step;
 static const char *app_id = "rediwm.zoom-fixture";
 static const char *title = "Zoom fixture";
 static int late_app_id = 0;
@@ -327,6 +328,11 @@ static void top_configure(void *data, struct xdg_toplevel *t, int32_t w,
   if (height < test_min_h) height = test_min_h;
   if (test_max_w && width > test_max_w) width = test_max_w;
   if (test_max_h && height > test_max_h) height = test_max_h;
+  // As a terminal: whole cells only, without saying so in the size limits.
+  if (test_size_step) {
+    width -= width % test_size_step;
+    height -= height % test_size_step;
+  }
 }
 // A close-confirmation transient used by the window-group regression. The
 // marker lets the harness cancel once, then allow the ordinary close path.
@@ -739,6 +745,7 @@ int main(int argc, char *argv[]) {
   test_no_child = getenv("REDIWM_TEST_NO_CHILD") != NULL;
   test_opaque_region = getenv("REDIWM_TEST_OPAQUE_REGION") != NULL;
   if (getenv("REDIWM_TEST_FILL")) test_fill = (unsigned)strtoul(getenv("REDIWM_TEST_FILL"), NULL, 16);
+  if (getenv("REDIWM_TEST_SIZE_STEP")) test_size_step = atoi(getenv("REDIWM_TEST_SIZE_STEP"));
   if (getenv("REDIWM_TEST_MARGIN")) test_margin = atoi(getenv("REDIWM_TEST_MARGIN"));
   const char *rect = getenv("REDIWM_TEST_PERF_DAMAGE_RECT");
   perf_rect_set = rect && sscanf(rect, "%d,%d,%d,%d", &perf_rect[0], &perf_rect[1],
@@ -840,6 +847,7 @@ int main(int argc, char *argv[]) {
           configure_held = 0;
         }
         if (!strcmp(command, "maximize\n")) xdg_toplevel_set_maximized(toplevel);
+        if (!strcmp(command, "minimize\n")) xdg_toplevel_set_minimized(toplevel);
         if (!strcmp(command, "unmaximize\n")) xdg_toplevel_unset_maximized(toplevel);
         if (!strcmp(command, "fullscreen\n")) xdg_toplevel_set_fullscreen(toplevel, NULL);
         if (!strcmp(command, "unfullscreen\n")) xdg_toplevel_unset_fullscreen(toplevel);

@@ -1613,6 +1613,9 @@ if __name__ == "__main__":
     if only in (None, "border-offscreen-neighbors"): border_offscreen_neighbors()
     if only in (None, "grid-card-offscreen-neighbors"): grid_and_card_offscreen_neighbors()
     if only in (None, "border-resize-seam"): border_resize_seam()
+    if only in (None, "border-seam-lifecycle"):
+        import scrolling_seam_lifecycle
+        scrolling_seam_lifecycle.main([])
     if only in (None, "border-seam-curves"):
         from scrolling_seam_curves import seam_curves, seam_mixed_cover
         seam_mixed_cover()
