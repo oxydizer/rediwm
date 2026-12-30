@@ -94,6 +94,7 @@ pub const IdleManager = struct {
     new_inhibitor_listener: wl.Listener(*wlr.IdleInhibitorV1) = .init(handleNewInhibitor),
     inhibitors: wl.list.Head(TrackedInhibitor, .link) = undefined,
 
+    screensaver_serving: bool = false,
     bus_inhibitors: std.ArrayList(BusInhibitor) = .empty,
     last_bus_cookie: u32 = 0,
 

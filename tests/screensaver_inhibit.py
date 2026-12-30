@@ -84,11 +84,28 @@ def main():
                 other.close_sync(None)
                 wait_for(lambda: state()['inhibitor_count'] == 0, 'departed client kept its inhibitors')
                 assert state()['is_inhibited'] is False
+
+                # Keep the holder connected while replacing the service itself.
+                bus_path = '/org/freedesktop/DBus'
+                (old,) = call(conn, BUS, bus_path, BUS, 'GetNameOwner', '(s)', (NAME,))
+                saver(conn, 'Inhibit', '(ss)', ('mpv', 'still playing'))
+                assert state()['inhibitor_count'] == 1
+                (result,) = call(conn, BUS, bus_path, BUS, 'RequestName', '(su)', (NAME, 6))
+                assert result == 1, result
+                wait_for(lambda: state()['inhibitor_count'] == 0, 'takeover left a stale inhibitor')
+                try:
+                    call(conn, old, '/ScreenSaver', NAME, 'Inhibit', '(ss)', ('mpv', 'after takeover'))
+                except GLib.Error as err:
+                    assert Gio.DBusError.get_remote_error(err) == 'org.freedesktop.DBus.Error.NotSupported', err
+                else:
+                    raise AssertionError('old unique name still accepted Inhibit')
+                s = state()
+                assert s['inhibitor_count'] == 0 and not s['is_inhibited'], s
         finally:
             stop_process(proc)
             log.close()
     conn.close_sync(None)
-    print('PASS: ScreenSaver Inhibit/UnInhibit, owner checks, blank after release, GetActive, departure cleanup')
+    print('PASS: ScreenSaver Inhibit/UnInhibit, owner checks, blank after release, GetActive, departure cleanup, takeover')
 
 
 if __name__ == '__main__':
