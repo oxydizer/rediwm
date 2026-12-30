@@ -48,6 +48,8 @@ pub export fn window_refresh(server: *Server) void {
             continue;
         }
         if (!isWindow(surface) or surface.map_id == 0) continue;
+        // Whatever minimized or restored it: the taskbar, a tab, a layout.
+        if (@hasDecl(c, "xwm_set_minimized")) c.xwm_set_minimized(surface, surface.minimized);
         const visible = window_visible(surface);
         if (!visible) c.popup_close_children(surface);
         c.rediwm_node_set_enabled(&surface.tree.*.node, visible);

@@ -21,6 +21,7 @@ const Window = struct {
     pid: i32 = 0,
     modal: bool = false,
     mapped: bool = false,
+    iconic: bool = false,
     override_redirect: bool = false,
     // Names the surface that shows this window.
     serial: u64 = 0,
@@ -54,6 +55,7 @@ const Window = struct {
 
     fn detach(self: *Window) void {
         self.mapped = false;
+        self.iconic = false;
         self.serial = 0;
         self.modes.unmap();
         self.free = null;
@@ -89,7 +91,7 @@ const Window = struct {
     fn publishWmState(self: *const Window, manager: *Manager, mapped: bool) void {
         if (self.override_redirect) return;
         const atom = manager.atoms.wm_state;
-        const property = [_]u32{ if (mapped) 1 else 0, c.XCB_NONE };
+        const property = [_]u32{ if (!mapped) 0 else if (self.iconic) 3 else 1, c.XCB_NONE };
         _ = c.xcb_change_property(manager.connection, c.XCB_PROP_MODE_REPLACE, self.id, atom, atom, 32, property.len, &property);
     }
 
@@ -193,6 +195,17 @@ const Window = struct {
             c.desktop_windows_changed(manager.server);
             @import("native_repaint_origin.zig").emit(manager.server, .xwm_windows_publish_hints);
         }
+    }
+
+    // ICCCM StateHint applies only to the initial managed map, not to
+    // arbitrary property changes on an already mapped window.
+    fn readInitialIconic(self: *Window, manager: *Manager) bool {
+        const reply = getProperty(manager, self.id, c.XCB_ATOM_WM_HINTS, c.XCB_GET_PROPERTY_TYPE_ANY) orelse return false;
+        defer c.free(reply);
+        if (reply.bytes_after != 0 or reply.format != 32 or reply.value_len < 3 or
+            (reply.type != c.XCB_ATOM_WM_HINTS and reply.type != c.XCB_ATOM_ATOM)) return false;
+        const words: [*]const u32 = @ptrCast(@alignCast(c.xcb_get_property_value(reply).?));
+        return words[0] & (1 << 1) != 0 and words[2] == 3;
     }
 
     fn readHints(self: *Window, manager: *Manager) void {
@@ -545,6 +558,7 @@ fn mapRequested(manager: *Manager, window: *Window) void {
     // Override-redirect windows bypass MapRequest. The XID may have held
     // that role on a previous map. Read the premap state with this managed
     // map proof, but leave the stored role to the actual MapNotify.
+    window.iconic = window.readInitialIconic(manager);
     window.updateModal(manager, .read, true);
     for ([_]Atom{ c.XCB_ATOM_WM_TRANSIENT_FOR, c.XCB_ATOM_WM_NAME, c.XCB_ATOM_WM_CLASS }) |atom| window.readProperty(manager, atom);
     window.readPid(manager);
@@ -667,11 +681,23 @@ export fn xwm_forget(surface: *Surface) void {
 export fn xwm_mapped(surface: *Surface) void {
     const manager = Manager.of(surface.server).?;
     const window = Window.of(surface).?;
+    if (!window.override_redirect and window.iconic) surface.minimized = true;
     _ = window.updateOwner(manager);
     var it = all(manager);
     while (it.next()) |child| {
         if (child.transient_for == window.id) _ = child.updateOwner(manager);
     }
+}
+
+// `window_refresh` tells every state; only a new one goes to the client. Show
+// Desktop is none: its windows are not minimized.
+export fn xwm_set_minimized(surface: *Surface, minimized: bool) void {
+    const window = Window.of(surface) orelse return;
+    if (!window.mapped or window.override_redirect or window.iconic == minimized) return;
+    const manager = Manager.of(surface.server) orelse return;
+    window.iconic = minimized;
+    window.publishWmState(manager, true);
+    _ = c.xcb_flush(manager.connection);
 }
 
 export fn xwm_associate(surface: *Surface) void {

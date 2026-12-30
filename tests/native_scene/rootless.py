@@ -291,6 +291,65 @@ def exercise(root, launch, command, ipc, app, child, out, selection=None):
     from ui_driver import UIDriver
     ui = UIDriver(ipc)
     wait_for(lambda: not window_ids(ui, identity), "unmapped owner remained on taskbar")
+    # Initial IconicState is a real hidden, listed map, not a fake normal
+    # acknowledgement. Wine can then withdraw and remap to NormalState.
+    send("mode-premap-iconic")
+    send("map")
+    observer.expect("mapped")
+    iconic_handle = listener.expect("mapped XwaylandFixture").split()[2]
+    expect_wm_state(send, observer, 3)
+
+    wait_for(lambda: len(window_ids(ui, identity)) == 1,
+             "initial iconic map was not listed on the taskbar", timeout=5)
+    send("mode-info")
+    _, x, y, width, height, _, _ = observer.expect("modes").split()
+    client_box = ipc.get_window_debug(identity)["client_box"]
+    cx = client_box["x"] + int(x) + int(width) // 2
+    cy = client_box["y"] + int(y) + int(height) // 2
+    ipc.wait_for_frame()
+    assert ipc.sample_pixels(cx, cy)["pixels"] != [0xffffffff], "iconic map was visible"
+    chip, = window_ids(ui, identity)
+    ui.client_click(identity, chip)
+    expect_wm_state(send, observer, 1)
+    def visible_after_restore():
+        send("mode-info")
+        _, x, y, width, height, _, _ = observer.expect("modes").split()
+        ipc.wait_for_frame()
+        return ipc.sample_pixels(client_box["x"] + int(x) + int(width) // 2,
+                                 client_box["y"] + int(y) + int(height) // 2)["pixels"] == [0xffffffff]
+    wait_for(visible_after_restore, "taskbar restore did not reveal the iconic X11 window", timeout=5)
+    send("unmap")
+    observer.expect("unmapped")
+    listener.expect(f"closed {iconic_handle}")
+    expect_wm_state(send, observer, 0)
+    send("mode-premap-iconic")
+    send("map")
+    observer.expect("mapped")
+    iconic_handle = listener.expect("mapped XwaylandFixture").split()[2]
+    expect_wm_state(send, observer, 3)
+    send("unmap")
+    observer.expect("unmapped")
+    listener.expect(f"closed {iconic_handle}")
+    expect_wm_state(send, observer, 0)
+    send("mode-premap-normal")
+    send("map")
+    observer.expect("mapped")
+    normal_handle = listener.expect("mapped XwaylandFixture").split()[2]
+    expect_wm_state(send, observer, 1)
+    send("fullscreen-after-normal")
+    observer.expect("fullscreen-requested")
+    send("display-info")
+    _, width, height, _, _ = observer.expect("root").split()
+    def late_fullscreen():
+        send("mode-info")
+        _, *fields = observer.expect("modes").split()
+        return tuple(map(int, fields[:5])) == (0, 0, int(width), int(height), 1)
+    wait_for(late_fullscreen, "late fullscreen after real iconic recovery was not acknowledged", timeout=5)
+    send("mode-change 0 1")
+    send("unmap")
+    observer.expect("unmapped")
+    listener.expect(f"closed {normal_handle}")
+    expect_wm_state(send, observer, 0)
     send("override 1")
     click_window("40 40 120 90", remap=True)
     assert not window_ids(ui, identity), "unmanaged XID reached the taskbar"
