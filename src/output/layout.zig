@@ -195,7 +195,7 @@ pub fn setDisplayScale(output: *Output, scale: f32) bool {
         const height: i32 = @intFromFloat(@round(@as(f64, @floatFromInt(out.height)) / out.scale));
         state.setCustomMode(scaled(width, scale), scaled(height, scale), out.refresh);
     }
-    if (!out.testState(&state) or !out.commitState(&state)) return false;
+    if (!out.testState(&state) or !output.server.prompt_capture.commitOrdinary(out, &state)) return false;
     output.server.input.refreshOutputScales();
     if (output.taskbar) |bar| bar.notifyToplevelsChanged();
     out.scheduleFrame();
@@ -204,6 +204,7 @@ pub fn setDisplayScale(output: *Output, scale: f32) bool {
 
 /// Apply saved mode, scale and placement. Defer modesets until an output wakes.
 pub fn applyConfig(output: *Output) void {
+    if (!output.server.prompt_capture.ordinaryAllowed()) return;
     output.commit_refresh = .{};
     const out = output.wlr_output;
     const saved = configured(output.server, out);
@@ -215,7 +216,7 @@ pub fn applyConfig(output: *Output) void {
             var disable = wlr.Output.State.init();
             defer disable.finish();
             disable.setEnabled(false);
-            if (!out.commitState(&disable)) {
+            if (!output.server.prompt_capture.commitOrdinary(out, &disable)) {
                 output.user_disabled = false;
                 log.warn("output {s}: saved disabled state rejected", .{out.name});
             }
@@ -259,7 +260,7 @@ pub fn applyConfig(output: *Output) void {
                 const accepted = if (output.server.greeter_mode)
                     @import("hdr.zig").commitEnablingOutput(output, &mode_state)
                 else
-                    out.testState(&mode_state) and out.commitState(&mode_state);
+                    out.testState(&mode_state) and output.server.prompt_capture.commitOrdinary(out, &mode_state);
                 if (!accepted) {
                     log.warn("output {s}: saved display mode rejected", .{out.name});
                 } else {
@@ -271,7 +272,7 @@ pub fn applyConfig(output: *Output) void {
             var transform_state = wlr.Output.State.init();
             defer transform_state.finish();
             transform_state.setTransform(wlTransform(configuredTransform(output.server, out)));
-            if (!out.testState(&transform_state) or !out.commitState(&transform_state)) {
+            if (!out.testState(&transform_state) or !output.server.prompt_capture.commitOrdinary(out, &transform_state)) {
                 log.warn("output {s}: saved transform rejected", .{out.name});
             }
         }

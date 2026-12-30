@@ -13,6 +13,9 @@ owner: ?Watch = null,
 loss: ?Cause = null,
 lease: ?Lease = null,
 presentation: ?*Presentation = null,
+// Detached authority must not turn an already queued ordinary frame into
+// a clean replacement. No production retirement/reopen path exists yet.
+output_retiring: bool = false,
 roster: @import("../input/prompt_roster.zig") = .{},
 
 pub fn leaveSeat(self: *Fence, terminal: bool) void {
@@ -34,7 +37,22 @@ pub fn invalidateLease(self: *Fence) void {
     self.detach(.output);
 }
 
+// Capture inhibition by itself never suppresses ordinary display updates.
+pub fn ordinaryAllowed(self: *const Fence) bool {
+    if (self.output_retiring or self.lease != null) return false;
+    if (self.presentation) |ledger| return !ledger.output_transaction;
+    return true;
+}
+
+// Recheck at every real submission, including retries after testState and
+// deferred completions. A caller cannot label ordinary state as protected.
+pub fn commitOrdinary(self: *const Fence, output: anytype, state: *const @import("wlroots").Output.State) bool {
+    if (!self.ordinaryAllowed()) return false;
+    return output.commitState(state);
+}
+
 fn detach(self: *Fence, cause: Cause) void {
+    if (!self.ordinaryAllowed()) self.output_retiring = true;
     const detached = self.presentation;
     self.presentation = null;
     if (self.lease != null) self.lease = null;
@@ -54,6 +72,7 @@ fn detach(self: *Fence, cause: Cause) void {
 }
 
 pub fn pending(self: *const Fence) ?*Presentation {
+    if (self.output_retiring) return null;
     const ledger = self.presentation orelse return null;
     const watcher = self.owner orelse return null;
     if (!self.blocked or self.loss != null or watcher.context != ledger.owner or ledger.fence != @as(*const anyopaque, @ptrCast(self)) or

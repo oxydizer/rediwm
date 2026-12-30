@@ -27,6 +27,7 @@ receipts: [64]Lease.Receipt = undefined,
 failed: bool = false,
 output_transaction: bool = false,
 issued: [64]bool = @splat(false),
+submitting: [64]bool = @splat(false),
 
 // Divide a fixed 128 MiB budget across the frozen roster before allocating.
 pub fn constructHead(self: *Ledger, i: usize, width: i32, height: i32) !void {
@@ -81,6 +82,25 @@ pub fn prepareOutput(self: *Ledger, active: []const usize, id: usize, previous: 
     self.issued[i] = true;
     state.* = @import("wlroots").Output.State.init();
     state.setBuffer(base);
+    return true;
+}
+
+// Consume once, immediately before the headless-only commit. testState
+// never consumes authority. The GPU path has no submission authority here.
+pub fn takePrivate(self: *Ledger, active: []const usize, id: usize, previous: u32, width: i32, height: i32, state: *const wlr.Output.State) bool {
+    if (!self.output_transaction or previous == 0xffffffff) return false;
+    const i = self.slot(active, .{ .id = id, .commit = previous + 1 }) orelse return false;
+    const item = &self.submissions[i];
+    const base = self.buffer(i) orelse return false;
+    var fields = state.committed;
+    if (!fields.buffer or state.tearing_page_flip or state.buffer != base or
+        base.width != width or base.height != height or state.buffer_src_box.width != 0 or
+        state.buffer_src_box.height != 0 or state.buffer_dst_box.width != 0 or state.buffer_dst_box.height != 0)
+        return false;
+    fields.buffer = false;
+    if (@as(u32, @bitCast(fields)) != 0 or !self.issued[i] or self.submitting[i] or
+        self.phases[i] != .pending or item.scene.gpu != null or !item.scene.isEmpty(self.binding(i))) return false;
+    self.submitting[i] = true;
     return true;
 }
 
@@ -145,7 +165,7 @@ pub fn observe(self: *Ledger, active: []const usize, head: Lease.Head, event: Ev
         },
         .commit => |candidate| {
             if (self.submissions[i].scene.gpu != null) return self.reject();
-            if ((self.output_transaction and !self.issued[i]) or self.phases[i] != .pending or candidate == null or candidate != self.buffer(i)) return self.reject();
+            if ((self.output_transaction and !self.submitting[i]) or self.phases[i] != .pending or candidate == null or candidate != self.buffer(i)) return self.reject();
             self.phases[i] = .committed;
         },
         .present => |success| {

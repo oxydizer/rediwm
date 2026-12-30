@@ -63,12 +63,15 @@ pub fn submitPrivateEmpty(output: *Output) error{ProtectedOutputRejected}!void {
     defer state.finish();
     // Never fall back to the ordinary scene, retry or synthesize feedback.
     if (!raw.testState(&state) or fence.pending() != ledger or !isolatedOutput(raw) or
+        server.locker != null or fence.lease != null or !output.isAvailable() or
+        !ledger.takePrivate(ids[0..count], id, raw.commit_seq, raw.width, raw.height, &state) or
         !raw.commitState(&state) or fence.pending() != ledger or !ledger.observedCommit(id))
         return error.ProtectedOutputRejected;
 }
 
 pub fn commitFrameState(output: *Output, state: *wlr.Output.State) bool {
     // This path has no protected scene classification, including retries.
+    if (!output.server.prompt_capture.ordinaryAllowed()) return false;
     if (output.server.prompt_capture.presentation != null) output.server.prompt_capture.invalidateLease();
     if (output.color.pending) {
         var copy = state.*;
@@ -100,11 +103,11 @@ pub fn commitFrameState(output: *Output, state: *wlr.Output.State) bool {
         state.tearing_page_flip = false;
         tearing.refused(output);
     }
-    var success = output.wlr_output.commitState(state);
+    var success = output.server.prompt_capture.commitOrdinary(output.wlr_output, state);
     if (!success and state.tearing_page_flip) {
         state.tearing_page_flip = false;
         tearing.refused(output);
-        success = output.wlr_output.commitState(state);
+        success = output.server.prompt_capture.commitOrdinary(output.wlr_output, state);
     }
     hdr.committed(output, state, success);
     if (success) {
@@ -246,6 +249,7 @@ pub fn sendFrameDone(output: *Output) void {
 
 pub fn handleFrame(listener: *wl.Listener(*wlr.Output), _: *wlr.Output) void {
     const output: *Output = @fieldParentPtr("frame", listener);
+    if (!output.server.prompt_capture.ordinaryAllowed()) return;
     // A deferred frame is on its way; this event is damage asking for it.
     // (Not traced: the frame's event is the one that deferred it.)
     if (output.late_armed or output.frame_retry.paused(output)) return;
@@ -264,6 +268,7 @@ pub fn handleFrame(listener: *wl.Listener(*wlr.Output), _: *wlr.Output) void {
 }
 
 pub fn runFrame(output: *Output) void {
+    if (!output.server.prompt_capture.ordinaryAllowed()) return;
     const frame_started = stats.nowNs();
     const late_plan = late.takePlan(output);
     // Tearing and late rendering can enter here without a frame event.
@@ -517,7 +522,7 @@ pub fn setDisplayMode(output: *Output, mode: @import("../output_modes.zig").Choi
     defer state.finish();
     output.server.prompt_capture.invalidateLease();
     mode.setState(&state);
-    if (!output.wlr_output.testState(&state) or !output.wlr_output.commitState(&state)) return false;
+    if (!output.wlr_output.testState(&state) or !output.server.prompt_capture.commitOrdinary(output.wlr_output, &state)) return false;
     output.frame_retry.reset();
     late.reset(output);
     syncLayout(output.server);
@@ -533,6 +538,7 @@ pub fn handleRequestState(
 ) void {
     const output: *Output = @fieldParentPtr("request_state", listener);
     output.server.prompt_capture.invalidateLease();
+    if (!output.server.prompt_capture.ordinaryAllowed()) return;
 
     var state = wlr.Output.State.init();
     defer state.finish();
@@ -549,7 +555,7 @@ pub fn handleRequestState(
             state.custom_mode.refresh,
         );
     }
-    if (!output.wlr_output.commitState(&state)) {
+    if (!output.server.prompt_capture.commitOrdinary(output.wlr_output, &state)) {
         log.err("handleRequestState: commitState failed for {s}", .{output.wlr_output.name});
         return;
     }

@@ -389,8 +389,29 @@ pub const Exclusive = struct {
             return error.ReissuedOutput;
         // Isolate this cancellation from the enclosing live fixture owner.
         probe.owner = null;
+        const Sink = struct {
+            calls: usize = 0,
+
+            pub fn commitState(sink: *@This(), _: *const wlr.Output.State) bool {
+                sink.calls += 1;
+                return true;
+            }
+        };
+        var sink: Sink = .{};
+        // Capture inhibition alone must not block an ordinary submission.
+        var ordinary = wlr.Output.State.init();
+        defer ordinary.finish();
+        if (!probe.commitOrdinary(&sink, &ordinary)) return error.OrdinaryBlocked;
         trial.ledger.output_transaction = true;
+        if (probe.commitOrdinary(&sink, &ordinary) or probe.commitOrdinary(&sink, &state))
+            return error.OrdinaryBypass;
+        if (trial.ledger.takePrivate(&active_ids, 11, 31, 64, 64, &state) or
+            trial.ledger.takePrivate(&active_ids, 11, 30, 64, 64, &ordinary) or
+            !trial.ledger.takePrivate(&active_ids, 11, 30, 64, 64, &state) or
+            trial.ledger.takePrivate(&active_ids, 11, 30, 64, 64, &state)) return error.PrivateBypass;
         probe.invalidateLease();
+        if (probe.commitOrdinary(&sink, &ordinary) or sink.calls != 1 or
+            trial.ledger.takePrivate(&active_ids, 11, 30, 64, 64, &state)) return error.StaleSubmission;
         if (!probe.blocked or probe.loss != .output or probe.presentation != null) return error.UnfencedLoss;
         // The real output state still owns a lock. Its retained pointer
         // must no longer classify, even for the original challenge.
@@ -643,6 +664,7 @@ pub const Exclusive = struct {
         if (self.seal(published)) return error.HeldModifierAdmitted;
         self.modifiers = 0;
         if (!self.seal(published) or self.seal(published)) return error.BadSeal;
+        if (self.fence.ordinaryAllowed()) return error.LeasedOutputBypass;
         try self.checkEvidence(self.evidence(published) orelse return error.MissingLeaseEvidence);
         for ([_]Ingress{ .virtual_keyboard, .ipc, .ime, .nested, .repeat, .synthetic_release }) |input|
             if (self.dispatch(published, input) != .blocked) return error.ForeignDelivery;

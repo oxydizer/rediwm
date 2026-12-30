@@ -31,6 +31,12 @@ pub fn newOutput(listener: *wl.Listener(*wlr.Output), wlr_output: *wlr.Output) v
         return;
     }
 
+    // Cancel the old roster before the initial HDR/SDR enable attempt.
+    if (!server.prompt_capture.ordinaryAllowed()) {
+        server.prompt_capture.invalidateLease();
+        return;
+    }
+
     // Distinguish a rejected desktop output from a deliberately outputless
     // session. Output.create may destroy wlr_output on failure.
     const expected = if (Output.configured(server, wlr_output)) |config| config.enabled else true;

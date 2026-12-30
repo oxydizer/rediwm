@@ -488,6 +488,7 @@ pub fn setIdleBlanked(output: *Output, requested: bool) bool {
     if (output.user_disabled) return false;
     if (output.idle_blanked == blanked) return true;
     output.server.prompt_capture.invalidateLease();
+    if (!output.server.prompt_capture.ordinaryAllowed()) return false;
     defer output.server.session_startup.refreshFrameWait();
     output.commit_refresh = .{};
     output.idle_blanked = blanked;
@@ -504,7 +505,7 @@ pub fn setIdleBlanked(output: *Output, requested: bool) bool {
         if (output.server.switcher.output == output) output.server.switcher.cancel();
         output.osd.hide();
         state.setEnabled(false);
-        const ok = output.wlr_output.commitState(&state);
+        const ok = output.server.prompt_capture.commitOrdinary(output.wlr_output, &state);
         if (!ok) {
             output.idle_blanked = false;
             log.err("setIdleBlanked: disabling commit failed for {s}", .{output.wlr_output.name});
