@@ -37,30 +37,40 @@ pub fn register(conn: *dbus.Connection, server: *Server) !void {
 /// After Hello: follow departing clients, then take the name.
 pub fn start(conn: *dbus.Connection, server: *Server) void {
     const idle = server.idle orelse return;
-    _ = conn.subscribe(.{ .sender = dbus_name, .path = dbus_path, .interface = dbus_name, .member = "NameOwnerChanged", .owner = idle, .callback = nameOwnerChanged }, null, null) catch |err| {
-        // Without departures an inhibitor could outlive its client.
-        log.warn("cannot follow bus clients ({}); not serving {s}", .{ err, bus_name });
-        return;
-    };
-    // A restarted compositor takes the name over from the instance it replaces.
-    _ = conn.requestName(bus_name, 7, null, onRequestName) catch |err| {
-        log.warn("RequestName {s} failed: {}", .{ bus_name, err });
-    };
+    _ = conn.subscribe(.{ .sender = dbus_name, .path = dbus_path, .interface = dbus_name, .member = "NameOwnerChanged", .owner = idle, .callback = nameOwnerChanged }, idle, following) catch |err|
+        log.warn("cannot follow bus clients ({t}); not serving {s}", .{ err, bus_name });
 }
 
-fn onRequestName(_: ?*anyopaque, _: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
-    const msg = result catch |err| {
-        log.warn("RequestName {s} reply failed: {}", .{ bus_name, err });
-        return;
-    };
-    if (msg.headers.error_name) |name| {
-        log.warn("RequestName {s} refused: {s}", .{ bus_name, name });
-        return;
-    }
+pub fn stop(idle: *IdleManager) void {
+    if (!idle.screensaver_serving) return;
+    idle.screensaver_serving = false;
+    idle.clearBusInhibitors(gpa);
+    idle.recheckInhibitors();
+}
+
+fn following(owner: ?*anyopaque, conn: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
+    const msg = result catch |err| return log.warn("cannot follow bus clients ({t}); not serving {s}", .{ err, bus_name });
+    if (msg.headers.error_name) |name| return log.warn("cannot follow bus clients ({s}); not serving {s}", .{ name, bus_name });
+    // A restarted compositor takes the name over from the instance it replaces.
+    _ = conn.requestName(bus_name, 7, owner, onRequestName) catch |err|
+        log.warn("RequestName {s} failed: {t}", .{ bus_name, err });
+}
+
+fn onRequestName(owner: ?*anyopaque, _: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
+    const msg = result catch |err| return log.warn("RequestName {s} reply failed: {t}", .{ bus_name, err });
+    if (msg.headers.error_name) |name| return log.warn("RequestName {s} refused: {s}", .{ bus_name, name });
     var body = msg.body;
     const code = body.uint32() catch return;
     // 1 primary owner, 4 already owner; 3 = exists (DO_NOT_QUEUE).
-    if (code != 1 and code != 4) log.info("{s} is served by another process", .{bus_name});
+    if (code == 1 or code == 4) manager(owner).screensaver_serving = true else log.info("{s} is served by another process", .{bus_name});
+}
+
+/// Calls can also come to our unique name, before we have the other one or
+/// after we lost it. Whoever has it answers those.
+fn refused(idle: *const IdleManager, conn: *dbus.Connection, msg: wire.Message) !bool {
+    if (idle.screensaver_serving) return false;
+    try conn.replyError(msg, "org.freedesktop.DBus.Error.NotSupported", "Not the screen saver of this session");
+    return true;
 }
 
 fn manager(owner: ?*anyopaque) *IdleManager {
@@ -69,6 +79,7 @@ fn manager(owner: ?*anyopaque) *IdleManager {
 
 fn inhibit(owner: ?*anyopaque, conn: *dbus.Connection, msg: wire.Message) !void {
     const idle = manager(owner);
+    if (try refused(idle, conn, msg)) return;
     if (!std.mem.eql(u8, msg.headers.signature, "ss")) return error.InvalidArguments;
     const sender = msg.headers.sender orelse return error.InvalidArguments;
     var reader = msg.body;
@@ -90,6 +101,7 @@ fn inhibit(owner: ?*anyopaque, conn: *dbus.Connection, msg: wire.Message) !void 
 
 fn uninhibit(owner: ?*anyopaque, conn: *dbus.Connection, msg: wire.Message) !void {
     const idle = manager(owner);
+    if (try refused(idle, conn, msg)) return;
     if (!std.mem.eql(u8, msg.headers.signature, "u")) return error.InvalidArguments;
     const sender = msg.headers.sender orelse return error.InvalidArguments;
     var reader = msg.body;
@@ -102,6 +114,7 @@ fn uninhibit(owner: ?*anyopaque, conn: *dbus.Connection, msg: wire.Message) !voi
 }
 
 fn simulateUserActivity(owner: ?*anyopaque, conn: *dbus.Connection, msg: wire.Message) !void {
+    if (try refused(manager(owner), conn, msg)) return;
     if (msg.headers.signature.len != 0) return error.InvalidArguments;
     manager(owner).notifyActivity(.virtual);
     const empty: wire.Writer = .{ .allocator = gpa };
@@ -109,6 +122,7 @@ fn simulateUserActivity(owner: ?*anyopaque, conn: *dbus.Connection, msg: wire.Me
 }
 
 fn getActive(owner: ?*anyopaque, conn: *dbus.Connection, msg: wire.Message) !void {
+    if (try refused(manager(owner), conn, msg)) return;
     if (msg.headers.signature.len != 0) return error.InvalidArguments;
     var body: wire.Writer = .{ .allocator = gpa };
     defer body.deinit();
@@ -122,5 +136,8 @@ fn nameOwnerChanged(owner: ?*anyopaque, _: *dbus.Connection, msg: wire.Message) 
     const name = try reader.string();
     _ = try reader.string();
     const new_owner = try reader.string();
+    // Our acquisition signal precedes the RequestName reply. Once serving,
+    // a subsequent change of this name ends our ownership.
+    if (std.mem.eql(u8, name, bus_name)) return stop(manager(owner));
     if (new_owner.len == 0 and name.len > 0 and name[0] == ':') manager(owner).dropBusOwner(gpa, name);
 }
