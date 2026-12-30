@@ -105,10 +105,17 @@ fn seatReset(raw: [*c]Seat) callconv(.c) void {
     while (all.next()) |pointer| pointer.forget();
 }
 
-/// A button from anywhere else. False: a release whose press was forgotten,
+/// A button that goes to the seat. False: a release whose press was forgotten,
 /// while the buttons that are down are not its own.
 fn otherButton(raw: [*c]Seat, pressed: bool) callconv(.c) bool {
     const seat: *Seat = raw;
+    // Scrolling that waits for its frame was meant for before this.
+    if (pressed) {
+        var all = wl.Iterator(Pointer, "link").init(&pointers.all);
+        while (all.next()) |pointer| if (!pointers.dispatching or pointer != pointers.holder) {
+            pointer.axes = .{ null, null };
+        };
+    }
     const holder = pointers.holder orelse return true;
     if (pointers.dispatching) return true;
     if (!pressed) return false;

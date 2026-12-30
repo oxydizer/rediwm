@@ -4,7 +4,6 @@ import fcntl
 import json
 import os
 from pathlib import Path
-import select
 import shutil
 import socket
 import struct
@@ -1933,24 +1932,14 @@ def check_virtual_pointer(clint, ui, launch, env, locker, monitor, directory):
     quit(pointer)
     window.expect(f"button {LEFT} 0")
 
-    def drain():
-        while b"\n" in window.pending or select.select([window.process.stdout], [], [], .1)[0]:
-            if b"\n" not in window.pending:
-                chunk = os.read(window.process.stdout.fileno(), 4096)
-                assert chunk, window.events[-9:]
-                window.pending += chunk
-                continue
-            line, window.pending = window.pending.split(b"\n", 1)
-            window.events.append(line.decode())
-
     def buttons(count, *wanted):
         """Exactly these reached the window since then."""
         time.sleep(.2)
-        drain()
+        window.drain()
         assert [line for line in window.events[count:] if line.startswith(("button", "axis"))] == list(wanted), window.events[count:]
 
     def seen():
-        drain()
+        window.drain()
         return len(window.events)
 
     # Two of them: whoever presses first has the buttons.
@@ -1984,6 +1973,13 @@ def check_virtual_pointer(clint, ui, launch, env, locker, monitor, directory):
     ask(pointer, "wheel", 15, 1)
     ui.inject("b", LEFT, 0)
     window.expect(f"button {LEFT} 0")
+    buttons(count, f"button {LEFT} 1", f"button {LEFT} 0")
+    # Scrolling that waited for its frame during a click is over.
+    count = seen()
+    ask(pointer, "collect", 45, 3)
+    ui.inject("b", LEFT, 1)
+    ui.inject("b", LEFT, 0)
+    ask(pointer, "frame")
     buttons(count, f"button {LEFT} 1", f"button {LEFT} 0")
     # And it takes the buttons away from remote control.
     ask(pointer, "button", LEFT, 1)
@@ -2023,7 +2019,7 @@ def check_virtual_pointer(clint, ui, launch, env, locker, monitor, directory):
     wait(lambda: not clint.state()["touchscreens"], "no pointing device left")
     pointer = remote("NATIVE-1")
     ask(pointer, "to", 3, 1, 4, 2)
-    drain()  # it starts in the middle of all displays, which may be here
+    window.drain()  # it starts in the middle of all displays, which may be here
     assert place(next(line for line in reversed(window.events) if line.startswith(("enter main", "motion")))) == [x, y]
 
     # The lock screen is for whoever sits there, and nothing from before or
@@ -2107,7 +2103,7 @@ def check_virtual_pointer(clint, ui, launch, env, locker, monitor, directory):
     ask(second, "to", 1, 1, 2, 2)
     count = seen()
     ask(pointer, "to", 3, 1, 4, 2)
-    drain()
+    window.drain()
     assert place(next(line for line in window.events[count:] if line.startswith("enter main"))) == [x, y], "it moved nothing"
     quit(second)
     quit(pointer)

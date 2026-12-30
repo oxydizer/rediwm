@@ -26,6 +26,17 @@ class Observer:
             if line == prefix or line.startswith(prefix + " "):
                 return line
 
+    def drain(self):
+        """What there is, without waiting for more than a moment."""
+        while b"\n" in self.pending or select.select([self.process.stdout], [], [], .1)[0]:
+            if b"\n" not in self.pending:
+                chunk = os.read(self.process.stdout.fileno(), 4096)
+                assert chunk, self.events[-9:]
+                self.pending += chunk
+                continue
+            line, self.pending = self.pending.split(b"\n", 1)
+            self.events.append(line.decode())
+
     def serial(self, prefix):
         value = int(self.expect(prefix).split()[-1])
         assert value > 0
