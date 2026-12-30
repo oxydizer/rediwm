@@ -16,6 +16,8 @@ const Surface = c.struct_surface;
 const Box = c.struct_rediwm_snap;
 
 fn moveTo(surface: *Surface, box: Box) void {
+    // The X server is told of every position.
+    if (comptime @hasDecl(c, "xwm_move")) if (surface.xwindow != null) c.xwm_move(surface, box.x, box.y);
     const geometry = surface.window.geometry;
     c.rediwm_node_set_position(
         &surface.tree.*.node,

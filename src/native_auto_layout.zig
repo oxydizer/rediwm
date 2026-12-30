@@ -1044,7 +1044,7 @@ fn clear(surface: *Surface) void {
     surface.strip_return = .{};
 }
 
-// Classic's floor for a Wayland window's titlebar controls.
+// Classic's floor for a window's titlebar controls.
 const control_min_width = 100;
 
 fn member(surface: *Surface) layout.Member {
@@ -1063,7 +1063,7 @@ fn memberWithKey(surface: *Surface, key: layout.Key) layout.Member {
         .max_width = limits.max_width,
         .max_height = limits.max_height,
     }, .{
-        .control_min_width = if (surface.xwindow == null) control_min_width else 0,
+        .control_min_width = control_min_width,
         .horizontal = frame.horizontal,
         .vertical = frame.title + frame.footer,
     });

@@ -195,6 +195,28 @@ pub const Atoms = struct {
     }
 };
 
+/// `_MOTIF_WM_HINTS`, read as Classic's wlroots does: whether the client wants
+/// neither a border nor a title. Null: it does not say.
+pub fn motifFrameless(words: []const u32) ?bool {
+    if (words.len < 5 or words[0] & (1 << 1) == 0) return null;
+    const all = 1 << 0;
+    const border = 1 << 1;
+    const title = 1 << 3;
+    return words[2] & (all | border | title) == 0;
+}
+
+test "X11 Motif hints take the frame only from a client that wants none of it" {
+    const t = std.testing;
+    try t.expectEqual(@as(?bool, true), motifFrameless(&.{ 2, 0, 0, 0, 0 }));
+    try t.expectEqual(@as(?bool, false), motifFrameless(&.{ 2, 0, 1, 0, 0 }));
+    try t.expectEqual(@as(?bool, false), motifFrameless(&.{ 2, 0, 1 << 1, 0, 0 }));
+    try t.expectEqual(@as(?bool, false), motifFrameless(&.{ 2, 0, 1 << 3, 0, 0 }));
+    // Resize handles and buttons alone are not a frame.
+    try t.expectEqual(@as(?bool, true), motifFrameless(&.{ 3, 0, 1 << 2 | 1 << 5, 0, 0 }));
+    try t.expectEqual(@as(?bool, null), motifFrameless(&.{ 1, 0, 0, 0, 0 }));
+    try t.expectEqual(@as(?bool, null), motifFrameless(&.{ 2, 0, 0 }));
+}
+
 test "X11 mode holds restore across rapid requests and both event orders" {
     const t = std.testing;
     const floating: Rect = .{ .x = 50, .y = 100, .width = 480, .height = 300 };

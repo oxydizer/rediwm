@@ -15,7 +15,10 @@ const alloc = std.heap.c_allocator;
 pub const Kind = chrome.ControlKind;
 /// `icon` carries its box in layout coordinates.
 pub const Part = union(enum) { control: Kind, icon: c.struct_rediwm_snap, tab: title_tabs.Hit, title };
-const metrics: chrome.Metrics = .{};
+/// X11 windows have a smaller bar, as in Classic.
+fn metricsFor(density: f32) chrome.Metrics {
+    return .{ .density = density };
+}
 const State = raster.State(raster.Icon);
 const Memo = raster.Memo(raster.Icon, chrome.frameBorder);
 
@@ -28,8 +31,10 @@ pub const Frame = struct {
     header: i32,
     border_controls: bool,
     scale: f32,
+    density: f32 = 1,
     polygon: ?ui.window_shape.Resolved = null,
     fn insets(self: Frame) ui.window_shape.Insets {
+        const metrics = metricsFor(self.density);
         return ui.chrome_frame.controlInsets(self.polygon, self.width, metrics.titlebarHeight(), metrics);
     }
     /// The frame as its controls and tabs see it: less an outline's cut end.
@@ -44,11 +49,12 @@ pub fn available() bool {
 }
 
 /// What the titlebar adds to the rim above the client.
-pub fn header(depth: i32) i32 {
-    return @max(0, metrics.titlebarHeight() - depth);
+pub fn header(depth: i32, density: f32) i32 {
+    return @max(0, metricsFor(density).titlebarHeight() - depth);
 }
 
 pub fn control(frame: Frame, kind: Kind) ?chrome.Rect {
+    const metrics = metricsFor(frame.density);
     if (!frame.border_controls) return chrome.controlRectFor(frame.controlsWidth(), kind, metrics);
     if (kind != .close) return null;
     return ui.chrome_frame.closeLayout(.{
@@ -76,7 +82,7 @@ pub fn controlAt(frame: Frame, x: f64, y: f64) ?Kind {
 
 /// The app icon in the frame, as `paintFull` draws it.
 pub fn iconRect(frame: Frame) chrome.Rect {
-    return raster.iconRect(frame.insets().left, metrics);
+    return raster.iconRect(frame.insets().left, metricsFor(frame.density));
 }
 
 /// What `paintFull` draws into and keeps for its own partial repaints.
@@ -163,9 +169,10 @@ pub const Titlebar = struct {
             .maximized = s.window.ack.state == c.XDG_TOPLEVEL_STATE_MAXIMIZED,
             .title = title,
             .scale = frame.scale,
+            .density = frame.density,
             .chip_pos = self.chip.pos,
             .chip_alpha = self.chip.alpha,
-            .icon = icon(s, iconPixels(frame.scale)),
+            .icon = icon(s, iconPixels(frame.scale, frame.density)),
             .controls = !frame.border_controls,
             .tabs = painted_tabs,
             .inset_left = insets.left,
@@ -215,8 +222,8 @@ pub const Titlebar = struct {
     }
 };
 
-pub fn iconPixels(scale: f32) i32 {
-    return device(metrics.iconSize(), scale);
+pub fn iconPixels(scale: f32, density: f32) i32 {
+    return device(metricsFor(density).iconSize(), scale);
 }
 
 fn device(logical: i32, scale: f32) i32 {
@@ -307,7 +314,7 @@ fn publish(v: *View, canvas: Canvas, part: Cut) bool {
 /// its own, which starts on a whole device pixel.
 fn paintClose(canvas: *Canvas, button: chrome.Rect, state: State) void {
     const Color = ui.chrome_paint.Color;
-    const controls = ui.chrome_paint.Controls.init(button, button, button, chrome.controlSlot(.close), state.chip_alpha, std.math.sqrt1_2, state.scale, metrics.contentScale(), false);
+    const controls = ui.chrome_paint.Controls.init(button, button, button, chrome.controlSlot(.close), state.chip_alpha, std.math.sqrt1_2, state.scale, metricsFor(state.density).contentScale(), false);
     const x0: usize = @intCast(snap(button.x, state.scale));
     const y0: usize = @intCast(snap(button.y, state.scale));
     const x1: usize = @intCast(@min(canvas.width, snap(button.x, state.scale) + device(button.w, state.scale)));

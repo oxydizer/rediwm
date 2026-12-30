@@ -158,4 +158,9 @@ bool window_drag_restore_can(struct surface *);
 bool window_drag_restore_start(struct surface *, double press_x, double press_y, double x, double y);
 void window_drag_restore_update(struct surface *, double x, double y);
 void window_drag_restore_end(struct surface *, bool cancel);
+/* For the X window manager, which has no part in frames: the area of a fixed
+ * place, what a frame leaves of it, and that a client has taken its place. */
+struct rediwm_snap window_x11_area(struct surface *);
+struct rediwm_snap window_x11_fit(struct surface *, struct rediwm_snap box);
+void window_x11_placed(struct surface *);
 extern const struct xdg_toplevel_interface window_requests;

@@ -364,6 +364,12 @@ static int handle_command(xcb_screen_t *screen, const char *line) {
             xcb_configure_window(conn, win, XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, cfg);
             xcb_flush(conn);
         }
+    } else if (strncmp(line, "motif ", 6) == 0) {
+        // The decorations wanted: 0 is none, 1 all, 2 a border, 8 a title.
+        uint32_t hints[5] = {2, 0, (uint32_t)atoi(line + 6), 0, 0};
+        xcb_atom_t atom = intern("_MOTIF_WM_HINTS");
+        xcb_change_property(conn, XCB_PROP_MODE_REPLACE, win, atom, atom, 32, 5, hints);
+        xcb_flush(conn);
     } else if (strcmp(line, "log-motion 1") == 0) {
         log_motion = 1;
     } else if (strcmp(line, "log-motion 0") == 0) {

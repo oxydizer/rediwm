@@ -35,7 +35,7 @@ fn create(owner: *c.struct_surface, title: []const u8, scale: f32) bool {
     // 32-bit rows have no padding.
     const pixels = c.pixman_image_get_data(image)[0..@intCast(width * height)];
     var renderer = ui.paint.Renderer.init(pixels, width, height, scale);
-    const icon: ?ui.paint.Image = if (titlebar.appIcon(owner, titlebar.iconPixels(scale))) |found|
+    const icon: ?ui.paint.Image = if (titlebar.appIcon(owner, titlebar.iconPixels(scale, 1))) |found|
         .{ .pixels = found.pixels, .width = found.size, .height = found.size }
     else
         null;

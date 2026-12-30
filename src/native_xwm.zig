@@ -24,6 +24,7 @@ pub const Atoms = struct {
     horizontal: Atom = 0,
     vertical: Atom = 0,
     pid: Atom = 0,
+    motif: Atom = 0,
 
     pub fn modeAtoms(self: Atoms) @import("native_xwm_mode.zig").Atoms {
         return .{ .fullscreen = self.fullscreen, .horizontal = self.horizontal, .vertical = self.vertical, .modal = self.modal };
@@ -100,6 +101,7 @@ pub const Manager = struct {
 
     fn publishModes(self: *Manager, owner: c.xcb_window_t) void {
         self.atoms.pid = xwm_atom(self.connection, "_NET_WM_PID");
+        self.atoms.motif = xwm_atom(self.connection, "_MOTIF_WM_HINTS");
         self.atoms.fullscreen = xwm_atom(self.connection, "_NET_WM_STATE_FULLSCREEN");
         self.atoms.horizontal = xwm_atom(self.connection, "_NET_WM_STATE_MAXIMIZED_HORZ");
         self.atoms.vertical = xwm_atom(self.connection, "_NET_WM_STATE_MAXIMIZED_VERT");

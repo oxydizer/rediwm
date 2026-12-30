@@ -441,6 +441,7 @@ struct surface {
   uint64_t pending_xserial, xserial;
   struct xwindow *xwindow;
   bool xwayland, x_unmanaged;
+  bool x_frameless; /* its Motif hints ask for neither border nor title */
   int32_t x_pid; /* as the X11 client says, or zero */
   int client_width, client_height;
   bool attached, constructed, blocked, cursor_role, drag_role, lock_role, committed;
@@ -515,6 +516,15 @@ void xwm_reconfigure(struct surface *surface);
 bool xwm_toggle_mode(struct surface *surface, bool fullscreen);
 bool xwm_layout_blocked(struct surface *surface);
 bool xwm_apply_snap(struct surface *surface, uint32_t tile, bool maximize);
+/* A floating window's client box, in the layout. */
+void xwm_move(struct surface *surface, int32_t x, int32_t y);
+void xwm_resize(struct surface *surface, struct rediwm_snap box, uint32_t edges);
+/* Where a window that is maximized or in a tile floats again. */
+bool xwm_floating(struct surface *surface, struct rediwm_snap *box);
+void xwm_set_floating(struct surface *surface, struct rediwm_snap box);
+/* The client gave it a position before it was shown. */
+bool xwm_position_asked(const struct surface *surface);
+const char *xwm_instance(const struct surface *surface);
 void xwm_forget(struct surface *surface);
 void xwm_focus(struct server *server, struct surface *target);
 void xwm_close(struct surface *surface);

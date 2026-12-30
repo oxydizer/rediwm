@@ -18,6 +18,37 @@ const Box = c.struct_rediwm_snap;
 const Entry = c.struct_window_configure;
 const xwayland = @hasDecl(c, "xwm_focus");
 
+/// A window of the X window manager, which keeps its geometry: the client
+/// takes every place without an acknowledgment. Inline: without X11 it is known
+/// to be false where it is asked.
+pub inline fn isX11(s: *const Surface) bool {
+    return xwayland and s.xwindow != null and !s.x_unmanaged;
+}
+
+export fn window_x11_area(s: *Surface) Box {
+    return manualArea(s);
+}
+
+export fn window_x11_fit(s: *Surface, box: Box) Box {
+    const rim = band.snapshot(s);
+    s.pending_window.requested_depth = band.depth(rim);
+    s.pending_window.requested_header = rim.header;
+    return band.inset(s, box);
+}
+
+export fn window_x11_placed(s: *Surface) void {
+    s.window.ack.tiled_edges = if (s.maximized or s.fullscreen) 0 else if (s.tile != 0) tiledEdges(@fromBackingInt(@intCast(s.tile - 1))) else s.automatic_edges;
+    if (!s.drag_restore.pending or !floats(s)) return;
+    s.drag_restore.pending = false;
+    s.restore = .{};
+    // The pointer has moved on meanwhile.
+    dragPosition(s, restoreDragBox(s, window_bounds(s)));
+}
+
+fn floats(s: *const Surface) bool {
+    return !s.maximized and !s.fullscreen and s.tile == 0 and s.automatic_box.width == 0;
+}
+
 fn queue(s: *Surface) []Entry {
     if (s.serials.size == 0) return &.{};
     const data: [*]Entry = @ptrCast(@alignCast(s.serials.data.?));
@@ -71,6 +102,7 @@ fn activationConfigure(s: *Surface) void {
 /// The frame or its negotiated mode changed, not the placement: a fixed
 /// window is fitted to its area again, a floating one keeps its size.
 pub export fn window_reconfigure(s: *Surface) void {
+    if (isX11(s)) return window_configure(s);
     if (s.maximized or s.fullscreen or s.tile != 0 or s.automatic_box.width != 0) return window_configure(s);
     activationConfigure(s);
 }
@@ -195,6 +227,7 @@ export fn window_apply(s: *Surface, update: *c.struct_update) void {
     c.rediwm_node_set_position(&s.tree.*.node, c.rediwm_node_coordinate(x), c.rediwm_node_coordinate(y));
 }
 export fn window_resize(s: *Surface, box: Box, edges: u32, active: bool) void {
+    if (isX11(s)) return c.xwm_resize(s, box, edges);
     configure(s, box, edges, if (active) c.XDG_TOPLEVEL_STATE_RESIZING else 0, 0, 0, .{});
 }
 fn destroy(_: Client, r: R) callconv(.c) void {
@@ -371,7 +404,7 @@ fn ipcTarget(server: *Server, id: u64) !*Surface {
 }
 
 fn ipcMutable(s: *Surface) !void {
-    if (s.xwayland or s.top == null or s.fullscreen or s.maximized or s.tile != 0) return error.Unsupported;
+    if (!isWindow(s) or s.fullscreen or s.maximized or s.tile != 0 or (isX11(s) and s.automatic_box.width != 0)) return error.Unsupported;
     const server: *Server = s.server;
     if (server.seat != null and (server.seat.*.grab.target == s or server.seat.*.grab.peer == s)) return error.Busy;
     if (s.drag_restore.pending or s.drag_restore.held or c.tree_geometry_pending(s)) return error.Busy;
@@ -404,6 +437,7 @@ fn ipcPosition(s: *Surface, x: i32, y: i32) void {
         s.restore.y = y;
     }
     c.rediwm_node_set_position(&s.tree.*.node, c.rediwm_node_coordinate(@as(i64, x) - s.window.geometry.x), c.rediwm_node_coordinate(@as(i64, y) - s.window.geometry.y));
+    if (isX11(s)) c.xwm_move(s, x, y);
 }
 
 fn ipcOffset(box: Box, source: Box, target: Box) Box {
@@ -505,7 +539,7 @@ pub fn ipcResize(server: *Server, id: u64, width: i32, height: i32) !void {
     box.height = std.math.clamp(height, std.math.clamp(limits.min_height, 1, max_h), max_h);
     const before = s.serials.size;
     window_resize(s, box, 0, false);
-    if (s.serials.size == before) return error.OutOfMemory;
+    if (!isX11(s) and s.serials.size == before) return error.OutOfMemory;
     _ = ipcLeaveAutomatic(s);
     // Applied bounds remain unchanged until the actual client commit.
 }
@@ -795,8 +829,8 @@ fn edgeEligible(s: *Surface) bool {
         snap_enabled(host.*.context)
     else
         false;
-    if (server.*.locker != null or (server.*.automatic_layout and !layouts.snapsIntoStrip(s)) or !enabled or s.top == null or s.xwayland or s.owner != null or s.root != s or
-        s.base == null or s.map_id == 0 or s.phase == c.INITIAL or s.minimized or s.maximized or s.fullscreen or s.tile != 0 or
+    if (server.*.locker != null or (server.*.automatic_layout and !layouts.snapsIntoStrip(s)) or !enabled or !isWindow(s) or s.owner != null or s.root != s or
+        s.base == null or s.map_id == 0 or (!isX11(s) and s.phase == c.INITIAL) or s.minimized or s.maximized or s.fullscreen or s.tile != 0 or
         s.automatic_box.width != 0 or s.drag_restore.pending or s.restore.width != 0 or s.blocked or !c.window_visible(s)) return false;
     // Applied resize edges describe the completed anchor, not a live grab.
     if (s.window.ack.state != 0 or s.window.ack.tiled_edges != 0) return false;
@@ -915,8 +949,12 @@ fn applyEdgeDrop(s: *Surface, target: c.struct_edge_snap, origin: [*c]const Box)
         }
         return false;
     }
-    s.restore = saved;
     s.manual_snap_output = target.output_id;
+    if (isX11(s)) {
+        c.xwm_set_floating(s, saved);
+        return c.xwm_apply_snap(s, if (target.kind == 1) 0 else target.kind - 1, target.kind == 1);
+    }
+    s.restore = saved;
     s.manual_half = .{};
     s.maximized = target.kind == 1;
     s.maximize_tile = 0;
@@ -945,11 +983,12 @@ fn validRestoreSize(box: Box) bool {
 }
 
 // Only a committed manual XDG placement has a known floating restore box.
-// Fullscreen, automatic tiling, transients, X11 and in-flight mode changes
+// Fullscreen, automatic tiling, transients and in-flight mode changes
 // retain their previous policy.
 export fn window_drag_restore_can(s: *Surface) bool {
-    if (s.server.*.locker != null or s.server.*.head_count == 0 or s.top == null or s.xwayland or
-        s.root == null or s.map_id == 0 or s.phase == c.INITIAL or s.minimized or s.owner != null or s.fullscreen or
+    if (isX11(s) and (s.maximized or s.tile != 0) and !c.xwm_floating(s, &s.restore)) return false;
+    if (s.server.*.locker != null or s.server.*.head_count == 0 or !isWindow(s) or
+        s.root == null or s.map_id == 0 or (!isX11(s) and s.phase == c.INITIAL) or s.minimized or s.owner != null or s.fullscreen or
         s.automatic_box.width != 0 or s.drag_restore.pending or s.drag_restore.held or !validRestoreSize(s.restore))
         return false;
     const ack = s.window.ack;
@@ -983,6 +1022,7 @@ fn restoreDragBox(s: *Surface, size: Box) Box {
 }
 
 fn dragPosition(s: *Surface, box: Box) void {
+    if (isX11(s)) return ipcPosition(s, box.x, box.y);
     c.rediwm_node_set_position(&s.tree.*.node, c.rediwm_node_coordinate(@as(i64, box.x) - s.window.geometry.x), c.rediwm_node_coordinate(@as(i64, box.y) - s.window.geometry.y));
 }
 
@@ -1017,6 +1057,11 @@ export fn window_drag_restore_start(s: *Surface, press_x: f64, press_y: f64, x: 
         s.automatic_floating = true;
     }
     s.restore = restoreDragBox(s, s.restore);
+    if (isX11(s)) {
+        c.xwm_set_floating(s, s.restore);
+        s.maximize_tile = 0;
+        return c.xwm_apply_snap(s, 0, false);
+    }
     window_configure(s);
     // The old maximized/tiled buffer stays put until the client commits
     // the floating configure; do not move or scale it asynchronously.
@@ -1076,6 +1121,12 @@ export fn window_drag_restore_end(s: *Surface, cancel: bool) void {
     s.tile = drag.tile;
     s.automatic_override = drag.automatic_override;
     s.automatic_floating = drag.automatic_floating;
+    if (isX11(s)) {
+        c.xwm_set_floating(s, s.restore);
+        s.restore = .{};
+        _ = c.xwm_apply_snap(s, if (drag.maximized) 0 else drag.tile, drag.maximized);
+        return;
+    }
     const tiled_edges = if (s.tile != 0) tiledEdges(@fromBackingInt(@intCast(s.tile - 1))) else 0;
     configure(s, cancelledBox(s), 0, if (s.maximized) c.XDG_TOPLEVEL_STATE_MAXIMIZED else 0, tiled_edges, 0, band.snapshot(s));
 }
@@ -1132,7 +1183,7 @@ export fn window_tile_step(target: ?*Surface, action: c_int) bool {
 /// Same actual constraints for the visible control band and Start's preview
 /// band. No preview-specific placement math or configure path.
 pub fn bandTileCommand(s: *Surface, tile: snap.Tile) layouts.BandTile {
-    if (s.owner != null or s.fullscreen or s.minimized or s.top == null or s.root == null or s.server.*.locker != null) return .unavailable;
+    if (s.owner != null or s.fullscreen or s.minimized or !isWindow(s) or s.root == null or s.server.*.locker != null) return .unavailable;
     const command = layouts.bandTile(s, tile);
     if (command != .manual) return command;
     const restore = s.tile == @as(u32, @backingInt(tile)) + 1 and !s.maximized;
@@ -1177,6 +1228,13 @@ pub fn floatFromStrip(s: *Surface) void {
 
 fn applyLayout(s: *Surface, next: snap.Layout) void {
     interruptRestoreDrag(s);
+    if (isX11(s)) {
+        const back: u32 = if (next == .floating and s.maximized) s.maximize_tile else 0;
+        if (next == .floating and back == 0) s.manual_snap_output = 0;
+        s.strip_return = .{};
+        _ = c.xwm_apply_snap(s, if (next == .tiled) @as(u32, @backingInt(next.tiled)) + 1 else back, next == .maximized);
+        return;
+    }
     rememberFloating(s);
     s.automatic_box = .{};
     s.automatic_edges = 0;
@@ -1202,8 +1260,16 @@ fn applyLayout(s: *Surface, next: snap.Layout) void {
 
 /// For undo and saved layouts: the window becomes a floating one in `box`.
 pub fn restoreFloating(s: *Surface, box: Box) void {
-    if (s.top == null or s.xwayland) return;
+    if (!isWindow(s)) return;
     interruptRestoreDrag(s);
+    if (isX11(s)) {
+        s.strip_return = .{};
+        s.manual_snap_output = 0;
+        if (floats(s)) return c.xwm_resize(s, box, 0);
+        c.xwm_set_floating(s, box);
+        _ = c.xwm_apply_snap(s, 0, false);
+        return;
+    }
     const free = s.tile == 0 and s.automatic_box.width == 0 and !s.maximized and !s.fullscreen;
     const at = window_bounds(s);
     s.tile = 0;
@@ -1222,8 +1288,10 @@ pub fn restoreFloating(s: *Surface, box: Box) void {
 /// As `restoreFloating`, snapped to `tile` on the display `output`. `floating`
 /// is where it goes when it leaves the tile, if known.
 pub fn restoreTile(s: *Surface, tile: snap.Tile, floating: Box, output: u64) void {
-    if (s.top == null or s.xwayland) return;
-    if (validRestoreSize(floating)) s.restore = floating;
+    if (!isWindow(s)) return;
+    if (validRestoreSize(floating)) {
+        if (isX11(s)) c.xwm_set_floating(s, floating) else s.restore = floating;
+    }
     s.manual_snap_output = output;
     applyLayout(s, .{ .tiled = tile });
 }
@@ -1253,7 +1321,12 @@ fn otherSize(entry: Entry, width: i32, height: i32) bool {
 
 /// Maximizes or covers the display, or stops doing so.
 pub fn restoreMode(s: *Surface, maximized: bool, full: bool) void {
-    if (s.top == null or s.xwayland) return;
+    if (isX11(s)) {
+        if (s.fullscreen != full) _ = c.xwm_toggle_mode(s, true);
+        if (s.maximized != maximized) _ = c.xwm_toggle_mode(s, false);
+        return;
+    }
+    if (s.top == null) return;
     if (s.fullscreen != full) {
         if (!full) s.fullscreen_head = null;
         mode(s, true, full);
@@ -1263,9 +1336,16 @@ pub fn restoreMode(s: *Surface, maximized: bool, full: bool) void {
 
 /// Leaves a snapped place for the split layout, which sends the new size.
 pub fn restoreAutomatic(s: *Surface, floating: Box) void {
-    if (s.top == null or s.xwayland) return;
+    if (!isWindow(s)) return;
     s.strip_return = .{};
     if (s.automatic_box.width != 0) return;
+    if (isX11(s)) {
+        // The placement of the next pass takes over from the tile.
+        s.tile = 0;
+        s.manual_snap_output = 0;
+        if (validRestoreSize(floating)) c.xwm_set_floating(s, floating);
+        return;
+    }
     interruptRestoreDrag(s);
     s.tile = 0;
     s.manual_half = .{};

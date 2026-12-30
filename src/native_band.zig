@@ -21,6 +21,7 @@ pub const band_ink = ui.control_band_ink;
 pub const band_raster = ui.control_band_raster;
 pub const border_glow = ui.border_glow;
 const Surfaces = @import("native_resource.zig").Surfaces;
+const isWindow = @import("native_surface_role.zig").isWindow;
 const pair = @import("native_pair_presentation.zig");
 const frame_clip = @import("native_frame_clip.zig");
 const seams = @import("native_seam.zig");
@@ -76,6 +77,11 @@ pub fn restoreExtent(s: *Surface) Extent {
 /// The rim's depth on every side, and the titlebar it surrounds with the client.
 pub const Extent = struct { depth: i32 = 0, header: i32 = 0 };
 
+/// Classic draws the titlebar of X11 windows, and what is measured by it, smaller.
+fn density(s: *const Surface) f32 {
+    return if (s.xwindow != null) 0.75 else 1;
+}
+
 fn preferences(s: *Surface) ?*@import("config").loader.Config {
     const host = s.server.*.desktop_input orelse return null;
     return if (root.Host.from(host.*.context orelse return null).preferences) |*prefs| prefs else null;
@@ -86,12 +92,21 @@ const Policy = struct { rule: ?window_rules.DecorationMode, mode: window_rules.D
 
 fn decorationPolicy(s: *Surface, prefs: *const @import("config").loader.Config) Policy {
     const id: []const u8 = if (s.app_id == null) "" else std.mem.span(s.app_id);
+    const x11 = s.top == null;
+    const instance: []const u8 = if (comptime @hasDecl(c, "xwm_instance")) name: {
+        const text = c.xwm_instance(s);
+        break :name if (x11 and text != null) std.mem.span(text) else "";
+    } else "";
     const rule = window_rules.resolve(prefs.window_rules, .{
-        .app_id = id,
+        // As in Classic, X11 windows are named by their class and instance.
+        .app_id = if (x11) "" else id,
         .title = if (s.title == null) "" else std.mem.span(s.title),
+        .x11_class = if (x11) id else "",
+        .x11_instance = instance,
+        .backend = if (x11) .xwayland else .xdg,
         .dialog = s.owner != null,
     }).decorations;
-    return .{ .rule = rule, .mode = window_rules.decorationPolicy(rule, prefs.compositor.otherAppChrome(), std.mem.startsWith(u8, id, "rediwm-")) };
+    return .{ .rule = rule, .mode = window_rules.decorationPolicy(rule, prefs.compositor.otherAppChrome(), !x11 and std.mem.startsWith(u8, id, "rediwm-")) };
 }
 
 /// `frame`: the window gets our rim. `server`: the client is told to leave
@@ -115,7 +130,7 @@ pub fn decorationOffer(s: *Surface) Offer {
     if (comptime !installed) return .{};
     const prefs = preferences(s) orelse return .{};
     const policy = decorationPolicy(s, prefs);
-    const wants_server = @import("native_decoration.zig").requestsServer(s);
+    const wants_server = if (s.top == null) !s.x_frameless else @import("native_decoration.zig").requestsServer(s);
     const frame = window_rules.offeredDecoration(policy.mode, wants_server) == .server;
     const band = chrome.controlBandWidth(prefs.compositor.window_controls == .border);
     const rim_only = window_rules.borderOnlyChrome(band, policy.rule, policy.mode, wants_server, Tabs.of(s) != null);
@@ -128,7 +143,7 @@ fn committedMode(s: *const Surface) u32 {
 }
 
 fn nonFullscreenStyle(s: *Surface, stage: Stage) ?Style {
-    if (s.top == null or s.xwayland) return null;
+    if (!isWindow(s)) return null;
     if (fixture and root.fixture_band) return .{
         .outer = 1,
         .band = root.fixtureWidth(s),
@@ -147,7 +162,9 @@ fn nonFullscreenStyle(s: *Surface, stage: Stage) ?Style {
     const prefs = preferences(s) orelse return null;
     const cfg = &prefs.compositor;
     if (!window_rules.workspaceChromeEnabled(cfg.workspace_window_chrome, s.server.*.automatic_layout)) return null;
-    const negotiated: ?bool = if (s.decoration == null and s.kde_decoration == null) null else switch (stage) {
+    // An X11 window says what it wants once and takes what it is given.
+    const x11 = s.top == null;
+    const negotiated: ?bool = if (x11) decorationOffer(s).frame else if (s.decoration == null and s.kde_decoration == null) null else switch (stage) {
         .offered => decorationOffer(s).frame,
         .committed => committedMode(s) >= c.DECORATION_FRAME,
     };
@@ -158,9 +175,9 @@ fn nonFullscreenStyle(s: *Surface, stage: Stage) ?Style {
     // a deliberately transparent window_bg must remain transparent.
     const backing = preview.pixel(theme.window_bg, 1);
     const widths = chrome.rimWidths(cfg.window_controls == .border);
-    const titled = if (negotiated != null and stage == .committed) committedMode(s) == c.DECORATION_TITLEBAR else decorationOffer(s).title;
+    const titled = if (!x11 and negotiated != null and stage == .committed) committedMode(s) == c.DECORATION_TITLEBAR else decorationOffer(s).title;
     return .{
-        .header = if (titled) titlebar.header(widths.depth()) else 0,
+        .header = if (titled) titlebar.header(widths.depth(), density(s)) else 0,
         .outer = widths.outer,
         .inner = widths.inner,
         .band = widths.band,
@@ -181,8 +198,8 @@ fn nonFullscreenStyle(s: *Surface, stage: Stage) ?Style {
         },
         .glow = if (theme.border_glow_enabled) .{
             .reach = theme.border_glow_reach,
-            .radius = @max(0.5 * theme.border_glow_length, 1),
-            .depth = @max(theme.border_glow_depth, 0),
+            .radius = @max(0.5 * theme.border_glow_length * density(s), 1),
+            .depth = @max(theme.border_glow_depth * density(s), 0),
             .color = theme.border_glow,
         } else .{},
     };
@@ -227,7 +244,7 @@ fn committed(s: *Surface) ?Style {
     const live = style(s, .offered);
     const now: Extent = if (live) |st| st.extent() else .{};
     const d = now.depth;
-    if (s.top != null and !s.fullscreen and !s.xwayland and s.server.*.head_count != 0) {
+    if (isWindow(s) and !s.fullscreen and s.server.*.head_count != 0) {
         const fixed = s.maximized or s.tile != 0 or s.automatic_box.width != 0;
         if ((fixed and (d != s.pending_window.requested_depth or now.header != s.pending_window.requested_header)) or @import("native_decoration.zig").outdated(s))
             c.window_reconfigure(s);
@@ -446,12 +463,13 @@ fn paint(v: *View, box: ui.window_chrome.Rect, st: Style, frame: Box, scale: f32
     return true;
 }
 
-var outline_cache: if (installed or fixture) ui.window_shape.FrameOutlineCache else void = if (installed or fixture) .{} else {};
+/// One for each density: it keeps one size only.
+var outline_cache: if (installed or fixture) [2]ui.window_shape.FrameOutlineCache else void = if (installed or fixture) @splat(.{}) else {};
 
 /// The theme's outline of a frame, where this renderer can show one.
-fn outline(state: ui.window_shape.FrameState, box: Box) ?Polygon {
+fn outline(s: *const Surface, state: ui.window_shape.FrameState, box: Box) ?Polygon {
     const text = if (fixture) (if (@hasDecl(root, "fixture_shape")) root.fixture_shape else "") else ui.theme.global.window_shape;
-    return outline_cache.frame(state, frame_clip.polygon_ready, text, box.width, box.height, 1);
+    return outline_cache[@intFromBool(s.xwindow != null)].frame(state, frame_clip.polygon_ready, text, box.width, box.height, density(s));
 }
 
 pub const Cut = struct { radius: f32 = 0, polygon: if (installed or fixture) ?Polygon else ?ui.window_shape.Resolved = null };
@@ -462,8 +480,8 @@ pub fn cutFor(s: *Surface, box: Box) Cut {
     const st = style(s, .committed) orelse return .{};
     const d = st.depth();
     if (box.width <= 2 * d or box.height <= 2 * d) return .{};
-    if (outline(.windowed, box)) |polygon| return .{ .polygon = polygon };
-    return .{ .radius = band_raster.concentricRadius(box.width - 2 * d, box.height - 2 * d, d, ui.window_shape.FrameState.windowed.cornerRadius(st.radius, 1)) };
+    if (outline(s, .windowed, box)) |polygon| return .{ .polygon = polygon };
+    return .{ .radius = band_raster.concentricRadius(box.width - 2 * d, box.height - 2 * d, d, ui.window_shape.FrameState.windowed.cornerRadius(st.radius, density(s))) };
 }
 
 /// Paints the gutter after a tile for as long as both edges beside it are
@@ -680,11 +698,11 @@ pub fn sync(s: *Surface) bool {
     // its gap/feather strips are rectangular until both clients acquire.
     const ack = s.window.ack;
     const frame_state = ui.window_shape.FrameState.fromFlags(ack.state == c.XDG_TOPLEVEL_STATE_MAXIMIZED, ack.state == c.XDG_TOPLEVEL_STATE_FULLSCREEN);
-    const inner_radius = frame_state.cornerRadius(tokens.radius, 1);
+    const inner_radius = frame_state.cornerRadius(tokens.radius, density(s));
     const rounded = if (placement == null or placement.?.shaped) band_raster.concentricRadius(client.width, client.height, d, inner_radius) else 0;
     // A polygon stays through a pair resize, as in Classic: `syncStrips` puts
     // the gap's fill under the rings and the clip cuts it too.
-    const polygon = outline(frame_state, box);
+    const polygon = outline(s, frame_state, box);
     const radius = if (polygon == null) rounded else 0;
     const redraw = !std.meta.eql(f.polygon, polygon) or f.clip.radii[0] != radius or f.box.width != box.width or f.box.height != box.height or scale != f.scale or !std.meta.eql(f.cached, st);
     if (f.map_id != s.map_id or redraw) {
@@ -724,7 +742,7 @@ pub fn sync(s: *Surface) bool {
     }
     if (tokens.header > 0) {
         var tab_storage: TabStorage = undefined;
-        if (installed and !f.title.sync(s, titleFrame(box, tokens, scale, polygon), titleTabs(s, titleFrame(box, tokens, scale, polygon), &tab_storage), x, y, &f.sides[0])) {
+        if (installed and !f.title.sync(s, titleFrame(s, box, tokens, scale, polygon), titleTabs(s, titleFrame(s, box, tokens, scale, polygon), &tab_storage), x, y, &f.sides[0])) {
             f.hide();
             return placement == null;
         }
@@ -752,7 +770,7 @@ pub fn sync(s: *Surface) bool {
 // parent (a below-parent subsurface may be visited first). Only the actual
 // applied frame attachment may supply a clip, and no popup inherits it.
 pub fn groupClip(owner: *Surface, view: *View) ?*const c.struct_rediwm_clip {
-    if ((!installed and !fixture) or owner.xwayland or owner.minimized or owner.tree == null) return null;
+    if ((!installed and !fixture) or owner.minimized or owner.tree == null) return null;
     const f = Frame.find(owner) orelse return null;
     if (f.cached == null or f.map_id != owner.map_id or !frame_clip.shaped(&f.clip) or !owner.tree.*.node.enabled) return null;
     if (view.surface) |surface| {
@@ -788,7 +806,7 @@ pub fn appliedFrame(s: *Surface) ?AppliedFrame {
 }
 
 pub fn displayedFrame(s: *Surface) ?AppliedFrame {
-    if ((!installed and !fixture) or s.xwayland or s.root != s or s.minimized or s.tree == null) return null;
+    if ((!installed and !fixture) or s.root != s or s.minimized or s.tree == null) return null;
     const f = Frame.find(s) orelse return null;
     const st = f.cached orelse return null;
     if (f.map_id != s.map_id or !s.tree.*.node.enabled) return null;
@@ -811,19 +829,19 @@ fn belongsTo(v: *const View, s: *Surface) bool {
     return tree == s.tree;
 }
 
-fn titleFrame(box: Box, st: Style, scale: f32, polygon: ?Polygon) titlebar.Frame {
-    return .{ .width = box.width, .height = box.height, .depth = st.depth(), .header = st.header, .border_controls = st.band > 0, .scale = scale, .polygon = polygon };
+fn titleFrame(s: *const Surface, box: Box, st: Style, scale: f32, polygon: ?Polygon) titlebar.Frame {
+    return .{ .density = density(s), .width = box.width, .height = box.height, .depth = st.depth(), .header = st.header, .border_controls = st.band > 0, .scale = scale, .polygon = polygon };
 }
 
-fn titleOf(f: *const Frame, st: Style) titlebar.Frame {
-    return titleFrame(f.box, st, f.scale, f.polygon);
+fn titleOf(s: *const Surface, f: *const Frame, st: Style) titlebar.Frame {
+    return titleFrame(s, f.box, st, f.scale, f.polygon);
 }
 
 pub const TabStorage = if (installed) Tabs.Storage else void;
 
 fn titleTabs(s: *Surface, frame: titlebar.Frame, storage: *TabStorage) title_tabs.Strip {
     const tabs = Tabs.of(s) orelse return .{};
-    return tabs.strip(s, storage, frame.controlsWidth(), frame.border_controls, titlebar.iconPixels(frame.scale));
+    return tabs.strip(s, storage, frame.controlsWidth(), frame.border_controls, titlebar.iconPixels(frame.scale, frame.density));
 }
 
 /// A window's strip as its titlebar shows it, in the coordinates of `frame`.
@@ -836,7 +854,7 @@ pub fn strip(s: *Surface, storage: *TabStorage) ?Shown {
     const applied = displayedFrame(s) orelse return null;
     if (applied.header == 0 or Tabs.of(s) == null) return null;
     const f = Frame.find(s).?;
-    const frame = titleOf(f, f.cached.?);
+    const frame = titleOf(s, f, f.cached.?);
     const shown = titleTabs(s, frame, storage);
     return .{ .strip = shown, .layout = title_tabs.geometry(frame.controlsWidth(), 1, shown), .frame = f.box, .depth = applied.depth, .height = applied.depth + applied.header, .scale = f.scale };
 }
@@ -858,7 +876,7 @@ pub fn controls(s: *Surface, out: *[3]Control) []const Control {
     const f = Frame.find(s).?;
     var count: usize = 0;
     for ([_]titlebar.Kind{ .minimize, .maximize, .close }) |kind| {
-        const box = titlebar.control(titleOf(f, f.cached.?), kind) orelse continue;
+        const box = titlebar.control(titleOf(s, f, f.cached.?), kind) orelse continue;
         out[count] = .{ .kind = kind, .box = .{ .x = f.box.x + box.x, .y = f.box.y + box.y, .width = box.w, .height = box.h } };
         count += 1;
     }
@@ -982,16 +1000,16 @@ fn hitPast(server: *c.struct_server, x: f64, y: f64, moved: ?*Surface) ?Hit {
         }
         // Classic's order: buttons, icon, resize edges, band, then the bar itself.
         const in_title = st.header > 0 and fy < @as(f64, @floatFromInt(st.depth() + st.header));
-        if (installed and in_title) if (titlebar.controlAt(titleOf(f, st), fx, fy)) |kind|
+        if (installed and in_title) if (titlebar.controlAt(titleOf(s, f, st), fx, fy)) |kind|
             return .{ .surface = s, .slot = .center, .title = .{ .control = kind } };
         if (installed and in_title and Tabs.of(s) != null) {
             var storage: TabStorage = undefined;
-            const frame = titleOf(f, st);
+            const frame = titleOf(s, f, st);
             const shown = titleTabs(s, frame, &storage);
             const over = title_tabs.hit(frame.controlsWidth(), 1, shown, fx, fy);
             if (over != .none) return .{ .surface = s, .slot = .center, .title = .{ .tab = over } };
         } else if (installed and in_title) {
-            const icon = titlebar.iconRect(titleOf(f, st));
+            const icon = titlebar.iconRect(titleOf(s, f, st));
             if (icon.contains(fx, fy)) return .{ .surface = s, .slot = .center, .title = .{ .icon = .{ .x = b.x + icon.x, .y = b.y + icon.y, .width = icon.w, .height = icon.h } } };
         }
         const slot = chrome.bandSlotAt(b.width, b.height, st.depth(), fx, fy);
@@ -1141,7 +1159,7 @@ pub fn refreshHighlights(server: *c.struct_server) void {
             f.title.hover(over, f.scale);
             if (f.title.gliding) c.desktop_changed(server);
             var storage: TabStorage = undefined;
-            _ = f.title.sync(s, titleOf(f, st), titleTabs(s, titleOf(f, st), &storage), f.box.x - s.tree.*.node.x, f.box.y - s.tree.*.node.y, &f.sides[0]);
+            _ = f.title.sync(s, titleOf(s, f, st), titleTabs(s, titleOf(s, f, st), &storage), f.box.x - s.tree.*.node.x, f.box.y - s.tree.*.node.y, &f.sides[0]);
         }
         const state = highlights(s, f);
         const radius: f32 = @floatCast(f.clip.radii[0]);

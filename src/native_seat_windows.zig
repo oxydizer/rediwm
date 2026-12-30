@@ -94,8 +94,8 @@ fn xdgRootAllowed(seat: *Seat, s: *Surface) bool {
     return seat.active and seat.inside and seat.keymap >= 0 and !seat.touch.emulating and
         seat.transfer == null and seat.grab.target == null and c.popup_grab(server) == null and
         server.*.locker == null and server.*.pending_focus == 0 and (server.*.layer_count == 0 or c.layer_keyboard(server) == null) and
-        seat.selected == s and seat.focus == s and s.root == s and s.top != null and s.base != null and s.tree != null and
-        s.phase != c.INITIAL and !s.xwayland and !s.minimized and c.window_visible(s) and c.window_modal(s) == s;
+        seat.selected == s and seat.focus == s and s.root == s and @import("native_surface_role.zig").isWindow(s) and s.base != null and s.tree != null and
+        (s.xwindow != null or s.phase != c.INITIAL) and !s.minimized and c.window_visible(s) and c.window_modal(s) == s;
 }
 
 fn xdgTarget(seat: *Seat, id: u64) ?*Surface {
