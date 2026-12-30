@@ -113,6 +113,7 @@ test {
     _ = @import("startup.zig");
     _ = @import("startup_tasks.zig");
     _ = @import("gl_vendor.zig");
+    _ = @import("server/vulkan_probe.zig");
     _ = @import("start_menu/launch.zig");
     _ = @import("start_menu/search.zig");
     _ = @import("start_menu/model.zig");
