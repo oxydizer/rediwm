@@ -36,6 +36,15 @@ pub const Status = struct {
         };
     }
 
+    pub fn eql(self: Status, other: Status) bool {
+        return self.request == other.request and self.failed == other.failed and self.kept == other.kept and
+            same(self.configured, other.configured) and same(self.resolved, other.resolved) and same(self.loaded, other.loaded);
+    }
+
+    fn same(first: ?[]const u8, second: ?[]const u8) bool {
+        return std.mem.eql(u8, first orelse return second == null, second orelse return false);
+    }
+
     pub fn free(self: Status, mem: std.mem.Allocator) void {
         for ([_]?[]const u8{ self.configured, self.resolved, self.loaded }) |text| if (text) |value| mem.free(value);
     }

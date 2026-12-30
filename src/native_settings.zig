@@ -222,6 +222,7 @@ fn state(context: *anyopaque, a: A) !settings.State {
         result.keyboard_brightness = self.keyboard_brightness.level;
     }
     if (effectiveMode(self) != self.config_reload.saved_mode) result.temporary_mode = effectiveMode(self);
+    result.wallpaper_source = wallpaperSource(self);
     result.outputs = try outputs(self, a);
     for (result.outputs) |output| if (output.placed) {
         // Head zero has the taskbar and gets new windows.
@@ -241,6 +242,16 @@ fn state(context: *anyopaque, a: A) !settings.State {
     result.workspaces = try workspaces(self, a, result.primary_output, &result.active_workspace);
     result.power = try power(self, a);
     return result;
+}
+
+/// The file chosen, as Classic keeps it: also when a default shows in its
+/// place, but none while nothing could be shown for it.
+fn wallpaperSource(self: *Host) ?[]const u8 {
+    const app = if (self.app) |*value| value else return null;
+    const status = &app.wallpaper_status;
+    const wanted = app.worker.wallpaper_request.load(.acquire);
+    if (status.kept or status.request != wanted or app.worker.wallpaper_lost.load(.acquire) == wanted) return null;
+    return status.resolved;
 }
 
 fn known(self: *Host, buffer: []native.struct_desktop_output_info) []native.struct_desktop_output_info {

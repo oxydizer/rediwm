@@ -106,12 +106,14 @@ pub fn step(context: ?*anyopaque, width: c_int, height: c_int, wake: bool, delay
         app.resize(width, height);
     }
     const revision = app.wallpaper_revision;
+    const wallpaper_told = app.wallpaper_status_revision;
     const catalog_published = app.catalog_published;
     app.sync();
     if (@import("native_options").test_waits and catalog_published != app.catalog_published)
         if (self.ipc) |ipc| ipc.windowsChanged();
     const catalog_changed = self.bar.updateCatalog(app.catalog);
     if (revision != app.wallpaper_revision) app.invalidate();
+    if (wallpaper_told != app.wallpaper_status_revision) @import("native_settings.zig").changed(self);
     const active = app.tick();
     const now = desktop.nowMs();
     const next = app.nextDeadline(now);

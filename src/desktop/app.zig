@@ -62,6 +62,8 @@ pub const App = struct {
     /// Bumped whenever `wallpaper` changes to a different image.
     wallpaper_revision: u64 = 0,
     wallpaper_status: @import("native_wallpaper.zig").Status = .{},
+    /// Bumped whenever `wallpaper_status` says something else.
+    wallpaper_status_revision: u64 = 0,
     notes: @import("notes.zig").Board = .{},
     icon_only: bool = false,
     /// `bottom_exclusion` from the desktop config, which beats the host's.
@@ -280,6 +282,7 @@ pub const App = struct {
             now.failed = true;
             now.kept = true;
         }
+        if (!now.eql(before)) self.wallpaper_status_revision +%= 1;
         var gone = before;
         if (kept) gone.loaded = null;
         gone.free(a);
