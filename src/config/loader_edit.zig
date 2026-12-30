@@ -56,7 +56,9 @@ pub fn replaceThemeSection(allocator: Allocator, io: Io, path: []const u8, theme
 pub fn replaceThemeOverrides(allocator: Allocator, io: Io, path: []const u8, theme: Theme, defaults: Theme, base: []const u8) void {
     var buf: std.ArrayList(u8) = .empty;
     defer buf.deinit(allocator);
-    theme_mod.writeOverrides(allocator, &buf, theme, defaults, base) catch return;
+    const existing = Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(1 << 20)) catch null;
+    defer if (existing) |bytes| allocator.free(bytes);
+    theme_mod.writeOverridesPreservingChromeHeight(allocator, &buf, theme, defaults, base, existing orelse "") catch return;
     rewriteSection(allocator, io, path, "[theme]", buf.items);
 }
 
@@ -64,7 +66,7 @@ pub fn replaceThemeOverrides(allocator: Allocator, io: Io, path: []const u8, the
 pub fn withThemeOverrides(allocator: Allocator, text: []const u8, theme: Theme, defaults: Theme, base: []const u8) ![]u8 {
     var section: std.ArrayList(u8) = .empty;
     defer section.deinit(allocator);
-    try theme_mod.writeOverrides(allocator, &section, theme, defaults, base);
+    try theme_mod.writeOverridesPreservingChromeHeight(allocator, &section, theme, defaults, base, text);
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(allocator);
     try spliceSection(allocator, &out, text, "[theme]", section.items);
