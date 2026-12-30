@@ -358,7 +358,10 @@ pub const Controller = struct {
     /// After the first frame of a mode, which waited for the hardware too.
     pub fn startExtras(self: *Controller) void {
         self.route = Frame.Route.init(self.kms.fd, &self.path);
-        if (has_gpu and self.gpu_front and self.usesGpu() and self.hdr == null and !self.kms.primary_modifier) {
+        // A controller can start while locked (software first frame). Read
+        // its physical capability now; feedback itself stays off until
+        // unlock. usesGpu() deliberately excludes a locked SDR output.
+        if (has_gpu and self.gpu != null and !self.disabled and self.hdr == null and !self.kms.primary_modifier) {
             if (self.route) |route| @import("native_kms_gpu.zig").scanoutOffer(self.gpu, route.plane);
         }
         Frame.startRate(&self.vrr, self.kms.fd, &self.path, @fromBackingInt(@intCast(self.path.vrr)), self.route != null);
