@@ -1,4 +1,5 @@
-/* A window that prints what the touchpad does over it, by its number. On stdin
+/* A window that prints what the touchpad does over it, by its number, and that
+ * it was scrolled. On stdin
  * "inhibit" takes the shell's shortcuts, "second" opens another window of the
  * same client and "unmap" hides the first one. */
 #define _GNU_SOURCE
@@ -61,11 +62,27 @@ static void hold_begin(void *d, struct zwp_pointer_gesture_hold_v1 *g, uint32_t 
 static void hold_end(void *d, struct zwp_pointer_gesture_hold_v1 *g, uint32_t s, uint32_t t, int32_t c) { (void)d, (void)g; ended("hold", s, t, c); }
 static const struct zwp_pointer_gesture_hold_v1_listener hold = {hold_begin, hold_end};
 
+static void enter(void *d, struct wl_pointer *p, uint32_t s, struct wl_surface *w, wl_fixed_t x, wl_fixed_t y) { (void)d, (void)p, (void)s, (void)w, (void)x, (void)y; }
+static void leave(void *d, struct wl_pointer *p, uint32_t s, struct wl_surface *w) { (void)d, (void)p, (void)s, (void)w; }
+static void motion(void *d, struct wl_pointer *p, uint32_t t, wl_fixed_t x, wl_fixed_t y) { (void)d, (void)p, (void)t, (void)x, (void)y; }
+static void button(void *d, struct wl_pointer *p, uint32_t s, uint32_t t, uint32_t b, uint32_t down) { (void)d, (void)p, (void)s, (void)t, (void)b, (void)down; }
+static void axis(void *d, struct wl_pointer *p, uint32_t t, uint32_t way, wl_fixed_t by) {
+  (void)d, (void)p, (void)t;
+  printf("scrolled %u %d\n", way, wl_fixed_to_int(by));
+}
+static void frame(void *d, struct wl_pointer *p) { (void)d, (void)p; }
+static void source(void *d, struct wl_pointer *p, uint32_t s) { (void)d, (void)p, (void)s; }
+static void stop(void *d, struct wl_pointer *p, uint32_t t, uint32_t way) { (void)d, (void)p, (void)t, (void)way; }
+static void discrete(void *d, struct wl_pointer *p, uint32_t way, int32_t n) { (void)d, (void)p, (void)way, (void)n; }
+static const struct wl_pointer_listener pointer_events = {
+  .enter = enter, .leave = leave, .motion = motion, .button = button, .axis = axis,
+  .frame = frame, .axis_source = source, .axis_stop = stop, .axis_discrete = discrete};
 static struct wl_pointer *pointer;
 static void capabilities(void *d, struct wl_seat *s, uint32_t flags) {
   (void)d;
   if (!(flags & WL_SEAT_CAPABILITY_POINTER) || pointer) return;
   pointer = wl_seat_get_pointer(s);
+  wl_pointer_add_listener(pointer, &pointer_events, NULL);
   zwp_pointer_gesture_swipe_v1_add_listener(zwp_pointer_gestures_v1_get_swipe_gesture(gestures, pointer), &swipe, NULL);
   zwp_pointer_gesture_pinch_v1_add_listener(zwp_pointer_gestures_v1_get_pinch_gesture(gestures, pointer), &pinch, NULL);
   zwp_pointer_gesture_hold_v1_add_listener(zwp_pointer_gestures_v1_get_hold_gesture(gestures, pointer), &hold, NULL);

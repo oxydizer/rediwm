@@ -686,6 +686,10 @@ const char *udev_device_get_devnode(struct udev_device *device) {
   return device == CHANGE ? "/dev/dri/fixture-only" : NEXT(udev_device_get_devnode)(device);
 }
 
+const char *udev_device_get_syspath(struct udev_device *device) {
+  return app_device(device) >= 0 ? "/sys/devices/fixture/input" : NEXT(udev_device_get_syspath)(device);
+}
+
 const char *udev_device_get_property_value(struct udev_device *device, const char *key) {
   int kind = app_device(device);
   if (kind >= 0) {

@@ -169,6 +169,7 @@ class Displays(threading.Thread):
         # Cleared: the display takes a frame but does not show it yet.
         self.showing = threading.Event()
         self.showing.set()
+        self.now = time.monotonic_ns
 
     def run(self):
         self.control.settimeout(None)
@@ -183,7 +184,7 @@ class Displays(threading.Thread):
             if action in ("queued", "async"):
                 self.showing.wait()
                 self.sequence += 1
-                seconds, ns = divmod(time.monotonic_ns(), 1_000_000_000)
+                seconds, ns = divmod(self.now(), 1_000_000_000)
                 try:
                     self.control.sendall(struct.pack("=IIII", self.sequence, seconds, ns // 1000, int(value) // 10))
                 except OSError:

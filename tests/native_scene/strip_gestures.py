@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Moving a strip in Clint with a touchpad, and its gliding: private libinput
 events and simulated KMS whose page flips are the clock. No host session."""
+import math
+import mmap
 import os
 from pathlib import Path
 import shutil
@@ -8,6 +10,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -21,6 +24,7 @@ from wlr_protocols import compile_fixture
 
 GAP = 48
 HOME = GAP
+CLOCK = "frame-clock"
 PAN = 2  # [input] pan_speed: a finger's way counts twice
 CONFIG = """[ipc]
 automation = true
@@ -33,7 +37,81 @@ scroll_column_width = 0.6
 "super+left" = "focus_left"
 "super+right" = "focus_right"
 {extra}"""
-LEFT, RIGHT, SUPER, ESCAPE = 105, 106, 125, 1
+LEFT, RIGHT, SUPER, ESCAPE, KEY_A, KEY_SHIFT = 105, 106, 125, 1, 30, 42
+
+
+class Frames:
+    """The compositor's clock and its display in the hands of the test, one
+    60 Hz frame at a time. Otherwise the display shows a frame at once, and how
+    many there are only tells how fast this machine paints."""
+    PERIOD = 1_000_000_000 // 60
+
+    def __init__(self, desk):
+        self.desk, self.flips = desk, desk.process.flips
+        self.asked, self.shown = threading.Semaphore(0), threading.Semaphore(0)
+
+    def __enter__(self):
+        file = (self.desk.tmp / CLOCK).open("r+b")
+        self.page = mmap.mmap(file.fileno(), 8)
+        file.close()
+        self.advance(time.monotonic_ns())
+        self.event, self.flips.showing, self.flips.now = self.flips.showing, self, lambda: self.now
+        return self
+
+    def __exit__(self, *_):
+        self.flips.showing = self.event
+        # Real time goes on from here, never back.
+        time.sleep(max(0, self.now - time.monotonic_ns()) / 1e9)
+        self.flips.now = time.monotonic_ns
+        self.page[:] = bytes(8)
+        self.shown.release()
+
+    def advance(self, now):
+        self.now = now
+        self.page[:] = struct.pack("=q", now)
+
+    def wait(self):
+        """The display has a frame to show."""
+        self.asked.release()
+        self.shown.acquire()
+
+    def show(self):
+        """False if nothing asks for a frame."""
+        if not self.asked.acquire(timeout=1):
+            return False
+        self.advance(self.now + self.PERIOD)
+        self.shown.release()
+        return True
+
+    def watch(self, wid):
+        """(ms from now, x) for every frame until none is asked for."""
+        start, rows = self.now, []
+        while self.asked.acquire(timeout=1):
+            self.asked.release()
+            rows.append(((self.now - start) / 1e6, self.desk.x(wid)))
+            assert len(rows) < 200, f"it never rests: {rows[-5:]}"
+            self.show()
+        return rows
+
+
+def pan(ms):
+    """What is left of the way: Classic's `camera_pan`, 160 ms ease out cubic."""
+    return max(0, 1 - ms / 160) ** 3
+
+
+def move(ms):
+    """Classic's `window_move`, a critically damped spring of stiffness 800."""
+    at = math.sqrt(800) * max(0, ms) / 1000
+    return (1 + at) * math.exp(-at)
+
+
+def follows(rows, curve):
+    """Every frame is where the curve is then, to the pixel and the millisecond."""
+    first, last = rows[0][1], rows[-1][1]
+    assert abs(first - last) > 40, rows
+    for ms, x in rows:
+        ends = sorted(last + (first - last) * curve(ms + slack) for slack in (-1.5, 1.5))
+        assert ends[0] - 1 <= x <= ends[1] + 1, f"{ms:.0f} ms: {x}, not {ends}, in {rows}"
 
 
 class Pad(Desk):
@@ -137,15 +215,29 @@ def swipes(desk):
     desk.send("e")
     wait_for(lambda: desk.x(a) == HOME, "it springs back")
     # A fling goes on by itself, the other way back; a canceled one does not.
-    frames = desk.queued()
-    desk.swipe(*[(-16, 0)] * 8, pause=0.012)
-    wait_for(lambda: desk.settle()[a]["x"] < HOME - 8 * 16 * PAN - 100, f"it goes on, {desk.x(a)}")
-    assert desk.queued() - frames > 12, "a glide has frames"
+    with Frames(desk) as clock:
+        desk.send("s", 3)
+        for _ in range(8):
+            desk.send("S", -16)
+            assert clock.show()
+        desk.send("e")
+        glide = clock.watch(a)
+    assert glide[-1][1] < HOME - 8 * 16 * PAN - 100, f"it goes on, {glide}"
+    assert 8 + len(glide) > 12, "a glide has frames"
+    follows(glide, pan)
     desk.quiet()
     reached = desk.settle()
     assert 0 <= reached[desk.focused()]["x"] and reached[desk.focused()]["x"] + reached[a]["width"] <= 1280
     desk.swipe(*[(16, 0)] * 12, pause=0.012)
     wait_for(lambda: desk.settle()[a]["x"] == HOME, f"and back, {desk.x(a)}")
+    desk.quiet()
+    with Frames(desk) as clock:
+        desk.send("s", 3)
+        desk.send("S", -50)
+        assert clock.show()
+        desk.send("e", 1)
+        follows(clock.watch(a), pan)
+    assert desk.x(a) == HOME and desk.focused() == a
     desk.quiet()
     desk.swipe(*[(-16, 0)] * 3, pause=0.012, cancel=True)
     seen = []
@@ -292,80 +384,88 @@ def taken(desk):
     desk.quiet()
 
 
-def clients(desk):
-    """What the strip does not take is the window's under the pointer: from the
-    begin to the end, or until something comes between them."""
-    shared = Path(subprocess.check_output(["pkg-config", "--variable=pkgdatadir", "wayland-protocols"], text=True).strip())
-    sources = []
-    for name, path in (("pointer-gestures", "unstable/pointer-gestures/pointer-gestures-unstable-v1.xml"),
-                       ("shortcuts-inhibit", "unstable/keyboard-shortcuts-inhibit/keyboard-shortcuts-inhibit-unstable-v1.xml"),
-                       ("xdg-shell", "stable/xdg-shell/xdg-shell.xml")):
-        sources.append(desk.tmp / f"{name}.c")
-        subprocess.run(["wayland-scanner", "client-header", shared / path, desk.tmp / f"{name}-client-protocol.h"], check=True)
-        subprocess.run(["wayland-scanner", "private-code", shared / path, sources[-1]], check=True)
-    subprocess.run(["cc", "-Wall", "-Wextra", "-Werror", f"-I{desk.tmp}", Path(__file__).resolve().parent.parent / "gesture_client.c", *sources,
-                    "-lwayland-client", "-o", desk.tmp / "gestures"], check=True)
-    env = dict(os.environ, XDG_RUNTIME_DIR=str(desk.tmp), WAYLAND_DISPLAY=wayland_display_name(desk.tmp))
-    logs, processes = {}, {}
+class Apps:
+    """Windows of tests/gesture_client.c, which tell what they hear."""
 
-    def show(name, start=True):
+    def __init__(self, desk):
+        self.desk, self.logs, self.processes = desk, {}, {}
+        shared = Path(subprocess.check_output(["pkg-config", "--variable=pkgdatadir", "wayland-protocols"], text=True).strip())
+        sources = []
+        for name, path in (("pointer-gestures", "unstable/pointer-gestures/pointer-gestures-unstable-v1.xml"),
+                           ("shortcuts-inhibit", "unstable/keyboard-shortcuts-inhibit/keyboard-shortcuts-inhibit-unstable-v1.xml"),
+                           ("xdg-shell", "stable/xdg-shell/xdg-shell.xml")):
+            sources.append(desk.tmp / f"{name}.c")
+            subprocess.run(["wayland-scanner", "client-header", shared / path, desk.tmp / f"{name}-client-protocol.h"], check=True)
+            subprocess.run(["wayland-scanner", "private-code", shared / path, sources[-1]], check=True)
+        subprocess.run(["cc", "-Wall", "-Wextra", "-Werror", f"-I{desk.tmp}", Path(__file__).resolve().parent.parent / "gesture_client.c", *sources,
+                        "-lwayland-client", "-o", desk.tmp / "gestures"], check=True)
+        self.env = dict(os.environ, XDG_RUNTIME_DIR=str(desk.tmp), WAYLAND_DISPLAY=wayland_display_name(desk.tmp))
+
+    def show(self, name, start=True):
+        desk = self.desk
         if start:
-            logs[name] = desk.tmp / f"{name}.log"
-            with logs[name].open("a") as out:
-                processes[name] = subprocess.Popen([desk.tmp / "gestures", name], env=env, stdin=subprocess.PIPE, stdout=out, text=True)
+            self.logs[name] = desk.tmp / f"{name}.log"
+            with self.logs[name].open("a") as out:
+                self.processes[name] = subprocess.Popen([desk.tmp / "gestures", name], env=self.env, stdin=subprocess.PIPE, stdout=out, text=True)
         wait_for(lambda: any(row["app_id"] == name for row in desk.ipc.get_windows()), name)
         wid = next(row["id"] for row in desk.ipc.get_windows() if row["app_id"] == name)
-        desk.clients[wid] = processes[name.removesuffix("-second")]
+        desk.clients[wid] = self.processes[name.removesuffix("-second")]
         desk.quiet()
         return wid
 
-    def tell(name, line):
-        processes[name].stdin.write(line + "\n")
-        processes[name].stdin.flush()
+    def tell(self, name, line):
+        self.processes[name].stdin.write(line + "\n")
+        self.processes[name].stdin.flush()
 
-    def over(wid):
-        desk.ipc.focus_window(wid)
-        desk.quiet()
-        row = desk.settle()[wid]
-        desk.ipc.move_cursor(row["x"] + 200, row["y"] + 200)
+    def over(self, wid):
+        self.desk.ipc.focus_window(wid)
+        self.desk.quiet()
+        row = self.desk.settle()[wid]
+        self.desk.ipc.move_cursor(row["x"] + 200, row["y"] + 200)
 
-    def heard(name, *lines):
+    def heard(self, name, *lines):
         """Exactly these, since the last time."""
-        read = lambda: logs[name].read_text().splitlines()
+        read = lambda: self.logs[name].read_text().splitlines()
         try:
             wait_for(lambda: len(read()) >= len(lines), "gestures", timeout=3)
         finally:
             assert read() == list(lines), (name, read(), lines)
         time.sleep(0.05)
         assert read() == list(lines), (name, read(), lines)
-        os.truncate(logs[name], 0)
+        os.truncate(self.logs[name], 0)
 
-    def nothing():
+    def nothing(self):
         time.sleep(0.05)
-        assert not any(path.read_text() for path in logs.values()), {name: path.read_text() for name, path in logs.items()}
+        said = {name: path.read_text() for name, path in self.logs.items()}
+        assert not any(said.values()), said
 
-    app, other = show("app"), show("other")
-    over(app)
+
+def clients(desk):
+    """What the strip does not take is the window's under the pointer: from the
+    begin to the end, or until something comes between them."""
+    apps = Apps(desk)
+    app, other = apps.show("app"), apps.show("other")
+    apps.over(app)
     home = desk.x(app)
     # Each kind, whole, to the window and to no other client.
     for fingers in (2, 4):
         desk.swipe((7, -3), (1, 0), fingers=fingers)
-        heard("app", f"swipe {fingers} in 1", "swiped 7 -3", "swiped 1 0", "swipe done")
+        apps.heard("app", f"swipe {fingers} in 1", "swiped 7 -3", "swiped 1 0", "swipe done")
     desk.swipe((7, -3), fingers=4, cancel=True)
-    heard("app", "swipe 4 in 1", "swiped 7 -3", "swipe cancelled")
+    apps.heard("app", "swipe 4 in 1", "swiped 7 -3", "swipe cancelled")
     desk.send("i", 2)
     desk.send("I", 7, -3)
     desk.send("S", 9, 9)  # no part of a pinch
     desk.send("n")
-    heard("app", "pinch 2 in 1", "pinched 7 -3 1.5 -2", "pinch done")
+    apps.heard("app", "pinch 2 in 1", "pinched 7 -3 1.5 -2", "pinch done")
     # Fingers that rest and then swipe: the hold is the window's, the swipe is not.
     desk.send("h", 3)
     desk.send("H", 1)
     desk.swipe((-20, 0), lift=False)
     wait_for(lambda: desk.x(app) == home - 20 * PAN, "the strip has three fingers")
-    heard("app", "hold 3 in 1", "hold cancelled")
+    apps.heard("app", "hold 3 in 1", "hold cancelled")
     # Taken shortcuts do not take a swipe that is on its way, but the next one.
-    tell("app", "inhibit")
+    apps.tell("app", "inhibit")
     time.sleep(0.2)
     desk.send("X", 3)  # another device rests, and swipes in between
     desk.send("x", -300)
@@ -374,24 +474,24 @@ def clients(desk):
     desk.send("e", 1)
     wait_for(lambda: desk.x(app) == home, "back")
     desk.quiet()
-    nothing()
+    apps.nothing()
     desk.swipe((-20, 0), lift=False)
-    heard("app", "swipe 3 in 1", "swiped -20 0")
+    apps.heard("app", "swipe 3 in 1", "swiped -20 0")
     press(desk.ipc, ESCAPE)  # Super+Escape, and the window still has this one
     desk.send("x", -300)
     desk.send("S", -10)
     desk.send("e")
-    heard("app", "swiped -10 0", "swipe done")
+    apps.heard("app", "swiped -10 0", "swipe done")
     assert desk.x(app) == home
     desk.swipe((-20, 0), cancel=True)
     desk.quiet()
-    nothing()
+    apps.nothing()
 
     # A pinch takes over from a swipe that never ended.
     desk.send("s", 4)
     desk.send("i", 2)
     desk.send("n")
-    heard("app", "swipe 4 in 1", "swipe cancelled", "pinch 2 in 1", "pinch done")
+    apps.heard("app", "swipe 4 in 1", "swipe cancelled", "pinch 2 in 1", "pinch done")
 
     # So does one that the strip takes, and the window hears the end of its own.
     desk.send("s", 4)
@@ -399,22 +499,22 @@ def clients(desk):
     desk.send("S", -20)
     wait_for(lambda: desk.x(app) == home - 20 * PAN, "the strip")
     desk.send("e", 1)
-    heard("app", "swipe 4 in 1", "swipe cancelled")
+    apps.heard("app", "swipe 4 in 1", "swipe cancelled")
     desk.quiet()
 
     # Whatever ends it, it ends once, and the rest is nobody's.
     def cut(act, kind="swipe"):
-        over(app)
+        apps.over(app)
         desk.send(*(("s", 4) if kind == "swipe" else ("h", 2)))
-        heard("app", f"{kind} {4 if kind == 'swipe' else 2} in 1")
+        apps.heard("app", f"{kind} {4 if kind == 'swipe' else 2} in 1")
         act()
-        heard("app", f"{kind} cancelled")
+        apps.heard("app", f"{kind} cancelled")
         desk.send("S", 5, 5)
         desk.send(*("e" if kind == "swipe" else "H"))
-        nothing()
+        apps.nothing()
 
     cut(lambda: desk.ipc.move_cursor(640, 1))  # the bar or the background
-    cut(lambda: over(other), "hold")
+    cut(lambda: apps.over(other), "hold")
     cut(lambda: desk.ipc.action("switch_workspace", {"workspace": 2}))
     desk.ipc.action("switch_workspace", {"workspace": 1})
     cut(lambda: desk.send("r", 2))
@@ -423,12 +523,12 @@ def clients(desk):
     fixture = Path(tempfile.mkdtemp(prefix="gesture-lock-"))
     try:
         compile_fixture(fixture)
-        over(app)
+        apps.over(app)
         desk.send("i", 2)
-        heard("app", "pinch 2 in 1")
-        screen = subprocess.Popen([str(fixture / "fixture"), "lock"], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        apps.heard("app", "pinch 2 in 1")
+        screen = subprocess.Popen([str(fixture / "fixture"), "lock"], env=apps.env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         assert screen.stdout.readline() == "locked\n"
-        heard("app", "pinch cancelled")
+        apps.heard("app", "pinch cancelled")
         desk.send("I", 5, 5)
         screen.stdin.write("unlock\n")
         screen.stdin.flush()
@@ -437,18 +537,18 @@ def clients(desk):
         screen.wait()
         desk.send("I", 5, 5)
         desk.send("n")
-        nothing()
+        apps.nothing()
     finally:
         shutil.rmtree(fixture)
 
     # The window goes and another one of the same client comes under the pointer.
-    tell("app", "second")
-    second = show("app-second", start=False)
-    over(app)
+    apps.tell("app", "second")
+    second = apps.show("app-second", start=False)
+    apps.over(app)
     desk.send("s", 4)
-    heard("app", "swipe 4 in 1")
-    tell("app", "unmap")
-    heard("app", "swipe cancelled")
+    apps.heard("app", "swipe 4 in 1")
+    apps.tell("app", "unmap")
+    apps.heard("app", "swipe cancelled")
     desk.quiet()
     desk.ipc.focus_window(second)
     desk.quiet()
@@ -456,34 +556,106 @@ def clients(desk):
     desk.ipc.move_cursor(now["x"] + 200, now["y"] + 200)
     desk.send("S", 5, 5)
     desk.send("e")
-    nothing()
+    apps.nothing()
     desk.swipe((5, 5), fingers=4)
-    heard("app", "swipe 4 in 2", "swiped 5 5", "swipe done")
+    apps.heard("app", "swipe 4 in 2", "swiped 5 5", "swipe done")
     # A client that ends while it has one.
     desk.send("s", 4)
-    heard("app", "swipe 4 in 2")
-    processes["app"].kill()
+    apps.heard("app", "swipe 4 in 2")
+    apps.processes["app"].kill()
     wait_for(lambda: len(desk.ipc.get_windows()) == 1, "it is gone")
-    over(other)
+    apps.over(other)
     desk.send("S", 5, 5)
     desk.send("e")
-    nothing()
+    apps.nothing()
     desk.swipe((5, 5), fingers=4)
-    heard("other", "swipe 4 in 1", "swiped 5 5", "swipe done")
+    apps.heard("other", "swipe 4 in 1", "swiped 5 5", "swipe done")
+
+
+def typing(desk):
+    """Strict disable-while-typing: a palm begins no gesture while its owner
+    types, nor for half a second after, as it does not scroll either."""
+    apps = Apps(desk)
+    app = apps.show("app")
+    apps.over(app)
+    home = desk.x(app)
+
+    def every():
+        desk.send("h", 2)
+        desk.send("H")
+        desk.send("i", 2)
+        desk.send("I", 7, -3)
+        desk.send("n")
+        desk.swipe((7, -3), fingers=4)
+        desk.send("f", 0, 6)
+        desk.send("f")
+
+    passes = ("hold 2 in 1", "hold done", "pinch 2 in 1", "pinched 7 -3 1.5 -2", "pinch done",
+              "swipe 4 in 1", "swiped 7 -3", "swipe done", "scrolled 0 6")
+    every()
+    apps.heard("app", *passes)
+    desk.send("k", KEY_SHIFT, 1)  # no typing by itself
+    every()
+    apps.heard("app", *passes)
+    desk.send("k", KEY_SHIFT, 0)
+    # What began before goes on to its end.
+    desk.send("i", 2)
+    desk.send("k", KEY_A, 1)
+    desk.send("I", 7, -3)
+    desk.send("n")
+    apps.heard("app", "pinch 2 in 1", "pinched 7 -3 1.5 -2", "pinch done")
+    every()
+    desk.swipe((-60, 0), lift=False)
+    apps.nothing()
+    assert desk.x(app) == home
+    desk.send("k", KEY_A, 0)
+    released = time.monotonic()
+    every()
+    apps.nothing()
+    assert time.monotonic() - released < 0.5, "too slow to say anything"
+    time.sleep(released + 0.51 - time.monotonic())
+    every()
+    apps.heard("app", *passes)
+
+
+def unplugged(desk):
+    """The touchpad goes with the strip in hand: the strip comes to rest, and
+    neither the rest of that swipe nor the next one is mistaken for it."""
+    apps = Apps(desk)
+    app, _ = apps.show("app"), apps.show("other")
+    apps.over(app)
+    home = desk.x(app)
+    desk.swipe((-30, 0), lift=False)
+    wait_for(lambda: desk.x(app) == home - 30 * PAN, "it follows")
+    desk.send("r", 2)
+    wait_for(lambda: desk.x(app) == home, f"it rests, {desk.x(app)}")
+    desk.quiet()
+    desk.send("S", -300)
+    desk.send("a", 2)
+    desk.send("S", -300)
+    desk.send("e")
+    desk.quiet()
+    assert desk.x(app) == home
+    apps.nothing()
+    desk.swipe((-10, 0), lift=False)
+    wait_for(lambda: desk.x(app) == home - 10 * PAN, "the next one")
+    desk.send("e", 1)
+    desk.quiet()
+    desk.swipe((7, -3), fingers=4)
+    apps.heard("app", "swipe 4 in 1", "swiped 7 -3", "swipe done")
 
 
 def reveal(desk):
     """The focus brings a column by gliding, not at once, and then rests."""
     a, b, c, d = three(desk)
-    before = desk.queued()
-    desk.process.flips.showing.clear()
-    press(desk.ipc, RIGHT)
-    wait_for(lambda: desk.focused() == b, "the next column")
-    time.sleep(0.1)
-    assert desk.x(b) + 700 > 1280, "it is on its way"
-    desk.process.flips.showing.set()
-    wait_for(lambda: desk.x(b) + desk.settle()[b]["width"] <= 1280, "it is there")
-    assert desk.queued() - before > 6, desk.queued() - before
+    with Frames(desk) as clock:
+        press(desk.ipc, RIGHT)
+        wait_for(lambda: desk.focused() == b, "the next column")
+        glide = clock.watch(b)
+    assert all(x + 700 > 1280 for ms, x in glide if ms <= 101), f"it is on its way: {glide}"
+    assert desk.x(b) + desk.settle()[b]["width"] <= 1280, "it is there"
+    assert len(glide) > 6, glide
+    follows(glide, move)
     desk.quiet()
     rest = desk.settle()
     # Another key on the way goes on to the last one.
@@ -501,11 +673,15 @@ def reveal(desk):
 def reduced(desk):
     """With reduced motion the view jumps; the fingers still move it."""
     a, b, *_ = three(desk)
-    before = desk.queued()
-    press(desk.ipc, RIGHT)
-    wait_for(lambda: desk.focused() == b, "the next column")
+    with Frames(desk) as clock:
+        press(desk.ipc, RIGHT)
+        wait_for(lambda: desk.focused() == b, "the next column")
+        shown = clock.watch(b)
     row = desk.settle()[b]
-    assert row["x"] >= 0 and row["x"] + row["width"] <= 1280 and desk.queued() - before < 8, desk.queued() - before
+    assert row["x"] >= 0 and row["x"] + row["width"] <= 1280
+    # There with the first frame. The others are the shell's opacity fade, whose
+    # 120 ms reduced motion keeps (`reduced_opacity_ms`).
+    assert {x for _, x in shown} == {row["x"]} and shown[-1][0] <= 120 + 1000 / 60, shown
     desk.swipe((25, 0), lift=False)
     x = row["x"]
     wait_for(lambda: desk.x(b) == x + 25 * PAN, "1:1")
@@ -644,11 +820,17 @@ def displays(desk):
     desk.quiet()
 
 
-def run(scenario, extra="", outputs="1", gap=GAP):
+def run(scenario, extra="", outputs="1", gap=GAP, physical=False):
     with tempfile.TemporaryDirectory(prefix="clint-pad-") as directory:
         tmp = Path(directory)
         build_client(tmp)
-        compositor, log = spawn_compositor(tmp, renderer="pixman", outputs=outputs, config_content=CONFIG.format(gap=gap, extra=extra), env_extra={"REDIWM_IPC_AUTOMATION": "1"})
+        subprocess.run(["cc", "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror", Path(__file__).resolve().parent / "frame_clock.c",
+                        "-o", tmp / "frame_clock.so", "-ldl"], check=True)
+        (tmp / CLOCK).write_bytes(bytes(8))
+        env = {"REDIWM_IPC_AUTOMATION": "1", "REDIWM_TEST_PRELOAD": str(tmp / "frame_clock.so"), "REDIWM_TEST_CLOCK": str(tmp / CLOCK)}
+        if physical:
+            env["REDIWM_TEST_PHYSICAL"] = "1"
+        compositor, log = spawn_compositor(tmp, renderer="pixman", outputs=outputs, config_content=CONFIG.format(gap=gap, extra=extra), env_extra=env)
         desk = None
         try:
             with IPCClient(tmp, timeout=15) as ipc:
@@ -677,7 +859,7 @@ name = "NATIVE-2"
 scale = 1.25
 scroll_direction = "vertical"
 '''
-    cases = [(swipes,), (frames,), (fingers,), (others,), (taken,), (clients,), (reveal,), (slide,), (reduced, '[animations]\nreduced_motion = "on"\n'), (edge,), (displays, two, "2")]
+    cases = [(swipes,), (frames,), (fingers,), (others,), (taken,), (clients,), (typing, "[input]\nstrict_disable_while_typing = true\n", "1", GAP, True), (unplugged,), (reveal,), (slide,), (reduced, '[animations]\nreduced_motion = "on"\n'), (edge,), (displays, two, "2")]
     for case in cases:
         if len(sys.argv) < 2 or case[0].__name__ in sys.argv[1:]:
             run(*case)

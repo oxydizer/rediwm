@@ -154,7 +154,19 @@ struct libinput_device *libinput_event_get_device(struct libinput_event *event) 
 }
 
 // Typing suppression has its own test. Without a seat no device takes part.
-struct libinput_seat *libinput_device_get_seat(struct libinput_device *device) { assert(device); return NULL; }
+// With REDIWM_TEST_PHYSICAL the keyboard and the touchpad belong to one seat,
+// as hardware does, and events come when they come. Then a touchpad can wait
+// for its owner to stop typing.
+static bool physical_case(void) { return getenv("REDIWM_TEST_PHYSICAL") != NULL; }
+static uint64_t now_usec(void) {
+  struct timespec now;
+  clock_gettime(CLOCK_MONOTONIC, &now);
+  return (uint64_t)now.tv_sec * 1000000 + (uint64_t)now.tv_nsec / 1000;
+}
+struct libinput_seat *libinput_device_get_seat(struct libinput_device *device) {
+  assert(device);
+  return physical_case() ? (struct libinput_seat *)app_devices : NULL;
+}
 struct libinput_device_group *libinput_device_get_device_group(struct libinput_device *device) { assert(device); return NULL; }
 const char *libinput_device_get_sysname(struct libinput_device *device) {
   assert(device);
@@ -341,6 +353,7 @@ struct libinput_event_pointer *libinput_event_get_pointer_event(struct libinput_
 
 #define EVENT(field) (((struct libinput_event *)event)->field)
 uint32_t libinput_event_keyboard_get_time(struct libinput_event_keyboard *event) { assert(event); return 101; }
+uint64_t libinput_event_keyboard_get_time_usec(struct libinput_event_keyboard *event) { assert(event); return physical_case() ? now_usec() : 101000; }
 uint32_t libinput_event_keyboard_get_key(struct libinput_event_keyboard *event) { return EVENT(first); }
 uint32_t libinput_event_keyboard_get_seat_key_count(struct libinput_event_keyboard *event) { return EVENT(second); }
 enum libinput_key_state libinput_event_keyboard_get_key_state(struct libinput_event_keyboard *event) {
@@ -348,10 +361,7 @@ enum libinput_key_state libinput_event_keyboard_get_key_state(struct libinput_ev
 }
 // Turns of the wheel are told apart by when they come.
 uint32_t libinput_event_pointer_get_time(struct libinput_event_pointer *event) {
-  struct timespec now;
-  if (EVENT(type) != 'w') return 102;
-  clock_gettime(CLOCK_MONOTONIC, &now);
-  return (uint32_t)(now.tv_sec * 1000 + now.tv_nsec / 1000000);
+  return EVENT(type) == 'w' || physical_case() ? (uint32_t)(now_usec() / 1000) : 102;
 }
 double libinput_event_pointer_get_dx(struct libinput_event_pointer *event) { return EVENT(first); }
 double libinput_event_pointer_get_dy(struct libinput_event_pointer *event) { return EVENT(second); }
@@ -377,14 +387,12 @@ struct libinput_event_gesture *libinput_event_get_gesture_event(struct libinput_
   return (struct libinput_event_gesture *)event;
 }
 uint32_t libinput_event_gesture_get_time(struct libinput_event_gesture *event) {
-  struct timespec now;
   assert(event);
-  clock_gettime(CLOCK_MONOTONIC, &now);
-  return (uint32_t)(now.tv_sec * 1000 + now.tv_nsec / 1000000);
+  return (uint32_t)(now_usec() / 1000);
 }
 double libinput_event_gesture_get_scale(struct libinput_event_gesture *event) { assert(event); return 1.5; }
 double libinput_event_gesture_get_angle_delta(struct libinput_event_gesture *event) { assert(event); return -2; }
-uint64_t libinput_event_gesture_get_time_usec(struct libinput_event_gesture *event) { assert(event); return 103000; }
+uint64_t libinput_event_gesture_get_time_usec(struct libinput_event_gesture *event) { assert(event); return physical_case() ? now_usec() : 103000; }
 int libinput_event_gesture_get_finger_count(struct libinput_event_gesture *event) { return EVENT(first); }
 int libinput_event_gesture_get_cancelled(struct libinput_event_gesture *event) { return EVENT(first); }
 double libinput_event_gesture_get_dx(struct libinput_event_gesture *event) { return EVENT(first); }
