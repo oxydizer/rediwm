@@ -429,8 +429,14 @@ export fn xselections_start(_: *c.struct_server, _: Connection, parent: u32, win
     log(.selections, .{ parent, window });
     return if (chance(4)) null else @ptrCast(&word[2]);
 }
-export fn xselections_event(selections: ?*c.struct_xselections, raw: *const c.xcb_generic_event_t) void {
+export fn xselections_event(selections: ?*c.struct_xselections, raw: *c.xcb_generic_event_t) void {
     log(.selections, .{ selections != null, raw.response_type });
+    // The recording is from before SendEvent stopped to count for maps, which
+    // the mode test covers. The windows, which are next, get real ones here.
+    if (!mode_fixture) switch (raw.response_type & 0x7f) {
+        c.XCB_MAP_REQUEST, c.XCB_MAP_NOTIFY, c.XCB_UNMAP_NOTIFY => raw.response_type &= 0x7f,
+        else => {},
+    };
 }
 export fn xselections_finish(selections: ?*c.struct_xselections) void {
     log(.selections, .{selections != null});

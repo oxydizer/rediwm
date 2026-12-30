@@ -28,7 +28,9 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
                       # Pass it through to the nested emoji picker. Explicit lone Super
                       # no-ops keep Classic from opening its own Start while
                       # delivering the real nested keyboard gesture.
-                      '[animations]\nenabled = false\n[keybinds]\n"Ctrl+period" = "noop"\n"Super+space" = "noop"\n"Super_L" = "noop"\n"Super_R" = "noop"\n')
+                      '[animations]\nenabled = false\n[keybinds]\n"Ctrl+period" = "noop"\n"Super+space" = "noop"\n"Super_L" = "noop"\n"Super_R" = "noop"\n'
+                      # Classic closes a window with it, too: this whole desktop.
+                      '"Alt+F4" = "noop"\n')
     x11_scale = sys.argv[sys.argv.index("--x11-scale") + 1] if "--x11-scale" in sys.argv else None
     if x11_scale:
         assert "--xwayland" in sys.argv

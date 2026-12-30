@@ -194,7 +194,7 @@ export fn wl_resource_post_event(resource: Resource, opcode: u32, ...) void {
             observe_keyboard(receipt);
     };
     if (comptime @hasDecl(c, "zwp_linux_dmabuf_feedback_v1_interface")) {
-        if (dmabuf_feedback_receipt) |observe| if (slotOf(resource).interface == &c.zwp_linux_dmabuf_feedback_v1_interface) {
+        if (dmabuf_feedback_receipt) |observe_feedback| if (slotOf(resource).interface == &c.zwp_linux_dmabuf_feedback_v1_interface) {
             var args = @cVaStart();
             defer @cVaEnd(&args);
             var receipt: DmaFeedbackReceipt = .{ .slot = number(resource), .opcode = opcode };
@@ -218,7 +218,7 @@ export fn wl_resource_post_event(resource: Resource, opcode: u32, ...) void {
                 },
                 else => {},
             }
-            observe(receipt);
+            observe_feedback(receipt);
         };
     }
     var arguments = @cVaStart();
