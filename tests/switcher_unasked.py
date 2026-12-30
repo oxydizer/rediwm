@@ -89,18 +89,17 @@ def run(tmp):
         assert focused() is None, "not even alone"
         opened("F")
         switch(1, "Q3")
-        # What was minimized last is not lost. Where it stands differs: at the
-        # end on Classic, at its last use on Clint.
+        # A minimized window goes to the end, and is still reached.
         workspace(1, "B")
         ipc.action("minimize_window", {"id": ids["B"]})
         wait_for(lambda: focused() == "A", "the next one has the focus")
-        add("Quiet", "Q4")  # Classic: A Q4 C Q1 B
+        add("Quiet", "Q4")  # A Q4 C Q1 B
         switch(1, "Q4")
         switch(1, "A")
-        if CLINT:
-            switch(2, "B")
-        else:
-            switch(4, "B")
+        ipc.action("minimize_window", {"id": ids["C"]})  # A Q4 Q1 B C
+        switch(4, "C")   # C A Q4 Q1 B
+        switch(4, "B")   # B C A Q4 Q1
+        switch(4, "Q1")
         assert not next(w for w in ipc.get_windows() if w["id"] == ids["B"])["is_minimized"]
     finally:
         session.stop()

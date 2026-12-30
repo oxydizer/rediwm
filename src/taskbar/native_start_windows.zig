@@ -19,12 +19,12 @@ pub const Row = struct {
     can_float: bool = false,
     can_split: bool = false,
 
-    /// Classic's list: the last one used comes first, and a window that is
-    /// minimized goes to the end.
     fn before(_: void, first: Row, second: Row) bool {
-        if (first.minimized != second.minimized) return second.minimized;
-        if (first.focus_order != second.focus_order) return (first.focus_order > second.focus_order) != first.minimized;
-        return first.id > second.id;
+        return first.rank().before(second.rank());
+    }
+
+    fn rank(self: Row) @import("../native_window_order.zig").Rank {
+        return .{ .id = self.id, .focus_order = self.focus_order, .minimized = self.minimized };
     }
 
     pub fn matches(self: Row, entry: *const applications.AppEntry) bool {

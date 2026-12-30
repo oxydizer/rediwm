@@ -196,11 +196,7 @@ pub fn takeKey(seat: *Seat, code: u32) bool {
     return taken;
 }
 
-const Rank = struct { id: u64, order: u64 };
-fn before(a: Rank, b: Rank) bool {
-    if (a.order != b.order) return a.order > b.order;
-    return a.id > b.id;
-}
+const Rank = @import("native_window_order.zig").Rank;
 
 fn collect(server: *Server, state: *Switcher) bool {
     var ranks: [c.NATIVE_SWITCHER_MAX_WINDOWS]Rank = undefined;
@@ -210,9 +206,9 @@ fn collect(server: *Server, state: *Switcher) bool {
         if (!windows.present(s)) continue;
         // Never silently truncate and make an existing window unreachable.
         if (count == ranks.len) return false;
-        const rank: Rank = .{ .id = s.map_id, .order = s.focus_order };
+        const rank: Rank = .{ .id = s.map_id, .focus_order = s.focus_order, .minimized = s.minimized };
         var i = count;
-        while (i > 0 and before(rank, ranks[i - 1])) : (i -= 1) ranks[i] = ranks[i - 1];
+        while (i > 0 and rank.before(ranks[i - 1])) : (i -= 1) ranks[i] = ranks[i - 1];
         ranks[i] = rank;
         count += 1;
     }

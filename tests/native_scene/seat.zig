@@ -2078,9 +2078,11 @@ test "native visual switcher freezes MRU, pairs keys and accepts only opener mod
     surfaces[2].lock_head = null;
     surfaces[2].minimized = true;
     surfaces[5].map_id = 0;
+    // Of two minimized windows the later one is last.
+    surfaces[1].minimized = true;
     surfaces[0].focus_order = 10;
-    surfaces[1].focus_order = 4;
-    surfaces[2].focus_order = 8;
+    surfaces[1].focus_order = 8;
+    surfaces[2].focus_order = 4;
     popup = null;
     modal = null;
     exclusive = null;
