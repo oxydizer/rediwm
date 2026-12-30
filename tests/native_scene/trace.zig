@@ -135,6 +135,9 @@ export fn wl_resource_instance_of(resource: Resource, interface: Interface, requ
 export fn wl_resource_get_version(resource: Resource) c_int {
     return slotOf(resource).version;
 }
+export fn wl_resource_get_id(resource: Resource) u32 {
+    return @intCast(number(resource));
+}
 export fn wl_resource_get_client(resource: Resource) ?*c.struct_wl_client {
     return resource.*.client;
 }
