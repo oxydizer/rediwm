@@ -410,7 +410,9 @@ export fn desktop_windows_changed(_: *c.struct_server) void {
         if (text != null) trace.mix(std.mem.span(text), .{});
     };
 }
+var failures: usize = 0;
 export fn desktop_session_failed(_: ?*anyopaque) void {
+    failures += 1;
     log(.failed, .{});
 }
 export fn ready(server: *c.struct_server) void {
@@ -656,45 +658,175 @@ test "the window manager drives X11 and the scene like the recording" {
     try std.testing.expectEqual(recorded, trace.hash);
 }
 
-test "the display number and the end of its line may arrive apart" {
-    trace.reset();
-    prng = .init(7);
-    trouble = 1_000_000_000;
-    missing_atom = 99;
-    broken = false;
-    pending_count = 0;
-    const before = allocations;
-    var state: World = .{};
-    world = &state;
-    const server = &state.server;
-    server.desktop_input = &state.host;
-    server.scene = &state.scene;
-    server.head_count = 1;
-    server.heads[0].mode.scale = 120;
-    c.wl_list_init(&server.surfaces);
-    c.wl_list_init(&state.scene.tree.children);
-    state.host.x11_settings = World.settings;
-    state.host.x11_display = World.display;
-    state.host.start_x11 = World.startX;
-    var pipes: [2]c_int = undefined;
-    try expect(std.c.pipe(&pipes) == 0);
-    ready_pipe = pipes[0];
-    handed_over = false;
-    try expect(c.xwm_init(server));
-    defer {
+// One startup of an X server of our own (or a given one), up to its number.
+const Startup = struct {
+    world: World = .{},
+    writer: c_int,
+    allocated: isize,
+
+    fn begin(self: *Startup, launched: bool) !void {
+        trace.reset();
+        prng = .init(7);
+        trouble = 1_000_000_000;
+        missing_atom = 99;
+        broken = false;
+        pending_count = 0;
+        failures = 0;
+        client_socket = -1;
+        self.* = .{ .writer = -1, .allocated = allocations };
+        events = @splat(.{}); // A failed test leaves some.
+        client_gone = null;
+        world = &self.world;
+        const server = &self.world.server;
+        const host = &self.world.host;
+        server.desktop_input = host;
+        server.scene = &self.world.scene;
+        server.publish = publish;
+        server.head_count = 1;
+        server.heads[0].mode.scale = 120;
+        c.wl_list_init(&server.surfaces);
+        c.wl_list_init(&self.world.scene.tree.children);
+        host.x11_settings = World.settings;
+        host.x11_display = World.display;
+        var pipes: [2]c_int = undefined;
+        try expect(std.c.pipe(&pipes) == 0);
+        ready_pipe = pipes[0];
+        self.writer = pipes[1];
+        handed_over = false;
+        if (launched) host.start_x11 = World.startX else {
+            host.xwayland_fd, host.wm_fd, host.ready_fd = self.world.sockets();
+        }
+        try expect(c.xwm_init(server));
+    }
+
+    fn write(self: *Startup, text: []const u8) !void {
+        try expect(std.c.write(self.writer, text.ptr, text.len) == @as(isize, @intCast(text.len)));
+    }
+
+    fn hangUp(self: *Startup) void {
+        if (self.writer >= 0) _ = std.c.close(self.writer);
+        self.writer = -1;
+    }
+
+    fn waiting(self: *const Startup) bool {
+        return self.world.server.xwayland != null and self.world.server.awaiting_x11 and failures == 0;
+    }
+
+    fn end(self: *Startup) !void {
+        const server = &self.world.server;
+        self.hangUp();
         if (server.xwayland) |client| wl_client_destroy(client);
         c.xwm_finish(server);
         if (client_socket >= 0) _ = std.c.close(client_socket);
         trace.dropGlobals();
-        std.debug.assert(allocations == before);
+        for (events) |event| try expect(!event.active);
+        try std.testing.expectEqual(self.allocated, allocations);
     }
-    try expect(std.c.write(pipes[1], "42", 2) == 2);
+};
+
+test "the display number arrives in any pieces" {
+    const descriptor = nextDescriptor();
+    for ([_][]const []const u8{ &.{"42\n"}, &.{ "42", "\n" }, &.{ "4", "2", "\n" } }) |pieces| {
+        var startup: Startup = undefined;
+        try startup.begin(true);
+        for (pieces) |piece| {
+            try expect(startup.waiting());
+            try startup.write(piece);
+            World.fire(false);
+        }
+        const server = &startup.world.server;
+        try expect(server.xwayland != null and !server.awaiting_x11 and failures == 0);
+        // The deadline went with it, and only the X connection is watched.
+        for (events) |event| try expect(!event.active or event.timer == null);
+        try startup.end();
+        try expect(nextDescriptor() == descriptor);
+    }
+}
+
+test "a broken or missing display number ends the startup once" {
+    const descriptor = nextDescriptor();
+    const Case = struct { pieces: []const []const u8, hang_up: bool = false };
+    for ([_]Case{
+        .{ .pieces = &.{""}, .hang_up = true },
+        .{ .pieces = &.{ "42", "" }, .hang_up = true },
+        .{ .pieces = &.{"\n"} },
+        .{ .pieces = &.{ "4", "x\n" } },
+        .{ .pieces = &.{"-1\n"} },
+        .{ .pieces = &.{"3\n4\n"} },
+        .{ .pieces = &.{"3\n4"} },
+        .{ .pieces = &.{ "11111111111111111111", "111111111111" } }, // All that fits.
+        .{ .pieces = &.{"1111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111"} },
+    }) |case| {
+        var startup: Startup = undefined;
+        try startup.begin(true);
+        for (case.pieces, 1..) |piece, count| {
+            try expect(startup.waiting());
+            try startup.write(piece);
+            if (case.hang_up and count == case.pieces.len) startup.hangUp();
+            World.fire(false);
+        }
+        const server = &startup.world.server;
+        try expect(server.xwayland == null and server.awaiting_x11);
+        try std.testing.expectEqual(@as(usize, 1), failures);
+        try startup.end();
+        try expect(nextDescriptor() == descriptor);
+    }
+}
+
+test "a display number that cannot be read or never ends runs into an error or the deadline" {
+    const descriptor = nextDescriptor();
+    var startup: Startup = undefined;
+    // An error of the descriptor: its number now names the writing end.
+    try startup.begin(true);
+    try expect(std.c.dup2(startup.writer, ready_pipe) == ready_pipe);
     World.fire(false);
-    try expect(server.xwayland != null and server.awaiting_x11);
-    try expect(std.c.write(pipes[1], "\n", 1) == 1);
-    _ = std.c.close(pipes[1]);
+    try expect(startup.world.server.xwayland == null and failures == 1);
+    try startup.end();
+
+    // Half a number, and then nothing.
+    try startup.begin(true);
+    try startup.write("4");
     World.fire(false);
-    try expect(server.xwayland != null and !server.awaiting_x11);
+    try expect(startup.waiting());
+    for (&events) |*event| if (event.active and event.timer != null) {
+        _ = event.timer.?(event.data);
+    };
+    try std.testing.expectEqual(@as(usize, 1), failures);
+    try startup.end();
+    try expect(nextDescriptor() == descriptor);
+}
+
+test "an event with nothing to read never holds up the event loop" {
+    for ([_]bool{ true, false }) |launched| {
+        var startup: Startup = undefined;
+        try startup.begin(launched);
+        try expect(std.c.fcntl(ready_pipe, c.F_GETFL) & c.O_NONBLOCK != 0);
+        // The X server writes as before.
+        try expect(std.c.fcntl(startup.writer, c.F_GETFL) & c.O_NONBLOCK == 0);
+        World.fire(false);
+        World.fire(false);
+        try expect(startup.world.server.xwayland != null and failures == 0);
+        try startup.write("42\n");
+        World.fire(false);
+        try expect(startup.world.server.xwayland != null and !startup.world.server.awaiting_x11);
+        try startup.end();
+    }
+}
+
+test "a given X server needs no number, only a sign of life" {
+    const descriptor = nextDescriptor();
+    for ([_][]const u8{ "42\n", "42", "\n" }) |text| {
+        var startup: Startup = undefined;
+        try startup.begin(false);
+        const server = &startup.world.server;
+        try expect(server.xwayland != null and !server.awaiting_x11);
+        try startup.write(text);
+        World.fire(false);
+        try expect(server.xwayland != null and failures == 0);
+        for (events) |event| try expect(!event.active or event.fd != ready_pipe);
+        try startup.end();
+        try expect(nextDescriptor() == descriptor);
+    }
 }
 
 fn modeEvent(action: u32, first: u32, second: u32) void {
