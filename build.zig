@@ -299,7 +299,8 @@ pub fn build(b: *std.Build) void {
             _ = @import("build/gsettings.zig").add(ctx);
             installThemes(b);
         }
-        if (b.option(bool, "native-session", "Include the opt-in native session supervisor") orelse false) {
+        const native_session_enabled = b.option(bool, "native-session", "Include the opt-in native session supervisor") orelse false;
+        if (native_session_enabled) {
             const native_session = session_build.supervisor(ctx, true, xwayland, native_kms);
             b.installArtifact(native_session);
             if (native_kms) {
@@ -309,6 +310,15 @@ pub fn build(b: *std.Build) void {
                 if (xwayland) launch_test.addArg("--with-xwayland");
                 b.step("test-native-supervisor-launch", "Test native physical and nested supervisor selectors, readiness, and locked restart").dependOn(&launch_test.step);
             }
+        }
+        if (b.option(bool, "native-package", "Stage the independent Linux package's shared CLI and desktop data") orelse false) {
+            if (target.result.os.tag != .linux or renderer != .gles or !native_kms or !xwayland or !native_apps or !native_session_enabled or !native_recorder or ctx.transfers or ctx.display_manager or ctx.login_session or wlroots_prefix != null)
+                @panic("native-package requires Linux GLES, KMS, Xwayland, apps, recorder and native-session; no Classic login/DM/wlroots/transfers");
+            const protocol = b.createModule(.{ .root_source_file = b.path("src/ipc/protocol.zig"), .target = target, .optimize = optimize });
+            addMessageCli(ctx, protocol);
+            _ = addThemeHelper(ctx);
+            qt_style.add(ctx);
+            data.addNativePackage(ctx);
         }
         const channel_tests = b.addTest(.{ .root_module = b.createModule(.{
             .root_source_file = b.path("src/session/native_supervisor_channel.zig"),
@@ -373,23 +383,7 @@ pub fn build(b: *std.Build) void {
 
     installThemes(b);
 
-    const theme_helper = b.addExecutable(.{
-        .name = "rediwm-theme",
-        .root_module = b.createModule(.{ .root_source_file = b.path("src/theme_main.zig"), .target = target, .optimize = optimize, .link_libc = true }),
-        .use_llvm = use_llvm,
-        .use_lld = use_llvm,
-    });
-    theme_helper.root_module.addImport("config", config_mod);
-    theme_helper.root_module.addImport("ui", ui_mod);
-    theme_helper.root_module.addImport("i18n", i18n_mod);
-    theme_helper.root_module.addImport("platform", platform_mod);
-    theme_helper.root_module.addCSourceFile(.{ .file = b.path("src/theme_helper/native.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
-    theme_helper.root_module.linkSystemLibrary("libarchive", .{});
-    addThumbCodec(b, theme_helper.root_module);
-    theme_helper.root_module.linkSystemLibrary("libwebp", .{});
-    b.installArtifact(theme_helper);
-    b.getInstallStep().dependOn(&b.addInstallFileWithDir(localizedData(b, i18n_tool, layout.prefix, "data/rediwm-theme.desktop"), .prefix, "share/applications/rediwm-theme.desktop").step);
-    b.getInstallStep().dependOn(&b.addInstallFileWithDir(b.path("data/rediwm-theme.xml"), .prefix, "share/mime/packages/rediwm-theme.xml").step);
+    const theme_helper = addThemeHelper(ctx);
 
     const protocol_mod = b.createModule(.{
         .root_source_file = b.path("src/ipc/protocol.zig"),
@@ -495,20 +489,7 @@ pub fn build(b: *std.Build) void {
     run_lifecycle.addArtifactArg(lifecycle);
     b.step("test-desktop-properties-lifecycle", "Check desktop Properties worker teardown").dependOn(&run_lifecycle.step);
 
-    const msg_cli = b.addExecutable(.{
-        .name = "rediwm-msg",
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("src/msg/main.zig"),
-            .target = target,
-            .optimize = optimize,
-            .link_libc = true,
-        }),
-        .use_llvm = use_llvm,
-        .use_lld = use_llvm,
-    });
-    msg_cli.root_module.addImport("protocol", protocol_mod);
-    msg_cli.root_module.addImport("platform", platform_mod);
-    b.installArtifact(msg_cli);
+    addMessageCli(ctx, protocol_mod);
 
     const backend: @import("build/context.zig").CompositorTests = .{
         .shader_headers = shader_headers,
@@ -638,6 +619,60 @@ pub fn build(b: *std.Build) void {
     run_step.dependOn(&run_cmd.step);
     // Last: it lists every executable registered above.
     @import("build/install_paths.zig").writeProgramList(b);
+}
+
+fn addThemeHelper(ctx: Context) *std.Build.Step.Compile {
+    const b = ctx.b;
+    const target = ctx.target;
+    const optimize = ctx.optimize;
+    const use_llvm = ctx.use_llvm;
+    const config_mod = ctx.config_mod;
+    const ui_mod = ctx.ui_mod;
+    const i18n_mod = ctx.i18n_mod;
+    const platform_mod = ctx.platform_mod;
+    const i18n_tool = ctx.i18n_tool;
+    const layout = ctx.layout;
+    const theme_helper = b.addExecutable(.{
+        .name = "rediwm-theme",
+        .root_module = b.createModule(.{ .root_source_file = b.path("src/theme_main.zig"), .target = target, .optimize = optimize, .link_libc = true }),
+        .use_llvm = use_llvm,
+        .use_lld = use_llvm,
+    });
+    theme_helper.root_module.addImport("config", config_mod);
+    theme_helper.root_module.addImport("ui", ui_mod);
+    theme_helper.root_module.addImport("i18n", i18n_mod);
+    theme_helper.root_module.addImport("platform", platform_mod);
+    theme_helper.root_module.addCSourceFile(.{ .file = b.path("src/theme_helper/native.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    theme_helper.root_module.linkSystemLibrary("libarchive", .{});
+    addThumbCodec(b, theme_helper.root_module);
+    theme_helper.root_module.linkSystemLibrary("libwebp", .{});
+    b.installArtifact(theme_helper);
+    b.getInstallStep().dependOn(&b.addInstallFileWithDir(localizedData(b, i18n_tool, layout.prefix, "data/rediwm-theme.desktop"), .prefix, "share/applications/rediwm-theme.desktop").step);
+    b.getInstallStep().dependOn(&b.addInstallFileWithDir(b.path("data/rediwm-theme.xml"), .prefix, "share/mime/packages/rediwm-theme.xml").step);
+
+    return theme_helper;
+}
+
+fn addMessageCli(ctx: Context, protocol_mod: *std.Build.Module) void {
+    const b = ctx.b;
+    const target = ctx.target;
+    const optimize = ctx.optimize;
+    const use_llvm = ctx.use_llvm;
+    const platform_mod = ctx.platform_mod;
+    const msg_cli = b.addExecutable(.{
+        .name = "rediwm-msg",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/msg/main.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+        .use_llvm = use_llvm,
+        .use_lld = use_llvm,
+    });
+    msg_cli.root_module.addImport("protocol", protocol_mod);
+    msg_cli.root_module.addImport("platform", platform_mod);
+    b.installArtifact(msg_cli);
 }
 
 fn installThemes(b: *std.Build) void {

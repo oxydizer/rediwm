@@ -1,0 +1,83 @@
+# Local experimental package, not for AUR or DM migration.
+pkgname=rediwm-clint-experimental
+pkgver=0.0.0
+pkgrel=1
+pkgdesc='Experimental native RediWM (Clint) desktop; no Classic or display manager'
+arch=('x86_64')
+url='https://github.com/oxydizer/rediwm'
+license=('MIT' 'Apache-2.0')
+depends=(
+  'wayland' 'wayland-protocols' 'xkeyboard-config' 'libxkbcommon'
+  'libxcb' 'libxau' 'xorg-xwayland' 'libdrm' 'mesa' 'libglvnd'
+  'seatd' 'systemd-libs' 'libinput' 'pixman' 'freetype2'
+  'harfbuzz' 'fontconfig' 'cairo' 'pango'
+  'libpulse' 'pipewire' 'ffmpeg' 'libva' 'poppler-glib'
+  'libarchive' 'libjpeg-turbo' 'libpng' 'libwebp' 'giflib'
+  'libtiff' 'lcms2' 'readline' 'glib2' 'gdk-pixbuf2' 'cups' 'polkit'
+  'xdg-desktop-portal' 'xdg-desktop-portal-gtk'
+)
+makedepends=('cargo' 'python' 'git' 'zig>=0.17.0' 'pkgconf' 'binutils'
+             'qt5-base' 'qt6-base')
+optdepends=(
+  'qt5-base: Qt 5 theme integration'
+  'qt6-base: Qt 6 theme integration'
+  'bluez: Bluetooth settings'
+  'brightnessctl: brightness controls'
+  'nftables: firewall helper'
+  'libheif: HEIC and AVIF pictures'
+  'noto-fonts-cjk: Chinese, Japanese and Korean text'
+  'noto-fonts-emoji: color emoji'
+)
+# Shared applications/data have the same paths; no simultaneous installation.
+# Do not provide "rediwm": Classic and its DM are not in this package.
+conflicts=('rediwm' 'rediwm-git')
+options=('!debug')
+: "${REDIWM_CLINT_SOURCE_PIN:?Set the exact reviewed 40-character source commit}"
+[[ $REDIWM_CLINT_SOURCE_PIN =~ ^[0-9a-f]{40}$ ]] || return 1
+source=("rediwm::git+${url}.git#commit=${REDIWM_CLINT_SOURCE_PIN}")
+sha256sums=('SKIP')
+
+prepare() {
+  cd "$srcdir/rediwm"
+  test "$(git rev-parse HEAD)" = "$REDIWM_CLINT_SOURCE_PIN" || return 1
+  test -z "$(git status --porcelain --untracked-files=normal)"
+}
+
+pkgver() {
+  cd "$srcdir/rediwm"
+  git describe --long --tags --match 'v[0-9]*' |
+    sed -E 's/^v//; s/-([0-9]+)-g/.r\1./'
+}
+
+build() {
+  cd "$srcdir/rediwm"
+  test "$(git rev-parse HEAD)" = "$REDIWM_CLINT_SOURCE_PIN"
+  # Always new: no old Classic program or library can enter the new prefix.
+  local prefix
+  prefix=$(mktemp -d "$srcdir/rediwm-clint-only.XXXXXXXX") || return 1
+  zig build -Doptimize=ReleaseSafe -j"$(nproc)" \
+    -Dinstall-prefix=/usr -Dnative-desktop=gles -Dnative-kms=true \
+    -Dnative-xwayland=true -Dnative-apps=true -Dnative-session=true \
+    -Dnative-recorder=true -Dnative-auth=false -Dnative-package=true \
+    -Ddisplay-manager=false -Dlogin-session=false -Dtransfers=false \
+    -Dqt-style=true -Dgsettings=true --prefix "$prefix" || return 1
+  python3 packaging/arch/clint-only-stage.py verify "$prefix" || return 1
+  printf '%s\n' "$prefix" > "$srcdir/rediwm-clint-only-prefix"
+}
+
+check() {
+  cd "$srcdir/rediwm"
+  python3 tests/arch_clint_package.py
+}
+
+package() {
+  cd "$srcdir/rediwm"
+  test "$(git rev-parse HEAD)" = "$REDIWM_CLINT_SOURCE_PIN" || return 1
+  local prefix
+  IFS= read -r prefix < "$srcdir/rediwm-clint-only-prefix" || return 1
+  case "$prefix" in "$srcdir"/rediwm-clint-only.*) ;; *) return 1 ;; esac
+  python3 packaging/arch/clint-only-stage.py stage "$prefix" "$pkgdir" || return 1
+  install -Dm644 LICENSE-MIT "$pkgdir/usr/share/licenses/$pkgname/LICENSE-MIT"
+  install -Dm644 LICENSE-APACHE "$pkgdir/usr/share/licenses/$pkgname/LICENSE-APACHE"
+  install -Dm644 packaging/arch/CLINT-ONLY.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+}

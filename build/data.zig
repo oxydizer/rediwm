@@ -42,33 +42,7 @@ pub fn add(ctx: Context) void {
 
     wallpapers(b);
 
-    // Xcursor themes rendered from the vendored phinger-cursors SVGs. They
-    // land in share/icons next to the binaries; the compositor adds that
-    // directory to XCURSOR_PATH for itself and its children.
-    const cursorgen = b.addExecutable(.{
-        .name = "rediwm-cursorgen",
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("src/cursor_theme_gen.zig"),
-            .target = b.graph.host,
-            .optimize = .safe,
-            .link_libc = true,
-        }),
-        .use_llvm = use_llvm,
-        .use_lld = use_llvm,
-    });
-    support.linkSvg(cursorgen.root_module, ctx.host_svg);
-    cursorgen.root_module.addImport("c", support.cHeader(b, b.graph.host, .safe, b.path("src/c/libc.h"), &.{}));
-    const cursorgen_run = b.addRunArtifact(cursorgen);
-    cursorgen_run.addDirectoryArg(b.path("assets/cursors"));
-    const cursor_themes = cursorgen_run.addOutputDirectoryArg("icons");
-    // Optimize in private staging, then publish complete themes. The original
-    // qualified archive remains unchanged.
-    const install_cursors = b.addSystemCommand(&.{"python3"});
-    install_cursors.addFileArg(b.path("tools/install_cursor_themes.py"));
-    install_cursors.addDirectoryArg(cursor_themes);
-    install_cursors.addFileArg(b.path("assets/neumorph/themes.tar.xz"));
-    install_cursors.addDirectoryArg(support.installed(.prefix, "share/icons"));
-    b.getInstallStep().dependOn(&install_cursors.step);
+    cursors(ctx);
 
     // Plymouth splash themes, one per shipped theme with relief, rendered
     // from its colors (plans/greeter-handover.md, "After stage 5").
@@ -99,6 +73,50 @@ pub fn add(ctx: Context) void {
         .install_dir = .prefix,
         .install_subdir = "share/plymouth/themes",
     });
+}
+
+/// Data usable by the native compositor, with no Classic session or DM.
+pub fn addNativePackage(ctx: Context) void {
+    const b = ctx.b;
+    const paths = @import("install_paths.zig");
+    b.getInstallStep().dependOn(&b.addInstallFileWithDir(b.path("data/rediwm-clint-portals.conf"), .prefix, "share/xdg-desktop-portal/rediwm-portals.conf").step);
+    b.getInstallStep().dependOn(&b.addInstallFileWithDir(b.path("data/rediwm.portal"), .prefix, "share/xdg-desktop-portal/portals/rediwm.portal").step);
+    b.getInstallStep().dependOn(&b.addInstallFileWithDir(paths.configure(b, "data/rediwm-clint-experimental.desktop", ctx.layout.prefix), .prefix, "share/wayland-sessions/rediwm-clint-experimental.desktop").step);
+    b.getInstallStep().dependOn(&b.addInstallFileWithDir(paths.configure(b, "data/rediwm-clint-login.sh", ctx.layout.prefix), .bin, "rediwm-clint-login").step);
+    b.getInstallStep().dependOn(&b.addInstallFileWithDir(b.path("src/emoji/UNICODE-LICENSE.txt"), .prefix, "share/licenses/rediwm/UNICODE-LICENSE.txt").step);
+    cursors(ctx);
+}
+
+fn cursors(ctx: Context) void {
+    const b = ctx.b;
+    const use_llvm = ctx.use_llvm;
+    // Xcursor themes rendered from the vendored phinger-cursors SVGs. They
+    // land in share/icons next to the binaries; the compositor adds that
+    // directory to XCURSOR_PATH for itself and its children.
+    const cursorgen = b.addExecutable(.{
+        .name = "rediwm-cursorgen",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/cursor_theme_gen.zig"),
+            .target = b.graph.host,
+            .optimize = .safe,
+            .link_libc = true,
+        }),
+        .use_llvm = use_llvm,
+        .use_lld = use_llvm,
+    });
+    support.linkSvg(cursorgen.root_module, ctx.host_svg);
+    cursorgen.root_module.addImport("c", support.cHeader(b, b.graph.host, .safe, b.path("src/c/libc.h"), &.{}));
+    const cursorgen_run = b.addRunArtifact(cursorgen);
+    cursorgen_run.addDirectoryArg(b.path("assets/cursors"));
+    const cursor_themes = cursorgen_run.addOutputDirectoryArg("icons");
+    // Optimize in private staging, then publish complete themes. The original
+    // qualified archive remains unchanged.
+    const install_cursors = b.addSystemCommand(&.{"python3"});
+    install_cursors.addFileArg(b.path("tools/install_cursor_themes.py"));
+    install_cursors.addDirectoryArg(cursor_themes);
+    install_cursors.addFileArg(b.path("assets/neumorph/themes.tar.xz"));
+    install_cursors.addDirectoryArg(support.installed(.prefix, "share/icons"));
+    b.getInstallStep().dependOn(&install_cursors.step);
 }
 
 pub fn wallpapers(b: *std.Build) void {

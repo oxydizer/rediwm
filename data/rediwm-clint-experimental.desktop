@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=RediWM Clint (Experimental)
+Comment=Native compositor; requires an explicitly configured DRM card
+Exec=@BINDIR@/rediwm-clint-login
+TryExec=@BINDIR@/rediwm-clint-login
+DesktopNames=rediwm
