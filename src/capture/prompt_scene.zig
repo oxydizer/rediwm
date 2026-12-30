@@ -23,6 +23,7 @@ const Storage = struct {
     width: i32,
     height: i32,
     revoked: bool = false,
+    retirement: ?*Retirement = null,
 
     const impl = wlr.Buffer.Impl{
         .destroy = destroy,
@@ -47,7 +48,33 @@ const Storage = struct {
         const storage: *Storage = @fieldParentPtr("base", base);
         base.finish();
         allocator.free(storage.pixels);
+        const retirement = storage.retirement;
         allocator.destroy(storage);
+        if (retirement) |watch| {
+            watch.storage = null;
+            watch.destroyed = true;
+        }
+    }
+};
+
+// CPU storage only. Pin the watcher at one address until destruction or
+// disarm. Drop, plane clear and lock counts never signal this predicate.
+pub const Retirement = struct {
+    storage: ?*Storage = null,
+    destroyed: bool = false,
+
+    pub fn arm(self: *Retirement, scene: *const Scene) bool {
+        const storage = scene.storage orelse return false;
+        if (scene.origin != scene or storage.retirement != null or storage.revoked or
+            self.storage != null or self.destroyed) return false;
+        self.storage = storage;
+        storage.retirement = self;
+        return true;
+    }
+
+    pub fn disarm(self: *Retirement) void {
+        if (self.storage) |storage| storage.retirement = null;
+        self.storage = null;
     }
 };
 

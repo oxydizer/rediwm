@@ -343,7 +343,72 @@ pub const Exclusive = struct {
         }
     }
 
+    // Never install this trial on the server. Exercise the same one-use
+    // ledger with actual CPU buffer locks and simulated two-head feedback.
+    fn checkReplacement(self: *Exclusive) !void {
+        const Trial = enum { success, stale, wrong_buffer, discard, cancel };
+        for (std.enums.values(Trial)) |fault| {
+            var probe = self.fence;
+            probe.presentation = null;
+            probe.owner = null;
+            var batch: Batch = .{};
+            try batch.attach(self, &probe);
+            defer probe.invalidateLease();
+            batch.ledger.output_transaction = true;
+            for (submitted) |head| {
+                var state: wlr.Output.State = undefined;
+                if (!batch.ledger.prepareOutput(&active_ids, head.id, head.commit - 1, 64, 64, &state))
+                    return error.BadProtectedState;
+                defer state.finish();
+                if (!batch.ledger.takePrivate(&active_ids, head.id, head.commit - 1, 64, 64, &state) or
+                    !batch.ledger.observe(&active_ids, head, .{ .commit = state.buffer }) or
+                    !batch.ledger.observe(&active_ids, head, .{ .present = true })) return error.BadProtectedState;
+            }
+            const retained = (batch.ledger.buffer(1) orelse return error.NoEmptyFrame).lock();
+            var held = true;
+            defer if (held) retained.unlock();
+            var clean: Fence.Presentation.Replacement = .{};
+            try clean.freeze(&batch.ledger);
+            defer clean.cancel();
+            probe.invalidateLease();
+            if (probe.ordinaryAllowed() or !clean.old[0].destroyed or clean.old[1].destroyed)
+                return error.BadOldRelease;
+            try clean.build();
+            const fresh = &clean.ledger;
+            for (submitted, 0..) |head, i| {
+                const next = Fence.Lease.Head{ .id = head.id, .commit = head.commit + 1 };
+                var state: wlr.Output.State = undefined;
+                if (!fresh.prepareOutput(&active_ids, head.id, head.commit, 64, 64, &state))
+                    return error.NoReplacement;
+                defer state.finish();
+                if (state.buffer == retained or fresh.takePrivate(&active_ids, head.id, head.commit - 1, 64, 64, &state) or
+                    !fresh.takePrivate(&active_ids, head.id, head.commit, 64, 64, &state) or
+                    fresh.takePrivate(&active_ids, head.id, head.commit, 64, 64, &state)) return error.ReusedReplacement;
+                if (i == 1 and fault == .cancel) {
+                    clean.cancel();
+                    if (fresh.observe(&active_ids, next, .{ .commit = state.buffer })) return error.CancelledReplacement;
+                    break;
+                }
+                if (i == 1 and fault == .wrong_buffer) {
+                    if (fresh.observe(&active_ids, next, .{ .commit = retained })) return error.BadReplacementBuffer;
+                    break;
+                }
+                if (!fresh.observe(&active_ids, next, .{ .commit = state.buffer }) or fresh.complete() != null)
+                    return error.UnpresentedReplacement;
+                const accepted = fresh.observe(&active_ids, if (i == 1 and fault == .stale) head else next,
+                    .{ .present = i == 0 or fault != .discard });
+                if (accepted != (i == 0 or fault == .success)) return error.BadReplacementFeedback;
+            }
+            if (clean.replacedAndReleased()) return error.EarlyRetirement;
+            held = false;
+            retained.unlock();
+            if (clean.replacedAndReleased() != (fault == .success) or probe.ordinaryAllowed() or !probe.blocked)
+                return error.UnsafeReplacement;
+        }
+    }
+
     fn checkOwnership(self: *Exclusive) !void {
+        try self.checkReplacement();
         try checkProducerSync();
         var probe = self.fence;
         probe.presentation = null;

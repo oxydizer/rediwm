@@ -185,3 +185,59 @@ pub fn complete(self: *const Ledger) ?[]const Lease.Receipt {
     }
     return self.receipts[0..n];
 }
+
+// Stable caller-owned storage. This ledger can never be the old ledger:
+// construct fresh CPU scenes only after the old lease is detached. No GPU
+// release inference, independent resource-drain signal or reopening API.
+pub const Replacement = struct {
+    used: bool = false,
+    built: bool = false,
+    ledger: Ledger = undefined,
+    frames: [64]Submission = undefined,
+    old: [64]Scene.Retirement = @splat(.{}),
+    sizes: [64][2]i32 = undefined,
+
+    pub fn freeze(self: *Replacement, source: *const Ledger) !void {
+        if (self.used or !source.output_transaction or source.complete() == null) return error.InvalidSource;
+        self.used = true;
+        self.ledger = .{
+            .owner = self,
+            .fence = source.fence,
+            .ticket = source.ticket,
+            .seat_epoch = source.seat_epoch,
+            .topology = source.topology,
+            .submissions = self.frames[0..source.submissions.len],
+            .output_transaction = true,
+        };
+        errdefer self.cancel();
+        for (source.submissions, 0..) |*item, i| {
+            const base = source.buffer(i) orelse return error.InvalidSource;
+            if (!source.submitting[i] or item.head.commit == 0xffffffff or
+                !self.old[i].arm(&item.scene)) return error.InvalidSource;
+            self.sizes[i] = .{ base.width, base.height };
+            self.frames[i] = .{ .head = .{ .id = item.head.id, .commit = item.head.commit + 1 } };
+        }
+    }
+
+    pub fn build(self: *Replacement) !void {
+        if (!self.used or self.built or self.ledger.failed) return error.InvalidReplacement;
+        self.built = true;
+        errdefer self.cancel();
+        for (self.sizes[0..self.ledger.submissions.len], 0..) |size, i|
+            try self.ledger.constructHead(i, size[0], size[1]);
+    }
+
+    pub fn cancel(self: *Replacement) void {
+        if (!self.used) return;
+        for (&self.old) |*watch| watch.disarm();
+        if (self.built) self.ledger.revoke() else self.ledger.failed = true;
+    }
+
+    // Necessary only. This says nothing about other retained resources,
+    // pending ordinary work, physical planes, lock ownership or capture.
+    pub fn replacedAndReleased(self: *const Replacement) bool {
+        if (!self.built or self.ledger.complete() == null) return false;
+        for (self.old[0..self.ledger.submissions.len]) |watch| if (!watch.destroyed) return false;
+        return true;
+    }
+};

@@ -33,15 +33,26 @@ fn isolatedOutput(raw: *wlr.Output) bool {
 // batch. No production caller. The owner keeps the batch alive across
 // synchronous callbacks. Success means commit observed, never presentation.
 pub fn submitPrivateEmpty(output: *Output) error{ProtectedOutputRejected}!void {
+    return submitEmpty(output, false);
+}
+
+// Uses the same headless backend constraints and actual commit listeners.
+// No caller-supplied output state, lock substitution or ordinary fallback.
+pub fn submitCleanReplacement(output: *Output) error{ProtectedOutputRejected}!void {
+    return submitEmpty(output, true);
+}
+
+fn submitEmpty(output: *Output, clean: bool) error{ProtectedOutputRejected}!void {
     const server = output.server;
     const fence = &server.prompt_capture;
-    const ledger = fence.presentation orelse return error.ProtectedOutputRejected;
+    const ledger = (if (clean) fence.pendingReplacement() else fence.presentation) orelse
+        return error.ProtectedOutputRejected;
     ledger.output_transaction = true;
-    if (fence.pending() != ledger) {
+    if (fence.outputBatch() != ledger) {
         fence.invalidateLease();
         return error.ProtectedOutputRejected;
     }
-    errdefer if (fence.presentation == ledger) fence.invalidateLease();
+    errdefer if (fence.presentation == ledger or fence.replacement != null) fence.invalidateLease();
     const raw = output.wlr_output;
     const id = output.id;
     if (server.locker != null or server.greeter_mode or fence.lease != null or
@@ -62,10 +73,10 @@ pub fn submitPrivateEmpty(output: *Output) error{ProtectedOutputRejected}!void {
         return error.ProtectedOutputRejected;
     defer state.finish();
     // Never fall back to the ordinary scene, retry or synthesize feedback.
-    if (!raw.testState(&state) or fence.pending() != ledger or !isolatedOutput(raw) or
+    if (!raw.testState(&state) or fence.outputBatch() != ledger or !isolatedOutput(raw) or
         server.locker != null or fence.lease != null or !output.isAvailable() or
         !ledger.takePrivate(ids[0..count], id, raw.commit_seq, raw.width, raw.height, &state) or
-        !raw.commitState(&state) or fence.pending() != ledger or !ledger.observedCommit(id))
+        !raw.commitState(&state) or fence.outputBatch() != ledger or !ledger.observedCommit(id))
         return error.ProtectedOutputRejected;
 }
 
@@ -571,7 +582,7 @@ pub fn handleRequestState(
 // outstanding. IDs are stable for the lifetime of each live Output.
 fn promptFeedback(output: *Output, seq: u32, event: @import("../capture/prompt_fence.zig").Presentation.Event) void {
     const fence = &output.server.prompt_capture;
-    const batch = fence.presentation orelse return;
+    const batch = fence.outputBatch() orelse return fence.invalidateLease();
     if (batch.output_transaction and !isolatedOutput(output.wlr_output)) return fence.invalidateLease();
     var ids: [64]usize = undefined;
     var count: usize = 0;
@@ -584,13 +595,21 @@ fn promptFeedback(output: *Output, seq: u32, event: @import("../capture/prompt_f
         ids[count] = item.id;
         count += 1;
     }
+    // Clean feedback stays on this real output callback path. It cannot
+    // flow through the protected-receipt adapter used by the fixture.
+    if (fence.replacement != null) {
+        if (output.server.locker != null or output.server.greeter_mode or
+            !batch.observe(ids[0..count], .{ .id = output.id, .commit = seq }, event))
+            fence.invalidateLease();
+        return;
+    }
     fence.observePresentation(ids[0..count], .{ .id = output.id, .commit = seq }, event);
 }
 
 pub fn handlePromptCommit(listener: *wl.Listener(*wlr.Output.event.Commit), event: *wlr.Output.event.Commit) void {
     const output: *Output = @fieldParentPtr("prompt_commit", listener);
     const fence = &output.server.prompt_capture;
-    if (fence.presentation == null) return;
+    if (fence.presentation == null and fence.replacement == null) return;
     const state = event.state;
     var fields = state.committed;
     if (event.output != output.wlr_output or !fields.buffer or state.tearing_page_flip)
@@ -621,7 +640,7 @@ pub fn handlePromptCommit(listener: *wl.Listener(*wlr.Output.event.Commit), even
 pub fn handlePresent(listener: *wl.Listener(*wlr.Output.event.Present), event: *wlr.Output.event.Present) void {
     const output: *Output = @fieldParentPtr("present", listener);
     const fence = &output.server.prompt_capture;
-    if (fence.presentation != null) {
+    if (fence.presentation != null or fence.replacement != null) {
         if (event.output != output.wlr_output or event.commit_seq != event.output.commit_seq) {
             fence.invalidateLease();
         } else {

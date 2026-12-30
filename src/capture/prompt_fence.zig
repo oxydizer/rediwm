@@ -16,6 +16,8 @@ presentation: ?*Presentation = null,
 // Detached authority must not turn an already queued ordinary frame into
 // a clean replacement. No production retirement/reopen path exists yet.
 output_retiring: bool = false,
+retirement_lost: bool = false,
+replacement: ?*Presentation.Replacement = null,
 roster: @import("../input/prompt_roster.zig") = .{},
 
 pub fn leaveSeat(self: *Fence, terminal: bool) void {
@@ -52,6 +54,12 @@ pub fn commitOrdinary(self: *const Fence, output: anytype, state: *const @import
 }
 
 fn detach(self: *Fence, cause: Cause) void {
+    if (self.output_retiring) {
+        self.retirement_lost = true;
+        const clean = self.replacement;
+        self.replacement = null;
+        if (clean) |item| item.cancel();
+    }
     if (!self.ordinaryAllowed()) self.output_retiring = true;
     const detached = self.presentation;
     self.presentation = null;
@@ -78,6 +86,38 @@ pub fn pending(self: *const Fence) ?*Presentation {
     if (!self.blocked or self.loss != null or watcher.context != ledger.owner or ledger.fence != @as(*const anyopaque, @ptrCast(self)) or
         self.roster.seat == null or ledger.seat_epoch != self.roster.epoch) return null;
     return ledger;
+}
+
+// No installed caller. Only a still-valid owner can elect a clean exit.
+// Loss is terminal, including reentrant loss during producer destruction
+// or synchronous cancellation. The caller keeps storage alive until detach.
+pub fn beginReplacement(self: *Fence, live: Lease.Live, clean: *Presentation.Replacement) !void {
+    if (!self.validateLease(live)) return error.NoPrivateLease;
+    const source = self.pending() orelse return error.NoPrivateLease;
+    errdefer self.invalidateLease();
+    try clean.freeze(source);
+    errdefer clean.cancel();
+    self.invalidateLease();
+    if (self.retirement_lost or !self.output_retiring or self.loss != .output or
+        self.owner != null or self.lease != null or self.presentation != null or
+        self.roster.epoch != clean.ledger.seat_epoch) return error.RetirementLost;
+    try clean.build();
+    self.replacement = clean;
+}
+
+pub fn pendingReplacement(self: *const Fence) ?*Presentation {
+    const clean = self.replacement orelse return null;
+    if (!self.blocked or !self.output_retiring or self.retirement_lost or self.loss != .output or
+        self.presentation != null or self.owner != null or self.lease != null or
+        !clean.built or clean.ledger.failed or clean.ledger.fence != @as(*const anyopaque, @ptrCast(self)) or
+        clean.ledger.owner != @as(*const anyopaque, @ptrCast(clean)) or self.roster.seat == null or
+        self.roster.epoch != clean.ledger.seat_epoch) return null;
+    return &clean.ledger;
+}
+
+pub fn outputBatch(self: *const Fence) ?*Presentation {
+    if (self.replacement != null) return self.pendingReplacement();
+    return self.pending();
 }
 
 pub fn observePresentation(self: *Fence, active: []const usize, head: Lease.Head, event: Presentation.Event) void {
