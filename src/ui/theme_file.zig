@@ -6,6 +6,7 @@ const Io = std.Io;
 const log = std.log.scoped(.theme);
 const theme = @import("theme.zig");
 const window_shape = @import("window_shape.zig");
+const readRegular = @import("platform").fs.readRegular;
 const Theme = theme.Theme;
 pub const Relief = theme.Relief;
 const TaskbarToken = theme.TaskbarToken;
@@ -20,15 +21,15 @@ pub fn resolvePath(environ: std.process.Environ) ?[]const u8 {
 /// Best-effort: logs and falls back to defaults on any failure (missing
 /// file, malformed TOML) rather than failing compositor startup over a
 /// theme file.
-pub fn loadGlobal(allocator: Allocator, io: Io, path: []const u8) void {
-    theme.global = load(allocator, io, path) catch |err| blk: {
+pub fn loadGlobal(allocator: Allocator, path: []const u8) void {
+    theme.global = load(allocator, path) catch |err| blk: {
         log.warn("loadGlobal: failed to load '{s}': {}, using defaults", .{ path, err });
         break :blk .{};
     };
 }
 
-pub fn load(allocator: Allocator, io: Io, path: []const u8) !Theme {
-    const bytes = try Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(1 << 20));
+pub fn load(allocator: Allocator, path: []const u8) !Theme {
+    const bytes = try readRegular(allocator, path, 1 << 20, true);
     defer allocator.free(bytes);
     return parse(allocator, bytes);
 }
@@ -314,7 +315,11 @@ pub fn writeOverridesPreservingChromeHeight(allocator: Allocator, buf: *std.Arra
 pub fn saveOverlay(allocator: Allocator, io: Io, path: []const u8, values: Theme, below: Theme) !void {
     var buf: std.ArrayList(u8) = .empty;
     defer buf.deinit(allocator);
-    const existing = Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(1 << 20)) catch null;
+    const existing = readRegular(allocator, path, 1 << 20, true) catch |err| switch (err) {
+        // Writing to it could wait for ever too.
+        error.NotRegular => return err,
+        else => null,
+    };
     defer if (existing) |bytes| allocator.free(bytes);
     try writeDiffImpl(allocator, &buf, values, below, "", false, if (existing) |bytes| hasExplicitKey(bytes, "chrome_height") else false);
     try Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = buf.items });

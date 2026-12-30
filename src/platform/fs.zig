@@ -76,6 +76,99 @@ pub fn statFd(fd: c_int) ?DescriptorStat {
     };
 }
 
+pub const ReadError = std.mem.Allocator.Error || error{
+    FileNotFound,
+    /// It cannot be opened, or reading failed.
+    Unreadable,
+    /// A pipe, socket, device or directory.
+    NotRegular,
+    /// `limit` bytes or more, as `Dir.readFileAlloc` counts.
+    StreamTooLong,
+};
+
+/// Reads a whole file, but only a regular one: nothing else is waited for, and
+/// what is checked is what was opened, whatever the path named before. A slow
+/// file system still takes its time. `follow`: also through a symbolic link.
+pub fn readRegular(a: std.mem.Allocator, path: []const u8, limit: usize, follow: bool) ReadError![]u8 {
+    const name = try a.dupeSentinel(u8, path, 0);
+    defer a.free(name);
+    if (std.mem.indexOfScalar(u8, path, 0) != null) return error.FileNotFound;
+    // Opening alone can already do something to a device.
+    const named = statAt(cwd, name, follow) orelse return error.FileNotFound;
+    if (named.mode & std.posix.S.IFMT != std.posix.S.IFREG) return error.NotRegular;
+    const flags: std.posix.O = .{ .ACCMODE = .RDONLY, .CLOEXEC = true, .NONBLOCK = true, .NOCTTY = true, .NOFOLLOW = !follow };
+    const fd = while (true) {
+        const opened = std.c.open(name, flags, @as(c_uint, 0));
+        if (opened >= 0) break opened;
+        switch (std.posix.errno(opened)) {
+            .INTR => continue,
+            .NOENT, .NOTDIR => return error.FileNotFound,
+            // A socket, or a pipe without its other end.
+            .NXIO => return error.NotRegular,
+            else => return error.Unreadable,
+        }
+    };
+    defer _ = std.c.close(fd);
+    const opened = statFd(fd) orelse return error.Unreadable;
+    if (opened.mode & std.posix.S.IFMT != std.posix.S.IFREG) return error.NotRegular;
+    var bytes: std.ArrayList(u8) = .empty;
+    errdefer bytes.deinit(a);
+    // One byte more than it says, to see the end without growing.
+    try bytes.ensureTotalCapacityPrecise(a, @intCast(@min(opened.size +| 1, limit)));
+    while (true) {
+        if (bytes.items.len >= limit) return error.StreamTooLong;
+        if (bytes.items.len == bytes.capacity) try bytes.ensureTotalCapacity(a, @min(bytes.capacity * 2 + 1, limit));
+        const free = bytes.unusedCapacitySlice();
+        const count = std.c.read(fd, free.ptr, @min(free.len, limit - bytes.items.len));
+        if (count < 0) {
+            if (std.posix.errno(count) == .INTR) continue;
+            return error.Unreadable;
+        }
+        if (count == 0) return bytes.toOwnedSlice(a);
+        bytes.items.len += @intCast(count);
+    }
+}
+
+test "only a regular file is read, and nothing else is waited for" {
+    const t = std.testing;
+    const io = t.io;
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+    const at = struct {
+        fn at(b: std.mem.Allocator, dir: []const u8, name: []const u8) ![:0]const u8 {
+            return std.fmt.allocPrintSentinel(b, "{s}/{s}", .{ dir, name }, 0);
+        }
+    }.at;
+    // The same answer as the usual reader, also around the limit and for none.
+    for ([_]usize{ 0, 1, 15, 16, 17, 5000 }) |size| {
+        const data = try a.alloc(u8, size);
+        @memset(data, 'x');
+        try tmp.dir.writeFile(io, .{ .sub_path = "file", .data = data });
+        const usual = std.Io.Dir.cwd().readFileAlloc(io, try at(a, root, "file"), a, .limited(16));
+        const ours = readRegular(a, try at(a, root, "file"), 16, true);
+        if (usual) |bytes| try t.expectEqualStrings(bytes, try ours) else |err| try t.expectError(err, ours);
+        try t.expectEqual(size, (try readRegular(a, try at(a, root, "file"), 5001, true)).len);
+    }
+    try tmp.dir.symLink(io, "file", "link", .{});
+    try t.expectEqual(@as(usize, 5000), (try readRegular(a, try at(a, root, "link"), 1 << 20, true)).len);
+    try t.expectError(error.NotRegular, readRegular(a, try at(a, root, "link"), 1 << 20, false));
+    try t.expectError(error.FileNotFound, readRegular(a, try at(a, root, "none"), 1 << 20, true));
+    try t.expectError(error.NotRegular, readRegular(a, root, 1 << 20, true));
+    try t.expectError(error.NotRegular, readRegular(a, "/dev/zero", 1 << 20, true));
+
+    const mkfifo = struct {
+        extern "c" fn mkfifo([*:0]const u8, std.c.mode_t) c_int;
+    }.mkfifo;
+    try t.expectEqual(@as(c_int, 0), mkfifo(try at(a, root, "pipe"), 0o600));
+    try tmp.dir.symLink(io, "pipe", "to-pipe", .{});
+    try t.expectError(error.NotRegular, readRegular(a, try at(a, root, "pipe"), 1 << 20, true));
+    try t.expectError(error.NotRegular, readRegular(a, try at(a, root, "to-pipe"), 1 << 20, true));
+}
+
 pub const AttributeError = error{
     OutOfMemory,
     /// The source's attributes changed while they were being read.

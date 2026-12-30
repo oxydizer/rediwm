@@ -177,6 +177,12 @@ pub fn userDir(a: A, env: std.process.Environ) ![]const u8 {
     return std.fs.path.join(a, &.{ env.getPosix("HOME") orelse return error.NoHome, ".local/share/rediwm/themes" });
 }
 
+/// Anyone can put anything into a theme directory, and whoever looks for packs
+/// has other work waiting: only a regular file is read.
+pub fn readManifest(a: A, path: []const u8) ![]u8 {
+    return @import("platform").fs.readRegular(a, path, 1 << 20, true);
+}
+
 fn append(out: *std.ArrayList(Pack), pack: A, entry: Pack) !void {
     for (out.items) |old| if (std.mem.eql(u8, old.id, entry.id)) return;
     try out.append(pack, entry);
@@ -202,7 +208,7 @@ fn scan(out: *std.ArrayList(Pack), a: A, io: Io, path: []const u8, legacy: bool,
     for (names.items) |name| {
         const root = if (legacy) "" else try std.fs.path.join(a, &.{ path, name });
         const file = try std.fs.path.join(a, &.{ path, name, if (legacy) "" else "theme.toml" });
-        const bytes = Io.Dir.cwd().readFileAlloc(io, file, a, .limited(1 << 20)) catch continue;
+        const bytes = readManifest(a, file) catch continue;
         const stem = if (legacy) name[0 .. name.len - 5] else name;
         const id = if (legacy) try legacyId(a, stem) else name;
         var pack = parse(a, bytes, id, root) catch |err| {

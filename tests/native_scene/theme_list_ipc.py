@@ -7,9 +7,11 @@ import json
 import os
 from pathlib import Path
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
+import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from desktop_zoom import wait_for
@@ -19,6 +21,46 @@ from wlr_protocols import compile_fixture
 
 CONFIG = '[ipc]\nautomation = false\n[compositor]\nxwayland = false\n[theme]\nbase = "{}"\n'
 LIST = b'{"version":1,"id":"list","command":"theme.list"}\n'
+
+# Holds up the read of the pack "held" for as long as the test has the gate, a
+# pipe, open. Only this fixture's desktop has it.
+GATE = r"""
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <stdarg.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+static int gated(const char *symbol, const char *path, int flags, int mode) {
+  int (*real)(const char *, int, ...) = (int (*)(const char *, int, ...))dlsym(RTLD_NEXT, symbol);
+  const char *tail = "/held/theme.toml";
+  size_t size = strlen(path), end = strlen(tail);
+  if (size > end && !strcmp(path + size - end, tail)) {
+    int gate = real(getenv("REDIWM_TEST_THEME_GATE"), O_RDONLY | O_CLOEXEC);
+    char byte;
+    if (gate >= 0) {
+      while (read(gate, &byte, 1) > 0) {}
+      close(gate);
+    }
+  }
+  return real(path, flags, mode);
+}
+int open(const char *path, int flags, ...) {
+  va_list args;
+  va_start(args, flags);
+  int mode = va_arg(args, int);
+  va_end(args);
+  return gated("open", path, flags, mode);
+}
+int open64(const char *path, int flags, ...) {
+  va_list args;
+  va_start(args, flags);
+  int mode = va_arg(args, int);
+  va_end(args);
+  return gated("open64", path, flags, mode);
+}
+"""
 
 
 def pack(root, name, title, version="1", more=""):
@@ -44,8 +86,12 @@ def run():
         pack(user, ".hidden", "Hidden")
         (user / "loose.toml").write_text('[meta]\nname = "Loose"\n')
         fixture = Path(tempfile.mkdtemp(prefix="themes-lock-"))
+        gate = tmp / "gate"
+        (tmp / "gate.c").write_text(GATE)
+        subprocess.run(["cc", "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror", str(tmp / "gate.c"), "-o", str(tmp / "gate.so"), "-ldl"], check=True)
         compositor, log = spawn_compositor(tmp, renderer="pixman", config_content=CONFIG.format("zebra"),
-                                           env_extra={"REDIWM_IPC_AUTOMATION": "0", "XDG_DATA_HOME": str(tmp / "data"), "XDG_DATA_DIRS": str(tmp / "system")})
+                                           env_extra={"REDIWM_IPC_AUTOMATION": "0", "XDG_DATA_HOME": str(tmp / "data"), "XDG_DATA_DIRS": str(tmp / "system"),
+                                                      "REDIWM_TEST_PRELOAD": str(tmp / "gate.so"), "REDIWM_TEST_THEME_GATE": str(gate)})
         try:
             with IPCClient(tmp, timeout=15) as ipc:
                 config = Path(ipc.query("get_config_status")["config_path"])
@@ -106,14 +152,41 @@ def run():
                 wait_for(lambda: active() == "zebra", "the saved one")
                 assert (config.read_bytes(), config.stat().st_mtime_ns) == saved
 
-                # A file that takes its time holds up only the answer.
-                held = user / "held/theme.toml"
-                held.parent.mkdir()
-                os.mkfifo(held)
+                # What is no file is no pack, whether or not anybody ever writes to it:
+                # not here, and not where the config is read or a theme picked.
+                for name in ("pipe", "link", "socket", "folder", "device"):
+                    (user / name).mkdir()
+                os.mkfifo(user / "pipe/theme.toml")
+                (user / "link/theme.toml").symlink_to(user / "pipe/theme.toml")
+                (user / "folder/theme.toml").mkdir()
+                (user / "device/theme.toml").symlink_to("/dev/zero")
+                (user / "elsewhere.txt").write_text('[meta]\nname = "Linked"\n')
+                pack(user, "linked", "Linked")
+                (user / "linked/theme.toml").unlink()
+                (user / "linked/theme.toml").symlink_to(user / "elsewhere.txt")
+                with socket.socket(socket.AF_UNIX) as listener:
+                    listener.bind(str(user / "socket/theme.toml"))
+                    started = time.monotonic()
+                    assert {"zebra", "linked"} <= set(ids()) and not {"pipe", "link", "socket", "folder", "device"} & set(ids())
+                    config.write_text(CONFIG.format("apple"))
+                    wait_for(lambda: active() == "apple", "another choice", timeout=5)
+                    config.write_text(CONFIG.format("pipe"))
+                    wait_for(lambda: active() == "rediwm-dark", "the stand-in for a pipe", timeout=5)
+                    ask({"preview": base})
+                    wait_for(lambda: active() == "zebra", "a preview", timeout=5)
+                    config.write_text(base)
+                    wait_for(lambda: "zebra" in config.read_text() and active() == "zebra", "the first choice", timeout=5)
+                    assert time.monotonic() - started < 10
+                for name in ("pipe", "link", "socket", "folder", "device", "linked"):
+                    shutil.rmtree(user / name)
+
+                # A read that takes its time holds up only the answer.
+                pack(user, "held", "Held")
+                os.mkfifo(gate)
                 compile_fixture(fixture)
                 with IPCClient(tmp, timeout=15) as slow, IPCClient(tmp, timeout=15) as left:
                     slow.sock.sendall(LIST)
-                    writer = held.open("wb")  # returns when the reader is there
+                    writer = gate.open("wb")  # returns once the read waits
                     left.sock.sendall(LIST)
                     for _ in range(3):
                         ipc.get_state()
@@ -126,24 +199,21 @@ def run():
                         raise AssertionError(slow.sock.recv(100))
                     except BlockingIOError:
                         slow.sock.settimeout(15)
-                    held.rename(user / "held/pipe")
-                    pack_file = user / "held/theme.toml"
-                    pack_file.write_text('[meta]\nname = "Held"\n')
-                    writer.write(b'[meta]\nname = "Slow"\n')
+                    gate.unlink()
                     writer.close()
                     lines = slow.sock.makefile()
-                    names = [next(row["name"] for row in json.loads(lines.readline())["Ok"]["ThemePacks"]["packs"] if row["id"] == "held") for _ in range(3)]
-                    assert names == ["Slow", "Held", "Held"], names
+                    for _ in range(3):
+                        assert "held" in [row["id"] for row in json.loads(lines.readline())["Ok"]["ThemePacks"]["packs"]]
                 assert "held" in ids()
 
                 # Locked before the answer: it is not given.
-                pack_file.unlink()
-                (user / "held/pipe").rename(held)
+                os.mkfifo(gate)
                 ipc.sock.sendall(LIST)
-                writer = held.open("wb")
+                writer = gate.open("wb")
                 env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=wayland_display_name(tmp))
                 lock = subprocess.Popen([str(fixture / "fixture"), "lock"], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
                 assert lock.stdout.readline() == "locked\n"
+                gate.unlink()
                 writer.close()
                 answers = ipc.sock.makefile()
                 assert json.loads(answers.readline()) == {"id": "list", "Err": "SessionLocked"}

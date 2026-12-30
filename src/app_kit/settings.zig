@@ -220,7 +220,7 @@ pub const Settings = struct {
         for (paths, 0..) |path, i| {
             const file = path orelse continue;
             const unsaved = if (i == 0) self.preview else null;
-            const bytes = unsaved orelse std.Io.Dir.cwd().readFileAlloc(io, file, arena.allocator(), .limited(1 << 20)) catch continue;
+            const bytes = unsaved orelse platform.fs.readRegular(arena.allocator(), file, 1 << 20, true) catch continue;
             if (i == 0) {
                 self.animations = parseAnimations(bytes);
                 var cfg = if (self.env) |env| config.loadFromBytes(arena.allocator(), bytes, file, env, io) catch null else config.parse(arena.allocator(), bytes, file) catch null;

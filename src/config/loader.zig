@@ -735,7 +735,7 @@ pub fn loadFromBytes(
     applyChromeHeightDefault(&cfg, pack_height, theme_mod.hasExplicitKey(bytes, "chrome_height"));
     cfg.theme_config = cfg.theme;
     if (theme_mod.resolvePath(environ)) |theme_path| {
-        overlayThemeFile(cfg.arena.allocator(), io, &cfg.theme, theme_path) catch |err| {
+        overlayThemeFile(cfg.arena.allocator(), &cfg.theme, theme_path) catch |err| {
             log.warn("REDIWM_THEME overlay '{s}': {}", .{ theme_path, err });
         };
     }
@@ -783,8 +783,8 @@ fn userDarkMode(bytes: []const u8) ?bool {
     return result;
 }
 
-pub fn overlayThemeFile(allocator: Allocator, io: Io, theme: *Theme, path: []const u8) !void {
-    const bytes = try Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(1 << 20));
+pub fn overlayThemeFile(allocator: Allocator, theme: *Theme, path: []const u8) !void {
+    const bytes = try @import("platform").fs.readRegular(allocator, path, 1 << 20, true);
     defer allocator.free(bytes);
     try theme_mod.overlay(allocator, theme, bytes);
 }

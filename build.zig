@@ -192,6 +192,7 @@ pub fn build(b: *std.Build) void {
     const config_mod = b.createModule(.{ .root_source_file = b.path("src/config/mod.zig"), .target = target, .optimize = optimize, .link_libc = true });
     config_mod.addImport("key_file", key_file_mod);
     config_mod.addImport("ui", ui_mod);
+    config_mod.addImport("platform", platform_mod);
     config_mod.addImport("i18n", i18n_mod);
     config_mod.addImport("xkbcommon", xkbcommon);
     config_mod.linkSystemLibrary("xkbcommon", .{});
