@@ -1349,10 +1349,10 @@ def persistence_controls():
                         assert len([w for w in snapshot["windows"] if w["app_id"] == "duplicate-app"]) == 2
                         assert [w["ordinal"] for w in snapshot["windows"] if w["app_id"] == "duplicate-app"] == [0, 1]
                         assert snapshot["version"] == 3
-                        assert not any(w["title"] for w in snapshot["windows"] + previous["windows"]), "a window title was saved"
+                        assert not any(w.get("title") for w in snapshot["windows"] + previous["windows"]), "a window title was saved"
                         assert next(w for w in snapshot["workspaces"] if w["id"] == 2)["layout"] == "floating"
                     else:
-                        # Titles are not saved: windows of one app return in saved order.
+                        # Titles are not saved: same-app occurrences return in saved order.
                         ipc.action("set_window_gap", {"gap": 12, "persist": False})
                         wait_for(lambda: any(w["id"] == 2 and not w["automatic"] for w in ipc.get_workspaces()), "empty startup workspace preferences")
                         original_snapshot = saved_path.read_bytes()
