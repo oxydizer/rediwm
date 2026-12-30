@@ -325,6 +325,27 @@ fn pump(relay: *@import("session/secret_service_supervision.zig").Relay, publish
     }
 }
 
+// Each supervisor startup probe opens and closes a private bus connection.
+// The observer subscribes to NameOwnerChanged and must classify that traffic
+// before the one-use receipt is consumed. Never drain the child socket here.
+fn settleReceipt(relay: *@import("session/secret_service_supervision.zig").Relay, published: *publication.Publication(LeaseBus), observer: *transport.Observer, expected: grant.Ticket) !void {
+    // Bound dispatch work even under continuous traffic. No waits or retries
+    // of a failed receipt. The final live() check still requires quiet.
+    for (0..8) |_| {
+        if (observer.status != .observed or observer.generation != expected.manager_generation or
+            relay.watch_generation != expected.manager_generation or
+            !(observer.challenge orelse return error.LostReceiptChallenge).eql(expected.challenge))
+            return error.ReceiptObservationChanged;
+        var fds = [_]std.posix.pollfd{.{ .fd = relay.observationFd(), .events = std.posix.POLL.IN, .revents = 0 }};
+        if (fds[0].fd < 0) return error.ReceiptObserverClosed;
+        const ready = c.poll(&fds, 1, 0);
+        if (ready < 0) return error.ReceiptObserverPoll;
+        if (ready == 0) return;
+        try relay.dispatchObservation(published, fds[0].revents);
+    }
+    return error.ReceiptObserverBusy;
+}
+
 const Delay = @import("session/secret_delay.zig").Delay;
 
 fn expectPipe(reader: c_int, closed: bool) !void {
@@ -747,6 +768,7 @@ pub fn main(init: std.process.Init) !void {
                 if (mode == .relay_sleep) {
                     var echo = try Exchange.start(&published, &relay, allocator, address, path, true);
                     defer echo.owned.deinit();
+                    try settleReceipt(&relay, &published, &observer, observed.ticket);
                     if (!echo.live(&relay) or echo.take(&published, &relay, &handoff.gate, registration))
                         return error.ChildEchoGranted;
                     try echo.finish();
@@ -755,12 +777,15 @@ pub fn main(init: std.process.Init) !void {
                     var gone = try Exchange.start(&published, &relay, allocator, address, path, false);
                     defer gone.owned.deinit();
                     try gone.finish();
+                    try settleReceipt(&relay, &published, &observer, observed.ticket);
                     if (gone.take(&published, &relay, &handoff.gate, registration)) return error.DeadChildGranted;
                 }
                 exchange = try Exchange.start(&published, &relay, allocator, address, path, false);
                 const peer = &exchange.?;
-                if (!peer.take(&published, &relay, &handoff.gate, registration) or
-                    peer.take(&published, &relay, &handoff.gate, registration)) return error.BadProcessReceipt;
+                try settleReceipt(&relay, &published, &observer, observed.ticket);
+                if (!peer.live(&relay)) return error.ProcessCustodyBeforeReceipt;
+                if (!peer.take(&published, &relay, &handoff.gate, registration)) return error.FirstProcessReceiptRejected;
+                if (peer.take(&published, &relay, &handoff.gate, registration)) return error.ProcessReceiptReplayed;
             }
             try handoff.respond(&relay, &published, registration);
             if (linux_process and !exchange.?.live(&relay)) return error.LostProcessCustody;
