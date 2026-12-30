@@ -12,6 +12,9 @@ static xcb_window_t win;
 static xcb_window_t popup;
 static xcb_window_t dlg_win = XCB_NONE;
 static xcb_atom_t atom_wm_delete;
+static xcb_atom_t atom_wm_state;
+static xcb_screen_t *root_screen;
+static int wait_normal_for_fullscreen;
 static int mapped;
 static int win_x = 40, win_y = 40;
 static int log_motion = 0;
@@ -38,6 +41,8 @@ static void set_class(const char *instance, const char *class_name) {
     xcb_flush(conn);
 }
 
+static void maybe_request_fullscreen(void);
+
 static void handle_event(xcb_generic_event_t *event) {
     switch (event->response_type & ~0x80) {
     case XCB_MAP_NOTIFY:
@@ -59,6 +64,12 @@ static void handle_event(xcb_generic_event_t *event) {
         printf("unmapped\n");
         fflush(stdout);
         break;
+    case XCB_PROPERTY_NOTIFY: {
+        xcb_property_notify_event_t *prop = (xcb_property_notify_event_t *)event;
+        if (prop->window == win && prop->atom == atom_wm_state)
+            maybe_request_fullscreen();
+        break;
+    }
     case XCB_CONFIGURE_NOTIFY: {
         xcb_configure_notify_event_t *cfg = (xcb_configure_notify_event_t *)event;
         if (cfg->window == win) {
@@ -233,10 +244,60 @@ static int mode_change(xcb_screen_t *screen, const char *line) {
     return 0;
 }
 
+// The ICCCM WM_STATE property has two 32-bit fields, including the icon.
+static int wm_state(uint32_t *icon) {
+    xcb_get_property_reply_t *reply = xcb_get_property_reply(conn,
+        xcb_get_property(conn, 0, win, atom_wm_state, atom_wm_state, 0, 2), NULL);
+    int state = -1;
+    if (reply && reply->type == atom_wm_state && reply->format == 32 &&
+        reply->value_len == 2 && !reply->bytes_after) {
+        const uint32_t *words = xcb_get_property_value(reply);
+        if (words[0] == 0 || words[0] == 1 || words[0] == 3) {
+            state = (int)words[0];
+            *icon = words[1];
+        }
+    }
+    free(reply);
+    return state;
+}
+
+// A Wine-like client holds the later EWMH request until the WM has
+// acknowledged the managed map. This checks the actual X property, not
+// MapNotify or a compositor-specific signal that Wine cannot observe.
+static void maybe_request_fullscreen(void) {
+    uint32_t icon = 0;
+    if (!wait_normal_for_fullscreen || wm_state(&icon) != 1 || icon != XCB_NONE)
+        return;
+    wait_normal_for_fullscreen = 0;
+    mode_change(root_screen, "1 1");
+    printf("fullscreen-requested\n");
+    fflush(stdout);
+}
+
 static int handle_command(xcb_screen_t *screen, const char *line) {
     if (strcmp(line, "display-info") == 0) return display_info(screen);
     if (strcmp(line, "mode-info") == 0) return mode_info(screen);
     if (strncmp(line, "mode-change ", 12) == 0) return mode_change(screen, line + 12);
+    if (strcmp(line, "wm-state") == 0) {
+        uint32_t icon = 0;
+        int state = wm_state(&icon);
+        printf("wm-state %d %u\n", state, icon);
+        fflush(stdout);
+        return 0;
+    }
+    if (strcmp(line, "fullscreen-after-normal") == 0) {
+        wait_normal_for_fullscreen = 1;
+        maybe_request_fullscreen();
+        return 0;
+    }
+    if (strcmp(line, "mode-premap-fullscreen") == 0) {
+        if (mapped) return 1;
+        xcb_atom_t atom = intern(mode_names[0]);
+        xcb_change_property(conn, XCB_PROP_MODE_REPLACE, win, intern("_NET_WM_STATE"),
+                            XCB_ATOM_ATOM, 32, 1, &atom);
+        xcb_flush(conn);
+        return 0;
+    }
     if (strcmp(line, "mode-foreign") == 0) {
         // This atom is deliberately unknown to the WM; it must survive
         // every supported state change.
@@ -390,6 +451,8 @@ int main(int argc, char *argv[]) {
             if (private_fd < 3) return 2;
         } else if (!strcmp(argv[i], "--no-map")) {
             map_initially = 0;
+        } else if (!strcmp(argv[i], "--fullscreen-after-map")) {
+            wait_normal_for_fullscreen = 1;
         } else if (!strcmp(argv[i], "--class") && i + 2 < argc) {
             inst = argv[++i];
             cls = argv[++i];
@@ -405,13 +468,15 @@ int main(int argc, char *argv[]) {
     }
     const xcb_setup_t *setup = xcb_get_setup(conn);
     xcb_screen_t *screen = xcb_setup_roots_iterator(setup).data;
+    root_screen = screen;
+    atom_wm_state = intern("WM_STATE");
     win = xcb_generate_id(conn);
     uint32_t mask = XCB_CW_BACK_PIXEL | XCB_CW_EVENT_MASK;
     uint32_t values[] = {
         screen->white_pixel,
         (private_fd >= 0 ? XCB_EVENT_MASK_KEY_PRESS : 0) | XCB_EVENT_MASK_STRUCTURE_NOTIFY | XCB_EVENT_MASK_EXPOSURE |
             XCB_EVENT_MASK_BUTTON_PRESS | XCB_EVENT_MASK_BUTTON_RELEASE |
-            XCB_EVENT_MASK_BUTTON_MOTION | XCB_EVENT_MASK_POINTER_MOTION,
+            XCB_EVENT_MASK_BUTTON_MOTION | XCB_EVENT_MASK_POINTER_MOTION | XCB_EVENT_MASK_PROPERTY_CHANGE,
     };
     xcb_create_window(conn, XCB_COPY_FROM_PARENT, win, screen->root, 40, 40, 400, 300, 0,
                       XCB_WINDOW_CLASS_INPUT_OUTPUT, screen->root_visual, mask, values);

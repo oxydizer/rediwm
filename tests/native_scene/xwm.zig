@@ -9,7 +9,9 @@ const expect = std.testing.expect;
 const Surface = c.struct_surface;
 const Resource = trace.Resource;
 const slots = &trace.slots;
-const recorded: u64 = 3511381950598067715;
+// Since then, map and unmap events that a client sent itself are ignored. The
+// port gave 3511381950598067715, and still does if they are not.
+const recorded: u64 = 13897098749227155698;
 
 const calls = trace.Log(enum { session, init, failed, ready, client, client_error, timer, watch, check, settings, display, selections, change, attributes, property, configure, window, map, focus, close, node, owner, unparent, changed, repaint, map_content, position, association, forget, hangup, expired });
 const log = calls.log;
@@ -52,10 +54,11 @@ export fn free(memory: ?*anyopaque) void {
 
 // The X server.
 const legacy_names = 7;
-const names = [_][]const u8{ "WL_SURFACE_SERIAL", "WM_PROTOCOLS", "WM_DELETE_WINDOW", "_NET_WM_STATE", "_NET_WM_STATE_MODAL", "WM_S0", "_NET_WM_CM_S0", "_NET_WM_STATE_FULLSCREEN", "_NET_WM_STATE_MAXIMIZED_HORZ", "_NET_WM_STATE_MAXIMIZED_VERT", "_NET_SUPPORTED", "_NET_SUPPORTING_WM_CHECK", "_NET_WM_NAME", "UTF8_STRING", "_NET_WM_PID", "_MOTIF_WM_HINTS" };
+const names = [_][]const u8{ "WL_SURFACE_SERIAL", "WM_PROTOCOLS", "WM_DELETE_WINDOW", "_NET_WM_STATE", "_NET_WM_STATE_MODAL", "WM_S0", "_NET_WM_CM_S0", "_NET_WM_STATE_FULLSCREEN", "_NET_WM_STATE_MAXIMIZED_HORZ", "_NET_WM_STATE_MAXIMIZED_VERT", "_NET_SUPPORTED", "_NET_SUPPORTING_WM_CHECK", "_NET_WM_NAME", "UTF8_STRING", "_NET_WM_PID", "_MOTIF_WM_HINTS", "WM_STATE" };
 const fullscreen_atom = first_atom + legacy_names;
-const pid_atom = first_atom + names.len - 2;
+const pid_atom = first_atom + names.len - 3;
 const motif_atom = pid_atom + 1;
+const wm_state_atom = motif_atom + 1;
 const horizontal_atom = fullscreen_atom + 1;
 const vertical_atom = fullscreen_atom + 2;
 const supported_atom = fullscreen_atom + 3;
@@ -74,6 +77,9 @@ var fixture_supported: [7]u32 = undefined;
 var fixture_support_count: usize = 0;
 var fixture_check_count: usize = 0;
 var fixture_named = false;
+var fixture_wm_states: [8]u32 = undefined;
+var fixture_wm_count: usize = 0;
+var fixture_map_count: usize = 0;
 var fixture_normal_hints: ?[18]u32 = null;
 var fixture_pid: ?u32 = null;
 const first_atom = 100;
@@ -155,6 +161,7 @@ export fn xcb_kill_client(_: Connection, window: u32) c.xcb_void_cookie_t {
     return .{};
 }
 export fn xcb_map_window(_: Connection, window: u32) c.xcb_void_cookie_t {
+    if (mode_fixture) fixture_map_count += 1;
     log(.map, .{window});
     return cookie_only;
 }
@@ -193,6 +200,18 @@ export fn xcb_change_property(_: Connection, mode: u8, window: u32, property: u3
             }
             if (property == supporting_atom and (window == root or window == 900) and kind == c.XCB_ATOM_WINDOW and format == 32 and count == 1 and @as(*const u32, @ptrCast(@alignCast(data.?))).* == 900) fixture_check_count += 1;
             if (property == name_atom and window == 900 and kind == utf8_atom and format == 8 and count == 6 and std.mem.eql(u8, @as([*]const u8, @ptrCast(data.?))[0..count], "RediWM")) fixture_named = true;
+        }
+        return cookie_only;
+    }
+    // WM_STATE is asserted by the deterministic EWMH test, independently
+    // of the historical C-port replay hash.
+    if (property == wm_state_atom) {
+        if (mode_fixture) {
+            std.debug.assert(window == 1 and kind == wm_state_atom and format == 32 and mode == c.XCB_PROP_MODE_REPLACE and count == 2);
+            const words: [*]const u32 = @ptrCast(@alignCast(data.?));
+            std.debug.assert(words[1] == c.XCB_NONE);
+            fixture_wm_states[fixture_wm_count] = words[0];
+            fixture_wm_count += 1;
         }
         return cookie_only;
     }
@@ -863,6 +882,8 @@ test "native XWM advertises and applies real EWMH cover geometry only after X an
     fixture_support_count = 0;
     fixture_check_count = 0;
     fixture_named = false;
+    fixture_wm_count = 0;
+    fixture_map_count = 0;
     fixture_normal_hints = null;
     fixture_pid = 77;
     defer fixture_pid = null;
@@ -908,7 +929,14 @@ test "native XWM advertises and applies real EWMH cover geometry only after X an
     try expect(fixture_named);
     trace.bindGlobal(&c.xwayland_shell_v1_interface, server.xwayland, server, 1, shell_slot);
     push(c.xcb_create_notify_event_t{ .response_type = c.XCB_CREATE_NOTIFY, .window = 1, .x = 75, .y = 90, .width = 300, .height = 240 });
+    push(c.xcb_map_request_event_t{ .response_type = c.XCB_MAP_REQUEST | 0x80, .window = 1 });
+    push(c.xcb_map_notify_event_t{ .response_type = c.XCB_MAP_NOTIFY | 0x80, .window = 1 });
+    World.fire(false);
+    try expect(fixture_map_count == 0 and fixture_wm_count == 0);
     push(c.xcb_map_request_event_t{ .response_type = c.XCB_MAP_REQUEST, .window = 1 });
+    World.fire(false);
+    // The actual request is accepted, but NormalState needs MapNotify.
+    try expect(fixture_map_count == 1 and fixture_wm_count == 0);
     push(c.xcb_map_notify_event_t{ .response_type = c.XCB_MAP_NOTIFY, .window = 1 });
     push(c.xcb_client_message_event_t{ .response_type = c.XCB_CLIENT_MESSAGE, .format = 32, .window = 1, .type = serial_atom, .data = .{ .data32 = .{ 1, 0, 0, 0, 0 } } });
     World.fire(false);
@@ -924,6 +952,8 @@ test "native XWM advertises and applies real EWMH cover geometry only after X an
     state.commit(0);
     try expect(surface.xwindow != null);
     try expect(c.xwm_geometry_settled(surface));
+    try t.expectEqualSlices(u32, &.{1}, fixture_wm_states[0..fixture_wm_count]);
+    try expect(!surface.fullscreen and surface.window.ack.state == 0);
     try t.expectEqual(@as(i32, 77), surface.x_pid);
     try t.expectEqual(@as(i32, 50), surface.tree.*.node.x);
     try t.expectEqual(@as(i32, 60), surface.tree.*.node.y);
@@ -1054,11 +1084,27 @@ test "native XWM advertises and applies real EWMH cover geometry only after X an
     notifyGeometry(fixture_sequence, false);
     commitGeometry(surface);
 
+    // A synthetic unmap is not an authoritative withdrawal.
+    push(c.xcb_unmap_notify_event_t{ .response_type = c.XCB_UNMAP_NOTIFY | 0x80, .window = 1 });
+    World.fire(false);
+    try expect(surface.xwindow != null);
+    try t.expectEqualSlices(u32, &.{1}, fixture_wm_states[0..fixture_wm_count]);
     // Mapped again without its process: the old one no longer counts.
     push(c.xcb_unmap_notify_event_t{ .response_type = c.XCB_UNMAP_NOTIFY, .window = 1 });
     World.fire(false);
     try expect(surface.xwindow == null);
+    try t.expectEqualSlices(u32, &.{ 1, 0 }, fixture_wm_states[0..fixture_wm_count]);
+    // Override-redirect maps receive no managed state, including remaps
+    // of the same XID that has a stale withdrawn property.
+    push(c.xcb_map_notify_event_t{ .response_type = c.XCB_MAP_NOTIFY, .window = 1, .override_redirect = 1 });
+    push(c.xcb_unmap_notify_event_t{ .response_type = c.XCB_UNMAP_NOTIFY, .window = 1 });
+    World.fire(false);
+    try t.expectEqualSlices(u32, &.{ 1, 0 }, fixture_wm_states[0..fixture_wm_count]);
     fixture_pid = null;
+    // Premap EWMH request takes effect through the same existing geometry
+    // plan; WM_STATE acknowledges the map, it never creates the request.
+    mode_values[1] = fullscreen_atom;
+    mode_count = 2;
     push(c.xcb_map_request_event_t{ .response_type = c.XCB_MAP_REQUEST, .window = 1 });
     push(c.xcb_map_notify_event_t{ .response_type = c.XCB_MAP_NOTIFY, .window = 1 });
     push(c.xcb_client_message_event_t{ .response_type = c.XCB_CLIENT_MESSAGE, .format = 32, .window = 1, .type = serial_atom, .data = .{ .data32 = .{ 2, 0, 0, 0, 0 } } });
@@ -1070,6 +1116,11 @@ test "native XWM advertises and applies real EWMH cover geometry only after X an
     state.commit(1);
     try expect(again.xwindow != null);
     try t.expectEqual(@as(i32, 0), again.x_pid);
+    try t.expectEqualSlices(u32, &.{ 1, 0, 1 }, fixture_wm_states[0..fixture_wm_count]);
+    try expect(again.fullscreen and again.window.ack.state == 0);
+    notifyGeometry(fixture_sequence, false);
+    commitGeometry(again);
+    try t.expectEqual(@as(u32, c.XDG_TOPLEVEL_STATE_FULLSCREEN), again.window.ack.state);
     state.destroySurface(1);
 
     state.destroySurface(0);

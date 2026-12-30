@@ -19,6 +19,7 @@ pub const Atoms = struct {
     protocols: Atom = 0,
     delete_window: Atom = 0,
     net_state: Atom = 0,
+    wm_state: Atom = 0,
     modal: Atom = 0,
     fullscreen: Atom = 0,
     horizontal: Atom = 0,
@@ -95,8 +96,9 @@ pub const Manager = struct {
             .delete_window = xwm_atom(self.connection, "WM_DELETE_WINDOW"),
             .net_state = xwm_atom(self.connection, "_NET_WM_STATE"),
             .modal = xwm_atom(self.connection, "_NET_WM_STATE_MODAL"),
+            .wm_state = xwm_atom(self.connection, "WM_STATE"),
         };
-        for ([_]Atom{ self.atoms.serial, self.atoms.protocols, self.atoms.delete_window, self.atoms.net_state, self.atoms.modal }) |atom| if (atom == 0) return error.Failed;
+        for ([_]Atom{ self.atoms.serial, self.atoms.protocols, self.atoms.delete_window, self.atoms.net_state, self.atoms.modal, self.atoms.wm_state }) |atom| if (atom == 0) return error.Failed;
     }
 
     fn publishModes(self: *Manager, owner: c.xcb_window_t) void {

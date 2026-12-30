@@ -83,6 +83,16 @@ const Window = struct {
         @import("native_repaint_origin.zig").emit(surface.server, .xwm_windows_detach);
     }
 
+    // ICCCM acknowledgement of a managed MapNotify/UnmapNotify, as in
+    // Classic's XWM. Wine, for example, waits for NormalState before it
+    // sends a later EWMH fullscreen request. This is not geometry intent.
+    fn publishWmState(self: *const Window, manager: *Manager, mapped: bool) void {
+        if (self.override_redirect) return;
+        const atom = manager.atoms.wm_state;
+        const property = [_]u32{ if (mapped) 1 else 0, c.XCB_NONE };
+        _ = c.xcb_change_property(manager.connection, c.XCB_PROP_MODE_REPLACE, self.id, atom, atom, 32, property.len, &property);
+    }
+
     fn drop(self: *Window, manager: *Manager) void {
         self.detach();
         manager.windows.remove(&self.node);
@@ -252,8 +262,8 @@ const Window = struct {
         @import("native_repaint_origin.zig").emit(manager.server, .xwm_windows_apply_modal);
     }
 
-    fn observeStates(self: *Window, manager: *Manager, atoms: []const Atom) void {
-        if (self.override_redirect) return;
+    fn observeStates(self: *Window, manager: *Manager, atoms: []const Atom, managed_map_request: bool) void {
+        if (self.override_redirect and !managed_map_request) return;
         const flags = manager.atoms.modeAtoms().flags(atoms);
         if (self.modes.requested.eql(flags)) return;
         const was = self.modes.requested;
@@ -338,7 +348,7 @@ const Window = struct {
         if (!std.mem.eql(Atom, current[0..reply.value_len], values))
             _ = c.xcb_change_property(manager.connection, c.XCB_PROP_MODE_REPLACE, self.id, manager.atoms.net_state, c.XCB_ATOM_ATOM, 32, @intCast(count), values.ptr);
         self.applyModal(manager, std.mem.indexOfScalar(Atom, values, manager.atoms.modal) != null);
-        self.observeStates(manager, values);
+        self.observeStates(manager, values, false);
         return true;
     }
 
@@ -391,12 +401,12 @@ const Window = struct {
 
     // Keep unrelated EWMH state atoms intact when the toolkit changes
     // modality after map. The initial state arrives as a window property.
-    fn updateModal(self: *Window, manager: *Manager, action: Action) void {
+    fn updateModal(self: *Window, manager: *Manager, action: Action, managed_map_request: bool) void {
         const reply = getProperty(manager, self.id, manager.atoms.net_state, c.XCB_ATOM_ATOM) orelse return;
         defer c.free(reply);
         if (!validStateReply(reply)) return;
         const atoms: [*]Atom = @ptrCast(@alignCast(c.xcb_get_property_value(reply).?));
-        self.observeStates(manager, atoms[0..reply.value_len]);
+        self.observeStates(manager, atoms[0..reply.value_len], managed_map_request);
         var others: u32 = 0;
         for (atoms[0..reply.value_len]) |atom| if (atom != manager.atoms.modal) {
             atoms[others] = atom;
@@ -431,7 +441,7 @@ const Window = struct {
     // Only read properties on the X dispatch path. Waiting for a reply may
     // queue further events, which that same dispatch loop will drain.
     fn readProperty(self: *Window, manager: *Manager, atom: Atom) void {
-        if (atom == manager.atoms.net_state) return self.updateModal(manager, .read);
+        if (atom == manager.atoms.net_state) return self.updateModal(manager, .read, false);
         if (atom == c.XCB_ATOM_WM_NORMAL_HINTS) return self.readHints(manager);
         if (atom != 0 and atom == manager.atoms.motif) return self.readMotif(manager);
         if (atom != c.XCB_ATOM_WM_NAME and atom != c.XCB_ATOM_WM_CLASS and atom != c.XCB_ATOM_WM_TRANSIENT_FOR) return;
@@ -468,7 +478,7 @@ const Window = struct {
                 _ = self.modeMessage(manager, action, .{ words[1], words[2] });
                 return;
             }
-            if (words[1] == atoms.modal or words[2] == atoms.modal) return self.updateModal(manager, action);
+            if (words[1] == atoms.modal or words[2] == atoms.modal) return self.updateModal(manager, action, false);
         }
         if (message.type != atoms.serial or self.surface != null) return;
         self.serial = words[0] | @as(u64, words[1]) << 32;
@@ -523,7 +533,7 @@ pub fn dropAll(manager: *Manager) void {
 
 fn created(manager: *Manager, event: *const c.xcb_create_notify_event_t) void {
     const window = alloc.create(Window) catch return;
-    window.* = .{ .id = event.window, .x = event.x, .y = event.y, .border_width = event.border_width, .modes = .{
+    window.* = .{ .id = event.window, .x = event.x, .y = event.y, .border_width = event.border_width, .override_redirect = event.override_redirect != 0, .modes = .{
         .observed = .{ .x = event.x, .y = event.y, .width = event.width, .height = event.height },
     } };
     manager.windows.prepend(&window.node);
@@ -532,7 +542,11 @@ fn created(manager: *Manager, event: *const c.xcb_create_notify_event_t) void {
 }
 
 fn mapRequested(manager: *Manager, window: *Window) void {
-    for ([_]Atom{ manager.atoms.net_state, c.XCB_ATOM_WM_TRANSIENT_FOR, c.XCB_ATOM_WM_NAME, c.XCB_ATOM_WM_CLASS }) |atom| window.readProperty(manager, atom);
+    // Override-redirect windows bypass MapRequest. The XID may have held
+    // that role on a previous map. Read the premap state with this managed
+    // map proof, but leave the stored role to the actual MapNotify.
+    window.updateModal(manager, .read, true);
+    for ([_]Atom{ c.XCB_ATOM_WM_TRANSIENT_FOR, c.XCB_ATOM_WM_NAME, c.XCB_ATOM_WM_CLASS }) |atom| window.readProperty(manager, atom);
     window.readPid(manager);
     window.readHints(manager);
     window.readMotif(manager);
@@ -568,15 +582,18 @@ pub fn handle(manager: *Manager, raw: Event) void {
     switch (raw.*.response_type & 0x7f) {
         c.XCB_CREATE_NOTIFY => created(manager, @ptrCast(raw)),
         c.XCB_MAP_REQUEST => {
+            if (raw.*.response_type & 0x80 != 0) return;
             const event: *const c.xcb_map_request_event_t = @ptrCast(raw);
             if (find(manager, event.window)) |window| mapRequested(manager, window);
         },
         c.XCB_MAP_NOTIFY => {
+            // SendEvent cannot establish a real X server map.
+            if (raw.*.response_type & 0x80 != 0) return;
             const event: *const c.xcb_map_notify_event_t = @ptrCast(raw);
             const window = find(manager, event.window) orelse return;
             window.mapped = true;
             window.override_redirect = event.override_redirect != 0;
-            if (window.override_redirect) window.readProperty(manager, c.XCB_ATOM_WM_TRANSIENT_FOR);
+            if (window.override_redirect) window.readProperty(manager, c.XCB_ATOM_WM_TRANSIENT_FOR) else window.publishWmState(manager, true);
             window.associate(manager);
         },
         c.XCB_PROPERTY_NOTIFY => {
@@ -618,8 +635,15 @@ pub fn handle(manager: *Manager, raw: Event) void {
             if (find(manager, event.window)) |window| window.changeState(manager, event);
         },
         c.XCB_UNMAP_NOTIFY => {
+            // XWithdrawWindow sends a synthetic notification as well as
+            // the actual unmap. A mapped window's acknowledgement belongs
+            // only to the real event; it is already withdrawn otherwise.
+            if (raw.*.response_type & 0x80 != 0) return;
             const event: *const c.xcb_unmap_notify_event_t = @ptrCast(raw);
-            if (find(manager, event.window)) |window| window.detach();
+            if (find(manager, event.window)) |window| {
+                if (window.mapped) window.publishWmState(manager, false);
+                window.detach();
+            }
         },
         c.XCB_DESTROY_NOTIFY => {
             const event: *const c.xcb_destroy_notify_event_t = @ptrCast(raw);
