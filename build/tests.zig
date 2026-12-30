@@ -380,6 +380,15 @@ pub fn addZig(ctx: Context, session: Session, backend: @import("context.zig").Co
         .link_libc = true,
     }) });
     authority_grant_tests.root_module.addImport("dbus", dbus_mod);
+    // Fence revocation now owns a real Classic presentation buffer. Mirror
+    // the existing classic_capture target's actual dependency modules.
+    authority_grant_tests.root_module.addImport("wlroots", wlroots);
+    authority_grant_tests.root_module.addImport("wayland", wayland);
+    authority_grant_tests.root_module.addImport("platform", ctx.platform_mod);
+    authority_grant_tests.root_module.addImport("c", ctx.c.libc);
+    authority_grant_tests.root_module.addImport("c_png", ctx.c.png);
+    authority_grant_tests.root_module.linkSystemLibrary("png16", .{});
+    authority_grant_tests.root_module.linkSystemLibrary("wayland-server", .{});
     b.step("test-secret-authority-grant", "Test one-use lease-bound authority challenge and checked synthetic observations").dependOn(&b.addRunArtifact(authority_grant_tests).step);
 
     // Disposable private-bus login observation transport; no installed
