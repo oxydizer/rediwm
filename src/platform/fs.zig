@@ -286,6 +286,60 @@ pub fn copyAttributes(allocator: std.mem.Allocator, source: c_int, destination: 
     }
 }
 
+/// Whether anyone but `user` and the system may write to an open file or
+/// folder. A group counts as others, whatever its number: who is in it is not
+/// for a file system to say. True also when that cannot be found out.
+pub fn othersMayWrite(fd: c_int, info: Stat, user: u32) bool {
+    const S = std.posix.S;
+    if (info.mode & S.IWOTH != 0) return true;
+    switch (builtin.os.tag) {
+        .linux => {
+            // With an access list these bits are its mask: the most that
+            // anyone named in it can have.
+            if (info.mode & S.IWGRP == 0) return false;
+            const libc = struct {
+                extern "c" fn fgetxattr(c_int, [*:0]const u8, ?[*]u8, usize) isize;
+            };
+            // A version, then entries of tag, bits and number, all
+            // little-endian (linux/posix_acl_xattr.h).
+            var list: [4 + 8 * 128]u8 = undefined;
+            const size = libc.fgetxattr(fd, "system.posix_acl_access", &list, list.len);
+            if (size < 4 or @mod(size - 4, 8) != 0 or std.mem.readInt(u32, list[0..4], .little) != 2) return true;
+            var at: usize = 4;
+            while (at < size) : (at += 8) {
+                const tag = std.mem.readInt(u16, list[at..][0..2], .little);
+                const writes = std.mem.readInt(u16, list[at + 2 ..][0..2], .little) & 2 != 0;
+                const id = std.mem.readInt(u32, list[at + 4 ..][0..4], .little);
+                switch (tag) {
+                    // The owner, the mask, and everyone, who was asked above.
+                    0x01, 0x10, 0x20 => {},
+                    0x02 => if (writes and id != user and id != 0) return true,
+                    else => if (writes) return true,
+                }
+            }
+            return false;
+        },
+        .freebsd => {
+            if (info.mode & S.IWGRP != 0) return true;
+            const libc = struct {
+                extern "c" fn fpathconf(c_int, c_int) c_long;
+                extern "c" fn acl_get_fd_np(c_int, c_int) ?*anyopaque;
+                extern "c" fn acl_is_trivial_np(*anyopaque, *c_int) c_int;
+                extern "c" fn acl_free(*anyopaque) c_int;
+            };
+            // The mode does not tell what an NFSv4 list gives by name; one that
+            // says more than the mode is not looked into. `copyAccessList` has
+            // the numbers.
+            if (libc.fpathconf(fd, 64) <= 0) return false;
+            const list = libc.acl_get_fd_np(fd, 4) orelse return true;
+            defer _ = libc.acl_free(list);
+            var trivial: c_int = 0;
+            return libc.acl_is_trivial_np(list, &trivial) != 0 or trivial == 0;
+        },
+        else => unreachable,
+    }
+}
+
 /// Gives `destination` the access list of `source`, or takes away the one it
 /// got from its folder. True when that has set the mode as well. An error
 /// means that it is not known who may open `destination`.

@@ -171,7 +171,8 @@ test "links do not lead into folders that others can change" {
     const folder = try p.at("folder");
     const Case = struct { uid: u32, gid: u32, mode: u16, fine: bool };
     for ([_]Case{
-        .{ .uid = 0, .gid = 0, .mode = 0o775, .fine = true }, // one's own group
+        // Also the group of one's own number: others can be in it.
+        .{ .uid = 0, .gid = 0, .mode = 0o775, .fine = false },
         .{ .uid = 0, .gid = 4242, .mode = 0o755, .fine = true },
         .{ .uid = 0, .gid = 4242, .mode = 0o775, .fine = false },
         .{ .uid = 0, .gid = 4242, .mode = 0o1775, .fine = true }, // as /tmp
@@ -205,4 +206,58 @@ test "a new file is not made in a folder that was exchanged meanwhile" {
     try p.write("two/file", "theirs");
     try t.expectError(error.PathAlreadyExists, staged.publish(null));
     try p.expect("two/file", "theirs");
+}
+
+test "links do not lead into folders whose access list lets others write" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    var p: Place = undefined;
+    try p.init();
+    defer p.deinit();
+    try p.tmp.dir.createDir(io, "folder", .default_dir);
+    try p.write("folder/file", "old");
+    try p.tmp.dir.symLink(io, "folder/file", "link", .{});
+    const folder = try p.at("folder");
+    const link = try p.at("link");
+    const no_id = std.math.maxInt(u32);
+    const Entry = extern struct { tag: u16, bits: u16, id: u32 = no_id };
+    const me = std.c.geteuid();
+    const Case = struct { user: u32 = 12345, user_bits: u16 = 0, group: u16 = 5, named_group: u16 = 0, mask: u16 = 7, sticky: bool = false, fine: bool };
+    for ([_]Case{
+        .{ .fine = true }, // the mask alone lets nobody in
+        .{ .user_bits = 7, .fine = false },
+        .{ .user_bits = 7, .mask = 5, .fine = true },
+        .{ .user_bits = 7, .sticky = true, .fine = true },
+        .{ .user = me, .user_bits = 7, .fine = true },
+        .{ .user = 0, .user_bits = 7, .fine = true },
+        .{ .group = 7, .fine = false },
+        .{ .named_group = 7, .fine = false },
+        .{ .named_group = 2, .fine = false },
+    }) |case| {
+        const list: extern struct { version: u32 = 2, entries: [6]Entry } = .{ .entries = .{
+            .{ .tag = 0x01, .bits = 7 },
+            .{ .tag = 0x02, .bits = case.user_bits, .id = case.user },
+            .{ .tag = 0x04, .bits = case.group },
+            .{ .tag = 0x08, .bits = case.named_group, .id = 12345 },
+            .{ .tag = 0x10, .bits = case.mask },
+            .{ .tag = 0x20, .bits = 0 },
+        } };
+        if (setxattr(folder, "system.posix_acl_access", std.mem.asBytes(&list), @sizeOf(@TypeOf(list)), 0) != 0) return error.SkipZigTest;
+        const mode = fs.stat(folder).?.mode & 0o777;
+        try t.expectEqual(@as(c_int, 0), std.c.chmod(folder, @intCast(mode | @as(u32, if (case.sticky) 0o1000 else 0))));
+        errdefer std.debug.print("{any}\n", .{case});
+        if (case.fine) {
+            var staged = try p.stage("link", "old");
+            defer staged.deinit();
+            try staged.publish("old");
+        } else {
+            try t.expectError(error.UnsafeTarget, p.stage("link", "new"));
+            try p.expect("folder/file", "old");
+        }
+        // A plain path, there or not, is the user's own choice.
+        try replace.check(try p.at("folder/file"));
+        try replace.createNew(t.allocator, io, try p.at("folder/new"), ".tmp", "new");
+        try p.tmp.dir.deleteFile(io, "folder/new");
+    }
+    try t.expectEqual(@as(c_int, 0), std.c.chmod(folder, 0o755));
+    try replace.check(link);
 }

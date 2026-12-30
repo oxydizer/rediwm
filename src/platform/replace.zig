@@ -136,7 +136,7 @@ fn walk(a: std.mem.Allocator, path: []const u8) Error!Way {
         if (is_link or linked) {
             // Links of the system are fine, those of other users are not.
             if (entry.uid != user and (!is_link or entry.uid != 0)) return error.UnsafeTarget;
-            if (!trusted(parent, user)) return error.UnsafeTarget;
+            if (!trusted(folder, parent, user)) return error.UnsafeTarget;
         }
         if (!is_link) {
             try steps.append(a, .{ .folder = .of(parent), .name = name, .entry = .of(entry) });
@@ -153,13 +153,10 @@ fn walk(a: std.mem.Allocator, path: []const u8) Error!Way {
 }
 
 /// Whether only this user and the system can exchange what is theirs in the
-/// folder. A group that has the user's own number is taken for theirs alone,
-/// as systems do that make new folders writable for it.
-fn trusted(folder: fs.Stat, user: std.c.uid_t) bool {
+/// open folder. In a sticky one nobody else can but its owner.
+fn trusted(fd: c_int, folder: fs.Stat, user: std.c.uid_t) bool {
     if (folder.uid != user and folder.uid != 0) return false;
-    if (folder.mode & posix.S.ISVTX != 0) return true;
-    if (folder.mode & posix.S.IWOTH != 0) return false;
-    return folder.mode & posix.S.IWGRP == 0 or (folder.gid == user and folder.gid == std.c.getegid());
+    return folder.mode & posix.S.ISVTX != 0 or !fs.othersMayWrite(fd, folder, user);
 }
 
 /// Whether a file is at the end of `path`, or what is wrong with it.
