@@ -468,7 +468,7 @@ pub fn menuVisible(self: *const Bar) bool {
 
 pub fn menuPhysicalRaster(self: *const Bar) bool {
     return switch (self.activeMenu()) {
-        .start, .notices, .emoji, .volume, .window_menu => true,
+        .start, .notices, .emoji, .volume, .window_menu, .picker => true,
         .none => self.notices.visible(),
         else => false,
     };
@@ -480,6 +480,7 @@ pub fn menuPaintPhysical(self: *Bar, pixels: [*c]u32, width: i32, height: i32, s
         .emoji => self.emoji.paintAtScale(pixels, width, height, scale),
         .volume => self.volume.paintAtScale(pixels, width, height, scale),
         .window_menu => self.window_menu.paintAtScale(pixels, width, height, scale),
+        .picker => self.picker.paintAtScale(pixels, width, height, scale),
         .notices, .none => self.notices.paintAtScale(pixels, width, height, scale),
         else => false,
     };

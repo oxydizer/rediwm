@@ -31,7 +31,7 @@ struct panel_box {
   struct native_backdrop menu_backdrop;
   float desktop_gone; /* how far the windows are gone for a peek at the desktop */
   uint32_t repaint_detail; /* opt-in panel-step provenance */
-  bool menu_physical_raster; /* opt-in Start/launcher and notifications; logical box unchanged */
+  bool menu_physical_raster; /* opt-in Start/launcher, notifications and capture picker; logical box unchanged */
 };
 
 struct osd_box { int x, y, width, height; };

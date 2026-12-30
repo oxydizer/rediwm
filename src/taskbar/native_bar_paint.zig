@@ -206,7 +206,7 @@ fn paintCapture(self: *Bar, pixels: []u32, width: i32, height: i32, scale: f32) 
         for ([_]Box{ self.capture_folder_box, self.capture_dismiss_box }, [_]u64{ capture_folder_id, capture_dismiss_id }, [_]@FieldType(ui.widgets.button.Options, "icon"){ .folder, .close }) |bounds, id, icon| {
             const progress = self.completion_progress;
             const folder = id == capture_folder_id;
-            buttons.paint(&renderer, .{ .x = @floatFromInt(bounds.x), .y = @floatFromInt(bounds.y), .w = @floatFromInt(bounds.width), .h = @floatFromInt(bounds.height) }, .{ .variant = if (folder) .secondary else .chrome, .size = .sm, .icon = if (folder and progress <= 0.4) null else icon, .icon_scale = if (folder) @max(0.01, @min(0.5, (progress - 0.4) / 1.2)) else 1 }, .{ .pointer = if (self.pressed == id and self.hover == id) .press else if (self.hover == id) .hover else .idle });
+            buttons.paint(&renderer, .{ .x = @floatFromInt(bounds.x), .y = @floatFromInt(bounds.y), .w = @floatFromInt(bounds.width), .h = @floatFromInt(bounds.height) }, .{ .variant = if (folder) .secondary else .chrome, .size = .sm, .icon = if (folder and progress <= 0.4) null else icon, .icon_scale = if (folder) @max(0.01, @min(0.5, (progress - 0.4) / 1.2)) else 0.5 }, .{ .pointer = if (self.pressed == id and self.hover == id) .press else if (self.hover == id) .hover else .idle });
             if (folder and progress < 0.5) {
                 var label_storage: [32]u8 = undefined;
                 const label = @import("../capture/controls_geometry.zig").durationLabel(self.completion_seconds, &label_storage);
