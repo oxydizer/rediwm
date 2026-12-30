@@ -8,7 +8,6 @@ const i18n = @import("i18n");
 const std = @import("std");
 const panel = @import("../panel.zig");
 const proxy = @import("../../network/proxy.zig");
-const gsettings = @import("../../settings_bridge.zig");
 const ui = @import("ui");
 const W = ui.layout.Widget;
 const Allocator = std.mem.Allocator;
@@ -173,9 +172,16 @@ fn applyClicked(raw: ?*anyopaque, _: usize) void {
             config.pac.set(url);
         },
     }
-    cc.server.proxy = config;
-    gsettings.writeAsync(config);
-    cc.server.link.act(.proxy_changed, null);
-    state.message = if (config.mode == .manual) i18n.tr("Applied. Apps you start from now on use this proxy.") else i18n.tr("Applied.");
+    state.message = "";
+    cc.server.saveProxy(config);
+    cc.refresh();
+}
+
+/// The last proxy applied is stored now, or could not be.
+pub fn saved(cc: *panel.ControlCenter, ok: bool) void {
+    const state = &cc.network.proxy;
+    if (!ok) {
+        state.problem = i18n.tr("Could not save the proxy settings.");
+    } else state.message = if (cc.server.proxy.mode == .manual) i18n.tr("Applied. Apps you start from now on use this proxy.") else i18n.tr("Applied.");
     cc.refresh();
 }

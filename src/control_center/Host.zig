@@ -67,6 +67,13 @@ icon_theme_cfg: icon_theme.Config,
 proxy: proxy_mod.Config = .{},
 proxy_loaded: bool = false,
 proxy_available: bool = false,
+/// Readable when a proxy is stored; made with the first one.
+proxy_wake: ?c_int = null,
+proxy_saving: bool = false,
+/// Applied while another one was being stored.
+proxy_next: ?ProxyChange = null,
+
+const ProxyChange = struct { config: proxy_mod.Config, applied: u64 };
 
 pub fn create(io: std.Io, environ: std.process.Environ) !*Host {
     const loop = try wl.EventLoop.create();
@@ -138,6 +145,10 @@ pub fn destroy(server: *Host) void {
     if (server.network) |manager| manager.destroy();
     if (server.audio) |manager| manager.deinit();
     if (server.audio_wake) |fd| _ = std.posix.system.close(fd);
+    // A write that is still going on signals it; the process ends anyway.
+    if (!server.proxy_saving) if (server.proxy_wake) |fd| {
+        _ = std.posix.system.close(fd);
+    };
     if (server.icon_service) |service| service.deinit();
     server.start_menu_catalog.deinit();
     server.link.deinit();
@@ -252,6 +263,51 @@ pub fn systemProxy(server: *Host) *proxy_mod.Config {
     return &server.proxy;
 }
 
+/// Stores one at a time, so the last one applied is the one that stays. The
+/// compositor hears of it afterwards: what it read before would be the old one.
+pub fn saveProxy(server: *Host, config: proxy_mod.Config) void {
+    server.proxy = config;
+    const change: ProxyChange = .{ .config = config, .applied = platform.clock.monotonicNs() };
+    if (server.proxy_saving) server.proxy_next = change else server.startProxy(change);
+}
+
+fn startProxy(server: *Host, change: ProxyChange) void {
+    server.storeProxy(change) catch |err| {
+        log.warn("could not store the system proxy: {t}", .{err});
+        server.proxyDone(false);
+    };
+}
+
+fn storeProxy(server: *Host, change: ProxyChange) !void {
+    if (server.proxy_wake == null) {
+        const fd = platform.wake.create() orelse return error.NoWakeDescriptor;
+        errdefer _ = std.posix.system.close(fd);
+        _ = try server.wl_server.loop.addFd(*Host, fd, .{ .readable = true }, proxyStored, server);
+        server.proxy_wake = fd;
+    }
+    try @import("../settings_bridge.zig").writeAsync(change.config, change.applied, server.proxy_wake.?);
+    server.proxy_saving = true;
+}
+
+fn proxyStored(fd: c_int, _: wl.EventMask, server: *Host) c_int {
+    platform.wake.drain(fd);
+    server.proxy_saving = false;
+    const stored = @import("../settings_bridge.zig").stored();
+    // After a failure too: only what is saved now counts, and that is read.
+    server.link.act(.proxy_changed, null);
+    if (server.proxy_next) |change| {
+        server.proxy_next = null;
+        server.startProxy(change);
+    } else server.proxyDone(stored);
+    return 0;
+}
+
+fn proxyDone(server: *Host, stored: bool) void {
+    // The page has what was typed. One opened later shows what is saved.
+    if (!stored) server.proxy_loaded = false;
+    if (server.input.open_control_center) |cc| @import("sections/network_proxy.zig").saved(cc, stored);
+}
+
 /// Something a page shows changed: a service, the config or the compositor.
 pub fn settingsChanged(server: *Host) void {
     if (server.input.open_control_center) |cc| cc.refresh();
@@ -268,17 +324,21 @@ pub fn settingsShows(server: *const Host, page: Page) bool {
 pub fn finishSaves(server: *Host) void {
     const io = server.io;
     const started = std.Io.Clock.awake.now(io);
+    // A helper that is still storing a proxy must not outlive this: nobody
+    // would tell the compositor about it.
+    const limit: i64 = if (server.proxy_saving) 1000 * (@import("../settings_bridge.zig").save_seconds + 1) else 5000;
     while (true) {
         server.wl_server.loop.dispatch(0) catch return;
         server.wl_server.loop.dispatchIdle();
         if (server.idle() and server.theme_job == null) return;
-        if (started.durationTo(std.Io.Clock.awake.now(io)).toMilliseconds() > 5000) return log.warn("closed with a change still pending", .{});
+        if (started.durationTo(std.Io.Clock.awake.now(io)).toMilliseconds() > limit) return log.warn("closed with a change still pending", .{});
         server.wl_server.loop.dispatch(20) catch return;
     }
 }
 
 /// Nothing is being saved and no answer from the compositor is due.
 pub fn idle(server: *const Host) bool {
+    if (server.proxy_saving) return false;
     const disk = server.config_disk orelse return server.link.idle();
     return disk.idle() and server.link.idle();
 }

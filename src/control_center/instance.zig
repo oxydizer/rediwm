@@ -94,7 +94,7 @@ pub const Instance = struct {
             // A window that is closing hangs up without the answer; one that
             // is only slow keeps the request.
             var wait = [_]c.struct_pollfd{.{ .fd = client, .events = c.POLLIN, .revents = 0 }};
-            if (c.poll(&wait, 1, 5000) <= 0) return null;
+            if (c.poll(&wait, 1, 1000 * (@import("../settings_bridge.zig").save_seconds + 2)) <= 0) return null;
             var answer: [1]u8 = undefined;
             if (c.recv(client, &answer, 1, 0) == 1) return null;
         } else {
