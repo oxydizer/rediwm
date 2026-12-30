@@ -11,7 +11,7 @@ const xdg = @import("../xdg.zig");
 /// own frames even when the user forces a mode for other applications.
 pub fn decorationPolicy(toplevel: *const Toplevel) @import("config").window_rules.DecorationMode {
     const explicit = toplevel.live_rules.decorations;
-    const policy = toplevel.server.config.compositor.other_app_chrome;
+    const policy = toplevel.server.config.compositor.otherAppChrome();
     const rediwm_xdg = explicit == null and policy != .automatic and toplevel.backend == .xdg and std.mem.startsWith(u8, toplevel.appId(), "rediwm-");
     return @import("config").window_rules.decorationPolicy(explicit, policy, rediwm_xdg);
 }

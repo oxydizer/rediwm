@@ -68,6 +68,10 @@ output placement, drags or Xwayland. General rules remain in
   preferences except for RediWM clients (Wayland app IDs starting with
   `rediwm-`). An explicit `[[window_rules]]` decoration mode takes priority.
   Fullscreen and workspace chrome visibility still apply.
+* Border window controls put `"always"` in effect
+  (`CompositorConfig.otherAppChrome`) and leave the saved value alone.
+  Settings keeps all three segments: Always is selected, Automatic and Never
+  are disabled; Buttons bring the saved value back.
 * `Toplevel.decorationPolicy` chooses what to offer. XDG and KDE change
   frame geometry on the client commit. With neither protocol, `"always"`
   adds a frame immediately, even if the client draws its own titlebar.

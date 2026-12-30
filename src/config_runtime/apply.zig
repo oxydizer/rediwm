@@ -520,6 +520,8 @@ pub fn applyWindowControls(server: *Server) void {
     server.input.setHover(null, null);
     var toplevels = server.world.toplevels.iterator(.forward);
     while (toplevels.next()) |toplevel| {
+        // Border also decides whether other applications get a frame.
+        toplevel.refreshDecorations();
         toplevel.refreshTheme();
         if (toplevel.isMaximized()) {
             if (toplevel.resolveTargetOutput()) |out| toplevel.setMaximizedOn(out);

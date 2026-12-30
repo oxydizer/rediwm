@@ -75,7 +75,13 @@ pub fn measureAtScale(widget: *Widget, available_width: f32, available_height: f
         const desired_label_width = if (label.kind == .text) blk: {
             const style = label.kind.text;
             break :blk @min(theme.settings.label_min_width, textNaturalAtScale(style.content, style.family, style.weight, style.font_size, scale).w);
-        } else theme.settings.label_min_width;
+        } else if (label.direction == .column and hasWrappedText(label))
+            // Described rows can wrap a headline as well as the detail.
+            // Keep the inline layout for modest width changes (e.g. rim
+            // extents), reserving a stacked fallback for truly narrow rows.
+            theme.settings.label_min_width * 0.8
+        else
+            theme.settings.label_min_width;
         widget.direction = if (label_width < desired_label_width) .column else .row;
         widget.@"align" = if (widget.direction == .row) .center else .stretch;
         measureAtScale(label, if (widget.direction == .row) label_width else inner_available_w, inner_available_h, scale);
