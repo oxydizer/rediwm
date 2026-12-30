@@ -573,7 +573,7 @@ const Input = struct {
         }
         if (server.cursor_motion_probe) |probe|
             probe(server, c.libinput_event_pointer_get_time_usec(event) *| 1000, dispatch_ns);
-        @import("native_repaint_origin.zig").emit(server, .direct_input_pointer);
+        if (!seat.motion_waiting) @import("native_repaint_origin.zig").emit(server, .direct_input_pointer);
     }
 
     fn gesture(self: *Input, device: ?*c.struct_libinput_device, event: ?*c.struct_libinput_event_gesture, kind: EventType) void {
@@ -677,12 +677,31 @@ const Input = struct {
 
     fn process(self: *Input) bool {
         if (c.libinput_dispatch(self.context) < 0) return false;
+        // Laying a seam out for every motion that is already in the queue
+        // takes longer than the pointer takes to add more of them.
+        self.seat.gather_motion = true;
+        defer self.seat.gather_motion = false;
         while (c.libinput_get_event(self.context)) |event| {
+            switch (c.libinput_event_get_type(event)) {
+                c.LIBINPUT_EVENT_POINTER_MOTION, c.LIBINPUT_EVENT_POINTER_MOTION_ABSOLUTE => {},
+                // A release or a key finds the seam where the pointer is.
+                else => self.settleMotion(),
+            }
             const ok = self.handle(event);
             c.libinput_event_destroy(event);
             if (!ok) return false;
         }
+        self.settleMotion();
         return true;
+    }
+
+    fn settleMotion(self: *Input) void {
+        const seat = self.seat;
+        if (!seat.motion_waiting) return;
+        seat.motion_waiting = false;
+        const grab = @import("native_seat_grab.zig");
+        if (seat.grab.target != null and grab.gathers(seat)) grab.update(seat);
+        @import("native_repaint_origin.zig").emit(seat.server, .direct_input_pointer);
     }
 
     fn kineticRefuse(self: *Input, reason: []const u8, detail: u64) void {

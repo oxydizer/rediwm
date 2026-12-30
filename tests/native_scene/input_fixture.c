@@ -66,7 +66,9 @@ int libinput_dispatch(struct libinput *input) {
 }
 
 struct libinput_event *libinput_get_event(struct libinput *input) {
-  if (!input->ready && input->announce) libinput_dispatch(input);
+  /* The real library reads all that waits at once. Most tests want each event
+   * in a turn of its own. */
+  if (!input->ready && (input->announce || getenv("REDIWM_TEST_INPUT_QUEUE"))) libinput_dispatch(input);
   if (!input->ready) return NULL;
   input->ready = false;
   return &input->next;

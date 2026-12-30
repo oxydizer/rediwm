@@ -182,6 +182,12 @@ fn updatePair(seat: *Seat, dx: f64) void {
     }
 }
 
+/// A seam or divider lays out every window along it, for every position. It
+/// depends only on where the pointer is now, not on the way there.
+pub fn gathers(seat: *const Seat) bool {
+    return seat.grab.peer != null or seat.grab.divider;
+}
+
 pub fn update(seat: *Seat) void {
     const grab = &seat.grab;
     const surface: *Surface = grab.target;
