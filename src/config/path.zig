@@ -19,18 +19,12 @@ pub fn replace(a: Allocator, io: std.Io, path: []const u8, suffix: []const u8, t
     defer staged.deinit();
     // Check the read-modify-write source while holding the exclusive
     // temporary path. A concurrent Settings or Files save may have won.
-    try unchanged(a, path, expected);
-    try publish(&staged);
+    try publish(&staged, expected);
 }
 
-pub fn unchanged(a: Allocator, path: []const u8, original: []const u8) !void {
-    const current = try read(a, path);
-    defer a.free(current);
-    if (!std.mem.eql(u8, current, original)) return error.ConfigChanged;
-}
-
-pub fn publish(staged: *@import("platform").replace.Staged) !void {
-    staged.publish() catch |err| return if (err == error.TargetChanged) error.ConfigChanged else err;
+/// The file must still be the one that was staged for, and say `expected`.
+pub fn publish(staged: *@import("platform").replace.Staged, expected: []const u8) !void {
+    staged.publish(expected) catch |err| return if (err == error.TargetChanged) error.ConfigChanged else err;
 }
 
 /// Makes a config that is not there yet, with its folder. One that appears

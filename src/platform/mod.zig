@@ -44,6 +44,7 @@ test {
     _ = peer;
     _ = process;
     _ = replace;
+    _ = @import("replace_tests.zig");
     _ = followed;
     _ = rfkill;
     _ = wake;

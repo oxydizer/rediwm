@@ -7,11 +7,16 @@
 //! before it the whole way is walked again: another link, another folder or
 //! another file there ends the save.
 //!
+//! The temporary file stays open and locked as long as its save lives. So only
+//! one that nobody holds is cleared away, and only the very file that was
+//! written is moved or removed, not another one under its name.
+//!
 //! What no program can rule out is a change by someone else between that last
-//! look and the move itself. The move then still happens within the folder and
-//! under the name that were checked, over whatever has been put there. Folders
-//! that are links themselves (`~/.config` in another place) are followed by the
-//! system and only compared, not listed.
+//! look and the move itself: systems move names, not open files. The move then
+//! still happens within the folder and under the names that were checked.
+//! Folders that are links themselves (`~/.config` in another place) are
+//! followed by the system and only compared, not listed. Where a file system
+//! has no `flock`, a save works, but a leftover of one is never cleared away.
 const std = @import("std");
 const builtin = @import("builtin");
 const fs = @import("fs.zig");
@@ -29,7 +34,7 @@ pub const Error = error{
     /// A folder, a pipe or a device.
     NotRegular,
     AccessDenied,
-    /// Behind a link: a file or link of another user, or a folder that anyone
+    /// Behind a link: a file or link of another user, or a folder that others
     /// may change.
     UnsafeTarget,
     /// A link, a folder or the file is not the one that was looked at first.
@@ -131,7 +136,7 @@ fn walk(a: std.mem.Allocator, path: []const u8) Error!Way {
         if (is_link or linked) {
             // Links of the system are fine, those of other users are not.
             if (entry.uid != user and (!is_link or entry.uid != 0)) return error.UnsafeTarget;
-            if (parent.mode & posix.S.IWOTH != 0 and parent.mode & posix.S.ISVTX == 0) return error.UnsafeTarget;
+            if (!trusted(parent, user)) return error.UnsafeTarget;
         }
         if (!is_link) {
             try steps.append(a, .{ .folder = .of(parent), .name = name, .entry = .of(entry) });
@@ -147,6 +152,16 @@ fn walk(a: std.mem.Allocator, path: []const u8) Error!Way {
     }
 }
 
+/// Whether only this user and the system can exchange what is theirs in the
+/// folder. A group that has the user's own number is taken for theirs alone,
+/// as systems do that make new folders writable for it.
+fn trusted(folder: fs.Stat, user: std.c.uid_t) bool {
+    if (folder.uid != user and folder.uid != 0) return false;
+    if (folder.mode & posix.S.ISVTX != 0) return true;
+    if (folder.mode & posix.S.IWOTH != 0) return false;
+    return folder.mode & posix.S.IWGRP == 0 or (folder.gid == user and folder.gid == std.c.getegid());
+}
+
 /// Whether a file is at the end of `path`, or what is wrong with it.
 pub fn check(path: []const u8) Error!void {
     var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
@@ -156,58 +171,104 @@ pub fn check(path: []const u8) Error!void {
     if (way.file == null) return error.FileNotFound;
 }
 
-/// A finished file beside the one it will replace.
+/// A finished file beside the one it will replace, or beside a free name.
 pub const Staged = struct {
     arena: std.heap.ArenaAllocator,
     path: []const u8,
     way: Way,
     temporary: [:0]const u8,
+    /// The temporary file, locked.
+    fd: c_int,
+    /// The file that goes, open, so that its number stays its own.
+    source: ?c_int,
     published: bool = false,
 
     /// Writes `data` to `<name><suffix>` in the folder of the file, with the
     /// file's mode, group and attributes. That name is also the lock between
     /// programs that save the same file, whichever links they come by.
     pub fn init(child: std.mem.Allocator, io: std.Io, path: []const u8, suffix: []const u8, data: []const u8) Error!Staged {
+        return start(child, io, path, suffix, data, false);
+    }
+
+    /// The same for a file that is not there yet. Never at the end of a link.
+    pub fn initNew(child: std.mem.Allocator, io: std.Io, path: []const u8, suffix: []const u8, data: []const u8) Error!Staged {
+        return start(child, io, path, suffix, data, true);
+    }
+
+    fn start(child: std.mem.Allocator, io: std.Io, path: []const u8, suffix: []const u8, data: []const u8, new: bool) Error!Staged {
         var arena = std.heap.ArenaAllocator.init(child);
         errdefer arena.deinit();
         const a = arena.allocator();
         const way = try walk(a, path);
         errdefer way.close();
-        const file = way.file orelse return error.FileNotFound;
-        const temporary = try std.fmt.allocPrintSentinel(a, "{s}{s}", .{ way.last().name, suffix }, 0);
-        const fd = create(way.folder, temporary, 0o600) catch |err| again: {
-            // One left by a program that was killed while saving.
-            if (err != error.PathAlreadyExists or !abandoned(io, way.folder, temporary)) return err;
-            _ = std.c.unlinkat(way.folder, temporary, 0);
-            break :again try create(way.folder, temporary, 0o600);
+        if (new and way.file != null) return error.PathAlreadyExists;
+        if (!new and way.file == null) return error.FileNotFound;
+        const source: ?c_int = if (way.file) |file| try openSource(&way, file) else null;
+        errdefer if (source) |fd| {
+            _ = std.c.close(fd);
         };
-        defer _ = std.c.close(fd);
-        errdefer _ = std.c.unlinkat(way.folder, temporary, 0);
+        const temporary = try std.fmt.allocPrintSentinel(a, "{s}{s}", .{ way.last().name, suffix }, 0);
+        const mode: c_uint = if (new) 0o666 else 0o600;
+        const fd = create(way.folder, temporary, mode) catch |err| again: {
+            if (err != error.PathAlreadyExists or !clearAbandoned(io, way.folder, temporary)) return err;
+            break :again try create(way.folder, temporary, mode);
+        };
+        errdefer {
+            removeOwn(way.folder, temporary, fd);
+            _ = std.c.close(fd);
+        }
+        // Who may read it is settled before there is anything to read.
+        if (way.file) |file| try likeOriginal(a, source.?, file, fd);
         fs.writeAll(fd, data) catch return error.WriteFailed;
-        try likeOriginal(a, &way, file, fd);
         if (std.c.fsync(fd) != 0) return error.WriteFailed;
         // The arena is copied only after its last use here.
         const own = try a.dupe(u8, path);
-        return .{ .arena = arena, .path = own, .way = way, .temporary = temporary };
+        return .{ .arena = arena, .path = own, .way = way, .temporary = temporary, .fd = fd, .source = source };
     }
 
-    /// Moves it over the file, if that and the way to it are still the same.
-    pub fn publish(self: *Staged) Error!void {
-        const now = walk(self.arena.allocator(), self.path) catch |err| return switch (err) {
+    /// Moves it over the file, if that and the way to it are still the same
+    /// and the file still says `expected`.
+    pub fn publish(self: *Staged, expected: ?[]const u8) Error!void {
+        const a = self.arena.allocator();
+        const now = walk(a, self.path) catch |err| return switch (err) {
             error.FileNotFound, error.DanglingLink => error.TargetChanged,
             else => err,
         };
         defer now.close();
-        if (!self.way.eql(&now)) return error.TargetChanged;
         const folder = self.way.folder;
-        if (std.c.renameat(folder, self.temporary, folder, self.way.last().name) != 0) return error.WriteFailed;
+        const name = self.way.last().name;
+        if (self.source) |source| {
+            if (!self.way.eql(&now)) return error.TargetChanged;
+            // Neither text, mode nor access list: they were copied.
+            const file = fs.statOpen(source) orelse return error.TargetChanged;
+            if (!std.meta.eql(file, self.way.file.?)) return error.TargetChanged;
+            if (expected) |text| if (!try says(a, source, text)) return error.TargetChanged;
+        } else {
+            if (!std.meta.eql(self.way.last().folder, now.last().folder)) return error.TargetChanged;
+            if (now.file != null) return error.PathAlreadyExists;
+        }
+        if (!isOwn(folder, self.temporary, self.fd)) return error.TargetChanged;
+        if (self.source != null) {
+            if (std.c.renameat(folder, self.temporary, folder, name) != 0) return error.WriteFailed;
+        } else fs.renameNoReplaceAt(folder, self.temporary, folder, name) catch |err| switch (err) {
+            error.PathAlreadyExists => return error.PathAlreadyExists,
+            // Some file systems have no such move, but links.
+            else => {
+                const made = std.c.linkat(folder, self.temporary, folder, name, 0);
+                if (made != 0) return if (posix.errno(made) == .EXIST) error.PathAlreadyExists else error.WriteFailed;
+                removeOwn(folder, self.temporary, self.fd);
+            },
+        };
         self.published = true;
         // The new text shows by now; this is only for a power cut.
         _ = std.c.fsync(folder);
     }
 
     pub fn deinit(self: *Staged) void {
-        if (!self.published) _ = std.c.unlinkat(self.way.folder, self.temporary, 0);
+        if (!self.published) removeOwn(self.way.folder, self.temporary, self.fd);
+        // Unlocked only now.
+        _ = std.c.close(self.fd);
+        if (self.source) |fd| _ = std.c.close(fd);
         self.way.close();
         self.arena.deinit();
     }
@@ -216,39 +277,43 @@ pub const Staged = struct {
 /// Makes a file that is not there yet, whole or not at all. Never at the end
 /// of a link, and never over what someone else has made meanwhile.
 pub fn createNew(child: std.mem.Allocator, io: std.Io, path: []const u8, suffix: []const u8, data: []const u8) Error!void {
-    var arena = std.heap.ArenaAllocator.init(child);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const way = try walk(a, path);
-    defer way.close();
-    if (way.file != null) return error.PathAlreadyExists;
-    const name = way.last().name;
-    const temporary = try std.fmt.allocPrintSentinel(a, "{s}{s}", .{ name, suffix }, 0);
-    const fd = create(way.folder, temporary, 0o666) catch |err| again: {
-        if (err != error.PathAlreadyExists or !abandoned(io, way.folder, temporary)) return err;
-        _ = std.c.unlinkat(way.folder, temporary, 0);
-        break :again try create(way.folder, temporary, 0o666);
-    };
-    defer _ = std.c.close(fd);
-    errdefer _ = std.c.unlinkat(way.folder, temporary, 0);
-    fs.writeAll(fd, data) catch return error.WriteFailed;
-    if (std.c.fsync(fd) != 0) return error.WriteFailed;
-    fs.renameNoReplaceAt(way.folder, temporary, way.folder, name) catch |err| switch (err) {
-        error.PathAlreadyExists => return error.PathAlreadyExists,
-        // Some file systems have no such move, but links.
-        else => {
-            const made = std.c.linkat(way.folder, temporary, way.folder, name, 0);
-            if (made != 0) return if (posix.errno(made) == .EXIST) error.PathAlreadyExists else error.WriteFailed;
-            _ = std.c.unlinkat(way.folder, temporary, 0);
-        },
-    };
-    _ = std.c.fsync(way.folder);
+    var staged = try Staged.initNew(child, io, path, suffix, data);
+    defer staged.deinit();
+    try staged.publish(null);
+}
+
+/// The file that was found on the way, and no other one under its name.
+fn openSource(way: *const Way, file: fs.Stat) Error!c_int {
+    const fd = std.c.openat(way.folder, way.last().name, posix.O{ .NOFOLLOW = true, .NONBLOCK = true, .NOCTTY = true, .CLOEXEC = true }, @as(c_uint, 0));
+    if (fd < 0) return if (posix.errno(fd) == .NOENT) error.TargetChanged else error.AccessDenied;
+    errdefer _ = std.c.close(fd);
+    if (!std.meta.eql(fs.statOpen(fd), @as(?fs.Stat, file))) return error.TargetChanged;
+    return fd;
+}
+
+fn says(a: std.mem.Allocator, fd: c_int, text: []const u8) Error!bool {
+    // One more, to see that it ends there.
+    const buffer = try a.alloc(u8, text.len + 1);
+    var length: usize = 0;
+    while (length < buffer.len) {
+        const got = std.c.pread(fd, buffer.ptr + length, buffer.len - length, @intCast(length));
+        if (got < 0) {
+            if (posix.errno(got) == .INTR) continue;
+            return error.AccessDenied;
+        }
+        if (got == 0) break;
+        length += @intCast(got);
+    }
+    return std.mem.eql(u8, buffer[0..length], text);
 }
 
 fn create(folder: c_int, name: [*:0]const u8, mode: c_uint) Error!c_int {
     while (true) {
         const fd = std.c.openat(folder, name, posix.O{ .ACCMODE = .WRONLY, .CREAT = true, .EXCL = true, .NOFOLLOW = true, .CLOEXEC = true }, mode);
-        if (fd >= 0) return fd;
+        if (fd >= 0) {
+            _ = lock(fd);
+            return fd;
+        }
         return switch (posix.errno(fd)) {
             .INTR => continue,
             .EXIST => error.PathAlreadyExists,
@@ -258,27 +323,59 @@ fn create(folder: c_int, name: [*:0]const u8, mode: c_uint) Error!c_int {
     }
 }
 
-/// A save takes milliseconds; its temporary file never gets this old.
-fn abandoned(io: std.Io, folder: c_int, name: []const u8) bool {
-    const stat = (std.Io.Dir{ .handle = folder }).statFile(io, name, .{ .follow_symlinks = false }) catch return false;
-    return stat.kind == .file and stat.mtime.durationTo(std.Io.Clock.real.now(io)).toSeconds() > 30;
+fn lock(fd: c_int) bool {
+    return std.c.flock(fd, posix.LOCK.EX | posix.LOCK.NB) == 0;
 }
 
-/// Mode, group and attributes of the file that goes. Where the group or an
-/// access list cannot be kept, the new group gets no more than everyone.
-fn likeOriginal(a: std.mem.Allocator, way: *const Way, file: fs.Stat, fd: c_int) Error!void {
+fn isOwn(folder: c_int, name: [*:0]const u8, fd: c_int) bool {
+    const named = fs.statAt(folder, name, false) orelse return false;
+    const held = fs.statOpen(fd) orelse return false;
+    return std.meta.eql(Id.of(named), Id.of(held));
+}
+
+fn removeOwn(folder: c_int, name: [*:0]const u8, fd: c_int) void {
+    if (isOwn(folder, name, fd)) _ = std.c.unlinkat(folder, name, 0);
+}
+
+/// Removes the temporary file of a program that was killed while saving: one
+/// of this user that nobody holds. A new one may be about to be locked.
+fn clearAbandoned(io: std.Io, folder: c_int, name: [*:0]const u8) bool {
+    const fd = std.c.openat(folder, name, posix.O{ .NOFOLLOW = true, .NONBLOCK = true, .NOCTTY = true, .CLOEXEC = true }, @as(c_uint, 0));
+    if (fd < 0) return false;
+    defer _ = std.c.close(fd);
+    const found = fs.statOpen(fd) orelse return false;
+    if (found.mode & posix.S.IFMT != posix.S.IFREG or found.uid != std.c.geteuid()) return false;
+    const file: std.Io.File = .{ .handle = fd, .flags = .{ .nonblocking = false } };
+    const times = file.stat(io) catch return false;
+    if (times.mtime.durationTo(std.Io.Clock.real.now(io)).toSeconds() <= 30) return false;
+    // Another program may have cleared it and made its own by now.
+    if (!lock(fd) or !isOwn(folder, name, fd)) return false;
+    return std.c.unlinkat(folder, name, 0) == 0;
+}
+
+/// Group, access list, mode and attributes of the file that goes, for one that
+/// is still empty. No one gets more than they had: without its group, a file
+/// gives the group and everyone else only what both had. Without its access
+/// list there is no telling, so that ends the save.
+fn likeOriginal(a: std.mem.Allocator, source: c_int, file: fs.Stat, fd: c_int) Error!void {
     var mode: u32 = file.mode & 0o777;
-    const everyone = mode & 0o007;
-    const narrow = (mode & 0o707) | (mode & (everyone << 3));
-    if (std.c.fchown(fd, std.math.maxInt(std.c.uid_t), file.gid) != 0) mode = narrow;
-    if (std.c.fchmod(fd, @intCast(mode)) != 0) return error.WriteFailed;
-    const source = std.c.openat(way.folder, way.last().name, posix.O{ .NOFOLLOW = true, .NONBLOCK = true, .NOCTTY = true, .CLOEXEC = true }, @as(c_uint, 0));
-    if (source < 0) return error.AccessDenied;
-    defer _ = std.c.close(source);
+    const both = mode >> 3 & mode & 0o007;
+    const narrow = (mode & 0o700) | both << 3 | both;
+    const made = fs.statOpen(fd) orelse return error.WriteFailed;
+    if (made.gid != file.gid and std.c.fchown(fd, std.math.maxInt(std.c.uid_t), file.gid) != 0) mode = narrow;
+    const listed = fs.copyAccessList(a, source, fd) catch |err| return switch (err) {
+        error.OutOfMemory => error.OutOfMemory,
+        error.FileChanged => error.TargetChanged,
+        else => error.AccessDenied,
+    };
+    if ((!listed or mode == narrow) and std.c.fchmod(fd, @intCast(mode)) != 0) return error.WriteFailed;
     fs.copyAttributes(a, source, fd) catch |err| {
         if (err == error.OutOfMemory) return error.OutOfMemory;
         if (std.c.fchmod(fd, @intCast(narrow)) != 0) return error.WriteFailed;
+        mode = narrow;
     };
+    const now = fs.statOpen(fd) orelse return error.WriteFailed;
+    if (now.mode & 0o777 & ~mode != 0 and now.mode & 0o777 != file.mode & 0o777) return error.AccessDenied;
 }
 
 test "a replacement keeps links, mode and the old text until it is whole" {
@@ -316,7 +413,7 @@ test "a replacement keeps links, mode and the old text until it is whole" {
         try t.expect(!std.mem.eql(u8, name, try read(a, root, "real/file")));
         // It is the lock of everyone who saves this file, by any way.
         try t.expectError(error.PathAlreadyExists, Staged.init(t.allocator, io, try at(a, root, "real/deep/up"), ".tmp", "x"));
-        try staged.publish();
+        try staged.publish(null);
         try t.expectEqualStrings(name, try read(a, root, "real/file"));
         try t.expectEqual(@as(u32, 0o666), fs.stat(try at(a, root, "real/file")).?.mode & 0o777);
     }
@@ -377,7 +474,7 @@ test "a replacement keeps links, mode and the old text until it is whole" {
                 try tmp.dir.writeFile(io, .{ .sub_path = "way/file", .data = "theirs" });
             },
         }
-        try t.expectError(error.TargetChanged, staged.publish());
+        try t.expectError(error.TargetChanged, staged.publish(null));
         staged.deinit();
         try t.expectEqualStrings(if (change == .link) "old" else "theirs", try read(a, root, "way/file"));
         try t.expectEqualStrings("deep/up", try read(a, root, "real/file"));

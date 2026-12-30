@@ -22,6 +22,9 @@ pub const Stat = struct {
     gid: u32,
     /// The type and permission bits, as `st_mode`.
     mode: u32,
+    /// When its text, mode, owner, names or attributes last changed. Only to
+    /// be compared.
+    changed: [2]i64,
 };
 
 /// The identity, owner and mode of what `path` names (symbolic links
@@ -36,19 +39,52 @@ const cwd: c_int = std.posix.AT.FDCWD;
 /// symbolic link is examined itself.
 pub fn statAt(dir: c_int, path: [*:0]const u8, follow: bool) ?Stat {
     switch (builtin.os.tag) {
-        .linux => {
-            var info: linux.Statx = undefined;
-            const result = linux.statx(dir, path, if (follow) 0 else linux.AT.SYMLINK_NOFOLLOW, .{ .UID = true, .GID = true, .MODE = true, .TYPE = true, .INO = true }, &info);
-            if (linux.errno(result) != .SUCCESS) return null;
-            return .{ .dev = @as(u64, info.dev_major) << 32 | info.dev_minor, .ino = info.ino, .uid = info.uid, .gid = info.gid, .mode = info.mode };
-        },
+        .linux => return statLinux(dir, path, if (follow) 0 else linux.AT.SYMLINK_NOFOLLOW),
         .freebsd => {
             var info: std.c.Stat = undefined;
             if (std.c.fstatat(dir, path, &info, if (follow) 0 else std.c.AT.SYMLINK_NOFOLLOW) != 0) return null;
-            return .{ .dev = @intCast(info.dev), .ino = @intCast(info.ino), .uid = info.uid, .gid = info.gid, .mode = info.mode };
+            return ofFreebsd(info);
         },
         else => unreachable,
     }
+}
+
+/// `stat` of an open file.
+pub fn statOpen(fd: c_int) ?Stat {
+    switch (builtin.os.tag) {
+        .linux => return statLinux(fd, "", linux.AT.EMPTY_PATH),
+        .freebsd => {
+            var info: std.c.Stat = undefined;
+            if (std.c.fstat(fd, &info) != 0) return null;
+            return ofFreebsd(info);
+        },
+        else => unreachable,
+    }
+}
+
+fn statLinux(dir: c_int, path: [*:0]const u8, flags: u32) ?Stat {
+    var info: linux.Statx = undefined;
+    const result = linux.statx(dir, path, flags, .{ .UID = true, .GID = true, .MODE = true, .TYPE = true, .INO = true, .CTIME = true }, &info);
+    if (linux.errno(result) != .SUCCESS) return null;
+    return .{
+        .dev = @as(u64, info.dev_major) << 32 | info.dev_minor,
+        .ino = info.ino,
+        .uid = info.uid,
+        .gid = info.gid,
+        .mode = info.mode,
+        .changed = .{ info.ctime.sec, info.ctime.nsec },
+    };
+}
+
+fn ofFreebsd(info: std.c.Stat) Stat {
+    return .{
+        .dev = @intCast(info.dev),
+        .ino = @intCast(info.ino),
+        .uid = info.uid,
+        .gid = info.gid,
+        .mode = info.mode,
+        .changed = .{ @intCast(info.ctim.sec), @intCast(info.ctim.nsec) },
+    };
 }
 
 pub const DescriptorStat = struct {
@@ -211,7 +247,10 @@ test "only a regular file is read, and nothing else is waited for" {
     const before = stat(try at(a, root, "file")).?;
     try writeRegular(a, try at(a, root, "link"), "short");
     try t.expectEqualStrings("short", try readRegular(a, try at(a, root, "file"), 100, false));
-    try t.expectEqual(before, stat(try at(a, root, "file")).?);
+    // Still the same file, written in place.
+    var after = stat(try at(a, root, "file")).?;
+    after.changed = before.changed;
+    try t.expectEqual(before, after);
     try writeRegular(a, try at(a, root, "new"), "made");
     try t.expectEqualStrings("made", try readRegular(a, try at(a, root, "new"), 100, false));
     try t.expectError(error.FileNotFound, writeRegular(a, try at(a, root, "none/new"), ""));
@@ -243,6 +282,56 @@ pub fn copyAttributes(allocator: std.mem.Allocator, source: c_int, destination: 
     switch (builtin.os.tag) {
         .linux => try copyAttributesLinux(allocator, source, destination),
         .freebsd => try copyAttributesFreebsd(allocator, source, destination),
+        else => unreachable,
+    }
+}
+
+/// Gives `destination` the access list of `source`, or takes away the one it
+/// got from its folder. True when that has set the mode as well. An error
+/// means that it is not known who may open `destination`.
+pub fn copyAccessList(allocator: std.mem.Allocator, source: c_int, destination: c_int) AttributeError!bool {
+    switch (builtin.os.tag) {
+        .linux => {
+            const libc = struct {
+                extern "c" fn fgetxattr(c_int, [*:0]const u8, ?[*]u8, usize) isize;
+                extern "c" fn fsetxattr(c_int, [*:0]const u8, [*]const u8, usize, c_int) c_int;
+                extern "c" fn fremovexattr(c_int, [*:0]const u8) c_int;
+            };
+            const name = "system.posix_acl_access";
+            const size = libc.fgetxattr(source, name, null, 0);
+            if (size < 0) return switch (std.posix.errno(@as(c_int, -1))) {
+                .OPNOTSUPP => false,
+                .NODATA => switch (std.posix.errno(libc.fremovexattr(destination, name))) {
+                    .SUCCESS, .NODATA, .OPNOTSUPP => false,
+                    else => error.MetadataFailed,
+                },
+                else => error.MetadataFailed,
+            };
+            if (size > max_attribute) return error.MetadataFailed;
+            const value = try allocator.alloc(u8, @intCast(size));
+            defer allocator.free(value);
+            if (libc.fgetxattr(source, name, value.ptr, value.len) != size) return error.FileChanged;
+            if (libc.fsetxattr(destination, name, value.ptr, value.len, 0) != 0) return error.MetadataFailed;
+            return true;
+        },
+        .freebsd => {
+            const libc = struct {
+                extern "c" fn fpathconf(c_int, c_int) c_long;
+                extern "c" fn acl_get_fd_np(c_int, c_int) ?*anyopaque;
+                extern "c" fn acl_set_fd_np(c_int, *anyopaque, c_int) c_int;
+                extern "c" fn acl_free(*anyopaque) c_int;
+            };
+            // _PC_ACL_NFS4 with ACL_TYPE_NFS4, _PC_ACL_EXTENDED with
+            // ACL_TYPE_ACCESS (sys/unistd.h, sys/acl.h).
+            for ([_][2]c_int{ .{ 64, 4 }, .{ 59, 2 } }) |kind| {
+                if (libc.fpathconf(source, kind[0]) <= 0) continue;
+                const list = libc.acl_get_fd_np(source, kind[1]) orelse return error.MetadataFailed;
+                defer _ = libc.acl_free(list);
+                if (libc.acl_set_fd_np(destination, list, kind[1]) != 0) return error.MetadataFailed;
+                return true;
+            }
+            return false;
+        },
         else => unreachable,
     }
 }

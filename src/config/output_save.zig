@@ -13,7 +13,6 @@ pub const Patch = @import("output_config.zig").Patch;
 /// A validated file staged before the display commit; publish only after it succeeds.
 pub const Prepared = struct {
     allocator: std.mem.Allocator,
-    path: []const u8,
     staged: @import("platform").replace.Staged,
     original: []const u8,
     config: ?loader.Config,
@@ -21,8 +20,7 @@ pub const Prepared = struct {
     pub fn publish(self: *Prepared) !void {
         // Do not overwrite an external editor's newer state while the
         // compositor was testing the staged output change.
-        try config_path.unchanged(self.allocator, self.path, self.original);
-        try config_path.publish(&self.staged);
+        try config_path.publish(&self.staged, self.original);
     }
 
     pub fn deinit(self: *Prepared) void {
@@ -61,7 +59,7 @@ pub fn prepareAll(allocator: std.mem.Allocator, io: Io, path: []const u8, patche
     var checked = try loader.loadFromBytes(allocator, result, path, environ, io);
     errdefer checked.deinit();
     const staged = try @import("platform").replace.Staged.init(allocator, io, path, ".display-save.tmp", result);
-    return .{ .allocator = allocator, .path = path, .staged = staged, .original = original, .config = checked };
+    return .{ .allocator = allocator, .staged = staged, .original = original, .config = checked };
 }
 
 fn patchText(allocator: std.mem.Allocator, original: []const u8, name: []const u8, patch: Patch) ![]u8 {
