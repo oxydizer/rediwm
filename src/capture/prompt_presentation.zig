@@ -160,6 +160,8 @@ pub fn observe(self: *Ledger, active: []const usize, head: Lease.Head, event: Ev
 pub fn complete(self: *const Ledger) ?[]const Lease.Receipt {
     const n = self.submissions.len;
     if (self.failed or n == 0 or n > self.phases.len) return null;
-    for (self.phases[0..n], 0..) |phase, i| if (phase != .presented or self.buffer(i) == null) return null;
+    for (self.phases[0..n], 0..) |phase, i| {
+        if (self.buffer(i) == null or !self.submissions[i].scene.completionReady(phase == .presented)) return null;
+    }
     return self.receipts[0..n];
 }

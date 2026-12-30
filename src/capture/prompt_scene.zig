@@ -61,6 +61,8 @@ const Producer = extern struct {
     output: *wlr.Output,
     release: *const fn (*Producer) callconv(.c) void,
     stage: *const fn (*Producer, *wlr.Output.State) callconv(.c) void,
+    bind_display: *const fn (*Producer) callconv(.c) bool,
+    status: *const fn (*Producer, bool) callconv(.c) c_int,
 };
 extern fn rediwm_prompt_gpu_black(renderer: *anyopaque, output: *wlr.Output) ?*Producer;
 
@@ -68,6 +70,16 @@ pub const Sync = struct {
     render: *anyopaque,
     display: *anyopaque,
     phase: enum { fresh, issued, observed, dead } = .fresh,
+
+    pub fn cancel(self: *Sync) void {
+        self.phase = .dead;
+    }
+
+    // A read-only predicate: a late signal can unblock the same receipt,
+    // but cannot transition the commit state or mint another receipt.
+    pub fn ready(self: *const Sync, presented: bool, render_status: c_int, display_status: c_int) bool {
+        return self.phase == .observed and presented and render_status == 1 and display_status == 1;
+    }
 
     pub fn issue(self: *Sync) bool {
         if (self.phase != .fresh or self.render == self.display) {
@@ -115,7 +127,19 @@ pub fn stageGpu(self: *Scene, output: *wlr.Output, state: *wlr.Output.State) boo
 
 pub fn observeGpu(self: *Scene, output: *wlr.Output, state: *const wlr.Output.State) bool {
     const gpu = if (self.gpu) |*value| value else return false;
-    return output == gpu.producer.output and state.buffer == gpu.producer.base and gpu.sync.observe(state);
+    if (output != gpu.producer.output or state.buffer != gpu.producer.base or
+        !gpu.sync.observe(state) or !gpu.producer.bind_display(gpu.producer)) {
+        gpu.sync.cancel();
+        return false;
+    }
+    return true;
+}
+
+pub fn completionReady(self: *const Scene, presented: bool) bool {
+    if (self.origin != self or !presented) return false;
+    const gpu = self.gpu orelse return self.storage != null;
+    const p = gpu.producer;
+    return gpu.sync.ready(presented, p.status(p, false), p.status(p, true));
 }
 
 gpu: ?Gpu = null,
@@ -171,9 +195,11 @@ pub fn isEmpty(self: *const Scene, binding: Binding) bool {
 
 pub fn revoke(self: *Scene) void {
     if (self.origin != self) return;
-    if (self.gpu) |gpu| {
+    if (self.gpu) |*gpu| {
+        gpu.sync.cancel();
+        const producer = gpu.producer;
         self.gpu = null;
-        gpu.producer.release(gpu.producer);
+        producer.release(producer);
         return;
     }
     const storage = self.storage orelse return;

@@ -593,6 +593,8 @@ done:
 // Dedicated prompt producer. No scene entries, swapchain acquisition, cursor,
 // effects, output commit or fallback. Each timeline belongs to one allocation.
 #include <unistd.h>
+#include <linux/sync_file.h>
+#include <sys/ioctl.h>
 #include <wlr/backend.h>
 #include <wlr/render/wlr_renderer.h>
 #include <wlr/render/dmabuf.h>
@@ -603,16 +605,87 @@ struct prompt_gpu {
     struct wlr_output *output;
     void (*release)(struct prompt_gpu *);
     void (*stage)(struct prompt_gpu *, struct wlr_output_state *);
+    bool (*bind_display)(struct prompt_gpu *);
+    int (*status)(struct prompt_gpu *, bool);
+    // C-private tail. No references to a ledger or output after release.
+    int render_fd, display_fd;
+    bool submitted, staged, bound, fault;
+    size_t pixels;
+    struct prompt_gpu *next;
 };
 
-static void prompt_gpu_release(struct prompt_gpu *gpu) {
+// Compositor thread only. Retired entries still charge the allocation cap.
+// Never infer release from a present, or a present from a release fence.
+static struct prompt_gpu *prompt_retired;
+static size_t prompt_pixels, prompt_count;
+
+static int prompt_gpu_status(struct prompt_gpu *gpu, bool display) {
+    const int fd = display ? gpu->display_fd : gpu->render_fd;
+    struct sync_file_info info = {0};
+    // Snapshot the original sync_file, not a later export of a timeline
+    // which may have advanced. A negative fence status is not success.
+    if (gpu->fault || fd < 0 || ioctl(fd, SYNC_IOC_FILE_INFO, &info) != 0 ||
+            !info.num_fences || info.status < 0 || info.status > 1) {
+        gpu->fault = true;
+        return -1;
+    }
+    return info.status;
+}
+
+static bool prompt_gpu_bind_display(struct prompt_gpu *gpu) {
+    if (!gpu->staged || gpu->bound) return false;
+    gpu->bound = true;
+    gpu->display_fd = wlr_drm_syncobj_timeline_export_sync_file(gpu->display, 1);
+    return gpu->display_fd >= 0;
+}
+
+static bool prompt_gpu_idle(struct prompt_gpu *gpu) {
+    if (gpu->buffer && gpu->buffer->n_locks != 0) return false;
+    if (gpu->submitted && prompt_gpu_status(gpu, false) != 1) return false;
+    return !gpu->staged || prompt_gpu_status(gpu, true) == 1;
+}
+
+static void prompt_gpu_destroy(struct prompt_gpu *gpu) {
+    prompt_count--;
+    prompt_pixels -= gpu->pixels;
+    if (gpu->render_fd >= 0) close(gpu->render_fd);
+    if (gpu->display_fd >= 0) close(gpu->display_fd);
     if (gpu->buffer) wlr_buffer_drop(gpu->buffer);
     if (gpu->render) wlr_drm_syncobj_timeline_unref(gpu->render);
     if (gpu->display) wlr_drm_syncobj_timeline_unref(gpu->display);
     free(gpu);
 }
 
+// One bounded sweep on the next private allocation, never on normal frames.
+// Missing points (including a rejected/ambiguous staged commit), device
+// errors and failed exports stay quarantined. Exhaustion denies new work.
+static void prompt_gpu_reap(void) {
+    struct prompt_gpu *batch = prompt_retired;
+    prompt_retired = NULL;
+    while (batch) {
+        struct prompt_gpu *gpu = batch;
+        batch = gpu->next;
+        if (prompt_gpu_idle(gpu)) {
+            prompt_gpu_destroy(gpu);
+        } else {
+            gpu->next = prompt_retired;
+            prompt_retired = gpu;
+        }
+    }
+}
+
+static void prompt_gpu_release(struct prompt_gpu *gpu) {
+    gpu->output = NULL;
+    if (prompt_gpu_idle(gpu)) {
+        prompt_gpu_destroy(gpu);
+        return;
+    }
+    gpu->next = prompt_retired;
+    prompt_retired = gpu;
+}
+
 static void prompt_gpu_stage(struct prompt_gpu *gpu, struct wlr_output_state *state) {
+    gpu->staged = true;
     wlr_output_state_set_wait_timeline(state, gpu->render, 1);
     wlr_output_state_set_signal_timeline(state, gpu->display, 1);
 }
@@ -628,8 +701,18 @@ struct prompt_gpu *rediwm_prompt_gpu_black(struct rediwm_output_renderer *r,
         return NULL;
     const int fd = wlr_backend_get_drm_fd(output->backend);
     if (fd < 0) return NULL;
+    if (output->width <= 0 || output->height <= 0) return NULL;
+    const uint64_t pixels = (uint64_t)output->width * output->height;
+    prompt_gpu_reap();
+    if (prompt_count >= 64 || pixels > 32u * 1024u * 1024u - prompt_pixels) return NULL;
     struct prompt_gpu *gpu = calloc(1, sizeof(*gpu));
     if (!gpu) return NULL;
+    prompt_count++;
+    prompt_pixels += pixels;
+    gpu->pixels = pixels;
+    gpu->render_fd = gpu->display_fd = -1;
+    gpu->bind_display = prompt_gpu_bind_display;
+    gpu->status = prompt_gpu_status;
     gpu->output = output;
     gpu->release = prompt_gpu_release;
     gpu->stage = prompt_gpu_stage;
@@ -647,11 +730,10 @@ struct prompt_gpu *rediwm_prompt_gpu_black(struct rediwm_output_renderer *r,
     wlr_render_pass_add_rect(pass, &(struct wlr_render_rect_options){
         .box = {0, 0, output->width, output->height}, .color = {0, 0, 0, 1},
         .blend_mode = WLR_RENDER_BLEND_MODE_NONE});
-    if (!wlr_render_pass_submit(pass)) goto fail;
-    // Require an actual published fence. Export does not imply completion.
-    const int sync_fd = wlr_drm_syncobj_timeline_export_sync_file(gpu->render, 1);
-    if (sync_fd < 0) goto fail;
-    close(sync_fd);
+    gpu->submitted = true;
+    const bool ok = wlr_render_pass_submit(pass);
+    gpu->render_fd = wlr_drm_syncobj_timeline_export_sync_file(gpu->render, 1);
+    if (!ok || gpu->render_fd < 0) goto fail;
     return gpu;
 fail:
     prompt_gpu_release(gpu);

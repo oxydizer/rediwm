@@ -311,6 +311,19 @@ pub const Exclusive = struct {
         candidate.signal_timeline = &display;
         candidate.wait_point = 1;
         candidate.signal_point = 1;
+        // Controlled kernel status values only. No sync_file or GPU is
+        // constructed here. A display release without present earns nothing.
+        var late = Sync{ .render = &render, .display = &display };
+        if (late.ready(true, 1, 1) or !late.issue() or late.ready(true, 1, 1) or
+            !late.observe(&candidate) or late.ready(false, 1, 1) or late.ready(true, 0, 1) or
+            late.ready(true, 1, 0) or late.ready(true, 1, -5) or late.ready(true, -1, 1) or
+            !late.ready(true, 1, 1)) return error.UnverifiedCompletion;
+        late.cancel();
+        if (late.ready(true, 1, 1) or late.issue() or late.observe(&candidate)) return error.RevivedCompletion;
+        var cancelled = Sync{ .render = &render, .display = &display };
+        if (!cancelled.issue()) return error.NoProducer;
+        cancelled.cancel();
+        if (cancelled.observe(&candidate) or cancelled.ready(true, 1, 1)) return error.LateCompletion;
         var good = Sync{ .render = &render, .display = &display };
         if (!good.issue() or !good.observe(&candidate) or good.observe(&candidate) or good.issue())
             return error.ReusedProducer;
@@ -325,7 +338,7 @@ pub const Exclusive = struct {
                 else => wrong.committed.signal_timeline = false,
             }
             var sync = Sync{ .render = &render, .display = &display };
-            if (!sync.issue() or sync.observe(&wrong) or sync.observe(&candidate)) return error.InvalidProducerSync;
+            if (!sync.issue() or sync.observe(&wrong) or sync.observe(&candidate) or sync.ready(true, 1, 1)) return error.InvalidProducerSync;
         }
     }
 
