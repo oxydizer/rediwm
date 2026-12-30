@@ -693,15 +693,27 @@ pub fn main(init: std.process.Init) !void {
                 try expectPipe(mock.pipe_peer orelse return error.NoPipe, true);
             }
         } else {
+            const identity = @import("secret_service/seat_identity_fixture.zig");
+            const seat: identity.Seat = .{ .id = 1 };
+            const device: identity.Device = .{ .seat = &seat };
+            const registration: identity.Registration = .{ .seat = &seat, .device = &device, .generation = 9 };
+            var handoff: @import("secret_service/authority_handoff_fixture.zig").Handoff = .{};
+            defer {
+                if (observer.loss != null) observer.cancel();
+                handoff.revoke();
+            }
             try relay.publishResult(true, published.verifiedLease());
+            try handoff.issue(&relay, &published);
             if (observer.status != .checking) return error.UnboundSupervisorObserver;
             if (mode == .relay_stale) {
                 // Destroy an outstanding Hello, then reuse the same lease.
                 const first = observer.generation;
+                handoff.revoke();
                 try relay.beforePublication();
                 if (observer.conn != null or observer.generation == first or observer.pending != null)
                     return error.PendingObservationSurvived;
                 try relay.publishResult(true, published.verifiedLease());
+                try handoff.issue(&relay, &published);
                 if (observer.challenge.?.publication_generation != 2) return error.ReusedPublication;
             }
             try pump(&relay, &published, &observer, .observed);
@@ -711,9 +723,22 @@ pub fn main(init: std.process.Init) !void {
             if (!observed.stateComplete() or observed.input_confirmed or relay.grant.pending != null or
                 relay.grant.accepted != null or sequence != owned.sender.sequence.next) return error.UnexpectedPositiveAuthority;
 
+            try handoff.respond(&relay, &published, registration);
+            if (mode == .relay_owner or mode == .relay_disconnect) {
+                if (!handoff.accept(&relay, &published, &device, registration.generation) or
+                    handoff.pair != null or handoff.proof != null) return error.NoPrivateHandoff;
+                if (mode == .relay_disconnect and
+                    (handoff.accept(&relay, &published, &device, registration.generation) or !handoff.retired()))
+                    return error.HandoffReplay;
+            }
+            if (observer.observation.?.input_confirmed or relay.grant.accepted != null or
+                relay.grant.pending != null or owned.sender.sequence.next != sequence) return error.LeakedHandoff;
+
             switch (mode) {
                 .relay_lock, .relay_sleep => {
                     if (mode == .relay_lock) try relay.lockChanged(true, lease) else try relay.suspended();
+                    if (!handoff.retired() or handoff.accept(&relay, &published, &device, registration.generation))
+                        return error.PendingGrantSurvived;
                     try relay.lockChanged(false, lease);
                     if (!relay.active() or owned.sender.sequence.next != sequence + 1 or relay.observationFd() >= 0 or
                         observer.conn != null or observer.observation != null) return error.LifecycleNotFenced;
@@ -731,12 +756,20 @@ pub fn main(init: std.process.Init) !void {
                 .relay_lease => {
                     try published.close();
                     try published.acquire();
+                    if (handoff.accept(&relay, &published, &device, registration.generation) or !handoff.retired())
+                        return error.StaleLeaseGranted;
                     try relay.dispatchObservation(&published, 0);
                 },
-                .relay_stale => try lockSignal(primary, selected_path),
+                .relay_stale => {
+                    handoff.unplug(&device);
+                    if (!handoff.retired() or handoff.accept(&relay, &published, &device, registration.generation))
+                        return error.UnplugGranted;
+                    try lockSignal(primary, selected_path);
+                },
                 else => unreachable,
             }
             try pump(&relay, &published, &observer, .retired);
+            if (!handoff.retired()) return error.HandoffSurvivedLoss;
             if (!relay.retired or owned.handle != null or observer.observation != null or observer.conn != null or
                 relay.published_lease != null) return error.IncompleteRetirement;
             if (mode == .relay_owner and observer.reason != .owner_change) return error.WrongRetirementCause;
