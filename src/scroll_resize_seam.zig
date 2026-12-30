@@ -3,6 +3,7 @@
 const std = @import("std");
 const scroll = @import("scroll_layout.zig");
 const window_shape = @import("ui").window_shape;
+const Edge = @import("desktop_model").paired_presentation.Edge;
 const Strip = scroll.Strip;
 const Key = scroll.Key;
 const Axes = scroll.Axes;
@@ -225,6 +226,22 @@ pub fn pickNear(strip: *const Strip, shapes: anytype, owner: Key, x: i32, y: i32
         }
     }
     return nearest;
+}
+
+/// The side of a tile that a drag of the seam moves. One between columns
+/// resizes every cell along both; one inside a column only the two beside it.
+pub fn movingEdge(strip: *const Strip, seam: Seam, key: Key) ?Edge {
+    const first = if (seam.along) blk: {
+        const here = strip.locate(key) orelse return null;
+        const before = strip.locate(seam.first) orelse return null;
+        const after = strip.locate(seam.second) orelse return null;
+        if (here.column != before.column and here.column != after.column) return null;
+        break :blk here.column == before.column;
+    } else if (std.meta.eql(key, seam.first)) true else if (std.meta.eql(key, seam.second)) false else return null;
+    return if (seam.along == (strip.direction == .horizontal))
+        (if (first) .right else .left)
+    else
+        (if (first) .bottom else .top);
 }
 
 const Limits = struct { min: i32, max: i32 };
@@ -492,4 +509,33 @@ test "straight edges of outlines: cuts, a side without one, and the longest of s
     try std.testing.expect(slanted.edge(key, box, .left) == null);
     const notched: Alike = .{ .outline = (try parse("0 0, -0 0, -0 40, -10 50, -10 60, -0 70, -0 -0, 0 -0")).? };
     try std.testing.expectEqual(Span{ .from = 70, .to = 300 }, notched.edge(key, box, .right).?);
+}
+
+test "scrolling resize follows the facing edge for columns and stacked neighbors" {
+    const first: Key = .{ .id = 1 };
+    const second: Key = .{ .id = 2 };
+    const sibling: Key = .{ .id = 3 };
+    const outside: Key = .{ .id = 4 };
+    const allocator = std.testing.allocator;
+    var strip: Strip = .{};
+    defer strip.deinit(allocator);
+    const members = [_]scroll.Member{ .{ .key = first }, .{ .key = sibling }, .{ .key = second }, .{ .key = outside } };
+    try strip.sync(allocator, &members, .{ .x = 0, .y = 0, .width = 1350, .height = 900 }, 0, .{ .border_seams = true });
+    try std.testing.expect(try strip.consume(allocator, sibling, .before));
+    var seam: Seam = .{ .first = first, .second = second, .along = true, .first_size = 0, .second_size = 0 };
+    try std.testing.expectEqual(Edge.right, movingEdge(&strip, seam, first).?);
+    try std.testing.expectEqual(Edge.right, movingEdge(&strip, seam, sibling).?);
+    try std.testing.expectEqual(Edge.left, movingEdge(&strip, seam, second).?);
+    try std.testing.expect(movingEdge(&strip, seam, outside) == null);
+    strip.direction = .vertical;
+    try std.testing.expectEqual(Edge.bottom, movingEdge(&strip, seam, sibling).?);
+    try std.testing.expectEqual(Edge.top, movingEdge(&strip, seam, second).?);
+    seam.along = false;
+    seam.second = sibling;
+    try std.testing.expectEqual(Edge.right, movingEdge(&strip, seam, first).?);
+    try std.testing.expectEqual(Edge.left, movingEdge(&strip, seam, sibling).?);
+    try std.testing.expect(movingEdge(&strip, seam, second) == null);
+    strip.direction = .horizontal;
+    try std.testing.expectEqual(Edge.bottom, movingEdge(&strip, seam, first).?);
+    try std.testing.expectEqual(Edge.top, movingEdge(&strip, seam, sibling).?);
 }

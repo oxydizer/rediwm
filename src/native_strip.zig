@@ -4,7 +4,7 @@
 //! far outside the display, and is on that display alone. The view follows the
 //! selected window.
 //!
-//! Not here yet: Super+Shift+wheel and Classic's Border seams.
+//! Not here yet: Super+Shift+wheel.
 const std = @import("std");
 const c = @import("native_scene");
 const scroll = @import("scroll_layout.zig");
@@ -116,6 +116,7 @@ pub const Preferences = struct {
                     else => if (area.height > area.width) .vertical else .horizontal,
                 },
                 .width = raw.width,
+                .border_seams = raw.border_seams,
                 .fullscreen_box = .{ .x = head.box.x, .y = head.box.y, .width = head.box.width, .height = head.box.height },
             },
             .center = switch (raw.center) {
@@ -179,7 +180,13 @@ pub fn place(surface: *Surface, rect: scroll.Box, edges: u32, entry: *Entry, sli
     if (!cover) {
         if (same_size) surface.automatic_box = box else _ = c.window_auto_place(surface, box, edges);
     }
-    const target = if (surface.fullscreen) box else band.inset(surface, box);
+    var target = if (surface.fullscreen) box else band.inset(surface, box);
+    if (surface.staged_edge != 0) {
+        // The old pixels stay at the side that does not move.
+        const offset = @import("native_pair_presentation.zig").stagedOffset(surface, target);
+        target.x += offset.x;
+        target.y += offset.y;
+    }
     if (cover or !keeps or native.resizing(surface, target.width, target.height)) {
         motion.arrive(key);
     } else if (slides) {
@@ -188,7 +195,8 @@ pub fn place(surface: *Surface, rect: scroll.Box, edges: u32, entry: *Entry, sli
     }
     const beside = motion.beside(key, entry.now);
     const moved = native.stripMove(surface, target.x + beside[0], target.y + beside[1]);
-    if (moved.x == 0 and moved.y == 0) return false;
+    // A staged frame changes before its window does.
+    if (moved.x == 0 and moved.y == 0) return surface.staged_edge != 0 and !same_size;
     // Its dialogs come along, so none ends up over another column.
     var children = wl.Surfaces.init(&surface.server.*.surfaces);
     while (children.next()) |child| {

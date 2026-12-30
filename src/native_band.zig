@@ -23,6 +23,7 @@ pub const border_glow = ui.border_glow;
 const Surfaces = @import("native_resource.zig").Surfaces;
 const pair = @import("native_pair_presentation.zig");
 const frame_clip = @import("native_frame_clip.zig");
+const seams = @import("native_seam.zig");
 // The standalone servers have no fonts or icons, and so no titlebar.
 const titlebar = if (installed) @import("native_titlebar.zig") else struct {
     pub const Kind = enum { minimize, maximize, close };
@@ -323,6 +324,9 @@ const Frame = struct {
     shadow: if (installed) @import("native_shadow.zig") else void = if (installed) .{} else {},
     sides: [8]View = @splat(.{}),
     strips: [2]View = @splat(.{}),
+    /// The lines to the tiles after this one, kept for reuse.
+    seams: std.ArrayList(*View) = .empty,
+    seam_color: u32 = 0,
     title: titlebar.Titlebar = .{},
     control: ?titlebar.Kind = null,
     strip_colors: ?StripColors = null,
@@ -362,12 +366,16 @@ const Frame = struct {
         f.polygon = null;
         f.visual_only = false;
         f.hideStrips();
+        f.hideSeams(0);
         f.control = null;
         f.title.hide();
         f.painted = @splat(.{});
         for (&f.sides) |*v| if (v.buffer != null) {
             c.rediwm_node_set_enabled(&v.buffer.*.node, false);
         };
+    }
+    fn hideSeams(f: *Frame, from: usize) void {
+        for (f.seams.items[@min(from, f.seams.items.len)..]) |v| c.rediwm_node_set_enabled(&v.buffer.*.node, false);
     }
     fn hideStrips(f: *Frame) void {
         for (&f.strips) |*v| if (v.buffer != null) c.rediwm_node_set_enabled(&v.buffer.*.node, false);
@@ -378,6 +386,8 @@ fn destroy(raw: [*c]c.struct_rediwm_attachment) callconv(.c) void {
     c.rediwm_attachment_finish(item);
     const f: *Frame = @fieldParentPtr("attachment", item);
     f.title.deinit();
+    for (f.seams.items) |v| alloc.destroy(v);
+    f.seams.deinit(alloc);
     alloc.destroy(f);
 }
 
@@ -444,6 +454,61 @@ fn outline(state: ui.window_shape.FrameState, box: Box) ?Polygon {
     return outline_cache.frame(state, frame_clip.polygon_ready, text, box.width, box.height, 1);
 }
 
+pub const Cut = struct { radius: f32 = 0, polygon: if (installed or fixture) ?Polygon else ?ui.window_shape.Resolved = null };
+
+/// How the frame of a tile is cut when it has the size of `box`: as `sync` does it.
+pub fn cutFor(s: *Surface, box: Box) Cut {
+    if (!installed and !fixture) return .{};
+    const st = style(s, .committed) orelse return .{};
+    const d = st.depth();
+    if (box.width <= 2 * d or box.height <= 2 * d) return .{};
+    if (outline(.windowed, box)) |polygon| return .{ .polygon = polygon };
+    return .{ .radius = band_raster.concentricRadius(box.width - 2 * d, box.height - 2 * d, d, ui.window_shape.FrameState.windowed.cornerRadius(st.radius, 1)) };
+}
+
+/// Paints the gutter after a tile for as long as both edges beside it are
+/// straight. Beside their curves the wallpaper shows.
+fn syncSeams(s: *Surface, f: *Frame) void {
+    if (!installed) return;
+    var used: usize = 0;
+    defer f.hideSeams(used);
+    if (f.cached.?.band == 0) return;
+    const color = preview.pixel(stripColors(.right).seam, 1);
+    const refresh = f.seam_color != color;
+    f.seam_color = color;
+    for ([_]bool{ true, false }) |along| {
+        var shown = seams.lines(s, f.box, along) orelse return;
+        while (shown.it.next()) |line| {
+            const v = if (used < f.seams.items.len) f.seams.items[used] else made: {
+                const v = alloc.create(View) catch return;
+                v.* = .{};
+                v.buffer = c.rediwm_buffer_create_bound(s.tree, null, null);
+                if (v.buffer == null) return alloc.destroy(v);
+                v.buffer.*.node.data = v;
+                // The gutter answers through the frames beside it.
+                v.passive = true;
+                f.seams.append(alloc, v) catch {
+                    c.rediwm_node_destroy(&v.buffer.*.node);
+                    return alloc.destroy(v);
+                };
+                break :made v;
+            };
+            if (refresh or v.buffer.*.image == null) {
+                const image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 1, 1, null, 0) orelse return;
+                defer _ = c.pixman_image_unref(image);
+                c.pixman_image_get_data(image)[0] = color;
+                c.pixman_image_set_repeat(image, c.PIXMAN_REPEAT_PAD);
+                c.replace_image(v, image);
+                c.rediwm_buffer_set_source(v.buffer, .{ .width = 1, .height = 1 });
+            }
+            c.rediwm_node_set_position(&v.buffer.*.node, f.box.x - s.tree.*.node.x + line.x - shown.tile.x, f.box.y - s.tree.*.node.y + line.y - shown.tile.y);
+            c.rediwm_buffer_set_dest_size(v.buffer, line.width, line.height);
+            c.rediwm_node_set_enabled(&v.buffer.*.node, true);
+            used += 1;
+        }
+    }
+}
+
 fn rimStrips(box: Box, st: Style, radius: f32, polygon: ?Polygon) [8]ui.window_chrome.Rect {
     if (polygon) |points| return band_raster.nativePolygonStrips(box.width, box.height, st.depth(), st.outer + st.inner, points);
     return band_raster.nativeRimStrips(box.width, box.height, st.depth(), radius);
@@ -494,7 +559,9 @@ fn syncStrips(s: *Surface, f: *Frame, placement: ?pair.Plan) bool {
             v.physical_raster = true;
         }
         if (refresh or v.buffer.*.image == null) {
-            const image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 128, 1, null, 0) orelse return false;
+            const wide: c_int = if (colors.edge.horizontal()) 128 else 1;
+            const tall: c_int = if (colors.edge.horizontal()) 1 else 128;
+            const image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, wide, tall, null, 0) orelse return false;
             defer _ = c.pixman_image_unref(image);
             for (c.pixman_image_get_data(image)[0..128], 0..) |*pixel, i| {
                 const sample = if (colors.edge.leading()) 127 - i else i;
@@ -509,7 +576,7 @@ fn syncStrips(s: *Surface, f: *Frame, placement: ?pair.Plan) bool {
             c.pixman_image_set_repeat(image, c.PIXMAN_REPEAT_PAD);
             _ = c.pixman_image_set_filter(image, c.PIXMAN_FILTER_BILINEAR, null, 0);
             c.replace_image(v, image);
-            c.rediwm_buffer_set_source(v.buffer, .{ .width = 128, .height = 1 });
+            c.rediwm_buffer_set_source(v.buffer, .{ .width = @floatFromInt(wide), .height = @floatFromInt(tall) });
             c.rediwm_buffer_set_filter(v.buffer, c.REDIWM_FILTER_BILINEAR);
         }
         const x = std.math.cast(i32, @as(i64, plan.client.x) + b.x - s.tree.*.node.x) orelse return false;
@@ -517,8 +584,8 @@ fn syncStrips(s: *Surface, f: *Frame, placement: ?pair.Plan) bool {
         c.rediwm_node_set_position(&v.buffer.*.node, x, y);
         c.rediwm_buffer_set_dest_size(v.buffer, b.width, b.height);
         c.rediwm_node_set_enabled(&v.buffer.*.node, true);
-        // An outline's rings cross the client: the fill goes beneath them.
-        if (f.polygon != null) {
+        // The rings of a cut frame cross the client: the fill goes beneath them.
+        if (f.polygon != null or plan.shaped) {
             const above = if (index == 1) &f.strips[0] else if (f.cached.?.header > 0) &f.title.view else &f.sides[0];
             c.rediwm_node_place_below(&v.buffer.*.node, &above.buffer.*.node);
         }
@@ -614,7 +681,7 @@ pub fn sync(s: *Surface) bool {
     const ack = s.window.ack;
     const frame_state = ui.window_shape.FrameState.fromFlags(ack.state == c.XDG_TOPLEVEL_STATE_MAXIMIZED, ack.state == c.XDG_TOPLEVEL_STATE_FULLSCREEN);
     const inner_radius = frame_state.cornerRadius(tokens.radius, 1);
-    const rounded = if (placement == null) band_raster.concentricRadius(client.width, client.height, d, inner_radius) else 0;
+    const rounded = if (placement == null or placement.?.shaped) band_raster.concentricRadius(client.width, client.height, d, inner_radius) else 0;
     // A polygon stays through a pair resize, as in Classic: `syncStrips` puts
     // the gap's fill under the rings and the clip cuts it too.
     const polygon = outline(frame_state, box);
@@ -677,6 +744,7 @@ pub fn sync(s: *Surface) bool {
         f.hide();
         return false;
     }
+    syncSeams(s, f);
     return true;
 }
 
@@ -711,7 +779,7 @@ pub fn rimClip(view: *View) ?*const c.struct_rediwm_clip {
 
 // Read the applied scene attachment, never a new config or pending ACK.
 // This does not call sync/committed (which may configure a window).
-pub const AppliedFrame = struct { box: Box, depth: i32, header: i32 };
+pub const AppliedFrame = struct { box: Box, depth: i32, header: i32, radius: f32 };
 pub fn appliedFrame(s: *Surface) ?AppliedFrame {
     if (!installed and !fixture) return null;
     const f = Frame.find(s) orelse return null;
@@ -730,11 +798,11 @@ pub fn displayedFrame(s: *Surface) ?AppliedFrame {
         const buffer = view.buffer orelse return null;
         if (!buffer.*.node.enabled or buffer.*.image == null) return null;
     }
-    return .{ .box = f.box, .depth = st.depth(), .header = st.header };
+    return .{ .box = f.box, .depth = st.depth(), .header = st.header, .radius = radius };
 }
 
 /// `title` is set on the titlebar, where `slot` means nothing.
-pub const Hit = struct { surface: *Surface, slot: chrome.Slot, resize_edges: u32 = 0, outer_reach: bool = false, title: ?Part = null };
+pub const Hit = struct { surface: *Surface, slot: chrome.Slot, resize_edges: u32 = 0, outer_reach: bool = false, title: ?Part = null, seam: bool = false };
 pub const Part = titlebar.Part;
 
 fn belongsTo(v: *const View, s: *Surface) bool {
@@ -844,7 +912,7 @@ fn hitPast(server: *c.struct_server, x: f64, y: f64, moved: ?*Surface) ?Hit {
         if (!@import("native_frame_clip.zig").supported(v.item.clip) or !@import("native_output_geometry.zig").reaches(server, v, x, y)) continue;
         if (moved != null and belongsTo(v, moved.?)) continue;
         const retained_hit = if (v.surface) |surface| blk: {
-            if (pair.plan(surface)) |plan| break :blk plan.retained.containsPoint(x, y);
+            if (pair.retained(surface)) |kept| break :blk kept.containsPoint(x, y);
             break :blk true;
         } else true;
         const painted = retained_hit and rimHit(v, x, y) and c.rediwm_snap_contains(v.box, x, y) and (v.item.clip == null or c.rediwm_clip_distance(v.item.clip, x, y) <= 0);
@@ -889,11 +957,11 @@ fn hitPast(server: *c.struct_server, x: f64, y: f64, moved: ?*Surface) ?Hit {
             const tiled = s.automatic_box.width != 0 and s.tile == 0 and !s.maximized and !s.fullscreen;
             if (!floating(s) and !tiled) continue;
             if (tiled) {
-                const gap: f64 = @floatFromInt(windowGap(server));
+                const gap = seams.reach(s, windowGap(server));
                 if (fx < -gap or fy < -gap or fx >= @as(f64, @floatFromInt(b.width)) + gap or fy >= @as(f64, @floatFromInt(b.height)) + gap) continue;
             }
             const flags = resizeFlags(fx, fy, b, st, true);
-            if (flags != 0) return .{ .surface = s, .slot = .center, .resize_edges = flags, .outer_reach = true };
+            if (flags != 0) return .{ .surface = s, .slot = .center, .resize_edges = flags, .outer_reach = true, .seam = tiled and seams.at(s, x, y) != null };
             continue;
         }
         // Classic's order: buttons, icon, resize edges, band, then the bar itself.
@@ -940,20 +1008,37 @@ fn hoveredTarget(server: *c.struct_server) ?Hit {
     return result;
 }
 
-fn glowFor(s: *Surface, f: *const Frame, st: Style, target: ?Hit) ?border_glow.Probe {
+/// The two windows of the seam that the pointer is near, or that a drag
+/// holds. They light up together, whichever has the focus.
+fn glowingPair(server: *c.struct_server, target: ?Hit) ?[2]*Surface {
+    if (!installed) return null;
+    const seat: *c.struct_seat = server.seat orelse return null;
+    if (seat.grab.target != null) {
+        if (!seat.grab.paired) return null;
+        return seams.members(server, @import("native_auto_layout.zig").heldSeam(server) orelse return null);
+    }
+    const near = if (target) |over| over.surface else if (seat.hover) |hover| (hover.*.root orelse return null) else return null;
+    const st = (Frame.find(near) orelse return null).cached orelse return null;
+    return seams.lit(near, c.wl_fixed_to_double(seat.x), c.wl_fixed_to_double(seat.y), st.glow.reach);
+}
+
+fn glowFor(s: *Surface, f: *const Frame, st: Style, target: ?Hit, together: ?[2]*Surface) ?border_glow.Probe {
     if (!(st.glow.reach > 0 and st.glow.radius > 0 and st.glow.color[3] > 0) or
         s.window.ack.state == c.XDG_TOPLEVEL_STATE_MAXIMIZED or s.server.*.locker != null or
         !@import("native_workspace.zig").visible(s)) return null;
     const point: [2]f64 = if (fixture) root.fixture_hover orelse return null else blk: {
         if (!installed) return null;
         const seat: *c.struct_seat = s.server.*.seat orelse return null;
-        if (!seat.active or !seat.inside or seat.panel_hover or seat.buttons != 0 or seat.grab.target != null or
+        const dragged = together != null and seat.grab.target != null;
+        if (!seat.active or !seat.inside or seat.panel_hover or (!dragged and (seat.buttons != 0 or seat.grab.target != null)) or
             seat.transfer != null or seat.xdg_menu_target != 0 or seat.xdg_menu_opener_grab or seat.switcher.count != 0 or
             seat.switcher_pointer_grab or seat.touch.emulating or seat.protocols.active != null or c.popup_grab(s.server) != null)
             return null;
         // Like Classic, a picked band owns the glow. Otherwise only the
         // focused window can light, and never through another surface.
-        if (target) |hit_target| {
+        if (together) |both| {
+            if (both[0] != s and both[1] != s) return null;
+        } else if (target) |hit_target| {
             if (hit_target.surface != s) return null;
         } else {
             if (seat.focus == null or seat.focus.*.root != s) return null;
@@ -1004,6 +1089,12 @@ fn highlights(s: *Surface, f: *const Frame) Highlight {
     return .{ .active = activeSlot(s), .hovered = f.hovered, .pressed = f.pressed, .disabled = if (disabled) slot else null, .glow = f.glow };
 }
 
+/// Whether a drag from the rim moves the window. A tile's rim is a control,
+/// not a handle.
+pub fn rimMoves(s: *const Surface) bool {
+    return s.tile == 0 and s.automatic_box.width == 0;
+}
+
 /// Whether a click on a segment of this window's rim does anything now.
 pub fn slotAvailable(s: *Surface, slot: chrome.Slot) bool {
     // Every window can be minimized, also a dialog, whose card has no controls.
@@ -1017,12 +1108,13 @@ pub fn slotAvailable(s: *Surface, slot: chrome.Slot) bool {
 pub fn refreshHighlights(server: *c.struct_server) void {
     if (!installed and !fixture) return;
     const target = hoveredTarget(server);
+    const together = glowingPair(server, target);
     var it = Surfaces.init(&server.surfaces);
     while (it.next()) |s| {
         const f = Frame.find(s) orelse continue;
         const st = f.cached orelse continue;
         f.hovered = hoveredSlot(s, st, target);
-        f.glow = glowFor(s, f, st, target);
+        f.glow = glowFor(s, f, st, target, together);
         const over = hoveredControl(s, target);
         const tab = hoveredTab(s, target);
         const tab_changed = if (installed) if (Tabs.of(s)) |tabs| tabs.hover != tab else false else false;
@@ -1077,12 +1169,13 @@ fn repaintBand(server: *c.struct_server) void {
 pub fn hoverNeedsFrame(server: *c.struct_server) bool {
     if ((!installed and !fixture) or server.publish == null or server.failed != 0 or server.scene == null) return false;
     const target = hoveredTarget(server);
+    const together = glowingPair(server, target);
     var it = Surfaces.init(&server.surfaces);
     while (it.next()) |s| {
         const f = Frame.find(s) orelse continue;
         const st = f.cached orelse continue;
         if (installed) if (Tabs.of(s)) |tabs| if (tabs.hover != hoveredTab(s, target)) return true;
-        if (hoveredSlot(s, st, target) != f.hovered or hoveredControl(s, target) != f.control or !std.meta.eql(glowFor(s, f, st, target), f.glow)) return true;
+        if (hoveredSlot(s, st, target) != f.hovered or hoveredControl(s, target) != f.control or !std.meta.eql(glowFor(s, f, st, target, together), f.glow)) return true;
     }
     return false;
 }
@@ -1183,19 +1276,19 @@ pub fn previewMask(s: *Surface) u32 {
 }
 
 fn slotBit(slot: chrome.Slot) u32 {
-    return @as(u32, 1) << @intCast(@intFromEnum(slot));
+    return @as(u32, 1) << @intCast(@backingInt(slot));
 }
 
 pub fn previewAvailable(s: *Surface, raw: u32) bool {
     if (comptime !installed) return false;
     if (raw >= std.enums.values(chrome.Slot).len) return false;
-    return previewMask(s) & slotBit(@enumFromInt(raw)) != 0;
+    return previewMask(s) & slotBit(@fromBackingInt(@intCast(raw))) != 0;
 }
 
 pub fn previewRun(s: *Surface, raw: u32) bool {
     if (comptime !installed) return false;
     if (!previewAvailable(s, raw) or s.minimized) return false;
-    return runControl(s, @enumFromInt(raw), null);
+    return runControl(s, @fromBackingInt(@intCast(raw)), null);
 }
 
 // The renderer and Classic painter must belong to the exact same Zig

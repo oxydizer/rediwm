@@ -18,10 +18,12 @@ pub const Plan = struct {
     client: Box,
     retained: geom.Rect,
     fill: ?model.Strips,
+    /// The frame keeps its cut corners meanwhile; the fill lies under its rim.
+    shaped: bool = false,
 };
 
 pub fn active(server: *const Server) bool {
-    return server.pair_presentation.ids[0] != 0;
+    return server.pair_presentation.ids[0] != 0 or server.pair_presentation.strip;
 }
 
 fn sameIds(server: *const Server, a: u64, b: u64) bool {
@@ -36,7 +38,96 @@ pub fn clear(server: *Server, refuse: bool) void {
             if (seat.*.grab.peer != null and seat.*.grab.target != null) seat.*.grab.pair_visual_refused = true;
         };
     }
+    if (server.pair_presentation.strip) {
+        var it = Surfaces.init(&server.surfaces);
+        while (it.next()) |s| unstage(s);
+    }
     server.pair_presentation = .{};
+}
+
+// ----- windows of a strip, each on its own -----
+
+fn unstage(s: *Surface) void {
+    s.staged_edge = 0;
+    s.staged_settling = false;
+}
+
+/// Shows this window's frame at its tile, whatever size its client has, while
+/// a drag moves `edge` and until the client has answered.
+pub fn stage(s: *Surface, edge: model.Edge) void {
+    if (!stageable(s)) return;
+    s.staged_edge = switch (edge) {
+        .left => c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT,
+        .right => c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT,
+        .top => c.XDG_TOPLEVEL_RESIZE_EDGE_TOP,
+        .bottom => c.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM,
+    };
+    s.staged_settling = false;
+    s.server.*.pair_presentation.strip = true;
+}
+
+fn stagedDirections(s: *const Surface) ?model.Directions {
+    return .fromEdge(switch (s.staged_edge) {
+        c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT => .left,
+        c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT => .right,
+        c.XDG_TOPLEVEL_RESIZE_EDGE_TOP => .top,
+        c.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM => .bottom,
+        else => return null,
+    });
+}
+
+fn sizeOf(box: Box) model.Size {
+    return .{ .width = box.width, .height = box.height };
+}
+
+/// From `client`, where the window will be, to where the pixels it has go.
+pub fn stagedOffset(s: *Surface, client: Box) model.Offset {
+    return model.contentOffset(stagedDirections(s) orelse return .{}, sizeOf(client), sizeOf(c.window_bounds(s)));
+}
+
+/// Only a frame of ours can stand in for the client's next size.
+fn stageable(s: *Surface) bool {
+    return s.top != null and !s.xwayland and s.tree != null and s.map_id != 0 and s.automatic_box.width != 0 and s.tile == 0 and
+        !s.minimized and !s.maximized and !s.fullscreen and s.visual.buffer != null and s.visual.buffer.*.image != null and
+        s.tree.*.node.enabled and s.window.ack.rim.fixed and stagedClient(s) != null and @import("native_workspace.zig").visible(s);
+}
+
+/// The client's place in its tile, within the frame it last agreed to.
+fn stagedClient(s: *const Surface) ?Box {
+    const rim = s.window.ack.rim;
+    return desiredClient(.{ .box = s.automatic_box, .rim_depth = rim.outer + rim.band + rim.inner, .header = rim.header });
+}
+
+fn stagedPlan(s: *Surface) ?Plan {
+    const directions = stagedDirections(s) orelse return null;
+    const client = stagedClient(s) orelse return null;
+    const current = c.window_bounds(s);
+    const wanted = sizeOf(client);
+    const have = sizeOf(current);
+    const offset = model.contentOffset(directions, wanted, have);
+    // The layout pass has not put it there yet: the next look is the one shown.
+    if (@as(i64, client.x) + offset.x != current.x or @as(i64, client.y) + offset.y != current.y) return null;
+    const pixels = model.retained(directions, wanted, have) orelse return null;
+    const strips = model.fill(directions, wanted, have);
+    return .{
+        .client = client,
+        .retained = .{ .x = client.x + pixels.destination.x, .y = client.y + pixels.destination.y, .width = pixels.destination.width, .height = pixels.destination.height },
+        .fill = strips.horizontal orelse strips.vertical,
+        .shaped = true,
+    };
+}
+
+/// Drops the windows that need it no longer, or cannot have it any more. A
+/// client may answer with another size than it was asked for.
+fn validateStrip(server: *Server) void {
+    var left = false;
+    var it = Surfaces.init(&server.surfaces);
+    while (it.next()) |s| {
+        if (s.staged_edge == 0) continue;
+        const answered = s.debug_applied_ack_serial == s.debug_configure_serial;
+        if (!stageable(s) or (s.staged_settling and answered)) unstage(s) else left = true;
+    }
+    server.pair_presentation.strip = left;
 }
 
 fn find(server: *Server, id: u64) ?*Surface {
@@ -109,7 +200,7 @@ pub fn publish(server: *Server, a: *Surface, first: Half, b: *Surface, second: H
         clear(server, true);
         return false;
     }
-    server.pair_presentation = .{ .ids = .{ a.map_id, b.map_id }, .halves = .{ first, second } };
+    server.pair_presentation = .{ .ids = .{ a.map_id, b.map_id }, .halves = .{ first, second }, .strip = server.pair_presentation.strip };
     return true;
 }
 
@@ -129,6 +220,8 @@ fn acquired(s: *Surface, half: Half) bool {
 pub fn validate(server: *Server) void {
     if (!active(server)) return;
     if (server.locker != null or server.capture_suspended or server.failed != 0) return clear(server, true);
+    if (server.pair_presentation.strip) validateStrip(server);
+    if (server.pair_presentation.ids[0] == 0) return;
     if (installed) {
         const seat: *c.struct_seat = server.seat orelse return clear(server, true);
         if (!seat.active or seat.transfer != null or c.popup_grab(server) != null) return clear(server, true);
@@ -146,8 +239,19 @@ pub fn validate(server: *Server) void {
     if (settled) clear(server, false);
 }
 
+/// What shows of a surface's pixels while its window's frame has another size.
+/// Null: all of them. Subsurfaces go with their window, popups do not.
+pub fn retained(s: *Surface) ?geom.Rect {
+    if (!active(s.server)) return null;
+    var top = s;
+    while (top.parent) |parent| top = parent;
+    if (top != s and top.staged_edge == 0) return null;
+    return (plan(top) orelse return null).retained;
+}
+
 pub fn plan(s: *Surface) ?Plan {
     if (!active(s.server)) return null;
+    if (s.staged_edge != 0) return stagedPlan(s);
     for (s.server.*.pair_presentation.ids, s.server.*.pair_presentation.halves) |id, half| {
         if (id == s.map_id) return geometry(c.window_bounds(s), half);
     }

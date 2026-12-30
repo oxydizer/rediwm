@@ -408,7 +408,7 @@ fn windowDebug(self: Desktop, a: A, id: u64) !p.Response {
             .titlebar_height = frame_depth + if (frame) |f| f.header else 0,
             .footer_height = frame_depth,
             .frame_border = frame_depth,
-            .frame_radius = 0,
+            .frame_radius = if (frame) |f| f.radius else 0,
             .decoration_mode = if (frame != null) "server" else "client",
             .minimized = s.minimized,
             .maximized = s.maximized,

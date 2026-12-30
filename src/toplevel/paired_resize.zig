@@ -9,7 +9,6 @@ const col = @import("../color.zig");
 const theme = @import("ui").theme;
 const Box = @import("wlroots").Box;
 const scroll = @import("../scroll_layout.zig");
-const Seam = @import("../scroll_resize_seam.zig").Seam;
 const auto = @import("../auto_layout.zig");
 
 const paired = @import("desktop_model").paired_presentation;
@@ -35,30 +34,13 @@ pub fn splitDirections(top: *Top, tree: *const auto.Tree) ?Directions {
     return directions;
 }
 
-/// A column-to-column seam resizes every cell along the two column rims.
-/// A seam inside a column affects only the two adjacent cells.
 pub fn scrollingDirections(top: *Top, strip: *const scroll.Strip) ?Directions {
     if (top.backend != .xdg) return null;
     const grab = top.server.input.tiling_grab orelse return null;
     if (grab.workspace != top.workspace_id or grab.kind != .resize or !grab.moved) return null;
     const seam = (grab.strip orelse return null).seam orelse return null;
-    const edge = edgeFor(strip, seam, @import("../auto_tiling.zig").key(top)) orelse return null;
+    const edge = @import("../scroll_resize_seam.zig").movingEdge(strip, seam, @import("../auto_tiling.zig").key(top)) orelse return null;
     return Directions.fromEdge(edge);
-}
-
-fn edgeFor(strip: *const scroll.Strip, seam: Seam, key: scroll.Key) ?Edge {
-    const first = if (seam.along) blk: {
-        const here = strip.locate(key) orelse return null;
-        const before = strip.locate(seam.first) orelse return null;
-        const after = strip.locate(seam.second) orelse return null;
-        if (here.column != before.column and here.column != after.column) return null;
-        break :blk here.column == before.column;
-    } else if (std.meta.eql(key, seam.first)) true else if (std.meta.eql(key, seam.second)) false else return null;
-    const horizontal = seam.along == (strip.direction == .horizontal);
-    return if (horizontal)
-        (if (first) .right else .left)
-    else
-        (if (first) .bottom else .top);
 }
 
 const Pending = struct {
@@ -308,33 +290,4 @@ fn syncLayer(top: *Top, layer: *Layer, requested: ?paired.Strips) !void {
     const y = top.titlebarHeight();
     place(layer.gap.?, x + layout.gap.x, y + layout.gap.y, layout.gap.width, layout.gap.height);
     place(layer.feather.?, x + layout.feather.x, y + layout.feather.y, layout.feather.width, layout.feather.height);
-}
-
-test "scrolling resize follows the facing edge for columns and stacked neighbors" {
-    const first: scroll.Key = .{ .id = 1 };
-    const second: scroll.Key = .{ .id = 2 };
-    const sibling: scroll.Key = .{ .id = 3 };
-    const outside: scroll.Key = .{ .id = 4 };
-    const allocator = std.testing.allocator;
-    var strip: scroll.Strip = .{};
-    defer strip.deinit(allocator);
-    const members = [_]scroll.Member{ .{ .key = first }, .{ .key = sibling }, .{ .key = second }, .{ .key = outside } };
-    try strip.sync(allocator, &members, .{ .x = 0, .y = 0, .width = 1350, .height = 900 }, 0, .{ .border_seams = true });
-    try std.testing.expect(try strip.consume(allocator, sibling, .before));
-    var seam: Seam = .{ .first = first, .second = second, .along = true, .first_size = 0, .second_size = 0 };
-    try std.testing.expectEqual(Edge.right, edgeFor(&strip, seam, first).?);
-    try std.testing.expectEqual(Edge.right, edgeFor(&strip, seam, sibling).?);
-    try std.testing.expectEqual(Edge.left, edgeFor(&strip, seam, second).?);
-    try std.testing.expect(edgeFor(&strip, seam, outside) == null);
-    strip.direction = .vertical;
-    try std.testing.expectEqual(Edge.bottom, edgeFor(&strip, seam, sibling).?);
-    try std.testing.expectEqual(Edge.top, edgeFor(&strip, seam, second).?);
-    seam.along = false;
-    seam.second = sibling;
-    try std.testing.expectEqual(Edge.right, edgeFor(&strip, seam, first).?);
-    try std.testing.expectEqual(Edge.left, edgeFor(&strip, seam, sibling).?);
-    try std.testing.expect(edgeFor(&strip, seam, second) == null);
-    strip.direction = .horizontal;
-    try std.testing.expectEqual(Edge.bottom, edgeFor(&strip, seam, first).?);
-    try std.testing.expectEqual(Edge.top, edgeFor(&strip, seam, sibling).?);
 }

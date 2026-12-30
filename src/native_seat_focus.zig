@@ -302,19 +302,26 @@ pub fn syncResizeCursor(seat: *Seat) void {
     const grab = @import("native_seat_grab.zig");
     const input = @import("native_seat_input.zig");
     var edges: u32 = 0;
-    // A segment that does something points; the others offer the hand. A press
+    // A segment that does something points; the others offer the hand if a drag
+    // moves the window. A press
     // changes nothing until it travels.
     if (seat.grab.rim_button != 0) return;
     if (seat.panel_grab) if (hostOf(seat)) |host| if (host.panel_dragging) |dragging| {
         if (dragging(host.context)) return c.cursor_compositor_shape(&seat.cursor, c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_GRABBING);
     };
     if (seat.active and seat.inside and seat.server.*.locker == null and seat.band_buttons and seat.grab.target != null and seat.grab.interactive) {
+        if (seat.grab.paired) return c.cursor_compositor_shape(&seat.cursor, c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_GRABBING);
         edges = seat.grab.edges;
     } else if (input.bandTarget(seat)) |target| {
         if (mapped(target.surface) and c.window_modal(target.surface) == target.surface) {
+            if (target.seam) return c.cursor_compositor_shape(&seat.cursor, c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_GRAB);
             if (grab.acceptsBandResize(target)) edges = target.resize_edges;
             if (comptime @hasDecl(@import("root"), "Host")) if (target.title == null and target.resize_edges == 0) {
-                const shape: u32 = if (grab.band.slotAvailable(target.surface, target.slot)) c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_POINTER else c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_GRAB;
+                // A tile's rim does neither then: a hand there would look like
+                // the handle of the seam beside it.
+                const shape: u32 = if (grab.band.slotAvailable(target.surface, target.slot))
+                    c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_POINTER
+                else if (grab.band.rimMoves(target.surface)) c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_GRAB else c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT;
                 return c.cursor_compositor_shape(&seat.cursor, shape);
             };
         }

@@ -21,8 +21,8 @@ fn layoutView(server: *Server, view: *View) bool {
     if (view.item.content.opacity == 0 or !frame_clip.drawable(server, view)) return true;
     const box = view.box;
     var clipping: ?Box = null;
-    if (view.surface) |surface| if (pair.plan(surface)) |p| {
-        clipping = geometry.fromModel(geometry.toModel(box).intersection(p.retained) orelse return true);
+    if (view.surface) |surface| if (pair.retained(surface)) |kept| {
+        clipping = geometry.fromModel(geometry.toModel(box).intersection(kept) orelse return true);
     };
     const visible = clipping orelse box;
     for (server.heads[0..server.head_count], 0..) |*head, i| {
