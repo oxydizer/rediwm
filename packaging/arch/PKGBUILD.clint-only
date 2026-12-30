@@ -37,21 +37,29 @@ options=('!debug')
 source=("rediwm::git+${url}.git#commit=${REDIWM_CLINT_SOURCE_PIN}")
 sha256sums=('SKIP')
 
+_clint_checkout() {
+  cd "$srcdir/rediwm" || return 1
+  local checkout_head
+  checkout_head=$(git rev-parse HEAD) || return 1
+  test "$checkout_head" = "$REDIWM_CLINT_SOURCE_PIN"
+}
+
 prepare() {
-  cd "$srcdir/rediwm"
-  test "$(git rev-parse HEAD)" = "$REDIWM_CLINT_SOURCE_PIN" || return 1
-  test -z "$(git status --porcelain --untracked-files=normal)"
+  _clint_checkout || return 1
+  local checkout_status
+  checkout_status=$(git status --porcelain --untracked-files=normal) || return 1
+  test -z "$checkout_status"
 }
 
 pkgver() {
-  cd "$srcdir/rediwm"
-  git describe --long --tags --match 'v[0-9]*' |
-    sed -E 's/^v//; s/-([0-9]+)-g/.r\1./'
+  _clint_checkout || return 1
+  local description
+  description=$(git describe --long --tags --match 'v[0-9]*') || return 1
+  printf '%s\n' "$description" | sed -E 's/^v//; s/-([0-9]+)-g/.r\1./'
 }
 
 build() {
-  cd "$srcdir/rediwm"
-  test "$(git rev-parse HEAD)" = "$REDIWM_CLINT_SOURCE_PIN"
+  _clint_checkout || return 1
   # Always new: no old Classic program or library can enter the new prefix.
   local prefix
   prefix=$(mktemp -d "$srcdir/rediwm-clint-only.XXXXXXXX") || return 1
@@ -66,18 +74,17 @@ build() {
 }
 
 check() {
-  cd "$srcdir/rediwm"
+  _clint_checkout || return 1
   python3 tests/arch_clint_package.py
 }
 
 package() {
-  cd "$srcdir/rediwm"
-  test "$(git rev-parse HEAD)" = "$REDIWM_CLINT_SOURCE_PIN" || return 1
+  _clint_checkout || return 1
   local prefix
   IFS= read -r prefix < "$srcdir/rediwm-clint-only-prefix" || return 1
   case "$prefix" in "$srcdir"/rediwm-clint-only.*) ;; *) return 1 ;; esac
   python3 packaging/arch/clint-only-stage.py stage "$prefix" "$pkgdir" || return 1
-  install -Dm644 LICENSE-MIT "$pkgdir/usr/share/licenses/$pkgname/LICENSE-MIT"
-  install -Dm644 LICENSE-APACHE "$pkgdir/usr/share/licenses/$pkgname/LICENSE-APACHE"
+  install -Dm644 LICENSE-MIT "$pkgdir/usr/share/licenses/$pkgname/LICENSE-MIT" || return 1
+  install -Dm644 LICENSE-APACHE "$pkgdir/usr/share/licenses/$pkgname/LICENSE-APACHE" || return 1
   install -Dm644 packaging/arch/CLINT-ONLY.md "$pkgdir/usr/share/doc/$pkgname/README.md"
 }

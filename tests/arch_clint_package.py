@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Focused build-prefix and package validator regression; no real build or install."""
 import importlib.util
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -67,9 +68,57 @@ def archive_test(stage, work):
     bad = create("bad.tar", "depend = wlroots0.20\n")
     assert "Classic runtime dependency" in invoke("archive", bad, "--pin", pin, success=False)
 
+def checkout_guards(work):
+    """Exercise the real sourced recipe with Git failures even with empty stdout."""
+    recipe = SCRIPT.with_name("PKGBUILD.clint-only")
+    pin = "0123456789abcdef0123456789abcdef01234567"
+    source_dir = work / "source"
+    (source_dir / "rediwm").mkdir(parents=True)
+    shell = r'''
+source "$1" || exit 98
+srcdir=$2
+git() {
+    case "$1" in
+        rev-parse) printf '%s' "$MOCK_HEAD"; return "$MOCK_HEAD_RC" ;;
+        status) printf '%s' "$MOCK_STATUS"; return "$MOCK_STATUS_RC" ;;
+        describe) printf '%s' "$MOCK_DESCRIBE"; return "$MOCK_DESCRIBE_RC" ;;
+        *) return 99 ;;
+    esac
+}
+zig() { echo UNEXPECTED_BUILD; return 99; }
+mktemp() { echo UNEXPECTED_BUILD; return 99; }
+python3() { echo UNEXPECTED_STAGE; return 99; }
+"$3"
+'''
+    def run(function, directory=source_dir, success=False, **overrides):
+        env = dict(os.environ, REDIWM_CLINT_SOURCE_PIN=pin, MOCK_HEAD=pin,
+                   MOCK_HEAD_RC="0", MOCK_STATUS="", MOCK_STATUS_RC="0",
+                   MOCK_DESCRIBE="v0.4.5-1-g01234567", MOCK_DESCRIBE_RC="0")
+        env.update(overrides)
+        result = subprocess.run(["bash", "-c", shell, "guard-test", str(recipe),
+                                 str(directory), function], env=env, text=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        assert (result.returncode == 0) == success, (function, overrides, result)
+        assert "UNEXPECTED_" not in result.stdout, result.stdout
+        return result.stdout
+
+    run("prepare", success=True)
+    run("prepare", MOCK_STATUS=" M build.zig\n")
+    run("prepare", MOCK_STATUS_RC="1")
+    run("prepare", MOCK_STATUS=" M build.zig\n", MOCK_STATUS_RC="1")
+    # A command that prints the expected pin but exits nonzero is still a failure.
+    for function in ("prepare", "build", "check", "package", "pkgver"):
+        run(function, MOCK_HEAD_RC="1")
+        run(function, MOCK_HEAD="f" * 40)
+        run(function, directory=work / "missing")
+    assert run("pkgver", success=True).strip() == "0.4.5.r1.01234567"
+    run("pkgver", MOCK_DESCRIBE_RC="1")
+    print("PASS: checkout and version guards reject failed Git commands, dirty source, wrong pin and wrong directory")
+
 def main():
     with tempfile.TemporaryDirectory(prefix="clint-package-test.") as temp:
         work = Path(temp)
+        checkout_guards(work)
         prefix = work / "fresh-prefix"
         destination = work / "pkgdir"
         destination.mkdir()
