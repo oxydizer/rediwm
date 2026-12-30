@@ -382,7 +382,7 @@ fn applyLook(self: *Host, old: *const loader.Config, now: *const loader.Config, 
     self.config_reload.look_stale = look == null and changed;
     if (self.app) |*app| {
         const wallpaper_changed = pack_changed or !textEql(old.compositor.wallpaper, now.compositor.wallpaper);
-        if (wallpaper_changed) app.worker.wallpaperChosen();
+        if (wallpaper_changed) app.worker.wallpaperChosen(.of(now));
         // New icons ask the worker to scan already.
         if (!(icons_changed and self.reloadIcons()) and wallpaper_changed) app.worker.requestRefresh();
         if (changed) app.themeChanged();

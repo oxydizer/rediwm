@@ -186,8 +186,6 @@ fn keyboardLayouts(self: Desktop, a: A) !p.KeyboardLayoutsData {
 }
 
 /// Like Classic's `ipc/settings.zig`, from what the desktop's worker told last.
-/// It reads the saved configuration: for a preview's wallpaper the resolved
-/// path is unknown.
 fn wallpaperState(host: *Host) !p.WallpaperResult {
     const prefs = if (host.preferences) |*value| value else return error.Unavailable;
     const app = if (host.app) |*value| value else return error.Unavailable;

@@ -13,7 +13,7 @@ const log = std.log.scoped(.native_wallpaper);
 pub const Status = struct {
     /// `Worker.wallpaper_request` when the load began. 0: none has ended yet.
     request: u64 = 0,
-    /// `[compositor] wallpaper` as this load read it from the file.
+    /// `[compositor] wallpaper` as this load had it.
     configured: ?[]const u8 = null,
     /// The file it stands for.
     resolved: ?[]const u8 = null,
@@ -72,10 +72,17 @@ fn configuredPath(mem: std.mem.Allocator, io: std.Io, env: std.process.Environ, 
     return selection.resolve(mem, io, &loaded);
 }
 
+fn chosenPath(mem: std.mem.Allocator, io: std.Io, choice: selection.Choice, configured: *?[]const u8) ![]u8 {
+    configured.* = mem.dupe(u8, choice.wallpaper) catch null;
+    return selection.resolveChoice(mem, io, choice);
+}
+
+/// `choice` is the desktop's own, once it has another than the file had at the
+/// start: it can be a preview that nobody saved.
 /// Everything in the result is of `arena`, and lives as long.
-pub fn load(arena: std.mem.Allocator, io: std.Io, env: std.process.Environ, request: u64) Load {
+pub fn load(arena: std.mem.Allocator, io: std.Io, env: std.process.Environ, choice: ?selection.Choice, request: u64) Load {
     var status: Status = .{ .request = request };
-    status.resolved = configuredPath(arena, io, env, &status.configured) catch |err| blk: {
+    status.resolved = (if (choice) |chosen| chosenPath(arena, io, chosen, &status.configured) else configuredPath(arena, io, env, &status.configured)) catch |err| blk: {
         log.warn("could not resolve configured wallpaper: {t}", .{err});
         break :blk null;
     };
@@ -122,10 +129,14 @@ test "native read IPC wallpaper status names the chosen file, its default and a 
     // No picture at all: this program has no share directory beside it.
     const absent = try std.fs.path.join(mem, &.{ root, "absent.png" });
     try tmp.dir.writeFile(io, .{ .sub_path = "config.toml", .data = try std.fmt.allocPrint(mem, "[compositor]\nwallpaper = \"{s}\"\n", .{absent}) });
-    const none = load(mem, io, env, 7);
+    const none = load(mem, io, env, null, 7);
     try t.expect(none.image == null and none.status.failed and none.status.loaded == null and none.status.request == 7);
     try t.expectEqualStrings(absent, none.status.configured.?);
     try t.expectEqualStrings(absent, none.status.resolved.?);
+
+    // The desktop's own choice comes before what the file says.
+    const other = load(mem, io, env, .{ .wallpaper = "/nowhere/other.png" }, 8);
+    try t.expectEqualStrings("/nowhere/other.png", other.status.resolved.?);
 
     // Without memory the texts are unknown, and the rest still holds.
     var failing = t.FailingAllocator.init(t.allocator, .{ .fail_index = 1 });

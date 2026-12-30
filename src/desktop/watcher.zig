@@ -40,6 +40,7 @@ pub const Item = struct {
 /// so they cannot be renamed, moved to the Trash or dropped onto.
 pub const Builtin = config.Builtin;
 pub const CreatedFolder = struct { path: []const u8, token: u64 };
+const WallpaperChoice = @import("../wallpaper_selection.zig").Choice;
 pub const Snapshot = struct {
     arena: std.heap.ArenaAllocator,
     items: []Item,
@@ -236,7 +237,11 @@ pub const Worker = struct {
     layout: []const u8,
     theme_cfg: theme.Config,
     native_wallpaper: bool = false,
-    /// The latest choice of wallpaper, and the one whose scan came to nothing.
+    /// What the desktop chose last, until the worker takes it, and what the
+    /// worker goes by; null: what the configuration file says.
+    pending_wallpaper: ?WallpaperChoice = null,
+    wallpaper_choice: ?WallpaperChoice = null,
+    /// The number of that choice, and the one whose scan came to nothing.
     wallpaper_request: std.atomic.Value(u64) = .init(1),
     wallpaper_lost: std.atomic.Value(u64) = .init(0),
     // The native scene owns a private runtime cwd; implicit terminal launches
@@ -359,6 +364,7 @@ pub const Worker = struct {
         self.commands.deinit(a);
         self.catalog_arena.deinit();
         if (self.pending_child_env) |*env| env.deinit();
+        for ([_]?WallpaperChoice{ self.pending_wallpaper, self.wallpaper_choice }) |choice| if (choice) |value| value.free(a);
         if (self.pending_theme) |cfg| {
             a.free(cfg.theme_name);
             a.free(cfg.override_root);
@@ -415,10 +421,17 @@ pub const Worker = struct {
         self.requestRefresh();
     }
 
-    /// Another wallpaper was chosen: only a scan that begins after this can
-    /// tell what became of it. The caller asks for one.
-    pub fn wallpaperChosen(self: *Worker) void {
-        _ = self.wallpaper_request.fetchAdd(1, .release);
+    /// Another wallpaper was chosen, saved or not: only a scan that begins
+    /// after this can tell what became of it. The caller asks for one.
+    pub fn wallpaperChosen(self: *Worker, choice: WallpaperChoice) void {
+        const owned = choice.copy(a) catch null;
+        _ = c.pthread_mutex_lock(&self.mutex);
+        defer _ = c.pthread_mutex_unlock(&self.mutex);
+        const request = self.wallpaper_request.fetchAdd(1, .release) + 1;
+        // Without memory the one before stays, and counts as failed.
+        if (owned == null) return self.wallpaper_lost.store(request, .release);
+        if (self.pending_wallpaper) |old| old.free(a);
+        self.pending_wallpaper = owned;
     }
 
     pub fn requestRefresh(self: *Worker) void {
@@ -803,10 +816,13 @@ pub const Worker = struct {
         for (entries) |entry| try list.append(mem, .{ .path = try mem.dupe(u8, entry.path), .name = entry.name, .icon = systemIcon(self.theme_cfg, self.io, entry.kind, state.last_full, size), .folder = true, .cell = config.lookupBuiltin(mem, saved, entry.kind, entry.path), .builtin = entry.kind });
     }
     fn scan(self: *Worker) !*Snapshot {
-        // Before the configuration is read, so that it covers this request.
-        const request = self.wallpaper_request.load(.acquire);
-        errdefer self.wallpaper_lost.store(request, .release);
         _ = c.pthread_mutex_lock(&self.mutex);
+        const request = self.wallpaper_request.load(.acquire);
+        if (self.pending_wallpaper) |next| {
+            if (self.wallpaper_choice) |old| old.free(a);
+            self.wallpaper_choice = next;
+            self.pending_wallpaper = null;
+        }
         if (self.pending_theme) |next| {
             if (self.theme_owned) {
                 a.free(self.theme_cfg.theme_name);
@@ -818,6 +834,7 @@ pub const Worker = struct {
         }
         _ = c.pthread_mutex_unlock(&self.mutex);
 
+        errdefer self.wallpaper_lost.store(request, .release);
         const snap = try a.create(Snapshot);
         snap.* = .{ .arena = std.heap.ArenaAllocator.init(a), .items = &.{}, .theme_generation = self.theme_cfg.generation, .trash_state = self.trashState(), .volume_revision = self.volume_storage.revision };
         errdefer snap.destroy();
@@ -843,7 +860,7 @@ pub const Worker = struct {
             } else if (std.mem.eql(u8, key, "wallpaper_mode")) wallpaper_mode = std.meta.stringToEnum(@import("wallpaper.zig").Mode, std.mem.trim(u8, value, "\"")) orelse .fill else if (std.mem.eql(u8, key, "bottom_exclusion")) snap.bottom = std.math.clamp(std.fmt.parseInt(i32, value, 10) catch 64, 0, 4096) else if (std.mem.eql(u8, key, "icon_only_input")) snap.icon_only = std.mem.eql(u8, value, "true");
         }
         if (self.native_wallpaper) {
-            const found = @import("native_wallpaper.zig").load(mem, self.io, self.environ, request);
+            const found = @import("native_wallpaper.zig").load(mem, self.io, self.environ, self.wallpaper_choice, request);
             snap.wallpaper = found.image;
             snap.wallpaper_status = found.status;
         } else if (wallpaper_path.len > 0) snap.wallpaper = @import("wallpaper.zig").load(mem, self.io, wallpaper_path, wallpaper_mode) catch null;
