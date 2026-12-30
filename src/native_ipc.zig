@@ -50,6 +50,7 @@ pub fn query(context: *anyopaque, a: A, request: p.Request) !p.Response {
     if (request == .get_layer_surfaces) return self.layerSurfaces(a);
     if (request == .get_keyboard_layouts) return .{ .ok = .{ .keyboard_layouts = try self.keyboardLayouts(a) } };
     if (request == .get_touchscreens) return .{ .ok = .{ .touchscreens = try settings.touchList(host, a) } };
+    if (request == .get_wallpaper) return .{ .ok = .{ .wallpaper = try wallpaperState(host) } };
     if (request == .get_input_sources) return .{ .ok = .{ .input_sources = try inputSources(host, a) } };
     if (request == .list_panels) return @import("native_list_panels.zig").query(host, self.scene, a);
     if (request == .hit_test) return self.hitTest(a, request.hit_test);
@@ -182,6 +183,30 @@ fn keyboardLayouts(self: Desktop, a: A) !p.KeyboardLayoutsData {
     for (names, 0..) |*name, i| name.* = if (g.xkb_keymap_layout_get_name(map, @intCast(i))) |found| std.mem.span(found) else "";
     const current = g.xkb_state_serialize_layout(state, g.XKB_STATE_LAYOUT_EFFECTIVE);
     return .{ .names = names, .current_idx = if (current < names.len) current else null };
+}
+
+/// Like Classic's `ipc/settings.zig`, from what the desktop's worker told last.
+/// It reads the saved configuration: for a preview's wallpaper the resolved
+/// path is unknown.
+fn wallpaperState(host: *Host) !p.WallpaperResult {
+    const prefs = if (host.preferences) |*value| value else return error.Unavailable;
+    const app = if (host.app) |*value| value else return error.Unavailable;
+    const status = &app.wallpaper_status;
+    const wanted = app.worker.wallpaper_request.load(.acquire);
+    const lost = app.worker.wallpaper_lost.load(.acquire) == wanted;
+    const loading = status.request != wanted and !lost;
+    const configured = prefs.compositor.wallpaper;
+    const current = status.request == wanted and std.mem.eql(u8, status.configured orelse "", configured) and status.configured != null;
+    const image = app.wallpaper;
+    return .{
+        .configured = configured,
+        .resolved_path = if (current) status.resolved else null,
+        .displayed_path = if (image != null) status.loaded else null,
+        .loading = loading,
+        .failed = !loading and (lost or status.failed or image == null),
+        .width = if (image) |shown| @intCast(shown.w) else null,
+        .height = if (image) |shown| @intCast(shown.h) else null,
+    };
 }
 
 /// As the taskbar's own list shows them. Null: the keyboard's group is unknown.

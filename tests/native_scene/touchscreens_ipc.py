@@ -68,7 +68,6 @@ def run():
 
                 assert ipc.query("capabilities").count("get_touchscreens") == 1
                 assert refused("set_touch_mapping", {"id": identity, "output": "NATIVE-2"}) == "Unsupported"
-                assert refused("get_wallpaper") == "Unsupported"
                 says("layout", None, None)
 
                 compile_fixture(fixture)
