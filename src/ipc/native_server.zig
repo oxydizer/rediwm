@@ -70,6 +70,9 @@ pub const Port = struct {
     audio: ?*const fn (*anyopaque, protocol.Action) anyerror!void = null,
     /// Answered with `respond`, after the worker looked the sounds up.
     sound: ?*const fn (*anyopaque, Caller, SoundRequest) anyerror!void = null,
+    /// The installed theme packs. Answered with `respond`, after a worker
+    /// looked for them.
+    themes: ?*const fn (*anyopaque, Caller) anyerror!void = null,
     /// Null: `reply` follows.
     action: *const fn (*anyopaque, Caller, settings.Action) anyerror!?void,
     spawn: *const fn (*anyopaque, []const []const u8) anyerror!void,
@@ -236,8 +239,8 @@ pub fn respond(self: *Server, caller: Caller, answer: protocol.Response) void {
         response = .{ .err = "PermissionDenied" };
     };
     if (self.port.locked(self.port.context)) response = .{ .err = "SessionLocked" };
-    // Window data: a slow reader must not get the rest of it while locked.
-    if (response == .ok and response.ok == .processes) client.snapshot = true;
+    // A slow reader must not get the rest of it while locked.
+    if (response == .ok and (response.ok == .processes or response.ok == .theme_packs)) client.snapshot = true;
     protocol.stringifyResponseWithId(caller.request, response, client.writer()) catch return client.destroy();
     client.interest();
 }
@@ -502,6 +505,7 @@ pub const Client = struct {
         if (port.night_light) try names.append(arena, "get_night_light");
         if (port.reload_config != null) try names.append(arena, "reload_config");
         if (port.sound != null) try names.appendSlice(arena, &.{ "get_sounds", "play_sound" });
+        if (port.themes != null) try names.append(arena, "theme.list");
         if (port.audio != null) try names.appendSlice(arena, &.{ "get_audio_state", "set_master_volume", "toggle_mute", "set_app_volume", "set_app_mute" });
         if (port.window != null or (port.test_motion != null and self.sandbox == null)) try names.appendSlice(arena, &window_commands);
         if (port.window_wait != null and port.observer == null) try names.append(arena, "wait_for");
@@ -631,6 +635,11 @@ pub const Client = struct {
                 self.hit_epoch = epoch;
                 self.hit_layout = layout;
                 return response;
+            },
+            .theme_list => {
+                if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) return error.PermissionDenied;
+                try (port.themes orelse return error.Unsupported)(port.context, .{ .client = self.id, .request = id });
+                return null;
             },
             .get_sounds => {
                 try self.sound(id, .inspect);
@@ -1284,6 +1293,7 @@ test "native read IPC lists only what the connection can use" {
         fn motion(_: *anyopaque, _: u64, _: std.mem.Allocator, _: protocol.Action) anyerror!protocol.Response {
             return error.Unsupported;
         }
+        fn themes(_: *anyopaque, _: Caller) anyerror!void {}
     };
     var nothing: u8 = 0;
     var server: Server = undefined;
@@ -1295,6 +1305,9 @@ test "native read IPC lists only what the connection can use" {
     for ([_][]const u8{ "switch_layout", "switch_input_source", "set_touch_mapping", "set_wallpaper" }) |name| try t.expect(!Has.name(plain, name));
     try t.expect(Has.name(plain, "get_keyboard_layouts") and Has.name(plain, "get_input_sources") and Has.name(plain, "get_touchscreens") and Has.name(plain, "get_wallpaper"));
     try t.expect(Has.name(plain, "get_camera") and Has.name(plain, "get_capture_state") and !Has.name(plain, "get_night_light"));
+    try t.expect(!Has.name(plain, "theme.list"));
+    server.port.themes = Has.themes;
+    try t.expect(Has.name(try client.capabilities(arena.allocator()), "theme.list"));
     server.port.night_light = true;
     try t.expect(Has.name(try client.capabilities(arena.allocator()), "get_night_light"));
     try t.expect(Has.name(plain, "get_processes") and !Has.name(plain, "set_master_volume"));
@@ -1374,7 +1387,7 @@ test "native read IPC desktop envelopes, access checks and queued lock" {
     try std.testing.expect(std.mem.indexOf(u8, client.output.items, "\"RuntimeInfo\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, client.output.items, "\"renderer\":\"gles2\"") != null);
     client.output.clearRetainingCapacity();
-    for ([_]protocol.Request{ .get_runtime_info, .get_keyboard_layouts, .get_input_sources, .get_touchscreens, .get_wallpaper, .get_night_light, .get_capture_state, .{ .action = .get_camera } }) |query| {
+    for ([_]protocol.Request{ .get_runtime_info, .get_keyboard_layouts, .get_input_sources, .get_touchscreens, .get_wallpaper, .get_night_light, .get_capture_state, .theme_list, .{ .action = .get_camera } }) |query| {
         client.sandbox = .{};
         try std.testing.expectError(error.PermissionDenied, client.answer(arena.allocator(), null, query));
         client.sandbox = null;

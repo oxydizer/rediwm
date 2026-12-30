@@ -138,6 +138,7 @@ pub const Host = struct {
     notifications: @import("notifications/native_manager.zig").Manager = .{ .allocator = a, .locked = true },
     preferences: ?config.loader.Config = null,
     config_reload: @import("native_config_reload.zig").State = .{},
+    theme_lists_waiting: u8 = 0,
     /// rediwm-settings' connection to this desktop.
     ipc: ?*@import("ipc/native_server.zig") = null,
     session_locked: bool = false,
