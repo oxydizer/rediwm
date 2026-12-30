@@ -7,7 +7,6 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
-import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from desktop_zoom import build_client, wait_for
@@ -23,11 +22,11 @@ desktop_mode = "tiling"
 """
 
 
-def older(first, second):
-    """One app's two windows, 30:70, titled as an older version saved them."""
+def older(first, second, ratio):
+    """One app's two windows, titled as an older version saved them."""
     box = {"x": 9, "y": 9, "width": 300, "height": 200}
     rows = [{"app_id": "same-app", "title": f"{SENTINEL} {title}", "workspace": 1, "order": order, "geometry": box} for title, order in ((first, 5), (second, 6))]
-    return json.dumps({"version": 3, "workspaces": [{"id": 1, "visible": True, "nodes": [{"ratio": 0.3}, {"id": 5}, {"id": 6}]}], "windows": rows})
+    return json.dumps({"version": 3, "workspaces": [{"id": 1, "visible": True, "nodes": [{"ratio": ratio}, {"id": 5}, {"id": 6}]}], "windows": rows})
 
 
 def main():
@@ -38,10 +37,12 @@ def main():
         for path in (automatic, old):
             path.parent.mkdir(parents=True)
         # Its titles name the windows the other way round from their order.
-        automatic.write_text(older("Two", "One"))
-        old.write_text(older("Two", "One"))
+        automatic.write_text(older("Two", "One", 0.30))
+        # A distinct ratio makes a no-op restore fail, not merely look repeatable.
+        old.write_text(older("Two", "One", 0.42))
         before = old.read_bytes(), old.stat().st_mtime_ns
-        process, log = spawn_compositor(tmp, config_content=CONFIG)
+        process, log = spawn_compositor(tmp, config_content=CONFIG,
+            env_extra={"DBUS_SESSION_BUS_ADDRESS": "", "XDG_DATA_HOME": str(tmp / "data"), "REDIWM_FILES_DEVICES": "0"})
         clients = []
         try:
             with IPCClient(tmp, timeout=15) as ipc:
@@ -58,19 +59,27 @@ def main():
                     clients.append(subprocess.Popen([str(tmp / "client"), "--app-id", "same-app", "--title", f"{SENTINEL} {name}"], env=env))
                     ipc.wait_for("window_mapped", title=f"{SENTINEL} {name}")
                 first = next(row["id"] for row in ipc.get_windows() if row["title"].endswith("One"))
+                second = next(row["id"] for row in ipc.get_windows() if row["title"].endswith("Two"))
                 wait_for(lambda: 0.28 < widths() < 0.32, "at login the first window did not take the first place")
 
                 ipc.action("tiling_action", {"id": first, "action": "swap_right"})
                 wait_for(lambda: widths() > 0.6, "swap")
                 chord(67)
                 wait_for(new.exists, "named save")
-                # Twice, for the same result each time.
-                shares = []
-                for _ in range(2):
+                # Named restore traverses the stack back to front. Focus Two
+                # before each restore to put One first in that traversal.
+                # The reversed legacy titles must not override saved order.
+                def restore_old():
+                    ipc.focus_window(second)
+                    wait_for(lambda: (ipc.get_focused_window() or {}).get("id") == second, "Two focus before restore")
                     chord(68)
-                    time.sleep(1.2)
-                    shares.append(round(widths(), 2))
-                assert shares[0] == shares[1], shares
+                    wait_for(lambda: 0.40 < widths() < 0.44, "named restore did not put One in the 42% slot")
+
+                # Require actual geometry changes each time, not equal samples.
+                restore_old()
+                ipc.action("tiling_action", {"id": first, "action": "swap_right"})
+                wait_for(lambda: 0.56 < widths() < 0.60, "second swap did not disturb the restored layout")
+                restore_old()
                 wait_for(lambda: SENTINEL not in automatic.read_text(), "automatic save without titles", timeout=20)
             for path in (new, automatic):
                 rows = json.loads(path.read_text())["windows"]
