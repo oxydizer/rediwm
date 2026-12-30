@@ -47,6 +47,8 @@ pub const Snapshot = struct {
     trash_state: trash_watch.State = .{},
     volume_revision: u64 = 0,
     wallpaper: ?@import("wallpaper.zig").Image = null,
+    /// Of the native desktop's own wallpaper only.
+    wallpaper_status: ?@import("native_wallpaper.zig").Status = null,
     catalog: []const applications.AppEntry = &.{},
     catalog_published: bool = false,
     /// `bottom_exclusion` from the desktop config; null defers to the host.
@@ -234,6 +236,9 @@ pub const Worker = struct {
     layout: []const u8,
     theme_cfg: theme.Config,
     native_wallpaper: bool = false,
+    /// The latest choice of wallpaper, and the one whose scan came to nothing.
+    wallpaper_request: std.atomic.Value(u64) = .init(1),
+    wallpaper_lost: std.atomic.Value(u64) = .init(0),
     // The native scene owns a private runtime cwd; implicit terminal launches
     // start in the session home instead. Classic keeps its inherited cwd.
     native_terminal_home: bool = false,
@@ -390,13 +395,13 @@ pub const Worker = struct {
         signal(self.wake_worker);
     }
 
-    /// Asks the worker to rescan from the Wayland thread.
+    /// Asks the worker to rescan from the Wayland thread, whatever happens.
     pub fn updateTheme(self: *Worker, cfg: theme.Config) void {
         var next = cfg;
-        next.theme_name = a.dupe(u8, cfg.theme_name) catch return;
+        next.theme_name = a.dupe(u8, cfg.theme_name) catch return self.requestRefresh();
         next.override_root = a.dupe(u8, cfg.override_root) catch {
             a.free(next.theme_name);
-            return;
+            return self.requestRefresh();
         };
         _ = c.pthread_mutex_lock(&self.mutex);
         // The worker keeps its original search roots across theme changes.
@@ -408,6 +413,12 @@ pub const Worker = struct {
         self.pending_theme = next;
         _ = c.pthread_mutex_unlock(&self.mutex);
         self.requestRefresh();
+    }
+
+    /// Another wallpaper was chosen: only a scan that begins after this can
+    /// tell what became of it. The caller asks for one.
+    pub fn wallpaperChosen(self: *Worker) void {
+        _ = self.wallpaper_request.fetchAdd(1, .release);
     }
 
     pub fn requestRefresh(self: *Worker) void {
@@ -792,6 +803,9 @@ pub const Worker = struct {
         for (entries) |entry| try list.append(mem, .{ .path = try mem.dupe(u8, entry.path), .name = entry.name, .icon = systemIcon(self.theme_cfg, self.io, entry.kind, state.last_full, size), .folder = true, .cell = config.lookupBuiltin(mem, saved, entry.kind, entry.path), .builtin = entry.kind });
     }
     fn scan(self: *Worker) !*Snapshot {
+        // Before the configuration is read, so that it covers this request.
+        const request = self.wallpaper_request.load(.acquire);
+        errdefer self.wallpaper_lost.store(request, .release);
         _ = c.pthread_mutex_lock(&self.mutex);
         if (self.pending_theme) |next| {
             if (self.theme_owned) {
@@ -829,7 +843,9 @@ pub const Worker = struct {
             } else if (std.mem.eql(u8, key, "wallpaper_mode")) wallpaper_mode = std.meta.stringToEnum(@import("wallpaper.zig").Mode, std.mem.trim(u8, value, "\"")) orelse .fill else if (std.mem.eql(u8, key, "bottom_exclusion")) snap.bottom = std.math.clamp(std.fmt.parseInt(i32, value, 10) catch 64, 0, 4096) else if (std.mem.eql(u8, key, "icon_only_input")) snap.icon_only = std.mem.eql(u8, value, "true");
         }
         if (self.native_wallpaper) {
-            snap.wallpaper = @import("native_wallpaper.zig").load(mem, self.io, self.environ);
+            const found = @import("native_wallpaper.zig").load(mem, self.io, self.environ, request);
+            snap.wallpaper = found.image;
+            snap.wallpaper_status = found.status;
         } else if (wallpaper_path.len > 0) snap.wallpaper = @import("wallpaper.zig").load(mem, self.io, wallpaper_path, wallpaper_mode) catch null;
 
         const saved = std.Io.Dir.cwd().readFileAlloc(self.io, self.layout, mem, .limited(4 * 1024 * 1024)) catch "";

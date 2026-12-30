@@ -61,6 +61,7 @@ pub const App = struct {
     wallpaper: ?@import("wallpaper.zig").Image = null,
     /// Bumped whenever `wallpaper` changes to a different image.
     wallpaper_revision: u64 = 0,
+    wallpaper_status: @import("native_wallpaper.zig").Status = .{},
     notes: @import("notes.zig").Board = .{},
     icon_only: bool = false,
     /// `bottom_exclusion` from the desktop config, which beats the host's.
@@ -214,6 +215,7 @@ pub const App = struct {
         self.deletion.deinit();
         self.rename_editor.deinit();
         if (self.wallpaper) |wallpaper| a.free(wallpaper.pixels);
+        self.wallpaper_status.free(a);
         for (self.icons.items) |*icon| {
             icon.name_cache.deinit();
             icon.raster.deinit();
@@ -295,6 +297,11 @@ pub const App = struct {
         const snap = self.worker.take() orelse return;
         defer snap.destroy();
         const now = nowMs();
+        // Two files can hold the same picture, so this is no part of the image.
+        if (snap.wallpaper_status) |status| {
+            self.wallpaper_status.free(a);
+            self.wallpaper_status = status.copy(a);
+        }
         // Every rescan reloads the wallpaper; only a different image counts
         // as a change for hosts that draw it elsewhere too.
         if (!sameImage(self.wallpaper, snap.wallpaper)) {

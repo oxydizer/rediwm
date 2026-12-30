@@ -39,12 +39,18 @@ fn iconConfig(self: *Host) !@import("icon_theme.zig").Config {
 }
 
 /// Another icon theme or pack, for the taskbar and the desktop's own icons.
-pub fn reloadIcons(self: *Host) void {
-    const service = self.icon_service orelse return;
-    var cfg = iconConfig(self) catch return;
+/// Whether the desktop's worker was asked to scan.
+pub fn reloadIcons(self: *Host) bool {
+    const service = self.icon_service orelse return false;
+    var cfg = iconConfig(self) catch return false;
     cfg.generation = service.cfg.generation + 1;
-    service.reconfigure(cfg) catch |err| return std.log.warn("icon theme: {t}", .{err});
-    if (self.app) |*app| app.worker.updateTheme(service.cfg);
+    service.reconfigure(cfg) catch |err| {
+        std.log.warn("icon theme: {t}", .{err});
+        return false;
+    };
+    const app = if (self.app) |*value| value else return false;
+    app.worker.updateTheme(service.cfg);
+    return true;
 }
 
 pub fn iconReady(_: c_int, _: wl.EventMask, self: *Host) c_int {

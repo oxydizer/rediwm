@@ -8,36 +8,72 @@ const wallpapers = @import("../wallpapers.zig");
 const wallpaper = @import("wallpaper.zig");
 const log = std.log.scoped(.native_wallpaper);
 
-fn configuredPath(mem: std.mem.Allocator, io: std.Io, env: std.process.Environ) ![]u8 {
+/// What became of one load. The strings belong to whoever holds it; null where
+/// the worker did not get that far.
+pub const Status = struct {
+    /// `Worker.wallpaper_request` when the load began. 0: none has ended yet.
+    request: u64 = 0,
+    /// `[compositor] wallpaper` as this load read it from the file.
+    configured: ?[]const u8 = null,
+    /// The file it stands for.
+    resolved: ?[]const u8 = null,
+    /// The one that decoded: that file or a default.
+    loaded: ?[]const u8 = null,
+    /// It was not the chosen one, or there was none.
+    failed: bool = false,
+
+    /// What there is no memory for stays unknown.
+    pub fn copy(self: Status, mem: std.mem.Allocator) Status {
+        return .{
+            .request = self.request,
+            .configured = dupe(mem, self.configured),
+            .resolved = dupe(mem, self.resolved),
+            .loaded = dupe(mem, self.loaded),
+            .failed = self.failed,
+        };
+    }
+
+    pub fn free(self: Status, mem: std.mem.Allocator) void {
+        for ([_]?[]const u8{ self.configured, self.resolved, self.loaded }) |text| if (text) |value| mem.free(value);
+    }
+
+    fn dupe(mem: std.mem.Allocator, text: ?[]const u8) ?[]const u8 {
+        return mem.dupe(u8, text orelse return null) catch null;
+    }
+};
+
+pub const Load = struct { image: ?wallpaper.Image = null, status: Status };
+
+fn configuredPath(mem: std.mem.Allocator, io: std.Io, env: std.process.Environ, configured: *?[]const u8) ![]u8 {
     const path = try config.loader.resolvePath(env, mem);
-    defer mem.free(path);
     // Read without generating or migrating a user's configuration.
     const bytes = std.Io.Dir.cwd().readFileAlloc(io, path, mem, .limited(1 << 20)) catch |err| switch (err) {
-        error.FileNotFound => return wallpapers.resolve(mem, io, ""),
+        error.FileNotFound => {
+            configured.* = "";
+            return wallpapers.resolve(mem, io, "");
+        },
         else => return err,
     };
-    defer mem.free(bytes);
     var loaded = try config.loader.loadFromBytes(mem, bytes, path, env, io);
     defer loaded.deinit();
+    configured.* = mem.dupe(u8, loaded.compositor.wallpaper) catch null;
     return selection.resolve(mem, io, &loaded);
 }
 
-pub fn load(mem: std.mem.Allocator, io: std.Io, env: std.process.Environ) ?wallpaper.Image {
-    const requested = configuredPath(mem, io, env) catch |err| blk: {
+/// Everything in the result is of `arena`, and lives as long.
+pub fn load(arena: std.mem.Allocator, io: std.Io, env: std.process.Environ, request: u64) Load {
+    var status: Status = .{ .request = request };
+    status.resolved = configuredPath(arena, io, env, &status.configured) catch |err| blk: {
         log.warn("could not resolve configured wallpaper: {t}", .{err});
         break :blk null;
     };
-    defer if (requested) |path| mem.free(path);
-    const fallback = wallpapers.resolve(mem, io, "") catch null;
-    defer if (fallback) |path| mem.free(path);
-    const bundled_dir = wallpapers.bundledDir(mem, io) catch null;
-    defer if (bundled_dir) |path| mem.free(path);
-    const bundled = if (bundled_dir) |dir| std.fs.path.join(mem, &.{ dir, wallpapers.default_name }) catch null else null;
-    defer if (bundled) |path| mem.free(path);
+    const fallback = wallpapers.resolve(arena, io, "") catch null;
+    const bundled_dir = wallpapers.bundledDir(arena, io) catch null;
+    const bundled = if (bundled_dir) |dir| std.fs.path.join(arena, &.{ dir, wallpapers.default_name }) catch null else null;
 
     var attempted: [3][]const u8 = undefined;
     var count: usize = 0;
-    candidates: for ([_]?[]const u8{ requested, fallback, bundled }, 0..) |candidate, index| {
+    candidates: for ([_]?[]const u8{ status.resolved, fallback, bundled }, 0..) |candidate, index| {
         const path = candidate orelse continue;
         for (attempted[0..count]) |previous| {
             if (std.mem.eql(u8, previous, path)) break;
@@ -45,12 +81,43 @@ pub fn load(mem: std.mem.Allocator, io: std.Io, env: std.process.Environ) ?wallp
             attempted[count] = path;
             count += 1;
             // Keep the shared decoder, including isolation of foreign files.
-            return wallpaper.load(mem, io, path, .fill) catch |err| {
+            const image = wallpaper.load(arena, io, path, .fill) catch |err| {
                 log.warn("wallpaper candidate {d} could not be decoded: {t}", .{ index + 1, err });
                 continue :candidates;
             };
+            status.loaded = path;
+            status.failed = index != 0;
+            return .{ .image = image, .status = status };
         }
     }
     log.warn("no usable configured or default wallpaper", .{});
-    return null;
+    status.failed = true;
+    return .{ .status = status };
+}
+
+test "native read IPC wallpaper status names the chosen file, its default and a failure" {
+    const t = std.testing;
+    const io = t.io;
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    const mem = arena.allocator();
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try tmp.dir.realPathFileAlloc(io, ".", mem);
+    const settings = try std.fs.path.join(mem, &.{ root, "config.toml" });
+    const variable = try std.fmt.allocPrintSentinel(mem, "REDIWM_CONFIG={s}", .{settings}, 0);
+    const env: std.process.Environ = .{ .block = .{ .slice = &.{variable.ptr} } };
+    // No picture at all: this program has no share directory beside it.
+    const absent = try std.fs.path.join(mem, &.{ root, "absent.png" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "config.toml", .data = try std.fmt.allocPrint(mem, "[compositor]\nwallpaper = \"{s}\"\n", .{absent}) });
+    const none = load(mem, io, env, 7);
+    try t.expect(none.image == null and none.status.failed and none.status.loaded == null and none.status.request == 7);
+    try t.expectEqualStrings(absent, none.status.configured.?);
+    try t.expectEqualStrings(absent, none.status.resolved.?);
+
+    // Without memory the texts are unknown, and the rest still holds.
+    var failing = t.FailingAllocator.init(t.allocator, .{ .fail_index = 1 });
+    const partial = none.status.copy(failing.allocator());
+    defer partial.free(failing.allocator());
+    try t.expect(partial.configured != null and partial.resolved == null and partial.failed and partial.request == 7);
 }
