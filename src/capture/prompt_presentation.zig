@@ -1,5 +1,7 @@
 //! Only a dedicated empty scene bound to this ledger can qualify. The
 //! producer retains each buffer through present and revokes it on loss.
+const wlr = @import("wlroots");
+pub const ProducerSync = Scene.Sync;
 const Scene = @import("prompt_scene.zig");
 const Lease = @import("prompt_lease.zig");
 const grant = @import("../session/authority_grant.zig");
@@ -9,6 +11,7 @@ pub const Submission = struct { head: Lease.Head, scene: Scene = .{} };
 pub const Event = union(enum) {
     // Null denotes a failed or unclassifiable commit.
     commit: ?*@import("wlroots").Buffer,
+    gpu_commit: struct { output: *wlr.Output, state: *const wlr.Output.State },
     present: bool,
 };
 const Phase = enum { pending, committed, presented };
@@ -34,9 +37,42 @@ pub fn constructHead(self: *Ledger, i: usize, width: i32, height: i32) !void {
     try self.submissions[i].scene.constructEmpty(self.binding(i), width, height);
 }
 
+// Dormant. The caller owns the active roster and must never treat a staged
+// state as output admission. No ordinary scene or CPU producer fallback.
+pub fn constructGpuHead(self: *Ledger, i: usize, renderer: *anyopaque, output: *wlr.Output) !void {
+    errdefer self.revoke();
+    const n = self.submissions.len;
+    if (self.failed or i >= n or n > self.phases.len or output.width <= 0 or output.height <= 0 or
+        @as(i64, output.width) * output.height > @as(i64, @intCast(@as(usize, 32 * 1024 * 1024) / n)))
+        return error.InvalidHeadBudget;
+    for (self.submissions) |*entry| {
+        if (entry.scene.gpu) |gpu| {
+            if (gpu.producer.output == output) return error.DuplicateOutput;
+        } else if (entry.scene.origin != null) return error.MixedProducer;
+    }
+    try self.submissions[i].scene.constructGpu(self.binding(i), renderer, output);
+}
+
+pub fn prepareGpu(self: *Ledger, active: []const usize, id: usize, output: *wlr.Output, state: *wlr.Output.State) !void {
+    errdefer self.revoke();
+    if (output.commit_seq == 0xffffffff) return error.InvalidSequence;
+    const i = self.slot(active, .{ .id = id, .commit = output.commit_seq + 1 }) orelse return error.InvalidRoster;
+    for (self.submissions) |*item| if (item.scene.gpu == null) return error.MixedProducer;
+    const base = self.buffer(i) orelse return error.MissingProducer;
+    if (self.issued[i] or self.phases[i] != .pending or base.width != output.width or base.height != output.height or
+        !self.submissions[i].scene.isEmpty(self.binding(i))) return error.InvalidProducer;
+    self.output_transaction = true;
+    self.issued[i] = true;
+    state.* = wlr.Output.State.init();
+    errdefer state.finish();
+    state.setBuffer(base);
+    if (!self.submissions[i].scene.stageGpu(output, state)) return error.InvalidSync;
+}
+
 // In-place initialization matters for the embedded damage region. On
 // success the caller must finish the state even if the fence is revoked.
 pub fn prepareOutput(self: *Ledger, active: []const usize, id: usize, previous: u32, width: i32, height: i32, state: *@import("wlroots").Output.State) bool {
+    for (self.submissions) |*item| if (item.scene.gpu != null) return false;
     if (previous == 0xffffffff) return false;
     const i = self.slot(active, .{ .id = id, .commit = previous + 1 }) orelse return false;
     const base = self.buffer(i) orelse return false;
@@ -102,7 +138,13 @@ pub fn observe(self: *Ledger, active: []const usize, head: Lease.Head, event: Ev
     const i = self.slot(active, head) orelse return self.reject();
     if (!self.submissions[i].scene.isEmpty(self.binding(i))) return self.reject();
     switch (event) {
+        .gpu_commit => |event_state| {
+            if (!self.output_transaction or !self.issued[i] or self.phases[i] != .pending or
+                !self.submissions[i].scene.observeGpu(event_state.output, event_state.state)) return self.reject();
+            self.phases[i] = .committed;
+        },
         .commit => |candidate| {
+            if (self.submissions[i].scene.gpu != null) return self.reject();
             if ((self.output_transaction and !self.issued[i]) or self.phases[i] != .pending or candidate == null or candidate != self.buffer(i)) return self.reject();
             self.phases[i] = .committed;
         },

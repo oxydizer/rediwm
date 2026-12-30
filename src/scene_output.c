@@ -589,3 +589,71 @@ done:
     scene_output_clear_entries(r);
     return ok;
 }
+
+// Dedicated prompt producer. No scene entries, swapchain acquisition, cursor,
+// effects, output commit or fallback. Each timeline belongs to one allocation.
+#include <unistd.h>
+#include <wlr/backend.h>
+#include <wlr/render/wlr_renderer.h>
+#include <wlr/render/dmabuf.h>
+
+struct prompt_gpu {
+    struct wlr_buffer *buffer;
+    struct wlr_drm_syncobj_timeline *render, *display;
+    struct wlr_output *output;
+    void (*release)(struct prompt_gpu *);
+    void (*stage)(struct prompt_gpu *, struct wlr_output_state *);
+};
+
+static void prompt_gpu_release(struct prompt_gpu *gpu) {
+    if (gpu->buffer) wlr_buffer_drop(gpu->buffer);
+    if (gpu->render) wlr_drm_syncobj_timeline_unref(gpu->render);
+    if (gpu->display) wlr_drm_syncobj_timeline_unref(gpu->display);
+    free(gpu);
+}
+
+static void prompt_gpu_stage(struct prompt_gpu *gpu, struct wlr_output_state *state) {
+    wlr_output_state_set_wait_timeline(state, gpu->render, 1);
+    wlr_output_state_set_signal_timeline(state, gpu->display, 1);
+}
+
+struct prompt_gpu *rediwm_prompt_gpu_black(struct rediwm_output_renderer *r,
+        struct wlr_output *output) {
+    if (!output->enabled || !output->allocator || !output->swapchain ||
+            !output->renderer || output->renderer != r->wlr_renderer ||
+            !output->renderer->features.timeline || !output->backend->features.timeline)
+        return NULL;
+    const struct wlr_drm_format *format = &output->swapchain->format;
+    if (format->format != DRM_FORMAT_XRGB8888 && format->format != DRM_FORMAT_ARGB8888)
+        return NULL;
+    const int fd = wlr_backend_get_drm_fd(output->backend);
+    if (fd < 0) return NULL;
+    struct prompt_gpu *gpu = calloc(1, sizeof(*gpu));
+    if (!gpu) return NULL;
+    gpu->output = output;
+    gpu->release = prompt_gpu_release;
+    gpu->stage = prompt_gpu_stage;
+    gpu->render = wlr_drm_syncobj_timeline_create(fd);
+    gpu->display = wlr_drm_syncobj_timeline_create(fd);
+    if (!gpu->render || !gpu->display) goto fail;
+    gpu->buffer = wlr_allocator_create_buffer(output->allocator, output->width, output->height, format);
+    struct wlr_dmabuf_attributes dma;
+    if (!gpu->buffer || !wlr_buffer_get_dmabuf(gpu->buffer, &dma) ||
+            dma.format != format->format || dma.width != output->width || dma.height != output->height)
+        goto fail;
+    struct wlr_render_pass *pass = rediwm_scene_pass_begin(r->pass, gpu->buffer,
+        &(struct wlr_buffer_pass_options){.signal_timeline = gpu->render, .signal_point = 1});
+    if (!pass) goto fail;
+    wlr_render_pass_add_rect(pass, &(struct wlr_render_rect_options){
+        .box = {0, 0, output->width, output->height}, .color = {0, 0, 0, 1},
+        .blend_mode = WLR_RENDER_BLEND_MODE_NONE});
+    if (!wlr_render_pass_submit(pass)) goto fail;
+    // Require an actual published fence. Export does not imply completion.
+    const int sync_fd = wlr_drm_syncobj_timeline_export_sync_file(gpu->render, 1);
+    if (sync_fd < 0) goto fail;
+    close(sync_fd);
+    return gpu;
+fail:
+    prompt_gpu_release(gpu);
+    return NULL;
+}

@@ -296,7 +296,41 @@ pub const Exclusive = struct {
         }
     };
 
+    // Stand-in addresses only. Never pass these identities into wlroots.
+    // This tests one-shot synchronization metadata, not GPU completion.
+    fn checkProducerSync() !void {
+        var render: u8 = 0;
+        var display: u8 = 0;
+        const Sync = Fence.Presentation.ProducerSync;
+        var state = wlr.Output.State.init();
+        defer state.finish();
+        var candidate = state;
+        candidate.committed.wait_timeline = true;
+        candidate.committed.signal_timeline = true;
+        candidate.wait_timeline = &render;
+        candidate.signal_timeline = &display;
+        candidate.wait_point = 1;
+        candidate.signal_point = 1;
+        var good = Sync{ .render = &render, .display = &display };
+        if (!good.issue() or !good.observe(&candidate) or good.observe(&candidate) or good.issue())
+            return error.ReusedProducer;
+        for (0..6) |fault| {
+            var wrong = candidate;
+            switch (fault) {
+                0 => wrong.wait_timeline = &display,
+                1 => wrong.signal_timeline = &render,
+                2 => wrong.wait_point = 0,
+                3 => wrong.signal_point = 2,
+                4 => wrong.committed.wait_timeline = false,
+                else => wrong.committed.signal_timeline = false,
+            }
+            var sync = Sync{ .render = &render, .display = &display };
+            if (!sync.issue() or sync.observe(&wrong) or sync.observe(&candidate)) return error.InvalidProducerSync;
+        }
+    }
+
     fn checkOwnership(self: *Exclusive) !void {
+        try checkProducerSync();
         var probe = self.fence;
         probe.presentation = null;
         var trial: Batch = .{};

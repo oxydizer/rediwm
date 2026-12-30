@@ -589,8 +589,14 @@ pub fn handlePromptCommit(listener: *wl.Listener(*wlr.Output.event.Commit), even
     var fields = state.committed;
     if (event.output != output.wlr_output or !fields.buffer or state.tearing_page_flip)
         return fence.invalidateLease();
-    // Only buffer and damage are understood here. Reject modesets, layers
-    // and unclassified state even if the buffer identity happens to match.
+    // Only a dedicated GPU producer may claim the paired timeline fields.
+    // The ledger checks both object identities and points. The headless
+    // admission guard in promptFeedback remains unchanged.
+    const synced = fields.wait_timeline and fields.signal_timeline;
+    if (synced) {
+        fields.wait_timeline = false;
+        fields.signal_timeline = false;
+    }
     fields.buffer = false;
     fields.damage = false;
     if (@as(u32, @bitCast(fields)) != 0) return fence.invalidateLease();
@@ -599,7 +605,11 @@ pub fn handlePromptCommit(listener: *wl.Listener(*wlr.Output.event.Commit), even
         state.buffer_src_box.width != 0 or state.buffer_src_box.height != 0 or
         state.buffer_dst_box.width != 0 or state.buffer_dst_box.height != 0)
         return fence.invalidateLease();
-    promptFeedback(output, event.output.commit_seq, .{ .commit = buffer });
+    if (synced) {
+        promptFeedback(output, event.output.commit_seq, .{ .gpu_commit = .{ .output = event.output, .state = state } });
+    } else {
+        promptFeedback(output, event.output.commit_seq, .{ .commit = buffer });
+    }
 }
 
 pub fn handlePresent(listener: *wl.Listener(*wlr.Output.event.Present), event: *wlr.Output.event.Present) void {

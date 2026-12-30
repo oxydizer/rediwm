@@ -1,6 +1,4 @@
-//! Independently constructed, opaque empty Classic frame. No scene tree,
-//! client buffer, texture, pool, import, write mapping or output submission.
-//! The owner stays at one address through revoke. Only the fixture creates it.
+//! Dedicated CPU fixture and private GPU producer. Neither can submit an output.
 const std = @import("std");
 const wlr = @import("wlroots");
 const grant = @import("../session/authority_grant.zig");
@@ -53,6 +51,74 @@ const Storage = struct {
     }
 };
 
+// Layout shared with scene_output.c. Only the dedicated producer returns
+// this capability. Stage/release stay indirect so CPU-only fixtures need no
+// renderer linkage. Both fresh timelines use their first and only point.
+const Producer = extern struct {
+    base: *wlr.Buffer,
+    render: *anyopaque,
+    display: *anyopaque,
+    output: *wlr.Output,
+    release: *const fn (*Producer) callconv(.c) void,
+    stage: *const fn (*Producer, *wlr.Output.State) callconv(.c) void,
+};
+extern fn rediwm_prompt_gpu_black(renderer: *anyopaque, output: *wlr.Output) ?*Producer;
+
+pub const Sync = struct {
+    render: *anyopaque,
+    display: *anyopaque,
+    phase: enum { fresh, issued, observed, dead } = .fresh,
+
+    pub fn issue(self: *Sync) bool {
+        if (self.phase != .fresh or self.render == self.display) {
+            self.phase = .dead;
+            return false;
+        }
+        self.phase = .issued;
+        return true;
+    }
+
+    pub fn observe(self: *Sync, state: *const wlr.Output.State) bool {
+        const valid = self.phase == .issued and state.committed.wait_timeline and
+            state.committed.signal_timeline and state.wait_timeline == self.render and
+            state.signal_timeline == self.display and state.wait_point == 1 and state.signal_point == 1;
+        self.phase = if (valid) .observed else .dead;
+        return valid;
+    }
+};
+
+const Gpu = struct {
+    producer: *Producer,
+    binding: Binding,
+    width: i32,
+    height: i32,
+    sync: Sync,
+};
+
+
+pub fn constructGpu(self: *Scene, binding: Binding, renderer: *anyopaque, output: *wlr.Output) !void {
+    if (self.origin != null or binding.head.id == 0 or output.commit_seq == 0xffffffff or
+        binding.head.commit != output.commit_seq + 1 or binding.topology == 0 or binding.seat_epoch == 0 or
+        binding.ticket.manager_generation == 0 or !binding.ticket.challenge.valid()) return error.InvalidEmptyScene;
+    self.origin = self;
+    const producer = rediwm_prompt_gpu_black(renderer, output) orelse return error.NoExplicitProducer;
+    self.gpu = .{ .producer = producer, .binding = binding, .width = output.width, .height = output.height,
+        .sync = .{ .render = producer.render, .display = producer.display } };
+}
+
+pub fn stageGpu(self: *Scene, output: *wlr.Output, state: *wlr.Output.State) bool {
+    const gpu = if (self.gpu) |*value| value else return false;
+    if (gpu.producer.output != output or state.buffer != gpu.producer.base or !gpu.sync.issue()) return false;
+    gpu.producer.stage(gpu.producer, state);
+    return true;
+}
+
+pub fn observeGpu(self: *Scene, output: *wlr.Output, state: *const wlr.Output.State) bool {
+    const gpu = if (self.gpu) |*value| value else return false;
+    return output == gpu.producer.output and state.buffer == gpu.producer.base and gpu.sync.observe(state);
+}
+
+gpu: ?Gpu = null,
 origin: ?*const Scene = null,
 storage: ?*Storage = null,
 
@@ -76,15 +142,21 @@ pub fn constructEmpty(self: *Scene, binding: Binding, width: i32, height: i32) !
 // take a wlroots lock. Never cast a candidate output buffer to Storage.
 pub fn buffer(self: *const Scene, binding: Binding) ?*wlr.Buffer {
     if (self.origin != self) return null;
-    const storage = self.storage orelse return null;
-    const frozen = storage.binding;
-    if (storage.revoked or storage.base.dropped or storage.base.impl != &Storage.impl or
-        storage.base.width != storage.width or storage.base.height != storage.height or
-        frozen.ledger != binding.ledger or frozen.owner != binding.owner or
+    const frozen = if (self.gpu) |gpu| gpu.binding else (self.storage orelse return null).binding;
+    if (frozen.ledger != binding.ledger or frozen.owner != binding.owner or
         frozen.ticket.manager_generation != binding.ticket.manager_generation or
         !frozen.ticket.challenge.eql(binding.ticket.challenge) or frozen.seat_epoch != binding.seat_epoch or
         frozen.topology != binding.topology or frozen.head.id != binding.head.id or
         frozen.head.commit != binding.head.commit) return null;
+    if (self.gpu) |gpu| {
+        const base = gpu.producer.base;
+        if (gpu.sync.phase == .dead or base.dropped or base.width != gpu.width or base.height != gpu.height or
+            gpu.producer.render != gpu.sync.render or gpu.producer.display != gpu.sync.display) return null;
+        return base;
+    }
+    const storage = self.storage orelse return null;
+    if (storage.revoked or storage.base.dropped or storage.base.impl != &Storage.impl or
+        storage.base.width != storage.width or storage.base.height != storage.height) return null;
     return &storage.base;
 }
 
@@ -92,11 +164,18 @@ pub fn buffer(self: *const Scene, binding: Binding) ?*wlr.Buffer {
 // sample a few pixels of a caller-supplied or ordinary output buffer.
 pub fn isEmpty(self: *const Scene, binding: Binding) bool {
     const base = self.buffer(binding) orelse return false;
+    // GPU classification derives solely from private construction and custody.
+    if (self.gpu != null) return !base.accessing_data_ptr;
     return !base.accessing_data_ptr and std.mem.allEqual(u32, self.storage.?.pixels, black);
 }
 
 pub fn revoke(self: *Scene) void {
     if (self.origin != self) return;
+    if (self.gpu) |gpu| {
+        self.gpu = null;
+        gpu.producer.release(gpu.producer);
+        return;
+    }
     const storage = self.storage orelse return;
     self.storage = null;
     storage.revoked = true;
