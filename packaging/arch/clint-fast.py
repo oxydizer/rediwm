@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Local fast Clint package: rebuild native desktop/supervisor over the scanout import trace proof.
+"""Local fast Clint package: rebuild native desktop/supervisor over the qualified XWM/feedback proof.
 
 Run as the normal makepkg user. Never installs a package or edits the original
-PKGBUILD. The scanout import trace proof archive remains the offline rollback.
+PKGBUILD. The qualified XWM/feedback proof archive remains the offline rollback.
 """
 import argparse
 import hashlib
@@ -14,8 +14,8 @@ import shlex
 import subprocess
 import tarfile
 
-BASE = "f27e324f4ce10d146314676fb360a4e07c2aa9be"
-TARGET = "cd8791ccc5188287918b5b6fc7df8149f7767f5b"
+BASE = "cd8791ccc5188287918b5b6fc7df8149f7767f5b"
+TARGET = "9247ea823fee2f24d31b12138ee183115086c77e"
 BUILD_BLOB = "f66bc793142c663fd083bdb919e7de21d32f472c"
 PKGNAME = "rediwm-git"
 BINARIES = {"usr/bin/rediwm-native-desktop", "usr/bin/rediwm-native-session"}
@@ -31,16 +31,12 @@ REQUIRED = BINARIES | {
 BACKUPS = {"etc/rediwm/dm.conf", "etc/pam.d/rediwm-greeter",
            "etc/pam.d/rediwm-dm", "etc/pam.d/rediwm-dm-autologin"}
 ALLOWED = {
-    "src/native/dmabuf.h",
     "src/native/server.h",
     "src/native_dmabuf.zig",
-    "src/native_kms.zig",
-    "src/native_kms_gpu.zig",
-    "src/native_kms_output.zig",
-    "src/native_xwm.zig",
+    "src/native_seat_windows.zig",
+    "src/native_tree.zig",
+    "src/native_window.zig",
     "src/native_xwm_windows.zig",
-    "tests/native_scene/dmabuf.zig",
-    "tests/native_scene/outer.py",
     "tests/native_scene/rootless.py",
     "tests/native_scene/trace.zig",
     "tests/native_scene/xwm.zig",
@@ -48,7 +44,7 @@ ALLOWED = {
 }
 META = {".PKGINFO", ".BUILDINFO", ".MTREE"}
 META_IGNORE = {"pkgver", "builddate", "size", "packager"}
-MARKER = "# Generated local Clint fast package (scanout import trace proof baseline)"
+MARKER = "# Generated local Clint fast package (qualified XWM/feedback proof baseline)"
 
 def run(args, **kw):
     return subprocess.run(args, check=True, **kw)
@@ -124,8 +120,8 @@ def pin_matches(ver, pin):
     return bool(match and pin.startswith(match[1]))
 
 def check_baseline(meta, rows):
-    require(pin_matches(version(meta), BASE), f"Not exact scanout import trace proof package version: {version(meta)}")
-    require(meta.get("arch") == ["x86_64"], "Expected x86_64 scanout import trace proof")
+    require(pin_matches(version(meta), BASE), f"Not exact qualified XWM/feedback proof package version: {version(meta)}")
+    require(meta.get("arch") == ["x86_64"], "Expected x86_64 qualified XWM/feedback proof")
     require(REQUIRED <= rows.keys(), f"Baseline is incomplete: {sorted(REQUIRED-rows.keys())}")
     require(BACKUPS <= set(meta.get("backup", [])), "Baseline lacks expected Pacman backup declarations")
     for p in REQUIRED:
@@ -135,7 +131,7 @@ def check_baseline(meta, rows):
 
 def check_installed(meta, rows):
     require(output(["pacman", "-Q", PKGNAME]) == f"{PKGNAME} {version(meta)}",
-            "Installed package is not the selected exact scanout import trace proof rollback archive")
+            "Installed package is not the selected exact qualified XWM/feedback proof rollback archive")
     for p in BINARIES | {"usr/bin/rediwm", "usr/bin/rediwm-dm"}:
         path = "/" + p
         require(output(["pacman", "-Qoq", path]) == PKGNAME, f"Wrong package owner: {path}")
@@ -182,7 +178,7 @@ prepare() {
   git diff --no-renames --name-only -z "$_clint_base" HEAD > "$changed" || { rm -f "$changed"; return 1; }
   while IFS= read -r -d '' path; do
     case "$path" in
-      src/native/dmabuf.h|src/native/server.h|src/native_dmabuf.zig|src/native_kms.zig|src/native_kms_gpu.zig|src/native_kms_output.zig|src/native_xwm.zig|src/native_xwm_windows.zig|tests/native_scene/dmabuf.zig|tests/native_scene/outer.py|tests/native_scene/rootless.py|tests/native_scene/trace.zig|tests/native_scene/xwm.zig|tests/xwayland_client.c) ;;
+      src/native/server.h|src/native_dmabuf.zig|src/native_seat_windows.zig|src/native_tree.zig|src/native_window.zig|src/native_xwm_windows.zig|tests/native_scene/rootless.py|tests/native_scene/trace.zig|tests/native_scene/xwm.zig|tests/xwayland_client.c) ;;
       *) printf 'Shared or unreviewed source changed: %s\n' "$path" >&2; rm -f "$changed"; return 1 ;;
     esac
   done < "$changed"
@@ -244,8 +240,8 @@ def make_recipe(original, target, archive, checksum):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--work", type=Path, default=Path.home()/"Projects/clint-fifth-c0Zdpr")
-    parser.add_argument("--target", default=TARGET, help="Exact reviewed native-only descendant of scanout import trace proof")
-    parser.add_argument("--base", type=Path, help="Exact scanout import trace proof .pkg.tar.zst archive (autofind if omitted)")
+    parser.add_argument("--target", default=TARGET, help="Exact reviewed native-only descendant of qualified XWM/feedback proof")
+    parser.add_argument("--base", type=Path, help="Exact qualified XWM/feedback proof .pkg.tar.zst archive (autofind if omitted)")
     args = parser.parse_args()
     require(os.getuid() != 0, "Run as the ordinary makepkg user, not root")
     require(args.target == TARGET, "Use only the exact reviewed target; re-audit new source changes first")
@@ -260,7 +256,7 @@ def main():
     archive = args.base
     if archive is None:
         candidates = list(work.glob(f"rediwm-git-*{BASE[:8]}*.pkg.tar.zst")) + list((work/"clint-fast-packages").glob(f"rediwm-git-*{BASE[:8]}*.pkg.tar.zst"))
-        require(len(candidates) == 1, "Pass --base with the exact scanout import trace proof archive")
+        require(len(candidates) == 1, "Pass --base with the exact qualified XWM/feedback proof archive")
         archive = candidates[0]
     archive = archive.resolve()
     old_meta, old_rows = manifest(archive)
@@ -291,7 +287,7 @@ def main():
     require(package.parent == destination and package != archive, "Unexpected output package location")
     new_meta, new_rows = manifest(package)
     changed = compare_packages(old_meta, old_rows, new_meta, new_rows, args.target)
-    print("PASS: package metadata, backup/PAM declarations, all other payload bytes, ownership, modes and links match scanout import trace proof")
+    print("PASS: package metadata, backup/PAM declarations, all other payload bytes, ownership, modes and links match qualified XWM/feedback proof")
     print("Changed native files:", ", ".join(sorted(changed)) or "(identical)")
     print("Package:", package)
     print("Rollback:", archive)
