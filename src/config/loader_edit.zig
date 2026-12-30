@@ -1,6 +1,8 @@
 //! Config file editing: rewrite or splice one section of the TOML in place.
 
 const std = @import("std");
+const writeRegular = @import("platform").fs.writeRegular;
+const readConfig = @import("path.zig").read;
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const theme_mod = @import("ui").theme;
@@ -56,7 +58,7 @@ pub fn replaceThemeSection(allocator: Allocator, io: Io, path: []const u8, theme
 pub fn replaceThemeOverrides(allocator: Allocator, io: Io, path: []const u8, theme: Theme, defaults: Theme, base: []const u8) void {
     var buf: std.ArrayList(u8) = .empty;
     defer buf.deinit(allocator);
-    const existing = Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(1 << 20)) catch null;
+    const existing = readConfig(allocator, path) catch null;
     defer if (existing) |bytes| allocator.free(bytes);
     theme_mod.writeOverridesPreservingChromeHeight(allocator, &buf, theme, defaults, base, existing orelse "") catch return;
     rewriteSection(allocator, io, path, "[theme]", buf.items);
@@ -85,10 +87,12 @@ pub fn replaceTaskbarThemeSection(allocator: Allocator, io: Io, path: []const u8
 /// Replaces the section starting with `header` by `body` (a whole section,
 /// header line included), or removes it for null, leaving everything else as
 /// it was. A section that is not there yet goes at the end.
-pub fn rewriteSection(allocator: Allocator, io: Io, path: []const u8, header: []const u8, body: ?[]const u8) void {
-    const existing = Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(1 << 20)) catch {
+pub fn rewriteSection(allocator: Allocator, _: Io, path: []const u8, header: []const u8, body: ?[]const u8) void {
+    const existing = readConfig(allocator, path) catch |err| {
+        // A file that is there and cannot be read keeps what it has.
+        if (err != error.FileNotFound) return log.warn("rewrite '{s}' in '{s}': {}", .{ header, path, err });
         const text = body orelse return;
-        Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = text }) catch return;
+        writeRegular(allocator, path, text) catch return;
         return;
     };
     defer allocator.free(existing);
@@ -96,7 +100,7 @@ pub fn rewriteSection(allocator: Allocator, io: Io, path: []const u8, header: []
     var out: std.ArrayList(u8) = .empty;
     defer out.deinit(allocator);
     spliceSection(allocator, &out, existing, header, body) catch return;
-    Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = out.items }) catch |err| {
+    writeRegular(allocator, path, out.items) catch |err| {
         log.warn("rewrite '{s}' in '{s}': {}", .{ header, path, err });
     };
 }

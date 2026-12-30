@@ -261,12 +261,12 @@ fn dropIndexesLocked(allocator: Allocator) void {
     theme_files = .empty;
 }
 
-fn loadThemeIndex(allocator: Allocator, io: Io, cfg: Config, theme_name: []const u8) !?Theme {
+fn loadThemeIndex(allocator: Allocator, _: Io, cfg: Config, theme_name: []const u8) !?Theme {
     for (cfg.base_dirs) |base_dir| {
         const index_path = try std.fmt.allocPrint(allocator, "{s}/{s}/index.theme", .{ base_dir, theme_name });
         defer allocator.free(index_path);
 
-        const contents = Io.Dir.cwd().readFileAlloc(io, index_path, allocator, .limited(1 << 20)) catch continue;
+        const contents = @import("platform").fs.readRegular(allocator, index_path, 1 << 20, true) catch continue;
         defer allocator.free(contents);
 
         const parsed = try parseIndexTheme(allocator, contents);
@@ -658,7 +658,7 @@ pub fn listNames(a: Allocator, io: Io, cfg: Config) ![][]const u8 {
             if (found) continue;
             const index = try std.fs.path.join(a, &.{ base, entry.name, "index.theme" });
             defer a.free(index);
-            const contents = Io.Dir.cwd().readFileAlloc(io, index, a, .limited(1 << 20)) catch continue;
+            const contents = @import("platform").fs.readRegular(a, index, 1 << 20, true) catch continue;
             defer a.free(contents);
             var parsed = try parseIndexTheme(a, contents);
             defer parsed.deinit(a);

@@ -1,6 +1,7 @@
 //! Patch only the selected connector's mode, scale or position fields, then atomically replace
 //! the config. Validate both versions so an invalid file is never overwritten.
 const std = @import("std");
+const readConfig = @import("path.zig").read;
 const Io = std.Io;
 const loader = @import("loader.zig");
 const theme = @import("ui").theme;
@@ -20,9 +21,10 @@ pub const Prepared = struct {
     pub fn publish(self: Prepared) !void {
         // Do not overwrite an external editor's newer state while the
         // compositor was testing the staged output change.
-        const current = try Io.Dir.cwd().readFileAlloc(self.io, self.path, self.allocator, .limited(1 << 20));
+        const current = try readConfig(self.allocator, self.path);
         defer self.allocator.free(current);
         if (!std.mem.eql(u8, self.original, current)) return error.ConfigChanged;
+        try @import("platform").fs.checkReplaceable(self.allocator, self.path);
         try Io.Dir.rename(.cwd(), self.temporary, .cwd(), self.path, self.io);
     }
 
@@ -49,7 +51,7 @@ pub fn prepareAll(allocator: std.mem.Allocator, io: Io, path: []const u8, patche
         // This parser's strings do not decode escapes, so reject unsafe names.
         if (std.mem.indexOfAny(u8, patch.output, "\"\\\r\n") != null) return error.InvalidOutputName;
     }
-    const original = try Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(1 << 20));
+    const original = try readConfig(allocator, path);
     errdefer allocator.free(original);
     var old = try loader.parse(allocator, original, path);
     defer old.deinit();

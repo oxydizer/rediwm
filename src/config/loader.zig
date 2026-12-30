@@ -621,7 +621,7 @@ pub fn generateDefault(io: Io, path: []const u8) !void {
     if (std.fs.path.dirname(path)) |dir| {
         try Io.Dir.cwd().createDirPath(io, dir);
     }
-    try Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = default_file.source });
+    try @import("platform").fs.writeRegular(std.heap.page_allocator, path, default_file.source);
 }
 
 pub fn loadDefault(allocator: Allocator, io: Io, environ: std.process.Environ) !Config {
@@ -643,7 +643,7 @@ pub fn loadDefault(allocator: Allocator, io: Io, environ: std.process.Environ) !
 }
 
 pub fn load(path: []const u8, allocator: Allocator, io: Io, environ: std.process.Environ) !Config {
-    const bytes = Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(1 << 20)) catch |err| {
+    const bytes = @import("path.zig").read(allocator, path) catch |err| {
         log.warn("failed to read '{s}': {}", .{ path, err });
         return err;
     };
@@ -790,14 +790,11 @@ pub fn overlayThemeFile(allocator: Allocator, theme: *Theme, path: []const u8) !
 }
 
 pub fn fileExists(io: Io, path: []const u8) bool {
-    const bytes = Io.Dir.cwd().readFileAlloc(io, path, std.heap.page_allocator, .limited(1)) catch |err| switch (err) {
-        error.FileNotFound => return false,
-        else => return true,
-    };
-    std.heap.page_allocator.free(bytes);
-    return true;
+    // Opening it to see could wait for ever.
+    if (Io.Dir.cwd().statFile(io, path, .{})) |_| return true else |err| return err != error.FileNotFound;
 }
 
 test {
     _ = @import("loader_tests.zig");
+    _ = @import("file_safety_tests.zig");
 }

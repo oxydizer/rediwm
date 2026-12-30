@@ -78,6 +78,7 @@ pub fn statFd(fd: c_int) ?DescriptorStat {
 
 pub const ReadError = std.mem.Allocator.Error || error{
     FileNotFound,
+    AccessDenied,
     /// It cannot be opened, or reading failed.
     Unreadable,
     /// A pipe, socket, device or directory.
@@ -93,24 +94,12 @@ pub fn readRegular(a: std.mem.Allocator, path: []const u8, limit: usize, follow:
     const name = try a.dupeSentinel(u8, path, 0);
     defer a.free(name);
     if (std.mem.indexOfScalar(u8, path, 0) != null) return error.FileNotFound;
-    // Opening alone can already do something to a device.
-    const named = statAt(cwd, name, follow) orelse return error.FileNotFound;
-    if (named.mode & std.posix.S.IFMT != std.posix.S.IFREG) return error.NotRegular;
-    const flags: std.posix.O = .{ .ACCMODE = .RDONLY, .CLOEXEC = true, .NONBLOCK = true, .NOCTTY = true, .NOFOLLOW = !follow };
-    const fd = while (true) {
-        const opened = std.c.open(name, flags, @as(c_uint, 0));
-        if (opened >= 0) break opened;
-        switch (std.posix.errno(opened)) {
-            .INTR => continue,
-            .NOENT, .NOTDIR => return error.FileNotFound,
-            // A socket, or a pipe without its other end.
-            .NXIO => return error.NotRegular,
-            else => return error.Unreadable,
-        }
+    const fd = openRegular(name, .{ .ACCMODE = .RDONLY, .NOFOLLOW = !follow }) catch |err| return switch (err) {
+        error.Unopened => error.Unreadable,
+        else => |known| known,
     };
     defer _ = std.c.close(fd);
     const opened = statFd(fd) orelse return error.Unreadable;
-    if (opened.mode & std.posix.S.IFMT != std.posix.S.IFREG) return error.NotRegular;
     var bytes: std.ArrayList(u8) = .empty;
     errdefer bytes.deinit(a);
     // One byte more than it says, to see the end without growing.
@@ -127,6 +116,63 @@ pub fn readRegular(a: std.mem.Allocator, path: []const u8, limit: usize, follow:
         if (count == 0) return bytes.toOwnedSlice(a);
         bytes.items.len += @intCast(count);
     }
+}
+
+/// An open regular file, never waited for. The path is looked at first, as
+/// opening alone can already do something to a device; if one is put there
+/// just then, it is opened, and closed again.
+fn openRegular(name: [*:0]const u8, wanted: std.posix.O) error{ FileNotFound, AccessDenied, NotRegular, Unopened }!c_int {
+    if (statAt(cwd, name, !wanted.NOFOLLOW)) |named| {
+        if (named.mode & std.posix.S.IFMT != std.posix.S.IFREG) return error.NotRegular;
+    }
+    var flags = wanted;
+    flags.CLOEXEC = true;
+    flags.NONBLOCK = true;
+    flags.NOCTTY = true;
+    const fd = while (true) {
+        const opened = std.c.open(name, flags, @as(c_uint, 0o666));
+        if (opened >= 0) break opened;
+        switch (std.posix.errno(opened)) {
+            .INTR => continue,
+            .NOENT, .NOTDIR => return error.FileNotFound,
+            .ACCES, .PERM => return error.AccessDenied,
+            // A socket, or a pipe without its other end; a directory to write to.
+            .NXIO, .ISDIR => return error.NotRegular,
+            else => return error.Unopened,
+        }
+    };
+    errdefer _ = std.c.close(fd);
+    const opened = statFd(fd) orelse return error.Unopened;
+    if (opened.mode & std.posix.S.IFMT != std.posix.S.IFREG) return error.NotRegular;
+    return fd;
+}
+
+pub const WriteError = error{ OutOfMemory, FileNotFound, AccessDenied, NotRegular, WriteFailed };
+
+/// Gives a file new contents in place, as `Dir.writeFile` does: it is made if
+/// it is missing, a symbolic link is followed, and owner and mode stay. What
+/// is no regular file is refused, and neither emptied nor written to.
+pub fn writeRegular(a: std.mem.Allocator, path: []const u8, data: []const u8) WriteError!void {
+    if (std.mem.indexOfScalar(u8, path, 0) != null) return error.FileNotFound;
+    const name = try a.dupeSentinel(u8, path, 0);
+    defer a.free(name);
+    const fd = openRegular(name, .{ .ACCMODE = .WRONLY, .CREAT = true }) catch |err| return switch (err) {
+        error.Unopened => error.WriteFailed,
+        else => |known| known,
+    };
+    defer _ = std.c.close(fd);
+    // Only now: opening with TRUNC would empty before anything is checked.
+    if (std.c.ftruncate(fd, 0) != 0) return error.WriteFailed;
+    try writeAll(fd, data);
+}
+
+/// Before a new file is moved over `path`. Moving opens and waits for nothing,
+/// but would put a file where a pipe or a device was.
+pub fn checkReplaceable(a: std.mem.Allocator, path: []const u8) error{ OutOfMemory, NotRegular }!void {
+    const name = try a.dupeSentinel(u8, path, 0);
+    defer a.free(name);
+    const named = statAt(cwd, name, true) orelse return;
+    if (named.mode & std.posix.S.IFMT != std.posix.S.IFREG) return error.NotRegular;
 }
 
 test "only a regular file is read, and nothing else is waited for" {
@@ -167,6 +213,28 @@ test "only a regular file is read, and nothing else is waited for" {
     try tmp.dir.symLink(io, "pipe", "to-pipe", .{});
     try t.expectError(error.NotRegular, readRegular(a, try at(a, root, "pipe"), 1 << 20, true));
     try t.expectError(error.NotRegular, readRegular(a, try at(a, root, "to-pipe"), 1 << 20, true));
+
+    // Writing: shorter contents, through a link, in the same file with its mode.
+    try t.expectEqual(@as(c_int, 0), std.c.chmod(try at(a, root, "file"), 0o640));
+    const before = stat(try at(a, root, "file")).?;
+    try writeRegular(a, try at(a, root, "link"), "short");
+    try t.expectEqualStrings("short", try readRegular(a, try at(a, root, "file"), 100, false));
+    try t.expectEqual(before, stat(try at(a, root, "file")).?);
+    try writeRegular(a, try at(a, root, "new"), "made");
+    try t.expectEqualStrings("made", try readRegular(a, try at(a, root, "new"), 100, false));
+    try t.expectError(error.FileNotFound, writeRegular(a, try at(a, root, "none/new"), ""));
+    try t.expectError(error.NotRegular, writeRegular(a, root, "x"));
+    try t.expectError(error.NotRegular, writeRegular(a, "/dev/full", "x"));
+    // Also with somebody at the other end: nothing arrives.
+    const reader = std.c.open(try at(a, root, "pipe"), .{ .ACCMODE = .RDONLY, .NONBLOCK = true }, @as(c_uint, 0));
+    defer _ = std.c.close(reader);
+    try t.expectError(error.NotRegular, writeRegular(a, try at(a, root, "pipe"), "x"));
+    try t.expectError(error.NotRegular, writeRegular(a, try at(a, root, "to-pipe"), "x"));
+    var byte: [1]u8 = undefined;
+    try t.expectEqual(@as(isize, 0), std.c.read(reader, &byte, 1));
+    try t.expectError(error.NotRegular, checkReplaceable(a, try at(a, root, "to-pipe")));
+    try checkReplaceable(a, try at(a, root, "link"));
+    try checkReplaceable(a, try at(a, root, "none"));
 }
 
 pub const AttributeError = error{

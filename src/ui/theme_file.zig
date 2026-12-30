@@ -6,6 +6,7 @@ const Io = std.Io;
 const log = std.log.scoped(.theme);
 const theme = @import("theme.zig");
 const window_shape = @import("window_shape.zig");
+const writeRegular = @import("platform").fs.writeRegular;
 const readRegular = @import("platform").fs.readRegular;
 const Theme = theme.Theme;
 pub const Relief = theme.Relief;
@@ -263,14 +264,14 @@ pub fn applyKey(allocator: Allocator, values: *Theme, name_in: []const u8, value
 /// `loadGlobal`'s "never crash over a theme file" stance; does not update
 /// `global` itself — call `loadGlobal` afterward to do that via the same
 /// path malformed-file errors already take.
-pub fn save(allocator: Allocator, io: Io, path: []const u8, values: Theme) void {
+pub fn save(allocator: Allocator, _: Io, path: []const u8, values: Theme) void {
     var buf: std.ArrayList(u8) = .empty;
     defer buf.deinit(allocator);
     writeInto(allocator, &buf, values) catch |err| {
         log.warn("save: failed to format '{s}': {}", .{ path, err });
         return;
     };
-    Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = buf.items }) catch |err| {
+    writeRegular(allocator, path, buf.items) catch |err| {
         log.warn("save: failed to write '{s}': {}", .{ path, err });
     };
 }
@@ -312,17 +313,16 @@ pub fn writeOverridesPreservingChromeHeight(allocator: Allocator, buf: *std.Arra
     return writeDiffImpl(allocator, buf, values, defaults, base, base.len == 0, hasExplicitKey(existing, "chrome_height"));
 }
 
-pub fn saveOverlay(allocator: Allocator, io: Io, path: []const u8, values: Theme, below: Theme) !void {
+pub fn saveOverlay(allocator: Allocator, _: Io, path: []const u8, values: Theme, below: Theme) !void {
     var buf: std.ArrayList(u8) = .empty;
     defer buf.deinit(allocator);
     const existing = readRegular(allocator, path, 1 << 20, true) catch |err| switch (err) {
-        // Writing to it could wait for ever too.
         error.NotRegular => return err,
         else => null,
     };
     defer if (existing) |bytes| allocator.free(bytes);
     try writeDiffImpl(allocator, &buf, values, below, "", false, if (existing) |bytes| hasExplicitKey(bytes, "chrome_height") else false);
-    try Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = buf.items });
+    try writeRegular(allocator, path, buf.items);
 }
 
 pub fn writeDiff(allocator: Allocator, buf: *std.ArrayList(u8), values: Theme, defaults: Theme, base: []const u8, force_radius: bool) !void {

@@ -1,6 +1,7 @@
 //! Persist the effective bindings, including inherited defaults. A noop at the
 //! previous key prevents the loader from restoring an inherited binding.
 const std = @import("std");
+const readConfig = @import("path.zig").read;
 const loader = @import("loader.zig");
 const keys = @import("keybinds.zig");
 const command_table = @import("shortcut_command_table.zig");
@@ -427,12 +428,7 @@ pub fn saveSlot(
     defer arena.deinit();
     const scratch = arena.allocator();
 
-    const original = try std.Io.Dir.cwd().readFileAlloc(
-        io,
-        cfg.path,
-        scratch,
-        .limited(1 << 20),
-    );
+    const original = try readConfig(scratch, cfg.path);
     var current = try loader.parse(scratch, original, cfg.path);
     defer current.deinit();
     current.compositor.desktop_mode = mode;
@@ -493,12 +489,7 @@ pub fn saveReset(a: std.mem.Allocator, io: std.Io, cfg: *const loader.Config, mo
     defer arena.deinit();
     const scratch = arena.allocator();
 
-    const original = try std.Io.Dir.cwd().readFileAlloc(
-        io,
-        path,
-        scratch,
-        .limited(1 << 20),
-    );
+    const original = try readConfig(scratch, path);
     var old = try loader.parse(scratch, original, path);
     defer old.deinit();
     old.compositor.desktop_mode = mode;
@@ -574,7 +565,7 @@ pub fn saveReset(a: std.mem.Allocator, io: std.Io, cfg: *const loader.Config, mo
 
 fn saveChanges(a: std.mem.Allocator, io: std.Io, path: []const u8, binds: []const keys.Keybind, changes: []const keys.Keybind, mode: loader.DesktopMode, command: ?CommandSnapshot) !void {
     if (path.len == 0) return error.NoConfigPath;
-    const original = try std.Io.Dir.cwd().readFileAlloc(io, path, a, .limited(1 << 20));
+    const original = try readConfig(a, path);
     defer a.free(original);
     var old = try loader.parse(a, original, path);
     defer old.deinit();
@@ -597,7 +588,7 @@ pub fn saveCustomCommand(a: std.mem.Allocator, io: std.Io, cfg: *const loader.Co
     var arena = std.heap.ArenaAllocator.init(a);
     defer arena.deinit();
     const scratch = arena.allocator();
-    const original = try std.Io.Dir.cwd().readFileAlloc(io, path, scratch, .limited(1 << 20));
+    const original = try readConfig(scratch, path);
     var old = try loader.parse(a, original, path);
     defer old.deinit();
     const snapshot: CommandSnapshot = .{ .id = id, .text = cfg.shortcut_commands.get(id) };
@@ -671,6 +662,7 @@ fn writeConfig(a: std.mem.Allocator, io: std.Io, path: []const u8, result: []con
     defer std.Io.Dir.cwd().deleteFile(io, tmp) catch {};
     try file.writeStreamingAll(io, result);
     try file.sync(io);
+    try @import("platform").fs.checkReplaceable(a, path);
     try std.Io.Dir.rename(.cwd(), tmp, .cwd(), path, io);
 }
 

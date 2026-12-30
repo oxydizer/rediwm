@@ -195,8 +195,8 @@ fn run(init: std.process.Init) !void {
         try std.Io.Dir.cwd().deleteTree(io, path);
         // Notify readers after deletion, including a pack shadowing a built-in ID.
         if (changed_config) |config_path| {
-            const bytes = try std.Io.Dir.cwd().readFileAlloc(io, config_path, a, .limited(1 << 20));
-            try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = config_path, .data = bytes });
+            const bytes = try @import("config").path.read(a, config_path);
+            try @import("platform").fs.writeRegular(a, config_path, bytes);
         }
         return;
     }

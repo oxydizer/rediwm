@@ -1,6 +1,7 @@
 //! Update one [input] or [compositor] setting without replacing unrelated
 //! settings or comments.
 const std = @import("std");
+const readConfig = @import("path.zig").read;
 const Io = std.Io;
 const loader = @import("loader.zig");
 const effects = @import("effects.zig");
@@ -46,7 +47,7 @@ pub fn saveInputOrCreate(a: std.mem.Allocator, io: Io, path: []const u8, comptim
 /// reload never applies one without the other.
 pub fn saveCursorThemes(allocator: std.mem.Allocator, io: Io, path: []const u8, xcursor: []const u8, hyprcursor: []const u8) !void {
     if (path.len == 0) return error.NoConfigPath;
-    const original = try Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(1 << 20));
+    const original = try readConfig(allocator, path);
     defer allocator.free(original);
     var old = try loader.parse(allocator, original, path);
     defer old.deinit();
@@ -60,7 +61,7 @@ pub fn saveCursorThemes(allocator: std.mem.Allocator, io: Io, path: []const u8, 
 /// Save a material selection as one transaction. None retains the preset.
 pub fn saveMaterial(a: std.mem.Allocator, io: Io, path: []const u8, comptime key: []const u8, preset: ?@FieldType(loader.CompositorConfig, key)) !void {
     if (path.len == 0) return error.NoConfigPath;
-    const original = try Io.Dir.cwd().readFileAlloc(io, path, a, .limited(1 << 20));
+    const original = try readConfig(a, path);
     defer a.free(original);
     const enabled = try patch(a, original, "compositor", key ++ "_enabled", preset != null);
     defer a.free(enabled);
@@ -125,7 +126,7 @@ fn saveCompositorBoolOrCreate(a: std.mem.Allocator, io: Io, path: []const u8, co
 /// rather than writing the current pack's defaults as personal preferences.
 pub fn selectTheme(allocator: std.mem.Allocator, io: Io, path: []const u8, id: []const u8, reset: bool) !void {
     if (!@import("theme_pack.zig").validId(id)) return error.InvalidValue;
-    const original = try Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(1 << 20));
+    const original = try readConfig(allocator, path);
     defer allocator.free(original);
     var old = try loader.parse(allocator, original, path);
     defer old.deinit();
@@ -178,7 +179,7 @@ pub fn saveNightLightConfig(allocator: std.mem.Allocator, io: Io, path: []const 
 pub fn saveNightLightPatch(a: std.mem.Allocator, io: Io, path: []const u8, enabled: ?bool, temperature: ?u16) !void {
     if (enabled == null and temperature == null) return;
     if (path.len == 0) return error.NoConfigPath;
-    const original = try Io.Dir.cwd().readFileAlloc(io, path, a, .limited(1 << 20));
+    const original = try readConfig(a, path);
     defer a.free(original);
     const patched_enabled = if (enabled) |value| try patch(a, original, "night_light", "enabled", value) else null;
     defer if (patched_enabled) |bytes| a.free(bytes);
@@ -210,7 +211,7 @@ pub fn saveAnimations(allocator: std.mem.Allocator, io: Io, path: []const u8, co
 /// was running. One validated write.
 pub fn saveEffect(allocator: std.mem.Allocator, io: Io, path: []const u8, cfg: effects.Config, kind: effects.Target, pinned: effects.Config.Pinned) !void {
     if (path.len == 0) return error.NoConfigPath;
-    const original = try Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(1 << 20));
+    const original = try readConfig(allocator, path);
     defer allocator.free(original);
     var old = try loader.parse(allocator, original, path);
     defer old.deinit();
@@ -250,7 +251,7 @@ fn patchEffect(allocator: std.mem.Allocator, original: []const u8, cfg: effects.
 
 fn save(allocator: std.mem.Allocator, io: Io, path: []const u8, comptime section: []const u8, comptime key: []const u8, value: anytype) !void {
     if (path.len == 0) return error.NoConfigPath;
-    const original = try Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(1 << 20));
+    const original = try readConfig(allocator, path);
     defer allocator.free(original);
     var old = try loader.parse(allocator, original, path);
     defer old.deinit();
@@ -263,7 +264,7 @@ fn save(allocator: std.mem.Allocator, io: Io, path: []const u8, comptime section
 /// never sees a layout list paired with the previous variants.
 pub fn saveInputSources(allocator: std.mem.Allocator, io: Io, path: []const u8, layout: []const u8, variant: []const u8, labels: []const u8) !void {
     if (path.len == 0) return error.NoConfigPath;
-    const original = try Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(1 << 20));
+    const original = try readConfig(allocator, path);
     defer allocator.free(original);
     const with_layout = try patch(allocator, original, "input", "xkb_layout", layout);
     defer allocator.free(with_layout);
@@ -322,10 +323,11 @@ pub fn writeChecked(allocator: std.mem.Allocator, io: Io, path: []const u8, resu
     // Check the read-modify-write source while holding the exclusive
     // temporary path. A concurrent Settings or Files save may have won.
     if (expected) |original| {
-        const current = try Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(1 << 20));
+        const current = try readConfig(allocator, path);
         defer allocator.free(current);
         if (!std.mem.eql(u8, current, original)) return error.ConfigChanged;
     }
+    try @import("platform").fs.checkReplaceable(allocator, path);
     try Io.Dir.rename(.cwd(), temporary, .cwd(), path, io);
 }
 

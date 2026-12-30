@@ -59,7 +59,7 @@ pub const Load = struct { image: ?wallpaper.Image = null, status: Status };
 fn configuredPath(mem: std.mem.Allocator, io: std.Io, env: std.process.Environ, configured: *?[]const u8) ![]u8 {
     const path = try config.loader.resolvePath(env, mem);
     // Read without generating or migrating a user's configuration.
-    const bytes = std.Io.Dir.cwd().readFileAlloc(io, path, mem, .limited(1 << 20)) catch |err| switch (err) {
+    const bytes = config.path.read(mem, path) catch |err| switch (err) {
         error.FileNotFound => {
             configured.* = "";
             return wallpapers.resolve(mem, io, "");
