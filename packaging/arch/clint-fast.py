@@ -15,7 +15,7 @@ import subprocess
 import tarfile
 
 BASE = "cd8791ccc5188287918b5b6fc7df8149f7767f5b"
-TARGET = "9247ea823fee2f24d31b12138ee183115086c77e"
+TARGET = "8e185df75a5f59fe4a14c87c09ca79cb6e5fd66d"
 BUILD_BLOB = "f66bc793142c663fd083bdb919e7de21d32f472c"
 PKGNAME = "rediwm-git"
 BINARIES = {"usr/bin/rediwm-native-desktop", "usr/bin/rediwm-native-session"}
