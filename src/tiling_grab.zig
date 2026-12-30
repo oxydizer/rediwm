@@ -9,7 +9,8 @@ const panorama = @import("world/panorama.zig");
 const layout = @import("auto_layout.zig");
 const scroll = @import("scroll_layout.zig");
 const seam_resize = @import("scroll_resize_seam.zig");
-const SeamShapes = @import("toplevel/resize_seam_visual.zig").Shapes;
+const seam_visual = @import("toplevel/resize_seam_visual.zig");
+const SeamShapes = seam_visual.Shapes;
 const scroll_motion = @import("scroll_motion.zig");
 const tiling = @import("auto_tiling.zig");
 const tile_drag = @import("desktop_model").tile_drag;
@@ -43,7 +44,7 @@ const StripResize = struct {
 };
 
 pub fn seamAt(input: *const Input, top: *Top) ?seam_resize.Seam {
-    if (top.auto_target == null or top.workspace_id == 0 or top.minimized or top.maximized or top.fullscreen or
+    if (top.workspace_id == 0 or !seam_visual.tradesSpace(top) or
         !@import("scroll_tiling.zig").scrolling(input.server, top.workspace_id)) return null;
     const strip = &input.server.world.workspaces.tiler.strips[top.workspace_id - 1];
     const point = panorama.worldFor(top, input.cursor.x, input.cursor.y);
@@ -116,6 +117,11 @@ fn resizeStrip(input: *Input, session: *Self, top: *Top, dx: f64, dy: f64) void 
     const strip = &input.server.world.workspaces.tiler.strips[session.workspace - 1];
     const delta: tile_drag.StripDelta = .from(strip.direction == .horizontal, dx, dy);
     if (resize.seam) |seam| {
+        // Either can be maximized meanwhile, by a client or a shortcut.
+        for ([_]scroll.Key{ seam.first, seam.second }) |member| {
+            const tile = @import("scroll_tiling.zig").windowFor(input.server, session.workspace, member) orelse return;
+            if (!seam_visual.tradesSpace(tile)) return;
+        }
         if (seam_resize.resize(strip, &resize.snapshot, seam, if (seam.along) delta.along else delta.across)) {
             input.server.world.workspaces.tiler.schedule(input.server);
         }

@@ -59,6 +59,12 @@ pub fn setBandHover(toplevel: *Toplevel, slot: ?Slot) void {
     sync(toplevel);
 }
 
+/// Whether a drag from the rim moves the window. A tile's rim is a control,
+/// not a move handle.
+pub fn bandMoves(toplevel: *const Toplevel) bool {
+    return toplevel.tile == null and toplevel.auto_target == null;
+}
+
 pub fn setBandPressed(toplevel: *Toplevel, slot: ?Slot) void {
     if (toplevel.band_pressed == slot) return;
     toplevel.band_pressed = slot;

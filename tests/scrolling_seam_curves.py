@@ -164,7 +164,104 @@ def seam_curves(direction, scale, binary=None):
     print(f"PASS: {direction} seam at scale {scale}: line and handle on the straight edges, wallpaper in the curves", flush=True)
 
 
+def seam_mixed_cover(binary=None):
+    """Maximize one half of a pair, then click the other's taskbar chip.
+
+    Nothing by their shared edge then offers, or does, a paired resize; the
+    maximized window keeps its size. Restored, the seam is back.
+    """
+    from scrolling import BASE, MOTION_OFF, Session
+    with tempfile.TemporaryDirectory(prefix="rediwm-seam-mixed-") as directory:
+        tmp = Path(directory)
+        build_client(tmp)
+        config = BASE.format(mode="scrolling").replace("window_gap = 8", "window_gap = 0")
+        s = Session(tmp, config + 'window_controls = "border"\n' + MOTION_OFF, binary=binary)
+        try:
+            ipc = s.ipc
+            a, b = [s.launch(f"seam-mixed-{name}", REDIWM_TEST_NO_CHILD="1", REDIWM_TEST_FILL=CLIENT) for name in "ab"]
+            s.settle_all()
+
+            def chip(window):
+                if ipc.get_input_state()["keyboard_focused_window_id"] == window:
+                    return  # A click would minimize it.
+                box = next(c for c in ipc.get_shell_state()["taskbars"][0]["chips"] if c["window_id"] == window)["box"]
+                ipc.click_at(box["x"] + box["width"] // 2, box["y"] + box["height"] // 2)
+                wait_for(lambda: ipc.get_input_state()["keyboard_focused_window_id"] == window, "the chip focuses its window")
+                s.settle_all()
+                ipc.wait_for_frame()
+
+            def cursors():
+                """Across both rims and the gutter: {offset from b's edge: names}."""
+                x, y, _, height = s.frame(b)
+                found = {}
+                for at in (y + height // 4, y + height // 2, y + 3 * height // 4):
+                    for offset in range(-16, 14):
+                        ipc.move_cursor(x + offset, at)
+                        found.setdefault(offset, set()).add(ipc.get_input_state()["cursor_name"])
+                return found
+
+            def drag(offset, by):
+                x, y, _, height = s.frame(b)
+                ipc.move_cursor(x + offset, y + height // 2)
+                ipc.pointer_button(0x110, True)
+                try:
+                    ipc.move_cursor(x + offset + by, y + height // 2)
+                    ipc.wait_for_frame()
+                    return ipc.get_input_state()["cursor_name"]
+                finally:
+                    ipc.pointer_button(0x110, False)
+                    s.settle_all()
+
+            def hands(found):
+                return sorted(offset for offset, names in found.items() if names & {"grab", "grabbing"})
+
+            pair = s.frame(a), s.frame(b)
+            assert hands(cursors()) == [-3, -2, -1], cursors()
+            chip(a)
+            ipc.action("maximize_window", {"id": a})
+            s.settle_all()
+            chip(b)
+            covered = s.frame(a)
+            assert s.window(a)["is_maximized"] and s.frame(b)[0] - covered[0] - covered[2] == 3, (covered, s.frame(b))
+            found = cursors()
+            assert not hands(found), ("an open hand beside a maximized window", found)
+            for offset in (-2, 3):  # The gutter, then the facing rim.
+                assert drag(offset, 60) != "grabbing"
+                assert s.window(a)["is_maximized"] and s.frame(a)[2:] == covered[2:], (offset, covered, s.frame(a))
+                chip(b)
+
+            # Restored: the same handle at the same place, and it works.
+            ipc.action("restore_window", {"id": a})
+            wait_for(lambda: not s.window(a)["is_maximized"], "a is restored")
+            s.settle_all()
+            chip(b)
+            now = s.frame(a), s.frame(b)
+            assert now[0][2:] == pair[0][2:], (pair, now)
+            assert hands(cursors()) == [-3, -2, -1], cursors()
+            assert drag(-2, 40) == "grabbing"
+            assert s.frame(a)[2] == now[0][2] + 40 and s.frame(b)[2] == now[1][2] - 40, (now, s.frame(a), s.frame(b))
+
+            # A window that only a drag can move keeps the open hand on its rim.
+            limits = tmp / "limits"
+            limits.write_text("320 240 320 240")
+            c = s.launch("seam-mixed-c", REDIWM_TEST_NO_CHILD="1", REDIWM_TEST_CONSTRAINTS=str(limits))
+            ipc.action("tiling_action", {"action": "toggle_floating", "id": c})
+            wait_for(lambda: s.window(c)["placement"] == "floating", "c floats")
+            s.settle_all()
+            x, y, _, height = s.frame(c)
+            ipc.move_cursor(x + 3, y + height // 2)
+            assert ipc.get_input_state()["cursor_name"] == "grab", ipc.get_input_state()
+        except Exception:
+            s.dump_log()
+            raise
+        finally:
+            s.stop()
+    print("PASS: no paired handle beside a maximized window, and the same one after its restore", flush=True)
+
+
 if __name__ == "__main__":
+    if len(sys.argv) < 2 or sys.argv[1] == "mixed":
+        seam_mixed_cover()
     given = os.getenv("REDIWM_TEST_SCALE")
     for each in ([float(given)] if given else [1, 1.25, 1.5]):
         for way in ("horizontal", "vertical"):

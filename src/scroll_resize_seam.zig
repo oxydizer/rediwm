@@ -82,6 +82,46 @@ fn segmentBetween(axes: Axes, shapes: anytype, near: Tile, far: Tile, along: boo
     return box;
 }
 
+const At = struct { column: usize, cell: usize };
+const Pair = struct { seam: Seam, box: scroll.Box };
+
+/// The seam between two tiles, `near` before `far`: the one rule for what is
+/// painted, held and lit. None unless they can really trade space now.
+fn pairBetween(strip: *const Strip, shapes: anytype, near_at: At, far_at: At) ?Pair {
+    const along = near_at.column != far_at.column;
+    const columns = strip.columns.items;
+    if (columns[near_at.column].cover != .none or columns[far_at.column].cover != .none) return null;
+    const near = &columns[near_at.column].cells.items[near_at.cell];
+    const far = &columns[far_at.column].cells.items[far_at.cell];
+    for ([_]scroll.Member{ near.member, far.member }) |member| if (!member.active or member.cover != .none) return null;
+    const first: Tile = .{ .key = near.member.key, .box = near.rect orelse return null };
+    const second: Tile = .{ .key = far.member.key, .box = far.rect orelse return null };
+    const axes = Axes.of(strip.direction);
+    const box = segmentBetween(axes, shapes, first, second, along, strip.inner_gap) orelse return null;
+    if (along) {
+        // Fixed-width clients can leave empty space inside a column.
+        if (axes.mainLen(first.box) != columns[near_at.column].size or axes.mainLen(second.box) != columns[far_at.column].size) return null;
+    } else {
+        // A max-constrained client can occupy less than its cell. Do
+        // not infer the old weights from those centered frames.
+        const column = &columns[near_at.column];
+        var used: i32 = 0;
+        for (column.cells.items) |cell| {
+            if (cell.rect) |rect| used += axes.crossLen(rect);
+        }
+        if (used + strip.inner_gap * @as(i32, @intCast(column.stackCount() - 1)) != strip.crossExtent()) return null;
+    }
+    const seam: Seam = .{
+        .first = first.key,
+        .second = second.key,
+        .along = along,
+        .first_size = if (along) axes.mainLen(first.box) else axes.crossLen(first.box),
+        .second_size = if (along) axes.mainLen(second.box) else axes.crossLen(second.box),
+    };
+    const range = tradeRange(strip, seam) orelse return null;
+    return if (range.max > range.min) .{ .seam = seam, .box = box } else null;
+}
+
 /// The lines after one tile: one for each neighbor it faces, never across the
 /// curves between two of them. The leading tile owns them, so no shared edge is
 /// painted twice. A wide configured gap keeps its space around the centered line.
@@ -99,24 +139,17 @@ pub fn TrailingLines(comptime Shapes: type) type {
             const strip = self.strip;
             if (!strip.border_seams or strip.inner_gap == 0) return null;
             const from = strip.locate(self.owner) orelse return null;
-            const source = strip.getMember(self.owner) orelse return null;
-            if (!source.active or source.cover != .none) return null;
-            const box = strip.rectangle(self.owner) orelse return null;
             const axes = Axes.of(strip.direction);
             while (self.column < strip.columns.items.len) : ({
                 self.column += 1;
                 self.cell = 0;
             }) {
-                const column = &strip.columns.items[self.column];
-                if ((self.column != from.column) != self.along or column.cover != .none) continue;
-                while (self.cell < column.cells.items.len) {
-                    const cell = column.cells.items[self.cell];
+                if ((self.column != from.column) != self.along) continue;
+                while (self.cell < strip.columns.items[self.column].cells.items.len) {
+                    const at: At = .{ .column = self.column, .cell = self.cell };
                     self.cell += 1;
-                    if (!cell.member.active or cell.member.cover != .none or std.meta.eql(self.owner, cell.member.key)) continue;
-                    const far = cell.rect orelse continue;
-                    // Fixed-width clients can leave empty space inside a column.
-                    if (self.along and (axes.mainLen(box) != strip.columns.items[from.column].size or axes.mainLen(far) != column.size)) continue;
-                    var line = segmentBetween(axes, self.shapes, .{ .key = self.owner, .box = box }, .{ .key = cell.member.key, .box = far }, self.along, strip.inner_gap) orelse continue;
+                    if (at.column == from.column and at.cell == from.cell) continue;
+                    var line = (pairBetween(strip, self.shapes, .{ .column = from.column, .cell = from.cell }, at) orelse continue).box;
                     const width = @min(scroll.border_seam_width, strip.inner_gap);
                     const offset = @divTrunc(strip.inner_gap - width, 2);
                     if (self.along == axes.horizontal) {
@@ -141,10 +174,9 @@ pub fn trailingLines(strip: *const Strip, shapes: anytype, owner: Key, along: bo
 /// The seam at a point of the gutter. Beside a curved end there is none, and
 /// the ordinary edges and corners take the pointer.
 pub fn pick(strip: *const Strip, shapes: anytype, owner: Key, x: i32, y: i32) ?Seam {
-    if (!strip.border_seams or strip.inner_gap == 0) return null;
+    if (!strip.border_seams) return null;
     const from = strip.locate(owner) orelse return null;
-    const source = strip.getMember(owner) orelse return null;
-    if (!source.active or source.cover != .none) return null;
+    const own: At = .{ .column = from.column, .cell = from.cell };
     const a = strip.rectangle(owner) orelse return null;
     const axes = Axes.of(strip.direction);
     const main = if (axes.horizontal) x else y;
@@ -154,38 +186,16 @@ pub fn pick(strip: *const Strip, shapes: anytype, owner: Key, x: i32, y: i32) ?S
     // Corners and exposed edges still use the ordinary resize logic.
     if (outside_main == outside_cross) return null;
 
-    for (strip.columns.items, 0..) |column, index| {
-        if ((index != from.column) != outside_main or column.cover != .none) continue;
-        for (column.cells.items) |cell| {
-            if (!cell.member.active or cell.member.cover != .none or std.meta.eql(owner, cell.member.key)) continue;
+    for (strip.columns.items, 0..) |*column, index| {
+        if ((index != own.column) != outside_main) continue;
+        for (column.cells.items, 0..) |cell, at| {
             const b = cell.rect orelse continue;
-            const peer_main = axes.main(b);
-            const peer_cross = axes.cross(b);
-            const first_a = if (outside_main) axes.main(a) < peer_main else axes.cross(a) < peer_cross;
-            const near = if (first_a) a else b;
-            const far = if (first_a) b else a;
-            const near_key = if (first_a) owner else cell.member.key;
-            const far_key = if (first_a) cell.member.key else owner;
-            const gutter = segmentBetween(axes, shapes, .{ .key = near_key, .box = near }, .{ .key = far_key, .box = far }, outside_main, strip.inner_gap) orelse continue;
-            if (x < gutter.x or x >= gutter.x + gutter.width or y < gutter.y or y >= gutter.y + gutter.height) continue;
-            if (outside_main) {
-                if (axes.mainLen(a) != strip.columns.items[from.column].size or axes.mainLen(b) != column.size) continue;
-            } else {
-                // A max-constrained client can occupy less than its cell. Do
-                // not infer the old weights from those centered frames.
-                var used: i32 = 0;
-                for (column.cells.items) |sibling| {
-                    if (sibling.rect) |rect| used += axes.crossLen(rect);
-                }
-                if (used + strip.inner_gap * @as(i32, @intCast(column.stackCount() - 1)) != strip.crossExtent()) continue;
-            }
-            return .{
-                .first = near_key,
-                .second = far_key,
-                .along = outside_main,
-                .first_size = if (outside_main) axes.mainLen(near) else axes.crossLen(near),
-                .second_size = if (outside_main) axes.mainLen(far) else axes.crossLen(far),
-            };
+            if (std.meta.eql(owner, cell.member.key)) continue;
+            const peer: At = .{ .column = index, .cell = at };
+            const leads = if (outside_main) axes.main(a) < axes.main(b) else axes.cross(a) < axes.cross(b);
+            const pair = (if (leads) pairBetween(strip, shapes, own, peer) else pairBetween(strip, shapes, peer, own)) orelse continue;
+            if (x < pair.box.x or x >= pair.box.x + pair.box.width or y < pair.box.y or y >= pair.box.y + pair.box.height) continue;
+            return pair.seam;
         }
     }
     return null;
@@ -242,6 +252,17 @@ fn crossLimits(strip: *const Strip, key: Key) ?Limits {
     return .{ .min = axes.minCross(member), .max = if (max > 0) max else strip.crossExtent() };
 }
 
+/// The sizes the first tile can take while the second gives or gets the rest.
+fn tradeRange(strip: *const Strip, seam: Seam) ?Limits {
+    const first = strip.locate(seam.first) orelse return null;
+    const second = strip.locate(seam.second) orelse return null;
+    const a = if (seam.along) mainLimits(strip, first.column, seam.first_size) else crossLimits(strip, seam.first) orelse return null;
+    const b = if (seam.along) mainLimits(strip, second.column, seam.second_size) else crossLimits(strip, seam.second) orelse return null;
+    const total = seam.first_size + seam.second_size;
+    const range: Limits = .{ .min = @max(a.min, total - b.max), .max = @min(a.max, total - b.min) };
+    return if (range.min <= range.max) range else null;
+}
+
 pub fn resize(strip: *Strip, snapshot: *const Strip, seam: Seam, delta: i32) bool {
     if (snapshot.direction != strip.direction) return false;
     const first = strip.locate(seam.first) orelse return false;
@@ -249,13 +270,9 @@ pub fn resize(strip: *Strip, snapshot: *const Strip, seam: Seam, delta: i32) boo
     if ((first.column != second.column) != seam.along) return false;
     if (strip.columns.items[first.column].cover != .none or strip.columns.items[second.column].cover != .none) return false;
     if (strip.rectangle(seam.first) == null or strip.rectangle(seam.second) == null) return false;
-    const a = if (seam.along) mainLimits(strip, first.column, seam.first_size) else crossLimits(strip, seam.first) orelse return false;
-    const b = if (seam.along) mainLimits(strip, second.column, seam.second_size) else crossLimits(strip, seam.second) orelse return false;
+    const range = tradeRange(strip, seam) orelse return false;
     const total = seam.first_size + seam.second_size;
-    const lo = @max(a.min, total - b.max);
-    const hi = @min(a.max, total - b.min);
-    if (lo > hi) return false;
-    const size = std.math.clamp(seam.first_size +| delta, lo, hi);
+    const size = std.math.clamp(seam.first_size +| delta, range.min, range.max);
     if (seam.along) {
         strip.setWidthPixels(seam.first, size);
         strip.setWidthPixels(seam.second, total - size);
@@ -438,6 +455,28 @@ test "a tile beside a stack has one line for each neighbor, with their curves be
     try std.testing.expectEqual(lower, pick(&strip, round, tall, x, below.y + 10).?.second);
     // Inside the stack the line is flat and as wide as both straight edges.
     try std.testing.expectEqual(scroll.Box{ .x = above.x + 10, .y = above.y + above.height, .width = above.width - 20, .height = 3 }, onlyLine(&strip, round, upper, false).?);
+}
+
+test "no seam to a tile that covers the display or cannot trade space" {
+    const allocator = std.testing.allocator;
+    const first: Key = .{ .id = 1 };
+    const second: Key = .{ .id = 2 };
+    const Case = struct { cover: @FieldType(scroll.Member, "cover") = .none, fixed: bool = false, seam: bool };
+    for ([_]Case{ .{ .seam = true }, .{ .cover = .maximized, .seam = false }, .{ .cover = .fullscreen, .seam = false }, .{ .fixed = true, .seam = false }, .{ .seam = true } }) |case| {
+        var strip: Strip = .{};
+        defer strip.deinit(allocator);
+        // Both as small as they can be: neither has a pixel to give.
+        const least: i32 = if (case.fixed) 499 else 100;
+        const members = [_]scroll.Member{ .{ .key = first, .cover = case.cover }, .{ .key = second, .min_width = least } };
+        try strip.sync(allocator, &members, .{ .x = 0, .y = 0, .width = 1000, .height = 700 }, 0, .{ .border_seams = true });
+        if (case.fixed) strip.columns.items[0].cells.items[0].member.min_width = strip.rectangle(first).?.width;
+        const near = strip.rectangle(first).?;
+        const far = strip.rectangle(second).?;
+        try std.testing.expectEqual(case.seam, onlyLine(&strip, square, first, true) != null);
+        try std.testing.expectEqual(case.seam, pick(&strip, square, first, near.x + near.width, 300) != null);
+        try std.testing.expectEqual(case.seam, pick(&strip, square, second, far.x - 1, 300) != null);
+        try std.testing.expectEqual(case.seam, pickNear(&strip, square, second, far.x + 5, 300, 56) != null);
+    }
 }
 
 test "straight edges of outlines: cuts, a side without one, and the longest of several" {

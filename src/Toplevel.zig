@@ -566,6 +566,7 @@ pub const syncInnerBorder = @import("toplevel/inner_border.zig").syncInnerBorder
 pub const syncControlBand = @import("toplevel/control_band.zig").syncControlBand;
 pub const setBandHover = @import("toplevel/control_band.zig").setBandHover;
 pub const setBandPressed = @import("toplevel/control_band.zig").setBandPressed;
+pub const bandMoves = @import("toplevel/control_band.zig").bandMoves;
 pub const tickCornerAccents = @import("toplevel/corner_accents.zig").tickCornerAccents;
 pub const wakeCornerAccents = @import("toplevel/corner_accents.zig").wakeCornerAccents;
 pub const syncBorders = toplevel_chrome_sync.syncBorders;
