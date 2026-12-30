@@ -14,6 +14,9 @@ const Atom = c.xcb_atom_t;
 const Event = [*c]c.xcb_generic_event_t;
 const CString = [*c]u8;
 
+// Optional, bounded correlation with DMA-BUF feedback's Wayland IDs.
+var traced_associations: u8 = 0;
+
 const Window = struct {
     node: std.DoublyLinkedList.Node = .{},
     id: Id,
@@ -131,6 +134,17 @@ const Window = struct {
         }
         // The first committed image can already be waiting on the Wayland side.
         c.map_content(surface);
+        if (traced_associations < 128) {
+            if (std.c.getenv("REDIWM_NATIVE_SCANOUT_TRACE")) |trace| {
+                if (std.mem.eql(u8, std.mem.span(trace), "1")) {
+                    traced_associations += 1;
+                    std.debug.print("clint-scanout-xwm-association root={d} xid=0x{x} serial={d} wl_surface={d}\n", .{
+                        surface.map_id, self.id, surface.xserial,
+                        if (surface.base != null) c.wl_resource_get_id(surface.base) else 0,
+                    });
+                }
+            }
+        }
     }
 
     // X properties and committed Wayland images can arrive in either order.

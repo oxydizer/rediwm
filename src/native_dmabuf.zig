@@ -174,7 +174,19 @@ const SurfaceFeedback = struct {
         if (!first and wanted.equal(&self.last)) return;
         if ((wanted.count != 0 or self.last.count != 0) and self.formats.trace_feedback and self.formats.traced_feedbacks < 128) {
             self.formats.traced_feedbacks += 1;
-            std.debug.print("clint-scanout-feedback root={d} preferred={d} device={d}\\n", .{ self.surface.?.map_id, wanted.count, wanted.device });
+            const surface = self.surface.?;
+            var layouts: [256 * 17]u8 = undefined;
+            var length: usize = 0;
+            for (wanted.indices[0..wanted.count]) |index| {
+                const part = std.fmt.bufPrint(layouts[length..], " {x:0>16}", .{self.formats.pairs.items[index].modifier}) catch break;
+                length += part.len;
+            }
+            const xwayland = surface.server.xwayland != null and c.wl_resource_get_client(self.resource) == surface.server.xwayland;
+            std.debug.print("clint-scanout-feedback root={d} preferred={d} device={d} main_device={d} serial={d} wl_surface={d} feedback={d} xwayland={} modifiers=[{s}]\n", .{
+                surface.map_id, wanted.count, wanted.device, self.formats.device, surface.xserial,
+                if (surface.base != null) c.wl_resource_get_id(surface.base) else 0,
+                c.wl_resource_get_id(self.resource), xwayland, layouts[0..length],
+            });
         }
         self.last = wanted;
         sendParameters(self.formats, self.resource, &self.last);
