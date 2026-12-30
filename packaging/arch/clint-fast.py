@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Local fast Clint package: rebuild native desktop/supervisor over exact B10j.
+"""Local fast Clint package: rebuild native desktop/supervisor over the Xwayland proof.
 
 Run as the normal makepkg user. Never installs a package or edits the original
-PKGBUILD. The B10j archive remains the offline rollback.
+PKGBUILD. The Xwayland proof archive remains the offline rollback.
 """
 import argparse
 import hashlib
@@ -14,8 +14,8 @@ import shlex
 import subprocess
 import tarfile
 
-BASE = "0a870e0030a6880ba49272c0161e5000c622aba0"
-TARGET = "034cfedbf3e68995ab812ffe15883bba89deefe5"
+BASE = "034cfedbf3e68995ab812ffe15883bba89deefe5"
+TARGET = "f27e324f4ce10d146314676fb360a4e07c2aa9be"
 BUILD_BLOB = "f66bc793142c663fd083bdb919e7de21d32f472c"
 PKGNAME = "rediwm-git"
 BINARIES = {"usr/bin/rediwm-native-desktop", "usr/bin/rediwm-native-session"}
@@ -30,14 +30,10 @@ REQUIRED = BINARIES | {
 }
 BACKUPS = {"etc/rediwm/dm.conf", "etc/pam.d/rediwm-greeter",
            "etc/pam.d/rediwm-dm", "etc/pam.d/rediwm-dm-autologin"}
-ALLOWED = {
-    "src/native_xwm.zig",
-    "src/native_xwm_windows.zig",
-    "tests/native_scene/xwm.zig",
-}
+ALLOWED = {"src/native_kms_gpu.zig"}
 META = {".PKGINFO", ".BUILDINFO", ".MTREE"}
 META_IGNORE = {"pkgver", "builddate", "size", "packager"}
-MARKER = "# Generated local Clint fast package (B10j baseline)"
+MARKER = "# Generated local Clint fast package (Xwayland proof baseline)"
 
 def run(args, **kw):
     return subprocess.run(args, check=True, **kw)
@@ -113,8 +109,8 @@ def pin_matches(ver, pin):
     return bool(match and pin.startswith(match[1]))
 
 def check_baseline(meta, rows):
-    require(pin_matches(version(meta), BASE), f"Not exact B10j package version: {version(meta)}")
-    require(meta.get("arch") == ["x86_64"], "Expected x86_64 B10j")
+    require(pin_matches(version(meta), BASE), f"Not exact Xwayland proof package version: {version(meta)}")
+    require(meta.get("arch") == ["x86_64"], "Expected x86_64 Xwayland proof")
     require(REQUIRED <= rows.keys(), f"Baseline is incomplete: {sorted(REQUIRED-rows.keys())}")
     require(BACKUPS <= set(meta.get("backup", [])), "Baseline lacks expected Pacman backup declarations")
     for p in REQUIRED:
@@ -124,7 +120,7 @@ def check_baseline(meta, rows):
 
 def check_installed(meta, rows):
     require(output(["pacman", "-Q", PKGNAME]) == f"{PKGNAME} {version(meta)}",
-            "Installed package is not the selected exact B10j rollback archive")
+            "Installed package is not the selected exact Xwayland proof rollback archive")
     for p in BINARIES | {"usr/bin/rediwm", "usr/bin/rediwm-dm"}:
         path = "/" + p
         require(output(["pacman", "-Qoq", path]) == PKGNAME, f"Wrong package owner: {path}")
@@ -171,7 +167,7 @@ prepare() {
   git diff --no-renames --name-only -z "$_clint_base" HEAD > "$changed" || { rm -f "$changed"; return 1; }
   while IFS= read -r -d '' path; do
     case "$path" in
-      src/native_xwm.zig|src/native_xwm_windows.zig|tests/native_scene/xwm.zig) ;;
+      src/native_kms_gpu.zig) ;;
       *) printf 'Shared or unreviewed source changed: %s\n' "$path" >&2; rm -f "$changed"; return 1 ;;
     esac
   done < "$changed"
@@ -233,8 +229,8 @@ def make_recipe(original, target, archive, checksum):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--work", type=Path, default=Path.home()/"Projects/clint-fifth-c0Zdpr")
-    parser.add_argument("--target", default=TARGET, help="Exact reviewed native-only descendant of B10j")
-    parser.add_argument("--base", type=Path, help="Exact B10j .pkg.tar.zst archive (autofind if omitted)")
+    parser.add_argument("--target", default=TARGET, help="Exact reviewed native-only descendant of Xwayland proof")
+    parser.add_argument("--base", type=Path, help="Exact Xwayland proof .pkg.tar.zst archive (autofind if omitted)")
     args = parser.parse_args()
     require(os.getuid() != 0, "Run as the ordinary makepkg user, not root")
     require(args.target == TARGET, "Use only the exact reviewed target; re-audit new source changes first")
@@ -249,7 +245,7 @@ def main():
     archive = args.base
     if archive is None:
         candidates = list(work.glob(f"rediwm-git-*{BASE[:8]}*.pkg.tar.zst")) + list((work/"clint-fast-packages").glob(f"rediwm-git-*{BASE[:8]}*.pkg.tar.zst"))
-        require(len(candidates) == 1, "Pass --base with the exact B10j archive")
+        require(len(candidates) == 1, "Pass --base with the exact Xwayland proof archive")
         archive = candidates[0]
     archive = archive.resolve()
     old_meta, old_rows = manifest(archive)
@@ -280,7 +276,7 @@ def main():
     require(package.parent == destination and package != archive, "Unexpected output package location")
     new_meta, new_rows = manifest(package)
     changed = compare_packages(old_meta, old_rows, new_meta, new_rows, args.target)
-    print("PASS: package metadata, backup/PAM declarations, all other payload bytes, ownership, modes and links match B10j")
+    print("PASS: package metadata, backup/PAM declarations, all other payload bytes, ownership, modes and links match Xwayland proof")
     print("Changed native files:", ", ".join(sorted(changed)) or "(identical)")
     print("Package:", package)
     print("Rollback:", archive)
