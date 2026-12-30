@@ -131,6 +131,7 @@ pub fn dragMove(bar: *Taskbar, dragged_id: u64, x: f64) bool {
 }
 
 pub fn hitTest(bar: *Taskbar, sx: f64, sy: f64) Target {
+    if (inBox(lipBox(bar), sx, sy)) return .show_desktop;
     if (bar.position.vertical()) return hitVertical(bar, sx, sy);
     const height = bar.box.height;
     if (sy < 0 or sy >= @as(f64, @floatFromInt(height))) return .none;
@@ -156,6 +157,11 @@ pub fn hitTest(bar: *Taskbar, sx: f64, sy: f64) Target {
         }
     }
     return .none;
+}
+
+/// The Show Desktop control's target, in the bar's own coordinates.
+pub fn lipBox(bar: *const Taskbar) wlr.Box {
+    return @import("show_desktop_lip.zig").target(wlr.Box, bar.box.width, bar.box.height, Taskbar.rightPad(), bar.position.vertical());
 }
 
 fn inBox(area: wlr.Box, sx: f64, sy: f64) bool {
@@ -217,8 +223,10 @@ pub fn pointerMotion(bar: *Taskbar, sx: f64, sy: f64) void {
     bar.setHover(bar.hover_target, 0, now_ms);
     bar.setHover(target, 1, now_ms);
     const next = markPaintCauseFromTarget(target);
+    const old_target = bar.hover_target;
     bar.hover_target = target;
     @import("preview.zig").hoverChanged(bar, target);
+    if (old_target == .show_desktop or target == .show_desktop) _ = @import("../show_desktop.zig").sync(bar.server);
     _ = bar.server.world.peekTarget();
     bar.server.scheduleFrames();
     bar.markDirty(old | next | paint_hover);
@@ -258,6 +266,7 @@ pub fn pointerLeave(bar: *Taskbar) void {
 pub fn setHover(bar: *Taskbar, target: Target, to: f32, now_ms: i64) void {
     switch (target) {
         .none, .clock, .battery => {},
+        .show_desktop => bar.lip_dirty = true,
         .start_button => {
             bar.start.hover.retargetTo(now_ms, to, anim.curveFor(.taskbar_hover));
             bar.start_dirty = true;
@@ -326,6 +335,7 @@ pub fn pointerPress(bar: *Taskbar, sx: f64, sy: f64) void {
     var did_mutate = false;
     switch (bar.hitTest(sx, sy)) {
         .none => {},
+        .show_desktop => @import("../show_desktop.zig").toggle(bar.server) catch {},
         .clock => if (Output.fromWlr(bar.wlr_output)) |output| output.toggleCalendar(),
         .battery => if (Output.fromWlr(bar.wlr_output)) |output| output.toggleBattery(),
         .start_button => {

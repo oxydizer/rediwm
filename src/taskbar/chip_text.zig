@@ -46,7 +46,7 @@ pub fn chipTitleRect(cx: i32, bar_h: i32, chip_width: f32, origin_x: i32, origin
 }
 
 pub fn chipTitleColor(bar: *Taskbar, chip: *const ChipState) text.Color {
-    if (chip.toplevel == bar.server.world.toplevels.first()) return Color.clock_time();
+    if (chip.toplevel == bar.server.world.toplevels.first() and !chip.toplevel.desktop_hidden) return Color.clock_time();
     // A minimized window reads as set aside: its title in the dim ink.
     if (chip.toplevel.minimized) return textColor(Color.fromRgba(ui_theme.taskbar(.window_dim)));
     return Color.chip_title_idle();

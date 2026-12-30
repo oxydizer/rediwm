@@ -21,7 +21,7 @@ const max_request = 64 * 1024;
 const max_backlog = 512 * 1024;
 pub const max_capture_inline = max_backlog - 16 * 1024;
 
-const window_commands = [_][]const u8{ "focus_window", "close_window", "minimize_window", "restore_window", "maximize_window", "fullscreen_window", "switch_workspace", "move_to_workspace", "move_window_to", "set_window_size", "set_workspace_layout", "tiling_action", "tab_group_join", "tab_group_leave", "undo" };
+const window_commands = [_][]const u8{ "focus_window", "close_window", "minimize_window", "restore_window", "maximize_window", "fullscreen_window", "switch_workspace", "move_to_workspace", "move_window_to", "set_window_size", "set_workspace_layout", "tiling_action", "tab_group_join", "tab_group_leave", "show_desktop", "undo" };
 const events = @import("native_events.zig");
 const drag_sequence = @import("native_drag_sequence.zig");
 pub const DragPort = struct {
@@ -730,7 +730,7 @@ pub const Client = struct {
                         return try panel(port.context, self.id, arena, action);
                     } else return error.Unsupported;
                 },
-                .focus_window, .close_window, .minimize_window, .restore_window, .maximize_window, .fullscreen_window, .switch_workspace, .move_to_workspace, .move_window_to, .set_window_size, .set_workspace_layout, .tiling_action, .tab_group_join, .tab_group_leave, .undo => {
+                .focus_window, .close_window, .minimize_window, .restore_window, .maximize_window, .fullscreen_window, .switch_workspace, .move_to_workspace, .move_window_to, .set_window_size, .set_workspace_layout, .tiling_action, .tab_group_join, .tab_group_leave, .show_desktop, .undo => {
                     if (port.test_motion) |move| {
                         if (self.sandbox != null) return error.PermissionDenied;
                         return try move(port.context, self.id, arena, action);

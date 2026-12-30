@@ -454,6 +454,14 @@ pub const specs = [_]CommandSpec{
         .action_cli = .{ .name = "open-launcher" },
     },
     .{
+        .id = .show_desktop,
+        .kind = .action,
+        .description = "Hide every window in view, or bring back the ones it hid",
+        .description_order = 125,
+        .cli = .{ .name = "show-desktop" },
+        .action_cli = .{ .name = "show-desktop" },
+    },
+    .{
         .id = .open_start_menu,
         .kind = .action,
         .description = "Open the start menu",

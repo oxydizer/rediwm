@@ -35,9 +35,13 @@ pub const renderer = if (@hasDecl(c, "gles_start")) struct {
     }
 };
 
+fn ownOpacity(view: *const View) f32 {
+    return if (view.peeked) view.own_opacity else view.item.content.opacity;
+}
+
 fn belongsTo(view: *const View, window: *c.struct_surface) bool {
     var surface = view.surface;
-    if (surface == null or surface.*.root != window or view.item.content.opacity == 0) return false;
+    if (surface == null or surface.*.root != window or ownOpacity(view) == 0) return false;
     while (surface.*.parent != null) surface = surface.*.parent;
     return surface == window;
 }
@@ -55,6 +59,9 @@ export fn compose_window(window: *c.struct_surface, target: ?*Image, box: Box) b
         const height = view.box.height;
         if (x >= box.width or y >= box.height or x <= -@as(i64, width) or y <= -@as(i64, height)) continue;
         const source: Box = .{ .width = width, .height = height };
+        const drawn = view.item.content.opacity;
+        view.item.content.opacity = ownOpacity(view);
+        defer view.item.content.opacity = drawn;
         if (!views_render.composite(view, target, source, .{ .x = @intCast(x), .y = @intCast(y), .width = width, .height = height }, frame_clip.translate(frame_clip.logical(view.item.clip), box.x, box.y))) return false;
     }
     return true;

@@ -82,7 +82,7 @@ pub fn configureTitlebarGlass(toplevel: *Toplevel, radius: f32) void {
 
 pub fn applyOpacity(toplevel: *Toplevel, now_ms: i64) void {
     const strip_drop: f32 = if (toplevel.strip_drop_fade) @import("ui").widgets.title_tabs_paint.joining_opacity else 1;
-    var opacity = std.math.clamp(toplevel.effectiveOpacity(now_ms) * toplevel.map_opacity.value(now_ms) * toplevel.switch_fade.value(now_ms) * strip_drop, 0, 1);
+    var opacity = std.math.clamp(toplevel.effectiveOpacity(now_ms) * toplevel.map_opacity.value(now_ms) * toplevel.switch_fade.value(now_ms) * strip_drop * @import("../show_desktop.zig").opacity(toplevel.server, now_ms), 0, 1);
     // The live tree stays pickable. The snapshot shader owns the entire reveal.
     if (toplevel.motion_fx.smoke) |*smoke| if (!smoke.capturing) {
         opacity = 0;

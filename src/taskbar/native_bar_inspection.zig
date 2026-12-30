@@ -33,6 +33,9 @@ pub fn snapshot(ptr: *anyopaque, serial: u32, _: u32, _: u32) void {
         const start = self.outputBox(self.start_box);
         controls.append(mem, .{ .id = "taskbar/start", .rect = start.rect() }) catch return;
     }
+    if (self.visible and self.lip_box.width > 0) {
+        controls.append(mem, .{ .id = "taskbar/show_desktop", .rect = self.outputBox(self.lip_box).rect() }) catch return;
+    }
     if (self.visible and self.clock_box.width > 0) {
         const b = self.outputBox(self.clock_box);
         controls.append(mem, .{ .id = "taskbar/clock", .rect = b.rect() }) catch return;

@@ -321,6 +321,10 @@ pub fn handleAction(
             server.scheduleFrames();
             return .{ .ok = .handled };
         },
+        .show_desktop => {
+            @import("../show_desktop.zig").toggle(server) catch |err| return .{ .err = @errorName(err) };
+            return .{ .ok = .handled };
+        },
         .open_start_menu => {
             const output = server.getDefaultOutput() orelse return .{ .err = "NoOutput" };
             // Handles the already-open and mid-close cases itself, including

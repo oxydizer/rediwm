@@ -19,7 +19,7 @@ pub const Seam = model.Seam;
 
 /// The strip learns of a change only with its next pass; the window knows at once.
 pub fn tradesSpace(s: *const Surface) bool {
-    return s.automatic_box.width != 0 and s.tile == 0 and !s.minimized and !s.maximized and !s.fullscreen;
+    return s.automatic_box.width != 0 and s.tile == 0 and !s.minimized and !s.desktop_hidden and !s.maximized and !s.fullscreen;
 }
 
 pub const Shapes = struct {

@@ -17,6 +17,10 @@ const Surface = c.struct_surface;
 const Parent = ?*c.struct_wl_seat;
 const seat_version = 9;
 
+comptime {
+    _ = @import("native_show_desktop.zig");
+}
+
 fn from(data: ?*anyopaque) *Seat {
     return @ptrCast(@alignCast(data.?));
 }

@@ -352,6 +352,16 @@ fn paintStatus(self: *Bar, pixels: []u32, width: i32, height: i32, scale: f32) v
         if (self.hover == power_id or self.power_menu.open) r.fillRect(x, y, w, h, .{ .color = palette.surface_hover, .radius = 8 });
         r.drawIcon(x + (w - 22) / 2, y + (h - 22) / 2, 22, 22, .{ .id = .power, .color = palette.window_fg });
     }
+    if (self.lip_box.width > 0) {
+        var r = ui.paint.Renderer.init(pixels, width, height, scale);
+        r.palette = ui.theme.shellPalette();
+        const hover = self.hover == Bar.show_desktop_id;
+        @import("show_desktop_lip.zig").paint(&r, .{ .x = @floatFromInt(self.lip_box.x), .y = @floatFromInt(self.lip_box.y), .w = @floatFromInt(self.lip_box.width), .h = @floatFromInt(self.lip_box.height) }, self.position.vertical(), .{
+            .hover = hover,
+            .pressed = hover and self.pressed == Bar.show_desktop_id,
+            .active = self.showing_desktop,
+        });
+    }
     var tray_renderer = ui.paint.Renderer.init(pixels, width, height, scale);
     self.tray.paintIcons(&tray_renderer, self.icon_service);
 }

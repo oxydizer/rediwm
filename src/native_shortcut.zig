@@ -59,6 +59,7 @@ pub fn configured(action: ?keybinds.Action, auth: bool, recorder: bool) c_int {
             .launcher => native.SHORTCUT_START,
             .power => native.SHORTCUT_POWER,
             .emoji => native.SHORTCUT_EMOJI,
+            .desktop => native.SHORTCUT_SHOW_DESKTOP,
             .clipboard, .overview, .panorama => native.SHORTCUT_NONE,
         },
         .session => |session| switch (session) {
@@ -119,6 +120,7 @@ pub fn fallback(mods: keybinds.ModifierMask, sym: u32, auth: bool, recorder: boo
     }
     if (mods.logo and !mods.ctrl and !mods.alt and !mods.shift) return switch (sym) {
         c.XKB_KEY_l => if (auth) native.SHORTCUT_LOCK else native.SHORTCUT_NONE,
+        c.XKB_KEY_d => native.SHORTCUT_SHOW_DESKTOP,
         c.XKB_KEY_f => native.SHORTCUT_FULLSCREEN,
         c.XKB_KEY_m => native.SHORTCUT_MAXIMIZE,
         c.XKB_KEY_space => native.SHORTCUT_START,
@@ -178,10 +180,12 @@ test "native shortcut mapping honors configured actions, noop and unsupported mo
     try t.expectEqual(native.SHORTCUT_NEXT, fallback(.{ .alt = true }, c.XKB_KEY_Tab, true, true));
     try t.expectEqual(native.SHORTCUT_PREVIOUS, fallback(.{ .alt = true, .shift = true }, c.XKB_KEY_ISO_Left_Tab, true, true));
     try t.expectEqual(native.SHORTCUT_NONE, fallback(.{ .alt = true, .logo = true }, c.XKB_KEY_F4, true, true));
+    try t.expectEqual(native.SHORTCUT_SHOW_DESKTOP, configured(.show_desktop, true, true));
+    try t.expectEqual(native.SHORTCUT_SHOW_DESKTOP, fallback(.{ .logo = true }, c.XKB_KEY_d, true, true));
     try t.expectEqual(native.SHORTCUT_START, fallback(.{ .logo = true }, c.XKB_KEY_space, true, true));
 }
 
-// Frozen 3ea1a23d configured mapper, plus the later app choices, test-only comparison of the exact
+// Frozen 3ea1a23d configured mapper, plus the later app choices and Show Desktop, test-only comparison of the exact
 // C ABI results before and after the semantic-route extraction.
 fn legacyConfigured(action: ?keybinds.Action, auth: bool, recorder: bool) c_int {
     return switch (action orelse return native.SHORTCUT_NONE) {
@@ -226,6 +230,7 @@ fn legacyConfigured(action: ?keybinds.Action, auth: bool, recorder: bool) c_int 
         .toggle_emoji => native.SHORTCUT_EMOJI,
         .lock_screen => if (auth) native.SHORTCUT_LOCK else native.SHORTCUT_NONE,
         .restore_shortcuts => native.SHORTCUT_RESTORE,
+        .show_desktop => native.SHORTCUT_SHOW_DESKTOP,
         .record_screen => if (recorder) native.SHORTCUT_RECORD_SCREEN else native.SHORTCUT_NONE,
         .screenshot_region => native.SHORTCUT_SCREENSHOT_REGION,
         .screenshot_output => native.SHORTCUT_SCREENSHOT_OUTPUT,
@@ -259,7 +264,7 @@ test "native shortcut mapping equals the prior seat code for every action and ca
         try t.expectEqual(legacyConfigured(null, auth, recorder), configured(null, auth, recorder));
 }
 
-test "native shortcut mapping retains 44 seat codes and nine separate service routes" {
+test "native shortcut mapping retains 45 seat codes and nine separate service routes" {
     const t = std.testing;
     var seat: usize = 0;
     var service: usize = 0;
@@ -284,7 +289,7 @@ test "native shortcut mapping retains 44 seat codes and nine separate service ro
             },
         }
     }
-    try t.expectEqual(@as(usize, 44), seat);
+    try t.expectEqual(@as(usize, 45), seat);
     try t.expectEqual(@as(usize, 9), service);
     try t.expectEqual(@as(usize, 29), unsupported);
 }

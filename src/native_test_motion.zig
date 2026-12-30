@@ -155,7 +155,7 @@ pub fn dispatch(context: *anyopaque, caller: u64, allocator: std.mem.Allocator, 
         return .{ .ok = .handled };
     }
     switch (action) {
-        .close_window, .focus_window, .minimize_window, .restore_window, .maximize_window, .fullscreen_window, .switch_workspace, .move_to_workspace, .move_window_to, .set_window_size, .set_workspace_layout, .tiling_action, .tab_group_join, .tab_group_leave, .undo => return @import("native_window_ipc.zig").perform(scene, allocator, action),
+        .close_window, .focus_window, .minimize_window, .restore_window, .maximize_window, .fullscreen_window, .switch_workspace, .move_to_workspace, .move_window_to, .set_window_size, .set_workspace_layout, .tiling_action, .tab_group_join, .tab_group_leave, .show_desktop, .undo => return @import("native_window_ipc.zig").perform(scene, allocator, action),
         else => {},
     }
     if (action == .scroll) {

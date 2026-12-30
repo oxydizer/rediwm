@@ -152,7 +152,7 @@ test "factory layout actions survive unassignment and keep their Canvas order" {
 pub fn group(action: keys.Action) usize {
     return switch (action) {
         .toggle_floating, .toggle_split, .toggle_workspace_tiling, .swap_left, .swap_right, .swap_up, .swap_down, .resize_split_left, .resize_split_right, .resize_split_up, .resize_split_down, .consume_left, .consume_right, .cycle_column_width, .always_float_app, .always_tile_app, .forget_app_floating, .toggle_desktop_mode, .close_window, .open_window_grid, .toggle_fullscreen, .toggle_maximize, .tile_left, .tile_right, .tile_up, .tile_down => 0,
-        .toggle_overview, .toggle_panorama, .set_depth, .zoom_in, .zoom_out, .zoom_reset, .camera_zoom_in, .camera_zoom_out, .camera_zoom_reset, .pan_left, .pan_right, .pan_up, .pan_down, .focus_next, .focus_prev, .focus_left, .focus_right, .focus_up, .focus_down, .save_layout, .restore_layout, .undo => 1,
+        .toggle_overview, .toggle_panorama, .show_desktop, .set_depth, .zoom_in, .zoom_out, .zoom_reset, .camera_zoom_in, .camera_zoom_out, .camera_zoom_reset, .pan_left, .pan_right, .pan_up, .pan_down, .focus_next, .focus_prev, .focus_left, .focus_right, .focus_up, .focus_down, .save_layout, .restore_layout, .undo => 1,
         .toggle_start_menu, .toggle_clipboard, .toggle_emoji, .input_source_next, .input_source_prev => 2,
         .screenshot_region, .screenshot_output, .record_screen => 3,
         .volume_up, .volume_down, .volume_mute, .mic_mute, .brightness_up, .brightness_down, .power_profile_cycle => 4,
@@ -202,6 +202,7 @@ pub fn description(action: keys.Action, buf: []u8) []const u8 {
         .zoom_reset => i18n.tr("Restore the focused window's size."),
         .toggle_panorama => i18n.tr("Show the active workspace and two live side panes."),
         .toggle_overview => i18n.tr("Spread all canvas windows into a grid, including minimized windows. On a scrolling workspace, show its whole strip."),
+        .show_desktop => i18n.tr("Hide every window, or bring back the hidden ones."),
         .camera_zoom_in => i18n.tr("Zoom into the desktop canvas."),
         .camera_zoom_out => i18n.tr("Zoom out of the desktop canvas."),
         .camera_zoom_reset => i18n.tr("Restore the desktop zoom."),
@@ -309,6 +310,7 @@ pub fn title(action: keys.Action, buf: []u8) []const u8 {
         .zoom_reset => i18n.tr("Zoom Reset"),
         .toggle_overview => i18n.tr("Window Overview"),
         .toggle_panorama => i18n.tr("Toggle Panorama Mode"),
+        .show_desktop => i18n.tr("Show Desktop"),
         .camera_zoom_in => i18n.tr("Camera Zoom In"),
         .camera_zoom_out => i18n.tr("Camera Zoom Out"),
         .camera_zoom_reset => i18n.tr("Camera Zoom Reset"),

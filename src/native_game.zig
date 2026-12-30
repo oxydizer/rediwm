@@ -24,7 +24,7 @@ pub fn shown(server: *c.struct_server, head: *const c.struct_output_head) ?*c.st
     if (server.locker != null) return null;
     const seat = server.seat orelse return null;
     const window: *c.struct_surface = @constCast(c.window_owner(seat.*.focus orelse return null) orelse return null);
-    return if (!window.minimized and covers(window, head)) window else null;
+    return if (!window.minimized and !window.desktop_hidden and covers(window, head)) window else null;
 }
 
 fn covers(window: *c.struct_surface, head: *const c.struct_output_head) bool {

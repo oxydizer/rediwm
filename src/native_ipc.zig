@@ -381,6 +381,7 @@ fn barWidget(id: u64) []const u8 {
         Bar.capture_dismiss_id => "capture_dismiss",
         Bar.wifi_id, Bar.wired_id, Bar.power_id, Bar.volume_id, Bar.notice_id, Bar.transfer_id, Bar.source_id => "tray",
         Bar.workspace_id => "workspace",
+        Bar.show_desktop_id => "show_desktop",
         else => "chip",
     };
 }

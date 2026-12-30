@@ -132,6 +132,8 @@ struct server {
   bool (*snap_preview_target)(struct server *, struct edge_snap *);
   const struct desktop_host *desktop_input;
   bool desktop_selected;
+  float desktop_gone; /* the taskbar's peek at the desktop: 0 shows every window, 1 none */
+  bool desktop_peek_ended; /* a key or a touch came since the taskbar's last step */
   bool workspace_enabled, automatic_layout, automatic_scrolling;
   void *automatic_layout_state;
   void *layout_undo; /* native_layout_undo.zig */
@@ -330,6 +332,9 @@ struct scene_view {
   pixman_image_t *mask;
   uint32_t outputs, visible_outputs;
   unsigned primary;
+  /* Drawn away for a peek at the desktop; a capture of the window goes on. */
+  bool peeked;
+  float own_opacity;
 };
 
 /* Output-pixel projection of the shared frame clip. A positive sector
@@ -475,6 +480,7 @@ struct surface {
   int8_t always_on_top; /* the user's choice over the rules: 1 on, -1 off */
   struct window_open_rules open_rules;
   bool maximized, fullscreen, minimized;
+  bool desktop_hidden, desktop_focus; /* native_show_desktop.zig: hidden by it, and the keyboard was here */
   uint32_t tile; /* 0 is floating; otherwise snap_model.Tile + 1 */
   uint32_t maximize_tile; /* the tile a maximized window goes back to */
   struct output_head *fullscreen_head;

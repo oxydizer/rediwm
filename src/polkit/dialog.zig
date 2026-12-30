@@ -161,7 +161,7 @@ pub const Dialog = struct {
         gpa.free(self.message);
         gpa.destroy(self);
         // Resolve the current toplevel rather than retaining a possibly dead one.
-        if (server.locker == null) if (server.world.toplevels.first()) |top| server.world.focusSurface(top, null);
+        if (server.locker == null) if (server.world.toplevels.first()) |top| if (!top.desktop_hidden) server.world.focusSurface(top, null);
     }
     pub fn cancel(self: *Dialog) void {
         const server = self.server;

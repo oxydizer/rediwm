@@ -145,6 +145,8 @@ const Shell = struct {
                 if (server.switcher_tick != null and (delay == 0 or delay > frame_delay)) delay = frame_delay;
             }
         }
+        const peek_dirty = server.desktop_gone != panel.desktop_gone;
+        server.desktop_gone = panel.desktop_gone;
         const chip_dirty = self.stepChipPreview(primary, &delay);
         var controls = @import("native_band.zig").stepControls(server);
         @import("native_inactive.zig").step(server, &controls);
@@ -232,7 +234,7 @@ const Shell = struct {
             if (tooltip_dirty) self.repaint_detail |= Origin.detailBit(.tooltip);
         }
         const strip_due = if (comptime installed) @import("native_auto_layout.zig").motionDue(server) else false;
-        const changed = slide_dirty or dirty or panel_dirty or menu_dirty or chip_dirty or controls.changed or moved or osd_dirty or tooltip_dirty or strip_due;
+        const changed = slide_dirty or peek_dirty or dirty or panel_dirty or menu_dirty or chip_dirty or controls.changed or moved or osd_dirty or tooltip_dirty or strip_due;
         if (panel_dirty or menu_dirty) @import("native_state_note.zig").windows(server);
         try self.paceAnimation(delay, changed);
         return changed;

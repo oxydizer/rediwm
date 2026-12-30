@@ -208,6 +208,10 @@ drag_lift_anchor: geometry.Vec2 = .{ .x = 0, .y = 0 },
 zoom_anim: @import("ui").anim.Anim = .{ .from = 1, .to = 1 },
 zoom_anchor: geometry.Vec2 = .{ .x = 0, .y = 0 },
 zoom_local: geometry.Vec2 = .{ .x = 0, .y = 0 },
+/// Show Desktop hid it (`show_desktop.zig`); it is not minimized for that.
+desktop_hidden: bool = false,
+/// It had the keyboard when Show Desktop hid the windows.
+desktop_focus: bool = false,
 peek_mix: @import("ui").anim.Anim = .{ .property = .opacity },
 peek_level: @import("ui").anim.Anim = .{ .from = 1, .to = 1, .property = .opacity },
 map_motion: anim.Anim = .{ .from = 1, .to = 1 },

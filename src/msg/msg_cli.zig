@@ -83,6 +83,7 @@ pub const Command = union(enum) {
     set_anim_time: struct { ms: ?i64 },
     open_launcher,
     open_start_menu,
+    show_desktop,
     open_control_center,
     open_power_menu,
     notifications,

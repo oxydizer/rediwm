@@ -42,6 +42,7 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
     keyboard.noteShellKey(event_keycode, state);
     if (keyboard.server.locker != null and @import("../input/text_input.zig").isVirtual(keyboard.device)) return;
     @import("../startup.zig").markFirstInput();
+    if (state == .pressed) @import("../show_desktop.zig").endPeek(server);
 
     if (keyboard.server.idle) |idle_mgr| {
         if (idle_mgr.interceptWakeKey(event_keycode, state)) {

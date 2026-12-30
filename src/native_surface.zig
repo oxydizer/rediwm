@@ -55,6 +55,8 @@ fn resetRole(surface: *Surface) void {
     surface.open_rules = .{};
     surface.fullscreen = false;
     surface.minimized = false;
+    surface.desktop_hidden = false;
+    surface.desktop_focus = false;
     if (surface.map_id != 0) c.desktop_windows_changed(surface.server);
     surface.map_id = 0;
     surface.tile_key = 0;

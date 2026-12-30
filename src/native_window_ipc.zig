@@ -122,6 +122,10 @@ fn run(scene: *Server, action: p.Action) !void {
             if (member.tab_group == null) return error.NotInTabGroup;
             groups.detach(member);
         },
+        .show_desktop => {
+            try windows.ipcMutationAllowed(scene);
+            if (!c.desktop_show_desktop(scene)) return error.Busy;
+        },
         .undo => {
             const host = scene.desktop_input orelse return error.Unavailable;
             try @import("native_desktop_services.zig").undoLast(Host.from(host.*.context));

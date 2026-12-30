@@ -86,6 +86,7 @@ Names are the wire names (`"command": "..."`). The CLI column is the
 | Command | CLI |
 | --- | --- |
 | `open_launcher` | `open-launcher` (or Action `open-launcher`); open the centered launcher |
+| `show_desktop` | `show-desktop` (or Action `show-desktop`); hide every window in view, or bring back the ones it hid |
 | `open_start_menu` | Action `open-start-menu` |
 | `open_control_center` | Action `open-control-center`; optional `page` (`displays`, `network`, …). Starts or raises `rediwm-settings` |
 | `open_power_menu` | Action `open-power-menu` |

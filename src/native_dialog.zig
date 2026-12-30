@@ -19,7 +19,7 @@ pub export fn window_visible(surface: ?*Surface) bool {
     if (surface) |member| if (!workspace.visible(member)) return false;
     var cursor = surface;
     while (cursor) |s| : (cursor = s.owner) {
-        if (s.minimized or s.base == null or !isWindow(s) or s.visual.buffer.*.image == null) return false;
+        if (s.minimized or s.desktop_hidden or s.base == null or !isWindow(s) or s.visual.buffer.*.image == null) return false;
     }
     return true;
 }

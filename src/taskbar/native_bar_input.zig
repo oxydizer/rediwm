@@ -19,6 +19,7 @@ const wired_id = Bar.wired_id;
 const source_id = Bar.source_id;
 const transfer_id = Bar.transfer_id;
 const workspace_id = Bar.workspace_id;
+const show_desktop_id = Bar.show_desktop_id;
 
 /// Pure lookup using the same retained layout as pointer motion.
 pub fn targetAt(self: *const Bar, x: f64, y: f64) u64 {
@@ -49,6 +50,7 @@ fn targetInside(self: *const Bar, x: f64, y: f64) u64 {
     if (self.wifi_box.contains(local_x, local_y)) id = wifi_id;
     if (self.wired_box.contains(local_x, local_y)) id = wired_id;
     if (self.source_box.contains(local_x, local_y)) id = source_id;
+    if (self.lip_box.contains(local_x, local_y)) id = show_desktop_id;
     return id;
 }
 
@@ -263,6 +265,11 @@ pub fn button(self: *Bar, server: *anyopaque, code: u32, pressed: bool, app: *@i
         if (self.recording_status != .idle) {
             if (self.recording) |rec| rec.stop();
         } else native.desktop_stop_capture(server);
+        return 0;
+    }
+    if (last == show_desktop_id) {
+        _ = self.peek.end();
+        _ = native.desktop_show_desktop(server);
         return 0;
     }
     if (last == workspace_id) {

@@ -83,6 +83,13 @@ fn collect(raw: [*c]c.struct_rediwm_buffer, x: c_int, y: c_int, data: ?*anyopaqu
     item.enabled = true;
     item.scale = 1;
     var opacity = buffer.opacity * buffer.alpha_multiplier;
+    view.peeked = false;
+    // A peek only draws the windows away; nothing else about them changes.
+    if (!locked and server.desktop_gone > 0 and !view.preview_layer) if (windowOf(server, buffer)) |window| if (isWindow(window) or window.x_unmanaged) {
+        view.peeked = true;
+        view.own_opacity = opacity;
+        opacity *= 1 - @min(server.desktop_gone, 1);
+    };
     if (server.joining_window != 0) if (windowOf(server, buffer)) |window| if (window.map_id == server.joining_window) {
         opacity *= @import("ui").widgets.title_tabs_paint.joining_opacity;
     };
@@ -179,7 +186,7 @@ pub export fn map_content(surface: *Surface) void {
         surface.top != null or surface.xwindow != null or surface.lock_head != null or
         server.drag_icon == @as([*c]Surface, surface) or (surface.ime_role and surface.ime_visible and surface.ime_popup != null) or
         surface.tree.*.node.parent != &server.scene.*.tree;
-    var enabled = surface.base != null and surface.visual.buffer.*.image != null and attached and !surface.minimized;
+    var enabled = surface.base != null and surface.visual.buffer.*.image != null and attached and !surface.minimized and !surface.desktop_hidden;
     if (enabled and surface.map_id == 0 and isWindow(surface)) {
         server.newest_window += 1;
         surface.map_id = server.newest_window;
@@ -195,6 +202,12 @@ pub export fn map_content(surface: *Surface) void {
         rules.reconcile(server);
         c.desktop_windows_changed(server);
         if (!chosen and workspace.visible(surface)) server.desktop_selected = false;
+        // A dialog of a hidden window brings it back, as in Classic.
+        var shown_owner: ?*Surface = surface.owner;
+        while (shown_owner) |window| : (shown_owner = window.owner) if (window.desktop_hidden) {
+            window.desktop_hidden = false;
+            c.window_refresh(server);
+        };
         if (surface.titlebar_tabs != null) {
             server.tab_host.*.mapped.?(surface);
             enabled = !surface.minimized;

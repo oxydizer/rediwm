@@ -341,6 +341,9 @@ fn takeOver(from: *Surface, to: *Surface, minimized: bool) void {
     std.mem.swap(u64, &from.tile_key, &to.tile_key);
     to.tab_hidden = false;
     to.minimized = minimized;
+    // Of a group that Show Desktop has hidden the next one is hidden too.
+    to.desktop_hidden = from.desktop_hidden;
+    from.desktop_hidden = false;
     const on_top = c.window_always_on_top(from);
     if (c.window_always_on_top(to) != on_top) to.always_on_top = if (on_top) 1 else -1;
     if (Tabs.find(to)) |tabs| tabs.syncAlwaysOnTop();

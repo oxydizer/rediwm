@@ -350,6 +350,22 @@ pub fn buildTaskbarWidgetTree(
     }
 
     try @import("taskbar_tray_widgets.zig").append(server, bar, widgets, allocator);
+
+    // Last, so the indices of the others stay put.
+    const lip = @import("../taskbar/pointer.zig").lipBox(bar);
+    try widgets.append(allocator, .{
+        .id = widgets.items.len + 1,
+        .parent_index = 0,
+        .role = "button",
+        .name = "show_desktop",
+        .path = "taskbar/show_desktop",
+        .semantic_id = "show_desktop",
+        .label = i18n.tr("Show desktop"),
+        .box = .{ .x = lip.x, .y = lip.y, .width = lip.width, .height = lip.height },
+        .global_box = .{ .x = lip.x + bar.box.x, .y = lip.y + bar.box.y, .width = lip.width, .height = lip.height },
+        .visible = true,
+        .is_disabled = false,
+    });
 }
 
 pub fn buildWindowWidgetTree(

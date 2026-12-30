@@ -523,6 +523,7 @@ pub const source =
     \\"Alt+F4"            = "close_window"
     \\"super+g"           = "open_window_grid"
     \\"Menu"              = "open_window_grid"
+    \\"super+d"           = "show_desktop"
     \\"super+f"           = "toggle_fullscreen"
     \\"super+m"           = "toggle_maximize"
     \\# Canvas <-> last tiled mode; the workspace preset keeps this key too

@@ -2882,10 +2882,6 @@ msgstr ""
 msgid "Could not save power settings."
 msgstr ""
 
-#: src/control_center/sections/network_proxy.zig
-msgid "Could not save the proxy settings."
-msgstr ""
-
 #: src/desktop/notes.zig
 msgid "Could not save sticky notes."
 msgstr ""
@@ -2908,6 +2904,10 @@ msgstr ""
 
 #: src/control_center/sections/display.zig
 msgid "Could not save the display setting."
+msgstr ""
+
+#: src/control_center/sections/network_proxy.zig
+msgid "Could not save the proxy settings."
 msgstr ""
 
 #: src/control_center/sections/event_sounds.zig
@@ -4938,6 +4938,10 @@ msgstr ""
 
 #: src/control_center/sections/desktop.zig
 msgid "Hide after"
+msgstr ""
+
+#: src/control_center/sections/shortcut_catalog.zig
+msgid "Hide every window, or bring back the hidden ones."
 msgstr ""
 
 #: src/control_center/sections/firewall.zig
@@ -9422,6 +9426,10 @@ msgstr ""
 msgid "Show"
 msgstr ""
 
+#: src/control_center/sections/shortcut_catalog.zig
+msgid "Show Desktop"
+msgstr ""
+
 #: src/control_center/search_index.zig
 msgid "Show Home"
 msgstr ""
@@ -9452,6 +9460,10 @@ msgstr ""
 
 #: src/control_center/sections/region.zig
 msgid "Show day"
+msgstr ""
+
+#: src/ipc/handlers_widgets.zig
+msgid "Show desktop"
 msgstr ""
 
 #: src/files/app_menu.zig
@@ -9496,6 +9508,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "Show window chrome"
+msgstr ""
+
+#: src/taskbar/capture_tip.zig
+msgid "Show windows"
 msgstr ""
 
 #: src/control_center/sections/appearance.zig

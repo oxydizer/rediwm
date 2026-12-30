@@ -51,6 +51,7 @@ pub fn deinit(server: *Server) void {
         if (server.layout_autosave) |autosave| autosave.saveNow();
     }
     server.screenshot_selector.cancel();
+    server.show_desktop.deinit();
     server.recording.deinit();
     server.clipboard_history.deinit();
     @import("../clipboard.zig").cancelTransfers();
