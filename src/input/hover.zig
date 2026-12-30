@@ -61,7 +61,7 @@ fn trySeamGlow(input: *Input, top: *Toplevel) bool {
     const strip = &input.server.world.workspaces.tiler.strips[top.workspace_id - 1];
     const point = @import("../world/panorama.zig").worldFor(top, input.cursor.x, input.cursor.y);
     const reach: u32 = @intFromFloat(@max(0, tokens.border_glow_reach * top.chromeDensity()));
-    const pair = @import("../scroll_resize_seam.zig").pickNear(strip, @import("../auto_tiling.zig").key(top), @intFromFloat(@floor(point.x)), @intFromFloat(@floor(point.y)), reach) orelse return false;
+    const pair = @import("../scroll_resize_seam.zig").pickNear(strip, @import("../toplevel/resize_seam_visual.zig").Shapes{ .server = input.server, .workspace = top.workspace_id }, @import("../auto_tiling.zig").key(top), @intFromFloat(@floor(point.x)), @intFromFloat(@floor(point.y)), reach) orelse return false;
     const first = scrolling.windowFor(input.server, top.workspace_id, pair.first) orelse return false;
     const second = scrolling.windowFor(input.server, top.workspace_id, pair.second) orelse return false;
     const workspaces = @import("../workspaces.zig");
