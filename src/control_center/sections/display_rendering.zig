@@ -16,7 +16,7 @@ pub const Section = struct {
     pub fn build(self: *Section, cc: *panel.ControlCenter) void {
         self.cc = cc;
         const server = cc.server;
-        const available = selection.available(server);
+        const availability = selection.available(server);
         const active = selection.name(server.renderer);
         // TRANSLATORS: Shown beside the graphics renderer currently running.
         const in_use = i18n.tr("(in use)");
@@ -26,9 +26,14 @@ pub const Section = struct {
                 .name = "renderer_vulkan",
                 .title = i18n.tr("Vulkan"),
                 .badge = i18n.tr("Experimental"),
-                .description = if (available) i18n.tr("Modern graphics interface for current hardware.") else i18n.tr("Not available on this system"),
+                .description = switch (availability) {
+                    .supported => i18n.tr("Modern graphics interface for current hardware."),
+                    .unsupported => i18n.tr("Not available on this system"),
+                    .pending => i18n.tr("Checking Vulkan support…"),
+                    .unknown => i18n.tr("Could not check Vulkan support. Startup will check it before use."),
+                },
                 .active_label = if (std.mem.eql(u8, active, "vulkan")) in_use else "",
-                .enabled = available,
+                .enabled = availability == .supported or availability == .unknown,
             },
             .{
                 .name = "renderer_gles2",
