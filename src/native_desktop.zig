@@ -969,6 +969,7 @@ pub fn main(init: std.process.Init) u8 {
         .menu_tip_paint = Host.menuTipPaint,
         .menu_paint = Host.menuPaint,
         .menu_paint_physical = Host.menuPaintPhysical,
+        .menu_overlay_paint = panel_callbacks.menuOverlayPaint,
         .menu_preview_cards = panel_callbacks.menuPreviewCards,
         .chip_preview_step = panel_callbacks.chipPreviewStep,
         .chip_preview_paint = panel_callbacks.chipPreviewPaint,

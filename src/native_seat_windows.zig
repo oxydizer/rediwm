@@ -454,6 +454,7 @@ export fn desktop_launcher_windows(server: *c.struct_server, out: [*c]c.struct_d
             .title = if (surface.title != null) surface.title else "",
             .app_id = surface.app_id,
             .workspace = if (server.workspace_enabled) workspace.slot(surface) else 0,
+            .focus_order = surface.focus_order,
             .active = selected == surface.map_id,
             .minimized = surface.minimized,
         };
@@ -497,6 +498,12 @@ export fn desktop_launcher_activate(server: *c.struct_server, id: u64, app_id: [
     const live = launcherTarget(server, id, identity) orelse return false;
     if (!workspace.visible(live)) return false;
     seat_activate_window(seat, lastActive(seat, live));
+    return true;
+}
+
+export fn desktop_launcher_close(server: *c.struct_server, id: u64, app_id: [*c]const u8, length: usize, revision: u64, keyboard: bool) bool {
+    if (!desktop_launcher_action_allowed(server, keyboard)) return false;
+    c.window_close(launcherBandTarget(server, id, app_id, length, revision) orelse return false);
     return true;
 }
 

@@ -338,6 +338,9 @@ struct desktop_host {
   /* Optional physical-density menu image. Layout and pointer coordinates remain logical. */
   bool (*menu_paint_physical)(void *context, uint32_t *pixels, int width, int height, float scale);
   bool (*menu_tip_paint)(void *context, uint32_t *pixels, int width, int height, float scale);
+  /* What the menu shows above its live pictures, as large as the menu. False
+   * for nothing. Called right after the menu itself was painted. */
+  bool (*menu_overlay_paint)(void *context, uint32_t *pixels, int width, int height, float scale);
   /* Start/Launcher only: return retained painted card slots relative to the menu. */
   size_t (*menu_preview_cards)(void *context, int x, int y, int width, int height,
                                struct desktop_preview_card *out, size_t capacity);
@@ -530,6 +533,7 @@ struct desktop_launcher_window {
   uint64_t id;
   const char *title, *app_id;
   uint32_t workspace;
+  uint64_t focus_order; /* the higher, the later it had the focus; 0 never */
   bool active, minimized;
 };
 /* SIZE_MAX means refused/unavailable, not an empty desktop. */
@@ -543,6 +547,10 @@ bool desktop_launcher_action_allowed(void *server, bool keyboard);
  * displayed revision, exact raw app ID and current seat before switching. */
 bool desktop_launcher_activate(void *server, uint64_t id, const uint8_t *app_id,
                                size_t length, uint64_t revision, bool keyboard);
+
+/* Ask the listed window to close, as its titlebar does, by the same rules. */
+bool desktop_launcher_close(void *server, uint64_t id, const uint8_t *app_id,
+                            size_t length, uint64_t revision, bool keyboard);
 
 /* Private Start/Launcher rim host. Bit 31 means decorated, low bits use
  * ui.window_chrome.Slot. The action requires an actual physical primary

@@ -133,6 +133,11 @@ pub fn menuVisible(context: ?*anyopaque) callconv(.c) bool {
     return self.bar.menuVisible();
 }
 
+pub fn menuOverlayPaint(context: ?*anyopaque, pixels: [*c]u32, width: c_int, height: c_int, scale: f32) callconv(.c) bool {
+    const self = from(context);
+    return self.bar.activeMenu() == .start and self.bar.start.paintCards(pixels, width, height, scale);
+}
+
 pub fn menuPreviewCards(context: ?*anyopaque, x: c_int, y: c_int, width: c_int, height: c_int, out: [*c]native.struct_desktop_preview_card, capacity: usize) callconv(.c) usize {
     const self = from(context);
     if (out == null or capacity == 0 or self.bar.activeMenu() != .start or !self.bar.menuVisible()) return 0;

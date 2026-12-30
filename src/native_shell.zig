@@ -35,6 +35,9 @@ const Shell = struct {
     panel: View = .{},
     menu: View = .{},
     menu_tip: View = .{},
+    /// The captions and buttons of Start's cards, above their pictures.
+    start_overlay: View = .{ .passive = true },
+    start_overlay_painted: bool = false,
     switcher: View = .{},
     switcher_hub: View = .{},
     switcher_visible: bool = false,
@@ -98,6 +101,7 @@ const Shell = struct {
         if (!self.addView(&self.view)) return false;
         c.rediwm_node_lower_to_bottom(nodeOf(&self.view));
         if (!self.addView(&self.panel) or !self.addView(&self.menu)) return false;
+        if (host.menu_overlay_paint != null and !self.addView(&self.start_overlay)) return false;
         if (host.menu_tip_paint != null and !self.addView(&self.menu_tip)) return false;
         if (host.chip_preview_step != null and host.chip_preview_paint != null and host.chip_preview_card != null and !self.addView(&self.chip_preview)) return false;
         if (host.osd_step != null and host.osd_paint != null and self.addView(&self.osd)) server.osd_view = &self.osd;
@@ -215,6 +219,10 @@ const Shell = struct {
             if (raster) |density| {
                 try paintPhysical(&self.menu, menu, density, host.menu_paint_physical.?, host.context);
             } else try paintView(&self.menu, menu, host.menu_paint.?, host.context);
+            if (self.start_overlay.buffer != null) self.start_overlay_painted = if (raster) |density|
+                if (paintPhysical(&self.start_overlay, menu, density, host.menu_overlay_paint.?, host.context)) true else |_| false
+            else
+                false;
             self.menu_raster = raster;
             self.menu_retired = false;
             if (self.menu_tip.buffer != null) try self.paintMenuTip(menu_head, within(menu_head.box, panel.tip_x, panel.tip_y, panel.tip_width, panel.tip_height));
@@ -446,6 +454,10 @@ const Shell = struct {
         const chip_card = self.chipPreviewCard(visible and !self.switcher_visible);
         if (chip_card == null) self.chip_previews.clear();
         self.syncStartPreviews(chip_card == null and menu_shown and visible and !self.switcher_visible and !self.menu_at.retained);
+        if (self.start_overlay.buffer != null) {
+            c.rediwm_node_set_position(nodeOf(&self.start_overlay), nodeOf(&self.menu).x, nodeOf(&self.menu).y);
+            show(nodeOf(&self.start_overlay), self.start_overlay_painted and self.start_previews.active != 0);
+        }
         if (self.menu_tip.buffer != null) show(nodeOf(&self.menu_tip), self.menu_tip_visible and nodeOf(&self.menu).enabled);
         if (chip_card) |request| self.chip_previews.sync(self.server, true, &.{request});
         // An empty panel shows nothing: it goes with its window.
@@ -541,7 +553,7 @@ const Shell = struct {
         self.chip_previews.deinit();
         server.osd_view = null;
         server.tooltip_view = null;
-        for ([_]*View{ &self.prompt, &self.switcher_label, &self.switcher_row, &self.switcher_hub, &self.switcher, &self.tooltip, &self.osd, &self.chip_preview, &self.menu_tip, &self.menu, &self.scrim, &self.panel, &self.view }) |view| {
+        for ([_]*View{ &self.prompt, &self.switcher_label, &self.switcher_row, &self.switcher_hub, &self.switcher, &self.tooltip, &self.osd, &self.chip_preview, &self.menu_tip, &self.start_overlay, &self.menu, &self.scrim, &self.panel, &self.view }) |view| {
             if (view.buffer != null) c.rediwm_node_destroy(nodeOf(view));
         }
         alloc.destroy(self);
@@ -906,6 +918,7 @@ export fn desktop_capture_picker_retire(server: *Server) void {
     shell.menu_retired = true;
     shell.start_previews.clear();
     if (shell.menu.buffer != null) show(nodeOf(&shell.menu), false);
+    if (shell.start_overlay.buffer != null) show(nodeOf(&shell.start_overlay), false);
     if (shell.menu_tip.buffer != null) show(nodeOf(&shell.menu_tip), false);
     if (shell.tooltip.buffer != null) show(nodeOf(&shell.tooltip), false);
     @import("native_repaint_origin.zig").emit(server, .shell_desktop_capture_picker_retire);

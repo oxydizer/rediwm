@@ -11,8 +11,17 @@ pub const Row = struct {
     app_id: []const u8,
     title: []const u8,
     workspace: ?u8,
+    focus_order: u64 = 0,
     active: bool,
     minimized: bool,
+
+    /// Classic's list: the last one used comes first, and a window that is
+    /// minimized goes to the end.
+    fn before(_: void, first: Row, second: Row) bool {
+        if (first.minimized != second.minimized) return second.minimized;
+        if (first.focus_order != second.focus_order) return (first.focus_order > second.focus_order) != first.minimized;
+        return first.id > second.id;
+    }
 
     pub fn matches(self: Row, entry: *const applications.AppEntry) bool {
         return applications.matchesWindowApp(self.app_id, entry.id, entry.startup_wm_class);
@@ -66,11 +75,13 @@ pub const Snapshot = struct {
                 .app_id = try mem.dupe(u8, app_id),
                 .title = try mem.dupe(u8, if (title.len <= 4096 and std.unicode.utf8ValidateSlice(title)) title else ""),
                 .workspace = if (row.workspace > 0 and row.workspace <= 255) @as(u8, @intCast(row.workspace)) else null,
+                .focus_order = row.focus_order,
                 .active = row.active,
                 .minimized = row.minimized,
             };
             valid += 1;
         }
+        std.mem.sort(Row, rows[0..valid], {}, Row.before);
         self.arena.deinit();
         self.arena = next;
         self.rows = rows[0..valid];

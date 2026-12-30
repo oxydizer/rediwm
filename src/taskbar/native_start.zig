@@ -7,6 +7,7 @@ const c = @import("c_gfx");
 const native = @import("c_native");
 const groups = @import("native_start_windows.zig");
 const band = @import("../start_menu/preview_band_shared.zig");
+const preview_card = @import("../start_menu/preview_card_paint.zig");
 const preview_geometry = @import("../switcher/preview_geometry.zig");
 const i18n = @import("i18n");
 const view = @import("../start_menu/menu_view.zig");
@@ -26,7 +27,7 @@ const icons = @import("../icon_service.zig");
 
 pub const Mode = enum { start, launcher };
 
-const Action = union(enum) { open_app: usize, launch: usize, pin: usize, forget: usize, show: view.View, power, settings, drill_back, drill_focus: usize, drill_new };
+const Action = union(enum) { open_app: usize, launch: usize, pin: usize, forget: usize, show: view.View, power, settings, drill_back, drill_focus: usize, drill_close: usize, drill_new, drill_close_all };
 
 open: bool = false,
 mode: Mode = .start,
@@ -420,14 +421,21 @@ fn drillFocusClick(ctx: ?*anyopaque, index: usize) void {
     callbackOwner(ctx).pending = .{ .drill_focus = index };
 }
 fn drillActionClick(ctx: ?*anyopaque, index: usize) void {
-    if (index == 0) callbackOwner(ctx).pending = .drill_new;
+    if (index >= native_drill_actions.len) return;
+    callbackOwner(ctx).pending = switch (native_drill_actions[index]) {
+        .close_all => .drill_close_all,
+        else => .drill_new,
+    };
 }
-// The remaining native close/float row buttons are not implemented here.
+fn drillCloseClick(ctx: ?*anyopaque, index: usize) void {
+    callbackOwner(ctx).pending = .{ .drill_close = index };
+}
+// The native float row button is not implemented here.
 // The shared preview rim has its own validated window command path.
 fn unavailableDrillControl(_: ?*anyopaque, _: usize) void {}
 
 const drill_model = @import("../start_menu/drill_model.zig");
-const native_drill_actions = [_]drill_model.Action{.new_window};
+const native_drill_actions = [_]drill_model.Action{ .new_window, .close_all };
 
 fn drillPosition(self: *const Start) usize {
     const drill = self.drill orelse return 0;
@@ -450,7 +458,7 @@ fn drillSpec(self: *Start, mem: std.mem.Allocator) !?view.windows_view.Spec {
     const windows = try mem.alloc(view.windows_view.Window, count);
     var used: usize = 0;
     for (self.window_snapshot.rows) |row| {
-        if (!row.matches(entry)) continue;
+        if (!row.matches(entry) or self.drill.?.isClosing(row.id)) continue;
         const mask = if (self.window_server) |server| if (self.window_snapshot.revision) |revision|
             native.desktop_launcher_band_mask(server, row.id, row.app_id.ptr, row.app_id.len, revision)
         else
@@ -462,17 +470,24 @@ fn drillSpec(self: *Start, mem: std.mem.Allocator) !?view.windows_view.Spec {
             .title = try mem.dupe(u8, if (row.title.len != 0) row.title else result.name),
             .detail = try mem.dupe(u8, view.windows_view.detail(&detail, row.workspace, null, row.minimized, row.active)),
             .focused = row.active,
-            .closable = false,
         };
         used += 1;
     }
-    self.drill_picks = picks;
-    const position = self.drill.?.reconcile(picks, &native_drill_actions);
-    const actions = try mem.dupe(view.windows_view.ActionRow, &.{.{ .action = .new_window, .label = i18n.tr("Open New Window") }});
+    if (used == 0) {
+        self.endDrill();
+        return null;
+    }
+    self.drill_picks = picks[0..used];
+    const position = self.drill.?.reconcile(self.drill_picks, &native_drill_actions);
+    const actions = try mem.alloc(view.windows_view.ActionRow, native_drill_actions.len);
+    for (native_drill_actions, actions) |action, *row| row.* = .{
+        .action = action,
+        .label = if (action == .close_all) i18n.tr("Close All Windows") else i18n.tr("Open New Window"),
+    };
     return .{
         .app_index = index,
         .app_name = result.name,
-        .windows = windows,
+        .windows = windows[0..used],
         .actions = actions,
         .selected = position,
         .preview_columns = if (self.mode == .launcher) 2 else 1,
@@ -481,7 +496,7 @@ fn drillSpec(self: *Start, mem: std.mem.Allocator) !?view.windows_view.Spec {
             .back = drillBackClick,
             .focus = drillFocusClick,
             .toggle_float = unavailableDrillControl,
-            .close = unavailableDrillControl,
+            .close = drillCloseClick,
             .action = drillActionClick,
         },
     };
@@ -507,6 +522,35 @@ fn focusDrill(self: *Start, index: usize, keyboard: bool) void {
     _ = native.desktop_launcher_activate(server, pick.id, &raw, pick.app_id.len, revision, keyboard);
 }
 
+/// Asks a listed window to close; the list goes on without it.
+fn closePick(self: *Start, index: usize, revision: u64, keyboard: bool) void {
+    const server = self.window_server orelse return;
+    const pick = self.drill_picks[index];
+    if (native.desktop_launcher_close(server, pick.id, pick.app_id.ptr, pick.app_id.len, revision, keyboard))
+        self.drill.?.markClosing(pick.id);
+}
+
+fn closeDrill(self: *Start, index: usize) void {
+    if (!self.actionCurrent(false) or self.drill == null or index >= self.drill_picks.len) return;
+    self.closePick(index, self.window_snapshot.revision orelse return, false);
+    self.rebuild = true;
+}
+
+fn closeAllDrill(self: *Start, keyboard: bool) void {
+    if (!self.actionCurrent(keyboard) or self.drill == null) return;
+    const server = self.window_server orelse return;
+    var revision: u64 = 0;
+    if (native.desktop_launcher_windows(server, null, 0, &revision) == std.math.maxInt(usize) or
+        self.window_snapshot.revision != revision) return;
+    for (0..self.drill_picks.len) |index| {
+        self.closePick(index, revision, keyboard);
+        // One that closes at once changes the list. Every other is still
+        // found by its own identity.
+        _ = native.desktop_launcher_windows(server, null, 0, &revision);
+    }
+    self.endDrill();
+}
+
 fn newDrillWindow(self: *Start, app: *App, keyboard: bool) void {
     if (!self.actionCurrent(keyboard)) return;
     const index = self.drillIndex() orelse return;
@@ -515,8 +559,6 @@ fn newDrillWindow(self: *Start, app: *App, keyboard: bool) void {
 
 fn drillKey(self: *Start, app: *App, sym: u32) bool {
     if (self.drill == null) return false;
-    const current = self.drillPosition();
-    const last = self.drill_picks.len; // The final keyboard action is New Window.
     switch (sym) {
         c.XKB_KEY_Escape, c.XKB_KEY_Left => self.endDrill(),
         c.XKB_KEY_Up, c.XKB_KEY_Down, c.XKB_KEY_Page_Up, c.XKB_KEY_Page_Down, c.XKB_KEY_Home, c.XKB_KEY_End => {
@@ -532,8 +574,10 @@ fn drillKey(self: *Start, app: *App, sym: u32) bool {
             }
         },
         c.XKB_KEY_Return, c.XKB_KEY_KP_Enter => {
-            if (self.drill_picks.len == 0) return true;
-            if (current == last) self.newDrillWindow(app, true) else self.focusDrill(current, true);
+            switch (self.drill.?.activation(self.drill_picks, &native_drill_actions) orelse return true) {
+                .focus => |index| self.focusDrill(index, true),
+                .action => |index| if (native_drill_actions[index] == .close_all) self.closeAllDrill(true) else self.newDrillWindow(app, true),
+            }
         },
         else => return false,
     }
@@ -765,6 +809,7 @@ pub fn paintAtScale(self: *Start, ptr: [*c]u32, width: i32, height: i32, scale: 
     ui.paint.paintTree(root, &renderer);
     self.painted_generation = self.tree_generation;
     self.collectPaintedPreviews();
+    self.clearCardControls(&renderer);
     return true;
 }
 
@@ -785,22 +830,54 @@ fn widgetRect(widget: *const Widget, inset: i32) ?preview_geometry.Rect {
     return preview_geometry.inwardRect(widget.computed_x, widget.computed_y, widget.computed_width, widget.computed_height, inset);
 }
 
-// Use only the retained central image child, wherever the card is: the list
-// shows the part of it in view. No preview can spill across a rounded rim,
-// caption, action buttons, or another card.
-fn previewSlot(row: *Widget) ?preview_geometry.Rect {
-    const image = findNamed(row, "preview_image") orelse return null;
-    const caption = findNamed(row, "preview_caption") orelse return null;
-    const controls = findNamed(row, "preview_controls") orelse return null;
-    const radius = if (row.kind.row.background) |style| style.radius else 0;
-    if (!std.math.isFinite(radius) or radius < 0 or radius > 32768) return null;
-    // Round corners need an inward rectangle, not just a nominal edge hit.
-    const inset: i32 = @max(band.width + 2, @as(i32, @intFromFloat(@ceil(radius))) + 2);
-    const interior = widgetRect(row, inset) orelse return null;
-    const region = preview_geometry.intersection(interior, widgetRect(image, 2) orelse return null) orelse return null;
-    if (preview_geometry.intersection(region, widgetRect(caption, 0) orelse return null) != null or
-        preview_geometry.intersection(region, widgetRect(controls, 0) orelse return null) != null) return null;
-    return region;
+/// The picture has the whole card inside its rim, as in Classic. The caption and
+/// the buttons lie on it (`paintCards`).
+fn previewSlot(row: *const Widget) ?preview_geometry.Rect {
+    return widgetRect(row, band.width);
+}
+
+/// `paintCards` draws them above the picture. Their ground is translucent, so
+/// they must not be beneath it as well where the picture does not reach.
+fn clearCardControls(self: *Start, renderer: *ui.paint.Renderer) void {
+    if (self.painted_preview_count == 0) return;
+    const list = self.resultsWidget() orelse return;
+    var cards: view.windows_view.CardIterator = .{ .lines = list.children };
+    while (cards.next()) |row| {
+        const index = view.windows_view.cardIndex(row) orelse continue;
+        const controls = findNamed(row, "preview_controls") orelse continue;
+        for (self.painted_previews[0..self.painted_preview_count]) |painted| if (painted.pick == index) {
+            renderer.clip = clipTo(painted.card);
+            renderer.fillRect(controls.computed_x, controls.computed_y, controls.computed_width, controls.computed_height, .{ .color = preview_card.backing });
+        };
+    }
+    renderer.clip = null;
+}
+
+fn clipTo(card: native.struct_desktop_preview_card) @typeInfo(@FieldType(ui.paint.Renderer, "clip")).optional.child {
+    const shown = card.shown;
+    return .{ .x = @floatFromInt(shown.x), .y = @floatFromInt(shown.y), .w = @floatFromInt(shown.width), .h = @floatFromInt(shown.height) };
+}
+
+/// Classic's captions and buttons for the cards with a picture, in a raster as
+/// large as the menu. False when there are none.
+pub fn paintCards(self: *Start, ptr: [*c]u32, width: i32, height: i32, scale: f32) bool {
+    if (self.painted_preview_count == 0 or ptr == null or width <= 0 or height <= 0 or scale <= 0 or !std.math.isFinite(scale)) return false;
+    const pixels = ptr[0 .. std.math.mul(usize, @intCast(width), @intCast(height)) catch return false];
+    @memset(pixels, 0);
+    var renderer = ui.paint.Renderer.init(pixels, width, height, scale);
+    renderer.palette = @import("../start_menu/panel.zig").menuPalette();
+    const list = self.resultsWidget() orelse return false;
+    var cards: view.windows_view.CardIterator = .{ .lines = list.children };
+    while (cards.next()) |row| {
+        const index = view.windows_view.cardIndex(row) orelse continue;
+        for (self.painted_previews[0..self.painted_preview_count]) |painted| {
+            if (painted.pick != index) continue;
+            const card = painted.card;
+            renderer.clip = clipTo(card);
+            preview_card.paintAt(&renderer, row, card, @floatFromInt(card.x), @floatFromInt(card.y), self.dispatcher.focused);
+        }
+    }
+    return true;
 }
 
 // Record exact logical slots only after the backing panel has actually
@@ -982,7 +1059,9 @@ fn apply(self: *Start, app: *App) void {
         .launch => |index| if (self.actionCurrent(false)) self.launch(app, index),
         .drill_back => self.endDrill(),
         .drill_focus => |index| self.focusDrill(index, false),
+        .drill_close => |index| self.closeDrill(index),
         .drill_new => self.newDrillWindow(app, false),
+        .drill_close_all => self.closeAllDrill(false),
         .show => |mode| {
             self.endDrill();
             self.tile_len = 0;
@@ -1049,7 +1128,10 @@ fn updateBandHover(self: *Start) void {
 fn paintBand(owner: ?*anyopaque, row: *const Widget, renderer: *ui.paint.Renderer) void {
     const self: *Start = @ptrCast(@alignCast(owner orelse return));
     const index = view.windows_view.cardIndex(row) orelse return;
-    if (index >= self.drill_picks.len or self.drill_picks[index].band_mask == 0) return;
+    if (index >= self.drill_picks.len) return;
+    // What the picture leaves of the card.
+    if (previewSlot(row)) |slot| renderer.fillRect(@floatFromInt(slot.x), @floatFromInt(slot.y), @floatFromInt(slot.width), @floatFromInt(slot.height), .{ .color = preview_card.backing });
+    if (self.drill_picks[index].band_mask == 0) return;
     const id = self.drill_picks[index].id;
     const hovered = if (self.band_hover) |target| if (target.id == id) target.slot else null else null;
     band.paint(row, renderer, hovered);
@@ -1701,12 +1783,16 @@ test "native Start view opens running app choices instead of launching and retai
     const painted = menu.painted_previews[0];
     try t.expectEqual(menu.drill_picks[painted.pick].id, painted.card.id);
     const captured = preview_geometry.Rect{ .x = painted.card.x, .y = painted.card.y, .width = painted.card.width, .height = painted.card.height };
-    const image_rect = widgetRect(findNamed(first, "preview_image").?, 0).?;
+    // The whole card inside its rim: a 16:9 picture reaches both sides.
+    try t.expectEqual(widgetRect(first, band.width).?, captured);
+    // The caption lies on it, and nothing is drawn outside the cards in view.
+    const above = try mem.alloc(u32, @intCast(menu.box.width * menu.box.height));
+    try t.expect(menu.paintCards(above.ptr, menu.box.width, menu.box.height, 1));
     const caption_rect = widgetRect(findNamed(first, "preview_caption").?, 0).?;
-    const controls_rect = widgetRect(findNamed(first, "preview_controls").?, 0).?;
-    try t.expect(preview_geometry.contains(image_rect, captured));
-    try t.expect(preview_geometry.intersection(caption_rect, captured) == null);
-    try t.expect(preview_geometry.intersection(controls_rect, captured) == null);
+    const stride: usize = @intCast(menu.box.width);
+    try t.expect(above[@as(usize, @intCast(caption_rect.y - 1)) * stride + @as(usize, @intCast(captured.x + 1))] >> 24 == 235);
+    try t.expectEqual(@as(u32, 0), above[@as(usize, @intCast(captured.y + 1)) * stride + @as(usize, @intCast(captured.x + 1))]);
+    try t.expectEqual(@as(u32, 0), above[@as(usize, @intCast(caption_rect.y - 1)) * stride + @as(usize, @intCast(captured.x - 1))]);
     // Scrolled partly away, it keeps its place and shows what is in view.
     const list = widgetRect(viewport, 0).?;
     viewport.computed_y = first.computed_y + first.computed_height / 2;
@@ -1745,7 +1831,7 @@ test "native Start view opens running app choices instead of launching and retai
     try t.expect(menu.band_capture and menu.band_press == null);
     try t.expect(menu.releaseBand());
     menu.pointer = null;
-    try t.expect(findNamed(&menu.root.?, "window_close") == null);
+    try t.expect(findNamed(first, "window_close") != null);
     try t.expect(findNamed(&menu.root.?, "drill_window_action") != null);
     const inspected = menu.snapshot(mem).?;
     try t.expect(for (inspected.rows) |row| {
