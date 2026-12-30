@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Scrolling on two displays in Clint: a strip window is drawn and takes input
 on its own display alone, horizontal and vertical strips, dialogs, workspaces,
-dragged column edges and the layout buttons of the workspace menu. Private simulated KMS."""
+dragged column edges and the layout buttons of the workspace menu. Private simulated KMS.
+
+Windows are told apart by their own colors, so none is dimmed for lack of focus."""
 import os
 from pathlib import Path
 import sys
@@ -25,6 +27,7 @@ automation = true
 desktop_mode = "scrolling"
 xwayland = {xwayland}
 scroll_column_width = 0.8
+inactive_dim = false
 taskbar_items = ["left:desktop_mode", "left:start", "left:windows", "right:capture", "right:tray", "~right:transfers", "right:battery", "~right:wifi", "~right:wired", "~right:input_source", "right:volume", "right:clock", "-right:power", "right:notifications"]
 [keybinds.workspace]
 "super+left" = "focus_left"
