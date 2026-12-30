@@ -467,12 +467,18 @@ def check_pointer_requests(clint, ui, record):
     ui.inject("b", LEFT, 1)
     wait(lambda: clint.ask({"pointer": {"id": mouse["id"], "values": {"pointer_speed": 0}}}) == "Busy", "held once more")
     # A saved change waits for the release instead.
-    clint.edit("pointer_speed_touchpad = 0.375", "pointer_speed_touchpad = 0.75")
-    wait(lambda: clint.state()["key_repeat_rate"] == 30, "read")
+    # A changed key-repeat rate is reported from loaded preferences, not the
+    # device. It proves the same file snapshot was read while still held.
+    clint.edit("key_repeat_rate = 30\npointer_speed_touchpad = 0.375",
+               "key_repeat_rate = 34\npointer_speed_touchpad = 0.75")
+    wait(lambda: clint.state()["key_repeat_rate"] == 34, "held change read")
     time.sleep(.3)
-    assert clint.pointer("Fixture touchpad")["values"]["pointer_speed"] != .75
+    assert clint.pointer("Fixture touchpad")["values"]["pointer_speed"] == .375
     ui.inject("b", LEFT, 0)
     wait(lambda: clint.pointer("Fixture touchpad")["values"]["pointer_speed"] == .75, "applied after the release")
+    # Subsequent config tests begin with rate 30.
+    clint.edit("key_repeat_rate = 34", "key_repeat_rate = 30")
+    wait(lambda: clint.state()["key_repeat_rate"] == 30, "repeat rate restored")
     # Unplugged: its id is gone for good, also when it comes back.
     ui.inject("r", MOUSE)
     wait(lambda: all(pointer["name"] != "Fixture mouse" for pointer in clint.state()["pointers"]), "mouse gone")
