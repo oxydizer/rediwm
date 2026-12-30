@@ -613,6 +613,37 @@ done:
 #include <wlr/render/wlr_renderer.h>
 #include <wlr/render/dmabuf.h>
 
+// Compositor thread only. wlroots 0.20 timelines borrow the DRM descriptor
+// until final unref, which can occur after buffer unlock or producer teardown.
+// No public last-borrower notification exists. Pin at most eight distinct
+// open file descriptions across all renderer generations until exec/exit.
+// Never evict on loss or cancellation: a backend may still own a timeline.
+static int prompt_timeline_fd(int source) {
+#ifdef F_DUPFD_QUERY
+    static int pinned[8];
+    static size_t count;
+    if (source < 0) return -1;
+    for (size_t i = 0; i < count; i++) {
+        const int same = fcntl(pinned[i], F_DUPFD_QUERY, source);
+        if (same == 1) return pinned[i];
+        if (same != 0) return -1;
+    }
+    if (count == sizeof(pinned) / sizeof(pinned[0])) return -1;
+    const int owned = fcntl(source, F_DUPFD_CLOEXEC, 3);
+    if (owned < 0) return -1;
+    // Also verify support on the first allocation, before any borrower.
+    if (fcntl(owned, F_DUPFD_QUERY, source) != 1) {
+        close(owned);
+        return -1;
+    }
+    pinned[count++] = owned;
+    return owned;
+#else
+    (void)source;
+    return -1;
+#endif
+}
+
 struct prompt_gpu {
     struct wlr_buffer *buffer;
     struct wlr_drm_syncobj_timeline *render, *display;
@@ -623,7 +654,7 @@ struct prompt_gpu {
     int (*status)(struct prompt_gpu *, bool);
     // C-private tail. No references to a ledger or output after release.
     struct rediwm_output_renderer *owner;
-    int drm_fd, render_fd, display_fd;
+    int render_fd, display_fd;
     bool submitted, staged, bound, fault;
     size_t pixels;
     struct prompt_gpu *next;
@@ -665,9 +696,7 @@ static void prompt_gpu_destroy(struct prompt_gpu *gpu) {
     if (gpu->buffer) wlr_buffer_drop(gpu->buffer);
     if (gpu->render) wlr_drm_syncobj_timeline_unref(gpu->render);
     if (gpu->display) wlr_drm_syncobj_timeline_unref(gpu->display);
-    // wlroots timeline handles borrow their DRM file. Keep the duplicate
-    // alive through both unrefs and all buffer destruction callbacks.
-    if (gpu->drm_fd >= 0) close(gpu->drm_fd);
+    // The process owns the borrowed timeline descriptor independently.
     r->prompt_pixels -= gpu->pixels;
     r->prompt_count--;
     free(gpu);
@@ -741,12 +770,10 @@ struct prompt_gpu *rediwm_prompt_gpu_black(struct rediwm_output_renderer *r,
     gpu->output = output;
     gpu->release = prompt_gpu_release;
     gpu->stage = prompt_gpu_stage;
-    // Hot-unplug may close the backend fd before a quarantined timeline
-    // is destroyed. Duplicate the same DRM file, never reopen by device.
-    gpu->drm_fd = fcntl(fd, F_DUPFD_CLOEXEC, 0);
-    if (gpu->drm_fd < 0) goto fail;
-    gpu->render = wlr_drm_syncobj_timeline_create(gpu->drm_fd);
-    gpu->display = wlr_drm_syncobj_timeline_create(gpu->drm_fd);
+    const int timeline_fd = prompt_timeline_fd(fd);
+    if (timeline_fd < 0) goto fail;
+    gpu->render = wlr_drm_syncobj_timeline_create(timeline_fd);
+    gpu->display = wlr_drm_syncobj_timeline_create(timeline_fd);
     if (!gpu->render || !gpu->display) goto fail;
     gpu->buffer = wlr_allocator_create_buffer(output->allocator, output->width, output->height, format);
     struct wlr_dmabuf_attributes dma;
