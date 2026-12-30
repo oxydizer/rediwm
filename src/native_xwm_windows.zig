@@ -91,7 +91,7 @@ const Window = struct {
     fn publishWmState(self: *const Window, manager: *Manager, mapped: bool) void {
         if (self.override_redirect) return;
         const atom = manager.atoms.wm_state;
-        const property = [_]u32{ if (!mapped) 0 else if (self.iconic) 3 else 1, c.XCB_NONE };
+        const property = [_]u32{ if (!mapped) 0 else if (self.iconic) iconic_state else 1, c.XCB_NONE };
         _ = c.xcb_change_property(manager.connection, c.XCB_PROP_MODE_REPLACE, self.id, atom, atom, 32, property.len, &property);
     }
 
@@ -197,6 +197,15 @@ const Window = struct {
         }
     }
 
+    /// XIconifyWindow: the client minimizes its own window.
+    fn iconify(self: *Window, manager: *Manager) void {
+        if (!self.mapped or self.override_redirect or self.iconic) return;
+        if (self.surface) |surface| if (surface.map_id != 0) return c.window_minimize(surface);
+        // It has no picture yet, so it starts like that (`xwm_mapped`).
+        self.iconic = true;
+        self.publishWmState(manager, true);
+    }
+
     // ICCCM StateHint applies only to the initial managed map, not to
     // arbitrary property changes on an already mapped window.
     fn readInitialIconic(self: *Window, manager: *Manager) bool {
@@ -205,7 +214,7 @@ const Window = struct {
         if (reply.bytes_after != 0 or reply.format != 32 or reply.value_len < 3 or
             (reply.type != c.XCB_ATOM_WM_HINTS and reply.type != c.XCB_ATOM_ATOM)) return false;
         const words: [*]const u32 = @ptrCast(@alignCast(c.xcb_get_property_value(reply).?));
-        return words[0] & (1 << 1) != 0 and words[2] == 3;
+        return words[0] & (1 << 1) != 0 and words[2] == iconic_state;
     }
 
     fn readHints(self: *Window, manager: *Manager) void {
@@ -493,11 +502,20 @@ const Window = struct {
             }
             if (words[1] == atoms.modal or words[2] == atoms.modal) return self.updateModal(manager, action, false);
         }
+        if (atoms.change_state != 0 and message.type == atoms.change_state) {
+            // ICCCM has no other request here. A client gets its window back
+            // from the user.
+            if (words[0] == iconic_state) self.iconify(manager);
+            return;
+        }
         if (message.type != atoms.serial or self.surface != null) return;
         self.serial = words[0] | @as(u64, words[1]) << 32;
         self.associate(manager);
     }
 };
+
+/// Of WM_STATE, WM_HINTS and WM_CHANGE_STATE.
+const iconic_state = 3;
 
 // The numbers are those of a _NET_WM_STATE message.
 const Action = Mode.Action;

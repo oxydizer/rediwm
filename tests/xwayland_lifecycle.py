@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """What X11 clients are told about their window: ICCCM's WM_STATE while it is
-shown, minimized and withdrawn, and a first map that starts minimized. Runs against Classic, or Clint with
+shown, minimized and withdrawn, a first map that starts minimized, and a client
+that minimizes its own window. Runs against Classic, or Clint with
 REDIWM_TEST_BACKEND=clint. Needs Xwayland.
 """
 from pathlib import Path
@@ -77,6 +78,21 @@ def starts_iconic(s, other):
     s.settled(window.id)
     is_state(window, NORMAL, "mapped again")
     assert not window.state()["is_minimized"] and window.framed()
+    return window
+
+
+def minimizes_itself(s, window, other):
+    ipc = s.ipc
+    ipc.focus_window(window.id)
+    wait_for(lambda: focused(ipc) == window.id, "focused")
+    before = window.boxes()
+    window.tell("iconify")
+    wait_for(lambda: window.state()["is_minimized"], "the client minimized its window")
+    is_state(window, ICONIC, "iconified")
+    wait_for(lambda: focused(ipc) == other.id, lambda: f"the other window has the focus, not {focused(ipc)}")
+    ipc.focus_window(window.id)
+    is_state(window, NORMAL, "restored")
+    wait_for(lambda: window.boxes() == before and focused(ipc) == window.id, "back in its place, with the focus")
 
 
 def main():
@@ -88,8 +104,10 @@ def main():
         try:
             other = minimizes(s)
             print("PASS: WM_STATE follows minimize and restore, not Show Desktop")
-            starts_iconic(s, other)
+            window = starts_iconic(s, other)
             print("PASS: a window that starts minimized is listed, restored, fullscreen and withdrawn")
+            minimizes_itself(s, window, other)
+            print("PASS: a client minimizes its own window")
         finally:
             s.stop()
 

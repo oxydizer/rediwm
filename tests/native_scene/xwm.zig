@@ -54,11 +54,12 @@ export fn free(memory: ?*anyopaque) void {
 
 // The X server.
 const legacy_names = 7;
-const names = [_][]const u8{ "WL_SURFACE_SERIAL", "WM_PROTOCOLS", "WM_DELETE_WINDOW", "_NET_WM_STATE", "_NET_WM_STATE_MODAL", "WM_S0", "_NET_WM_CM_S0", "_NET_WM_STATE_FULLSCREEN", "_NET_WM_STATE_MAXIMIZED_HORZ", "_NET_WM_STATE_MAXIMIZED_VERT", "_NET_SUPPORTED", "_NET_SUPPORTING_WM_CHECK", "_NET_WM_NAME", "UTF8_STRING", "_NET_WM_PID", "_MOTIF_WM_HINTS", "WM_STATE" };
+const names = [_][]const u8{ "WL_SURFACE_SERIAL", "WM_PROTOCOLS", "WM_DELETE_WINDOW", "_NET_WM_STATE", "_NET_WM_STATE_MODAL", "WM_S0", "_NET_WM_CM_S0", "_NET_WM_STATE_FULLSCREEN", "_NET_WM_STATE_MAXIMIZED_HORZ", "_NET_WM_STATE_MAXIMIZED_VERT", "_NET_SUPPORTED", "_NET_SUPPORTING_WM_CHECK", "_NET_WM_NAME", "UTF8_STRING", "_NET_WM_PID", "_MOTIF_WM_HINTS", "WM_STATE", "WM_CHANGE_STATE" };
 const fullscreen_atom = first_atom + legacy_names;
-const pid_atom = first_atom + names.len - 3;
+const pid_atom = first_atom + names.len - 4;
 const motif_atom = pid_atom + 1;
 const wm_state_atom = motif_atom + 1;
+const change_state_atom = wm_state_atom + 1;
 const horizontal_atom = fullscreen_atom + 1;
 const vertical_atom = fullscreen_atom + 2;
 const supported_atom = fullscreen_atom + 3;
@@ -421,6 +422,11 @@ export fn window_x11_fit(_: *Surface, box: c.struct_rediwm_snap) c.struct_rediwm
     return box;
 }
 export fn window_x11_placed(_: *Surface) void {}
+export fn window_minimize(surface: *Surface) void {
+    std.debug.assert(mode_fixture and !surface.minimized);
+    surface.minimized = true;
+    c.xwm_set_minimized(surface, true);
+}
 export fn repaint(_: *c.struct_server) void {
     log(.repaint, .{});
 }
@@ -1145,7 +1151,40 @@ test "native XWM advertises and applies real EWMH cover geometry only after X an
     iconic.minimized = false;
     c.xwm_set_minimized(iconic, false);
     try t.expectEqualSlices(u32, &.{ 1, 0, 1, 0, 3, 1 }, fixture_wm_states[0..fixture_wm_count]);
+    // Only IconicState is a request, and once is enough.
+    const Ask = struct {
+        fn change(value: u32) void {
+            push(c.xcb_client_message_event_t{ .response_type = c.XCB_CLIENT_MESSAGE | 0x80, .format = 32, .window = 1, .type = change_state_atom, .data = .{ .data32 = .{ value, 0, 0, 0, 0 } } });
+            World.fire(false);
+        }
+    };
+    Ask.change(1);
+    try expect(!iconic.minimized);
+    Ask.change(3);
+    Ask.change(3);
+    try expect(iconic.minimized);
+    try t.expectEqualSlices(u32, &.{ 1, 0, 1, 0, 3, 1, 3 }, fixture_wm_states[0..fixture_wm_count]);
+    Ask.change(1);
+    try expect(iconic.minimized);
+    // Between its map and its first picture a window can ask as well.
+    push(c.xcb_unmap_notify_event_t{ .response_type = c.XCB_UNMAP_NOTIFY, .window = 1 });
+    World.fire(false);
     state.destroySurface(2);
+    fixture_wm_hints = null;
+    fixture_wm_count = 0;
+    push(c.xcb_map_request_event_t{ .response_type = c.XCB_MAP_REQUEST, .window = 1 });
+    push(c.xcb_map_notify_event_t{ .response_type = c.XCB_MAP_NOTIFY, .window = 1 });
+    push(c.xcb_client_message_event_t{ .response_type = c.XCB_CLIENT_MESSAGE, .format = 32, .window = 1, .type = serial_atom, .data = .{ .data32 = .{ 4, 0, 0, 0, 0 } } });
+    World.fire(false);
+    Ask.change(3);
+    state.createSurface(3);
+    const early = &state.surfaces[3];
+    slots[role_slot + 3].as(c.struct_xwayland_surface_v1_interface).set_serial.?(server.xwayland, early.xrole, 4, 0);
+    early.visual.buffer = &buffer;
+    state.commit(3);
+    try expect(early.map_id != 0 and early.minimized);
+    try t.expectEqualSlices(u32, &.{ 1, 3 }, fixture_wm_states[0..fixture_wm_count]);
+    state.destroySurface(3);
     state.destroySurface(0);
     // Window and manager allocations remain until the normal cleanup.
     try expect(allocations >= before);

@@ -298,6 +298,16 @@ static int handle_command(xcb_screen_t *screen, const char *line) {
         xcb_flush(conn);
         return 0;
     }
+    if (strcmp(line, "iconify") == 0) {  // XIconifyWindow
+        xcb_client_message_event_t event = {
+            .response_type = XCB_CLIENT_MESSAGE, .format = 32, .window = win,
+            .type = intern("WM_CHANGE_STATE"), .data.data32 = {3},
+        };
+        xcb_send_event(conn, 0, screen->root,
+                       XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY | XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT, (const char *)&event);
+        xcb_flush(conn);
+        return 0;
+    }
     if (strcmp(line, "mode-premap-fullscreen") == 0) {
         if (mapped) return 1;
         xcb_atom_t atom = intern(mode_names[0]);
