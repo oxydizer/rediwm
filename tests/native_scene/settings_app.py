@@ -122,6 +122,9 @@ class Displays(threading.Thread):
             if not message:
                 return
             action, value = message.split()
+            # Record the received request before the flip reply can wake
+            # a WaitForFrame observer. Presentation is checked separately.
+            self.events.append((action, int(value)))
             if action == "queued":
                 self.sequence += 1
                 seconds, ns = divmod(time.monotonic_ns(), 1_000_000_000)
@@ -129,7 +132,6 @@ class Displays(threading.Thread):
                     self.control.sendall(struct.pack("=IIII", self.sequence, seconds, ns // 1000, int(value) // 10))
                 except OSError:
                     return
-            self.events.append((action, int(value)))
 
     def count(self, *actions):
         return sum(action in actions for action, _ in self.events)
