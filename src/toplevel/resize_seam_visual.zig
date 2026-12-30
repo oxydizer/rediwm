@@ -16,13 +16,21 @@ pub const State = struct {
     tree: ?*sn.Tree = null,
 };
 
+/// Whether a tile can share an edge now. The strip learns of a change only
+/// with its next pass; the window itself knows at once.
+pub fn tradesSpace(top: *const Top) bool {
+    return top.auto_target != null and !top.minimized and !top.maximized and !top.fullscreen;
+}
+
 /// How the tiles of one workspace are cut, at the size they are placed with.
+/// A tile that shares no edge now has no straight side either.
 pub const Shapes = struct {
     server: *@import("../Server.zig"),
     workspace: u8,
 
     pub fn edge(self: Shapes, key: scroll.Key, box: scroll.Box, side: seam.Side) ?seam.Span {
         const top = scrolling.windowFor(self.server, self.workspace, key) orelse return null;
+        if (!tradesSpace(top)) return null;
         // Only frames of ours are cut, and only by a renderer that can.
         const cut = top.hasServerDecorations() and chrome.shapes;
         return seam.straightEdge(box.width, box.height, if (cut) top.cornerRadiusFor(box.width, box.height) else 0, if (cut) top.shapePolygon(box.width, box.height) else null, side);

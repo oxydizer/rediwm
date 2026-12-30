@@ -308,9 +308,9 @@ fn passthroughMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) v
         if (dx * dx + dy * dy < snap.click_slop_px * snap.click_slop_px) return;
         input.band_press = null;
         press.toplevel.setBandPressed(null);
-        // A tile's rim is a control, not a move handle. Traveling past
-        // click slop cancels the rim action as well, even if released over it.
-        if (press.toplevel.tile != null or press.toplevel.auto_target != null) return;
+        // Traveling past click slop cancels the action of a tile's rim as well,
+        // even if released over it.
+        if (!press.toplevel.bandMoves()) return;
         // Focus a floating window only when the rim press becomes a move.
         if (!press.toplevel.rail.parked and @import("../workspaces.zig").visible(press.toplevel))
             input.server.world.focus(press.toplevel);
@@ -567,9 +567,11 @@ fn passthroughMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) v
                     @import("hover.zig").setBandHover(input, toplevel, slot);
                     // A segment that does something on click points; one that
                     // can only be dragged (no command for this window now)
-                    // offers the hand. Only this cursor is set, never the
-                    // default in between, so wlroots keeps the same image.
-                    input.setNamedCursor(if (toplevel.band_hover_disabled) "grab" else "pointer");
+                    // offers the hand. A tile's rim does neither then: a hand
+                    // there would look like the handle of the seam beside it.
+                    // Only this cursor is set, never the default in between,
+                    // so wlroots keeps the same image.
+                    input.setNamedCursor(if (!toplevel.band_hover_disabled) "pointer" else if (toplevel.bandMoves()) "grab" else "default");
                 },
                 .tab, .icon, .title, .frame => {
                     input.hovered_resize_edges = null;
