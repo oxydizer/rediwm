@@ -429,15 +429,66 @@ pub fn begin(raw: [*c]Surface, binding: [*c]c.struct_wl_resource, event: u32, ed
     beginHeld(seat, surface, edges);
 }
 
+/// Keeps where a press that went to a client takes the pointer.
+pub fn trackPress(seat: *Seat, code: u32, pressed: bool) void {
+    if (!pressed) {
+        if (code == seat.press.button) seat.press.button = 0;
+        return;
+    }
+    seat.last_press = seat.press;
+    const root_surface: ?*Surface = seat.hover.*.root;
+    seat.press = .{ .window = if (root_surface) |window| window.map_id else 0, .button = code, .left = seat.x, .top = seat.y, .right = seat.x, .bottom = seat.y };
+}
+
+pub fn trackMotion(seat: *Seat) void {
+    const press = &seat.press;
+    if (press.button == 0) return;
+    press.left = @min(press.left, seat.x);
+    press.top = @min(press.top, seat.y);
+    press.right = @max(press.right, seat.x);
+    press.bottom = @max(press.bottom, seat.y);
+}
+
+/// X numbers the buttons of the wheel too, and so those beyond it from 8.
+fn x11Button(code: u32) u32 {
+    return switch (code) {
+        0x110 => 1,
+        0x112 => 2,
+        0x111 => 3,
+        else => code -% 0x113 +% 8,
+    };
+}
+
+/// The request belongs to a press that is over: its position is one where the
+/// pointer has been with the one before it, and not with this one. A position
+/// from nowhere proves nothing, as clients differ in what they send.
+fn late(seat: *const Seat, surface: *const Surface, request: *const c.struct_x11_grab_request) bool {
+    const Track = struct {
+        fn has(press: c.struct_press_track, x: i64, y: i64) bool {
+            // The X server rounds, and the client's window may be on its way.
+            const slack = c.wl_fixed_from_int(2);
+            return press.window != 0 and x >= press.left - slack and x <= press.right + slack and y >= press.top - slack and y <= press.bottom + slack;
+        }
+    };
+    const x = @as(i64, request.x) * 256;
+    const y = @as(i64, request.y) * 256;
+    return seat.last_press.window == surface.map_id and Track.has(seat.last_press, x, y) and !Track.has(seat.press, x, y);
+}
+
 /// `_NET_WM_MOVERESIZE`. X11 has no serial, so the press itself has to be there:
-/// one that went to this window, is still held, and was not used yet.
-pub fn x11(raw: [*c]Surface, edges: u32, cancel: bool) callconv(.c) void {
+/// one that went to this window, is still held, and was not used yet. What the
+/// message says must not speak against it.
+pub fn x11(raw: [*c]Surface, asked: [*c]const c.struct_x11_grab_request) callconv(.c) void {
     const surface: *Surface = raw;
+    const request: *const c.struct_x11_grab_request = asked;
+    const edges = request.edges;
     const server = surface.server;
     const seat: *Seat = server.*.seat orelse return;
-    if (cancel) {
+    const other = seat.press.button == 0 or (request.button != 0 and request.button != x11Button(seat.press.button));
+    if (request.cancel) {
         // Only what it asked for: never a move by the titlebar or Super.
         if (seat.grab.target != surface or !seat.grab.x11_asked) return;
+        if (other or late(seat, surface, request)) return traceRefusedMove(edges, "other-press");
         end(seat, true);
         return @import("native_repaint_origin.zig").emit(server, .seat_grab_move_to);
     }
@@ -445,6 +496,7 @@ pub fn x11(raw: [*c]Surface, edges: u32, cancel: bool) callconv(.c) void {
     if (!seat.active or !seat.inside or seat.grab.target != null or seat.transfer != null or c.popup_grab(server) != null) return traceRefusedMove(edges, "busy");
     if (surface.minimized or surface.fullscreen) return traceRefusedMove(edges, "fixed-placement");
     if (seat.press_serial == 0) return traceRefusedMove(edges, "press-serial");
+    if (other or late(seat, surface, request)) return traceRefusedMove(edges, "other-press");
     beginHeld(seat, surface, edges);
     if (seat.grab.target == surface) seat.grab.x11_asked = true;
 }

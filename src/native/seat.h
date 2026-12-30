@@ -25,6 +25,13 @@ struct grab {
   struct move_seam_state seam;
 };
 
+/* A press that a client got, and where the pointer went while it was held. */
+struct press_track {
+  uint64_t window; /* map ID of its root */
+  uint32_t button; /* 0 once it is up */
+  wl_fixed_t left, top, right, bottom;
+};
+
 enum { NATIVE_SWITCHER_MAX_WINDOWS = 128 };
 struct native_switcher {
   uint64_t ids[NATIVE_SWITCHER_MAX_WINDOWS];
@@ -59,6 +66,7 @@ struct seat {
   uint64_t switcher_keys[12];
   bool switcher_pointer_grab;
   wl_fixed_t press_x, press_y;
+  struct press_track press, last_press;
   struct grab grab;
   /* While queued input is read, a held seam waits for its last motion. */
   bool gather_motion, motion_waiting;

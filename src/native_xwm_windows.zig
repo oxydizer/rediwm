@@ -492,15 +492,21 @@ const Window = struct {
 
     /// The client asks to have its window moved or resized by the button that
     /// the user holds in it. The seat decides whether there is one.
-    fn moveResize(self: *Window, manager: *Manager, direction: u32) void {
+    fn moveResize(self: *Window, manager: *Manager, words: *const [5]u32) void {
         if (!self.mapped or self.override_redirect) return;
         const surface = self.surface orelse return;
         const grab = manager.server.x11_grab orelse return;
         if (surface.map_id == 0) return;
-        switch (Mode.grip(direction) orelse return) {
-            .cancel => grab(surface, 0, true),
-            .edges => |edges| grab(surface, edges, false),
+        const root = [2]i32{ @bitCast(words[0]), @bitCast(words[1]) };
+        const range = std.math.maxInt(u16);
+        var at: c.struct_rediwm_snap = .{ .x = std.math.clamp(root[0], -range, range), .y = std.math.clamp(root[1], -range, range) };
+        c.native_x11_geometry(&at, manager.server.x11_scale, false);
+        var request: c.struct_x11_grab_request = .{ .button = words[3], .x = manager.server.logical.x + at.x, .y = manager.server.logical.y + at.y };
+        switch (Mode.grip(words[2]) orelse return) {
+            .cancel => request.cancel = true,
+            .edges => |edges| request.edges = edges,
         }
+        grab(surface, &request);
     }
 
     fn changeState(self: *Window, manager: *Manager, message: *const c.xcb_client_message_event_t) void {
@@ -522,7 +528,7 @@ const Window = struct {
             if (words[0] == iconic_state) self.iconify(manager);
             return;
         }
-        if (atoms.move_resize != 0 and message.type == atoms.move_resize) return self.moveResize(manager, words[2]);
+        if (atoms.move_resize != 0 and message.type == atoms.move_resize) return self.moveResize(manager, words);
         if (message.type != atoms.serial or self.surface != null) return;
         self.serial = words[0] | @as(u64, words[1]) << 32;
         self.associate(manager);

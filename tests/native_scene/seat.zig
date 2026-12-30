@@ -1652,14 +1652,20 @@ test "an X11 request needs its window's own held press, and cancels only what it
     modal = null;
     inside_target = true;
     const target = &surfaces[0];
-    const ask = server.x11_grab.?;
     const Press = struct {
         fn held(on: *c.struct_seat) void {
             on.hover = &surfaces[0];
             on.buttons = 1;
             on.press_serial = 99;
+            on.press = .{ .window = surfaces[0].map_id, .button = 0x110 };
         }
     };
+    const Request = struct {
+        fn ask(surface: *c.struct_surface, edges: u32, cancel: bool) void {
+            server.x11_grab.?(surface, &.{ .edges = edges, .cancel = cancel, .button = 1 });
+        }
+    };
+    const ask = Request.ask;
     // No button; one that was used already; one on another window.
     ask(target, 0, false);
     Press.held(seat);
@@ -1693,6 +1699,14 @@ test "an X11 request needs its window's own held press, and cancels only what it
     server.begin_grab.?(target, &slots[8].resource, 99, 0);
     ask(target, 0, true);
     try expect(seat.grab.target == target);
+    seat.grab = .{};
+    // Its button went up while another one is held.
+    Press.held(seat);
+    seat.buttons = 2;
+    c.seat_button(seat, null, 9, 9, 0x110, c.WL_POINTER_BUTTON_STATE_RELEASED);
+    try expect(seat.buttons == 1 and seat.press.button == 0);
+    ask(target, 0, false);
+    try expect(seat.grab.target == null);
 }
 
 test "only a real moved grab can preview and a matching shown target drops on release" {

@@ -225,14 +225,16 @@ static int mode_info(xcb_screen_t *screen) {
 
 // Asks the window manager to move (8) or resize (0-7) the window by the button
 // that is held, or to stop that (11). The press must be ungrabbed first.
-static void move_resize(xcb_screen_t *screen, uint32_t direction) {
+static void move_resize(xcb_screen_t *screen, uint32_t direction, uint32_t button, int x, int y) {
     xcb_client_message_event_t event = {0};
     event.response_type = XCB_CLIENT_MESSAGE;
     event.format = 32;
     event.window = win;
     event.type = intern("_NET_WM_MOVERESIZE");
+    event.data.data32[0] = (uint32_t)x;
+    event.data.data32[1] = (uint32_t)y;
     event.data.data32[2] = direction;
-    event.data.data32[3] = 1;
+    event.data.data32[3] = button;
     event.data.data32[4] = 1; // application request
     xcb_ungrab_pointer(conn, XCB_CURRENT_TIME);
     xcb_send_event(conn, 0, screen->root,
@@ -464,7 +466,10 @@ static int handle_command(xcb_screen_t *screen, const char *line) {
             xcb_flush(conn);
         }
     } else if (strncmp(line, "move-resize ", 12) == 0) {
-        move_resize(screen, (uint32_t)atoi(line + 12));
+        unsigned direction = 0, button = 1;
+        int x = 0, y = 0;
+        if (sscanf(line + 12, "%u %u %d %d", &direction, &button, &x, &y) >= 1)
+            move_resize(screen, direction, button, x, y);
     } else if (strncmp(line, "resize ", 7) == 0) {
         int w = 0, h = 0;
         if (sscanf(line + 7, "%d %d", &w, &h) == 2 && w > 0 && h > 0) {

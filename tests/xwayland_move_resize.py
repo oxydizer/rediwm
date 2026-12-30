@@ -4,6 +4,7 @@ them (_NET_WM_MOVERESIZE), by the button that is held in them and no other way.
 A resize keeps to the client's size increments. Runs against Classic, or Clint
 with REDIWM_TEST_BACKEND=clint. Needs Xwayland.
 """
+import math
 from pathlib import Path
 import tempfile
 
@@ -14,6 +15,7 @@ from scrolling_seam_curves import shown
 from xwayland_support import build_client as build_x11_client, wait_for
 
 BASE, STEP = (4, 6), (10, 20)
+FACTORS = {1: 1, 1.25: 2}  # Of the display, and X pixels for one of the layout's: whole ones.
 TOP_LEFT, RIGHT, BOTTOM_RIGHT, MOVE, KEYBOARD_MOVE, CANCEL = 0, 3, 4, 8, 10, 11
 
 
@@ -22,21 +24,22 @@ def middle(window):
     return x + w // 2, y + h // 2
 
 
-def hold(window):
+def hold(window, dx=0, dy=0, button=272):
     """Presses in the client, and waits until it knows."""
     at, count = middle(window), len(window.said("button-press"))
+    at = at[0] + dx, at[1] + dy
     window.ipc.move_cursor(*at)
     shown(window.ipc)
-    window.ipc.pointer_button(272, True)
+    window.ipc.pointer_button(button, True)
     wait_for(lambda: len(window.said("button-press")) > count, f"{window.name} gets the press")
     return at
 
 
-def ask(window, direction):
+def ask(window, direction, button=1, at=(0, 0)):
     """Returns once the window manager has read it: the title came after it."""
     window.titles = getattr(window, "titles", 0) + 1
     title = f"{window.name} {window.titles}"
-    window.tell(f"move-resize {direction}", f"title {title}")
+    window.tell(f"move-resize {direction} {button} {round(at[0])} {round(at[1])}", f"title {title}")
     wait_for(lambda: window.state()["title"] == title, "the request was read")
 
 
@@ -45,13 +48,15 @@ def to(ipc, at, dx, dy):
     shown(ipc)
 
 
-def release(ipc):
-    ipc.pointer_button(272, False)
+def release(ipc, button=272):
+    ipc.pointer_button(button, False)
     shown(ipc)
 
 
-def whole(size, base, step):
-    return base + (size - base) // step * step
+def whole(size, base, step, factor):
+    """In X pixels it is the base and whole steps; the layout rounds up."""
+    pixels = math.floor(size * factor + 1e-9)
+    return math.ceil((base + (pixels - base) // step * step) / factor - 1e-9)
 
 
 def moved(box, dx, dy):
@@ -61,10 +66,10 @@ def moved(box, dx, dy):
 def client_is(window, wanted, what, held=False):
     wait_for(lambda: window.boxes()[1] == wanted, lambda: f"{what}: {wanted}, not {window.boxes()[1]}")
     if not held:  # Nothing is settled before that.
-        window.told(what)
+        window.s.settled(window.id)
 
 
-def moves_and_resizes(window):
+def moves_and_resizes(window, factor):
     ipc = window.ipc
     box = window.boxes()[1]
     at = hold(window)
@@ -77,8 +82,8 @@ def moves_and_resizes(window):
     for direction, dx, dy in ((BOTTOM_RIGHT, 57, 33), (RIGHT, 38, 25), (TOP_LEFT, -47, -31), (TOP_LEFT, 26, 29)):
         x, y, w, h = window.boxes()[1]
         sign = -1 if direction == TOP_LEFT else 1
-        width = whole(w + sign * dx, BASE[0], STEP[0])
-        height = h if direction == RIGHT else whole(h + sign * dy, BASE[1], STEP[1])
+        width = whole(w + sign * dx, BASE[0], STEP[0], factor)
+        height = h if direction == RIGHT else whole(h + sign * dy, BASE[1], STEP[1], factor)
         wanted = (x, y, width, height)
         if direction == TOP_LEFT:
             wanted = (x + w - width, y + h - height, width, height)
@@ -90,6 +95,8 @@ def moves_and_resizes(window):
         release(ipc)
         window.tell("stripes")
         client_is(window, wanted, f"direction {direction}, let go")
+        told = [int(word) for word in window.said("configure ")[-1].split()[3:]]
+        assert [(size - base) % step for size, base, step in zip(told, BASE, STEP)] == [0, 0], told
 
 
 def refuses(window, other):
@@ -117,6 +124,44 @@ def refuses(window, other):
         ask(window, direction)
     to(ipc, at, 30, 30)
     still("no such direction")
+    release(ipc)
+
+
+def belongs(window, factor):
+    """What a request says of its press fits the one that is held."""
+    ipc = window.ipc
+
+    def there(at):
+        return at[0] * factor, at[1] * factor
+
+    box = window.boxes()[1]
+    # The right button is held, and the client means the left one.
+    at = hold(window, button=273)
+    ask(window, MOVE, 1, there(at))
+    client_is(window, box, "another button")
+    release(ipc, 273)
+    # One press is over when its request comes, and there is a new one.
+    old = hold(window, -40, -30)
+    count = len(window.said("button-release"))
+    release(ipc)
+    wait_for(lambda: len(window.said("button-release")) > count, "it gets the release")
+    at = hold(window, 40, 30)
+    ask(window, MOVE, 1, there(old))
+    client_is(window, box, "the request of the press before")
+    # The held one still counts, and its move is not that request's to end.
+    ask(window, MOVE, 1, there(at))
+    to(ipc, at, 30, 20)
+    client_is(window, moved(box, 30, 20), "the held press", held=True)
+    ask(window, CANCEL, 1, there(old))
+    ask(window, CANCEL, 3)
+    to(ipc, at, 45, 25)
+    client_is(window, moved(box, 45, 25), "it goes on", held=True)
+    release(ipc)
+    # Without a button and a place, as some toolkits send it.
+    at = hold(window)
+    ask(window, MOVE, 0)
+    to(ipc, at, -45, -25)
+    client_is(window, box, "nothing said", held=True)
     release(ipc)
 
 
@@ -165,16 +210,22 @@ def stays_fullscreen(window):
         release(ipc)
 
 
-def main():
+def run(scale):
+    text = config("buttons", "automatic", scale)
+    if scale != 1:
+        text = text.replace("xwayland = true", "xwayland = true\nxwayland_native_scaling = true")
     with tempfile.TemporaryDirectory(prefix="rediwm-x11-move-") as directory:
         tmp = Path(directory)
         build_x11_client(tmp)
-        s = Session(tmp, config("buttons", "automatic", 1), scale="1")
+        s = Session(tmp, text, scale="1" if CLINT else str(scale))
         try:
             window = X11(s, "asks", f"steps {STEP[0]} {STEP[1]} {BASE[0]} {BASE[1]}", "resize 404 306")
-            moves_and_resizes(window)
+            factor = FACTORS[scale]
+            moves_and_resizes(window, factor)
             # Classic takes any request, also in fullscreen, and knows no cancel.
             if CLINT:
+                belongs(window, factor)
+            if CLINT and scale == 1:
                 other = X11(s, "other", "configure 900 500 160 120")
                 s.ipc.focus_window(window.id)
                 refuses(window, other)
@@ -182,8 +233,9 @@ def main():
                 stays_fullscreen(window)
         finally:
             s.stop()
-    print("PASS: X11 clients move and resize by the button that is held")
+    print(f"PASS: X11 clients move and resize by the button that is held, at {scale}")
 
 
 if __name__ == "__main__":
-    main()
+    for scale in FACTORS:
+        run(scale)

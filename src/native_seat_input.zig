@@ -126,6 +126,7 @@ pub export fn seat_motion(data: ?*anyopaque, pointer: Pointer, time: u32, wanted
     const stationary_real_grab = seat.grab.target != null and seat.grab.interactive and x == seat.x and y == seat.y;
     seat.x = x;
     seat.y = y;
+    grab.trackMotion(seat);
     if (stationary_real_grab) return;
     if (seat.transfer != null) {
         c.drag_motion(seat, time);
@@ -417,7 +418,8 @@ pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32
         if (!seat.touch.emulating) seat.menu_press_serial = event;
         seat.press_x = seat.x;
         seat.press_y = seat.y;
-    }
+        grab.trackPress(seat, code, true);
+    } else if (!pressed) grab.trackPress(seat, code, false);
     if (trace_before != null) {
         receipt.wire_target = border_trace.id(seat.hover);
         receipt.wire_serial = event;

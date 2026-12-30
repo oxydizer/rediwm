@@ -70,6 +70,13 @@ struct dock_hooks {
   void (*output_gone)(struct output_head *);
 };
 
+/* _NET_WM_MOVERESIZE, with its position in the layout. */
+struct x11_grab_request {
+  uint32_t edges, button; /* X's number; 0 if the client does not say */
+  bool cancel;
+  int32_t x, y;
+};
+
 struct server {
   struct wl_display *display;
   struct xwm *xwm;
@@ -220,7 +227,7 @@ struct server {
   bool (*allow_popup)(struct surface *, struct wl_resource *, uint32_t);
   void (*begin_grab)(struct surface *, struct wl_resource *, uint32_t serial, uint32_t edges);
   /* The same for an X11 window, whose request names no press; or ends it. */
-  void (*x11_grab)(struct surface *surface, uint32_t edges, bool cancel);
+  void (*x11_grab)(struct surface *surface, const struct x11_grab_request *request);
   bool (*publish)(struct server *);
   void (*causal_repaint)(struct server *); // opt-in applied-scene entry timestamp
   void (*causal_origin)(struct server *, uint32_t site, uint32_t detail);
