@@ -131,6 +131,7 @@ pub const Manager = struct {
         if (self.file_chooser) |chooser| chooser.connectionLost();
         self.action_owner_watch_ready = false;
         self.retireActionOwner(null);
+        if (self.server.idle) |idle| @import("../session/screensaver_service.zig").stop(idle);
     }
 
     pub fn deinit(self: *Manager) void {
