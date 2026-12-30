@@ -346,7 +346,7 @@ pub const Exclusive = struct {
     // Never install this trial on the server. Exercise the same one-use
     // ledger with actual CPU buffer locks and simulated two-head feedback.
     fn checkReplacement(self: *Exclusive) !void {
-        const Trial = enum { success, stale, wrong_buffer, discard, cancel };
+        const Trial = enum { success, stale, wrong_buffer, discard, cancel, lock_pending };
         for (std.enums.values(Trial)) |fault| {
             var probe = self.fence;
             probe.presentation = null;
@@ -395,6 +395,16 @@ pub const Exclusive = struct {
                 }
                 if (!fresh.observe(&active_ids, next, .{ .commit = state.buffer }) or fresh.complete() != null)
                     return error.UnpresentedReplacement;
+                if (i == 1 and fault == .lock_pending) {
+                    // The first head presented. The second is committed and old storage is still held.
+                    probe.replacement = &clean;
+                    if (probe.pendingReplacement() != fresh) return error.NoPendingReplacement;
+                    probe.lose(.lock);
+                    if (!probe.retirement_lost or probe.replacement != null or probe.outputBatch() != null or
+                        probe.ordinaryAllowed() or !probe.blocked or !fresh.failed or
+                        fresh.observe(&active_ids, next, .{ .present = true })) return error.LockHandoffBypass;
+                    break;
+                }
                 const accepted = fresh.observe(&active_ids, if (i == 1 and fault == .stale) head else next,
                     .{ .present = i == 0 or fault != .discard });
                 if (accepted != (i == 0 or fault == .success)) return error.BadReplacementFeedback;
