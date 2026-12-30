@@ -296,6 +296,7 @@ pub const Kms = struct {
         if (!self.started or self.server.failed != 0 or !self.lost()) return false;
         if (c.wl_event_source_timer_update(self.seat_late, seat_ms) < 0) return false;
         self.away = true;
+        if (outputs.has_gpu) c.dma_scanout_clear(self.server);
         return true;
     }
 
@@ -478,6 +479,7 @@ pub const Kms = struct {
         if (self.fd < 0) return;
         const server = self.server;
         server.capture_suspended = true;
+        if (outputs.has_gpu) c.dma_scanout_clear(server);
         server.test_fixture_card = null;
         server.test_sample_presented = null;
         if (server.clipboard_access_changed) |notify| notify(server.seat);
@@ -897,6 +899,7 @@ fn renderDirect(server: [*c]Server) callconv(.c) bool {
 
 fn publish(server: [*c]Server) callconv(.c) bool {
     const kms = backend(server);
+    if (outputs.has_gpu) c.dma_scanout_refresh(server);
     const published_at = if (kms.target_timing_enabled) @import("platform").clock.monotonicNs() else 0;
     for (kms.active(), 0..) |*output, i| {
         if (kms.timing_enabled) output.timing.publish(output.pending);
