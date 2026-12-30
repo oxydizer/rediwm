@@ -234,11 +234,13 @@ pub const Exclusive = struct {
     handoff: *Handoff,
     peer: *Exchange,
     relay: *Relay,
-    ready: [2]bool = .{ false, false },
-    receipts: [2]Fence.Lease.Receipt = undefined,
+    buffers: [2]u8 = .{ 0, 0 },
+    submissions: [2]Fence.Presentation.Submission = undefined,
+    presentation: Fence.Presentation = undefined,
     topology: u64 = 1,
     modifiers: u32 = 0,
 
+    const active_ids = [_]usize{ 11, 12 };
     const submitted = [_]Fence.Lease.Head{ .{ .id = 11, .commit = 31 }, .{ .id = 12, .commit = 42 } };
 
     pub fn deinit(self: *Exclusive) void {
@@ -262,28 +264,64 @@ pub const Exclusive = struct {
             self.handoff.gate.current(lease, self.relay.publication_generation);
     }
 
-    // Frozen synthetic output IDs and exact empty-frame commit sequences.
-    fn empty(self: *Exclusive, head: usize, seq: u32, success: bool) bool {
-        if (!success or self.modal.phase != .sealing or self.topology != 1) return false;
-        const slot: usize = switch (head) {
-            11 => 0,
-            12 => 1,
-            else => return false,
-        };
-        if (self.ready[slot] or seq != submitted[slot].commit) return false;
-        self.receipts[slot] = .{
-            .head = .{ .id = head, .commit = seq },
-            .topology = self.topology,
+    // Nonsecret stand-ins for two pinned, independently classified empty
+    // buffers. No renderer, output device or real pixels are involved.
+    fn startEmpty(self: *Exclusive) !void {
+        if (self.modal.phase != .sealing or self.fence.presentation != null) return error.NotSealing;
+        for (submitted, 0..) |head, i| {
+            self.submissions[i] = .{ .head = head, .buffer = &self.buffers[i] };
+        }
+        self.presentation = .{
+            .owner = self,
             .challenge = self.binding.ticket.challenge,
-            .presented = success,
+            .seat_epoch = self.fence.roster.epoch,
+            .topology = self.topology,
+            .submissions = &self.submissions,
         };
-        self.ready[slot] = true;
-        return true;
+        // Only this disposable host supplies a protected submission.
+        self.fence.presentation = &self.presentation;
+        const FaultCase = enum { ordinary, failed, early, stale, discarded, duplicate, duplicate_commit, missing, replaced, seat, invalidated };
+        for (std.enums.values(FaultCase)) |fault| {
+            var trial = self.presentation;
+            var probe = self.fence;
+            probe.presentation = &trial;
+            const head = submitted[0];
+            const commit = Fence.Presentation.Event{ .commit = &self.buffers[0] };
+            switch (fault) {
+                .ordinary => probe.observePresentation(&active_ids, head, .{ .commit = &self.buffers[1] }),
+                .failed => probe.observePresentation(&active_ids, head, .{ .commit = null }),
+                .early => probe.observePresentation(&active_ids, head, .{ .present = true }),
+                .missing => probe.observePresentation(active_ids[0..1], head, commit),
+                .replaced => probe.observePresentation(&.{ 11, 13 }, head, commit),
+                .seat => probe.leaveSeat(false),
+                .invalidated => probe.invalidateLease(),
+                else => {
+                    probe.observePresentation(&active_ids, head, commit);
+                    if (probe.presentation == null) return error.CommitRejected;
+                    switch (fault) {
+                        .stale => probe.observePresentation(&active_ids, .{ .id = 11, .commit = 30 }, .{ .present = true }),
+                        .discarded => probe.observePresentation(&active_ids, head, .{ .present = false }),
+                        .duplicate_commit => probe.observePresentation(&active_ids, head, commit),
+                        .duplicate => {
+                            probe.observePresentation(&active_ids, head, .{ .present = true });
+                            probe.observePresentation(&active_ids, head, .{ .present = true });
+                        },
+                        else => unreachable,
+                    }
+                },
+            }
+            if (probe.presentation != null or probe.protectedReceipts() != null) return error.BadPresentationSurvived;
+        }
+        for (self.submissions) |item|
+            self.fence.observePresentation(&active_ids, item.head, .{ .commit = item.buffer });
+        if (self.fence.protectedReceipts() != null) return error.CommitWithoutPresent;
+        // Independent heads may complete in reverse order.
+        self.fence.observePresentation(&active_ids, submitted[1], .{ .present = true });
     }
 
     fn evidence(self: *Exclusive, published: anytype) ?Fence.Lease.Live {
         const observer = self.binding.observer;
-        if (!self.ready[0] or !self.ready[1] or observer.status != .observed or observer.observation == null)
+        if (observer.status != .observed or observer.observation == null)
             return null;
         const source = self.binding.source;
         const registration = self.fence.roster.lookup(source.device) orelse return null;
@@ -297,7 +335,7 @@ pub const Exclusive = struct {
             .seat_name = self.binding.source.seat.name,
             .registration = registration,
             .topology = self.topology,
-            .receipts = &self.receipts,
+            .receipts = self.fence.protectedReceipts() orelse return null,
         };
     }
 
@@ -309,7 +347,7 @@ pub const Exclusive = struct {
             var probe = self.fence;
             var sample = live;
             var gate = live.gate.*;
-            var receipts = self.receipts;
+            var receipts = live.receipts[0..2].*;
             sample.receipts = &receipts;
             switch (fault) {
                 .revoked => {
@@ -344,11 +382,11 @@ pub const Exclusive = struct {
 
     fn seal(self: *Exclusive, published: anytype) bool {
         if (self.modal.phase != .sealing or self.fence.lease != null) return false;
-        if (!self.current(published) or !self.ready[0] or !self.ready[1] or self.ledger.any() or
+        if (!self.current(published) or self.ledger.any() or
             self.modifiers != 0 or self.ledger.down(self.binding.source.device, 45) != false) return false;
         const live = self.evidence(published) orelse return false;
         // The only population site. Preserve the submitted sequence
-        // independently of the receipts delivered through empty().
+        // independently of the receipts observed through the presentation ledger.
         var snapshot: Fence.Lease = .{
             .owner = self,
             .ticket = self.binding.ticket,
@@ -434,10 +472,11 @@ pub const Exclusive = struct {
         const read = self.modal.acquire() orelse return error.NoBaselineRead;
         self.binding.permit = self.modal.begin(.normal_desktop, .{ .generation = ticket.challenge.serial, .mode = .setup }, 3, 0) orelse return error.NoModal;
         var event = self.press();
-        if (self.modal.publish(read) or !self.empty(11, 31, true) or self.empty(11, 31, true) or
-            self.empty(12, 41, true) or self.empty(12, 42, false) or self.seal(published))
-            return error.BadEmptyReceipt;
-        if (self.dispatch(published, event) != .blocked or !self.empty(12, 42, true)) return error.EarlyDelivery;
+        try self.startEmpty();
+        if (self.modal.publish(read) or self.seal(published)) return error.BadEmptyReceipt;
+        if (self.dispatch(published, event) != .blocked) return error.EarlyDelivery;
+        self.fence.observePresentation(&active_ids, submitted[0], .{ .present = true });
+        if (self.fence.protectedReceipts() == null) return error.NoEmptyReceipts;
         if (self.seal(published)) return error.PrePromptHold;
         var up = event;
         up.direct.time_us += 1;
@@ -478,7 +517,7 @@ pub const Exclusive = struct {
     }
 
     pub fn checkRetired(self: *Exclusive, published: anytype, drain_first: bool) !void {
-        if (self.fence.lease != null or !self.handoff.retired() or self.modal.phase != .retiring or self.modal.guard.interactive or
+        if (self.fence.presentation != null or self.fence.lease != null or !self.handoff.retired() or self.modal.phase != .retiring or self.modal.guard.interactive or
             !std.mem.allEqual(u8, self.modal.password.bytes, 0) or !std.mem.allEqual(u8, self.modal.confirmation.bytes, 0) or
             self.dispatch(published, self.press()) != .blocked) return error.RouteSurvived;
         const permit = self.binding.permit;

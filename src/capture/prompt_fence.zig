@@ -2,6 +2,7 @@
 //! this fence. A future trusted modal owner must prove retirement first.
 const worker = @import("../screenshot/worker.zig");
 const Fence = @This();
+pub const Presentation = @import("prompt_presentation.zig");
 pub const Lease = @import("prompt_lease.zig");
 
 blocked: bool = false,
@@ -10,6 +11,7 @@ next_job: u64 = 1,
 owner: ?Watch = null,
 loss: ?Cause = null,
 lease: ?Lease = null,
+presentation: ?*Presentation = null,
 roster: @import("../input/prompt_roster.zig") = .{},
 
 pub fn leaveSeat(self: *Fence, terminal: bool) void {
@@ -28,7 +30,27 @@ pub fn keyboardAdded(self: *Fence, comptime C: type, seat: *const anyopaque, dev
 }
 
 pub fn invalidateLease(self: *Fence) void {
+    self.presentation = null;
     if (self.lease != null) self.lease = null;
+}
+
+fn pending(self: *const Fence) ?*Presentation {
+    const ledger = self.presentation orelse return null;
+    const watcher = self.owner orelse return null;
+    if (!self.blocked or self.loss != null or watcher.context != ledger.owner or
+        self.roster.seat == null or ledger.seat_epoch != self.roster.epoch) return null;
+    return ledger;
+}
+
+pub fn observePresentation(self: *Fence, active: []const usize, head: Lease.Head, event: Presentation.Event) void {
+    if (self.presentation == null) return;
+    const ledger = self.pending() orelse return self.invalidateLease();
+    if (!ledger.observe(active, head, event)) self.invalidateLease();
+}
+
+pub fn protectedReceipts(self: *const Fence) ?[]const Lease.Receipt {
+    const ledger = self.pending() orelse return null;
+    return ledger.complete();
 }
 
 pub fn validateLease(self: *Fence, live: Lease.Live) bool {
@@ -36,7 +58,14 @@ pub fn validateLease(self: *Fence, live: Lease.Live) bool {
     if (self.blocked and self.loss == null) {
         if (self.owner) |watcher| {
             if (watcher.context == bound.owner and watcher.device == bound.registration.device and
-                self.roster.current(live.registration, live.seat_name) and bound.matches(live)) return true;
+                self.roster.current(live.registration, live.seat_name) and bound.matches(live)) {
+                if (self.protectedReceipts()) |actual| {
+                    // Both sets must independently match the frozen lease.
+                    var observed = live;
+                    observed.receipts = actual;
+                    if (bound.matches(observed)) return true;
+                }
+            }
         }
     }
     self.invalidateLease();
