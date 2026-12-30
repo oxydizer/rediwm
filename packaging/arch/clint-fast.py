@@ -15,7 +15,7 @@ import subprocess
 import tarfile
 
 BASE = "f27e324f4ce10d146314676fb360a4e07c2aa9be"
-TARGET = "b64fc442a3a533ae0954a1812c577a1acff1d363"
+TARGET = "cd8791ccc5188287918b5b6fc7df8149f7767f5b"
 BUILD_BLOB = "f66bc793142c663fd083bdb919e7de21d32f472c"
 PKGNAME = "rediwm-git"
 BINARIES = {"usr/bin/rediwm-native-desktop", "usr/bin/rediwm-native-session"}
@@ -40,6 +40,7 @@ ALLOWED = {
     "src/native_xwm.zig",
     "src/native_xwm_windows.zig",
     "tests/native_scene/dmabuf.zig",
+    "tests/native_scene/outer.py",
     "tests/native_scene/rootless.py",
     "tests/native_scene/trace.zig",
     "tests/native_scene/xwm.zig",
@@ -181,7 +182,7 @@ prepare() {
   git diff --no-renames --name-only -z "$_clint_base" HEAD > "$changed" || { rm -f "$changed"; return 1; }
   while IFS= read -r -d '' path; do
     case "$path" in
-      src/native/dmabuf.h|src/native/server.h|src/native_dmabuf.zig|src/native_kms.zig|src/native_kms_gpu.zig|src/native_kms_output.zig|src/native_xwm.zig|src/native_xwm_windows.zig|tests/native_scene/dmabuf.zig|tests/native_scene/rootless.py|tests/native_scene/trace.zig|tests/native_scene/xwm.zig|tests/xwayland_client.c) ;;
+      src/native/dmabuf.h|src/native/server.h|src/native_dmabuf.zig|src/native_kms.zig|src/native_kms_gpu.zig|src/native_kms_output.zig|src/native_xwm.zig|src/native_xwm_windows.zig|tests/native_scene/dmabuf.zig|tests/native_scene/outer.py|tests/native_scene/rootless.py|tests/native_scene/trace.zig|tests/native_scene/xwm.zig|tests/xwayland_client.c) ;;
       *) printf 'Shared or unreviewed source changed: %s\n' "$path" >&2; rm -f "$changed"; return 1 ;;
     esac
   done < "$changed"
