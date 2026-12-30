@@ -152,8 +152,17 @@ struct server {
   // Before the seat forgets the buttons that are down.
   void (*forget_virtual_buttons)(struct seat *);
   void (*virtual_output_gone)(struct output_head *);
-  int32_t virtual_pointers; // The seat has a pointer for these, too.
-  void (*pointers_changed)(void *direct_input_owner);
+  // Of clients. The seat has those devices for them, too.
+  int32_t virtual_pointers, virtual_keyboards;
+  void (*devices_changed)(void *direct_input_owner);
+  // Typing from outside, which brings its own layout.
+  void (*create_outside_keyboard)(struct seat *, struct wl_client *, uint32_t id);
+  // Lets go of its keys. False if the real layout is the one in use.
+  bool (*leave_outside_layout)(struct seat *);
+  // Before the seat forgets the keys that are down.
+  void (*forget_outside_keys)(struct seat *);
+  void (*own_layout)(void *direct_input_owner);
+  bool (*keys_down)(void *direct_input_owner); // on real keyboards
   void (*clipboard_access_changed)(struct seat *);
   void (*forget_grab)(struct seat *, struct surface *);
   // Set only by the physical input backend; a nested seat observes its parent.

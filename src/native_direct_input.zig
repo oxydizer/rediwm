@@ -70,6 +70,10 @@ const Input = struct {
     motion: c.struct_direct_motion = .{},
     touch_settings: c.struct_direct_touches = .{},
     state: ?*c.struct_xkb_state = null,
+    /// `settings.keymap` for clients to read.
+    shared: struct { fd: c_int = -1, size: u32 = 0 } = .{},
+    /// The seat still has the layout of an outside keyboard.
+    foreign: bool = false,
     arrow: ?*c.pixman_image_t = null,
     // Distinct from a client image's revisions, so a new arrow is uploaded.
     arrow_revision: u64 = 0,
@@ -116,23 +120,29 @@ const Input = struct {
         alloc.destroy(device);
     }
 
-    // The compositor has already changed into its private runtime. Only a
-    // read-only descriptor is shared with clients, even for old seat versions.
-    fn sharedKeymap(text: []const u8) ?c_int {
-        var path = ".native-keymap-XXXXXX".*;
-        const writer = c.mkstemp(&path);
-        if (writer < 0) return null;
-        defer _ = c.close(writer);
-        const reader = c.open(&path, c.O_RDONLY | c.O_CLOEXEC | c.O_NOFOLLOW);
-        const unlinked = c.unlink(&path) == 0;
-        if (unlinked and reader >= 0 and text.len <= std.math.maxInt(u32) and
-            c.write(writer, text.ptr, text.len) == @as(isize, @intCast(text.len))) return reader;
-        if (reader >= 0) _ = c.close(reader);
-        return null;
+    fn sendKeymap(self: *Input) bool {
+        const fd = c.fcntl(self.shared.fd, c.F_DUPFD_CLOEXEC, @as(c_int, 0));
+        if (fd < 0) return false;
+        c.seat_keyboard_events.keymap.?(self.seat, null, c.WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, fd, self.shared.size);
+        return true;
+    }
+
+    /// Before anything is typed here: an outside keyboard may have typed last.
+    fn ownLayout(self: *Input) void {
+        if (self.seat.server.*.leave_outside_layout) |leave| if (leave(self.seat)) {
+            self.foreign = true;
+        };
+        if (!self.foreign or self.state == null) return;
+        if (!self.sendKeymap()) return std.log.warn("the real keyboard has no layout: out of file descriptors", .{});
+        self.foreign = false;
+        self.sendModifiers();
     }
 
     fn startKeyboard(self: *Input) bool {
         const map: ?*c.struct_xkb_keymap = @ptrCast(self.settings.keymap);
+        if (self.seat.server.*.leave_outside_layout) |leave| if (leave(self.seat)) {
+            self.foreign = true;
+        };
         self.state = c.xkb_state_new(map) orelse return false;
         // Preserve the last confirmed locked layout over VT pauses, output
         // sleep, or removal and replacement of the physical keyboard.
@@ -141,9 +151,16 @@ const Input = struct {
         if (text == null) return false;
         defer c.free(text);
         const size = c.strlen(text) + 1;
-        const reader = sharedKeymap(text[0..size]) orelse return false;
+        const previous = self.shared;
+        self.shared = .{ .fd = @import("native_shared_keymap.zig").share(text[0..size]) orelse return false, .size = @intCast(size) };
+        if (!self.sendKeymap()) {
+            _ = c.close(self.shared.fd);
+            self.shared = previous;
+            return false;
+        }
+        if (previous.fd >= 0) _ = c.close(previous.fd);
+        self.foreign = false;
         const handlers = &c.seat_keyboard_events;
-        handlers.keymap.?(self.seat, null, c.WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, reader, @intCast(size));
         handlers.repeat_info.?(self.seat, null, self.settings.rate, self.settings.delay);
         var keys: c.struct_wl_array = .{};
         handlers.enter.?(self.seat, null, 0, null, &keys);
@@ -204,12 +221,19 @@ const Input = struct {
         return self.pointers != 0 or (self.events != null and self.seat.server.*.virtual_pointers != 0);
     }
 
+    /// A virtual one does not wake the keyboard of a locked seat.
+    fn anyKeyboard(self: *const Input) bool {
+        const server: *Server = self.seat.server;
+        return self.keyboards != 0 or (self.events != null and server.virtual_keyboards != 0 and
+            (server.locker == null or self.seat.capabilities & c.WL_SEAT_CAPABILITY_KEYBOARD != 0));
+    }
+
     fn capabilities(self: *Input) bool {
         const seat = self.seat;
         const server: *Server = seat.server;
         const old = seat.capabilities;
         var flags: u32 = 0;
-        if (self.keyboards != 0) flags |= c.WL_SEAT_CAPABILITY_KEYBOARD;
+        if (self.anyKeyboard()) flags |= c.WL_SEAT_CAPABILITY_KEYBOARD;
         if (self.anyPointer() or self.touches != 0) flags |= c.WL_SEAT_CAPABILITY_POINTER;
         if (self.touches != 0) flags |= c.WL_SEAT_CAPABILITY_TOUCH;
         if (flags == old) return true;
@@ -218,6 +242,7 @@ const Input = struct {
         if (lost & c.WL_SEAT_CAPABILITY_TOUCH != 0) c.seat_touch_events.cancel.?(&seat.touch, null);
         if (lost & c.WL_SEAT_CAPABILITY_POINTER != 0) c.seat_pointer_events.leave.?(seat, null, 0, null);
         if (lost & c.WL_SEAT_CAPABILITY_KEYBOARD != 0) {
+            if (server.forget_outside_keys) |forget| forget(seat);
             c.seat_keyboard_events.leave.?(seat, null, 0, null);
             c.xkb_state_unref(self.state);
             self.state = null;
@@ -386,6 +411,7 @@ const Input = struct {
             self.seat.start_tap = 0;
             return;
         }
+        self.ownLayout();
         c.seat_physical_key(self.seat, time, code, @intFromBool(pressed), genuine);
         if (c.xkb_state_update_key(state, code + 8, if (pressed) c.XKB_KEY_DOWN else c.XKB_KEY_UP) == 0) return;
         self.emitModifiers();
@@ -432,6 +458,7 @@ const Input = struct {
         try self.test_keys.transition(caller, code, pressed);
         server.cancel_test_keys = testSeatCancel;
         const time: u32 = @truncate(@import("platform").clock.monotonicNs() / std.time.ns_per_ms);
+        self.ownLayout();
         self.test_dispatching = true;
         c.seat_keyboard_events.key.?(seat, null, 0, time, code, @intFromBool(pressed));
         _ = c.xkb_state_update_key(state, code + 8, if (pressed) c.XKB_KEY_DOWN else c.XKB_KEY_UP);
@@ -453,6 +480,11 @@ const Input = struct {
     }
 
     fn emitModifiers(self: *Input) void {
+        self.ownLayout();
+        self.sendModifiers();
+    }
+
+    fn sendModifiers(self: *Input) void {
         const state = self.state orelse return;
         self.seat.server.*.direct_keyboard_group = c.xkb_state_serialize_layout(state, c.XKB_STATE_LAYOUT_LOCKED);
         c.seat_keyboard_events.modifiers.?(
@@ -1033,7 +1065,17 @@ fn refreshPointerSettings(context: ?*anyopaque) callconv(.c) void {
     if (touch_devices.refresh(&input.touch_settings)) input.cancelTouch();
 }
 
-fn pointersChanged(context: ?*anyopaque) callconv(.c) void {
+fn ownLayout(context: ?*anyopaque) callconv(.c) void {
+    const input: *Input = @ptrCast(@alignCast(context orelse return));
+    input.ownLayout();
+}
+
+fn keysDown(context: ?*anyopaque) callconv(.c) bool {
+    const input: *Input = @ptrCast(@alignCast(context orelse return false));
+    return input.held.any() or input.test_keys.owner != null or input.test_dispatching;
+}
+
+fn devicesChanged(context: ?*anyopaque) callconv(.c) void {
     const input: *Input = @ptrCast(@alignCast(context orelse return));
     _ = input.capabilities();
 }
@@ -1505,7 +1547,9 @@ export fn direct_input_stop(handle: ?*c.struct_direct_input) void {
         input.seat.server.*.cancel_test_scroll = null;
         input.seat.server.*.cancel_kinetic_scroll = null;
         input.seat.server.*.input_devices = null;
-        input.seat.server.*.pointers_changed = null;
+        input.seat.server.*.devices_changed = null;
+        input.seat.server.*.own_layout = null;
+        input.seat.server.*.keys_down = null;
     }
     if (input.kinetic_global) |global| global.destroy();
     input.kinetic_global = null;
@@ -1533,6 +1577,7 @@ export fn direct_input_stop(handle: ?*c.struct_direct_input) void {
     while (devices.next()) |device| input.release(device);
     if (input.state) |state| c.xkb_state_unref(state);
     if (input.settings.keymap != null) c.xkb_keymap_unref(@ptrCast(input.settings.keymap));
+    if (input.shared.fd >= 0) _ = c.close(input.shared.fd);
     if (input.arrow) |arrow| _ = c.pixman_image_unref(arrow);
     input.pictures.clear();
     alloc.destroy(input);
@@ -1551,7 +1596,10 @@ export fn direct_input_start(server: *Server, session: ?*c.struct_libseat) ?*c.s
         server.refresh_pointer_settings = refreshPointerSettings;
         server.refresh_keyboard = refreshKeyboard;
         server.input_devices = listDevices;
-        server.pointers_changed = pointersChanged;
+        server.devices_changed = devicesChanged;
+        server.own_layout = ownLayout;
+        server.keys_down = keysDown;
+        @import("native_outside_keyboard.zig").install(server);
         if (std.c.getenv("REDIWM_NATIVE_TOUCHPAD_PHYSICS")) |path| {
             input.kinetic = Kinetic.Api.open(std.mem.span(path)) catch |err| blk: {
                 log_kinetic.warn("disabled: {t}", .{err});

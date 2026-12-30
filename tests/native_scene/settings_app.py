@@ -26,7 +26,7 @@ PITCH = 1280 * 4 + 64
 KEYBOARD, MOUSE, TOUCHPAD, TOUCHSCREEN = range(4)
 LEFT, MIDDLE = 0x110, 0x112
 KEY_ESCAPE, KEY_DOWN, KEY_UP, KEY_ENTER, KEY_BACKSPACE = 1, 108, 103, 28, 14
-KEY_1, KEY_2, KEY_SUPER, KEY_ALT, KEY_TAB = 2, 3, 125, 56, 15
+KEY_A, KEY_1, KEY_2, KEY_SUPER, KEY_ALT, KEY_TAB = 30, 2, 3, 125, 56, 15
 LIMIT = "charge_control_end_threshold"
 INHERITED_PROXY = "http://inherited.test:1"
 # Files that make the display fixture refuse: an errno, and how many times.
@@ -2123,6 +2123,226 @@ def check_virtual_pointer(clint, ui, launch, env, locker, monitor, directory):
     ui.fills(1280)
 
 
+def check_outside_typing(clint, ui, launch, env, locker, directory):
+    """tests/outside_typing_client.c types into a window by its own layout,
+    next to the real keyboard, but takes nothing from it."""
+    directory.mkdir()
+    shared = subprocess.check_output(["pkg-config", "--variable=pkgdatadir", "wayland-protocols"], text=True).strip()
+    sources = []
+    for protocol, name in ((ROOT / "protocol/virtual-keyboard-unstable-v1.xml", "virtual-keyboard"),
+                           (ROOT / "protocol/input-method-unstable-v2.xml", "input-method"),
+                           (Path(shared) / "unstable/text-input/text-input-unstable-v3.xml", "text-input"),
+                           (Path(shared) / "stable/xdg-shell/xdg-shell.xml", "xdg-shell")):
+        subprocess.run(["wayland-scanner", "client-header", protocol, directory / f"{name}-client-protocol.h"], check=True)
+        subprocess.run(["wayland-scanner", "private-code", protocol, directory / f"{name}.c"], check=True)
+        sources.append(directory / f"{name}.c")
+    subprocess.run(["cc", "-Wall", "-Wextra", "-Werror", f"-I{directory}", ROOT / "tests/outside_typing_client.c", *sources,
+                    "-lwayland-client", "-lxkbcommon", "-o", directory / "typing"], check=True)
+
+    def outside():
+        keyboard = Observer(launch([directory / "typing", "keyboard"], env=env))
+        keyboard.expect("ok")
+        return keyboard
+
+    def ask(keyboard, line):
+        keyboard.process.stdin.write(line + "\n")
+        keyboard.process.stdin.flush()
+        keyboard.expect("ok")
+
+    def quit(keyboard):
+        keyboard.process.stdin.close()
+        assert keyboard.process.wait(timeout=5) == 0
+
+    def keys(*wanted):
+        """Exactly these, since the last time."""
+        nonlocal seen
+        time.sleep(.2)
+        window.drain()
+        events, seen = window.events[seen:], len(window.events)
+        assert [line for line in events if line.startswith(("typed", "released"))] == list(wanted), events
+
+    def stroke(text):
+        return [f"{state} {letter}" for letter in text for state in ("typed", "released")]
+
+    def locked(during=lambda: None):
+        screen = launch([locker, "lock"], env=env)
+        clint.next_change(locked=True)
+        during()
+        screen.stdin.write("unlock\n")
+        screen.stdin.flush()
+        assert screen.wait(timeout=5) == 0
+        clint.next_change()
+        window.expect("focus")
+
+    window = Observer(launch([directory / "typing", "window"], env=env))
+    seen = 0
+    time.sleep(.5)
+    ui.inject("p", 740, 100)  # its small picture, in the right half
+    ui.inject("b", LEFT, 1)
+    ui.inject("b", LEFT, 0)
+    window.expect("focus")
+    ui.key(KEY_A)
+    keys(*stroke("a"))
+    # Each has its own layout, in turns.
+    keyboard, rival = outside(), outside()
+    ask(keyboard, "Hey!")
+    keys(*stroke("Hey!"))
+    ui.key(KEY_A)
+    keys(*stroke("a"))
+    ask(keyboard, "zZ9")
+    ask(rival, "one")
+    ask(keyboard, "two")
+    keys(*stroke("zZ9onetwo"))
+    # Shortcuts and menus follow it like the real one: another workspace and
+    # back, then Start with a search, which the window does not see.
+    ask(keyboard, "@super 2")
+    window.expect("blur")
+    wait(lambda: clint.state()["active_workspace"] == 2, "the other workspace")
+    ask(keyboard, "@super 1")
+    window.expect("focus")
+    ask(keyboard, "@super space")
+    window.expect("blur")
+    ask(keyboard, "calc")
+    ui.key(KEY_A)  # both keyboards write into the same search
+    time.sleep(.2)
+    ask(keyboard, "@key Escape")  # clears the search
+    window.drain()
+    assert window.events[-1] != "focus"
+    ask(keyboard, "@key Escape")
+    window.expect("focus")
+    # A tap of Super opens Start only from a real keyboard.
+    ask(keyboard, "@key Super_L")
+    ask(keyboard, "back")
+    window.expect("typed k")
+    seen = len(window.events) - 1
+    keys("typed k", "released k")
+
+    # While one holds a key, the other waits, and releases nothing.
+    ask(keyboard, "@down")
+    ask(rival, "no")
+    ask(rival, "@raw 1 0")
+    keys("typed x")
+    ask(keyboard, "@raw 1 1")
+    ask(keyboard, "@raw 1 0")
+    ask(keyboard, "@raw 1 0")
+    keys("released x")
+    # A real key that is down stays the user's.
+    ui.inject("k", KEY_A, 1)
+    window.expect("typed a")
+    ask(keyboard, "no")
+    ask(keyboard, "@mods 1 0 0 0")
+    ui.inject("k", KEY_A, 0)
+    window.expect("released a")
+    keys(*stroke("a"))
+    ask(keyboard, "@raw 1 1")  # the Shift of before is not kept
+    ask(keyboard, "@raw 1 0")
+    keys(*stroke("n"))
+    # And a real key ends what is held from outside, with its Shift.
+    ask(keyboard, "@mods 1 0 0 0")
+    ask(keyboard, "@raw 1 1")
+    ui.key(KEY_A)
+    window.expect("released a")
+    ask(keyboard, "@raw 1 0")
+    keys("typed *", "released *", *stroke("a"))
+    # Without its keyboard, a key does not stay down.
+    ask(rival, "@down")
+    quit(rival)
+    ui.key(KEY_A)
+    keys(*stroke("x"), *stroke("a"))
+    # Nonsense goes to nobody, and leaves the layout in use alone.
+    ask(keyboard, "ok")
+    keys(*stroke("ok"))
+    for line in ("@mods 0 0 0 5", "@mods 2147483648 0 0 0", "@raw 0 1", "@raw 5000 1", "@raw 1 9"):
+        ask(keyboard, line)
+    ask(keyboard, "@raw 1 1")
+    ask(keyboard, "@raw 1 0")
+    keys(*stroke("o"))
+    layouts = window.events.count("layout")
+    for line in ("@bad", "@short", "@pipe"):
+        ask(keyboard, line)
+        ask(keyboard, "@raw 1 1")
+        ask(keyboard, "@raw 1 0")
+    ui.key(KEY_A)
+    keys(*stroke("a"))
+    assert window.events.count("layout") == layouts + 1, "only the real one again"
+
+    # The lock screen is for whoever sits there, and nothing from before or
+    # during it counts afterwards.
+    ask(keyboard, "k")
+    def tries():
+        ask(keyboard, "@mods 1 0 2 0")
+        ask(keyboard, "@raw 1 1")
+    ask(keyboard, "@mods 1 0 0 0")
+    ask(keyboard, "@raw 1 1")
+    keys(*stroke("k"), "typed *")
+    locked(tries)
+    ask(keyboard, "@raw 1 0")
+    keys()
+    ask(keyboard, "@raw 1 1")
+    ask(keyboard, "@raw 1 0")
+    ui.key(KEY_A)
+    keys(*stroke("ka"))
+
+    # An input method hears it by the layout of the moment, and hands the keys
+    # on by its own virtual keyboard, which nobody else gets.
+    method = Observer(launch([directory / "typing", "method"], env=env))
+    method.expect("active")
+    ask(keyboard, "hm")
+    window.expect("released m")
+    ui.key(KEY_A)
+    keys(*stroke("hma"))
+    for letter in "hma":
+        assert method.expect("heard") == f"heard {letter}"
+    method.process.terminate()
+    method.process.wait(timeout=5)
+    ask(keyboard, "h")
+    keys(*stroke("h"))
+
+    # Remote typing on a machine without a keyboard. It is no reason to wake
+    # the keyboard of a locked screen.
+    quit(keyboard)
+    ui.inject("r", KEYBOARD)
+    window.expect("blur")
+    late = None
+    def arrive():
+        nonlocal late
+        late = outside()
+        ask(late, "secret")
+    screen = launch([locker, "lock"], env=env)
+    clint.next_change(locked=True)
+    arrive()
+    screen.stdin.write("unlock\n")
+    screen.stdin.flush()
+    assert screen.wait(timeout=5) == 0
+    clint.next_change()
+    keys()
+    ask(late, "far")
+    keys(*stroke("far"))
+    quit(late)
+    window.expect("blur")
+    ui.inject("a", KEYBOARD)
+    window.expect("focus")
+    ui.key(KEY_A)
+    keys(*stroke("a"))
+
+    # A sandboxed app has no such thing.
+    private = Path(env["XDG_RUNTIME_DIR"]) / "typing-sandbox"
+    broker = launch([locker, "security-context", str(private), "org.rediwm.test", "org.example.Typing"], env=env)
+    assert broker.stdout.readline().strip() == "listening"
+    inside = launch([directory / "typing", "keyboard"], env=dict(env, WAYLAND_DISPLAY=str(private)))
+    assert inside.communicate(timeout=5)[0].split("\n")[0] == "no manager"
+    broker.stdin.write("exit\n")
+    broker.stdin.flush()
+    broker.wait(timeout=5)
+
+    if shutil.which("wtype"):
+        subprocess.run(["wtype", "real tool, ok?"], env=env, check=True, timeout=5)
+        keys(*stroke("real tool, ok?"))
+    window.process.terminate()
+    window.process.wait(timeout=5)
+    ui.fills(1280)
+
+
 def check_spawn(clint, root):
     made = root / "made by spawn"
     clint.ipc.request(raw_cmd={"version": 1, "id": 5, "command": "spawn", "params": {"argv": ["touch", str(made)]}})
@@ -2629,6 +2849,7 @@ def check(root, env, binary, server, displays, storage, source, commands, launch
     check_preview_owner(clint, path.parent)
     check_dock(clint, ui, launch, env, root, locker, monitor)
     check_virtual_pointer(clint, ui, launch, env, locker, monitor, root / "remote")
+    check_outside_typing(clint, ui, launch, env, locker, root / "typing")
     check_held_keys(clint, ui, commands)
     check_lost_keyboard(clint, ui, path.parent)
     check_held_touch(clint, ui, path.parent)
