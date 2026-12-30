@@ -47,6 +47,25 @@ fn current(server: *Server, new: *const Surface) ?*Surface {
     return if (window.*.map_id != 0 and isWindow(window) and !window.*.minimized and workspace.visible(window)) window else null;
 }
 
+/// Second in the order of last use, as in Classic's list: after the window
+/// used last, or about to be, on whatever workspace that is.
+fn behindLast(server: *Server, new: *Surface) void {
+    var last = find(server, server.pending_focus);
+    if (last == null) {
+        var surfaces = wl.Surfaces.init(&server.surfaces);
+        while (surfaces.next()) |s| {
+            if (s == new or s.map_id == 0 or !isWindow(s) or s.minimized) continue;
+            if (s.focus_order > if (last) |found| found.focus_order else 0) last = s;
+        }
+    }
+    server.focus_sequence +|= 1;
+    new.focus_order = server.focus_sequence;
+    if (last) |window| {
+        server.focus_sequence +|= 1;
+        window.focus_order = server.focus_sequence;
+    }
+}
+
 /// A window has just mapped. False without a desktop, where nothing here
 /// applies. `pending_focus` counts at the seat's next look at the scene, and
 /// after a move, resize or drag, a menu or the lock screen.
@@ -69,11 +88,8 @@ pub fn apply(surface: *Surface) bool {
     }
     // A dialog may have been promised the focus of its owner.
     if (server.*.pending_focus == surface.map_id) pending.clear(server);
+    behindLast(server, surface);
     if (front) |window| {
-        // Next to it also in the order of last use, as in Classic's list.
-        surface.focus_order = window.focus_order;
-        server.*.focus_sequence +|= 1;
-        window.focus_order = server.*.focus_sequence;
         // Behind it, out of sight too; a pinned window comes back up by its
         // own rule, and a dialog stays with its owner.
         if (surface.owner == null and window != surface) c.rediwm_node_place_below(&surface.tree.*.node, &window.tree.*.node);
