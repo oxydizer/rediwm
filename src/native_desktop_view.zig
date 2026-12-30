@@ -198,6 +198,9 @@ pub fn refreshSources(self: *Host) void {
         .xkb_variant = self.env.getPosix("XKB_DEFAULT_VARIANT") orelse "",
     });
     self.sources.setKeymap(if (keys.xkb_state) |state| c.xkb_state_get_keymap(state) else null, self.managed_seat, configured);
+    // A new list forgets the active layout, and the keyboard tells it only with
+    // its next modifier.
+    if (keys.xkb_state) |state| self.sources.observe(c.xkb_state_serialize_layout(state, c.XKB_STATE_LAYOUT_EFFECTIVE));
 }
 
 pub fn modifiers(context: ?*anyopaque, depressed: u32, latched: u32, locked: u32, group: u32) callconv(.c) void {
