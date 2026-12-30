@@ -18,8 +18,8 @@ uint64_t fixture_table[2]; // GAMMA_LUT of each controller
 
 void fixture_vrr(uint32_t crtc, bool on);
 
-enum { CRTC = 41, CONNECTOR = 59, PLANE = 71, TYPE = 1, FB, LUT, LUT_SIZE, VRR, CAPABLE, KEYS, BLOBS = 500, SIZE = 1024 };
-static const char *names[KEYS] = {NULL, "type", "FB_ID", "GAMMA_LUT", "GAMMA_LUT_SIZE", "VRR_ENABLED", "vrr_capable"};
+enum { CRTC = 41, CONNECTOR = 59, PLANE = 71, TYPE = 1, FB, LUT, LUT_SIZE, VRR, CAPABLE, EDID, KEYS, IDENTITY = 400, BLOBS = 500, SIZE = 1024 };
+static const char *names[KEYS] = {NULL, "type", "FB_ID", "GAMMA_LUT", "GAMMA_LUT_SIZE", "VRR_ENABLED", "vrr_capable", "EDID"};
 static bool vrr[2];
 static struct drm_color_lut *blobs[8];
 static bool at_work[2];
@@ -71,6 +71,7 @@ drmModeObjectProperties *drmModeObjectGetProperties(int fd, uint32_t id, uint32_
   } else {
     assert(type == DRM_MODE_OBJECT_CONNECTOR);
     PROPERTY(CAPABLE, id == CONNECTOR); // only the first display
+    PROPERTY(EDID, id == CONNECTOR ? IDENTITY : 0); // the second does not say
   }
   return props;
 }
@@ -90,6 +91,19 @@ drmModePropertyRes *drmModeGetProperty(int fd, uint32_t key) {
   prop->prop_id = key;
   strcpy(prop->name, names[key]);
   return prop;
+}
+
+drmModePropertyBlobRes *drmModeGetPropertyBlob(int fd, uint32_t id) {
+  (void)fd;
+  assert(id == IDENTITY);
+  drmModePropertyBlobRes *blob = calloc(1, sizeof *blob);
+  blob->id = id;
+  blob->length = 128;
+  uint8_t *bytes = blob->data = calloc(1, blob->length);
+  memcpy(bytes, "\x00\xff\xff\xff\xff\xff\xff\x00\x10\xac", 10); // DEL
+  memcpy(bytes + 54, "\x00\x00\x00\xfc\x00" "Fixture 27\n  ", 18);
+  memcpy(bytes + 72, "\x00\x00\x00\xff\x00" "SN42\n        ", 18);
+  return blob;
 }
 
 int drmModeCreatePropertyBlob(int fd, const void *data, size_t size, uint32_t *id) {

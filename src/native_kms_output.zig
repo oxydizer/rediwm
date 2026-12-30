@@ -1180,6 +1180,7 @@ pub const Controller = struct {
         c.desktop_animation_presented(server, self.index);
         if (self.timing.availability_enabled) self.timing.last_callback_done_ns = nowNs();
         if (self.timed_variable != self.vrr.on) {
+            if (server.outputs_changed) |tell| tell(server);
             self.segmentTiming();
         } else self.vrr.settling = false;
     }

@@ -92,8 +92,25 @@ struct desktop_output_info {
   int x, y, logical_width, logical_height;
   int width, height, refresh_mhz;
   int physical_width, physical_height;
-  uint32_t mode_count;
+  char vendor[4], model[16], serial[16]; /* empty if the display does not say */
+  bool has_preferred;
+  uint32_t mode_count, preferred_mode;
   struct desktop_output_mode modes[DESKTOP_OUTPUT_MODES];
+};
+/* What a display tool asks for, of every display. What it leaves out stays. */
+struct desktop_output_change {
+  char name[48];
+  bool enabled, has_mode, has_position, has_transform, has_scale, has_adaptive_sync, adaptive_sync;
+  struct desktop_output_mode mode; /* any rate if that is zero */
+  int x, y;
+  uint32_t transform;
+  double scale;
+};
+/* How the host asks about an accepted change, and ends it. */
+struct desktop_outputs_reply {
+  bool (*wanted)(uint64_t ticket); /* before anything is changed */
+  bool (*present)(uint64_t ticket); /* outputs_presented follows if true */
+  void (*finished)(uint64_t ticket, bool success);
 };
 enum desktop_outputs_result {
   OUTPUTS_UNCHANGED, OUTPUTS_APPLIED,
@@ -228,6 +245,11 @@ struct desktop_host {
   bool (*touch_output)(void *context, const char *id, char *name, size_t capacity);
   /* Outputs, input devices or workspaces changed. Optional; only a note. */
   void (*state_changed)(void *context);
+  /* Optional. False if it can not be. Without `reply` that is all. Else the
+   * displays are changed and saved, all or none, and `reply` hears of it. */
+  bool (*change_outputs)(void *context, const struct desktop_output_change *, size_t count,
+                         const struct desktop_outputs_reply *reply, uint64_t ticket);
+  void (*outputs_presented)(void *context, uint64_t ticket, bool all);
   void (*window_wait_changed)(void *context);
   // Private opt-in observation only; never an output render obligation.
   uint64_t (*frame_wait_submitted)(void *context, unsigned head);

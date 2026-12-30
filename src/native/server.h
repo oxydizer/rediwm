@@ -152,6 +152,10 @@ struct server {
   // Before the seat forgets the buttons that are down.
   void (*forget_virtual_buttons)(struct seat *);
   void (*virtual_output_gone)(struct output_head *);
+  // Something about a display may have changed, also one that is off.
+  void (*outputs_changed)(struct server *);
+  // Set while somebody waits for a frame with the current layout.
+  void (*output_presented)(struct server *, unsigned head);
   // Of clients. The seat has those devices for them, too.
   int32_t virtual_pointers, virtual_keyboards;
   void (*devices_changed)(void *direct_input_owner);

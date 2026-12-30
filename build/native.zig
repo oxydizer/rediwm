@@ -75,6 +75,7 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
     archive.addFileInput(b.path("src/native/text_input.h"));
     archive.addFileInput(b.path("protocol/wlr-layer-shell-unstable-v1.xml"));
     archive.addFileInput(b.path("protocol/wlr-virtual-pointer-unstable-v1.xml"));
+    archive.addFileInput(b.path("protocol/wlr-output-management-unstable-v1.xml"));
     archive.addFileInput(b.path("protocol/wlr-foreign-toplevel-management-unstable-v1.xml"));
     archive.addFileInput(b.path("protocol/server-decoration.xml"));
     archive.addFileInput(b.path("protocol/rediwm-titlebar-tabs-v1.xml"));
@@ -224,7 +225,7 @@ fn addDesktopTests(b: *std.Build, module: *std.Build.Module, desktop_model: *std
         .{ .name = "test-native-chip-preview", .description = "Exercise the taskbar's live window previews: hover policy, placement and clicks", .filters = &.{ "native chip preview", "cold hover and repeated motion", "changing target restarts", "warm grace", "an expired request", "replacement output", "timer failure drops" } },
         .{ .name = "test-native-window-rules", .description = "Exercise shared native Wayland live window-rule resolution", .filters = &.{"native window rules"} },
         .{ .name = "test-native-ipc-read", .description = "Check desktop IPC envelopes and native scene snapshots without a socket", .filters = &.{"native read IPC"} },
-        .{ .name = "test-native-settings-ipc", .description = "Exercise Clint's IPC transport, output plans and pointer rollback for rediwm-settings", .filters = &.{ "native settings IPC", "native output change", "native config preview", "native held keys", "native console keys", "native KMS refusals", "native KMS last display", "a refused pointer change" } },
+        .{ .name = "test-native-settings-ipc", .description = "Exercise Clint's IPC transport, output plans and pointer rollback for rediwm-settings", .filters = &.{ "native settings IPC", "native output change", "display tools change", "native config preview", "native held keys", "native console keys", "native KMS refusals", "native KMS last display", "a refused pointer change" } },
         .{ .name = "test-native-snap-model", .description = "Exercise shared window geometry and keyboard transitions", .filters = &.{"shared snap model"} },
         .{ .name = "test-native-shell-ime", .description = "Exercise native shell text-field composition and lifetime", .filters = &.{"native shell IME"} },
         .{ .name = "test-native-transfer-subscriber", .description = "Exercise shared Files subscription over a private stream", .filters = &.{ "native transfer subscriber", "native transfer panel" } },

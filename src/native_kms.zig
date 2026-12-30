@@ -391,6 +391,7 @@ pub const Kms = struct {
         self.events = c.wl_event_loop_add_fd(c.wl_display_get_event_loop(server.display), self.fd, c.WL_EVENT_READABLE, dispatch, self);
         if (self.events == null or (server.seat == null and !c.seat_init(server))) return false;
         if (!self.started and !c.text_init_direct(server.seat orelse return false)) return false;
+        if (!self.started and !@import("native_output_manager.zig").init(server, self.host)) return false;
         server.publish = publish;
         server.test_fixture_card = if (fixtureCard(self)) fixtureCardLive else null;
         server.test_sample_presented = if (sampleFixture(self)) samplePresented else null;
@@ -1064,6 +1065,8 @@ fn probe(data: ?*anyopaque) callconv(.c) c_int {
     // events from the previous configuration cannot target the new one.
     var paths: Paths = undefined;
     const count = c.kms_discover(kms.fd, false, kms.host, &paths, &kms.inventory);
+    // Also when a display that is switched off came or went.
+    if (count >= 0) if (kms.server.outputs_changed) |tell| tell(kms.server);
     if (count >= 0 and kms.unchanged(paths[0..@intCast(count)])) return 0;
     kms.disableOutput();
     if (kms.server.failed != 0 or !kms.openCard()) kms.fail();

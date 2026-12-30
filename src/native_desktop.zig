@@ -147,6 +147,8 @@ pub const Host = struct {
     fixture_launches: @import("native_launch_receipt.zig").Book = .{},
     /// Display settings on trial, not saved yet. Borrowed from the trial.
     output_trial: ?[]const config.loader.OutputConfig = null,
+    /// Applied for a display tool, and waits for its first frames.
+    output_shown: ?*@import("native_output_change.zig").Change = null,
     /// Radios as Settings' airplane mode found them.
     settings_bass: @import("ipc/protocol_settings.zig").Bass = .{},
     radios_before: @FieldType(@import("ipc/protocol_settings.zig").State, "radios_before") = null,
@@ -733,6 +735,7 @@ pub const Host = struct {
         self.closeBenchmark();
         self.recording.deinit();
         self.screenshot.deinit();
+        @import("native_output_change.zig").abandon(self);
         if (self.capture_disk) |disk| disk.destroy();
         self.capture_disk = null;
         self.readiness.deinit();
@@ -898,6 +901,8 @@ pub fn main(init: std.process.Init) u8 {
         .touch_info = if (kms) Host.touchInfo else null,
         .touch_output = if (kms) Host.touchOutput else null,
         .state_changed = @import("native_settings.zig").stateChanged,
+        .change_outputs = if (kms) @import("native_output_change.zig").fromClient else null,
+        .outputs_presented = @import("native_output_change.zig").presented,
         .window_wait_changed = @import("native_settings.zig").windowWaitChanged,
         .frame_wait_submitted = if (@import("native_options").test_waits) @import("native_ipc.zig").frameSubmitted else null,
         .frame_wait_presented = if (@import("native_options").test_waits) @import("native_ipc.zig").framePresented else null,
@@ -1019,6 +1024,7 @@ test {
     _ = @import("taskbar/native_workspace_menu.zig");
     _ = @import("session/autostart_policy.zig");
     _ = @import("native_pointer_preference.zig");
+    _ = @import("output/edid_name.zig");
     _ = @import("desktop/shortcut_launch.zig");
     _ = @import("desktop/watcher_commands.zig");
     _ = @import("tray_service.zig");

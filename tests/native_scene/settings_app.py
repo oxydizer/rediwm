@@ -531,6 +531,241 @@ def check_save_failure(clint, displays):
     assert clint.output("NATIVE-1")["scale"] == 1
 
 
+def check_display_tool(clint, displays, launch, env, locker, monitor, directory):
+    """tests/display_tool_client.c sees and changes the displays like wlr-randr."""
+    directory.mkdir()
+    protocol = ROOT / "protocol/wlr-output-management-unstable-v1.xml"
+    for mode, name in (("client-header", "wlr-output-management-client-protocol.h"), ("private-code", "wlr-output-management.c")):
+        subprocess.run(["wayland-scanner", mode, protocol, directory / name], check=True)
+    subprocess.run(["cc", "-Wall", "-Wextra", "-Werror", f"-I{directory}", ROOT / "tests/display_tool_client.c",
+                    directory / "wlr-output-management.c", "-lwayland-client", "-lm", "-o", directory / "tool"], check=True)
+
+    def another():
+        peer = Observer(launch([directory / "tool"], env=env))
+        peer.expect("sync")
+        return peer
+
+    def send(peer, line):
+        peer.process.stdin.write(line + "\n")
+        peer.process.stdin.flush()
+
+    tool = another()
+    shown = {}
+
+    def learn(start):
+        for line in tool.events[start:]:
+            what, *rest = line.split(" ")
+            if len(rest) > 1:
+                shown[what, rest[0]] = " ".join(rest[1:])
+
+    def ask(line):
+        start = len(tool.events)
+        send(tool, line)
+        tool.expect("sync")
+        learn(start)
+        return next((event for event in tool.events[start:] if event in ("succeeded", "failed", "cancelled")), None)
+
+    def until(what, name, value):
+        wait(lambda: ask("sync") or shown.get((what, name)) == value, f"{what} {name} {value}, not {shown}", timeout=5)
+
+    learn(0)
+    names = ("NATIVE-1", "NATIVE-2")
+    keys = ("enabled", "width", "height", "refresh_mhz", "x", "y", "scale")
+    live = lambda: [[clint.output(name)[key] for key in keys] for name in names]
+    before = {name: clint.output(name) for name in names}
+    original = clint.config.read_bytes()
+
+    def agrees():
+        for name in names:
+            output = clint.output(name)
+            assert shown["enabled", name] == str(int(output["enabled"])), (name, shown)
+            if not output["enabled"]:
+                continue
+            assert shown["mode", name] == f"{output['width']} {output['height']} {output['refresh_mhz']}", (name, shown)
+            assert shown["position", name] == f"{output['x']} {output['y']}", (name, shown)
+            assert float(shown["scale", name]) == round(output["scale"] * 256) / 256, (name, shown)
+
+    def untouched(state, saved):
+        assert live() == state and clint.config.read_bytes() == saved, (live(), state)
+        assert not list(clint.config.parent.glob("*.display-save.tmp"))
+
+    agrees()
+    assert shown["model", "NATIVE-1"] == "Fixture 27" and shown["serial_number", "NATIVE-1"] == "SN42", shown
+    assert shown["make", "NATIVE-1"] in ("Dell Inc.", "DEL"), shown  # with hwdata, and without
+    assert shown["description", "NATIVE-1"].endswith("Fixture 27 SN42 (NATIVE-1)"), shown
+    assert ("make", "NATIVE-2") not in shown and shown["description", "NATIVE-2"] == "Unknown Unknown (NATIVE-2)", shown
+
+    # Tests, refusals, and what is in effect already change nothing.
+    state, hardware = live(), lambda: [displays.count(action) for action in ("enabled", "refused", "variable", "fixed")]
+    asked = hardware()
+    for line, answer in (
+        ("test NATIVE-1 on scale 1.5 ; NATIVE-2 off", "succeeded"),
+        ("test NATIVE-1 on mode 640 400 60000 ; NATIVE-2 on", "failed"),  # not one of its modes
+        ("test NATIVE-1 on scale 9 ; NATIVE-2 on", "failed"),
+        ("test NATIVE-1 on pos 2000000 0 ; NATIVE-2 on", "failed"),
+        ("test NATIVE-1 on ; NATIVE-2 on vrr 1", "failed"),  # it cannot
+        ("test NATIVE-1 off ; NATIVE-2 off", "failed"),
+        ("apply NATIVE-1 off ; NATIVE-2 off", "failed"),
+        ("stale NATIVE-1 on scale 1.5 ; NATIVE-2 on", "cancelled"),
+        ("foreign NATIVE-1 on scale 1.5 ; NATIVE-2 on", "failed"),
+        ("apply NATIVE-1 on ; NATIVE-2 on", "succeeded")):
+        assert ask(line) == answer, line
+        untouched(state, original)
+    assert hardware() == asked, "a test asked the driver"
+    for line, code in (("apply NATIVE-1 on scale 1.5", 2),  # one is missing
+                       ("apply NATIVE-1 on ; NATIVE-2 on ; NATIVE-1 off", 1),
+                       ("apply NATIVE-1 on scale 1.5 scale 1.5 ; NATIVE-2 on", 1),
+                       ("apply NATIVE-1 on modeof NATIVE-2 ; NATIVE-2 on", 2),
+                       ("apply NATIVE-1 on turn 9 ; NATIVE-2 on", 4),
+                       ("apply NATIVE-1 on scale 0 ; NATIVE-2 on", 5)):
+        peer = another()
+        send(peer, line)
+        assert peer.expect("error") == f"error {code}", line
+        assert peer.process.wait(timeout=5) == 0
+        untouched(state, original)
+
+    # Applied, saved, and told to everyone, Settings' socket included.
+    assert ask("apply NATIVE-1 on scale 1.25 pos 0 0 ; NATIVE-2 on mode 640 480 60000 pos 1024 0") == "succeeded"
+    assert shown["mode", "NATIVE-2"] == "640 480 60000" and shown["position", "NATIVE-2"] == "1024 0", "the news comes before the answer"
+    agrees()
+    monitors = {output["name"]: output for output in clint.saved()["outputs"]}
+    assert monitors["NATIVE-1"]["scale"] == 1.25 and (monitors["NATIVE-2"]["width"], monitors["NATIVE-2"]["x"]) == (640, 1024), monitors
+    # A change from Settings reaches the tool as well.
+    assert clint.ask({"output": {"output": "NATIVE-1", "scale": 1}}) is None
+    until("scale", "NATIVE-1", "1.000")
+    # A variable rate, and nothing else with it.
+    assert shown["vrr", "NATIVE-1"] == "0"
+    answer = ask("apply NATIVE-1 on vrr 1 ; NATIVE-2 on")
+    assert answer == "succeeded", (answer, tool.events[-12:])
+    assert clint.saved_output("NATIVE-1")["adaptive_sync"] == "always"
+    until("vrr", "NATIVE-1", "1")
+    assert ask("apply NATIVE-1 on vrr 1 ; NATIVE-2 on vrr 0") == "succeeded"
+    assert ask("apply NATIVE-1 on vrr 0 ; NATIVE-2 on") == "succeeded"
+    assert clint.saved_output("NATIVE-1")["adaptive_sync"] == "off"
+    until("vrr", "NATIVE-1", "0")
+
+    # The driver refuses the mode of one: none of it stays.
+    state, saved = live(), clint.config.read_bytes()
+    refused = displays.count("refused")
+    assert ask("apply NATIVE-1 on mode 800 600 60000 ; NATIVE-2 on scale 1.5") == "failed"
+    assert displays.count("refused") > refused
+    untouched(state, saved)
+    agrees()
+
+    # Success means that every display shows it, and that it is saved.
+    send(tool, "sync")
+    tool.expect("sync")
+    displays.showing.clear()
+    start = len(tool.events)
+    send(tool, "start NATIVE-1 on scale 1.5 ; NATIVE-2 on scale 1.5")
+    tool.expect("started")
+    send(tool, "await")
+    wait(lambda: clint.output("NATIVE-2")["scale"] == 1.5, "in effect")
+    assert clint.config.read_bytes() == saved, "saved before it was seen"
+    peer = another()
+    send(peer, "apply NATIVE-1 on scale 2 ; NATIVE-2 on")
+    assert peer.expect("failed"), "one at a time"
+    peer.expect("sync")
+    displays.showing.set()
+    tool.expect("succeeded")
+    tool.expect("sync")
+    learn(start)
+    agrees()
+    assert clint.saved_output("NATIVE-2")["scale"] == 1.5
+    # Never seen: all of it goes back.
+    state, saved = live(), clint.config.read_bytes()
+    displays.showing.clear()
+    send(tool, "start NATIVE-1 on scale 1 ; NATIVE-2 on scale 1")
+    tool.expect("started")
+    send(tool, "await")
+    tool.expect("failed")
+    displays.showing.set()
+    tool.expect("sync")
+    untouched(state, saved)
+    # Nor does it stay if it cannot be saved.
+    displays.showing.clear()
+    send(tool, "start NATIVE-1 on scale 1 ; NATIVE-2 on scale 1")
+    tool.expect("started")
+    send(tool, "await")
+    wait(lambda: clint.output("NATIVE-2")["scale"] == 1, "in effect")
+    clint.write(saved.decode() + "# somebody else\n")
+    displays.showing.set()
+    tool.expect("failed")
+    tool.expect("sync")
+    assert live() == state and clint.config.read_text().endswith("# somebody else\n")
+
+    # A tool that gives up, or is gone, changes nothing any more.
+    saved = clint.config.read_bytes()
+    ask("dropped NATIVE-1 on scale 1 ; NATIVE-2 on scale 1")
+    time.sleep(.3)
+    untouched(state, saved)
+    send(peer, "sync")
+    peer.expect("sync")
+    displays.showing.clear()
+    send(peer, "start NATIVE-1 on scale 1 ; NATIVE-2 on scale 1")
+    peer.expect("started")
+    wait(lambda: clint.output("NATIVE-2")["scale"] == 1, "in effect")
+    peer.process.kill()
+    displays.showing.set()
+    wait(lambda: clint.saved_output("NATIVE-2").get("scale") == 1, "finished without it")
+    assert ask("sync") is None
+    agrees()
+
+    # Not while somebody else sits there. As in Classic.
+    state, saved = live(), clint.config.read_bytes()
+    screen = launch([locker, "lock"], env=env)
+    clint.next_change(locked=True)
+    for verb in ("test", "apply"):
+        assert ask(f"{verb} NATIVE-1 on scale 1.5 ; NATIVE-2 on") == "failed"
+    screen.stdin.write("unlock\n")
+    screen.stdin.flush()
+    assert screen.wait(timeout=5) == 0
+    clint.next_change()
+    untouched(state, saved)
+
+    # Another display has the name now. The tool did not look since.
+    assert ask("sync") is None
+    monitor.sendall(b"1")
+    wait(lambda: len(clint.state()["outputs"]) == 1, "unplugged")
+    monitor.sendall(b"2")
+    wait(lambda: len(clint.state()["outputs"]) == 2, "back")
+    time.sleep(.3)
+    start = len(tool.events)
+    assert ask("apply NATIVE-1 on ; NATIVE-2 on scale 1.5") == "cancelled"
+    assert "finished NATIVE-2" in tool.events[start:] and "head NATIVE-2" in tool.events[start:], tool.events[start:]
+    untouched(state, saved)
+
+    # A swap, as with a lid and a dock.
+    assert ask("apply NATIVE-1 on ; NATIVE-2 off") == "succeeded"
+    assert ask("apply NATIVE-1 off ; NATIVE-2 off") == "failed"
+    assert ask("apply NATIVE-1 off ; NATIVE-2 on mode 1024 768 60000") == "succeeded"
+    assert not clint.output("NATIVE-1")["enabled"] and clint.output("NATIVE-2")["placed"]
+    agrees()
+    assert ask("apply NATIVE-1 on ; NATIVE-2 off") == "succeeded"  # windows follow
+    # As it was.
+    parts = [f"{name} on mode {old['width']} {old['height']} {old['refresh_mhz']} pos {old['x']} {old['y']} scale {old['scale']}"
+             for name, old in before.items()]
+    assert ask("apply " + " ; ".join(parts)) == "succeeded"
+    agrees()
+    assert live() == [[before[name][key] for key in keys] for name in names]
+    clint.write(original.decode())
+    wait(lambda: clint.saved() == tomllib.loads(original.decode()), "the file as it was")
+    time.sleep(.5)
+    assert live() == [[before[name][key] for key in keys] for name in names]
+    tool.process.stdin.close()
+    assert tool.process.wait(timeout=5) == 0
+
+    # A sandboxed app has no such thing.
+    private = Path(env["XDG_RUNTIME_DIR"]) / "tool-sandbox"
+    broker = launch([locker, "security-context", str(private), "org.rediwm.test", "org.example.Displays"], env=env)
+    assert broker.stdout.readline().strip() == "listening"
+    inside = launch([directory / "tool"], env=dict(env, WAYLAND_DISPLAY=str(private)))
+    assert inside.communicate(timeout=5)[0].split("\n")[0] == "no manager"
+    broker.stdin.write("exit\n")
+    broker.stdin.flush()
+    broker.wait(timeout=5)
+
+
 def check_pointers(clint, ui):
     ui.page("input")
     # Strict DWT is a global native policy, not a selected-device libinput
@@ -2832,6 +3067,7 @@ def check(root, env, binary, server, displays, storage, source, commands, launch
     check_output_requests(clint, displays)
     check_display_switch(clint, ui, monitor)
     check_save_failure(clint, displays)
+    check_display_tool(clint, displays, launch, env, locker, monitor, root / "tool")
     record = check_pointers(clint, ui)
     check_pointer_requests(clint, ui, record)
     check_workspaces(clint, ui)
