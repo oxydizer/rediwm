@@ -1243,11 +1243,13 @@ test "Start preview deck borrows retained content only inside a visible painted 
     const Fixture = struct {
         var calls_count: usize = 0;
         var invalid_only = false;
+        var cut = false;
         fn cards(_: ?*anyopaque, x: c_int, y: c_int, width: c_int, height: c_int, out: [*c]c.struct_desktop_preview_card, capacity: usize) callconv(.c) usize {
             if (x != 3 or y != 2 or width != 17 or height != 13 or capacity < 2) return 0;
             calls_count += 1;
-            out[0] = .{ .id = 7, .x = 2, .y = 3, .width = 10, .height = 6 };
-            out[1] = .{ .id = 7, .x = 15, .y = 3, .width = 10, .height = 6 };
+            out[0] = .{ .id = 7, .x = 2, .y = 3, .width = 10, .height = 6, .shown = .{ .x = 2, .y = 3, .width = 10, .height = 6 } };
+            if (cut) out[0].shown = .{ .x = 2, .y = 6, .width = 10, .height = 3 };
+            out[1] = .{ .id = 7, .x = 15, .y = 3, .width = 10, .height = 6, .shown = .{ .x = 15, .y = 3, .width = 10, .height = 6 } };
             if (invalid_only) {
                 out[0] = out[1];
                 return 1;
@@ -1305,6 +1307,14 @@ test "Start preview deck borrows retained content only inside a visible painted 
     Fixture.invalid_only = false;
     c.desktop_order(&server);
     try expect(leaf.enabled and live.buffer.*.image == content);
+    // A card scrolled partly out of the list keeps its place and scale.
+    Fixture.cut = true;
+    c.desktop_order(&server);
+    try expect(leaf.enabled and leaf.x == 5 and leaf.y == 8 and live.buffer.*.dst_width == 10 and live.buffer.*.dst_height == 2);
+    try expect(live.buffer.*.src_box.y == 60 and live.buffer.*.src_box.height == 40 and live.buffer.*.src_box.width == 200);
+    Fixture.cut = false;
+    c.desktop_order(&server);
+    try expect(leaf.y == 5 and live.buffer.*.dst_height == 5);
     const before_protected = Fixture.calls_count;
     server.capture_suspended = true;
     c.desktop_order(&server);
@@ -1337,7 +1347,7 @@ test "a taskbar preview puts the window's retained picture over its panel and le
         }
         fn startCards(_: ?*anyopaque, _: c_int, _: c_int, _: c_int, _: c_int, out: [*c]c.struct_desktop_preview_card, capacity: usize) callconv(.c) usize {
             if (!menu_open or capacity == 0) return 0;
-            out[0] = .{ .id = 7, .x = 2, .y = 2, .width = 10, .height = 5 };
+            out[0] = .{ .id = 7, .x = 2, .y = 2, .width = 10, .height = 5, .shown = .{ .x = 2, .y = 2, .width = 10, .height = 5 } };
             return 1;
         }
         fn card(_: ?*anyopaque, out: [*c]c.struct_desktop_preview_card) callconv(.c) bool {

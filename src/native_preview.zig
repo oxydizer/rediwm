@@ -14,6 +14,8 @@ const View = c.struct_scene_view;
 const Node = c.struct_rediwm_node;
 const Box = c.struct_rediwm_snap;
 pub const max_cards = geometry.max_cards;
+/// As many as Classic shows at once in Start.
+pub const max_start_cards = geometry.max_start_visible;
 const max_layers = geometry.max_layers;
 
 pub const Request = struct {
@@ -21,6 +23,8 @@ pub const Request = struct {
     box: Box = .{},
     polar: ?struct { sector: c.struct_desktop_sector, selected: bool } = null,
     linear_clip: ?struct { origin: i32, width: i32 } = null,
+    /// The part that shows of a card a list has scrolled partly out of view.
+    shown: ?Box = null,
 };
 
 const Layer = struct {
@@ -225,7 +229,7 @@ pub const Deck = struct {
     // One disabled tree is pruned by the normal scene walker when closed.
     root: ?*c.struct_rediwm_tree = null,
     active: usize = 0,
-    slots: [max_cards * max_layers]?*Slot = @splat(null),
+    slots: [@max(max_cards, max_start_cards) * max_layers]?*Slot = @splat(null),
 
     fn slot(self: *Deck, server: *Server, index: usize) ?*Slot {
         if (self.slots[index]) |existing| return existing;
@@ -336,7 +340,7 @@ pub const Deck = struct {
         return true;
     }
     pub fn sync(self: *Deck, server: *Server, lease_valid: bool, requests: []const Request) void {
-        if (!allowed(server, lease_valid) or requests.len > max_cards) return self.clear();
+        if (!allowed(server, lease_valid) or requests.len > @max(max_cards, max_start_cards)) return self.clear();
         var next: usize = 0;
         for (requests) |request| {
             const root = find(server, request.id) orelse continue;
@@ -359,6 +363,14 @@ pub const Deck = struct {
                     at.left += placed.x - local;
                     at.right = at.left + placed.width;
                     at.crop = placed.crop;
+                }
+                if (request.shown) |shown| {
+                    at = geometry.clipped(at, .{
+                        .x = std.math.cast(i32, @as(i64, shown.x) - x) orelse continue,
+                        .y = std.math.cast(i32, @as(i64, shown.y) - y) orelse continue,
+                        .width = shown.width,
+                        .height = shown.height,
+                    }) orelse continue;
                 }
                 const item = self.slot(server, next) orelse { failed = true; break; };
                 if (!item.bind(layer, at, x, y)) { failed = true; break; }

@@ -85,7 +85,7 @@ band_capture: bool = false,
 painted_preview_box: Box = .{},
 painted_preview_revision: ?u64 = null,
 painted_preview_count: usize = 0,
-painted_previews: [preview_geometry.max_cards]PaintedPreview = undefined,
+painted_previews: [preview_geometry.max_start_visible]PaintedPreview = undefined,
 
 pub fn init(self: *Start, io: std.Io, env: std.process.Environ) void {
     self.io = io;
@@ -401,6 +401,8 @@ fn beginDrill(self: *Start, index: usize) bool {
         if (!row.matches(entry)) continue;
         self.drill = groups.Drill.init(result.id, row.id) orelse return true;
         self.drillChanged();
+        // As in Classic it opens at the top: a card can be taller than the list.
+        self.ensure_selection = false;
         return true;
     }
     return false;
@@ -783,13 +785,10 @@ fn widgetRect(widget: *const Widget, inset: i32) ?preview_geometry.Rect {
     return preview_geometry.inwardRect(widget.computed_x, widget.computed_y, widget.computed_width, widget.computed_height, inset);
 }
 
-// Use only the retained central image child. The whole card must be within
-// the scroll viewport until native preview clips can independently retain
-// the overlay chrome. No full card can spill across a rounded rim, caption,
-// action buttons, scrollbar, or another card.
-fn previewSlot(row: *Widget, viewport: preview_geometry.Rect) ?preview_geometry.Rect {
-    const whole = widgetRect(row, 0) orelse return null;
-    if (!preview_geometry.contains(viewport, whole)) return null;
+// Use only the retained central image child, wherever the card is: the list
+// shows the part of it in view. No preview can spill across a rounded rim,
+// caption, action buttons, or another card.
+fn previewSlot(row: *Widget) ?preview_geometry.Rect {
     const image = findNamed(row, "preview_image") orelse return null;
     const caption = findNamed(row, "preview_caption") orelse return null;
     const controls = findNamed(row, "preview_controls") orelse return null;
@@ -799,8 +798,7 @@ fn previewSlot(row: *Widget, viewport: preview_geometry.Rect) ?preview_geometry.
     const inset: i32 = @max(band.width + 2, @as(i32, @intFromFloat(@ceil(radius))) + 2);
     const interior = widgetRect(row, inset) orelse return null;
     const region = preview_geometry.intersection(interior, widgetRect(image, 2) orelse return null) orelse return null;
-    if (!preview_geometry.contains(viewport, region) or
-        preview_geometry.intersection(region, widgetRect(caption, 0) orelse return null) != null or
+    if (preview_geometry.intersection(region, widgetRect(caption, 0) orelse return null) != null or
         preview_geometry.intersection(region, widgetRect(controls, 0) orelse return null) != null) return null;
     return region;
 }
@@ -827,7 +825,8 @@ fn collectPaintedPreviews(self: *Start) void {
         if (self.painted_preview_count == self.painted_previews.len) break;
         const index = view.windows_view.cardIndex(row) orelse continue;
         if (index >= self.drill_picks.len) continue;
-        const region = previewSlot(row, viewport) orelse continue;
+        const region = previewSlot(row) orelse continue;
+        const shown = preview_geometry.intersection(region, viewport) orelse continue;
         const id = self.drill_picks[index].id;
         if (id == 0) continue;
         for (self.painted_previews[0..self.painted_preview_count]) |previous| {
@@ -836,7 +835,7 @@ fn collectPaintedPreviews(self: *Start) void {
         } else {
             self.painted_previews[self.painted_preview_count] = .{
                 .pick = index,
-                .card = .{ .id = id, .x = region.x, .y = region.y, .width = region.width, .height = region.height },
+                .card = .{ .id = id, .x = region.x, .y = region.y, .width = region.width, .height = region.height, .shown = .{ .x = shown.x, .y = shown.y, .width = shown.width, .height = shown.height } },
             };
             self.painted_preview_count += 1;
         }
@@ -1708,9 +1707,18 @@ test "native Start view opens running app choices instead of launching and retai
     try t.expect(preview_geometry.contains(image_rect, captured));
     try t.expect(preview_geometry.intersection(caption_rect, captured) == null);
     try t.expect(preview_geometry.intersection(controls_rect, captured) == null);
-    const row_box = widgetRect(first, 0).?;
-    try t.expect(previewSlot(first, .{ .x = row_box.x, .y = row_box.y + 1, .width = row_box.width, .height = row_box.height }) == null);
-    var requests: [preview_geometry.max_cards]native.struct_desktop_preview_card = undefined;
+    // Scrolled partly away, it keeps its place and shows what is in view.
+    const list = widgetRect(viewport, 0).?;
+    viewport.computed_y = first.computed_y + first.computed_height / 2;
+    menu.collectPaintedPreviews();
+    const cut = menu.painted_previews[0].card;
+    try t.expectEqual(painted.card.y, cut.y);
+    try t.expectEqual(painted.card.height, cut.height);
+    try t.expect(cut.shown.y > cut.y and cut.shown.y + cut.shown.height == cut.y + cut.height);
+    viewport.computed_y = @floatFromInt(list.y);
+    menu.collectPaintedPreviews();
+    try t.expectEqual(painted.card, menu.painted_previews[0].card);
+    var requests: [preview_geometry.max_start_visible]native.struct_desktop_preview_card = undefined;
     // The UI-only fixture must not manufacture a private scene lease.
     try t.expectEqual(@as(usize, 0), menu.previewCards(menu.box, &requests));
     const x = first.computed_x + first.computed_width / 2;

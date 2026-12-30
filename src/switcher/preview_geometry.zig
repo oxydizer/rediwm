@@ -111,6 +111,31 @@ pub fn placement(root: Size, layer: Rect, source: Source, preview: Size) ?Placem
     } };
 }
 
+/// The part of a placed layer inside `visible`, which is in the coordinates of
+/// the placement. The picture keeps its scale; what is outside is cut away.
+pub fn clipped(at: Placement, visible: Rect) ?Placement {
+    const whole: Rect = .{ .x = at.left, .y = at.top, .width = at.right - at.left, .height = at.bottom - at.top };
+    const part = whole.intersection(visible) orelse return null;
+    if (std.meta.eql(part, whole)) return at;
+    const sx = at.crop.width / @as(f64, @floatFromInt(whole.width));
+    const sy = at.crop.height / @as(f64, @floatFromInt(whole.height));
+    return .{ .left = part.x, .top = part.y, .right = part.x + part.width, .bottom = part.y + part.height, .crop = .{
+        .x = at.crop.x + sx * @as(f64, @floatFromInt(part.x - whole.x)),
+        .y = at.crop.y + sy * @as(f64, @floatFromInt(part.y - whole.y)),
+        .width = sx * @as(f64, @floatFromInt(part.width)),
+        .height = sy * @as(f64, @floatFromInt(part.height)),
+    } };
+}
+
+test "a preview cut by its viewport keeps its scale and shows the same place" {
+    const t = std.testing;
+    const at: Placement = .{ .left = 10, .top = 20, .right = 110, .bottom = 70, .crop = .{ .x = 4, .y = 6, .width = 200, .height = 100 } };
+    try t.expectEqual(at, clipped(at, .{ .x = 0, .y = 0, .width = 500, .height = 500 }).?);
+    try t.expectEqual(Placement{ .left = 10, .top = 45, .right = 90, .bottom = 70, .crop = .{ .x = 4, .y = 56, .width = 160, .height = 50 } }, clipped(at, .{ .x = -5, .y = 45, .width = 95, .height = 300 }).?);
+    try t.expect(clipped(at, .{ .x = 0, .y = 70, .width = 500, .height = 10 }) == null);
+    try t.expect(clipped(at, .{ .x = 0, .y = -100, .width = 500, .height = 120 }) == null);
+}
+
 test "Classic linear preview fit preserves 208 by 140 bounds and aspect" {
     const t = std.testing;
     try t.expectEqual(Fitted{ .width = 208, .height = 117, .aspect = 1920.0 / 1080.0 }, fit(1920, 1080).?);

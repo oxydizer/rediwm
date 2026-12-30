@@ -181,7 +181,11 @@ enum desktop_switcher_modifier { SWITCHER_ALT = 1, SWITCHER_CTRL = 2 };
 enum startup_step { STARTUP_SEAT_OPEN, STARTUP_SEAT_ACTIVE, STARTUP_FIRST_FRAME, STARTUP_WALLPAPER, STARTUP_SESSION_READY };
 
 /* Only internal shell consumers use this metadata; no pixels or client IPC. */
-struct desktop_preview_card { uint64_t id; int32_t x, y, width, height; };
+struct desktop_preview_card {
+  uint64_t id;
+  int32_t x, y, width, height;
+  struct { int32_t x, y, width, height; } shown; /* the part in view; menu cards only */
+};
 
 /* Scrolling: a new column's width, when the view moves, the direction of a
  * display's strips, and the widths a shortcut steps through. */

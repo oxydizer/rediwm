@@ -499,17 +499,19 @@ const Shell = struct {
         const local_x = std.math.cast(c_int, @as(i64, node.x) - head.x) orelse return self.start_previews.clear();
         const local_y = std.math.cast(c_int, @as(i64, node.y) - head.y) orelse return self.start_previews.clear();
         if (local_x < 0 or local_y < 0 or @as(i64, local_x) + width > head.width or @as(i64, local_y) + height > head.height) return self.start_previews.clear();
-        var rows: [previews.max_cards]c.struct_desktop_preview_card = undefined;
+        var rows: [previews.max_start_cards]c.struct_desktop_preview_card = undefined;
         const count = read(self.host.context, local_x, local_y, width, height, &rows, rows.len);
         if (count > rows.len) return self.start_previews.clear();
-        var requests: [previews.max_cards]previews.Request = undefined;
+        var requests: [previews.max_start_cards]previews.Request = undefined;
         var used: usize = 0;
         for (rows[0..count]) |row| {
-            if (row.id == 0 or row.x < 0 or row.y < 0 or row.width <= 0 or row.height <= 0 or
-                @as(i64, row.x) + row.width > width or @as(i64, row.y) + row.height > height) continue;
+            // The card itself may reach out of the menu; what shows may not.
+            const shown = row.shown;
+            if (row.id == 0 or row.width <= 0 or row.height <= 0 or shown.x < 0 or shown.y < 0 or shown.width <= 0 or shown.height <= 0 or
+                @as(i64, shown.x) + shown.width > width or @as(i64, shown.y) + shown.height > height) continue;
             const x = std.math.cast(i32, @as(i64, node.x) + row.x) orelse continue;
             const y = std.math.cast(i32, @as(i64, node.y) + row.y) orelse continue;
-            requests[used] = .{ .id = row.id, .box = .{ .x = x, .y = y, .width = row.width, .height = row.height } };
+            requests[used] = .{ .id = row.id, .box = .{ .x = x, .y = y, .width = row.width, .height = row.height }, .shown = .{ .x = node.x + shown.x, .y = node.y + shown.y, .width = shown.width, .height = shown.height } };
             used += 1;
         }
         self.start_previews.sync(server, true, requests[0..used]);
