@@ -37,7 +37,8 @@ pub fn child(echo: bool) !void {
     const challenge = try grant.decode(&packet, .challenge);
     const seat: identity.Seat = .{ .id = 1 };
     const device: identity.Device = .{ .seat = &seat };
-    var reply = try frame(challenge, .{ .seat = &seat, .device = &device, .generation = 9 });
+    var roster: @import("../capture/prompt_fence.zig") = .{};
+    var reply = try frame(challenge, try identity.initial(&roster, &device));
     if (echo) @memset(reply[48..], 0); // Correct response challenge, no registration.
     if (std.c.sendto(fd, &reply, reply.len, posix.MSG.NOSIGNAL, null, 0) != reply.len)
         return error.SendRegistration;

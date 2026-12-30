@@ -547,6 +547,7 @@ pub fn main(init: std.process.Init) !void {
     const loop = try wl.EventLoop.create();
     defer loop.destroy();
     if (mode == .offline) {
+        try @import("secret_service/seat_identity_fixture.zig").checkRoster();
         try offlineDelay(root);
         try @import("secret_service/prompt_host_fixture.zig").offline(loop);
         // Exercise the lease fence independently of transport availability.
@@ -723,7 +724,8 @@ pub fn main(init: std.process.Init) !void {
             const identity = @import("secret_service/seat_identity_fixture.zig");
             const seat: identity.Seat = .{ .id = 1 };
             const device: identity.Device = .{ .seat = &seat };
-            const registration: identity.Registration = .{ .seat = &seat, .device = &device, .generation = 9 };
+            var registration_fence: @import("capture/prompt_fence.zig") = .{};
+            const registration = try identity.initial(&registration_fence, &device);
             var handoff: @import("secret_service/authority_handoff_fixture.zig").Handoff = .{};
             defer {
                 if (observer.loss != null) observer.cancel();
@@ -804,7 +806,7 @@ pub fn main(init: std.process.Init) !void {
             var route: ?seat_fixture.Exclusive = null;
             defer if (route) |*owner| owner.deinit();
             if (routing) {
-                route = .{ .modal = try Modal.init(), .handoff = &handoff, .peer = &exchange.?, .relay = &relay };
+                route = .{ .modal = try Modal.init(), .fence = registration_fence, .handoff = &handoff, .peer = &exchange.?, .relay = &relay };
                 try route.?.exercise(&published);
             }
             switch (mode) {

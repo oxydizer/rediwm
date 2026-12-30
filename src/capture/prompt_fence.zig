@@ -10,6 +10,22 @@ next_job: u64 = 1,
 owner: ?Watch = null,
 loss: ?Cause = null,
 lease: ?Lease = null,
+roster: @import("../input/prompt_roster.zig") = .{},
+
+pub fn leaveSeat(self: *Fence, terminal: bool) void {
+    self.invalidateLease();
+    self.roster.leave(terminal);
+}
+
+pub fn enterSeat(self: *Fence, seat: *const anyopaque, name: []const u8) void {
+    self.invalidateLease();
+    self.roster.enter(seat, name);
+}
+
+pub fn keyboardAdded(self: *Fence, comptime C: type, seat: *const anyopaque, device: *const anyopaque, handle: anytype) void {
+    self.invalidateLease();
+    self.roster.add(C, seat, device, handle);
+}
 
 pub fn invalidateLease(self: *Fence) void {
     if (self.lease != null) self.lease = null;
@@ -20,7 +36,7 @@ pub fn validateLease(self: *Fence, live: Lease.Live) bool {
     if (self.blocked and self.loss == null) {
         if (self.owner) |watcher| {
             if (watcher.context == bound.owner and watcher.device == bound.registration.device and
-                bound.matches(live)) return true;
+                self.roster.current(live.registration, live.seat_name) and bound.matches(live)) return true;
         }
     }
     self.invalidateLease();
@@ -45,12 +61,14 @@ pub fn watch(self: *Fence, target: Watch) bool {
 pub fn removed(self: *Fence, device: *const anyopaque) void {
     // Any roster change invalidates the previous neutral-seat check.
     self.invalidateLease();
+    self.roster.remove(device);
     const target = self.owner orelse return;
     if (target.device == device) self.lose(.device);
 }
 
 pub fn lose(self: *Fence, cause: Cause) void {
     self.invalidateLease();
+    if (cause == .deactivate or cause == .end) self.roster.leave(cause == .end);
     // Latch even before registration. Closing admission cancels other
     // producers synchronously and those callbacks can invalidate the host.
     if (!self.blocked or self.loss != null) return;

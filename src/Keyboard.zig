@@ -92,7 +92,35 @@ fn createInternal(server: *Server, device: *wlr.InputDevice, synthetic: bool) !v
 
     if (!virtual) server.input.seat.setKeyboard(wlr_keyboard);
     server.input.keyboards.append(keyboard);
+    keyboard.registerPromptDevice();
     if (!virtual) @import("input/layouts.zig").activate(keyboard);
+}
+
+// Only device creation and native seat reacquisition visit this path.
+// The wlroots accessor checks the backend before returning a native handle.
+fn registerPromptDevice(keyboard: *Keyboard) void {
+    if (@import("builtin").os.tag != .linux) return;
+    const c = @import("c_libinput");
+    const server = keyboard.server;
+    const device = keyboard.device;
+    const session = server.session orelse return;
+    if (server.greeter_mode or server.prompt_capture.roster.seat == null) return;
+    const handle: ?*c.libinput_device = if (session.active and !server.shutting_down and
+        !keyboard.synthetic and device.getVirtualKeyboard() == null)
+        if (device.getLibinputDevice()) |raw| @ptrCast(raw) else null
+    else
+        null;
+    server.prompt_capture.keyboardAdded(c, server.input.seat, device, handle);
+}
+
+pub fn refreshPromptSeat(server: *Server) void {
+    server.prompt_capture.leaveSeat(false);
+    if (@import("builtin").os.tag != .linux or server.shutting_down or server.greeter_mode) return;
+    const session = server.session orelse return;
+    if (!session.active) return;
+    server.prompt_capture.enterSeat(server.input.seat, std.mem.sliceTo(&session.seat, 0));
+    var keyboards = server.input.keyboards.iterator(.forward);
+    while (keyboards.next()) |keyboard| keyboard.registerPromptDevice();
 }
 
 fn handleKeymap(listener: *wl.Listener(*wlr.Keyboard), _: *wlr.Keyboard) void {

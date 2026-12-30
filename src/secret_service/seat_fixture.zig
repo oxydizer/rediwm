@@ -236,7 +236,6 @@ pub const Exclusive = struct {
     relay: *Relay,
     ready: [2]bool = .{ false, false },
     receipts: [2]Fence.Lease.Receipt = undefined,
-    seat_epoch: u64 = 1,
     topology: u64 = 1,
     modifiers: u32 = 0,
 
@@ -282,17 +281,13 @@ pub const Exclusive = struct {
         return true;
     }
 
-    // Only the private fixture maps its synthetic device and seat to the
-    // opaque Classic identities. No physical registration is implied.
-    fn registration(self: *Exclusive) Fence.Lease.Registration {
-        const source = self.binding.source;
-        return .{ .device = source.device, .generation = source.generation, .seat = source.seat, .seat_epoch = self.seat_epoch };
-    }
-
     fn evidence(self: *Exclusive, published: anytype) ?Fence.Lease.Live {
         const observer = self.binding.observer;
         if (!self.ready[0] or !self.ready[1] or observer.status != .observed or observer.observation == null)
             return null;
+        const source = self.binding.source;
+        const registration = self.fence.roster.lookup(source.device) orelse return null;
+        if (registration.seat != @as(*const anyopaque, source.seat) or registration.generation != source.generation) return null;
         return .{
             .gate = &self.handoff.gate,
             .observer = &observer.observation.?,
@@ -300,7 +295,7 @@ pub const Exclusive = struct {
             .selected = published.verifiedLease() orelse return null,
             .publication = self.relay.publication_generation,
             .seat_name = self.binding.source.seat.name,
-            .registration = self.registration(),
+            .registration = registration,
             .topology = self.topology,
             .receipts = &self.receipts,
         };
@@ -337,6 +332,10 @@ pub const Exclusive = struct {
             if (probe.validateLease(sample) or probe.lease != null or probe.validateLease(live))
                 return error.InvalidLeaseSurvived;
         }
+        var roster_change = self.fence;
+        roster_change.removed(&live);
+        if (roster_change.lease != null or roster_change.roster.current(live.registration, live.seat_name))
+            return error.RosterLeaseSurvived;
         var removed = self.fence;
         removed.owner = null; // Even if the cancellation watch has already detached.
         removed.removed(self.binding.source.device);
@@ -353,7 +352,7 @@ pub const Exclusive = struct {
         var snapshot: Fence.Lease = .{
             .owner = self,
             .ticket = self.binding.ticket,
-            .registration = self.registration(),
+            .registration = live.registration,
             .topology = self.topology,
             .count = submitted.len,
         };
