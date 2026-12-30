@@ -1,0 +1,154 @@
+# Temporary qualification package for issue #925. Not for AUR publication.
+# The default requires the signed-off RC tag and verifies its peeled commit.
+# Only if git ls-remote proves the tag is absent, see README's explicit fallback.
+_allow_untagged=0
+# Keep pkgname equal to the installed package: rediwm or rediwm-git.
+_pkgname=rediwm
+# Set to 1 if the installed package bundles wlroots in /usr/lib/rediwm.
+_private_wlroots=0
+pkgname=rediwm
+pkgver=0.4.6rc1.issue925.g81053456
+pkgrel=1
+pkgdesc='RediWM 0.4.6 RC1 issue #925 isolation qualification'
+arch=('x86_64')
+url='https://github.com/oxydizer/rediwm'
+license=('MIT' 'Apache-2.0')
+depends=(
+  'vulkan-icd-loader'
+  'wayland'
+  'wayland-protocols'
+  'xkeyboard-config'
+  'libxcb'
+  'pixman'
+  'libxkbcommon'
+  'libdrm'
+  'libglvnd'
+  'mesa'
+  'cairo'
+  'pango'
+  'freetype2'
+  'harfbuzz'
+  'fontconfig'
+  'librsvg'
+  'gdk-pixbuf2'
+  'libinput'
+  'libpulse'
+  'pipewire'
+  'poppler-glib'
+  'libarchive'
+  'libjpeg-turbo'
+  'libpng'
+  'libwebp'
+  'readline'
+  'glib2'
+  'json-glib'
+  'libtorrent-rasterbar'
+  'boost-libs'
+  'pam'
+  'libcups'
+  'ffmpeg'
+  'libva'
+)
+makedepends=(
+  'python'
+  'vulkan-headers'
+  'git'
+  'zig>=0.17.0'
+  'pkgconf'
+  'boost'
+  # The RediWM Qt style plugins; Qt apps bring their own Qt at run time.
+  'qt5-base'
+  'qt6-base'
+)
+if [[ $_private_wlroots == 1 ]]; then
+  depends+=('seatd' 'lcms2' 'hwdata' 'xcb-util-wm' 'xcb-util-renderutil' 'xcb-util-errors')
+  makedepends+=('meson' 'ninja' 'glslang' 'patchelf' 'curl' 'xorg-xwayland')
+else
+  depends+=('wlroots0.20')
+fi
+optdepends=(
+  'xorg-xwayland: run X11 applications'
+  'xdg-desktop-portal-wlr: screen sharing and portal integration'
+  'brightnessctl: brightness controls'
+  'noto-fonts-cjk: Chinese, Japanese and Korean text'
+)
+if [[ $pkgname == rediwm-git ]]; then
+  provides=('rediwm')
+  conflicts=('rediwm')
+else
+  conflicts=('rediwm-git')
+fi
+_commit=81053456d02ed6fe4433ce4ebc252b4a9daffb2d
+_tag=v0.4.6-rc1
+if [[ $_allow_untagged == 1 ]]; then
+  # Exact source only; this package must not be reported as a tagged RC.
+  pkgver=0.4.6rc1.untagged.issue925.g81053456
+  pkgdesc='RediWM issue #925 exact-source qualification (untagged)'
+  source=("rediwm::git+${url}.git#commit=${_commit}")
+else
+  source=("rediwm::git+${url}.git#tag=${_tag}")
+fi
+sha256sums=('SKIP')
+
+backup=('etc/rediwm/dm.conf'
+        'etc/pam.d/rediwm-greeter'
+        'etc/pam.d/rediwm-dm'
+        'etc/pam.d/rediwm-dm-autologin')
+
+prepare() {
+  cd "$_pkgname"
+  [[ $(git rev-parse HEAD) == "$_commit" ]] || {
+    printf 'STOP: checkout does not match qualified source %s\n' "$_commit" >&2
+    return 1
+  }
+  if [[ $_allow_untagged != 1 ]]; then
+    [[ $(git rev-parse --verify "refs/tags/${_tag}^{commit}") == "$_commit" ]] || {
+      printf 'STOP: tag %s does not resolve to %s\n' "$_tag" "$_commit" >&2
+      return 1
+    }
+  fi
+}
+
+build() {
+  cd "$_pkgname"
+  [[ $(git rev-parse HEAD) == "$_commit" ]] || return 1
+  local args=(-Doptimize=ReleaseSafe -Dcpu=x86_64_v2 -j"$(nproc)"
+              -Dinstall-prefix=/usr -Dqt-style=true
+              --prefix "$srcdir/rediwm-build-prefix")
+  if [[ $_private_wlroots == 1 ]]; then
+    local prefix="$srcdir/issue925-wlroots"
+    sh scripts/build-wlroots.sh "$prefix"
+    sh scripts/with-wlroots.sh "$prefix" zig build "${args[@]}" -Dwlroots-prefix="$prefix"
+    local exe
+    for exe in "$srcdir/rediwm-build-prefix/bin/"*; do
+      case "$(patchelf --print-rpath "$exe" 2>/dev/null || true)" in
+        *"$prefix"*) patchelf --set-rpath '$ORIGIN/../lib/rediwm' "$exe" ;;
+      esac
+    done
+  else
+    zig build "${args[@]}"
+  fi
+}
+
+check() {
+  cd "$_pkgname"
+  # Actual installed-layout executable early-entry refusal, plus the focused
+  # controlled C helper cases. No real GPU access, compositor or modeset.
+  python3 tests/vulkan_probe_isolation.py \
+    --binary "$srcdir/rediwm-build-prefix/bin/rediwm"
+}
+
+package() {
+  cd "$_pkgname"
+
+  # Use the upstream installer to stage the complete /usr layout and
+  # Arch-specific display-manager integration without touching the host.
+  REDIWM_PAM_PROFILE=arch DESTDIR="$pkgdir" \
+    sh scripts/install-session-root.sh \
+    "$PWD" "$srcdir/rediwm-build-prefix" yes
+
+  install -Dm644 LICENSE-MIT \
+    "$pkgdir/usr/share/licenses/$pkgname/LICENSE-MIT"
+  install -Dm644 LICENSE-APACHE \
+    "$pkgdir/usr/share/licenses/$pkgname/LICENSE-APACHE"
+}
