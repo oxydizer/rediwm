@@ -420,7 +420,19 @@ def check_pointers(clint, ui):
 
 
 def check_pointer_requests(clint, ui, record):
+    # The UI's save and the compositor's config reload are separate jobs.
+    # Publish a touchpad speed marker in the same complete config snapshot
+    # as the mouse record. Its applied hardware value proves the compositor
+    # loaded that snapshot and finished refreshing the idle pointers.
+    saved_mouse = record()
+    assert "pointer_speed" in saved_mouse, saved_mouse
+    assert clint.pointer("Fixture touchpad")["values"]["pointer_speed"] != .375
+    clint.edit("key_repeat_rate = 30", "key_repeat_rate = 30\npointer_speed_touchpad = 0.375")
+    wait(lambda: clint.pointer("Fixture touchpad")["values"]["pointer_speed"] == .375, "saved pointer snapshot applied")
+    assert record() == saved_mouse, (saved_mouse, record())
     mouse = clint.pointer("Fixture mouse")
+    assert mouse["persistent_id"] == saved_mouse["id"], mouse
+    assert abs(mouse["values"]["pointer_speed"] - saved_mouse["pointer_speed"]) < .001, (mouse, saved_mouse)
     values = lambda: clint.pointer("Fixture mouse")["values"]
     speed, natural = mouse["values"]["pointer_speed"], mouse["values"]["natural_scroll"]
     # All or none: what was set before the refusal goes back.
@@ -434,7 +446,8 @@ def check_pointer_requests(clint, ui, record):
     assert clint.ask({"pointer": {"id": mouse["id"], "values": {"pointer_speed": -.5}}}) is None
     assert values()["pointer_speed"] == -.5
     assert clint.ask({"pointer_restore": mouse["id"]}) is None
-    assert abs(values()["pointer_speed"] - record()["pointer_speed"]) < .001
+    restored = values()["pointer_speed"]
+    assert abs(restored - record()["pointer_speed"]) < .001, (restored, record())
     # Never under a held button. Hold it where it clicks nothing: Settings must
     # not save while this test edits the file.
     view = ui.widget("settings_content", "scroll_container")["box"]
@@ -454,7 +467,7 @@ def check_pointer_requests(clint, ui, record):
     ui.inject("b", LEFT, 1)
     wait(lambda: clint.ask({"pointer": {"id": mouse["id"], "values": {"pointer_speed": 0}}}) == "Busy", "held once more")
     # A saved change waits for the release instead.
-    clint.edit("key_repeat_rate = 30", "key_repeat_rate = 30\npointer_speed_touchpad = 0.75")
+    clint.edit("pointer_speed_touchpad = 0.375", "pointer_speed_touchpad = 0.75")
     wait(lambda: clint.state()["key_repeat_rate"] == 30, "read")
     time.sleep(.3)
     assert clint.pointer("Fixture touchpad")["values"]["pointer_speed"] != .75
