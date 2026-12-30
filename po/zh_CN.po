@@ -2854,6 +2854,10 @@ msgstr "无法保存门户偏好。请检查配置目录。"
 msgid "Could not save power settings."
 msgstr "无法保存电源设置。"
 
+#: src/control_center/sections/network_proxy.zig
+msgid "Could not save the proxy settings."
+msgstr "无法保存代理设置。"
+
 #: src/desktop/notes.zig
 msgid "Could not save sticky notes."
 msgstr "无法保存便笺。"

@@ -10517,6 +10517,10 @@ msgstr "Ladegrenzen erfordern eine Schreibberechtigung vom Systemadministrator."
 msgid "Could not save power settings."
 msgstr "Die Energieeinstellungen konnten nicht gespeichert werden."
 
+#: src/control_center/sections/network_proxy.zig
+msgid "Could not save the proxy settings."
+msgstr "Die Proxy-Einstellungen konnten nicht gespeichert werden."
+
 #: src/control_center/sections/power.zig
 msgid "Critical battery level"
 msgstr "Kritischer Akkustand"
