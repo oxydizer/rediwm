@@ -26,7 +26,7 @@ pub fn inspect(path: ?[:0]const u8, uid: u32) Status {
 test "only metadata for an existing same-user socket counts as configured" {
     const owner: u32 = 1000;
     const path = "/scratch/synthetic-agent.sock";
-    const socket: platform.fs.Stat = .{ .dev = 1, .ino = 2, .uid = owner, .mode = std.posix.S.IFSOCK | 0o600 };
+    const socket: platform.fs.Stat = .{ .dev = 1, .ino = 2, .uid = owner, .gid = owner, .mode = std.posix.S.IFSOCK | 0o600, .changed = .{ 0, 0 } };
     try std.testing.expectEqual(Status.not_configured, classify(null, null, owner));
     try std.testing.expectEqual(Status.not_configured, classify("", null, owner));
     try std.testing.expectEqual(Status.unverified, classify("relative", socket, owner));
