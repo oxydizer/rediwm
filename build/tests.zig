@@ -292,6 +292,17 @@ pub fn addZig(ctx: Context, session: Session, backend: @import("context.zig").Co
     const run_ime_adapter_tests = b.addRunArtifact(ime_adapter_tests);
     test_step.dependOn(&run_ime_adapter_tests.step);
     b.step("test-app-kit-ime", "Test shared IME batch delivery and cursor boundaries").dependOn(&run_ime_adapter_tests.step);
+    // Real Cairo SOURCE operations at a shared fractional titlebar edge.
+    const appkit_seam_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/appkit_fractional_seam_test.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    }) });
+    appkit_seam_tests.root_module.linkSystemLibrary("cairo", .{});
+    const run_appkit_seam_tests = b.addRunArtifact(appkit_seam_tests);
+    test_step.dependOn(&run_appkit_seam_tests.step);
+    b.step("test-appkit-fractional-seam", "Test real Cairo fractional titlebar raster and damage partition").dependOn(&run_appkit_seam_tests.step);
     const shared_ui_tests = b.addTest(.{ .root_module = ui_mod });
     const glyph_blend_tests = b.addTest(.{ .root_module = ui_mod, .filters = &.{"clipped glyph groups"} });
     const run_glyph_blend_tests = b.addSystemCommand(&.{"env"});
