@@ -375,6 +375,7 @@ export fn seat_init(server: *Server) bool {
     server.ask_workspace = windows.askWorkspace;
     server.show_workspace = windows.showWorkspace;
     server.begin_grab = grab.begin;
+    server.x11_grab = grab.x11;
     server.snap_preview_target = grab.previewTarget;
     server.forget_grab = grab.forget;
     server.benchmark_grab = grab.benchmark;

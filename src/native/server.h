@@ -219,6 +219,8 @@ struct server {
   void (*show_window_menu)(struct surface *, struct wl_client *, struct wl_resource *, uint32_t serial, int x, int y);
   bool (*allow_popup)(struct surface *, struct wl_resource *, uint32_t);
   void (*begin_grab)(struct surface *, struct wl_resource *, uint32_t serial, uint32_t edges);
+  /* The same for an X11 window, whose request names no press; or ends it. */
+  void (*x11_grab)(struct surface *surface, uint32_t edges, bool cancel);
   bool (*publish)(struct server *);
   void (*causal_repaint)(struct server *); // opt-in applied-scene entry timestamp
   void (*causal_origin)(struct server *, uint32_t site, uint32_t detail);
