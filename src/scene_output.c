@@ -592,9 +592,18 @@ done:
 
 // Dedicated prompt producer. No scene entries, swapchain acquisition, cursor,
 // effects, output commit or fallback. Each timeline belongs to one allocation.
-#include <unistd.h>
-#include <linux/sync_file.h>
+#if defined(__linux__) && defined(__has_include)
+#if __has_include(<linux/sync_file.h>) && __has_include(<sys/ioctl.h>)
 #include <sys/ioctl.h>
+#include <linux/sync_file.h>
+#ifdef SYNC_IOC_FILE_INFO
+#define REDIWM_PROMPT_SYNC_FILE 1
+#endif
+#endif
+#endif
+
+#ifdef REDIWM_PROMPT_SYNC_FILE
+#include <unistd.h>
 #include <wlr/backend.h>
 #include <wlr/render/wlr_renderer.h>
 #include <wlr/render/dmabuf.h>
@@ -739,3 +748,13 @@ fail:
     prompt_gpu_release(gpu);
     return NULL;
 }
+#else
+// Keep the private ABI, but never substitute an unsynchronized producer.
+struct prompt_gpu;
+struct prompt_gpu *rediwm_prompt_gpu_black(struct rediwm_output_renderer *r,
+        struct wlr_output *output) {
+    (void)r;
+    (void)output;
+    return NULL;
+}
+#endif
