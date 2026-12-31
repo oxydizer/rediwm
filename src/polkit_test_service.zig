@@ -43,7 +43,7 @@ fn input(_: c_int, _: wl.EventMask, _: *bool) c_int {
                 return 0;
             },
         }
-        const line: []const u8 = if (agent.active != null or agent.queue.items.len != 0 or agent.helper != null)
+        const line: []const u8 = if (clint.response != null or agent.active != null or agent.queue.items.len != 0 or agent.helper != null)
             "unexpected-work\n"
         else if (agent.suspended and agent.conversation == null)
             "paused\n"
@@ -109,6 +109,23 @@ fn state(_: ?*anyopaque, value: Agent.State) void {
 fn interrupted(_: std.posix.SIG) callconv(.c) void {
     stop = true;
 }
+// Nonsecret stand-ins only. Check the entire borrowed range, including
+// bytes beyond the logical editor length, before releasing the page.
+fn checkResponse() !void {
+    var response = try @import("polkit/response.zig").init();
+    defer response.deinit();
+    response.transition(false, .{ .prompt_hidden = "" });
+    if (!response.hidden or response.waiting or !response.input.insert("abc")) return error.BadPrompt;
+    response.transition(true, .{ .info = "" });
+    if (!response.waiting or response.input.len != 0 or response.input.cursor != 0 or
+        !std.mem.allEqual(u8, response.input.storage, 0)) return error.BadRestart;
+    response.transition(false, .{ .prompt_visible = "" });
+    if (response.hidden or response.waiting or !response.input.insert("xyz")) return error.BadRetry;
+    response.transition(false, .failure);
+    if (!response.ended or !response.waiting or response.revealed or
+        !std.mem.allEqual(u8, response.input.storage, 0)) return error.BadFailure;
+}
+
 pub fn main(init: std.process.Init) !void {
     const args = init.minimal.args.vector;
     const native_fixture = args.len > 1 and std.mem.eql(u8, std.mem.span(args[1]), "--clint-host");
@@ -123,6 +140,7 @@ pub fn main(init: std.process.Init) !void {
             !std.mem.eql(u8, system, session) or path.len == 0 or
             std.mem.eql(u8, path, helper.default_socket) or
             !std.mem.eql(u8, env.getPosix("XDG_SESSION_ID") orelse "", "test-session")) return error.NotPrivate;
+        try checkResponse();
     }
     const display = try wl.Server.create();
     defer display.destroy();
