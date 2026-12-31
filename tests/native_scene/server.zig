@@ -116,7 +116,12 @@ fn yes(_: *Server) callconv(.c) bool {
     return true;
 }
 comptime {
-    for (.{ "scale_init", "color_init", "layer_init", "init_dialogs", "init_xdg_foreign", "init_viewporter", "init_subcompositor", "init_pixels", "init_hints" }) |name| @export(&yes, .{ .name = name });
+    for (.{ "scale_init", "color_init", "layer_init", "init_dialogs", "init_system_bell", "init_xdg_foreign", "init_viewporter", "init_subcompositor", "init_pixels", "init_hints" }) |name| @export(&yes, .{ .name = name });
+}
+// Like the ones above, later than the recording and tested on its own
+// (protocols.zig). The real one would announce two globals more.
+export fn init_decorations(_: *Server) bool {
+    return true;
 }
 export fn init_presentation(_: *Server, clock: u32) bool {
     return clock == 1;
@@ -279,6 +284,30 @@ export fn window_auto_place(_: *Surface, _: Box, _: u32) bool {
 // The real pair/transaction fixtures own window bounds and eligibility.
 export fn window_bounds(_: *Surface) Box {
     unreachable;
+}
+// The real layout, chip and border code that the server object contains names
+// these too. No step here has a layout, a seat or a desktop to reach them by:
+// one that does fails, and is not answered with a guess.
+export fn window_owner(_: *Surface) *Surface {
+    @panic("the server replay has no window owners");
+}
+export fn window_visible(_: ?*const Surface) bool {
+    @panic("the server replay shows no windows");
+}
+export fn window_raise(_: *Surface) void {
+    @panic("the server replay raises no window");
+}
+export fn window_refresh(_: *Server) void {
+    @panic("the server replay changes no window state");
+}
+export fn popup_placement(_: *Surface) Box {
+    @panic("the server replay places no popup");
+}
+export fn scale_membership(_: ?*Surface, _: u32) void {
+    @panic("the server replay has a membership of its own");
+}
+export fn desktop_changed(_: *Server) void {
+    @panic("the server replay has no desktop");
 }
 export fn window_ack(_: ?*c.struct_wl_client, resource: Resource, _: u32) void {
     const surface: *Surface = @ptrCast(@alignCast(slots[trace.number(resource)].data.?));
