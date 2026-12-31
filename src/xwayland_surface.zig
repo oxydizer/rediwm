@@ -19,6 +19,9 @@ const config_y: u16 = 2;
 const config_width: u16 = 4;
 const config_height: u16 = 8;
 
+const hint_state = 1 << 1; // WM_HINTS' initial_state is set.
+const iconic_state = 3;
+
 const hint_p_min_size: u32 = 1 << 4;
 const hint_p_max_size: u32 = 1 << 5;
 const hint_p_resize_inc: u32 = 1 << 6;
@@ -123,8 +126,19 @@ pub fn attachSurface(self: *Adapter) void {
     // commit often runs first, so that listener misses the buffer and the
     // window never enters the toplevel list. Map the committed surface now.
     if (!surface.mapped and surface.hasBuffer()) surface.map();
-    if (surface.mapped and !self.window.in_world) self.window.handleMapped();
+    if (surface.mapped and !self.window.in_world) self.show();
     if (self.window.server.xwayland) |xwayland| xwayland.input_fence.kick(xwayland);
+}
+
+/// xwm told NormalState when the X window was mapped. It is told again now
+/// that the window is shown: Wine takes the first one for a passing state when
+/// it had started the window minimized, and holds every later request back,
+/// also the one for fullscreen. This also ends a minimized state from before.
+/// A client that asks to start minimized is not told, as it would restore.
+fn show(self: *Adapter) void {
+    const asks_iconic = if (self.xsurface.hints) |hints| hints.flags & hint_state != 0 and hints.initial_state == iconic_state else false;
+    if (!asks_iconic) self.xsurface.setMinimized(false);
+    self.window.handleMapped();
 }
 
 pub fn detachSurface(self: *Adapter) void {
@@ -278,7 +292,7 @@ fn handleCommit(listener: *wl.Listener(*wlr.Surface), _: *wlr.Surface) void {
 
 fn handleMap(listener: *wl.Listener(void)) void {
     const adapter: *Adapter = @fieldParentPtr("map", listener);
-    adapter.window.handleMapped();
+    adapter.show();
 }
 
 fn handleUnmap(listener: *wl.Listener(void)) void {
