@@ -17,6 +17,7 @@
   freetype,
   harfbuzz,
   fontconfig,
+  libarchive,
   libjpeg,
   libpng,
   libwebp,
@@ -85,6 +86,7 @@ stdenv.mkDerivation {
     freetype
     harfbuzz
     fontconfig
+    libarchive
     libjpeg
     libpng
     libwebp
@@ -205,8 +207,9 @@ stdenv.mkDerivation {
       check_linked zig-out/native-settings-ci/bin/rediwm-{native-desktop,settings,image-decode}
       REDIWM_TEST_WINDOW_WAITS=1 REDIWM_TEST_MOTION_IPC=1 REDIWM_TEST_SCREENSHOT_IPC=1 python3 tests/native_scene/kms.py --settings-only \
         zig-out/native-settings-ci/bin/rediwm-native-desktop
-      for suite in ipc_suite_smoke ipc_dump_buffer ipc_windows ipc_canvas ipc_scrolling ipc_gestures ipc_cursor_theme_smoke; do
-        PYTHONPATH="$PWD/tests" REDIWM_TEST_BACKEND=clint REDIWM_TEST_RENDERER=pixman \
+      test -x zig-out/native-settings-ci/bin/rediwm-theme
+      for suite in ipc_suite_smoke ipc_dump_buffer ipc_windows ipc_canvas ipc_scrolling ipc_gestures ipc_cursor_theme_smoke ipc_session state_queries_ipc services_ipc; do
+        GI_TYPELIB_PATH="${glib.out}/lib/girepository-1.0" PYTHONPATH="$PWD/tests" REDIWM_TEST_BACKEND=clint REDIWM_TEST_RENDERER=pixman \
           REDIWM_TEST_CLINT_BINARY="$PWD/zig-out/native-settings-ci/bin/rediwm-native-desktop" \
           REDIWM_CANVAS_TEST_CAPTURE=1 python3 "tests/native_scene/$suite.py"
       done

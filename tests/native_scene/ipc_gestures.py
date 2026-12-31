@@ -24,6 +24,35 @@ def pinch(ipc, phase, **params):
     ipc.action("pinch", dict(phase=phase, **params))
 
 
+def check_hold_delivery(ipc, tmp, env):
+    # Use the observer built by tests/native_scene's smoke target.
+    binary = Path(__file__).resolve().parents[2] / "zig-out/native-scene/client"
+    client = subprocess.Popen([binary, "inset", "hold-client", "Gesture fixture"],
+                              env=env, stdout=subprocess.PIPE)
+    try:
+        reader = Observer(client)
+        reader.expect("mapped")
+        ipc.wait_for("window_mapped", app_id="hold-client")
+        wid, = (row["id"] for row in ipc.get_windows() if row["app_id"] == "hold-client")
+        ipc.wait_for("window_geometry_settled", window_id=wid)
+        # The committed client surface itself must own the pointer gesture.
+        box = ipc.get_window_debug(wid)["client_box"]
+        x, y = box["x"] + box["width"] // 2, box["y"] + box["height"] // 2
+        ipc.move_cursor(x, y)
+        assert ipc.hit_test(x, y)["window_id"] == wid
+        with IPCClient(tmp) as peer:
+            peer.action("hold", {"phase": "begin", "fingers": 3})
+            reader.expect("hold 3")
+            peer.action("hold", {"phase": "end"})
+            reader.expect("hold-end 0")
+            peer.action("hold", {"phase": "begin", "fingers": 2})
+            reader.expect("hold 2")
+        reader.expect("hold-end 1")
+    finally:
+        stop_process(client)
+    ipc.wait_for("window_closed", window_id=wid)
+
+
 def check_canvas(ipc, proc, tmp, env):
     def camera():
         return ipc.query("get_camera")
@@ -299,18 +328,30 @@ def run(automation, scrolling=False):
             with IPCClient(tmp, timeout=20) as ipc:
                 caps = set(ipc.get_capabilities())
                 assert caps == {cmd["name"] for cmd in ipc.query("describe_ipc")["commands"]}
-                assert "hold" not in caps
-                denied(lambda: ipc.action("hold", {"phase": "begin"}), "Unsupported")
+                assert ("hold" in caps) == automation
                 if not automation:
+                    denied(lambda: ipc.action("hold", {"phase": "begin"}), "Unsupported")
                     assert not {"pinch", "swipe"} & caps
                     denied(lambda: swipe(ipc, "begin"), "Unsupported")
                     denied(lambda: pinch(ipc, "begin"), "Unsupported")
                     return
                 env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=wayland_display_name(tmp))
+                denied(lambda: ipc.action("hold", {"phase": "update"}), "InvalidRequest")
+                denied(lambda: ipc.action("hold", {"phase": "begin", "fingers": 0}), "InvalidRequest")
+                with IPCClient(tmp) as other:
+                    other.action("hold", {"phase": "begin", "fingers": 3})
+                    assert ipc.get_input_state()["has_active_sequence"]
+                    denied(lambda: ipc.action("hold", {"phase": "end"}), "Busy")
+                    denied(lambda: swipe(ipc, "begin"), "Busy")
+                    other.action("hold", {"phase": "end", "cancelled": True})
+                    assert not ipc.get_input_state()["has_active_sequence"]
+                    other.action("hold", {"phase": "begin"})
+                wait_for(lambda: not ipc.get_input_state()["has_active_sequence"], "abandoned hold")
                 if scrolling:
                     check_scrolling(ipc, proc, tmp, env)
                 else:
                     assert {"pinch", "swipe"} <= caps, caps
+                    check_hold_delivery(ipc, tmp, env)
                     check_canvas(ipc, proc, tmp, env)
                     check_ownership(ipc, proc, tmp, env)
                     check_config(ipc, tmp)
