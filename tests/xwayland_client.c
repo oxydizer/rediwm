@@ -15,6 +15,10 @@ static xcb_atom_t atom_wm_delete;
 static int mapped;
 static int win_x = 40, win_y = 40;
 static int log_motion = 0;
+static xcb_window_t root;
+static xcb_atom_t atom_wm_state;
+// How many more times it wants to hear NormalState before it goes fullscreen.
+static int fullscreen_after;
 
 static xcb_atom_t intern(const char *name) {
     xcb_intern_atom_cookie_t cookie = xcb_intern_atom(conn, 0, (uint16_t)strlen(name), name);
@@ -38,6 +42,29 @@ static void set_class(const char *instance, const char *class_name) {
     xcb_flush(conn);
 }
 
+static void state_changed(const xcb_property_notify_event_t *event) {
+    if (event->window != win || event->atom != atom_wm_state)
+        return;
+    xcb_get_property_reply_t *reply = xcb_get_property_reply(
+        conn, xcb_get_property(conn, 0, win, atom_wm_state, atom_wm_state, 0, 2), NULL);
+    int state = -1;
+    if (reply && reply->format == 32 && xcb_get_property_value_length(reply) == 8)
+        state = (int)*(const uint32_t *)xcb_get_property_value(reply);
+    free(reply);
+    printf("wm-state %d\n", state);
+    if (state == 1 && fullscreen_after && --fullscreen_after == 0) {
+        xcb_client_message_event_t request = {
+            .response_type = XCB_CLIENT_MESSAGE, .format = 32, .window = win, .type = intern("_NET_WM_STATE"),
+            .data.data32 = {1, intern("_NET_WM_STATE_FULLSCREEN"), 0, 1},
+        };
+        xcb_send_event(conn, 0, root, XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT | XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY,
+                       (const char *)&request);
+        xcb_flush(conn);
+        printf("fullscreen-requested\n");
+    }
+    fflush(stdout);
+}
+
 static void handle_event(xcb_generic_event_t *event) {
     switch (event->response_type & ~0x80) {
     case XCB_MAP_NOTIFY:
@@ -58,6 +85,9 @@ static void handle_event(xcb_generic_event_t *event) {
         mapped = 0;
         printf("unmapped\n");
         fflush(stdout);
+        break;
+    case XCB_PROPERTY_NOTIFY:
+        state_changed((xcb_property_notify_event_t *)event);
         break;
     case XCB_CONFIGURE_NOTIFY: {
         xcb_configure_notify_event_t *cfg = (xcb_configure_notify_event_t *)event;
@@ -303,6 +333,8 @@ static int handle_command(xcb_screen_t *screen, const char *line) {
     } else if (strcmp(line, "unmap") == 0) {
         xcb_unmap_window(conn, win);
         xcb_flush(conn);
+    } else if (strncmp(line, "fullscreen-after ", 17) == 0) {
+        fullscreen_after = atoi(line + 17);
     } else if (strcmp(line, "map") == 0) {
         xcb_map_window(conn, win);
         xcb_flush(conn);
@@ -399,13 +431,16 @@ int main(int argc, char *argv[]) {
     }
     const xcb_setup_t *setup = xcb_get_setup(conn);
     xcb_screen_t *screen = xcb_setup_roots_iterator(setup).data;
+    root = screen->root;
+    atom_wm_state = intern("WM_STATE");
     win = xcb_generate_id(conn);
     uint32_t mask = XCB_CW_BACK_PIXEL | XCB_CW_EVENT_MASK;
     uint32_t values[] = {
         screen->white_pixel,
         (private_fd >= 0 ? XCB_EVENT_MASK_KEY_PRESS : 0) | XCB_EVENT_MASK_STRUCTURE_NOTIFY | XCB_EVENT_MASK_EXPOSURE |
             XCB_EVENT_MASK_BUTTON_PRESS | XCB_EVENT_MASK_BUTTON_RELEASE |
-            XCB_EVENT_MASK_BUTTON_MOTION | XCB_EVENT_MASK_POINTER_MOTION,
+            XCB_EVENT_MASK_BUTTON_MOTION | XCB_EVENT_MASK_POINTER_MOTION |
+            XCB_EVENT_MASK_PROPERTY_CHANGE,
     };
     xcb_create_window(conn, XCB_COPY_FROM_PARENT, win, screen->root, 40, 40, 400, 300, 0,
                       XCB_WINDOW_CLASS_INPUT_OUTPUT, screen->root_visual, mask, values);
