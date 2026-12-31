@@ -476,6 +476,7 @@ pub const Kms = struct {
     }
 
     fn disableOutput(self: *Kms) void {
+        c.direct_input_session_lost(self.input);
         if (self.fd < 0) return;
         const server = self.server;
         server.capture_suspended = true;
@@ -1033,6 +1034,8 @@ fn enableSeat(_: ?*c.struct_libseat, data: ?*anyopaque) callconv(.c) void {
 
 fn disableSeat(session: ?*c.struct_libseat, data: ?*anyopaque) callconv(.c) void {
     const kms = from(data);
+    // Revoke before either branch, even when the overlay probe must unwind.
+    c.direct_input_session_lost(kms.input);
     kms.requested = false;
     _ = c.wl_event_source_timer_update(kms.seat_late, 0);
     if (kms.overlay_pointer_active) {

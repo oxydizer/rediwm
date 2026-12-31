@@ -10,10 +10,76 @@ pub fn For(comptime Device: type) type {
         pub const Codes = std.StaticBitSet(0x300); // up to KEY_MAX
         const Keyboards = std.AutoHashMapUnmanaged(Device, Codes);
 
+        // One pinned owner per direct Input, serialized on the compositor
+        // thread. Sessions are never recycled within this device type.
+        var last_session: u64 = 0;
+        pub const Ticket = struct { session: u64, epoch: u64 };
+
         keyboards: Keyboards = .empty,
         roster: u64 = 0,
 
+        pin: ?*Self = null,
+        session: u64 = 0,
+        epoch: u64 = 0,
+        modal: ?Modal = null,
+
+        pub fn bind(self: *Self) void {
+            if (self.pin != null or last_session == ~@as(u64, 0)) return;
+            last_session += 1;
+            self.pin = self;
+            self.session = last_session;
+        }
+
+        /// Dormant. The installed compositor never requests this ticket.
+        pub fn beginModal(self: *Self, modifiers: bool) ?Ticket {
+            if (self.pin != self or self.session == 0 or self.modal != null or self.epoch == ~@as(u64, 0)) return null;
+            var policy = Modal.init(self, self.session);
+            if (!policy.begin(self.epoch + 1, modifiers)) return null;
+            self.epoch += 1;
+            self.modal = policy;
+            return .{ .session = self.session, .epoch = self.epoch };
+        }
+
+        fn matches(self: *Self, ticket: Ticket) bool {
+            return self.pin == self and self.session != 0 and self.modal != null and
+                ticket.session == self.session and ticket.epoch == self.epoch;
+        }
+
+        pub fn retireModal(self: *Self, ticket: Ticket) bool {
+            return self.matches(ticket) and self.modal.?.retire(ticket.epoch);
+        }
+
+        pub fn finishModal(self: *Self, ticket: Ticket, modifiers: bool) bool {
+            if (!self.matches(ticket) or !self.modal.?.drained(modifiers)) return false;
+            self.modal = null;
+            return true;
+        }
+
+        // Null alone permits ordinary pre-aggregate processing. A lost
+        // owner continues excluding input through teardown. No key delivery.
+        pub fn modalEdge(self: *Self, device: Device, code: u32, pressed: bool, verified: bool) ?Modal.Decision {
+            const policy = if (self.modal) |*active| active else return null;
+            if (self.pin != self or self.session == 0 or !verified) {
+                self.sessionLost();
+                return .reject;
+            }
+            const decision = policy.edge(self.epoch, device, code, pressed, .{ .physical = .{ .session = self.session, .roster = self.roster } });
+            if (decision == .reject) self.sessionLost();
+            return decision;
+        }
+
+        // May run again from close_restricted after the map has gone.
+        pub fn sessionLost(self: *Self) void {
+            self.session = 0;
+            if (self.modal) |*policy| policy.sessionLost();
+        }
+
+        pub fn topologyChanged(self: *Self) void {
+            if (self.modal != null) self.sessionLost();
+        }
+
         pub fn add(self: *Self, a: std.mem.Allocator, device: Device) !void {
+            self.topologyChanged();
             self.roster +|= 1;
             try self.keyboards.put(a, device, .empty);
         }
@@ -25,6 +91,7 @@ pub fn For(comptime Device: type) type {
 
         /// The keyboard is gone. Returns the keys only it still held.
         pub fn remove(self: *Self, device: Device) Codes {
+            self.topologyChanged();
             self.roster +|= 1;
             var alone = (self.keyboards.fetchRemove(device) orelse return .empty).value;
             var others = self.keyboards.valueIterator();
@@ -141,6 +208,7 @@ pub fn For(comptime Device: type) type {
         };
 
         pub fn deinit(self: *Self, a: std.mem.Allocator) void {
+            self.sessionLost();
             self.roster = ~@as(u64, 0);
             self.keyboards.deinit(a);
         }
@@ -287,4 +355,53 @@ test "modal pre-aggregate keyboard replay quarantines held input and drains only
     vt.sessionLost();
     try t.expect(vt.edge(8, 1, 42, false, current) == .reject);
     try t.expect(!vt.drained(false) and !vt.begin(9, false) and held.any());
+}
+
+test "pinned modal owner binds pre-aggregate decisions to one input lifetime" {
+    const t = std.testing;
+    const Held = For(u8);
+    var first: Held = .{};
+    defer first.deinit(t.allocator);
+    first.bind();
+    try first.add(t.allocator, 1);
+    try t.expect(first.modalEdge(1, 30, true, true) == null and !first.any());
+    const ticket = first.beginModal(false) orelse return error.NoTicket;
+    try t.expect(first.beginModal(false) == null);
+    try t.expect(first.modalEdge(1, 30, true, true).? == .press);
+    try t.expect(first.retireModal(ticket) and !first.finishModal(ticket, false));
+    try t.expect(first.modalEdge(1, 30, false, true).? == .swallow);
+    try t.expect(first.finishModal(ticket, false));
+    const second = first.beginModal(false) orelse return error.NoTicket;
+    try t.expect(second.epoch > ticket.epoch and !first.retireModal(ticket));
+    try first.add(t.allocator, 1); // duplicate registration cancels before mutation
+    try t.expect(!first.retireModal(second) and first.modalEdge(1, 30, true, true).? == .reject);
+
+    var replacement: Held = .{};
+    defer replacement.deinit(t.allocator);
+    replacement.bind();
+    try replacement.add(t.allocator, 1);
+    const fresh = replacement.beginModal(false) orelse return error.NoTicket;
+    try t.expect(fresh.session != ticket.session and !replacement.retireModal(ticket));
+    _ = replacement.remove(1);
+    try replacement.add(t.allocator, 1);
+    try t.expect(!replacement.retireModal(fresh) and replacement.beginModal(false) == null);
+
+    var vt: Held = .{};
+    defer vt.deinit(t.allocator);
+    vt.bind();
+    try vt.add(t.allocator, 2);
+    const active = vt.beginModal(false) orelse return error.NoTicket;
+    vt.sessionLost(); // also called before deferred KMS overlay teardown
+    vt.sessionLost();
+    vt.bind();
+    try t.expect(!vt.retireModal(active) and vt.beginModal(false) == null);
+    try t.expect(vt.modalEdge(2, 31, true, true).? == .reject);
+
+    var foreign: Held = .{};
+    defer foreign.deinit(t.allocator);
+    foreign.bind();
+    try foreign.add(t.allocator, 3);
+    try t.expect(foreign.beginModal(false) != null);
+    try t.expect(foreign.modalEdge(3, 30, true, false).? == .reject and !foreign.any());
+    try t.expect(foreign.modalEdge(3, 30, true, true).? == .reject);
 }

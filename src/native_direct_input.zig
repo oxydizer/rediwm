@@ -116,6 +116,7 @@ const Input = struct {
     probe_count: u64 = 0,
 
     fn release(self: *Input, device: *Device) void {
+        self.held.topologyChanged();
         c.wl_list_remove(&device.link);
         _ = c.libseat_close_device(self.session, device.id);
         _ = c.close(device.fd);
@@ -318,6 +319,7 @@ const Input = struct {
     }
 
     fn changeDevice(self: *Input, device: ?*c.struct_libinput_device, added: bool) bool {
+        self.held.topologyChanged();
         if (device) |physical_device| {
             if (added) {
                 if (!self.addPhysical(physical_device)) return false;
@@ -373,14 +375,18 @@ const Input = struct {
         self.cancelTestKeys(null, false);
         const pressed = c.libinput_event_keyboard_get_key_state(event) == c.LIBINPUT_KEY_STATE_PRESSED;
         const code = c.libinput_event_keyboard_get_key(event);
+        var verified = false;
         // Observe real physical key transitions before libinput's seat-wide
         // duplicate-key collapse. This cannot consume a keyboard event.
         if (device) |source| if (self.physical.getPtr(source)) |physical| {
-            if (physical.keyboard) |*keyboard|
+            if (physical.keyboard) |*keyboard| {
+                verified = true;
                 keyboard.observe(code, pressed, c.libinput_event_keyboard_get_time_usec(event));
+            }
         };
         // Inspect each device before the aggregate event is collapsed. A
         // second keyboard holding the same Super invalidates the first tap.
+        if (self.held.modalEdge(device, code, pressed, verified) != null) return;
         const genuine = self.held.observePhysical(device, code, pressed);
         if (!genuine or c.libinput_event_keyboard_get_seat_key_count(event) != @intFromBool(pressed)) self.seat.start_tap = 0;
         // After the release has been delivered with the keymap of its press.
@@ -1611,7 +1617,13 @@ export fn direct_input_probe_poll(handle: ?*c.struct_direct_input, timeout_ms: c
     return true;
 }
 
+export fn direct_input_session_lost(handle: ?*c.struct_direct_input) void {
+    const input: *Input = @ptrCast(@alignCast(handle orelse return));
+    input.held.sessionLost();
+}
+
 export fn direct_input_stop(handle: ?*c.struct_direct_input) void {
+    direct_input_session_lost(handle);
     const input: *Input = @ptrCast(@alignCast(handle orelse return));
     PolkitKeys.pointerLost(input.seat);
     if (input.seat.server.*.direct_input_owner == @as(?*anyopaque, @ptrCast(input))) {
@@ -1664,6 +1676,7 @@ export fn direct_input_stop(handle: ?*c.struct_direct_input) void {
 export fn direct_input_start(server: *Server, session: ?*c.struct_libseat) ?*c.struct_direct_input {
     const input = alloc.create(Input) catch return null;
     input.* = .{ .seat = server.seat, .session = session };
+    input.held.bind();
     c.wl_list_init(&input.devices);
     const host = server.desktop_input;
     c.direct_pointers_init(&input.pointer_settings, host);
