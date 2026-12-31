@@ -35,12 +35,25 @@ pub fn main() void {
     inactive.sample(&server);
     assert(parent.frame_opacity == 0.5 and parent.frame_dim == 0.2);
     assert(dialog.frame_opacity == 0.75 and dialog.frame_dim == 0);
+    // Keep focus on the dialog and the same mapped parent. No animation
+    // time elapses between requesting fullscreen and applying the frame.
+    const anim = @import("ui").anim;
+    anim.setEnabled(true);
+    anim.override_ms = 1000;
+    parent.fullscreen = true;
+    inactive.sample(&server);
+    parent.window.ack.state = c.XDG_TOPLEVEL_STATE_FULLSCREEN;
+    inactive.sample(&server);
+    assert(parent.frame_dim == 0 and parent.dim_motion == null and parent.frame_opacity == 0.5);
+    parent.fullscreen = false;
+    inactive.sample(&server);
+    assert(parent.frame_dim == 0 and parent.dim_motion == null);
+    parent.window.ack.state = 0;
+    anim.override_ms = null;
     parent.fullscreen = true;
     parent.map_id = 3;
     inactive.sample(&server);
     assert(parent.frame_dim == 0 and parent.frame_opacity == 0.5);
-    const anim = @import("ui").anim;
-    anim.setEnabled(true);
     anim.setReducedMotion(true);
     seat.focus = &parent;
     inactive.sample(&server);

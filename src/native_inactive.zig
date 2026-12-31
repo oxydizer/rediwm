@@ -54,8 +54,12 @@ pub fn sample(server: *Server) void {
             .dialog = s.owner != null,
         }).opacity;
         s.frame_opacity = policy.opacity(rule, config.inactive_opacity, s == active);
-        const target: f32 = if (s != active and policy.eligible(config.inactive_dim, config.inactive_dim_amount, false, s.fullscreen)) 1 else 0;
-        if (s.appearance_id != s.map_id or server.capture_suspended) {
+        // A request may start easing before the configure is applied. From
+        // the first fullscreen buffer through the last, discard any residual
+        // fade, including while an exit configure is still outstanding.
+        const applied_fullscreen = s.window.ack.state == c.XDG_TOPLEVEL_STATE_FULLSCREEN;
+        const target: f32 = if (s != active and policy.eligible(config.inactive_dim, config.inactive_dim_amount, false, s.fullscreen or applied_fullscreen)) 1 else 0;
+        if (s.appearance_id != s.map_id or server.capture_suspended or applied_fullscreen) {
             retire(s);
             s.dim_target = target;
             s.appearance_id = s.map_id;
