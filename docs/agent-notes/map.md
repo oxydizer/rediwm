@@ -27,6 +27,8 @@ The rules for splitting are in the root [AGENTS.md](../../AGENTS.md).
 The native desktop host in `native_desktop.zig` owns the application, services
 and lifecycle. Its callback groups are in `native_desktop_*.zig`.
 Live `set_cursor_theme` uses `native_cursor_theme.zig`.
+The native IPC socket in `ipc/native_server.zig` uses `ipc/native_client.zig`
+for per-peer dispatch and `ipc/native_wait.zig` for waits and drag deadlines.
 The desktop IPC scene queries and waits live in `native_ipc_scene.zig` and
 `native_ipc_waits.zig`. The host keeps the live desktop and scene references.
 `native_ipc.zig` dispatches mapping-specific requests to `native_ipc_windows.zig`.
