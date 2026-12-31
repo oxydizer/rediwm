@@ -268,8 +268,12 @@ fn restoreApp(server: *Server, name: []const u8, option: []const u8) void {
 }
 
 pub fn spawnAutostart(server: *Server) void {
-    restoreApp(server, "rediwm-clock", "--restore-alarms");
-    restoreApp(server, "rediwm-flow", "--watch");
+    const activation = @import("../session/activation.zig");
+    for (@import("../session/autostart_policy.zig").restorations) |app| {
+        if (app.kind == .restore_flows and (activation.sessionFd(server.environ) == null or
+            !activation.shouldPublish(activation.viewFromEnviron(server.environ)))) continue;
+        restoreApp(server, app.program, app.option);
+    }
     for (server.config.autostart) |cmd| spawnAutostartCommand(server, cmd);
 }
 

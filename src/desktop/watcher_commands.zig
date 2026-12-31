@@ -421,14 +421,19 @@ fn launchApp(self: *Worker, cmd: Command) !void {
         const shortcuts = @import("shortcut_launch.zig");
         if (cmd.shortcut_kind == .terminal and defaults.terminalOverride(self.environ) != null) {
             try args.appendSlice(mem, try defaults.terminalArgv(mem, null, self.environ));
+        } else if (cmd.shortcut_kind == .restore) {
+            // Restore only siblings installed in this native prefix.
+            for (@import("../session/autostart_policy.zig").restorations) |app| {
+                if (!std.mem.eql(u8, app.program, cmd.value)) continue;
+                const path = platform.exe.siblingOrName(&sibling, app.program);
+                if (!std.fs.path.isAbsolute(path)) return;
+                try args.appendSlice(mem, &.{ path, app.option });
+                break;
+            } else return;
         } else if (shortcuts.builtin(cmd.shortcut_kind)) |program| {
             const executable_path = platform.exe.siblingOrName(&sibling, program);
-            // A native prefix without the bundled Clock must not start a
-            // different installed Clock when restoring pending alarms.
-            if (cmd.shortcut_kind == .restore_alarms and !std.fs.path.isAbsolute(executable_path)) return;
             try args.append(mem, executable_path);
             if (cmd.shortcut_kind == .files_path and cmd.path.len > 0) try args.append(mem, cmd.path);
-            if (cmd.shortcut_kind == .restore_alarms) try args.append(mem, "--restore-alarms");
             if (cmd.shortcut_kind == .settings and cmd.path.len > 0) try args.appendSlice(mem, &.{ "--page", cmd.path });
         } else {
             try args.appendSlice(mem, try shortcuts.commandArgs(mem, cmd.shortcut_kind, cmd.value, &self.child_env));
