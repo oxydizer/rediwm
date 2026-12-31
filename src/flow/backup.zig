@@ -41,6 +41,8 @@ pub const Offer = struct {
     closed: bool = false,
     connection: form.Worker = .{},
     target: form.Text = .{},
+    mount_id: ?u64 = null,
+    confirmed_mount: ?u64 = null,
     files_fd: c_int = -1,
     failure: ?anyerror = null,
 
@@ -124,6 +126,7 @@ pub const Offer = struct {
         const records = self.monitor.takeRecords() orelse return false;
         defer volumes.freeRecords(records);
         self.mount.len = 0;
+        self.mount_id = null;
         self.available = for (records) |*record| {
             if (!matches(record, self.drive) or !eq(volumes.text(&record.object), self.object)) continue;
             if (self.incarnation != null and (self.incarnation.? != record.object_incarnation or
@@ -132,6 +135,11 @@ pub const Offer = struct {
             self.generation = record.provider_generation;
             const mount = volumes.text(&record.mount);
             if (mount.len > 0 and (volumes.contains(self.source, mount) or volumes.contains(mount, self.source))) continue;
+            if (mount.len > 0) {
+                var table = platform.mounts.Table.load(a);
+                defer if (table) |*owned| owned.deinit();
+                self.mount_id = volumes.mountId(if (table) |*owned| owned else null, record, mount) orelse continue;
+            }
             self.mount.set(mount) catch continue;
             break true;
         } else false;
@@ -192,16 +200,27 @@ pub const Offer = struct {
         }
         if (!eq(id, "backup") or self.mount.len == 0) return;
         self.target = self.mount;
+        self.confirmed_mount = self.mount_id orelse return error.DriveDisconnected;
         self.failure = null;
         try self.connection.start(openFiles, .{self});
         panel.message(tr("Connecting to Files…"), .{});
     }
 
     fn openFiles(self: *Offer) void {
-        self.files_fd = connectFiles(self.env) catch |err| {
+        self.files_fd = self.connectConfirmed() catch |err| {
             self.failure = err;
             return;
         };
+    }
+
+    fn connectConfirmed(self: *Offer) !c_int {
+        const path = try a.dupeSentinel(u8, self.target.get(), 0);
+        defer a.free(path);
+        const fd = c.open(path, c.O_RDONLY | c.O_CLOEXEC | c.O_DIRECTORY | c.O_NOFOLLOW);
+        if (fd < 0) return error.DriveDisconnected;
+        defer _ = c.close(fd);
+        if (platform.mounts.idOfFd(fd) != self.confirmed_mount) return error.DriveDisconnected;
+        return connectFiles(self.env);
     }
 
     fn submit(self: *Offer, panel: *form.Panel) !void {
@@ -210,8 +229,11 @@ pub const Offer = struct {
         self.files_fd = -1;
         defer _ = c.close(fd);
         _ = self.refresh();
-        if (self.closed or !self.available or !eq(self.target.get(), self.mount.get())) return error.DriveDisconnected;
-        try ipc.request(fd, "SubmitJob", .{ .operation = "copy", .sources = [_][]const u8{self.source}, .destination = self.mount.get(), .conflicts = "rename" });
+        if (self.closed or !self.available or self.confirmed_mount != self.mount_id or !eq(self.target.get(), self.mount.get())) return error.DriveDisconnected;
+        // A distinct command makes older Files versions fail closed instead
+        // of ignoring an unfamiliar constraint on a path-only SubmitJob.
+        try ipc.call(self.env, "version", struct {}{});
+        try ipc.request(fd, "SubmitMountedCopy", .{ .operation = "copy", .mount_id = self.confirmed_mount.?, .sources = [_][]const u8{self.source}, .destination = self.mount.get(), .conflicts = "rename" });
         var buffer: [wire.max_line]u8 = undefined;
         const result = try ipc.reply(fd, &buffer);
         const message = try std.json.parseFromSlice(struct { result: struct { job_id: u64 } }, a, result, .{ .ignore_unknown_fields = true });

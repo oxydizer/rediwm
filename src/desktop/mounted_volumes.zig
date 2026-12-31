@@ -70,7 +70,7 @@ pub const Storage = struct {
         defer if (table) |*owned| owned.deinit();
         for (self.records) |*record| {
             const path = eligiblePath(record) orelse continue;
-            const id = mountId(if (table) |*owned| owned else null, record, path) orelse continue;
+            const id = volumes.mountId(if (table) |*owned| owned else null, record, path) orelse continue;
             if (containsMount(list.items, id, path)) continue;
             const stable = try stableKey(mem, self.records, record);
             var label_buf: [160]u8 = undefined;
@@ -102,7 +102,7 @@ pub const Storage = struct {
         defer if (table) |*owned| owned.deinit();
         for (self.records) |*record| {
             const current = eligiblePath(record) orelse continue;
-            if (!std.mem.eql(u8, current, path) or mountId(if (table) |*owned| owned else null, record, current) != target.mount_id) continue;
+            if (!std.mem.eql(u8, current, path) or volumes.mountId(if (table) |*owned| owned else null, record, current) != target.mount_id) continue;
             const id = volumes.text(&record.object);
             var pending: Pending = .{};
             if (id.len == 0 or id.len >= pending.object.len) return error.DeviceSubmissionFailed;
@@ -157,7 +157,7 @@ pub const Storage = struct {
 fn hasMount(records: []const volumes.Record, table: ?*const mounts.Table, id: u64, path: []const u8) bool {
     for (records) |*record| {
         const current = eligiblePath(record) orelse continue;
-        if (std.mem.eql(u8, current, path) and mountId(table, record, path) == id) return true;
+        if (std.mem.eql(u8, current, path) and volumes.mountId(table, record, path) == id) return true;
     }
     return false;
 }
@@ -177,10 +177,6 @@ fn eligiblePath(record: *const volumes.Record) ?[]const u8 {
         if (part.len == 0 or std.mem.eql(u8, part, ".") or std.mem.eql(u8, part, "..")) return null;
     }
     return path;
-}
-
-fn mountId(table: ?*const mounts.Table, record: *const volumes.Record, path: []const u8) ?u64 {
-    return mounts.rootId(table, path, volumes.text(&record.device), volumes.text(&record.preferred_device), volumes.text(&record.fstype));
 }
 
 fn stableKey(mem: std.mem.Allocator, records: []const volumes.Record, record: *const volumes.Record) ![]const u8 {

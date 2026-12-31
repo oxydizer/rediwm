@@ -386,6 +386,10 @@ pub fn execute(
         return item.completion(.failed, null);
     }
 
+    if (!item.input.acceptsDestination(parent_fd)) {
+        _ = c.close(parent_fd);
+        return item.completion(.failed, null);
+    }
     if (c.mkdirat(parent_fd, split.name, 0o755) != 0) {
         const failure_errno = std.c._errno().*;
         if (failure_errno == c.EEXIST) {

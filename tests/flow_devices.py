@@ -68,6 +68,7 @@ def fake_drive(root):
                                             "Optical": value("b", False),
                                             "Removable": value("b", True)}}
         objects[BLOCK] = {name + ".Block": {
+            "Device": value("ay", b"/dev/test1\0"),
             "Drive": value("o", DRIVE), "IdType": value("s", "ext4"), "IdUUID": value("s", UUID),
             "IdLabel": value("s", "Test volume"), "HintSystem": value("b", False),
             "HintIgnore": value("b", False)}, filesystem: {"MountPoints": value("aay", mounts)}}
@@ -216,6 +217,19 @@ def run(root):
         wait(lambda: "filters" in subprocess.check_output(["pw-metadata", "-l"], env=audio_env, text=True),
              "WirePlumber policy did not start")
         pactl("set-default-sink", "osd_test")
+        # The fixture points at a temporary directory. Advertise its actual
+        # mount ID under a synthetic USB root in this private session only.
+        table = root / "mountinfo"
+        shim = root / "mount.so"
+        subprocess.run(["cc", "-shared", "-fPIC", ROOT / "tests/flow_mount.c", "-o", shim], check=True)
+        fd = os.open(root, os.O_DIRECTORY)
+        try:
+            info = Path(f"/proc/self/fdinfo/{fd}").read_text()
+            mount_id = next(line.split()[1] for line in info.splitlines() if line.startswith("mnt_id:"))
+        finally:
+            os.close(fd)
+        table.write_text(f"{mount_id} 0 8:1 / {root}/External\\040Drive rw - ext4 /dev/test1 rw\n")
+        env.update(LD_PRELOAD=str(shim), FLOW_FIXTURE_MOUNTS=str(table))
         compositor, log = spawn_compositor(
             root, audio=True, env_extra=env, binary=BIN / "rediwm",
             scale=os.environ.get("REDIWM_TEST_SCALE", "1"),

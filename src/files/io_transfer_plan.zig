@@ -32,6 +32,7 @@ pub const TransferPlan = struct {
     destination_path: []const u8,
     destination_path_owned: bool = false,
     destination_device_id: u64,
+    destination_mount: ?u64 = null,
     create_destination: bool = false,
     sources: std.ArrayList(SourcePlan) = .empty,
 
@@ -84,7 +85,13 @@ pub fn prepare(
         destination_z;
     const resolved_destination = if (request.resolve_destination) resolved_z else request.destination_path;
     var destination_stat: c.struct_stat = undefined;
-    if (c.stat(resolved_z, &destination_stat) != 0 or
+    if (request.destination_mount) |expected| {
+        const fd = c.open(resolved_z, c.O_DIRECTORY | c.O_NOFOLLOW | c.O_RDONLY | c.O_CLOEXEC);
+        if (fd < 0) return error.InvalidTransferDestination;
+        defer _ = c.close(fd);
+        if (@import("platform").mounts.idOfFd(fd) != expected or c.fstat(fd, &destination_stat) != 0)
+            return error.InvalidTransferDestination;
+    } else if (c.stat(resolved_z, &destination_stat) != 0 or
         (destination_stat.st_mode & c.S_IFMT) != c.S_IFDIR)
     {
         return error.InvalidTransferDestination;
@@ -98,6 +105,7 @@ pub fn prepare(
         .destination_path_owned = request.resolve_destination,
         .create_destination = request.create_destination,
         .destination_device_id = @intCast(destination_stat.st_dev),
+        .destination_mount = request.destination_mount,
     };
     errdefer plan.deinit();
 
