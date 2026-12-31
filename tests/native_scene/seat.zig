@@ -1637,6 +1637,64 @@ test "manual restore move consumes valid serial, holds through click slop and di
     c.seat_keyboard_events.key.?(seat, null, 8, 8, 1, c.WL_KEYBOARD_KEY_STATE_RELEASED);
 }
 
+test "an X11 request needs its window's own held press, and cancels only what it began" {
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    seat.active = true;
+    locks_key = false;
+    seat.inside = true;
+    popup = null;
+    panel = false;
+    under = 0;
+    defer under = null;
+    menu = false;
+    exclusive = null;
+    modal = null;
+    inside_target = true;
+    const target = &surfaces[0];
+    const ask = server.x11_grab.?;
+    const Press = struct {
+        fn held(on: *c.struct_seat) void {
+            on.hover = &surfaces[0];
+            on.buttons = 1;
+            on.press_serial = 99;
+        }
+    };
+    // No button; one that was used already; one on another window.
+    ask(target, 0, false);
+    Press.held(seat);
+    seat.press_serial = 0;
+    ask(target, 0, false);
+    Press.held(seat);
+    ask(&surfaces[1], 0, false);
+    try expect(seat.grab.target == null and seat.press_serial == 99);
+    // Behind the lock screen, minimized, or in fullscreen.
+    var lock: @typeInfo(@TypeOf(server.locker)).pointer.child = undefined;
+    server.locker = &lock;
+    ask(target, 0, false);
+    server.locker = null;
+    inline for (.{ "minimized", "fullscreen" }) |mode| {
+        @field(target, mode) = true;
+        ask(target, 0, false);
+        ask(target, c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT, false);
+        @field(target, mode) = false;
+    }
+    try expect(seat.grab.target == null and seat.press_serial == 99);
+    ask(target, 0, false);
+    try expect(seat.grab.target == target and seat.grab.x11_asked and seat.press_serial == 0);
+    ask(&surfaces[1], 0, true);
+    try expect(seat.grab.target == target);
+    ask(target, 0, true);
+    try expect(seat.grab.target == null and seat.buttons == 1);
+    ask(target, 0, false);
+    try expect(seat.grab.target == null);
+    // The same press by the way of Wayland is not the X11 client's to cancel.
+    Press.held(seat);
+    server.begin_grab.?(target, &slots[8].resource, 99, 0);
+    ask(target, 0, true);
+    try expect(seat.grab.target == target);
+}
+
 test "only a real moved grab can preview and a matching shown target drops on release" {
     const seat = try setup();
     defer c.seat_finish(seat);
@@ -2807,9 +2865,9 @@ test "launcher snapshots stable owner roots across workspaces and only activates
     try expect(!seat.notification_dispatch);
     try expect(surfaces[0].minimized);
     // Closing answers to the same row, identity and revision.
-    try expect(!c.desktop_launcher_close(&server, second, app, app.len, revision - 1, false));
-    try expect(!c.desktop_launcher_close(&server, different, app, app.len, revision, false));
-    try expect(!c.desktop_launcher_close(&server, second, app, app.len, revision, true));
+    try expect(!c.desktop_launcher_command(&server, second, app, app.len, revision - 1, false, c.LAUNCHER_CLOSE));
+    try expect(!c.desktop_launcher_command(&server, different, app, app.len, revision, false, c.LAUNCHER_MOVE_HERE));
+    try expect(!c.desktop_launcher_command(&server, second, app, app.len, revision, true, c.LAUNCHER_CLOSE));
     try expect(!c.desktop_launcher_activate(&server, second, app, app.len, revision - 1, false));
     try expect(!c.desktop_launcher_activate(&server, different, app, app.len, revision, false));
     try expect(!c.desktop_launcher_activate(&server, surfaces[5].map_id, app, app.len, revision, false));

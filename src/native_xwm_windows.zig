@@ -5,6 +5,7 @@ const c = @import("native_scene");
 const wl = @import("native_resource.zig");
 const Manager = @import("native_xwm.zig").Manager;
 const Mode = @import("native_xwm_mode.zig");
+const scale = @import("xwayland_scale.zig");
 const snap = @import("snap_model.zig");
 const alloc = std.heap.c_allocator;
 const Server = c.struct_server;
@@ -489,6 +490,19 @@ const Window = struct {
         self.publishNames();
     }
 
+    /// The client asks to have its window moved or resized by the button that
+    /// the user holds in it. The seat decides whether there is one.
+    fn moveResize(self: *Window, manager: *Manager, direction: u32) void {
+        if (!self.mapped or self.override_redirect) return;
+        const surface = self.surface orelse return;
+        const grab = manager.server.x11_grab orelse return;
+        if (surface.map_id == 0) return;
+        switch (Mode.grip(direction) orelse return) {
+            .cancel => grab(surface, 0, true),
+            .edges => |edges| grab(surface, edges, false),
+        }
+    }
+
     fn changeState(self: *Window, manager: *Manager, message: *const c.xcb_client_message_event_t) void {
         if (message.format != 32) return;
         const words = &message.data.data32;
@@ -508,6 +522,7 @@ const Window = struct {
             if (words[0] == iconic_state) self.iconify(manager);
             return;
         }
+        if (atoms.move_resize != 0 and message.type == atoms.move_resize) return self.moveResize(manager, words[2]);
         if (message.type != atoms.serial or self.surface != null) return;
         self.serial = words[0] | @as(u64, words[1]) << 32;
         self.associate(manager);
@@ -803,8 +818,21 @@ export fn xwm_resize(surface: *Surface, box: c.struct_rediwm_snap, edges: u32) v
     const window = Window.of(surface) orelse return;
     const manager = Manager.of(surface.server) orelse return;
     if (window.modes.ownsGeometry()) return;
-    const target = rectOf(surface, box) orelse return;
-    window.sendFree(manager, .{ .target = target, .box = box, .edges = edges });
+    var target = rectOf(surface, box) orelse return;
+    // In whole steps of the client; the edges that do not move stay.
+    const size = window.hints.stepped(target);
+    var fitted = box;
+    if (size.width != target.width or size.height != target.height) {
+        const factor = surface.server.*.x11_scale;
+        fitted.width = scale.worldLength(size.width, factor);
+        fitted.height = scale.worldLength(size.height, factor);
+        if (edges & c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT != 0) fitted.x += box.width - fitted.width;
+        if (edges & c.XDG_TOPLEVEL_RESIZE_EDGE_TOP != 0) fitted.y += box.height - fitted.height;
+        target = rectOf(surface, fitted) orelse return;
+        target.width = size.width;
+        target.height = size.height;
+    }
+    window.sendFree(manager, .{ .target = target, .box = fitted, .edges = edges });
 }
 
 export fn xwm_floating(surface: *Surface, result: *c.struct_rediwm_snap) bool {

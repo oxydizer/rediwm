@@ -217,10 +217,8 @@ pub fn constrain(width: i32, height: i32, hints: *const SizeHints) ClientSize {
         if (hints.max_height > 0) h = @min(h, hints.max_height);
     }
     if (hints.flags & hint_p_resize_inc != 0) {
-        const inc_w = @max(1, hints.width_inc);
-        const inc_h = @max(1, hints.height_inc);
-        if (w > base_w) w = base_w + @divTrunc(w - base_w, inc_w) * inc_w;
-        if (h > base_h) h = base_h + @divTrunc(h - base_h, inc_h) * inc_h;
+        w = xscale.wholeSteps(w, base_w, hints.width_inc);
+        h = xscale.wholeSteps(h, base_h, hints.height_inc);
     }
     if (hints.flags & hint_p_aspect != 0 and hints.min_aspect_den > 0 and hints.max_aspect_den > 0) {
         const min_n = hints.min_aspect_num;

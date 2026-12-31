@@ -85,7 +85,16 @@ static void field_preedit(void *d, struct zwp_text_input_v3 *f, const char *t, i
 static void field_commit(void *d, struct zwp_text_input_v3 *f, const char *t) { (void)d, (void)f, (void)t; }
 static void field_delete(void *d, struct zwp_text_input_v3 *f, uint32_t a, uint32_t b) { (void)d, (void)f, (void)a, (void)b; }
 static void field_done(void *d, struct zwp_text_input_v3 *f, uint32_t s) { (void)d, (void)f, (void)s; }
-static const struct zwp_text_input_v3_listener field_events = {field_enter, field_leave, field_preedit, field_commit, field_delete, field_done};
+/* The fixture binds the text-input manager at version 1. Named callbacks
+ * also compile with newer generated headers, whose v2 events are not delivered. */
+static const struct zwp_text_input_v3_listener field_events = {
+  .enter = field_enter,
+  .leave = field_leave,
+  .preedit_string = field_preedit,
+  .commit_string = field_commit,
+  .delete_surrounding_text = field_delete,
+  .done = field_done,
+};
 
 static void heard_layout(void *d, struct zwp_input_method_keyboard_grab_v2 *g, uint32_t format, int fd, uint32_t size) {
   (void)d, (void)g;

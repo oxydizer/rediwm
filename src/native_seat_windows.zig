@@ -18,6 +18,9 @@ const layouts = if (@hasDecl(@import("root"), "Host")) @import("native_auto_layo
     pub fn kindOf(_: *const c.struct_server, _: u32) enum { floating, split, scrolling } {
         return .floating;
     }
+    pub fn inSplit(_: *Surface) bool {
+        return false;
+    }
 };
 const workspace = @import("native_workspace.zig");
 const headArea = @import("native_output_geometry.zig").usableArea;
@@ -449,15 +452,24 @@ export fn desktop_launcher_windows(server: *c.struct_server, out: [*c]c.struct_d
     var surfaces = wl.Surfaces.init(&server.surfaces);
     while (surfaces.next()) |surface| {
         if (!launcherListed(surface)) continue;
-        if (out != null and count < capacity) out[count] = .{
-            .id = surface.map_id,
-            .title = if (surface.title != null) surface.title else "",
-            .app_id = surface.app_id,
-            .workspace = if (server.workspace_enabled) workspace.slot(surface) else 0,
-            .focus_order = surface.focus_order,
-            .active = selected == surface.map_id,
-            .minimized = surface.minimized,
-        };
+        if (out != null and count < capacity) {
+            var state: c.struct_desktop_window_state = .{};
+            c.window_floating_state(surface, &state);
+            out[count] = .{
+                .id = surface.map_id,
+                .title = if (surface.title != null) surface.title else "",
+                .app_id = surface.app_id,
+                .workspace = if (server.workspace_enabled) workspace.slot(surface) else 0,
+                .focus_order = surface.focus_order,
+                .active = selected == surface.map_id,
+                .minimized = surface.minimized,
+                .tiling = state.tiling,
+                // A dialog or a window of a fixed size floats as well.
+                .floats = state.floats or !state.can_float,
+                .can_float = state.tiling and state.can_float and workspace.visible(surface),
+                .can_split = layouts.inSplit(surface),
+            };
+        }
         count += 1;
     }
     return count;
@@ -501,9 +513,26 @@ export fn desktop_launcher_activate(server: *c.struct_server, id: u64, app_id: [
     return true;
 }
 
-export fn desktop_launcher_close(server: *c.struct_server, id: u64, app_id: [*c]const u8, length: usize, revision: u64, keyboard: bool) bool {
+export fn desktop_launcher_command(server: *c.struct_server, id: u64, app_id: [*c]const u8, length: usize, revision: u64, keyboard: bool, command: c.enum_desktop_launcher_command) bool {
     if (!desktop_launcher_action_allowed(server, keyboard)) return false;
-    c.window_close(launcherBandTarget(server, id, app_id, length, revision) orelse return false);
+    const target = launcherBandTarget(server, id, app_id, length, revision) orelse return false;
+    switch (command) {
+        c.LAUNCHER_CLOSE => c.window_close(target),
+        c.LAUNCHER_TOGGLE_FLOATING => return c.window_toggle_floating(target),
+        c.LAUNCHER_TOGGLE_SPLIT => return layouts.inSplit(target) and c.window_layout_action(target, c.SHORTCUT_LAYOUT_ROTATE),
+        c.LAUNCHER_MOVE_HERE => {
+            const here = workspace.active(server);
+            if (!server.workspace_enabled or workspace.slot(target) == here) return false;
+            var change = layouts.Change.start(server, &.{ workspace.slot(target), here });
+            defer change.end();
+            carry(server, target, here);
+            c.window_refresh(server);
+            server.full_repaint = true;
+            @import("native_repaint_origin.zig").emit(server, .seat_windows_move_to);
+            @import("native_state_note.zig").changed(server);
+        },
+        else => return false,
+    }
     return true;
 }
 
@@ -816,6 +845,19 @@ pub fn ipcSwitchWorkspace(server: *c.struct_server, id: u32) !void {
     if (!switchTo(seat, id)) return error.Unavailable;
 }
 
+/// Moves a window with all it owns. The workspace it leaves forgets that it had
+/// the focus there.
+fn carry(server: *c.struct_server, root: *Surface, destination: u32) void {
+    const focus = &server.workspace_focus[workspace.slot(root) - 1];
+    if (focus.* != 0) {
+        if (ipcWindow(server, focus.*)) |member| {
+            if (workspace.owner(member) == root) focus.* = 0;
+        } else |_| focus.* = 0;
+    }
+    root.workspace_id = destination;
+    root.strip_return = .{};
+}
+
 pub fn ipcMoveWorkspace(server: *c.struct_server, target_id: u64, destination: u32) !void {
     const seat = try ipcWorkspace(server, destination);
     const target = try ipcWindow(server, target_id);
@@ -830,14 +872,7 @@ pub fn ipcMoveWorkspace(server: *c.struct_server, target_id: u64, destination: u
     server.workspace_enabled = true;
     server.workspace_id = previous;
     server.workspace_existing |= workspace.bit(source) | workspace.bit(destination) | workspace.bit(previous);
-    const remembered = server.workspace_focus[source - 1];
-    if (remembered != 0) {
-        if (ipcWindow(server, remembered)) |member| {
-            if (workspace.owner(member) == root) server.workspace_focus[source - 1] = 0;
-        } else |_| server.workspace_focus[source - 1] = 0;
-    }
-    root.workspace_id = destination;
-    root.strip_return = .{};
+    carry(server, root, destination);
     server.workspace_focus[destination - 1] = target_id;
     server.workspace_desktop[destination - 1] = false;
     // Unlike the keyboard move shortcut, Classic IPC selects the

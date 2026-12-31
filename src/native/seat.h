@@ -20,6 +20,7 @@ struct grab {
   bool divider; /* between automatic tiles; the layout holds the split */
   bool paired; /* that divider is the handle between two tiles of a strip */
   bool arrange; /* a tile or column on its way to another place */
+  bool x11_asked; /* begun by the window's X11 client, which may cancel it */
   uint32_t rim_button; /* a Border segment is held, not yet a move: its button */
   struct move_seam_state seam;
 };

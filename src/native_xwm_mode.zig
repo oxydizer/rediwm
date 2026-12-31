@@ -347,11 +347,20 @@ pub const Limits = struct {
     max_width: i32 = 0,
     max_height: i32 = 0,
 
+    /// A size is `base` and whole steps of `step`, in X pixels; 0 for none.
+    base_width: i32 = 0,
+    base_height: i32 = 0,
+    step_width: i32 = 0,
+    step_height: i32 = 0,
+
     pub fn parse(words: []const u32) ?Limits {
         if (words.len == 0) return null;
         const min_flag = (words[0] & (1 << 4)) != 0;
         const max_flag = (words[0] & (1 << 5)) != 0;
-        if ((min_flag and words.len < 7) or (max_flag and words.len < 9)) return null;
+        const step_flag = (words[0] & (1 << 6)) != 0;
+        const base_flag = (words[0] & (1 << 8)) != 0;
+        if ((min_flag and words.len < 7) or (max_flag and words.len < 9) or
+            (step_flag and words.len < 11) or (base_flag and words.len < 17)) return null;
         var result: Limits = .{};
         if (min_flag) {
             result.min_width = @bitCast(words[5]);
@@ -360,6 +369,20 @@ pub const Limits = struct {
         if (max_flag) {
             result.max_width = @bitCast(words[7]);
             result.max_height = @bitCast(words[8]);
+        }
+        const length = struct {
+            fn of(word: u32) i32 {
+                const value: i32 = @bitCast(word);
+                return if (value > 0 and value <= std.math.maxInt(u16)) value else 0;
+            }
+        }.of;
+        if (step_flag) {
+            result.step_width = length(words[9]);
+            result.step_height = length(words[10]);
+        }
+        if (base_flag) {
+            result.base_width = length(words[15]);
+            result.base_height = length(words[16]);
         }
         if (result.min_width < 0 or result.min_height < 0 or result.max_width < 0 or result.max_height < 0 or
             result.min_width > std.math.maxInt(u16) or result.min_height > std.math.maxInt(u16) or
@@ -381,15 +404,65 @@ pub const Limits = struct {
         };
     }
 
+    /// The largest size of whole steps that fits, as Classic has it.
+    pub fn stepped(self: Limits, rect: Rect) Rect {
+        var result = rect;
+        result.width = scale.wholeSteps(rect.width, self.base_width, self.step_width);
+        result.height = scale.wholeSteps(rect.height, self.base_height, self.step_height);
+        return result;
+    }
+
     pub fn constrain(self: Limits, rect: Rect) Rect {
         var result = rect;
         result.width = @max(rect.width, self.min_width);
         result.height = @max(rect.height, self.min_height);
         if (self.max_width != 0) result.width = @min(result.width, self.max_width);
         if (self.max_height != 0) result.height = @min(result.height, self.max_height);
-        return result;
+        return self.stepped(result);
     }
 };
+
+/// The direction of a `_NET_WM_MOVERESIZE` message, as the edges of xdg-shell.
+/// Null for the two that the keyboard would go on with, and for no direction.
+pub fn grip(direction: u32) ?union(enum) { edges: u32, cancel } {
+    const top = 1;
+    const bottom = 2;
+    const left = 4;
+    const right = 8;
+    return switch (direction) {
+        0 => .{ .edges = top | left },
+        1 => .{ .edges = top },
+        2 => .{ .edges = top | right },
+        3 => .{ .edges = right },
+        4 => .{ .edges = bottom | right },
+        5 => .{ .edges = bottom },
+        6 => .{ .edges = bottom | left },
+        7 => .{ .edges = left },
+        8 => .{ .edges = 0 },
+        11 => .cancel,
+        else => null,
+    };
+}
+
+test "X11 resize increments count from the base, and bad ones do not" {
+    const t = std.testing;
+    var words: [18]u32 = @splat(0);
+    words[0] = (1 << 6) | (1 << 8);
+    words[9] = 10;
+    words[10] = 20;
+    words[15] = 4;
+    words[16] = 6;
+    const limits = Limits.parse(&words).?;
+    try t.expectEqual(Rect{ .width = 404, .height = 306 }, limits.constrain(.{ .width = 413, .height = 325 }));
+    try t.expectEqual(Rect{ .width = 404, .height = 306 }, limits.constrain(.{ .width = 404, .height = 306 }));
+    try t.expectEqual(Rect{ .width = 3, .height = 6 }, limits.stepped(.{ .width = 3, .height = 6 }));
+    try t.expect(Limits.parse(words[0..10]) == null);
+    words[9] = 0x8000_0000;
+    words[10] = 0;
+    try t.expectEqual(Rect{ .width = 413, .height = 325 }, Limits.parse(&words).?.constrain(.{ .width = 413, .height = 325 }));
+    try t.expect(grip(9) == null and grip(10) == null and grip(12) == null);
+    try t.expectEqual(@as(u32, 10), grip(4).?.edges);
+}
 
 test "X11 normal hints validate signed min and max and convert for shared placement" {
     const t = std.testing;

@@ -70,7 +70,7 @@ pub fn claimWindow(windows: []const Window, matches: []?u64, live_id: u64, ident
     for (windows, 0..) |saved, index| {
         if (matches[index] != null or !std.mem.eql(u8, saved.app_id, identity.app_id) or !std.mem.eql(u8, saved.backend, identity.backend)) continue;
         if (found == null) found = index;
-        if (std.mem.eql(u8, saved.instance, identity.instance)) {
+        if (std.mem.eql(u8, identity.backend, "xwayland") and std.mem.eql(u8, saved.instance, identity.instance)) {
             found = index;
             break;
         }
@@ -264,6 +264,18 @@ fn validateTree(nodes: []const Node, cursor: *usize, depth: usize) !void {
 
 /// Writes a snapshot without the fields that are absent by default.
 pub fn stringify(a: std.mem.Allocator, saved: Saved) ![]u8 {
+    // New snapshots never capture a title. Also protect the serialization
+    // boundary if a caller explicitly resaves a parsed legacy snapshot.
+    // Keep the old field readable and never mutate the source or its file.
+    for (saved.windows) |window| {
+        if (window.title.len == 0) continue;
+        const windows = try a.dupe(Window, saved.windows);
+        defer a.free(windows);
+        for (windows) |*copy| copy.title = "";
+        var sanitized = saved;
+        sanitized.windows = windows;
+        return std.json.Stringify.valueAlloc(a, sanitized, .{ .emit_null_optional_fields = false });
+    }
     return std.json.Stringify.valueAlloc(a, saved, .{ .emit_null_optional_fields = false });
 }
 
@@ -467,7 +479,7 @@ test "saved window claim uses the instance, then saved order, and never a title"
     const a = std.testing.allocator;
     const bytes =
         \\{"workspaces":[{"id":1},{"id":2}],"windows":[
-        \\ {"app_id":"editor","backend":"xdg","title":"First","workspace":1,"order":10,"geometry":{"x":10,"y":1,"width":200,"height":100}},
+        \\ {"app_id":"editor","backend":"xdg","title":"First","instance":"legacy-unused","workspace":1,"order":10,"geometry":{"x":10,"y":1,"width":200,"height":100}},
         \\ {"app_id":"editor","backend":"xwayland","title":"First","instance":"one","workspace":1,"order":11,"geometry":{"x":11,"y":1,"width":200,"height":100}},
         \\ {"app_id":"editor","backend":"xdg","title":"Second","workspace":2,"order":12,"geometry":{"x":12,"y":1,"width":200,"height":100}},
         \\ {"app_id":"editor","backend":"xwayland","title":"First","instance":"two","workspace":2,"order":13,"geometry":{"x":13,"y":1,"width":200,"height":100}},
@@ -490,6 +502,22 @@ test "saved window claim uses the instance, then saved order, and never a title"
     try std.testing.expectEqual(Claim.unmatched, claimWindow(windows, &matches, 105, editor));
     try std.testing.expectEqual(Claim{ .claimed = 1 }, claimWindow(windows, &matches, 105, .{ .app_id = "editor", .backend = "xwayland", .instance = "renamed" }));
     try std.testing.expectEqualSlices(?u64, &.{ 101, 105, 103, 102, 104 }, &matches);
+
+    // Legacy strings remain readable but cannot cross the new save boundary.
+    const serialized = try stringify(a, saved.value);
+    defer a.free(serialized);
+    try std.testing.expectEqualStrings("First", saved.value.windows[0].title);
+    var restored = try parse(a, serialized);
+    defer restored.deinit();
+    for (restored.value.windows, windows) |actual, original| {
+        try std.testing.expectEqualStrings("", actual.title);
+        try std.testing.expectEqualStrings(original.app_id, actual.app_id);
+        try std.testing.expectEqualStrings(original.backend, actual.backend);
+        try std.testing.expectEqualStrings(original.instance, actual.instance);
+        try std.testing.expectEqual(original.order, actual.order);
+        try std.testing.expectEqual(original.workspace, actual.workspace);
+        try std.testing.expectEqual(original.geometry, actual.geometry);
+    }
 }
 test "saved window claim preserves occurrence order when titles and instances duplicate" {
     const g: Geometry = .{ .x = 0, .y = 0, .width = 10, .height = 10 };

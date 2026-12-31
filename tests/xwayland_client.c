@@ -223,6 +223,26 @@ static int mode_info(xcb_screen_t *screen) {
     return 0;
 }
 
+// Asks the window manager to move (8) or resize (0-7) the window by the button
+// that is held, or to stop that (11). The press must be ungrabbed first.
+static void move_resize(xcb_screen_t *screen, uint32_t direction) {
+    xcb_client_message_event_t event = {0};
+    event.response_type = XCB_CLIENT_MESSAGE;
+    event.format = 32;
+    event.window = win;
+    event.type = intern("_NET_WM_MOVERESIZE");
+    event.data.data32[2] = direction;
+    event.data.data32[3] = 1;
+    event.data.data32[4] = 1; // application request
+    xcb_ungrab_pointer(conn, XCB_CURRENT_TIME);
+    xcb_send_event(conn, 0, screen->root,
+        XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT | XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY,
+        (const char *)&event);
+    xcb_flush(conn);
+    printf("asked %u\n", direction);
+    fflush(stdout);
+}
+
 static int mode_change(xcb_screen_t *screen, const char *line) {
     unsigned action = 0, selection = 0;
     if (sscanf(line, "%u %u", &action, &selection) != 2 || action > 2 ||
@@ -436,6 +456,15 @@ static int handle_command(xcb_screen_t *screen, const char *line) {
                                 XCB_ATOM_WM_SIZE_HINTS, 32, 18, hints);
             xcb_flush(conn);
         }
+    } else if (strncmp(line, "steps ", 6) == 0) {
+        int32_t hints[18] = {(1 << 6) | (1 << 8)}; // PResizeInc and PBaseSize
+        if (sscanf(line + 6, "%d %d %d %d", &hints[9], &hints[10], &hints[15], &hints[16]) == 4) {
+            xcb_change_property(conn, XCB_PROP_MODE_REPLACE, win, XCB_ATOM_WM_NORMAL_HINTS,
+                                XCB_ATOM_WM_SIZE_HINTS, 32, 18, hints);
+            xcb_flush(conn);
+        }
+    } else if (strncmp(line, "move-resize ", 12) == 0) {
+        move_resize(screen, (uint32_t)atoi(line + 12));
     } else if (strncmp(line, "resize ", 7) == 0) {
         int w = 0, h = 0;
         if (sscanf(line + 7, "%d %d", &w, &h) == 2 && w > 0 && h > 0) {

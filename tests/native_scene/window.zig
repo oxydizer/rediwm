@@ -740,9 +740,18 @@ test "edge drop pins the pointer output across delayed configure and preserves f
     s.fullscreen = true;
     try expect(!c.window_edge_drop(&s, 639.75, 250, &target, null));
     s.fullscreen = false;
+    // Managed X11 windows can snap. An override-redirect surface has
+    // no XDG toplevel and must reject even a matching preview.
+    const top = s.top;
+    s.top = null;
     s.xwayland = true;
+    s.xwindow = @ptrCast(&s); // identity only
+    s.x_unmanaged = true;
     try expect(!c.window_edge_drop(&s, 639.75, 250, &target, null));
+    s.x_unmanaged = false;
+    s.xwindow = null;
     s.xwayland = false;
+    s.top = top;
     s.window.limits.min_width = 400;
     try expect(!c.window_edge_drop(&s, 639.75, 250, &target, null));
     s.window.limits.min_width = 0;

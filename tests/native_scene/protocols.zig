@@ -577,6 +577,7 @@ const Surface = c.struct_surface;
 export fn map_content(_: *Surface) void {}
 export fn desktop_windows_changed(_: *c.struct_server) void {}
 export fn desktop_changed(_: *c.struct_server) void {}
+export fn desktop_peek_end(_: ?*anyopaque) void {}
 export fn repaint(_: *c.struct_server) void {}
 export fn frame_time_ms() u32 {
     return 0;
