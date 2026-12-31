@@ -53,7 +53,8 @@ pub fn pointerEnter(seat: *Seat, resource: Resource, event: u32) void {
     sendFrame(resource);
 }
 
-pub fn hover(seat: *Seat, target: ?*Surface) void {
+pub fn hover(seat: *Seat, requested: ?*Surface) void {
+    const target: ?*Surface = if (PolkitKeys.current(seat) != null) null else requested;
     if (seat.hover == @as([*c]Surface, target)) return;
     // The actual XDG move/resize, DnD and window-menu handlers consume
     // the press serial before intentionally retiring pointer hover. They
@@ -345,6 +346,7 @@ pub fn syncResizeCursor(seat: *Seat) void {
 }
 
 pub fn sync(seat: *Seat) void {
+    if (PolkitKeys.current(seat) != null) return;
     defer syncResizeCursor(seat);
     const server: *Server = seat.server;
     c.touch_sync(&seat.touch);
@@ -383,6 +385,7 @@ pub fn sync(seat: *Seat) void {
 }
 
 export fn seat_touch_focus(seat: *Seat, touched: ?*Surface) bool {
+    if (PolkitKeys.current(seat) != null) return false;
     const server: *Server = seat.server;
     if (server.locker != null) {
         const target = touched orelse return false;

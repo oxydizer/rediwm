@@ -3962,3 +3962,51 @@ test "polkit keyboard exclusion refuses held keys and drains before client refoc
     try expect(next != 0 and next != serial and !replay_polkit_retire(seat, serial));
     try expect(replay_polkit_retire(seat, next));
 }
+
+test "polkit pointer exclusion drains the bound release before restoring client hover" {
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    seat.active = true;
+    seat.inside = true;
+    popup = null;
+    panel = false;
+    under = 0;
+    defer under = null;
+    menu = false;
+    exclusive = null;
+    modal = null;
+    inside_target = true;
+    trace.listener(c.struct_wl_seat_listener, 1).capabilities.?(seat, trace.proxy(c.struct_wl_seat, 1), c.WL_SEAT_CAPABILITY_POINTER);
+    const pointer = seat.pointer orelse return error.NoPointer;
+    device(0, 0);
+    try expect(slots[12].requests != null);
+    server.sync_focus.?(seat);
+    try expect(seat.hover == &surfaces[0]);
+    const old_hook = trace.event_arguments;
+    trace.event_arguments = observeButtonWire;
+    defer trace.event_arguments = old_hook;
+    wire_buttons = 0;
+    c.seat_button(seat, pointer, 1, 1, 272, c.WL_POINTER_BUTTON_STATE_PRESSED);
+    try expect(wire_buttons == 1 and seat.buttons != 0 and replay_polkit_acquire(seat) == 0);
+    c.seat_button(seat, pointer, 2, 2, 272, c.WL_POINTER_BUTTON_STATE_RELEASED);
+    try expect(wire_buttons == 2);
+    direct_touch_active = true;
+    defer direct_touch_active = false;
+    try expect(replay_polkit_acquire(seat) == 0);
+    direct_touch_active = false;
+    const serial = replay_polkit_acquire(seat);
+    try expect(serial != 0 and seat.hover == null);
+    c.seat_motion(seat, pointer, 3, 256, 512);
+    server.sync_focus.?(seat);
+    try expect(seat.x == 256 and seat.y == 512 and seat.hover == null);
+    try expect(!c.seat_touch_focus(seat, &surfaces[0]));
+    c.seat_button(seat, pointer, 4, 4, 272, c.WL_POINTER_BUTTON_STATE_PRESSED);
+    try expect(replay_polkit_retire(seat, serial));
+    c.seat_button(seat, null, 5, 5, 272, c.WL_POINTER_BUTTON_STATE_RELEASED);
+    try expect(seat.hover == null and !replay_polkit_retire(seat, serial));
+    c.seat_button(seat, pointer, 6, 6, 272, c.WL_POINTER_BUTTON_STATE_RELEASED);
+    try expect(wire_buttons == 2 and seat.hover == &surfaces[0] and seat.buttons == 0);
+    c.seat_button(seat, pointer, 7, 7, 272, c.WL_POINTER_BUTTON_STATE_PRESSED);
+    c.seat_button(seat, pointer, 8, 8, 272, c.WL_POINTER_BUTTON_STATE_RELEASED);
+    try expect(wire_buttons == 4);
+}
