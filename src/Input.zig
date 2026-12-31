@@ -489,6 +489,7 @@ pub fn hyprShape(input: *const Input, name: [*:0]const u8) bool {
 }
 
 pub fn deinit(input: *Input) void {
+    input.server.prompt_capture.leaveSeat(true);
     if (input.tiling_grab) |*grab| {
         if (grab.snapshot) |*tree| tree.deinit(gpa);
         if (grab.undo_snapshot) |snapshot| snapshot.destroy();

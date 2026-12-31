@@ -259,6 +259,7 @@ pub fn addZig(ctx: Context, session: Session, backend: @import("context.zig").Co
         .link_libc = true,
     });
     classic_capture.addImport("wayland", wayland);
+    classic_capture.addImport("wlroots", wlroots);
     classic_capture.addImport("platform", ctx.platform_mod);
     classic_capture.addImport("c", ctx.c.libc);
     classic_capture.addImport("c_png", ctx.c.png);
@@ -390,6 +391,15 @@ pub fn addZig(ctx: Context, session: Session, backend: @import("context.zig").Co
         .link_libc = true,
     }) });
     authority_grant_tests.root_module.addImport("dbus", dbus_mod);
+    // Fence revocation now owns a real Classic presentation buffer. Mirror
+    // the existing classic_capture target's actual dependency modules.
+    authority_grant_tests.root_module.addImport("wlroots", wlroots);
+    authority_grant_tests.root_module.addImport("wayland", wayland);
+    authority_grant_tests.root_module.addImport("platform", ctx.platform_mod);
+    authority_grant_tests.root_module.addImport("c", ctx.c.libc);
+    authority_grant_tests.root_module.addImport("c_png", ctx.c.png);
+    authority_grant_tests.root_module.linkSystemLibrary("png16", .{});
+    authority_grant_tests.root_module.linkSystemLibrary("wayland-server", .{});
     b.step("test-secret-authority-grant", "Test one-use lease-bound authority challenge and checked synthetic observations").dependOn(&b.addRunArtifact(authority_grant_tests).step);
 
     // Disposable private-bus login observation transport; no installed
@@ -406,12 +416,19 @@ pub fn addZig(ctx: Context, session: Session, backend: @import("context.zig").Co
     authority_observer_fixture.root_module.addImport("platform", ctx.platform_mod);
     authority_observer_fixture.root_module.addImport("dbus", dbus_mod);
     authority_observer_fixture.root_module.addImport("wayland", wayland);
+    authority_observer_fixture.root_module.addImport("wlroots", wlroots);
     authority_observer_fixture.root_module.linkSystemLibrary("wayland-server", .{});
     authority_observer_fixture.root_module.addImport("c", ctx.c.libc);
     authority_observer_fixture.root_module.addCSourceFile(.{
         .file = b.path("src/secret_service/supervisor_spawn.c"),
         .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" },
     });
+    if (target.result.os.tag == .linux) {
+        authority_observer_fixture.root_module.addCSourceFile(.{
+            .file = b.path("src/secret_service/authority_process_fixture.c"),
+            .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" },
+        });
+    }
     const observer_offline = b.addSystemCommand(&.{"python3"});
     observer_offline.addFileArg(b.path("tests/secret_authority_observer.py"));
     observer_offline.addArtifactArg(authority_observer_fixture);

@@ -1,6 +1,18 @@
 // Owned output assembly, wlroots 0.20 ABI. Geometry is resolved by projection;
 // scene nodes below are resource/feedback transports, never world geometry.
 #include "scene_output_internal.h"
+#include <wlr/backend/headless.h>
+
+// Negative screen for both private and clean CPU submissions. Only the
+// headless backend has no physical planes here. Even a hidden cursor can
+// acquire a new image asynchronously. Never mutate cursor policy to pass.
+bool rediwm_prompt_output_isolated(struct wlr_output *out) {
+    return wlr_output_is_headless(out) && !out->non_desktop &&
+        !out->hardware_cursor && !out->cursor_front_buffer &&
+        out->attach_render_locks == 0 &&
+        out->cursors.next == &out->cursors && out->cursors.prev == &out->cursors &&
+        out->layers.next == &out->layers && out->layers.prev == &out->layers;
+}
 
 // The parts: scene_output_collect.c turns the graph into this frame's entries,
 // scene_output_effects.c decides which glass blurs are re-taken and
@@ -11,6 +23,7 @@ struct rediwm_output_renderer *rediwm_output_renderer_create(struct wlr_renderer
     struct rediwm_output_renderer *r = calloc(1, sizeof(*r));
     if (!r) return NULL;
     r->wlr_renderer = renderer;
+    r->prompt_allocator = allocator;
     r->pass = rediwm_scene_renderer_create_for_output(renderer, allocator, loop);
     if (!r->pass) { free(r); return NULL; }
     wl_array_init(&r->entries);
@@ -588,4 +601,225 @@ done:
     if (os) finish_effect_caches(os, ok);
     scene_output_clear_entries(r);
     return ok;
+}
+
+// Dedicated prompt producer. No scene entries, swapchain acquisition, cursor,
+// effects, output commit or fallback. Each timeline belongs to one allocation.
+#if defined(__linux__) && defined(__has_include)
+#if __has_include(<linux/sync_file.h>) && __has_include(<sys/ioctl.h>)
+#include <sys/ioctl.h>
+#include <linux/sync_file.h>
+#include <xf86drm.h>
+#ifdef SYNC_IOC_FILE_INFO
+#define REDIWM_PROMPT_SYNC_FILE 1
+#endif
+#endif
+#endif
+
+#ifdef REDIWM_PROMPT_SYNC_FILE
+#include <unistd.h>
+#include <wlr/backend.h>
+#include <wlr/render/wlr_renderer.h>
+#include <wlr/render/dmabuf.h>
+
+// wlroots 0.20.2 borrows the DRM fd through the final timeline unref.
+// The backend fd is the seat device itself. A retained dup shares its
+// authority across VT changes, while closing on loss can strand borrowers.
+// No public last-unref notification or independently revocable timeline
+// owner has been established. Refuse before touching any session device.
+static int prompt_timeline_fd(void) {
+    return -1;
+}
+
+struct prompt_gpu {
+    struct wlr_buffer *buffer;
+    struct wlr_drm_syncobj_timeline *render, *display;
+    struct wlr_output *output;
+    void (*release)(struct prompt_gpu *);
+    void (*stage)(struct prompt_gpu *, struct wlr_output_state *);
+    bool (*bind_display)(struct prompt_gpu *);
+    int (*status)(struct prompt_gpu *, bool);
+    // C-private tail. No references to a ledger or output after release.
+    struct rediwm_output_renderer *owner;
+    int render_fd, display_fd;
+    bool submitted, staged, bound, fault;
+    size_t pixels;
+    struct prompt_gpu *next;
+};
+
+// Compositor thread only. Retired entries still charge the allocation cap.
+// Never infer release from a present, or a present from a release fence.
+
+static int prompt_gpu_status(struct prompt_gpu *gpu, bool display) {
+    // While attached, release is only a veto. The primary plane normally
+    // materializes point 1 when replaced, superseded or cleared. Never
+    // export an absent point. WAIT_AVAILABLE uses a zero timeout in 0.20.2.
+    if (display && gpu->display_fd < 0) {
+        bool available = false;
+        if (gpu->fault || !gpu->staged || !wlr_drm_syncobj_timeline_check(
+                gpu->display, 1, DRM_SYNCOBJ_WAIT_FLAGS_WAIT_AVAILABLE, &available)) {
+            gpu->fault = true;
+            return -1;
+        }
+        return available ? 1 : 0;
+    }
+    const int fd = display ? gpu->display_fd : gpu->render_fd;
+    struct sync_file_info info = {0};
+    // Snapshot the original sync_file, not a later export of a timeline
+    // which may have advanced. A negative fence status is not success.
+    if (gpu->fault || fd < 0 || ioctl(fd, SYNC_IOC_FILE_INFO, &info) != 0 ||
+            !info.num_fences || info.status < 0 || info.status > 1) {
+        gpu->fault = true;
+        return -1;
+    }
+    return info.status;
+}
+
+static bool prompt_gpu_bind_display(struct prompt_gpu *gpu) {
+    if (!gpu->staged || gpu->bound || prompt_gpu_status(gpu, true) != 0) return false;
+    gpu->bound = true;
+    return true;
+}
+
+static bool prompt_gpu_idle(struct prompt_gpu *gpu) {
+    if (gpu->buffer && gpu->buffer->n_locks != 0) return false;
+    if (gpu->submitted && prompt_gpu_status(gpu, false) != 1) return false;
+    if (!gpu->staged) return true;
+    // Detached custody only. This permits producer cleanup, never a
+    // presentation receipt or a clean replacement for the modal fence.
+    if (gpu->display_fd < 0) {
+        if (prompt_gpu_status(gpu, true) != 1) return false;
+        gpu->display_fd = wlr_drm_syncobj_timeline_export_sync_file(gpu->display, 1);
+        if (gpu->display_fd < 0) {
+            gpu->fault = true;
+            return false;
+        }
+    }
+    return prompt_gpu_status(gpu, true) == 1;
+}
+
+static void prompt_gpu_destroy(struct prompt_gpu *gpu) {
+    struct rediwm_output_renderer *r = gpu->owner;
+    if (gpu->render_fd >= 0) close(gpu->render_fd);
+    if (gpu->display_fd >= 0) close(gpu->display_fd);
+    if (gpu->buffer) wlr_buffer_drop(gpu->buffer);
+    if (gpu->render) wlr_drm_syncobj_timeline_unref(gpu->render);
+    if (gpu->display) wlr_drm_syncobj_timeline_unref(gpu->display);
+    // The process owns the borrowed timeline descriptor independently.
+    r->prompt_pixels -= gpu->pixels;
+    r->prompt_count--;
+    free(gpu);
+}
+
+// One bounded sweep on private allocation or terminal shutdown. Detach
+// first so release callbacks cannot extend this pass or reuse its slots.
+// Missing points (including a rejected/ambiguous staged commit), device
+// errors and failed exports stay quarantined. Exhaustion denies new work.
+static void prompt_gpu_reap(struct rediwm_output_renderer *r) {
+    r->prompt_sweeping = true;
+    struct prompt_gpu *batch = r->prompt_retired;
+    r->prompt_retired = NULL;
+    while (batch) {
+        struct prompt_gpu *gpu = batch;
+        batch = gpu->next;
+        if (prompt_gpu_idle(gpu)) {
+            prompt_gpu_destroy(gpu);
+        } else {
+            gpu->next = r->prompt_retired;
+            r->prompt_retired = gpu;
+        }
+    }
+    r->prompt_sweeping = false;
+}
+
+static void prompt_gpu_release(struct prompt_gpu *gpu) {
+    struct rediwm_output_renderer *r = gpu->owner;
+    gpu->output = NULL;
+    if (prompt_gpu_idle(gpu)) {
+        prompt_gpu_destroy(gpu);
+        return;
+    }
+    gpu->next = r->prompt_retired;
+    r->prompt_retired = gpu;
+}
+
+static void prompt_gpu_stage(struct prompt_gpu *gpu, struct wlr_output_state *state) {
+    gpu->staged = true;
+    wlr_output_state_set_wait_timeline(state, gpu->render, 1);
+    wlr_output_state_set_signal_timeline(state, gpu->display, 1);
+}
+
+struct prompt_gpu *rediwm_prompt_gpu_black(struct rediwm_output_renderer *r,
+        struct wlr_output *output) {
+    const int timeline_fd = prompt_timeline_fd();
+    if (timeline_fd < 0) return NULL;
+    if (r->prompt_closing || r->prompt_sweeping) return NULL;
+    prompt_gpu_reap(r);
+    if (r->prompt_closing || output->allocator != r->prompt_allocator ||
+            !output->enabled || !output->allocator || !output->swapchain ||
+            !output->renderer || output->renderer != r->wlr_renderer ||
+            !output->renderer->features.timeline || !output->backend->features.timeline)
+        return NULL;
+    const struct wlr_drm_format *format = &output->swapchain->format;
+    if (format->format != DRM_FORMAT_XRGB8888 && format->format != DRM_FORMAT_ARGB8888)
+        return NULL;
+    if (output->width <= 0 || output->height <= 0) return NULL;
+    const uint64_t pixels = (uint64_t)output->width * output->height;
+    if (r->prompt_count >= 64 ||
+            pixels > 32u * 1024u * 1024u - r->prompt_pixels) return NULL;
+    struct prompt_gpu *gpu = calloc(1, sizeof(*gpu));
+    if (!gpu) return NULL;
+    gpu->owner = r;
+    r->prompt_count++;
+    r->prompt_pixels += pixels;
+    gpu->pixels = pixels;
+    gpu->render_fd = gpu->display_fd = -1;
+    gpu->bind_display = prompt_gpu_bind_display;
+    gpu->status = prompt_gpu_status;
+    gpu->output = output;
+    gpu->release = prompt_gpu_release;
+    gpu->stage = prompt_gpu_stage;
+    gpu->render = wlr_drm_syncobj_timeline_create(timeline_fd);
+    gpu->display = wlr_drm_syncobj_timeline_create(timeline_fd);
+    if (!gpu->render || !gpu->display) goto fail;
+    gpu->buffer = wlr_allocator_create_buffer(output->allocator, output->width, output->height, format);
+    struct wlr_dmabuf_attributes dma;
+    if (!gpu->buffer || !wlr_buffer_get_dmabuf(gpu->buffer, &dma) ||
+            dma.format != format->format || dma.width != output->width || dma.height != output->height)
+        goto fail;
+    struct wlr_render_pass *pass = rediwm_scene_pass_begin(r->pass, gpu->buffer,
+        &(struct wlr_buffer_pass_options){.signal_timeline = gpu->render, .signal_point = 1});
+    if (!pass) goto fail;
+    wlr_render_pass_add_rect(pass, &(struct wlr_render_rect_options){
+        .box = {0, 0, output->width, output->height}, .color = {0, 0, 0, 1},
+        .blend_mode = WLR_RENDER_BLEND_MODE_NONE});
+    gpu->submitted = true;
+    const bool ok = wlr_render_pass_submit(pass);
+    gpu->render_fd = wlr_drm_syncobj_timeline_export_sync_file(gpu->render, 1);
+    if (!ok || gpu->render_fd < 0) goto fail;
+    return gpu;
+fail:
+    prompt_gpu_release(gpu);
+    return NULL;
+}
+#else
+// Keep the private ABI, but never substitute an unsynchronized producer.
+struct prompt_gpu;
+struct prompt_gpu *rediwm_prompt_gpu_black(struct rediwm_output_renderer *r,
+        struct wlr_output *output) {
+    (void)r;
+    (void)output;
+    return NULL;
+}
+#endif
+
+// The owner seals allocation before callbacks can run. A detached ledger
+// alone is insufficient: even an active, unqueued producer pins its owner.
+bool rediwm_output_prompt_shutdown(struct rediwm_output_renderer *r) {
+    r->prompt_closing = true;
+    if (r->prompt_sweeping) return false;
+#ifdef REDIWM_PROMPT_SYNC_FILE
+    prompt_gpu_reap(r);
+#endif
+    return r->prompt_count == 0 && r->prompt_pixels == 0 && !r->prompt_retired;
 }

@@ -40,6 +40,14 @@ pub const Renderer = opaque {
     extern fn rediwm_output_renderer_release_cover_flow(renderer: *Renderer) void;
     /// Frees the cover-flow card texture once the switcher has closed.
     pub const releaseCoverFlow = rediwm_output_renderer_release_cover_flow;
+    extern fn rediwm_output_prompt_shutdown(renderer: *Renderer) bool;
+    pub fn shutdownPrompt(renderer: *Renderer) void {
+        if (!rediwm_output_prompt_shutdown(renderer)) {
+            const std = @import("std");
+            std.log.err("private GPU producer still live at shutdown; refusing device teardown", .{});
+            std.process.exit(1);
+        }
+    }
     extern fn rediwm_output_renderer_destroy(renderer: ?*Renderer) void;
     pub const destroy = rediwm_output_renderer_destroy;
     extern fn rediwm_scene_output_build_state(renderer: *Renderer, projection: *Projection, output: *SceneOutput, state: *wlr.Output.State, panorama_wallpaper: ?*const @import("node.zig").Node) bool;

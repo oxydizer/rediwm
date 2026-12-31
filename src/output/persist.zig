@@ -113,7 +113,7 @@ const Snapshot = struct {
             const mode = Output.resolveDisplayMode(out, self.width, self.height, self.refresh) orelse return false;
             mode.setState(&state);
         }
-        return out.commitState(&state);
+        return output.server.prompt_capture.commitOrdinary(out, &state);
     }
 };
 
@@ -200,7 +200,7 @@ const Task = struct {
         proposed.patch.output = "";
         if (!std.meta.eql(proposed.patch, self.patch)) return error.OutputChanged;
         if (proposed.changes_state) {
-            if (!output.wlr_output.commitState(&state)) return error.RejectedMode;
+            if (!server.prompt_capture.commitOrdinary(output.wlr_output, &state)) return error.RejectedMode;
             self.committed = Snapshot.from(output);
         }
 

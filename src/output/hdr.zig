@@ -257,7 +257,7 @@ pub fn commitEnabling(server: *Server, out: *wlr.Output, base: *wlr.Output.State
         }
         const description = describe(result.edid);
         if (attempt.copy(base) and enableFormat(out, &attempt, &description, base, server.renderer_policy.prefer_xb30)) {
-            if (commitWith(out, &attempt, result.inherited)) {
+            if (commitWith(server, out, &attempt, result.inherited)) {
                 result.on = out.image_description != null;
                 // Accepted but not shown: refused, as `policy.committed` would.
                 result.tried = !result.on;
@@ -269,17 +269,17 @@ pub fn commitEnabling(server: *Server, out: *wlr.Output, base: *wlr.Output.State
         if (attempt.copy(base)) {
             attempt.allow_reconfiguration = true;
             attempt.setRenderFormat(format_sdr);
-            if (attempt.setImageDescription(null) and commitWith(out, &attempt, result.inherited)) return true;
+            if (attempt.setImageDescription(null) and commitWith(server, out, &attempt, result.inherited)) return true;
         }
     }
-    return commitWith(out, base, result.inherited);
+    return commitWith(server, out, base, result.inherited);
 }
 
 /// Commits `state`, with `inherited` as its buffer when that buffer has the
 /// state's mode size and render format; if that commit fails, or the buffer
 /// does not fit, without it (wlroots then allocates a black one).
-fn commitWith(out: *wlr.Output, state: *const wlr.Output.State, inherited: ?*wlr.Buffer) bool {
-    const buffer = inherited orelse return out.commitState(state);
+fn commitWith(server: *Server, out: *wlr.Output, state: *const wlr.Output.State, inherited: ?*wlr.Buffer) bool {
+    const buffer = inherited orelse return server.prompt_capture.commitOrdinary(out, state);
     const display_mode = pendingMode(out, state);
     const render_format = if (state.committed.render_format) state.render_format else out.render_format;
     if (buffer.width == display_mode[0] and buffer.height == display_mode[1] and
@@ -289,11 +289,11 @@ fn commitWith(out: *wlr.Output, state: *const wlr.Output.State, inherited: ?*wlr
         defer with.finish();
         if (with.copy(state)) {
             with.setBuffer(buffer);
-            if (out.commitState(&with)) return true;
+            if (server.prompt_capture.commitOrdinary(out, &with)) return true;
             log.info("output '{s}': the inherited frame did not commit; enabling with a black frame", .{out.name});
         }
     }
-    return out.commitState(state);
+    return server.prompt_capture.commitOrdinary(out, state);
 }
 
 /// After a successful `commitEnabling`: the `Output` looks as though
@@ -399,6 +399,7 @@ pub fn committed(output: *Output, state: *const wlr.Output.State, success: bool)
 /// Has the output pass blend `output` as wanted and encode for its signal.
 /// Each call is cheap; a change repaints the output.
 pub fn sync(output: *Output) void {
+    if (!output.server.prompt_capture.ordinaryAllowed()) return;
     const server = output.server;
     const scene_output = server.scene_outputs.get(output.wlr_output) orelse return;
     // wlroots converts a hardware cursor using the transfer function's

@@ -58,6 +58,7 @@ pub const Selection = struct {
     }
 
     pub fn deinit(self: Selection) void {
+        self.output.shutdownPrompt();
         self.output.destroy();
         self.allocator.destroy();
         self.renderer.destroy();
@@ -152,6 +153,9 @@ pub fn deviceLost(listener: *wl.Listener(void)) void {
     const server: *Server = @fieldParentPtr("renderer_lost", listener);
     if (server.renderer_device_lost) return;
     server.renderer_device_lost = true;
+    // Terminating the display loop does not synchronously detach a prompt.
+    // Latch renderer loss first so cancellation cannot re-enter this path.
+    server.prompt_capture.lose(.end);
     activation.reportRendererLost(server.environ);
     server.wl_server.terminate();
 }
