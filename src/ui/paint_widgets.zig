@@ -74,6 +74,7 @@ fn paintProximitySample(widget: *const Widget, renderer: *Renderer) void {
         .toggle => |data| data.disabled,
         .select => |data| data.disabled,
         .slider => |data| data.disabled,
+        .segmented => |data| !data.hasChoice(),
         else => false,
     };
     if (disabled) return;
@@ -403,7 +404,7 @@ pub fn paintSegmented(widget: *const Widget, data: SegmentedData, renderer: *Ren
         .color = palette.surface,
         .radius = palette.radius,
         .border_width = 1,
-        .border_color = if (ui_input.isFocused(widget)) palette.accent else palette.border,
+        .border_color = if (data.hasChoice() and ui_input.isFocused(widget)) palette.accent else palette.border,
         .relief = palette.segmented_relief,
     });
     if (data.labels.len == 0) return;
@@ -418,6 +419,7 @@ pub fn paintSegmented(widget: *const Widget, data: SegmentedData, renderer: *Ren
             .w = cell_w - 4,
             .h = widget.computed_height,
         }, palette.radius, &palette, .{
+            .disabled = !data.hasChoice() or !data.optionEnabled(i),
             .hovered = data.hovered == i,
             .focused = data.hovered == null and focus_segment == i and ui_input.isFocused(widget),
         });
@@ -435,7 +437,7 @@ pub fn paintSegmented(widget: *const Widget, data: SegmentedData, renderer: *Ren
             .content = label,
             .font_size = palette.font_size,
             .weight = 600,
-            .color = if (selected) palette.fg else palette.dim,
+            .color = if (!data.optionEnabled(i)) palette.faint else if (selected) palette.fg else palette.dim,
         });
     }
 }

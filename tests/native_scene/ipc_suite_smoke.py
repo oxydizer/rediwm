@@ -215,6 +215,47 @@ def check_close(tmp, ipc):
             stop_process(client)
 
 
+def check_border_policy(tmp, ipc):
+    """Border controls frame other applications whatever is saved, live."""
+    from desktop_zoom import build_client, wait_for
+    build_client(tmp)
+    path = tmp / "rediwm-config.toml"
+    original = path.read_text()
+    env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=wayland_display_name(tmp))
+    name = "border-policy-fixture"
+    client = subprocess.Popen([str(tmp / "client"), "--app-id", name, "--title", name], env=env)
+    try:
+        assert ipc.wait_for("window_mapped", app_id=name)["condition"] == "window_mapped"
+        window_id = next(window["id"] for window in ipc.get_windows() if window["app_id"] == name)
+
+        def frame(controls, saved, rule=""):
+            path.write_text(original.replace('window_controls = "border"', f'window_controls = "{controls}"')
+                            .replace('other_app_chrome = "always"', f'other_app_chrome = "{saved}"') + rule)
+            ipc.reload_config()
+
+        def depth():
+            return ipc.get_window_debug(window_id)["frame_border"]
+
+        wait_for(depth, "no rim with Border")
+        border = depth()
+        # Nothing else redraws here: each change has to repaint by itself.
+        frame("buttons", "always")
+        wait_for(lambda: 0 < depth() < border, "Buttons kept the control band")
+        frame("border", "never")
+        wait_for(lambda: depth() == border, "Border did not override the saved Never")
+        frame("buttons", "never")
+        wait_for(lambda: depth() == 0, "Buttons did not restore the saved Never")
+        frame("buttons", "always")
+        wait_for(depth, "Always did not restore the rim")
+        frame("border", "always", f'\n[[window_rules]]\napp_id = "{name}"\ndecorations = "client"\n')
+        wait_for(lambda: depth() == 0, "Border overrode an explicit window rule")
+        print("PASS: Border frames other applications live and leaves the saved preference and rules alone")
+    finally:
+        stop_process(client)
+        path.write_text(original)
+        ipc.reload_config()
+
+
 def run(outputs):
     with tempfile.TemporaryDirectory(prefix="clint-ipc-") as directory:
         tmp = Path(directory)
@@ -276,6 +317,7 @@ def run(outputs):
                     check_settings(ipc)
                     check_focus(tmp, ipc)
                     check_close(tmp, ipc)
+                    check_border_policy(tmp, ipc)
         except BaseException:
             print((tmp / "compositor.log").read_text(errors="replace"))
             raise

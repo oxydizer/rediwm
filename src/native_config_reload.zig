@@ -306,7 +306,9 @@ pub fn apply(self: *Host, loaded: loader.Config, look: ?theme_settings.ThemeUpda
     const new_cursor = session.cursorSelection(self.env, now);
     if (region_changed or old_cursor.size != new_cursor.size or !textEql(old_cursor.name, new_cursor.name))
         updateChildEnv(self) catch |err| log.warn("launch environment: {t}", .{err});
-    if (old.compositor.windowGap() != now.compositor.windowGap()) native.desktop_repaint(self.server);
+    // Each repaint works out the rims again.
+    if (old.compositor.windowGap() != now.compositor.windowGap() or old.compositor.window_controls != now.compositor.window_controls or
+        old.compositor.otherAppChrome() != now.compositor.otherAppChrome()) native.desktop_repaint(self.server);
     native.desktop_window_rules_refresh(self.server);
     if (self.ipc) |ipc| {
         ipc.checkAllowances();
