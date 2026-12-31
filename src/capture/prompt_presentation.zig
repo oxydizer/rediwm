@@ -14,7 +14,21 @@ pub const Event = union(enum) {
     gpu_commit: struct { output: *wlr.Output, state: *const wlr.Output.State },
     present: bool,
 };
-const Phase = enum { pending, committed, presented };
+// Share only the ordered evidence checks. A lock guard has no grant
+// ticket and must never produce a Lease.Receipt.
+pub const Phase = enum {
+    pending,
+    committed,
+    presented,
+
+    pub fn acceptsCpu(self: Phase, expected: ?*wlr.Buffer, candidate: ?*wlr.Buffer) bool {
+        return self == .pending and candidate != null and candidate == expected;
+    }
+
+    pub fn acceptsPresent(self: Phase, success: bool) bool {
+        return self == .committed and success;
+    }
+};
 
 owner: *const anyopaque,
 ticket: grant.Ticket,
@@ -92,16 +106,23 @@ pub fn takePrivate(self: *Ledger, active: []const usize, id: usize, previous: u3
     const i = self.slot(active, .{ .id = id, .commit = previous + 1 }) orelse return false;
     const item = &self.submissions[i];
     const base = self.buffer(i) orelse return false;
+    if (!matchesCpuState(state, base, width, height, false) or !self.issued[i] or self.submitting[i] or
+        self.phases[i] != .pending or item.scene.gpu != null or !item.scene.isEmpty(self.binding(i))) return false;
+    self.submitting[i] = true;
+    return true;
+}
+
+// The commit event can include backend damage bookkeeping. No layers,
+// timeline fields, cropping or other state can qualify this CPU path.
+pub fn matchesCpuState(state: *const wlr.Output.State, base: *wlr.Buffer, width: i32, height: i32, observed: bool) bool {
     var fields = state.committed;
     if (!fields.buffer or state.tearing_page_flip or state.buffer != base or
         base.width != width or base.height != height or state.buffer_src_box.width != 0 or
         state.buffer_src_box.height != 0 or state.buffer_dst_box.width != 0 or state.buffer_dst_box.height != 0)
         return false;
     fields.buffer = false;
-    if (@as(u32, @bitCast(fields)) != 0 or !self.issued[i] or self.submitting[i] or
-        self.phases[i] != .pending or item.scene.gpu != null or !item.scene.isEmpty(self.binding(i))) return false;
-    self.submitting[i] = true;
-    return true;
+    if (observed) fields.damage = false;
+    return @as(u32, @bitCast(fields)) == 0;
 }
 
 pub fn observedCommit(self: *const Ledger, id: usize) bool {
@@ -165,11 +186,11 @@ pub fn observe(self: *Ledger, active: []const usize, head: Lease.Head, event: Ev
         },
         .commit => |candidate| {
             if (self.submissions[i].scene.gpu != null) return self.reject();
-            if ((self.output_transaction and !self.submitting[i]) or self.phases[i] != .pending or candidate == null or candidate != self.buffer(i)) return self.reject();
+            if ((self.output_transaction and !self.submitting[i]) or !self.phases[i].acceptsCpu(self.buffer(i), candidate)) return self.reject();
             self.phases[i] = .committed;
         },
         .present => |success| {
-            if (!success or self.phases[i] != .committed) return self.reject();
+            if (!self.phases[i].acceptsPresent(success)) return self.reject();
             self.receipts[i] = .{ .head = head, .topology = self.topology, .challenge = self.ticket.challenge, .presented = true };
             self.phases[i] = .presented;
         },

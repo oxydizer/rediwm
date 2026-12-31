@@ -515,6 +515,93 @@ pub const Painted = lock_view.Painted;
 pub const paint = lock_view.paint;
 pub const paintChoices = lock_view.paintChoices;
 
+// Only the disposable headless fixture installs these listeners. Keep the
+// lock and both outputs alive until the listeners have been removed.
+const GuardReplay = if (@import("builtin").is_test) struct {
+    const Self = @This();
+    const Presentation = @import("../capture/prompt_presentation.zig");
+    extern fn rediwm_prompt_output_isolated(output: *wlr.Output) bool;
+
+    output: *Output,
+    identity: Lock.HeadIdentity,
+    image: *wlr.Buffer,
+    seq: u32 = 0,
+    phase: Presentation.Phase = .pending,
+    accepted: bool = false,
+    failed: bool = false,
+    consumed: bool = false,
+    commit: wl.Listener(*wlr.Output.event.Commit) = .init(onCommit),
+    present: wl.Listener(*wlr.Output.event.Present) = .init(onPresent),
+
+    fn attach(self: *Self) void {
+        self.output.wlr_output.events.commit.add(&self.commit);
+        self.output.wlr_output.events.present.add(&self.present);
+    }
+
+    fn detach(self: *Self) void {
+        self.present.link.remove();
+        self.commit.link.remove();
+    }
+
+    fn live(self: *Self) bool {
+        const out = self.output;
+        return !self.failed and rediwm_prompt_output_isolated(out.wlr_output) and
+            Lock.ownsGuard(out.server, self.identity, out, self.image);
+    }
+
+    fn submit(self: *Self) !void {
+        errdefer self.failed = true;
+        const raw = self.output.wlr_output;
+        if (self.seq != 0 or !self.live() or raw.commit_seq == 0xffffffff or raw.frame_pending)
+            return error.InvalidGuard;
+        const previous = raw.commit_seq;
+        var state = wlr.Output.State.init();
+        defer state.finish();
+        state.setBuffer(self.image);
+        if (!raw.testState(&state) or !self.live() or raw.commit_seq != previous or
+            !Presentation.matchesCpuState(&state, self.image, raw.width, raw.height, false))
+            return error.InvalidGuard;
+        self.seq = previous + 1;
+        if (!raw.commitState(&state) or !self.live() or self.phase == .pending or raw.commit_seq != self.seq)
+            return error.GuardCommitFailed;
+        self.accepted = true;
+    }
+
+    fn exact(self: *Self, raw: *wlr.Output, seq: u32) bool {
+        return self.seq != 0 and self.seq == seq and raw == self.output.wlr_output and
+            raw.commit_seq == seq and self.live();
+    }
+
+    fn onCommit(listener: *wl.Listener(*wlr.Output.event.Commit), event: *wlr.Output.event.Commit) void {
+        const self: *Self = @fieldParentPtr("commit", listener);
+        const raw = self.output.wlr_output;
+        if (event.output != raw or !self.exact(raw, raw.commit_seq) or
+            !self.phase.acceptsCpu(self.image, event.state.buffer) or
+            !Presentation.matchesCpuState(event.state, self.image, raw.width, raw.height, true)) {
+            self.failed = true;
+            return;
+        }
+        self.phase = .committed;
+    }
+
+    fn onPresent(listener: *wl.Listener(*wlr.Output.event.Present), event: *wlr.Output.event.Present) void {
+        const self: *Self = @fieldParentPtr("present", listener);
+        const raw = self.output.wlr_output;
+        if (event.output != raw or !self.exact(raw, event.commit_seq) or !self.phase.acceptsPresent(event.presented)) {
+            self.failed = true;
+            return;
+        }
+        self.phase = .presented;
+    }
+
+    fn take(self: *Self) bool {
+        if (self.consumed or !self.accepted or self.phase != .presented or
+            !self.exact(self.output.wlr_output, self.seq)) return false;
+        self.consumed = true;
+        return true;
+    }
+} else void;
+
 test "lock guard budget rejects oversized frozen rosters before allocation" {
     try std.testing.expect(!Lock.guardFits(0, 1, 1));
     try std.testing.expect(!Lock.guardFits(65, 1, 1));
@@ -595,15 +682,41 @@ test "lock head identity expires on replacement, address reuse and destruction" 
     const key = lock.guardKey(second);
     try foreign.constructGuard(key, black.width, black.height);
     try std.testing.expect(!Lock.ownsGuard(&server, second, head, foreign.guardBuffer(key).?));
-    // Exercise the tiled disable path, then simulate a rejected commit
-    // restoring the head. No identity query observes the disabled interval.
-    server.world.workspaces.active = true;
-    outputs[1].evacuateWindows();
-    try std.testing.expect(outputs[1].user_disabled);
-    outputs[1].user_disabled = false;
-    try std.testing.expect(outputs[1].isAvailable());
-    try std.testing.expect(!second.matches(&server, head));
-    try std.testing.expect(!Lock.ownsGuard(&server, second, head, black) and !black.dropped);
+    {
+        var left: GuardReplay = .{ .output = head, .identity = second, .image = black };
+        var right: GuardReplay = .{ .output = &outputs[1], .identity = other, .image = peer };
+        var wrong: GuardReplay = .{ .output = head, .identity = second, .image = peer };
+        try std.testing.expectError(error.InvalidGuard, wrong.submit());
+        left.attach();
+        defer left.detach();
+        right.attach();
+        defer right.detach();
+        try std.testing.expect(!left.take() and !right.take());
+        try std.testing.expect(!left.phase.acceptsPresent(true));
+        const committed: GuardReplay.Presentation.Phase = .committed;
+        try std.testing.expect(!committed.acceptsPresent(false) and !committed.acceptsCpu(black, black));
+        try left.submit();
+        try std.testing.expect(!right.take());
+        try right.submit();
+        // Let wlroots deliver any deferred headless presentation. Do not
+        // create a presentation event or assume a successful commit suffices.
+        try display.getEventLoop().dispatch(0);
+        try std.testing.expect(!left.exact(head.wlr_output, left.seq - 1));
+        try std.testing.expect(!left.exact(outputs[1].wlr_output, left.seq));
+        try std.testing.expect(left.take() and !left.take());
+        try std.testing.expect(right.accepted and right.phase == .presented and right.live());
+        try std.testing.expect(!right.phase.acceptsPresent(true));
+        // Exercise the tiled disable path, then simulate a rejected commit
+        // restoring the head. No identity query observes the disabled interval.
+        server.world.workspaces.active = true;
+        outputs[1].evacuateWindows();
+        try std.testing.expect(outputs[1].user_disabled);
+        outputs[1].user_disabled = false;
+        try std.testing.expect(outputs[1].isAvailable());
+        try std.testing.expect(!second.matches(&server, head));
+        try std.testing.expect(!Lock.ownsGuard(&server, second, head, black) and !black.dropped);
+        try std.testing.expect(!right.take());
+    }
     const retained = black.lock();
     defer retained.unlock();
     lock.releaseGuards();
