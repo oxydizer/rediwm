@@ -3443,8 +3443,13 @@ def check_refused(env, binary, server, control, source, commands, monitor, launc
         assert clint.saved()["outputs"][0]["width"] == 800, "the saved mode is the user's"
         # Asked for by name, the answer is honest.
         saved = clint.config.read_bytes()
+        count = refused()
         assert clint.ask({"output": {"output": "NATIVE-1", "width": 800, "height": 600, "refresh_mhz": 60000}}) == "RejectedMode"
         assert clint.config.read_bytes() == saved and mode() == (True, 1280, 800, 60000)
+        # Drain the explicit refusal before measuring refusals on VT return.
+        # The fake DRM reader may observe this event after the IPC reply.
+        wait(lambda: refused() >= count + 1, "driver refusal of explicit mode request")
+        assert refused() == count + 1
         assert clint.ask({"output": {"output": "NATIVE-1", "width": 1280, "height": 800, "refresh_mhz": 75000}}) is None
         assert mode()[3] == 75000
 
