@@ -33,6 +33,11 @@ pub const Port = struct {
     context: *anyopaque,
     observer: ?Observer = null,
     desktop_events: bool = false,
+    managed_seat: bool = false,
+    can_restart: bool = false,
+    xwayland: bool = false,
+    session_action: ?*const fn (*anyopaque, Caller, std.mem.Allocator, protocol.Action) anyerror!?protocol.Response = null,
+    storage: ?*const fn (*anyopaque, Caller, []const u8, bool) anyerror!void = null,
     // Read-only inspection of a verified simulated seat. No input or pixel access.
     fixture_reads: ?*const fn (*anyopaque) bool = null,
     // Normal semantic window commands, distinct from simulated input.

@@ -16,6 +16,13 @@ pub fn query(context: *anyopaque, a: A, request: p.Request) !p.Response {
     const host = Host.from(context);
     const self = Desktop{ .host = host, .scene = @ptrCast(@alignCast(host.server)) };
     if (host.session_locked or self.scene.locker != null) return error.SessionLocked;
+    if (request == .get_services) return @import("native_services.zig").query(host, a);
+    if (request == .get_idle_state or (request == .action and request.action == .get_idle_state))
+        return host.screen_off.query(host, a);
+    if (request == .get_night_light or (request == .action and request.action == .get_night_light))
+        return .{ .ok = .{ .night_light = try @import("native_night_light.zig").query(host, a) } };
+    if (request == .action and request.action == .get_animations)
+        return @import("native_ipc_session.zig").animations(host, a);
     if (request == .action and request.action == .get_audio_state) {
         const manager = host.audio.manager orelse return error.Unsupported;
         return .{ .ok = .{ .audio_state = try @import("ipc/audio_state.zig").makeAudioStateData(manager, a) } };
@@ -327,7 +334,7 @@ pub fn outputs(self: Desktop, a: A) ![]const p.OutputData {
         const active = if (main) |name| std.mem.eql(u8, name, item.name) else false;
         out.* = .{
             .name = item.name,
-            .enabled = item.enabled,
+            .enabled = item.enabled and !self.scene.displays_dark,
             .x = item.x,
             .y = item.y,
             .logical_width = item.logical_width,

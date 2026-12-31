@@ -87,9 +87,8 @@ pub const Client = struct {
         server.port.gone(server.port.context, id);
     }
 
-    /// The sampling worker has copied identities only. Recheck admission
-    /// before handing its result to the socket and protect queued metadata.
-    pub fn finishProcessSample(self: *Client, id: ?protocol.RequestId, sample: protocol.Response) void {
+    /// Recheck admission before delivering an asynchronous job result.
+    pub fn finishJob(self: *Client, id: ?protocol.RequestId, sample: protocol.Response) void {
         if (self.revoked or self.closing or !self.validReply()) return self.destroy();
         const port = &self.server.port;
         const response: protocol.Response = blk: {
@@ -189,7 +188,12 @@ pub const Client = struct {
             } }, self.writer());
         };
         const response = self.answer(arena, envelope.id, envelope.request) catch |err| protocol.Response{ .err = @errorName(err) };
-        if (response) |found| try protocol.stringifyResponseWithId(envelope.id, found, self.writer());
+        if (response) |found| {
+            try protocol.stringifyResponseWithId(envelope.id, found, self.writer());
+            // A successful exec restart ends the display loop in this dispatch.
+            if (found == .ok and envelope.request == .action and envelope.request.action == .restart_shell)
+                try self.flush();
+        }
     }
 
     // Report only real routes, never the entire Classic command registry.
@@ -199,6 +203,19 @@ pub const Client = struct {
         const port = &self.server.port;
         var names: std.ArrayList([]const u8) = .empty;
         try names.appendSlice(arena, &.{ "version", "capabilities", "describe_ipc", "get_runtime_info", "get_camera", "get_keyboard_layouts", "get_input_sources", "windows", "focused_window", "outputs", "workspaces", "get_state", "get_shell_state", "get_scene_tree", "get_layer_surfaces", "get_text_input", "get_window_debug", "get_window_rules", "match_window_rules", "get_capture_state", "get_processes", "get_settings_state", "settings_action", "spawn" });
+        if (port.session_action != null) {
+            try names.appendSlice(arena, &.{ "get_animations", "get_services", "get_idle_state" });
+            if (port.managed_seat) try names.append(arena, "get_night_light");
+            if (self.sandbox == null) {
+                if (port.can_restart) try names.append(arena, "restart_shell");
+                if (port.xwayland) try names.append(arena, "stop_xwayland");
+                try names.appendSlice(arena, &.{ "theme.install", "set_service_mode" });
+                if (port.managed_seat) try names.appendSlice(arena, &.{ "set_idle_config", "set_night_light" });
+                if (port.test_motion != null and port.fixture_reads != null and port.fixture_reads.?(port.context))
+                    try names.appendSlice(arena, &.{ "advance_idle_time", "set_anim_time", "set_night_light_clock" });
+            }
+        }
+        if (self.sandbox == null and port.storage != null) try names.appendSlice(arena, &.{ "storage.mount", "storage.unmount" });
         if (port.desktop_events) try names.appendSlice(arena, &.{ "event_stream", "open_launcher" });
         if (self.sandbox == null and port.fixture_reads != null and port.fixture_reads.?(port.context))
             try names.appendSlice(arena, &.{ "get_input_state", "hit_test", "get_widget_tree", "list_panels" });
@@ -216,7 +233,7 @@ pub const Client = struct {
         if (self.sandbox == null) {
             if (port.test_gestures) |gestures| {
                 if (gestures.available(port.context)) {
-                    try names.append(arena, "swipe");
+                    try names.appendSlice(arena, &.{ "swipe", "hold" });
                     if (canvas) try names.append(arena, "pinch");
                 }
             }
@@ -354,12 +371,12 @@ pub const Client = struct {
                 var reasons: std.ArrayList([]const u8) = .empty;
                 try reasons.append(arena, "Clint: partial Classic IPC parity; unsupported commands and options are refused");
                 try reasons.append(arena, "window event stream; ordinary waits cover mapping/focus/settled geometry and native shell state; presentation waits require private qualification");
-                try reasons.append(arena, "desktop modes: Classic, Tiling, per-output Scrolling (focus and three-finger swipe, synchronized workspaces), and bounded single-output Canvas (Pixman or composed-only GLES/Vulkan, ordinary XDG clients); Canvas configured pan/zoom keys, three-finger swipe and empty-Canvas physical pinch; mixed workspace layouts, client gesture forwarding and momentum unavailable");
+                try reasons.append(arena, "desktop modes: Classic, Tiling, per-output Scrolling (focus and three-finger swipe, synchronized workspaces), and bounded single-output Canvas (Pixman or composed-only GLES/Vulkan, ordinary XDG clients); Canvas configured pan/zoom keys, three-finger swipe and empty-Canvas physical pinch; mixed workspace layouts, momentum unavailable");
                 try reasons.append(arena, "geometry: settled floating XDG windows only");
                 if (port.shell_action != null) try reasons.append(arena, "shell: launch_app URI parameters and temporary floating-app rule changes unsupported; wallpaper/accent persistence only; an overriding external accent is refused; cursor theme changes the live Xcursor name and size without writing config; Hyprcursor is refused");
                 if (port.test_motion == null) try reasons.append(arena, "synthetic input unavailable outside private qualification");
                 if (self.sandbox == null) if (port.test_gestures) |gestures| {
-                    if (gestures.available(port.context)) try reasons.append(arena, "private fixture only: three-finger swipe in Canvas or Scrolling, scale-only pinch on empty supported Canvas, one connection per sequence");
+                    if (gestures.available(port.context)) try reasons.append(arena, "private fixture only: hold, three-finger swipe in Canvas or Scrolling, scale-only pinch on empty supported Canvas, one connection per sequence");
                 };
                 if (port.test_dump != null) try reasons.append(arena, "dump_buffer: fixture metadata for the visible native taskbar, Start menu and power menu; no pixel bytes and no server-side titlebar");
                 return .{ .ok = .{ .describe_ipc = .{
@@ -371,7 +388,13 @@ pub const Client = struct {
                     .unavailable_reasons = try reasons.toOwnedSlice(arena),
                 } } };
             },
-            .version, .windows, .focused_window, .outputs, .workspaces, .get_state, .get_shell_state, .get_scene_tree, .get_layer_surfaces, .get_text_input, .get_config_status, .get_theme, .get_window_debug, .get_window_rules, .match_window_rules, .get_capture_state, .get_runtime_info, .get_keyboard_layouts, .get_input_sources => {
+            .storage_mount, .storage_unmount => |object| {
+                if (self.sandbox != null) return error.PermissionDenied;
+                const submit = port.storage orelse return error.Unsupported;
+                try submit(port.context, .{ .client = self.id, .request = id }, object, request == .storage_unmount);
+                return null;
+            },
+            .get_services, .get_idle_state, .get_night_light, .version, .windows, .focused_window, .outputs, .workspaces, .get_state, .get_shell_state, .get_scene_tree, .get_layer_surfaces, .get_text_input, .get_config_status, .get_theme, .get_window_debug, .get_window_rules, .match_window_rules, .get_capture_state, .get_runtime_info, .get_keyboard_layouts, .get_input_sources => {
                 if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) return error.PermissionDenied;
                 const response = try port.query(port.context, arena, request);
                 self.snapshot = true;
@@ -440,13 +463,23 @@ pub const Client = struct {
             .event_stream => return self.subscribeDesktop(arena, id, .{}),
             .event_stream_filtered => |filter| return self.subscribeDesktop(arena, id, filter),
             .action => |action| return self.answerAction(arena, id, action),
-            else => return error.Unsupported,
         }
     }
 
     fn answerAction(self: *Client, arena: std.mem.Allocator, id: ?protocol.RequestId, action: protocol.Action) !?protocol.Response {
         const port = &self.server.port;
         switch (action) {
+            .get_animations, .get_idle_state, .get_night_light => {
+                if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) return error.PermissionDenied;
+                const response = try port.query(port.context, arena, .{ .action = action });
+                self.snapshot = true;
+                return response;
+            },
+            .theme_install, .set_service_mode, .set_night_light, .set_idle_config, .advance_idle_time, .set_night_light_clock, .set_anim_time, .restart_shell, .stop_xwayland => {
+                if (self.sandbox != null) return error.PermissionDenied;
+                const perform = port.session_action orelse return error.Unsupported;
+                return try perform(port.context, .{ .client = self.id, .request = id }, arena, action);
+            },
             .open_control_center, .open_power_menu, .open_appearance, .close_panel, .launch_app, .set_floating_apps, .theme_apply, .set_wallpaper, .set_accent_color, .set_touch_mapping, .set_cursor_theme => {
                 if (action == .open_control_center or action == .open_appearance or
                     (action == .close_panel and std.mem.eql(u8, action.close_panel.panel, "control_center")))
@@ -500,7 +533,7 @@ pub const Client = struct {
                 const perform = port.window_action orelse return error.Unsupported;
                 return try perform(port.context, arena, action);
             },
-            .pinch, .swipe => {
+            .pinch, .swipe, .hold => {
                 const gestures = port.test_gestures orelse return error.Unsupported;
                 if (self.sandbox != null) return error.PermissionDenied;
                 return try gestures.dispatch(port.context, self.id, action);
@@ -576,7 +609,6 @@ pub const Client = struct {
             },
             .spawn => |command| try port.spawn(port.context, command.argv),
             .open_launcher, .open_start_menu => try port.open_menu(port.context, if (self.sandbox == null) self.id else null, action == .open_launcher),
-            else => return error.Unsupported,
         }
         return .{ .ok = .handled };
     }

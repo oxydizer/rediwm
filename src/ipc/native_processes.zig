@@ -57,7 +57,7 @@ pub const Job = struct {
             .{ .err = "ProcessSampleFailed" }
         else
             .{ .ok = .{ .processes = .{ .processes = self.rows, .sample_ms = self.sample_ms } } };
-        client.finishProcessSample(self.id, response);
+        client.finishJob(self.id, response);
         self.cancel();
         return 0;
     }

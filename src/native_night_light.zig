@@ -14,6 +14,7 @@ const log = std.log.scoped(.night_light);
 pub const State = struct {
     timer: ?*wl.EventSource = null,
     now: plan.Plan = .{},
+    override_seconds: ?i64 = null,
 };
 
 /// The settings changed, time has passed, or the system slept.
@@ -23,13 +24,14 @@ pub fn update(self: *Host) void {
     if (!self.managed_seat) return;
     const next = if (self.preferences) |*prefs| next: {
         c_time.tzset();
-        const now = c_time.time(null);
+        const now: c_time.time_t = @intCast(state.override_seconds orelse c_time.time(null));
         var local: c_time.struct_tm = undefined;
         const found = c_time.localtime_r(&now, &local);
         break :next plan.at(prefs.night_light, @intCast(now), if (found) |tm| @intCast(tm.*.tm_gmtoff) else 0);
     } else plan.Plan{};
     state.now = next;
     native.desktop_refresh_gamma(self.server);
+    if (state.override_seconds != null) return stop(self);
     if (next.wait_ms) |wait| {
         if (state.timer == null) state.timer = self.loop.addTimer(*Host, expired, self) catch |err|
             return log.warn("the schedule is not followed: {t}", .{err});
@@ -92,8 +94,7 @@ pub fn query(self: *Host, a: std.mem.Allocator) !p.NightLightResult {
         },
         .temperature = now.temperature,
         .next_change_unix = now.next_change_unix,
-        // Clint has no clock but the system's.
-        .clock_overridden = false,
+        .clock_overridden = self.night_light.override_seconds != null,
         .outputs = rows,
     };
 }

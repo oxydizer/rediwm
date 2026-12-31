@@ -137,6 +137,12 @@ pub const Host = struct {
     bar: Bar = .{},
     notifications: @import("notifications/native_manager.zig").Manager = .{ .allocator = a, .locked = true },
     preferences: ?config.loader.Config = null,
+    can_restart: bool = false,
+    restart_requested: bool = false,
+    session_ready: bool = false,
+    storage_job: ?*@import("native_ipc_jobs.zig").Storage = null,
+    theme_pending: bool = false,
+    system_services: ?*@import("systemd.zig").Client = null,
     last_native_tiled: config.loader.DesktopMode = .tiling,
     config_reload: @import("native_config_reload.zig").State = .{},
     /// rediwm-settings' connection to this desktop.
@@ -663,6 +669,7 @@ pub const Host = struct {
         @import("native_config_reload.zig").stop(self);
         if (@import("native_options").test_capture) @import("native_test_screenshot.zig").Manager.deinit(self);
         @import("native_night_light.zig").stop(self);
+        if (self.storage_job) |job| job.destroy();
         if (self.ipc) |ipc| ipc.destroy();
         self.ipc = null;
         self.properties.retire();
@@ -676,6 +683,7 @@ pub const Host = struct {
         self.readiness.deinit();
         self.session_clients.deinit();
         self.settings_portal.deinit();
+        @import("native_services.zig").stop(self);
         self.keep_awake.deinit();
         self.screen_off.deinit();
         if (@import("native_options").xwayland) self.xserver.deinit();
@@ -730,7 +738,25 @@ pub const Host = struct {
 };
 
 pub fn main(init: std.process.Init) u8 {
-    session_activation.setSessionFdInheritance(init.minimal.environ, false);
+    const env = init.minimal.environ;
+    session_activation.setSessionFdInheritance(env, false);
+    const executable = std.process.executablePathAlloc(init.io, a) catch return 1;
+    defer a.free(executable);
+    var restart = false;
+    const status = run(init, &restart);
+    if (!restart or status != 0) return status;
+    // All desktop and seat resources have been released by run's defers.
+    const args = init.minimal.args.vector;
+    const argv = a.allocSentinel(?[*:0]const u8, args.len, null) catch return 1;
+    defer a.free(argv);
+    for (args, 0..) |arg, i| argv[i] = arg;
+    session_activation.setSessionFdInheritance(env, true);
+    _ = std.c.execve(executable.ptr, argv.ptr, env.block.slice.ptr);
+    session_activation.setSessionFdInheritance(env, false);
+    return 1;
+}
+
+fn run(init: std.process.Init, restart: *bool) u8 {
     // Clipboard writes may race a receiver closing its descriptor.
     @import("platform").process.ignoreBrokenPipes();
     var args = init.minimal.args.vector;
@@ -783,6 +809,9 @@ pub fn main(init: std.process.Init) u8 {
     else
         std.mem.span(args[args.len - 1]);
     var host = Host{ .startup = .init(env), .io = init.io, .env = env, .socket = socket, .managed_seat = managed, .supervised_session = supervised };
+    // Descriptor handoffs cannot be replayed by exec.
+    host.can_restart = !inherited and sockets[0] == -1 and env.getPosix("REDIWM_NATIVE_BENCH_FD") == null;
+    defer restart.* = host.restart_requested and !host.session_locked;
     host.xserver.launch.glamor = x11 == .gl;
     if (env.getPosix("REDIWM_NATIVE_BENCH_FD")) |value| {
         // Only a deliberately isolated supervised KMS launch may opt in.

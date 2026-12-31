@@ -697,6 +697,7 @@ pub const Input = struct {
         if (self.context == null or c.libinput_udev_assign_seat(self.context, c.libseat_seat_name(self.session)) != 0) return false;
         // Globals outlive a console switch, which starts input again.
         if (!self.seat.protocols.local and !c.cursor_local_init(&self.seat.cursor)) return false;
+        if (!self.seat.protocols.local and !c.gestures_init(self.seat)) return false;
         if (!c.pointer_local_init(self.seat)) return false;
         self.seat.cursor.local = true;
         const server: *Server = self.seat.server;

@@ -46,6 +46,11 @@ pub fn start(self: *Host) !void {
     self.ipc = try Ipc.create(self.loop, self.env, self.socket, .{
         .context = self,
         .desktop_events = true,
+        .managed_seat = self.managed_seat,
+        .can_restart = self.can_restart,
+        .xwayland = @import("native_options").xwayland,
+        .session_action = @import("native_ipc_session.zig").action,
+        .storage = if (@import("builtin").os.tag == .linux) @import("native_ipc_jobs.zig").storage else null,
         .fixture_reads = if (kms and @import("native_options").test_input) @import("native_test_motion.zig").fixtureReads else null,
         .observer = .{
             .epoch = @import("native_ipc.zig").windowEpoch,

@@ -72,6 +72,7 @@ struct seat {
   /* Asked for over D-Bus, without a surface. */
   bool held_awake;
   uint64_t last_input_ns;
+  bool idle_rearm_on_input;
   /* Someone records the screen or takes a picture, which needs lit displays. */
   bool recorded;
   struct activation activation;

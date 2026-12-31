@@ -156,6 +156,7 @@ fn finished(self: *Host, result: anyerror!void) void {
 
 const Caller = Ipc.Caller;
 pub const Edit = union(enum) {
+    night_light: @FieldType(protocol.Action, "set_night_light"),
     desktop_mode: loader.DesktopMode,
     window_gap: u32,
     floating_apps: []const []const u8,
@@ -179,6 +180,7 @@ pub const Edit = union(enum) {
 
     fn save(self: Edit, io: std.Io, path: []const u8) !void {
         switch (self) {
+            .night_light => |patch| try config.setting_save.saveNightLightPatch(a, io, path, patch.enabled, patch.temperature),
             .wallpaper, .theme_base, .accent, .touch_mapping => unreachable, // validate a whole candidate first
             inline else => |value, tag| try config.setting_save.saveCompositor(a, io, path, @tagName(tag), value),
         }
@@ -187,6 +189,8 @@ pub const Edit = union(enum) {
     fn matches(self: Edit, loaded: *const loader.Config) bool {
         const prefs = loaded.compositor;
         return switch (self) {
+            .night_light => |patch| (patch.enabled == null or patch.enabled.? == loaded.night_light.enabled) and
+                (patch.temperature == null or patch.temperature.? == loaded.night_light.temperature),
             .desktop_mode => |mode| prefs.desktop_mode == mode,
             .window_gap => |gap| prefs.window_gap == gap,
             .wallpaper => |path| textEql(path, prefs.wallpaper),
@@ -291,6 +295,8 @@ const Load = struct {
         if (self.theme_changed) std.Io.Dir.cwd().setTimestamps(io, self.path, .{ .modify_timestamp = .now }) catch |err|
             log.warn("could not signal a theme update: {t}", .{err});
         if (self.edit) |edit| {
+            // Temporary edits share the ordered lane but never touch the file.
+            if (edit == .night_light and !edit.night_light.persist) return;
             if (edit == .wallpaper or edit == .theme_base or edit == .accent or edit == .touch_mapping) {
                 self.result = self.prepareCheckedEdit(io, edit);
                 return;
@@ -311,7 +317,21 @@ const Load = struct {
         // Classic reports a completed read (including a failed parse) as
         // Handled; the config_loaded event and status carry its outcome.
         defer if (self.edit == null) if (self.caller) |caller| if (host.ipc) |ipc| ipc.reply(caller, {});
-        if (self.caller != null and host.session_locked) return;
+        if (self.caller != null and host.session_locked) {
+            if (self.edit != null) if (host.ipc) |ipc| ipc.reply(self.caller.?, error.SessionLocked);
+            return;
+        }
+        if (self.edit) |edit| if (edit == .night_light and !edit.night_light.persist) {
+            const prefs = if (host.preferences) |*value| value else {
+                if (host.ipc) |ipc| ipc.reply(self.caller.?, error.Unavailable);
+                return;
+            };
+            if (edit.night_light.enabled) |enabled| prefs.night_light.enabled = enabled;
+            if (edit.night_light.temperature) |temperature| prefs.night_light.temperature = temperature;
+            @import("native_night_light.zig").update(host);
+            if (host.ipc) |ipc| ipc.reply(self.caller.?, {});
+            return;
+        };
         if (self.preview) |ticket| {
             if (!state.preview.shows(ticket)) return;
         } else if (!self.theme_changed and self.caller == null) {

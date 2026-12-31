@@ -61,13 +61,13 @@ const Watch = struct {
     }
 };
 
-const Inhibitor = struct {
+pub const Inhibitor = struct {
     link: c.struct_wl_list = .{},
     seat: *Seat,
     surface: ?*c.struct_surface,
     listener: c.struct_wl_listener = .{ .notify = surfaceGone },
 
-    fn effective(self: *Inhibitor) bool {
+    pub fn effective(self: *Inhibitor) bool {
         const surface = self.surface orelse return false;
         if (surface.base == null or surface.root == null or surface.visual.visible_outputs == 0) return false;
         return isWindow(surface.root) or surface.root.*.layer != null;
@@ -93,6 +93,10 @@ const Inhibitor = struct {
 const Watches = wl.Iterator(Watch, "link");
 pub export fn idle_activity(seat: *Seat) void {
     seat.last_input_ns = c.frame_time_ns();
+    if (seat.idle_rearm_on_input) {
+        seat.idle_rearm_on_input = false;
+        idleChanged(seat.server);
+    }
     if (seat.server.*.displays_dark or seat.server.*.displays_darkening) desktop_set_displays_dark(seat.server, false);
     if (seat.server.*.locker != null or c.wl_list_empty(&seat.watches) != 0) return;
     const now = c.frame_time_ns();
