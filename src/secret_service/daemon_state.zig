@@ -397,7 +397,7 @@ pub fn StateType(comptime wire: type) type {
             const peer = try bytes.take(bytes.bytes.len - bytes.offset);
             try bytes.done();
             try reader.done();
-            if (peer.len == 0 or peer.len > handshake.public_size) return error.InvalidArguments;
+            _ = handshake.normalizePublic(peer) catch return error.InvalidArguments;
             if (self.isLocked() and !self.negotiate_locked) return error.VaultLocked;
             // Admission and reply construction precede publication. The worker
             // is single-threaded, so the prospective ID cannot change.

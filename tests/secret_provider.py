@@ -115,12 +115,24 @@ def run(binary, activatable):
             vault = root / "rediwm/app-secrets/vault.bin"
             assert call("OpenSession", "plain", "<''>").returncode != 0
             assert call("OpenSession", "dh-ietf1024-sha256-aes128-cbc-pkcs7", "<@ay [0x02]>").returncode == 0
+            # GnuTLS exports a sign octet for a full-width public MPI. The
+            # synthetic 2^1023 is a valid member of the same DH subgroup.
+            canonical = ["0x80"] + ["0x00"] * 127
+            for peer in (canonical, ["0x00"] + canonical):
+                opened = call("OpenSession", "dh-ietf1024-sha256-aes128-cbc-pkcs7",
+                              "<@ay [" + ", ".join(peer) + "]>")
+                assert opened.returncode == 0, ("DH sign-octet compatibility", summary(opened))
+            invalid = call("OpenSession", "dh-ietf1024-sha256-aes128-cbc-pkcs7",
+                           "<@ay [" + ", ".join(["0x01"] + canonical) + "]>")
+            assert invalid.returncode != 0, "oversized nonzero public MPI accepted"
             assert b"IsLocked" in call("SearchItems", "{}").stderr
             command(b"c")
             assert not vault.exists()
             command(b"s")
-            assert client("store", "--label=Private test", data=VALUE).returncode == 0
-            assert client("lookup").stdout == VALUE
+            stored = client("store", "--label=Private test", data=VALUE)
+            assert stored.returncode == 0, ("initial store", summary(stored))
+            found = client("lookup")
+            assert found.returncode == 0 and found.stdout == VALUE, ("initial lookup", summary(found))
             encrypted = vault.read_bytes()
             assert VALUE not in encrypted and b"synthetic provider test passphrase" not in encrypted
             command(b"B")
