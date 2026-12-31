@@ -552,8 +552,8 @@ const GuardReplay = if (@import("builtin").is_test) struct {
     fn submit(self: *Self) !void {
         errdefer self.failed = true;
         const raw = self.output.wlr_output;
-        if (self.seq != 0 or !self.live() or raw.commit_seq == 0xffffffff or raw.frame_pending)
-            return error.InvalidGuard;
+        if (self.seq != 0 or !self.live() or raw.commit_seq == 0xffffffff) return error.InvalidGuard;
+        if (raw.frame_pending) return error.GuardFramePending;
         const previous = raw.commit_seq;
         var state = wlr.Output.State.init();
         defer state.finish();
@@ -636,6 +636,15 @@ test "lock head identity expires on replacement, address reuse and destruction" 
         out.* = .{ .server = &server, .id = id, .wlr_output = raw, .lock_view = try View.create(&scene.nodes.tree) };
         server.outputs.append(out);
     }
+    // The previous identity-only fixture did not start the backend. A real
+    // commit/present proof requires ordinary headless frame delivery, not a
+    // fabricated frame_pending reset. Wait for each enabled output to idle.
+    try backend.start();
+    for (0..20) |_| {
+        if (!outputs[0].wlr_output.frame_pending and !outputs[1].wlr_output.frame_pending) break;
+        try display.getEventLoop().dispatch(50);
+    }
+    try std.testing.expect(!outputs[0].wlr_output.frame_pending and !outputs[1].wlr_output.frame_pending);
     const head = &outputs[0];
     try std.testing.expect(Lock.headIdentity(&server, head) == null);
 
