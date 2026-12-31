@@ -54,14 +54,16 @@ export fn free(memory: ?*anyopaque) void {
 
 // The X server.
 const legacy_names = 7;
-const names = [_][]const u8{ "WL_SURFACE_SERIAL", "WM_PROTOCOLS", "WM_DELETE_WINDOW", "_NET_WM_STATE", "_NET_WM_STATE_MODAL", "WM_S0", "_NET_WM_CM_S0", "_NET_WM_STATE_FULLSCREEN", "_NET_WM_STATE_MAXIMIZED_HORZ", "_NET_WM_STATE_MAXIMIZED_VERT", "_NET_SUPPORTED", "_NET_SUPPORTING_WM_CHECK", "_NET_WM_NAME", "UTF8_STRING", "_NET_WM_PID", "_MOTIF_WM_HINTS", "WM_STATE", "WM_CHANGE_STATE", "_NET_WM_MOVERESIZE", "_NET_WM_STATE_HIDDEN" };
+const names = [_][]const u8{ "WL_SURFACE_SERIAL", "WM_PROTOCOLS", "WM_DELETE_WINDOW", "_NET_WM_STATE", "_NET_WM_STATE_MODAL", "WM_S0", "_NET_WM_CM_S0", "_NET_WM_STATE_FULLSCREEN", "_NET_WM_STATE_MAXIMIZED_HORZ", "_NET_WM_STATE_MAXIMIZED_VERT", "_NET_SUPPORTED", "_NET_SUPPORTING_WM_CHECK", "_NET_WM_NAME", "UTF8_STRING", "_NET_WM_PID", "_MOTIF_WM_HINTS", "WM_STATE", "WM_CHANGE_STATE", "_NET_WM_MOVERESIZE", "_NET_WM_STATE_HIDDEN", "_NET_WM_STATE_DEMANDS_ATTENTION", "_NET_ACTIVE_WINDOW" };
 const fullscreen_atom = first_atom + legacy_names;
-const pid_atom = first_atom + names.len - 6;
+const pid_atom = first_atom + names.len - 8;
 const motif_atom = pid_atom + 1;
 const wm_state_atom = motif_atom + 1;
 const change_state_atom = wm_state_atom + 1;
 const move_resize_atom = change_state_atom + 1;
 const hidden_atom = move_resize_atom + 1;
+const attention_atom = hidden_atom + 1;
+const active_atom = attention_atom + 1;
 const horizontal_atom = fullscreen_atom + 1;
 const vertical_atom = fullscreen_atom + 2;
 const supported_atom = fullscreen_atom + 3;
@@ -76,7 +78,7 @@ var fixture_sequence: u32 = 0;
 var fixture_configures: usize = 0;
 var fixture_synthetic: usize = 0;
 var fixture_synthetic_event: c.xcb_configure_notify_event_t = .{};
-var fixture_supported: [9]u32 = undefined;
+var fixture_supported: [11]u32 = undefined;
 var fixture_support_count: usize = 0;
 var fixture_check_count: usize = 0;
 var fixture_named = false;
@@ -217,6 +219,11 @@ export fn xcb_change_property(_: Connection, mode: u8, window: u32, property: u3
             fixture_wm_states[fixture_wm_count] = words[0];
             fixture_wm_count += 1;
         }
+        return cookie_only;
+    }
+    // The window with the focus came later than the replay too.
+    if (property == active_atom) {
+        std.debug.assert(window == root and kind == c.XCB_ATOM_WINDOW and format == 32 and count == 1);
         return cookie_only;
     }
     if (mode_fixture and property == state_atom and format == 32) {
@@ -424,6 +431,10 @@ export fn window_x11_fit(_: *Surface, box: c.struct_rediwm_snap) c.struct_rediwm
     return box;
 }
 export fn window_x11_placed(_: *Surface) void {}
+// Nothing in these recordings asks for it.
+export fn window_set_attention(_: *Surface, _: bool) void {
+    @panic("no attention in the replay");
+}
 export fn window_minimize(surface: *Surface) void {
     std.debug.assert(mode_fixture and !surface.minimized);
     surface.minimized = true;
@@ -933,8 +944,8 @@ test "native XWM advertises and applies real EWMH cover geometry only after X an
     }
     World.fire(false);
     try expect(server.xwayland != null);
-    try t.expectEqual(@as(usize, 9), fixture_support_count);
-    try t.expectEqualSlices(u32, &.{ supporting_atom, name_atom, move_resize_atom, state_atom, modal_atom, fullscreen_atom, horizontal_atom, vertical_atom, hidden_atom }, &fixture_supported);
+    try t.expectEqual(@as(usize, 11), fixture_support_count);
+    try t.expectEqualSlices(u32, &.{ supporting_atom, name_atom, move_resize_atom, state_atom, modal_atom, fullscreen_atom, horizontal_atom, vertical_atom, hidden_atom, attention_atom, active_atom }, &fixture_supported);
     try t.expectEqual(@as(usize, 2), fixture_check_count);
     try expect(fixture_named);
     trace.bindGlobal(&c.xwayland_shell_v1_interface, server.xwayland, server, 1, shell_slot);

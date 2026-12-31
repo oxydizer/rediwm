@@ -63,7 +63,7 @@ struct desktop_window {
   const struct desktop_sector *sector;
   uint64_t id;
   const char *title, *app_id;
-  bool active, minimized;
+  bool active, minimized, attention;
   int32_t switcher_offset;
 };
 

@@ -48,6 +48,7 @@ pub const Chip = struct {
     box: Box,
     active: bool,
     minimized: bool,
+    attention: bool = false,
     title: []const u8,
     app_id: []const u8,
 };
@@ -254,6 +255,7 @@ pub fn refreshWindows(self: *Bar, server: *anyopaque) !void {
             .box = .{},
             .active = window.active,
             .minimized = window.minimized,
+            .attention = window.attention,
             .app_id = try mem.dupe(u8, id),
             .title = try mem.dupe(u8, if (title.len > 0) title else id),
         });

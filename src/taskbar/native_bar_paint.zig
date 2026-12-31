@@ -68,7 +68,7 @@ fn drawChipAtScale(self: *Bar, chip: Chip, pixels: []u32, width: i32, height: i3
         .x = 0,
         .bar_height = box.height,
         .palette = chip_button.palette(),
-        .sample = .{ .active = active, .attention = false, .hover = if (self.hover == chip.id) 1 else 0, .press = if (self.pressed == chip.id) 1 else 0 },
+        .sample = .{ .active = active, .attention = chip.attention, .hover = if (self.hover == chip.id) 1 else 0, .press = if (self.pressed == chip.id) 1 else 0 },
         .icons_only = self.icons_only or box.width < metrics.chipSize(),
     };
     const layer = self.scratch.items;

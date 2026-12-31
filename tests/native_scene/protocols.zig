@@ -811,7 +811,7 @@ test "activation requires a focused serial and consumes even denied tokens" {
     c.wl_list_insert(&server.popups, &grab_surface.popup.link);
     var seat: c.struct_seat = .{ .server = &server };
     var source: Surface = .{ .base = entries[1].handle(), .map_id = 42 };
-    var target: Surface = .{ .base = entries[2].handle(), .map_id = 43, .top = entries[2].handle() };
+    var target: Surface = .{ .server = &server, .base = entries[2].handle(), .map_id = 43, .top = entries[2].handle() };
     var buffer: c.struct_rediwm_buffer = .{ .image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 1, 1, null, 0).? };
     defer _ = c.pixman_image_unref(buffer.image);
     target.visual.buffer = &buffer;
@@ -859,6 +859,12 @@ test "activation requires a focused serial and consumes even denied tokens" {
         seat.buttons = 0;
         manager.activate.?(other, r, fake_name, target.base);
         try expect(activations == @intFromBool(scenario == .allowed));
+        // A known token that may not activate asks for attention, once.
+        try expect(target.attention == switch (scenario) {
+            .locked_target, .expired, .allowed => false,
+            else => true,
+        });
+        target.attention = false;
     }
     manager.destroy.?(client, r);
 }
@@ -948,7 +954,7 @@ test "trusted shell activation tokens require active unlocked desktop focus" {
     var name: [33]u8 = @splat(0);
     try expect(!c.desktop_activation_token(&server, &name, name.len - 1));
     try expect(c.desktop_activation_token(&server, &name, name.len));
-    try expect(std.mem.eql(u8, std.mem.sliceTo(&name, 0), fake_name) and seat.activation.next == 1);
+    try expect(std.mem.eql(u8, std.mem.sliceTo(&name, 0), fake_name) and seat.activation.granted.next == 1);
     seat.desktop_focus = false;
     try expect(!c.desktop_activation_token(&server, &name, name.len));
     seat.desktop_focus = true;
@@ -956,7 +962,7 @@ test "trusted shell activation tokens require active unlocked desktop focus" {
     try expect(!c.desktop_activation_token(&server, &name, name.len));
     seat.buttons = 0;
     server.locker = @ptrCast(@alignCast(&server));
-    try expect(!c.desktop_activation_token(&server, &name, name.len) and seat.activation.next == 1);
+    try expect(!c.desktop_activation_token(&server, &name, name.len) and seat.activation.granted.next == 1);
 }
 
 test "notification activation grants one physical click token without desktop focus" {
@@ -969,7 +975,7 @@ test "notification activation grants one physical click token without desktop fo
     seat.notification_dispatch = true;
     try expect(!c.desktop_activation_token(&server, &name, name.len)); // Unchanged existing gate.
     try expect(c.desktop_notification_activation_token(&server, &name, name.len));
-    try expect(!seat.notification_dispatch and seat.activation.next == 1);
+    try expect(!seat.notification_dispatch and seat.activation.granted.next == 1);
     try expect(!c.desktop_notification_activation_token(&server, &name, name.len));
     seat.notification_dispatch = true;
     seat.buttons = 1;
@@ -977,5 +983,5 @@ test "notification activation grants one physical click token without desktop fo
     seat.buttons = 0;
     server.locker = @ptrCast(@alignCast(&server));
     try expect(!c.desktop_notification_activation_token(&server, &name, name.len));
-    try expect(seat.activation.next == 1);
+    try expect(seat.activation.granted.next == 1);
 }

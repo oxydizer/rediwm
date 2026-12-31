@@ -124,7 +124,22 @@ export fn window_focus(server: *Server, target: ?*Surface) void {
         if (s.base == null or s.top == null or s.map_id == 0) continue;
         if (s.map_id == next or s.map_id == previous) activationConfigure(s);
     }
+    if (target) |s| {
+        // The user is there now. A modal dialog stands for its owner.
+        var seen: *Surface = s.root;
+        while (true) : (seen = seen.owner) {
+            window_set_attention(seen, false);
+            if (!seen.modal or seen.owner == null) break;
+        }
+    }
     c.desktop_windows_changed(server);
+}
+export fn window_set_attention(s: *Surface, wanted: bool) void {
+    const asks = wanted and s.map_id != 0 and s.server.*.focused_window != s.map_id;
+    if (isX11(s)) c.xwm_set_attention(s, asks);
+    if (s.attention == asks) return;
+    s.attention = asks;
+    c.desktop_windows_changed(s.server);
 }
 export fn window_take_configure(s: *Surface, serial: u32) bool {
     const entries = queue(s);

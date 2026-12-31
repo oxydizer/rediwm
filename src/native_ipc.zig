@@ -194,6 +194,7 @@ fn row(self: Desktop, s: *c.struct_surface) ?p.WindowData {
         .pid = if (pid > 0) pid else null,
         .is_focused = self.scene.focused_window == s.map_id and workspace.visible(s) and !s.minimized,
         .is_minimized = s.minimized,
+        .is_urgent = s.attention,
         .is_maximized = s.maximized,
         .workspace_id = if (self.scene.workspace_enabled) workspace.slot(s) else 1,
         .is_modal = s.modal,

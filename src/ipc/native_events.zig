@@ -10,10 +10,10 @@ const Server = @import("native_server.zig");
 const p = @import("protocol.zig");
 const A = std.mem.Allocator;
 
-pub const Kind = enum { window_opened, window_changed, window_closed, window_moved, window_focused };
+pub const Kind = enum { window_opened, window_changed, window_closed, window_moved, window_focused, window_urgency_changed };
 pub const Filter = std.EnumSet(Kind);
 pub const max_windows = 512;
-const Row = struct { id: u64, digest: u64, x: i32, y: i32 };
+const Row = struct { id: u64, digest: u64, x: i32, y: i32, urgent: bool };
 
 fn hashValue(hasher: *std.hash.Wyhash, value: anytype) void {
     switch (@typeInfo(@TypeOf(value))) {
@@ -32,8 +32,11 @@ fn hashValue(hasher: *std.hash.Wyhash, value: anytype) void {
 
 fn row(win: p.WindowData) Row {
     var h = std.hash.Wyhash.init(0);
-    hashValue(&h, win);
-    return .{ .id = win.id, .digest = h.final(), .x = win.x, .y = win.y };
+    // That alone has an event of its own, as in Classic.
+    var other = win;
+    other.is_urgent = false;
+    hashValue(&h, other);
+    return .{ .id = win.id, .digest = h.final(), .x = win.x, .y = win.y, .urgent = win.is_urgent };
 }
 
 fn find(rows: []const Row, id: u64) ?Row {
@@ -86,6 +89,10 @@ pub const Stream = struct {
                 if ((old.x != now.x or old.y != now.y) and self.wanted(.window_moved, win.id)) {
                     seq.* += 1;
                     try p.stringifyEvent(.{ .window_moved = .{ .seq = seq.*, .session_id = session, .id = win.id, .x = now.x, .y = now.y } }, writer);
+                }
+                if (old.urgent != now.urgent and self.wanted(.window_urgency_changed, win.id)) {
+                    seq.* += 1;
+                    try p.stringifyEvent(.{ .window_urgency_changed = .{ .seq = seq.*, .id = win.id, .urgent = now.urgent } }, writer);
                 }
             } else if (self.wanted(.window_opened, win.id)) {
                 seq.* += 1;
@@ -145,6 +152,11 @@ test "native read IPC window projection owns no title pointers, filters and dedu
     try stream.seed(t.allocator, &.{win}, 2);
     try stream.publish(t.allocator, &.{win}, 2, &seq, "session", writer);
     try t.expectEqual(@as(usize, 0), out.items.len);
+    win.is_urgent = true;
+    try stream.publish(t.allocator, &.{win}, 2, &seq, "session", writer);
+    try t.expectEqualStrings("{\"WindowUrgencyChanged\":{\"seq\":6,\"id\":2,\"urgent\":true}}\n", out.items);
+    out.clearRetainingCapacity();
+    seq = 5;
     win.x = 20;
     win.title = "new";
     var other = win;

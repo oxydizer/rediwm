@@ -111,7 +111,7 @@ pub fn detailWithTestSearch(bar: *Bar, head: Head, selected_primary: bool, inclu
     var chips: std.ArrayList(p.TaskbarChipData) = .empty;
     for (bar.chips.items) |chip| {
         const box = localRect(bar, head, chip.box) orelse continue;
-        try chips.append(allocator, .{ .window_id = chip.id, .title = chip.title, .box = box, .is_active = chip.active });
+        try chips.append(allocator, .{ .window_id = chip.id, .title = chip.title, .box = box, .is_active = chip.active, .is_urgent = chip.attention });
     }
 
     var items: std.ArrayList(p.TaskbarItemData) = .empty;

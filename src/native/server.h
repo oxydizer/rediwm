@@ -455,6 +455,7 @@ struct surface {
   uint64_t pending_xserial, xserial;
   struct xwindow *xwindow;
   bool xwayland, x_unmanaged;
+  bool attention; /* asks for it; the user has not been there since */
   bool x_frameless; /* its Motif hints ask for neither border nor title */
   int32_t x_pid; /* as the X11 client says, or zero */
   int client_width, client_height;
@@ -541,6 +542,8 @@ void xwm_set_floating(struct surface *surface, struct rediwm_snap box);
 /* The client gave it a position before it was shown. */
 bool xwm_position_asked(const struct surface *surface);
 const char *xwm_instance(const struct surface *surface);
+/* _NET_WM_STATE_DEMANDS_ATTENTION. */
+void xwm_set_attention(struct surface *surface, bool wanted);
 void xwm_forget(struct surface *surface);
 void xwm_focus(struct server *server, struct surface *target);
 void xwm_close(struct surface *surface);

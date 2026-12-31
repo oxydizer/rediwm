@@ -89,6 +89,8 @@ pub fn apply(surface: *Surface) bool {
     // A dialog may have been promised the focus of its owner.
     if (server.*.pending_focus == surface.map_id) pending.clear(server);
     behindLast(server, surface);
+    // It is there, and nobody has seen it: unless it is always on top, in view.
+    if (!(wanted.visible and c.window_always_on_top(surface))) c.window_set_attention(surface, true);
     if (front) |window| {
         // Behind it, out of sight too; a pinned window comes back up by its
         // own rule, and a dialog stays with its owner.

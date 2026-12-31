@@ -325,6 +325,14 @@ static int handle_command(xcb_screen_t *screen, const char *line) {
         hidden_state(screen);
         return 0;
     }
+    if (strcmp(line, "active-window") == 0) {  // Whether _NET_ACTIVE_WINDOW names it.
+        xcb_get_property_reply_t *reply = xcb_get_property_reply(conn,
+            xcb_get_property(conn, 0, screen->root, intern("_NET_ACTIVE_WINDOW"), XCB_ATOM_WINDOW, 0, 1), NULL);
+        printf("active-window %d\n", reply && reply->value_len == 1 && *(xcb_window_t *)xcb_get_property_value(reply) == win);
+        fflush(stdout);
+        free(reply);
+        return 0;
+    }
     if (strcmp(line, "wm-state") == 0) {
         uint32_t icon = 0;
         int state = wm_state(&icon);

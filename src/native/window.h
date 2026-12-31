@@ -126,6 +126,9 @@ bool window_toggle_floating(struct surface *);
 struct desktop_window_state;
 void window_floating_state(struct surface *, struct desktop_window_state *);
 bool window_always_on_top(const struct surface *);
+/* Marks a window that asks for the user, or no longer does. It moves, shows and
+ * focuses nothing. A window with the focus never asks. */
+void window_set_attention(struct surface *, bool wanted);
 void window_toggle_always_on_top(struct surface *);
 void window_force_close(struct surface *);
 bool window_layout_action(struct surface *, int action);

@@ -45,19 +45,34 @@ fn setAppId(_: Client, resource: Resource, _: [*c]const u8) callconv(.c) void {
     _ = Request.pending(resource);
 }
 
+fn remember(ring: *c.struct_activation_ring, name: *const [c.TOKEN_BYTES * 2 + 1]u8) void {
+    const index = ring.next;
+    ring.next = (index + 1) % c.TOKEN_SLOTS;
+    ring.tokens[index] = .{ .name = name.*, .expires = c.frame_time_ns() +% lifetime };
+}
+
+/// Whether the token is a known one. It is good for one request, also a denied one.
+fn take(ring: *c.struct_activation_ring, name: [*c]const u8) bool {
+    const now = c.frame_time_ns();
+    for (&ring.tokens) |*token| {
+        if (token.expires <= now or !std.mem.eql(u8, std.mem.span(name), std.mem.sliceTo(&token.name, 0))) continue;
+        token.* = .{};
+        return true;
+    }
+    return false;
+}
+
 fn commit(client: Client, resource: Resource) callconv(.c) void {
     const request = Request.pending(resource) orelse return;
     request.committed = true;
     var name: [c.TOKEN_BYTES * 2 + 1]u8 = @splat(0);
     const seat = request.seat;
-    if (native_activation_token(&name, name.len) and seat.server.*.locker == null and request.seat_valid and
-        request.source != 0 and request.source == seat.server.*.focused_window and
-        c.seat_take_serial(seat, client, request.serial, c.INPUT_ACTION))
-    {
-        const ring = &seat.activation;
-        const index = ring.next;
-        ring.next = (index + 1) % c.TOKEN_SLOTS;
-        ring.tokens[index] = .{ .name = name, .expires = c.frame_time_ns() +% lifetime };
+    if (native_activation_token(&name, name.len)) {
+        const granted = seat.server.*.locker == null and request.seat_valid and
+            request.source != 0 and request.source == seat.server.*.focused_window and
+            c.seat_take_serial(seat, client, request.serial, c.INPUT_ACTION);
+        // In a ring of their own: many of them push out no granted one.
+        remember(if (granted) &seat.activation.granted else &seat.activation.asking, &name);
     }
     c.xdg_activation_token_v1_send_done(resource, &name);
 }
@@ -83,9 +98,7 @@ export fn desktop_notification_activation_token(server: *c.struct_server, out: [
 fn issueDesktopToken(seat: *Seat, out: [*c]u8, capacity: usize) bool {
     var name: [c.TOKEN_BYTES * 2 + 1]u8 = @splat(0);
     if (capacity < name.len or !native_activation_token(&name, name.len)) return false;
-    const index = seat.activation.next;
-    seat.activation.next = (index + 1) % c.TOKEN_SLOTS;
-    seat.activation.tokens[index] = .{ .name = name, .expires = c.frame_time_ns() +% lifetime };
+    remember(&seat.activation.granted, &name);
     @memcpy(out[0..name.len], &name);
     return true;
 }
@@ -110,17 +123,14 @@ fn getToken(client: Client, manager: Resource, id: u32) callconv(.c) void {
 
 fn activate(_: Client, manager: Resource, name: [*c]const u8, base: Resource) callconv(.c) void {
     const seat = wl.owner(Seat, manager).?;
-    const now = c.frame_time_ns();
-    for (&seat.activation.tokens) |*token| {
-        if (token.expires <= now or !std.mem.eql(u8, std.mem.span(name), std.mem.sliceTo(&token.name, 0))) continue;
-        // Even a denied target consumes the token.
-        token.* = .{};
-        const target = wl.owner(c.struct_surface, base).?;
-        if (seat.server.*.locker == null and isWindow(target) and target.map_id != 0 and
-            target.visual.buffer.*.image != null and workspace.visible(target) and seat.buttons == 0 and c.popup_grab(seat.server) == null)
-            c.seat_activate_window(seat, target);
-        return;
-    }
+    const granted = take(&seat.activation.granted, name);
+    if (!granted and !take(&seat.activation.asking, name)) return;
+    const target = wl.owner(c.struct_surface, base).?;
+    if (seat.server.*.locker != null or !isWindow(target) or target.map_id == 0 or target.visual.buffer.*.image == null) return;
+    if (granted and workspace.visible(target) and seat.buttons == 0 and c.popup_grab(seat.server) == null)
+        return c.seat_activate_window(seat, target);
+    // As in Classic, a request that may not take the focus asks for attention.
+    c.window_set_attention(target, true);
 }
 
 const manager_requests: c.struct_xdg_activation_v1_interface = .{ .destroy = wl.destroy_request, .get_activation_token = getToken, .activate = activate };

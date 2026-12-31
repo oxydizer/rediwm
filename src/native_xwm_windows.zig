@@ -25,6 +25,11 @@ const Window = struct {
     iconic: bool = false,
     /// `_NET_WM_STATE` has the atom for that.
     hidden: bool = false,
+    /// The same for the one that demands attention.
+    demanding: bool = false,
+    /// The urgency hint as it was last seen: only a new one counts, so that
+    /// one the user has answered does not come back with some other hint.
+    urgent_hint: bool = false,
     override_redirect: bool = false,
     // Names the surface that shows this window.
     serial: u64 = 0,
@@ -72,6 +77,7 @@ const Window = struct {
         surface.workspace_id = 0;
         surface.last_active = 0;
         surface.minimized = false;
+        surface.attention = false;
         surface.fullscreen = false;
         surface.maximized = false;
         surface.window.ack.state = 0;
@@ -96,14 +102,14 @@ const Window = struct {
         const atom = manager.atoms.wm_state;
         const property = [_]u32{ if (!mapped) 0 else if (self.iconic) iconic_state else 1, c.XCB_NONE };
         _ = c.xcb_change_property(manager.connection, c.XCB_PROP_MODE_REPLACE, self.id, atom, atom, 32, property.len, &property);
-        self.publishHidden(manager, mapped and self.iconic);
+        self.publishState(manager, manager.atoms.hidden, &self.hidden, mapped and self.iconic);
+        if (!mapped) self.publishState(manager, manager.atoms.attention, &self.demanding, false);
     }
 
-    /// EWMH's word for minimized, beside the states that are there. Only the
-    /// window manager says it; a client that asks for it changes nothing.
-    fn publishHidden(self: *Window, manager: *Manager, wanted: bool) void {
-        const atom = manager.atoms.hidden;
-        if (atom == 0 or self.hidden == wanted) return;
+    /// One of EWMH's states that only the window manager writes, beside those
+    /// that are there. `held` is whether it is there.
+    fn publishState(self: *Window, manager: *Manager, atom: Atom, held_now: *bool, wanted: bool) void {
+        if (atom == 0 or held_now.* == wanted) return;
         const reply = getProperty(manager, self.id, manager.atoms.net_state, c.XCB_ATOM_ATOM) orelse return;
         defer c.free(reply);
         if (!validStateReply(reply)) return;
@@ -119,7 +125,7 @@ const Window = struct {
             count += 1;
         }
         _ = c.xcb_change_property(manager.connection, c.XCB_PROP_MODE_REPLACE, self.id, manager.atoms.net_state, c.XCB_ATOM_ATOM, 32, count, &buffer);
-        self.hidden = wanted;
+        held_now.* = wanted;
     }
 
     fn drop(self: *Window, manager: *Manager) void {
@@ -233,15 +239,36 @@ const Window = struct {
         self.publishWmState(manager, true);
     }
 
+    fn wmHints(self: *const Window, manager: *Manager) ?[3]u32 {
+        const reply = getProperty(manager, self.id, c.XCB_ATOM_WM_HINTS, c.XCB_GET_PROPERTY_TYPE_ANY) orelse return null;
+        defer c.free(reply);
+        if (reply.bytes_after != 0 or reply.format != 32 or reply.value_len < 3 or
+            (reply.type != c.XCB_ATOM_WM_HINTS and reply.type != c.XCB_ATOM_ATOM)) return null;
+        const words: [*]const u32 = @ptrCast(@alignCast(c.xcb_get_property_value(reply).?));
+        return words[0..3].*;
+    }
+
     // ICCCM StateHint applies only to the initial managed map, not to
     // arbitrary property changes on an already mapped window.
     fn readInitialIconic(self: *Window, manager: *Manager) bool {
-        const reply = getProperty(manager, self.id, c.XCB_ATOM_WM_HINTS, c.XCB_GET_PROPERTY_TYPE_ANY) orelse return false;
-        defer c.free(reply);
-        if (reply.bytes_after != 0 or reply.format != 32 or reply.value_len < 3 or
-            (reply.type != c.XCB_ATOM_WM_HINTS and reply.type != c.XCB_ATOM_ATOM)) return false;
-        const words: [*]const u32 = @ptrCast(@alignCast(c.xcb_get_property_value(reply).?));
+        const words = self.wmHints(manager) orelse return false;
+        self.urgent_hint = words[0] & urgency_hint != 0;
         return words[0] & (1 << 1) != 0 and words[2] == iconic_state;
+    }
+
+    fn readUrgency(self: *Window, manager: *Manager) void {
+        const words = self.wmHints(manager);
+        const urgent = words != null and words.?[0] & urgency_hint != 0;
+        if (urgent == self.urgent_hint) return;
+        self.urgent_hint = urgent;
+        self.ask(urgent);
+    }
+
+    /// The client wants the user to look at its window, or no longer does.
+    fn ask(self: *Window, wanted: bool) void {
+        if (!self.mapped or self.override_redirect) return;
+        const surface = self.surface orelse return;
+        if (surface.map_id != 0) c.window_set_attention(surface, wanted);
     }
 
     fn readHints(self: *Window, manager: *Manager) void {
@@ -315,6 +342,7 @@ const Window = struct {
         if (self.override_redirect and !managed_map_request) return;
         const flags = manager.atoms.modeAtoms().flags(atoms);
         self.hidden = manager.atoms.hidden != 0 and std.mem.indexOfScalar(Atom, atoms, manager.atoms.hidden) != null;
+        self.demanding = manager.atoms.attention != 0 and std.mem.indexOfScalar(Atom, atoms, manager.atoms.attention) != null;
         if (self.modes.requested.eql(flags)) return;
         const was = self.modes.requested;
         self.modes.requested = flags;
@@ -493,6 +521,7 @@ const Window = struct {
     fn readProperty(self: *Window, manager: *Manager, atom: Atom) void {
         if (atom == manager.atoms.net_state) return self.updateModal(manager, .read, false);
         if (atom == c.XCB_ATOM_WM_NORMAL_HINTS) return self.readHints(manager);
+        if (atom == c.XCB_ATOM_WM_HINTS) return self.readUrgency(manager);
         if (atom != 0 and atom == manager.atoms.motif) return self.readMotif(manager);
         if (atom != c.XCB_ATOM_WM_NAME and atom != c.XCB_ATOM_WM_CLASS and atom != c.XCB_ATOM_WM_TRANSIENT_FOR) return;
         const reply = getProperty(manager, self.id, atom, c.XCB_GET_PROPERTY_TYPE_ANY) orelse return;
@@ -543,6 +572,11 @@ const Window = struct {
         if (message.type == atoms.net_state and words[0] <= @backingInt(Action.toggle)) {
             const action: Action = @fromBackingInt(@intCast(words[0]));
             const geometry = atoms.modeAtoms();
+            if (atoms.attention != 0 and (words[1] == atoms.attention or words[2] == atoms.attention)) self.ask(switch (action) {
+                .remove => false,
+                .toggle => if (self.surface) |surface| !surface.attention else false,
+                else => true,
+            });
             if (!self.override_redirect and (geometry.geometry(words[1]) or geometry.geometry(words[2]))) {
                 _ = self.modeMessage(manager, action, .{ words[1], words[2] });
                 return;
@@ -555,6 +589,8 @@ const Window = struct {
             if (words[0] == iconic_state) self.iconify(manager);
             return;
         }
+        // Nobody can tell whether the user is behind it: it asks, and gets no focus.
+        if (atoms.active != 0 and message.type == atoms.active) return self.ask(true);
         if (atoms.move_resize != 0 and message.type == atoms.move_resize) return self.moveResize(manager, words);
         if (message.type != atoms.serial or self.surface != null) return;
         self.serial = words[0] | @as(u64, words[1]) << 32;
@@ -564,6 +600,8 @@ const Window = struct {
 
 /// Of WM_STATE, WM_HINTS and WM_CHANGE_STATE.
 const iconic_state = 3;
+/// Of WM_HINTS.
+const urgency_hint: u32 = 1 << 8;
 
 // The numbers are those of a _NET_WM_STATE message.
 const Action = Mode.Action;
@@ -748,6 +786,8 @@ export fn xwm_mapped(surface: *Surface) void {
     const manager = Manager.of(surface.server).?;
     const window = Window.of(surface).?;
     if (!window.override_redirect and window.iconic) surface.minimized = true;
+    // What the client wrote there itself, before it was shown.
+    if (!window.override_redirect) window.publishState(manager, manager.atoms.attention, &window.demanding, false);
     _ = window.updateOwner(manager);
     var it = all(manager);
     while (it.next()) |child| {
@@ -763,6 +803,14 @@ export fn xwm_set_minimized(surface: *Surface, minimized: bool) void {
     const manager = Manager.of(surface.server) orelse return;
     window.iconic = minimized;
     window.publishWmState(manager, true);
+    _ = c.xcb_flush(manager.connection);
+}
+
+export fn xwm_set_attention(surface: *Surface, wanted: bool) void {
+    const window = Window.of(surface) orelse return;
+    if (!window.mapped or window.override_redirect) return;
+    const manager = Manager.of(surface.server) orelse return;
+    window.publishState(manager, manager.atoms.attention, &window.demanding, wanted);
     _ = c.xcb_flush(manager.connection);
 }
 
@@ -790,6 +838,7 @@ export fn xwm_focus(server: *Server, target: ?*Surface) void {
         }
     }
     _ = c.xcb_set_input_focus(connection, c.XCB_INPUT_FOCUS_POINTER_ROOT, id, c.XCB_CURRENT_TIME);
+    if (manager.atoms.active != 0) _ = c.xcb_change_property(connection, c.XCB_PROP_MODE_REPLACE, manager.root, manager.atoms.active, c.XCB_ATOM_WINDOW, 32, 1, &id);
     _ = c.xcb_flush(connection);
 }
 

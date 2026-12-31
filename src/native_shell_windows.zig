@@ -60,11 +60,20 @@ pub fn listed(surface: *const Surface) bool {
         surface.map_id != 0 and surface.visual.buffer.*.image != null;
 }
 
+// A dialog has no chip of its own: it asks on that of its owner.
+fn asks(owner: *Surface) bool {
+    if (owner.attention) return true;
+    var surfaces = wl.Surfaces.init(&owner.server.*.surfaces);
+    while (surfaces.next()) |surface| if (surface.attention and c.window_owner(surface) == owner) return true;
+    return false;
+}
+
 fn describe(surface: *Surface, active: u64) c.struct_desktop_window {
     return .{
         .id = surface.map_id,
         .active = surface.map_id == active,
         .minimized = surface.minimized,
+        .attention = asks(surface),
         .title = if (surface.title != null) surface.title else "",
         .app_id = if (surface.app_id != null) surface.app_id else "",
     };
