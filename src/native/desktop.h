@@ -231,6 +231,7 @@ struct desktop_host {
   void (*guard_key)(void *context, uint32_t code);
   bool (*guard_paint)(void *context, uint32_t *pixels, int width, int height);
   void (*polkit_key)(void *context, void *xkb_state, uint32_t code);
+  bool (*vault_shortcut)(void *context, void *xkb_state);
   void (*polkit_cancel)(void *context);
   void (*guard_clear)(void *context);
   void (*lock_covered)(void *context);

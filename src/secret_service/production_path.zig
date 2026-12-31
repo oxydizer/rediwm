@@ -57,7 +57,7 @@ fn openChild(parent: Io.Dir, io: Io, name: []const u8, private: bool) !Io.Dir {
 
 /// Fixed location below an already trusted user-data descriptor. This
 /// function never follows a child symlink or accepts an arbitrary child name.
-fn openAtDataRoot(root: Io.Dir, io: Io) !Io.Dir {
+pub fn openAtDataRoot(root: Io.Dir, io: Io) !Io.Dir {
     const owned = try root.openDir(io, ".", .{ .iterate = true, .follow_symlinks = false });
     defer owned.close(io);
     try checkDirectory(owned, true, false);

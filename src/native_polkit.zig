@@ -93,6 +93,7 @@ fn event(raw: ?*anyopaque, agent: *Agent, happened: @import("polkit/helper.zig")
 }
 
 pub fn cancel(raw: ?*anyopaque) callconv(.c) void {
+    @import("native_vault.zig").control(Host.from(raw), .lock);
     if (Host.from(raw).polkit.agent) |agent| agent.cancelAll();
 }
 
@@ -110,25 +111,32 @@ fn set(out: []u8, text: []const u8) void {
 pub fn key(raw: ?*anyopaque, keyboard: ?*anyopaque, code: u32) callconv(.c) void {
     const self = Host.from(raw);
     const p = &self.polkit;
-    const agent = p.agent orelse return;
-    const response = if (p.response) |*r| r else return;
+    const v = &self.vault;
+    const vault = v.editor != null;
+    const compose = if (vault) &v.compose else &p.compose;
+    const response = if (vault) @import("native_vault.zig").current(v) else if (p.response) |*r| r else return;
     const state: *gfx.xkb_state = @ptrCast(@alignCast(keyboard orelse return));
     if (code >= 0x300) return;
     const sym = gfx.xkb_state_key_get_one_sym(state, code + 8);
-    if (sym == gfx.XKB_KEY_Escape) return agent.cancel();
+    if (sym == gfx.XKB_KEY_Escape) {
+        if (vault) return @import("native_vault.zig").cancel(self);
+        return p.agent.?.cancel();
+    }
     if (response.waiting) return;
     for ([_][*:0]const u8{ "Control", "Mod1", "Mod4" }) |name| {
         if (gfx.xkb_state_mod_name_is_active(state, name, gfx.XKB_STATE_MODS_EFFECTIVE) > 0) {
-            p.compose.reset();
+            compose.reset();
             return;
         }
     }
     var scratch: [64]u8 = undefined;
     defer std.crypto.secureZero(u8, &scratch);
-    if (p.compose.feed(ui.compose.localeFromEnviron(self.env), sym, &scratch)) |text| {
+    if (compose.feed(ui.compose.localeFromEnviron(self.env), sym, &scratch)) |text| {
         if (text.len == 0 or !response.input.insert(text)) return;
     } else switch (sym) {
         gfx.XKB_KEY_Return, gfx.XKB_KEY_KP_Enter => {
+            if (vault) return @import("native_vault.zig").enter(self);
+            const agent = p.agent.?;
             p.notice[0] = 0;
             response.submit(agent) catch return agent.cancel();
         },
@@ -148,9 +156,9 @@ pub fn key(raw: ?*anyopaque, keyboard: ?*anyopaque, code: u32) callconv(.c) void
 
 pub fn paint(self: *Host, pixels: [*]u32, width: i32, height: i32) bool {
     const p = &self.polkit;
-    const agent = p.agent orelse return false;
-    const request = if (agent.active) |*a| a else return false;
-    const response = if (p.response) |*r| r else return false;
+    const v = &self.vault;
+    const vault = v.editor != null;
+    const response = if (vault) @import("native_vault.zig").current(v) else if (p.response) |*r| r else return false;
     if (width < 240 or height < 240) return false;
     var renderer = ui.paint.Renderer.init(pixels[0..@intCast(width * height)], width, height, 1);
     renderer.palette = ui.theme.shellPalette();
@@ -166,9 +174,18 @@ pub fn paint(self: *Host, pixels: [*]u32, width: i32, height: i32) bool {
     const y = (h - fh) / 2;
     var message: [512]u8 = undefined;
     var action: [512]u8 = undefined;
-    set(&message, request.message);
-    set(&action, request.action);
-    const lines = [_][]const u8{ std.mem.sliceTo(&message, 0), std.mem.sliceTo(&action, 0), request.account.username(), std.mem.sliceTo(&p.label, 0) };
+    var lines: [4][]const u8 = undefined;
+    if (vault) {
+        lines = .{ "RediWM App Secrets", if (v.first == null) "Unlock your vault" else "Create your vault",
+            if (v.first == null) "Use your vault passphrase" else "Choose a passphrase of at least 12 bytes",
+            if (v.confirming) "Repeat the passphrase" else "Vault passphrase" };
+    } else {
+        const agent = p.agent orelse return false;
+        const request = if (agent.active) |*a| a else return false;
+        set(&message, request.message);
+        set(&action, request.action);
+        lines = .{ std.mem.sliceTo(&message, 0), std.mem.sliceTo(&action, 0), request.account.username(), std.mem.sliceTo(&p.label, 0) };
+    }
     for (lines, 0..) |line, i| renderer.drawTextCentered(16, y - 96 + @as(f32, @floatFromInt(i)) * 24, w - 32, 24, .{
         .content = line, .font_size = theme.app_text_size, .color = theme.lock_fg,
     });
@@ -176,10 +193,10 @@ pub fn paint(self: *Host, pixels: [*]u32, width: i32, height: i32) bool {
     _ = field.paintSecret(&renderer, .{ .x = (w - fw) / 2, .y = y, .w = fw, .h = fh },
         .{ .size = .lg }, .{ .focused = true, .disabled = response.waiting }, &response.input, i18n.tr("Password"));
     renderer.drawTextCentered(16, y + fh + 8, w - 32, 24, .{
-        .content = std.mem.sliceTo(&p.notice, 0), .font_size = theme.app_text_size, .color = theme.lock_fg,
+        .content = if (!vault) std.mem.sliceTo(&p.notice, 0) else if (v.retry) "Previous attempt failed" else "", .font_size = theme.app_text_size, .color = theme.lock_fg,
     });
     renderer.drawTextCentered(16, y + fh + 36, w - 32, 24, .{
-        .content = if (response.waiting) i18n.tr("Waiting…") else "Enter  ·  Authenticate     Esc  ·  Cancel",
+        .content = if (response.waiting) i18n.tr("Waiting…") else if (vault) "Enter  ·  Continue     Esc  ·  Cancel" else "Enter  ·  Authenticate     Esc  ·  Cancel",
         .font_size = theme.app_text_size, .color = theme.lock_fg,
     });
     return true;
