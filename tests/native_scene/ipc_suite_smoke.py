@@ -325,12 +325,15 @@ def check_titlebar(tmp, ipc):
     original = path.read_text()
     env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=wayland_display_name(tmp), REDIWM_TEST_DECORATION="server")
     name = "titlebar-fixture"
-    height = 46  # the default theme's chrome_height
+    # Without a chrome_height of the user or of a theme pack, the bar follows
+    # the window controls.
+    automatic = {"buttons": 46, "border": 42}
+    height = automatic["buttons"]
     client = None
 
-    def configure(controls):
+    def configure(controls, theme=""):
         path.write_text(original.replace('window_controls = "border"', f'window_controls = "{controls}"')
-                        .replace('other_app_chrome = "always"', 'other_app_chrome = "automatic"'))
+                        .replace('other_app_chrome = "always"', 'other_app_chrome = "automatic"') + theme)
         ipc.reload_config()
 
     def start():
@@ -354,7 +357,7 @@ def check_titlebar(tmp, ipc):
         with Image.open(shot) as image:
             return image.convert("RGB").crop((box["x"], box["y"], box["x"] + box["width"], box["y"] + box["height"])).tobytes()
 
-    def framed(rim):
+    def framed(rim, height=height):
         frame = debug()
         chrome, inner = frame["chrome_box"], frame["client_box"]
         return (frame["titlebar_height"], frame["footer_height"], inner["x"] - chrome["x"], inner["y"] - chrome["y"],
@@ -366,13 +369,26 @@ def check_titlebar(tmp, ipc):
         size = debug()["client_box"]["width"], debug()["client_box"]["height"]
         wait_for(lambda: framed(1), "wrong titlebar geometry with Buttons")
         assert set(buttons()) == {"minimize", "maximize", "close"}
-        # The titlebar stays with the client when the rim grows, live.
+        # The titlebar stays with the client when the rim grows and the bar
+        # changes its height, live. The client keeps its size.
+        def keeps_client():
+            return (debug()["client_box"]["width"], debug()["client_box"]["height"]) == size
+
+        def bordered(height):
+            rim = debug()["frame_border"]
+            return rim > 1 and framed(rim, height) and keeps_client()
+
         configure("border")
-        wait_for(lambda: framed(debug()["frame_border"]) and debug()["frame_border"] > 1, "wrong titlebar geometry with Border")
+        wait_for(lambda: bordered(automatic["border"]), "wrong titlebar geometry with Border")
         assert set(buttons()) == {"close"}
+        # A height that the user has set holds with either controls.
+        explicit = "\n[theme]\nchrome_height = 52\n"
+        configure("border", explicit)
+        wait_for(lambda: bordered(52), "Border did not take the explicit height")
+        configure("buttons", explicit)
+        wait_for(lambda: framed(1, 52) and keeps_client(), "Buttons did not keep the explicit height")
         configure("buttons")
-        wait_for(lambda: framed(1), "Buttons did not restore the titlebar")
-        assert (debug()["client_box"]["width"], debug()["client_box"]["height"]) == size
+        wait_for(lambda: framed(1) and keeps_client(), "Buttons did not restore the titlebar")
 
         ipc.move_cursor(1200, 600)
         boxes = buttons()
@@ -579,7 +595,11 @@ def check_animation_settings(tmp, outputs):
     """[animations] at startup and on reload, seen on the titlebar's buttons."""
     from desktop_zoom import build_client, wait_for
     build_client(tmp)
-    base = '[compositor]\nxwayland = false\nwindow_controls = "buttons"\n'
+    # The bar lets the wallpaper through, so it must be there before the first
+    # picture.
+    wallpaper = tmp / "wallpaper.png"
+    Image.new("RGB", (16, 16), (42, 83, 129)).save(wallpaper)
+    base = f'[compositor]\nxwayland = false\nwallpaper = "{wallpaper}"\nwindow_controls = "buttons"\n'
     process, log = spawn_compositor(tmp, outputs=str(outputs), renderer="pixman", config_content=base + "[animations]\nenabled = false\n")
     path = tmp / "rediwm-config.toml"
     original = path.read_text()
@@ -587,6 +607,7 @@ def check_animation_settings(tmp, outputs):
     client = None
     try:
         with IPCClient(tmp, timeout=15) as ipc:
+            ipc.wait_for("wallpaper_presented", timeout_ms=10000)
             env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=wayland_display_name(tmp), REDIWM_TEST_DECORATION="server")
             client = subprocess.Popen([str(tmp / "client"), "--app-id", "animated"], env=env)
             ipc.wait_for("window_mapped", app_id="animated")
