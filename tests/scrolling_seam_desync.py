@@ -90,10 +90,17 @@ def run(scale, binary):
                 print(f"parent={widened['width']} child={initial} wallpaper_pixels={len(bad)}", flush=True)
                 # Always keep the diagnostic capture; the red run proves the gap.
                 assert not bad, ("wallpaper between retained content and gradient", bad[:8])
-                command("release-content")
-                wait_for(lambda: content_width() == client(a)["width"], "content catches up")
                 ipc.pointer_button(272, False)
                 pressed = False
+                s.settle_all()
+                assert content_width() == initial, "child must still be delayed after release"
+                released = screenshot("released-child-delayed")
+                exposed = [(x, released.getpixel((x, dev(y)))) for x in range(dev(x0), dev(x1))
+                           if wallpaper(released.getpixel((x, dev(y))))]
+                print(f"released wallpaper_pixels={len(exposed)}", flush=True)
+                assert not exposed, ("wallpaper after parent final ACK before child catch-up", exposed[:8])
+                command("release-content")
+                wait_for(lambda: content_width() == client(a)["width"], "content catches up")
                 s.settle_all()
                 final = screenshot("caught-up")
                 rgb = final.getpixel((dev((x0 + x1) / 2), dev(y)))
