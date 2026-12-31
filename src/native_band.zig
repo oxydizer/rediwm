@@ -344,6 +344,7 @@ const Frame = struct {
     // One independently committed, opaque client body observed at full size
     // before a strip resize. This is visual state, never input authority.
     content_child: ?*Surface = null,
+    content_pending: ?struct { client: ContentRect, automatic: Box, horizontal: bool } = null,
     content_backing: View = .{},
     content_color: ?u32 = null,
     /// The lines to the tiles after this one, kept for reuse.
@@ -390,6 +391,7 @@ const Frame = struct {
         f.hideStrips();
         f.hideContentBacking();
         f.content_child = null;
+        f.content_pending = null;
         f.hideSeams(0);
         f.control = null;
         f.title.hide();
@@ -615,29 +617,57 @@ fn contentGap(kept: ContentRect, covered: ContentRect, horizontal: bool) ?Conten
     return null;
 }
 
+fn learnContentChild(s: *Surface, f: *Frame, full: ContentRect) void {
+    f.content_pending = null;
+    f.content_child = null;
+    var children = ContentChildren.init(&s.children);
+    while (children.next()) |child| {
+        const rect = contentRect(s, child) orelse continue;
+        if (!std.meta.eql(full, rect)) continue;
+        if (f.content_child != null) {
+            f.content_child = null;
+            break;
+        }
+        f.content_child = child;
+    }
+    f.hideContentBacking();
+}
+
 fn syncContentBacking(s: *Surface, f: *Frame, placement: ?pair.Plan, actual: Box) bool {
     if (comptime !installed) return true;
-    const plan = placement orelse {
-        // Re-evaluate the candidate only outside the resize. Two full-size
-        // children are ambiguous, so neither can establish a content body.
+    const full: ContentRect = .{ .x = actual.x, .y = actual.y, .width = actual.width, .height = actual.height };
+    if (s.server.*.locker != null or s.server.*.capture_suspended) {
+        f.content_pending = null;
         f.content_child = null;
-        const full: ContentRect = .{ .x = actual.x, .y = actual.y, .width = actual.width, .height = actual.height };
-        var children = ContentChildren.init(&s.children);
-        while (children.next()) |child| {
-            const rect = contentRect(s, child) orelse continue;
-            if (!std.meta.eql(full, rect)) continue;
-            if (f.content_child != null) {
-                f.content_child = null;
-                break;
-            }
-            f.content_child = child;
+        f.hideContentBacking();
+        return true;
+    }
+    var kept: ContentRect = undefined;
+    var horizontal: bool = undefined;
+    if (placement) |plan| {
+        if (!plan.shaped or s.staged_edge == 0 or f.content_child == null) {
+            f.content_pending = null;
+            f.hideContentBacking();
+            return true;
         }
-        f.hideContentBacking();
-        return true;
-    };
-    if (!plan.shaped or s.staged_edge == 0 or f.content_child == null) {
-        f.hideContentBacking();
-        return true;
+        kept = plan.retained;
+        horizontal = s.staged_edge == c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT or s.staged_edge == c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT;
+    } else {
+        // The final parent ACK can retire the strip while the desynchronized
+        // child still shows its previous extent. Carry only this exact target
+        // over the transition, not a general-purpose background for the app.
+        const pending = f.content_pending orelse {
+            learnContentChild(s, f, full);
+            return true;
+        };
+        if (f.content_child == null or s.staged_edge != 0 or
+            !std.meta.eql(full, pending.client) or !std.meta.eql(s.automatic_box, pending.automatic) or
+            s.automatic_box.width == 0 or s.tile != 0 or s.maximized or s.fullscreen) {
+            learnContentChild(s, f, full);
+            return true;
+        }
+        kept = full;
+        horizontal = pending.horizontal;
     }
     // Resolve the remembered identity against current children; never dereference
     // a pointer retained across a detach. Loss cancels this visual hint.
@@ -650,13 +680,23 @@ fn syncContentBacking(s: *Surface, f: *Frame, placement: ?pair.Plan, actual: Box
     }
     const rect = coverage orelse {
         f.content_child = null;
+        f.content_pending = null;
         f.hideContentBacking();
         return true;
     };
-    const horizontal = s.staged_edge == c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT or s.staged_edge == c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT;
-    const gap = contentGap(plan.retained, rect, horizontal) orelse {
-        f.hideContentBacking();
+    const gap = contentGap(kept, rect, horizontal) orelse {
+        if (placement == null) {
+            learnContentChild(s, f, full);
+        } else {
+            f.content_pending = null;
+            f.hideContentBacking();
+        }
         return true;
+    };
+    if (placement) |plan| f.content_pending = .{
+        .client = .{ .x = plan.client.x, .y = plan.client.y, .width = plan.client.width, .height = plan.client.height },
+        .automatic = s.automatic_box,
+        .horizontal = horizontal,
     };
     const v = &f.content_backing;
     if (v.buffer == null) {
@@ -841,6 +881,7 @@ pub fn sync(s: *Surface) bool {
     }
     if (f.map_id != s.map_id) {
         f.content_child = null;
+        f.content_pending = null;
         f.hideContentBacking();
         f.control = null;
         f.title.hide();
