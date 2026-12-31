@@ -88,8 +88,8 @@ pub fn main(init: std.process.Init) !void {
     const runtime = env.getPosix("XDG_RUNTIME_DIR") orelse return error.NoRuntime;
     const address = env.getPosix("DBUS_SESSION_BUS_ADDRESS") orelse return error.NoBus;
     var path: [4096]u8 = undefined;
-    const root = env.getPosix("XDG_DATA_HOME") orelse
-        (try std.fmt.bufPrintZ(&path, "{s}/.local/share", .{env.getPosix("HOME") orelse return error.NoHome}));
+    const root: []const u8 = if (env.getPosix("XDG_DATA_HOME")) |value| value else
+        try std.fmt.bufPrint(&path, "{s}/.local/share", .{env.getPosix("HOME") orelse return error.NoHome});
     const display = try wl.Server.create();
     defer display.destroy();
     const loop = display.getEventLoop();

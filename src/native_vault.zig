@@ -59,7 +59,9 @@ fn launch(self: *Host) !void {
     var storage: [4][4200]u8 = undefined;
     inline for (.{ "HOME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "XDG_DATA_HOME" }, 0..) |name, i| {
         if (self.env.getPosix(name)) |value| {
-            env[i] = (try std.fmt.bufPrintZ(&storage[i], name ++ "={s}", .{value})).ptr;
+            const entry = try std.fmt.bufPrint(storage[i][0 .. storage[i].len - 1], name ++ "={s}", .{value});
+            storage[i][entry.len] = 0;
+            env[i] = storage[i][0..entry.len :0].ptr;
         } else if (i != 3) return error.MissingSession;
     }
     var pair = try socket.Pair.create();
