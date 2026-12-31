@@ -292,3 +292,29 @@ test "response serializers preserve baseline fields rounding and omissions" {
         }
     }
 }
+
+test "workspace output strips extend the legacy serializer only when present" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+    const strips = [_]protocol.WorkspaceData.OutputStrip{
+        .{ .output = "LEFT", .columns = &.{.{ .width = 0.5, .members = &.{.{ .id = 41 }} }}, .view = 123.5, .direction = "horizontal" },
+        .{ .output = "RIGHT", .columns = &.{}, .view = 7, .direction = "vertical" },
+    };
+    const old = [_]protocol.WorkspaceData{.{ .id = 1 }};
+    const extended = [_]protocol.WorkspaceData{.{ .id = 1, .output_strips = &strips }};
+    var list: std.ArrayList(u8) = .empty;
+    const bw = protocol.BufferWriter{ .list = &list, .allocator = allocator };
+    try protocol.stringifyResponse(.{ .ok = .{ .workspaces = &old } }, bw);
+    try std.testing.expect(std.mem.indexOf(u8, list.items, "output_strips") == null);
+    list.clearRetainingCapacity();
+    try protocol.stringifyResponse(.{ .ok = .{ .workspaces = &extended } }, bw);
+    const parsed = try std.json.parseFromSlice(std.json.Value, allocator, list.items, .{});
+    const rows = parsed.value.object.get("Ok").?.object.get("Workspaces").?.array.items;
+    const output_strips = rows[0].object.get("output_strips").?.array.items;
+    try std.testing.expectEqual(@as(usize, 2), output_strips.len);
+    try std.testing.expectEqualStrings("LEFT", output_strips[0].object.get("output").?.string);
+    try std.testing.expectEqual(@as(f64, 123.5), output_strips[0].object.get("view").?.float);
+    try std.testing.expectEqual(@as(i64, 41), output_strips[0].object.get("columns").?.array.items[0].object.get("members").?.array.items[0].object.get("id").?.integer);
+    try std.testing.expectEqualStrings("vertical", output_strips[1].object.get("direction").?.string);
+}

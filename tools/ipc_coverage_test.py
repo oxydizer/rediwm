@@ -1,5 +1,6 @@
 """Focused checks for the qualification dependency matrix."""
 import ast
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -18,6 +19,16 @@ PROFILE = {
 
 
 class CoverageTest(unittest.TestCase):
+    def test_profile_uses_wire_names_once(self):
+        def unique(entries):
+            self.assertEqual(len(entries), len(dict(entries)), "duplicate key in Clint IPC profile")
+            return dict(entries)
+
+        profile = Path(__file__).with_name("clint_ipc_contracts.json")
+        commands = json.loads(profile.read_text(), object_pairs_hook=unique)["commands"]
+        self.assertEqual(set(commands), set(ipc_coverage.commands()))
+        self.assertIn("event_stream", commands)
+
     def test_partial_forms(self):
         forms = ipc_coverage.literal_forms(ast.parse("""
 ipc.wait_for("window_mapped")

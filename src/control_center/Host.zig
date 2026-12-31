@@ -205,7 +205,7 @@ pub fn iconLookup(server: *Host, name: []const u8, size_px: i32) IconLookup {
 
 pub fn getSystemd(server: *Host) !*@import("../systemd.zig").Client {
     if (server.systemd_client) |client| return client;
-    server.systemd_client = try @import("../systemd.zig").Client.create(server);
+    server.systemd_client = try @import("../systemd.zig").Client.create(.of(server));
     return server.systemd_client.?;
 }
 

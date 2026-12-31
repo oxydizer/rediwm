@@ -26,6 +26,18 @@ The rules for splitting are in the root [AGENTS.md](../../AGENTS.md).
 
 The native desktop host in `native_desktop.zig` owns the application, services
 and lifecycle. Its callback groups are in `native_desktop_*.zig`.
+`native_ipc_session.zig` dispatches clocks, session actions and device policy.
+`native_ipc_jobs.zig` owns pending UDisks and theme helper requests.
+`native_screen_off.zig` and `native_night_light.zig` apply display policy.
+Live `set_cursor_theme` uses `native_cursor_theme.zig`.
+The native IPC socket in `ipc/native_server.zig` uses `ipc/native_client.zig`
+for per-peer dispatch and `ipc/native_wait.zig` for waits and drag deadlines.
+The desktop IPC scene queries and waits live in `native_ipc_scene.zig` and
+`native_ipc_waits.zig`. The host keeps the live desktop and scene references.
+`native_ipc.zig` dispatches mapping-specific requests to `native_ipc_windows.zig`.
+`native_window_management.zig` shares pair membership, placement and one-step
+geometry undo with the scene and seat. `native_canvas.zig` composes window
+and camera scale for rendering and input.
 Native KMS overlay probes (`native_kms_overlay_probe.zig`) and live overlay
 state (`native_kms_overlay.zig`) share plane operations in `native_kms_plane.zig`.
 `native_kms_promotion.zig` prepares and submits live overlay frames.

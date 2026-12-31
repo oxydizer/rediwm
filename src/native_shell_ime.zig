@@ -72,6 +72,17 @@ pub const State = struct {
     current: ?Identity = null,
     token: u64 = 0,
 
+    /// The current shell endpoint's identity as seen by IPC. This is a
+    /// passive read: calling query() here could retire composition.
+    pub fn panelName(self: *const State, token: u64) ?[]const u8 {
+        if (token == 0 or self.token != token) return null;
+        return switch (self.current orelse return null) {
+            .start => "start_menu",
+            .emoji => "emoji_picker",
+            .desktop => "desktop",
+        };
+    }
+
     pub fn retire(self: *State, bar: *Bar, app: *App) void {
         clearAll(bar, app);
         self.current = null;

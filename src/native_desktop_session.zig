@@ -50,6 +50,11 @@ pub fn startupReached(context: ?*anyopaque, step: native.enum_startup_step) call
     from(context).startup.reached(@fromBackingInt(step));
 }
 
+pub fn idleChanged(context: ?*anyopaque) callconv(.c) void {
+    const self = from(context);
+    self.screen_off.update(self);
+}
+
 pub fn sessionReady(context: ?*anyopaque) callconv(.c) bool {
     const self = from(context);
     var map = self.app.?.worker.cloneChildEnv() catch return false;
@@ -62,6 +67,7 @@ pub fn acknowledged(context: *anyopaque, result: session_activation.Readiness.Fa
     const self = from(context);
     result catch return native.desktop_session_failed(self.server);
     std.log.info("native session ready on {s}", .{self.socket});
+    self.session_ready = true;
     self.startup.reached(.session_ready);
     self.session_clients.start(self.verifiedLogin(), if (self.preferences) |*prefs| prefs else null, self.app.?.worker, self.loop, self.env);
     if (self.benchmark_fd) |fd| {
@@ -116,6 +122,16 @@ pub fn powerReset(context: *anyopaque) void {
 
 pub fn powerUnavailable(context: *anyopaque, err: @import("dbus").Connection.Failure) void {
     if (from(context).power_actions) |*actions| actions.unavailable(err);
+}
+
+pub fn systemSleep(context: *anyopaque, starting: bool) void {
+    // The timer does not run during suspend.
+    if (!starting) {
+        const host = from(context);
+        // Resume alone must not light a display that was already blank.
+        if (!native.desktop_displays_dark(host.server)) native.desktop_note_activity(host.server);
+        @import("native_night_light.zig").update(host);
+    }
 }
 
 pub fn powerSessionResolved(context: *anyopaque) void {

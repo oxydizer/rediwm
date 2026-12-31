@@ -7,6 +7,7 @@
 #include "pointer-warp-server.h"
 #include "relative-pointer-client.h"
 #include "relative-pointer-server.h"
+#include "pointer-gestures-server.h"
 #include "seat_internal.h"
 #include "xdg-activation-server.h"
 #include "ext-idle-notify-server.h"

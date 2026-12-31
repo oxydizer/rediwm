@@ -199,7 +199,7 @@ test "D-Bus inhibitors hold off blanking until uninhibited or their client leave
         .last_activity_ms = 1000,
     };
     im.inhibitors.init();
-    defer im.clearBusInhibitors(allocator);
+    defer im.bus_inhibitors.clear(allocator);
 
     const video = try im.addBusInhibitor(allocator, ":1.7", "brave", "Playing video");
     const audio = try im.addBusInhibitor(allocator, ":1.7", "brave", "Playing audio");
@@ -235,13 +235,13 @@ test "D-Bus inhibitors are bounded and clip long text" {
     const allocator = std.testing.allocator;
     var im: IdleManager = .{ .config = .{ .enabled = true, .blank_after_seconds = 10 } };
     im.inhibitors.init();
-    defer im.clearBusInhibitors(allocator);
+    defer im.bus_inhibitors.clear(allocator);
 
     const long: [400]u8 = @bitCast(@as([200][2]u8, @splat("é".*)));
     _ = try im.addBusInhibitor(allocator, ":1.3", &long, &long);
-    const kept = im.bus_inhibitors.items[0].app;
+    const kept = im.bus_inhibitors.items.items[0].app;
     try std.testing.expect(kept.len <= 256 and std.unicode.utf8ValidateSlice(kept));
-    for (1..idle.max_bus_inhibitors) |_| _ = try im.addBusInhibitor(allocator, ":1.3", "a", "b");
+    for (1..@import("bus_inhibitors.zig").max) |_| _ = try im.addBusInhibitor(allocator, ":1.3", "a", "b");
     try std.testing.expectError(error.TooManyInhibitors, im.addBusInhibitor(allocator, ":1.3", "a", "b"));
     im.dropBusOwner(allocator, ":1.3");
     try std.testing.expectEqual(@as(usize, 0), im.inhibitorCount());

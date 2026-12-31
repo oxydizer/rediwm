@@ -121,6 +121,7 @@ fn taskbar(bar: *const Bar, bounds: c.struct_rediwm_snap, nodes: *Nodes, a: A) !
         .box = .{ .x = 0, .y = 0, .width = bounds.width, .height = bounds.height },
         .global_box = .{ .x = bounds.x, .y = bounds.y, .width = bounds.width, .height = bounds.height },
     });
+    try control(nodes, a, bounds, bar.workspace_box, "button", "workspaces", "workspaces", null, false, false);
     try control(nodes, a, bounds, bar.start_box, "button", "start", "btn_Start", "Start", false, false);
     try control(nodes, a, bounds, bar.clock_box, "text", "clock", "clock", "Clock", false, false);
     try control(nodes, a, bounds, bar.volume_box, "button", "tray/0", "tray_volume", "Volume", false, false);
@@ -173,7 +174,23 @@ pub fn settled(scene: *c.struct_server, bar: *Bar, panel: []const u8) !void {
 pub fn query(scene: *c.struct_server, bar: *Bar, a: A, panel: []const u8) !p.Response {
     var nodes: Nodes = .empty;
     switch (try ready(scene, bar, panel)) {
-        .taskbar => |bounds| try taskbar(bar, bounds, &nodes, a),
+        .taskbar => |bounds| {
+            try taskbar(bar, bounds, &nodes, a);
+            const menu = &bar.workspace_menu;
+            if (menu.open) {
+                const ids = @import("taskbar/native_workspace_menu.zig");
+                const head = scene.heads[0].box;
+                for (1..c.NATIVE_WORKSPACE_COUNT + 1) |number| {
+                    const name = try std.fmt.allocPrint(a, "workspaces/{d}", .{number});
+                    try control(&nodes, a, head, menu.cellGlobal(@intCast(number)), "button", name, name, null, false, false);
+                }
+                for ([_]u32{ ids.classic_id, ids.tiling_id, ids.floating_id, ids.scrolling_id, ids.canvas_id }, [_][]const u8{ "classic", "tiling", "floating", "scrolling", "canvas" }) |id, mode| {
+                    if (id == ids.floating_id and !menu.state.split_mode or id == ids.scrolling_id and !menu.state.scroll_available or id == ids.canvas_id and !menu.state.canvas_available) continue;
+                    const name = try std.fmt.allocPrint(a, "workspaces/{s}", .{mode});
+                    try control(&nodes, a, head, menu.cellGlobal(id), "button", name, name, null, false, false);
+                }
+            }
+        },
         .menu => |menu| try walk(menu.view, menu.bounds, &nodes, a, panel),
     }
     return .{ .ok = .{ .widget_tree = .{ .panel = panel, .widgets = nodes.items } } };

@@ -82,6 +82,12 @@ enum libinput_event_type libinput_event_get_type(struct libinput_event *event) {
     case 'u': return LIBINPUT_EVENT_TOUCH_UP;
     case 'b': return LIBINPUT_EVENT_POINTER_BUTTON;
     case 'w': return LIBINPUT_EVENT_POINTER_SCROLL_WHEEL;
+    case 'G': return LIBINPUT_EVENT_GESTURE_SWIPE_BEGIN;
+    case 'g': return LIBINPUT_EVENT_GESTURE_SWIPE_UPDATE;
+    case 'E': return LIBINPUT_EVENT_GESTURE_SWIPE_END;
+    case 'P': return LIBINPUT_EVENT_GESTURE_PINCH_BEGIN;
+    case 'q': return LIBINPUT_EVENT_GESTURE_PINCH_UPDATE;
+    case 'Q': return LIBINPUT_EVENT_GESTURE_PINCH_END;
     default: abort();
   }
 }
@@ -133,6 +139,7 @@ struct libinput_device *libinput_event_get_device(struct libinput_event *event) 
       assert(event->first >= 0 && event->first < 4);
       return (struct libinput_device *)&app_devices[event->first];
     case 'k': return (struct libinput_device *)&app_devices[KEYBOARD];
+    case 'G': case 'g': case 'E': case 'P': case 'q': case 'Q': return (struct libinput_device *)&app_devices[TOUCHPAD];
     case 'd': case 'u': return (struct libinput_device *)&app_devices[TOUCHSCREEN];
     default: return (struct libinput_device *)&app_devices[MOUSE];
   }
@@ -151,7 +158,7 @@ int libinput_device_has_capability(struct libinput_device *device, enum libinput
   if (app(device)) {
     unsigned kind = kind_of(app(device));
     return cap == LIBINPUT_DEVICE_CAP_KEYBOARD ? kind == KEYBOARD : cap == LIBINPUT_DEVICE_CAP_TOUCH ? kind == TOUCHSCREEN :
-           cap == LIBINPUT_DEVICE_CAP_POINTER && app_pointer(app(device));
+           cap == LIBINPUT_DEVICE_CAP_GESTURE ? kind == TOUCHPAD : cap == LIBINPUT_DEVICE_CAP_POINTER && app_pointer(app(device));
   }
   return cap == LIBINPUT_DEVICE_CAP_KEYBOARD || cap == LIBINPUT_DEVICE_CAP_POINTER || cap == LIBINPUT_DEVICE_CAP_TOUCH;
 }
@@ -320,11 +327,21 @@ enum libinput_config_status libinput_device_config_scroll_set_natural_scroll_ena
 struct libinput_event_keyboard *libinput_event_get_keyboard_event(struct libinput_event *event) {
   return (struct libinput_event_keyboard *)event;
 }
+struct libinput_event_gesture *libinput_event_get_gesture_event(struct libinput_event *event) {
+  return (struct libinput_event_gesture *)event;
+}
 struct libinput_event_pointer *libinput_event_get_pointer_event(struct libinput_event *event) {
   return (struct libinput_event_pointer *)event;
 }
 
 #define EVENT(field) (((struct libinput_event *)event)->field)
+int libinput_event_gesture_get_finger_count(struct libinput_event_gesture *event) { return EVENT(first); }
+double libinput_event_gesture_get_angle_delta(struct libinput_event_gesture *event) { return EVENT(second); }
+double libinput_event_gesture_get_scale(struct libinput_event_gesture *event) { return EVENT(first) / 1000.0; }
+double libinput_event_gesture_get_dx(struct libinput_event_gesture *event) { return EVENT(first); }
+double libinput_event_gesture_get_dy(struct libinput_event_gesture *event) { return EVENT(second); }
+int libinput_event_gesture_get_cancelled(struct libinput_event_gesture *event) { return EVENT(first); }
+uint64_t libinput_event_gesture_get_time_usec(struct libinput_event_gesture *event) { assert(event); return 103000; }
 uint32_t libinput_event_keyboard_get_time(struct libinput_event_keyboard *event) { assert(event); return 101; }
 uint32_t libinput_event_keyboard_get_key(struct libinput_event_keyboard *event) { return EVENT(first); }
 uint32_t libinput_event_keyboard_get_seat_key_count(struct libinput_event_keyboard *event) { return EVENT(second); }

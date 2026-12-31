@@ -395,6 +395,12 @@ fn printRuntimeInfo(runtime_info: std.json.Value) void {
 
 fn printPerformanceStats(performance_stats: std.json.Value) void {
     if (performance_stats != .object) return;
+    if (field(performance_stats, "scope", .string)) |scope| {
+        if (std.mem.eql(u8, scope, "clint-native")) {
+            printOut("Performance Stats (Clint measured subset; omitted fields unavailable):\n{f}\n", .{std.json.fmt(performance_stats, .{ .whitespace = .indent_2 })});
+            return;
+        }
+    }
     const commits = field(performance_stats, "output_commits", .integer) orelse 0;
     const failed = field(performance_stats, "output_failed_commits", .integer) orelse 0;
     const fps = if (performance_stats.object.get("fps")) |fps_value| switch (fps_value) {

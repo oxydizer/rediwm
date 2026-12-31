@@ -137,6 +137,13 @@ pub const Host = struct {
     bar: Bar = .{},
     notifications: @import("notifications/native_manager.zig").Manager = .{ .allocator = a, .locked = true },
     preferences: ?config.loader.Config = null,
+    can_restart: bool = false,
+    restart_requested: bool = false,
+    session_ready: bool = false,
+    storage_job: ?*@import("native_ipc_jobs.zig").Storage = null,
+    theme_pending: bool = false,
+    system_services: ?*@import("systemd.zig").Client = null,
+    last_native_tiled: config.loader.DesktopMode = .tiling,
     config_reload: @import("native_config_reload.zig").State = .{},
     /// rediwm-settings' connection to this desktop.
     ipc: ?*@import("ipc/native_server.zig") = null,
@@ -154,6 +161,10 @@ pub const Host = struct {
     accel_curve: config.types.AccelCurve = undefined,
     cursor_theme: ?ui.xcursor.Theme = null,
     cursor_scaled: std.ArrayList(@import("native_cursor_theme.zig").Scaled) = .empty,
+    /// Live `set_cursor_theme` request. Null keeps the saved selection.
+    /// The bytes belong to the process allocator.
+    cursor_request: ?[]u8 = null,
+    cursor_request_size: u32 = 0,
     io: std.Io,
     env: std.process.Environ,
     socket: []const u8,
@@ -169,6 +180,8 @@ pub const Host = struct {
     startup: @import("native_startup.zig") = .{},
     session_clients: native_session.Clients = .{},
     settings_portal: SettingsPortal.Service = .{},
+    keep_awake: @import("native_keep_awake.zig") = .{},
+    screen_off: @import("native_screen_off.zig") = .{},
     xserver: @import("native_xserver.zig") = .{},
     power: ?PowerLink = null,
     power_actions: ?NativePower = null,
@@ -196,6 +209,7 @@ pub const Host = struct {
     pointer_override: ?@import("native_pointer_preference.zig").Snapshot = null,
     pointer_pref_pending: bool = false,
     pointer_refresh_pending: bool = false,
+    night_light: @import("native_night_light.zig").State = .{},
     keyboard_refresh_pending: bool = false,
     pointer_pref_failed: bool = false,
     emoji_target: native.struct_emoji_target = .{},
@@ -262,6 +276,7 @@ pub const Host = struct {
     const x11Display = session_callbacks.x11Display;
     const sessionReady = session_callbacks.sessionReady;
     const startupReached = session_callbacks.startupReached;
+    const idleChanged = session_callbacks.idleChanged;
     const announceLock = session_callbacks.announceLock;
     const wantsInhibitor = session_callbacks.wantsInhibitor;
     const lockForSleep = session_callbacks.lockForSleep;
@@ -270,6 +285,7 @@ pub const Host = struct {
     const powerReset = session_callbacks.powerReset;
     const powerUnavailable = session_callbacks.powerUnavailable;
     const powerSessionResolved = session_callbacks.powerSessionResolved;
+    const systemSleep = session_callbacks.systemSleep;
     const powerChanged = session_callbacks.powerChanged;
     pub const powerFailure = session_callbacks.powerFailure;
     pub const lockCovered = session_callbacks.lockCovered;
@@ -432,6 +448,7 @@ pub const Host = struct {
                 .reset = powerReset,
                 .unavailable = powerUnavailable,
                 .session_resolved = powerSessionResolved,
+                .sleep = systemSleep,
             };
             self.power_actions = .{
                 .allocator = a,
@@ -449,6 +466,8 @@ pub const Host = struct {
             self.power_policy.start(self);
         }
         // Begin before activation publication or autostart can launch a client.
+        self.screen_off.start(self);
+        self.keep_awake.start(self) catch |err| std.log.warn("apps cannot keep the session awake: {t}", .{err});
         self.settings_portal.start(self.verifiedLogin(), self.loop, self.io, self.env, if (self.preferences) |*prefs| prefs.compositor.dark_mode else false, session_callbacks.chooserHost(self), session_callbacks.folderHost(self)) catch |err|
             std.log.warn("native Settings portal unavailable: {t}", .{err});
     }
@@ -471,13 +490,12 @@ pub const Host = struct {
             return -1;
         };
         if (self.preferences) |*prefs| {
-            // Native automatic split layout is available; scrolling and
-            // canvas remain separate, not aliases for a different policy.
+            @import("camera.zig").configureZoom(prefs.compositor);
             self.config_reload.saved_mode = prefs.compositor.desktop_mode;
-            native.desktop_layout_set(self.server, prefs.compositor.desktop_mode == .tiling);
-            if (prefs.compositor.desktop_mode == .scrolling) prefs.compositor.desktop_mode = .classic;
+            self.requestNativeMode(prefs.compositor.desktop_mode);
         }
         const reload = @import("native_config_reload.zig");
+        @import("native_night_light.zig").update(self);
         reload.start(self) catch |err| std.log.warn("saved settings are not followed: {t}", .{err});
         @import("native_settings.zig").start(self) catch |err| std.log.warn("the Settings connection is unavailable: {t}", .{err});
         return self.app.?.worker.wake_main;
@@ -525,6 +543,40 @@ pub const Host = struct {
     fn windowGap(context: ?*anyopaque) callconv(.c) u32 {
         const self = from(context);
         return if (self.preferences) |*prefs| prefs.compositor.windowGap() else if (native.desktop_layout_enabled(self.server)) 8 else 0;
+    }
+
+    fn scrollPreferences(context: ?*anyopaque, output: [*c]const u8, result: [*c]native.struct_desktop_scroll_preferences) callconv(.c) void {
+        const self = from(context);
+        const prefs = if (self.preferences) |*value| value else return;
+        result.*.width = prefs.compositor.scroll_column_width;
+        result.*.width_count = @min(prefs.compositor.scroll_column_width_count, result.*.widths.len);
+        for (result.*.widths[0..result.*.width_count], prefs.compositor.scroll_column_widths[0..result.*.width_count]) |*out, value| out.* = value;
+        result.*.center = switch (prefs.compositor.scroll_center) {
+            .never => native.DESKTOP_SCROLL_NEVER,
+            .on_overflow => native.DESKTOP_SCROLL_OVERFLOW,
+            .always => native.DESKTOP_SCROLL_ALWAYS,
+        };
+        if (output != null) for (prefs.outputs) |saved| {
+            if (!std.mem.eql(u8, saved.name, std.mem.span(output))) continue;
+            result.*.direction = switch (saved.scroll_direction) {
+                .auto => native.DESKTOP_SCROLL_AUTO,
+                .horizontal => native.DESKTOP_SCROLL_HORIZONTAL,
+                .vertical => native.DESKTOP_SCROLL_VERTICAL,
+            };
+            break;
+        };
+    }
+
+    fn gestureSpeed(context: ?*anyopaque, canvas: bool) callconv(.c) f64 {
+        const self = from(context);
+        const prefs = if (self.preferences) |*value| value else return 2;
+        if (canvas and !prefs.input.canvas_three_finger_pan) return 0;
+        return prefs.input.pan_speed;
+    }
+
+    fn canvasPinchEnabled(context: ?*anyopaque) callconv(.c) bool {
+        const self = from(context);
+        return if (self.preferences) |*prefs| prefs.input.canvas_pinch_zoom else true;
     }
 
     fn snapToEdges(context: ?*anyopaque) callconv(.c) bool {
@@ -601,6 +653,8 @@ pub const Host = struct {
     const panelScroll = panel_callbacks.panelScroll;
     const panelButton = panel_callbacks.panelButton;
     pub const setNativeLayout = panel_callbacks.setNativeLayout;
+    pub const requestNativeMode = panel_callbacks.requestNativeMode;
+    pub const setNativeMode = panel_callbacks.setNativeMode;
     pub const runWorkspaceSelection = panel_callbacks.runWorkspaceSelection;
     pub const runTransferIntent = panel_callbacks.runTransferIntent;
     pub const runPowerSelection = panel_callbacks.runPowerSelection;
@@ -614,6 +668,8 @@ pub const Host = struct {
         const app = &self.app.?;
         @import("native_config_reload.zig").stop(self);
         if (@import("native_options").test_capture) @import("native_test_screenshot.zig").Manager.deinit(self);
+        @import("native_night_light.zig").stop(self);
+        if (self.storage_job) |job| job.destroy();
         if (self.ipc) |ipc| ipc.destroy();
         self.ipc = null;
         self.properties.retire();
@@ -627,6 +683,9 @@ pub const Host = struct {
         self.readiness.deinit();
         self.session_clients.deinit();
         self.settings_portal.deinit();
+        @import("native_services.zig").stop(self);
+        self.keep_awake.deinit();
+        self.screen_off.deinit();
         if (@import("native_options").xwayland) self.xserver.deinit();
         if (self.power_actions) |*actions| actions.deinit();
         self.power_policy.deinit();
@@ -656,6 +715,8 @@ pub const Host = struct {
         self.audio.deinit();
         self.bar.deinit();
         self.stopIcons();
+        if (self.cursor_request) |name| a.free(name);
+        self.cursor_request = null;
         @import("native_cursor_theme.zig").deinit(self);
         const worker = app.worker;
         app.deinit();
@@ -677,7 +738,25 @@ pub const Host = struct {
 };
 
 pub fn main(init: std.process.Init) u8 {
-    session_activation.setSessionFdInheritance(init.minimal.environ, false);
+    const env = init.minimal.environ;
+    session_activation.setSessionFdInheritance(env, false);
+    const executable = std.process.executablePathAlloc(init.io, a) catch return 1;
+    defer a.free(executable);
+    var restart = false;
+    const status = run(init, &restart);
+    if (!restart or status != 0) return status;
+    // All desktop and seat resources have been released by run's defers.
+    const args = init.minimal.args.vector;
+    const argv = a.allocSentinel(?[*:0]const u8, args.len, null) catch return 1;
+    defer a.free(argv);
+    for (args, 0..) |arg, i| argv[i] = arg;
+    session_activation.setSessionFdInheritance(env, true);
+    _ = std.c.execve(executable.ptr, argv.ptr, env.block.slice.ptr);
+    session_activation.setSessionFdInheritance(env, false);
+    return 1;
+}
+
+fn run(init: std.process.Init, restart: *bool) u8 {
     // Clipboard writes may race a receiver closing its descriptor.
     @import("platform").process.ignoreBrokenPipes();
     var args = init.minimal.args.vector;
@@ -730,6 +809,9 @@ pub fn main(init: std.process.Init) u8 {
     else
         std.mem.span(args[args.len - 1]);
     var host = Host{ .startup = .init(env), .io = init.io, .env = env, .socket = socket, .managed_seat = managed, .supervised_session = supervised };
+    // Descriptor handoffs cannot be replayed by exec.
+    host.can_restart = !inherited and sockets[0] == -1 and env.getPosix("REDIWM_NATIVE_BENCH_FD") == null;
+    defer restart.* = host.restart_requested and !host.session_locked;
     host.xserver.launch.glamor = x11 == .gl;
     if (env.getPosix("REDIWM_NATIVE_BENCH_FD")) |value| {
         // Only a deliberately isolated supervised KMS launch may opt in.
@@ -776,6 +858,7 @@ pub fn main(init: std.process.Init) u8 {
         .allow_global = Host.allowGlobal,
         .monitor_settings = Host.monitorSettings,
         .output_scale = Host.outputScale,
+        .output_gamma = @import("native_night_light.zig").table,
         .input_settings = Host.inputSettings,
         .cursor_shape = @import("native_cursor_theme.zig").shape,
         .pointer_info = if (kms) Host.pointerInfo else null,
@@ -784,10 +867,11 @@ pub fn main(init: std.process.Init) u8 {
         .touch_info = if (kms) Host.touchInfo else null,
         .touch_output = if (kms) Host.touchOutput else null,
         .state_changed = @import("native_settings.zig").stateChanged,
-        .window_wait_changed = if (@import("native_options").test_waits) @import("native_settings.zig").windowWaitChanged else null,
+        .window_wait_changed = @import("native_settings.zig").windowWaitChanged,
         .frame_wait_submitted = if (@import("native_options").test_waits) @import("native_ipc.zig").frameSubmitted else null,
         .frame_wait_presented = if (@import("native_options").test_waits) @import("native_ipc.zig").framePresented else null,
         .wallpaper_modeset = if (@import("native_options").test_waits) @import("native_ipc.zig").wallpaperModeset else null,
+        .idle_changed = Host.idleChanged,
         .step = Host.step,
         .paint = Host.paint,
         .motion = Host.motion,
@@ -796,6 +880,9 @@ pub fn main(init: std.process.Init) u8 {
         .modifiers = Host.modifiers,
         .repeat = Host.repeatInfo,
         .window_gap = Host.windowGap,
+        .scroll_preferences = Host.scrollPreferences,
+        .gesture_speed = Host.gestureSpeed,
+        .canvas_pinch_enabled = Host.canvasPinchEnabled,
         .snap_to_edges = Host.snapToEdges,
         .float_app = Host.floatApp,
         .float_choice = Host.floatChoice,
@@ -920,6 +1007,7 @@ test {
     _ = @import("taskbar/preview_frame.zig");
     _ = @import("taskbar/preview_hover.zig");
     _ = @import("brightness.zig");
+    _ = @import("native_screen_off.zig");
     _ = @import("taskbar/native_osd.zig");
     _ = @import("taskbar/native_switcher_paint.zig");
     _ = @import("session/native_battery.zig");

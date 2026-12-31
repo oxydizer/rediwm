@@ -456,6 +456,80 @@ const Method = struct {
     }
 };
 
+/// Observe the direct relay's committed metadata and scene-owned popups.
+/// The nested bridge cannot know the parent's actual IME state. Never
+/// return surrounding text, pending composition, or sensitive-field length.
+pub fn inspect(seat: *c.struct_seat, a: std.mem.Allocator, comptime Result: type, shell_name: ?[]const u8) !Result {
+    const relay = &seat.text;
+    if (!relay.direct) return error.Unsupported;
+    if (seat.server.*.locker != null) return error.SessionLocked;
+    var result: Result = .{};
+    const method = directMethod(relay);
+    if (method) |m| {
+        result.input_method.connected = true;
+        result.input_method.active = m.enabled;
+        result.input_method.keyboard_grab = m.grab != null;
+        if (m.enabled and relay.shell_token != 0) result.shell_field = shell_name;
+    }
+    if (seat.active and !seat.desktop_focus and seat.focus != null) {
+        // Use the same focused enable-order precedence as syncFields. Even
+        // without an IME, the input object and its committed metadata exist.
+        var selected: ?*Input = null;
+        var it = wl.Iterator(Input, "link").init(&relay.inputs);
+        while (it.next()) |input| {
+            if (input.entered != seat.focus) continue;
+            if (selected == null or input.enabled > selected.?.enabled) selected = input;
+        }
+        if (selected) |input| {
+            const f = &input.current;
+            const rect = f.rect orelse c.struct_rediwm_snap{};
+            const root = seat.focus.*.root;
+            result.focused = .{
+                .window_id = if (root != null and root.*.map_id != 0) root.*.map_id else null,
+                .enabled = input.enabled != 0,
+                // Match Classic's bit layout: surrounding, content, rectangle.
+                .features = @as(u32, @intFromBool(f.text != null)) |
+                    (@as(u32, @intFromBool(f.content)) << 1) |
+                    (@as(u32, @intFromBool(f.rect != null)) << 2),
+                .content_purpose = f.purpose,
+                .content_hint = f.hints,
+                .cursor_rectangle = .{ .x = rect.x, .y = rect.y, .width = rect.width, .height = rect.height },
+                .surrounding_bytes = if (!sensitive(f)) (if (f.text) |bytes| bytes.len else 0) else 0,
+                .pending = method == null or (input.enabled != 0 and active(relay) != input),
+            };
+        }
+    }
+    if (method) |m| {
+        const rows = try a.alloc(std.meta.Elem(@FieldType(Result, "popups")), m.popups.items.len);
+        for (m.popups.items, rows) |popup, *row| {
+            row.* = .{ .mapped = false, .visible = false, .x = 0, .y = 0, .width = 0, .height = 0, .output = null };
+            const surface = popup.surface orelse continue;
+            if (surface.base == null or surface.tree == null or surface.visual.buffer == null) continue;
+            const buffer = surface.visual.buffer;
+            row.mapped = buffer.*.image != null;
+            row.visible = row.mapped and surface.ime_visible and surface.tree.*.node.enabled;
+            row.x = surface.tree.*.node.x;
+            row.y = surface.tree.*.node.y;
+            if (row.mapped) {
+                row.width = buffer.*.dst_width;
+                row.height = buffer.*.dst_height;
+            }
+            // An unpresented/hidden popup has no live output target.
+            if (row.visible) for (seat.server.*.heads[0..seat.server.*.head_count]) |head| {
+                if (row.x >= head.box.x and row.x < @as(i64, head.box.x) + head.box.width and
+                    row.y >= head.box.y and row.y < @as(i64, head.box.y) + head.box.height)
+                {
+                    row.output = try a.dupe(u8, std.mem.sliceTo(&head.mode.name, 0));
+                    break;
+                }
+            };
+        }
+        result.popups = rows;
+        result.input_method.popup_count = rows.len;
+    }
+    return result;
+}
+
 fn nextSerial(seat: *c.struct_seat) u32 {
     return c.wl_display_next_serial(seat.server.*.display);
 }

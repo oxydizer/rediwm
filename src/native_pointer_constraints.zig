@@ -189,6 +189,7 @@ pub fn layoutPoint(surface: *Surface, sx: Fixed, sy: Fixed) ?[2]Fixed {
 }
 
 fn wantedBy(seat: *const Seat) ?*Constraint {
+    if (@import("native_canvas.zig").transformed(seat.server)) return null;
     if (seat.server.*.locker != null or !seat.inside or !seat.active or seat.hover == null or seat.focus == null or
         seat.hover.*.root != seat.focus.*.root or seat.grab.target != null or seat.transfer != null or seat.touch.emulating) return null;
     return @ptrCast(@alignCast(seat.hover.*.constraint));

@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include <stddef.h>
 
-enum desktop_shortcut { SHORTCUT_NONE, SHORTCUT_NEXT, SHORTCUT_PREVIOUS, SHORTCUT_CLOSE, SHORTCUT_LOCK, SHORTCUT_EMOJI, SHORTCUT_SCREENSHOT_OUTPUT, SHORTCUT_SCREENSHOT_REGION, SHORTCUT_RECORD_SCREEN, SHORTCUT_NOOP, SHORTCUT_START, SHORTCUT_POWER, SHORTCUT_MAXIMIZE, SHORTCUT_FULLSCREEN, SHORTCUT_TILE_LEFT, SHORTCUT_TILE_RIGHT, SHORTCUT_TILE_UP, SHORTCUT_TILE_DOWN, SHORTCUT_FOCUS_LEFT, SHORTCUT_FOCUS_RIGHT, SHORTCUT_FOCUS_UP, SHORTCUT_FOCUS_DOWN, SHORTCUT_SPAWN, SHORTCUT_CUSTOM_COMMAND, SHORTCUT_MONITOR, SHORTCUT_WORKSPACE_NEXT, SHORTCUT_WORKSPACE_PREV, SHORTCUT_LAYOUT_MODE, SHORTCUT_LAYOUT_FLOAT, SHORTCUT_LAYOUT_WORKSPACE, SHORTCUT_LAYOUT_ROTATE, SHORTCUT_LAYOUT_SWAP_LEFT, SHORTCUT_LAYOUT_SWAP_RIGHT, SHORTCUT_LAYOUT_SWAP_UP, SHORTCUT_LAYOUT_SWAP_DOWN, SHORTCUT_LAYOUT_RESIZE_LEFT, SHORTCUT_LAYOUT_RESIZE_RIGHT, SHORTCUT_LAYOUT_RESIZE_UP, SHORTCUT_LAYOUT_RESIZE_DOWN, SHORTCUT_OPEN_LAUNCHER, SHORTCUT_OPEN_START, SHORTCUT_WORKSPACE_SELECT_BASE = 1000, SHORTCUT_WORKSPACE_MOVE_BASE = 1100 };
+enum desktop_shortcut { SHORTCUT_NONE, SHORTCUT_NEXT, SHORTCUT_PREVIOUS, SHORTCUT_CLOSE, SHORTCUT_LOCK, SHORTCUT_EMOJI, SHORTCUT_SCREENSHOT_OUTPUT, SHORTCUT_SCREENSHOT_REGION, SHORTCUT_RECORD_SCREEN, SHORTCUT_NOOP, SHORTCUT_START, SHORTCUT_POWER, SHORTCUT_MAXIMIZE, SHORTCUT_FULLSCREEN, SHORTCUT_TILE_LEFT, SHORTCUT_TILE_RIGHT, SHORTCUT_TILE_UP, SHORTCUT_TILE_DOWN, SHORTCUT_FOCUS_LEFT, SHORTCUT_FOCUS_RIGHT, SHORTCUT_FOCUS_UP, SHORTCUT_FOCUS_DOWN, SHORTCUT_SPAWN, SHORTCUT_CUSTOM_COMMAND, SHORTCUT_MONITOR, SHORTCUT_WORKSPACE_NEXT, SHORTCUT_WORKSPACE_PREV, SHORTCUT_LAYOUT_MODE, SHORTCUT_LAYOUT_FLOAT, SHORTCUT_LAYOUT_WORKSPACE, SHORTCUT_LAYOUT_ROTATE, SHORTCUT_LAYOUT_SWAP_LEFT, SHORTCUT_LAYOUT_SWAP_RIGHT, SHORTCUT_LAYOUT_SWAP_UP, SHORTCUT_LAYOUT_SWAP_DOWN, SHORTCUT_LAYOUT_RESIZE_LEFT, SHORTCUT_LAYOUT_RESIZE_RIGHT, SHORTCUT_LAYOUT_RESIZE_UP, SHORTCUT_LAYOUT_RESIZE_DOWN, SHORTCUT_OPEN_LAUNCHER, SHORTCUT_OPEN_START, SHORTCUT_SCROLL_CONSUME_LEFT, SHORTCUT_SCROLL_CONSUME_RIGHT, SHORTCUT_SCROLL_CYCLE_WIDTH, SHORTCUT_CAMERA_PAN_LEFT, SHORTCUT_CAMERA_PAN_RIGHT, SHORTCUT_CAMERA_PAN_UP, SHORTCUT_CAMERA_PAN_DOWN, SHORTCUT_CAMERA_ZOOM_IN, SHORTCUT_CAMERA_ZOOM_OUT, SHORTCUT_CAMERA_RESET, SHORTCUT_WORKSPACE_SELECT_BASE = 1000, SHORTCUT_WORKSPACE_MOVE_BASE = 1100 };
 
 /* Trusted shell plain-text field, never a password entry. Coordinates
  * are local to the full desktop or the primary output's panel. */
@@ -42,6 +42,16 @@ struct window_open_rules {
   int32_t x, y; /* from the output's usable area */
   uint32_t width, height; /* zero: no rule */
   int8_t maximized, fullscreen; /* 1 open so, -1 never, 0 as the client asks */
+};
+
+enum desktop_scroll_direction { DESKTOP_SCROLL_AUTO, DESKTOP_SCROLL_HORIZONTAL, DESKTOP_SCROLL_VERTICAL };
+enum desktop_scroll_center { DESKTOP_SCROLL_NEVER, DESKTOP_SCROLL_OVERFLOW, DESKTOP_SCROLL_ALWAYS };
+struct desktop_scroll_preferences {
+  double width;
+  double widths[8];
+  uint32_t width_count;
+  enum desktop_scroll_direction direction;
+  enum desktop_scroll_center center;
 };
 
 struct desktop_window {
@@ -166,6 +176,9 @@ struct desktop_host {
   bool (*allow_global)(void *context, const char *engine, const char *app, const char *name);
   void (*monitor_settings)(void *context, const char *name, struct monitor_settings *settings);
   uint32_t (*output_scale)(void *context, const char *name, int width, int height, int width_mm, int height_mm);
+  /* Fills the display's gamma table. False: leave the display as it is.
+   * Optional. */
+  bool (*output_gamma)(void *context, const char *name, uint32_t size, uint16_t *r, uint16_t *g, uint16_t *b);
   bool (*input_settings)(void *context, struct input_settings *settings);
   /* A cursor-shape-v1 shape for an output scale, in 120ths. Optional. */
   bool (*cursor_shape)(void *context, uint32_t shape, uint32_t scale, struct cursor_picture *result);
@@ -182,6 +195,8 @@ struct desktop_host {
   void (*frame_wait_presented)(void *context, uint64_t ticket, unsigned head);
   /* Accepted synchronous rendered modeset; not a frame-wait event. */
   void (*wallpaper_modeset)(void *context, unsigned head);
+  /* Something keeps the session awake, or no longer; or it is back in front. */
+  void (*idle_changed)(void *context);
   bool (*step)(void *context, int width, int height, bool wake, int *delay);
   bool (*paint)(void *context, uint32_t *pixels);
   void (*motion)(void *context, double x, double y, bool inside);
@@ -190,6 +205,9 @@ struct desktop_host {
   void (*modifiers)(void *context, uint32_t depressed, uint32_t latched, uint32_t locked, uint32_t group);
   void (*repeat)(void *context, int rate, int delay);
   uint32_t (*window_gap)(void *context);
+  void (*scroll_preferences)(void *context, const char *output, struct desktop_scroll_preferences *out);
+  double (*gesture_speed)(void *context, bool canvas);
+  bool (*canvas_pinch_enabled)(void *context);
   bool (*snap_to_edges)(void *context);
   bool (*float_app)(void *context, const char *app_id);
   /* The user's saved choice for the app: 1 floats, -1 tiles, 0 none. */
@@ -279,6 +297,15 @@ bool desktop_open_start_menu(void *server, bool launcher);
 /* This session has the displays, and is not locked. Unlike the one above, it
  * is also true without a keyboard. */
 bool desktop_in_front(void *server);
+void desktop_keep_awake(void *server, bool awake);
+/* As if there had been input. */
+void desktop_note_activity(void *server);
+/* Since the last input. `held`: something keeps the session awake, or another
+   session is in front. */
+uint64_t desktop_idle_ns(void *server, bool *held);
+bool desktop_displays_dark(void *server);
+bool desktop_displays_darkening(void *server);
+void desktop_set_displays_dark(void *server, bool dark);
 bool desktop_keyboard_group_available(void *server);
 bool desktop_set_keyboard_group(void *server, uint32_t group);
 bool desktop_pointer_settings_available(void *server);
@@ -294,6 +321,13 @@ enum desktop_outputs_result desktop_outputs_apply(void *server);
 /* The same after a refused change. A display that refuses its mode now gets
  * another one, as at login. */
 enum desktop_outputs_result desktop_outputs_restore(void *server);
+/* Asks output_gamma again for every display. No frame is drawn. */
+void desktop_refresh_gamma(void *server);
+enum desktop_gamma_status { GAMMA_NEUTRAL, GAMMA_PENDING, GAMMA_APPLIED, GAMMA_UNSUPPORTED, GAMMA_REJECTED };
+struct desktop_gamma { uint32_t size; enum desktop_gamma_status status; };
+/* What became of output_gamma's table on a display that is on. Changes nothing.
+ * False: nobody here has color tables, or the display is not on. */
+bool desktop_gamma_state(void *server, const char *name, struct desktop_gamma *out);
 /* Live devices for Settings. Handles are struct libinput_device, borrowed for
  * the call; `token` names the device until it goes. */
 struct desktop_input_device {

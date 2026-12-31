@@ -125,6 +125,7 @@ pub fn batteryChanged(context: *anyopaque, state: @import("taskbar/battery.zig")
     self.power_policy.update(self);
     @import("native_settings.zig").changed(self);
     _ = self.bar.applyBattery(state);
+    self.screen_off.update(self);
     const i18n = @import("i18n");
     switch (self.battery_warning.update(state)) {
         .none => {},

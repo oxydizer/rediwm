@@ -32,7 +32,7 @@ const std = @import("std");
 const dbus = @import("dbus");
 const wire = dbus.wire;
 const wl = @import("wayland").server.wl;
-const gpa = @import("main.zig").gpa;
+const gpa = @import("memory").gpa;
 pub const name = "org.freedesktop.systemd1";
 pub const path = "/org/freedesktop/systemd1";
 pub const manager = name ++ ".Manager";
@@ -266,10 +266,40 @@ pub const Request = struct {
     prop: Prop = .transient,
 };
 
+/// What the client needs of the process that owns it.
+pub const Port = struct {
+    context: *anyopaque,
+    io: std.Io,
+    loop: *wl.EventLoop,
+    env: std.process.Environ,
+    /// Whether the Services page is on screen, to be told of every change.
+    shown: *const fn (*anyopaque) bool,
+    changed: *const fn (*anyopaque) void,
+
+    /// Of the wlroots compositor or Settings (`service_host.zig`).
+    pub fn of(server: anytype) Port {
+        const Calls = struct {
+            fn from(context: *anyopaque) @TypeOf(server) {
+                return @ptrCast(@alignCast(context));
+            }
+            fn shown(context: *anyopaque) bool {
+                return from(context).settingsShows(.services);
+            }
+            fn changed(context: *anyopaque) void {
+                from(context).settingsChanged();
+            }
+        };
+        return .{ .context = server, .io = server.io, .loop = server.wl_server.getEventLoop(), .env = server.environ, .shown = Calls.shown, .changed = Calls.changed };
+    }
+};
+
 pub const Client = struct {
-    server: *@import("service_host.zig").Server,
+    port: Port,
+    opener: dbus.Opener = .{},
     conn: ?*dbus.Connection = null,
     owner: ?[]u8 = null,
+    /// It is known whether there is a systemd, also when there is none.
+    looked: bool = false,
     generation: u64 = 0,
     closing: bool = false,
     /// The Services page is on screen.
@@ -311,19 +341,47 @@ pub const Client = struct {
     message: [256]u8 = undefined,
     message_len: usize = 0,
 
-    pub fn create(server: *@import("service_host.zig").Server) !*Client {
+    pub fn create(port: Port) !*Client {
         const self = try gpa.create(Client);
-        self.* = .{ .server = server };
+        self.* = .{ .port = port };
         errdefer gpa.destroy(self);
-        const conn = try dbus.Connection.openSystem(gpa, server.wl_server.getEventLoop(), server.environ);
-        self.conn = conn;
+        const conn = try dbus.Connection.openSystem(gpa, port.loop, port.env);
         errdefer conn.destroy();
+        try self.adopt(conn);
+        return self;
+    }
+    /// Like `create`, without waiting for the bus to let us in.
+    pub fn connect(port: Port) !*Client {
+        const self = try gpa.create(Client);
+        self.* = .{ .port = port };
+        errdefer gpa.destroy(self);
+        const address = port.env.getPosix("DBUS_SYSTEM_BUS_ADDRESS") orelse "unix:path=/var/run/dbus/system_bus_socket";
+        try self.opener.startSystem(gpa, port.loop, address, false, self, opened);
+        return self;
+    }
+    fn opened(context: ?*anyopaque, result: anyerror!*dbus.Connection) void {
+        const self: *Client = @ptrCast(@alignCast(context.?));
+        const conn = result catch {
+            self.looked = true;
+            return;
+        };
+        self.adopt(conn) catch {
+            conn.close();
+            self.looked = true;
+        };
+    }
+    fn adopt(self: *Client, conn: *dbus.Connection) !void {
+        self.conn = conn;
         _ = try conn.hello(self, hello);
         conn.on_disconnect = .{ .owner = self, .callback = disconnected };
-        return self;
+    }
+    /// Without a bus for good. Only a new client finds one that comes back.
+    pub fn lost(self: *const Client) bool {
+        return if (self.conn) |conn| conn.closed else self.looked;
     }
     pub fn destroy(self: *Client) void {
         self.closing = true;
+        self.opener.cancel();
         edit.cancel(self);
         self.cancelUnlock();
         if (self.lease_timer) |timer| timer.remove();
@@ -347,7 +405,7 @@ pub const Client = struct {
     }
     /// True until the first list arrives: nothing to show yet and no failure.
     pub fn awaitingList(self: *const Client) bool {
-        if (self.snapshot.units.items.len > 0) return false;
+        if (self.snapshot.units.items.len > 0 or (self.looked and !self.available())) return false;
         return self.loading or (!self.subscribed and self.message_len == 0);
     }
     pub fn inform(self: *Client, value: []const u8) void {
@@ -356,7 +414,7 @@ pub const Client = struct {
         self.changed();
     }
     pub fn changed(self: *Client) void {
-        if (!self.closing and self.server.settingsShows(.services)) self.server.settingsChanged();
+        if (!self.closing and self.port.shown(self.port.context)) self.port.changed(self.port.context);
     }
 
     pub const show = client_live.show;

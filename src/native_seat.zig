@@ -150,6 +150,15 @@ fn applyOutputs(server: *Server, restoring: bool) c.enum_desktop_outputs_result 
     return @intCast(apply(server, restoring));
 }
 
+export fn desktop_refresh_gamma(server: *Server) void {
+    if (server.backend != null) if (server.backend.*.refresh_gamma) |refresh| refresh(server);
+}
+
+export fn desktop_gamma_state(server: *Server, name: [*c]const u8, out: *c.struct_desktop_gamma) bool {
+    const read = (server.backend orelse return false).*.gamma_state orelse return false;
+    return read(server, name, out);
+}
+
 export fn desktop_repaint(server: *Server) void {
     server.full_repaint = true;
     @import("native_repaint_origin.zig").emit(server, .auto_layout_desktop_layout_workspace_toggle);
@@ -313,6 +322,7 @@ fn bind(client: Client, data: ?*anyopaque, version: u32, id: u32) callconv(.c) v
 fn resetInput(raw: [*c]Seat) callconv(.c) void {
     const seat: *Seat = raw;
     if (comptime @hasDecl(@import("root"), "Host")) @import("native_pair_presentation.zig").clear(seat.server, true);
+    if (seat.server.*.cancel_native_navigation) |cancel| cancel(seat.server.*.direct_input_owner);
     if (seat.server.*.cancel_test_buttons) |cancel| cancel(seat.server.*.direct_input_owner, true);
     if (seat.server.*.cancel_test_keys) |cancel| cancel(seat.server.*.direct_input_owner, true);
     if (seat.server.*.cancel_test_scroll) |cancel| cancel(seat.server.*.direct_input_owner, true);
@@ -344,6 +354,7 @@ export fn seat_init(server: *Server) bool {
     seat.touch.server = server;
     c.wl_list_init(&seat.touch.devices);
     c.wl_list_init(&seat.protocols.receivers);
+    c.wl_list_init(&seat.gestures);
     c.wl_list_init(&seat.text.inputs);
     c.wl_array_init(&seat.keys);
     c.wl_list_init(&seat.bindings);

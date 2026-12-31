@@ -213,10 +213,15 @@ pub fn runDoctor(socket_path: []const u8, allocator: std.mem.Allocator, is_json:
             if (ok == .object and ok.object.get("PerformanceStats") != null) {
                 const performance = ok.object.get("PerformanceStats").?;
                 if (performance == .object) {
-                    const commits = if (performance.object.get("output_commits")) |c_val| if (c_val == .integer) c_val.integer else 0 else 0;
-                    const tb_paints = if (performance.object.get("titlebar_paints")) |titlebar_paints| if (titlebar_paints == .integer) titlebar_paints.integer else 0 else 0;
-                    const pnl_paints = if (performance.object.get("panel_paints")) |panel_paints| if (panel_paints == .integer) panel_paints.integer else 0 else 0;
-                    try buffer_writer.print("[✓] Performance: {d} commits, {d} titlebar paints, {d} panel paints\n", .{ commits, tb_paints, pnl_paints });
+                    const scope = performance.object.get("scope");
+                    if (scope != null and scope.? == .string and std.mem.eql(u8, scope.?.string, "clint-native")) {
+                        try buffer_writer.print("[✓] Performance: Clint measured subset (omitted fields unavailable)\n", .{});
+                    } else {
+                        const commits = if (performance.object.get("output_commits")) |c_val| if (c_val == .integer) c_val.integer else 0 else 0;
+                        const tb_paints = if (performance.object.get("titlebar_paints")) |titlebar_paints| if (titlebar_paints == .integer) titlebar_paints.integer else 0 else 0;
+                        const pnl_paints = if (performance.object.get("panel_paints")) |panel_paints| if (panel_paints == .integer) panel_paints.integer else 0 else 0;
+                        try buffer_writer.print("[✓] Performance: {d} commits, {d} titlebar paints, {d} panel paints\n", .{ commits, tb_paints, pnl_paints });
+                    }
                 }
             }
         }

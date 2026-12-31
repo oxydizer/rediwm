@@ -405,6 +405,7 @@ pub fn parseActionParams(allocator: std.mem.Allocator, command_tag: commands.Rou
                 .dy = dy,
                 .rotation = rotation,
                 .fingers = fingers,
+                .fingers_supplied = fields.contains("fingers"),
                 .canceled = canceled,
             } };
         },
@@ -427,6 +428,7 @@ pub fn parseActionParams(allocator: std.mem.Allocator, command_tag: commands.Rou
                 .dx = dx,
                 .dy = dy,
                 .fingers = fingers,
+                .fingers_supplied = fields.contains("fingers"),
                 .canceled = canceled,
             } };
         },

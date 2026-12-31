@@ -97,6 +97,7 @@ pub const source =
     \\accel_max_speed       = 10.0     # counts/ms at which curve reaches 1.0
     \\pan_speed         = 2.0      # 1.0-4.0, pan distance multiplier for drags and swipes
     \\canvas_three_finger_pan = true # pan the Canvas with a three-finger touchpad swipe
+    \\canvas_pinch_zoom = true # pinch to zoom when starting on empty Canvas
     \\titlebar_scroll_window_actions = false # wheel on titlebar: maximize, restore, minimize
     \\pan_modifier      = "super_alt" # super_alt | super: hold to pan by moving the pointer;
     \\                              # Super+Alt+wheel always zooms the whole desktop

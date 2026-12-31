@@ -30,13 +30,7 @@ pub const Job = struct {
         a.destroy(self);
     }
     fn run(self: *Job) void {
-        self.result = std.process.run(self.arena.allocator(), self.io, .{
-            .argv = self.argv,
-            .environ_map = &self.env,
-            .stdout_limit = .limited(4096),
-            .stderr_limit = .limited(16384),
-            .timeout = .{ .duration = .{ .raw = .fromSeconds(30), .clock = .awake } },
-        });
+        self.result = @import("theme_process.zig").run(self.arena.allocator(), self.io, &self.env, self.argv);
         const one: u64 = 1;
         _ = c.write(self.fd, std.mem.asBytes(&one).ptr, @sizeOf(u64));
     }
@@ -48,10 +42,7 @@ pub fn start(server: *Server, args: []const []const u8, client: ?*Client, id: ?p
     var arena = std.heap.ArenaAllocator.init(a);
     errdefer arena.deinit();
     const mem = arena.allocator();
-    const exe = try std.process.executableDirPathAlloc(server.io, mem);
-    var argv = try mem.alloc([]const u8, args.len + 1);
-    argv[0] = try std.fs.path.join(mem, &.{ exe, "rediwm-theme" });
-    for (args, argv[1..]) |arg, *dst| dst.* = try mem.dupe(u8, arg);
+    const argv = try @import("theme_process.zig").command(mem, server.io, args);
     var env = try server.environ.createMap(a);
     errdefer env.deinit();
     const fd = platform.wake.create() orelse return error.EventFdFailed;

@@ -195,6 +195,7 @@ pub const Action = union(enum) {
         dy: f64 = 0,
         rotation: f64 = 0,
         fingers: u32 = 2,
+        fingers_supplied: bool = false,
         canceled: bool = false,
     },
     swipe: struct {
@@ -202,6 +203,7 @@ pub const Action = union(enum) {
         dx: f64 = 0,
         dy: f64 = 0,
         fingers: u32 = 2,
+        fingers_supplied: bool = false,
         canceled: bool = false,
     },
     hold: struct {
@@ -392,6 +394,7 @@ pub const ResponsePayload = union(enum) {
     dump_buffer: DumpBufferResult,
     sample_pixels: SamplePixelsResult,
     performance_stats: PerformanceStatsResult,
+    native_performance_stats: protocol_results.NativePerformanceStatsResult,
     idle_state: IdleStateResult,
     capture_state: CaptureStateResult,
     window_rules: GetWindowRulesResult,

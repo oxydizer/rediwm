@@ -35,6 +35,7 @@ pub fn bottom(context: ?*anyopaque) ?i32 {
 
 pub fn notificationChanged(context: ?*anyopaque) void {
     const self = from(context);
+    if (self.ipc) |ipc| ipc.shellChanged();
     self.bar.dirty = true;
     if (self.app) |*app| watcher.Worker.signal(app.worker.wake_main);
 }

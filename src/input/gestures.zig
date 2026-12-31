@@ -83,6 +83,7 @@ pub fn clientSurfaceHit(hit: scene_data.Hit) bool {
 }
 
 pub fn compositorOwnsPinch(input: *Input) bool {
+    if (!input.server.config.input.canvas_pinch_zoom) return false;
     if (input.server.world.workspaces.mode != .canvas or input.server.world.overview.active() or input.server.world.panorama.output != null) return false;
     if (input.server.locker != null or input.server.polkit_dialog != null or input.server.switcher.active()) return false;
     if (input.cursor_mode == .move or input.cursor_mode == .resize or input.resize_session != null) return false;

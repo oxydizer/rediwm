@@ -18,7 +18,9 @@ pub fn sample(comptime T: type, comptime populated: bool) T {
         .@"struct" => blk: {
             var value: T = undefined;
             for (@typeInfo(T).@"struct".field_names) |name| {
-                if (std.mem.eql(u8, name, "placeholder") or (@hasField(T, "content_type") and (std.mem.eql(u8, name, "tag") or std.mem.eql(u8, name, "description") or std.mem.eql(u8, name, "content_type")))) {
+                // Extensions added after the captured Classic wire baseline are
+                // covered separately; keep the original fixture contract intact.
+                if (std.mem.eql(u8, name, "output_strips") or std.mem.eql(u8, name, "placeholder") or (@hasField(T, "content_type") and (std.mem.eql(u8, name, "tag") or std.mem.eql(u8, name, "description") or std.mem.eql(u8, name, "content_type")))) {
                     @field(value, name) = null;
                 } else {
                     @field(value, name) = sample(@FieldType(T, name), populated);

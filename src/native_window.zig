@@ -222,7 +222,7 @@ fn closeEligible(s: *const Surface) bool {
 
 export fn window_close(target: ?*Surface) void {
     const s = target orelse return;
-    if (!closeEligible(s)) return;
+    if (!closeEligible(s) and !(s.tab_hidden and s.map_id != 0 and s.base != null)) return;
     if (s.top != null) c.xdg_toplevel_send_close(s.top);
     if (xwayland and s.xwindow != null) c.xwm_close(s);
 }

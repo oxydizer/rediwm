@@ -27,7 +27,9 @@ pub var zoom_levels: []const u8 = &default_zoom_levels;
 /// Window zoom steps remain independent. The desktop always includes both
 /// endpoints even when the window table omits them.
 pub const DesktopSteps = struct {
-    values: [@import("config").loader.max_zoom_steps + 2]u8 = undefined,
+    // Integer percentages (0–100) bound the table independently of the
+    // config parser. The standalone compositor shares this pure geometry.
+    values: [101]u8 = undefined,
     len: usize = 0,
 
     pub fn init(steps: []const u8, floor: u8) DesktopSteps {

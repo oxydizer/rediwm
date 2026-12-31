@@ -1,4 +1,5 @@
 """The real rediwm-settings against Clint, on simulated displays and pointers."""
+import errno
 import fcntl
 import json
 import os
@@ -24,6 +25,10 @@ LEFT = 0x110
 KEY_ESCAPE, KEY_DOWN, KEY_UP, KEY_ENTER, KEY_BACKSPACE = 1, 108, 103, 28, 14
 KEY_1, KEY_2, KEY_SUPER, KEY_ALT, KEY_TAB = 2, 3, 125, 56, 15
 LIMIT = "charge_control_end_threshold"
+# Files that make the display fixture refuse: an errno, and how many times.
+REFUSE_COLOR, REFUSE_REQUEST, REFUSE_FLIP = "refuse color", "refuse request", "refuse flip"
+REFUSALS = {"REDIWM_TEST_REFUSE_COLOR": REFUSE_COLOR, "REDIWM_TEST_REFUSE_REQUEST": REFUSE_REQUEST,
+            "REDIWM_TEST_REFUSE_FLIP": REFUSE_FLIP}
 TITLEBAR = 32  # app_kit's, above the content that the widget tree describes
 # Continues the harness's [input] section.
 CONFIG = """pointer_speed = 0.25
@@ -494,6 +499,9 @@ def check_pointers(clint, ui):
     if previous_normal:
         ui.click("disable_while_typing")
         wait(lambda: normal_dwt() is False, "normal DWT disabled")
+        touchpad_id = clint.pointer("Fixture touchpad")["persistent_id"]
+        wait(lambda: any(row["id"] == touchpad_id and row.get("disable_while_typing") is False
+                         for row in clint.saved().get("input_device", [])), "normal DWT persisted")
     records = clint.saved().get("input_device", [])
     for enabled in (True, False):
         ui.click("strict_disable_while_typing")
@@ -625,8 +633,16 @@ def check_workspaces(clint, ui):
     wait(lambda: clint.state()["temporary_mode"] is None, "saved mode is in effect")
     clint.edit('desktop_mode = "classic"', 'desktop_mode = "tiling"')
     wait(lambda: clint.state()["workspaces"]["active"], "split windows from the file")
-    ui.fills(1280)
-    for action in ({"desktop_mode": "scrolling"}, {"desktop_mode": "canvas"}, {"toggle_panorama": {}},
+    assert clint.ask({"desktop_mode": "scrolling"}) is None
+    assert clint.state()["workspaces"]["default_layout"] == "scrolling"
+    if len([output for output in clint.state()["outputs"] if output["enabled"]]) == 1:
+        assert clint.ask({"desktop_mode": "canvas"}) is None
+        assert clint.state()["temporary_mode"] == "canvas"
+        assert clint.ask({"desktop_mode": "tiling"}) is None
+    else:
+        assert clint.ask({"desktop_mode": "canvas"}) == "Unsupported"
+        assert clint.ask({"desktop_mode": "tiling"}) is None
+    for action in ({"toggle_panorama": {}},
                    {"zone_arrangement": {"workspace": 1, "choice": 0}}):
         assert clint.ask(action) == "Unsupported", action
 
@@ -1049,6 +1065,127 @@ def check_lost_keyboard(clint, ui, runtime):
     ui.fills(1280)
 
 
+def check_night_light(clint, ui, displays, server, commands, root):
+    """The color of the displays, which is in their controllers and in no frame."""
+    WHITE = (65535, 65535, 65535)
+
+    def color(name):
+        # The first controller can only drive the second display.
+        controller = {"NATIVE-1": 1, "NATIVE-2": 0}[name]
+        events = list(displays.events)
+        at = next((i for i in range(len(events) - 5, -1, -1) if events[i] == ("gamma", controller)), None)
+        return WHITE if at is None else tuple(value for _, value in events[at + 1:at + 4])
+
+    def middle():
+        return next(value for action, value in reversed(displays.events) if action == "middle")
+
+    base = clint.config.read_text()
+    warm = lambda name: color(name)[0] == 65535 and color(name)[0] > color(name)[1] > color(name)[2] > 0
+    # On without a word in the file, as in the classic session.
+    assert "night_light" not in base and warm("NATIVE-1") and warm("NATIVE-2")
+    ui.page("displays")
+    ui.click("night_light")
+    wait(lambda: color("NATIVE-1") == color("NATIVE-2") == WHITE, "off")
+    assert clint.saved()["night_light"]["enabled"] is False
+    wait(ui.settled, "Displays page")
+    ui.click("night_light")
+    wait(lambda: warm("NATIVE-1") and warm("NATIVE-2"), "both displays are warm")
+    assert color("NATIVE-1") == color("NATIVE-2") and clint.saved()["night_light"]["enabled"]
+    wait(ui.settled, "Displays page")
+    soft = color("NATIVE-1")
+    on = base + '\n[night_light]\nschedule = "always"\ntemperature = 3400\n'
+    clint.write(on)
+    wait(lambda: color("NATIVE-1")[2] < soft[2] and color("NATIVE-2") == color("NATIVE-1"), "warmer")
+    # A running display is never waited for: each table came with a frame.
+    waited = displays.count("waited")
+    assert displays.count("carried") >= 6 and displays.count("gamma") == waited + displays.count("carried")
+    refuse, before = root / REFUSE_COLOR, color("NATIVE-1")
+    # Busy for two frames, and then the newest color.
+    refuse.write_text(f"{errno.EBUSY} 2 ")
+    clint.write(on.replace("temperature = 3400", "temperature = 3000"))
+    wait(lambda: color("NATIVE-1")[2] < before[2] and color("NATIVE-2") == color("NATIVE-1"), "after two busy frames")
+    # Refused: the frames go on without it, and it is not asked again.
+    refuse.write_text(f"{errno.EINVAL} 2 ")
+    count = displays.count("gamma")
+    clint.write(on.replace("temperature = 3400", "temperature = 2500"))
+    wait(lambda: refuse.read_text().split()[1] == "0", "both displays refused")
+    check_idle(server, displays)
+    assert displays.count("gamma") == count
+    clint.write(on)
+    wait(lambda: color("NATIVE-1") == color("NATIVE-2") == before, "the next color is taken")
+    # No memory for the request: given up as well, and quiet after it.
+    (root / REFUSE_REQUEST).write_text(f"{errno.ENOMEM} 2 ")
+    count = displays.count("gamma")
+    clint.write(on.replace("temperature = 3400", "temperature = 2500"))
+    wait(lambda: (root / REFUSE_REQUEST).read_text().split()[1] == "0", "both displays without memory")
+    check_idle(server, displays)
+    assert displays.count("gamma") == count
+    # At work for the ordinary flip as well: that frame is offered again until
+    # it is taken, and no other goes before it.
+    refuse.write_text(f"{errno.EBUSY} 1 ")
+    (root / REFUSE_FLIP).write_text(f"{errno.EBUSY} 5 ")
+    clint.write(on.replace("temperature = 3400", "temperature = 3000"))
+    wait(lambda: displays.count("flip-busy") == 5, "a frame was offered again")
+    wait(lambda: color("NATIVE-1") == color("NATIVE-2") != before, "and the color came with a later one")
+    clint.write(on)
+    wait(lambda: color("NATIVE-1") == color("NATIVE-2") == before, "the first color again")
+    assert displays.count("waited") == waited
+    # The same color again is no work for the controller, and no timer runs.
+    count = displays.count("gamma")
+    clint.write(on.replace("temperature = 3400", "temperature = 3401"))
+    check_idle(server, displays)
+    assert displays.count("gamma") == count
+    # Saved together with a mode that the driver refuses: the display keeps its
+    # mode, and has the new color. The way back needs no new mode, either.
+    def with_mode(text, width, height):
+        head, name, rest = text.partition('name = "NATIVE-1"\n')
+        entry, rest = (rest.split("\n[", 1) + [""])[:2]
+        entry = [line for line in entry.splitlines() if line.split(" ")[0] not in ("width", "height", "refresh_mhz")]
+        return head + name + "\n".join([*entry, f"width = {width}", f"height = {height}", "refresh_mhz = 60000"]) + "\n[" + rest
+
+    size = lambda: (clint.output("NATIVE-1")["width"], clint.output("NATIVE-1")["height"])
+    refused, was = displays.count("refused"), size()
+    clint.write(with_mode(on, 800, 600).replace("temperature = 3400", "temperature = 2800"))
+    wait(lambda: displays.count("refused") > refused, "the mode is refused")
+    wait(lambda: color("NATIVE-1") == color("NATIVE-2") and color("NATIVE-1")[2] < before[2], "its color is not")
+    assert size() == was
+    clint.write(on)
+    wait(lambda: color("NATIVE-1") == color("NATIVE-2") == before and size() == was, "the previous file")
+    # The way back to neutral is refused, too. The next session still gets it,
+    # because leaving asks once more.
+    refuse.write_text(f"{errno.EINVAL} 2 ")
+    clint.write(base + '\n[night_light]\nschedule = "always"\ntemperature = 6500\n')
+    wait(lambda: refuse.read_text().split()[1] == "0", "neutral refused")
+    check_idle(server, displays)
+    assert color("NATIVE-1") == color("NATIVE-2") == before
+    # Another session gets its own colors, and ours come back with us.
+    commands.sendall(b"d")
+    assert commands.recv(32) == b"paused"
+    wait(lambda: color("NATIVE-1") == color("NATIVE-2") == WHITE, "neutral for the other session")
+    # In this order: neutral before the card is closed.
+    wait(lambda: ("released", 0) in displays.events[max(i for i, (action, _) in enumerate(displays.events) if action == "gamma"):], "card closed")
+    clint.write(on)
+    commands.sendall(b"e")
+    wait(lambda: warm("NATIVE-1") and warm("NATIVE-2"), "warm again")
+    # One display is never tinted, and has its own gamma.
+    assert on.count('name = "NATIVE-2"') == 1
+    clint.write(on.replace('name = "NATIVE-2"', 'name = "NATIVE-2"\nnight_light = false'))
+    wait(lambda: color("NATIVE-2") == WHITE, "excluded display")
+    assert warm("NATIVE-1")
+    clint.write(on.replace('name = "NATIVE-2"', 'name = "NATIVE-2"\nnight_light = false\ngamma = 2.0'))
+    wait(lambda: middle() > 45000, "brighter middle tones")
+    assert color("NATIVE-2") == WHITE and warm("NATIVE-1")
+    # A preview follows the slider, and ends with its client.
+    before = color("NATIVE-1")
+    with IPCClient(clint.path) as other:
+        assert clint.ask({"preview": on.replace("temperature = 3400", "temperature = 2000")}, other) is None
+        wait(lambda: color("NATIVE-1")[2] < before[2], "previewed color")
+    wait(lambda: color("NATIVE-1") == before, "saved color")
+    clint.write(base)
+    wait(lambda: color("NATIVE-1") == color("NATIVE-2") == soft, "as at the start")
+    wait(ui.settled, "Displays page")
+
+
 def check_spawn(clint, root):
     made = root / "made by spawn"
     clint.ipc.request(raw_cmd={"version": 1, "id": 5, "command": "spawn", "params": {"argv": ["touch", str(made)]}})
@@ -1110,6 +1247,14 @@ def check_preview(clint):
         assert clint.state()["key_repeat_rate"] == 44
     wait(lambda: clint.state()["key_repeat_rate"] == 33, "preview gone with its client")
     assert clint.config.read_text() == before
+    # The explicit reload dispatches through the genuine config worker and
+    # replies only when the saved file has been reapplied.
+    old = clint.ipc.get_config()
+    clint.ipc.action("reload_config")
+    reloaded = clint.ipc.get_config()
+    assert reloaded["generation"] > old["generation"], reloaded
+    assert reloaded["last_reload_result"] == "ok" and reloaded["last_reload_error"] is None, reloaded
+    assert clint.config.read_text() == before and clint.state()["key_repeat_rate"] == 33
 
 
 
@@ -1183,9 +1328,20 @@ def check_nonsense(clint, server):
     for action in actions:
         clint.ask(action)
     assert clint.ask({"cursor_theme": {"xcursor": "default", "hyprcursor": "a-theme"}}) == "Unsupported"
-    for command in ("get_scene_tree", "quit", "get_input_state"):
+    for command in ("quit", "no_such_ipc_command"):
         reply = clint.ipc.send_raw(json.dumps({"version": 1, "id": 3, "command": command}))
         assert "Err" in reply, (command, reply)
+    # These formerly unsupported commands now inspect the live native scene
+    # and direct seat. Depth zero must expose only the real root, while the
+    # complete query must include real mapped buffers and a consistent count.
+    root = clint.ipc.get_scene_tree(0)
+    assert len(root["nodes"]) == 1 and root["nodes"][0]["role"] == "root", root
+    scene = clint.ipc.get_scene_tree(8)
+    assert scene["total_nodes"] == root["total_nodes"] and scene["total_nodes"] >= len(scene["nodes"]) > 1, scene
+    assert any(n["enabled"] and n["node_type"] == "buffer" and n["box"] and n["box"]["width"] > 0 for n in scene["nodes"]), scene
+    state = clint.ipc.get_input_state()
+    assert state["held_keys"] == [] and state["held_buttons"] == [] and not state["has_active_sequence"], state
+    assert state["cursor_mode"] == "passthrough" and isinstance(state["pointer_x"], (int, float)) and isinstance(state["pointer_y"], (int, float)), state
     # Shell state is now a real read-only query, even outside the private
     # simulated-input capability. Check the actual visible taskbar instead
     # of treating the implemented command as unsupported.
@@ -1236,6 +1392,7 @@ def check_lock(clint, launch, env, locker):
                     {"command": "close_panel", "params": {"panel": "control_center"}},
                     {"command": "close_window", "params": {"id": settings_id}},
                     {"command": "close_window"},
+                    {"command": "get_scene_tree"}, {"command": "get_input_state"},
                     {"command": "move_cursor", "params": {"x": 0, "y": 0}},
                     {"command": "screenshot", "params": {}},
                     {"command": "key", "params": {"keycode": KEY_ALT, "pressed": True}},
@@ -1362,6 +1519,7 @@ def check(root, env, binary, server, control, storage, source, commands, launch,
     check_workspaces(clint, ui)
     check_outside_changes(clint, ui, displays)
     check_live_look(clint, ui, displays, storage)
+    check_night_light(clint, ui, displays, server, commands, root)
     check_spawn(clint, root)
     check_charge_limit(clint, ui, root)
     check_preview(clint)

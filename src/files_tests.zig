@@ -251,9 +251,10 @@ test "validateFilename edge cases" {
 }
 
 pub fn makeTestDir(buf: []u8) ![]const u8 {
-    const tmpl = "/tmp/rediwm_test_XXXXXX\x00";
-    @memcpy(buf[0..tmpl.len], tmpl);
-    const res = c.mkdtemp(@ptrCast(buf.ptr)) orelse return error.MkdtempFailed;
+    const configured = if (std.c.getenv("TMPDIR")) |path| std.mem.span(path) else "";
+    const root = if (configured.len == 0) "/tmp" else configured;
+    const tmpl = try std.fmt.bufPrintSentinel(buf, "{s}/rediwm_test_XXXXXX", .{root}, 0);
+    const res = c.mkdtemp(tmpl.ptr) orelse return error.MkdtempFailed;
     return std.mem.span(@as([*:0]const u8, @ptrCast(res)));
 }
 

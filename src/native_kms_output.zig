@@ -7,6 +7,7 @@ const Timing = @import("native_kms_timing.zig");
 const CursorLatency = @import("native_cursor_latency.zig");
 const cursor_trace = @import("native_cursor_trace.zig");
 const Fence = @import("native_kms_fence.zig");
+const Gamma = @import("native_kms_gamma.zig");
 const dmabuf_sync = @import("platform").dmabuf_sync;
 const nowNs = @import("platform").clock.monotonicNs;
 const Server = c.struct_server;
@@ -131,6 +132,15 @@ pub const Controller = struct {
     wanted_white: f32 = 0,
     pending: bool = false,
     dirty: bool = false,
+    // The controller keeps a table when we leave.
+    gamma: Gamma = .{},
+    // The display went from HDR to SDR, which has a table again.
+    gamma_due: bool = false,
+    // A frame the controller had no time for. It counts as pending, and its
+    // flip is asked for again by a one-shot timer.
+    held: ?u32 = null,
+    held_left: u8 = 0,
+    held_timer: ?*c.wl_event_source = null,
     feedback: c.struct_wl_list = .{},
     sequence: u64 = 0,
     lock_epoch: u64 = 0,
@@ -225,6 +235,26 @@ pub const Controller = struct {
         return if (pointer) probe.runPointer(self.kms.fd, &self.path, self.kms.input, self.head()) else probe.run(self.kms.fd, &self.path);
     }
 
+    fn gammaSource(self: *const Controller, leaving: bool) Gamma.Source {
+        return .{ .host = self.kms.host, .enabled = !leaving and self.enabled and self.hdr == null };
+    }
+
+    /// After the first frame of a mode, which waited for the hardware too.
+    pub fn startGamma(self: *Controller) void {
+        self.gamma.init(self.kms.fd, &self.path);
+        if (self.hdr != null) self.gamma.cleared(self.kms.fd) else self.gamma.setNow(self.kms.fd, &self.path, self.gammaSource(false));
+    }
+
+    /// The colors changed. The next frame takes them along.
+    pub fn updateGamma(self: *Controller) void {
+        if (!self.enabled or self.hdr != null) return;
+        if (self.gamma.prepare(self.kms.fd, &self.path, self.gammaSource(false))) self.dirty = true;
+    }
+
+    pub fn gammaState(self: *Controller) ?c.struct_desktop_gamma {
+        return self.gamma.state(&self.path, self.gammaSource(false));
+    }
+
     fn dropHdr(self: *Controller) void {
         c.kms_hdr_destroy(self.hdr);
         self.hdr = null;
@@ -233,6 +263,12 @@ pub const Controller = struct {
     // Leave scanout before any controller releases its buffers.
     pub fn stop(self: *Controller) void {
         const server = self.kms.server;
+        if (self.held_timer) |timer| _ = c.wl_event_source_remove(timer);
+        self.held_timer = null;
+        self.held = null;
+        // The next session must not inherit our colors.
+        self.gamma.forget(self.kms.fd);
+        if (self.enabled and self.hdr == null and self.gamma.tinted()) self.gamma.setNow(self.kms.fd, &self.path, self.gammaSource(true));
         self.closeProbe();
         if (self.cursor_diagnostics) {
             const mode = self.path.mode;
@@ -376,12 +412,50 @@ pub const Controller = struct {
             break :probe if (queried) .{ .sequence = sequence, .vblank_ns = vblank_ns, .queried_ns = returned } else null;
         } else null;
         const queued_at = if (self.kms.timing_enabled) nowNs() else 0;
-        const ok = c.drmModePageFlip(self.kms.fd, self.path.crtc, fb, c.DRM_MODE_PAGE_FLIP_EVENT, self) == 0;
+        const ok = self.gamma.flip(self.kms.fd, &self.path, fb, self) or ordinary: {
+            const result = c.drmModePageFlip(self.kms.fd, self.path.crtc, fb, c.DRM_MODE_PAGE_FLIP_EVENT, self);
+            if (result == 0) break :ordinary true;
+            if (result != Gamma.busy_error or !self.gamma.was_busy or !self.hold(fb)) break :ordinary false;
+            // Not in the controller yet, so there is no refresh to expect.
+            if (self.kms.timing_enabled) self.timing.accepted(queued_at);
+            if (self.kms.move_probe_enabled) self.move_queue_ns = queued_at;
+            return true;
+        };
         if (ok and self.kms.move_probe_enabled) self.move_queue_ns = queued_at;
         if (ok and self.kms.timing_enabled) {
             if (self.timing.target_enabled) self.timing.acceptedTarget(sample, queued_at, nowNs()) else self.timing.accepted(queued_at);
         }
         return ok;
+    }
+
+    // Busy for the color and for the ordinary flip too. No event tells when
+    // that is over, and losing the frame would end the session.
+    fn hold(self: *Controller, fb: u32) bool {
+        if (self.held_timer == null)
+            self.held_timer = c.wl_event_loop_add_timer(c.wl_display_get_event_loop(self.kms.server.display), heldAgain, self);
+        const timer = self.held_timer orelse return false;
+        if (c.wl_event_source_timer_update(timer, 2) != 0) return false;
+        self.held = fb;
+        self.held_left = 50;
+        return true;
+    }
+
+    fn heldAgain(data: ?*anyopaque) callconv(.c) c_int {
+        const self: *Controller = @ptrCast(@alignCast(data.?));
+        const fb = self.held orelse return 0;
+        const at = if (self.kms.timing_enabled) nowNs() else 0;
+        const result = c.drmModePageFlip(self.kms.fd, self.path.crtc, fb, c.DRM_MODE_PAGE_FLIP_EVENT, self);
+        if (result == 0) {
+            self.held = null;
+            if (self.timing.pending) |*frame| frame.queue_ns = at;
+            return 0;
+        }
+        self.held_left -= 1;
+        if (result == Gamma.busy_error and self.held_left != 0 and c.wl_event_source_timer_update(self.held_timer, 2) == 0) return 0;
+        std.debug.print("native KMS: {s} took no frame, error={d}\n", .{ std.mem.sliceTo(&self.path.mode.name, 0), result });
+        self.held = null;
+        c.desktop_session_failed(self.kms.server);
+        return 0;
     }
 
     fn submitGpu(self: *Controller, fb: u32) bool {
@@ -628,6 +702,7 @@ pub const Controller = struct {
             if (self.kms.timing_enabled) self.timing.accepted(queued_at);
             c.color_output_hdr(self.head(), 0, 0);
             self.dropHdr();
+            self.gamma_due = true;
             return true;
         }
         if (!self.enabled) return self.modeset(buffer.fb);
@@ -662,7 +737,17 @@ pub const Controller = struct {
             self.timing.begin(nowNs());
             if (kms.causal_enabled) self.timing.attachSchedule(kms.causal);
         }
-        defer if (kms.timing_enabled) self.timing.finish(nowNs(), outcome);
+        defer {
+            // The same actual submit outcome used by qualification traces.
+            // Never reset or depend on those opt-in traces for ordinary IPC.
+            switch (outcome) {
+                .failed => kms.server.performance.output_failed_submissions +|= 1,
+                .kept => kms.server.performance.output_skipped_commits +|= 1,
+                .modeset => kms.server.performance.output_modesets +|= 1,
+                .gpu, .bypass, .software => kms.server.performance.output_submissions +|= 1,
+            }
+            if (kms.timing_enabled) self.timing.finish(nowNs(), outcome);
+        }
         const server = kms.server;
         if (self.timing.target_enabled) self.timing.stages.capture_requested = c.capture_requested(server, self.index);
         const box = self.head().pixels;
@@ -681,7 +766,7 @@ pub const Controller = struct {
             else
                 c.output_damage(c.pixman_image_get_data(self.previous), server.output, box, self.pending_damage);
             self.pending_damage = .{};
-            if (damage.width == 0 and !(has_gpu and self.kms.overlay_live and self.live.active) and !self.hasObligations() and self.keepsFrame(&cursor)) {
+            if (damage.width == 0 and !(has_gpu and self.kms.overlay_live and self.live.active) and !self.gamma.pending() and !self.hasObligations() and self.keepsFrame(&cursor)) {
                 if (kms.move_probe_enabled) self.move_latency.accepted(false, 0);
                 outcome = .kept;
                 return true;
@@ -867,9 +952,17 @@ pub const Controller = struct {
         const kind: c_int = c.WP_PRESENTATION_FEEDBACK_KIND_VSYNC | if (self.bypass) c.WP_PRESENTATION_FEEDBACK_KIND_ZERO_COPY else 0;
         c.presented(server, &self.feedback, 0, seconds, ns, interval, @intCast(self.sequence >> 32), sequence, @intCast(kind));
         c.capture_presented(server, self.capture_ticket, 0, seconds, ns);
+        if (self.gamma_due) {
+            self.gamma_due = false;
+            self.updateGamma();
+        }
+        // This frame could not take the table: it was a frame of the overlay,
+        // or the controller was busy. During a move the overlay goes first.
+        if (self.gamma.pending() and !(has_gpu and self.kms.overlay_live and self.live.active)) self.dirty = true;
         self.confirmCoverage();
         c.pacing_latched(server, self.index, self.barrier_serial);
         c.complete_frames(server, self.index, true);
+        server.performance.output_commits +|= 1;
         self.frame_receipt.presented(server);
         self.frame_receipt = .{};
         c.desktop_animation_presented(server, self.index);

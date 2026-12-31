@@ -5,12 +5,13 @@ const isWindow = @import("native_surface_role.zig").isWindow;
 const wl = @import("native_resource.zig");
 const snap = @import("snap_model.zig");
 const workspace = @import("native_workspace.zig");
-const headArea = @import("native_output_geometry.zig").usableArea;
+const headArea = @import("native_output_math.zig").usableArea;
 const Seat = c.struct_seat;
 const Surface = c.struct_surface;
 
 pub export fn seat_activate_window(seat: *Seat, surface: *Surface) void {
     if (!workspace.visible(surface)) return;
+    @import("native_window_management.zig").activate(surface);
     var owner: ?*Surface = surface;
     while (owner) |window| : (owner = window.owner) window.minimized = false;
     c.window_refresh(seat.server);
@@ -18,6 +19,8 @@ pub export fn seat_activate_window(seat: *Seat, surface: *Surface) void {
     c.window_raise(target);
     seat.server.*.desktop_selected = false;
     seat.selected = target;
+    @import("native_canvas.zig").revealWindow(seat.server, @constCast(workspace.owner(target)));
+    @import("native_auto_layout.zig").revealWindow(seat.server, target);
     repaintActivation(seat);
 }
 
@@ -179,8 +182,10 @@ pub fn showMenu(raw: [*c]Surface, client: ?*c.struct_wl_client, binding: wl.Reso
     // Client coordinates are local to the actual root surface, not the
     // window geometry or taskbar output. Reject arbitrary off-surface anchors.
     const node = &surface.tree.*.node;
-    const px: f64 = @floatFromInt(@as(i64, node.x) + x);
-    const py: f64 = @floatFromInt(@as(i64, node.y) + y);
+    var px: f64 = undefined;
+    var py: f64 = undefined;
+    c.rediwm_xform_point(@import("native_canvas.zig").transform(server, surface),
+        @floatFromInt(@as(i64, node.x) + x), @floatFromInt(@as(i64, node.y) + y), &px, &py);
     if (!c.rediwm_snap_contains(surface.visual.box, px, py)) return;
     for (server.heads[0..server.head_count], 0..) |*head, index| {
         if (head.global == null or !c.rediwm_snap_contains(head.box, px, py)) continue;
@@ -245,9 +250,11 @@ pub fn cycle(seat: *Seat, direction: enum { forward, backward }) void {
     if (target != selected) seat_activate_window(seat, target);
 }
 
-fn onOutput(seat: *Seat, box: c.struct_rediwm_snap) bool {
+fn onOutput(seat: *Seat, surface: *Surface, box: c.struct_rediwm_snap) bool {
     if (box.width <= 0 or box.height <= 0) return false;
-    for (seat.server.*.heads[0..seat.server.*.head_count]) |head| {
+    const strip_head = @import("native_auto_layout.zig").stripHead(seat.server, surface);
+    for (seat.server.*.heads[0..seat.server.*.head_count], 0..) |head, index| {
+        if (strip_head) |owner| if (index != owner) continue;
         const h = head.box;
         if (h.width <= 0 or h.height <= 0) continue;
         if (@as(i64, box.x) < @as(i64, h.x) + h.width and @as(i64, h.x) < @as(i64, box.x) + box.width and
@@ -259,6 +266,24 @@ fn onOutput(seat: *Seat, box: c.struct_rediwm_snap) bool {
 pub fn directional(seat: *Seat, direction: snap.Direction) bool {
     const selected: *Surface = seat.selected orelse return false;
     if (!present(selected) or !c.window_visible(selected)) return false;
+    if (@import("native_auto_layout.zig").stripOf(seat.server, workspace.active(seat.server), @import("native_auto_layout.zig").headFor(seat.server, workspace.owner(selected)))) |strip| {
+        const key: @import("scroll_layout.zig").Key = .{ .id = workspace.owner(selected).map_id };
+        if (strip.contains(key)) {
+            const horizontal = direction == .left or direction == .right;
+            const previous = direction == .left or direction == .up;
+            const step: @import("scroll_layout.zig").Step = if (horizontal == (strip.direction == .horizontal))
+                (if (previous) .previous_column else .next_column)
+            else
+                (if (previous) .previous_member else .next_member);
+            const next = strip.neighbor(key, step) orelse return neighboringHead(seat, selected, direction);
+            var tiles = wl.Surfaces.init(&seat.server.*.surfaces);
+            while (tiles.next()) |surface| if (surface.map_id == next.id and present(surface) and c.window_visible(surface)) {
+                seat_activate_window(seat, surface);
+                break;
+            };
+            return true;
+        }
+    }
     const origin = c.window_bounds(selected);
     var best: ?*Surface = null;
     var best_score: u128 = 0;
@@ -266,7 +291,7 @@ pub fn directional(seat: *Seat, direction: snap.Direction) bool {
     while (surfaces.next()) |surface| {
         if (surface == selected or !present(surface) or surface.lock_head != null or surface.layer != null or surface.popup.parent != null or surface.ime_role or !c.window_visible(surface) or c.window_modal(surface) != surface) continue;
         const box = c.window_bounds(surface);
-        if (!onOutput(seat, box)) continue;
+        if (!onOutput(seat, surface, box)) continue;
         const dx = 2 * (@as(i64, box.x) - origin.x) + @as(i64, box.width) - origin.width;
         const dy = 2 * (@as(i64, box.y) - origin.y) + @as(i64, box.height) - origin.height;
         const score = snap.directionalScore(dx, dy, direction) orelse continue;
@@ -276,6 +301,34 @@ pub fn directional(seat: *Seat, direction: snap.Direction) bool {
         }
     }
     if (best) |target| seat_activate_window(seat, target);
+    return true;
+}
+
+fn neighboringHead(seat: *Seat, selected: *Surface, direction: snap.Direction) bool {
+    const server: *c.struct_server = seat.server;
+    const layout = @import("native_auto_layout.zig");
+    const source = layout.headFor(server, workspace.owner(selected));
+    const origin = server.heads[source].box;
+    var target: ?usize = null;
+    var best: u128 = 0;
+    for (server.heads[0..server.head_count], 0..) |head, index| {
+        if (index == source) continue;
+        const dx = 2 * (@as(i64, head.box.x) - origin.x) + @as(i64, head.box.width) - origin.width;
+        const dy = 2 * (@as(i64, head.box.y) - origin.y) + @as(i64, head.box.height) - origin.height;
+        const score = snap.directionalScore(dx, dy, direction) orelse continue;
+        if (target == null or score < best) {
+            target = index;
+            best = score;
+        }
+    }
+    const destination = target orelse return true;
+    var choice: ?*Surface = null;
+    var surfaces = wl.Surfaces.init(&server.surfaces);
+    while (surfaces.next()) |surface| {
+        if (!present(surface) or !c.window_visible(surface) or c.window_modal(surface) != surface or layout.headFor(server, workspace.owner(surface)) != destination) continue;
+        if (choice == null or surface.focus_order > choice.?.focus_order) choice = surface;
+    }
+    if (choice) |surface| seat_activate_window(seat, surface);
     return true;
 }
 
@@ -304,9 +357,13 @@ export fn desktop_activate_app(server: *c.struct_server, app_id: [*c]const u8, l
 
 // Same policy as the taskbar and workspace shortcuts. The private IPC
 // adapter finds the exact mapped ID, never another window of the same app.
+pub fn ipcReady(seat: *Seat) bool {
+    return allowed(seat) and seat.switcher.count == 0 and !seat.switcher_pointer_grab and
+        seat.xdg_menu_target == 0 and !seat.xdg_menu_opener_grab;
+}
+
 pub export fn seat_focus_window_id(seat: *Seat, id: u64) c_int {
-    if (!allowed(seat) or seat.switcher.count != 0 or seat.switcher_pointer_grab or
-        seat.xdg_menu_target != 0 or seat.xdg_menu_opener_grab) return 0;
+    if (!ipcReady(seat)) return 0;
     if (id == 0) return -1;
     var windows = wl.Surfaces.init(&seat.server.*.surfaces);
     while (windows.next()) |surface| {
@@ -475,6 +532,7 @@ fn allowed(seat: *Seat) bool {
 }
 
 fn retireSelection(seat: *Seat) void {
+    if (seat.server.*.cancel_native_navigation) |cancel| cancel(seat.server.*.direct_input_owner);
     @import("native_pending_focus.zig").clear(seat.server);
     seat.selection_generation +%= 1;
     seat.activation = .{};
@@ -522,22 +580,49 @@ fn moveTo(seat: *Seat, id: u32) bool {
     if (!allowed(seat) or id == 0 or id > workspace.count) return false;
     const target: *Surface = seat.selected orelse return false;
     if (!present(target) or !c.window_visible(target)) return false;
+    if (id == workspace.active(seat.server)) return switchTo(seat, id);
+    return moveWindowTo(seat, target, id);
+}
+
+// A semantic request may name a mapped window on any workspace. Moving an
+// unfocused window must not replace the current selection. Dialogs inherit
+// their owner's workspace, exactly as in the keyboard move.
+pub fn moveWindowTo(seat: *Seat, target: *Surface, id: u32) bool {
+    if (!allowed(seat) or !presentAny(target) or id == 0 or id > workspace.count) return false;
     const server = seat.server;
-    const previous = workspace.active(server);
-    if (id == previous) return switchTo(seat, id);
+    const active = workspace.active(server);
+    const previous = if (server.*.workspace_enabled) workspace.slot(target) else active;
+    if (id == previous) return true;
     const root: *Surface = @constCast(workspace.owner(target));
+    const selected: ?*Surface = seat.selected;
+    const moving_selection = if (selected) |window| workspace.owner(window) == root else false;
+    var saved_focus_moved = false;
+    const saved_focus = server.*.workspace_focus[previous - 1];
+    if (saved_focus != 0) {
+        var windows = wl.Surfaces.init(&server.*.surfaces);
+        while (windows.next()) |window| {
+            if (window.map_id != saved_focus or !presentAny(window)) continue;
+            saved_focus_moved = workspace.owner(window) == root;
+            break;
+        }
+    }
     server.*.workspace_enabled = true;
-    server.*.workspace_id = previous;
+    server.*.workspace_id = active;
     server.*.workspace_existing |= workspace.bit(previous) | workspace.bit(id);
     root.workspace_id = id;
-    // All owned dialogs inherit the group workspace; no separate membership
-    // or geometry is lost by moving the owner.
-    server.*.workspace_focus[previous - 1] = 0;
-    server.*.workspace_focus[id - 1] = target.map_id;
-    server.*.workspace_desktop[id - 1] = false;
-    retireSelection(seat);
-    seat.selected = null;
-    server.*.desktop_selected = false;
+    if (root.tab_peer != 0) {
+        if (@import("native_window_management.zig").find(server, root.tab_peer)) |peer| peer.workspace_id = id;
+    }
+    if (moving_selection or saved_focus_moved) {
+        server.*.workspace_focus[previous - 1] = 0;
+        server.*.workspace_focus[id - 1] = if (moving_selection) selected.?.map_id else saved_focus;
+        server.*.workspace_desktop[id - 1] = false;
+    }
+    if (moving_selection) {
+        retireSelection(seat);
+        seat.selected = null;
+        server.*.desktop_selected = false;
+    }
     c.window_refresh(server);
     server.*.full_repaint = true;
     @import("native_repaint_origin.zig").emit(server, .seat_windows_move_to);
@@ -562,7 +647,7 @@ export fn desktop_workspace_cycle(server: *c.struct_server, forward: bool) bool 
 
 export fn desktop_workspace_state(server: *c.struct_server, state: *c.struct_desktop_workspace_state) void {
     const id = workspace.active(server);
-    state.* = .{ .enabled = server.workspace_enabled, .split_mode = server.automatic_layout, .split_active = server.automatic_layout and server.automatic_suspended & workspace.bit(id) == 0, .current = id, .existing = server.workspace_existing | workspace.bit(id), .occupied = 0, .floating = server.automatic_suspended };
+    state.* = .{ .enabled = server.workspace_enabled, .split_mode = server.automatic_layout, .scroll_mode = c.desktop_layout_scrolling(server), .scroll_available = c.desktop_layout_scroll_available(server), .canvas_mode = c.desktop_layout_canvas(server), .canvas_available = c.desktop_canvas_available(server), .split_active = server.automatic_layout and server.automatic_suspended & workspace.bit(id) == 0, .current = id, .existing = server.workspace_existing | workspace.bit(id), .occupied = 0, .floating = server.automatic_suspended };
     var windows = wl.Surfaces.init(&server.surfaces);
     while (windows.next()) |surface| {
         if (surface.owner != null or !presentAny(surface)) continue;

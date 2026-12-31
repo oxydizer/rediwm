@@ -256,6 +256,22 @@ pub fn build(b: *std.Build) void {
     const image_worker = apps.addImageWorker(ctx);
     const image_worker_step = if (image_worker) |worker| &worker.step else null;
 
+    const theme_helper = b.addExecutable(.{
+        .name = "rediwm-theme",
+        .root_module = b.createModule(.{ .root_source_file = b.path("src/theme_main.zig"), .target = target, .optimize = optimize, .link_libc = true }),
+        .use_llvm = use_llvm,
+        .use_lld = use_llvm,
+    });
+    theme_helper.root_module.addImport("config", config_mod);
+    theme_helper.root_module.addImport("ui", ui_mod);
+    theme_helper.root_module.addImport("i18n", i18n_mod);
+    theme_helper.root_module.addImport("platform", platform_mod);
+    theme_helper.root_module.addCSourceFile(.{ .file = b.path("src/theme_helper/native.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    theme_helper.root_module.linkSystemLibrary("libarchive", .{});
+    addThumbCodec(b, theme_helper.root_module);
+    theme_helper.root_module.linkSystemLibrary("libwebp", .{});
+    b.installArtifact(theme_helper);
+
     if (native_renderer) |renderer| {
         const desktop_module = b.createModule(.{
             .root_source_file = b.path("src/native_desktop.zig"),
@@ -284,6 +300,7 @@ pub fn build(b: *std.Build) void {
             @import("build/firewall.zig").add(ctx, helper_tests, &.{native_app.settings.root_module});
             const settings_only = b.step("native-settings-app", "Install the native desktop, Settings and required image decoder for the simulated KMS test");
             settings_only.dependOn(&b.addInstallArtifact(native_desktop, .{}).step);
+            settings_only.dependOn(&b.addInstallArtifact(theme_helper, .{}).step);
             settings_only.dependOn(&b.addInstallArtifact(native_app.settings, .{}).step);
             // Linux wallpapers use the isolated decoder beside the executable.
             // This narrow prefix must include it, just like the full install.
@@ -368,21 +385,6 @@ pub fn build(b: *std.Build) void {
 
     installThemes(b);
 
-    const theme_helper = b.addExecutable(.{
-        .name = "rediwm-theme",
-        .root_module = b.createModule(.{ .root_source_file = b.path("src/theme_main.zig"), .target = target, .optimize = optimize, .link_libc = true }),
-        .use_llvm = use_llvm,
-        .use_lld = use_llvm,
-    });
-    theme_helper.root_module.addImport("config", config_mod);
-    theme_helper.root_module.addImport("ui", ui_mod);
-    theme_helper.root_module.addImport("i18n", i18n_mod);
-    theme_helper.root_module.addImport("platform", platform_mod);
-    theme_helper.root_module.addCSourceFile(.{ .file = b.path("src/theme_helper/native.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
-    theme_helper.root_module.linkSystemLibrary("libarchive", .{});
-    addThumbCodec(b, theme_helper.root_module);
-    theme_helper.root_module.linkSystemLibrary("libwebp", .{});
-    b.installArtifact(theme_helper);
     b.getInstallStep().dependOn(&b.addInstallFileWithDir(localizedData(b, i18n_tool, layout.prefix, "data/rediwm-theme.desktop"), .prefix, "share/applications/rediwm-theme.desktop").step);
     b.getInstallStep().dependOn(&b.addInstallFileWithDir(b.path("data/rediwm-theme.xml"), .prefix, "share/mime/packages/rediwm-theme.xml").step);
 

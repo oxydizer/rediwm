@@ -29,12 +29,13 @@ fn contained(inner: Box, outer: Box) bool {
 fn locate(server: *Server, request: Request) ?View {
     if (!active(server) or request.layout_revision != server.capture_layout_revision) return null;
     if (request.window != 0) {
+        if (@import("native_canvas.zig").transformed(server)) return null;
         // Window capture is isolated content, never a crop of the desktop.
         if (request.x != 0 or request.y != 0 or request.width != 0 or request.height != 0) return null;
         var surfaces = wl.Surfaces.init(&server.surfaces);
         while (surfaces.next()) |surface| {
             if (surface.map_id != request.window or surface.root != surface or !isWindow(surface)) continue;
-            if (!c.window_visible(surface) or surface.visual.outputs == 0 or surface.visual.primary >= server.head_count) return null;
+            if (surface.window_zoom != 0 or !c.window_visible(surface) or surface.visual.outputs == 0 or surface.visual.primary >= server.head_count) return null;
             const head = &server.heads[surface.visual.primary];
             if (head.global == null) return null;
             const box = c.window_bounds(surface);
@@ -90,6 +91,7 @@ const Shot = struct {
 
     fn finish(self: *Shot, deliver: bool) void {
         self.server.desktop_capture_pending = null;
+        if (self.server.captures_changed) |notify| notify(self.server);
         if (self.timer) |timer| _ = c.wl_event_source_remove(timer);
         const pixels = if (deliver) self.pixels else null;
         const presented_ticket = if (pixels != null) self.ticket else 0;
@@ -198,6 +200,7 @@ pub export fn desktop_capture_request(server: *Server, raw: ?*const Request, con
         return false;
     }
     server.desktop_capture_pending = self;
+    if (server.captures_changed) |notify| notify(server);
     // The shell has retired the picker before requesting; scene order in
     // repaint hides its old node before creating the capture submission.
     @import("native_repaint_origin.zig").emit(server, .screenshot_desktop_capture_request);

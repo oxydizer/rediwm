@@ -143,6 +143,7 @@ export fn drag_sync(_: *Seat) void {
 export fn idle_init(_: *Seat) bool {
     return true;
 }
+export fn gestures_leave(_: *Seat, _: ?*Surface) void {}
 export fn activation_init(_: *Seat) bool {
     return true;
 }

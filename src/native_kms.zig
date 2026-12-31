@@ -41,6 +41,8 @@ pub const Kms = struct {
     device_id: c_int = -1,
     requested: bool = false,
     started: bool = false,
+    /// Idle: they are to come back, outside of the input that asked for it.
+    relighting: bool = false,
     cpu_stale: bool = false,
     repair_enabled: bool = false,
     timing_enabled: bool = false,
@@ -293,8 +295,55 @@ pub const Kms = struct {
         return true;
     }
 
+    fn setDark(server: [*c]Server, dark: bool) callconv(.c) void {
+        const self = backend(server);
+        if (self.session == null or self.fd < 0 or !self.started) return;
+        if (dark) {
+            server.*.displays_darkening = !server.*.displays_dark;
+            self.darken();
+        } else {
+            if (server.*.displays_darkening) {
+                // Still on, so nothing has to come back.
+                server.*.displays_darkening = false;
+                return @import("native_idle.zig").idleChanged(server);
+            }
+            if (!server.*.displays_dark or self.relighting) return;
+            // The hot-plug path looks for the displays afresh. It closes the
+            // input devices, too, which an event of theirs must not do.
+            self.relighting = true;
+            if (c.wl_event_source_timer_update(self.reprobe, 1) != 0) self.fail();
+        }
+    }
+
+    fn darken(self: *Kms) void {
+        if (!self.server.displays_darkening) return;
+        for (self.active()) |*output| if (output.pending) return;
+        self.server.displays_darkening = false;
+        self.cancelLate();
+        const server = self.server;
+        // As in front of another session: nothing is shown, so nothing can be
+        // captured, and a lock covers everything at once.
+        server.capture_suspended = true;
+        if (server.clipboard_access_changed) |notify| notify(server.seat);
+        for (self.active()) |*output| output.stop();
+        // One that is still lit shows the desktop: no lock covers that.
+        if (server.failed != 0) return self.fail();
+        server.displays_dark = true;
+        for (self.active()) |*output| {
+            output.enabled = false;
+            output.tried = false;
+        }
+        c.lock_presented(server, c.lock_ticket(server));
+    }
+
     fn submitReady(self: *Kms, may_hold: bool) bool {
         if (self.fd < 0 or self.away) return true;
+        self.darken();
+        if (self.server.failed != 0) return false;
+        if (self.server.displays_dark) {
+            c.lock_presented(self.server, c.lock_ticket(self.server));
+            return true;
+        }
         for (self.active()) |*output| {
             if (output.pending or !output.dirty) continue;
             if (self.late_timer != null) {
@@ -392,6 +441,7 @@ pub const Kms = struct {
             if (self.origin_enabled) server.causal_origin = causalOrigin;
         }
         server.request_frame = requestFrame;
+        server.set_dark = setDark;
         if (!c.desktop_configure(server, self.host)) return false;
         if (self.started) c.output_resized(server);
         if (self.session != null) {
@@ -415,6 +465,7 @@ pub const Kms = struct {
         self.arming = false;
         for (self.active()) |*output| if (output.refused) return false;
         if (server.failed != 0 or !self.outputs[0].enabled) return false;
+        for (self.active()) |*output| output.startGamma();
         // The first frame used synchronous modesets on all heads. Subsequent
         // coverage is confirmed by the last pending page flip instead.
         c.lock_presented(server, c.lock_ticket(server));
@@ -455,6 +506,7 @@ pub const Kms = struct {
             }
             self.started = true;
             self.reached(c.STARTUP_FIRST_FRAME);
+            @import("native_idle.zig").returned(server);
             c.ready(server);
             return true;
         }
@@ -462,12 +514,16 @@ pub const Kms = struct {
         for (self.active()) |*output| {
             if (!output.pending) output.dirty = true;
         }
+        @import("native_idle.zig").returned(server);
         return self.submit();
     }
 
     fn disableOutput(self: *Kms) void {
         if (self.fd < 0) return;
         const server = self.server;
+        server.displays_dark = false;
+        server.displays_darkening = false;
+        self.relighting = false;
         server.capture_suspended = true;
         server.test_fixture_card = null;
         server.test_sample_presented = null;
@@ -839,6 +895,15 @@ fn causalTransaction(server: [*c]Server, ready_ns: u64) callconv(.c) void {
     kms.causal_latest_transaction_ns = ready_ns;
 }
 
+fn canvasComposedOnly(server: [*c]Server) callconv(.c) bool {
+    const kms = backend(server);
+    // Do not infer direct scanout from a driver's advertised import
+    // formats. A controller may lack the required DRM target/modifiers.
+    // Conversely, even a currently disabled GPU controller is unqualified.
+    return kms.session != null and kms.fd >= 0 and !kms.away and kms.count == 1 and
+        kms.outputs[0].gpu == null and kms.outputs[0].hdr == null;
+}
+
 fn renderDirect(server: [*c]Server) callconv(.c) bool {
     const kms = backend(server);
     var direct = kms.count != 0 and kms.fd >= 0;
@@ -930,6 +995,22 @@ fn listOutputs(server: [*c]Server, out: [*c]c.struct_desktop_output_info, capaci
     return count;
 }
 
+fn refreshGamma(server: [*c]Server) callconv(.c) void {
+    const kms = backend(server);
+    for (kms.active()) |*output| output.updateGamma();
+    // A frame that is already being drawn takes the colors with it.
+    if (kms.started and server.*.render_idle == null and !kms.submit()) kms.fail();
+}
+
+fn gammaState(server: [*c]Server, name: [*c]const u8, out: [*c]c.struct_desktop_gamma) callconv(.c) bool {
+    for (backend(server).active()) |*output| {
+        if (!output.enabled or c.strcmp(&output.path.mode.name, name) != 0) continue;
+        out.* = output.gammaState() orelse return false;
+        return true;
+    }
+    return false;
+}
+
 fn applyOutputs(server: [*c]Server, restoring: bool) callconv(.c) c_int {
     return @intCast(backend(server).reconfigure(restoring));
 }
@@ -992,12 +1073,14 @@ fn probe(data: ?*anyopaque) callconv(.c) c_int {
     if (!kms.requested or kms.fd < 0) return 0;
     // To come back looks at the displays anyway.
     if (kms.away or kms.lost()) return 0;
+    // Some displays leave when they go off. All are looked for on the way back.
+    if (kms.server.displays_dark and !kms.relighting) return 0;
     // Probe without changing the active controllers. Reacquire a fresh
     // descriptor only when the layout actually changes, so outstanding
     // events from the previous configuration cannot target the new one.
     var paths: Paths = undefined;
     const count = c.kms_discover(kms.fd, false, kms.host, &paths, &kms.inventory);
-    if (count >= 0 and kms.unchanged(paths[0..@intCast(count)])) return 0;
+    if (count >= 0 and !kms.relighting and kms.unchanged(paths[0..@intCast(count)])) return 0;
     kms.disableOutput();
     if (kms.server.failed != 0 or !kms.openCard()) kms.fail();
     return 0;
@@ -1138,6 +1221,9 @@ export fn run_kms(fd: c_int, path: ?[*:0]const u8, socket: [*c]const u8, host: *
         .paint_cursor = paintCursor,
         .outputs = listOutputs,
         .apply_outputs = if (path != null) applyOutputs else null,
+        .canvas_composed_only = canvasComposedOnly,
+        .refresh_gamma = if (path != null) refreshGamma else null,
+        .gamma_state = if (path != null) gammaState else null,
     };
     const result = c.run_server(socket, &native);
     if (kms.fd >= 0) _ = c.close(kms.fd);

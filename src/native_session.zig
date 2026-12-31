@@ -34,16 +34,24 @@ pub const CursorSelection = struct {
     size: u32,
 };
 
+/// `default` and an empty name follow `XCURSOR_THEME`, then the Xcursor default.
+pub fn cursorChoice(env: std.process.Environ, theme: []const u8, size: u32) CursorSelection {
+    const inherited = env.getPosix("XCURSOR_THEME") orelse "default";
+    const name = if (theme.len == 0 or std.mem.eql(u8, theme, "default")) inherited else theme;
+    return .{ .name = if (name.len == 0) "default" else name, .size = size };
+}
+
 /// Use the same selection for compositor-owned, client-rendered and X11 cursors.
 pub fn cursorSelection(env: std.process.Environ, prefs: ?*const config.loader.Config) CursorSelection {
     const input = if (prefs) |loaded| loaded.input else config.loader.InputConfig{};
-    const inherited = env.getPosix("XCURSOR_THEME") orelse "default";
-    const name = if (input.cursor_theme.len == 0 or std.mem.eql(u8, input.cursor_theme, "default")) inherited else input.cursor_theme;
-    return .{ .name = if (name.len == 0) "default" else name, .size = input.cursor_size };
+    return cursorChoice(env, input.cursor_theme, input.cursor_size);
 }
 
 pub fn childEnvironment(env: std.process.Environ, prefs: ?*const config.loader.Config, socket: []const u8, managed: bool, app_scopes: bool) !std.process.Environ.Map {
-    const cursor = cursorSelection(env, prefs);
+    return childEnvironmentUsing(env, prefs, socket, managed, app_scopes, cursorSelection(env, prefs));
+}
+
+pub fn childEnvironmentUsing(env: std.process.Environ, prefs: ?*const config.loader.Config, socket: []const u8, managed: bool, app_scopes: bool, cursor: CursorSelection) !std.process.Environ.Map {
     var child = try env.createMap(a);
     errdefer child.deinit();
     try @import("child_env.zig").apply(&child, .{
