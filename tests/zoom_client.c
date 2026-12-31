@@ -76,6 +76,9 @@ static unsigned test_fill;
 // REDIWM_TEST_MARGIN=N: N transparent pixels round the window geometry, where
 // toolkits that draw their own titlebar put their shadow.
 static int test_margin;
+static int test_buffer_scale = 1; // Logical geometry remains independent of pixels.
+// Firefox-style root/shadow plus independently committed content surface.
+static int split_content, hold_content;
 static int test_size_step;
 static const char *app_id = "rediwm.zoom-fixture";
 static const char *title = "Zoom fixture";
@@ -88,15 +91,23 @@ static void fill_split(unsigned *pixels, int w, int h, unsigned top, unsigned bo
 }
 
 static void paint(struct wl_surface *s, int w, int h, unsigned color) {
+  const int scale = s == surface ? test_buffer_scale : 1;
+  const int logical_w = w, logical_h = h;
+  const int margin = test_margin * scale;
+  w *= scale;
+  h *= scale;
+  if (scale != 1) wl_surface_set_buffer_scale(s, scale);
   int fd = memfd_create("zoom-fixture", MFD_CLOEXEC);
   assert(fd >= 0 && ftruncate(fd, w * h * 4) == 0);
   unsigned *pixels =
       mmap(NULL, w * h * 4, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
   assert(pixels != MAP_FAILED);
-  if (color)
+  if (split_content && s == surface)
+    memset(pixels, 0, (size_t)w * h * 4);
+  else if (color)
     for (int y = 0; y < h; y++)
       for (int x = 0; x < w; x++)
-        pixels[y * w + x] = s == surface && (x < test_margin || y < test_margin || x >= w - test_margin || y >= h - test_margin) ? 0 : color;
+        pixels[y * w + x] = s == surface && (x < margin || y < margin || x >= w - margin || y >= h - margin) ? 0 : color;
   else if (edge_mode)
     fill_split(pixels, w, h, top_color, bot_color);
   else
@@ -110,18 +121,29 @@ static void paint(struct wl_surface *s, int w, int h, unsigned color) {
   wl_surface_attach(s, buffer, 0, 0);
   if (test_opaque_region && s == surface) {
     struct wl_region *opaque = wl_compositor_create_region(compositor);
-    wl_region_add(opaque, 0, 0, w, h);
+    wl_region_add(opaque, 0, 0, logical_w, logical_h);
     wl_surface_set_opaque_region(s, opaque);
     wl_region_destroy(opaque);
   }
   if (perf_rect_active)
     wl_surface_damage(s, perf_rect[0], perf_rect[1], perf_rect[2], perf_rect[3]);
   else
-    wl_surface_damage(s, 0, 0, w, h);
+    wl_surface_damage(s, 0, 0, logical_w, logical_h);
   wl_buffer_add_listener(buffer, &buffer_listener, NULL);
   wl_shm_pool_destroy(pool);
   munmap(pixels, w * h * 4);
   close(fd);
+}
+
+static void update_split_content(void) {
+  assert(split_content && child && width > 0 && height > 0);
+  paint(child, width, height, test_fill ? test_fill : 0xff2468ac);
+  struct wl_region *opaque = wl_compositor_create_region(compositor);
+  wl_region_add(opaque, 0, 0, width, height);
+  wl_surface_set_opaque_region(child, opaque);
+  wl_region_destroy(opaque);
+  wl_surface_commit(child);
+  printf("content %d %d\n", width, height);
 }
 
 static void edge_release(void *data, struct wl_buffer *buffer) {
@@ -291,9 +313,17 @@ static void configured(void *data, struct xdg_surface *xs, uint32_t serial) {
     child = wl_compositor_create_surface(compositor);
     struct wl_subsurface *sub =
         wl_subcompositor_get_subsurface(subcompositor, child, surface);
-    wl_subsurface_set_position(sub, 100, 80);
-    paint(child, 60, 40, 0xff00ff00);
-    wl_surface_commit(child);
+    if (split_content) {
+      wl_subsurface_set_position(sub, test_margin, test_margin);
+      wl_subsurface_set_desync(sub);
+      update_split_content();
+    } else {
+      wl_subsurface_set_position(sub, 100, 80);
+      paint(child, 60, 40, 0xff00ff00);
+      wl_surface_commit(child);
+    }
+  } else if (split_content && !hold_content) {
+    update_split_content();
   }
   request_frame();
   wl_surface_commit(surface);
@@ -743,10 +773,14 @@ int main(int argc, char *argv[]) {
   test_opaque = getenv("REDIWM_TEST_OPAQUE") != NULL;
   test_hide_cursor = getenv("REDIWM_TEST_HIDE_CURSOR") != NULL;
   test_no_child = getenv("REDIWM_TEST_NO_CHILD") != NULL;
+  split_content = getenv("REDIWM_TEST_SPLIT_CONTENT") != NULL;
+  assert(!split_content || (!test_no_child && !test_opaque));
   test_opaque_region = getenv("REDIWM_TEST_OPAQUE_REGION") != NULL;
   if (getenv("REDIWM_TEST_FILL")) test_fill = (unsigned)strtoul(getenv("REDIWM_TEST_FILL"), NULL, 16);
   if (getenv("REDIWM_TEST_SIZE_STEP")) test_size_step = atoi(getenv("REDIWM_TEST_SIZE_STEP"));
   if (getenv("REDIWM_TEST_MARGIN")) test_margin = atoi(getenv("REDIWM_TEST_MARGIN"));
+  if (getenv("REDIWM_TEST_BUFFER_SCALE")) test_buffer_scale = atoi(getenv("REDIWM_TEST_BUFFER_SCALE"));
+  assert(test_buffer_scale >= 1 && test_buffer_scale <= 4);
   const char *rect = getenv("REDIWM_TEST_PERF_DAMAGE_RECT");
   perf_rect_set = rect && sscanf(rect, "%d,%d,%d,%d", &perf_rect[0], &perf_rect[1],
                                  &perf_rect[2], &perf_rect[3]) == 4;
@@ -836,6 +870,14 @@ int main(int argc, char *argv[]) {
           struct xdg_positioner *pos = popup_positioner(x, y);
           xdg_popup_reposition(popup, pos, 1);
           xdg_positioner_destroy(pos);
+        }
+        if (split_content && !strcmp(command, "hold-content\n")) {
+          hold_content = 1;
+          puts("content held");
+        }
+        if (split_content && !strcmp(command, "release-content\n")) {
+          hold_content = 0;
+          update_split_content();
         }
         if (!strcmp(command, "hold\n")) {
           hold_configure = 1;

@@ -340,10 +340,64 @@ pub const Graphics = struct {
         return painted and c.glGetError() == c.GL_NO_ERROR;
     }
 
+    // Opt-in diagnostic only: sample the opaque fill in the private target,
+    // once immediately after its draw and once after later scene layers.
+    // The current GL context, framebuffer and scissor remain unchanged.
+    const SeamPixel = struct {
+        id: u64,
+        x: c_int,
+        y: c_int,
+        width: c_int,
+        height: c_int,
+        expected: u32,
+        immediate: [4]u8,
+    };
+    var seam_pixel_enabled: ?bool = null;
+    var seam_pixel_count: u32 = 0;
+    var seam_pixel_candidates: u32 = 0;
+
+    fn seamSample(draw: *const Draw, area: Box, head: ?*const Head) ?SeamPixel {
+        if (head == null or seam_pixel_count >= 64) return null;
+        if (seam_pixel_enabled == null) {
+            const env = c.getenv("REDIWM_NATIVE_SEAM_PIXEL_TRACE");
+            seam_pixel_enabled = env != null and std.mem.eql(u8, std.mem.span(@as([*:0]const u8, @ptrCast(env))), "1");
+        }
+        if (!seam_pixel_enabled.?) return null;
+        const view: *const c.struct_scene_view = draw.view;
+        const id = @import("native_band.zig").gapId(view) orelse return null;
+        const box = draw.target;
+        if (box.width < 80 or box.height < 80) return null;
+        const x = box.x + @divTrunc(box.width, 2);
+        const y = box.y + @divTrunc(box.height, 2);
+        if (x < area.x or y < area.y or x >= area.x + area.width or y >= area.y + area.height) return null;
+        seam_pixel_candidates +|= 1;
+        if (seam_pixel_candidates % 4 != 0) return null;
+        const image = view.buffer.*.image;
+        const w = c.pixman_image_get_width(image);
+        const h = c.pixman_image_get_height(image);
+        const stride = @divTrunc(c.pixman_image_get_stride(image), 4);
+        const center = c.pixman_image_get_data(image)[@intCast(@divTrunc(h, 2) * stride + @divTrunc(w, 2))];
+        var sample: SeamPixel = .{ .id = id, .x = x, .y = y, .width = box.width, .height = box.height, .expected = center, .immediate = @splat(0) };
+        c.glReadPixels(x, y, 1, 1, c.GL_RGBA, c.GL_UNSIGNED_BYTE, &sample.immediate);
+        seam_pixel_count += 1;
+        return sample;
+    }
+
+    fn seamFinish(sample: SeamPixel) void {
+        var final: [4]u8 = @splat(0);
+        c.glReadPixels(sample.x, sample.y, 1, 1, c.GL_RGBA, c.GL_UNSIGNED_BYTE, &final);
+        std.debug.print("clint-seam-pixel id={d} xy={d},{d} gap={d}x{d} expected_argb={x} immediate_rgba={d},{d},{d},{d} final_rgba={d},{d},{d},{d}\n", .{
+            sample.id, sample.x, sample.y, sample.width, sample.height, sample.expected,
+            sample.immediate[0], sample.immediate[1], sample.immediate[2], sample.immediate[3], final[0], final[1], final[2], final[3],
+        });
+    }
+
     fn paintDraws(self: *Graphics, server: *Server, area: Box, head: ?*const Head) bool {
         const count = server.draws.size / @sizeOf(Draw);
         if (count == 0) return true;
         const draws: [*]const Draw = @ptrCast(@alignCast(server.draws.data));
+        var samples: [2]SeamPixel = undefined;
+        var sampled: usize = 0;
         for (draws[0..count]) |draw| {
             var local = draw;
             if (head) |output| {
@@ -358,7 +412,12 @@ pub const Graphics = struct {
                 if (!self.paintBackdrop(server, &local, origin, area)) return false;
             }
             if (!self.paint(&local, true)) return false;
+            if (sampled < samples.len) if (seamSample(&local, area, head)) |sample| {
+                samples[sampled] = sample;
+                sampled += 1;
+            };
         }
+        for (samples[0..sampled]) |sample| seamFinish(sample);
         return true;
     }
 

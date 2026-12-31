@@ -83,6 +83,7 @@ fn render(data: ?*anyopaque) callconv(.c) void {
     if (server.failed != 0 or server.publish == null) return;
     discardHidden(server);
     server.damage = c.frame_damage(server);
+    @import("native_band.zig").traceGap(server);
     if (server.idle_probe != null) {
         server.idle_renders +|= 1;
         if (server.damage.width != 0) server.idle_damaged +|= 1;
