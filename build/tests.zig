@@ -666,6 +666,7 @@ pub fn addZig(ctx: Context, session: Session, backend: @import("context.zig").Co
         .use_lld = use_llvm,
     });
     polkit_service.root_module.addImport("wayland", wayland);
+    polkit_service.root_module.addImport("ui", ui_mod);
     polkit_service.root_module.addImport("i18n", i18n_mod);
     polkit_service.root_module.addImport("c", ctx.c.libc);
     polkit_service.root_module.addImport("platform", ctx.platform_mod);

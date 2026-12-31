@@ -7,7 +7,7 @@ struct surface;
 struct update;
 struct output_head;
 
-enum lock_origin { LOCK_BUILTIN, LOCK_CLIENT };
+enum lock_origin { LOCK_BUILTIN, LOCK_CLIENT, LOCK_POLKIT };
 
 struct lock {
   enum lock_origin origin;
