@@ -5,7 +5,10 @@ simulated KMS."""
 import os
 from pathlib import Path
 import sys
+import tempfile
 import time
+
+from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -101,8 +104,52 @@ def controls(desk: Chrome):
     assert desk.click(*middle("maximize"))[a]["is_maximized"]
 
 
+def maximized_rounding(desk: Chrome, enabled: bool):
+    """A and B change only the maximized frame, not its size or fullscreen."""
+    desk.ipc.wait_for("wallpaper_presented", timeout_ms=10000)
+    before = shot(desk)
+    a = desk.window("round-max", RED, 200, 130)
+    floating = desk.settle()
+    assert desk.do("maximize_window", id=a)[a]["is_maximized"]
+    x, y, w, h = desk.frame(a)
+    desk.point(x + w // 2, y + h // 2)
+    picture = shot(desk)
+    # At 100% scale the very corner is outside the theme's curved frame.
+    # The straight top rim must still be drawn and its control must still work.
+    assert close(picture.getpixel((x + w // 2, y)), WHITE), "missing straight rim"
+    for corner in ((x, y), (x + w - 1, y), (x, y + h - 1), (x + w - 1, y + h - 1)):
+        if enabled:
+            assert close(picture.getpixel(corner), before.getpixel(corner)), ("wallpaper in maximized corner", corner, picture.getpixel(corner), before.getpixel(corner))
+            assert desk.hit(corner[0], corner[1], desk.screen) != a, "the cut corner hits the maximized window"
+        else:
+            assert close(picture.getpixel(corner), WHITE), ("square maximized corner", corner, picture.getpixel(corner))
+    assert not desk.click(*desk.rim(a, "top"))[a]["is_maximized"], "maximize control lost"
+    assert desk.settle() == floating
+    assert desk.do("fullscreen_window", id=a)[a]["placement"] == "fullscreen"
+    screen = shot(desk)
+    client = screen.getpixel((screen.width // 2 + 50, screen.height // 2))
+    for p in ((0, 0), (screen.width - 1, 0), (0, screen.height - 1), (screen.width - 1, screen.height - 1)):
+        assert close(screen.getpixel(p), client), ("true fullscreen corner", p, screen.getpixel(p), client)
+
+
+def rounding_a(desk):
+    maximized_rounding(desk, False)
+
+
+def rounding_b(desk):
+    maximized_rounding(desk, True)
+
+
 if __name__ == "__main__":
     os.environ.setdefault("REDIWM_TEST_BACKEND", "clint")
     for case in [(shape, "classic", "border", THEME % SHAPE), (controls, "classic", "buttons", THEME % SLANT)]:
         if len(sys.argv) < 2 or case[0].__name__ in sys.argv[1:]:
             run(*case)
+    for case, enabled in ((rounding_a, False), (rounding_b, True)):
+        if len(sys.argv) < 2 or case.__name__ in sys.argv[1:]:
+            # Use the same rounded rectangle theme, not an arbitrary polygon.
+            with tempfile.TemporaryDirectory(prefix="clint-round-max-") as directory:
+                wall = Path(directory) / "wall.png"
+                Image.new("RGB", (32, 32), (216, 32, 176)).save(wall)
+                run(case, "classic", "border", f'wallpaper = "{wall}"\n' + THEME % "",
+                    env_extra={"REDIWM_NATIVE_ROUNDED_MAXIMIZED": "1" if enabled else "0"})
