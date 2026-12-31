@@ -325,6 +325,7 @@ fn bind(client: Client, data: ?*anyopaque, version: u32, id: u32) callconv(.c) v
 // The session lock starts from a clean seat; nothing held may reach it.
 fn resetInput(raw: [*c]Seat) callconv(.c) void {
     const seat: *Seat = raw;
+    @import("native_polkit_keys.zig").reset(seat);
     if (comptime @hasDecl(@import("root"), "Host")) @import("native_pair_presentation.zig").clear(seat.server, true);
     if (seat.server.*.cancel_test_buttons) |cancel| cancel(seat.server.*.direct_input_owner, true);
     if (seat.server.*.cancel_test_keys) |cancel| cancel(seat.server.*.direct_input_owner, true);
@@ -388,6 +389,7 @@ export fn seat_init(server: *Server) bool {
 
 export fn seat_finish(finished: ?*Seat) void {
     const seat = finished orelse return;
+    @import("native_polkit_keys.zig").reset(seat);
     // Child resources have already been destroyed.
     seat.server.*.clipboard_access_changed = null;
     seat.server.*.benchmark_grab = null;

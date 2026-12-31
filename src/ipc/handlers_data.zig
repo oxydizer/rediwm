@@ -224,7 +224,7 @@ pub fn makeShellStateData(server: *Server) protocol.ShellStateData {
         if (output.taskbar != null) tb_count += 1;
     }
     if (server.polkit_dialog) |dialog| shell.polkit_dialog = .{
-        .state = if (dialog.ended) "failed" else if (dialog.waiting) "waiting" else "prompt",
+        .state = if (dialog.response.ended) "failed" else if (dialog.response.waiting) "waiting" else "prompt",
         .box = .{ .x = dialog.panel_box.x, .y = dialog.panel_box.y, .width = dialog.panel_box.width, .height = dialog.panel_box.height },
     };
     shell.taskbar_count = tb_count;

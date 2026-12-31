@@ -5,6 +5,7 @@ const wl = @import("wayland").server.wl;
 const Agent = @import("polkit/agent.zig").Agent;
 const helper = @import("polkit/helper.zig");
 const Terminal = @import("polkit_test_terminal.zig").Terminal;
+var clint: @import("native_polkit.zig") = .{};
 var stop = false;
 var hold_prompt = false;
 var terminal_mode = false;
@@ -32,6 +33,28 @@ fn simulated(_: ?*anyopaque, agent: *Agent, event: helper.Event) void {
 fn input(_: c_int, _: wl.EventMask, _: *bool) c_int {
     var byte: [1]u8 = undefined;
     const n = std.posix.system.read(0, &byte, byte.len);
+    if (n == 1) if (clint.agent) |agent| {
+        switch (byte[0]) {
+            'p' => clint.suspendForLoss(),
+            'r' => clint.resumeAfterLoss(),
+            's' => {},
+            else => {
+                stop = true;
+                return 0;
+            },
+        }
+        const line: []const u8 = if (clint.response != null or agent.active != null or agent.queue.items.len != 0 or agent.helper != null)
+            "unexpected-work\n"
+        else if (agent.suspended and agent.conversation == null)
+            "paused\n"
+        else if (agent.registered and !agent.suspended and agent.conversation != null and
+            agent.conversation.?.owner == @as(*anyopaque, @ptrCast(&clint)))
+            "bound\n"
+        else
+            "unbound\n";
+        _ = std.posix.system.write(1, line.ptr, line.len);
+        return 0;
+    };
     if (n == 1 and byte[0] == 'l') {
         input_agent.?.setLocale("de_DE.UTF-8") catch {
             stop = true;
@@ -75,6 +98,7 @@ fn input(_: c_int, _: wl.EventMask, _: *bool) c_int {
     return 0;
 }
 fn state(_: ?*anyopaque, value: Agent.State) void {
+    clint.registrationChanged();
     if (terminal_mode and value == .unavailable) stop = true;
     const line = switch (value) {
         .registered => "registered\n",
@@ -85,7 +109,39 @@ fn state(_: ?*anyopaque, value: Agent.State) void {
 fn interrupted(_: std.posix.SIG) callconv(.c) void {
     stop = true;
 }
+// Nonsecret stand-ins only. Check the entire borrowed range, including
+// bytes beyond the logical editor length, before releasing the page.
+fn checkResponse() !void {
+    var response = try @import("polkit/response.zig").init();
+    defer response.deinit();
+    response.transition(false, .{ .prompt_hidden = "" });
+    if (!response.hidden or response.waiting or !response.input.insert("abc")) return error.BadPrompt;
+    response.transition(true, .{ .info = "" });
+    if (!response.waiting or response.input.len != 0 or response.input.cursor != 0 or
+        !std.mem.allEqual(u8, response.input.storage, 0)) return error.BadRestart;
+    response.transition(false, .{ .prompt_visible = "" });
+    if (response.hidden or response.waiting or !response.input.insert("xyz")) return error.BadRetry;
+    response.transition(false, .failure);
+    if (!response.ended or !response.waiting or response.revealed or
+        !std.mem.allEqual(u8, response.input.storage, 0)) return error.BadFailure;
+}
+
 pub fn main(init: std.process.Init) !void {
+    const args = init.minimal.args.vector;
+    const native_fixture = args.len > 1 and std.mem.eql(u8, std.mem.span(args[1]), "--clint-host");
+    if (native_fixture) {
+        // Refuse before opening the bus. Never use the default helper path.
+        const env = init.minimal.environ;
+        const system = env.getPosix("DBUS_SYSTEM_BUS_ADDRESS") orelse return error.NotPrivate;
+        const session = env.getPosix("DBUS_SESSION_BUS_ADDRESS") orelse return error.NotPrivate;
+        const path = env.getPosix("REDIWM_POLKIT_HELPER_SOCKET") orelse return error.NotPrivate;
+        if (args.len != 2 or !std.mem.startsWith(u8, system, "unix:") or
+            !std.mem.eql(u8, env.getPosix("REDIWM_FORCE_POLKIT") orelse "", "1") or
+            !std.mem.eql(u8, system, session) or path.len == 0 or
+            std.mem.eql(u8, path, helper.default_socket) or
+            !std.mem.eql(u8, env.getPosix("XDG_SESSION_ID") orelse "", "test-session")) return error.NotPrivate;
+        try checkResponse();
+    }
     const display = try wl.Server.create();
     defer display.destroy();
     const agent = try Agent.create(std.heap.c_allocator, display.getEventLoop(), init.minimal.environ, null, state) orelse return;
@@ -95,10 +151,12 @@ pub fn main(init: std.process.Init) !void {
     // the socket from `[polkit] helper_socket`.
     if (init.minimal.environ.getPosix("REDIWM_POLKIT_HELPER_SOCKET")) |path| agent.helper_socket = path;
     next_socket = init.minimal.environ.getPosix("REDIWM_TEST_NEXT_HELPER_SOCKET") orelse "";
-    const args = init.minimal.args.vector;
     var terminal: ?*Terminal = null;
     defer if (terminal) |tty| tty.destroy();
-    if (args.len > 1) {
+    defer clint.detach();
+    if (native_fixture) {
+        try clint.attach(agent);
+    } else if (args.len > 1) {
         const mode = std.mem.span(args[1]);
         terminal_mode = std.mem.eql(u8, mode, "--terminal");
         if (terminal_mode) {

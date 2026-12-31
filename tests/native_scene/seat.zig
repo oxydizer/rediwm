@@ -3914,3 +3914,110 @@ test "a taskbar preview shows and focuses only this workspace's windows while th
     // Again on the focused window: unlike its chip, never a minimize.
     try expect(c.desktop_chip_preview_activate(&server, id) and !surfaces[0].minimized);
 }
+
+extern fn replay_polkit_acquire(seat: *Seat) u64;
+extern fn replay_polkit_retire(seat: *Seat, serial: u64) bool;
+extern fn replay_polkit_focus(seat: *Seat, surface: *Surface) void;
+
+test "polkit keyboard exclusion refuses held keys and drains before client refocus" {
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    seat.active = true;
+    seat.desktop_focus = false;
+    seat.focus = &surfaces[0];
+    seat.selected = &surfaces[0];
+    seat.keymap = -1;
+    locks_key = false;
+    popup = null;
+    exclusive = null;
+    menu = false;
+    shortcut = c.SHORTCUT_NONE;
+    seat.observed |= c.WL_SEAT_CAPABILITY_KEYBOARD;
+    device(1, 0);
+    try expect(slots[14].requests != null);
+    const before = calls.count(.remember);
+    c.seat_physical_key(seat, 1, 30, 1, true);
+    try expect(seat.keys.size == 4 and replay_polkit_acquire(seat) == 0);
+    c.seat_physical_key(seat, 2, 30, 0, true);
+    try expect(calls.count(.remember) == before + 2);
+
+    const serial = replay_polkit_acquire(seat);
+    try expect(serial != 0 and replay_polkit_acquire(seat) == 0);
+    replay_polkit_focus(seat, &surfaces[0]);
+    try expect(seat.focus == null and !seat.desktop_focus);
+    c.seat_physical_key(seat, 3, 31, 1, true);
+    try expect(seat.keys.size == 0 and !replay_polkit_retire(seat, serial - 1));
+    try expect(replay_polkit_retire(seat, serial));
+    c.seat_physical_key(seat, 4, 31, 0, false);
+    replay_polkit_focus(seat, &surfaces[0]);
+    try expect(seat.focus == null and !seat.desktop_focus);
+    c.seat_physical_key(seat, 5, 31, 0, true);
+    try expect(calls.count(.remember) == before + 2 and seat.keys.size == 0);
+    replay_polkit_focus(seat, &surfaces[0]);
+    try expect(seat.focus == &surfaces[0]);
+    c.seat_physical_key(seat, 6, 32, 1, true);
+    c.seat_physical_key(seat, 7, 32, 0, true);
+    try expect(calls.count(.remember) == before + 4);
+    const next = replay_polkit_acquire(seat);
+    try expect(next != 0 and next != serial and !replay_polkit_retire(seat, serial));
+    try expect(replay_polkit_retire(seat, next));
+}
+
+test "polkit pointer exclusion drains the bound release before restoring client hover" {
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    seat.active = true;
+    seat.inside = true;
+    popup = null;
+    panel = false;
+    under = 0;
+    defer under = null;
+    menu = false;
+    exclusive = null;
+    modal = null;
+    inside_target = true;
+    trace.listener(c.struct_wl_seat_listener, 1).capabilities.?(seat, trace.proxy(c.struct_wl_seat, 1), c.WL_SEAT_CAPABILITY_POINTER);
+    const pointer = seat.pointer orelse return error.NoPointer;
+    device(0, 0);
+    try expect(slots[12].requests != null);
+    server.sync_focus.?(seat);
+    try expect(seat.hover == &surfaces[0]);
+    const old_hook = trace.event_arguments;
+    trace.event_arguments = observeButtonWire;
+    defer trace.event_arguments = old_hook;
+    wire_buttons = 0;
+    c.seat_button(seat, pointer, 1, 1, 272, c.WL_POINTER_BUTTON_STATE_PRESSED);
+    try expect(wire_buttons == 1 and seat.buttons != 0 and replay_polkit_acquire(seat) == 0);
+    c.seat_button(seat, pointer, 2, 2, 272, c.WL_POINTER_BUTTON_STATE_RELEASED);
+    try expect(wire_buttons == 2);
+    direct_touch_active = true;
+    defer direct_touch_active = false;
+    try expect(replay_polkit_acquire(seat) == 0);
+    direct_touch_active = false;
+    const serial = replay_polkit_acquire(seat);
+    try expect(serial != 0 and seat.hover == null);
+    c.seat_motion(seat, pointer, 3, 256, 512);
+    server.sync_focus.?(seat);
+    try expect(seat.x == 256 and seat.y == 512 and seat.hover == null);
+    try expect(!c.seat_touch_focus(seat, &surfaces[0]));
+    c.seat_button(seat, pointer, 4, 4, 272, c.WL_POINTER_BUTTON_STATE_PRESSED);
+    try expect(replay_polkit_retire(seat, serial));
+    c.seat_button(seat, null, 5, 5, 272, c.WL_POINTER_BUTTON_STATE_RELEASED);
+    try expect(seat.hover == null and !replay_polkit_retire(seat, serial));
+    c.seat_button(seat, pointer, 6, 6, 272, c.WL_POINTER_BUTTON_STATE_RELEASED);
+    try expect(wire_buttons == 2 and seat.hover == &surfaces[0] and seat.buttons == 0);
+    c.seat_button(seat, pointer, 7, 7, 272, c.WL_POINTER_BUTTON_STATE_PRESSED);
+    c.seat_button(seat, pointer, 8, 8, 272, c.WL_POINTER_BUTTON_STATE_RELEASED);
+    try expect(wire_buttons == 4);
+}
+
+extern fn replay_polkit_pad_edges(seat: *Seat) bool;
+
+test "polkit direct pad and mouse drain requires the registered device and button, loss requires reset" {
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    seat.active = true;
+    popup = null;
+    direct_touch_active = false;
+    try expect(replay_polkit_pad_edges(seat));
+}

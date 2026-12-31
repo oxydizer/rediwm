@@ -16,8 +16,7 @@ const Trace = field_trace.Trace;
 const CaretOverlay = @import("../caret_overlay.zig").CaretOverlay;
 const anim = @import("ui").anim;
 const gpa = @import("../main.zig").gpa;
-extern fn rediwm_polkit_secret_new() ?*anyopaque;
-extern fn rediwm_polkit_secret_free(*anyopaque) void;
+const Response = @import("response.zig");
 const Focus = enum { input, reveal, details, cancel, unlock, action };
 const Rect = ui.widgets.field.Rect;
 const FooterAction = enum { cancel, unlock };
@@ -54,18 +53,13 @@ pub const Dialog = struct {
     paint_ready: bool = false,
     /// Last key into the dialog: restarts the caret's blink phase.
     caret_edit_ms: i64 = 0,
-    memory: *anyopaque,
-    input: ui.widgets.secret_input.Input,
+    response: Response,
     action: []u8,
     message: []u8,
     account: @import("identity.zig").Account,
     prompt: [512]u8 = @splat(0),
     status: [512]u8 = @splat(0),
     attempt: u8 = 1,
-    waiting: bool = true,
-    ended: bool = false,
-    hidden: bool = true,
-    revealed: bool = false,
     expanded: bool = false,
     accessory_press: ?Focus = null,
     details_control: ui.button_interaction.Control = .{},
@@ -124,8 +118,8 @@ pub const Dialog = struct {
         if (action.len > 4096 or message.len > 8192 or !std.unicode.utf8ValidateSlice(action) or !std.unicode.utf8ValidateSlice(message)) return error.InvalidDescription;
         const self = try gpa.create(Dialog);
         errdefer gpa.destroy(self);
-        const memory = rediwm_polkit_secret_new() orelse return error.SecretMemory;
-        errdefer rediwm_polkit_secret_free(memory);
+        var response = try Response.init();
+        errdefer response.deinit();
         const owned_action = try gpa.dupe(u8, action);
         errdefer gpa.free(owned_action);
         const owned_message = try gpa.dupe(u8, message);
@@ -138,7 +132,7 @@ pub const Dialog = struct {
         const caret = try CaretOverlay.create(server.lock_tree);
         errdefer caret.node.node.destroy();
         const trace = try Trace.create(server.lock_tree);
-        self.* = .{ .server = server, .output = output, .scrim = scrim, .node = node, .caret = caret, .trace = trace, .memory = memory, .input = .{ .storage = @as([*]u8, @ptrCast(memory))[0..510] }, .action = owned_action, .message = owned_message, .account = agent.active.?.account };
+        self.* = .{ .server = server, .output = output, .scrim = scrim, .node = node, .caret = caret, .trace = trace, .response = response, .action = owned_action, .message = owned_message, .account = agent.active.?.account };
         self.attempt = agent.active.?.attempt;
         if (self.attempt > 1) {
             set(&self.status, i18n.tr("Authentication failed. Please try again."));
@@ -151,8 +145,7 @@ pub const Dialog = struct {
         const server = self.server;
         server.polkit_dialog = null;
         if (server.ipc) |ipc| @import("../ipc/events.zig").onPolkitPrompt(ipc, false);
-        self.input.clear();
-        rediwm_polkit_secret_free(self.memory);
+        self.response.deinit();
         self.scrim.node.destroy();
         self.caret.destroy();
         self.trace.node.node.destroy();
@@ -171,29 +164,18 @@ pub const Dialog = struct {
     pub fn event(owner: ?*anyopaque, agent: *Agent, happened: Event) void {
         const server: *Server = @ptrCast(@alignCast(owner.?));
         const self = server.polkit_dialog orelse return;
-        if (agent.restart) {
-            self.input.clear();
-            self.waiting = true;
-        }
+        self.response.transition(agent.restart, happened);
         switch (happened) {
             .success, .canceled => {
                 self.destroy();
                 return;
             },
             .failure, .transport_error => {
-                self.input.clear();
-                self.waiting = true;
-                self.ended = true;
-                self.revealed = false;
                 self.focus = .cancel;
                 set(&self.status, if (happened == .failure) i18n.tr("Authentication failed.") else i18n.tr("Authentication service unavailable."));
             },
             .prompt_hidden, .prompt_visible => |prompt| {
-                self.input.clear();
-                self.revealed = false;
                 self.accessory_press = null;
-                self.hidden = happened == .prompt_hidden;
-                self.waiting = false;
                 self.focus = .input;
                 set(&self.prompt, prompt);
                 if (!self.message_pending) {
@@ -234,26 +216,21 @@ pub const Dialog = struct {
         self.paint();
     }
     fn submit(self: *Dialog) void {
-        if (self.waiting) return;
+        if (self.response.waiting) return;
         const agent = self.server.polkit orelse return;
-        agent.respond(self.input.value()) catch {
-            self.input.clear();
-            self.revealed = false;
+        self.response.submit(agent) catch {
             self.status_error = true;
             set(&self.status, i18n.tr("Could not send response. Please try again."));
             self.paint();
             return;
         };
-        self.input.clear();
-        self.revealed = false;
         self.status_error = false;
-        self.waiting = true;
         set(&self.status, i18n.tr("Authenticating…"));
         self.paint();
     }
     /// Only the response field repeats; a held Return must not answer twice.
     pub fn keyRepeats(self: *const Dialog, keysym: xkb.Keysym, utf8: []const u8) bool {
-        return self.focus == .input and !self.waiting and @import("../input/repeat_keys.zig").editing(keysym, utf8);
+        return self.focus == .input and !self.response.waiting and @import("../input/repeat_keys.zig").editing(keysym, utf8);
     }
 
     pub fn key(self: *Dialog, sym: xkb.Keysym, utf8: []const u8, mods: wlr.Keyboard.ModifierMask) void {
@@ -270,18 +247,18 @@ pub const Dialog = struct {
             if (self.focus == .details or self.focus == .reveal) return self.toggle(self.focus);
             if (self.focus == .cancel) return self.cancel();
             if (self.focus == .input or self.focus == .unlock) return self.submit();
-        } else if (self.focus == .input and !self.waiting and !mods.alt and !mods.logo) {
+        } else if (self.focus == .input and !self.response.waiting and !mods.alt and !mods.logo) {
             if (mods.ctrl) {
-                if (sym == xkb.Keysym.u) self.input.clear();
+                if (sym == xkb.Keysym.u) self.response.input.clear();
             } else switch (sym) {
-                xkb.Keysym.BackSpace => self.input.backspace(),
-                xkb.Keysym.Delete => self.input.delete(),
-                xkb.Keysym.Left => self.input.left(),
-                xkb.Keysym.Right => self.input.right(),
-                xkb.Keysym.Home => self.input.cursor = 0,
-                xkb.Keysym.End => self.input.cursor = self.input.len,
+                xkb.Keysym.BackSpace => self.response.input.backspace(),
+                xkb.Keysym.Delete => self.response.input.delete(),
+                xkb.Keysym.Left => self.response.input.left(),
+                xkb.Keysym.Right => self.response.input.right(),
+                xkb.Keysym.Home => self.response.input.cursor = 0,
+                xkb.Keysym.End => self.response.input.cursor = self.response.input.len,
                 else => {
-                    _ = self.input.insert(utf8);
+                    _ = self.response.input.insert(utf8);
                 },
             }
         }
@@ -292,7 +269,7 @@ pub const Dialog = struct {
     fn footer(self: *const Dialog) Footer.Layout {
         const actions = [_]Footer.Action{
             .{ .id = .cancel, .role = .cancel },
-            .{ .id = .unlock, .role = .primary, .enabled = !self.waiting },
+            .{ .id = .unlock, .role = .primary, .enabled = !self.response.waiting },
         };
         return Footer.layout(&actions, ui.widgets.dialog_footer.preferred, footer_area, .{ .arrangement = .fill, .gap = 10, .height = footer_area.h });
     }
@@ -307,8 +284,8 @@ pub const Dialog = struct {
     fn focusOrder(self: *const Dialog, order: *[6]Focus) []const Focus {
         var count: usize = 0;
         for ([_]Focus{ .input, .reveal, .details }) |target| {
-            if (self.waiting and target != .details) continue;
-            if (target == .reveal and !self.hidden) continue;
+            if (self.response.waiting and target != .details) continue;
+            if (target == .reveal and !self.response.hidden) continue;
             order[count] = target;
             count += 1;
         }
@@ -329,8 +306,8 @@ pub const Dialog = struct {
         if (target == .details) {
             self.expanded = !self.expanded;
             self.relayout();
-        } else if (self.hidden and !self.waiting) {
-            self.revealed = !self.revealed;
+        } else if (self.response.hidden and !self.response.waiting) {
+            self.response.revealed = !self.response.revealed;
             self.paint();
         }
     }
@@ -343,13 +320,13 @@ pub const Dialog = struct {
     }
 
     fn fieldOptions(self: *const Dialog) ui.widgets.field.Options {
-        return .{ .trailing = if (self.hidden) .reveal else .none };
+        return .{ .trailing = if (self.response.hidden) .reveal else .none };
     }
 
     fn hit(self: *const Dialog, x: f64, y: f64) ?Focus {
         if (self.expanded and inside(rowBox(.action), x, y)) return .action;
         if (inside(details_box, x, y)) return .details;
-        if (!self.waiting and inside(field_box, x, y)) {
+        if (!self.response.waiting and inside(field_box, x, y)) {
             const slots = ui.widgets.field.arrange(field_box, self.fieldOptions(), ui.theme.shellPalette());
             if (slots.trailing) |eye| if (inside(eye, x, y)) return .reveal;
             return .input;
@@ -455,12 +432,12 @@ pub const Dialog = struct {
         const prompt = std.mem.trimEnd(u8, std.mem.sliceTo(&self.prompt, 0), " :");
         const field = ui.widgets.field.paintSecret(&renderer, field_box, self.fieldOptions(), .{
             .focused = self.focus == .input,
-            .disabled = self.waiting,
-            .invalid = self.status_error or self.ended,
-            .revealed = !self.hidden or self.revealed,
+            .disabled = self.response.waiting,
+            .invalid = self.status_error or self.response.ended,
+            .revealed = !self.response.hidden or self.response.revealed,
             .trailing_focused = self.focus == .reveal,
             .external_caret = true,
-        }, &self.input, if (self.waiting) i18n.tr("Waiting…") else if (std.mem.eql(u8, prompt, "Password")) i18n.tr("Password") else if (prompt.len != 0) prompt else i18n.tr("Enter your response"));
+        }, &self.response.input, if (self.response.waiting) i18n.tr("Waiting…") else if (std.mem.eql(u8, prompt, "Password")) i18n.tr("Password") else if (prompt.len != 0) prompt else i18n.tr("Enter your response"));
         var attempt_text: [96]u8 = undefined;
         const attempt = i18n.fmt(&attempt_text, i18n.tr("Attempt {attempt} of 3"), .{ .attempt = self.attempt }) catch "";
         const attempt_style: ui.layout.TextStyle = .{ .content = attempt, .font_size = palette.font_size, .color = palette.dim };
@@ -468,7 +445,7 @@ pub const Dialog = struct {
         const status_h = details_box.y - status_y;
         const attempt_w = @min(inner / 2, @ceil(renderer.textWidth(attempt_style)) + 2);
         renderer.drawText(width - pad - attempt_w, status_y, attempt_w, status_h, attempt_style);
-        renderer.drawText(pad, status_y, inner - attempt_w - 8, status_h, .{ .content = std.mem.sliceTo(&self.status, 0), .font_size = palette.font_size, .color = if (self.ended or self.status_error) palette.danger else palette.dim });
+        renderer.drawText(pad, status_y, inner - attempt_w - 8, status_h, .{ .content = std.mem.sliceTo(&self.status, 0), .font_size = palette.font_size, .color = if (self.response.ended or self.status_error) palette.danger else palette.dim });
         _ = self.stepButtons(anim.nowMs());
         const buttons = ui.widgets.button;
         buttons.paint(&renderer, details_box, .{
@@ -477,7 +454,7 @@ pub const Dialog = struct {
         const placed = self.footer();
         for (placed.displayed()) |slot| {
             buttons.paint(&renderer, slot.rect, switch (slot.action.id) {
-                .cancel => .{ .label = if (self.ended) i18n.tr("Close") else i18n.tr("Cancel") },
+                .cancel => .{ .label = if (self.response.ended) i18n.tr("Close") else i18n.tr("Cancel") },
                 .unlock => .{ .variant = .primary, .label = i18n.tr("Authenticate") },
             }, self.controls[slot.declared].state);
         }
@@ -500,7 +477,7 @@ pub const Dialog = struct {
     /// The caret's blink and glide, from the output's frame handler.
     pub fn frame(self: *Dialog, now_ms: i64) bool {
         const target: ?Trace.Box = if (self.server.polkit_dialog == self and self.server.locker == null and
-            self.paint_ready and self.node.node.enabled and self.focus == .input and !self.waiting and !self.ended and
+            self.paint_ready and self.node.node.enabled and self.focus == .input and !self.response.waiting and !self.response.ended and
             self.server.config.compositor.text_field_focus_trace and field_trace.ownsKeys(self.server, .polkit)) .{
             .x = @as(f32, @floatFromInt(self.panel_box.x)) + field_box.x * self.fit,
             .y = @as(f32, @floatFromInt(self.panel_box.y)) + field_box.y * self.fit,

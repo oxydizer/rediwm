@@ -4,6 +4,7 @@
 struct direct_input;
 struct libseat;
 struct direct_input *direct_input_start(struct server *, struct libseat *);
+void direct_input_session_lost(struct direct_input *);
 void direct_input_stop(struct direct_input *);
 // The layout moved under the pointer without restarting the devices.
 void direct_input_relocated(struct direct_input *);

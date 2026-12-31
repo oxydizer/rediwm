@@ -195,9 +195,10 @@ test-transactions: $(out)/seat.zig $(out)/node.o $(foreach name,$(scene_protocol
 
 .PHONY: test-shell test-server
 # The border of a window brings in the window protocols.
-test-shell: $(out)/server-decoration.o $(out)/xdg-decoration.o
+test-shell test-server: $(out)/server-decoration.o $(out)/xdg-decoration.o
+test-server: replay_builder := python3 ../../tests/native_scene/server_object.py
 test-shell test-server: test-%: $(out)/seat.zig $(out)/node.o $(out)/xdg.o
-	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene $(band_ui_dep) --dep desktop_model -Mroot=../native_$*.zig -Mnative_scene=$< $(band_ui_modules) -femit-bin=$(out)/$*-test.o -Mdesktop_model=../desktop_model/mod.zig
+	$(replay_builder) zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene $(band_ui_dep) --dep desktop_model -Mroot=../native_$*.zig -Mnative_scene=$< $(band_ui_modules) -femit-bin=$(out)/$*-test.o -Mdesktop_model=../desktop_model/mod.zig
 	zig test $(ZIG_FLAGS) -lc --dep native_scene $(if $(filter shell,$*),--dep battery_decoration) --dep desktop_model -Mroot=../../tests/native_scene/$*.zig -Mnative_scene=$< $(if $(filter shell,$*),-Mbattery_decoration=../taskbar/native_battery_decoration.zig) $(out)/$*-test.o $(filter %.o,$^) $(shell pkg-config --libs wayland-server pixman-1) -Mdesktop_model=../desktop_model/mod.zig
 	$(if $(filter shell,$*),zig test $(ZIG_FLAGS) -lc --dep native_scene --dep desktop_model -Mroot=../native_shell_raster.zig -Mnative_scene=$< $(out)/node.o $(shell pkg-config --libs wayland-server pixman-1) -Mdesktop_model=../desktop_model/mod.zig,:)
 
@@ -213,10 +214,16 @@ test-nested test-nested-gpu: $(nested_test_protocols)
 $(out)/gles.zig: $(out)/seat.zig gles.h $(out)/linux-dmabuf-client.h $(out)/linux-dmabuf-server.h $(out)/syncobj-server.h sync.h ../scene_dma_image.h ../scene_program_build.h gles_card_target.h gles_card.h ../scene_card_projection.h ../scene_card_uniforms.h ../scene_pass_uniform.h ../scene_quad.h $(out)/gles_sources.h
 	zig translate-c -lc -DREDIWM_NATIVE_GPU=1 -DREDIWM_NATIVE_GLES=1 $(shell pkg-config --cflags wayland-server wayland-client pixman-1 libdrm gbm egl glesv2) -I$(out) bindings.h > $@
 
+
+# The fake driver fixtures provide the scene-node exports themselves. Link
+# only the real shared pure sector predicate, not the duplicate node.o.
+$(out)/sector-validate-test.o: ../../tests/native_scene/sector_validate.c ../scene_sector.h Makefile | $(out)
+	$(CC) $(CPPFLAGS) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -fPIC -c $< -o $@
+
 .PHONY: test-gles
-test-gles: $(out)/gles.zig
+test-gles: $(out)/gles.zig $(out)/sector-validate-test.o
 	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene --dep desktop_model -Mroot=../native_gles.zig -Mnative_scene=$< -femit-bin=$(out)/gles-test.o -Mdesktop_model=../desktop_model/mod.zig
-	zig test $(ZIG_FLAGS) -lc --dep native_scene --dep desktop_model -Mroot=../../tests/native_scene/gles.zig -Mnative_scene=$< $(out)/gles-test.o $(shell pkg-config --libs wayland-client wayland-server pixman-1) -Mdesktop_model=../desktop_model/mod.zig
+	zig test $(ZIG_FLAGS) -lc --dep native_scene --dep desktop_model -Mroot=../../tests/native_scene/gles.zig -Mnative_scene=$< $(out)/gles-test.o $(out)/sector-validate-test.o $(shell pkg-config --libs wayland-client wayland-server pixman-1) -lm -Mdesktop_model=../desktop_model/mod.zig
 	zig test $(ZIG_FLAGS) -lc --dep native_scene --dep desktop_model -Mroot=../native_overlay_reuse.zig -Mnative_scene=$< -Mdesktop_model=../desktop_model/mod.zig
 	zig test $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../native_backdrop.zig -Mnative_scene=$(out)/seat.zig $(shell pkg-config --libs pixman-1)
 	zig test $(ZIG_FLAGS) ../native_upload_probe.zig
@@ -226,9 +233,9 @@ $(out)/vulkan.zig: $(out)/seat.zig $(out)/linux-dmabuf-client.h $(out)/linux-dma
 	zig translate-c -lc -DREDIWM_NATIVE_GPU=1 -DREDIWM_NATIVE_VULKAN=1 $(shell pkg-config --cflags wayland-server wayland-client pixman-1 libdrm gbm vulkan) -I$(out) bindings.h > $@
 
 .PHONY: test-vulkan
-test-vulkan: $(out)/vulkan.zig
+test-vulkan: $(out)/vulkan.zig $(out)/sector-validate-test.o
 	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene --dep platform --dep desktop_model -Mroot=../native_vulkan.zig -Mnative_scene=$< -Mplatform=../platform/mod.zig -femit-bin=$(out)/vulkan-test.o -Mdesktop_model=../desktop_model/mod.zig
-	zig test $(ZIG_FLAGS) -lc --dep native_scene --dep desktop_model -Mroot=../../tests/native_scene/vulkan.zig -Mnative_scene=$< $(out)/vulkan-test.o $(shell pkg-config --libs wayland-client wayland-server pixman-1) -Mdesktop_model=../desktop_model/mod.zig
+	zig test $(ZIG_FLAGS) -lc --dep native_scene --dep desktop_model -Mroot=../../tests/native_scene/vulkan.zig -Mnative_scene=$< $(out)/vulkan-test.o $(out)/sector-validate-test.o $(shell pkg-config --libs wayland-client wayland-server pixman-1) -lm -Mdesktop_model=../desktop_model/mod.zig
 
 # Unlike the recordings above, these draw on the installed driver.
 .PHONY: test-gles-backdrop test-vulkan-backdrop
@@ -315,8 +322,8 @@ test-switcher-sector: $(out)/seat.zig $(out)/node.o
 	zig test $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../native_switcher_sector_test.zig -Mnative_scene=$< $(out)/node.o $(shell pkg-config --libs wayland-server pixman-1)
 
 .PHONY: test-switcher-polar
-test-switcher-polar: $(out)/seat.zig
-	zig build-lib -dynamic $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../native_sector_shader_test.zig -Mnative_scene=$< $(shell pkg-config --libs pixman-1) -femit-bin=$(out)/sector-coords.so
+test-switcher-polar: $(out)/seat.zig $(out)/sector-validate-test.o
+	zig build-lib -dynamic $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../native_sector_shader_test.zig -Mnative_scene=$< $(out)/sector-validate-test.o $(shell pkg-config --libs pixman-1) -lm -femit-bin=$(out)/sector-coords.so
 	python3 -B ../../tests/native_scene/sector_shader_pixels.py --polar $(abspath $(out)/sector-coords.so)
 
 .PHONY: test-switcher-hub
