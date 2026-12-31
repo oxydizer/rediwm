@@ -766,6 +766,67 @@ pub fn sync(s: *Surface) bool {
     return true;
 }
 
+
+// Opt-in, bounded diagnostic. This runs after the final scene collection and
+// cull, before publication. It records geometry only, never names or pixels.
+var seam_trace_enabled: ?bool = null;
+var seam_trace_reports: u32 = 0;
+pub fn traceGap(scene: *c.struct_server) void {
+    if (!installed) return;
+    if (seam_trace_reports >= 800) return;
+    if (seam_trace_enabled == null) {
+        const env = c.getenv("REDIWM_NATIVE_SEAM_TRACE");
+        seam_trace_enabled = env != null and std.mem.eql(u8, std.mem.span(@as([*:0]const u8, @ptrCast(env))), "1");
+    }
+    if (!seam_trace_enabled.?) return;
+    const grabbed = if (scene.seat) |seat| seat.*.grab.target != null else false;
+    if (!pair.active(scene) and !grabbed) return;
+    const count = scene.draws.size / @sizeOf(c.struct_scene_draw);
+    var surfaces = Surfaces.init(&scene.surfaces);
+    while (surfaces.next()) |s| {
+        if (seam_trace_reports >= 800) break;
+        if (s.automatic_box.width == 0 or s.map_id == 0 or s.minimized or
+            !@import("native_workspace.zig").visible(s)) continue;
+        const current = c.window_bounds(s);
+        const placement = pair.plan(s);
+        const plan_rect = if (placement) |p| p.client else Box{};
+        const gap = if (placement) |p| if (p.fill) |fill| fill.gap else pair_model.Rect{ .x = 0, .y = 0, .width = 0, .height = 0 } else pair_model.Rect{ .x = 0, .y = 0, .width = 0, .height = 0 };
+        const frame = Frame.find(s);
+        var gap_box: Box = .{};
+        var gap_opacity: f32 = 0;
+        var gap_enabled = false;
+        var gap_draws: u32 = 0;
+        var gap_target: Box = .{};
+        if (frame) |f| {
+            const v = &f.strips[0];
+            if (v.buffer != null) {
+                gap_enabled = v.buffer.*.node.enabled;
+                gap_box = v.box;
+                gap_opacity = v.item.content.opacity;
+                if (count != 0) {
+                    const draws: [*]const c.struct_scene_draw = @ptrCast(@alignCast(scene.draws.data.?));
+                    for (draws[0..count]) |draw| {
+                        if (draw.view != v) continue;
+                        gap_draws += 1;
+                        gap_target = draw.target;
+                    }
+                }
+            }
+        }
+        seam_trace_reports += 1;
+        std.debug.print("clint-seam-trace n={d} id={d} staged={d} settling={} configure={d} ack={d} current={d},{d},{d},{d} target={d},{d},{d},{d} plan={} client={d},{d},{d},{d} gap={d},{d},{d},{d}\n", .{
+            seam_trace_reports, s.map_id, s.staged_edge, s.staged_settling, s.debug_configure_serial, s.debug_applied_ack_serial,
+            current.x, current.y, current.width, current.height, s.automatic_box.x, s.automatic_box.y, s.automatic_box.width, s.automatic_box.height,
+            placement != null, plan_rect.x, plan_rect.y, plan_rect.width, plan_rect.height, gap.x, gap.y, gap.width, gap.height,
+        });
+        std.debug.print("clint-seam-draw n={d} id={d} enabled={} view={d},{d},{d},{d} opacity={d} draws={d} physical={d},{d},{d},{d} damage={d},{d},{d},{d}\n", .{
+            seam_trace_reports, s.map_id, gap_enabled, gap_box.x, gap_box.y, gap_box.width, gap_box.height, gap_opacity, gap_draws,
+            gap_target.x, gap_target.y, gap_target.width, gap_target.height,
+            scene.damage.x, scene.damage.y, scene.damage.width, scene.damage.height,
+        });
+    }
+}
+
 // During stack collection, root assignment is not yet guaranteed for the
 // parent (a below-parent subsurface may be visited first). Only the actual
 // applied frame attachment may supply a clip, and no popup inherits it.
