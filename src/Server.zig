@@ -161,6 +161,8 @@ power_policy: @import("session/power_policy.zig") = .{},
 switcher: @import("Switcher.zig") = .{},
 night_light: @import("night_light/NightLight.zig").NightLight = .{},
 locker: ?*@import("session/lock.zig").Lock = null,
+/// Zero before publication and throughout lock teardown, including direct destruction.
+active_lock_generation: u64 = 0,
 /// `rediwm --greeter`: rediwm-dm's greeter, locked for its whole life.
 greeter_mode: bool = false,
 outputs: wl.list.Head(Output, .link) = undefined,

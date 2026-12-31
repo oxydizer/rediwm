@@ -46,6 +46,11 @@ pub fn clearKeyScratch(bytes: []u8) void {
 
 pub const Lock = struct {
     server: *Server,
+    generation: u64 = 0,
+    installed_at: ?*const Lock = null,
+    head_ids: [64]usize = undefined,
+    head_count: usize = 0,
+    output_watermark: usize = 0,
     /// Handles the clock and transient controls deadlines.
     timer: *wl.EventSource,
     user: [256]u8 = @splat(0),
@@ -134,6 +139,73 @@ pub const Lock = struct {
         });
     }
 
+    // Compositor thread only. Never reset on Server reinitialization or wrap.
+    var last_generation: u64 = 0;
+
+    fn install(self: *Lock) void {
+        const server = self.server;
+        server.locker = self;
+        server.active_lock_generation = 0;
+        // An abandoned client lock can acquire a different client in place.
+        // Neither that fallback nor the greeter has a built-in lock identity.
+        if (self.origin != .builtin or self.greeter != null or self.generation != 0) return;
+        last_generation = std.math.add(u64, last_generation, 1) catch return;
+        self.generation = last_generation;
+        self.installed_at = self;
+        self.output_watermark = server.next_output_id;
+        var it = server.outputs.iterator(.forward);
+        while (it.next()) |out| {
+            if (self.head_count == self.head_ids.len or out.server != server or !out.isAvailable() or
+                out.id == 0 or out.id >= self.output_watermark) return;
+            for (self.head_ids[0..self.head_count]) |id| if (id == out.id) return;
+            self.head_ids[self.head_count] = out.id;
+            self.head_count += 1;
+        }
+        if (self.head_count != 0) server.active_lock_generation = self.generation;
+    }
+
+    fn retireIdentity(self: *Lock) void {
+        if (self.generation != 0 and self.server.active_lock_generation == self.generation)
+            self.server.active_lock_generation = 0;
+    }
+
+    /// Identity only. No claims about rendered content, presentation or retirement.
+    pub const HeadIdentity = struct {
+        generation: u64,
+        id: usize,
+
+        pub fn matches(self: HeadIdentity, server: *Server, output: *const Output) bool {
+            const live = headIdentity(server, output) orelse return false;
+            return self.generation == live.generation and self.id == live.id;
+        }
+    };
+
+    pub fn headIdentity(server: *Server, output: *const Output) ?HeadIdentity {
+        // Check the live generation before following locker. Shutdown may
+        // destroy the lock directly without running the unlock sequence.
+        if (server.active_lock_generation == 0) return null;
+        const lock = server.locker orelse return null;
+        if (lock.server != server or lock.installed_at != lock or lock.generation != server.active_lock_generation or
+            lock.origin != .builtin or lock.greeter != null or lock.client != null or
+            server.next_output_id != lock.output_watermark) return null;
+        var it = server.outputs.iterator(.forward);
+        var count: usize = 0;
+        var found: ?HeadIdentity = null;
+        while (it.next()) |out| : (count += 1) {
+            if (count >= lock.head_count or out.server != server or out.id != lock.head_ids[count] or
+                !out.isAvailable()) {
+                lock.retireIdentity();
+                return null;
+            }
+            if (out == output) found = .{ .generation = lock.generation, .id = out.id };
+        }
+        if (count != lock.head_count) {
+            lock.retireIdentity();
+            return null;
+        }
+        return found;
+    }
+
     pub fn engage(self: *Lock) void {
         const server = self.server;
         // First, so a crash anywhere below still restarts the session locked.
@@ -143,7 +215,7 @@ pub const Lock = struct {
         server.world.overview.cancel(&server.world);
         server.switcher.cancel();
         server.screenshot_selector.cancel();
-        server.locker = self;
+        self.install();
         // Settings drops what it typed and shows nothing new until unlocked.
         server.settingsChanged();
         @import("../effects/desktop_cube.zig").cancelAll(server);
@@ -267,6 +339,7 @@ pub const Lock = struct {
     }
 
     pub fn destroy(self: *Lock) void {
+        self.retireIdentity();
         if (self.client) |client| client.end();
         self.timer.remove();
         @import("greeter_leave.zig").deinit(self);
@@ -284,6 +357,7 @@ pub const Lock = struct {
 
     /// Ends the lock after PAM success or the lock client's own unlock.
     pub fn release(self: *Lock) void {
+        self.retireIdentity();
         // Greeter mode never starts PAM; only rediwm-dm can end it.
         std.debug.assert(self.greeter == null);
         const server = self.server;
@@ -372,6 +446,70 @@ pub const label = lock_view.label;
 pub const Painted = lock_view.Painted;
 pub const paint = lock_view.paint;
 pub const paintChoices = lock_view.paintChoices;
+
+test "lock head identity expires on replacement, address reuse and destruction" {
+    const display = try wl.Server.create();
+    defer display.destroy();
+    const backend = try wlr.Backend.createHeadless(display.getEventLoop());
+    defer backend.destroy();
+    var scene = try sn.TestScene.create();
+    defer scene.destroy();
+    var server: Server = undefined;
+    server.locker = null;
+    server.active_lock_generation = 0;
+    server.next_output_id = 3;
+    server.outputs.init();
+    var outputs: [2]Output = undefined;
+    for (&outputs, 1..) |*out, id| {
+        const raw = try backend.headlessAddOutput(1280, 720);
+        var state = wlr.Output.State.init();
+        defer state.finish();
+        state.setEnabled(true);
+        try std.testing.expect(raw.commitState(&state));
+        out.* = .{ .server = &server, .id = id, .wlr_output = raw, .lock_view = try View.create(&scene.nodes.tree) };
+        server.outputs.append(out);
+    }
+    const head = &outputs[0];
+    try std.testing.expect(Lock.headIdentity(&server, head) == null);
+
+    // Exercise the installation boundary without account lookup or input.
+    const lock = try gpa.create(Lock);
+    const timer = display.getEventLoop().addTimer(*Lock, Lock.tick, lock) catch |err| {
+        gpa.destroy(lock);
+        return err;
+    };
+    lock.* = .{ .server = &server, .timer = timer };
+    var alive = true;
+    defer if (alive) lock.destroy();
+    lock.install();
+    const first = Lock.headIdentity(&server, head) orelse return error.MissingLockIdentity;
+    try std.testing.expect(first.matches(&server, head));
+    try std.testing.expect(!first.matches(&server, &outputs[1]));
+    outputs[1].id = head.id;
+    try std.testing.expect(!first.matches(&server, head));
+    outputs[1].id = 2;
+    try std.testing.expect(!first.matches(&server, head));
+
+    lock.retireIdentity();
+    server.locker = null;
+    // A client lock remains ineligible even while its client is absent.
+    lock.* = .{ .server = &server, .timer = timer, .origin = .client };
+    lock.install();
+    try std.testing.expect(Lock.headIdentity(&server, head) == null);
+    server.locker = null;
+    lock.* = .{ .server = &server, .timer = timer };
+    lock.install();
+    const second = Lock.headIdentity(&server, head) orelse return error.MissingLockIdentity;
+    try std.testing.expect(second.generation > first.generation and !first.matches(&server, head));
+    try std.testing.expect(second.matches(&server, head));
+    server.next_output_id += 1; // Even a transient new head changed the roster.
+    try std.testing.expect(!second.matches(&server, head));
+    lock.destroy();
+    alive = false;
+    try std.testing.expect(server.active_lock_generation == 0);
+    try std.testing.expect(!second.matches(&server, head));
+    server.locker = null;
+}
 
 test {
     _ = @import("lock_tests.zig");
