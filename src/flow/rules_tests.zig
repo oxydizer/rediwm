@@ -70,3 +70,16 @@ test "removing the first condition keeps the remaining identity and resets its j
     try t.expectEqual(.all, model.filters_list[0].join);
     try t.expectEqualStrings("Sunday", model.filters_list[0].value.get());
 }
+
+test "app launch cycles are rejected even when windows open after a long delay" {
+    var flows = [_]rules.Rule{
+        .{ .name = "First", .enabled = true, .trigger = .application, .match = "editor", .actions = &.{.{ .kind = .launch, .value = "/bin/viewer --delay 10" }} },
+        .{ .name = "Second", .enabled = true, .trigger = .application, .match = "viewer", .actions = &.{.{ .kind = .launch, .value = "editor.desktop" }} },
+    };
+    const book = rules.Book{ .workflows = &flows };
+    try t.expectError(error.RecursiveWorkflow, book.validate(t.environ));
+    flows[1].enabled = false;
+    try book.validate(t.environ);
+    flows[0].match = "viewer";
+    try t.expectError(error.RecursiveWorkflow, book.validate(t.environ));
+}

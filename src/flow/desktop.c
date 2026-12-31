@@ -1,5 +1,8 @@
 #include <gio/gio.h>
 #include <string.h>
+#include <stdbool.h>
+
+extern bool rediflow_allowed(void *guard);
 
 /* Take one NetworkManager snapshot. A missing service is an error, even
  * when the condition asks whether a network is NOT connected. */
@@ -39,7 +42,7 @@ int rediflow_wifi_matches(const char *name, size_t length) {
     return 0;
 }
 
-int rediflow_transport(const char *method) {
+int rediflow_transport(void *guard, const char *method) {
     g_autoptr(GDBusConnection) bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
     if (!bus) return 0;
     g_autoptr(GVariant) result = g_dbus_connection_call_sync(bus,
@@ -52,6 +55,7 @@ int rediflow_transport(const char *method) {
     const char *name;
     while (g_variant_iter_next(&iter, "&s", &name)) {
         if (!g_str_has_prefix(name, "org.mpris.MediaPlayer2.")) continue;
+        if (!rediflow_allowed(guard)) return 0;
         g_autoptr(GVariant) reply = g_dbus_connection_call_sync(bus, name,
             "/org/mpris/MediaPlayer2", "org.mpris.MediaPlayer2.Player", method,
             NULL, G_VARIANT_TYPE_UNIT, G_DBUS_CALL_FLAGS_NO_AUTO_START, 3000, NULL, NULL);

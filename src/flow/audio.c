@@ -10,6 +10,8 @@
 #include <unistd.h>
 #include <stdio.h>
 
+extern bool rediflow_allowed(void *guard);
+
 enum { max_sinks = 64 };
 struct output {
     char sink[256], port[128], description[128];
@@ -165,6 +167,7 @@ fail:
 }
 
 struct change {
+    void *guard;
     const char *sink, *port;
     int volume;
     bool done, success, configured;
@@ -203,7 +206,7 @@ static void configured(pa_context *context, int success, void *user) {
 
 static void select_sink(pa_context *context, int success, void *user) {
     struct change *change = user;
-    if (success) {
+    if (success && rediflow_allowed(change->guard)) {
         pa_operation *operation = pa_context_set_default_sink(context, change->sink, configured, user);
         if (operation) {
             pa_operation_unref(operation);
@@ -221,6 +224,7 @@ static void set_volume(pa_context *context, const pa_sink_info *sink, int end, v
         pa_volume_t target = PA_VOLUME_NORM * change->volume / 100;
         if (pa_cvolume_max(&volume)) pa_cvolume_scale(&volume, target);
         else pa_cvolume_set(&volume, sink->volume.channels, target);
+        if (!rediflow_allowed(change->guard)) return finish(context, 0, user);
         pa_operation *operation = pa_context_set_sink_volume_by_index(context, sink->index, &volume, finish, user);
         if (operation) {
             pa_operation_unref(operation);
@@ -244,6 +248,7 @@ static void ready(pa_context *context, void *user) {
         if (!operation) return finish(context, 0, user);
         pa_operation_unref(operation);
         if (!change->port || !*change->port) return select_sink(context, 1, user);
+        if (!rediflow_allowed(change->guard)) return finish(context, 0, user);
         operation = pa_context_set_sink_port_by_name(context, change->sink, change->port, select_sink, user);
     }
     if (operation) pa_operation_unref(operation);
@@ -259,8 +264,8 @@ static void expired(pa_mainloop_api *api, pa_time_event *event, const struct tim
 
 /* An ordered action runs off the UI thread. Wait for the server's answer
  * before executing the next block, even if a default change is still in flight. */
-bool rediflow_audio_change(const char *sink, const char *port, int volume) {
-    struct change change = {.sink = sink, .port = port, .volume = volume};
+bool rediflow_audio_change(void *guard, const char *sink, const char *port, int volume) {
+    struct change change = {.guard = guard, .sink = sink, .port = port, .volume = volume};
     pa_mainloop *loop = pa_mainloop_new();
     if (!loop) return false;
     pa_context *context = pa_context_new(pa_mainloop_get_api(loop), "RediFlow");

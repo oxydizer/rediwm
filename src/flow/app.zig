@@ -18,6 +18,7 @@ const Shelf = enum { triggers, actions };
 pub const Page = enum { editor, flows, examples, history, settings };
 const Job = struct {
     worker: form.Worker = .{},
+    stop: @import("actions.zig").Stop = .init(false),
     snapshot: draft.Draft,
     failure: ?anyerror = null,
     outcome: history.Status = .succeeded,
@@ -27,12 +28,13 @@ const Job = struct {
     fn run(self: *Job, io: std.Io, env: std.process.Environ) void {
         var steps: [rules.max_steps]rules.Step = undefined;
         var conditions: [filters.limit]filters.Condition = undefined;
-        self.outcome = @import("actions.zig").run(io, env, self.snapshot.ruleView(&steps, &conditions), self.event) catch |err| {
+        self.outcome = @import("actions.zig").run(io, env, self.snapshot.ruleView(&steps, &conditions), self.event, &self.stop) catch |err| {
             self.failure = err;
             return;
         };
     }
     fn deinit(self: *Job) void {
+        self.stop.store(true, .release);
         self.worker.finish();
         self.arena.deinit();
         a.destroy(self);
@@ -174,7 +176,11 @@ pub const App = struct {
     }
 
     pub fn allowClose(self: *App, panel: *Panel) bool {
-        if (!self.changed or eq(self.confirm.get(), "close")) return true;
+        if (!self.changed or eq(self.confirm.get(), "close")) {
+            // Stop at acceptance, before Wayland teardown can unblock a step.
+            if (self.job) |job| job.stop.store(true, .release);
+            return true;
+        }
         self.confirm.set("close") catch unreachable;
         panel.message(tr("Unsaved changes. Save or close again to discard them."), .{});
         return false;

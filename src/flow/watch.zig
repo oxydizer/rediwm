@@ -66,6 +66,7 @@ pub fn run(init: std.process.Init, path: []const u8) !void {
         defer store.deinit();
         if (!store.data.value.automatic()) return;
         listener.book = store.data.value;
+        try listener.book.checkLaunchers(init.io, env);
         try listener.prepare();
         if (!try listener.readDesktop()) return error.SubscriptionFailed;
         const revision = std.hash.Wyhash.hash(0, store.original);
@@ -98,6 +99,7 @@ const Listener = struct {
     audio_pipe: [2]c_int = .{ -1, -1 },
     usb: ?volumes.Monitor = null,
     baseline: u64 = 0,
+    settings_only: bool = false,
 
     fn deinit(self: *Listener) void {
         if (self.usb) |monitor| monitor.stop();
@@ -112,7 +114,18 @@ const Listener = struct {
         for (&self.entries) |*entry| if (entry.dir) |path| a.free(path);
     }
 
+    fn startAudio(self: *Listener) !void {
+        if (c.pipe2(&self.audio_pipe, c.O_CLOEXEC | c.O_NONBLOCK) != 0) return error.PipeFailed;
+        self.audio = rediflow_audio_start(self.audio_pipe[1]) orelse {
+            for (self.audio_pipe) |fd| _ = c.close(fd);
+            self.audio_pipe = .{ -1, -1 };
+            return error.AudioUnavailable;
+        };
+    }
+
     fn prepare(self: *Listener) !void {
+        var attempted_usb = false;
+        var attempted_audio = false;
         for (self.book.workflows, 0..) |rule, i| {
             if (!rule.automatic()) continue;
             const entry = &self.entries[i];
@@ -135,12 +148,14 @@ const Listener = struct {
                     }
                     entry.deadline = try schedule.next(rule, c.time(null));
                 },
-                .usb => if (self.usb == null) {
-                    self.usb = volumes.Monitor.start() orelse return error.NoVolumeMonitor;
+                .usb => if (!attempted_usb) {
+                    attempted_usb = true;
+                    self.usb = volumes.Monitor.start();
+                    if (self.usb == null) self.failed(rule, error.NoVolumeMonitor);
                 },
-                .headphones => if (self.audio == null) {
-                    if (c.pipe2(&self.audio_pipe, c.O_CLOEXEC | c.O_NONBLOCK) != 0) return error.PipeFailed;
-                    self.audio = rediflow_audio_start(self.audio_pipe[1]) orelse return error.AudioUnavailable;
+                .headphones => if (!attempted_audio) {
+                    attempted_audio = true;
+                    self.startAudio() catch |err| self.failed(rule, err);
                 },
                 else => {},
             }
@@ -242,7 +257,16 @@ const Listener = struct {
             };
             const parsed = try std.json.parseFromSlice(Message, a, self.line.items, .{ .ignore_unknown_fields = true });
             defer parsed.deinit();
-            if (parsed.value.Err != null) return error.SubscriptionDenied;
+            if (parsed.value.Err) |err| {
+                // Clint exposes settings changes but lacks window events.
+                // Keep the session lifetime stream for independent triggers.
+                if (self.settings_only or !eq(err, "Unsupported")) return error.SubscriptionDenied;
+                self.settings_only = true;
+                std.log.warn("Window-open triggers unavailable on this desktop", .{});
+                self.line.clearRetainingCapacity();
+                try ipc.request(self.stream, "event_stream", .{ .events = [_][]const u8{"settings_changed"} });
+                return self.readDesktop();
+            }
             const opened = parsed.value.WindowOpened orelse continue;
             const app_id = opened.window.app_id orelse continue;
             for (self.book.workflows, 0..) |rule, i| {
@@ -259,6 +283,7 @@ const Listener = struct {
         if (sink.len == 0) {
             if (self.audio) |monitor| rediflow_audio_stop(monitor);
             self.audio = rediflow_audio_start(self.audio_pipe[1]);
+            if (self.audio == null) std.log.warn("Headphone triggers unavailable", .{});
             return;
         }
         const description = std.mem.sliceTo(&output.description, 0);
@@ -303,19 +328,14 @@ const Listener = struct {
         const rule = self.book.workflows[i];
         if (!rule.automatic()) return;
         if (rule.trigger == .application) {
-            // Bound recursive app-open chains even across several workflows.
+            // Validation rejects known cycles. Also coalesce bursts from
+            // programs that open several windows or use a different app ID.
             const now = platform.clock.monotonicMs();
             if (self.entries[i].last_launch) |last| if (now - last < 3000) return;
             self.entries[i].last_launch = now;
         }
-        // The subscription supplies no window events while locked. Check
-        // independent file, timer and hardware events at dispatch as well.
-        ipc.call(self.env, "version", struct {}{}) catch |err| {
-            if (err != error.SessionLocked) std.log.warn("RediFlow session check failed: {s}", .{@errorName(err)});
-            return;
-        };
-        const outcome = actions.run(self.io, self.env, rule, event) catch |err| {
-            self.failed(rule, err);
+        const outcome = actions.run(self.io, self.env, rule, event, null) catch |err| {
+            if (err != error.SessionLocked) self.failed(rule, err);
             return;
         };
         std.log.info("RediFlow {s} {s}", .{ if (outcome == .skipped) "skipped" else "completed", rule.name });
@@ -323,6 +343,7 @@ const Listener = struct {
 
     fn failed(self: *Listener, rule: rules.Rule, err: anyerror) void {
         std.log.warn("RediFlow failed {s}: {s}", .{ rule.name, @errorName(err) });
+        ipc.call(self.env, "version", struct {}{}) catch return;
         actions.notify(self.env, rule.name, rules.explain(err)) catch {};
     }
 };

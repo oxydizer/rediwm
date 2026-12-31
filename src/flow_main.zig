@@ -38,7 +38,7 @@ pub fn main(init: std.process.Init) !void {
     var store = try rules.Store.load(init.io, env, path);
     defer store.deinit();
     const workflows = store.data.value.workflows;
-    if (args.len == 2 and eq(arg, "--check")) return;
+    if (args.len == 2 and eq(arg, "--check")) return store.data.value.checkLaunchers(init.io, env);
     if (args.len == 2 and eq(arg, "--status")) {
         const state = if (store.data.value.automatic()) @import("flow/watch.zig").status(env, store.original) else "inactive";
         try @import("platform").fs.writeAll(kit.c.STDOUT_FILENO, state);
@@ -61,7 +61,7 @@ pub fn main(init: std.process.Init) !void {
         const id = try std.fmt.parseInt(u64, std.mem.span(args[2]), 16);
         for (workflows) |rule| {
             if (rule.enabled and rule.trigger == .shortcut and rule.identifier() == id) {
-                _ = try actions.run(init.io, env, rule, .{});
+                _ = try actions.run(init.io, env, rule, .{}, null);
                 return;
             }
         }
@@ -71,7 +71,7 @@ pub fn main(init: std.process.Init) !void {
         for (workflows) |rule| {
             if (eq(rule.name, std.mem.span(args[2]))) {
                 const file = if (args.len == 4) std.mem.span(args[3]) else "";
-                _ = try actions.run(init.io, env, rule, .{ .path = file });
+                _ = try actions.run(init.io, env, rule, .{ .path = file }, null);
                 return;
             }
         }

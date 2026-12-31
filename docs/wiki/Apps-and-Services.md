@@ -105,7 +105,10 @@ Start with **Examples** or name a new workflow. Click a trigger under
 **When**, then choose actions under **Then**. Drag an action into the
 workflow to insert it, or click it to append. Drag an existing block onto
 another to reorder it. Choose **…** and **Remove action** to delete a block.
-The numbered blocks run in order. A failure stops later actions and leaves completed actions in place.
+The numbered blocks run in order. Closing the editor during a manual run
+or retry cancels the remaining steps. Locking the session stops new actions
+for all runs. An operation already sent to a service can finish. History
+shows what completed and what was skipped.
 
 **Add condition** lets you specify a weekday, a local time range, an open
 app, or a Wi-Fi network name. Use the app picker for the exact app ID. A range like `22:00-06:00` includes the start and ends at 6 AM.
@@ -116,7 +119,9 @@ before **OR**. For a weekend flow, choose Saturday **OR** Sunday. The
 **Run** tries the current draft immediately, including its conditions.
 For actions needing a real file, device or headset event, choose **Enabled** and **Save**, then cause that event.
 Examples start disabled. A saved, enabled workflow can run with the editor
-closed. RediWM starts the listener again on the next desktop login. Turn off
+closed. RediWM restores the listener on the next verified primary login.
+If an audio or USB monitor is unavailable, other triggers keep working.
+Clint currently lacks window-open events, so app triggers need Classic. Turn off
 **Enabled** and save to stop an automatic workflow. Global shortcuts are
 registered in RediWM's shortcut settings and remain active with the editor
 closed. Occupied shortcuts are rejected.
@@ -125,7 +130,7 @@ closed. Occupied shortcuts are rejected.
 | --- | --- |
 | Headphones connect | Optionally filter the device name. Leave Switch audio blank for the connected sink, then set volume from 0 to 100. Drop a song onto Music player to play it, or leave it empty to open the Music library in Files. Play and Pause control an open MPRIS player. |
 | Screenshot saved | The default is Screenshots inside your Pictures directory. Save as WebP adds a lossless copy next to the PNG and keeps the original. |
-| USB drive connects | Specify a filesystem UUID or label. Offer backup presents a confirmation for copying Documents through Files. Mounting an unmounted drive takes a separate click. |
+| USB drive connects | Specify a filesystem UUID or label. Offer backup presents a confirmation for copying Documents through Files. Mounting an unmounted drive takes a separate click. Files checks the confirmed mount before copying and stops if it changes. |
 | App opens | Pick an application with **…** or enter its exact window app ID. Use Power profile and Do Not Disturb for a game. A power profile requires a supporting system service. |
 | Sunset | Enter latitude and longitude in degrees, separated by a comma. The calculation is local. Choose a theme with **…** and add Night light, which respects the desktop schedule. |
 | Keyboard shortcut | Enter a chord such as `Super+Alt+F9`. Add multiple Open app blocks for a development environment. The shortcut must include Super, Ctrl or Alt. |
@@ -137,8 +142,10 @@ Open app accepts either an installed desktop entry from **…** or a program
 and its arguments. Commands use RediWM's shortcut parser and run directly.
 File, USB and window events never supply command text. Enable workflows
 only from sources you trust. RediFlow uses the normal IPC socket and does
-not require synthetic input or screen capture permissions. Automatic actions
-are skipped while the session is locked.
+not require synthetic input or screen capture permissions. RediFlow rejects
+recognizable app launch cycles using program names, desktop IDs and window
+class names. Avoid indirect loops through scripts and launchers whose
+windows use unrelated IDs.
 
 **My flows** lists your saved workflows. Use the folder button beside the
 name to assign a collection. Without a collection name, RediFlow groups

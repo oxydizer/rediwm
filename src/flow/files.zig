@@ -48,7 +48,7 @@ fn category(name: []const u8) []const u8 {
     return "Other";
 }
 
-pub fn organize(io: std.Io, path: []const u8) !void {
+pub fn organize(io: std.Io, path: []const u8, guard: anytype) !void {
     const parent = std.fs.path.dirname(path) orelse return error.InvalidDownload;
     const name = std.fs.path.basename(path);
     if (!complete(name, false)) return error.InvalidDownload;
@@ -56,16 +56,18 @@ pub fn organize(io: std.Io, path: []const u8) !void {
     defer dir.close(io);
     if ((try dir.statFile(io, name, .{ .follow_symlinks = false })).kind != .file) return error.NotARegularFile;
     const subfolder = category(name);
+    try guard.check();
     dir.createDir(io, subfolder, .default_dir) catch |err| if (err != error.PathAlreadyExists) return err;
     const target = try dir.openDir(io, subfolder, .{ .follow_symlinks = false });
     defer target.close(io);
+    try guard.check();
     try dir.renamePreserve(name, target, name, io);
 }
 
 extern fn rediflow_webp(fd: c_int, length: *usize) ?[*]u8;
 extern fn WebPFree(pointer: ?*anyopaque) void;
 
-pub fn convert(io: std.Io, path: []const u8) !void {
+pub fn convert(io: std.Io, path: []const u8, guard: anytype) !void {
     if (!complete(std.fs.path.basename(path), true)) return error.ExpectedPng;
     const source = try a.dupeSentinel(u8, path, 0);
     defer a.free(source);
@@ -80,8 +82,10 @@ pub fn convert(io: std.Io, path: []const u8) !void {
     defer WebPFree(bytes);
     const target = try std.fmt.allocPrint(a, "{s}.webp", .{path[0 .. path.len - 4]});
     defer a.free(target);
+    try guard.check();
     var out = try std.Io.Dir.cwd().createFileAtomic(io, target, .{ .replace = false, .permissions = .fromMode(0o600) });
     defer out.deinit(io);
     try out.file.writeStreamingAll(io, bytes[0..length]);
+    try guard.check();
     try out.link(io);
 }

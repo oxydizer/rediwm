@@ -2,6 +2,7 @@
 """Exercise the RediFlow editor and listener through their real client trees."""
 import json
 import os
+import socket
 import subprocess
 import sys
 import tempfile
@@ -58,7 +59,8 @@ class Session:
             self.ui.client_focus(window)
             self.ipc.wait_for("window_geometry_settled", window_id=window["id"])
             yield window
-            self.ipc.close_window(window["id"])
+            if any(w["id"] == window["id"] for w in self.ipc.get_windows()):
+                self.ipc.close_window(window["id"])
             assert proc.wait(timeout=10) == 0, path.read_text()
         finally:
             if proc.poll() is None:
@@ -355,9 +357,76 @@ def flow_background(session, screen, state, workflows):
     session.cli("flow", "--check", ok=False)
     session.cli("flow", "--run", "invalid", ok=False)
     assert ipc.get_notifications()["dnd"], "partial execution before validation"
+    publish([dict(name="Loop", trigger="application", match="rediwm-calculator", enabled=True,
+                  actions=[dict(kind="launch", value="flow-choice.desktop")])])
+    session.cli("flow", "--check", ok=False)
     publish(items[:1])
     ipc.set_dnd(False)
     print("RediFlow visual editing, shortcuts, background triggers and file actions passed")
+
+
+def boundaries(session):
+    """Hold the first action at the IPC reply, before the next step starts."""
+    state = session.root / "state/rediwm/flows.json"
+    state.parent.mkdir(exist_ok=True, parents=True)
+    history = state.with_name(".flow-history.json")
+    path = session.root / "steps.sock"
+    ok = b'{"Ok":"Handled"}\n'
+    with socket.socket(socket.AF_UNIX) as server:
+        server.bind(str(path))
+        server.listen()
+        server.settimeout(6)
+
+        def request():
+            conn, _ = server.accept()
+            conn.settimeout(4)
+            with conn.makefile("rb") as data:
+                return conn, json.loads(data.readline())["command"]
+
+        def first_action():
+            while True:
+                conn, cmd = request()
+                if cmd == "set_dnd":
+                    return conn
+                with conn:
+                    assert cmd == "version", cmd
+                    conn.sendall(ok)
+
+        def partial(reason):
+            entry = json.loads(history.read_text())[0]
+            assert entry["reason"] == reason and entry["completed"] == 1, entry
+            assert entry["status"] == "failed" and entry["failed_step"] is None, entry
+
+        rule = dict(name="Steps", trigger="download",
+                    actions=[dict(kind="dnd", value="on"), dict(kind="organize")])
+        state.write_text(json.dumps(dict(workflows=[rule])))
+        source = session.root / "keep.txt"
+        source.write_text("unchanged")
+        proc = subprocess.Popen([BIN / "rediwm-flow", "--run", "Steps", source],
+                                env=dict(session.env, REDIWM_SOCKET=str(path)), stderr=subprocess.PIPE)
+        try:
+            with first_action() as first:
+                first.sendall(ok)
+            conn, cmd = request()
+            with conn:
+                assert cmd == "version", cmd
+                conn.sendall(b'{"Err":"SessionLocked"}\n')
+            assert proc.wait(timeout=5) != 0 and source.read_text() == "unchanged"
+            partial("SessionLocked")
+        finally:
+            if proc.poll() is None:
+                stop_process(proc)
+
+        rule.update(trigger="manual", actions=[dict(kind="dnd", value=value) for value in ("on", "off")])
+        state.write_text(json.dumps(dict(workflows=[rule])))
+        with session.app("flow", extra={"REDIWM_SOCKET": str(path)}) as window:
+            session.ui.client_click(window, "run")
+            with first_action() as first:
+                session.ipc.close_window(window["id"])
+                session.ipc.wait_for("window_closed", window_id=window["id"])
+                first.sendall(ok)
+        partial("Canceled")
+    print("RediFlow lock between steps and closing a blocked run preserved partial history")
 
 
 def schedule(session):
@@ -397,6 +466,7 @@ def schedule(session):
         denied(ipc.get_shell_state)
         original = downloads / "locked.txt"
         original.write_text("do not move")
+        session.cli("flow", "--run", "Lock check", original, ok=False)
         time.sleep(.5)
         assert proc.poll() is None and original.read_text() == "do not move"
         assert not (downloads / "Documents/locked.txt").exists()
@@ -429,10 +499,14 @@ def ordinary_ipc():
                 state = root / "state/rediwm/flows.json"
                 state.parent.mkdir(exist_ok=True, parents=True)
                 state.write_text(json.dumps(dict(workflows=[
+                    dict(name="Absent audio", trigger="headphones", enabled=True,
+                         actions=[dict(kind="dnd", value="off")]),
                     dict(name="Manual", actions=[dict(kind="launch", value="rediwm-calculator")]),
                     dict(name="Focus", trigger="application", enabled=True, match="rediwm-calculator",
                          actions=[dict(kind="dnd", value="on")])])))
-                listener = subprocess.Popen([BIN / "rediwm-flow", "--watch"], env=session.env)
+                # A rejected PulseAudio server address must not disable window triggers.
+                listener = subprocess.Popen([BIN / "rediwm-flow", "--watch"],
+                                            env=dict(session.env, PULSE_SERVER="{"), stderr=subprocess.PIPE)
                 wait_for(lambda: session.cli("flow", "--status").strip() == "listening",
                          "ordinary session did not activate RediFlow")
                 assert not ipc.get_notifications()["dnd"]
@@ -448,6 +522,7 @@ def ordinary_ipc():
             if listener is not None:
                 try:
                     assert listener.wait(timeout=5) == 0
+                    assert b"AudioUnavailable" in listener.stderr.read()
                 finally:
                     if listener.poll() is None:
                         stop_process(listener)
@@ -474,7 +549,7 @@ def run():
         try:
             with IPCClient(root, timeout=20) as ipc:
                 session = Session(root, ipc, env)
-                for test in (flow, schedule):
+                for test in (flow, boundaries, schedule):
                     if len(sys.argv) == 2 or test.__name__ in sys.argv:
                         test(session)
         finally:

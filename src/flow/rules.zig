@@ -287,6 +287,61 @@ pub const Book = struct {
                     return error.DuplicateShortcut;
             }
         }
+        try self.rejectLaunchCycles(env, &.{});
+    }
+
+    // Read the same StartupWMClass aliases used by the picker only in
+    // headless validation and listener startup, never on the editor thread.
+    pub fn checkLaunchers(self: Book, io: std.Io, env: std.process.Environ) !void {
+        for (self.workflows) |rule| {
+            if (!rule.automatic() or rule.trigger != .application) continue;
+            for (rule.actions) |step| {
+                if (step.kind != .launch or !desktopId(step.value)) continue;
+                var arena = std.heap.ArenaAllocator.init(a);
+                defer arena.deinit();
+                const catalog = try @import("../start_menu/scan.zig").scanAll(arena.allocator(), io, env);
+                return self.rejectLaunchCycles(env, catalog.entries);
+            }
+        }
+    }
+
+    // An executable name or desktop ID can identify another app trigger.
+    // Reject known cycles independent of startup delay or event ordering.
+    fn rejectLaunchCycles(self: Book, env: std.process.Environ, entries: []const @import("../start_menu/applications.zig").AppEntry) !void {
+        var edges: [max_rules]u64 = @splat(0);
+        var arena = std.heap.ArenaAllocator.init(a);
+        defer arena.deinit();
+        for (self.workflows, 0..) |rule, i| {
+            if (!rule.automatic() or rule.trigger != .application) continue;
+            for (rule.actions) |step| {
+                const target = switch (step.kind) {
+                    .launch => if (desktopId(step.value))
+                        step.value
+                    else
+                        std.fs.path.basename((try arguments(arena.allocator(), env, step.value))[0]),
+                    .music => if (step.value.len == 0) "rediwm-files" else if (std.fs.path.isAbsolute(step.value)) "rediwm-player" else continue,
+                    else => continue,
+                };
+                const desktop = step.kind == .launch and desktopId(step.value);
+                const entry = if (desktop) @import("../config_runtime/default_apps.zig").find(entries, target) else null;
+                const alias = if (entry) |app| app.startup_wm_class else null;
+                for (self.workflows, 0..) |next, j| {
+                    if (!next.automatic() or next.trigger != .application) continue;
+                    const matches = if (desktop)
+                        @import("../placeholder_match.zig").matchesAppId(next.match, alias, target)
+                    else
+                        eq(next.match, target);
+                    if (matches) edges[i] |= @as(u64, 1) << @intCast(j);
+                }
+            }
+        }
+        for (0..self.workflows.len) |i| {
+            const bit = @as(u64, 1) << @intCast(i);
+            for (edges[0..self.workflows.len]) |*reachable| {
+                if (reachable.* & bit != 0) reachable.* |= edges[i];
+            }
+            if (edges[i] & bit != 0) return error.RecursiveWorkflow;
+        }
     }
 
     pub fn automatic(self: Book) bool {
