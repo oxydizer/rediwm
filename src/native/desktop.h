@@ -230,6 +230,8 @@ struct desktop_host {
   bool (*session_ready)(void *context);
   void (*guard_key)(void *context, uint32_t code);
   bool (*guard_paint)(void *context, uint32_t *pixels, int width, int height);
+  void (*polkit_key)(void *context, void *xkb_state, uint32_t code);
+  void (*polkit_cancel)(void *context);
   void (*guard_clear)(void *context);
   void (*lock_covered)(void *context);
   void (*announce_lock)(void *context, bool locked);
@@ -425,6 +427,8 @@ bool desktop_emoji_valid(void *server, const struct emoji_target *target);
 bool desktop_emoji_paste(void *server, const struct emoji_target *target, uint32_t code, uint32_t modifiers, uint32_t group);
 bool desktop_lock_pending(void *server);
 void desktop_request_cover(void *server);
+bool desktop_polkit_begin(void *server);
+void desktop_polkit_end(void *server);
 void desktop_guard_changed(void *server);
 void desktop_guard_authenticated(void *server);
 bool desktop_clipboard_files(void *server, const uint8_t *uris, size_t length, bool cut);

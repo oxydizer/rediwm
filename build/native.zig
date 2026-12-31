@@ -155,6 +155,8 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
     support.addBass(b, module);
     support.addBassDsp(b, target);
     support.addVolumes(b, module, ctx.dbus_mod, ctx.wayland, ctx.platform_mod);
+    module.addCSourceFile(.{ .file = b.path("src/polkit/native.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    module.linkSystemLibrary("pthread", .{});
     inline for (.{ "wayland-server", "wayland-client", "pixman-1", "cairo", "freetype2", "harfbuzz", "fontconfig", "xkbcommon", "m" }) |lib| module.linkSystemLibrary(lib, .{});
     addDesktopTests(b, module, ctx.desktop_model, &geometry_abi_run.step);
     const strict_dwt_tests = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("src/input/strict_dwt.zig"), .target = target, .optimize = module.optimize.? }) });

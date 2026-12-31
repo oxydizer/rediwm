@@ -349,6 +349,12 @@ const Shell = struct {
         }
     }
 
+    fn promptFailed(self: *Shell) void {
+        self.hidePrompt();
+        if (self.server.locker != null and self.server.locker.*.origin == c.LOCK_POLKIT)
+            self.host.polkit_cancel.?(self.host.context);
+    }
+
     fn hidePrompt(self: *Shell) void {
         if (self.prompt.buffer != null) c.rediwm_node_set_enabled(nodeOf(&self.prompt), false);
         self.server.guard_view = null;
@@ -359,11 +365,11 @@ const Shell = struct {
     fn orderPrompt(self: *Shell) void {
         const server = self.server;
         if (!builtinLock(server) or self.host.guard_paint == null or server.head_count == 0) return self.hidePrompt();
-        if (self.prompt.buffer == null and !self.addView(&self.prompt)) return;
+        if (self.prompt.buffer == null and !self.addView(&self.prompt)) return self.promptFailed();
         const area = server.heads[0].box;
         if (server.guard_view != null and !self.prompt_dirty and std.meta.eql(self.prompt_box, area)) return;
         self.prompt_box = area;
-        paintView(&self.prompt, area, paintPrompt, self) catch return self.hidePrompt();
+        paintView(&self.prompt, area, paintPrompt, self) catch return self.promptFailed();
         self.prompt_dirty = false;
         server.guard_view = &self.prompt;
         c.rediwm_node_set_enabled(nodeOf(&self.prompt), true);
@@ -605,7 +611,7 @@ fn fail(server: *Server) void {
 }
 
 fn builtinLock(server: *const Server) bool {
-    return server.locker != null and server.locker.*.origin == c.LOCK_BUILTIN;
+    return server.locker != null and (server.locker.*.origin == c.LOCK_BUILTIN or server.locker.*.origin == c.LOCK_POLKIT);
 }
 
 fn paintView(view: *View, box: Box, paint: Paint, context: ?*anyopaque) error{Failed}!void {

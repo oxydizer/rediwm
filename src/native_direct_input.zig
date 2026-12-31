@@ -88,6 +88,7 @@ const Input = struct {
     gesturing: ?struct { device: ?*c.struct_libinput_device, kind: c.enum_seat_gesture, shell: bool } = null,
     // Keys that asked for a console, until each is up again.
     console_keys: std.StaticBitSet(key_count) = .empty,
+    polkit_keys: std.StaticBitSet(key_count) = .empty,
     test_keys: TestLease = .{},
     test_button: ?ButtonLease = null,
     test_scroll: ?ScrollLease = null,
@@ -358,11 +359,13 @@ const Input = struct {
         self.cancelTestKeys(null, false);
         const time: u32 = @truncate(@import("platform").clock.monotonicNs() / std.time.ns_per_ms);
         self.seat.start_tap = 0;
+        const host = self.seat.server.*.desktop_input;
+        if (host != null) if (host.*.polkit_cancel) |cancel| cancel(host.*.context);
         const left = self.held.remove(device);
         // Losing the keyboard is not a choice of the window that was selected.
         if (left.findFirstSet() != null) switcher.dismiss(self.seat);
         var codes = left.iterator(.{});
-        while (codes.next()) |code| self.sendKey(@intCast(code), false, time, false);
+        while (codes.next()) |code| self.sendKey(@intCast(code), false, time, false, false);
         if (!self.held.any()) state_note.settled(self.seat.server);
     }
 
@@ -370,11 +373,14 @@ const Input = struct {
         self.cancelTestKeys(null, false);
         const pressed = c.libinput_event_keyboard_get_key_state(event) == c.LIBINPUT_KEY_STATE_PRESSED;
         const code = c.libinput_event_keyboard_get_key(event);
+        var trusted = false;
         // Observe real physical key transitions before libinput's seat-wide
         // duplicate-key collapse. This cannot consume a keyboard event.
         if (device) |source| if (self.physical.getPtr(source)) |physical| {
-            if (physical.keyboard) |*keyboard|
+            if (physical.keyboard) |*keyboard| {
+                trusted = if (self.held.down(device, code)) |down| down != pressed else false;
                 keyboard.observe(code, pressed, c.libinput_event_keyboard_get_time_usec(event));
+            }
         };
         // Inspect each device before the aggregate event is collapsed. A
         // second keyboard holding the same Super invalidates the first tap.
@@ -384,7 +390,7 @@ const Input = struct {
         // After the release has been delivered with the keymap of its press.
         defer if (!pressed and !self.held.any()) state_note.settled(self.seat.server);
         if (c.libinput_event_keyboard_get_seat_key_count(event) != @intFromBool(pressed)) return;
-        self.sendKey(code, pressed, c.libinput_event_keyboard_get_time(event), genuine);
+        self.sendKey(code, pressed, c.libinput_event_keyboard_get_time(event), genuine, trusted);
     }
 
     // Before anyone else, also while locked. Nobody hears of the key.
@@ -405,18 +411,33 @@ const Input = struct {
         return true;
     }
 
-    fn sendKey(self: *Input, code: u32, pressed: bool, time: u32, genuine: bool) void {
+    fn sendKey(self: *Input, code: u32, pressed: bool, time: u32, genuine: bool, trusted: bool) void {
         const state = self.state orelse return;
         // The aggregate console lease owns both press and final release.
         // Never forward either to a client, XKB or the Start gesture. The
         // physical held-key ledger upstream still prevents a lone-Super
         // candidate while any consumed console key is physically down.
+        const server: *Server = self.seat.server;
+        const modal = server.locker != null and server.locker.*.origin == c.LOCK_POLKIT;
+        if (modal and !trusted and pressed) return;
         if (self.consoleKey(state, code, pressed)) {
             self.seat.start_tap = 0;
             return;
         }
         self.ownLayout();
-        c.seat_physical_key(self.seat, time, code, @intFromBool(pressed), genuine);
+        const paired = code < key_count and self.polkit_keys.isSet(code);
+        if (modal or paired) {
+            self.seat.start_tap = 0;
+            if (code >= key_count) return;
+            self.polkit_keys.setValue(code, pressed);
+            if (modal and pressed and !paired and trusted and self.session != null and
+                self.seat.active and !server.capture_suspended and server.guard_view != null)
+            {
+                c.idle_activity(self.seat);
+                const host = server.desktop_input;
+                host.*.polkit_key.?(host.*.context, state, code);
+            }
+        } else c.seat_physical_key(self.seat, time, code, @intFromBool(pressed), genuine);
         if (c.xkb_state_update_key(state, code + 8, if (pressed) c.XKB_KEY_DOWN else c.XKB_KEY_UP) == 0) return;
         self.emitModifiers();
     }
