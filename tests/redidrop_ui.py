@@ -121,7 +121,7 @@ def drop(session):
                 # Other loopback sessions can be advertising at the same time.
                 # Follow the known identity across pages in discovery order.
                 def locate_peer():
-                    peer = unique("device-" + receiver.pin)
+                    peer = unique(f"device-{receiver.pin}-{receiver.target}")
                     if not peer and unique("peers-next"):
                         ui.client_click(window, "peers-next")
                     return peer

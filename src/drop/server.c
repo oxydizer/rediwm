@@ -80,11 +80,15 @@ static ssize_t stream(void *context, uint64_t position, char *output, size_t siz
     pthread_mutex_unlock(&engine->mutex);
     if (!active || !rd_unchanged(&download->source)) return MHD_CONTENT_READER_END_WITH_ERROR;
     if (position >= download->source.item.size) return MHD_CONTENT_READER_END_OF_STREAM;
-    size_t left = download->source.item.size - position;
-    ssize_t got;
-    do got = pread(download->source.fd, output, size < left ? size : left, (off_t)position);
-    while (got < 0 && errno == EINTR);
-    return got > 0 ? got : MHD_CONTENT_READER_END_WITH_ERROR;
+    uint64_t left = download->source.item.size - position;
+    ssize_t got = rd_read_chunk(&download->source, output, size < left ? size : (size_t)left, position);
+    if (got <= 0) return MHD_CONTENT_READER_END_WITH_ERROR;
+    /* Revocation during I/O discards this chunk. Once accepted here it is
+     * in flight and may already be buffered by the HTTP or TLS layer. */
+    pthread_mutex_lock(&engine->mutex);
+    active = invited(engine, download->token);
+    pthread_mutex_unlock(&engine->mutex);
+    return active ? got : MHD_CONTENT_READER_END_WITH_ERROR;
 }
 
 static void finish_download(void *context) {
@@ -221,12 +225,19 @@ static Result begin_upload(rd_engine *engine, Connection *connection, bool nativ
 /* A hard link publishes the complete file without replacing an existing
  * name, including symlinks. The request cleanup always unlinks the staging
  * name on abort, successful publication, and server shutdown. */
-static bool publish(rd_engine *engine, struct upload *upload) {
+static unsigned publish(rd_engine *engine, struct upload *upload, const char *token) {
     char name[RD_NAME_LEN + 1];
     strcpy(name, upload->item.name);
     for (unsigned duplicate = 0; duplicate <= 999; ++duplicate) {
+        /* Commit one name at a time. Revocation either wins before the
+         * link or observes both the published file and its pending record.
+         * Never hold the lock across fsync, retries or the HTTP response. */
+        pthread_mutex_lock(&engine->mutex);
+        if (!(upload->native ? rd_trusted(engine, upload->pin) : invited(engine, token))) {
+            pthread_mutex_unlock(&engine->mutex);
+            return 403;
+        }
         if (linkat(engine->inbox, upload->temp, engine->inbox, name, 0) == 0) {
-            pthread_mutex_lock(&engine->mutex);
             /* One wakeup can cover a batch of completed transfers. */
             size_t next = (engine->pending_start + engine->pending_count) % RD_MAX_ITEMS;
             engine->pending[next] = upload->item;
@@ -235,9 +246,11 @@ static bool publish(rd_engine *engine, struct upload *upload) {
             else engine->pending_start = (engine->pending_start + 1) % RD_MAX_ITEMS;
             pthread_mutex_unlock(&engine->mutex);
             if (engine->wake >= 0) rd_signal(engine->wake);
-            return true;
+            return 201;
         }
-        if (errno != EEXIST) return false;
+        int failure = errno;
+        pthread_mutex_unlock(&engine->mutex);
+        if (failure != EEXIST) return 507;
         int prefix = snprintf(name, sizeof(name), "%u-", duplicate + 1);
         const char *tail = upload->item.name;
         size_t length = strlen(tail);
@@ -247,7 +260,7 @@ static bool publish(rd_engine *engine, struct upload *upload) {
         }
         strcpy(name + prefix, tail);
     }
-    return false;
+    return 507;
 }
 
 static Result handle(void *context, Connection *connection, const char *path, const char *method,
@@ -271,9 +284,8 @@ static Result handle(void *context, Connection *connection, const char *path, co
     }
     if (upload->failed || upload->item.size != upload->expected) return text(connection, 400, "Incomplete upload");
     if (fsync(upload->fd) < 0) return text(connection, 507, "Cannot save file");
-    if (!authorized(engine, connection, upload)) return text(connection, 403, "Access revoked");
-    if (!publish(engine, upload)) return text(connection, 507, "Cannot save file");
-    return text(connection, 201, "Received");
+    unsigned status = publish(engine, upload, header(connection, "X-RediDrop-Key"));
+    return text(connection, status, status == 201 ? "Received" : status == 403 ? "Access revoked" : "Cannot save file");
 }
 
 uint16_t rd_listen(rd_engine *engine, const rd_network *network, uint16_t port, const char *page) {

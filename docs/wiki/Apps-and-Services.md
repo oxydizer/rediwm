@@ -110,6 +110,9 @@ or cloud storage.
    Compare the two SHA-256 fingerprints on each screen. The local fingerprint on one must match the remote
    fingerprint on the other. Only then choose **Fingerprints match** on
    both. Discovery names and IP addresses are hints and can be imitated.
+   If a computer has several RediDrop windows open, each appears with its
+   address and port. Select the port shown in the intended window. Pairing
+   applies to all windows using that certificate.
 2. Drag a file onto a paired computer to send it immediately. To prepare a
    batch, choose **Browse files** or **Enter path**, drop files into RediDrop,
    or right-click a selection in Files and choose **Send to Device**.
@@ -140,7 +143,9 @@ certificate.
 The phone page can download the queued files, upload files, or send text
 and links. Anyone with the code has those permissions for up to ten minutes.
 Changing the queue, stopping sharing, or closing RediDrop revokes the link.
-Rescan after a page reload. Phone invitations never pair a computer.
+Revocation stops new download chunks and unpublished uploads. Data already
+in transit can still arrive. Rescan after a page reload. Phone invitations
+never pair a computer.
 
 ### Network and storage
 

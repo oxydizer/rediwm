@@ -123,7 +123,7 @@ pub const App = struct {
     page: enum { main, trusted, history, settings } = .main,
     entry: enum { none, path, text } = .none,
     device_name: form.Text = .{},
-    selected: ?transport.Pin = null,
+    selected: ?u64 = null,
     chooser: ?Chooser = null,
     artwork: ?png.Image = null,
     zone: form.Rect = undefined,
@@ -231,8 +231,7 @@ pub const App = struct {
     }
 
     pub fn selectedPeer(self: *App) ?*transport.Peer {
-        const pin = self.selected orelse return null;
-        return self.service.peerByPin(&pin);
+        return self.service.peerById(self.selected orelse return null);
     }
 
     fn send(self: *App, panel: *Panel, peer: *const transport.Peer, first: usize) !void {
@@ -269,7 +268,7 @@ pub const App = struct {
     pub fn dropTarget(self: *App, target: ?[]const u8) ?u64 {
         if (self.busy()) return null;
         if (target) |id| {
-            if (form.suffix(id, "device-")) |pin| return (self.service.peerByPin(pin) orelse return null).id();
+            if (form.suffix(id, "device-")) |key| return (self.service.peerByKey(key) orelse return null).id();
         }
         return 0;
     }
@@ -287,7 +286,7 @@ pub const App = struct {
         if (token != 0) {
             const peer = self.service.peerById(token) orelse return error.DeviceLeft;
             try self.send(panel, peer, previous);
-            self.selected = peer.pin;
+            self.selected = peer.id();
             return;
         }
         panel.message(tr("Files added · {count}"), .{ .count = paths.len });
@@ -316,7 +315,7 @@ pub const App = struct {
         if (self.verify) |*peer| {
             if (eq(id, "trust")) {
                 if (!net.rd_trust(self.service.engine, &peer.pin, true)) return error.CannotSaveTrust;
-                self.selected = peer.pin;
+                self.selected = peer.id();
                 panel.message(tr("Paired locally. Confirm on the other computer before sending."), .{});
             }
             self.verify = null;
@@ -374,7 +373,7 @@ pub const App = struct {
             if (form.suffix(id, "remove-trust-")) |raw| {
                 const pin = try transport.pinFrom(raw);
                 if (!net.rd_trust(self.service.engine, &pin, false)) return error.CannotRemoveTrust;
-                if (self.selected) |selected| if (eq(&selected, raw)) {
+                if (self.selectedPeer()) |selected| if (eq(&selected.pin, raw)) {
                     self.selected = null;
                 };
                 try self.service.trustedPins(&self.trusted);
@@ -386,10 +385,10 @@ pub const App = struct {
             net.rd_cancel(self.service.engine);
             return;
         }
-        if (form.suffix(id, "device-")) |pin| {
-            const peer = self.service.peerByPin(pin) orelse return error.DeviceLeft;
+        if (form.suffix(id, "device-")) |key| {
+            const peer = self.service.peerByKey(key) orelse return error.DeviceLeft;
             if (net.rd_trusted(self.service.engine, &peer.pin)) {
-                self.selected = peer.pin;
+                self.selected = peer.id();
             } else self.verify = peer.*;
             return;
         }
@@ -455,7 +454,7 @@ pub const App = struct {
     fn confirmation(self: *App, panel: *Panel, peer: *const transport.Peer) void {
         const width = panel.w - 72;
         panel.label(box(36, 34, width, 36), tr("Pair both computers"), .heading);
-        panel.label(box(36, 76, width, 32), panel.translated(tr("Nearby device  ·  {name}  ·  {ip}"), .{ .name = std.mem.sliceTo(&peer.name, 0), .ip = std.mem.sliceTo(&peer.address, 0) }), .body);
+        panel.label(box(36, 76, width, 32), panel.translated(tr("Nearby device  ·  {name}  ·  {ip}"), .{ .name = std.mem.sliceTo(&peer.name, 0), .ip = panel.fmt("{s}:{d}", .{ std.mem.sliceTo(&peer.address, 0), peer.port }) }), .body);
         panel.label(box(36, 132, width, 32), tr("This computer’s SHA-256 fingerprint"), .heading);
         panel.label(box(36, 164, width, 32), self.service.fingerprint(), .body);
         panel.label(box(36, 214, width, 32), tr("Other computer’s SHA-256 fingerprint"), .heading);

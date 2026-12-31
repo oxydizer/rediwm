@@ -1077,8 +1077,12 @@ python3 tests/redidrop_ui.py
 REDIWM_TEST_LIGHT=1 REDIWM_TEST_SCALE=1.5 python3 tests/redidrop_ui.py
 ```
 
-The transport checks use separate identities and loopback networking.
-They cover discovery, pairing, transfer contents, changed files, revocation,
+The transport checks run over loopback, including two simultaneous
+listeners with the same certificate. A standalone C fixture uses barriers
+to change a source file or revoke an invitation during a read and to
+revoke an upload just before publication. It uses `cc` and `pkg-config`
+with the app’s development libraries.
+The checks cover discovery, pairing, transfer contents, changed files, revocation,
 interrupted uploads and conflicting inbox names. Add `--browser` for the
 mobile page with Playwright and Chromium, or `--expiry` to wait for the
 real ten-minute invitation deadline.

@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import select
+import shlex
 import shutil
 import ssl
 import subprocess
@@ -47,7 +48,7 @@ class Device:
     def __init__(self, root, name, *files, phone=False):
         self.name = name
         self.home = root / name
-        self.home.mkdir(mode=0o700, parents=True)
+        self.home.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.env = dict(os.environ, REDIDROP_BIND="127.0.0.1", HOME=str(self.home),
                         XDG_STATE_HOME=str(self.home / "state"),
                         XDG_DATA_HOME=str(self.home / "data"),
@@ -100,6 +101,40 @@ class Device:
         matches = [entry for entry in self.command("status")["devices"]
                    if entry["fingerprint"] == device.pin and entry["name"] == device.name]
         return len(matches) == 1 and matches[0]["port"] == device.status["port"]
+
+
+def commit_races(root):
+    work = root / "commit"
+    work.mkdir()
+    flags = subprocess.check_output(["pkg-config", "--cflags", "--libs", "gnutls",
+                                     "libmicrohttpd", "libqrencode"], text=True)
+    binary = work / "commit-test"
+    subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-pthread",
+                    ROOT / "tests/redidrop_commit.c", ROOT / "src/drop/identity.c",
+                    ROOT / "src/drop/network.c", *shlex.split(flags), "-o", binary], check=True)
+    subprocess.run([binary], cwd=work, check=True, timeout=15)
+
+
+def shared_identity(root):
+    with Device(root, "Observer") as observer, Device(root, "Shared") as first:
+        observer.run("--trust", first.pin)
+        first.run("--trust", observer.pin)
+        wait_for(lambda: observer.discovered(first), "first listener missing", timeout=6)
+
+        def endpoints():
+            return {f"{item['address']}:{item['port']}" for item in observer.command("status")["devices"]
+                    if item["fingerprint"] == first.pin and item["trusted"]}
+
+        # Another launch in the same home reads the same certificate.
+        with Device(root, "Shared") as second:
+            assert first.pin == second.pin and first.target != second.target
+            wait_for(lambda: endpoints() == {first.target, second.target},
+                     "listeners sharing a certificate collapsed into one", timeout=6)
+        # No wait for the next periodic announcement.
+        remaining, = endpoints() - {second.target}
+        assert remaining == first.target
+        observer.run("--text", "remaining listener", "--send", remaining, first.pin)
+        assert (first.inbox / "Clipboard.txt").read_text() == "remaining listener"
 
 
 def native(root):
@@ -266,6 +301,8 @@ if __name__ == "__main__":
     os.umask(0o077)
     with tempfile.TemporaryDirectory(prefix="redidrop-") as directory:
         root = Path(directory)
+        commit_races(root)
+        shared_identity(root)
         native(root)
         phone(root)
         if "--browser" in sys.argv:

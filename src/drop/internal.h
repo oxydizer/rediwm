@@ -58,5 +58,6 @@ bool rd_random(char token[RD_PIN_LEN + 1]);
 bool rd_on_network(const rd_network *network, struct in_addr address);
 bool rd_valid_name(const char *name);
 void rd_encode(const char *name, char output[RD_ENCODED_LEN]);
+ssize_t rd_read_chunk(const struct source *source, void *buffer, size_t count, uint64_t offset);
 bool rd_unchanged(const struct source *source);
 #endif

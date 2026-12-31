@@ -60,8 +60,14 @@ pub const Peer = struct {
     name: [64]u8 = @splat(0),
     seen: i64 = 0,
 
+    // Trust belongs to the certificate. Selection belongs to a particular
+    // listener, including when Files starts another window for that identity.
     pub fn id(self: *const Peer) u64 {
-        return std.hash.Wyhash.hash(0, &self.pin);
+        return std.hash.Wyhash.hash(std.hash.Wyhash.hash(self.port, &self.address), &self.pin);
+    }
+
+    pub fn key(self: *const Peer, buffer: []u8) []const u8 {
+        return std.fmt.bufPrint(buffer, "{s}-{s}:{d}", .{ &self.pin, std.mem.sliceTo(&self.address, 0), self.port }) catch unreachable;
     }
 
     pub fn parse(text: []const u8, address: Address, now: i64) !Peer {
@@ -194,6 +200,12 @@ pub const Service = struct {
         return null;
     }
 
+    pub fn peerByKey(self: *Service, key: []const u8) ?*Peer {
+        var buffer: [96]u8 = undefined;
+        for (self.peers[0..self.count]) |*peer| if (eq(peer.key(&buffer), key)) return peer;
+        return null;
+    }
+
     pub fn peerById(self: *Service, id: u64) ?*Peer {
         for (self.peers[0..self.count]) |*peer| if (peer.id() == id) return peer;
         return null;
@@ -209,8 +221,8 @@ pub const Service = struct {
             const peer = Peer.parse(message[0..@intCast(got)], address, now) catch continue;
             if (eq(&peer.pin, self.fingerprint())) continue;
             if (self.peerById(peer.id())) |old| {
-                if (!eq(&old.pin, &peer.pin)) continue;
-                if (old.port != peer.port or !eq(&old.address, &peer.address) or !eq(&old.name, &peer.name)) changed = true;
+                if (!eq(&old.pin, &peer.pin) or old.port != peer.port or !eq(&old.address, &peer.address)) continue;
+                if (!eq(&old.name, &peer.name)) changed = true;
                 old.* = peer;
             } else if (self.count < self.peers.len) {
                 self.peers[self.count] = peer;

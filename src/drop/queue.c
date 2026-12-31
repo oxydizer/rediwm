@@ -91,6 +91,14 @@ bool rd_unchanged(const struct source *source) {
            info.st_mtim.tv_sec == source->modified.tv_sec && info.st_mtim.tv_nsec == source->modified.tv_nsec;
 }
 
+/* Both transports discard a chunk if the queued file changed during I/O. */
+ssize_t rd_read_chunk(const struct source *source, void *buffer, size_t count, uint64_t offset) {
+    ssize_t got;
+    do got = pread(source->fd, buffer, count, (off_t)offset);
+    while (got < 0 && errno == EINTR);
+    return got > 0 && rd_unchanged(source) ? got : -1;
+}
+
 static rd_result enqueue(rd_engine *engine, const char *name, int fd, const char *link, size_t length) {
     rd_result result = RD_OK;
     struct stat info;

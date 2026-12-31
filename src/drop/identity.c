@@ -134,7 +134,12 @@ bool rd_trusted(rd_engine *engine, const char *pin) {
 bool rd_trust(rd_engine *engine, const char *pin, bool allow) {
     char path[RD_PIN_LEN + 7];
     if (!marker(engine, pin, path)) return false;
-    if (!allow) return unlinkat(engine->state, path, 0) == 0 || errno == ENOENT;
+    if (!allow) {
+        pthread_mutex_lock(&engine->mutex);
+        bool removed = unlinkat(engine->state, path, 0) == 0 || errno == ENOENT;
+        pthread_mutex_unlock(&engine->mutex);
+        return removed;
+    }
     int fd = openat(engine->state, path, O_CREAT | O_EXCL | O_CLOEXEC | O_WRONLY, 0600);
     if (fd < 0) return errno == EEXIST && rd_trusted(engine, pin);
     close(fd);

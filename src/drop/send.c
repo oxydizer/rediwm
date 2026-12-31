@@ -64,9 +64,8 @@ static rd_result transfer(gnutls_session_t session, const struct source *source,
     while (offset < source->item.size) {
         uint64_t left = source->item.size - offset;
         size_t count = left > sizeof(buffer) ? sizeof(buffer) : (size_t)left;
-        ssize_t got = pread(source->fd, buffer, count, (off_t)offset);
-        if (got < 0 && errno == EINTR) continue;
-        if (got <= 0 || !rd_unchanged(source)) return RD_CHANGED;
+        ssize_t got = rd_read_chunk(source, buffer, count, offset);
+        if (got <= 0) return RD_CHANGED;
         if (!send_all(session, buffer, (size_t)got)) return RD_FAILED;
         offset += got;
     }

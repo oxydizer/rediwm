@@ -198,7 +198,7 @@ fn nearby(self: *App, panel: *Panel, x: f32, w: f32, bottom: f32, ready: bool) v
     const sending = self.job != null;
     const label = if (sending) tr("Cancel transfer") else if (target) |peer| blk: {
         // Buttons interpret underscores as keyboard mnemonics.
-        const name = std.mem.sliceTo(&peer.name, 0);
+        const name = deviceLabel(self, panel, peer);
         const escaped = std.mem.replaceOwned(u8, panel.arena.allocator(), name, "_", "__") catch name;
         break :blk panel.translated(tr("Send to {device}"), .{ .device = escaped });
     } else tr("Send");
@@ -224,6 +224,15 @@ fn nearby(self: *App, panel: *Panel, x: f32, w: f32, bottom: f32, ready: bool) v
     put(panel, style.icon(art.x + art.w / 2 - 21, mid + 2, 42, .qr_code, style.accent()));
 }
 
+fn deviceLabel(self: *App, panel: *Panel, peer: *const transport.Peer) []const u8 {
+    const name = std.mem.sliceTo(&peer.name, 0);
+    for (self.service.peers[0..self.service.count]) |*other| {
+        if (other != peer and std.mem.eql(u8, &other.pin, &peer.pin))
+            return panel.fmt("{s}:{d} · {s}", .{ std.mem.sliceTo(&peer.address, 0), peer.port, name });
+    }
+    return name;
+}
+
 fn device(self: *App, panel: *Panel, peer: *transport.Peer, area: Rect, ready: bool) void {
     const theme = ui.theme.global;
     const fg = theme.window_fg;
@@ -233,7 +242,7 @@ fn device(self: *App, panel: *Panel, peer: *transport.Peer, area: Rect, ready: b
     const x = area.x;
     const cy = area.y + area.h / 2;
     const right = x + area.w;
-    const label = std.mem.sliceTo(&peer.name, 0);
+    const label = deviceLabel(self, panel, peer);
     const side = @min(41, area.h - 12);
     const tint = if (selected) accent else theme.window_fg;
     var name = style.text(box(x + 70, cy - 24, area.w - 117, 25), label, fg, true);
@@ -252,7 +261,8 @@ fn device(self: *App, panel: *Panel, peer: *transport.Peer, area: Rect, ready: b
         marker,
         style.icon(right - 33, cy, 14, .checkmark, ui.theme.shellPalette().on_accent),
     };
-    panel.row(area, panel.fmt("device-{s}", .{&peer.pin}), selected, parts[0..if (selected) parts.len else parts.len - 1]);
+    var key: [96]u8 = undefined;
+    panel.row(area, panel.fmt("device-{s}", .{peer.key(&key)}), selected, parts[0..if (selected) parts.len else parts.len - 1]);
     const row = &panel.widgets[panel.count - 1].kind.row;
     row.state = if (ready) .idle else .disabled;
     row.background = style.rect(area, style.fade(theme.app_item, 0.55), theme.app_divider, 8).kind.rect;
