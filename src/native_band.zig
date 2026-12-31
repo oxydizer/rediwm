@@ -341,6 +341,12 @@ const Frame = struct {
     shadow: if (installed) @import("native_shadow.zig") else void = if (installed) .{} else {},
     sides: [8]View = @splat(.{}),
     strips: [2]View = @splat(.{}),
+    // One independently committed, opaque client body observed at full size
+    // before a strip resize. This is visual state, never input authority.
+    content_child: ?*Surface = null,
+    content_pending: ?struct { client: ContentRect, automatic: Box, horizontal: bool } = null,
+    content_backing: View = .{},
+    content_color: ?u32 = null,
     /// The lines to the tiles after this one, kept for reuse.
     seams: std.ArrayList(*View) = .empty,
     seam_color: u32 = 0,
@@ -383,6 +389,9 @@ const Frame = struct {
         f.polygon = null;
         f.visual_only = false;
         f.hideStrips();
+        f.hideContentBacking();
+        f.content_child = null;
+        f.content_pending = null;
         f.hideSeams(0);
         f.control = null;
         f.title.hide();
@@ -396,6 +405,9 @@ const Frame = struct {
     }
     fn hideStrips(f: *Frame) void {
         for (&f.strips) |*v| if (v.buffer != null) c.rediwm_node_set_enabled(&v.buffer.*.node, false);
+    }
+    fn hideContentBacking(f: *Frame) void {
+        if (f.content_backing.buffer != null) c.rediwm_node_set_enabled(&f.content_backing.buffer.*.node, false);
     }
 };
 fn destroy(raw: [*c]c.struct_rediwm_attachment) callconv(.c) void {
@@ -559,6 +571,162 @@ fn stripColors(edge: pair_model.Edge) StripColors {
     return .{ .body = t.window_bg, .seam = seam_color, .edge = edge };
 }
 
+// A desynchronized content child can trail an already committed XDG geometry
+// (Firefox's scale-two root plus independently sized viewport is one example).
+// Learn a child only if it covered the whole committed client before resizing.
+// Never guess a content rectangle from a small decorative or video subsurface.
+const ContentRect = @import("desktop_model").geometry.Rect;
+const ContentChildren = @import("native_resource.zig").Iterator(Surface, "pending_link");
+fn contentRect(s: *Surface, child: *Surface) ?ContentRect {
+    if (child.parent != @as([*c]Surface, s) or child.subsurface == null or child.synchronized or
+        child.tree == null or child.tree.*.node.parent != s.tree or !child.tree.*.node.enabled or
+        child.visual.buffer == null or child.visual.buffer.*.image == null) return null;
+    const b = child.visual.buffer;
+    if (!b.*.node.enabled or b.*.opacity != 1 or b.*.alpha_multiplier != 1) return null;
+    var w: i32 = 0;
+    var h: i32 = 0;
+    c.rediwm_buffer_size(b, &w, &h);
+    if (w <= 0 or h <= 0 or w != child.client_width or h != child.client_height or
+        @import("native_opaque.zig").coverage(child.opaque_region, w, h) != .full) return null;
+    return .{
+        .x = std.math.cast(i32, @as(i64, s.tree.*.node.x) + child.tree.*.node.x + b.*.node.x) orelse return null,
+        .y = std.math.cast(i32, @as(i64, s.tree.*.node.y) + child.tree.*.node.y + b.*.node.y) orelse return null,
+        .width = w,
+        .height = h,
+    };
+}
+
+/// Only a single edge strip of the retained client can be missing. Preserve
+/// actual child/root pixels and arbitrary transparent holes; never fill both
+/// axes or a disconnected interior. Coordinates have already been clipped.
+fn contentGap(kept: ContentRect, covered: ContentRect, horizontal: bool) ?ContentRect {
+    const inside = kept.intersection(covered) orelse return null;
+    if (horizontal) {
+        if (inside.y != kept.y or inside.height != kept.height or inside.width == kept.width) return null;
+        if (inside.x == kept.x)
+            return .{ .x = inside.x + inside.width, .y = kept.y, .width = kept.width - inside.width, .height = kept.height };
+        if (@as(i64, inside.x) + inside.width == @as(i64, kept.x) + kept.width)
+            return .{ .x = kept.x, .y = kept.y, .width = kept.width - inside.width, .height = kept.height };
+    } else {
+        if (inside.x != kept.x or inside.width != kept.width or inside.height == kept.height) return null;
+        if (inside.y == kept.y)
+            return .{ .x = kept.x, .y = inside.y + inside.height, .width = kept.width, .height = kept.height - inside.height };
+        if (@as(i64, inside.y) + inside.height == @as(i64, kept.y) + kept.height)
+            return .{ .x = kept.x, .y = kept.y, .width = kept.width, .height = kept.height - inside.height };
+    }
+    return null;
+}
+
+fn learnContentChild(s: *Surface, f: *Frame, full: ContentRect) void {
+    f.content_pending = null;
+    f.content_child = null;
+    var children = ContentChildren.init(&s.children);
+    while (children.next()) |child| {
+        const rect = contentRect(s, child) orelse continue;
+        if (!std.meta.eql(full, rect)) continue;
+        if (f.content_child != null) {
+            f.content_child = null;
+            break;
+        }
+        f.content_child = child;
+    }
+    f.hideContentBacking();
+}
+
+fn syncContentBacking(s: *Surface, f: *Frame, placement: ?pair.Plan, actual: Box) bool {
+    if (comptime !installed) return true;
+    const full: ContentRect = .{ .x = actual.x, .y = actual.y, .width = actual.width, .height = actual.height };
+    if (s.server.*.locker != null or s.server.*.capture_suspended) {
+        f.content_pending = null;
+        f.content_child = null;
+        f.hideContentBacking();
+        return true;
+    }
+    var kept: ContentRect = undefined;
+    var horizontal: bool = undefined;
+    if (placement) |plan| {
+        if (!plan.shaped or s.staged_edge == 0 or f.content_child == null) {
+            f.content_pending = null;
+            f.hideContentBacking();
+            return true;
+        }
+        kept = plan.retained;
+        horizontal = s.staged_edge == c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT or s.staged_edge == c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT;
+    } else {
+        // The final parent ACK can retire the strip while the desynchronized
+        // child still shows its previous extent. Carry only this exact target
+        // over the transition, not a general-purpose background for the app.
+        const pending = f.content_pending orelse {
+            learnContentChild(s, f, full);
+            return true;
+        };
+        if (f.content_child == null or s.staged_edge != 0 or
+            !std.meta.eql(full, pending.client) or !std.meta.eql(s.automatic_box, pending.automatic) or
+            s.automatic_box.width == 0 or s.tile != 0 or s.maximized or s.fullscreen) {
+            learnContentChild(s, f, full);
+            return true;
+        }
+        kept = full;
+        horizontal = pending.horizontal;
+    }
+    // Resolve the remembered identity against current children; never dereference
+    // a pointer retained across a detach. Loss cancels this visual hint.
+    var children = ContentChildren.init(&s.children);
+    var coverage: ?ContentRect = null;
+    while (children.next()) |child| {
+        if (child != f.content_child.?) continue;
+        coverage = contentRect(s, child);
+        break;
+    }
+    const rect = coverage orelse {
+        f.content_child = null;
+        f.content_pending = null;
+        f.hideContentBacking();
+        return true;
+    };
+    const gap = contentGap(kept, rect, horizontal) orelse {
+        if (placement == null) {
+            learnContentChild(s, f, full);
+        } else {
+            f.content_pending = null;
+            f.hideContentBacking();
+        }
+        return true;
+    };
+    if (placement) |plan| f.content_pending = .{
+        .client = .{ .x = plan.client.x, .y = plan.client.y, .width = plan.client.width, .height = plan.client.height },
+        .automatic = s.automatic_box,
+        .horizontal = horizontal,
+    };
+    const v = &f.content_backing;
+    if (v.buffer == null) {
+        v.buffer = c.rediwm_buffer_create_bound(s.tree, null, null) orelse return false;
+        v.buffer.*.node.data = v;
+        v.passive = true;
+        v.physical_raster = true;
+    }
+    var body = ui.theme.global.window_bg;
+    body[3] = 1;
+    const color = preview.pixel(body, 1);
+    if (f.content_color == null or f.content_color.? != color or v.buffer.*.image == null) {
+        const image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 1, 1, null, 0) orelse return false;
+        defer _ = c.pixman_image_unref(image);
+        c.pixman_image_get_data(image)[0] = color;
+        c.replace_image(v, image);
+        c.rediwm_buffer_set_source(v.buffer, .{ .width = 1, .height = 1 });
+        f.content_color = color;
+    }
+    const x = std.math.cast(i32, @as(i64, gap.x) - s.tree.*.node.x) orelse return false;
+    const y = std.math.cast(i32, @as(i64, gap.y) - s.tree.*.node.y) orelse return false;
+    c.rediwm_node_set_position(&v.buffer.*.node, x, y);
+    c.rediwm_buffer_set_dest_size(v.buffer, gap.width, gap.height);
+    // A parent commit can restack its children. Keep this temporary backing
+    // beneath all client nodes, not above the child's or parent's real ink.
+    c.rediwm_node_lower_to_bottom(&v.buffer.*.node);
+    c.rediwm_node_set_enabled(&v.buffer.*.node, true);
+    return true;
+}
+
 fn syncStrips(s: *Surface, f: *Frame, placement: ?pair.Plan) bool {
     const plan = placement orelse {
         f.hideStrips();
@@ -637,7 +805,7 @@ pub fn frameLeaf(view: *const View) bool {
     if (!installed and !fixture) return false;
     const f = frameOf(view) orelse return false;
     for (&f.sides) |*side| if (side == view) return true;
-    return view == &f.title.view;
+    return view == &f.title.view or view == &f.content_backing;
 }
 
 pub fn rimHit(view: *const View, x: f64, y: f64) bool {
@@ -717,6 +885,9 @@ pub fn sync(s: *Surface) bool {
         f.glow = null;
     }
     if (f.map_id != s.map_id) {
+        f.content_child = null;
+        f.content_pending = null;
+        f.hideContentBacking();
         f.control = null;
         f.title.hide();
     }
@@ -763,7 +934,7 @@ pub fn sync(s: *Surface) bool {
     f.scale = scale;
     f.cached = st;
     f.visual_only = placement != null and !std.meta.eql(placement.?.client, actual);
-    if (!syncStrips(s, f, placement)) {
+    if (!syncContentBacking(s, f, placement, actual) or !syncStrips(s, f, placement)) {
         f.hide();
         return false;
     }
@@ -846,7 +1017,7 @@ pub fn groupClip(owner: *Surface, view: *View) ?*const c.struct_rediwm_clip {
     } else {
         for (&f.sides) |*side| {
             if (side == view) break;
-        } else if (view != &f.title.view and view != &f.strips[0] and view != &f.strips[1]) return null;
+        } else if (view != &f.title.view and view != &f.strips[0] and view != &f.strips[1] and view != &f.content_backing) return null;
     }
     return &f.clip;
 }
