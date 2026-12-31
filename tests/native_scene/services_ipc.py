@@ -139,9 +139,18 @@ def run():
                 wait_for(lambda: summary() == (True, False, 4), "fresh service snapshot")
                 assert raw_mutation(ipc, "deferred")["Err"] == "UnsupportedServiceMode"
                 assert raw_mutation(ipc, "on-demand")["Err"] == "ServiceHasNoTrigger"
-                result = raw_mutation(ipc, "on")
-                assert "Ok" in result, result
-                wait_for(lambda: "EnableUnitFiles" in second.calls, "startup policy request")
+                def settled_mode(expected):
+                    status = ask()
+                    return not (status["loading"] or status["analyzing"] or status["action_pending"]) and any(
+                        unit["name"] == "beta.service" and unit["startup"] == expected and unit["active"] == "inactive"
+                        for unit in status["services"])
+
+                for mode, startup in (("on", "enabled"), ("disabled", "disabled")):
+                    result = raw_mutation(ipc, mode)
+                    assert "Ok" in result, result
+                    wait_for(lambda: settled_mode(startup), f"startup mode did not become {startup}")
+                assert second.count("EnableUnitFiles") == second.count("DisableUnitFiles") == 1
+                assert second.count("Reload") == 2
 
                 # The bus itself goes and comes back.
                 bus.stop()

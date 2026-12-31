@@ -170,7 +170,15 @@ class Systemd:
         unit = next((row for name, row in loaded.items() if self.object(name) == path), None)
         if member in self.refuse:
             self.send(3, {**reply, 4: ("s", "org.example.Refused")})
-        elif member in ("Subscribe", "Unsubscribe"):
+        elif member in ("EnableUnitFiles", "DisableUnitFiles"):
+            enable = member == "EnableUnitFiles"
+            assert args == ([["beta.service"], False, False] if enable else [["beta.service"], False]), args
+            self.units["beta.service"][3] = "enabled" if enable else "disabled"
+            if enable:
+                self.send(2, reply, "ba(sss)", (True, []))
+            else:
+                self.send(2, reply, "a(sss)", ([],))
+        elif member in ("Subscribe", "Unsubscribe", "Reload"):
             self.send(2, reply)
         elif member == "ListUnits":
             self.send(2, reply, "a(ssssssouso)", ([(name, row[0], "loaded", row[1], row[2], "", self.object(name), 0, "", "/") for name, row in loaded.items()],))
