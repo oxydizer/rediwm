@@ -5,6 +5,7 @@ const c = @import("native_scene");
 const wl = @import("native_resource.zig");
 const motions = @import("native_direct_motion.zig");
 const relative_trace = @import("native_relative_trace.zig");
+const PolkitKeys = @import("native_polkit_keys.zig");
 const strict_dwt = @import("input/strict_dwt.zig");
 const pointer_devices = @import("native_direct_pointer.zig");
 const touch_devices = @import("native_direct_touch.zig");
@@ -286,6 +287,7 @@ const Input = struct {
     fn removePhysical(self: *Input, device: *c.struct_libinput_device) void {
         const removed = self.physical.fetchRemove(device) orelse return;
         const pad = removed.value.pad orelse return;
+        PolkitKeys.padLost(self.seat);
         if (!pad.enabled_once and !pointer_devices.strictEnabled(&self.pointer_settings, device)) return;
         // libinput normally emits releases before removal. If one was not
         // delivered, close only a sequence that this device forwarded.
@@ -526,7 +528,7 @@ const Input = struct {
                 switch (kind) {
                     c.LIBINPUT_EVENT_POINTER_BUTTON => {
                         const pressed = c.libinput_event_pointer_get_button_state(event) == c.LIBINPUT_BUTTON_STATE_PRESSED;
-                        if (!pad.button(c.libinput_event_pointer_get_button(event), pressed, blocked)) return;
+                        if (!PolkitKeys.padButton(self.seat, &self.physical, pad, c.libinput_event_pointer_get_button(event), pressed, blocked)) return;
                     },
                     c.LIBINPUT_EVENT_POINTER_SCROLL_FINGER, c.LIBINPUT_EVENT_POINTER_SCROLL_CONTINUOUS => {
                         inline for (.{ c.LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL, c.LIBINPUT_POINTER_AXIS_SCROLL_HORIZONTAL }, 0..) |axis, index| {
@@ -1605,6 +1607,7 @@ export fn direct_input_probe_poll(handle: ?*c.struct_direct_input, timeout_ms: c
 
 export fn direct_input_stop(handle: ?*c.struct_direct_input) void {
     const input: *Input = @ptrCast(@alignCast(handle orelse return));
+    PolkitKeys.padLost(input.seat);
     if (input.seat.server.*.direct_input_owner == @as(?*anyopaque, @ptrCast(input))) {
         input.seat.server.*.direct_input_owner = null;
         input.seat.server.*.change_keyboard_group = null;

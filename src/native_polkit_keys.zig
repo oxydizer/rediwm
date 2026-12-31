@@ -10,6 +10,8 @@ serial: u64 = 0,
 draining: bool = false,
 uncertain: bool = false,
 buttons: u8 = 0,
+// Drain barrier only. The direct input map owns every device/code pair.
+pad_busy: bool = false,
 
 pub inline fn current(seat: *Seat) ?*Lease {
     const root = @import("root");
@@ -37,6 +39,7 @@ pub fn acquire(self: *Lease, seat: *Seat) u64 {
     self.serial += 1;
     self.uncertain = false;
     self.buttons = 0;
+    self.pad_busy = false;
     self.owner = seat;
     self.draining = false;
     seat.start_tap = 0;
@@ -53,9 +56,42 @@ pub fn retire(self: *Lease, seat: *Seat, serial: u64) bool {
 }
 
 pub fn checkDrain(self: *Lease, seat: *Seat) void {
-    if (self.buttons != 0 or self.uncertain or !self.draining or !neutral(seat)) return;
+    if (self.pad_busy or self.buttons != 0 or self.uncertain or !self.draining or !neutral(seat)) return;
     self.owner = null;
     focus.sync(seat);
+}
+
+// Called only for the pad selected by Input.physical, before the common
+// null-pointer callback loses the source. Preserve strict DWT filtering
+// exactly once. Its permissive unknown releases are not matched edges.
+pub inline fn padButton(seat: *Seat, devices: anytype, pad: *@import("input/strict_dwt.zig").Pointer, code: u32, pressed: bool, blocked: bool) bool {
+    const lease = current(seat) orelse return pad.button(code, pressed, blocked);
+    const tracked = code >= 0x110 and code <= 0x117;
+    const held = tracked and pad.forwarded.isSet(code);
+    if (!pad.button(code, pressed, blocked)) return false;
+    if (!tracked) {
+        lease.uncertain = true;
+    } else if (pressed) {
+        if (held) lease.uncertain = true;
+        lease.pad_busy = true;
+    } else if (held and lease.pad_busy) {
+        // Never retain map pointers across callbacks or device replacement.
+        var entries = devices.valueIterator();
+        while (entries.next()) |device| {
+            if (device.pad) |*other| if (other.forwarded.count() != 0) return false;
+        }
+        lease.pad_busy = false;
+        lease.checkDrain(seat);
+    }
+    return false;
+}
+
+pub inline fn padLost(seat: *Seat) void {
+    if (current(seat)) |lease| {
+        // Removal cleanup may emit a null-source release. Only a seat
+        // reset can retire unresolved ownership after losing the roster.
+        lease.uncertain = true;
+    }
 }
 
 // Only match edges on the replay's bound parent pointer stream. This

@@ -58,7 +58,7 @@ pub export fn seat_enter(data: ?*anyopaque, pointer: Pointer, parent_serial: u32
 pub export fn seat_leave(data: ?*anyopaque, pointer: Pointer, _: u32, _: Window) void {
     const seat = from(data);
     if (PolkitKeys.current(seat)) |lease| {
-        if (lease.buttons != 0) lease.uncertain = true;
+        if (lease.pad_busy or lease.buttons != 0) lease.uncertain = true;
     }
     seat.start_tap = 0;
     interruptTouch(seat, pointer);
@@ -543,7 +543,7 @@ pub fn keyboardOut(data: ?*anyopaque, _: Keyboard, _: u32, _: Window) callconv(.
     const seat = from(data);
     if (PolkitKeys.current(seat)) |lease| {
         // Keyboard leave does not release a physical pointer button.
-        if (lease.buttons != 0 or lease.uncertain) {
+        if (lease.pad_busy or lease.buttons != 0 or lease.uncertain) {
             lease.draining = true;
         } else PolkitKeys.reset(seat);
     }

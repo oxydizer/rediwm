@@ -51,3 +51,37 @@ export fn replay_polkit_retire(seat: *c.struct_seat, serial: u64) bool {
 export fn replay_polkit_focus(seat: *c.struct_seat, surface: *c.struct_surface) void {
     @import("native_seat_focus.zig").focus(seat, surface);
 }
+
+// Stand-ins for already registered pads. This exercises the actual filter
+// and lease handoff, not libinput discovery or hardware provenance.
+export fn replay_polkit_pad_edges(seat: *c.struct_seat) bool {
+    const std = @import("std");
+    const Keys = @import("native_polkit_keys.zig");
+    const Entry = struct { pad: ?@import("input/strict_dwt.zig").Pointer = .{} };
+    const alloc = std.heap.c_allocator;
+    var devices: std.AutoHashMapUnmanaged(u8, Entry) = .empty;
+    defer devices.deinit(alloc);
+    devices.put(alloc, 1, .{}) catch return false;
+    devices.put(alloc, 2, .{}) catch return false;
+    const first = &devices.getPtr(1).?.pad.?;
+    const second = &devices.getPtr(2).?.pad.?;
+    const serial = polkit_keys.acquire(seat);
+    if (serial == 0 or Keys.padButton(seat, &devices, first, 272, true, false)) return false;
+    if (!polkit_keys.retire(seat, serial)) return false;
+    c.seat_button(seat, null, 0, 10, 272, c.WL_POINTER_BUTTON_STATE_RELEASED);
+    if (Keys.padButton(seat, &devices, second, 272, false, false) or
+        Keys.padButton(seat, &devices, first, 273, false, false) or Keys.current(seat) == null) return false;
+    if (Keys.padButton(seat, &devices, second, 272, true, false) or
+        Keys.padButton(seat, &devices, first, 272, false, false) or Keys.current(seat) == null) return false;
+    if (Keys.padButton(seat, &devices, second, 272, false, false) or Keys.current(seat) != null) return false;
+
+    const next = polkit_keys.acquire(seat);
+    if (next == 0 or Keys.padButton(seat, &devices, first, 272, true, false)) return false;
+    if (!devices.remove(1)) return false;
+    Keys.padLost(seat);
+    if (!polkit_keys.retire(seat, next)) return false;
+    c.seat_button(seat, null, 0, 11, 272, c.WL_POINTER_BUTTON_STATE_RELEASED);
+    if (Keys.current(seat) == null) return false;
+    seat.server.*.reset_input.?(seat);
+    return Keys.current(seat) == null and !polkit_keys.retire(seat, next);
+}
