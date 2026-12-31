@@ -120,7 +120,7 @@ pub fn handleSecurityContextCommit(listener: *wl.Listener(*wlr.SecurityContextMa
 pub fn getSystemd(server: *Server) !*@import("../systemd.zig").Client {
     if (server.greeter_mode) return error.ServicesUnavailable;
     if (server.systemd_client) |client| return client;
-    const client = try @import("../systemd.zig").Client.create(server);
+    const client = try @import("../systemd.zig").Client.create(.of(server));
     server.systemd_client = client;
     return client;
 }

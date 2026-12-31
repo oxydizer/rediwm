@@ -2,7 +2,7 @@
 //! replace our dedicated drop-in, then let the D-Bus client reload its owner.
 const std = @import("std");
 const systemd = @import("systemd.zig");
-const gpa = @import("main.zig").gpa;
+const gpa = @import("memory").gpa;
 const Child = @import("session/child.zig");
 const platform = @import("platform");
 const c = @import("c");
@@ -25,7 +25,7 @@ pub fn start(client: *systemd.Client, unit: []const u8, value: []const u8) !void
     for (unit) |char| if (!std.ascii.isAlphanumeric(char) and std.mem.indexOfScalar(u8, "_.:@-\\", char) == null) return error.InvalidUnit;
     const req = try gpa.create(Request);
     errdefer gpa.destroy(req);
-    req.* = .{ .client = client, .io = client.server.io, .child = undefined };
+    req.* = .{ .client = client, .io = client.port.io, .child = undefined };
     var sockets: [2]c_int = undefined;
     if (c.socketpair(c.AF_UNIX, c.SOCK_STREAM | c.SOCK_CLOEXEC, 0, &sockets) != 0) return error.SocketPairFailed;
     defer {
@@ -55,7 +55,7 @@ pub fn start(client: *systemd.Client, unit: []const u8, value: []const u8) !void
     }
     _ = c.close(sockets[1]);
     sockets[1] = -1;
-    req.child = try Child.watch(gpa, client.server.wl_server.getEventLoop(), child.id.?, req, ready);
+    req.child = try Child.watch(gpa, client.port.loop, child.id.?, req, ready);
     client.edit_request = req;
 }
 
