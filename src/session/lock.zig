@@ -14,6 +14,7 @@ const col = @import("../color.zig");
 const xkb = @import("xkbcommon");
 const Server = @import("../Server.zig");
 const Output = @import("../Output.zig");
+const GuardScene = @import("../capture/prompt_scene.zig");
 const gpa = @import("../main.zig").gpa;
 const Buffer = @import("../panel_buffer.zig").PanelBuffer;
 const ui = @import("ui");
@@ -51,6 +52,7 @@ pub const Lock = struct {
     head_ids: [64]usize = undefined,
     head_count: usize = 0,
     output_watermark: usize = 0,
+    guards: ?[]GuardScene = null,
     /// Handles the clock and transient controls deadlines.
     timer: *wl.EventSource,
     user: [256]u8 = @splat(0),
@@ -206,6 +208,52 @@ pub const Lock = struct {
         return found;
     }
 
+    fn guardSlot(self: *Lock, identity: HeadIdentity, output: *const Output) ?usize {
+        if (self.installed_at != self or self.server.locker != self or
+            !identity.matches(self.server, output)) return null;
+        for (self.head_ids[0..self.head_count], 0..) |id, i| {
+            if (id == identity.id) return i;
+        }
+        return null;
+    }
+
+    fn guardKey(self: *Lock, identity: HeadIdentity) GuardScene.GuardKey {
+        return .{ .owner = self, .generation = identity.generation, .head_id = identity.id };
+    }
+
+    // Dormant CPU-only producer. Never import a caller's image or replace a
+    // slot during this generation. The returned buffer is borrowed.
+    fn buildGuard(self: *Lock, identity: HeadIdentity, output: *const Output) !*wlr.Buffer {
+        const i = self.guardSlot(identity, output) orelse return error.InvalidGuard;
+        if (self.guards == null) {
+            const slots = try gpa.alloc(GuardScene, self.head_count);
+            for (slots) |*slot| slot.* = .{};
+            self.guards = slots;
+        }
+        const slot = &self.guards.?[i];
+        const binding = self.guardKey(identity);
+        try slot.constructGuard(binding, output.wlr_output.width, output.wlr_output.height);
+        const base = slot.guardBuffer(binding) orelse return error.InvalidGuard;
+        return base;
+    }
+
+    fn ownsGuard(server: *Server, identity: HeadIdentity, output: *const Output, candidate: *const wlr.Buffer) bool {
+        if (server.active_lock_generation == 0 or server.active_lock_generation != identity.generation) return false;
+        const self = server.locker orelse return false;
+        const i = self.guardSlot(identity, output) orelse return false;
+        const slots = self.guards orelse return false;
+        const base = slots[i].guardBuffer(self.guardKey(identity)) orelse return false;
+        return base == candidate and base.width == output.wlr_output.width and base.height == output.wlr_output.height;
+    }
+
+    // No presentation consumer exists. Only trusted teardown drops custody.
+    fn releaseGuards(self: *Lock) void {
+        const slots = self.guards orelse return;
+        self.guards = null;
+        for (slots) |*slot| slot.revoke();
+        gpa.free(slots);
+    }
+
     pub fn engage(self: *Lock) void {
         const server = self.server;
         // First, so a crash anywhere below still restarts the session locked.
@@ -340,6 +388,7 @@ pub const Lock = struct {
 
     pub fn destroy(self: *Lock) void {
         self.retireIdentity();
+        self.releaseGuards();
         if (self.client) |client| client.end();
         self.timer.remove();
         @import("greeter_leave.zig").deinit(self);
@@ -502,6 +551,19 @@ test "lock head identity expires on replacement, address reuse and destruction" 
     const second = Lock.headIdentity(&server, head) orelse return error.MissingLockIdentity;
     try std.testing.expect(second.generation > first.generation and !first.matches(&server, head));
     try std.testing.expect(second.matches(&server, head));
+    const other = Lock.headIdentity(&server, &outputs[1]) orelse return error.MissingLockIdentity;
+    const black = try lock.buildGuard(second, head);
+    const peer = try lock.buildGuard(other, &outputs[1]);
+    try std.testing.expect(Lock.ownsGuard(&server, second, head, black));
+    try std.testing.expect(!Lock.ownsGuard(&server, second, head, peer));
+    try std.testing.expect(!Lock.ownsGuard(&server, other, head, black));
+    try std.testing.expectError(error.InvalidGuard, lock.buildGuard(second, head));
+    // Even a separate, byte-identical allocation with the same key is foreign.
+    var foreign: GuardScene = .{};
+    defer foreign.revoke();
+    const key = lock.guardKey(second);
+    try foreign.constructGuard(key, black.width, black.height);
+    try std.testing.expect(!Lock.ownsGuard(&server, second, head, foreign.guardBuffer(key).?));
     // Exercise the tiled disable path, then simulate a rejected commit
     // restoring the head. No identity query observes the disabled interval.
     server.world.workspaces.active = true;
@@ -510,14 +572,33 @@ test "lock head identity expires on replacement, address reuse and destruction" 
     outputs[1].user_disabled = false;
     try std.testing.expect(outputs[1].isAvailable());
     try std.testing.expect(!second.matches(&server, head));
+    try std.testing.expect(!Lock.ownsGuard(&server, second, head, black) and !black.dropped);
+    const retained = black.lock();
+    defer retained.unlock();
+    lock.releaseGuards();
+    try std.testing.expect(retained.dropped);
     server.locker = null;
     lock.* = .{ .server = &server, .timer = timer };
     lock.install();
     const third = Lock.headIdentity(&server, head) orelse return error.MissingLockIdentity;
+    const fresh = try lock.buildGuard(third, head);
+    try std.testing.expect(!Lock.ownsGuard(&server, third, head, retained));
+    try std.testing.expect(!Lock.ownsGuard(&server, second, head, fresh));
+    var watch: GuardScene.Retirement = .{};
+    try std.testing.expect(watch.arm(&lock.guards.?[0]));
+    defer watch.disarm();
+    const held = fresh.lock();
+    var holding = true;
+    defer if (holding) held.unlock();
     server.next_output_id += 1; // Even a transient new head changed the roster.
     try std.testing.expect(!third.matches(&server, head));
     lock.destroy();
     alive = false;
+    try std.testing.expect(!Lock.ownsGuard(&server, third, head, held));
+    try std.testing.expect(held.dropped and !watch.destroyed);
+    holding = false;
+    held.unlock();
+    try std.testing.expect(watch.destroyed);
     try std.testing.expect(server.active_lock_generation == 0);
     try std.testing.expect(!third.matches(&server, head));
     server.locker = null;

@@ -16,10 +16,14 @@ pub const Binding = struct {
     head: Head,
 };
 
+// A guard has no prompt ticket and cannot satisfy a prompt ledger lookup.
+pub const GuardKey = struct { owner: *const anyopaque, generation: u64, head_id: usize };
+const Origin = union(enum) { prompt: Binding, guard: GuardKey };
+
 const Storage = struct {
     base: wlr.Buffer,
     pixels: []u32,
-    binding: Binding,
+    binding: Origin,
     width: i32,
     height: i32,
     revoked: bool = false,
@@ -178,6 +182,16 @@ pub fn constructEmpty(self: *Scene, binding: Binding, width: i32, height: i32) !
     if (self.origin != null or width <= 0 or height <= 0 or binding.head.id == 0 or
         binding.topology == 0 or binding.seat_epoch == 0 or binding.ticket.manager_generation == 0 or
         !binding.ticket.challenge.valid()) return error.InvalidEmptyScene;
+    try self.constructBlack(.{ .prompt = binding }, width, height);
+}
+
+pub fn constructGuard(self: *Scene, key: GuardKey, width: i32, height: i32) !void {
+    if (self.origin != null or width <= 0 or height <= 0 or key.generation == 0 or key.head_id == 0)
+        return error.InvalidGuard;
+    try self.constructBlack(.{ .guard = key }, width, height);
+}
+
+fn constructBlack(self: *Scene, binding: Origin, width: i32, height: i32) !void {
     const count = try std.math.mul(usize, @intCast(width), @intCast(height));
     if (count > 4096 * 2160) return error.EmptySceneTooLarge;
     const storage = try allocator.create(Storage);
@@ -194,7 +208,10 @@ pub fn constructEmpty(self: *Scene, binding: Binding, width: i32, height: i32) !
 // take a wlroots lock. Never cast a candidate output buffer to Storage.
 pub fn buffer(self: *const Scene, binding: Binding) ?*wlr.Buffer {
     if (self.origin != self) return null;
-    const frozen = if (self.gpu) |gpu| gpu.binding else (self.storage orelse return null).binding;
+    const frozen = if (self.gpu) |gpu| gpu.binding else switch ((self.storage orelse return null).binding) {
+        .prompt => |ticket| ticket,
+        .guard => return null,
+    };
     if (frozen.ledger != binding.ledger or frozen.owner != binding.owner or
         frozen.ticket.manager_generation != binding.ticket.manager_generation or
         !frozen.ticket.challenge.eql(binding.ticket.challenge) or frozen.seat_epoch != binding.seat_epoch or
@@ -206,10 +223,29 @@ pub fn buffer(self: *const Scene, binding: Binding) ?*wlr.Buffer {
             gpu.producer.render != gpu.sync.render or gpu.producer.display != gpu.sync.display) return null;
         return base;
     }
+    return self.cpuBuffer();
+}
+
+fn cpuBuffer(self: *const Scene) ?*wlr.Buffer {
     const storage = self.storage orelse return null;
     if (storage.revoked or storage.base.dropped or storage.base.impl != &Storage.impl or
         storage.base.width != storage.width or storage.base.height != storage.height) return null;
     return &storage.base;
+}
+
+// This only verifies storage provenance. The owning Lock independently
+// checks its live generation, frozen roster and exact slot on every use.
+pub fn guardBuffer(self: *const Scene, key: GuardKey) ?*wlr.Buffer {
+    if (self.origin != self or self.gpu != null) return null;
+    const storage = self.storage orelse return null;
+    switch (storage.binding) {
+        .prompt => return null,
+        .guard => |bound| if (bound.owner != key.owner or bound.generation != key.generation or
+            bound.head_id != key.head_id) return null,
+    }
+    const base = self.cpuBuffer() orelse return null;
+    if (base.accessing_data_ptr or !std.mem.allEqual(u32, storage.pixels, black)) return null;
+    return base;
 }
 
 // Check the entire canonical image at the two custody boundaries, never
