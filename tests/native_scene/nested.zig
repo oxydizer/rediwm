@@ -287,6 +287,12 @@ var dispatch_fails = false;
 var frame_proof = false;
 var receipts_submitted: u64 = 0;
 var receipts_presented: u64 = 0;
+var animation_ticks: u64 = 0;
+
+export fn desktop_animation_presented(_: *Server, head: c_uint) void {
+    if (head != 0) @panic("unexpected nested animation output");
+    animation_ticks += 1;
+}
 var last_receipt: u64 = 0;
 fn receiptSubmit(_: ?*anyopaque, head: c_uint) callconv(.c) u64 {
     expect(head == 0) catch unreachable;
@@ -682,7 +688,10 @@ fn frameProof(state: *Server) !void {
         return error.InitialCommit;
     }
     try expect(state.request_frame.?(state));
+    const before_tick = animation_ticks;
     if (find(&c.wl_callback_interface)) |tick| callback(tick);
+    // An animation tick cannot satisfy a wait for a presented frame.
+    try expect(animation_ticks == before_tick + 1);
     try expect(receipts_presented == 0);
     var index = find(&c.wp_presentation_feedback_interface) orelse return error.NoFeedback;
     events(c.struct_wp_presentation_feedback_listener, index).presented.?(dataOf(index), trace.proxy(c.struct_wp_presentation_feedback, index), 0, 1, 0, 0, 0, 1, 0);
