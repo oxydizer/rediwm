@@ -46,22 +46,12 @@ also includes private fixtures and partially implemented commands.
 Run `python3 tools/ipc_coverage.py --matrix` from the checkout root
 to see which Classic tests depend on missing commands or wait predicates.
 
-At the #941 reconciliation with `b819a42be`, the native dispatcher covers
-109 of 125 wire names, including fixture-only and partial routes. The
-remaining names fall into these groups.
-
-| Area | Missing commands |
-| --- | --- |
-| Animation | `get_animations`, `set_anim_time` |
-| Idle | `get_idle_state`, `set_idle_config`, `advance_idle_time` |
-| Night Light | `get_night_light`, `set_night_light`, `set_night_light_clock` |
-| Session | `get_services`, `set_service_mode`, `restart_shell`, `stop_xwayland` |
-| Storage | `storage.mount`, `storage.unmount` |
-| Other | `hold`, `theme.install` |
-
-The separate #961 qualification candidate adds `get_night_light` and
-`get_services` and introduces a new `show_desktop` command. The counts
-above use the registry on the integration branch.
+All 125 v1 names have a dispatch route. This includes the 16 session,
+display, gesture and service commands added after the initial #941
+reconciliation. The request and action switches are exhaustive. The
+coverage matrix distinguishes partial implementations and test-only
+commands from ordinary commands. A complete name inventory does not
+establish that every option or Classic test works.
 
 - Ordinary clients can observe and manage windows, subscribe to filtered
   changes, open Start or the launcher, and update supported preferences.
@@ -218,17 +208,17 @@ before handling the real event. External focus transitions, layout relocation,
 lock/reset, device removal and disconnect retire it. Cancellation never accepts
 a switcher or runs the shortcut release handler. A focus transition directly
 caused by an authorized key event follows ordinary seat semantics. No polling
-or presentation scheduling changes. `key_press` and text entry remain separate
-future routes.
+or presentation scheduling changes. `key_press` and `type_text` also use the private seat.
 
 ### Private fixture navigation
 
 With `-Dnative-test-input=true`, the managed simulated KMS fixture accepts
-`swipe` and `pinch` over IPC v1. Automation must be enabled at startup and
+`swipe`, `pinch` and `hold` over IPC v1. Automation must be enabled at startup and
 remain enabled. The seat must be active and unlocked. Even a sandbox with
-an IPC grant cannot use these commands. The fixture uses native navigation
-directly. It sends no gesture events to clients and does not implement
-`hold` or momentum.
+an IPC grant cannot use these commands. Swipe and pinch exercise native desktop navigation.
+A hold begins or ends a Wayland gesture on the pointer's client. Changing
+the window or crossing the lock boundary cancels delivery. A disconnected
+caller cannot leave the gesture active. Hold has no update phase.
 
 Use one socket for `begin`, any `update` requests and `end`. Only one gesture
 can run on the seat. Supply `fingers` at begin (the Classic default is two).
@@ -1048,15 +1038,60 @@ hidden-text, sensitive-data and PIN suppression, explicit disable/reenable,
 start-menu composition token, focus change, and method disconnect. It never touches the
 login session's IME or input devices.
 
-### Idle policy dependency
+### Session, time and display policy
 
-At checkpoint be956d7a, Clint implements per-client idle-notify and visible
-Wayland idle-inhibition lifetimes, not a global blank/suspend idle policy.
-The separate open #885 (D-Bus keep-awake), #887 (idle display-off, dependent
-on #885), and #889 (lid observation, dependent on #887) implement that
-underlying work. Global `get_idle_state`, `set_idle_config`, and
-`advance_idle_time` remain unsupported at this checkpoint rather than
-publishing fake policy deadlines or simulated production power effects.
+`get_animations` samples the current native menu slide with the shared
+animation serializer. The site identifies the menu, including
+`start_menu.slide` and `power_menu.slide`. Classic-only animations have
+no native samples. `set_anim_time` sets the private fixture's animation
+clock in milliseconds. Pass null to return to the presentation clock.
+
+`get_idle_state` reads seat activity, visible Wayland inhibitors, session
+bus inhibitors and ongoing captures. The managed session resolves the
+current power profile before applying temporary `set_idle_config` overrides.
+Zero disables a deadline. Blanking waits for submitted flips, and the
+first input wakes the displays. Automatic suspend requires verified
+login authority and a positive power capability. `advance_idle_time`
+is private to the simulated seat. A simulated suspend records a request
+without asking the test machine to sleep.
+
+`get_night_light` reports the schedule and the status of each display's
+color table on a managed seat. `set_night_light` serializes live changes
+and persistent writes through the config worker. Display updates follow
+the hardware path. An atomic table can travel with a frame. A legacy
+table may remain pending until a mode change. The HDR path keeps its
+own color conversion. `set_night_light_clock` freezes the schedule at a
+Unix timestamp in the fixture. Null restores system time.
+
+All three clock overrides require an authorized, unsandboxed simulated
+KMS fixture with test input and automation enabled. They are absent from
+normal capabilities.
+
+### Services and lifecycle
+
+- `get_services` leases the shared systemd client. `set_service_mode`
+  uses the same startup policy validation and asynchronous systemd
+  action as Settings. An accepted request can still fail at systemd.
+- `storage.mount` and `storage.unmount` submit a manual operation to
+  the UDisks monitor. The response preserves the peer's request ID and
+  reports the actual result. A concurrent request returns StorageBusy.
+- `theme.install` runs the sibling rediwm-theme helper on the disk worker.
+  It accepts directories and ZIP files. Replacing the active theme
+  triggers the normal theme reload.
+- `stop_xwayland` signals only Clint's owned Xwayland child. A compositor
+  with no owned, published server returns XwaylandNotRunning.
+- `restart_shell` disconnects applications, tears down the desktop and
+  re-executes the compositor with its original arguments. Inherited DRM
+  or Xwayland descriptors and benchmark sessions cannot be relaunched.
+  A supervised session waits for its initial readiness acknowledgment.
+
+Build the Wayland gesture observer with `make -C tests/native_scene smoke`
+before running `ipc_gestures.py`. Run `ipc_session.py`, `services_ipc.py`
+and `state_queries_ipc.py` in
+`tests/native_scene` using the Pixman fixture environment above.
+`ipc_lifecycle.py` needs the ordinary Classic build and a nested native
+desktop built with `-Dnative-xwayland=true`. The test stops its own
+Xwayland process and restarts only the disposable child compositor.
 
 ### Native window process samples (partial)
 

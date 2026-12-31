@@ -26,7 +26,7 @@ class CoverageTest(unittest.TestCase):
 
         profile = Path(__file__).with_name("clint_ipc_contracts.json")
         commands = json.loads(profile.read_text(), object_pairs_hook=unique)["commands"]
-        self.assertFalse(set(commands) - set(ipc_coverage.commands()))
+        self.assertEqual(set(commands), set(ipc_coverage.commands()))
         self.assertIn("event_stream", commands)
 
     def test_partial_forms(self):

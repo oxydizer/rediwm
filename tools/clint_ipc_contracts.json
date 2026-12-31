@@ -1,6 +1,6 @@
 {
   "scope": "private simulated KMS qualification stack; NOT the currently installed or default compositor",
-  "source_checkpoint": "Clint IPC reconciliation of 44283e5ab with b819a42be",
+  "source_checkpoint": "Clint IPC v1 with session actions on the #941 reconciliation",
   "commands": {
     "version": "present",
     "capabilities": "present",
@@ -110,7 +110,23 @@
     "get_text_input": "partial",
     "get_processes": "partial",
     "set_cursor_theme": "partial",
-    "open_launcher": "present"
+    "open_launcher": "present",
+    "get_animations": "partial",
+    "set_anim_time": "fixture_only",
+    "hold": "fixture_only",
+    "get_idle_state": "partial",
+    "set_idle_config": "partial",
+    "advance_idle_time": "fixture_only",
+    "get_night_light": "partial",
+    "set_night_light": "partial",
+    "set_night_light_clock": "fixture_only",
+    "get_services": "present",
+    "set_service_mode": "partial",
+    "restart_shell": "partial",
+    "stop_xwayland": "partial",
+    "storage.mount": "partial",
+    "storage.unmount": "partial",
+    "theme.install": "present"
   },
   "wait_predicates": [
     "window_mapped",
