@@ -222,7 +222,7 @@ $(out)/sector-validate-test.o: ../../tests/native_scene/sector_validate.c ../sce
 
 .PHONY: test-gles
 test-gles: $(out)/gles.zig $(out)/sector-validate-test.o
-	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene --dep desktop_model -Mroot=../native_gles.zig -Mnative_scene=$< -femit-bin=$(out)/gles-test.o -Mdesktop_model=../desktop_model/mod.zig
+	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene $(band_ui_dep) --dep desktop_model -Mroot=../native_gles.zig -Mnative_scene=$< -femit-bin=$(out)/gles-test.o $(band_ui_modules) -Mdesktop_model=../desktop_model/mod.zig
 	zig test $(ZIG_FLAGS) -lc --dep native_scene --dep desktop_model -Mroot=../../tests/native_scene/gles.zig -Mnative_scene=$< $(out)/gles-test.o $(out)/sector-validate-test.o $(shell pkg-config --libs wayland-client wayland-server pixman-1) -lm -Mdesktop_model=../desktop_model/mod.zig
 	zig test $(ZIG_FLAGS) -lc --dep native_scene --dep desktop_model -Mroot=../native_overlay_reuse.zig -Mnative_scene=$< -Mdesktop_model=../desktop_model/mod.zig
 	zig test $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../native_backdrop.zig -Mnative_scene=$(out)/seat.zig $(shell pkg-config --libs pixman-1)
