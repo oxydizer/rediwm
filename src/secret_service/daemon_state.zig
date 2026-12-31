@@ -1,6 +1,5 @@
 //! Vault-backed service state, owned by the standalone daemon's worker.
-//! This increment exposes only collection metadata and explicit locking.
-//! Negotiation and encrypted item operations are private-fixture only.
+//! The bus host must authenticate senders and own the local unlock UI.
 const std = @import("std");
 const items = @import("vault_items.zig");
 const records = @import("vault_records.zig");
@@ -138,6 +137,9 @@ pub fn StateType(comptime wire: type) type {
         const State = @This();
         store: items.ItemStore,
         sessions: sessions.Registry(wire) = .{},
+        // Preserve the stricter offline fixture policy. Negotiating a transport
+        // key never authorizes access to locked records.
+        negotiate_locked: bool = false,
         change: ?Change = null,
         prompts: prompts.Registry(wire) = .{},
         prompt_to_start: ?u64 = null,
@@ -396,7 +398,7 @@ pub fn StateType(comptime wire: type) type {
             try bytes.done();
             try reader.done();
             if (peer.len == 0 or peer.len > handshake.public_size) return error.InvalidArguments;
-            if (self.isLocked()) return error.VaultLocked;
+            if (self.isLocked() and !self.negotiate_locked) return error.VaultLocked;
             // Admission and reply construction precede publication. The worker
             // is single-threaded, so the prospective ID cannot change.
             const id = try self.sessions.prospectiveId(owner);
@@ -491,7 +493,8 @@ pub fn StateType(comptime wire: type) type {
         }
 
         fn setItemProperty(self: *State, id: u64, reader: *wire.Reader) !void {
-            errdefer if (self.isLocked()) self.sessions.clear();
+            const initially_locked = self.isLocked();
+            errdefer if (!initially_locked and self.isLocked()) self.sessions.clear();
             if (!eq(try reader.string(), item_interface)) return error.UnknownProperty;
             const name = try reader.string();
             if (eq(name, "Locked") or eq(name, "Created") or eq(name, "Modified")) return error.PropertyReadOnly;
@@ -538,7 +541,8 @@ pub fn StateType(comptime wire: type) type {
         }
 
         fn setSecret(self: *State, owner: []const u8, id: u64, reader: *wire.Reader) !void {
-            errdefer if (self.isLocked()) self.sessions.clear();
+            const initially_locked = self.isLocked();
+            errdefer if (!initially_locked and self.isLocked()) self.sessions.clear();
             try reader.alignTo(8);
             const session_path = try reader.objectPath();
             const iv = try readBytes(reader);
@@ -559,18 +563,18 @@ pub fn StateType(comptime wire: type) type {
         }
 
         fn deleteItem(self: *State, id: u64, reader: *wire.Reader, out: *wire.Writer) !void {
-            errdefer if (self.isLocked()) self.sessions.clear();
+            const initially_locked = self.isLocked();
+            errdefer if (!initially_locked and self.isLocked()) self.sessions.clear();
             try reader.done();
-            // The protocol has no session parameter for Delete; only this
-            // isolated synthetic fixture permits direct unlocked deletion.
+            // Delete and Properties.Set are sessionless. The private user bus
+            // is the trust boundary. get() still requires an unlocked vault.
             _ = try self.store.get(id);
             try out.objectPath("/");
             try self.store.delete(id);
             self.change = .{ .deleted = id };
         }
 
-        /// The standalone fixture stores only synthetic values. This path
-        /// cannot be used with a live keyring until separately qualified.
+        /// Require a caller-owned encrypted transfer for every secret read.
         fn getSecrets(self: *State, owner: []const u8, reader: *wire.Reader, out: *wire.Writer) !void {
             var objects = try reader.array(4);
             var ids: [max_items_per_reply]u64 = undefined;
@@ -610,12 +614,12 @@ pub fn StateType(comptime wire: type) type {
             return result;
         }
 
-        /// Only the explicit synthetic fixture may exercise this write path.
         /// The legacy encrypted transfer is not an authentication mechanism.
         fn createItem(self: *State, owner: []const u8, reader: *wire.Reader, out: *wire.Writer) !void {
             // A stale or uncertain storage commit can lock the vault. Retire
             // the transport keys as part of that same failure.
-            errdefer if (self.isLocked()) self.sessions.clear();
+            const initially_locked = self.isLocked();
+            errdefer if (!initially_locked and self.isLocked()) self.sessions.clear();
             var properties = try reader.array(8);
             var label: ?[]const u8 = null;
             var attrs: [records.max_attrs]records.Attribute = undefined;

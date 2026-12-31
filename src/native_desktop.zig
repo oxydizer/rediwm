@@ -85,7 +85,7 @@ const NativeBrightness = backlight.For(Host, struct {
         }
         if (kind == .keyboard) return;
         if (level) |confirmed| {
-            if (request == .steps and allowed(host)) host.osd.show(.{ .kind = .brightness, .level = confirmed }, @import("platform").clock.monotonicMs());
+            if (request == .steps and allowed(host)) host.osd.show(.{ .kind = .brightness, .level = confirmed }, @import("platform").channel.nowMs(self.io));
         }
         if (request != .query and level == null and allowed(host)) {
             _ = host.notifications.postNotification(@import("i18n").tr("Power"), 0, "", @import("i18n").tr("Brightness could not be changed. Check backlight support and permissions."), "", &.{}, 1, false, true, 4000, "", null) catch return;
@@ -168,6 +168,7 @@ pub const Host = struct {
     target: KeyTarget = undefined,
     keys: Keys = undefined,
     guard: ?*Guard = null,
+    vault: @import("native_vault.zig").State = .{},
     polkit: @import("native_polkit.zig").State = .{},
     managed_seat: bool,
     supervised_session: bool = false,
@@ -727,6 +728,8 @@ pub const Host = struct {
     pub fn stop(context: ?*anyopaque) callconv(.c) void {
         const self = from(context);
         const app = &self.app.?;
+        self.vault.ready = false;
+        @import("native_vault.zig").stop(self);
         @import("native_polkit.zig").stop(self);
         @import("native_config_reload.zig").stop(self);
         if (@import("native_options").test_capture) @import("native_test_screenshot.zig").Manager.deinit(self);
@@ -890,6 +893,7 @@ pub fn main(init: std.process.Init) u8 {
         .session_ready = if (supervised) Host.sessionReady else null,
         .announce_lock = Host.announceLock,
         .guard_paint = Host.guardPaint,
+        .vault_shortcut = @import("native_vault.zig").shortcut,
         .polkit_cancel = @import("native_polkit.zig").cancel,
         .polkit_key = @import("native_polkit.zig").key,
         .guard_key = if (auth_enabled) Host.guardKey else null,

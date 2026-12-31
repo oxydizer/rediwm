@@ -426,7 +426,15 @@ const Input = struct {
         }
         self.ownLayout();
         const paired = code < key_count and self.polkit_keys.isSet(code);
-        if (modal or paired) {
+        // Ctrl+Alt+Shift+U. Only direct keyboards reach this branch.
+        var vault_edge = false;
+        if (code == 22 and pressed and trusted and !paired and self.session != null and
+            self.seat.active and server.locker == null and !server.capture_suspended and server.desktop_input != null)
+        {
+            const host = server.desktop_input;
+            if (host.*.vault_shortcut) |shortcut| vault_edge = shortcut(host.*.context, state);
+        }
+        if (modal or paired or vault_edge) {
             self.seat.start_tap = 0;
             if (code >= key_count) return;
             self.polkit_keys.setValue(code, pressed);
