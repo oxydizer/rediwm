@@ -192,6 +192,7 @@ fn addDesktopTests(b: *std.Build, module: *std.Build.Module, desktop_model: *std
         .{ .name = "test-native-audio-service", .description = "Exercise native audio service policy and confirmed device availability", .filters = &.{ "native audio service", "snapshot owns device", "mixer topology" } },
         .{ .name = "test-native-volume", .description = "Exercise shared production mixer widgets", .filters = &.{"native volume view"} },
         .{ .name = "test-native-brightness", .description = "Exercise shared brightness request and native authorization policy", .filters = &.{ "native brightness", "brightness result", "backlight steps" } },
+        .{ .name = "test-native-screen-off", .description = "Exercise when idle displays go off", .filters = &.{"native screen off"} },
         .{ .name = "test-native-osd", .description = "Exercise native confirmed hardware feedback and idle deadlines", .filters = &.{"native OSD"} },
         .{ .name = "test-native-media", .description = "Exercise native media service routing and private bus policy", .filters = &.{"native media service"} },
         .{ .name = "test-native-settings", .description = "Exercise retained native Settings and service guards", .filters = &.{"native settings"} },

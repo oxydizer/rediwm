@@ -63,6 +63,7 @@ pub fn hover(seat: *Seat, target: ?*Surface) void {
     // the new client. The callback is null outside the private fixture.
     if (seat.server.*.cancel_test_scroll) |cancel| cancel(seat.server.*.direct_input_owner, false);
     seat.selection_enter_serial = 0;
+    c.gestures_leave(seat, target);
     const leave = nextSerial(seat);
     const enter = nextSerial(seat);
     var leaving = Devices.init(&seat.pointers);

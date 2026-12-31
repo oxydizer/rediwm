@@ -336,6 +336,7 @@ struct libinput_event_pointer *libinput_event_get_pointer_event(struct libinput_
 
 #define EVENT(field) (((struct libinput_event *)event)->field)
 int libinput_event_gesture_get_finger_count(struct libinput_event_gesture *event) { return EVENT(first); }
+double libinput_event_gesture_get_angle_delta(struct libinput_event_gesture *event) { return EVENT(second); }
 double libinput_event_gesture_get_scale(struct libinput_event_gesture *event) { return EVENT(first) / 1000.0; }
 double libinput_event_gesture_get_dx(struct libinput_event_gesture *event) { return EVENT(first); }
 double libinput_event_gesture_get_dy(struct libinput_event_gesture *event) { return EVENT(second); }

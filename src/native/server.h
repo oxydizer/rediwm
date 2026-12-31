@@ -16,6 +16,7 @@ struct graphics;
 struct gpu_image;
 struct desktop_idle_sample;
 struct desktop_output_info;
+struct desktop_gamma;
 struct desktop_input_device;
 struct desktop_window;
 
@@ -37,6 +38,8 @@ struct native_output {
   // True only for a live managed output with CPU scanout and no direct
   // graphics controller. Native composed GPU Canvas is qualified on that path.
   bool (*canvas_composed_only)(struct server *);
+  void (*refresh_gamma)(struct server *);
+  bool (*gamma_state)(struct server *, const char *name, struct desktop_gamma *);
 };
 
 struct server {
@@ -58,6 +61,11 @@ struct server {
   struct wl_list captures;
   uint64_t capture_epoch, capture_ticket, capture_clipboard_sequence;
   bool capture_suspended;
+  /* Off because the session is idle. Null without displays of our own. */
+  bool displays_dark;
+  /* As soon as no frame is on its way. */
+  bool displays_darkening;
+  void (*set_dark)(struct server *, bool);
   // Enabled only for a physical benchmark with KMS timing.
   bool (*idle_probe)(struct server *, struct desktop_idle_sample *);
   bool (*move_probe)(struct server *, bool changed, uint64_t request_ns);
@@ -85,6 +93,8 @@ struct server {
                                 size_t capacity, uint64_t epoch, uint64_t layout);
   uint64_t capture_layout_revision;
   void *desktop_capture_pending;
+  /* A capture began or ended. Null without a seat. */
+  void (*captures_changed)(struct server *);
   pixman_image_t *output;
   const char *socket;
   char path[128], temporary[128];

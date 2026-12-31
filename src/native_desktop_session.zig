@@ -50,6 +50,11 @@ pub fn startupReached(context: ?*anyopaque, step: native.enum_startup_step) call
     from(context).startup.reached(@fromBackingInt(step));
 }
 
+pub fn idleChanged(context: ?*anyopaque) callconv(.c) void {
+    const self = from(context);
+    self.screen_off.update(self);
+}
+
 pub fn sessionReady(context: ?*anyopaque) callconv(.c) bool {
     const self = from(context);
     var map = self.app.?.worker.cloneChildEnv() catch return false;
@@ -116,6 +121,11 @@ pub fn powerReset(context: *anyopaque) void {
 
 pub fn powerUnavailable(context: *anyopaque, err: @import("dbus").Connection.Failure) void {
     if (from(context).power_actions) |*actions| actions.unavailable(err);
+}
+
+pub fn systemSleep(context: *anyopaque, starting: bool) void {
+    // The timer does not run during suspend.
+    if (!starting) @import("native_night_light.zig").update(from(context));
 }
 
 pub fn powerSessionResolved(context: *anyopaque) void {

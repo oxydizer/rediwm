@@ -148,6 +148,7 @@ pub const Session = struct {
         if (self.gpu_delivered != 0) std.debug.print("native GPU capture delivered={d}\n", .{self.gpu_delivered});
         self.releaseSpare();
         c.wl_list_remove(&self.link);
+        if (self.source.server.captures_changed) |notify| notify(self.source.server);
         self.fail(c.EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_STOPPED);
         if (self.resource != null) c.ext_image_copy_capture_session_v1_send_stopped(self.resource);
         if (self.source.server.publish != null) c.desktop_changed(self.source.server);
@@ -276,6 +277,8 @@ pub const Session = struct {
             @import("native_capture.zig").managedRecorder(client);
         self.active = true;
         c.wl_list_insert(&origin.server.captures, &self.link);
+        // At once: the displays could be about to go off.
+        if (origin.server.captures_changed) |notify| notify(origin.server);
         self.constrain(view.box);
         c.desktop_changed(origin.server);
     }

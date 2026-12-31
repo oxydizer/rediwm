@@ -17,7 +17,7 @@ const HeldKeys = @import("native_held_keys.zig").For(?*c.struct_libinput_device)
 const keyboard_group = @import("native_keyboard_group.zig");
 const switcher = @import("native_switcher.zig");
 const navigation = @import("native_navigation.zig");
-const Navigation = union(enum) { swipe: navigation.Swipe, pinch: navigation.Pinch };
+const Navigation = union(enum) { swipe: navigation.Swipe, pinch: navigation.Pinch, client: c.enum_seat_gesture };
 const NavigationEnd = enum { cancel, finish, invalid, retire };
 const alloc = std.heap.c_allocator;
 const Seat = c.struct_seat;
@@ -572,6 +572,7 @@ pub const Input = struct {
         self.test_gesture = null;
         self.navigation_device = null;
         switch (active) {
+            .client => c.gesture_end(self.seat, c.frame_time_ms(), reason != .finish),
             .swipe => |swipe| if (reason == .cancel) swipe.cancel(self.seat),
             .pinch => |pinch| switch (reason) {
                 .cancel, .finish => pinch.finish(self.seat, reason == .cancel),
@@ -583,22 +584,30 @@ pub const Input = struct {
     fn gesture(self: *Input, device: ?*c.struct_libinput_device, event: ?*c.struct_libinput_event_gesture, kind: EventType) void {
         const source = device orelse return;
         c.idle_activity(self.seat);
+        const hold = kind == c.LIBINPUT_EVENT_GESTURE_HOLD_BEGIN or kind == c.LIBINPUT_EVENT_GESTURE_HOLD_END;
         const pinch = kind == c.LIBINPUT_EVENT_GESTURE_PINCH_BEGIN or kind == c.LIBINPUT_EVENT_GESTURE_PINCH_UPDATE or kind == c.LIBINPUT_EVENT_GESTURE_PINCH_END;
-        if (kind == c.LIBINPUT_EVENT_GESTURE_SWIPE_BEGIN or kind == c.LIBINPUT_EVENT_GESTURE_PINCH_BEGIN) {
+        if (kind == c.LIBINPUT_EVENT_GESTURE_SWIPE_BEGIN or kind == c.LIBINPUT_EVENT_GESTURE_PINCH_BEGIN or kind == c.LIBINPUT_EVENT_GESTURE_HOLD_BEGIN) {
             self.endNavigation(.cancel);
             const fingers = c.libinput_event_gesture_get_finger_count(event);
-            if ((if (pinch) fingers < 2 else fingers != 3) or c.libinput_device_has_capability(source, c.LIBINPUT_DEVICE_CAP_GESTURE) == 0 or
+            if (fingers < 1 or c.libinput_device_has_capability(source, c.LIBINPUT_DEVICE_CAP_GESTURE) == 0 or
                 !strict_dwt.physical(c, source, "ID_INPUT_TOUCHPAD") or strict_dwt.physical(c, source, "ID_INPUT_POINTINGSTICK")) return;
             if (self.physical.getPtr(source)) |physical| {
                 if (pointer_devices.strictEnabled(&self.pointer_settings, source) and self.typing(physical.seat, c.libinput_event_gesture_get_time_usec(event))) return;
             }
-            if (self.beginNavigation(pinch)) self.navigation_device = source;
+            if (hold or (if (pinch) fingers < 2 else fingers != 3) or !self.beginNavigation(pinch)) {
+                const route: c.enum_seat_gesture = if (hold) c.GESTURE_HOLD else if (pinch) c.GESTURE_PINCH else c.GESTURE_SWIPE;
+                self.navigation = .{ .client = route };
+                c.gesture_begin(self.seat, route, c.frame_time_ms(), @intCast(fingers));
+            }
+            self.navigation_device = source;
             return;
         }
         if (self.navigation_device != source) return;
         const active = if (self.navigation) |*value| value else return;
-        if (pinch != (active.* == .pinch)) return;
-        if (kind == c.LIBINPUT_EVENT_GESTURE_SWIPE_END or kind == c.LIBINPUT_EVENT_GESTURE_PINCH_END) {
+        if (active.* == .client) {
+            if (hold != (active.client == c.GESTURE_HOLD) or pinch != (active.client == c.GESTURE_PINCH)) return;
+        } else if (hold or pinch != (active.* == .pinch)) return;
+        if (hold or kind == c.LIBINPUT_EVENT_GESTURE_SWIPE_END or kind == c.LIBINPUT_EVENT_GESTURE_PINCH_END) {
             self.endNavigation(if (c.libinput_event_gesture_get_cancelled(event) != 0) .cancel else .finish);
             return;
         }
@@ -606,6 +615,13 @@ pub const Input = struct {
             if (pointer_devices.strictEnabled(&self.pointer_settings, source) and self.typing(physical.seat, c.libinput_event_gesture_get_time_usec(event))) return self.endNavigation(.cancel);
         }
         const ok = switch (active.*) {
+            .client => {
+                c.gesture_update(self.seat, c.frame_time_ms(), c.wl_fixed_from_double(c.libinput_event_gesture_get_dx(event)),
+                    c.wl_fixed_from_double(c.libinput_event_gesture_get_dy(event)),
+                    c.wl_fixed_from_double(if (pinch) c.libinput_event_gesture_get_scale(event) else 1),
+                    c.wl_fixed_from_double(if (pinch) c.libinput_event_gesture_get_angle_delta(event) else 0));
+                return;
+            },
             .swipe => |swipe| swipe.update(self.seat, c.libinput_event_gesture_get_dx(event), c.libinput_event_gesture_get_dy(event)),
             .pinch => |*state| state.update(self.seat, c.libinput_event_gesture_get_scale(event)),
         };
@@ -628,9 +644,10 @@ pub const Input = struct {
             else => {},
         }
         switch (kind) {
+            c.LIBINPUT_EVENT_GESTURE_HOLD_BEGIN, c.LIBINPUT_EVENT_GESTURE_HOLD_END,
             c.LIBINPUT_EVENT_GESTURE_SWIPE_BEGIN, c.LIBINPUT_EVENT_GESTURE_SWIPE_UPDATE, c.LIBINPUT_EVENT_GESTURE_SWIPE_END,
             c.LIBINPUT_EVENT_GESTURE_PINCH_BEGIN, c.LIBINPUT_EVENT_GESTURE_PINCH_UPDATE, c.LIBINPUT_EVENT_GESTURE_PINCH_END =>
-                self.gesture(c.libinput_event_get_device(event),c.libinput_event_get_gesture_event(event), kind),
+                self.gesture(c.libinput_event_get_device(event), c.libinput_event_get_gesture_event(event), kind),
             c.LIBINPUT_EVENT_DEVICE_ADDED, c.LIBINPUT_EVENT_DEVICE_REMOVED => return self.changeDevice(c.libinput_event_get_device(event), kind == c.LIBINPUT_EVENT_DEVICE_ADDED),
             c.LIBINPUT_EVENT_KEYBOARD_KEY => self.key(c.libinput_event_get_device(event), c.libinput_event_get_keyboard_event(event)),
             c.LIBINPUT_EVENT_POINTER_MOTION,
@@ -654,7 +671,14 @@ pub const Input = struct {
     fn process(self: *Input) bool {
         if (c.libinput_dispatch(self.context) < 0) return false;
         while (c.libinput_get_event(self.context)) |event| {
-            const ok = self.handle(event);
+            const kind = c.libinput_event_get_type(event);
+            // While the displays are off, nobody sees what input would do, so
+            // it only wakes them. That opens the devices afresh, and with them
+            // the modifiers and what is held.
+            const ok = if (self.seat.server.*.displays_dark and kind != c.LIBINPUT_EVENT_DEVICE_ADDED and kind != c.LIBINPUT_EVENT_DEVICE_REMOVED) woken: {
+                c.idle_activity(self.seat);
+                break :woken true;
+            } else self.handle(event);
             c.libinput_event_destroy(event);
             if (!ok) return false;
         }

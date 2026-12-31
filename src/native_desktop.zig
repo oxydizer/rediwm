@@ -174,6 +174,8 @@ pub const Host = struct {
     startup: @import("native_startup.zig") = .{},
     session_clients: native_session.Clients = .{},
     settings_portal: SettingsPortal.Service = .{},
+    keep_awake: @import("native_keep_awake.zig") = .{},
+    screen_off: @import("native_screen_off.zig") = .{},
     xserver: @import("native_xserver.zig") = .{},
     power: ?PowerLink = null,
     power_actions: ?NativePower = null,
@@ -201,6 +203,7 @@ pub const Host = struct {
     pointer_override: ?@import("native_pointer_preference.zig").Snapshot = null,
     pointer_pref_pending: bool = false,
     pointer_refresh_pending: bool = false,
+    night_light: @import("native_night_light.zig").State = .{},
     keyboard_refresh_pending: bool = false,
     pointer_pref_failed: bool = false,
     emoji_target: native.struct_emoji_target = .{},
@@ -267,6 +270,7 @@ pub const Host = struct {
     const x11Display = session_callbacks.x11Display;
     const sessionReady = session_callbacks.sessionReady;
     const startupReached = session_callbacks.startupReached;
+    const idleChanged = session_callbacks.idleChanged;
     const announceLock = session_callbacks.announceLock;
     const wantsInhibitor = session_callbacks.wantsInhibitor;
     const lockForSleep = session_callbacks.lockForSleep;
@@ -275,6 +279,7 @@ pub const Host = struct {
     const powerReset = session_callbacks.powerReset;
     const powerUnavailable = session_callbacks.powerUnavailable;
     const powerSessionResolved = session_callbacks.powerSessionResolved;
+    const systemSleep = session_callbacks.systemSleep;
     const powerChanged = session_callbacks.powerChanged;
     pub const powerFailure = session_callbacks.powerFailure;
     pub const lockCovered = session_callbacks.lockCovered;
@@ -437,6 +442,7 @@ pub const Host = struct {
                 .reset = powerReset,
                 .unavailable = powerUnavailable,
                 .session_resolved = powerSessionResolved,
+                .sleep = systemSleep,
             };
             self.power_actions = .{
                 .allocator = a,
@@ -454,6 +460,8 @@ pub const Host = struct {
             self.power_policy.start(self);
         }
         // Begin before activation publication or autostart can launch a client.
+        self.screen_off.start(self);
+        self.keep_awake.start(self) catch |err| std.log.warn("apps cannot keep the session awake: {t}", .{err});
         self.settings_portal.start(self.verifiedLogin(), self.loop, self.io, self.env, if (self.preferences) |*prefs| prefs.compositor.dark_mode else false, session_callbacks.chooserHost(self), session_callbacks.folderHost(self)) catch |err|
             std.log.warn("native Settings portal unavailable: {t}", .{err});
     }
@@ -481,6 +489,7 @@ pub const Host = struct {
             self.requestNativeMode(prefs.compositor.desktop_mode);
         }
         const reload = @import("native_config_reload.zig");
+        @import("native_night_light.zig").update(self);
         reload.start(self) catch |err| std.log.warn("saved settings are not followed: {t}", .{err});
         @import("native_settings.zig").start(self) catch |err| std.log.warn("the Settings connection is unavailable: {t}", .{err});
         return self.app.?.worker.wake_main;
@@ -653,6 +662,7 @@ pub const Host = struct {
         const app = &self.app.?;
         @import("native_config_reload.zig").stop(self);
         if (@import("native_options").test_capture) @import("native_test_screenshot.zig").Manager.deinit(self);
+        @import("native_night_light.zig").stop(self);
         if (self.ipc) |ipc| ipc.destroy();
         self.ipc = null;
         self.properties.retire();
@@ -666,6 +676,8 @@ pub const Host = struct {
         self.readiness.deinit();
         self.session_clients.deinit();
         self.settings_portal.deinit();
+        self.keep_awake.deinit();
+        self.screen_off.deinit();
         if (@import("native_options").xwayland) self.xserver.deinit();
         if (self.power_actions) |*actions| actions.deinit();
         self.power_policy.deinit();
@@ -817,6 +829,7 @@ pub fn main(init: std.process.Init) u8 {
         .allow_global = Host.allowGlobal,
         .monitor_settings = Host.monitorSettings,
         .output_scale = Host.outputScale,
+        .output_gamma = @import("native_night_light.zig").table,
         .input_settings = Host.inputSettings,
         .cursor_shape = @import("native_cursor_theme.zig").shape,
         .pointer_info = if (kms) Host.pointerInfo else null,
@@ -829,6 +842,7 @@ pub fn main(init: std.process.Init) u8 {
         .frame_wait_submitted = if (@import("native_options").test_waits) @import("native_ipc.zig").frameSubmitted else null,
         .frame_wait_presented = if (@import("native_options").test_waits) @import("native_ipc.zig").framePresented else null,
         .wallpaper_modeset = if (@import("native_options").test_waits) @import("native_ipc.zig").wallpaperModeset else null,
+        .idle_changed = Host.idleChanged,
         .step = Host.step,
         .paint = Host.paint,
         .motion = Host.motion,
@@ -964,6 +978,7 @@ test {
     _ = @import("taskbar/preview_frame.zig");
     _ = @import("taskbar/preview_hover.zig");
     _ = @import("brightness.zig");
+    _ = @import("native_screen_off.zig");
     _ = @import("taskbar/native_osd.zig");
     _ = @import("taskbar/native_switcher_paint.zig");
     _ = @import("session/native_battery.zig");

@@ -92,6 +92,8 @@ const Inhibitor = struct {
 
 const Watches = wl.Iterator(Watch, "link");
 pub export fn idle_activity(seat: *Seat) void {
+    seat.last_input_ns = c.frame_time_ns();
+    if (seat.server.*.displays_dark or seat.server.*.displays_darkening) desktop_set_displays_dark(seat.server, false);
     if (seat.server.*.locker != null or c.wl_list_empty(&seat.watches) != 0) return;
     const now = c.frame_time_ns();
     var watches = Watches.init(&seat.watches);
@@ -103,16 +105,68 @@ pub export fn idle_activity(seat: *Seat) void {
 pub export fn idle_sync(seat: *Seat) void {
     if (seat.server.*.publish == null) return;
     var inhibitors = wl.Iterator(Inhibitor, "link").init(&seat.inhibitors);
-    const inhibited = while (inhibitors.next()) |inhibitor| {
+    const inhibited = seat.held_awake or while (inhibitors.next()) |inhibitor| {
         if (inhibitor.effective()) break true;
     } else false;
-    if (seat.inhibited == inhibited) return;
-    seat.inhibited = inhibited;
+    const recorded = c.wl_list_empty(&seat.server.*.captures) == 0 or seat.server.*.desktop_capture_pending != null;
+    if (seat.inhibited == inhibited and seat.recorded == recorded) return;
     const now = c.frame_time_ns();
+    const changed = seat.inhibited != inhibited;
+    seat.inhibited = inhibited;
+    seat.recorded = recorded;
+    // The full time again from here.
+    seat.last_input_ns = now;
+    idleChanged(seat.server);
+    if (!changed) return;
     var watches = Watches.init(&seat.watches);
     while (watches.next()) |watch| {
         if (!watch.input_only) watch.reset(now, inhibited);
     }
+}
+
+export fn desktop_keep_awake(server: *c.struct_server, awake: bool) void {
+    const seat: *Seat = server.seat orelse return;
+    seat.held_awake = awake;
+    idle_sync(seat);
+}
+
+export fn desktop_note_activity(server: *c.struct_server) void {
+    if (@as(?*Seat, server.seat)) |seat| idle_activity(seat);
+}
+
+pub fn idleChanged(server: *c.struct_server) void {
+    const host: *const c.struct_desktop_host = server.desktop_input orelse return;
+    if (host.idle_changed) |notify| notify(host.context);
+}
+
+/// The displays are on again, after another session or after a change of them.
+pub fn returned(server: *c.struct_server) void {
+    const seat: *Seat = server.seat orelse return;
+    seat.last_input_ns = c.frame_time_ns();
+    idleChanged(server);
+}
+
+export fn desktop_idle_ns(server: *c.struct_server, held: *bool) u64 {
+    const seat: *Seat = server.seat orelse {
+        held.* = true;
+        return 0;
+    };
+    // In front of another session, too, there is nothing to switch off.
+    held.* = seat.inhibited or seat.recorded or (server.capture_suspended and !server.displays_dark);
+    return c.frame_time_ns() -| seat.last_input_ns;
+}
+
+/// Still on, and waiting for a frame that is on its way.
+export fn desktop_displays_darkening(server: *c.struct_server) bool {
+    return server.displays_darkening;
+}
+
+export fn desktop_displays_dark(server: *c.struct_server) bool {
+    return server.displays_dark or server.displays_darkening;
+}
+
+export fn desktop_set_displays_dark(server: *c.struct_server, dark: bool) void {
+    if (server.set_dark) |set| set(server, dark);
 }
 
 const notification: c.struct_ext_idle_notification_v1_interface = .{ .destroy = wl.destroy_request };
@@ -160,7 +214,13 @@ fn bindInhibit(client: Client, data: ?*anyopaque, _: u32, id: u32) callconv(.c) 
     _ = wl.create_resource(client, id, &c.zwp_idle_inhibit_manager_v1_interface, &manager_requests, data, null);
 }
 
+fn capturesChanged(server: [*c]c.struct_server) callconv(.c) void {
+    if (server.*.seat) |seat| idle_sync(seat);
+}
+
 pub export fn idle_init(seat: *Seat) bool {
+    seat.last_input_ns = c.frame_time_ns();
+    seat.server.*.captures_changed = capturesChanged;
     c.wl_list_init(&seat.watches);
     c.wl_list_init(&seat.inhibitors);
     return c.wl_global_create(seat.server.*.display, &c.ext_idle_notifier_v1_interface, 2, seat, bindNotifier) != null and

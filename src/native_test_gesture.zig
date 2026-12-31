@@ -1,5 +1,5 @@
-//! Private IPC ownership of the same single navigation slot as libinput.
-//! Only the native seat can settle it. No device or client events are sent.
+//! Private IPC shares libinput's single gesture slot. Desktop navigation stays
+//! in the shell. A hold reaches the current client's pointer gesture objects.
 const std = @import("std");
 const c = @import("native_scene");
 const p = @import("ipc/protocol.zig");
@@ -28,6 +28,7 @@ pub fn available(context: *anyopaque) bool {
 
 fn canFinish(input: *Input) bool {
     return switch (input.navigation orelse return false) {
+        .client => true,
         .swipe => |swipe| swipe.valid(input.seat),
         .pinch => |pinch| pinch.valid(input.seat),
     };
@@ -53,6 +54,25 @@ pub fn dispatch(context: *anyopaque, caller: u64, action: p.Action) !p.Response 
     }
     const input = direct(host) orelse return error.Unavailable;
     switch (action) {
+        .hold => |args| {
+            if (args.phase == .update or args.fingers == 0 or args.fingers > std.math.maxInt(c_int) or
+                (args.canceled and args.phase != .end)) return error.InvalidRequest;
+            if (args.phase == .begin) {
+                try admit(input);
+                input.navigation = .{ .client = c.GESTURE_HOLD };
+                input.test_gesture = .{ .owner = caller, .epoch = input.seat.server.*.capture_epoch, .fingers = args.fingers };
+                c.gesture_begin(input.seat, c.GESTURE_HOLD, c.frame_time_ms(), args.fingers);
+            } else {
+                const lease = input.test_gesture orelse return error.NoActiveGesture;
+                if (lease.owner != caller) return error.Busy;
+                if (input.navigation.? != .client) return error.InvalidRequest;
+                if (lease.epoch != input.seat.server.*.capture_epoch) {
+                    input.endNavigation(.invalid);
+                    return error.Unavailable;
+                }
+                input.endNavigation(if (args.canceled) .cancel else .finish);
+            }
+        },
         .pinch => |args| {
             if (!std.math.isFinite(args.scale) or args.scale <= 0 or (args.phase != .update and args.scale != 1)) return error.InvalidRequest;
             if (args.rotation != 0 or args.dx != 0 or args.dy != 0) return error.Unsupported;
@@ -69,14 +89,19 @@ pub fn dispatch(context: *anyopaque, caller: u64, action: p.Action) !p.Response 
     return .{ .ok = .handled };
 }
 
+fn admit(input: *Input) !void {
+    const seat = input.seat;
+    if (input.navigation != null or input.test_keys.owner != null or input.test_button != null or input.test_scroll != null or
+        input.test_dispatching or input.test_button_dispatching or input.held.any() or seat.panel_hover or
+        seat.buttons != 0 or c.touch_active(&seat.touch)) return error.Busy;
+}
+
 fn transition(input: *Input, caller: u64, comptime pinch: bool, args: anytype) !void {
     if (args.canceled and args.phase != .end) return error.InvalidRequest;
     const seat = input.seat;
     if (args.phase == .begin) {
         if (if (pinch) args.fingers < 2 or args.fingers > std.math.maxInt(c_int) else args.fingers != 3) return error.InvalidRequest;
-        if (input.navigation != null or input.test_keys.owner != null or input.test_button != null or
-            input.test_dispatching or input.test_button_dispatching or input.held.any() or seat.panel_hover or
-            seat.buttons != 0 or c.touch_active(&seat.touch)) return error.Busy;
+        try admit(input);
         if (!input.beginNavigation(pinch)) return error.Unavailable;
         input.test_gesture = .{ .owner = caller, .epoch = seat.server.*.capture_epoch, .fingers = args.fingers };
         return;
@@ -85,7 +110,7 @@ fn transition(input: *Input, caller: u64, comptime pinch: bool, args: anytype) !
     const lease = input.test_gesture orelse return if (input.navigation != null) error.Busy else error.NoActiveGesture;
     if (lease.owner != caller) return error.Busy;
     const active = &input.navigation.?;
-    if (pinch != (active.* == .pinch) or (args.fingers_supplied and args.fingers != lease.fingers)) return error.InvalidRequest;
+    if (active.* == .client or pinch != (active.* == .pinch) or (args.fingers_supplied and args.fingers != lease.fingers)) return error.InvalidRequest;
     if (lease.epoch != seat.server.*.capture_epoch or (args.phase == .end and !canFinish(input))) {
         input.endNavigation(.invalid);
         return error.Unavailable;

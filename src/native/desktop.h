@@ -176,6 +176,9 @@ struct desktop_host {
   bool (*allow_global)(void *context, const char *engine, const char *app, const char *name);
   void (*monitor_settings)(void *context, const char *name, struct monitor_settings *settings);
   uint32_t (*output_scale)(void *context, const char *name, int width, int height, int width_mm, int height_mm);
+  /* Fills the display's gamma table. False: leave the display as it is.
+   * Optional. */
+  bool (*output_gamma)(void *context, const char *name, uint32_t size, uint16_t *r, uint16_t *g, uint16_t *b);
   bool (*input_settings)(void *context, struct input_settings *settings);
   /* A cursor-shape-v1 shape for an output scale, in 120ths. Optional. */
   bool (*cursor_shape)(void *context, uint32_t shape, uint32_t scale, struct cursor_picture *result);
@@ -192,6 +195,8 @@ struct desktop_host {
   void (*frame_wait_presented)(void *context, uint64_t ticket, unsigned head);
   /* Accepted synchronous rendered modeset; not a frame-wait event. */
   void (*wallpaper_modeset)(void *context, unsigned head);
+  /* Something keeps the session awake, or no longer; or it is back in front. */
+  void (*idle_changed)(void *context);
   bool (*step)(void *context, int width, int height, bool wake, int *delay);
   bool (*paint)(void *context, uint32_t *pixels);
   void (*motion)(void *context, double x, double y, bool inside);
@@ -292,6 +297,15 @@ bool desktop_open_start_menu(void *server, bool launcher);
 /* This session has the displays, and is not locked. Unlike the one above, it
  * is also true without a keyboard. */
 bool desktop_in_front(void *server);
+void desktop_keep_awake(void *server, bool awake);
+/* As if there had been input. */
+void desktop_note_activity(void *server);
+/* Since the last input. `held`: something keeps the session awake, or another
+   session is in front. */
+uint64_t desktop_idle_ns(void *server, bool *held);
+bool desktop_displays_dark(void *server);
+bool desktop_displays_darkening(void *server);
+void desktop_set_displays_dark(void *server, bool dark);
 bool desktop_keyboard_group_available(void *server);
 bool desktop_set_keyboard_group(void *server, uint32_t group);
 bool desktop_pointer_settings_available(void *server);
@@ -307,6 +321,13 @@ enum desktop_outputs_result desktop_outputs_apply(void *server);
 /* The same after a refused change. A display that refuses its mode now gets
  * another one, as at login. */
 enum desktop_outputs_result desktop_outputs_restore(void *server);
+/* Asks output_gamma again for every display. No frame is drawn. */
+void desktop_refresh_gamma(void *server);
+enum desktop_gamma_status { GAMMA_NEUTRAL, GAMMA_PENDING, GAMMA_APPLIED, GAMMA_UNSUPPORTED, GAMMA_REJECTED };
+struct desktop_gamma { uint32_t size; enum desktop_gamma_status status; };
+/* What became of output_gamma's table on a display that is on. Changes nothing.
+ * False: nobody here has color tables, or the display is not on. */
+bool desktop_gamma_state(void *server, const char *name, struct desktop_gamma *out);
 /* Live devices for Settings. Handles are struct libinput_device, borrowed for
  * the call; `token` names the device until it goes. */
 struct desktop_input_device {

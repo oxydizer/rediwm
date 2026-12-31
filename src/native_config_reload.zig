@@ -441,10 +441,14 @@ pub fn apply(self: *Host, loaded: loader.Config, look: ?theme_settings.ThemeUpda
         ipc.windowsChanged();
     }
 
+    const color_changed = !loader.nightLightEql(old.night_light, now.night_light) or !loader.outputsColorEql(old.outputs, now.outputs) or region_changed;
     const kept = applyOutputs(self, &old, now);
+    // On the displays as they are now.
+    if (color_changed) @import("native_night_light.zig").update(self);
     if (!kept) old.deinit();
     if (self.app) |*app| Worker.signal(app.worker.wake_main);
     live.changed(self);
+    self.screen_off.update(self);
 }
 
 /// True when `old` was kept because its displays are the ones that work.

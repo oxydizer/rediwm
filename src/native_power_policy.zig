@@ -1,7 +1,7 @@
 //! What Clint sets by itself for each power source: screen brightness, the
 //! keyboard's light and the power mode. Each is set at login, when the source
 //! changes and when the saved value changes; what the user sets in between
-//! stays. Idle times and the lid are not followed yet.
+//! stays. Idle deadlines live in `native_screen_off.zig`.
 //!
 //! The keyboard's own keys are handled by the firmware, and only shown here.
 const std = @import("std");
