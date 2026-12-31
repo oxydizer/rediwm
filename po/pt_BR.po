@@ -4190,7 +4190,7 @@ msgstr "Desligar"
 
 #: src/session/lock_input.zig
 msgid "Power off? Activate Power again to confirm."
-msgstr "Desligar? Ative Desligar novamente para confirmar."
+msgstr "Desligar? Clique em Desligar novamente para confirmar."
 
 #: src/session/lock_events.zig
 msgid "Power request accepted"
@@ -4734,7 +4734,7 @@ msgstr "Reiniciar o shell da área de trabalho."
 
 #: src/session/lock_input.zig
 msgid "Restart? Activate Restart again to confirm."
-msgstr "Reiniciar? Ative Reiniciar novamente para confirmar."
+msgstr "Reiniciar? Clique em Reiniciar novamente para confirmar."
 
 #: src/files/app_model.zig
 msgid "Restore"
@@ -6028,7 +6028,7 @@ msgstr "Ajustar acima"
 
 #: src/control_center/sections/desktop.zig
 msgid "Tiling"
-msgstr "Mosaico"
+msgstr "Tiled/Mosaico"
 
 #: src/control_center/sections/region.zig
 msgid "Time"
