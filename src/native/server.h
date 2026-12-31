@@ -154,6 +154,8 @@ struct server {
   bool presentation_available;
   struct seat *seat;
   void (*reset_input)(struct seat *);
+  /* The scene type deliberately treats the seat as opaque. */
+  bool (*polkit_seat_ready)(struct seat *);
   // Virtual pointers. A button from anywhere else; false: ignore it.
   bool (*other_button)(struct seat *, bool pressed);
   // Before the seat forgets the buttons that are down.

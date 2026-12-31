@@ -19,16 +19,13 @@ fn cancelPolkit(server: *Server) void {
 
 export fn desktop_polkit_begin(raw: *anyopaque) bool {
     const server: *Server = @ptrCast(@alignCast(raw));
-    const seat = server.seat orelse return false;
+    const ready = server.polkit_seat_ready orelse return false;
     if (server.locker != null or server.capture_suspended or server.failed != 0 or
         server.publish == null or server.head_count == 0 or server.desktop_input == null or
-        server.direct_input_owner == null or !seat.active or
+        server.direct_input_owner == null or server.seat == null or !ready(server.seat) or
         server.desktop_input.*.polkit_cancel == null or server.desktop_input.*.polkit_key == null) return false;
     server.guard_view = null;
     engage(server, c.LOCK_POLKIT);
-    // Releases of pre-prompt keys will be swallowed by the guard. Retire
-    // shortcut bookkeeping without altering Input.held or physical XKB.
-    seat.gesture_keys = @splat(0);
     return true;
 }
 
