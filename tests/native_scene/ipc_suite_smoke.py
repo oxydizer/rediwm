@@ -350,12 +350,19 @@ def check_titlebar(tmp, ipc):
     def center(box):
         return round(box["x"] + box["width"] / 2), round(box["y"] + box["height"] / 2)
 
-    def pixels(box):
+    def frame_pixels(boxes):
+        # Every reference is sampled from the same published frame.
         shot = tmp / "titlebar.png"
         shot.unlink(missing_ok=True)
         ipc.screenshot(str(shot))
         with Image.open(shot) as image:
-            return image.convert("RGB").crop((box["x"], box["y"], box["x"] + box["width"], box["y"] + box["height"])).tobytes()
+            rgb = image.convert("RGB")
+            return {kind: rgb.crop((box["x"], box["y"], box["x"] + box["width"],
+                                    box["y"] + box["height"])).tobytes()
+                    for kind, box in boxes.items()}
+
+    def pixels(box):
+        return frame_pixels({"button": box})["button"]
 
     def framed(rim, height=height):
         frame = debug()
@@ -391,8 +398,18 @@ def check_titlebar(tmp, ipc):
         wait_for(lambda: framed(1) and keeps_client(), "Buttons did not restore the titlebar")
 
         ipc.move_cursor(1200, 600)
+        # Live reload can settle the frame geometry before its translucent
+        # background has been presented. Wait for the current wallpaper
+        # revision and the XDG client's acknowledged geometry, then let any
+        # prior hover/focus fade retire before taking an untouched reference.
+        ipc.wait_for("wallpaper_presented", timeout_ms=10000)
+        ipc.wait_for("window_geometry_settled", window_id=window_id, timeout_ms=10000)
+        ipc.wait_for("window_focused", window_id=window_id, timeout_ms=10000)
+        time.sleep(0.6)
         boxes = buttons()
-        idle = {kind: pixels(box) for kind, box in boxes.items()}
+        idle = frame_pixels(boxes)
+        time.sleep(0.3)
+        assert frame_pixels(boxes) == idle, "idle titlebar changed without input"
         assert all(len(set(shot)) > 1 for shot in idle.values()), "a titlebar button has no glyph"
         lit = {}
         for kind, box in boxes.items():
@@ -401,7 +418,18 @@ def check_titlebar(tmp, ipc):
             time.sleep(0.6)  # the fade and glide take a quarter second
             lit[kind] = pixels(box)
         ipc.move_cursor(1200, 600)
-        wait_for(lambda: {kind: pixels(box) for kind, box in boxes.items()} == idle, "a button stayed lit")
+        def await_idle():
+            try:
+                wait_for(lambda: frame_pixels(boxes) == idle, "a button stayed lit")
+            except AssertionError:
+                actual = frame_pixels(boxes)
+                differences = {kind: sum(a != b for a, b in zip(actual[kind], idle[kind]))
+                               for kind in boxes}
+                raise AssertionError(f"titlebar failed to return to idle: changed RGB bytes={differences}, "
+                                     f"current boxes={buttons()}, reference boxes={boxes}, "
+                                     f"window={debug()}") from None
+
+        await_idle()
 
         # The highlight glides along the buttons: on its way between the outer
         # ones it lights the middle one, which the pointer never touches.
@@ -419,7 +447,7 @@ def check_titlebar(tmp, ipc):
         # A slow screenshot can miss a pass of a quarter second.
         assert any([glides("minimize", "close"), glides("close", "minimize"), glides("minimize", "close")]), "the highlight jumped"
         ipc.move_cursor(1200, 600)
-        wait_for(lambda: {kind: pixels(box) for kind, box in boxes.items()} == idle, "a button stayed lit")
+        await_idle()
 
         before = debug()["chrome_box"]
         grip = before["x"] + before["width"] // 3, before["y"] + height // 2
