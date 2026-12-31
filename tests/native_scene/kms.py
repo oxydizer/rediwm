@@ -708,6 +708,9 @@ def run(binary, directory, scenario, driver, editor):
 
         disable_clock(root, env)
         with Path(env["REDIWM_CONFIG"]).open("a") as settings:
+            # These compare plain colors, also while no window has the focus.
+            if scenario.startswith("rotation-"):
+                settings.write("inactive_dim = false\n")
             scanout(settings, scenario)
         # All geometry-oriented fixtures use flat motion for exact pixel
         # placement. Exercise the configurable curve in its own lane.
