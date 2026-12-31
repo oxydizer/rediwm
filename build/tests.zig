@@ -135,6 +135,10 @@ pub fn addZig(ctx: Context, session: Session, backend: @import("context.zig").Co
     const run_ipc_tests = b.addRunArtifact(ipc_tests);
 
     const test_step = b.step("test", "Run the project unit tests");
+    const polkit_neutral_tests = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("src/native_polkit_neutral.zig"), .target = target, .optimize = optimize }) });
+    const run_polkit_neutral_tests = b.addRunArtifact(polkit_neutral_tests);
+    test_step.dependOn(&run_polkit_neutral_tests.step);
+    b.step("test-polkit-direct-neutrality", "Test dormant direct-seat neutrality evidence").dependOn(&run_polkit_neutral_tests.step);
     test_step.dependOn(storage_tests);
     test_step.dependOn(&run_state_write_tests.step);
     const clock_layout_tests = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("src/taskbar/clock_layout.zig"), .target = target, .optimize = optimize }) });
