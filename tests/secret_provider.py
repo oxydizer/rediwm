@@ -20,6 +20,16 @@ def line(child):
     return child.stdout.readline().strip()
 
 
+def summary(result):
+    # Never echo client streams, including libsecret errors with item metadata.
+    errors = ("IsLocked", "NoSession", "AccessDenied", "UnknownMethod", "NoSuchObject",
+              "ServiceUnknown", "NoReply", "InvalidArgs", "NotSupported", "LimitsExceeded",
+              "OutOfMemory", "Failed", "decrypt", "timed out")
+    category = next((name for name in errors if name.lower().encode() in result.stderr.lower()),
+                    "other" if result.stderr else "none")
+    return f"rc={result.returncode} bytes={len(result.stdout)} error={category}"
+
+
 def run(binary, activatable):
     with tempfile.TemporaryDirectory(prefix="rediwm-provider-test-", dir=Path.home()) as tmp:
         root = Path(tmp)
@@ -90,9 +100,9 @@ def run(binary, activatable):
             return subprocess.run(["secret-tool", verb, *args, *ATTRS], input=data,
                                   capture_output=True, env=env, timeout=10)
 
-        def call(member, *args):
+        def call(member, *args, path=PATH, interface=IFACE):
             return subprocess.run(["gdbus", "call", "--address", address, "--dest", SERVICE,
-                                   "--object-path", PATH, "--method", f"{IFACE}.{member}", *args],
+                                   "--object-path", path, "--method", f"{interface}.{member}", *args],
                                   capture_output=True, env=env, timeout=5)
 
         try:
@@ -124,7 +134,30 @@ def run(binary, activatable):
             assert app.wait(timeout=5) == 0
             app, control = start(b"R")
             command(b"u")
-            assert client("lookup").stdout == VALUE
+            lookup = client("lookup")
+            if lookup.returncode or lookup.stdout != VALUE:
+                # Probe only after the original failure. Never retry the lookup.
+                print("restart lookup:", summary(lookup), "worker_exit=", app.poll(),
+                      "snapshot_unchanged=", vault.exists() and vault.read_bytes() == encrypted,
+                      file=sys.stderr, flush=True)
+                if app.poll() is None:
+                    try:
+                        collection = PATH + "/collection/redi_vault"
+                        item = collection + "/1"  # first and only synthetic record
+                        props = "org.freedesktop.DBus.Properties"
+                        locked = call("Get", "org.freedesktop.Secret.Collection", "Locked",
+                                      path=collection, interface=props)
+                        matches = call("SearchItems", repr({ATTRS[0]: ATTRS[1]}))
+                        route = call("GetAll", "org.freedesktop.Secret.Item", path=item, interface=props)
+                        session = call("OpenSession", "dh-ietf1024-sha256-aes128-cbc-pkcs7", "<@ay [0x02]>")
+                        print("restart probes:", "collection", summary(locked),
+                              "unlocked=", b"<false>" in locked.stdout, "search", summary(matches),
+                              "item_found=", item.encode() in matches.stdout, "item_route", summary(route),
+                              "session", summary(session), file=sys.stderr, flush=True)
+                    except (OSError, subprocess.TimeoutExpired) as err:
+                        print("restart probe unavailable:", type(err).__name__, file=sys.stderr)
+            assert lookup.stdout == VALUE
+            assert lookup.returncode == 0
             assert client("clear").returncode == 0
             assert client("lookup").returncode != 0
             command(b"q")
