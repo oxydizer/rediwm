@@ -411,6 +411,9 @@ int drmModeSetCrtc(int fd, uint32_t crtc, uint32_t fb, uint32_t x, uint32_t y,
     front[index] = handle;
     inherited[index] = false;
     event("enabled", index * 10 + handle);
+    // A unique ordered marker for the refusal scenario's successful change.
+    if (!strcmp(scenario, "refused-login") && !index)
+      event("refused-login-clock", mode->clock);
   } else if (fb) {
     fb = inspect(fb);
     unsigned expected = configured ? (index ? CONNECTOR : CONNECTOR + 2) : CONNECTOR + index;

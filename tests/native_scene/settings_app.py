@@ -3446,12 +3446,14 @@ def check_refused(env, binary, server, control, source, commands, monitor, launc
         count = refused()
         assert clint.ask({"output": {"output": "NATIVE-1", "width": 800, "height": 600, "refresh_mhz": 60000}}) == "RejectedMode"
         assert clint.config.read_bytes() == saved and mode() == (True, 1280, 800, 60000)
-        # Drain the explicit refusal before measuring refusals on VT return.
-        # The fake DRM reader may observe this event after the IPC reply.
-        wait(lambda: refused() >= count + 1, "driver refusal of explicit mode request")
-        assert refused() == count + 1
+        # The known bad mode may be rejected from the refusal cache without
+        # a new ioctl. If the driver was called, its event precedes the next
+        # successful 75 Hz modeset on the ordered fixture socket.
         assert clint.ask({"output": {"output": "NATIVE-1", "width": 1280, "height": 800, "refresh_mhz": 75000}}) is None
         assert mode()[3] == 75000
+        wait(lambda: ("refused-login-clock", 90000) in displays.events,
+             "driver observed successful 75 Hz modeset")
+        assert refused() in (count, count + 1), displays.events[-12:]
 
         # The mode in use stops working while another session is in front.
         ui = Settings(path, source, launch, [binary.parent / "rediwm-settings", "--page", "displays"], env)
