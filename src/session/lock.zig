@@ -49,7 +49,7 @@ pub const Lock = struct {
     server: *Server,
     generation: u64 = 0,
     installed_at: ?*const Lock = null,
-    head_ids: [64]usize = undefined,
+    head_ids: [max_heads]usize = undefined,
     head_count: usize = 0,
     output_watermark: usize = 0,
     guards: ?[]GuardScene = null,
@@ -208,8 +208,20 @@ pub const Lock = struct {
         return found;
     }
 
+    const max_heads = 64;
+
+    // Match the presentation ledger's 128 MiB ARGB budget. Reserve equal
+    // shares, so a later head can never consume another slot's allowance.
+    fn guardFits(count: usize, width: i32, height: i32) bool {
+        if (count == 0 or count > max_heads or width <= 0 or height <= 0) return false;
+        const total_pixels: usize = 128 * 1024 * 1024 / @sizeOf(u32);
+        const share: i64 = @intCast(total_pixels / count);
+        return @as(i64, width) * height <= @min(share, 4096 * 2160);
+    }
+
     fn guardSlot(self: *Lock, identity: HeadIdentity, output: *const Output) ?usize {
-        if (self.installed_at != self or self.server.locker != self or
+        if (self.head_count == 0 or self.head_count > self.head_ids.len or
+            self.installed_at != self or self.server.locker != self or
             !identity.matches(self.server, output)) return null;
         for (self.head_ids[0..self.head_count], 0..) |id, i| {
             if (id == identity.id) return i;
@@ -225,6 +237,13 @@ pub const Lock = struct {
     // slot during this generation. The returned buffer is borrowed.
     fn buildGuard(self: *Lock, identity: HeadIdentity, output: *const Output) !*wlr.Buffer {
         const i = self.guardSlot(identity, output) orelse return error.InvalidGuard;
+        // guardSlot verified the full live roster. Preflight every member
+        // before allocating even the slot array, regardless of build order.
+        var it = self.server.outputs.iterator(.forward);
+        while (it.next()) |out| {
+            if (!guardFits(self.head_count, out.wlr_output.width, out.wlr_output.height))
+                return error.InvalidHeadBudget;
+        }
         if (self.guards == null) {
             const slots = try gpa.alloc(GuardScene, self.head_count);
             for (slots) |*slot| slot.* = .{};
@@ -495,6 +514,18 @@ pub const label = lock_view.label;
 pub const Painted = lock_view.Painted;
 pub const paint = lock_view.paint;
 pub const paintChoices = lock_view.paintChoices;
+
+test "lock guard budget rejects oversized frozen rosters before allocation" {
+    try std.testing.expect(!Lock.guardFits(0, 1, 1));
+    try std.testing.expect(!Lock.guardFits(65, 1, 1));
+    try std.testing.expect(!Lock.guardFits(1, 0, 1));
+    try std.testing.expect(!Lock.guardFits(1, 1, -1));
+    try std.testing.expect(!Lock.guardFits(1, 4096, 2161));
+    try std.testing.expect(Lock.guardFits(1, 4096, 2160));
+    try std.testing.expect(!Lock.guardFits(4, 4096, 2160));
+    try std.testing.expect(Lock.guardFits(64, 1024, 512));
+    try std.testing.expect(!Lock.guardFits(64, 1024, 513));
+}
 
 test "lock head identity expires on replacement, address reuse and destruction" {
     const display = try wl.Server.create();
