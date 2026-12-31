@@ -16,6 +16,9 @@ const ScrollLease = @import("native_test_scroll_lease.zig").Lease;
 const HeldKeys = @import("native_held_keys.zig").For(?*c.struct_libinput_device);
 const keyboard_group = @import("native_keyboard_group.zig");
 const switcher = @import("native_switcher.zig");
+const navigation = @import("native_navigation.zig");
+const Navigation = union(enum) { swipe: navigation.Swipe, pinch: navigation.Pinch };
+const NavigationEnd = enum { cancel, finish, invalid, retire };
 const alloc = std.heap.c_allocator;
 const Seat = c.struct_seat;
 const Server = c.struct_server;
@@ -42,7 +45,7 @@ fn lastError() c_int {
 // KEY_CNT of the kernel.
 const key_count = 0x300;
 
-const Input = struct {
+pub const Input = struct {
     seat: *Seat,
     session: ?*c.struct_libseat,
     context: ?*c.struct_libinput = null,
@@ -60,6 +63,9 @@ const Input = struct {
     keyboards: i32 = 0,
     pointers: i32 = 0,
     touches: i32 = 0,
+    navigation: ?Navigation = null,
+    test_gesture: ?@import("native_test_gesture.zig").Lease = null,
+    navigation_device: ?*c.struct_libinput_device = null,
     // Every keyboard, and the keys down on it whoever consumed them.
     held: HeldKeys = .{},
     // Keys that asked for a console, until each is up again.
@@ -388,7 +394,7 @@ const Input = struct {
         const state = self.state orelse return error.Unavailable;
         if (server.failed != 0 or server.capture_suspended or server.locker != null or server.publish == null or
             server.head_count == 0 or !seat.active or self.keyboards == 0) return error.Unavailable;
-        if (self.held.any() or self.test_dispatching or (self.test_button != null and self.test_button.?.owner != caller)) return error.Busy;
+        if (self.navigation != null or self.held.any() or self.test_dispatching or (self.test_button != null and self.test_button.?.owner != caller)) return error.Busy;
         if (self.test_scroll) |lease| {
             if (lease.owner != caller) return error.Busy;
             cancelTestScroll(self, caller, false);
@@ -546,12 +552,85 @@ const Input = struct {
         } else handlers.motion.?(target, null, time, id, x, y);
     }
 
+    // Publish only a fully admitted gesture. An early return inside an
+    // assignment to the optional union can leave its tag set on rejection.
+    pub fn beginNavigation(self: *Input, pinch: bool) bool {
+        if (self.navigation != null) return false;
+        if (pinch) {
+            const state = navigation.Pinch.begin(self.seat) orelse return false;
+            self.navigation = .{ .pinch = state };
+        } else {
+            const state = navigation.Swipe.begin(self.seat) orelse return false;
+            self.navigation = .{ .swipe = state };
+        }
+        return true;
+    }
+
+    pub fn endNavigation(self: *Input, reason: NavigationEnd) void {
+        const active = self.navigation orelse return;
+        self.navigation = null;
+        self.test_gesture = null;
+        self.navigation_device = null;
+        switch (active) {
+            .swipe => |swipe| if (reason == .cancel) swipe.cancel(self.seat),
+            .pinch => |pinch| switch (reason) {
+                .cancel, .finish => pinch.finish(self.seat, reason == .cancel),
+                .invalid, .retire => pinch.retire(self.seat, reason == .invalid),
+            },
+        }
+    }
+
+    fn gesture(self: *Input, device: ?*c.struct_libinput_device, event: ?*c.struct_libinput_event_gesture, kind: EventType) void {
+        const source = device orelse return;
+        c.idle_activity(self.seat);
+        const pinch = kind == c.LIBINPUT_EVENT_GESTURE_PINCH_BEGIN or kind == c.LIBINPUT_EVENT_GESTURE_PINCH_UPDATE or kind == c.LIBINPUT_EVENT_GESTURE_PINCH_END;
+        if (kind == c.LIBINPUT_EVENT_GESTURE_SWIPE_BEGIN or kind == c.LIBINPUT_EVENT_GESTURE_PINCH_BEGIN) {
+            self.endNavigation(.cancel);
+            const fingers = c.libinput_event_gesture_get_finger_count(event);
+            if ((if (pinch) fingers < 2 else fingers != 3) or c.libinput_device_has_capability(source, c.LIBINPUT_DEVICE_CAP_GESTURE) == 0 or
+                !strict_dwt.physical(c, source, "ID_INPUT_TOUCHPAD") or strict_dwt.physical(c, source, "ID_INPUT_POINTINGSTICK")) return;
+            if (self.physical.getPtr(source)) |physical| {
+                if (pointer_devices.strictEnabled(&self.pointer_settings, source) and self.typing(physical.seat, c.libinput_event_gesture_get_time_usec(event))) return;
+            }
+            if (self.beginNavigation(pinch)) self.navigation_device = source;
+            return;
+        }
+        if (self.navigation_device != source) return;
+        const active = if (self.navigation) |*value| value else return;
+        if (pinch != (active.* == .pinch)) return;
+        if (kind == c.LIBINPUT_EVENT_GESTURE_SWIPE_END or kind == c.LIBINPUT_EVENT_GESTURE_PINCH_END) {
+            self.endNavigation(if (c.libinput_event_gesture_get_cancelled(event) != 0) .cancel else .finish);
+            return;
+        }
+        if (self.physical.getPtr(source)) |physical| {
+            if (pointer_devices.strictEnabled(&self.pointer_settings, source) and self.typing(physical.seat, c.libinput_event_gesture_get_time_usec(event))) return self.endNavigation(.cancel);
+        }
+        const ok = switch (active.*) {
+            .swipe => |swipe| swipe.update(self.seat, c.libinput_event_gesture_get_dx(event), c.libinput_event_gesture_get_dy(event)),
+            .pinch => |*state| state.update(self.seat, c.libinput_event_gesture_get_scale(event)),
+        };
+        if (!ok) self.endNavigation(.invalid);
+    }
+
     fn handle(self: *Input, event: ?*c.struct_libinput_event) bool {
-        // A real device event takes precedence over a private button hold.
+        // A real device event takes precedence over private input leases.
+        if (self.test_gesture != null) self.endNavigation(.cancel);
         if (self.test_button != null) cancelTestButton(self, null, false);
         if (self.test_scroll != null) cancelTestScroll(self, null, false);
         const kind = c.libinput_event_get_type(event);
         switch (kind) {
+            c.LIBINPUT_EVENT_GESTURE_SWIPE_BEGIN, c.LIBINPUT_EVENT_GESTURE_PINCH_BEGIN, c.LIBINPUT_EVENT_GESTURE_HOLD_BEGIN => self.seat.start_tap = 0,
+            else => {},
+        }
+        switch (kind) {
+            c.LIBINPUT_EVENT_KEYBOARD_KEY, c.LIBINPUT_EVENT_POINTER_BUTTON, c.LIBINPUT_EVENT_TOUCH_DOWN, c.LIBINPUT_EVENT_DEVICE_REMOVED,
+            c.LIBINPUT_EVENT_GESTURE_HOLD_BEGIN => self.endNavigation(.cancel),
+            else => {},
+        }
+        switch (kind) {
+            c.LIBINPUT_EVENT_GESTURE_SWIPE_BEGIN, c.LIBINPUT_EVENT_GESTURE_SWIPE_UPDATE, c.LIBINPUT_EVENT_GESTURE_SWIPE_END,
+            c.LIBINPUT_EVENT_GESTURE_PINCH_BEGIN, c.LIBINPUT_EVENT_GESTURE_PINCH_UPDATE, c.LIBINPUT_EVENT_GESTURE_PINCH_END =>
+                self.gesture(c.libinput_event_get_device(event),c.libinput_event_get_gesture_event(event), kind),
             c.LIBINPUT_EVENT_DEVICE_ADDED, c.LIBINPUT_EVENT_DEVICE_REMOVED => return self.changeDevice(c.libinput_event_get_device(event), kind == c.LIBINPUT_EVENT_DEVICE_ADDED),
             c.LIBINPUT_EVENT_KEYBOARD_KEY => self.key(c.libinput_event_get_device(event), c.libinput_event_get_keyboard_event(event)),
             c.LIBINPUT_EVENT_POINTER_MOTION,
@@ -561,7 +640,6 @@ const Input = struct {
             c.LIBINPUT_EVENT_POINTER_SCROLL_FINGER,
             c.LIBINPUT_EVENT_POINTER_SCROLL_CONTINUOUS,
             => self.pointer(c.libinput_event_get_device(event), c.libinput_event_get_pointer_event(event), kind),
-            c.LIBINPUT_EVENT_GESTURE_SWIPE_BEGIN, c.LIBINPUT_EVENT_GESTURE_PINCH_BEGIN, c.LIBINPUT_EVENT_GESTURE_HOLD_BEGIN => self.seat.start_tap = 0,
             c.LIBINPUT_EVENT_TOUCH_DOWN,
             c.LIBINPUT_EVENT_TOUCH_MOTION,
             c.LIBINPUT_EVENT_TOUCH_UP,
@@ -701,6 +779,7 @@ fn listDevices(context: ?*anyopaque, out: [*c]c.struct_desktop_input_device, cap
 // delta is fabricated. The IPC host is the private-fixture authority.
 export fn direct_input_test_warp(handle: ?*c.struct_direct_input, caller: u64, requested_x: f64, requested_y: f64) c_int {
     const input: *Input = @ptrCast(@alignCast(handle orelse return -1));
+    if (input.navigation != null) return -3;
     if (input.test_button) |lease| if (lease.owner != caller) return -3;
     if (input.test_scroll) |lease| {
         if (lease.owner != caller) return -3;
@@ -782,7 +861,7 @@ fn holdButton(input: *Input, caller: u64, code: u32, pressed: bool) !void {
         if (lease.owner != caller) return error.Busy;
         cancelTestScroll(input, caller, false);
     }
-    if (input.held.any() or input.test_dispatching or input.test_button_dispatching or
+    if (input.navigation != null or input.held.any() or input.test_dispatching or input.test_button_dispatching or
         (input.test_keys.owner != null and input.test_keys.owner != caller) or c.touch_active(&seat.touch)) return error.Busy;
     if (pressed) {
         if (input.test_button) |lease| return if (lease.owner == caller and lease.code == code) error.ButtonAlreadyHeld else error.Busy;
@@ -857,7 +936,7 @@ export fn direct_input_test_click(handle: ?*c.struct_direct_input, caller: u64, 
         if (lease.owner != caller) return -3;
         cancelTestScroll(input, caller, false);
     }
-    if (input.held.any() or input.test_dispatching or input.test_button != null or seat.buttons != 0 or seat.grab.target != null or
+    if (input.navigation != null or input.held.any() or input.test_dispatching or input.test_button != null or seat.buttons != 0 or seat.grab.target != null or
         (input.test_keys.owner != null and input.test_keys.owner != caller) or c.touch_active(&seat.touch)) return -3;
     const time: u32 = @truncate(@import("platform").clock.monotonicNs() / std.time.ns_per_ms);
     input.test_dispatching = true;
@@ -1077,6 +1156,7 @@ export fn direct_input_relocated(handle: ?*c.struct_direct_input) void {
     cancelTestButton(input, null, false);
     cancelTestScroll(input, null, false);
     input.cancelTestKeys(null, false);
+    input.endNavigation(.retire);
     if (input.touches != 0) input.cancelTouch();
     if (input.pointers == 0 and input.touches == 0) return;
     input.motion.valid = false;
@@ -1128,10 +1208,16 @@ export fn direct_input_probe_poll(handle: ?*c.struct_direct_input, timeout_ms: c
     return true;
 }
 
+fn retireNavigation(owner: ?*anyopaque) callconv(.c) void {
+    const input: *Input = @ptrCast(@alignCast(owner orelse return));
+    input.endNavigation(.retire);
+}
+
 export fn direct_input_stop(handle: ?*c.struct_direct_input) void {
     const input: *Input = @ptrCast(@alignCast(handle orelse return));
     if (input.seat.server.*.direct_input_owner == @as(?*anyopaque, @ptrCast(input))) {
         input.seat.server.*.direct_input_owner = null;
+        input.seat.server.*.cancel_native_navigation = null;
         input.seat.server.*.change_keyboard_group = null;
         input.seat.server.*.refresh_pointer_settings = null;
         input.seat.server.*.refresh_keyboard = null;
@@ -1140,6 +1226,7 @@ export fn direct_input_stop(handle: ?*c.struct_direct_input) void {
         input.seat.server.*.cancel_test_scroll = null;
         input.seat.server.*.input_devices = null;
     }
+    input.endNavigation(.retire);
     cancelTestButton(input, null, false);
     cancelTestScroll(input, null, true);
     input.cancelTestKeys(null, true);
@@ -1174,6 +1261,7 @@ export fn direct_input_start(server: *Server, session: ?*c.struct_libseat) ?*c.s
     c.direct_touches_init(&input.touch_settings, host);
     if (host != null and input.start(host)) {
         server.direct_input_owner = input;
+        server.cancel_native_navigation = retireNavigation;
         server.change_keyboard_group = setKeyboardGroup;
         server.refresh_pointer_settings = refreshPointerSettings;
         server.refresh_keyboard = refreshKeyboard;
@@ -1263,4 +1351,44 @@ export fn direct_cursor_paint(cursor: *const Cursor, target: ?*c.pixman_image_t)
         if (cursor.matrix != null and !c.gpu_materialize(cursor.image)) return false;
     }
     return c.output_blit(cursor.image, cursor.mask, target, cursor.matrix, cursor.source, cursor.stamp.position);
+}
+
+// Read the managed seat's own XKB and input ledger rather than guessing
+// modifiers from the client's forwarded keys. Nested seats and physical
+// button identities without a native ledger are deliberately unsupported.
+pub fn inspectInput(handle: *anyopaque, arena: std.mem.Allocator) !@import("ipc/protocol.zig").InputStateResult {
+    const input: *Input = @ptrCast(@alignCast(handle));
+    const seat = input.seat;
+    const state = input.state orelse return error.Unavailable;
+    if (!seat.active or (seat.buttons != 0 and input.test_button == null)) return error.Unavailable;
+    var codes: HeldKeys.Codes = input.test_keys.keys;
+    var keyboards = input.held.keyboards.valueIterator();
+    while (keyboards.next()) |keys| codes.setUnion(keys.*);
+    var held: std.ArrayList(u32) = .empty;
+    var iter = codes.iterator(.{});
+    while (iter.next()) |code| try held.append(arena, @intCast(code));
+    const buttons = try arena.alloc(u32, if (input.test_button != null) 1 else 0);
+    if (input.test_button) |lease| buttons[0] = lease.code;
+    const hovered = if (seat.hover != null) seat.hover.*.root else null;
+    const focused = if (seat.focus != null) seat.focus.*.root else null;
+    return .{
+        .pointer_x = c.wl_fixed_to_double(seat.x),
+        .pointer_y = c.wl_fixed_to_double(seat.y),
+        .pointer_focused_window_id = if (hovered != null and hovered.*.map_id != 0) hovered.*.map_id else null,
+        .keyboard_focused_window_id = if (focused != null and focused.*.map_id != 0) focused.*.map_id else null,
+        .modifiers = .{
+            .ctrl = c.xkb_state_mod_name_is_active(state, "Control", c.XKB_STATE_MODS_EFFECTIVE) > 0,
+            .alt = c.xkb_state_mod_name_is_active(state, "Mod1", c.XKB_STATE_MODS_EFFECTIVE) > 0,
+            .shift = c.xkb_state_mod_name_is_active(state, "Shift", c.XKB_STATE_MODS_EFFECTIVE) > 0,
+            .super = c.xkb_state_mod_name_is_active(state, "Mod4", c.XKB_STATE_MODS_EFFECTIVE) > 0,
+            .caps_lock = c.xkb_state_mod_name_is_active(state, "Lock", c.XKB_STATE_MODS_LOCKED) > 0,
+        },
+        .held_buttons = buttons,
+        .held_keys = try held.toOwnedSlice(arena),
+        .cursor_mode = if (seat.grab.target != null) (if (seat.grab.edges != 0) "resize" else "move") else "passthrough",
+        .cursor_source = if (seat.cursor.hidden) "hidden" else if (seat.cursor.image != null) "client" else "default",
+        .cursor_name = null,
+        .grabbed_window_id = if (seat.grab.target != null and seat.grab.target.*.map_id != 0) seat.grab.target.*.map_id else null,
+        .has_active_sequence = input.navigation != null or seat.buttons != 0 or input.test_keys.owner != null or input.held.any() or c.touch_active(&seat.touch),
+    };
 }

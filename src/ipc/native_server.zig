@@ -1,5 +1,5 @@
 //! The IPC socket of the native desktop: IPC v1 as `server.zig` speaks it, for
-//! Settings and read-only desktop snapshots. Every other command is refused by name,
+//! Settings, desktop snapshots and semantic actions. Missing commands are refused by name,
 //! so a client knows it asked the wrong compositor and does not wait.
 //!
 //! The socket guards, envelope, types and serializer are the shared ones.
@@ -10,6 +10,7 @@ const wl = @import("wayland").server.wl;
 const platform = @import("platform");
 const protocol = @import("protocol.zig");
 const settings = @import("protocol_settings.zig");
+const streams = @import("native_events.zig");
 const socket = @import("socket.zig");
 const log = std.log.scoped(.ipc);
 const c = std.posix.system;
@@ -31,13 +32,30 @@ pub const DragPort = struct {
 pub const Port = struct {
     context: *anyopaque,
     observer: ?Observer = null,
+    desktop_events: bool = false,
+    // Read-only inspection of a verified simulated seat. No input or pixel access.
+    fixture_reads: ?*const fn (*anyopaque) bool = null,
+    // Normal semantic window commands, distinct from simulated input.
+    service_query: ?*const fn (*anyopaque, std.mem.Allocator, protocol.Request) anyerror!protocol.Response = null,
+    service_action: ?*const fn (*anyopaque, std.mem.Allocator, protocol.Action) anyerror!protocol.Response = null,
+    window_action: ?*const fn (*anyopaque, std.mem.Allocator, protocol.Action) anyerror!protocol.Response = null,
+    window_zoom_available: ?*const fn (*anyopaque) bool = null,
+    canvas_available: ?*const fn (*anyopaque) bool = null,
+    shell_action: ?*const fn (*anyopaque, Caller, protocol.Action) anyerror!?void = null,
     // Dedicated simulated-input host, never enabled in a regular binary.
+    test_gestures: ?struct {
+        available: *const fn (*anyopaque) bool,
+        dispatch: *const fn (*anyopaque, u64, protocol.Action) anyerror!protocol.Response,
+        close: *const fn (*anyopaque, u64) void,
+    } = null,
     test_motion: ?*const fn (*anyopaque, u64, std.mem.Allocator, protocol.Action) anyerror!protocol.Response = null,
     // Read only the private fixture seat and this caller's owned held leases.
     test_input_state: ?*const fn (*anyopaque, u64, std.mem.Allocator) anyerror!protocol.Response = null,
     test_capture: ?*const fn (*anyopaque, Caller, protocol.ScreenshotParams) anyerror!void = null,
     test_sample: ?*const fn (*anyopaque, std.mem.Allocator, protocol.SamplePixelsParams) anyerror!protocol.Response = null,
     test_capture_close: ?*const fn (*anyopaque, u64) void = null,
+    // Synchronous fixture metadata. Never installed on a production port.
+    test_dump: ?*const fn (*anyopaque, protocol.Action) anyerror!protocol.Response = null,
     test_key: ?*const fn (*anyopaque, u64, @FieldType(protocol.Action, "key")) anyerror!protocol.Response = null,
     test_key_close: ?*const fn (*anyopaque, u64) void = null,
     test_click: ?*const fn (*anyopaque, u64, u32) anyerror!protocol.Response = null,
@@ -76,6 +94,7 @@ pub const Caller = struct {
     }
 };
 
+inspection: ?*@import("../native_client_inspection.zig") = null,
 port: Port,
 loop: *wl.EventLoop,
 fd: std.posix.fd_t,
@@ -86,6 +105,7 @@ next_client: u64 = 1,
 seq: u64 = 1,
 session_id: [32]u8,
 note: ?*wl.EventSource = null,
+window_note: ?*wl.EventSource = null,
 wait_note: ?*wl.EventSource = null,
 pending: usize = 0,
 frame_pending: usize = 0,
@@ -116,9 +136,12 @@ pub fn create(loop: *wl.EventLoop, env: std.process.Environ, display: []const u8
 pub fn destroy(self: *Server) void {
     if (self.wait_note) |source| source.remove();
     if (self.note) |source| source.remove();
+    if (self.window_note) |source| source.remove();
+    self.window_note = null;
     self.note = null;
     self.source.remove();
     while (self.clients.items.len > 0) self.clients.items[0].destroy();
+    if (self.inspection) |manager| manager.destroy();
     self.clients.deinit(a);
     socket.closeFd(self.fd);
     socket.unlinkFile(self.path);
@@ -139,13 +162,15 @@ fn removeStale(path: []const u8) void {
 
 /// Something Settings shows changed, or the session locked or unlocked.
 pub fn changed(self: *Server) void {
+    if (self.inspection) |manager| manager.changed();
     // Even a complete lock/unlock between writable notifications revokes
     // the remainder of a queued snapshot. Never splice a truncated JSON line.
     for (self.clients.items) |client| {
-        if (!client.snapshot) continue;
+        if (!client.snapshot and client.stream == null and client.process_job == null and !client.config_subscribed) continue;
         if (self.port.locked(self.port.context)) client.revoked = true;
         if (client.sandbox) |peer| if (!self.port.allowed(self.port.context, peer)) { client.revoked = true; };
     }
+    self.queueWindowEvents();
     if (self.note != null) return;
     for (self.clients.items) |client| {
         if (client.subscribed) break;
@@ -207,6 +232,20 @@ pub fn reply(self: *Server, caller: Caller, result: anyerror!void) void {
     client.interest();
 }
 
+/// The inspection manager has rechecked the mapping and authority. Fence
+/// queued bytes through the same epoch and layout checks as private pixels.
+pub fn replyInspection(self: *Server, caller: Caller, epoch: u64, layout: u64, response: protocol.Response) void {
+    const client = self.find(caller.client) orelse return;
+    if (client.closing or client.sandbox != null) return;
+    if (client.revoked or !client.validReply()) return client.destroy();
+    if (response == .ok) {
+        client.snapshot = true;
+        client.wait_epoch = epoch;
+        client.wait_layout = layout;
+    }
+    client.queueReply(caller.request, response);
+}
+
 /// Deliver the presented image only while the original private peer,
 /// capture epoch and layout remain valid. A slow reader is bounded by the
 /// existing output limit; an explicit destination avoids a large inline PNG.
@@ -233,10 +272,17 @@ pub fn replyCapture(self: *Server, caller: Caller, epoch: u64, layout: u64, answ
             client.wait_epoch = epoch;
             client.wait_layout = layout;
         }
+    } else if (answer == .ok and answer.ok == .sample_pixels) {
+        const size = answer.ok.sample_pixels.pixels.len *| 11 +| 512;
+        if (size > max_capture_inline or client.output.items.len > max_capture_inline - size) {
+            response = .{ .err = "CaptureTooLarge" };
+        } else {
+            client.snapshot = true;
+            client.wait_epoch = epoch;
+            client.wait_layout = layout;
+        }
     }
-    protocol.stringifyResponseWithId(caller.request, response, client.writer()) catch return client.destroy();
-    if (client.output.items.len > max_backlog) return client.destroy();
-    client.interest();
+    client.queueReply(caller.request, response);
 }
 
 pub fn find(self: *Server, id: u64) ?*Client {
@@ -291,6 +337,7 @@ pub const Client = struct {
     output: std.ArrayList(u8) = .empty,
     subscribed: bool = false,
     config_subscribed: bool = false,
+    stream: ?streams.Stream = null,
     snapshot: bool = false,
     revoked: bool = false,
     closing: bool = false,
@@ -300,6 +347,7 @@ pub const Client = struct {
     wait_layout: ?u64 = null,
     hit_epoch: ?u64 = null,
     hit_layout: ?u64 = null,
+    process_job: ?*@import("native_processes.zig").Job = null,
 
     fn validReply(self: *Client) bool {
         const port = &self.server.port;
@@ -325,6 +373,8 @@ pub const Client = struct {
 
     fn closePrivateActions(self: *Client) void {
         if (self.drag) |drag| drag.cancel();
+        if (self.server.inspection) |manager| manager.cancel(self.id);
+        if (self.server.port.test_gestures) |gestures| gestures.close(self.server.port.context, self.id);
         if (self.server.port.test_capture_close) |close| close(self.server.port.context, self.id);
         if (self.server.port.test_button_close) |close| close(self.server.port.context, self.id);
         if (self.server.port.test_key_close) |close| close(self.server.port.context, self.id);
@@ -338,6 +388,9 @@ pub const Client = struct {
             break;
         };
         self.cancelWaits();
+        if (self.process_job) |job| job.cancel();
+        self.process_job = null;
+        if (self.stream) |*stream| stream.deinit(a);
         self.source.remove();
         socket.closeFd(self.fd);
         self.input.deinit(a);
@@ -346,6 +399,26 @@ pub const Client = struct {
         const id = self.id;
         a.destroy(self);
         server.port.gone(server.port.context, id);
+    }
+
+    /// The sampling worker has copied identities only. Recheck admission
+    /// before handing its result to the socket and protect queued metadata.
+    pub fn finishProcessSample(self: *Client, id: ?protocol.RequestId, sample: protocol.Response) void {
+        if (self.revoked or self.closing or !self.validReply()) return self.destroy();
+        const port = &self.server.port;
+        const response: protocol.Response = blk: {
+            if (port.locked(port.context)) break :blk .{ .err = "SessionLocked" };
+            if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) break :blk .{ .err = "PermissionDenied" };
+            if (sample == .ok) self.snapshot = true;
+            break :blk sample;
+        };
+        self.queueReply(id, response);
+    }
+
+    fn queueReply(self: *Client, id: ?protocol.RequestId, response: protocol.Response) void {
+        protocol.stringifyResponseWithId(id, response, self.writer()) catch return self.destroy();
+        if (self.output.items.len > max_backlog) return self.destroy();
+        self.interest();
     }
 
     fn writer(self: *Client) protocol.BufferWriter {
@@ -381,7 +454,9 @@ pub const Client = struct {
         if (self.output.items.len == 0) return;
         // A slow peer must not drain queued window metadata after locking.
         if (!self.validReply() or self.revoked or (self.snapshot and self.server.port.locked(self.server.port.context))) return error.Closed;
-        if (self.snapshot) if (self.sandbox) |peer| if (!self.server.port.allowed(self.server.port.context, peer)) return error.Closed;
+        if (self.snapshot or self.stream != null or self.subscribed) if (self.sandbox) |peer| {
+            if (!self.server.port.allowed(self.server.port.context, peer)) return error.Closed;
+        };
         const sent = c.send(self.fd, self.output.items.ptr, self.output.items.len, std.posix.MSG.NOSIGNAL);
         if (sent < 0) return switch (std.posix.errno(sent)) {
             .AGAIN, .INTR => {},
@@ -431,6 +506,130 @@ pub const Client = struct {
         if (response) |found| try protocol.stringifyResponseWithId(envelope.id, found, self.writer());
     }
 
+    // Report only real routes, never the entire Classic command registry.
+    // Optional fixture-only actions depend on this connection's actual port
+    // and cannot be advertised to a sandboxed caller.
+    fn capabilities(self: *Client, arena: std.mem.Allocator) !protocol.Response {
+        const port = &self.server.port;
+        var names: std.ArrayList([]const u8) = .empty;
+        try names.appendSlice(arena, &.{ "version", "capabilities", "describe_ipc", "get_runtime_info", "get_camera", "get_keyboard_layouts", "get_input_sources", "windows", "focused_window", "outputs", "workspaces", "get_state", "get_shell_state", "get_scene_tree", "get_layer_surfaces", "get_text_input", "get_window_debug", "get_window_rules", "match_window_rules", "get_capture_state", "get_processes", "get_settings_state", "settings_action", "spawn" });
+        if (port.desktop_events) try names.appendSlice(arena, &.{ "event_stream", "open_launcher" });
+        if (self.sandbox == null and port.fixture_reads != null and port.fixture_reads.?(port.context))
+            try names.appendSlice(arena, &.{ "get_input_state", "hit_test", "get_widget_tree", "list_panels" });
+        if (port.shell_action != null) try names.appendSlice(arena, &.{ "reload_config", "get_config_status", "open_start_menu", "open_control_center", "open_power_menu", "open_appearance", "close_panel", "launch_app", "set_floating_apps", "theme.apply", "set_wallpaper", "set_accent_color", "set_touch_mapping", "set_cursor_theme" });
+        if (port.service_query != null)
+            try names.appendSlice(arena, &.{ "get_notifications", "get_theme", "theme.list", "get_touchscreens", "get_wallpaper", "get_sounds" });
+        if (port.service_action != null)
+            try names.appendSlice(arena, &.{ "get_audio_state", "set_master_volume", "toggle_mute", "set_app_volume", "set_app_mute", "dismiss_notification", "invoke_notification_action", "set_dnd", "clear_notifications", "play_sound", "stop_all_capture" });
+        const canvas = if (port.canvas_available) |available| available(port.context) else false;
+        if (canvas) try names.appendSlice(arena, &.{ "set_camera", "set_zoom", "reset_camera" });
+        if (port.window_action != null) {
+            if (port.window_zoom_available) |available| if (available(port.context)) try names.append(arena, "set_window_zoom");
+            try names.appendSlice(arena, &.{ "focus_window", "close_window", "maximize_window", "minimize_window", "restore_window", "fullscreen_window", "switch_workspace", "move_to_workspace", "move_window_to", "set_desktop_mode", "set_workspace_layout", "set_window_gap", "tiling_action", "set_window_size", "tab_group_join", "tab_group_leave", "undo", "set_always_on_top", "switch_layout", "switch_input_source", "set_output_config", "get_panel_stats", "reset_panel_stats", "get_performance_stats", "reset_performance_stats" });
+        }
+        if (self.sandbox == null) {
+            if (port.test_gestures) |gestures| {
+                if (gestures.available(port.context)) {
+                    try names.append(arena, "swipe");
+                    if (canvas) try names.append(arena, "pinch");
+                }
+            }
+            if (port.test_motion != null) {
+                if (port.window_action == null) try names.append(arena, "focus_window");
+                try names.appendSlice(arena, &.{ "move_cursor", "move_cursor_relative", "key_press", "type_text", "click_widget", "hover_widget", "scroll", "drag" });
+            }
+            if (self.server.inspection) |manager| if (manager.available()) try names.append(arena, "get_client_tree");
+            if (port.test_key != null) try names.append(arena, "key");
+            if (port.test_button != null) try names.append(arena, "pointer_button");
+            if (port.test_click != null) try names.append(arena, "click");
+            if (port.observer) |observer| {
+                try names.append(arena, "wait_for");
+                if (observer.frame_layout != null) {
+                    try names.append(arena, "wait_for_frame");
+                    if (port.test_capture != null) try names.appendSlice(arena, &.{ "screenshot", "sample_pixels" });
+                    if (port.test_dump != null) try names.append(arena, "dump_buffer");
+                }
+            }
+        }
+        return .{ .ok = .{ .capabilities = try names.toOwnedSlice(arena) } };
+    }
+
+    fn subscribeDesktop(self: *Client, arena: std.mem.Allocator, id: ?protocol.RequestId, filter: protocol.EventFilter) !?protocol.Response {
+        const port = &self.server.port;
+        if (filter.output != null) return error.Unsupported;
+        if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) return error.PermissionDenied;
+        var settings_only = false;
+        var config_events = false;
+        var selected = streams.Filter.empty;
+        if (filter.events) |events| {
+            if (events.len == 0) return error.Unsupported;
+            for (events) |name| {
+                if (std.mem.eql(u8, name, "settings_changed")) {
+                    settings_only = true;
+                } else if (std.mem.eql(u8, name, "config_loaded")) {
+                    if (port.config_loaded == null) return error.Unsupported;
+                    config_events = true;
+                } else {
+                    selected.insert(std.meta.stringToEnum(streams.Kind, name) orelse return error.Unsupported);
+                }
+            }
+        } else selected = streams.Filter.full;
+        if (selected.count() == 0 and !config_events) {
+            // Preserve the existing Settings-only stream without window data.
+            if (!settings_only) return error.Unsupported;
+            if (self.stream) |*previous| previous.deinit(a);
+            self.stream = null;
+            self.config_subscribed = false;
+            self.subscribed = true;
+            return .{ .ok = .handled };
+        }
+        if (!port.desktop_events and selected.count() != 0) return error.Unsupported;
+        const result = try port.query(port.context, arena, .get_state);
+        if (result != .ok or result.ok != .state) return error.Unavailable;
+        const snap = result.ok.state;
+        var next: streams.Stream = .{ .filter = selected, .window_id = filter.window_id };
+        errdefer next.deinit(a);
+        try next.seed(a, snap.windows, snap.focused_window_id);
+        // The acknowledgement and initial snapshot are one queued transaction,
+        // rolled back on error rather than releasing a partially encoded line.
+        const before = self.output.items.len;
+        errdefer self.output.shrinkRetainingCapacity(before);
+        try protocol.stringifyResponseWithId(id, .{ .ok = .handled }, self.writer());
+        try protocol.stringifyEvent(.{ .state_snapshot = .{
+            .seq = self.server.seq,
+            .session_id = &self.server.session_id,
+            .windows = snap.windows,
+            .outputs = snap.outputs,
+            .workspaces = snap.workspaces,
+            .focused_window_id = snap.focused_window_id,
+            .camera = snap.camera,
+            .shell = snap.shell,
+        } }, self.writer());
+        if (config_events) try protocol.stringifyEvent(.{ .config_loaded = port.config_loaded.?(port.context, self.server.seq) }, self.writer());
+        if (self.output.items.len > max_backlog) return error.EventSnapshotTooLarge;
+        if (self.stream) |*previous| previous.deinit(a);
+        self.config_subscribed = config_events;
+        if (selected.count() > 0) {
+            self.stream = next;
+        } else {
+            self.stream = null;
+            next.deinit(a);
+        }
+        self.snapshot = true;
+        self.subscribed = settings_only;
+        return null;
+    }
+
+    fn fixtureQuery(self: *Client, arena: std.mem.Allocator, request: protocol.Request) !?protocol.Response {
+        const port = &self.server.port;
+        const verified = port.fixture_reads orelse return error.Unsupported;
+        if (self.sandbox != null or !verified(port.context)) return error.PermissionDenied;
+        const observer = port.observer orelse return error.Unsupported;
+        self.wait_epoch = try observer.epoch(port.context);
+        self.snapshot = true;
+        return try port.query(port.context, arena, request);
+    }
+
     fn answer(self: *Client, arena: std.mem.Allocator, id: ?protocol.RequestId, request: protocol.Request) !?protocol.Response {
         const port = &self.server.port;
         if (port.locked(port.context)) return error.SessionLocked;
@@ -438,14 +637,62 @@ pub const Client = struct {
         // reply. Other private callers still face the actual seat lease.
         if (self.drag != null and request == .action) return error.Busy;
         switch (request) {
-            .version, .windows, .focused_window, .outputs, .workspaces, .get_state, .get_shell_state, .get_window_debug, .get_config_status, .get_theme, .get_runtime_info, .get_layer_surfaces => {
+            .capabilities => {
+                if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) return error.PermissionDenied;
+                return try self.capabilities(arena);
+            },
+            .describe_ipc => {
+                if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) return error.PermissionDenied;
+                const capabilities_response = try self.capabilities(arena);
+                const names = capabilities_response.ok.capabilities;
+                const info = try port.query(port.context, arena, .get_runtime_info);
+                if (info != .ok or info.ok != .runtime_info) return error.Unavailable;
+                const runtime = info.ok.runtime_info;
+                var commands: std.ArrayList(protocol.CommandDesc) = .empty;
+                for (&protocol.commands.descriptions) |desc| {
+                    for (names) |name| if (std.mem.eql(u8, name, desc.name)) {
+                        // Keep the shared wire schema and describe only the
+                        // native operations that the caller can perform.
+                        var entry = desc;
+                        if (protocol.commands.lookup(.action, name)) |tag| entry.description = switch (tag) {
+                            .undo => "Undo one floating XDG move or resize in Classic or Canvas",
+                            .tab_group_join => "Pair two equal-size floating XDG windows on one Classic output. Switch with focus or the taskbar",
+                            .tab_group_leave => "Separate either window from its pair in place",
+                            .set_window_zoom => "Scale one floating window on unit-scale Pixman Canvas. Use configured 55, 70 or 85 percent, or 100 to reset",
+                            else => desc.description,
+                        };
+                        try commands.append(arena, entry);
+                        break;
+                    };
+                }
+                var reasons: std.ArrayList([]const u8) = .empty;
+                try reasons.append(arena, "Clint: partial Classic IPC parity; unsupported commands and options are refused");
+                try reasons.append(arena, "window event stream; ordinary waits cover mapping/focus/settled geometry and native shell state; presentation waits require private qualification");
+                try reasons.append(arena, "desktop modes: Classic, Tiling, per-output Scrolling (focus and three-finger swipe, synchronized workspaces), and bounded single-output Canvas (Pixman or composed-only GLES/Vulkan, ordinary XDG clients); Canvas configured pan/zoom keys, three-finger swipe and empty-Canvas physical pinch; mixed workspace layouts, client gesture forwarding and momentum unavailable");
+                try reasons.append(arena, "geometry: settled floating XDG windows only");
+                if (port.shell_action != null) try reasons.append(arena, "shell: launch_app URI parameters and temporary floating-app rule changes unsupported; wallpaper/accent persistence only; an overriding external accent is refused; cursor theme changes the live Xcursor name and size without writing config; Hyprcursor is refused");
+                if (port.test_motion == null) try reasons.append(arena, "synthetic input unavailable outside private qualification");
+                if (self.sandbox == null) if (port.test_gestures) |gestures| {
+                    if (gestures.available(port.context)) try reasons.append(arena, "private fixture only: three-finger swipe in Canvas or Scrolling, scale-only pinch on empty supported Canvas, one connection per sequence");
+                };
+                if (port.test_dump != null) try reasons.append(arena, "dump_buffer: fixture metadata for the visible native taskbar, Start menu and power menu; no pixel bytes and no server-side titlebar");
+                return .{ .ok = .{ .describe_ipc = .{
+                    .backend = runtime.backend,
+                    .renderer = runtime.renderer,
+                    .renderer_setting = runtime.renderer_setting,
+                    .renderer_fallback = runtime.renderer_fallback,
+                    .commands = try commands.toOwnedSlice(arena),
+                    .unavailable_reasons = try reasons.toOwnedSlice(arena),
+                } } };
+            },
+            .version, .windows, .focused_window, .outputs, .workspaces, .get_state, .get_shell_state, .get_scene_tree, .get_layer_surfaces, .get_text_input, .get_config_status, .get_theme, .get_window_debug, .get_window_rules, .match_window_rules, .get_capture_state, .get_runtime_info, .get_keyboard_layouts, .get_input_sources => {
                 if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) return error.PermissionDenied;
                 const response = try port.query(port.context, arena, request);
                 self.snapshot = true;
                 return response;
             },
             .get_input_state => {
-                const read = port.test_input_state orelse return error.Unsupported;
+                const read = port.test_input_state orelse return self.fixtureQuery(arena, request);
                 const observer = port.observer orelse return error.Unsupported;
                 if (self.sandbox != null) return error.PermissionDenied;
                 const epoch = try observer.epoch(port.context);
@@ -461,6 +708,15 @@ pub const Client = struct {
                 return response;
             },
             .hit_test, .get_widget_tree, .get_notifications, .list_panels => {
+                if (port.observer == null or port.observer.?.frame_layout == null) {
+                    if (request == .get_notifications and port.service_query != null) {
+                        if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) return error.PermissionDenied;
+                        const response = try port.service_query.?(port.context, arena, request);
+                        self.snapshot = true;
+                        return response;
+                    }
+                    return self.fixtureQuery(arena, request);
+                }
                 // Inspection of arbitrary screen points is private, just
                 // like the simulated input and capture observers.
                 const observer = port.observer orelse return error.Unsupported;
@@ -477,75 +733,85 @@ pub const Client = struct {
                 self.hit_layout = layout;
                 return response;
             },
-            .get_settings_state => return .{ .ok = .{ .settings_state = try port.state(port.context, arena) } },
-            .event_stream_filtered => |filter| {
-                const events = filter.events orelse return error.Unsupported;
-                if (events.len == 0) return error.Unsupported;
-                if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) return error.PermissionDenied;
-                var settings_events = false;
-                var config_events = false;
-                for (events) |name| {
-                    if (std.mem.eql(u8, name, "settings_changed")) settings_events = true else if (std.mem.eql(u8, name, "config_loaded")) config_events = true else return error.Unsupported;
-                }
-                // Classic streams which ask for config_loaded start with
-                // a snapshot and the current config outcome, in that order.
-                // Retain the existing Settings-only transport unchanged.
-                if (config_events) {
-                    const read = port.config_loaded orelse return error.Unsupported;
-                    const response = try port.query(port.context, arena, .get_state);
-                    if (response != .ok or response.ok != .state) return error.Unavailable;
-                    const state = response.ok.state;
-                    // Serialize the initial bundle before queueing it, so an
-                    // allocation failure cannot splice a partial snapshot
-                    // between the request acknowledgement and an error.
-                    var bundle: std.ArrayList(u8) = .empty;
-                    const bundle_writer: protocol.BufferWriter = .{ .list = &bundle, .allocator = arena };
-                    try protocol.stringifyResponseWithId(id, .{ .ok = .handled }, bundle_writer);
-                    try protocol.stringifyEvent(.{ .state_snapshot = .{
-                        .seq = state.seq,
-                        .session_id = state.session_id,
-                        .windows = state.windows,
-                        .outputs = state.outputs,
-                        .workspaces = state.workspaces,
-                        .focused_window_id = state.focused_window_id,
-                        .camera = state.camera,
-                        .shell = state.shell,
-                    } }, bundle_writer);
-                    try protocol.stringifyEvent(.{ .config_loaded = read(port.context, self.server.seq) }, bundle_writer);
-                    if (bundle.items.len > max_backlog -| self.output.items.len) return error.SlowReader;
-                    try self.output.appendSlice(a, bundle.items);
-                    self.snapshot = true;
-                }
-                self.subscribed = settings_events;
-                self.config_subscribed = config_events;
-                if (config_events) return null;
+            .get_client_tree => |args| {
+                if (self.sandbox != null) return error.PermissionDenied;
+                const manager = self.server.inspection orelse return error.Unsupported;
+                return manager.submit(.{ .client = self.id, .request = id }, args);
             },
+            .get_processes => {
+                if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) return error.PermissionDenied;
+                try @import("native_processes.zig").start(self, id);
+                return null;
+            },
+            .theme_list, .get_touchscreens, .get_wallpaper, .get_sounds => {
+                if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) return error.PermissionDenied;
+                const service = port.service_query orelse return error.Unsupported;
+                const response = try service(port.context, arena, request);
+                self.snapshot = true;
+                return response;
+            },
+            .get_settings_state => return .{ .ok = .{ .settings_state = try port.state(port.context, arena) } },
+            .event_stream => return self.subscribeDesktop(arena, id, .{}),
+            .event_stream_filtered => |filter| return self.subscribeDesktop(arena, id, filter),
             .action => |action| switch (action) {
+                .open_control_center, .open_power_menu, .open_appearance, .close_panel, .launch_app, .set_floating_apps, .theme_apply, .set_wallpaper, .set_accent_color, .set_touch_mapping, .set_cursor_theme => {
+                    if (action == .open_control_center or action == .open_appearance or
+                        (action == .close_panel and std.mem.eql(u8, action.close_panel.panel, "control_center")))
+                    {
+                        if (port.test_settings_panel) |panel| {
+                            if (self.sandbox != null) return error.PermissionDenied;
+                            try panel(port.context, action);
+                            return .{ .ok = .handled };
+                        }
+                    }
+                    if (action == .launch_app or action == .open_power_menu or (action == .close_panel and
+                        (std.mem.eql(u8, action.close_panel.panel, "start_menu") or std.mem.eql(u8, action.close_panel.panel, "power_menu")))) if (port.test_motion) |move| {
+                        if (self.sandbox != null) return error.PermissionDenied;
+                        return try move(port.context, self.id, arena, action);
+                    };
+                    const perform = port.shell_action orelse return error.Unsupported;
+                    if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) return error.PermissionDenied;
+                    if (try perform(port.context, .{ .client = self.id, .request = id }, action)) |_| return .{ .ok = .handled };
+                    return null;
+                },
                 .get_audio_state => {
                     if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) return error.PermissionDenied;
                     const response = try port.query(port.context, arena, request);
                     self.snapshot = true;
                     return response;
                 },
+                .set_master_volume, .toggle_mute, .set_app_volume, .set_app_mute, .dismiss_notification, .invoke_notification_action, .set_dnd, .clear_notifications, .play_sound, .stop_all_capture => {
+                    if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) return error.PermissionDenied;
+                    const service = port.service_action orelse return error.Unsupported;
+                    const response = try service(port.context, arena, action);
+                    return response;
+                },
                 .wait_for => |params| return Wait.begin(self, id, params),
                 .wait_for_frame => |params| return Wait.beginFrame(self, id, params),
-                .open_appearance, .open_control_center => {
-                    const panel = port.test_settings_panel orelse return error.Unsupported;
+                .focus_window, .close_window, .maximize_window, .minimize_window, .restore_window, .fullscreen_window, .switch_workspace, .move_to_workspace, .move_window_to, .set_desktop_mode, .set_workspace_layout, .set_window_gap, .tiling_action, .set_window_size, .tab_group_join, .tab_group_leave, .undo, .set_window_zoom, .set_always_on_top, .switch_layout, .switch_input_source, .get_camera, .set_camera, .set_zoom, .reset_camera, .get_panel_stats, .reset_panel_stats, .get_performance_stats, .reset_performance_stats => {
+                    // Preserve the qualification-only focus adapter and its stricter
+                    // simulated-seat admission when a private fixture supplied it.
+                    if (action == .focus_window or port.window_action == null) if (port.test_motion) |move| {
+                        if (self.sandbox != null) return error.PermissionDenied;
+                        return try move(port.context, self.id, arena, action);
+                    };
+                    if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) return error.PermissionDenied;
+                    if ((action == .set_desktop_mode and action.set_desktop_mode.persist) or
+                        (action == .set_window_gap and action.set_window_gap.persist))
+                    {
+                        const perform = port.shell_action orelse return error.Unsupported;
+                        if (try perform(port.context, .{ .client = self.id, .request = id }, action)) |_| return .{ .ok = .handled };
+                        return null;
+                    }
+                    const perform = port.window_action orelse return error.Unsupported;
+                    return try perform(port.context, arena, action);
+                },
+                .pinch, .swipe => {
+                    const gestures = port.test_gestures orelse return error.Unsupported;
                     if (self.sandbox != null) return error.PermissionDenied;
-                    try panel(port.context, action);
+                    return try gestures.dispatch(port.context, self.id, action);
                 },
-                .close_panel => |args| {
-                    if (std.mem.eql(u8, args.panel, "control_center")) {
-                        const panel = port.test_settings_panel orelse return error.Unsupported;
-                        if (self.sandbox != null) return error.PermissionDenied;
-                        try panel(port.context, action);
-                    } else if (std.mem.eql(u8, args.panel, "start_menu") or std.mem.eql(u8, args.panel, "power_menu")) {
-                        const panel = port.test_motion orelse return error.Unsupported;
-                        if (self.sandbox != null) return error.PermissionDenied;
-                        return try panel(port.context, self.id, arena, action);
-                    } else return error.Unsupported;
-                },
-                .move_cursor, .move_cursor_relative, .focus_window, .close_window, .key_press, .type_text, .launch_app, .move_window_to, .set_window_size, .scroll, .minimize_window, .restore_window, .maximize_window, .fullscreen_window, .switch_workspace, .move_to_workspace, .set_workspace_layout, .tiling_action, .set_desktop_mode, .set_window_gap, .open_power_menu => {
+                .move_cursor, .move_cursor_relative, .key_press, .type_text, .click_widget, .hover_widget, .scroll => {
                     const move = port.test_motion orelse return error.Unsupported;
                     if (self.sandbox != null) return error.PermissionDenied;
                     return try move(port.context, self.id, arena, action);
@@ -572,6 +838,11 @@ pub const Client = struct {
                     return null;
                 },
                 .drag => |args| return Drag.begin(self, id, args),
+                .dump_buffer => {
+                    const dump = port.test_dump orelse return error.Unsupported;
+                    if (self.sandbox != null) return error.PermissionDenied;
+                    return try dump(port.context, action);
+                },
                 .pointer_button => |args| {
                     const button = port.test_button orelse return error.Unsupported;
                     if (self.sandbox != null) return error.PermissionDenied;
@@ -592,6 +863,13 @@ pub const Client = struct {
                     const reload = port.reload_config orelse return error.Unsupported;
                     try reload(port.context, .{ .client = self.id, .request = id });
                     return null;
+                },
+                .set_output_config => |patch| {
+                    if (self.sandbox) |peer| if (!port.allowed(port.context, peer)) return error.PermissionDenied;
+                    if (port.window_action == null) return error.Unsupported;
+                    const done = try port.action(port.context, .{ .client = self.id, .request = id }, .{ .output = patch });
+                    _ = done orelse return null;
+                    self.server.changed();
                 },
                 .settings_action => |change| {
                     const done = port.action(port.context, .{ .client = self.id, .request = id }, change) catch |err| {
@@ -662,6 +940,7 @@ test "native settings IPC answers later, refuses while locked and tells subscrib
     defer loop.destroy();
     const server = try create(loop, .{ .block = .{ .slice = &values } }, "native-test", .{
         .context = &desktop,
+        .desktop_events = true,
         .locked = Desktop.locked,
         .allowed = Desktop.allowed,
         .state = Desktop.state,
@@ -712,6 +991,20 @@ test "native settings IPC answers later, refuses while locked and tells subscrib
     const note = try peer.hear();
     try t.expectEqual(@as(usize, 1), std.mem.count(u8, note, "SettingsChanged"));
     try t.expect(std.mem.indexOf(u8, note, "\"locked\":false") != null);
+    var event_peer: Peer = .{ .fd = c.socket(std.posix.AF.UNIX, std.posix.SOCK.STREAM | std.posix.SOCK.CLOEXEC, 0), .loop = loop };
+    defer socket.closeFd(event_peer.fd);
+    try t.expectEqual(@as(c_int, 0), std.c.connect(event_peer.fd, @ptrCast(&addr), @sizeOf(std.posix.sockaddr.un)));
+    const initial = try event_peer.ask("{\"version\":1,\"command\":\"event_stream\"}\n");
+    try t.expect(std.mem.indexOf(u8, initial, "StateSnapshot") != null);
+    try t.expectEqual(@as(usize, 2), server.clients.items.len);
+    desktop.is_locked = true;
+    server.windowsChanged();
+    desktop.is_locked = false;
+    // Even if lock and unlock both happen before the event idle fires, the
+    // subscriber is revoked, while the settings-only peer stays connected.
+    for (0..4) |_| try loop.dispatch(0);
+    try t.expectEqual(@as(usize, 1), server.clients.items.len);
+    try t.expectEqualStrings("", try event_peer.hear());
 
     const query = "{\"version\":1,\"id\":7,\"command\":\"settings_action\",\"params\":{\"action\":{\"query_brightness\":{}}}}\n";
     try t.expectEqualStrings("", try peer.ask(query));
@@ -725,9 +1018,22 @@ test "native settings IPC answers later, refuses while locked and tells subscrib
     // An answer for someone who left goes nowhere.
     socket.closeFd(peer.fd);
     for (0..4) |_| try loop.dispatch(0);
-    try t.expectEqual(@as(u32, 1), desktop.ended);
+    try t.expectEqual(@as(u32, 2), desktop.ended);
     server.reply(desktop.waiting.?, {});
 }
+
+// Leave optional adapters disabled unless a test installs them explicitly.
+const test_port: Port = .{
+    .context = undefined,
+    .locked = undefined,
+    .allowed = undefined,
+    .query = undefined,
+    .state = undefined,
+    .action = undefined,
+    .spawn = undefined,
+    .open_menu = undefined,
+    .gone = undefined,
+};
 
 const TestView = struct {
     const sample: protocol.WindowData = .{ .id = 42, .app_id = "sample.app", .title = "Sample", .is_focused = true, .is_minimized = false, .is_maximized = false, .x = -10, .y = 0, .width = 20, .height = 15 };
@@ -740,6 +1046,17 @@ const TestView = struct {
             .outputs_count = 1,
             .audio_available = false,
             .session_id = "fixture",
+        } } };
+        if (request == .get_text_input) return .{ .ok = .{ .text_input = .{} } };
+        if (request == .get_state) return .{ .ok = .{ .state = .{
+            .seq = 1,
+            .session_id = "fixture",
+            .windows = &.{sample},
+            .outputs = &.{},
+            .workspaces = &.{},
+            .focused_window_id = sample.id,
+            .camera = .{ .x = 0, .y = 0, .max_x = 0, .max_y = 0 },
+            .shell = .{},
         } } };
         return @import("desktop_queries.zig").answer(TestView{}, arena, request);
     }
@@ -761,6 +1078,12 @@ test "native read IPC desktop envelopes, access checks and queued lock" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     var server: Server = undefined;
+    server.port = test_port;
+    server.inspection = null;
+    server.port.test_gestures = null;
+    server.port.test_dump = null;
+    server.port.canvas_available = null;
+    server.port.shell_action = null;
     server.port.test_capture = null;
     server.port.test_sample = null;
     server.port.test_capture_close = null;
@@ -783,6 +1106,7 @@ test "native read IPC desktop envelopes, access checks and queued lock" {
         }
     }.check;
     server.port.query = TestView.query;
+    server.port.desktop_events = false;
     var client: Client = .{ .id = 1, .server = &server, .fd = -1, .source = undefined, .sandbox = null };
     defer client.output.deinit(a);
     const request = "{\"version\":1,\"id\":3,\"command\":\"windows\"}";
@@ -800,9 +1124,13 @@ test "native read IPC desktop envelopes, access checks and queued lock" {
     try std.testing.expectError(error.SessionLocked, client.answer(arena.allocator(), null, .get_runtime_info));
     locked = false;
     try std.testing.expectError(error.Unsupported, client.answer(arena.allocator(), null, .event_stream));
+    const tree: protocol.Request = .{ .get_client_tree = .{ .id = 42 } };
+    try std.testing.expectError(error.Unsupported, client.answer(arena.allocator(), null, tree));
     client.sandbox = .{};
+    try std.testing.expectError(error.PermissionDenied, client.answer(arena.allocator(), null, tree));
     try client.handle(arena.allocator(), request);
     try std.testing.expectEqualStrings("{\"id\":3,\"Err\":\"PermissionDenied\"}\n", client.output.items);
+    try std.testing.expectError(error.PermissionDenied, client.answer(arena.allocator(), null, .get_text_input));
     client.sandbox = null;
     try client.handle(arena.allocator(), request);
     try std.testing.expect(std.mem.indexOf(u8, client.output.items, "sample.app") != null);
@@ -810,9 +1138,13 @@ test "native read IPC desktop envelopes, access checks and queued lock" {
     client.sandbox = .{};
     try std.testing.expectError(error.Closed, client.flush());
     client.sandbox = null;
+    try client.handle(arena.allocator(), "{\"version\":1,\"command\":\"get_text_input\"}");
+    try std.testing.expect(std.mem.indexOf(u8, client.output.items, "TextInput") != null and client.snapshot);
     locked = true;
     try std.testing.expectError(error.Closed, client.flush());
+    try std.testing.expectError(error.SessionLocked, client.answer(arena.allocator(), null, tree));
     try std.testing.expectError(error.SessionLocked, client.answer(arena.allocator(), null, .focused_window));
+    try std.testing.expectError(error.SessionLocked, client.answer(arena.allocator(), null, .get_text_input));
     var peers = [_]*Client{&client};
     server.clients = .empty;
     server.clients.items = &peers;
@@ -822,8 +1154,61 @@ test "native read IPC desktop envelopes, access checks and queued lock" {
     try std.testing.expectError(error.Closed, client.flush());
 }
 
-// Private qualification only. One deadline per pending request, no tick or
-// repaint. Window removal signals before clearing map_id, so read after dispatch.
+// Desktop subscriptions are independent of the private automation observer.
+// Query at idle, after map/unmap and focus changes have finished dispatching.
+fn queueWindowEvents(self: *Server) void {
+    for (self.clients.items) |client| {
+        if (client.stream != null) break;
+    } else return;
+    if (self.port.locked(self.port.context)) {
+        for (self.clients.items) |client| if (client.stream != null) {
+            client.revoked = true;
+        };
+    }
+    if (self.window_note == null) self.window_note = self.loop.addIdle(*Server, tellWindows, self) catch null;
+}
+
+fn tellWindows(self: *Server) void {
+    self.window_note = null;
+    const locked = self.port.locked(self.port.context);
+    var arena = std.heap.ArenaAllocator.init(a);
+    defer arena.deinit();
+    // A lock transition revokes the entire window stream, including a queued
+    // event for a slow reader. The peer must reconnect for a fresh snapshot.
+    const result: ?protocol.Response = if (locked) null else self.port.query(self.port.context, arena.allocator(), .windows) catch null;
+    var i = self.clients.items.len;
+    while (i > 0) {
+        i -= 1;
+        const client = self.clients.items[i];
+        const stream = if (client.stream) |*active| active else continue;
+        const permitted = if (client.sandbox) |peer| self.port.allowed(self.port.context, peer) else true;
+        if (locked or client.revoked or !permitted or result == null or result.? != .ok or result.?.ok != .windows) {
+            client.destroy();
+            continue;
+        }
+        const wins = result.?.ok.windows;
+        const focus = for (wins) |win| {
+            if (win.is_focused) break win.id;
+        } else null;
+        const before = client.output.items.len;
+        stream.publish(a, wins, focus, &self.seq, &self.session_id, client.writer()) catch {
+            client.destroy();
+            continue;
+        };
+        if (client.output.items.len > max_backlog) {
+            client.destroy();
+            continue;
+        }
+        if (client.output.items.len != before) {
+            client.snapshot = true;
+            client.interest();
+        }
+    }
+}
+
+// Window observation is ordinary IPC. Pixel/presentation proof is still
+// private qualification only. One deadline per request, no tick or repaint.
+// Window removal signals before clearing map_id, so read after dispatch.
 const nowMs = platform.clock.monotonicMs;
 pub const Observer = struct {
     epoch: *const fn (*anyopaque) anyerror!u64,
@@ -837,6 +1222,17 @@ pub const Observer = struct {
 };
 
 pub fn windowsChanged(self: *Server) void {
+    if (self.inspection) |manager| manager.changed();
+    self.queueWindowEvents();
+    self.observationsChanged();
+}
+
+/// Shell changes can satisfy a wait without publishing window-list events.
+pub fn shellChanged(self: *Server) void {
+    if (self.pending != 0) self.observationsChanged();
+}
+
+fn observationsChanged(self: *Server) void {
     if (self.port.observer == null) return;
     for (self.clients.items) |client| {
         if (!client.validReply()) client.revoked = true;
@@ -1022,8 +1418,9 @@ const Wait = struct {
         var launch_token: ?u64 = null;
         const layout: ?u64 = switch (condition) {
             .window_mapped, .window_closed, .window_focused, .window_geometry_settled => null,
-            .control_center_opened, .control_center_closed => if (server.port.test_settings_panel != null) null else return error.Unsupported,
-            .catalog_published, .menu_opened, .menu_closed, .power_menu_opened, .power_menu_closed => if (server.port.test_motion != null) null else return error.Unsupported,
+            .notification_count => if (server.port.service_query != null) null else return error.Unsupported,
+            .control_center_opened, .control_center_closed => if (server.port.shell_action != null or server.port.test_settings_panel != null) null else return error.Unsupported,
+            .menu_opened, .menu_closed, .power_menu_opened, .power_menu_closed, .catalog_published => if (server.port.shell_action != null or server.port.test_motion != null) null else return error.Unsupported,
             .launch_started => |args| blk: {
                 if (server.port.test_motion == null or observer.launch_started == null) return error.Unsupported;
                 const token = observer.launch_token orelse return error.Unsupported;
@@ -1100,6 +1497,11 @@ const Wait = struct {
             .panel_settled => |*args| args.panel = try alloc.dupe(u8, args.panel),
             else => {},
         }
+        if (condition == .notification_count) {
+            const args = &condition.notification_count;
+            if (args.app_name) |app| args.app_name = try alloc.dupe(u8, app);
+            if (args.summary) |summary| args.summary = try alloc.dupe(u8, summary);
+        }
         if (condition == .output_frame) {
             if (condition.output_frame.output) |name| condition.output_frame.output = try alloc.dupe(u8, name);
         }
@@ -1125,6 +1527,11 @@ const Wait = struct {
         if (layout_scope) |layout| {
             const generation = observer.frame_layout orelse return error.Unsupported;
             if (try generation(port.context) != layout) return error.Unavailable;
+        } else if (self.condition == .wallpaper_presented) {
+            // Wallpaper is a private presentation proof even without a frame
+            // correlation ticket. Recheck automation on every observation.
+            const generation = observer.frame_layout orelse return error.Unsupported;
+            _ = try generation(port.context);
         }
     }
 
@@ -1144,6 +1551,7 @@ const Wait = struct {
     fn timeout(self: *Wait) !void {
         if (self.launch_token != null) return self.finish(.{ .err = "Timeout: launch not started" });
         if (self.layout != null) return self.finish(.{ .err = if (self.frame_reply) "Timeout: frame presentation not received" else "Timeout: output frame not received" });
+        if (self.condition == .notification_count) return self.finish(.{ .err = "Timeout: notification count condition not met" });
         var buf: [256]u8 = undefined;
         const diagnostic = switch (self.condition) {
             .menu_opened => "Timeout: start menu not open",
@@ -1269,6 +1677,12 @@ test "native read IPC window and readiness waits own envelopes, timeout, revoke 
     const loop = try wl.EventLoop.create();
     defer loop.destroy();
     var server: Server = undefined;
+    server.port = test_port;
+    server.inspection = null;
+    server.port.test_gestures = null;
+    server.port.test_dump = null;
+    server.port.canvas_available = null;
+    server.port.shell_action = null;
     server.port.test_capture = null;
     server.port.test_sample = null;
     server.port.test_capture_close = null;
@@ -1468,6 +1882,12 @@ test "native read IPC frame waits match a new presented ticket and exact output"
     const loop = try wl.EventLoop.create();
     defer loop.destroy();
     var server: Server = undefined;
+    server.port = test_port;
+    server.inspection = null;
+    server.port.test_gestures = null;
+    server.port.test_dump = null;
+    server.port.canvas_available = null;
+    server.port.shell_action = null;
     server.port.test_capture = null;
     server.port.test_sample = null;
     server.port.test_capture_close = null;
@@ -1584,6 +2004,16 @@ test "native read IPC motion is absent by default and authorization precedes dis
         fn lock(context: *anyopaque) bool {
             return (@as(*@This(), @ptrCast(@alignCast(context)))).locked;
         }
+        fn allowed(_: *anyopaque, _: socket.SandboxCaller) bool {
+            return true;
+        }
+        fn available(_: *anyopaque) bool {
+            return true;
+        }
+        fn gesture(_: *anyopaque, _: u64, _: protocol.Action) !protocol.Response {
+            return error.UnexpectedDispatch;
+        }
+        fn close(_: *anyopaque, _: u64) void {}
         fn pointerButton(context: *anyopaque, caller: u64, args: @FieldType(protocol.Action, "pointer_button")) !protocol.Response {
             const self: *@This() = @ptrCast(@alignCast(context));
             if (caller != 1 or args.button != 0x110) return error.InvalidButton;
@@ -1603,9 +2033,28 @@ test "native read IPC motion is absent by default and authorization precedes dis
             self.calls += 1;
             return .{ .ok = .handled };
         }
+        fn dump(_: *anyopaque, action: protocol.Action) !protocol.Response {
+            if (action != .dump_buffer) return error.Unsupported;
+            return .{ .ok = .{ .dump_buffer = .{
+                .target = action.dump_buffer.target,
+                .width = 8,
+                .height = 4,
+                .stride = 32,
+                .format = "argb8888",
+                .scale = 1,
+                .premultiplied = true,
+                .data = null,
+            } } };
+        }
     };
     var fixture: Fixture = .{};
     var server: Server = undefined;
+    server.port = test_port;
+    server.inspection = null;
+    server.port.test_gestures = null;
+    server.port.test_dump = null;
+    server.port.canvas_available = null;
+    server.port.shell_action = null;
     server.port.test_capture = null;
     server.port.test_sample = null;
     server.port.test_capture_close = null;
@@ -1617,6 +2066,7 @@ test "native read IPC motion is absent by default and authorization precedes dis
     server.port.context = &fixture;
     server.port.locked = Fixture.lock;
     server.port.test_motion = null;
+    server.port.window_action = null;
     var client: Client = .{ .id = 1, .server = &server, .source = undefined, .fd = -1, .sandbox = null };
     const request: protocol.Request = .{ .action = .{ .move_cursor = .{ .x = 0, .y = 0 } } };
     try t.expectError(error.Unsupported, client.answer(t.allocator, null, request));
@@ -1640,10 +2090,18 @@ test "native read IPC motion is absent by default and authorization precedes dis
     try t.expectError(error.Unsupported, client.answer(t.allocator, null, typing));
     const launch_app: protocol.Request = .{ .action = .{ .launch_app = .{ .desktop_id = "fixture.desktop" } } };
     try t.expectError(error.Unsupported, client.answer(t.allocator, null, launch_app));
+    const gestures = [_]protocol.Request{
+        .{ .action = .{ .swipe = .{ .phase = .begin, .fingers = 3 } } },
+        .{ .action = .{ .pinch = .{ .phase = .begin } } },
+    };
+    for (gestures) |gesture| try t.expectError(error.Unsupported, client.answer(t.allocator, null, gesture));
+    server.port.allowed = Fixture.allowed;
+    server.port.test_gestures = .{ .available = Fixture.available, .dispatch = Fixture.gesture, .close = Fixture.close };
     server.port.test_button = Fixture.pointerButton;
     server.port.test_click = Fixture.click;
     server.port.test_motion = Fixture.motion;
     client.sandbox = .{};
+    for (gestures) |gesture| try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, gesture));
     try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, request));
     try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, focus));
     try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, scroll_request));
@@ -1684,6 +2142,19 @@ test "native read IPC motion is absent by default and authorization precedes dis
     try t.expect((try client.answer(t.allocator, null, size_window)).?.ok == .handled);
     try t.expect(fixture.calls == 12);
     try t.expectError(error.Unsupported, client.answer(t.allocator, null, .{ .action = .{ .key = .{ .keycode = 1, .pressed = true } } }));
+    const dump_request: protocol.Request = .{ .action = .{ .dump_buffer = .{ .target = "taskbar" } } };
+    try t.expectError(error.Unsupported, client.answer(t.allocator, null, dump_request));
+    server.port.test_dump = Fixture.dump;
+    client.sandbox = .{};
+    try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, dump_request));
+    client.sandbox = null;
+    fixture.locked = true;
+    try t.expectError(error.SessionLocked, client.answer(t.allocator, null, dump_request));
+    fixture.locked = false;
+    const dumped = try client.answer(t.allocator, null, dump_request);
+    try t.expect(dumped.?.ok == .dump_buffer);
+    try t.expect(dumped.?.ok.dump_buffer.data == null);
+    try t.expectEqual(@as(u32, 8), dumped.?.ok.dump_buffer.width);
 }
 
 test "native read IPC private key authority uses caller identity and revokes before destruction" {
@@ -1707,6 +2178,12 @@ test "native read IPC private key authority uses caller identity and revokes bef
     };
     var fixture: Fixture = .{};
     var server: Server = undefined;
+    server.port = test_port;
+    server.inspection = null;
+    server.port.test_gestures = null;
+    server.port.test_dump = null;
+    server.port.canvas_available = null;
+    server.port.shell_action = null;
     server.port.test_capture = null;
     server.port.test_sample = null;
     server.port.test_capture_close = null;
@@ -1773,6 +2250,7 @@ test "native read IPC private hit query denies default, sandbox, lock and stale 
     const mem = arena.allocator();
     var fixture: Fixture = .{};
     var server: Server = undefined;
+    server.port = test_port;
     server.port.context = &fixture;
     server.port.locked = Fixture.lock;
     server.port.query = Fixture.query;
@@ -1837,6 +2315,12 @@ test "native read IPC screenshot replies fence the captured epoch and layout" {
     const loop = try wl.EventLoop.create();
     defer loop.destroy();
     var server: Server = undefined;
+    server.port = test_port;
+    server.inspection = null;
+    server.port.test_gestures = null;
+    server.port.test_dump = null;
+    server.port.canvas_available = null;
+    server.port.shell_action = null;
     server.clients = .empty;
     defer server.clients.deinit(a);
     server.port.context = &fixture;
@@ -1881,6 +2365,168 @@ test "native read IPC screenshot replies fence the captured epoch and layout" {
     fixture.locked = true;
     server.replyCapture(caller, 1, 3, image);
     try t.expect(std.mem.indexOf(u8, client.output.items, "SessionLocked") != null);
+    client.output.clearRetainingCapacity();
+    fixture.locked = false;
+    const sample: protocol.Response = .{ .ok = .{ .sample_pixels = .{
+        .output = "A",
+        .x = 0,
+        .y = 0,
+        .width = 1,
+        .height = 1,
+        .pixels = &.{0xff123456},
+        .gpu_readback = false,
+    } } };
+    server.replyCapture(caller, 1, 3, sample);
+    try t.expect(client.snapshot and client.wait_epoch == 1 and client.wait_layout == 3);
+    try t.expect(std.mem.indexOf(u8, client.output.items, "SamplePixels") != null);
+    fixture.epoch += 1;
+    try t.expect(!client.validReply());
+    client.output.clearRetainingCapacity();
+    client.snapshot = false;
+    client.wait_epoch = null;
+    client.wait_layout = null;
+    server.replyCapture(caller, 1, 3, sample);
+    try t.expect(std.mem.indexOf(u8, client.output.items, "CaptureUnavailable") != null);
+    try t.expect(std.mem.indexOf(u8, client.output.items, "SamplePixels") == null);
+}
+
+test "native read IPC semantic window actions authorize ordinary callers without simulated input" {
+    const t = std.testing;
+    const Fixture = struct {
+        calls: usize = 0,
+        lock: bool = false,
+        grant: bool = false,
+        fn from(ptr: *anyopaque) *@This() {
+            return @ptrCast(@alignCast(ptr));
+        }
+        fn locked(ptr: *anyopaque) bool {
+            return from(ptr).lock;
+        }
+        fn allowed(ptr: *anyopaque, _: socket.SandboxCaller) bool {
+            return from(ptr).grant;
+        }
+        fn action(ptr: *anyopaque, _: std.mem.Allocator, _: protocol.Action) !protocol.Response {
+            from(ptr).calls += 1;
+            return .{ .ok = .handled };
+        }
+    };
+    var fixture: Fixture = .{};
+    var server: Server = undefined;
+    server.port = test_port;
+    server.inspection = null;
+    server.port.test_gestures = null;
+    server.port.test_dump = null;
+    server.port.canvas_available = null;
+    server.port.shell_action = null;
+    server.port.context = &fixture;
+    server.port.locked = Fixture.locked;
+    server.port.allowed = Fixture.allowed;
+    server.port.test_motion = null;
+    server.port.window_action = Fixture.action;
+    server.port.window_zoom_available = null;
+    var client: Client = .{ .id = 1, .server = &server, .source = undefined, .fd = -1, .sandbox = null };
+    const actions = [_]protocol.Action{
+        .{ .focus_window = .{ .id = 7 } },            .{ .close_window = .{ .id = 7 } },
+        .{ .maximize_window = .{ .id = 7 } },         .{ .minimize_window = .{ .id = 7 } },
+        .{ .restore_window = .{ .id = 7 } },          .{ .fullscreen_window = .{ .id = 7 } },
+        .{ .switch_workspace = .{ .workspace = 2 } }, .{ .move_to_workspace = .{ .id = 7, .workspace = 2 } },
+        .{ .tab_group_join = .{ .id = 7, .into = 8 } }, .{ .tab_group_leave = .{ .id = 7 } },
+        .undo, .{ .set_window_zoom = .{ .id = 7, .percent = 70 } },
+    };
+    for (actions) |action| {
+        const request: protocol.Request = .{ .action = action };
+        fixture.lock = true;
+        try t.expectError(error.SessionLocked, client.answer(t.allocator, null, request));
+        fixture.lock = false;
+        client.sandbox = .{};
+        try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, request));
+        fixture.grant = true;
+        try t.expect((try client.answer(t.allocator, null, request)).?.ok == .handled);
+        fixture.grant = false;
+        try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, request));
+        client.sandbox = null;
+        try t.expect((try client.answer(t.allocator, null, request)).?.ok == .handled);
+    }
+    try t.expectEqual(actions.len * 2, fixture.calls);
+    try t.expectError(error.Unsupported, client.answer(t.allocator, null, .{ .action = .{ .move_cursor = .{ .x = 1, .y = 2 } } }));
+}
+
+test {
+    _ = streams;
+}
+
+test "native read IPC desktop service queries and mutations require the lock and sandbox gates" {
+    const t = std.testing;
+    const Fixture = struct {
+        count: usize = 0,
+        lock: bool = false,
+        grant: bool = false,
+        fn from(context: *anyopaque) *@This() {
+            return @ptrCast(@alignCast(context));
+        }
+        fn locked(context: *anyopaque) bool {
+            return from(context).lock;
+        }
+        fn allowed(context: *anyopaque, _: socket.SandboxCaller) bool {
+            return from(context).grant;
+        }
+        fn query(context: *anyopaque, _: std.mem.Allocator, _: protocol.Request) !protocol.Response {
+            from(context).count += 1;
+            return .{ .ok = .handled };
+        }
+        fn action(context: *anyopaque, _: std.mem.Allocator, _: protocol.Action) !protocol.Response {
+            from(context).count += 1;
+            return .{ .ok = .handled };
+        }
+    };
+    var fixture: Fixture = .{};
+    var server: Server = undefined;
+    server.port = test_port;
+    server.inspection = null;
+    server.port.test_gestures = null;
+    server.port.test_dump = null;
+    server.port.canvas_available = null;
+    server.port.context = &fixture;
+    server.port.locked = Fixture.locked;
+    server.port.allowed = Fixture.allowed;
+    server.port.query = Fixture.query;
+    server.port.service_query = Fixture.query;
+    server.port.service_action = Fixture.action;
+    var client: Client = .{ .id = 1, .server = &server, .source = undefined, .fd = -1, .sandbox = null };
+    const requests = [_]protocol.Request{
+        .theme_list,
+        .get_touchscreens,
+        .get_wallpaper,
+        .get_sounds,
+        .{ .action = .{ .set_master_volume = .{ .volume = 0.3 } } },
+        .{ .action = .toggle_mute },
+        .{ .action = .{ .set_app_volume = .{ .index = 1, .volume = 0.3 } } },
+        .{ .action = .{ .set_app_mute = .{ .index = 1, .muted = true } } },
+        .{ .action = .{ .dismiss_notification = .{ .id = 1 } } },
+        .{ .action = .{ .invoke_notification_action = .{ .id = 1, .action_key = "open" } } },
+        .{ .action = .{ .set_dnd = .{ .enabled = true } } },
+        .{ .action = .clear_notifications },
+        .{ .action = .{ .play_sound = .{ .event = "bell" } } },
+        .{ .action = .stop_all_capture },
+    };
+    for (requests, 0..) |request, i| {
+        client.snapshot = false;
+        fixture.lock = true;
+        try t.expectError(error.SessionLocked, client.answer(t.allocator, null, request));
+        fixture.lock = false;
+        client.sandbox = .{};
+        try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, request));
+        fixture.grant = true;
+        try t.expect((try client.answer(t.allocator, null, request)).?.ok == .handled);
+        try t.expectEqual(i < 4, client.snapshot);
+        fixture.grant = false;
+        client.sandbox = null;
+        try t.expect((try client.answer(t.allocator, null, request)).?.ok == .handled);
+    }
+    try t.expectEqual(requests.len * 2, fixture.count);
+    server.port.service_query = null;
+    server.port.service_action = null;
+    for (requests) |request| try t.expectError(error.Unsupported, client.answer(t.allocator, null, request));
 }
 
 test "native read IPC reload config is asynchronous and uses the caller" {
@@ -1905,6 +2551,7 @@ test "native read IPC reload config is asynchronous and uses the caller" {
     };
     var fixture: Fixture = .{};
     var server: Server = undefined;
+    server.port = test_port;
     server.port = .{
         .context = &fixture,
         .locked = Fixture.lockedFn,
@@ -1981,8 +2628,10 @@ test "native read IPC Settings actions require a private adapter before dispatch
     };
     var fixture: Fixture = .{};
     var server: Server = undefined;
+    server.port = test_port;
     server.port.context = &fixture;
     server.port.locked = Fixture.lock;
+    server.port.shell_action = null;
     server.port.test_settings_panel = null;
     server.port.test_motion = null;
     var client: Client = .{ .id = 1, .server = &server, .source = undefined, .fd = -1, .sandbox = null };
@@ -2055,6 +2704,7 @@ test "native input state query requires a private observer and reports only requ
     };
     var fixture: Fixture = .{};
     var server: Server = undefined;
+    server.port = test_port;
     server.port.context = &fixture;
     server.port.locked = Fixture.lock;
     server.port.observer = null;
@@ -2115,6 +2765,7 @@ test "native pixel sampling is absent by default and private replies are epoch s
     };
     var fixture: Fixture = .{};
     var server: Server = undefined;
+    server.port = test_port;
     server.port.context = &fixture;
     server.port.locked = Fixture.lock;
     server.port.observer = null;
@@ -2176,6 +2827,7 @@ test "native notification observation uses private route before querying model" 
     const mem = arena.allocator();
     var fixture: Fixture = .{};
     var server: Server = undefined;
+    server.port = test_port;
     server.port.context = &fixture;
     server.port.locked = Fixture.lock;
     server.port.query = Fixture.query;
@@ -2220,6 +2872,7 @@ test "private window and workspace actions are gated before native WM dispatch" 
     };
     var fixture: Fixture = .{};
     var server: Server = undefined;
+    server.port = test_port;
     server.port.context = &fixture;
     server.port.locked = Fixture.lock;
     server.port.test_motion = null;
@@ -2276,6 +2929,7 @@ test "native read IPC audio state uses shared reply and fences queued metadata" 
     };
     var fixture: Fixture = .{};
     var server: Server = undefined;
+    server.port = test_port;
     server.port.context = &fixture;
     server.port.locked = Fixture.lock;
     server.port.allowed = Fixture.allowed;
@@ -2348,6 +3002,7 @@ test "native private drag runs separated event-loop steps and retires its owner 
     const loop = try wl.EventLoop.create();
     defer loop.destroy();
     var server: Server = undefined;
+    server.port = test_port;
     server.loop = loop;
     server.clients = .empty;
     defer server.clients.deinit(a);
@@ -2448,6 +3103,7 @@ test "private widget wait owns its request and does not fake readiness" {
     const loop = try wl.EventLoop.create();
     defer loop.destroy();
     var server: Server = undefined;
+    server.port = test_port;
     server.loop = loop;
     server.clients = .empty;
     defer server.clients.deinit(a);

@@ -15,6 +15,7 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
     if (auth) support.addSessionAuth(b, module, sysconfdir);
     options.addOption(bool, "kms", kms);
     options.addOption(bool, "vulkan", renderer == .vulkan);
+    options.addOption([]const u8, "renderer_name", @tagName(renderer));
     options.addOption(bool, "xwayland", xwayland);
     options.addOption(bool, "recorder", recorder);
     module.addOptions("native_options", options);
@@ -213,7 +214,7 @@ fn addDesktopTests(b: *std.Build, module: *std.Build.Module, desktop_model: *std
         .{ .name = "test-native-input-sources", .description = "Exercise shared source labels and actual keymap observation", .filters = &.{"native input source model"} },
         .{ .name = "test-native-tray-service", .description = "Exercise the shared StatusNotifier and D-Bus menu protocol", .filters = &.{ "native tray service", "native app tray", "SNI " } },
         .{ .name = "test-native-pointer-preferences", .description = "Test native scalar pointer defaults and checked async persistence", .filters = &.{"native pointer preference"} },
-        .{ .name = "test-native-autostart", .description = "Exercise verified native session autostart and shared launcher policy", .filters = &.{ "native autostart", "native shortcut launch" } },
+        .{ .name = "test-native-autostart", .description = "Exercise verified native session autostart and shared launcher policy", .filters = &.{ "native autostart", "native shortcut launch", "native cursor theme", "handed cursor" } },
         .{ .name = "test-native-shortcuts", .description = "Exercise configured native compositor shortcut policy", .filters = &.{ "native shortcut mapping", "native shortcut launch", "shared shortcut route" } },
         .{ .name = "test-native-switcher", .description = "Exercise native MRU switcher card raster and shared linear layout", .filters = &.{ "native visual switcher", "linear switcher viewport" } },
         .{ .name = "test-native-chip-preview", .description = "Exercise the taskbar's live window previews: hover policy, placement and clicks", .filters = &.{ "native chip preview", "cold hover and repeated motion", "changing target restarts", "warm grace", "an expired request", "replacement output", "timer failure drops" } },

@@ -265,6 +265,15 @@ export fn get_popup(client: ?*c.struct_wl_client, resource: Resource, id: u32, p
 export fn window_unparent(_: *Surface) void {
     log(.window, .{0});
 }
+// This socket-free replay never creates tab pairs. A call to either
+// collaborator would indicate an unexpected tab lifecycle path; the real
+// visibility and raise behavior is covered by ipc_windows.py.
+export fn window_visible(_: ?*Surface) bool {
+    unreachable;
+}
+export fn window_raise(_: *Surface) void {
+    unreachable;
+}
 export fn window_configure(surface: *Surface) void {
     log(.configure, .{});
     surface.phase = c.CONFIGURED;

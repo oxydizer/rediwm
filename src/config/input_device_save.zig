@@ -22,12 +22,7 @@ pub fn saveOutput(allocator: std.mem.Allocator, io: Io, path: []const u8, id: []
     if (!device.validOutput(output)) return error.InvalidValue;
     const original = try Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(1 << 20));
     defer allocator.free(original);
-    var quoted: std.ArrayList(u8) = .empty;
-    defer quoted.deinit(allocator);
-    try quoted.appendSlice(allocator, "\"");
-    try quoted.appendSlice(allocator, output);
-    try quoted.appendSlice(allocator, "\"");
-    const result = try rewrite(allocator, original, id, .{ .setting = .{ .key = "output", .value = quoted.items } });
+    const result = try withOutput(allocator, original, id, output);
     defer allocator.free(result);
     try setting_save.writeChecked(allocator, io, path, result, original);
 }
@@ -37,10 +32,20 @@ pub fn unsetOutput(allocator: std.mem.Allocator, io: Io, path: []const u8, id: [
     if (path.len == 0) return error.NoConfigPath;
     const original = try Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(1 << 20));
     defer allocator.free(original);
-    const result = try rewrite(allocator, original, id, .unset_output);
+    const result = try withOutput(allocator, original, id, null);
     defer allocator.free(result);
     if (std.mem.eql(u8, original, result)) return;
     try setting_save.writeChecked(allocator, io, path, result, original);
+}
+
+/// Produce a candidate for reuse by checked transactions without writing.
+pub fn withOutput(a: std.mem.Allocator, original: []const u8, id: []const u8, output: ?[]const u8) ![]u8 {
+    if (!device.validId(id)) return error.InvalidValue;
+    const name = output orelse return rewrite(a, original, id, .unset_output);
+    if (!device.validOutput(name)) return error.InvalidValue;
+    const quoted = try std.fmt.allocPrint(a, "\"{s}\"", .{name});
+    defer a.free(quoted);
+    return rewrite(a, original, id, .{ .setting = .{ .key = "output", .value = quoted } });
 }
 
 pub fn reset(allocator: std.mem.Allocator, io: Io, path: []const u8, id: []const u8) !void {

@@ -10,8 +10,12 @@ const geometry = @import("ipc/motion_geometry.zig");
 const Point = geometry.Point;
 
 pub fn fixture(host: *Host) bool {
+    return host.preferences != null and host.preferences.?.ipc.automation and simulatedSeat(host);
+}
+
+fn simulatedSeat(host: *Host) bool {
     if (!@import("native_options").kms or !host.managed_seat or host.verifiedLogin() or
-        host.preferences == null or !host.preferences.?.ipc.automation or !launch_policy.simulatedKmsFixture(host.env)) return false;
+        !launch_policy.simulatedKmsFixture(host.env)) return false;
     const scene: *Server = @ptrCast(@alignCast(host.server));
     const verified = scene.test_fixture_card orelse return false;
     return verified(scene);
@@ -21,7 +25,12 @@ pub fn fixture(host: *Host) bool {
 /// supplies a real AF_UNIX SOCK_SEQPACKET card receipt. Do not let the
 /// older fixture environment flags authorize operating on a physical card.
 pub fn isolatedFixture(host: *Host) bool {
-    if (!@import("native_options").kms or !@import("native_options").test_input or !fixture(host)) return false;
+    return host.preferences != null and host.preferences.?.ipc.automation and fixtureReads(host);
+}
+
+pub fn fixtureReads(context: *anyopaque) bool {
+    const host = Host.from(context);
+    if (!@import("native_options").kms or !@import("native_options").test_input or !simulatedSeat(host)) return false;
     const scene: *const Server = @ptrCast(@alignCast(host.server));
     return scene.test_sample_presented != null;
 }
@@ -102,7 +111,7 @@ pub fn dispatch(context: *anyopaque, caller: u64, allocator: std.mem.Allocator, 
     const scene: *Server = @ptrCast(@alignCast(host.server));
     const seat = scene.seat orelse return error.Unavailable;
     switch (action) {
-        .key_press, .type_text, .launch_app, .move_window_to, .set_window_size, .scroll,
+        .click_widget, .hover_widget, .key_press, .type_text, .launch_app, .move_window_to, .set_window_size, .scroll,
         .minimize_window, .restore_window, .maximize_window, .fullscreen_window,
         .switch_workspace, .move_to_workspace, .set_workspace_layout, .tiling_action, .set_desktop_mode, .set_window_gap, .open_power_menu, .close_panel =>
             if (!isolatedFixture(host)) return error.PermissionDenied,
@@ -171,6 +180,39 @@ pub fn dispatch(context: *anyopaque, caller: u64, allocator: std.mem.Allocator, 
             -1 => .{ .err = try std.fmt.allocPrint(allocator, "UnknownWindow: {d}", .{id}) },
             else => error.Busy,
         };
+    }
+    if (action == .click_widget or action == .hover_widget) {
+        const inspect = @import("native_ipc_inspect.zig");
+        if (host.bar.activeMenu() != .none or host.bar.notices.pointer != null) return error.Busy;
+        const path = if (action == .click_widget) action.click_widget.path else action.hover_widget.path;
+        const at = if (action == .click_widget) action.click_widget.at else action.hover_widget.at;
+        if (!std.math.isFinite(at.x) or !std.math.isFinite(at.y) or at.x < 0 or at.y < 0 or at.x >= 1 or at.y >= 1) return error.InvalidCoordinates;
+        // Only explicitly identified real interactive taskbar controls.
+        const tree = (try @import("native_widget_tree.zig").query(scene, &host.bar, allocator, "taskbar")).ok.widget_tree;
+        const node = for (tree.widgets[1..]) |entry| {
+            if (entry.path != null and std.mem.eql(u8, entry.path.?, path)) break entry;
+        } else return error.UnknownWidget;
+        if (node.is_disabled or !node.visible or !(std.mem.eql(u8, node.role, "button") or std.mem.eql(u8, node.role, "chip"))) return error.Unsupported;
+        const box = node.global_box orelse return error.UnknownWidget;
+        const x = box.x + @as(i32, @intFromFloat(at.x * @as(f64, @floatFromInt(box.width))));
+        const y = box.y + @as(i32, @intFromFloat(at.y * @as(f64, @floatFromInt(box.height))));
+        const target = try inspect.taskbarTarget(host, scene, allocator, x, y);
+        if (target == null or !std.mem.eql(u8, target.?, path)) return error.WidgetOccluded;
+        const owner = scene.direct_input_owner orelse return error.Unavailable;
+        const inputs = try @import("native_direct_input.zig").inspectInput(owner, allocator);
+        if (inputs.has_active_sequence) return error.Busy;
+        const input: *c.struct_direct_input = @ptrCast(owner);
+        if (c.direct_input_test_warp(input, caller, @floatFromInt(x), @floatFromInt(y)) != 0) return error.Unavailable;
+        _ = try @import("native_ipc.zig").epoch(host);
+        const now = try inspect.taskbarTarget(host, scene, allocator, x, y);
+        if (!seat.*.panel_hover or seat.*.hover != null or now == null or !std.mem.eql(u8, now.?, path)) return error.WidgetOccluded;
+        if (action == .click_widget) {
+            const code = action.click_widget.button orelse 0x110;
+            if (code != 0x110 and !(code == 0x111 and std.mem.eql(u8, node.role, "chip")) and !(code == 0x112 and std.mem.eql(u8, path, "taskbar/tray/0"))) return error.InvalidButton;
+            if (c.direct_input_test_click(input, caller, code) != 0) return error.Unavailable;
+        }
+        const result = p.WidgetPointResult{ .point = .{ .x = x, .y = y }, .x = x, .y = y };
+        return .{ .ok = if (action == .click_widget) .{ .click_widget = result } else .{ .hover_widget = result } };
     }
     if (action == .move_window_to) {
         try @import("native_seat_windows.zig").ipcMutationAllowed(scene);
@@ -303,7 +345,7 @@ fn shapeName(allocator: std.mem.Allocator, shape: u32) !?[]const u8 {
 pub fn inputState(context: *anyopaque, caller: u64, allocator: std.mem.Allocator) !p.Response {
     if (!@import("native_options").kms) return error.Unsupported;
     const host = Host.from(context);
-    if (!isolatedFixture(host)) return error.PermissionDenied;
+    if (!@import("native_options").test_input or !fixture(host)) return error.PermissionDenied;
     _ = try @import("native_ipc.zig").epoch(host);
     const scene: *Server = @ptrCast(@alignCast(host.server));
     const seat: *c.struct_seat = scene.seat orelse return error.Unavailable;
@@ -330,7 +372,7 @@ pub fn inputState(context: *anyopaque, caller: u64, allocator: std.mem.Allocator
     const cursor = &seat.cursor;
     const hidden = !cursor.inside or cursor.hidden;
     const default_shape = c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT;
-    const theme = @import("native_session.zig").cursorSelection(host.env, if (host.preferences) |*prefs| prefs else null);
+    const theme = @import("native_cursor_theme.zig").shown(host);
     const grabbing = seat.grab.target != null;
     const resizing = grabbing and seat.grab.edges != 0;
     return .{ .ok = .{ .input_state = .{
@@ -353,7 +395,7 @@ pub fn inputState(context: *anyopaque, caller: u64, allocator: std.mem.Allocator
         .hyprcursor_visible = false,
         .grabbed_window_id = windowId(seat.grab.target),
         .resize_edges = if (resizing) resizeEdgeName(seat.grab.edges) else null,
-        .has_active_sequence = false,
+        .has_active_sequence = @as(*@import("native_direct_input.zig").Input, @ptrCast(@alignCast(input))).navigation != null,
     } } };
 }
 
@@ -475,6 +517,7 @@ pub fn buttonClose(context: *anyopaque, caller: u64) void {
 }
 
 pub fn revokeInvalid(host: *Host) void {
+    if (@import("native_options").kms) @import("native_test_gesture.zig").revokeInvalid(host);
     const scene: *Server = @ptrCast(@alignCast(host.server));
     if (!fixture(host)) {
         if (scene.cancel_test_buttons) |cancel| cancel(scene.direct_input_owner, false);

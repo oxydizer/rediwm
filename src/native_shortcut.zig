@@ -29,7 +29,10 @@ pub fn configured(action: ?keybinds.Action, auth: bool, recorder: bool) c_int {
             .resize_split_right => native.SHORTCUT_LAYOUT_RESIZE_RIGHT,
             .resize_split_up => native.SHORTCUT_LAYOUT_RESIZE_UP,
             .resize_split_down => native.SHORTCUT_LAYOUT_RESIZE_DOWN,
-            .consume_left, .consume_right, .cycle_column_width, .always_float_app, .always_tile_app, .forget_app_floating => native.SHORTCUT_NONE,
+            .consume_left => native.SHORTCUT_SCROLL_CONSUME_LEFT,
+            .consume_right => native.SHORTCUT_SCROLL_CONSUME_RIGHT,
+            .cycle_column_width => native.SHORTCUT_SCROLL_CYCLE_WIDTH,
+            .always_float_app, .always_tile_app, .forget_app_floating => native.SHORTCUT_NONE,
         },
         .window => |window| switch (window) {
             .close => native.SHORTCUT_CLOSE,
@@ -69,7 +72,20 @@ pub fn configured(action: ?keybinds.Action, auth: bool, recorder: bool) c_int {
         },
         // These service actions retain their separate admission path in
         // native_desktop_services; they are not seat shortcut codes.
-        .hardware, .power_profile, .input_source, .camera, .layout_snapshot, .undo, .restore_shortcuts => native.SHORTCUT_NONE,
+        .camera => |camera| switch (camera) {
+            .zoom => |zoom| switch (zoom) {
+                .inward => native.SHORTCUT_CAMERA_ZOOM_IN,
+                .outward => native.SHORTCUT_CAMERA_ZOOM_OUT,
+                .reset => native.SHORTCUT_CAMERA_RESET,
+            },
+            .pan => |dir| switch (dir) {
+                .left => native.SHORTCUT_CAMERA_PAN_LEFT,
+                .right => native.SHORTCUT_CAMERA_PAN_RIGHT,
+                .up => native.SHORTCUT_CAMERA_PAN_UP,
+                .down => native.SHORTCUT_CAMERA_PAN_DOWN,
+            },
+        },
+        .hardware, .power_profile, .input_source, .layout_snapshot, .undo, .restore_shortcuts => native.SHORTCUT_NONE,
     };
 }
 
@@ -174,8 +190,7 @@ test "native shortcut mapping honors configured actions, noop and unsupported mo
     try t.expectEqual(native.SHORTCUT_START, fallback(.{ .logo = true }, c.XKB_KEY_space, true, true));
 }
 
-// Frozen 3ea1a23d configured mapper, test-only comparison of the exact
-// C ABI results before and after the semantic-route extraction.
+// Reference mapper from 3ea1a23d with the additional Scrolling and Canvas actions.
 fn legacyConfigured(action: ?keybinds.Action, auth: bool, recorder: bool) c_int {
     return switch (action orelse return native.SHORTCUT_NONE) {
         .noop => native.SHORTCUT_NOOP,
@@ -201,6 +216,16 @@ fn legacyConfigured(action: ?keybinds.Action, auth: bool, recorder: bool) c_int 
         .resize_split_right => native.SHORTCUT_LAYOUT_RESIZE_RIGHT,
         .resize_split_up => native.SHORTCUT_LAYOUT_RESIZE_UP,
         .resize_split_down => native.SHORTCUT_LAYOUT_RESIZE_DOWN,
+        .pan_left => native.SHORTCUT_CAMERA_PAN_LEFT,
+        .pan_right => native.SHORTCUT_CAMERA_PAN_RIGHT,
+        .pan_up => native.SHORTCUT_CAMERA_PAN_UP,
+        .pan_down => native.SHORTCUT_CAMERA_PAN_DOWN,
+        .camera_zoom_in => native.SHORTCUT_CAMERA_ZOOM_IN,
+        .camera_zoom_out => native.SHORTCUT_CAMERA_ZOOM_OUT,
+        .camera_zoom_reset => native.SHORTCUT_CAMERA_RESET,
+        .consume_left => native.SHORTCUT_SCROLL_CONSUME_LEFT,
+        .consume_right => native.SHORTCUT_SCROLL_CONSUME_RIGHT,
+        .cycle_column_width => native.SHORTCUT_SCROLL_CYCLE_WIDTH,
         .toggle_maximize => native.SHORTCUT_MAXIMIZE,
         .toggle_fullscreen => native.SHORTCUT_FULLSCREEN,
         .tile_left => native.SHORTCUT_TILE_LEFT,
@@ -222,7 +247,7 @@ fn legacyConfigured(action: ?keybinds.Action, auth: bool, recorder: bool) c_int 
     };
 }
 
-test "native shortcut mapping equals the prior seat code for every action and capability combination" {
+test "native shortcut mapping equals the reference seat code for every action and capability combination" {
     const t = std.testing;
     inline for (@typeInfo(keybinds.Action).@"union".field_names) |field| {
         const T = @FieldType(keybinds.Action, field);
@@ -248,7 +273,7 @@ test "native shortcut mapping equals the prior seat code for every action and ca
         try t.expectEqual(legacyConfigured(null, auth, recorder), configured(null, auth, recorder));
 }
 
-test "native shortcut mapping retains 40 seat codes and nine separate service routes" {
+test "native shortcut mapping covers 50 seat codes and nine separate service routes" {
     const t = std.testing;
     var seat: usize = 0;
     var service: usize = 0;
@@ -273,7 +298,7 @@ test "native shortcut mapping retains 40 seat codes and nine separate service ro
             },
         }
     }
-    try t.expectEqual(@as(usize, 40), seat);
+    try t.expectEqual(@as(usize, 50), seat);
     try t.expectEqual(@as(usize, 9), service);
-    try t.expectEqual(@as(usize, 33), unsupported);
+    try t.expectEqual(@as(usize, 23), unsupported);
 }

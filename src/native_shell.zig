@@ -22,6 +22,8 @@ const frame_delay = 16;
 /// Longer than a frame, even on a slow machine.
 const frame_timeout = 100;
 const xwayland = @hasDecl(c, "xwm_init");
+const PanelStats = @import("ipc/protocol.zig").PanelStatsData;
+const empty_panel_stats: PanelStats = .{ .paints = 0, .allocated_bytes = 0, .reused_bytes = 0, .paint_ns = 0 };
 
 comptime {
     _ = windows;
@@ -34,6 +36,9 @@ const Shell = struct {
     panel: View = .{},
     menu: View = .{},
     menu_tip: View = .{},
+    menu_stats: PanelStats = empty_panel_stats,
+    bar_stats: PanelStats = empty_panel_stats,
+    bar_pixels: u64 = 0,
     switcher: View = .{},
     switcher_visible: bool = false,
     switcher_previews: previews.Deck = .{},
@@ -182,14 +187,16 @@ const Shell = struct {
         const menu_dirty = !panel.menu_retained and (bar_dirty or !std.meta.eql(self.menu_raster, raster));
         if (panel_dirty) {
             if (panel_raster) |density| {
-                try paintPhysical(&self.panel, bar, density, host.panel_paint_physical.?, host.context);
-            } else try paintView(&self.panel, bar, host.panel_paint.?, host.context);
+                try paintPhysicalMeasured(&self.panel, bar, density, host.panel_paint_physical.?, host.context, &self.bar_stats);
+            } else try paintViewMeasured(&self.panel, bar, host.panel_paint.?, host.context, &self.bar_stats);
+            if (bar.width > 0 and bar.height > 0)
+                self.bar_pixels +|= @as(u64, @intCast(bar.width)) * @as(u64, @intCast(bar.height));
             self.panel_raster = panel_raster;
         } else c.rediwm_node_set_position(nodeOf(&self.panel), bar.x, bar.y);
         if (menu_dirty) {
             if (raster) |density| {
-                try paintPhysical(&self.menu, menu, density, host.menu_paint_physical.?, host.context);
-            } else try paintView(&self.menu, menu, host.menu_paint.?, host.context);
+                try paintPhysicalMeasured(&self.menu, menu, density, host.menu_paint_physical.?, host.context, &self.menu_stats);
+            } else try paintViewMeasured(&self.menu, menu, host.menu_paint.?, host.context, &self.menu_stats);
             self.menu_raster = raster;
             self.menu_retired = false;
             if (self.menu_tip.buffer != null) try self.paintMenuTip(menu_head, within(menu_head.box, panel.tip_x, panel.tip_y, panel.tip_width, panel.tip_height));
@@ -540,11 +547,26 @@ fn builtinLock(server: *const Server) bool {
 }
 
 fn paintView(view: *View, box: Box, paint: Paint, context: ?*anyopaque) error{Failed}!void {
+    return paintViewMeasured(view, box, paint, context, null);
+}
+
+fn paintViewMeasured(view: *View, box: Box, paint: Paint, context: ?*anyopaque, stats: ?*PanelStats) error{Failed}!void {
     view.physical_raster = false;
     if (box.width < 1 or box.height < 1) return c.rediwm_node_set_enabled(nodeOf(view), false);
     const image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, box.width, box.height, null, 0) orelse return error.Failed;
     defer _ = c.pixman_image_unref(image);
+    if (stats) |counter| {
+        counter.allocated_bytes +|= @as(u64, @intCast(c.pixman_image_get_stride(image))) *| @as(u64, @intCast(box.height));
+    }
+    const clock = @import("platform").clock;
+    const before = if (stats != null) clock.monotonicNs() else 0;
     if (!paint(context, c.pixman_image_get_data(image))) return error.Failed;
+    if (stats) |counter| {
+        counter.paints +|= 1;
+        counter.paint_ns +|= clock.monotonicNs() -| before;
+        // Each successful native menu paint receives a fresh Pixman allocation.
+        // No reused-byte counter is incremented until that path really exists.
+    }
     c.rediwm_node_set_position(nodeOf(view), box.x, box.y);
     c.replace_image(view, image);
     c.rediwm_buffer_set_source(view.buffer, .{ .width = @floatFromInt(box.width), .height = @floatFromInt(box.height) });
@@ -552,9 +574,20 @@ fn paintView(view: *View, box: Box, paint: Paint, context: ?*anyopaque) error{Fa
 }
 
 fn paintPhysical(view: *View, box: Box, raster: Raster, paint: PhysicalPaint, context: ?*anyopaque) error{Failed}!void {
+    return paintPhysicalMeasured(view, box, raster, paint, context, null);
+}
+
+fn paintPhysicalMeasured(view: *View, box: Box, raster: Raster, paint: PhysicalPaint, context: ?*anyopaque, stats: ?*PanelStats) error{Failed}!void {
     const image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, raster.width, raster.height, null, 0) orelse return error.Failed;
     defer _ = c.pixman_image_unref(image);
+    const clock = @import("platform").clock;
+    const before = if (stats != null) clock.monotonicNs() else 0;
     if (!paint(context, c.pixman_image_get_data(image), raster.width, raster.height, raster.scale)) return error.Failed;
+    if (stats) |counter| {
+        counter.allocated_bytes +|= @as(u64, @intCast(c.pixman_image_get_stride(image))) *| @as(u64, @intCast(raster.height));
+        counter.paints +|= 1;
+        counter.paint_ns +|= clock.monotonicNs() -| before;
+    }
     c.rediwm_node_set_position(nodeOf(view), box.x, box.y);
     c.replace_image(view, image);
     view.physical_raster = true;
@@ -735,7 +768,7 @@ export fn desktop_capture_window_at(server: *Server, head: u32, revision: u64, x
         if (!c.rediwm_snap_contains(view.box, px, py)) continue;
         const surface: *c.struct_surface = view.surface orelse return false;
         const root: *c.struct_surface = surface.root orelse return false;
-        if (!isWindow(root) or !c.window_visible(root) or root.map_id == 0) return false;
+        if (!isWindow(root) or !c.window_visible(root) or root.map_id == 0 or root.window_zoom != 0) return false;
         const bounds = c.window_bounds(root);
         out.* = .{ .id = root.map_id, .x = bounds.x - area.x, .y = bounds.y - area.y, .width = bounds.width, .height = bounds.height };
         return true;
@@ -754,4 +787,94 @@ export fn desktop_capture_picker_retire(server: *Server) void {
     if (shell.menu_tip.buffer != null) show(nodeOf(&shell.menu_tip), false);
     if (shell.tooltip.buffer != null) show(nodeOf(&shell.tooltip), false);
     @import("native_repaint_origin.zig").emit(server, .shell_desktop_capture_picker_retire);
+}
+
+// Counters cover real compositor-owned menu raster work, not unrelated client
+// Settings windows, lock prompts or taskbar/dock paint.
+pub fn panelStats(server: *const Server, reset: bool) !PanelStats {
+    const shell = of(server) orelse return error.Unavailable;
+    if (reset) shell.menu_stats = empty_panel_stats;
+    return shell.menu_stats;
+}
+
+pub const PerformancePaints = struct {
+    menu: PanelStats,
+    taskbar: PanelStats,
+    taskbar_pixels: u64,
+};
+
+pub fn performancePaints(server: *const Server, reset: bool) !PerformancePaints {
+    const shell = of(server) orelse return error.Unavailable;
+    if (reset) {
+        shell.menu_stats = empty_panel_stats;
+        shell.bar_stats = empty_panel_stats;
+        shell.bar_pixels = 0;
+    }
+    return .{ .menu = shell.menu_stats, .taskbar = shell.bar_stats, .taskbar_pixels = shell.bar_pixels };
+}
+
+/// Attached compositor UI raster. Dimensions and stride come from the
+/// committed Pixman image. No pixel bytes are copied.
+pub const UiRaster = struct {
+    width: u32,
+    height: u32,
+    stride: u32,
+    scale: f32,
+};
+
+pub const UiLeaf = enum { taskbar, menu };
+
+fn imageRaster(image: *c.pixman_image_t, scale: u32) !UiRaster {
+    if (c.pixman_image_get_format(image) != c.PIXMAN_a8r8g8b8) return error.Unsupported;
+    const width = c.pixman_image_get_width(image);
+    const height = c.pixman_image_get_height(image);
+    const stride = c.pixman_image_get_stride(image);
+    if (width < 1 or height < 1 or @as(i64, stride) < @as(i64, width) * 4) return error.BufferNotAttached;
+    if (scale == 0 or scale > std.math.maxInt(u16) * c.SCALE_UNIT) return error.Unavailable;
+    return .{
+        .width = @intCast(width),
+        .height = @intCast(height),
+        .stride = @intCast(stride),
+        .scale = @as(f32, @floatFromInt(scale)) / @as(f32, @floatFromInt(c.SCALE_UNIT)),
+    };
+}
+
+/// The leaf must be enabled on the named output. A hidden node keeps its
+/// previous image and is not reported.
+pub fn visibleUiRaster(server: *const Server, leaf: UiLeaf, output: ?[]const u8) !UiRaster {
+    const shell = of(server) orelse return error.Unavailable;
+    if (server.head_count == 0) return error.NoOutput;
+    const head_index: usize = if (output) |name| blk: {
+        for (server.heads[0..server.head_count], 0..) |*head, index| {
+            if (std.mem.eql(u8, name, std.mem.sliceTo(&head.mode.name, 0))) break :blk index;
+        }
+        return error.NoOutput;
+    } else 0;
+    const home: usize = switch (leaf) {
+        .taskbar => 0,
+        .menu => shell.menuHead().index,
+    };
+    if (home >= server.head_count or head_index != home) return error.WrongOutput;
+    const view = switch (leaf) {
+        .taskbar => &shell.panel,
+        .menu => &shell.menu,
+    };
+    const buffer: *c.struct_rediwm_buffer = view.buffer orelse return error.BufferNotAttached;
+    if (!buffer.node.enabled) return error.Hidden;
+    const image = buffer.image orelse return error.BufferNotAttached;
+    return imageRaster(image, server.heads[head_index].mode.scale);
+}
+
+test "native read IPC attached ui raster uses pixman geometry and refuses a non-argb image" {
+    const image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 20, 10, null, 0) orelse return error.OutOfMemory;
+    defer _ = c.pixman_image_unref(image);
+    const raster = try imageRaster(image, 2 * c.SCALE_UNIT);
+    try std.testing.expectEqual(@as(u32, 20), raster.width);
+    try std.testing.expectEqual(@as(u32, 10), raster.height);
+    try std.testing.expect(raster.stride >= 80);
+    try std.testing.expectApproxEqAbs(@as(f32, 2), raster.scale, 0.001);
+    const solid = c.pixman_image_create_bits(c.PIXMAN_x8r8g8b8, 4, 4, null, 0) orelse return error.OutOfMemory;
+    defer _ = c.pixman_image_unref(solid);
+    try std.testing.expectError(error.Unsupported, imageRaster(solid, c.SCALE_UNIT));
+    try std.testing.expectError(error.Unavailable, imageRaster(image, 0));
 }

@@ -251,6 +251,7 @@ const Frame = struct {
     painted: [8]Highlight = @splat(.{}),
     map_id: u64 = 0,
     clip: c.struct_rediwm_clip = .{},
+    projection: c.struct_rediwm_xform = .{ .scale = 1 },
 
     fn find(s: *Surface) ?*Frame {
         if (s.tree == null) return null;
@@ -422,6 +423,11 @@ fn frameOf(view: *const View) ?*const Frame {
     return @fieldParentPtr("attachment", @as(*c.struct_rediwm_attachment, item));
 }
 
+pub fn rimProjection(view: *const View) c.struct_rediwm_xform {
+    const frame = frameOf(view) orelse return .{ .scale = 1 };
+    return frame.projection;
+}
+
 pub fn rimHit(view: *const View, x: f64, y: f64) bool {
     const f = frameOf(view) orelse return true;
     const st = f.cached orelse return true;
@@ -429,7 +435,7 @@ pub fn rimHit(view: *const View, x: f64, y: f64) bool {
         if (side == view) {
             const d = st.depth();
             const client: Box = .{ .x = f.box.x + d, .y = f.box.y + d, .width = f.box.width - 2 * d, .height = f.box.height - 2 * d };
-            return !c.rediwm_snap_contains(client, x, y);
+            return !c.rediwm_snap_contains(client, (x - f.projection.tx) / f.projection.scale, (y - f.projection.ty) / f.projection.scale);
         }
     }
     return true;
@@ -512,7 +518,8 @@ pub fn sync(s: *Surface) bool {
         c.rediwm_node_set_position(&v.buffer.*.node, x + b.x, y + b.y);
         c.rediwm_node_set_enabled(&v.buffer.*.node, true);
     }
-    f.clip = @import("native_frame_clip.zig").resolve(box, radius);
+    f.projection = if (installed) @import("native_canvas.zig").transform(s.server, s) else .{ .scale = 1 };
+    f.clip = @import("native_frame_clip.zig").project(box, radius, f.projection);
     f.map_id = s.map_id;
     f.box = box;
     f.scale = scale;
@@ -639,8 +646,8 @@ pub fn hit(server: *c.struct_server, x: f64, y: f64) ?Hit {
             continue;
         }
         const b = f.box;
-        const fx = x - @as(f64, @floatFromInt(b.x));
-        const fy = y - @as(f64, @floatFromInt(b.y));
+        const fx = (x - f.projection.tx) / f.projection.scale - @as(f64, @floatFromInt(b.x));
+        const fy = (y - f.projection.ty) / f.projection.scale - @as(f64, @floatFromInt(b.y));
         const st = f.cached.?;
         if (!painted) {
             // Higher painted leaves have already blocked this scan. The

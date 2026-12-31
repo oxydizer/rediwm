@@ -15,7 +15,7 @@ scene: *c.struct_server,
 pub fn query(context: *anyopaque, a: A, request: p.Request) !p.Response {
     const host = Host.from(context);
     const self = Desktop{ .host = host, .scene = @ptrCast(@alignCast(host.server)) };
-    if (self.scene.locker != null) return error.SessionLocked;
+    if (host.session_locked or self.scene.locker != null) return error.SessionLocked;
     if (request == .action and request.action == .get_audio_state) {
         const manager = host.audio.manager orelse return error.Unsupported;
         return .{ .ok = .{ .audio_state = try @import("ipc/audio_state.zig").makeAudioStateData(manager, a) } };
@@ -32,7 +32,7 @@ pub fn query(context: *anyopaque, a: A, request: p.Request) !p.Response {
         } } };
     }
     if (request == .get_widget_tree) {
-        if (!@import("native_test_motion.zig").isolatedFixture(host)) return error.PermissionDenied;
+        if (!@import("native_test_motion.zig").fixtureReads(host)) return error.PermissionDenied;
         return @import("native_widget_tree.zig").query(self.scene, &host.bar, a, request.get_widget_tree.panel);
     }
     if (request == .get_theme) {
@@ -49,6 +49,46 @@ pub fn query(context: *anyopaque, a: A, request: p.Request) !p.Response {
     if (request == .get_layer_surfaces) return self.layerSurfaces(a);
     if (request == .list_panels) return @import("native_list_panels.zig").query(host, self.scene, a);
     if (request == .hit_test) return self.hitTest(a, request.hit_test);
+    const inspect = @import("native_ipc_inspect.zig");
+    if (request == .match_window_rules) return @import("ipc/window_rule_snapshot.zig").match(inspect.windowRuleList(host), request.match_window_rules, a);
+    if (request == .get_window_rules) return inspect.windowRules(host, self.scene, a, request.get_window_rules.id);
+    if (request == .get_capture_state) return .{ .ok = .{ .capture_state = try inspect.captureState(host, self.scene, a) } };
+    if (request == .get_text_input) {
+        const seat: *c.struct_seat = self.scene.seat orelse return error.Unavailable;
+        return .{ .ok = .{ .text_input = try @import("native_text.zig").inspect(seat, a, p.TextInputResult, host.shell_ime.panelName(seat.text.shell_token)) } };
+    }
+    if (request == .get_input_state) {
+        if (!@import("native_options").kms) return error.Unsupported;
+        const owner = self.scene.direct_input_owner orelse return error.Unavailable;
+        var state = try @import("native_direct_input.zig").inspectInput(owner, a);
+        const cursor = @import("native_cursor_theme.zig").shown(host);
+        state.cursor_theme = cursor.name;
+        state.cursor_size = cursor.size;
+        return .{ .ok = .{ .input_state = state } };
+    }
+    if (request == .get_scene_tree) return .{ .ok = .{ .scene_tree = try inspect.sceneTree(self.scene, a, request.get_scene_tree.max_depth) } };
+    if (request == .get_keyboard_layouts) {
+        const sources = &host.sources;
+        const names = try a.alloc([]const u8, sources.layout_count);
+        for (names, 0..) |*name, index| name.* = if (index < sources.list.len) sources.list[index].name else sources.layouts[index].layout;
+        return .{ .ok = .{ .keyboard_layouts = .{ .names = names, .current_idx = sources.group } } };
+    }
+    if (request == .get_input_sources) {
+        const sources = &host.sources;
+        const entries = try a.alloc(p.InputSourceData, sources.list.len);
+        for (entries, sources.list) |*entry, source| entry.* = .{
+            .kind = @tagName(source.kind),
+            .id = source.id,
+            .name = source.name,
+            .label = source.label,
+        };
+        return .{ .ok = .{ .input_sources = .{
+            .sources = entries,
+            .active = if (sources.activeIndex()) |index| @intCast(index) else null,
+            .active_layout = sources.group,
+            .fcitx_running = if (sources.client) |client| client.running() else false,
+        } } };
+    }
     if (request == .get_window_debug) return self.windowDebug(a, request.get_window_debug.id);
     if (request == .get_shell_state) {
         if (self.scene.head_count == 0) return .{ .err = "NoOutput" };
@@ -77,8 +117,8 @@ pub fn query(context: *anyopaque, a: A, request: p.Request) !p.Response {
                     .focused_window_id = focus,
                     .outputs = try self.outputs(a),
                     .workspaces = try self.workspaces(a),
-                    // Clint has fixed stacking views and no pannable camera.
-                    .camera = .{ .x = 0, .y = 0, .max_x = 0, .max_y = 0 },
+                    // Camera is distinct from each Scrolling strip's viewport.
+                    .camera = @import("native_canvas.zig").data(self.scene),
                     .shell = self.shellSnapshot(),
                 },
             },
@@ -133,6 +173,134 @@ fn layerSurfaces(self: Desktop, a: A) !p.Response {
     return .{ .ok = .{ .layer_surfaces = .{ .surfaces = rows.items } } };
 }
 
+// Semantic window commands reuse the actual native scene and seat policy.
+// No virtual input, automation flag, or invented acknowledgement is needed.
+pub fn windowAction(context: *anyopaque, a: A, action: p.Action) !p.Response {
+    const host = Host.from(context);
+    const scene: *c.struct_server = @ptrCast(@alignCast(host.server));
+    if (host.session_locked or scene.locker != null) return error.SessionLocked;
+    if (action == .get_performance_stats or action == .reset_performance_stats) {
+        const reset = action == .reset_performance_stats;
+        const paints = try @import("native_shell.zig").performancePaints(scene, reset);
+        if (reset) {
+            scene.performance = std.mem.zeroes(@TypeOf(scene.performance));
+            return .{ .ok = .handled };
+        }
+        const stats = scene.performance;
+        const kms = host.managed_seat;
+        return .{ .ok = .{ .native_performance_stats = .{
+            .repaints = stats.repaints,
+            .render_passes = stats.render_passes,
+            .damaged_render_passes = stats.damaged_render_passes,
+            .damage_extent_pixels = stats.damage_extent_pixels,
+            .render_dispatch_ns = stats.render_dispatch_ns,
+            .panel_paints = paints.menu.paints,
+            .panel_allocated_bytes = paints.menu.allocated_bytes,
+            .panel_reused_bytes = paints.menu.reused_bytes,
+            .panel_paint_ns = paints.menu.paint_ns,
+            .taskbar_paints = paints.taskbar.paints,
+            .taskbar_paint_ns = paints.taskbar.paint_ns,
+            .taskbar_raster_pixels = paints.taskbar_pixels,
+            .output_submissions = if (kms) stats.output_submissions else null,
+            .output_commits = if (kms) stats.output_commits else null,
+            .output_failed_submissions = if (kms) stats.output_failed_submissions else null,
+            .output_skipped_commits = if (kms) stats.output_skipped_commits else null,
+            .output_modesets = if (kms) stats.output_modesets else null,
+        } } };
+    }
+    if (action == .get_panel_stats or action == .reset_panel_stats) {
+        const stats = try @import("native_shell.zig").panelStats(scene, action == .reset_panel_stats);
+        return if (action == .get_panel_stats) .{ .ok = .{ .panel_stats = stats } } else .{ .ok = .handled };
+    }
+    if (action == .get_camera) {
+        const cam = @import("native_canvas.zig").data(scene);
+        return .{ .ok = .{ .camera = .{ .x = cam.x, .y = cam.y, .max_x = cam.max_x, .max_y = cam.max_y, .zoom_percent = cam.zoom_percent } } };
+    }
+    const seat = scene.seat orelse return error.Unavailable;
+    const windows_api = @import("native_seat_windows.zig");
+    if (!windows_api.ipcReady(seat)) return error.Busy;
+    if (scene.head_count == 0 or scene.capture_suspended) return error.Unavailable;
+    const canvas = @import("native_canvas.zig");
+    if (action == .set_camera or action == .set_zoom or action == .reset_camera) {
+        if (canvas.retireNavigation(scene)) c.repaint(scene);
+    }
+    switch (action) {
+        .set_camera => |args| try canvas.pan(scene, @floatFromInt(args.x), @floatFromInt(args.y)),
+        .set_zoom => |args| try canvas.zoom(scene, args.percent),
+        .reset_camera => try canvas.resetForClient(scene),
+        else => {},
+    }
+    if (action == .set_camera or action == .set_zoom or action == .reset_camera) return .{ .ok = .handled };
+    if (action == .switch_layout or action == .switch_input_source) {
+        const sources = &host.sources;
+        if (action == .switch_layout) {
+            if (sources.layout_count == 0) return error.NoKeyboard;
+            if (!sources.managed or !sources.can_change) return error.Unavailable;
+            const current = sources.group orelse return error.NoKeyboard;
+            const index: u32 = switch (action.switch_layout) {
+                .next => @intCast((current + 1) % sources.layout_count),
+                .prev => @intCast((current + sources.layout_count - 1) % sources.layout_count),
+                .index => |value| value,
+            };
+            if (index >= sources.layout_count) return error.InvalidLayout;
+            const port = sources.port orelse return error.Unavailable;
+            if (index != current and !port.change_group(port.context, index)) return error.Unavailable;
+        } else {
+            const changed = switch (action.switch_input_source) {
+                .next => sources.cycle(true),
+                .prev => sources.cycle(false),
+                .index => |index| blk: {
+                    if (index >= sources.list.len) return error.InvalidInputSource;
+                    if (sources.activeIndex() == index) break :blk true;
+                    break :blk sources.select(index);
+                },
+            };
+            if (!changed) return error.Unavailable;
+        }
+        return .{ .ok = .handled };
+    }
+    if (action == .set_desktop_mode) {
+        const args = action.set_desktop_mode;
+        if (args.persist) return error.Unsupported;
+        try host.setNativeMode(args.mode);
+        host.bar.dirty = true;
+        @import("native_repaint_origin.zig").emit(scene, .auto_layout_desktop_layout_workspace_toggle);
+        @import("native_state_note.zig").changed(scene);
+        return .{ .ok = .handled };
+    }
+    if (action == .set_window_gap) {
+        const args = action.set_window_gap;
+        if (args.gap > 512) return error.InvalidGap;
+        if (args.persist) return error.Unsupported;
+        const prefs = if (host.preferences) |*value| value else return error.Unavailable;
+        prefs.compositor.window_gap = args.gap;
+        @import("native_repaint_origin.zig").emit(scene, .auto_layout_desktop_layout_workspace_toggle);
+        @import("native_state_note.zig").changed(scene);
+        return .{ .ok = .handled };
+    }
+    if (action == .tiling_action and action.tiling_action.action == .toggle_workspace_tiling) {
+        if (!scene.automatic_layout) return error.WorkspaceModeRequired;
+        if (!c.desktop_layout_workspace_set(scene, workspace.active(scene), scene.automatic_suspended & workspace.bit(workspace.active(scene)) != 0)) return error.Unavailable;
+        return .{ .ok = .handled };
+    }
+    if (action == .set_workspace_layout) {
+        const args = action.set_workspace_layout;
+        if (args.workspace == 0 or args.workspace > workspace.count) return error.InvalidWorkspace;
+        const scrolling = c.desktop_layout_scrolling(scene);
+        if ((args.layout == .scrolling and !scrolling) or (args.layout == .split and scrolling)) return error.Unsupported;
+        if (!scene.automatic_layout) return error.WorkspaceModeRequired;
+        if (!c.desktop_layout_workspace_set(scene, args.workspace, args.layout != .floating)) return error.Unavailable;
+        return .{ .ok = .handled };
+    }
+    if (action == .switch_workspace) {
+        const id = action.switch_workspace.workspace;
+        if (id == 0 or id > workspace.count) return error.InvalidWorkspace;
+        if (!c.desktop_workspace_select(scene, id)) return error.Busy;
+        return .{ .ok = .handled };
+    }
+    return @import("native_ipc_windows.zig").perform(scene, a, action);
+}
+
 fn row(self: Desktop, s: *c.struct_surface) ?p.WindowData {
     if (!@import("native_seat_windows.zig").presentAny(s)) return null;
     const box = c.window_bounds(s);
@@ -147,9 +315,13 @@ fn row(self: Desktop, s: *c.struct_surface) ?p.WindowData {
         .pid = if (pid > 0) pid else null,
         .is_focused = self.scene.focused_window == s.map_id and workspace.visible(s) and !s.minimized,
         .is_minimized = s.minimized,
+        .tab_group_front = if (s.tab_peer == 0) null else if (s.tab_hidden) s.tab_peer else s.map_id,
+        .tab_group_index = if (s.tab_peer == 0) null else @intFromBool(s.tab_second),
+        .zoom_percent = if (s.window_zoom == 0) 100 else s.window_zoom,
         .is_maximized = s.maximized,
         .workspace_id = if (self.scene.workspace_enabled) workspace.slot(s) else 1,
         .is_modal = s.modal,
+        .is_always_on_top = @import("native_window_rules.zig").alwaysOnTop(s),
         .parent_id = if (s.owner != null and s.owner.*.map_id != 0) s.owner.*.map_id else null,
         .placement = if (s.fullscreen) "fullscreen" else if (s.maximized) "maximized" else if (s.tile != 0) "manual" else if (s.automatic_box.width != 0) "automatic" else "floating",
         .floating_override = if (s.automatic_override) s.automatic_floating else null,
@@ -357,7 +529,7 @@ fn windowDebug(self: Desktop, a: A, id: u64) !p.Response {
             .maximized = s.maximized,
             .fullscreen = s.fullscreen,
             .is_resizing = seat != null and (seat.*.grab.target == s or seat.*.grab.peer == s) and seat.*.grab.edges != 0,
-            .zoom_percent = 100,
+            .zoom_percent = row_data.zoom_percent,
             .source_box = .{ .x = crop.x, .y = crop.y, .width = crop.width, .height = crop.height },
             .buffer_width = c.pixman_image_get_width(image),
             .buffer_height = c.pixman_image_get_height(image),
@@ -440,19 +612,41 @@ pub fn workspaces(self: Desktop, a: A) ![]const p.WorkspaceData {
         const bit = workspace.bit(@intCast(i));
         if (now.existing & bit == 0) continue;
         const split = now.split_mode and now.floating & bit == 0;
+        const strip = @import("native_auto_layout.zig").stripOf(self.scene, @intCast(i), 0);
+        const columns = if (strip) |value| try stripColumns(a, value) else &.{};
+        var strips: std.ArrayList(p.WorkspaceData.OutputStrip) = .empty;
+        for (0..self.scene.head_count) |head| {
+            const value = @import("native_auto_layout.zig").stripOf(self.scene, @intCast(i), head) orelse continue;
+            try strips.append(a, .{ .output = headName(self.scene, @intCast(head)).?, .columns = try stripColumns(a, value), .view = value.view, .direction = @tagName(value.direction) });
+        }
         result[n] = .{
+            .output_strips = if (strips.items.len > 1) strips.items else null,
             .id = i,
             .name = try std.fmt.allocPrint(a, "{d}", .{i}),
             .output = main,
             .is_visible = main != null and now.current == i,
             .is_focused = main != null and now.current == i,
-            .layout = if (split) "split" else "floating",
+            .layout = if (split) (if (now.scroll_mode) "scrolling" else "split") else "floating",
+            .columns = columns,
+            .view = if (strip) |value| value.view else 0,
+            .direction = if (strip) |value| @tagName(value.direction) else null,
             .automatic = split,
             .window_gap = if (self.host.preferences) |*prefs| prefs.compositor.windowGap() else if (now.enabled) 8 else 0,
         };
         n += 1;
     }
     return result[0..n];
+}
+
+fn stripColumns(a: A, strip: *const @import("scroll_layout.zig").Strip) ![]const @import("config").workspace_layout.Column {
+    const types = @import("config").workspace_layout;
+    const columns = try a.alloc(types.Column, strip.columns.items.len);
+    for (columns, strip.columns.items) |*out, column| {
+        const members = try a.alloc(types.ColumnMember, column.cells.items.len);
+        for (members, column.cells.items) |*item, cell| item.* = .{ .id = cell.member.key.id, .weight = cell.weight };
+        out.* = .{ .width = column.width, .members = members };
+    }
+    return columns;
 }
 
 fn shellSnapshot(self: Desktop) p.ShellStateData {
@@ -467,7 +661,7 @@ fn shellSnapshot(self: Desktop) p.ShellStateData {
 /// As on Classic, the app identity is the normal desktop identity, and the
 /// welcome instance also counts. Do not consult a launch token or an old
 /// inspection socket to claim that it mapped.
-fn settingsWindow(scene: *c.struct_server) ?*c.struct_surface {
+pub fn settingsWindow(scene: *c.struct_server) ?*c.struct_surface {
     var newest: ?*c.struct_surface = null;
     var it = @import("native_resource.zig").Surfaces.init(&scene.surfaces);
     while (it.next()) |s| {
@@ -487,7 +681,10 @@ fn settingsState(scene: *c.struct_server) ?p.PanelStateData {
     // the body beneath it. Use the same configured AppKit metric, not a scaled guess.
     // Once server-side decorations are negotiated, use the actual mode here.
     const geometry = @import("native_settings_panel_geometry.zig");
-    const body = geometry.bodyBox(rect(c.window_bounds(top)), @import("app_kit").window.csdTitlebarHeight()) orelse return null;
+    const logical = geometry.bodyBox(rect(c.window_bounds(top)), @import("app_kit").window.csdTitlebarHeight()) orelse return null;
+    const body = rect(@import("native_canvas.zig").displayBox(top, .{
+        .x = logical.x, .y = logical.y, .width = logical.width, .height = logical.height,
+    }));
     return .{
         .state = if (top.minimized) "minimized" else "open",
         .is_settled = geometrySettled(scene, top),
@@ -907,24 +1104,21 @@ test "native read IPC Settings waits and shell state track actual mapped topleve
     try t.expect(matches(host, .control_center_closed));
 }
 
-pub fn epoch(context: *anyopaque) !u64 {
+/// The ordinary window observations share the seat/lock generation fence
+/// but don't require any synthetic input or capture authorization.
+pub fn windowEpoch(context: *anyopaque) !u64 {
     const host = Host.from(context);
     const scene: *c.struct_server = @ptrCast(@alignCast(host.server));
     if (host.session_locked or scene.locker != null) return error.SessionLocked;
-    if (host.preferences == null or !host.preferences.?.ipc.automation) return error.AutomationDisabled;
     if (scene.capture_suspended or scene.head_count == 0 or scene.seat == null or !scene.seat.*.active or scene.publish == null) return error.Unavailable;
     return scene.capture_epoch;
 }
 
-fn geometrySettled(scene: *const c.struct_server, s: *c.struct_surface) bool {
-    if (scene.seat != null and scene.seat.*.grab.target == s) return false;
-    if (s.drag_restore.pending or s.drag_restore.held or c.tree_geometry_pending(s)) return false;
-    if (s.xwayland) {
-        if (@hasDecl(c, "xwm_geometry_settled")) return c.xwm_geometry_settled(s);
-        return false;
-    }
-    if (s.top == null or s.serials.size != 0 or s.pending_window.ack.serial != 0) return false;
-    return s.debug_configure_serial != 0 and s.debug_applied_ack_serial == s.debug_configure_serial;
+pub fn epoch(context: *anyopaque) !u64 {
+    const generation = try windowEpoch(context);
+    const host = Host.from(context);
+    if (host.preferences == null or !host.preferences.?.ipc.automation) return error.AutomationDisabled;
+    return generation;
 }
 
 pub fn launchEpoch(host: *Host) !u64 {
@@ -1030,10 +1224,13 @@ pub fn widgetWait(context: *anyopaque, condition: p.WaitCondition) !bool {
         else => unreachable,
     };
 }
+pub const geometrySettled = @import("native_window_management.zig").geometrySettled;
 
 pub fn matches(context: *anyopaque, condition: p.WaitCondition) bool {
     const host = Host.from(context);
     const scene: *c.struct_server = @ptrCast(@alignCast(host.server));
+    if (!@import("native_test_motion.zig").isolatedFixture(host)) if (@import("native_ipc_shell.zig").matches(host, condition)) |matched| return matched;
+    if (@import("native_ipc_services.zig").matches(host, condition)) |matched| return matched;
     if (condition == .wallpaper_presented) {
         const scope = wallpaperScope(host) orelse return false;
         return host.wallpaper_receipt.ready(scope);
@@ -1116,6 +1313,7 @@ fn runtimeInfo(self: Desktop) !p.Response {
     const enabled = scene.xwayland != null and scene.xwm != null and !scene.awaiting_x11;
     const prefs = if (self.host.preferences) |*value| value else null;
     return .{ .ok = .{ .runtime_info = .{
+        .compositor = "rediwm-clint",
         .wlroots_version = "none",
         .backend = if (scene.backend == null) "headless" else if (nested) "wayland" else "drm",
         .renderer = actual.active,

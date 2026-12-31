@@ -98,8 +98,7 @@ pub fn step(context: ?*anyopaque, width: c_int, height: c_int, wake: bool, delay
     const revision = app.wallpaper_revision;
     const catalog_published = app.catalog_published;
     app.sync();
-    if (@import("native_options").test_waits and catalog_published != app.catalog_published)
-        if (self.ipc) |ipc| ipc.windowsChanged();
+    if (catalog_published != app.catalog_published) if (self.ipc) |ipc| ipc.shellChanged();
     const catalog_changed = self.bar.updateCatalog(app.catalog);
     if (revision != app.wallpaper_revision) app.invalidate();
     const active = app.tick();
@@ -150,8 +149,9 @@ pub fn paintLayer(self: *Host, pixels: [*c]u32) bool {
     app.paint(cr, &.{ .full = true });
     c.cairo_surface_flush(surface);
     if (c.cairo_status(cr) != c.CAIRO_STATUS_SUCCESS or c.cairo_surface_status(surface) != c.CAIRO_STATUS_SUCCESS) return false;
+    app.wallpaper_painted_revision = if (app.wallpaper != null and !app.separate_wallpaper) app.wallpaper_revision else null;
     if (@import("native_options").test_waits)
-        self.wallpaper_receipt.paint(if (app.wallpaper != null and !app.separate_wallpaper) app.wallpaper_revision else null);
+        self.wallpaper_receipt.paint(app.wallpaper_painted_revision);
     app.presented();
     // Start's usual lazy catalog path remains unchanged for normal sessions.
     // Private readiness fixtures need a scan before opening Start, so submit

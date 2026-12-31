@@ -313,6 +313,7 @@ fn bind(client: Client, data: ?*anyopaque, version: u32, id: u32) callconv(.c) v
 fn resetInput(raw: [*c]Seat) callconv(.c) void {
     const seat: *Seat = raw;
     if (comptime @hasDecl(@import("root"), "Host")) @import("native_pair_presentation.zig").clear(seat.server, true);
+    if (seat.server.*.cancel_native_navigation) |cancel| cancel(seat.server.*.direct_input_owner);
     if (seat.server.*.cancel_test_buttons) |cancel| cancel(seat.server.*.direct_input_owner, true);
     if (seat.server.*.cancel_test_keys) |cancel| cancel(seat.server.*.direct_input_owner, true);
     if (seat.server.*.cancel_test_scroll) |cancel| cancel(seat.server.*.direct_input_owner, true);

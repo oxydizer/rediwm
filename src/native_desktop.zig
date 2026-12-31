@@ -137,6 +137,7 @@ pub const Host = struct {
     bar: Bar = .{},
     notifications: @import("notifications/native_manager.zig").Manager = .{ .allocator = a, .locked = true },
     preferences: ?config.loader.Config = null,
+    last_native_tiled: config.loader.DesktopMode = .tiling,
     config_reload: @import("native_config_reload.zig").State = .{},
     /// rediwm-settings' connection to this desktop.
     ipc: ?*@import("ipc/native_server.zig") = null,
@@ -154,6 +155,10 @@ pub const Host = struct {
     accel_curve: config.types.AccelCurve = undefined,
     cursor_theme: ?ui.xcursor.Theme = null,
     cursor_scaled: std.ArrayList(@import("native_cursor_theme.zig").Scaled) = .empty,
+    /// Live `set_cursor_theme` request. Null keeps the saved selection.
+    /// The bytes belong to the process allocator.
+    cursor_request: ?[]u8 = null,
+    cursor_request_size: u32 = 0,
     io: std.Io,
     env: std.process.Environ,
     socket: []const u8,
@@ -471,11 +476,9 @@ pub const Host = struct {
             return -1;
         };
         if (self.preferences) |*prefs| {
-            // Native automatic split layout is available; scrolling and
-            // canvas remain separate, not aliases for a different policy.
+            @import("camera.zig").configureZoom(prefs.compositor);
             self.config_reload.saved_mode = prefs.compositor.desktop_mode;
-            native.desktop_layout_set(self.server, prefs.compositor.desktop_mode == .tiling);
-            if (prefs.compositor.desktop_mode == .scrolling) prefs.compositor.desktop_mode = .classic;
+            self.requestNativeMode(prefs.compositor.desktop_mode);
         }
         const reload = @import("native_config_reload.zig");
         reload.start(self) catch |err| std.log.warn("saved settings are not followed: {t}", .{err});
@@ -525,6 +528,40 @@ pub const Host = struct {
     fn windowGap(context: ?*anyopaque) callconv(.c) u32 {
         const self = from(context);
         return if (self.preferences) |*prefs| prefs.compositor.windowGap() else if (native.desktop_layout_enabled(self.server)) 8 else 0;
+    }
+
+    fn scrollPreferences(context: ?*anyopaque, output: [*c]const u8, result: [*c]native.struct_desktop_scroll_preferences) callconv(.c) void {
+        const self = from(context);
+        const prefs = if (self.preferences) |*value| value else return;
+        result.*.width = prefs.compositor.scroll_column_width;
+        result.*.width_count = @min(prefs.compositor.scroll_column_width_count, result.*.widths.len);
+        for (result.*.widths[0..result.*.width_count], prefs.compositor.scroll_column_widths[0..result.*.width_count]) |*out, value| out.* = value;
+        result.*.center = switch (prefs.compositor.scroll_center) {
+            .never => native.DESKTOP_SCROLL_NEVER,
+            .on_overflow => native.DESKTOP_SCROLL_OVERFLOW,
+            .always => native.DESKTOP_SCROLL_ALWAYS,
+        };
+        if (output != null) for (prefs.outputs) |saved| {
+            if (!std.mem.eql(u8, saved.name, std.mem.span(output))) continue;
+            result.*.direction = switch (saved.scroll_direction) {
+                .auto => native.DESKTOP_SCROLL_AUTO,
+                .horizontal => native.DESKTOP_SCROLL_HORIZONTAL,
+                .vertical => native.DESKTOP_SCROLL_VERTICAL,
+            };
+            break;
+        };
+    }
+
+    fn gestureSpeed(context: ?*anyopaque, canvas: bool) callconv(.c) f64 {
+        const self = from(context);
+        const prefs = if (self.preferences) |*value| value else return 2;
+        if (canvas and !prefs.input.canvas_three_finger_pan) return 0;
+        return prefs.input.pan_speed;
+    }
+
+    fn canvasPinchEnabled(context: ?*anyopaque) callconv(.c) bool {
+        const self = from(context);
+        return if (self.preferences) |*prefs| prefs.input.canvas_pinch_zoom else true;
     }
 
     fn snapToEdges(context: ?*anyopaque) callconv(.c) bool {
@@ -601,6 +638,8 @@ pub const Host = struct {
     const panelScroll = panel_callbacks.panelScroll;
     const panelButton = panel_callbacks.panelButton;
     pub const setNativeLayout = panel_callbacks.setNativeLayout;
+    pub const requestNativeMode = panel_callbacks.requestNativeMode;
+    pub const setNativeMode = panel_callbacks.setNativeMode;
     pub const runWorkspaceSelection = panel_callbacks.runWorkspaceSelection;
     pub const runTransferIntent = panel_callbacks.runTransferIntent;
     pub const runPowerSelection = panel_callbacks.runPowerSelection;
@@ -656,6 +695,8 @@ pub const Host = struct {
         self.audio.deinit();
         self.bar.deinit();
         self.stopIcons();
+        if (self.cursor_request) |name| a.free(name);
+        self.cursor_request = null;
         @import("native_cursor_theme.zig").deinit(self);
         const worker = app.worker;
         app.deinit();
@@ -784,7 +825,7 @@ pub fn main(init: std.process.Init) u8 {
         .touch_info = if (kms) Host.touchInfo else null,
         .touch_output = if (kms) Host.touchOutput else null,
         .state_changed = @import("native_settings.zig").stateChanged,
-        .window_wait_changed = if (@import("native_options").test_waits) @import("native_settings.zig").windowWaitChanged else null,
+        .window_wait_changed = @import("native_settings.zig").windowWaitChanged,
         .frame_wait_submitted = if (@import("native_options").test_waits) @import("native_ipc.zig").frameSubmitted else null,
         .frame_wait_presented = if (@import("native_options").test_waits) @import("native_ipc.zig").framePresented else null,
         .wallpaper_modeset = if (@import("native_options").test_waits) @import("native_ipc.zig").wallpaperModeset else null,
@@ -796,6 +837,9 @@ pub fn main(init: std.process.Init) u8 {
         .modifiers = Host.modifiers,
         .repeat = Host.repeatInfo,
         .window_gap = Host.windowGap,
+        .scroll_preferences = Host.scrollPreferences,
+        .gesture_speed = Host.gestureSpeed,
+        .canvas_pinch_enabled = Host.canvasPinchEnabled,
         .snap_to_edges = Host.snapToEdges,
         .float_app = Host.floatApp,
         .float_choice = Host.floatChoice,

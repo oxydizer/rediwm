@@ -66,6 +66,7 @@ fn collect(raw: [*c]c.struct_rediwm_buffer, x: c_int, y: c_int, data: ?*anyopaqu
     const view = viewOf(buffer);
     const locked = server.locker != null;
     view.item.clip = null;
+    var projection: c.struct_rediwm_xform = .{ .scale = 1 };
     if (view.surface) |surface| {
         var root: *c.struct_rediwm_tree = buffer.node.parent;
         while (root.node.parent != &server.scene.*.tree) root = root.node.parent;
@@ -74,22 +75,33 @@ fn collect(raw: [*c]c.struct_rediwm_buffer, x: c_int, y: c_int, data: ?*anyopaqu
         if (!locked and owner != null and (owner.?.lock_role or !workspace.visible(owner.?))) return;
         surface.*.root = owner;
         if (owner) |root_surface| view.item.clip = @import("native_band.zig").groupClip(root_surface, view);
+        projection = @import("native_canvas.zig").transform(server, owner);
     } else if (locked and view != @as(?*View, server.guard_view)) return;
-    if (!locked and view.surface == null) view.item.clip = if (view.shell_clip != null) view.shell_clip else @import("native_band.zig").rimClip(view);
+    if (!locked and view.surface == null) {
+        view.item.clip = if (view.shell_clip != null) view.shell_clip else band.rimClip(view);
+        if (server.canvas_requested) projection = band.rimProjection(view);
+    }
     const item = &view.item;
     item.kind = if (view.surface != null) c.REDIWM_ITEM_SURFACE else c.REDIWM_ITEM_BUFFER;
     item.enabled = true;
-    item.scale = 1;
+    item.scale = projection.scale;
     c.rediwm_item_set_buffer(item, buffer, buffer.opacity * buffer.alpha_multiplier);
-    item.edges = c.rediwm_xform_rect(.{ .scale = item.scale }, x, y, item.width, item.height);
+    item.edges = c.rediwm_xform_rect(projection, x, y, item.width, item.height);
     view.box = c.rediwm_edges_snap(item.edges);
     c.wl_list_insert(server.stack.prev, &view.link);
 }
 
 pub export fn tree_stack(server: *Server) void {
+    @import("native_canvas.zig").prepare(server);
     c.wl_list_init(&server.stack);
     pair.validate(server);
     var surfaces = wl.Surfaces.init(&server.surfaces);
+    var can_zoom: ?bool = null;
+    while (surfaces.next()) |surface| {
+        if (surface.map_id != 0) @import("native_window_management.zig").prepare(server, surface);
+        if (surface.window_zoom != 0) @import("native_canvas.zig").prepareWindow(server, surface, &can_zoom);
+    }
+    surfaces = wl.Surfaces.init(&server.surfaces);
     if (pair.active(server)) {
         var valid = true;
         while (surfaces.next()) |surface| if (!band.sync(surface)) {
@@ -146,6 +158,11 @@ pub export fn scene_view_at(server: *Server, x: Fixed, y: Fixed, sx: *Fixed, sy:
         };
         if (server.drag_icon != null and surface.root == server.drag_icon) continue;
         if (surface.root != null and (!workspace.visible(surface.root) or (surface.root.*.ime_role and !surface.root.*.ime_visible))) continue;
+        // Rendering uses the same output-membership clip. A strip whose
+        // tile lies across another connector cannot intercept its pointer.
+        if (surface.root != null) if (@import("native_auto_layout.zig").stripHead(server, surface.root)) |head| {
+            if (!c.rediwm_snap_contains(server.heads[head].box, px, py)) continue;
+        };
         if (surface_local(surface, x, y, false, sx, sy)) return view;
     }
     return null;

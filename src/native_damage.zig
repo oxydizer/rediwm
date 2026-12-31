@@ -233,7 +233,9 @@ const State = struct {
         const target = draw.target;
         if (self.content.transform != c.WL_OUTPUT_TRANSFORM_NORMAL or box.x != 0 or box.y != 0 or
             box.width != @as(f64, @floatFromInt(self.width)) or box.height != @as(f64, @floatFromInt(self.height)) or
-            source.dest_width != target.width or source.dest_height != target.height) return false;
+            source.dest_width != target.width or source.dest_height != target.height or
+            source.width != @as(f64, @floatFromInt(source.dest_width)) or source.height != @as(f64, @floatFromInt(source.dest_height)) or
+            source.x != @trunc(source.x) or source.y != @trunc(source.y)) return false;
         var patch = damage_local(.{ .x = @intFromFloat(source.x), .y = @intFromFloat(source.y), .width = target.width, .height = target.height }, view.changed_pixels);
         patch.x += target.x;
         patch.y += target.y;

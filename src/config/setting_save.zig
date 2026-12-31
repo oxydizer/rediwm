@@ -9,6 +9,7 @@ pub const saveInputDevice = @import("input_device_save.zig").save;
 pub const resetInputDevice = @import("input_device_save.zig").reset;
 pub const saveTouchOutput = @import("input_device_save.zig").saveOutput;
 pub const unsetTouchOutput = @import("input_device_save.zig").unsetOutput;
+pub const withTouchOutput = @import("input_device_save.zig").withOutput;
 
 pub fn savePower(allocator: std.mem.Allocator, io: Io, path: []const u8, source: ?@import("power.zig").Source, comptime key: []const u8, value: anytype) !void {
     if (source) |which| switch (which) {
@@ -131,9 +132,15 @@ pub fn selectTheme(allocator: std.mem.Allocator, io: Io, path: []const u8, id: [
     defer old.deinit();
     const cleared = if (reset) try clearThemeOverrides(allocator, original) else original;
     defer if (reset) allocator.free(cleared);
-    const result = try patch(allocator, cleared, "theme", "base", id);
+    const result = try withThemeBase(allocator, cleared, id);
     defer allocator.free(result);
     try writeChecked(allocator, io, path, result, original);
+}
+
+/// Produces a candidate for validation before a checked, atomic write.
+pub fn withThemeBase(allocator: std.mem.Allocator, text: []const u8, id: []const u8) ![]u8 {
+    if (!@import("theme_pack.zig").validId(id)) return error.InvalidValue;
+    return patch(allocator, text, "theme", "base", id);
 }
 
 fn clearThemeOverrides(allocator: std.mem.Allocator, original: []const u8) ![]u8 {
@@ -190,15 +197,24 @@ pub fn saveNightLightPatch(a: std.mem.Allocator, io: Io, path: []const u8, enabl
     try writeChecked(a, io, path, patched_temperature orelse patched_enabled orelse original, original);
 }
 
-pub fn saveAccent(allocator: std.mem.Allocator, io: Io, path: []const u8, color: [4]f32) !void {
-    var buf: [64]u8 = undefined;
-    const value = try std.fmt.bufPrint(&buf, "rgba({d},{d},{d},{d:.6})", .{
+fn accentText(buf: []u8, color: [4]f32) ![]u8 {
+    for (color) |component| if (!std.math.isFinite(component) or component < 0 or component > 1) return error.InvalidColor;
+    return std.fmt.bufPrint(buf, "rgba({d},{d},{d},{d:.6})", .{
         @as(u8, @intFromFloat(@round(color[0] * 255))),
         @as(u8, @intFromFloat(@round(color[1] * 255))),
         @as(u8, @intFromFloat(@round(color[2] * 255))),
         color[3],
     });
-    try save(allocator, io, path, "theme", "accent", @as([]const u8, value));
+}
+
+pub fn saveAccent(allocator: std.mem.Allocator, io: Io, path: []const u8, color: [4]f32) !void {
+    var buf: [64]u8 = undefined;
+    try save(allocator, io, path, "theme", "accent", @as([]const u8, try accentText(&buf, color)));
+}
+
+pub fn withAccent(allocator: std.mem.Allocator, text: []const u8, color: [4]f32) ![]u8 {
+    var buf: [64]u8 = undefined;
+    return patch(allocator, text, "theme", "accent", @as([]const u8, try accentText(&buf, color)));
 }
 
 pub fn saveAnimations(allocator: std.mem.Allocator, io: Io, path: []const u8, comptime key: []const u8, value: anytype) !void {

@@ -206,6 +206,11 @@ pub fn stringifyResponsePayload(payload: ResponsePayload, writer: anytype) !void
             try stringifyPerformanceStats(performance_stats, writer);
             try writer.writeByte('}');
         },
+        .native_performance_stats => |native| {
+            try writer.writeAll("{\"PerformanceStats\":");
+            try writer.print("{f}", .{std.json.fmt(native, .{ .emit_null_optional_fields = false })});
+            try writer.writeByte('}');
+        },
         .idle_state => |idls| {
             try writer.writeAll("{\"IdleState\":");
             try writer.print("{f}", .{std.json.fmt(idls, .{})});

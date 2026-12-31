@@ -15,12 +15,16 @@ pub fn radius(wanted: f32, box: Box) f32 {
 }
 
 pub fn resolve(box: Box, r: f32) c.struct_rediwm_clip {
+    return project(box, r, .{ .scale = 1 });
+}
+
+pub fn project(box: Box, r: f32, transform: c.struct_rediwm_xform) c.struct_rediwm_clip {
     const spec: c.struct_rediwm_clip_spec = .{
         .width = box.width,
         .height = box.height,
         .radii = @splat(@floatCast(radius(r, box))),
     };
-    return c.rediwm_clip_resolve(.{ .scale = 1 }, number(box.x), number(box.y), &spec);
+    return c.rediwm_clip_resolve(transform, number(box.x), number(box.y), &spec);
 }
 
 pub fn sector(shape: Shape) bool {

@@ -1,7 +1,7 @@
 //! Clint's half of rediwm-settings, as `ipc/settings_state.zig` is the
 //! wlroots compositor's: `get_settings_state` and `settings_action`. The types
 //! and the rules are in `ipc/protocol_settings.zig`; the pages belong to
-//! Settings. What this desktop does not have (zones, Panorama, scrolling,
+//! Settings. What this desktop does not have (zones, Panorama,
 //! automatic power actions) is left at the state's defaults, and an action
 //! for it answers `Unsupported`.
 const std = @import("std");
@@ -39,38 +39,68 @@ const pointer_settings = if (kms) .{
 } else .{};
 
 pub fn start(self: *Host) !void {
+    // Publish the catalog on the existing worker, not on the main thread.
+    // IPC launches and catalog waits must not need a prior Start click.
+    if (self.app) |*app| app.worker.enqueue(.{ .kind = .catalog, .path = "" });
+    const test_input = @import("native_options").test_input and kms and @import("native_test_motion.zig").fixture(self);
     self.ipc = try Ipc.create(self.loop, self.env, self.socket, .{
         .context = self,
-        .observer = if (@import("native_options").test_waits and self.preferences != null and self.preferences.?.ipc.automation)
-            .{ .epoch = @import("native_ipc.zig").epoch, .matches = @import("native_ipc.zig").matches, .frame_layout = @import("native_ipc.zig").frameLayout,  .output_exists = @import("native_ipc.zig").outputExists, .launch_token = if (@import("native_options").test_input and kms and @import("native_test_motion.zig").fixture(self)) @import("native_ipc.zig").launchToken else null, .launch_started = if (@import("native_options").test_input and kms and @import("native_test_motion.zig").fixture(self)) @import("native_ipc.zig").launchStarted else null, .widget_wait = if (@import("native_options").test_input and kms and @import("native_test_motion.zig").fixture(self)) @import("native_ipc.zig").widgetWait else null }
-        else
-            null,
-        .test_motion = if (@import("native_options").test_input and kms and @import("native_test_motion.zig").fixture(self)) @import("native_test_motion.zig").dispatch else null,
-        .test_input_state = if (@import("native_options").test_input and kms and @import("native_test_motion.zig").fixture(self)) @import("native_test_motion.zig").inputState else null,
+        .desktop_events = true,
+        .fixture_reads = if (kms and @import("native_options").test_input) @import("native_test_motion.zig").fixtureReads else null,
+        .observer = .{
+            .epoch = @import("native_ipc.zig").windowEpoch,
+            .matches = @import("native_ipc.zig").matches,
+            .frame_layout = if (@import("native_options").test_waits and self.preferences != null and self.preferences.?.ipc.automation) @import("native_ipc.zig").frameLayout else null,
+            .launch_token = if (test_input) @import("native_ipc.zig").launchToken else null,
+            .launch_started = if (test_input) @import("native_ipc.zig").launchStarted else null,
+            .widget_wait = if (test_input) @import("native_ipc.zig").widgetWait else null,
+            .output_exists = @import("native_ipc.zig").outputExists,
+        },
+        .test_gestures = if (test_input) .{
+            .available = @import("native_test_gesture.zig").available,
+            .dispatch = @import("native_test_gesture.zig").dispatch,
+            .close = @import("native_test_gesture.zig").close,
+        } else null,
+        .test_motion = if (test_input) @import("native_test_motion.zig").dispatch else null,
+        .test_input_state = if (test_input) @import("native_test_motion.zig").inputState else null,
         .test_capture = if (@import("native_test_screenshot.zig").enabled(self)) @import("native_test_screenshot.zig").Manager.request else null,
         .test_sample = if (@import("native_test_screenshot.zig").enabled(self)) @import("native_test_screenshot.zig").sample else null,
         .test_capture_close = if (@import("native_test_screenshot.zig").enabled(self)) @import("native_test_screenshot.zig").Manager.close else null,
-        .test_key = if (@import("native_options").test_input and kms and @import("native_test_motion.zig").fixture(self)) @import("native_test_motion.zig").key else null,
-        .test_key_close = if (@import("native_options").test_input and kms and @import("native_test_motion.zig").fixture(self)) @import("native_test_motion.zig").keyClose else null,
-        .test_click = if (@import("native_options").test_input and kms and @import("native_test_motion.zig").fixture(self)) @import("native_test_motion.zig").click else null,
-        .test_button = if (@import("native_options").test_input and kms and @import("native_test_motion.zig").fixture(self)) @import("native_test_motion.zig").button else null,
-        .test_button_close = if (@import("native_options").test_input and kms and @import("native_test_motion.zig").fixture(self)) @import("native_test_motion.zig").buttonClose else null,
-        .test_drag = if (@import("native_options").test_input and kms and @import("native_test_motion.zig").fixture(self))
+        .test_dump = if (@import("native_test_screenshot.zig").enabled(self)) @import("native_test_buffer.zig").dump else null,
+        .test_key = if (test_input) @import("native_test_motion.zig").key else null,
+        .test_key_close = if (test_input) @import("native_test_motion.zig").keyClose else null,
+        .test_click = if (test_input) @import("native_test_motion.zig").click else null,
+        .test_button = if (test_input) @import("native_test_motion.zig").button else null,
+        .test_button_close = if (test_input) @import("native_test_motion.zig").buttonClose else null,
+        .test_drag = if (test_input)
             .{ .prepare = @import("native_test_motion.zig").dragPrepare, .step = @import("native_test_motion.zig").dragStep, .cancel = @import("native_test_motion.zig").buttonClose }
         else
             null,
-        .test_settings_panel = if (@import("native_options").test_input and kms and @import("native_test_motion.zig").fixture(self) and installed()) @import("native_ipc.zig").settingsPanel else null,
+        .test_settings_panel = if (test_input and installed()) @import("native_ipc.zig").settingsPanel else null,
         .locked = locked,
         .allowed = allowed,
         .query = @import("native_ipc.zig").query,
         .reload_config = reload.reloadForClient,
         .config_loaded = reload.configLoaded,
+        .service_query = @import("native_ipc_services.zig").query,
+        .service_action = @import("native_ipc_services.zig").action,
+        .window_action = @import("native_ipc.zig").windowAction,
+        .canvas_available = canvasAvailable,
+        .window_zoom_available = @import("native_ipc_windows.zig").zoomAvailable,
+        .shell_action = @import("native_ipc_shell.zig").action,
         .state = state,
         .action = action,
         .spawn = spawn,
         .open_menu = openMenu,
         .gone = gone,
     });
+    if (@import("native_test_screenshot.zig").enabled(self)) {
+        const ipc = self.ipc.?;
+        ipc.inspection = @import("native_client_inspection.zig").create(ipc, self) catch |err| {
+            std.log.warn("client inspection unavailable: {t}", .{err});
+            return;
+        };
+    }
 }
 
 /// Something Settings shows changed. Cheap: nothing without a subscriber.
@@ -119,6 +149,10 @@ pub fn windowWaitChanged(context: ?*anyopaque) callconv(.c) void {
     if (self.ipc) |ipc| ipc.windowsChanged();
 }
 
+fn canvasAvailable(context: *anyopaque) bool {
+    return native.desktop_canvas_available(from(context).server);
+}
+
 fn locked(context: *anyopaque) bool {
     return from(context).session_locked;
 }
@@ -159,7 +193,7 @@ pub fn installed() bool {
     return std.fs.path.isAbsolute(platform.exe.siblingOrName(&buffer, "rediwm-settings"));
 }
 
-fn spawn(context: *anyopaque, argv: []const []const u8) !void {
+pub fn spawn(context: *anyopaque, argv: []const []const u8) !void {
     const self = from(context);
     const app = if (self.app) |*value| value else return error.Unavailable;
     if (argv.len == 0) return error.InvalidRequest;
@@ -293,7 +327,7 @@ fn idOf(device: *const native.struct_desktop_input_device) ?[]const u8 {
     return if (id.len == 0) null else id;
 }
 
-fn devices(self: *Host, a: A, result: *settings.State) !void {
+pub fn devices(self: *Host, a: A, result: *settings.State) !void {
     if (comptime !kms) return;
     var buffer: [max_devices]native.struct_desktop_input_device = undefined;
     const live = liveDevices(self, &buffer);
@@ -352,10 +386,10 @@ fn workspaces(self: *Host, a: A, primary: ?[]const u8, active: *u8) !settings.Wo
         item.* = .{
             .exists = exists,
             .output = if (exists) primary else null,
-            .layout = if (now.split_mode and now.floating & bit == 0) .split else .floating,
+            .layout = if (now.split_mode and now.floating & bit == 0) (if (now.scroll_mode) .scrolling else .split) else .floating,
         };
     }
-    return .{ .active = now.split_mode, .default_layout = if (now.split_mode) .split else .floating, .items = items };
+    return .{ .active = now.split_mode, .default_layout = if (now.split_mode) (if (now.scroll_mode) .scrolling else .split) else .floating, .last_tiled = self.last_native_tiled, .items = items };
 }
 
 fn power(self: *Host, a: A) !settings.Power {
@@ -386,10 +420,10 @@ fn power(self: *Host, a: A) !settings.Power {
 
 // ----- actions -----
 
-/// The split mode, or windows that overlap. Canvas and Scrolling fall back to
-/// the latter, which `temporary_mode` tells Settings.
+/// Report actual native placement; saved Scrolling can temporarily fall
+/// back when no usable head remains. Canvas requires a single composed output on a qualified backend.
 pub fn effectiveMode(self: *Host) config.loader.DesktopMode {
-    return if (native.desktop_layout_enabled(self.server)) .tiling else .classic;
+    return if (native.desktop_layout_canvas(self.server)) .canvas else if (native.desktop_layout_scrolling(self.server)) .scrolling else if (native.desktop_layout_enabled(self.server)) .tiling else .classic;
 }
 
 fn action(context: *anyopaque, caller: Ipc.Caller, change: settings.Action) !?void {
@@ -437,13 +471,11 @@ fn action(context: *anyopaque, caller: Ipc.Caller, change: settings.Action) !?vo
             }
             if (!restored) return error.DeviceNotRestored;
         },
-        .desktop_mode => |mode| switch (mode) {
-            .classic, .tiling => self.setNativeLayout(mode == .tiling),
-            .canvas, .scrolling => return error.Unsupported,
-        },
+        .desktop_mode => |mode| try self.setNativeMode(mode),
         .workspace_layout => |choice| {
             if (choice.workspace == 0 or choice.workspace > workspace_count) return error.InvalidRequest;
-            if (choice.layout == .scrolling) return error.Unsupported;
+            const scrolling = native.desktop_layout_scrolling(self.server);
+            if ((choice.layout == .scrolling and !scrolling) or (choice.layout == .split and scrolling)) return error.Unsupported;
             if (!native.desktop_layout_workspace_set(self.server, choice.workspace, choice.layout != .floating)) return error.Unavailable;
         },
         .brightness => |level| {

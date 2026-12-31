@@ -34,6 +34,9 @@ struct native_output {
   // Optional. Displays that are off are only known to the backend.
   size_t (*outputs)(struct server *, struct desktop_output_info *, size_t capacity);
   int (*apply_outputs)(struct server *, bool restoring);
+  // True only for a live managed output with CPU scanout and no direct
+  // graphics controller. Native composed GPU Canvas is qualified on that path.
+  bool (*canvas_composed_only)(struct server *);
 };
 
 struct server {
@@ -60,6 +63,11 @@ struct server {
   bool (*move_probe)(struct server *, bool changed, uint64_t request_ns);
   bool (*benchmark_grab)(struct server *, struct surface *, uint64_t, unsigned, int, int);
   void (*cursor_motion_probe)(struct server *, uint64_t event_ns, uint64_t dispatch_ns);
+  // Always-on IPC measurements; independent of opt-in benchmark traces.
+  struct {
+    uint64_t repaints, render_passes, damaged_render_passes, damage_extent_pixels, render_dispatch_ns;
+    uint64_t output_submissions, output_commits, output_failed_submissions, output_skipped_commits, output_modesets;
+  } performance;
   uint64_t idle_repaints, idle_renders, idle_damaged;
   uint64_t idle_shell_updates, idle_shell_changes, idle_shell_timers;
   uint64_t idle_shell_workers, idle_shell_idles, idle_short_arms;
@@ -95,7 +103,9 @@ struct server {
   bool (*snap_preview_target)(struct server *, struct edge_snap *);
   const struct desktop_host *desktop_input;
   bool desktop_selected;
-  bool workspace_enabled, automatic_layout;
+  bool workspace_enabled, automatic_layout, automatic_scrolling, canvas_requested;
+  double canvas_x, canvas_y, canvas_zoom;
+  uint32_t canvas_index;
   void *automatic_layout_state;
   uint32_t workspace_id, workspace_existing, automatic_suspended;
   uint64_t workspace_focus[NATIVE_WORKSPACE_COUNT];
@@ -103,12 +113,19 @@ struct server {
   uint64_t newest_window, windows_revision, focused_window, pending_focus;
   uint64_t map_focus; // set by native_pending_focus.zig, like pending_focus
   uint64_t focus_sequence;
+  struct {
+    uint64_t id, epoch, layout;
+    uint32_t workspace_id;
+    bool canvas;
+    struct rediwm_snap before, after;
+  } window_undo;
   struct rediwm_snap work_area;
   struct lock guard, *locker;
   uint64_t lock_epoch;
   bool presentation_available;
   struct seat *seat;
   void (*reset_input)(struct seat *);
+  void (*cancel_native_navigation)(void *owner);
   void (*clipboard_access_changed)(struct seat *);
   void (*forget_grab)(struct seat *, struct surface *);
   // Set only by the physical input backend; a nested seat observes its parent.
@@ -293,6 +310,9 @@ struct surface {
   struct wl_listener buffer_destroy;
   char *app_id, *title;
   uint64_t map_id, last_active, focus_order;
+  uint64_t tab_peer;
+  bool tab_hidden, tab_second;
+  uint8_t window_zoom; // zero is identity
   uint32_t workspace_id;
   struct layer *layer;
   bool layer_role;

@@ -245,6 +245,13 @@ pub const OutputData = struct {
 };
 
 pub const WorkspaceData = struct {
+    pub const OutputStrip = struct {
+        output: []const u8,
+        columns: []const @import("config").workspace_layout.Column,
+        view: f64,
+        direction: []const u8,
+    };
+    output_strips: ?[]const OutputStrip = null,
     zones: ?@import("config").workspace_layout.Zones = null,
     is_visible: bool = true,
     output: ?[]const u8 = null,
@@ -264,8 +271,8 @@ pub const WorkspaceData = struct {
     pub fn jsonStringify(self: WorkspaceData, jws: anytype) !void {
         try jws.beginObject();
         inline for (@typeInfo(WorkspaceData).@"struct".field_names) |field| {
-            if (comptime std.mem.eql(u8, field, "zones")) {
-                if (self.zones) |pair| {
+            if (comptime std.mem.eql(u8, field, "zones") or std.mem.eql(u8, field, "output_strips")) {
+                if (@field(self, field)) |pair| {
                     try jws.objectField(field);
                     try jws.write(pair);
                 }

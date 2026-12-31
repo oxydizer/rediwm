@@ -7,6 +7,30 @@ const isWindow = @import("native_surface_role.zig").isWindow;
 const Surface = c.struct_surface;
 const Server = c.struct_server;
 const Node = c.struct_rediwm_node;
+// Runtime-only override, cleared with the mapping. The low bits are
+// the host's configured rule flags; metadata refresh cannot erase a choice.
+const pin_override: u32 = 1 << 31;
+
+pub fn hasPinOverride(surface: *const Surface) bool {
+    return surface.window_rules & pin_override != 0;
+}
+
+pub fn alwaysOnTop(surface: *const Surface) bool {
+    return surface.window_rules & c.DESKTOP_RULE_PINNED != 0;
+}
+
+pub fn setPinned(surface: *Surface, enabled: bool) void {
+    surface.window_rules |= pin_override;
+    if (enabled) {
+        surface.window_rules |= c.DESKTOP_RULE_PINNED;
+        c.window_raise(surface);
+    } else {
+        surface.window_rules &= ~@as(u32, c.DESKTOP_RULE_PINNED);
+        reconcile(surface.server);
+    }
+    c.desktop_windows_changed(surface.server);
+    @import("native_repaint_origin.zig").emit(surface.server, .window_rules_changed);
+}
 
 const focus_mask = c.DESKTOP_RULE_FOCUS | c.DESKTOP_RULE_NO_FOCUS;
 
@@ -33,7 +57,11 @@ fn resolveFlags(surface: *const Surface) u32 {
 }
 
 pub fn update(surface: *Surface) bool {
-    const flags = resolveFlags(surface);
+    var flags = resolveFlags(surface);
+    if (surface.window_rules & pin_override != 0) {
+        flags &= ~@as(u32, c.DESKTOP_RULE_PINNED);
+        flags |= surface.window_rules & (pin_override | c.DESKTOP_RULE_PINNED);
+    }
     if (surface.window_rules == flags) return false;
     surface.window_rules = flags;
     return true;
@@ -42,7 +70,7 @@ pub fn update(surface: *Surface) bool {
 fn pinned(surface: *const Surface) bool {
     var member: ?*const Surface = surface;
     while (member) |window| : (member = window.owner) {
-        if (window.window_rules & c.DESKTOP_RULE_PINNED != 0) return true;
+        if (alwaysOnTop(window)) return true;
     }
     return false;
 }

@@ -29,12 +29,13 @@ fn contained(inner: Box, outer: Box) bool {
 fn locate(server: *Server, request: Request) ?View {
     if (!active(server) or request.layout_revision != server.capture_layout_revision) return null;
     if (request.window != 0) {
+        if (@import("native_canvas.zig").transformed(server)) return null;
         // Window capture is isolated content, never a crop of the desktop.
         if (request.x != 0 or request.y != 0 or request.width != 0 or request.height != 0) return null;
         var surfaces = wl.Surfaces.init(&server.surfaces);
         while (surfaces.next()) |surface| {
             if (surface.map_id != request.window or surface.root != surface or !isWindow(surface)) continue;
-            if (!c.window_visible(surface) or surface.visual.outputs == 0 or surface.visual.primary >= server.head_count) return null;
+            if (surface.window_zoom != 0 or !c.window_visible(surface) or surface.visual.outputs == 0 or surface.visual.primary >= server.head_count) return null;
             const head = &server.heads[surface.visual.primary];
             if (head.global == null) return null;
             const box = c.window_bounds(surface);

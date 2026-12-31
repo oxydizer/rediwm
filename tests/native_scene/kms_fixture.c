@@ -110,7 +110,9 @@ drmModeResPtr drmModeGetResources(int fd) {
   begun = true;
   ipc_suite = !strcmp(scenario, "ipc-suite");
   settings_app = refused || !strncmp(scenario, "settings-", 9) || ipc_suite;
-  if (ipc_suite) {
+  static bool ipc_initialized;
+  if (ipc_suite && !ipc_initialized) {
+    ipc_initialized = true;
     const char *requested = getenv("REDIWM_TEST_IPC_OUTPUTS");
     assert(requested && (!strcmp(requested, "1") || !strcmp(requested, "2")));
     connected = atoi(requested);
@@ -662,6 +664,11 @@ const char *udev_device_get_sysattr_value(struct udev_device *device, const char
 
 struct udev_device *udev_device_get_parent(struct udev_device *device) {
   return device == POINTER || app_device(device) >= 0 ? NULL : NEXT(udev_device_get_parent)(device);
+}
+
+const char *udev_device_get_syspath(struct udev_device *device) {
+  if (app_device(device) >= 0) return "/sys/devices/fixture-only/input";
+  return NEXT(udev_device_get_syspath)(device);
 }
 
 struct udev_device *udev_device_unref(struct udev_device *device) {

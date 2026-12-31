@@ -494,6 +494,9 @@ def check_pointers(clint, ui):
     if previous_normal:
         ui.click("disable_while_typing")
         wait(lambda: normal_dwt() is False, "normal DWT disabled")
+        touchpad_id = clint.pointer("Fixture touchpad")["persistent_id"]
+        wait(lambda: any(row["id"] == touchpad_id and row.get("disable_while_typing") is False
+                         for row in clint.saved().get("input_device", [])), "normal DWT persisted")
     records = clint.saved().get("input_device", [])
     for enabled in (True, False):
         ui.click("strict_disable_while_typing")
@@ -625,8 +628,16 @@ def check_workspaces(clint, ui):
     wait(lambda: clint.state()["temporary_mode"] is None, "saved mode is in effect")
     clint.edit('desktop_mode = "classic"', 'desktop_mode = "tiling"')
     wait(lambda: clint.state()["workspaces"]["active"], "split windows from the file")
-    ui.fills(1280)
-    for action in ({"desktop_mode": "scrolling"}, {"desktop_mode": "canvas"}, {"toggle_panorama": {}},
+    assert clint.ask({"desktop_mode": "scrolling"}) is None
+    assert clint.state()["workspaces"]["default_layout"] == "scrolling"
+    if len([output for output in clint.state()["outputs"] if output["enabled"]]) == 1:
+        assert clint.ask({"desktop_mode": "canvas"}) is None
+        assert clint.state()["temporary_mode"] == "canvas"
+        assert clint.ask({"desktop_mode": "tiling"}) is None
+    else:
+        assert clint.ask({"desktop_mode": "canvas"}) == "Unsupported"
+        assert clint.ask({"desktop_mode": "tiling"}) is None
+    for action in ({"toggle_panorama": {}},
                    {"zone_arrangement": {"workspace": 1, "choice": 0}}):
         assert clint.ask(action) == "Unsupported", action
 
@@ -1110,6 +1121,14 @@ def check_preview(clint):
         assert clint.state()["key_repeat_rate"] == 44
     wait(lambda: clint.state()["key_repeat_rate"] == 33, "preview gone with its client")
     assert clint.config.read_text() == before
+    # The explicit reload dispatches through the genuine config worker and
+    # replies only when the saved file has been reapplied.
+    old = clint.ipc.get_config()
+    clint.ipc.action("reload_config")
+    reloaded = clint.ipc.get_config()
+    assert reloaded["generation"] > old["generation"], reloaded
+    assert reloaded["last_reload_result"] == "ok" and reloaded["last_reload_error"] is None, reloaded
+    assert clint.config.read_text() == before and clint.state()["key_repeat_rate"] == 33
 
 
 
@@ -1183,9 +1202,20 @@ def check_nonsense(clint, server):
     for action in actions:
         clint.ask(action)
     assert clint.ask({"cursor_theme": {"xcursor": "default", "hyprcursor": "a-theme"}}) == "Unsupported"
-    for command in ("get_scene_tree", "quit", "get_input_state"):
+    for command in ("quit", "no_such_ipc_command"):
         reply = clint.ipc.send_raw(json.dumps({"version": 1, "id": 3, "command": command}))
         assert "Err" in reply, (command, reply)
+    # These formerly unsupported commands now inspect the live native scene
+    # and direct seat. Depth zero must expose only the real root, while the
+    # complete query must include real mapped buffers and a consistent count.
+    root = clint.ipc.get_scene_tree(0)
+    assert len(root["nodes"]) == 1 and root["nodes"][0]["role"] == "root", root
+    scene = clint.ipc.get_scene_tree(8)
+    assert scene["total_nodes"] == root["total_nodes"] and scene["total_nodes"] >= len(scene["nodes"]) > 1, scene
+    assert any(n["enabled"] and n["node_type"] == "buffer" and n["box"] and n["box"]["width"] > 0 for n in scene["nodes"]), scene
+    state = clint.ipc.get_input_state()
+    assert state["held_keys"] == [] and state["held_buttons"] == [] and not state["has_active_sequence"], state
+    assert state["cursor_mode"] == "passthrough" and isinstance(state["pointer_x"], (int, float)) and isinstance(state["pointer_y"], (int, float)), state
     # Shell state is now a real read-only query, even outside the private
     # simulated-input capability. Check the actual visible taskbar instead
     # of treating the implemented command as unsupported.
@@ -1236,6 +1266,7 @@ def check_lock(clint, launch, env, locker):
                     {"command": "close_panel", "params": {"panel": "control_center"}},
                     {"command": "close_window", "params": {"id": settings_id}},
                     {"command": "close_window"},
+                    {"command": "get_scene_tree"}, {"command": "get_input_state"},
                     {"command": "move_cursor", "params": {"x": 0, "y": 0}},
                     {"command": "screenshot", "params": {}},
                     {"command": "key", "params": {"keycode": KEY_ALT, "pressed": True}},
