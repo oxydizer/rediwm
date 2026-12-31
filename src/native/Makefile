@@ -318,11 +318,11 @@ test-protocols: $(out)/seat.zig $(out)/tablet.o $(out)/node.o $(foreach name,$(s
 	zig test $(ZIG_FLAGS) -lc --dep native_scene --dep snap_model --dep desktop_model -Mroot=../../tests/native_scene/protocols.zig -Mnative_scene=$< -Msnap_model=../snap_model.zig $(out)/protocols-test.o $(filter %.o,$^) $(shell pkg-config --libs wayland-client wayland-server pixman-1) -Mdesktop_model=../desktop_model/mod.zig
 
 .PHONY: test-switcher-sector
-test-switcher-sector: $(out)/seat.zig $(out)/node.o $(out)/sector-validate-test.o
+test-switcher-sector: $(out)/seat.zig $(out)/node.o
 	zig test $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../native_switcher_sector_test.zig -Mnative_scene=$< $(out)/node.o $(shell pkg-config --libs wayland-server pixman-1)
 
 .PHONY: test-switcher-polar
-test-switcher-polar: $(out)/seat.zig
+test-switcher-polar: $(out)/seat.zig $(out)/sector-validate-test.o
 	zig build-lib -dynamic $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../native_sector_shader_test.zig -Mnative_scene=$< $(out)/sector-validate-test.o $(shell pkg-config --libs pixman-1) -lm -femit-bin=$(out)/sector-coords.so
 	python3 -B ../../tests/native_scene/sector_shader_pixels.py --polar $(abspath $(out)/sector-coords.so)
 
