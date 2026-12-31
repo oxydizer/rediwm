@@ -19,7 +19,6 @@
     "open_control_center": "partial",
     "close_panel": "present",
     "settings_action": "partial",
-    "event_stream_filtered": "partial",
     "event_stream": "partial",
     "spawn": "present",
     "wait_for": "partial",

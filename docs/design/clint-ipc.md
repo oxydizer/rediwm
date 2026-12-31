@@ -43,6 +43,25 @@ forms of event subscription count as one wire command. Ask the running
 desktop for `capabilities` or `describe_ipc` to see which routes the current
 peer and build can use. The static index in `tools/clint_ipc_contracts.json`
 also includes private fixtures and partially implemented commands.
+Run `python3 tools/ipc_coverage.py --matrix` from the checkout root
+to see which Classic tests depend on missing commands or wait predicates.
+
+At the #941 reconciliation with `b819a42be`, the native dispatcher covers
+109 of 125 wire names, including fixture-only and partial routes. The
+remaining names fall into these groups.
+
+| Area | Missing commands |
+| --- | --- |
+| Animation | `get_animations`, `set_anim_time` |
+| Idle | `get_idle_state`, `set_idle_config`, `advance_idle_time` |
+| Night Light | `get_night_light`, `set_night_light`, `set_night_light_clock` |
+| Session | `get_services`, `set_service_mode`, `restart_shell`, `stop_xwayland` |
+| Storage | `storage.mount`, `storage.unmount` |
+| Other | `hold`, `theme.install` |
+
+The separate #961 qualification candidate adds `get_night_light` and
+`get_services` and introduces a new `show_desktop` command. The counts
+above use the registry on the integration branch.
 
 - Ordinary clients can observe and manage windows, subscribe to filtered
   changes, open Start or the launcher, and update supported preferences.
@@ -896,7 +915,7 @@ The extended real private fixture tests root and child RGB pixels at 70%
 zoom and with both upper and left clipping (including the still-visible
 child sliver), actual Wayland inverse pointer entry/motion and button
 events, stationary taskbar, safe camera reset, persistence, and rejection
-of two outputs and scale 1.25 for GLES. Two actual GLES renderers passed:
+of two outputs and scale 1.25 for GLES. The original #941 branch passed on two GLES renderers.
 Mesa surfaceless EGL/llvmpipe, and **NVIDIA GeForce RTX 3070 Ti Laptop GPU**
 selected by the exact render node **/dev/dri/renderD129**. Both render into
 the private offscreen framebuffer and read it back into the CPU scanout
@@ -945,7 +964,7 @@ controller (even a disabled one), rotated/fractional-scale/HDR targets, and
 nonidentity camera projection of imported DMA-BUF client textures. A
 disabled Vulkan renderer is reported as Pixman fallback, not as Vulkan.
 
-The complete Canvas socket fixture passed on two real Vulkan implementations:
+On the original #941 branch the complete Canvas socket fixture passed on two Vulkan implementations.
 Mesa lavapipe (device reports llvmpipe) and **NVIDIA GeForce RTX 3070 Ti
 Laptop GPU**, selected with `/usr/share/vulkan/icd.d/nvidia_icd.json` and
 the exact character render node **/dev/dri/renderD129**. On both, 70% zoom,
