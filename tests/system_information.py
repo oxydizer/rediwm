@@ -3,7 +3,10 @@
 import json
 import os
 from pathlib import Path
+import shutil
+import socket
 import subprocess
+import sys
 import tempfile
 
 from hardware_keys import wait
@@ -29,13 +32,21 @@ def fixtures(tmp):
     env.pop("WAYLAND_DISPLAY", None)
     env.pop("DISPLAY", None)
 
-    def probe(**changes):
-        raw = subprocess.check_output([HELPER, json.dumps(dict(request, **changes))],
+    def probe(helper=HELPER, **changes):
+        raw = subprocess.check_output([helper, json.dumps(dict(request, **changes))],
                                       env=env, timeout=35)
         return json.loads(raw)
 
     view = probe()
     assert view["name"]
+    staged = tmp / "bin" / HELPER.name
+    staged.parent.mkdir(exist_ok=True)
+    shutil.copy2(HELPER, staged)
+    viewer = staged.with_name("rediwm-logs")
+    viewer.touch(mode=0o600)
+    assert probe(staged)["log_viewer"] != str(viewer)
+    viewer.chmod(0o700)
+    assert probe(staged)["log_viewer"] == str(viewer)
     assert any(item["value"] == "Software" for group in view["groups"] for item in group["rows"])
     assert probe(action="override", choice=3)["icon"] == "mini-pc"
     assert probe()["device"] == 3
@@ -56,6 +67,48 @@ def fixtures(tmp):
             else:
                 assert body.startswith("Overview")
         report.unlink()
+
+
+def close_during_probe(tmp, ipc, env):
+    # Only the grandchild holds the connection. EOF proves that closing
+    # Settings stopped it even when no more child events can be dispatched.
+    settings = tmp / "bin/rediwm-settings"
+    settings.parent.mkdir(exist_ok=True)
+    shutil.copy2(HELPER.with_name(settings.name), settings)
+    helper = settings.with_name(HELPER.name)
+    helper.write_text(f"""#!{sys.executable}
+import os, socket
+if os.fork():
+    os.wait()
+else:
+    with socket.socket(socket.AF_UNIX) as client:
+        client.settimeout(30)
+        client.connect(os.path.join(os.environ["HOME"], "probe.sock"))
+        client.recv(1)
+""")
+    helper.chmod(0o700)
+    display = next(path.name for path in tmp.glob("wayland-*") if path.is_socket())
+    child_env = dict(os.environ, **env, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display)
+    child_env.pop("REDIWM_SOCKET", None)
+    with socket.socket(socket.AF_UNIX) as listener:
+        listener.bind(str(tmp / "probe.sock"))
+        listener.listen()
+        listener.settimeout(10)
+        process = subprocess.Popen([settings, "--page", "system_info"], env=child_env)
+        try:
+            connection, _ = listener.accept()
+            with connection:
+                connection.settimeout(3)
+                ipc.wait_for("window_mapped", app_id="rediwm-settings")
+                window, = [item for item in ipc.get_windows() if item["app_id"] == "rediwm-settings"]
+                ipc.close_window(window["id"])
+                assert process.wait(timeout=5) == 0
+                try:
+                    assert connection.recv(1) == b""
+                except TimeoutError as error:
+                    raise AssertionError("diagnostic grandchild survived Settings") from error
+        finally:
+            stop_process(process)
 
 
 def live(tmp):
@@ -88,6 +141,7 @@ def live(tmp):
             invalid = ipc.send_raw(json.dumps({"version": 1, "command": "get_settings_state",
                                                "params": {"diagnostics": "yes"}}))
             assert "Err" in invalid, invalid
+            close_during_probe(tmp, ipc, env)
             ipc.open_control_center()
             ui.wait_settled(PANEL)
             width = ipc.get_shell_state()[PANEL]["box"]["width"]

@@ -1,6 +1,10 @@
 //! Shared by Settings and its unprivileged System Information helper.
 pub const Tab = enum { overview, hardware, graphics, software, compatibility, performance };
 pub const Action = enum { load, copy, export_report, override, cpu, gpu, storage };
+pub fn timeoutMs(action: Action) i32 {
+    return if (action == .export_report) 30000 else 15000;
+}
+
 pub const Row = struct { label: []const u8, value: []const u8 };
 pub const Group = struct { title: []const u8, rows: []const Row };
 pub const Reply = struct {

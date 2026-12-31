@@ -1,4 +1,5 @@
 const std = @import("std");
+const platform = @import("platform");
 const Context = @import("context.zig");
 const Text = Context.Text;
 const protocol = @import("protocol.zig");
@@ -113,7 +114,12 @@ pub fn banner(ctx: Context, reply: *protocol.Reply) !void {
     reply.name = if (name.len > 0 and std.unicode.utf8ValidateSlice(name)) try ctx.a.dupe(u8, name) else kind.label();
     reply.model = if (product.len > 0) try ctx.fmt("{s} · {s}", .{ kind.label(), product }) else kind.label();
     reply.uptime = try ctx.fmt("Uptime  {d}d {d}h {d}m", .{ minutes / 1440, minutes / 60 % 24, minutes % 60 });
-    reply.log_viewer = ctx.tool("gnome-logs") orelse ctx.tool("ksystemlog") orelse "";
+    var path: [platform.exe.max_path]u8 = undefined;
+    const viewer = platform.exe.siblingOrName(&path, "rediwm-logs");
+    reply.log_viewer = if (std.fs.path.isAbsolute(viewer))
+        try ctx.a.dupe(u8, viewer)
+    else
+        ctx.tool("gnome-logs") orelse ctx.tool("ksystemlog") orelse "";
 }
 
 test "manual device choice precedes virtualization and chassis detection" {

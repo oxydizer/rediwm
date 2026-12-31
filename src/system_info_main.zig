@@ -50,12 +50,16 @@ pub fn main(init: std.process.Init) !void {
     const env = init.minimal.environ;
     var tools = try env.createMap(a);
     try tools.put("LC_ALL", "C");
+    const request = try std.json.parseFromSliceLeaky(protocol.Request, a, std.mem.span(args[1]), .{ .max_value_len = 65536 });
+    // Leave time for formatting, atomic file publication and the reply pipe.
+    const reply_margin_ms = 3000;
     var ctx = Context{
         .a = a,
         .io = init.io,
         .env = env,
         .tools = &tools,
-        .request = try std.json.parseFromSliceLeaky(protocol.Request, a, std.mem.span(args[1]), .{ .max_value_len = 65536 }),
+        .request = request,
+        .deadline_ms = platform.clock.monotonicMs() + protocol.timeoutMs(request.action) - reply_margin_ms,
     };
     const reply = try respond(&ctx);
     const bytes = try std.json.Stringify.valueAlloc(a, reply, .{});

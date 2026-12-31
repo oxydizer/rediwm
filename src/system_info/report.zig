@@ -112,3 +112,36 @@ test "shared formats preserve data and escape Markdown and JSON" {
     try std.testing.expectEqual(@as(i64, 1), parsed.value.object.get("schema").?.integer);
     try std.testing.expect(parsed.value.object.get("sections").?.object.contains("Overview"));
 }
+
+test "stalled probes share a deadline and partial results still serialize" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const tools = try std.testing.environ.createMap(a);
+    var ctx = Context{
+        .a = a,
+        .io = std.testing.io,
+        .env = std.testing.environ,
+        .tools = &tools,
+        .request = undefined,
+        .deadline_ms = platform.clock.monotonicMs() + 5000,
+    };
+    const known = try ctx.run("sh", &.{ "-c", "echo fixture" });
+    try std.testing.expectEqualStrings("fixture", known);
+    ctx.command_limit_ms = 200;
+    ctx.deadline_ms = platform.clock.monotonicMs() + 750;
+    const sleep = "/bin/sleep";
+    const silent = try ctx.run("sh", &.{ "-c", "exec " ++ sleep ++ " 5" });
+    try std.testing.expect(platform.clock.monotonicMs() < ctx.deadline_ms);
+    ctx.command_limit_ms = 3000;
+    const closed = try ctx.run("sh", &.{ "-c", "exec " ++ sleep ++ " 5 >&- 2>&-" });
+    const elapsed_after_deadline = platform.clock.monotonicMs() - ctx.deadline_ms;
+    try std.testing.expect(elapsed_after_deadline >= 0 and elapsed_after_deadline < 1000);
+    const skipped = try ctx.run("sh", &.{ "-c", "echo late" });
+    try std.testing.expectEqualStrings("", skipped);
+    const rows = [_]protocol.Row{ Context.row("Known", known), Context.row("Silent", silent), Context.row("Closed", closed) };
+    const sections = [_]Section{.{ .name = "Overview", .groups = &.{.{ .title = "Hardware", .rows = &rows }} }};
+    const body = try serialize(a, &sections, 0);
+    try std.testing.expect(std.mem.containsAtLeast(u8, body, 1, "Known: fixture"));
+    try std.testing.expect(std.mem.containsAtLeast(u8, body, 2, Context.unknown));
+}

@@ -70,6 +70,12 @@ fn request(cc: *panel.ControlCenter, action: Action, choice: usize, session: set
     }, .{});
 }
 
+// Called only for our own unreaped child spawned with pgid = 0. Settings
+// may destroy its event loop before the exit watch can clean up descendants.
+fn killProbeGroup(pid: platform.child.Pid) void {
+    if (pid > 1 and c.getpgid(pid) == pid) platform.child.signalGroup(pid, .KILL);
+}
+
 pub const Client = struct {
     child: ?*Child = null,
     source: ?*wl.EventSource = null,
@@ -90,6 +96,7 @@ pub const Client = struct {
         if (self.timer) |timer| timer.remove();
         if (self.fd >= 0) _ = c.close(self.fd);
         if (self.child) |child| {
+            killProbeGroup(child.pid);
             child.signal(.KILL);
             child.detach();
         }
@@ -142,7 +149,10 @@ pub const Client = struct {
             .stderr = .ignore,
             .pgid = 0,
         });
-        errdefer child.kill(io);
+        errdefer {
+            killProbeGroup(child.id.?);
+            child.kill(io);
+        }
         errdefer self.cancel();
         self.fd = child.stdout.?.handle;
         child.stdout = null;
@@ -150,7 +160,7 @@ pub const Client = struct {
         if (flags < 0 or c.fcntl(self.fd, c.F_SETFL, flags | c.O_NONBLOCK) < 0) return error.PipeFailed;
         self.source = try loop.addFd(*Client, self.fd, .{ .readable = true }, readable, self);
         self.timer = try loop.addTimer(*Client, timeout, self);
-        try self.timer.?.timerUpdate(if (self.action == .export_report) 30000 else 15000);
+        try self.timer.?.timerUpdate(protocol.timeoutMs(self.action));
         self.child = try Child.watch(a, loop, child.id.?, cc, exited);
         self.child.?.kill_group = true;
         child.id = null;
