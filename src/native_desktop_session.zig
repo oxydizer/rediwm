@@ -80,7 +80,7 @@ pub fn announceLock(context: ?*anyopaque, locked: bool) callconv(.c) void {
     const self = from(context);
     // The supervisor must know before any teardown callback can run.
     if (self.supervised_session) session_activation.reportLocked(self.env, locked);
-    if (self.vault.app) |app| app.setBlocked(locked);
+    @import("native_vault.zig").control(self, if (locked) .block else .unblock);
     if (self.polkit.agent) |agent| {
         if (locked) agent.pauseForLock() else agent.resumeAfterLock();
     }
@@ -130,7 +130,7 @@ pub fn powerUnavailable(context: *anyopaque, err: @import("dbus").Connection.Fai
 }
 
 pub fn systemSleep(context: *anyopaque, starting: bool) void {
-    if (starting) if (from(context).vault.app) |app| app.lock();
+    if (starting) @import("native_vault.zig").control(from(context), .lock);
     // The timer does not run during suspend.
     if (!starting) @import("native_night_light.zig").update(from(context));
 }

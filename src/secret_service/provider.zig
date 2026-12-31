@@ -1,4 +1,4 @@
-//! Embedded, unprivileged Secret Service. One event-loop owner serializes
+//! Standalone unprivileged Secret Service. One event-loop owner serializes
 //! the store, bus routes and local editor. No external unlock entry point.
 const std = @import("std");
 const dbus = @import("dbus");
@@ -20,7 +20,8 @@ const alloc = std.heap.c_allocator;
 
 pub const UI = struct {
     owner: *anyopaque,
-    open: *const fn (*anyopaque, local.Mode) bool,
+    open: *const fn (*anyopaque, local.Ticket) bool,
+    quiet: *const fn (*anyopaque) bool,
     close: *const fn (*anyopaque) void,
 };
 
@@ -52,6 +53,7 @@ pub const App = struct {
     ui: UI,
     dir: std.Io.Dir,
     io: std.Io,
+    loop: *wl.EventLoop,
     opener: dbus.Opener = .{},
     gate: startup.Gate = .{},
     claim: startup.Ticket = undefined,
@@ -70,7 +72,7 @@ pub const App = struct {
         errdefer alloc.destroy(self);
         var controller = try local.Controller.init();
         errdefer controller.deinit();
-        self.* = .{ .state = try model.StateType(wire).init(dir, io, alloc), .controller = controller, .ui = ui, .dir = dir, .io = io };
+        self.* = .{ .state = try model.StateType(wire).init(dir, io, alloc), .controller = controller, .ui = ui, .dir = dir, .io = io, .loop = loop };
         errdefer self.state.deinit();
         self.state.negotiate_locked = true;
         self.claim = self.gate.begin(.{ .enabled = true, .session = .normal_desktop, .qualified_provider_installed = true }) orelse return error.Disabled;
@@ -111,7 +113,22 @@ pub const App = struct {
         self.conn = conn;
         conn.on_disconnect = .{ .owner = self, .callback = disconnected };
         conn.wipe_buffers = true;
+        @import("lifecycle_actor.zig").installBusSource(conn, self.loop, *App, busFd, self) catch return self.fail();
         self.register(conn) catch return self.fail();
+    }
+
+    fn quiet(self: *App) bool {
+        return !self.retired and self.ui.quiet(self.ui.owner);
+    }
+
+    fn busFd(_: c_int, mask: wl.EventMask, self: *App) c_int {
+        const conn = self.conn orelse return 0;
+        if (!self.quiet()) return 0;
+        if (mask.readable) conn.read() catch conn.close();
+        if (!conn.closed and mask.writable and self.quiet()) conn.write() catch conn.close();
+        if (mask.hangup or mask.@"error") conn.close();
+        if (!conn.closed) conn.interest() catch conn.close();
+        return 0;
     }
 
     fn register(app: *App, conn: *C) !void {
@@ -212,6 +229,7 @@ pub const App = struct {
     }
 
     pub fn lock(self: *App) void {
+        if (self.named) @import("lifecycle_actor.zig").rejectQueuedOutput(self.conn.?) catch return self.fail();
         self.invalidateChecks(null);
         self.dismiss();
         self.state.retireForLifecycle();
@@ -245,7 +263,7 @@ pub const App = struct {
         const ticket = try self.controller.begin(&self.state.store, mode, channel.nowMs(self.io));
         errdefer self.controller.retire();
         try self.prompt_timer.?.timerUpdate(@intCast(local.lifetime_ms));
-        if (!self.ui.open(self.ui.owner, mode)) return error.Unavailable;
+        if (!self.ui.open(self.ui.owner, ticket)) return error.Unavailable;
         self.ticket = ticket;
         self.remote = id;
     }
@@ -258,6 +276,10 @@ pub const App = struct {
         try self.controller.append(ticket, .password, now, password);
         if (ticket.mode == .setup) try self.controller.append(ticket, .confirmation, now, confirmation);
         try self.controller.submit(&self.state.store, ticket, now);
+        if (!self.quiet()) {
+            self.state.lock();
+            return error.ControlPending;
+        }
         if (self.remote) |id| {
             self.state.completeLocalPrompt(id, true) catch {
                 self.fail();
@@ -536,7 +558,7 @@ pub const App = struct {
         if (conn.closed) return;
         const self = check.app;
         const request = wire.decode(check.frame.?) catch return self.fail();
-        if (check.stale or !sameUser(result)) {
+        if (!self.quiet() or check.stale or !sameUser(result)) {
             conn.replyError(request, "org.freedesktop.DBus.Error.AccessDenied", "Caller unavailable") catch self.fail();
             return;
         }
@@ -572,6 +594,7 @@ pub const App = struct {
             };
             return conn.replyError(request, name, "Vault request rejected");
         };
+        if (!self.quiet()) return self.fail();
         if (std.mem.eql(u8, member, "Lock") and self.state.isLocked()) {
             self.invalidateChecks(null);
             self.dismiss();

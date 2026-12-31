@@ -157,10 +157,27 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
     support.addVolumes(b, module, ctx.dbus_mod, ctx.wayland, ctx.platform_mod);
     module.addCSourceFile(.{ .file = b.path("src/polkit/native.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     module.linkSystemLibrary("pthread", .{});
-    module.linkSystemLibrary("sodium", .{});
-    module.linkSystemLibrary("crypto", .{});
-    module.addCSourceFile(.{ .file = b.path("src/secret_service/session_handshake.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
-    module.addCSourceFile(.{ .file = b.path("src/secret_service/session_cipher.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    module.addCSourceFile(.{ .file = b.path("src/secret_service/supervisor_spawn.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    const secret_worker = b.addExecutable(.{
+        .name = "rediwm-secret-service",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/secret_worker_main.zig"),
+            .target = target,
+            .optimize = module.optimize.?,
+            .link_libc = true,
+        }),
+        .use_llvm = use_llvm,
+        .use_lld = use_llvm,
+    });
+    secret_worker.root_module.addImport("platform", ctx.platform_mod);
+    secret_worker.root_module.addImport("dbus", ctx.dbus_mod);
+    secret_worker.root_module.addImport("wayland", ctx.wayland);
+    secret_worker.root_module.linkSystemLibrary("wayland-server", .{});
+    secret_worker.root_module.linkSystemLibrary("sodium", .{});
+    secret_worker.root_module.linkSystemLibrary("crypto", .{});
+    secret_worker.root_module.addCSourceFile(.{ .file = b.path("src/secret_service/session_handshake.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    secret_worker.root_module.addCSourceFile(.{ .file = b.path("src/secret_service/session_cipher.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    b.installArtifact(secret_worker);
     inline for (.{ "wayland-server", "wayland-client", "pixman-1", "cairo", "freetype2", "harfbuzz", "fontconfig", "xkbcommon", "m" }) |lib| module.linkSystemLibrary(lib, .{});
     addDesktopTests(b, module, ctx.desktop_model, &geometry_abi_run.step);
     const strict_dwt_tests = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("src/input/strict_dwt.zig"), .target = target, .optimize = module.optimize.? }) });

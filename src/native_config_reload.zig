@@ -243,7 +243,7 @@ pub fn apply(self: *Host, loaded: loader.Config, look: ?theme_settings.ThemeUpda
     var old = self.preferences orelse loader.Config{ .arena = .init(a) };
     const had_mode = state.saved_mode;
     self.preferences = loaded;
-    if (old.secret_service_enabled != loaded.secret_service_enabled or self.vault.app == null)
+    if (old.secret_service_enabled != loaded.secret_service_enabled or self.vault.child == null)
         @import("native_vault.zig").configure(self);
     const now = &self.preferences.?;
     state.saved_mode = now.compositor.desktop_mode;

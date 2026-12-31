@@ -459,9 +459,9 @@ pub fn addZig(ctx: Context, session: Session, backend: @import("context.zig").Co
     daemon_fixture.root_module.addCSourceFile(.{ .file = b.path("src/secret_service/session_handshake.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     daemon_fixture.root_module.addCSourceFile(.{ .file = b.path("src/secret_service/session_cipher.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     const provider_runner = b.addExecutable(.{
-        .name = "rediwm-private-provider-test",
+        .name = "rediwm-secret-service",
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/secret_vault_provider_runner_main.zig"),
+            .root_source_file = b.path("src/secret_worker_main.zig"),
             .target = target,
             .optimize = optimize,
             .link_libc = true,

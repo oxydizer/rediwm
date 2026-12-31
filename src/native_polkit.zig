@@ -93,7 +93,7 @@ fn event(raw: ?*anyopaque, agent: *Agent, happened: @import("polkit/helper.zig")
 }
 
 pub fn cancel(raw: ?*anyopaque) callconv(.c) void {
-    if (Host.from(raw).vault.app) |app| app.lock();
+    @import("native_vault.zig").control(Host.from(raw), .lock);
     if (Host.from(raw).polkit.agent) |agent| agent.cancelAll();
 }
 
@@ -119,7 +119,7 @@ pub fn key(raw: ?*anyopaque, keyboard: ?*anyopaque, code: u32) callconv(.c) void
     if (code >= 0x300) return;
     const sym = gfx.xkb_state_key_get_one_sym(state, code + 8);
     if (sym == gfx.XKB_KEY_Escape) {
-        if (vault) return v.app.?.cancelPrompt();
+        if (vault) return @import("native_vault.zig").cancel(self);
         return p.agent.?.cancel();
     }
     if (response.waiting) return;
@@ -196,7 +196,7 @@ pub fn paint(self: *Host, pixels: [*]u32, width: i32, height: i32) bool {
         .content = if (!vault) std.mem.sliceTo(&p.notice, 0) else if (v.retry) "Previous attempt failed" else "", .font_size = theme.app_text_size, .color = theme.lock_fg,
     });
     renderer.drawTextCentered(16, y + fh + 36, w - 32, 24, .{
-        .content = if (vault) "Enter  ·  Continue     Esc  ·  Cancel" else if (response.waiting) i18n.tr("Waiting…") else "Enter  ·  Authenticate     Esc  ·  Cancel",
+        .content = if (response.waiting) i18n.tr("Waiting…") else if (vault) "Enter  ·  Continue     Esc  ·  Cancel" else "Enter  ·  Authenticate     Esc  ·  Cancel",
         .font_size = theme.app_text_size, .color = theme.lock_fg,
     });
     return true;

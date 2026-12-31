@@ -23,7 +23,7 @@ the desktop does not unlock the vault.
 
 ## Scope and trust
 
-Clint hosts the provider in the unprivileged compositor. It requires the
+Clint launches the unprivileged sibling `rediwm-secret-service`. It requires the
 user-owned filesystem socket at `unix:path=$XDG_RUNTIME_DIR/bus` under a
 private directory. It checks running and activatable names twice, never
 queues or replaces another owner, and does not install a D-Bus activation file.
@@ -41,14 +41,17 @@ encrypted session. Plain transfer, extra collections, collection deletion and
 alias changes are unsupported. A transport session may open while locked.
 Locking retires sessions, and disconnected callers lose their keys and prompts.
 
-The initial implementation processes key derivation and durable writes on the
-compositor thread. These operations can temporarily delay rendering. There
-are at most 16 outstanding caller checks with a 1 MiB frame limit each, subject
-to the process locked-memory limit.
+The worker owns the bus connection, transport keys, Argon2 and vault I/O.
+Clint passes a private Unix SEQPACKET endpoint as descriptor 3, sends only
+bounded prompt frames and lifecycle commands, and clears the editor immediately
+on submission. EOF retires the worker. There are at most 16 outstanding caller
+checks with a 1 MiB frame limit each, subject to the locked-memory limit.
+Install the two binaries together. The worker links libsodium, libcrypto and
+libwayland-server and needs no public listener or D-Bus activation file.
 
 ## Disposable regression
 
 As a non-root user with dbus-daemon, gdbus and secret-tool installed, run
 `zig build test-secret-provider`. This runs the same provider against fresh
-private session buses with a noninstalled synthetic editor. It does not test
+private session buses with a synthetic Python peer on descriptor 3. Use a private, trusted home directory for the temporary test tree. It does not test
 physical keyboard routing, rendering, or a live login.

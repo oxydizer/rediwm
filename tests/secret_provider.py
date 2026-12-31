@@ -1,7 +1,9 @@
-"""Run the production App with a synthetic local editor on private buses only."""
+"""Run the installed worker with a synthetic local editor on private buses only."""
 import os
 from pathlib import Path
 import select
+import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -19,7 +21,7 @@ def line(child):
 
 
 def run(binary, activatable):
-    with tempfile.TemporaryDirectory(prefix="rediwm-provider-test-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="rediwm-provider-test-", dir=Path.home()) as tmp:
         root = Path(tmp)
         address = f"unix:path={root}/bus"
         env = dict(os.environ, HOME=tmp, XDG_RUNTIME_DIR=tmp, XDG_DATA_HOME=tmp,
@@ -40,18 +42,49 @@ def run(binary, activatable):
                                 f"--config-file={config}"], stdout=subprocess.PIPE, env=env)
         children = []
 
+        endpoints = []
+
         def start(expected):
-            child = subprocess.Popen([binary], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+            parent, peer = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+            endpoints.append(parent)
+            parent.settimeout(10)
+            parent.sendall(b"S")
+            # Install only the child's endpoint on fd 3 after close_fds.
+            trampoline = ("import os,sys; fd=int(sys.argv[1]); os.dup2(fd,3); fd!=3 and os.close(fd); "
+                          "os.set_inheritable(3,True); os.execv(sys.argv[2],[sys.argv[2]])")
+            with peer:
+                child = subprocess.Popen([sys.executable, "-c", trampoline, str(peer.fileno()), binary],
+                                         env=env, pass_fds=(peer.fileno(),), stdin=subprocess.DEVNULL)
             children.append(child)
-            assert line(child) == expected
-            if expected == b"refused":
+            assert parent.recv(32) == expected
+            if expected == b"X":
                 assert child.wait(timeout=5) == 0
-            return child
+                parent.close()
+            return child, parent
 
         def command(cmd):
-            app.stdin.write(cmd)
-            app.stdin.flush()
-            assert line(app) == b"ok"
+            if cmd == b"q":
+                control.close()
+                return
+            if cmd in (b"B", b"U"):
+                control.sendall(cmd)
+                assert control.recv(32) == cmd
+                return
+            control.sendall(b"M")
+            offer = control.recv(32)
+            assert len(offer) == 10 and offer[0:1] == b"P"
+            mode = offer[1]
+            assert mode == (0 if cmd == b"s" or not vault.exists() else 1)
+            password = b"synthetic provider test passphrase"
+            if cmd == b"w":
+                password = b"synthetic wrong"
+            if cmd == b"c":
+                password = b""
+            confirm = password if mode == 0 else b""
+            header = struct.pack("<8sBB2xQHH", b"RDIPRM\x01\x00", int(cmd != b"c"),
+                                 mode, int.from_bytes(offer[2:], "little"), len(password), len(confirm))
+            control.sendall(header + password + confirm)
+            assert control.recv(32) == (b"F" if cmd == b"w" else b"D")
 
         def client(verb, *args, data=None):
             return subprocess.run(["secret-tool", verb, *args, *ATTRS], input=data,
@@ -65,10 +98,10 @@ def run(binary, activatable):
         try:
             assert line(bus).startswith(address.encode())
             if activatable:
-                start(b"refused")
+                start(b"X")
                 return
-            app = start(b"ready")
-            start(b"refused")
+            app, control = start(b"R")
+            start(b"X")
             vault = root / "rediwm/app-secrets/vault.bin"
             assert call("OpenSession", "plain", "<''>").returncode != 0
             assert call("OpenSession", "dh-ietf1024-sha256-aes128-cbc-pkcs7", "<@ay [0x02]>").returncode == 0
@@ -80,16 +113,16 @@ def run(binary, activatable):
             assert client("lookup").stdout == VALUE
             encrypted = vault.read_bytes()
             assert VALUE not in encrypted and b"synthetic provider test passphrase" not in encrypted
-            command(b"l")
+            command(b"B")
             assert call("SearchItems", "{}").returncode != 0
-            command(b"r")
+            command(b"U")
             assert b"IsLocked" in call("SearchItems", "{}").stderr
             command(b"w")
             command(b"c")
             assert vault.read_bytes() == encrypted
             command(b"q")
             assert app.wait(timeout=5) == 0
-            app = start(b"ready")
+            app, control = start(b"R")
             command(b"u")
             assert client("lookup").stdout == VALUE
             assert client("clear").returncode == 0
@@ -97,6 +130,8 @@ def run(binary, activatable):
             command(b"q")
             assert app.wait(timeout=5) == 0
         finally:
+            for endpoint in endpoints:
+                endpoint.close()
             for child in [*children, bus]:
                 if child.poll() is None:
                     child.kill()

@@ -19,6 +19,8 @@
   fontconfig,
   libjpeg,
   libpng,
+  libsodium,
+  openssl,
   libwebp,
   giflib,
   libtiff,
@@ -87,6 +89,8 @@ stdenv.mkDerivation {
     fontconfig
     libjpeg
     libpng
+    libsodium
+    openssl
     libwebp
     giflib
     libtiff
@@ -172,7 +176,7 @@ stdenv.mkDerivation {
       python3 tests/photo_decode.py "$prefix/bin/rediwm-image-decode"
       python3 tests/native_scene/smoke.py zig-out/native-scene --nested \
         --desktop "$prefix/bin/rediwm-native-desktop"
-      check_linked zig-out/native-scene/rediwm-native-{headless,nested} "$prefix/bin/rediwm-native-desktop"
+      check_linked zig-out/native-scene/rediwm-native-{headless,nested} "$prefix/bin/rediwm-native-desktop" "$prefix/bin/rediwm-secret-service"
     fi
 
     if [ "$lane" = release-safe ]; then

@@ -5,13 +5,24 @@ const Host = @import("native_desktop.zig").Host;
 const native = @import("c_native");
 const gfx = @import("c_gfx");
 const ui = @import("ui");
-const Provider = @import("secret_service/provider.zig").App;
-const Mode = @import("secret_service/local_prompt.zig").Mode;
+const wl = @import("wayland").server.wl;
+const Child = @import("session/child.zig");
+const Ticket = channel.Ticket;
+const link = @import("secret_service/worker_link.zig");
+const channel = @import("secret_service/prompt_frame.zig");
+const socket = @import("secret_service/lifecycle_socket.zig");
+const alloc = std.heap.c_allocator;
+extern fn rediwm_secret_supervisor_spawn([*:0]const u8, [*:null]const ?[*:0]const u8, [*:null]const ?[*:0]const u8, c_int, *std.posix.pid_t) c_int;
+const Mode = channel.Mode;
 const Response = @import("polkit/response.zig");
 
 pub const State = struct {
     ready: bool = false,
-    app: ?*Provider = null,
+    child: ?*Child = null,
+    endpoint: socket.Sender = .{ .fd = null },
+    source: ?*wl.EventSource = null,
+    ticket: ?Ticket = null,
+    named: bool = false,
     editor: ?Response = null,
     first: ?Response = null,
     confirming: bool = false,
@@ -32,27 +43,113 @@ pub fn configure(self: *Host) void {
     const v = &self.vault;
     if (!v.ready) return;
     if (self.preferences == null or !self.preferences.?.secret_service_enabled) return stop(self);
-    if (v.app != null or !self.verifiedLogin() or !self.localLogin()) return;
-    const runtime = self.env.getPosix("XDG_RUNTIME_DIR") orelse return;
-    const address = self.env.getPosix("DBUS_SESSION_BUS_ADDRESS") orelse return;
-    var path: [4096]u8 = undefined;
-    const root = self.env.getPosix("XDG_DATA_HOME") orelse
-        (std.fmt.bufPrintZ(&path, "{s}/.local/share", .{self.env.getPosix("HOME") orelse return}) catch return);
-    const dir = @import("secret_service/production_path.zig").open(root, self.io) catch return;
-    v.app = Provider.create(self.io, dir, runtime, address, self.loop, .{ .owner = self, .open = open, .close = close }) catch {
-        dir.close(self.io);
-        return;
+    if (v.child != null or !self.verifiedLogin() or !self.localLogin()) return;
+    launch(self) catch return;
+    if (self.session_locked) control(self, .block);
+}
+
+fn launch(self: *Host) !void {
+    const v = &self.vault;
+    const dir = try std.process.executableDirPathAlloc(self.io, alloc);
+    defer alloc.free(dir);
+    const path = try std.fs.path.joinZ(alloc, &.{ dir, "rediwm-secret-service" });
+    defer alloc.free(path);
+    const args = [_:null]?[*:0]const u8{path.ptr};
+    var env: [4:null]?[*:0]const u8 = @splat(null);
+    var storage: [4][4200]u8 = undefined;
+    inline for (.{ "HOME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "XDG_DATA_HOME" }, 0..) |name, i| {
+        if (self.env.getPosix(name)) |value| {
+            env[i] = (try std.fmt.bufPrintZ(&storage[i], name ++ "={s}", .{value})).ptr;
+        } else if (i != 3) return error.MissingSession;
+    }
+    var pair = try socket.Pair.create();
+    defer pair.close();
+    const fd = pair.sender.fd.?;
+    try link.command(fd, .start);
+    const source = try self.loop.addFd(*Host, fd, .{ .readable = true }, input, self);
+    errdefer source.remove();
+    var pid: std.posix.pid_t = undefined;
+    if (rediwm_secret_supervisor_spawn(path.ptr, &args, &env, pair.receiver.fd.?, &pid) != 0) return error.SpawnFailed;
+    pair.receiver.close();
+    v.child = Child.watch(alloc, self.loop, pid, self, exited) catch |err| {
+        @import("platform").child.killAndReap(pid);
+        return err;
     };
-    v.app.?.setBlocked(self.session_locked);
+    v.source = source;
+    v.endpoint = pair.sender;
+    pair.sender.fd = null;
+}
+
+fn exited(raw: ?*anyopaque, _: *Child, _: ?u32) void {
+    const self = Host.from(raw);
+    self.vault.child = null;
+    stop(self);
 }
 
 pub fn stop(self: *Host) void {
     const v = &self.vault;
-    if (v.app) |app| app.destroy();
-    v.app = null;
+    v.named = false;
+    if (v.source) |source| source.remove();
+    v.source = null;
+    v.endpoint.close(); // EOF retires the worker. Keep the child watch for reaping.
+    if (v.child) |child| child.detach();
+    v.child = null;
+    close(self);
     v.compose.deinit();
     v.compose = .{};
     v.retry = false;
+}
+
+pub fn control(self: *Host, cmd: link.Command) void {
+    const fd = self.vault.endpoint.fd orelse return;
+    if (cmd == .lock or cmd == .block) close(self);
+    link.command(fd, cmd) catch stop(self);
+}
+
+fn input(fd: c_int, _: wl.EventMask, self: *Host) c_int {
+    var buf: [10]u8 = undefined;
+    const data = link.receive(fd, &buf) catch {
+        stop(self);
+        return 0;
+    };
+    if (data) |bytes| handle(self, bytes) catch stop(self);
+    return 0;
+}
+
+fn handle(self: *Host, bytes: []const u8) !void {
+    const v = &self.vault;
+    if (bytes.len == 1) {
+        const cmd = std.enums.fromInt(link.Command, bytes[0]) orelse return error.InvalidReply;
+        switch (cmd) {
+            .ready => v.named = true,
+            .block, .unblock => {},
+            .refused => stop(self),
+            .lock, .closed, .rejected => {
+                v.retry = cmd == .rejected;
+                close(self);
+            },
+            else => return error.InvalidReply,
+        }
+        return;
+    }
+    const ticket = try link.ticketOf(bytes);
+    if (!v.named or v.ticket != null) return error.InvalidOffer;
+    v.ticket = ticket;
+    if (!open(self, ticket.mode)) cancel(self);
+}
+
+pub fn cancel(self: *Host) void {
+    if (self.vault.editor) |*field| if (field.waiting) return control(self, .lock);
+    respond(self, .cancel, "", "");
+    close(self);
+}
+
+fn respond(self: *Host, action: channel.Action, password: []const u8, confirmation: []const u8) void {
+    const v = &self.vault;
+    const ticket = v.ticket orelse return;
+    const bytes = channel.encode(ticket, action, password, confirmation) catch return stop(self);
+    defer channel.free(bytes);
+    link.send(v.endpoint.fd orelse return stop(self), bytes) catch stop(self);
 }
 
 fn open(raw: *anyopaque, mode: Mode) bool {
@@ -79,6 +176,8 @@ fn open(raw: *anyopaque, mode: Mode) bool {
 
 fn close(raw: *anyopaque) void {
     const self = Host.from(raw);
+    self.vault.ticket = null;
+    if (self.vault.editor == null) return;
     self.vault.clear();
     if (self.vault.ready) native.desktop_polkit_end(self.server);
 }
@@ -86,13 +185,12 @@ fn close(raw: *anyopaque) void {
 // Called only for a registered libinput keyboard's genuine KEY_U edge.
 pub fn shortcut(raw: ?*anyopaque, keyboard: ?*anyopaque) callconv(.c) bool {
     const self = Host.from(raw);
-    const app = self.vault.app orelse return false;
-    if (!app.named or app.blocked) return false;
+    if (!self.vault.named or self.session_locked) return false;
     const state: *gfx.xkb_state = @ptrCast(@alignCast(keyboard orelse return false));
     for ([_][*:0]const u8{ "Control", "Mod1", "Shift" }) |name| {
         if (gfx.xkb_state_mod_name_is_active(state, name, gfx.XKB_STATE_MODS_DEPRESSED) <= 0) return false;
     }
-    app.manual() catch return true;
+    control(self, .manual);
     return true;
 }
 
@@ -110,9 +208,13 @@ pub fn enter(self: *Host) void {
     }
     const answer = v.editor.?.input.value();
     const password = if (v.first) |*first| first.input.value() else answer;
-    // submit synchronously retires both pages, including on rejection.
-    v.retry = false;
-    v.app.?.submit(password, if (v.confirming) answer else "") catch {
-        v.retry = true;
-    };
+    respond(self, .submit, password, if (v.confirming) answer else "");
+    // Never keep input while awaiting Argon2 or disk I/O.
+    if (v.editor) |*field| {
+        field.input.clear();
+        field.waiting = true;
+        if (v.first) |*first| first.input.clear();
+        v.compose.reset();
+        native.desktop_guard_changed(self.server);
+    }
 }

@@ -85,7 +85,7 @@ const NativeBrightness = backlight.For(Host, struct {
         }
         if (kind == .keyboard) return;
         if (level) |confirmed| {
-            if (request == .steps and allowed(host)) host.osd.show(.{ .kind = .brightness, .level = confirmed }, @import("platform").channel.nowMs(self.io));
+            if (request == .steps and allowed(host)) host.osd.show(.{ .kind = .brightness, .level = confirmed }, @import("platform").clock.monotonicMs());
         }
         if (request != .query and level == null and allowed(host)) {
             _ = host.notifications.postNotification(@import("i18n").tr("Power"), 0, "", @import("i18n").tr("Brightness could not be changed. Check backlight support and permissions."), "", &.{}, 1, false, true, 4000, "", null) catch return;
