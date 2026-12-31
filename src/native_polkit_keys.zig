@@ -3,6 +3,7 @@
 const c = @import("native_scene");
 const Seat = c.struct_seat;
 const Lease = @This();
+const Mouse = struct { token: u64 = 0, held: u8 = 0 };
 const focus = @import("native_seat_focus.zig");
 
 owner: ?*Seat = null,
@@ -12,6 +13,7 @@ uncertain: bool = false,
 buttons: u8 = 0,
 // Drain barrier only. The direct input map owns every device/code pair.
 pad_busy: bool = false,
+mice: [8]Mouse = @splat(.{}),
 
 pub inline fn current(seat: *Seat) ?*Lease {
     const root = @import("root");
@@ -35,11 +37,15 @@ fn neutral(seat: *Seat) bool {
 
 pub fn acquire(self: *Lease, seat: *Seat) u64 {
     if (self.owner != null or !seat.active or seat.server.*.locker != null or !neutral(seat)) return 0;
+    // Aggregate seat.buttons can be cleared by reset. A live direct seat
+    // still needs an independent neutral-start observation before admission.
+    if (seat.server.*.direct_input_owner != null) return 0;
     if (self.serial == ~@as(u64, 0)) return 0;
     self.serial += 1;
     self.uncertain = false;
     self.buttons = 0;
     self.pad_busy = false;
+    self.mice = @splat(.{});
     self.owner = seat;
     self.draining = false;
     seat.start_tap = 0;
@@ -56,7 +62,7 @@ pub fn retire(self: *Lease, seat: *Seat, serial: u64) bool {
 }
 
 pub fn checkDrain(self: *Lease, seat: *Seat) void {
-    if (self.pad_busy or self.buttons != 0 or self.uncertain or !self.draining or !neutral(seat)) return;
+    if (self.pointerBusy() or self.uncertain or !self.draining or !neutral(seat)) return;
     self.owner = null;
     focus.sync(seat);
 }
@@ -86,7 +92,45 @@ pub inline fn padButton(seat: *Seat, devices: anytype, pad: *@import("input/stri
     return false;
 }
 
-pub inline fn padLost(seat: *Seat) void {
+pub fn pointerBusy(self: *const Lease) bool {
+    if (self.pad_busy or self.buttons != 0) return true;
+    for (self.mice) |mouse| if (mouse.held != 0) return true;
+    return false;
+}
+
+// Only the direct libinput branch supplies a registered mouse token.
+// Untracked presses or ambiguous repeats require a trusted seat reset.
+pub fn mouseButton(self: *Lease, seat: *Seat, registered: ?u64, code: u32, pressed: bool) void {
+    if (current(seat) != self) return;
+    const token = registered orelse 0;
+    if (token == 0 or code < 0x110 or code > 0x117) {
+        if (pressed) self.uncertain = true;
+        return;
+    }
+    const bit = @as(u8, 1) << @as(u3, @truncate(code));
+    var empty: ?*Mouse = null;
+    for (&self.mice) |*mouse| {
+        if (mouse.held == 0) empty = mouse;
+        if (mouse.token != token) continue;
+        if (pressed) {
+            if (mouse.held & bit != 0) self.uncertain = true;
+            mouse.held |= bit;
+        } else if (mouse.held & bit != 0) {
+            mouse.held &= ~bit;
+            if (mouse.held == 0) mouse.token = 0;
+            self.checkDrain(seat);
+        }
+        return;
+    }
+    if (!pressed) return;
+    const slot = empty orelse {
+        self.uncertain = true;
+        return;
+    };
+    slot.* = .{ .token = token, .held = bit };
+}
+
+pub inline fn pointerLost(seat: *Seat) void {
     if (current(seat)) |lease| {
         // Removal cleanup may emit a null-source release. Only a seat
         // reset can retire unresolved ownership after losing the roster.
@@ -119,6 +163,9 @@ pub fn button(self: *Lease, seat: *Seat, source: ?*c.struct_wl_pointer, code: u3
 pub inline fn reset(seat: *Seat) void {
     const root = @import("root");
     if (comptime @hasDecl(root, "polkit_keys")) {
-        if (root.polkit_keys.owner == seat) root.polkit_keys.owner = null;
+        if (root.polkit_keys.owner == seat) {
+            root.polkit_keys.mice = @splat(.{});
+            root.polkit_keys.owner = null;
+        }
     }
 }

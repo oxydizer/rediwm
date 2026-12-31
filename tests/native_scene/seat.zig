@@ -4013,7 +4013,7 @@ test "polkit pointer exclusion drains the bound release before restoring client 
 
 extern fn replay_polkit_pad_edges(seat: *Seat) bool;
 
-test "polkit direct pad drain requires the registered device and button, loss requires reset" {
+test "polkit direct pad and mouse drain requires the registered device and button, loss requires reset" {
     const seat = try setup();
     defer c.seat_finish(seat);
     seat.active = true;

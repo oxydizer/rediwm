@@ -287,7 +287,7 @@ const Input = struct {
     fn removePhysical(self: *Input, device: *c.struct_libinput_device) void {
         const removed = self.physical.fetchRemove(device) orelse return;
         const pad = removed.value.pad orelse return;
-        PolkitKeys.padLost(self.seat);
+        PolkitKeys.pointerLost(self.seat);
         if (!pad.enabled_once and !pointer_devices.strictEnabled(&self.pointer_settings, device)) return;
         // libinput normally emits releases before removal. If one was not
         // delivered, close only a sequence that this device forwarded.
@@ -347,6 +347,7 @@ const Input = struct {
         if (c.libinput_device_has_capability(device, c.LIBINPUT_DEVICE_CAP_POINTER) != 0) {
             self.pointers += delta;
             if (!added) {
+                PolkitKeys.pointerLost(self.seat);
                 c.direct_pointer_removed(&self.pointer_settings, device);
             } else if (!c.direct_pointer_added(&self.pointer_settings, device)) return false;
         }
@@ -559,6 +560,12 @@ const Input = struct {
         const absolute = switch (kind) {
             c.LIBINPUT_EVENT_POINTER_BUTTON => {
                 const pressed = c.libinput_event_pointer_get_button_state(event) == c.LIBINPUT_BUTTON_STATE_PRESSED;
+                // Registered pads have already gone through strict DWT.
+                // Keep the device here, before the null-source seat ABI.
+                if (PolkitKeys.current(seat)) |lease| {
+                    const token = pointer_devices.mouseToken(&self.pointer_settings, device);
+                    return lease.mouseButton(seat, token, c.libinput_event_pointer_get_button(event), pressed);
+                }
                 seat.notification_hardware = true;
                 defer seat.notification_hardware = false;
                 return c.seat_button(seat, null, 0, time, c.libinput_event_pointer_get_button(event), @intFromBool(pressed));
@@ -1607,7 +1614,7 @@ export fn direct_input_probe_poll(handle: ?*c.struct_direct_input, timeout_ms: c
 
 export fn direct_input_stop(handle: ?*c.struct_direct_input) void {
     const input: *Input = @ptrCast(@alignCast(handle orelse return));
-    PolkitKeys.padLost(input.seat);
+    PolkitKeys.pointerLost(input.seat);
     if (input.seat.server.*.direct_input_owner == @as(?*anyopaque, @ptrCast(input))) {
         input.seat.server.*.direct_input_owner = null;
         input.seat.server.*.change_keyboard_group = null;

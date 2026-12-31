@@ -78,10 +78,50 @@ export fn replay_polkit_pad_edges(seat: *c.struct_seat) bool {
     const next = polkit_keys.acquire(seat);
     if (next == 0 or Keys.padButton(seat, &devices, first, 272, true, false)) return false;
     if (!devices.remove(1)) return false;
-    Keys.padLost(seat);
+    Keys.pointerLost(seat);
     if (!polkit_keys.retire(seat, next)) return false;
     c.seat_button(seat, null, 0, 11, 272, c.WL_POINTER_BUTTON_STATE_RELEASED);
     if (Keys.current(seat) == null) return false;
     seat.server.*.reset_input.?(seat);
-    return Keys.current(seat) == null and !polkit_keys.retire(seat, next);
+    if (Keys.current(seat) != null or polkit_keys.retire(seat, next)) return false;
+
+    // Registration tokens stand in for two live mice, never libinput
+    // devices. A null-source release cannot complete a registered pair.
+    seat.buttons = 1;
+    const refused = polkit_keys.acquire(seat) == 0;
+    seat.buttons = 0;
+    if (!refused) return false;
+    const mouse = polkit_keys.acquire(seat);
+    if (mouse == 0) return false;
+    polkit_keys.mouseButton(seat, 11, 272, true);
+    polkit_keys.mouseButton(seat, 12, 272, true);
+    if (!polkit_keys.retire(seat, mouse)) return false;
+    c.seat_button(seat, null, 0, 12, 272, c.WL_POINTER_BUTTON_STATE_RELEASED);
+    polkit_keys.mouseButton(seat, null, 272, false);
+    polkit_keys.mouseButton(seat, 13, 272, false);
+    polkit_keys.mouseButton(seat, 11, 273, false);
+    polkit_keys.mouseButton(seat, 12, 272, false);
+    if (Keys.current(seat) == null) return false;
+    polkit_keys.mouseButton(seat, 11, 272, false);
+    if (Keys.current(seat) != null) return false;
+
+    const lost = polkit_keys.acquire(seat);
+    if (lost == 0) return false;
+    polkit_keys.mouseButton(seat, 11, 272, true);
+    Keys.pointerLost(seat);
+    if (!polkit_keys.retire(seat, lost)) return false;
+    polkit_keys.mouseButton(seat, 14, 272, false);
+    polkit_keys.mouseButton(seat, 11, 272, false);
+    if (Keys.current(seat) == null) return false;
+    seat.server.*.reset_input.?(seat);
+    if (Keys.current(seat) != null or polkit_keys.retire(seat, lost)) return false;
+
+    const full = polkit_keys.acquire(seat);
+    if (full == 0) return false;
+    for (1..10) |token| polkit_keys.mouseButton(seat, @as(u64, token), 272, true);
+    if (!polkit_keys.retire(seat, full)) return false;
+    for (1..10) |token| polkit_keys.mouseButton(seat, @as(u64, token), 272, false);
+    if (Keys.current(seat) == null) return false;
+    seat.server.*.reset_input.?(seat);
+    return Keys.current(seat) == null;
 }

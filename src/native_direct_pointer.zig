@@ -116,6 +116,19 @@ pub fn list(pointers: *Pointers, out: []c.struct_desktop_input_device) usize {
     return count;
 }
 
+// A live registration token pairs edges. Settings IDs and device addresses
+// may recur, and neither establishes physical provenance.
+pub fn mouseToken(pointers: *Pointers, device: ?*Device) ?u64 {
+    const source = device orelse return null;
+    var it = Iterator.init(&pointers.devices);
+    while (it.next()) |pointer| {
+        if (pointer.device != source) continue;
+        if (!@import("input/strict_dwt.zig").physical(c, source, "ID_INPUT_MOUSE")) return null;
+        return pointer.token;
+    }
+    return null;
+}
+
 pub fn strictEnabled(pointers: *Pointers, device: ?*Device) bool {
     var it = Iterator.init(&pointers.devices);
     while (it.next()) |pointer| if (pointer.device == device) return pointer.strict;
