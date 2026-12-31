@@ -135,6 +135,10 @@ pub fn addZig(ctx: Context, session: Session, backend: @import("context.zig").Co
     const run_ipc_tests = b.addRunArtifact(ipc_tests);
 
     const test_step = b.step("test", "Run the project unit tests");
+    const held_keys_tests = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("src/native_held_keys.zig"), .target = target, .optimize = optimize }) });
+    const run_held_keys_tests = b.addRunArtifact(held_keys_tests);
+    test_step.dependOn(&run_held_keys_tests.step);
+    b.step("test-native-held-keys", "Test pre-aggregate keyboard ownership").dependOn(&run_held_keys_tests.step);
     const polkit_neutral_tests = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("src/native_polkit_neutral.zig"), .target = target, .optimize = optimize }) });
     const run_polkit_neutral_tests = b.addRunArtifact(polkit_neutral_tests);
     test_step.dependOn(&run_polkit_neutral_tests.step);
