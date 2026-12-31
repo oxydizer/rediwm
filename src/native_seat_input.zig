@@ -3,6 +3,7 @@
 const std = @import("std");
 const c = @import("native_scene");
 const wl = @import("native_resource.zig");
+const PolkitKeys = @import("native_polkit_keys.zig");
 const focus = @import("native_seat_focus.zig");
 const grab = @import("native_seat_grab.zig");
 const border_trace = @import("native_border_input_trace.zig");
@@ -529,6 +530,7 @@ fn keyboardIn(data: ?*anyopaque, _: Keyboard, _: u32, _: Window, held: [*c]c.str
 
 pub fn keyboardOut(data: ?*anyopaque, _: Keyboard, _: u32, _: Window) callconv(.c) void {
     const seat = from(data);
+    PolkitKeys.reset(seat);
     seat.start_tap = 0;
     seat.gesture_keys = @splat(0);
     seat.active = false;
@@ -787,6 +789,17 @@ fn keyChanged(data: ?*anyopaque, _: Keyboard, _: u32, time: u32, code: u32, stat
 // For a nested parent the compositor receives only its aggregate key stream.
 pub export fn seat_physical_key(seat: *Seat, time: u32, code: u32, state: u32, genuine: bool) void {
     const pressed = state == c.WL_KEYBOARD_KEY_STATE_PRESSED;
+    if (PolkitKeys.current(seat)) |lease| {
+        // A test/injected release cannot retire a physical press.
+        if (!genuine) return;
+        if (code >= seat.gesture_keys.len * 64 or (!pressed and state != c.WL_KEYBOARD_KEY_STATE_RELEASED)) {
+            lease.uncertain = true;
+            return;
+        }
+        _ = setGestureKey(seat, code, pressed);
+        lease.checkDrain(seat);
+        return;
+    }
     // Keep the C ABI field compact; logical ownership is the single
     // aggregate seat after direct input verifies device identity.
     var stored: ?StartTap = if (seat.start_tap == 0) null else .{ .owner = 0, .code = seat.start_tap - 1 };
@@ -951,6 +964,7 @@ fn modifiersChanged(data: ?*anyopaque, _: Keyboard, _: u32, depressed: u32, latc
     seat.latched = latched;
     seat.locked = locked;
     seat.group = group;
+    if (PolkitKeys.current(seat)) |lease| return lease.checkDrain(seat);
     focus.desktopModifiers(seat);
     const accept_switcher = switcher.sync(seat) and !switcher.triggerHeld(seat);
     defer if (accept_switcher) switcher.accept(seat);

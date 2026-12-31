@@ -3914,3 +3914,51 @@ test "a taskbar preview shows and focuses only this workspace's windows while th
     // Again on the focused window: unlike its chip, never a minimize.
     try expect(c.desktop_chip_preview_activate(&server, id) and !surfaces[0].minimized);
 }
+
+extern fn replay_polkit_acquire(seat: *Seat) u64;
+extern fn replay_polkit_retire(seat: *Seat, serial: u64) bool;
+extern fn replay_polkit_focus(seat: *Seat, surface: *Surface) void;
+
+test "polkit keyboard exclusion refuses held keys and drains before client refocus" {
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    seat.active = true;
+    seat.desktop_focus = false;
+    seat.focus = &surfaces[0];
+    seat.selected = &surfaces[0];
+    seat.keymap = -1;
+    locks_key = false;
+    popup = null;
+    exclusive = null;
+    menu = false;
+    shortcut = c.SHORTCUT_NONE;
+    seat.observed |= c.WL_SEAT_CAPABILITY_KEYBOARD;
+    device(1, 0);
+    try expect(slots[14].requests != null);
+    const before = calls.count(.remember);
+    c.seat_physical_key(seat, 1, 30, 1, true);
+    try expect(seat.keys.size == 4 and replay_polkit_acquire(seat) == 0);
+    c.seat_physical_key(seat, 2, 30, 0, true);
+    try expect(calls.count(.remember) == before + 2);
+
+    const serial = replay_polkit_acquire(seat);
+    try expect(serial != 0 and replay_polkit_acquire(seat) == 0);
+    replay_polkit_focus(seat, &surfaces[0]);
+    try expect(seat.focus == null and !seat.desktop_focus);
+    c.seat_physical_key(seat, 3, 31, 1, true);
+    try expect(seat.keys.size == 0 and !replay_polkit_retire(seat, serial - 1));
+    try expect(replay_polkit_retire(seat, serial));
+    c.seat_physical_key(seat, 4, 31, 0, false);
+    replay_polkit_focus(seat, &surfaces[0]);
+    try expect(seat.focus == null and !seat.desktop_focus);
+    c.seat_physical_key(seat, 5, 31, 0, true);
+    try expect(calls.count(.remember) == before + 2 and seat.keys.size == 0);
+    replay_polkit_focus(seat, &surfaces[0]);
+    try expect(seat.focus == &surfaces[0]);
+    c.seat_physical_key(seat, 6, 32, 1, true);
+    c.seat_physical_key(seat, 7, 32, 0, true);
+    try expect(calls.count(.remember) == before + 4);
+    const next = replay_polkit_acquire(seat);
+    try expect(next != 0 and next != serial and !replay_polkit_retire(seat, serial));
+    try expect(replay_polkit_retire(seat, next));
+}

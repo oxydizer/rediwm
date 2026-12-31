@@ -40,3 +40,14 @@ export fn switcher_time(ms: i64, reduced: bool) void {
 export fn switcher_sample(_: ?*anyopaque, selected: u32, opening: bool, moving: [*c]bool) i32 {
     return @import("switcher/slide.zig").sample(&scroll, instant, selected, opening, moving orelse unreachable);
 }
+
+pub var polkit_keys: @import("native_polkit_keys.zig") = .{};
+export fn replay_polkit_acquire(seat: *c.struct_seat) u64 {
+    return polkit_keys.acquire(seat);
+}
+export fn replay_polkit_retire(seat: *c.struct_seat, serial: u64) bool {
+    return polkit_keys.retire(seat, serial);
+}
+export fn replay_polkit_focus(seat: *c.struct_seat, surface: *c.struct_surface) void {
+    @import("native_seat_focus.zig").focus(seat, surface);
+}
