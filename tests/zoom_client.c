@@ -76,6 +76,7 @@ static unsigned test_fill;
 // REDIWM_TEST_MARGIN=N: N transparent pixels round the window geometry, where
 // toolkits that draw their own titlebar put their shadow.
 static int test_margin;
+static int test_buffer_scale = 1; // Logical geometry remains independent of pixels.
 static int test_size_step;
 static const char *app_id = "rediwm.zoom-fixture";
 static const char *title = "Zoom fixture";
@@ -88,6 +89,12 @@ static void fill_split(unsigned *pixels, int w, int h, unsigned top, unsigned bo
 }
 
 static void paint(struct wl_surface *s, int w, int h, unsigned color) {
+  const int scale = s == surface ? test_buffer_scale : 1;
+  const int logical_w = w, logical_h = h;
+  const int margin = test_margin * scale;
+  w *= scale;
+  h *= scale;
+  if (scale != 1) wl_surface_set_buffer_scale(s, scale);
   int fd = memfd_create("zoom-fixture", MFD_CLOEXEC);
   assert(fd >= 0 && ftruncate(fd, w * h * 4) == 0);
   unsigned *pixels =
@@ -96,7 +103,7 @@ static void paint(struct wl_surface *s, int w, int h, unsigned color) {
   if (color)
     for (int y = 0; y < h; y++)
       for (int x = 0; x < w; x++)
-        pixels[y * w + x] = s == surface && (x < test_margin || y < test_margin || x >= w - test_margin || y >= h - test_margin) ? 0 : color;
+        pixels[y * w + x] = s == surface && (x < margin || y < margin || x >= w - margin || y >= h - margin) ? 0 : color;
   else if (edge_mode)
     fill_split(pixels, w, h, top_color, bot_color);
   else
@@ -110,14 +117,14 @@ static void paint(struct wl_surface *s, int w, int h, unsigned color) {
   wl_surface_attach(s, buffer, 0, 0);
   if (test_opaque_region && s == surface) {
     struct wl_region *opaque = wl_compositor_create_region(compositor);
-    wl_region_add(opaque, 0, 0, w, h);
+    wl_region_add(opaque, 0, 0, logical_w, logical_h);
     wl_surface_set_opaque_region(s, opaque);
     wl_region_destroy(opaque);
   }
   if (perf_rect_active)
     wl_surface_damage(s, perf_rect[0], perf_rect[1], perf_rect[2], perf_rect[3]);
   else
-    wl_surface_damage(s, 0, 0, w, h);
+    wl_surface_damage(s, 0, 0, logical_w, logical_h);
   wl_buffer_add_listener(buffer, &buffer_listener, NULL);
   wl_shm_pool_destroy(pool);
   munmap(pixels, w * h * 4);
@@ -747,6 +754,8 @@ int main(int argc, char *argv[]) {
   if (getenv("REDIWM_TEST_FILL")) test_fill = (unsigned)strtoul(getenv("REDIWM_TEST_FILL"), NULL, 16);
   if (getenv("REDIWM_TEST_SIZE_STEP")) test_size_step = atoi(getenv("REDIWM_TEST_SIZE_STEP"));
   if (getenv("REDIWM_TEST_MARGIN")) test_margin = atoi(getenv("REDIWM_TEST_MARGIN"));
+  if (getenv("REDIWM_TEST_BUFFER_SCALE")) test_buffer_scale = atoi(getenv("REDIWM_TEST_BUFFER_SCALE"));
+  assert(test_buffer_scale >= 1 && test_buffer_scale <= 4);
   const char *rect = getenv("REDIWM_TEST_PERF_DAMAGE_RECT");
   perf_rect_set = rect && sscanf(rect, "%d,%d,%d,%d", &perf_rect[0], &perf_rect[1],
                                  &perf_rect[2], &perf_rect[3]) == 4;

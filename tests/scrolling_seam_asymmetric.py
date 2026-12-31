@@ -27,7 +27,8 @@ def run(direction, scale, slow_first, binary):
             ipc = s.ipc
             # Firefox-like client-owned titlebar/margins and a RediWM-owned header.
             a = s.launch("seam-browser", REDIWM_TEST_FILL=CLIENT,
-                         REDIWM_TEST_DECORATION="absent", REDIWM_TEST_MARGIN="8")
+                         REDIWM_TEST_DECORATION="absent", REDIWM_TEST_MARGIN="20",
+                         REDIWM_TEST_BUFFER_SCALE="2")
             b = s.launch("rediwm-seam-terminal", REDIWM_TEST_FILL="ff304050",
                          REDIWM_TEST_DECORATION="server", REDIWM_TEST_NO_CHILD="1")
             s.settle_all()
