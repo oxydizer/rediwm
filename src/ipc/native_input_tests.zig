@@ -9,7 +9,6 @@ const drag_sequence = @import("native_drag_sequence.zig");
 const Server = @import("native_server.zig");
 const Caller = Server.Caller;
 const Client = Server.Client;
-const test_port = Server.test_port;
 const Wait = Server.Wait;
 
 test "native read IPC motion is absent by default and authorization precedes dispatch" {
@@ -64,9 +63,7 @@ test "native read IPC motion is absent by default and authorization precedes dis
         }
     };
     var fixture: Fixture = .{};
-    var server: Server = undefined;
-    server.port = test_port;
-    server.inspection = null;
+    var server = Server.test_server;
     server.port.test_gestures = null;
     server.port.test_dump = null;
     server.port.canvas_available = null;
@@ -193,9 +190,7 @@ test "native read IPC private key authority uses caller identity and revokes bef
         }
     };
     var fixture: Fixture = .{};
-    var server: Server = undefined;
-    server.port = test_port;
-    server.inspection = null;
+    var server = Server.test_server;
     server.port.test_gestures = null;
     server.port.test_dump = null;
     server.port.canvas_available = null;
@@ -265,8 +260,7 @@ test "native read IPC private hit query denies default, sandbox, lock and stale 
     defer arena.deinit();
     const mem = arena.allocator();
     var fixture: Fixture = .{};
-    var server: Server = undefined;
-    server.port = test_port;
+    var server = Server.test_server;
     server.port.context = &fixture;
     server.port.locked = Fixture.lock;
     server.port.query = Fixture.query;
@@ -330,9 +324,7 @@ test "native read IPC screenshot replies fence the captured epoch and layout" {
     var fixture: Fixture = .{};
     const loop = try wl.EventLoop.create();
     defer loop.destroy();
-    var server: Server = undefined;
-    server.port = test_port;
-    server.inspection = null;
+    var server = Server.test_server;
     server.port.test_gestures = null;
     server.port.test_dump = null;
     server.port.canvas_available = null;
@@ -453,8 +445,7 @@ test "native private drag runs separated event-loop steps and retires its owner 
     var fixture: Fixture = .{};
     const loop = try wl.EventLoop.create();
     defer loop.destroy();
-    var server: Server = undefined;
-    server.port = test_port;
+    var server = Server.test_server;
     server.loop = loop;
     server.clients = .empty;
     defer server.clients.deinit(a);
@@ -554,8 +545,7 @@ test "private widget wait owns its request and does not fake readiness" {
     var fixture: Fixture = .{};
     const loop = try wl.EventLoop.create();
     defer loop.destroy();
-    var server: Server = undefined;
-    server.port = test_port;
+    var server = Server.test_server;
     server.loop = loop;
     server.clients = .empty;
     defer server.clients.deinit(a);

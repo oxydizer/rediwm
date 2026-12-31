@@ -7,7 +7,6 @@ const a = std.heap.c_allocator;
 const Server = @import("native_server.zig");
 const Caller = Server.Caller;
 const Client = Server.Client;
-const test_port = Server.test_port;
 
 test "native read IPC semantic window actions authorize ordinary callers without simulated input" {
     const t = std.testing;
@@ -30,9 +29,7 @@ test "native read IPC semantic window actions authorize ordinary callers without
         }
     };
     var fixture: Fixture = .{};
-    var server: Server = undefined;
-    server.port = test_port;
-    server.inspection = null;
+    var server = Server.test_server;
     server.port.test_gestures = null;
     server.port.test_dump = null;
     server.port.canvas_available = null;
@@ -95,9 +92,7 @@ test "native read IPC desktop service queries and mutations require the lock and
         }
     };
     var fixture: Fixture = .{};
-    var server: Server = undefined;
-    server.port = test_port;
-    server.inspection = null;
+    var server = Server.test_server;
     server.port.test_gestures = null;
     server.port.test_dump = null;
     server.port.canvas_available = null;
@@ -165,8 +160,7 @@ test "native read IPC reload config is asynchronous and uses the caller" {
         }
     };
     var fixture: Fixture = .{};
-    var server: Server = undefined;
-    server.port = test_port;
+    var server = Server.test_server;
     server.port = .{
         .context = &fixture,
         .locked = Fixture.lockedFn,
@@ -242,8 +236,7 @@ test "native read IPC Settings actions require a private adapter before dispatch
         }
     };
     var fixture: Fixture = .{};
-    var server: Server = undefined;
-    server.port = test_port;
+    var server = Server.test_server;
     server.port.context = &fixture;
     server.port.locked = Fixture.lock;
     server.port.shell_action = null;
@@ -318,8 +311,7 @@ test "native input state query requires a private observer and reports only requ
         }
     };
     var fixture: Fixture = .{};
-    var server: Server = undefined;
-    server.port = test_port;
+    var server = Server.test_server;
     server.port.context = &fixture;
     server.port.locked = Fixture.lock;
     server.port.observer = null;
@@ -384,8 +376,7 @@ test "native pixel sampling is absent by default and private replies are epoch s
         }
     };
     var fixture: Fixture = .{};
-    var server: Server = undefined;
-    server.port = test_port;
+    var server = Server.test_server;
     server.port.context = &fixture;
     server.port.locked = Fixture.lock;
     server.port.observer = null;
@@ -446,8 +437,7 @@ test "native notification observation uses private route before querying model" 
     defer arena.deinit();
     const mem = arena.allocator();
     var fixture: Fixture = .{};
-    var server: Server = undefined;
-    server.port = test_port;
+    var server = Server.test_server;
     server.port.context = &fixture;
     server.port.locked = Fixture.lock;
     server.port.query = Fixture.query;
@@ -491,8 +481,7 @@ test "private window and workspace actions are gated before native WM dispatch" 
         }
     };
     var fixture: Fixture = .{};
-    var server: Server = undefined;
-    server.port = test_port;
+    var server = Server.test_server;
     server.port.context = &fixture;
     server.port.locked = Fixture.lock;
     server.port.test_motion = null;
@@ -548,8 +537,7 @@ test "native read IPC audio state uses shared reply and fences queued metadata" 
         }
     };
     var fixture: Fixture = .{};
-    var server: Server = undefined;
-    server.port = test_port;
+    var server = Server.test_server;
     server.port.context = &fixture;
     server.port.locked = Fixture.lock;
     server.port.allowed = Fixture.allowed;

@@ -219,7 +219,11 @@ fn addDesktopTests(b: *std.Build, module: *std.Build.Module, desktop_model: *std
         .{ .name = "test-native-switcher", .description = "Exercise native MRU switcher card raster and shared linear layout", .filters = &.{ "native visual switcher", "linear switcher viewport" } },
         .{ .name = "test-native-chip-preview", .description = "Exercise the taskbar's live window previews: hover policy, placement and clicks", .filters = &.{ "native chip preview", "cold hover and repeated motion", "changing target restarts", "warm grace", "an expired request", "replacement output", "timer failure drops" } },
         .{ .name = "test-native-window-rules", .description = "Exercise shared native Wayland live window-rule resolution", .filters = &.{"native window rules"} },
-        .{ .name = "test-native-ipc-read", .description = "Check desktop IPC envelopes and native scene snapshots without a socket", .filters = &.{"native read IPC"} },
+        .{ .name = "test-native-ipc-read", .description = "Check desktop IPC envelopes and native scene snapshots without a socket", .filters = &.{
+            "native read IPC", "native input state query", "native pixel sampling", "native notification observation",
+            "private window and workspace actions", "fixture drag", "native private drag", "private widget wait",
+            "runtime renderer distinguishes",
+        } },
         .{ .name = "test-native-settings-ipc", .description = "Exercise Clint's IPC transport, output plans and pointer rollback for rediwm-settings", .filters = &.{ "native settings IPC", "native output change", "native config preview", "native held keys", "native console keys", "native KMS refusals", "native KMS last display", "a refused pointer change" } },
         .{ .name = "test-native-snap-model", .description = "Exercise shared window geometry and keyboard transitions", .filters = &.{"shared snap model"} },
         .{ .name = "test-native-shell-ime", .description = "Exercise native shell text-field composition and lifetime", .filters = &.{"native shell IME"} },

@@ -11,7 +11,6 @@ const Server = @import("native_server.zig");
 const Caller = Server.Caller;
 const create = Server.create;
 const Client = Server.Client;
-const test_port = Server.test_port;
 const Wait = Server.Wait;
 
 test "native settings IPC answers later, refuses while locked and tells subscribers once" {
@@ -188,9 +187,7 @@ pub const TestView = struct {
 test "native read IPC desktop envelopes, access checks and queued lock" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
-    var server: Server = undefined;
-    server.port = test_port;
-    server.inspection = null;
+    var server = Server.test_server;
     server.port.test_gestures = null;
     server.port.test_dump = null;
     server.port.canvas_available = null;
@@ -317,9 +314,7 @@ test "native read IPC window and readiness waits own envelopes, timeout, revoke 
     var fixture = Fixture{};
     const loop = try wl.EventLoop.create();
     defer loop.destroy();
-    var server: Server = undefined;
-    server.port = test_port;
-    server.inspection = null;
+    var server = Server.test_server;
     server.port.test_gestures = null;
     server.port.test_dump = null;
     server.port.canvas_available = null;
@@ -522,9 +517,7 @@ test "native read IPC frame waits match a new presented ticket and exact output"
     var fixture: Fixture = .{};
     const loop = try wl.EventLoop.create();
     defer loop.destroy();
-    var server: Server = undefined;
-    server.port = test_port;
-    server.inspection = null;
+    var server = Server.test_server;
     server.port.test_gestures = null;
     server.port.test_dump = null;
     server.port.canvas_available = null;

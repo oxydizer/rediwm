@@ -335,7 +335,7 @@ test {
 }
 
 // Leave optional adapters disabled unless a test installs them explicitly.
-pub const test_port: Port = .{
+const test_port: Port = .{
     .context = undefined,
     .locked = undefined,
     .allowed = undefined,
@@ -345,6 +345,15 @@ pub const test_port: Port = .{
     .spawn = undefined,
     .open_menu = undefined,
     .gone = undefined,
+};
+
+pub const test_server: Server = .{
+    .port = test_port,
+    .loop = undefined,
+    .fd = -1,
+    .path = "",
+    .source = undefined,
+    .session_id = @splat('0'),
 };
 
 // Desktop subscriptions are independent of the private automation observer.
