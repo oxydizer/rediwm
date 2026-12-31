@@ -325,6 +325,7 @@ pub fn syncLayout(server: *Server) void {
 }
 
 pub fn evacuateWindows(output: *Output) void {
+    output.invalidateLockRoster();
     if (output.volume_popup) |popup| popup.close();
     const server = output.server;
     // Tiled mode migrates whole workspaces once the output layout settles.

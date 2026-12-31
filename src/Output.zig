@@ -182,6 +182,12 @@ pub fn isAvailable(self: *const Output) bool {
     return self.isLogicallyEnabled() and !self.idle_blanked and self.wlr_output.enabled;
 }
 
+/// Losing a frozen head is terminal even if the change is rolled back
+/// before the next identity check. Only another lock can publish again.
+pub fn invalidateLockRoster(output: *Output) void {
+    output.server.active_lock_generation = 0;
+}
+
 const last_display = @import("output/last_display.zig");
 pub const isBuiltinPanel = last_display.isBuiltinPanel;
 
@@ -487,6 +493,7 @@ pub fn setIdleBlanked(output: *Output, requested: bool) bool {
     const blanked = requested or output.lid_blanked;
     if (output.user_disabled) return false;
     if (output.idle_blanked == blanked) return true;
+    output.invalidateLockRoster();
     output.server.prompt_capture.invalidateLease();
     if (!output.server.prompt_capture.ordinaryAllowed()) return false;
     defer output.server.session_startup.refreshFrameWait();
@@ -628,6 +635,7 @@ pub const CursorState = struct {
 
 pub fn handleDestroy(listener: *wl.Listener(*wlr.Output), _: *wlr.Output) void {
     const output: *Output = @fieldParentPtr("destroy", listener);
+    output.invalidateLockRoster();
     output.server.prompt_capture.invalidateLease();
     output.server.world.overview.cancel(&output.server.world);
     output_tearing.deinit(output);

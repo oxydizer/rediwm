@@ -502,12 +502,24 @@ test "lock head identity expires on replacement, address reuse and destruction" 
     const second = Lock.headIdentity(&server, head) orelse return error.MissingLockIdentity;
     try std.testing.expect(second.generation > first.generation and !first.matches(&server, head));
     try std.testing.expect(second.matches(&server, head));
-    server.next_output_id += 1; // Even a transient new head changed the roster.
+    // Exercise the tiled disable path, then simulate a rejected commit
+    // restoring the head. No identity query observes the disabled interval.
+    server.world.workspaces.active = true;
+    outputs[1].evacuateWindows();
+    try std.testing.expect(outputs[1].user_disabled);
+    outputs[1].user_disabled = false;
+    try std.testing.expect(outputs[1].isAvailable());
     try std.testing.expect(!second.matches(&server, head));
+    server.locker = null;
+    lock.* = .{ .server = &server, .timer = timer };
+    lock.install();
+    const third = Lock.headIdentity(&server, head) orelse return error.MissingLockIdentity;
+    server.next_output_id += 1; // Even a transient new head changed the roster.
+    try std.testing.expect(!third.matches(&server, head));
     lock.destroy();
     alive = false;
     try std.testing.expect(server.active_lock_generation == 0);
-    try std.testing.expect(!second.matches(&server, head));
+    try std.testing.expect(!third.matches(&server, head));
     server.locker = null;
 }
 

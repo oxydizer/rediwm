@@ -618,6 +618,9 @@ fn promptFeedback(output: *Output, seq: u32, event: @import("../capture/prompt_f
 
 pub fn handlePromptCommit(listener: *wl.Listener(*wlr.Output.event.Commit), event: *wlr.Output.event.Commit) void {
     const output: *Output = @fieldParentPtr("prompt_commit", listener);
+    // Backend state changes can bypass logical disable and idle blanking.
+    // Lock identity exists independently of any pending prompt ledger.
+    if (!event.output.enabled or event.state.committed.mode) output.invalidateLockRoster();
     const fence = &output.server.prompt_capture;
     if (fence.presentation == null and fence.replacement == null) return;
     const state = event.state;
