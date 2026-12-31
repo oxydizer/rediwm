@@ -178,13 +178,12 @@ pub const App = struct {
         var changed = due;
         for (fds) |descriptor| {
             if (descriptor.revents == 0) continue;
-            changed = true;
             if (descriptor.fd == self.local.watcher.fd) {
-                _ = self.local.watcher.flush();
-                self.local.read(&self.stream);
+                if (self.local.drain(&self.stream)) changed = true;
                 continue;
             }
             if (descriptor.fd != self.stream.fd()) continue;
+            changed = true;
             // Drain one burst before rebuilding; keep a busy producer from
             // starving Wayland input. Always check readiness before reading.
             var ready = descriptor;
@@ -214,9 +213,13 @@ pub const App = struct {
         self.filter.process = self.process.get();
         var unique: std.StringHashMapUnmanaged(void) = .empty;
         defer unique.deinit(a);
+        // Imported journals can be in reverse order. Anchor ranges to the
+        // entire retained window, independent of the selected source.
+        var newest: i64 = std.math.minInt(i64);
         const app_list = self.filter.source == .applications;
         for (0..self.stream.count) |i| {
             const entry = self.stream.get(self.stream.total - 1 - i).?;
+            newest = @max(newest, entry.time);
             if (!entry.matches(self.filter.source)) continue;
             if (app_list and self.find_app.len > 0 and !kit.ui.fold.contains(entry.process, self.find_app.get(), .{})) continue;
             if (!(try unique.getOrPut(a, entry.process)).found_existing) self.names.appendAssumeCapacity(entry.process);
@@ -230,7 +233,6 @@ pub const App = struct {
             return;
         } else null;
         defer if (pattern) |*value| value.deinit();
-        const newest = if (self.stream.get(self.stream.total -| 1)) |entry| entry.time else 0;
         const now = if (self.live()) c.time(null) else newest;
         var keep = false;
         for (0..self.stream.count) |i| {

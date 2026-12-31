@@ -65,3 +65,54 @@ test "package timestamps honor the logged time zone" {
     try testing.expectEqual(@as(?i64, 0), parse("[1970-01-01T13:00:00+1300] [ALPM] installed example"));
     try testing.expectEqual(@as(?i64, null), parse("no time"));
 }
+
+test "quoted credential fields are each masked even without a preceding header" {
+    var pattern = try filters.redactor();
+    defer pattern.deinit();
+    for ([_][]const u8{
+        "{\"Authorization\":\"Basic TEST_AUTH\"}",
+        "{\"Cookie\" : \"sessionid=TEST_COOKIE; another=TEST_MORE\"}",
+        "{\"Set-Cookie\":\"sessionid=TEST_SET; HttpOnly\"}",
+    }) |message| {
+        const entry = try journal.Entry.fromText(0, 1, "client", message, false);
+        defer entry.deinit();
+        var output = std.Io.Writer.Allocating.init(testing.allocator);
+        defer output.deinit();
+        try filters.writeEntry(&output.writer, &entry, &pattern);
+        try testing.expect(std.mem.indexOf(u8, output.written(), "TEST_") == null);
+        try testing.expect(std.mem.indexOf(u8, output.written(), "[redacted]") != null);
+    }
+}
+
+test "session log follows a missing parent and a gap during rotation" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try tmp.dir.realPathFileAlloc(testing.io, ".", testing.allocator);
+    defer testing.allocator.free(root);
+    const name = "state/session.log";
+    var stream = try journal.Journal.init(testing.io);
+    defer stream.deinit();
+    var logs = @import("local.zig").Logs{ .tails = .{
+        .{ .path = try std.fs.path.join(std.heap.c_allocator, &.{ root, name }), .kind = .session },
+        .{ .path = null, .kind = .pacman },
+        .{ .path = null, .kind = .dpkg },
+    } };
+    defer logs.deinit();
+    logs.start(&stream, true);
+    try tmp.dir.createDir(testing.io, "state", .default_dir);
+    try testing.expect(!logs.drain(&stream));
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = name, .data = "first\n" });
+    try testing.expect(logs.drain(&stream));
+    try tmp.dir.rename(name, tmp.dir, "state/old", testing.io);
+    // Consume the rename before the replacement exists.
+    try testing.expect(!logs.drain(&stream));
+    const replacement = try tmp.dir.createFile(testing.io, name, .{});
+    defer replacement.close(testing.io);
+    try replacement.writeStreamingAll(testing.io, "second\n");
+    try testing.expect(logs.drain(&stream));
+    try replacement.writeStreamingAll(testing.io, "third\n");
+    try testing.expect(logs.drain(&stream));
+    try testing.expectEqual(3, stream.count);
+    try testing.expectEqualStrings("second", stream.get(1).?.message);
+    try testing.expectEqualStrings("third", stream.get(2).?.message);
+}

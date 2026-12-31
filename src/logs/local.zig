@@ -12,14 +12,18 @@ const retained = 2000;
 const Tail = struct {
     path: ?[]const u8,
     kind: enum { session, pacman, dpkg },
+    directory: watch.Watch = watch.none,
     inode: u64 = 0,
     offset: u64 = 0,
 
-    fn read(self: *Tail, stream: *journal.Journal, boot: i64, watcher: watch.Watcher) !void {
+    fn read(self: *Tail, stream: *journal.Journal, boot: i64) !void {
         const path = self.path orelse return;
-        const file = try journal.openRegular(stream.io, path);
+        const file = journal.openRegular(stream.io, path) catch |err| {
+            // After a gap, even the same inode number can be a new file.
+            if (err == error.OpenFailed) self.offset = 0;
+            return err;
+        };
         defer file.close(stream.io);
-        if (watcher.fd >= 0) _ = watcher.add(path, .{ .modified = true, .attrib = true });
         const stat = try file.stat(stream.io);
         if (stat.kind != .file or stat.mtime.toSeconds() < boot) return;
         if (self.inode != stat.inode or self.offset > stat.size) {
@@ -92,15 +96,63 @@ pub const Logs = struct {
     }
 
     pub fn start(self: *Logs, stream: *journal.Journal, enabled: bool) void {
-        self.watcher.deinit();
-        if (!enabled) return;
-        self.watcher = watch.Watcher.init() catch .{};
+        if (!enabled) return self.watcher.deinit();
+        self.arm();
         for (&self.tails) |*tail| tail.offset = 0;
         self.read(stream);
     }
 
-    pub fn read(self: *Logs, stream: *journal.Journal) void {
+    // Watch the directory before opening the file. This covers creation,
+    // atomic replacement and the gap between rename and reopening. Session
+    // writers can keep a descriptor open, so include writes before close.
+    fn arm(self: *Logs) void {
+        self.watcher.deinit();
+        self.watcher = watch.Watcher.init() catch return;
+        var interest = watch.Flags.listing;
+        interest.modified = true;
+        for (&self.tails) |*tail| {
+            const parent = std.fs.path.dirname(tail.path orelse continue) orelse continue;
+            // PathWatch rechecks missing ancestors after installing the
+            // fallback. Only the actual log directory needs MODIFY events.
+            var directory: watch.PathWatch = .{};
+            _ = directory.arm(self.watcher, parent);
+            tail.directory = directory.handle;
+            if (!directory.fallback) tail.directory = self.watcher.add(parent, interest) orelse directory.handle;
+        }
+    }
+
+    const Changes = struct {
+        logs: *Logs,
+        rearm: bool = false,
+        dirty: bool = false,
+
+        fn event(self: *Changes, ev: watch.Event) void {
+            if (ev.flags.overflow or ev.flags.lost() or ev.flags.is_dir) {
+                self.rearm = true;
+                return;
+            }
+            for (self.logs.tails) |tail| {
+                if (ev.watch != tail.directory) continue;
+                if (!std.mem.eql(u8, ev.name, std.fs.path.basename(tail.path orelse continue))) continue;
+                self.dirty = true;
+            }
+        }
+    };
+
+    pub fn drain(self: *Logs, stream: *journal.Journal) bool {
+        var changes = Changes{ .logs = self };
+        self.watcher.drain(&changes, Changes.event) catch {
+            self.watcher.deinit();
+            return false;
+        };
+        if (changes.rearm) self.arm() else if (!changes.dirty) return false;
+        const before = stream.total;
+        self.read(stream);
+        return stream.total != before;
+    }
+
+    fn read(self: *Logs, stream: *journal.Journal) void {
         const boot = c.time(null) - @divFloor(platform.clock.bootMs(), 1000);
-        for (&self.tails) |*tail| tail.read(stream, boot, self.watcher) catch continue;
+        for (&self.tails) |*tail| tail.read(stream, boot) catch continue;
     }
 };

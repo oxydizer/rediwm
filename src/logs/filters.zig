@@ -110,11 +110,11 @@ pub const Store = struct {
     }
 };
 
-// Keep redaction opt-in and explicit about coverage. Match the entire
-// credential (including quoted values) to avoid echoing part of a secret.
+// Best effort only. Accept quoted JSON keys and mask the rest of a header
+// so spaces or semicolons cannot expose a second part of the credential.
 pub fn redactor() !Regex {
     return Regex.init(
-        \\((authorization|cookie|set-cookie)[[:space:]]*:.*|bearer[[:space:]]+[^[:space:]]+|(password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key)["']?[[:space:]]*[:=][[:space:]]*("[^"]*"|'[^']*'|[^[:space:]&,;]+)|[a-z]+://[^/@[:space:]]+@|[[:alnum:]._%+-]+@[[:alnum:].-]+|([0-9]{1,3}\.){3}[0-9]{1,3}|/home/[^/[:space:]]+)
+        \\((authorization|cookie|set-cookie)["']?[[:space:]]*:.*|bearer[[:space:]]+[^[:space:]]+|(password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key)["']?[[:space:]]*[:=][[:space:]]*("[^"]*"|'[^']*'|[^[:space:]&,;]+)|[a-z]+://[^/@[:space:]]+@|[[:alnum:]._%+-]+@[[:alnum:].-]+|([0-9]{1,3}\.){3}[0-9]{1,3}|/home/[^/[:space:]]+)
     );
 }
 

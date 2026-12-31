@@ -19,13 +19,16 @@ def records():
         ("NetworkManager", 6, "Wi-Fi connected"),
         ("RediWM", 7, "Output eDP-1 configured"),
         ("RediFlow", 6, "Started Sort downloads"),
-        ("RediFlow", 3, "Failed to move invoice.pdf\nPermission denied  token=private"),
+        ("RediFlow", 3, "Failed to move invoice.pdf\nPermission denied  token=private\n"
+         '{"Authorization":"Basic TEST_AUTH","Cookie":"sessionid=TEST_COOKIE"}'),
         ("kernel", 4, "USB device reset"),
         ("PackageKit", 6, "Installed software update"),
         ("RediDrop", 6, "Listening on port 44079"),
     ]
     for i, (process, priority, message) in enumerate(messages):
-        data = dict(__REALTIME_TIMESTAMP=str((1800000000 + i) * 1000000),
+        # Reverse journal order, including both time range boundaries.
+        age = (0, 1, 2, 3, 4, 5, 3600, 86400, 86401)[i]
+        data = dict(__REALTIME_TIMESTAMP=str((1800000000 - age) * 1000000),
                     SYSLOG_IDENTIFIER=process, PRIORITY=str(priority), MESSAGE=message,
                     _PID="2841")
         if process.startswith("Redi") or process == "pipewire":
@@ -95,6 +98,16 @@ def run(accent):
                                    for _, pixel in region.getcolors(region.width * region.height)), "severity ignored the info token"
 
                 entries(*range(9))
+                click("range")
+                ipc.key_press("Down")
+                ipc.key_press("Return")
+                entries(*range(7))
+                click("range")
+                ipc.key_press("End")
+                ipc.key_press("Return")
+                entries(*range(8))
+                click("reset")
+                entries(*range(9))
                 click("entry-5")
                 capture("all")
                 click("copy")
@@ -151,13 +164,14 @@ def run(accent):
                 assert path.stat().st_mode & 0o777 == 0o600
                 result = path.read_text()
                 assert "[redacted]" in result and "private" not in result
+                assert "TEST_AUTH" not in result and "TEST_COOKIE" not in result
                 assert "invoice.pdf" in result and "Started" not in result
                 ipc.close_window(window["id"])
                 assert app.wait(timeout=8) == 0
                 if accent == "#dd1644":
                     # A real session relay file and watcher, never a write to the host journal.
                     relay = tmp / "state/rediwm/session.log"
-                    relay.write_text("debug: redilogsprobe first\n")
+                    assert not relay.exists()
                     with (tmp / "logs.log").open("a") as output:
                         app = subprocess.Popen([ROOT / "zig-out/bin/rediwm-logs"],
                                                env=app_env, stdout=output, stderr=output)
@@ -174,8 +188,13 @@ def run(accent):
                     def matches(snapshot):
                         return {key for key in controls(snapshot) if key.startswith("entry-")}
 
-                    snap = ui.wait_client(window, lambda snap: len(matches(snap)) == 1,
-                                          what="initial session diagnostic")
+                    relay.write_text("debug: redilogsprobe first\n")
+                    ui.wait_client(window, lambda snap: len(matches(snap)) == 1,
+                                   what="session log created after startup")
+                    relay.rename(relay.with_suffix(".old"))
+                    relay.write_text("debug: redilogsprobe replacement\n")
+                    ui.wait_client(window, lambda snap: len(matches(snap)) == 2,
+                                   what="replacement session log")
                     with relay.open("a") as stream:
                         for i in range(45):
                             stream.write(f"info: redilogsprobe {i}\n")
