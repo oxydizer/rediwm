@@ -584,6 +584,41 @@ def config_conversations(authority):
     print('Polkit: config snapshots preserve active/queued/retry paths; disable drains/unregisters; re-enable registers passed')
 
 
+def clint_host(authority, observer):
+    # The shared transport runs against this test's dbus-run-session. A
+    # listening sentinel detects any attempt to reach the helper.
+    with tempfile.TemporaryDirectory() as tmp, socket.socket(socket.AF_UNIX) as sentinel:
+        path = os.path.join(tmp, 'unused.sock')
+        sentinel.bind(path)
+        sentinel.listen(1)
+        for refuse in (False, True):
+            authority.refuse = refuse
+            start = len(events)
+            child = spawn('--clint-host', REDIWM_POLKIT_HELPER_SOCKET=path)
+            try:
+                registration = wait_event('RegisterAuthenticationAgent', start)
+                name = registration['sender']
+                assert registration['args'] == (('unix-session', {'session-id': 'test-session'}), 'C', AGENT_PATH)
+                status(child, 'unavailable' if refuse else 'registered')
+                child.stdin.write(b's')
+                status(child, 'unbound' if refuse else 'bound')
+                expect_error(observer, name, 'BeginAuthentication', BEGIN_SIGNATURE, begin_args(), BUS + '.Error.AccessDenied')
+                for command, expected in ((b's', 'bound'), (b'p', 'paused'), (b'r', 'bound')):
+                    child.stdin.write(command)
+                    status(child, 'unbound' if refuse and command != b'p' else expected)
+                    expect_error(authority.conn, name, 'BeginAuthentication', BEGIN_SIGNATURE, begin_args(), AUTH + '.Error.Cancelled')
+                    assert not select.select([sentinel], [], [], 0)[0], 'unexpected helper connection'
+                mark = len(events)
+                stop(child)
+                if not refuse:
+                    assert wait_event('UnregisterAuthenticationAgent', mark)['sender'] == name
+            finally:
+                authority.refuse = False
+                if child.poll() is None:
+                    child.kill()
+                    child.wait(timeout=3)
+
+
 def main():
     # Gate runs before openSystem: even a broken address must be harmless.
     for force in (None, '0', 'false'):
@@ -690,6 +725,7 @@ def main():
         status(child, 'registered')
         stop(child)
         child = None
+        clint_host(authority, observer)
         helper_conversations(authority, observer)
         terminal_conversations(authority)
         queue_conversations(authority)
