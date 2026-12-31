@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check RediFonts preview and installation in an isolated desktop."""
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -225,9 +226,20 @@ def fonts(session):
     print("RediFonts browsing, live specimens, validated installs and conflicts passed")
 
 
+def preview_renderer(root):
+    binary = root / "preview-test"
+    flags = subprocess.check_output(["pkg-config", "--cflags", "--libs", "pangocairo",
+                                     "harfbuzz", "freetype2"], text=True)
+    subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", ROOT / "tests/redifonts_preview.c",
+                    *shlex.split(flags), "-lm", "-o", binary], check=True)
+    font = subprocess.check_output(["fc-match", "-f", "%{file}", "DejaVu Sans"], text=True)
+    subprocess.run([binary, font], check=True)
+
+
 def run():
     with tempfile.TemporaryDirectory(prefix="rediwm-fonts-") as directory:
         root = Path(directory)
+        preview_renderer(root)
         env = private_env(root)
         theme = ('base = "rediwm-light"\napp_bg = "#fcf4e9"\nwindow_fg = "#141a26"\n'
                  if os.environ.get("REDIWM_TEST_LIGHT") == "1"

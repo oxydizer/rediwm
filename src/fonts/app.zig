@@ -10,35 +10,39 @@ const catalog = @import("catalog.zig");
 const a = std.heap.c_allocator;
 const tr = kit.i18n.tr;
 
-extern fn redifonts_face(path: [*:0]const u8, index: c_int, bytes: ?[*]const u8, length: usize) ?*c.cairo_font_face_t;
-extern fn redifonts_shape(cr: *c.cairo_t, face: *c.cairo_font_face_t, size: f64, text: [*]const u8, length: c_int, x: f64, baseline: f64, draw: bool) f64;
+const Face = opaque {};
+extern fn redifonts_release(face: *Face) void;
+extern fn redifonts_sample(face: *Face, text: [*]const u8, length: c_int) void;
+extern fn redifonts_face(path: [*:0]const u8, index: c_int, bytes: ?[*]const u8, length: usize) ?*Face;
+extern fn redifonts_shape(cr: *c.cairo_t, face: *Face, size: f64, start: c_int, length: c_int, x: f64, baseline: f64, draw: bool) f64;
 
 const Specimen = struct {
     cr: *c.cairo_t,
-    face: *c.cairo_font_face_t,
+    face: *Face,
     size: f64,
+    sample: [*]const u8,
     fn width(context: *const anyopaque, text: []const u8) f64 {
         const self: *const Specimen = @ptrCast(@alignCast(context));
-        return redifonts_shape(self.cr, self.face, self.size, text.ptr, @intCast(text.len), 0, 0, false);
+        return redifonts_shape(self.cr, self.face, self.size, @intCast(@intFromPtr(text.ptr) - @intFromPtr(self.sample)), @intCast(text.len), 0, 0, false);
     }
 };
 
 const Preview = struct {
-    face: ?*c.cairo_font_face_t = null,
+    face: ?*Face = null,
     name: form.Text = .{},
     area: form.Rect = undefined,
     lines: ui.text_area.Layout = .{},
 
     fn clear(self: *Preview) void {
-        if (self.face) |face| c.cairo_font_face_destroy(face);
+        if (self.face) |face| redifonts_release(face);
         self.face = null;
         self.lines.deinit(a);
         self.name.len = 0;
     }
 
-    fn set(self: *Preview, face: ?*c.cairo_font_face_t, family: []const u8, style: []const u8) !void {
+    fn set(self: *Preview, face: ?*Face, family: []const u8, style: []const u8) !void {
         const loaded = face orelse return error.CannotPreviewFont;
-        errdefer c.cairo_font_face_destroy(loaded);
+        errdefer redifonts_release(loaded);
         var name: form.Text = .{};
         const label = std.fmt.bufPrint(&name.bytes, "{s}  ·  {s}", .{ family, style }) catch return error.InvalidFont;
         name.len = label.len;
@@ -264,7 +268,8 @@ pub const App = struct {
             c.cairo_clip(cr);
             ui.cairo.setSource(cr, ui.theme.global.window_fg);
             const size: f64 = @floatFromInt(self.size);
-            const specimen = Specimen{ .cr = cr, .face = face, .size = size };
+            redifonts_sample(face, text.ptr, @intCast(text.len));
+            const specimen = Specimen{ .sample = text.ptr, .cr = cr, .face = face, .size = size };
             preview.lines.update(a, text, @truncate(revision), area.w - 4, .{ .context = &specimen, .width = Specimen.width }) catch continue;
             const pitch = size * 1.22;
             const limit: usize = @intFromFloat(@max(1, @floor(area.h / pitch)));
@@ -273,7 +278,7 @@ pub const App = struct {
             var baseline = area.y + (area.h - height) / 2 + pitch / 2 + size * 0.30;
             for (lines) |range| {
                 const line = text[range.start..range.end];
-                if (redifonts_shape(cr, face, size, line.ptr, @intCast(line.len), area.x + 2, baseline, true) < 0) {
+                if (redifonts_shape(cr, face, size, @intCast(range.start), @intCast(line.len), area.x + 2, baseline, true) < 0) {
                     ui.cairo.drawText(cr, tr("Preview unavailable"), area.x, baseline, ui.cairo.textSize(), false);
                     break;
                 }

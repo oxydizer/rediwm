@@ -1069,7 +1069,10 @@ host's Fcitx. Layout labels need libxkbregistry.
 
 ## RediFonts
 
-After `zig build`, run the following with Pillow and dbus-run-session.
+After `zig build`, run the following with Pillow, dbus-run-session and
+DejaVu Sans. The renderer fixture uses `cc`, `pkg-config` and `fc-match` to
+check Arabic and Latin glyph order across wraps and the lifetime of twelve
+8 MiB staged specimens while the Cairo context stays alive.
 Install Python fontTools to include the collection and web-font checks.
 
 ```sh

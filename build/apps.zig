@@ -217,6 +217,7 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step, image_worker_step:
     const theme_editor = utility(ctx, "theme-editor", "theme_editor", "Theme Editor");
     const clock = utility(ctx, "clock", "clock", "Clock");
     const fonts = utility(ctx, "fonts", "fonts", "RediFonts");
+    fonts.root_module.linkSystemLibrary("pangocairo", .{});
     fonts.root_module.addCSourceFile(.{ .file = b.path("src/fonts/preview.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     const settings = utility(ctx, "settings", "settings", "Settings");
 
