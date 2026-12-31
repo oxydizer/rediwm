@@ -381,8 +381,7 @@ const Input = struct {
         };
         // Inspect each device before the aggregate event is collapsed. A
         // second keyboard holding the same Super invalidates the first tap.
-        const genuine = self.held.tapTransition(device, code, pressed);
-        self.held.observe(device, code, pressed);
+        const genuine = self.held.observePhysical(device, code, pressed);
         if (!genuine or c.libinput_event_keyboard_get_seat_key_count(event) != @intFromBool(pressed)) self.seat.start_tap = 0;
         // After the release has been delivered with the keymap of its press.
         defer if (!pressed and !self.held.any()) state_note.settled(self.seat.server);

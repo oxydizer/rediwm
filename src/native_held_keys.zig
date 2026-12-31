@@ -43,11 +43,87 @@ pub fn For(comptime Device: type) type {
             return was_down != pressed and (!pressed or !self.any());
         }
 
+        /// One update per libinput edge, before seat-wide duplicate collapse.
+        /// The result is the lone-tap decision, never device authentication.
+        pub inline fn observePhysical(self: *Self, device: Device, code: u32, pressed: bool) bool {
+            const tap = self.tapTransition(device, code, pressed);
+            self.observe(device, code, pressed);
+            return tap;
+        }
+
         pub fn any(self: *const Self) bool {
             var all = self.keyboards.valueIterator();
             while (all.next()) |codes| if (codes.findFirstSet() != null) return true;
             return false;
         }
+
+        // Replay owns one frozen session. Only known, registered physical
+        // stand-ins enter its held map. No live enrollment or key delivery.
+        const ModalReplay = if (@import("builtin").is_test) struct {
+            const Replay = @This();
+            const Source = enum { physical, virtual, injected, repeat };
+            const Decision = enum { reject, swallow, press };
+            held: Self = .{},
+            epoch: u64 = 0,
+            phase: enum { idle, modal, draining, lost } = .idle,
+
+            fn register(self: *Replay, a: std.mem.Allocator, device: Device) !void {
+                if (self.phase != .idle) self.sessionLost();
+                if (self.held.keyboards.contains(device)) {
+                    self.sessionLost();
+                    return error.DuplicateKeyboard;
+                }
+                try self.held.add(a, device);
+            }
+
+            fn unplug(self: *Replay, device: Device) void {
+                self.sessionLost();
+                _ = self.held.remove(device);
+            }
+
+            fn sessionLost(self: *Replay) void {
+                self.phase = .lost;
+            }
+
+            fn begin(self: *Replay, epoch: u64, modifiers: bool) bool {
+                if (self.phase != .idle or epoch <= self.epoch or modifiers or
+                    self.held.keyboards.count() == 0 or self.held.any()) return false;
+                self.epoch = epoch;
+                self.phase = .modal;
+                return true;
+            }
+
+            fn retire(self: *Replay) void {
+                if (self.phase == .modal) self.phase = .draining;
+            }
+
+            fn drained(self: *Replay, modifiers: bool) bool {
+                if (self.phase != .draining or modifiers or self.held.any()) return false;
+                self.phase = .idle;
+                return true;
+            }
+
+            fn edge(self: *Replay, epoch: u64, device: Device, code: u32, pressed: bool, source: Source) Decision {
+                if (source != .physical or epoch != self.epoch or
+                    (self.phase != .modal and self.phase != .draining)) return .reject;
+                const down_before = self.held.down(device, code) orelse {
+                    self.sessionLost();
+                    return .reject;
+                };
+                // A second owner of the same key is ambiguous. Record both
+                // so neither release alone can reopen ordinary delivery.
+                if (down_before == pressed) self.retire();
+                if (pressed) {
+                    var devices = self.held.keyboards.valueIterator();
+                    while (devices.next()) |codes| if (codes.isSet(code)) {
+                        self.retire();
+                        break;
+                    };
+                }
+                _ = self.held.observePhysical(device, code, pressed);
+                return if (pressed and self.phase == .modal) .press else .swallow;
+            }
+        } else void;
 
         pub fn deinit(self: *Self, a: std.mem.Allocator) void {
             self.keyboards.deinit(a);
@@ -132,4 +208,58 @@ test "native held keys consumed console chord still fences lone Super until fina
     try t.expect(last.isSet(61) and !held.any());
     try held.add(t.allocator, 2);
     try t.expect(held.tapTransition(2, 125, true));
+}
+
+test "modal pre-aggregate keyboard replay quarantines held input and drains only physical owners" {
+    const t = std.testing;
+    var replay: For(u8).ModalReplay = .{};
+    defer replay.held.deinit(t.allocator);
+    try replay.register(t.allocator, 1);
+    try replay.register(t.allocator, 2);
+    replay.held.observe(1, 28, true); // Return before takeover
+    try t.expect(!replay.begin(1, false));
+    replay.held.observe(1, 28, false);
+    try t.expect(!replay.begin(1, true)); // depressed or latched modifier
+    try t.expect(replay.begin(1, false));
+    try t.expect(replay.edge(1, 1, 30, true, .injected) == .reject);
+    try t.expect(replay.edge(1, 1, 30, true, .physical) == .press);
+    try t.expect(replay.edge(1, 1, 30, true, .repeat) == .reject);
+    try t.expect(replay.edge(1, 2, 30, true, .physical) == .swallow);
+    try t.expect(replay.edge(1, 1, 30, false, .physical) == .swallow);
+    try t.expect(replay.edge(1, 2, 30, false, .virtual) == .reject);
+    try t.expect(!replay.drained(false));
+    try t.expect(replay.edge(1, 2, 30, false, .physical) == .swallow);
+    try t.expect(!replay.drained(true) and replay.drained(false));
+    try t.expect(replay.begin(2, false));
+    try t.expect(replay.edge(2, 1, 31, true, .physical) == .press);
+    replay.retire();
+    try t.expect(replay.edge(2, 1, 31, false, .injected) == .reject);
+    try t.expect(!replay.drained(false));
+    try t.expect(replay.edge(2, 1, 31, false, .physical) == .swallow);
+    try t.expect(replay.drained(false));
+    try t.expect(replay.begin(3, false));
+    try t.expect(replay.edge(3, 1, 31, true, .physical) == .press);
+    try t.expect(replay.edge(3, 1, 31, true, .physical) == .swallow);
+    try t.expect(replay.edge(3, 1, 31, false, .physical) == .swallow);
+    try t.expect(replay.drained(false) and !replay.begin(3, false));
+    try t.expect(replay.begin(4, false));
+    replay.unplug(1);
+    try replay.register(t.allocator, 1); // same address, new lifetime
+    try t.expect(replay.edge(4, 1, 31, true, .physical) == .reject);
+    try t.expect(!replay.drained(false) and !replay.begin(5, false));
+    var foreign: For(u8).ModalReplay = .{};
+    defer foreign.held.deinit(t.allocator);
+    try foreign.register(t.allocator, 1);
+    try t.expect(foreign.begin(1, false));
+    try t.expect(foreign.edge(1, 3, 30, true, .physical) == .reject);
+    try t.expect(foreign.edge(1, 1, 30, true, .physical) == .reject);
+
+    var vt: For(u8).ModalReplay = .{};
+    defer vt.held.deinit(t.allocator);
+    try vt.register(t.allocator, 1);
+    try t.expect(vt.begin(5, false));
+    try t.expect(vt.edge(5, 1, 42, true, .physical) == .press);
+    vt.sessionLost();
+    try t.expect(vt.edge(5, 1, 42, false, .physical) == .reject);
+    try t.expect(!vt.drained(false) and !vt.begin(6, false));
 }
