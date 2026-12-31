@@ -54,9 +54,9 @@ export fn free(memory: ?*anyopaque) void {
 
 // The X server.
 const legacy_names = 7;
-const names = [_][]const u8{ "WL_SURFACE_SERIAL", "WM_PROTOCOLS", "WM_DELETE_WINDOW", "_NET_WM_STATE", "_NET_WM_STATE_MODAL", "WM_S0", "_NET_WM_CM_S0", "_NET_WM_STATE_FULLSCREEN", "_NET_WM_STATE_MAXIMIZED_HORZ", "_NET_WM_STATE_MAXIMIZED_VERT", "_NET_SUPPORTED", "_NET_SUPPORTING_WM_CHECK", "_NET_WM_NAME", "UTF8_STRING", "_NET_WM_PID", "_MOTIF_WM_HINTS", "WM_STATE", "WM_CHANGE_STATE", "_NET_WM_MOVERESIZE" };
+const names = [_][]const u8{ "WL_SURFACE_SERIAL", "WM_PROTOCOLS", "WM_DELETE_WINDOW", "_NET_WM_STATE", "_NET_WM_STATE_MODAL", "WM_S0", "_NET_WM_CM_S0", "_NET_WM_STATE_FULLSCREEN", "_NET_WM_STATE_MAXIMIZED_HORZ", "_NET_WM_STATE_MAXIMIZED_VERT", "_NET_SUPPORTED", "_NET_SUPPORTING_WM_CHECK", "_NET_WM_NAME", "UTF8_STRING", "_NET_WM_PID", "_MOTIF_WM_HINTS", "WM_STATE", "WM_CHANGE_STATE", "_NET_WM_MOVERESIZE", "WM_TAKE_FOCUS" };
 const fullscreen_atom = first_atom + legacy_names;
-const pid_atom = first_atom + names.len - 5;
+const pid_atom = first_atom + names.len - 6;
 const motif_atom = pid_atom + 1;
 const wm_state_atom = motif_atom + 1;
 const change_state_atom = wm_state_atom + 1;
@@ -87,6 +87,7 @@ var fixture_wm_hints: ?[9]u32 = null;
 var fixture_pid: ?u32 = null;
 const first_atom = 100;
 const serial_atom = first_atom;
+const protocols_atom = first_atom + 1;
 const state_atom = first_atom + 3;
 const modal_atom = first_atom + 4;
 const root = 30;
@@ -187,8 +188,10 @@ export fn xcb_set_input_focus(_: Connection, revert: u8, window: u32, time: u32)
     return cookie_only;
 }
 export fn xcb_send_event(_: Connection, propagate: u8, target: u32, mask: u32, event: *const [32]u8) c.xcb_void_cookie_t {
-    log(.close, .{ propagate, target, mask, digest(event) });
-    if (mode_fixture and mask == c.XCB_EVENT_MASK_STRUCTURE_NOTIFY and event[0] == c.XCB_CONFIGURE_NOTIFY) {
+    // Answers to requests that change nothing came later than the recording.
+    const answer = mask == c.XCB_EVENT_MASK_STRUCTURE_NOTIFY and event[0] == c.XCB_CONFIGURE_NOTIFY;
+    if (!answer or mode_fixture) log(.close, .{ propagate, target, mask, digest(event) });
+    if (mode_fixture and answer) {
         fixture_synthetic += 1;
         fixture_synthetic_event = std.mem.bytesToValue(c.xcb_configure_notify_event_t, event[0..@sizeOf(c.xcb_configure_notify_event_t)]);
     }
@@ -230,15 +233,15 @@ export fn xcb_change_property(_: Connection, mode: u8, window: u32, property: u3
 export fn xcb_get_property(_: Connection, delete: u8, window: u32, property: u32, kind: u32, offset: u32, length: u32) c.xcb_get_property_cookie_t {
     // New, independently tested normal hints request; the old replay
     // still covers precisely its recorded XWM property traffic.
-    // The same goes for the process, the Motif hints and the first state,
+    // The same goes for the process, the Motif hints, the protocols and the first state,
     // which came later.
-    if ((property != c.XCB_ATOM_WM_NORMAL_HINTS and property != c.XCB_ATOM_WM_HINTS and property != pid_atom and property != motif_atom) or mode_fixture) log(.property, .{ delete, window, property, kind, offset, length });
+    if ((property != c.XCB_ATOM_WM_NORMAL_HINTS and property != c.XCB_ATOM_WM_HINTS and property != pid_atom and property != motif_atom and property != protocols_atom) or mode_fixture) log(.property, .{ delete, window, property, kind, offset, length });
     asked = .{ .atom = property, .window = window };
     return .{};
 }
 const texts = [_][]const u8{ "", "Terminal", "xterm\x00XTerm\x00", "xterm\x00", "\x00Class", "\x00", "a\x00b", "no end\x00\x00" };
 export fn xcb_get_property_reply(_: Connection, _: c.xcb_get_property_cookie_t, _: ?*anyopaque) ?*c.xcb_get_property_reply_t {
-    if ((asked.atom == c.XCB_ATOM_WM_NORMAL_HINTS or asked.atom == c.XCB_ATOM_WM_HINTS or asked.atom == pid_atom or asked.atom == motif_atom) and !mode_fixture) return null;
+    if ((asked.atom == c.XCB_ATOM_WM_NORMAL_HINTS or asked.atom == c.XCB_ATOM_WM_HINTS or asked.atom == pid_atom or asked.atom == motif_atom or asked.atom == protocols_atom) and !mode_fixture) return null;
     if (chance(trouble)) return null;
     var words: [4]u32 = undefined;
     var bytes: []const u8 = undefined;

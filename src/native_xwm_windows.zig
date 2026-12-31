@@ -35,8 +35,16 @@ const Window = struct {
     frameless: bool = false,
     /// The client gave a position before it was shown.
     asked: bool = false,
+    /// What the X server has once it has read everything sent to it, and the
+    /// last of those requests. `observed` is behind until its event is here.
+    latest: Mode.Rect = .{},
+    latest_sequence: u32 = 0,
     /// A move or resize of a floating window that is on its way.
     free: ?Free = null,
+    /// How it takes the keyboard (ICCCM 4.1.7): whether the window manager may
+    /// give it the X focus, and whether it wants to be told to take it.
+    input: bool = true,
+    take_focus: bool = false,
     title: CString = null,
     app: CString = null,
     instance: CString = null,
@@ -210,12 +218,41 @@ const Window = struct {
     // ICCCM StateHint applies only to the initial managed map, not to
     // arbitrary property changes on an already mapped window.
     fn readInitialIconic(self: *Window, manager: *Manager) bool {
-        const reply = getProperty(manager, self.id, c.XCB_ATOM_WM_HINTS, c.XCB_GET_PROPERTY_TYPE_ANY) orelse return false;
+        const words = self.readInput(manager) orelse return false;
+        return words[0] & (1 << 1) != 0 and words[2] == iconic_state;
+    }
+
+    /// WM_HINTS as they are now; the input hint is kept.
+    fn readInput(self: *Window, manager: *Manager) ?[3]u32 {
+        self.input = true;
+        const reply = getProperty(manager, self.id, c.XCB_ATOM_WM_HINTS, c.XCB_GET_PROPERTY_TYPE_ANY) orelse return null;
         defer c.free(reply);
         if (reply.bytes_after != 0 or reply.format != 32 or reply.value_len < 3 or
-            (reply.type != c.XCB_ATOM_WM_HINTS and reply.type != c.XCB_ATOM_ATOM)) return false;
+            (reply.type != c.XCB_ATOM_WM_HINTS and reply.type != c.XCB_ATOM_ATOM)) return null;
         const words: [*]const u32 = @ptrCast(@alignCast(c.xcb_get_property_value(reply).?));
-        return words[0] & (1 << 1) != 0 and words[2] == iconic_state;
+        self.input = words[0] & (1 << 0) == 0 or words[1] != 0;
+        return words[0..3].*;
+    }
+
+    fn readProtocols(self: *Window, manager: *Manager) void {
+        self.take_focus = false;
+        if (manager.atoms.take_focus == 0) return;
+        const reply = getProperty(manager, self.id, manager.atoms.protocols, c.XCB_ATOM_ATOM) orelse return;
+        defer c.free(reply);
+        if (reply.type != c.XCB_ATOM_ATOM or reply.format != 32) return;
+        const atoms: [*]const Atom = @ptrCast(@alignCast(c.xcb_get_property_value(reply).?));
+        self.take_focus = std.mem.indexOfScalar(Atom, atoms[0..reply.value_len], manager.atoms.take_focus) != null;
+    }
+
+    fn sendProtocol(self: *const Window, manager: *Manager, protocol: Atom) void {
+        const message: c.xcb_client_message_event_t = .{
+            .response_type = c.XCB_CLIENT_MESSAGE,
+            .format = 32,
+            .window = self.id,
+            .type = manager.atoms.protocols,
+            .data = .{ .data32 = .{ protocol, c.XCB_CURRENT_TIME, 0, 0, 0 } },
+        };
+        _ = c.xcb_send_event(manager.connection, 0, self.id, 0, @ptrCast(&message));
     }
 
     fn readHints(self: *Window, manager: *Manager) void {
@@ -270,7 +307,7 @@ const Window = struct {
         if (!free.target.eql(known)) {
             const target = free.target;
             const values: c.xcb_configure_window_value_list_t = .{ .x = target.x, .y = target.y, .width = @intCast(target.width), .height = @intCast(target.height) };
-            next.sequence = c.xcb_configure_window_aux(manager.connection, self.id, geometry_mask, &values).sequence;
+            next.sequence = self.requested(target, c.xcb_configure_window_aux(manager.connection, self.id, geometry_mask, &values).sequence);
             _ = c.xcb_flush(manager.connection);
         } else if (self.free == null) return;
         self.free = next;
@@ -330,7 +367,7 @@ const Window = struct {
         if (self.modes.plan(full, work)) |target| {
             const values: c.xcb_configure_window_value_list_t = .{ .x = target.x, .y = target.y, .width = @intCast(target.width), .height = @intCast(target.height) };
             const cookie = c.xcb_configure_window_aux(manager.connection, self.id, geometry_mask, &values);
-            self.modes.sent(cookie.sequence);
+            self.modes.sent(self.requested(target, cookie.sequence));
         }
         if (self.modes.target == null) return;
         surface.maximized = self.modes.requested.maximized();
@@ -375,8 +412,18 @@ const Window = struct {
         return true;
     }
 
+    fn requested(self: *Window, rect: Mode.Rect, sequence: u32) u32 {
+        self.latest = rect;
+        self.latest_sequence = sequence;
+        return sequence;
+    }
+
+    /// ICCCM 4.1.5: a request that changes nothing makes no event in the X
+    /// server, and the client waits for one. It gets the geometry that it has
+    /// by then. An older one would read as a refusal of what is on its way:
+    /// Wine leaves fullscreen again on that.
     fn sendConfigure(self: *Window, manager: *Manager) void {
-        const actual = self.modes.observed;
+        const actual = self.latest;
         if (!actual.valid()) return;
         const event: c.xcb_configure_notify_event_t = .{
             .response_type = c.XCB_CONFIGURE_NOTIFY,
@@ -466,6 +513,11 @@ const Window = struct {
     fn readProperty(self: *Window, manager: *Manager, atom: Atom) void {
         if (atom == manager.atoms.net_state) return self.updateModal(manager, .read, false);
         if (atom == c.XCB_ATOM_WM_NORMAL_HINTS) return self.readHints(manager);
+        if (atom == c.XCB_ATOM_WM_HINTS) {
+            _ = self.readInput(manager);
+            return;
+        }
+        if (atom == manager.atoms.protocols) return self.readProtocols(manager);
         if (atom != 0 and atom == manager.atoms.motif) return self.readMotif(manager);
         if (atom != c.XCB_ATOM_WM_NAME and atom != c.XCB_ATOM_WM_CLASS and atom != c.XCB_ATOM_WM_TRANSIENT_FOR) return;
         const reply = getProperty(manager, self.id, atom, c.XCB_GET_PROPERTY_TYPE_ANY) orelse return;
@@ -582,6 +634,7 @@ fn created(manager: *Manager, event: *const c.xcb_create_notify_event_t) void {
     window.* = .{ .id = event.window, .x = event.x, .y = event.y, .border_width = event.border_width, .override_redirect = event.override_redirect != 0, .modes = .{
         .observed = .{ .x = event.x, .y = event.y, .width = event.width, .height = event.height },
     } };
+    window.latest = window.modes.observed;
     manager.windows.prepend(&window.node);
     const mask: u32 = c.XCB_EVENT_MASK_PROPERTY_CHANGE;
     _ = c.xcb_change_window_attributes(manager.connection, window.id, c.XCB_CW_EVENT_MASK, &mask);
@@ -594,6 +647,7 @@ fn mapRequested(manager: *Manager, window: *Window) void {
     window.iconic = window.readInitialIconic(manager);
     window.updateModal(manager, .read, true);
     for ([_]Atom{ c.XCB_ATOM_WM_TRANSIENT_FOR, c.XCB_ATOM_WM_NAME, c.XCB_ATOM_WM_CLASS }) |atom| window.readProperty(manager, atom);
+    window.readProtocols(manager);
     window.readPid(manager);
     window.readHints(manager);
     window.readMotif(manager);
@@ -614,7 +668,14 @@ fn configureRequested(manager: *Manager, event: *const c.xcb_configure_request_e
         if (!window.mapped and event.value_mask & position != 0 and (event.x != 0 or event.y != 0)) window.asked = true;
     }
     const values: c.xcb_configure_window_value_list_t = .{ .x = event.x, .y = event.y, .width = event.width, .height = event.height };
-    _ = c.xcb_configure_window_aux(manager.connection, event.window, event.value_mask & geometry_mask, &values);
+    const cookie = c.xcb_configure_window_aux(manager.connection, event.window, event.value_mask & geometry_mask, &values);
+    const window = find(manager, event.window) orelse return;
+    var next = window.latest;
+    if (event.value_mask & c.XCB_CONFIG_WINDOW_X != 0) next.x = event.x;
+    if (event.value_mask & c.XCB_CONFIG_WINDOW_Y != 0) next.y = event.y;
+    if (event.value_mask & c.XCB_CONFIG_WINDOW_WIDTH != 0) next.width = event.width;
+    if (event.value_mask & c.XCB_CONFIG_WINDOW_HEIGHT != 0) next.height = event.height;
+    if (!next.eql(window.latest)) _ = window.requested(next, cookie.sequence) else if (!window.override_redirect) window.sendConfigure(manager);
 }
 
 fn destroyed(manager: *Manager, window: *Window) void {
@@ -653,6 +714,8 @@ pub fn handle(manager: *Manager, raw: Event) void {
             const window = find(manager, event.window) orelse return;
             defer @import("native_state_note.zig").windows(manager.server);
             const rect: Mode.Rect = .{ .x = event.x, .y = event.y, .width = event.width, .height = event.height };
+            // A client cannot say where its window is, and an old event does not.
+            if (raw.*.response_type & 0x80 == 0 and @as(i32, @bitCast(raw.*.full_sequence -% window.latest_sequence)) >= 0) window.latest = rect;
             if (window.modes.ownsGeometry()) {
                 // Ignore SendEvent from clients; it proves no X server state.
                 if (raw.*.response_type & 0x80 != 0) return;
@@ -743,8 +806,15 @@ export fn xwm_focus(server: *Server, target: ?*Surface) void {
     const manager = Manager.of(server).?;
     const connection = manager.connection orelse return;
     var id: Id = c.XCB_NONE;
+    var takes_itself = false;
     if (if (target) |surface| Window.of(surface) else null) |window| {
         id = window.id;
+        // As in Classic. Wine counts a window as the one in front only when it
+        // is told like this, also when it has the X focus already.
+        if (window.take_focus) {
+            window.sendProtocol(manager, manager.atoms.take_focus);
+            takes_itself = !window.input;
+        }
         // Mirror scene order in X so focusing an owner cannot cover a
         // transient that the compositor still shows above that owner.
         const above: u32 = c.XCB_STACK_MODE_ABOVE;
@@ -756,7 +826,7 @@ export fn xwm_focus(server: *Server, target: ?*Surface) void {
             _ = c.xcb_configure_window(connection, shown.id, c.XCB_CONFIG_WINDOW_STACK_MODE, &above);
         }
     }
-    _ = c.xcb_set_input_focus(connection, c.XCB_INPUT_FOCUS_POINTER_ROOT, id, c.XCB_CURRENT_TIME);
+    if (!takes_itself) _ = c.xcb_set_input_focus(connection, c.XCB_INPUT_FOCUS_POINTER_ROOT, id, c.XCB_CURRENT_TIME);
     _ = c.xcb_flush(connection);
 }
 
@@ -926,13 +996,6 @@ export fn xwm_force_close(surface: *Surface) void {
 
 export fn xwm_close(surface: *Surface) void {
     const manager = Manager.of(surface.server).?;
-    const message: c.xcb_client_message_event_t = .{
-        .response_type = c.XCB_CLIENT_MESSAGE,
-        .format = 32,
-        .window = Window.of(surface).?.id,
-        .type = manager.atoms.protocols,
-        .data = .{ .data32 = .{ manager.atoms.delete_window, c.XCB_CURRENT_TIME, 0, 0, 0 } },
-    };
-    _ = c.xcb_send_event(manager.connection, 0, message.window, 0, @ptrCast(&message));
+    Window.of(surface).?.sendProtocol(manager, manager.atoms.delete_window);
     _ = c.xcb_flush(manager.connection);
 }
