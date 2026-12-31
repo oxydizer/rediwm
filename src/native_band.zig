@@ -621,6 +621,11 @@ fn frameOf(view: *const View) ?*const Frame {
     return @fieldParentPtr("attachment", @as(*c.struct_rediwm_attachment, item));
 }
 
+pub fn gapId(view: *const View) ?u64 {
+    const f = frameOf(view) orelse return null;
+    return if (view == &f.strips[0]) f.map_id else null;
+}
+
 pub fn shadowLeaf(view: *const View) bool {
     if (!installed) return false;
     const f = frameOf(view) orelse return false;
