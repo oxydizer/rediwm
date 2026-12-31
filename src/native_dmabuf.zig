@@ -18,13 +18,12 @@ comptime {
 }
 
 // Only the format/modifier pairs in the immutable renderer table may be
-// referenced by a preferred tranche. At most as many layouts as DRM exposes
-// in a bounded IN_FORMATS inventory are retained for this live head.
+// referenced by a preferred tranche. The count of retained layouts is bounded.
 const ScanoutOffer = struct {
     identity: u64 = 0,
     device: c.dev_t = 0,
     count: usize = 0,
-    indices: [256]u16 = @splat(0),
+    indices: [512]u16 = @splat(0),
 
     fn equal(a: *const ScanoutOffer, b: *const ScanoutOffer) bool {
         // If a different head offers the same parameters no reallocation helps.
@@ -174,7 +173,7 @@ const SurfaceFeedback = struct {
         if (!first and wanted.equal(&self.last)) return;
         if ((wanted.count != 0 or self.last.count != 0) and self.formats.trace_feedback and self.formats.traced_feedbacks < 128) {
             self.formats.traced_feedbacks += 1;
-            std.debug.print("clint-scanout-feedback root={d} preferred={d} device={d}\\n", .{ self.surface.?.map_id, wanted.count, wanted.device });
+            std.debug.print("clint-scanout-feedback root={d} preferred={d} device={d}\n", .{ self.surface.?.map_id, wanted.count, wanted.device });
         }
         self.last = wanted;
         sendParameters(self.formats, self.resource, &self.last);
@@ -212,19 +211,23 @@ fn surfaceFeedback(client: Client, manager: Resource, id: u32, target: Resource)
     entry.refresh(true);
 }
 
-// The KMS adapter supplies the exact XRGB8888 modifier set of the active
-// primary plane once for this controller lifetime. Intersect against actual
-// renderer table indices; implicit/invalid modifiers cannot enter this hint.
-export fn dma_scanout_offer(server: *Server, head: c_uint, device: c.dev_t, modifiers: [*]const u64, count: usize) void {
+// The KMS adapter supplies what the active primary plane shows, as pairs, once
+// for this controller lifetime. Intersect against actual renderer table
+// indices; implicit/invalid modifiers cannot enter this hint. Every format
+// counts: Xwayland asks for ARGB8888 on behalf of any 32 bpp X11 window, also
+// an opaque one, and takes no layout from a tranche without that format.
+export fn dma_scanout_offer(server: *Server, head: c_uint, device: c.dev_t, plane: [*]const c.struct_dma_format, count: usize) void {
     const formats = from(server.dma_feedback) orelse return;
     if (head >= formats.scanout.len) return;
     var offer: ScanoutOffer = .{};
-    if (c.gpu_formats(server.graphics) != null and head < server.head_count and device != 0 and count <= offer.indices.len) {
+    if (c.gpu_formats(server.graphics) != null and head < server.head_count and device != 0) {
         offer.identity = server.heads[head].mode.identity;
         offer.device = device;
         for (formats.pairs.items, 0..) |pair, i| {
-            if (pair.format != c.DRM_FORMAT_XRGB8888 or pair.modifier == c.NATIVE_MOD_INVALID or
-                std.mem.indexOfScalar(u64, modifiers[0..count], pair.modifier) == null) continue;
+            if (pair.modifier == c.NATIVE_MOD_INVALID) continue;
+            for (plane[0..count]) |shown| {
+                if (shown.format == pair.format and shown.modifier == pair.modifier) break;
+            } else continue;
             if (offer.count == offer.indices.len) {
                 offer = .{};
                 break;

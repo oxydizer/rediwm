@@ -436,8 +436,8 @@ const Gpu = struct {
             pixel,             reason,                              view.mask != null, @import("native_frame_clip.zig").active(draw.frame_clip), @import("native_inactive.zig").directAllowed(content), content.transform, converted,
         });
         std.debug.print("clint-scanout-draw head={d} report={d} index={d} candidate={d} root={d} opaque_region={s} dma_format={x} dma_modifier={x}\n", .{
-            self.head, self.admission_draw_history.emitted, ordinal, @intFromBool(candidate_draw), root,
-            @tagName(opaqueCoverage(view)), drm_format, modifier,
+            self.head,                      self.admission_draw_history.emitted, ordinal,  @intFromBool(candidate_draw), root,
+            @tagName(opaqueCoverage(view)), drm_format,                          modifier,
         });
     }
 
@@ -857,15 +857,17 @@ pub fn scanoutOffer(handle: ?*c.struct_kms_gpu, plane: u32) void {
     if (raw.*.data == null) return;
     const bytes: [*]const u8 = @ptrCast(raw.*.data);
     const blob = modifier_model.Blob.parse(bytes[0..raw.*.length]) orelse return;
-    var modifiers: [256]u64 = undefined;
-    if (blob.modifiers > modifiers.len) return;
+    const formats: *const @import("native_dmabuf.zig").Formats = @ptrCast(@alignCast(c.gpu_formats(server.graphics) orelse return));
+    var shown: [512]c.struct_dma_format = undefined;
     var count: usize = 0;
-    for (0..blob.modifiers) |i| {
-        if (!blob.supports(i, c.DRM_FORMAT_XRGB8888)) continue;
-        modifiers[count] = blob.modifier(i);
+    for (0..blob.modifiers) |i| for (0..blob.formats) |j| {
+        const pair: c.struct_dma_format = .{ .format = blob.format(j), .modifier = blob.modifier(i) };
+        if (!formats.supports(pair.format, pair.modifier) or !blob.supports(i, pair.format)) continue;
+        if (count == shown.len) return;
+        shown[count] = pair;
         count += 1;
-    }
-    c.dma_scanout_offer(server, gpu.head, node.st_rdev, &modifiers, count);
+    };
+    c.dma_scanout_offer(server, gpu.head, node.st_rdev, &shown, count);
 }
 
 fn intersectPlane(gpu: *Gpu, plane: u32, fourcc: u32, modifier: u64) bool {

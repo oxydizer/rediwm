@@ -564,10 +564,22 @@ test "per-surface scanout feedback prefers exact renderer intersection and retir
     server.heads[1].mode.identity = 20;
     const card: c.dev_t = 0x1234;
     const other_card: c.dev_t = 0x5678;
-    // Includes a duplicate, an implicit layout and a plane-only layout.
-    const plane_modifiers = [_]u64{ 0, modifiers[1], c.NATIVE_MOD_INVALID, 0xdeadbeef, 0 };
-    const linear = [_]u64{0};
-    c.dma_scanout_offer(&server, 0, card, &plane_modifiers, plane_modifiers.len);
+    // Includes a duplicate, an implicit layout, a plane-only layout and a
+    // plane-only format. The other plane shows no ARGB8888.
+    const argb = formats[0];
+    const xrgb = formats[1];
+    const plane_shows = [_]c.struct_dma_format{
+        .{ .format = xrgb, .modifier = 0 },
+        .{ .format = argb, .modifier = 0 },
+        .{ .format = xrgb, .modifier = modifiers[1] },
+        .{ .format = argb, .modifier = modifiers[1] },
+        .{ .format = xrgb, .modifier = c.NATIVE_MOD_INVALID },
+        .{ .format = xrgb, .modifier = 0xdeadbeef },
+        .{ .format = c.DRM_FORMAT_XRGB2101010, .modifier = 0 },
+        .{ .format = xrgb, .modifier = 0 },
+    };
+    const linear = [_]c.struct_dma_format{.{ .format = xrgb, .modifier = 0 }};
+    c.dma_scanout_offer(&server, 0, card, &plane_shows, plane_shows.len);
     c.dma_scanout_offer(&server, 1, other_card, &linear, linear.len);
     requests.get_surface_feedback.?(proxy, &slots[manager].resource, feedback_slot, surface.base);
     try checkFeedback(&.{}, 0, true);
@@ -583,10 +595,10 @@ test "per-surface scanout feedback prefers exact renderer intersection and retir
     server.workspace_id = 1;
     server.focused_window = 41;
     c.dma_scanout_refresh(&server);
-    try checkFeedback(&.{ 3, 4 }, card, false);
+    try checkFeedback(&.{ 0, 1, 3, 4 }, card, false);
 
     c.dma_scanout_refresh(&server);
-    c.dma_scanout_offer(&server, 0, card, &plane_modifiers, plane_modifiers.len);
+    c.dma_scanout_offer(&server, 0, card, &plane_shows, plane_shows.len);
     server.focused_window = 0;
     c.dma_scanout_refresh(&server);
     try expect(feedback_count == 0); // neither identical parameters nor transient focus churn
@@ -603,14 +615,14 @@ test "per-surface scanout feedback prefers exact renderer intersection and retir
     try checkFeedback(&.{}, 0, false);
     server.locker = null;
     c.dma_scanout_refresh(&server);
-    try checkFeedback(&.{ 3, 4 }, card, false);
+    try checkFeedback(&.{ 0, 1, 3, 4 }, card, false);
 
     server.workspace_id = 2;
     c.dma_scanout_refresh(&server);
     try checkFeedback(&.{}, 0, false);
     server.workspace_id = 1;
     c.dma_scanout_refresh(&server);
-    try checkFeedback(&.{ 3, 4 }, card, false);
+    try checkFeedback(&.{ 0, 1, 3, 4 }, card, false);
 
     // A renderer failure must withdraw the old hint even when gpu_formats
     // no longer exposes it. Re-enabling a renderer alone cannot restore a
@@ -621,8 +633,8 @@ test "per-surface scanout feedback prefers exact renderer intersection and retir
     renderer_disabled = false;
     c.dma_scanout_refresh(&server);
     try expect(feedback_count == 0);
-    c.dma_scanout_offer(&server, 0, card, &plane_modifiers, plane_modifiers.len);
-    try checkFeedback(&.{ 3, 4 }, card, false);
+    c.dma_scanout_offer(&server, 0, card, &plane_shows, plane_shows.len);
+    try checkFeedback(&.{ 0, 1, 3, 4 }, card, false);
     c.dma_scanout_offer(&server, 1, other_card, &linear, linear.len);
     try expect(feedback_count == 0);
 
@@ -634,7 +646,7 @@ test "per-surface scanout feedback prefers exact renderer intersection and retir
     try expect(feedback_count == 0);
     server.focused_window = 42;
     c.dma_scanout_refresh(&server);
-    try checkFeedback(&.{ 3, 4 }, card, false);
+    try checkFeedback(&.{ 0, 1, 3, 4 }, card, false);
 
     // An explicit fullscreen output is authoritative. Reusing the old head
     // index for a new identity never grants its stale modifier tranche.
@@ -650,21 +662,21 @@ test "per-surface scanout feedback prefers exact renderer intersection and retir
     try checkFeedback(&.{}, 0, false);
     surface.fullscreen_head = null;
     c.dma_scanout_refresh(&server);
-    try checkFeedback(&.{ 3, 4 }, card, false);
+    try checkFeedback(&.{ 0, 1, 3, 4 }, card, false);
     surface.fullscreen = false;
     c.dma_scanout_refresh(&server);
     try checkFeedback(&.{}, 0, false);
     surface.fullscreen = true;
     c.dma_scanout_refresh(&server);
-    try checkFeedback(&.{ 3, 4 }, card, false);
+    try checkFeedback(&.{ 0, 1, 3, 4 }, card, false);
 
     // A child feedback survives the manager's destruction, but not its
     // surface authority. The explicit mock signal matches real libwayland.
     trace.wl_resource_destroy(&slots[manager].resource);
     c.dma_scanout_clear(&server);
     try checkFeedback(&.{}, 0, false);
-    c.dma_scanout_offer(&server, 0, card, &plane_modifiers, plane_modifiers.len);
-    try checkFeedback(&.{ 3, 4 }, card, false);
+    c.dma_scanout_offer(&server, 0, card, &plane_shows, plane_shows.len);
+    try checkFeedback(&.{ 0, 1, 3, 4 }, card, false);
     slots[0].destroyed();
     trace.wl_resource_destroy(&slots[0].resource);
     c.dma_scanout_clear(&server);
