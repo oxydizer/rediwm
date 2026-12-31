@@ -122,8 +122,10 @@ var screen: c.xcb_screen_t = .{ .root = root };
 export fn xcb_setup_roots_iterator(_: *const anyopaque) c.xcb_screen_iterator_t {
     return .{ .data = &screen, .rem = 1 };
 }
+// The state is told again when a window is shown, later than the recording.
+var showing = false;
 export fn xcb_flush(_: Connection) c_int {
-    trace.mix("flush", .{});
+    if (!showing) trace.mix("flush", .{});
     return 1;
 }
 export fn xcb_generate_id(_: Connection) u32 {
@@ -378,7 +380,9 @@ export fn map_content(surface: *Surface) void {
     if (surface.base == null or !surface.committed or surface.map_id != 0 or (surface.top == null and (surface.xwindow == null or surface.x_unmanaged))) return;
     next_map += 1;
     surface.map_id = next_map;
+    showing = !mode_fixture;
     if (surface.xwindow != null) c.xwm_mapped(surface);
+    showing = false;
 }
 export fn window_set_owner(surface: *Surface, owner: ?*Surface) bool {
     log(.owner, .{ numberOf(surface), numberOf(owner) });
@@ -964,7 +968,7 @@ test "native XWM advertises and applies real EWMH cover geometry only after X an
     state.commit(0);
     try expect(surface.xwindow != null);
     try expect(c.xwm_geometry_settled(surface));
-    try t.expectEqualSlices(u32, &.{1}, fixture_wm_states[0..fixture_wm_count]);
+    try t.expectEqualSlices(u32, &.{ 1, 1 }, fixture_wm_states[0..fixture_wm_count]);
     try expect(!surface.fullscreen and surface.window.ack.state == 0);
     try t.expectEqual(@as(i32, 77), surface.x_pid);
     try t.expectEqual(@as(i32, 50), surface.tree.*.node.x);
@@ -1100,18 +1104,18 @@ test "native XWM advertises and applies real EWMH cover geometry only after X an
     push(c.xcb_unmap_notify_event_t{ .response_type = c.XCB_UNMAP_NOTIFY | 0x80, .window = 1 });
     World.fire(false);
     try expect(surface.xwindow != null);
-    try t.expectEqualSlices(u32, &.{1}, fixture_wm_states[0..fixture_wm_count]);
+    try t.expectEqualSlices(u32, &.{ 1, 1 }, fixture_wm_states[0..fixture_wm_count]);
     // Mapped again without its process: the old one no longer counts.
     push(c.xcb_unmap_notify_event_t{ .response_type = c.XCB_UNMAP_NOTIFY, .window = 1 });
     World.fire(false);
     try expect(surface.xwindow == null);
-    try t.expectEqualSlices(u32, &.{ 1, 0 }, fixture_wm_states[0..fixture_wm_count]);
+    try t.expectEqualSlices(u32, &.{ 1, 1, 0 }, fixture_wm_states[0..fixture_wm_count]);
     // Override-redirect maps receive no managed state, including remaps
     // of the same XID that has a stale withdrawn property.
     push(c.xcb_map_notify_event_t{ .response_type = c.XCB_MAP_NOTIFY, .window = 1, .override_redirect = 1 });
     push(c.xcb_unmap_notify_event_t{ .response_type = c.XCB_UNMAP_NOTIFY, .window = 1 });
     World.fire(false);
-    try t.expectEqualSlices(u32, &.{ 1, 0 }, fixture_wm_states[0..fixture_wm_count]);
+    try t.expectEqualSlices(u32, &.{ 1, 1, 0 }, fixture_wm_states[0..fixture_wm_count]);
     fixture_pid = null;
     // Premap EWMH request takes effect through the same existing geometry
     // plan; WM_STATE acknowledges the map, it never creates the request.
@@ -1128,7 +1132,7 @@ test "native XWM advertises and applies real EWMH cover geometry only after X an
     state.commit(1);
     try expect(again.xwindow != null);
     try t.expectEqual(@as(i32, 0), again.x_pid);
-    try t.expectEqualSlices(u32, &.{ 1, 0, 1 }, fixture_wm_states[0..fixture_wm_count]);
+    try t.expectEqualSlices(u32, &.{ 1, 1, 0, 1, 1 }, fixture_wm_states[0..fixture_wm_count]);
     try expect(again.fullscreen and again.window.ack.state == 0);
     notifyGeometry(fixture_sequence, false);
     commitGeometry(again);
@@ -1150,11 +1154,11 @@ test "native XWM advertises and applies real EWMH cover geometry only after X an
     iconic.visual.buffer = &buffer;
     state.commit(2);
     try expect(iconic.xwindow != null and iconic.map_id != 0 and iconic.minimized and !iconic.fullscreen);
-    try t.expectEqualSlices(u32, &.{ 1, 0, 1, 0, 3 }, fixture_wm_states[0..fixture_wm_count]);
+    try t.expectEqualSlices(u32, &.{ 1, 1, 0, 1, 1, 0, 3, 3 }, fixture_wm_states[0..fixture_wm_count]);
     // A later owner-authorized restore acknowledges real visibility.
     iconic.minimized = false;
     c.xwm_set_minimized(iconic, false);
-    try t.expectEqualSlices(u32, &.{ 1, 0, 1, 0, 3, 1 }, fixture_wm_states[0..fixture_wm_count]);
+    try t.expectEqualSlices(u32, &.{ 1, 1, 0, 1, 1, 0, 3, 3, 1 }, fixture_wm_states[0..fixture_wm_count]);
     // Only IconicState is a request, and once is enough.
     const Ask = struct {
         fn change(value: u32) void {
@@ -1167,7 +1171,7 @@ test "native XWM advertises and applies real EWMH cover geometry only after X an
     Ask.change(3);
     Ask.change(3);
     try expect(iconic.minimized);
-    try t.expectEqualSlices(u32, &.{ 1, 0, 1, 0, 3, 1, 3 }, fixture_wm_states[0..fixture_wm_count]);
+    try t.expectEqualSlices(u32, &.{ 1, 1, 0, 1, 1, 0, 3, 3, 1, 3 }, fixture_wm_states[0..fixture_wm_count]);
     Ask.change(1);
     try expect(iconic.minimized);
     // Between its map and its first picture a window can ask as well.
@@ -1187,7 +1191,7 @@ test "native XWM advertises and applies real EWMH cover geometry only after X an
     early.visual.buffer = &buffer;
     state.commit(3);
     try expect(early.map_id != 0 and early.minimized);
-    try t.expectEqualSlices(u32, &.{ 1, 3 }, fixture_wm_states[0..fixture_wm_count]);
+    try t.expectEqualSlices(u32, &.{ 1, 3, 3 }, fixture_wm_states[0..fixture_wm_count]);
     state.destroySurface(3);
     state.destroySurface(0);
     // Window and manager allocations remain until the normal cleanup.

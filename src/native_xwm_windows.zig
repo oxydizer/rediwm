@@ -778,6 +778,13 @@ export fn xwm_mapped(surface: *Surface) void {
     const manager = Manager.of(surface.server).?;
     const window = Window.of(surface).?;
     if (!window.override_redirect and window.iconic) surface.minimized = true;
+    // The state again, now that the window is shown. Wine takes a first
+    // NormalState for a passing one when it had started the window minimized,
+    // and holds every later request back until it is told once more.
+    if (window.mapped) {
+        window.publishWmState(manager, true);
+        _ = c.xcb_flush(manager.connection);
+    }
     _ = window.updateOwner(manager);
     var it = all(manager);
     while (it.next()) |child| {

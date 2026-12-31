@@ -297,6 +297,7 @@ static void maybe_request_fullscreen(void) {
     uint32_t icon = 0;
     if (!wait_normal_for_fullscreen || wm_state(&icon) != 1 || icon != XCB_NONE)
         return;
+    if (--wait_normal_for_fullscreen) return;
     wait_normal_for_fullscreen = 0;
     mode_change(root_screen, "1 1");
     printf("fullscreen-requested\n");
@@ -336,6 +337,12 @@ static int handle_command(xcb_screen_t *screen, const char *line) {
     if (strcmp(line, "fullscreen-after-normal") == 0) {
         wait_normal_for_fullscreen = 1;
         maybe_request_fullscreen();
+        return 0;
+    }
+    // Before the map. Wine does so for a window that it had started minimized.
+    if (strcmp(line, "fullscreen-after-second-normal") == 0) {
+        if (mapped) return 1;
+        wait_normal_for_fullscreen = 2;
         return 0;
     }
     if (strcmp(line, "mode-premap-iconic") == 0 || strcmp(line, "mode-premap-normal") == 0) {
