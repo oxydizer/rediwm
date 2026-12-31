@@ -27,6 +27,7 @@ pub const Atoms = struct {
     pid: Atom = 0,
     change_state: Atom = 0,
     motif: Atom = 0,
+    take_focus: Atom = 0,
     move_resize: Atom = 0,
 
     pub fn modeAtoms(self: Atoms) @import("native_xwm_mode.zig").Atoms {
@@ -107,6 +108,7 @@ pub const Manager = struct {
         self.atoms.pid = xwm_atom(self.connection, "_NET_WM_PID");
         self.atoms.motif = xwm_atom(self.connection, "_MOTIF_WM_HINTS");
         self.atoms.move_resize = xwm_atom(self.connection, "_NET_WM_MOVERESIZE");
+        self.atoms.take_focus = xwm_atom(self.connection, "WM_TAKE_FOCUS");
         self.atoms.change_state = xwm_atom(self.connection, "WM_CHANGE_STATE");
         self.atoms.fullscreen = xwm_atom(self.connection, "_NET_WM_STATE_FULLSCREEN");
         self.atoms.horizontal = xwm_atom(self.connection, "_NET_WM_STATE_MAXIMIZED_HORZ");
