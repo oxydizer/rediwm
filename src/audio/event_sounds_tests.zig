@@ -276,11 +276,12 @@ test "event sounds: hidden native panel during lock does not suppress unlock" {
     // Ordinary desktop: lock hides the panel and sets the presentation
     // game_dnd bit. Its duplicate lock receipt must not replace the snapshot.
     s.lockChanged(true, quiet.changed(true, false, false));
+    try t.expectEqualStrings("screen-lock", try f.played());
     f.host.blocked = true;
     s.lockChanged(true, quiet.changed(true, false, true));
     f.host.blocked = false;
     s.lockChanged(false, quiet.changed(false, false, true));
-    try t.expectEqualStrings("screen-lock\nscreen-unlock", try f.played());
+    try t.expectEqualStrings("screen-unlock", try f.played());
     // Real DND and a previously quiet fullscreen game remain silent.
     s.lockChanged(true, quiet.changed(true, true, false));
     s.lockChanged(false, quiet.changed(false, true, true));
