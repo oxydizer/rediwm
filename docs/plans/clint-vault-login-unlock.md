@@ -60,10 +60,12 @@ environment; the DM strips that key before spawning any child. This channel is
 never inherited by the session. The DM then holds the token only for the short
 worker rendezvous. Capture failure is never a login failure.
 
-This is a proposed transport design, not an installed PAM module. Enable no
-PAM entry until the actual transport, expiry, descriptor cleanup and login
-failure paths are qualified. No credential is transferred in the worker
-foundation commit.
+The capture and relay fixtures are noninstalled and use synthetic tokens.
+The integrated candidate adds optional normal-password entries only to the
+packaged Arch profile, with the PAM module installed beside other RediWM
+libraries. The user option still defaults off. It is not qualified for
+installation until the actual build and live login acceptance; do not enable
+it for other PAM profiles until their packaging and login tests pass.
 
 ## Qualification
 

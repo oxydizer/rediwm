@@ -27,6 +27,7 @@ pub const State = struct {
     first: ?Response = null,
     confirming: bool = false,
     retry: bool = false,
+    login_attempted: bool = false,
     compose: ui.compose.Compose = .{},
 
     fn clear(self: *State) void {
@@ -42,27 +43,42 @@ pub const State = struct {
 pub fn configure(self: *Host) void {
     const v = &self.vault;
     if (!v.ready) return;
-    if (self.preferences == null or !self.preferences.?.secret_service_enabled) return stop(self);
+    if (self.preferences == null or !self.preferences.?.secret_service_enabled) {
+        if (self.verifiedLogin() and self.localLogin()) v.login_attempted = true;
+        return stop(self);
+    }
     if (v.child != null or !self.verifiedLogin() or !self.localLogin()) return;
-    launch(self) catch return;
+    const offer_login = !v.login_attempted and !self.session_locked and self.preferences.?.secret_service_login_unlock;
+    v.login_attempted = true;
+    launch(self, offer_login) catch return;
     if (self.session_locked) control(self, .block);
 }
 
-fn launch(self: *Host) !void {
+fn launch(self: *Host, offer_login: bool) !void {
     const v = &self.vault;
     const dir = try std.process.executableDirPathAlloc(self.io, alloc);
     defer alloc.free(dir);
     const path = try std.fs.path.joinZ(alloc, &.{ dir, "rediwm-secret-service" });
     defer alloc.free(path);
     const args = [_:null]?[*:0]const u8{path.ptr};
-    var env: [4:null]?[*:0]const u8 = @splat(null);
-    var storage: [4][4200]u8 = undefined;
+    var env: [5:null]?[*:0]const u8 = @splat(null);
+    var storage: [5][4200]u8 = undefined;
+    var count: usize = 0;
     inline for (.{ "HOME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "XDG_DATA_HOME" }, 0..) |name, i| {
         if (self.env.getPosix(name)) |value| {
             const entry = try std.fmt.bufPrint(storage[i][0 .. storage[i].len - 1], name ++ "={s}", .{value});
             storage[i][entry.len] = 0;
-            env[i] = storage[i][0..entry.len :0].ptr;
+            env[count] = storage[i][0..entry.len :0].ptr;
+            count += 1;
         } else if (i != 3) return error.MissingSession;
+    }
+    if (offer_login) {
+        if (self.env.getPosix("REDIWM_VAULT_LOGIN_RENDEZVOUS")) |name| {
+            if (std.fmt.bufPrint(storage[4][0 .. storage[4].len - 1], "REDIWM_VAULT_LOGIN_RENDEZVOUS={s}", .{name})) |entry| {
+                storage[4][entry.len] = 0;
+                env[count] = storage[4][0..entry.len :0].ptr;
+            } else |_| {}
+        }
     }
     var pair = try socket.Pair.create();
     defer pair.close();
@@ -103,6 +119,7 @@ pub fn stop(self: *Host) void {
 }
 
 pub fn control(self: *Host, cmd: link.Command) void {
+    if (cmd == .lock or cmd == .block) self.vault.login_attempted = true;
     const fd = self.vault.endpoint.fd orelse return;
     if (cmd == .lock or cmd == .block) close(self);
     link.command(fd, cmd) catch stop(self);

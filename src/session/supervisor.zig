@@ -128,6 +128,8 @@ pub fn supervise(comptime Publication: type, options: Options(Publication)) !u8 
             return err;
         };
         sys.close(child);
+        // A compositor restart cannot repeat a login-time vault attempt.
+        _ = options.env.swapRemove("REDIWM_VAULT_LOGIN_RENDEZVOUS");
         const process = try Handle.open(pid);
         // Whatever this loop starts next continues the login, it is none.
         try options.env.put(@import("launch_policy.zig").restarted_env, "1");

@@ -24,6 +24,16 @@ extern "c" fn rediwm_pam_end(pamh: *pam_handle_t, status: c_int) c_int;
 extern "c" fn rediwm_pam_getenvlist(pamh: *pam_handle_t) ?[*:null]?[*:0]u8;
 extern "c" fn rediwm_pam_strerror(pamh: *pam_handle_t, err: c_int) [*:0]const u8;
 
+const VaultRelay = opaque {};
+extern "c" fn rediwm_login_capture_pair(fds: *[2]c_int) c_int;
+extern "c" fn rediwm_login_relay_start_installed(capture_fd: c_int) ?*VaultRelay;
+extern "c" fn rediwm_login_relay_name(relay: ?*VaultRelay) ?[*:0]const u8;
+extern "c" fn rediwm_login_relay_fd(relay: ?*VaultRelay) c_int;
+extern "c" fn rediwm_login_relay_remaining(relay: ?*VaultRelay) c_int;
+extern "c" fn rediwm_login_relay_dispatch(relay: ?*VaultRelay, session: linux.pid_t, uid: u32) c_int;
+extern "c" fn rediwm_login_relay_retire(relay: ?*VaultRelay) void;
+extern "c" fn rediwm_login_relay_free(relay: ?*VaultRelay) void;
+
 const PAM_SUCCESS: c_int = 0;
 const PAM_ESTABLISH_CRED: c_int = 0x0002;
 const PAM_DELETE_CRED: c_int = 0x0004;
@@ -55,6 +65,21 @@ pub fn runWorker(ctrl_fd: c_int, greeter_fd: c_int, confdir: ?[]const u8, is_tes
     };
     var pam_status: c_int = PAM_SUCCESS;
     defer _ = rediwm_pam_end(pamh, pam_status);
+
+    // The optional PAM adapter sees this root-only socket pair. Neither
+    // endpoint survives the session fork. Failure never changes login.
+    var capture = [2]c_int{ -1, -1 };
+    defer for (&capture) |*fd| {
+        if (fd.* >= 0) _ = linux.close(fd.*);
+    };
+    if (!is_test and !is_greeter and std.mem.eql(u8, init.service, "rediwm-dm")) {
+        if (rediwm_login_capture_pair(&capture) == 0) {
+            var text: [80]u8 = undefined;
+            if (std.fmt.bufPrintSentinel(&text, "REDIWM_VAULT_PAM_FD={d}", .{capture[1]}, 0)) |entry| {
+                _ = rediwm_pam_putenv(pamh, entry.ptr);
+            } else |_| {}
+        }
+    }
 
     pam_status = rediwm_pam_authenticate(pamh);
     if (pam_status != PAM_SUCCESS) {
@@ -93,6 +118,21 @@ pub fn runWorker(ctrl_fd: c_int, greeter_fd: c_int, confdir: ?[]const u8, is_tes
     }
     defer _ = rediwm_pam_close_session(pamh);
 
+    // Only the canonical Clint password login can get a rendezvous. The
+    // adapter's packet is never passed to the login shell or compositor.
+    const acct = account(a, user_z);
+    const relay = if (capture[0] >= 0 and acct.found and acct.uid != 0 and
+        std.mem.eql(u8, start.desktop, "rediwm-clint-experimental"))
+        rediwm_login_relay_start_installed(capture[0])
+    else
+        null;
+    defer rediwm_login_relay_free(relay);
+    _ = rediwm_pam_putenv(pamh, "REDIWM_VAULT_PAM_FD");
+    for (&capture) |*fd| {
+        if (fd.* >= 0) _ = linux.close(fd.*);
+        fd.* = -1;
+    }
+
     // From here on, termination signals mean "end the session", read through
     // a signalfd. The child restores an empty mask before exec.
     var mask = linux.sigemptyset();
@@ -107,7 +147,7 @@ pub fn runWorker(ctrl_fd: c_int, greeter_fd: c_int, confdir: ?[]const u8, is_tes
     // The session writes one byte here once its first frame is on screen.
     var ready = [2]i32{ -1, -1 };
     if (start.ready and linux.errno(linux.pipe2(&ready, .{ .CLOEXEC = true })) != .SUCCESS) ready = .{ -1, -1 };
-    const env = try sessionEnv(a, pamh, init.user, start.desktops, greeter_fd >= 0, start.login_started_ns, ready[1] >= 0, start.splash);
+    const env = try sessionEnv(a, pamh, init.user, start.desktops, greeter_fd >= 0, start.login_started_ns, ready[1] >= 0, start.splash, rediwm_login_relay_name(relay));
     const fork_rc = linux.fork();
     if (linux.errno(fork_rc) != .SUCCESS) {
         report(ctrl_fd, .session_failed, "fork failed");
@@ -118,7 +158,7 @@ pub fn runWorker(ctrl_fd: c_int, greeter_fd: c_int, confdir: ?[]const u8, is_tes
     if (ready[1] >= 0) _ = linux.close(ready[1]);
 
     report(ctrl_fd, .session_started, "");
-    const status = supervise(pid, @intCast(signal_fd), ctrl_fd, ready[0]);
+    const status = supervise(pid, @intCast(signal_fd), ctrl_fd, ready[0], relay, acct.uid);
     var buf: [32]u8 = undefined;
     report(ctrl_fd, .session_ended, std.fmt.bufPrint(&buf, "{d}", .{status}) catch "");
     return 0;
@@ -129,7 +169,7 @@ pub fn runWorker(ctrl_fd: c_int, greeter_fd: c_int, confdir: ?[]const u8, is_tes
 /// Waits for the session, forwarding a stop signal, and reports the bytes it
 /// writes on `ready_fd` (or -1): `V` as `session_vt`, `R` as `session_ready`,
 /// `L` as `session_leaving`.
-fn supervise(pid: linux.pid_t, signal_fd: i32, ctrl_fd: c_int, ready_fd: i32) u32 {
+fn supervise(pid: linux.pid_t, signal_fd: i32, ctrl_fd: c_int, ready_fd: i32, relay: ?*VaultRelay, uid: u32) u32 {
     var ready = ready_fd;
     defer if (ready >= 0) {
         _ = linux.close(ready);
@@ -139,12 +179,15 @@ fn supervise(pid: linux.pid_t, signal_fd: i32, ctrl_fd: c_int, ready_fd: i32) u3
         var deadline: ?i64 = null;
         var killed = false;
         while (true) {
+            const vault_timeout = rediwm_login_relay_remaining(relay);
             var fds = [_]linux.pollfd{
                 .{ .fd = process.fd, .events = linux.POLL.IN, .revents = 0 },
                 .{ .fd = signal_fd, .events = linux.POLL.IN, .revents = 0 },
                 .{ .fd = ready, .events = linux.POLL.IN, .revents = 0 },
+                .{ .fd = rediwm_login_relay_fd(relay), .events = linux.POLL.IN, .revents = 0 },
             };
-            const timeout: i32 = if (deadline) |at| @intCast(@max(0, at - monotonicMs())) else -1;
+            const stop_timeout: i32 = if (deadline) |at| @intCast(@max(0, at - monotonicMs())) else -1;
+            const timeout: i32 = if (vault_timeout < 0) stop_timeout else if (stop_timeout < 0) vault_timeout else @min(vault_timeout, stop_timeout);
             const result = linux.poll(&fds, fds.len, timeout);
             if (linux.errno(result) == .INTR) continue;
             if (linux.errno(result) != .SUCCESS) break;
@@ -157,6 +200,7 @@ fn supervise(pid: linux.pid_t, signal_fd: i32, ctrl_fd: c_int, ready_fd: i32) u3
                     'V' => report(ctrl_fd, .session_vt, ""),
                     'R' => report(ctrl_fd, .session_ready, ""),
                     'L' => {
+                        rediwm_login_relay_retire(relay);
                         report(ctrl_fd, .session_leaving, "");
                         done = true;
                     },
@@ -170,16 +214,19 @@ fn supervise(pid: linux.pid_t, signal_fd: i32, ctrl_fd: c_int, ready_fd: i32) u3
                 continue;
             }
             if (fds[1].revents != 0) {
+                rediwm_login_relay_retire(relay);
                 var info: linux.signalfd_siginfo = undefined;
                 _ = linux.read(signal_fd, std.mem.asBytes(&info).ptr, @sizeOf(linux.signalfd_siginfo));
                 if (deadline == null) {
                     signalGroup(pid, .TERM);
                     deadline = monotonicMs() + stop_grace_ms;
                 }
-            } else if (result == 0 and !killed) {
+            } else if (deadline != null and monotonicMs() >= deadline.? and !killed) {
                 signalGroup(pid, .KILL);
                 killed = true;
                 deadline = null;
+            } else if (deadline == null and fds[3].revents & linux.POLL.IN != 0) {
+                _ = rediwm_login_relay_dispatch(relay, pid, uid);
             }
         }
     } else |_| {}
@@ -217,10 +264,10 @@ fn account(a: std.mem.Allocator, user_z: [:0]const u8) Account {
 
 /// The child's environment: PAM's (XDG_RUNTIME_DIR, XDG_SESSION_ID...) plus
 /// the account's identity. Keys we set ourselves are never taken from PAM.
-fn sessionEnv(a: std.mem.Allocator, pamh: *pam_handle_t, user: []const u8, desktops: []const u8, greeter: bool, login_started_ns: u64, ready: bool, splash: bool) ![:null]?[*:0]const u8 {
+fn sessionEnv(a: std.mem.Allocator, pamh: *pam_handle_t, user: []const u8, desktops: []const u8, greeter: bool, login_started_ns: u64, ready: bool, splash: bool, rendezvous: ?[*:0]const u8) ![:null]?[*:0]const u8 {
     const user_z = try a.dupeSentinel(u8, user, 0);
     const acct = account(a, user_z);
-    const owned = [_][]const u8{ "HOME", "USER", "LOGNAME", "SHELL", "XDG_CURRENT_DESKTOP", "REDIWM_GREETER_FD", "REDIWM_LOGIN_STARTED_NS", "REDIWM_DM_READY_FD", "REDIWM_DM_SPLASH" };
+    const owned = [_][]const u8{ "HOME", "USER", "LOGNAME", "SHELL", "XDG_CURRENT_DESKTOP", "REDIWM_GREETER_FD", "REDIWM_LOGIN_STARTED_NS", "REDIWM_DM_READY_FD", "REDIWM_DM_SPLASH", "REDIWM_VAULT_PAM_FD", "REDIWM_VAULT_LOGIN_RENDEZVOUS" };
     var list: std.ArrayList(?[*:0]const u8) = .empty;
     var has_path = false;
     if (rediwm_pam_getenvlist(pamh)) |pam_env| {
@@ -246,6 +293,13 @@ fn sessionEnv(a: std.mem.Allocator, pamh: *pam_handle_t, user: []const u8, deskt
     if (ready) try list.append(a, if (greeter) "REDIWM_DM_READY_FD=4" else "REDIWM_DM_READY_FD=3");
     if (splash) try list.append(a, "REDIWM_DM_SPLASH=1");
     if (!greeter and login_started_ns != 0) try list.append(a, try std.fmt.allocPrintSentinel(a, "REDIWM_LOGIN_STARTED_NS={d}", .{login_started_ns}, 0));
+    // This is a non-secret random socket name. Allocation failure leaves
+    // the worker locked; ordinary session startup must still succeed.
+    if (rendezvous) |name| {
+        if (std.fmt.allocPrintSentinel(a, "REDIWM_VAULT_LOGIN_RENDEZVOUS={s}", .{std.mem.span(name)}, 0)) |entry| {
+            list.append(a, entry.ptr) catch {};
+        } else |_| {}
+    }
     return list.toOwnedSliceSentinel(a, null);
 }
 

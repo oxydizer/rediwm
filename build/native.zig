@@ -177,7 +177,10 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
     secret_worker.root_module.linkSystemLibrary("crypto", .{});
     secret_worker.root_module.addCSourceFile(.{ .file = b.path("src/secret_service/session_handshake.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     secret_worker.root_module.addCSourceFile(.{ .file = b.path("src/secret_service/session_cipher.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
-    b.installArtifact(secret_worker);
+    secret_worker.root_module.addCSourceFile(.{ .file = b.path("src/secret_service/login_relay.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    const install_secret_worker = b.addInstallArtifact(secret_worker, .{});
+    b.getInstallStep().dependOn(&install_secret_worker.step);
+    b.step("rediwm-secret-service", "Build and stage the Secret Service worker").dependOn(&install_secret_worker.step);
     inline for (.{ "wayland-server", "wayland-client", "pixman-1", "cairo", "freetype2", "harfbuzz", "fontconfig", "xkbcommon", "m" }) |lib| module.linkSystemLibrary(lib, .{});
     addDesktopTests(b, module, ctx.desktop_model, &geometry_abi_run.step);
     const strict_dwt_tests = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("src/input/strict_dwt.zig"), .target = target, .optimize = module.optimize.? }) });

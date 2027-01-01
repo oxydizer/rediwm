@@ -29,7 +29,11 @@ pub fn main(init: std.process.Init) !u8 {
     var env = try environ.createMap(allocator);
     defer env.deinit();
     for ([_][]const u8{ "REDIWM_LOGIN_SESSION", "REDIWM_SESSION_PRIMARY", "REDIWM_SESSION_FD", @import("session/secret_lifecycle_reports.zig").opt_in }) |key| _ = env.swapRemove(key);
-    if (native) native_launch.clearSelectors(&env);
+    if (native) {
+        native_launch.clearSelectors(&env);
+    } else {
+        _ = env.swapRemove("REDIWM_VAULT_LOGIN_RENDEZVOUS");
+    }
     if (login.owns_session) {
         _ = env.swapRemove("XDG_SESSION_COOKIE");
         _ = env.swapRemove("XDG_SESSION_ID");
@@ -53,7 +57,10 @@ pub fn main(init: std.process.Init) !u8 {
         try native_launch.apply(choice, &env);
         // A nested comparison session never claims a login or publishes
         // activation state, even when launched from a verified login.
-        if (choice.target.nestedSession()) return launch(init.io, arena, &env, null);
+        if (choice.target.nestedSession()) {
+            _ = env.swapRemove("REDIWM_VAULT_LOGIN_RENDEZVOUS");
+            return launch(init.io, arena, &env, null);
+        }
         // Physical selection is explicit. Verification and publication below
         // still use the same login-manager checks as the regular supervisor.
     }
@@ -83,6 +90,7 @@ pub fn main(init: std.process.Init) !u8 {
         }
     };
 
+    if (lease == null) _ = env.swapRemove("REDIWM_VAULT_LOGIN_RENDEZVOUS");
     return launch(init.io, arena, &env, if (lease) |*held| held else null);
 }
 

@@ -160,6 +160,22 @@ fail:
     rediwm_login_relay_free(r);
     return NULL;
 }
+/* Root DM workers derive the installed sibling from their own executable,
+ * never from the login user's environment or desktop Exec string. */
+struct rediwm_login_relay *rediwm_login_relay_start_installed(int capture_fd) {
+    char path[4096];
+    ssize_t n = readlink("/proc/self/exe", path, sizeof path - 1);
+    if (n <= 0 || n >= (ssize_t)sizeof path - 1) return NULL;
+    path[n] = 0;
+    char *end = strrchr(path, '/');
+    if (!end || sizeof path - (size_t)(end + 1 - path) < sizeof "rediwm-secret-service")
+        return NULL;
+    memcpy(end + 1, "rediwm-secret-service", sizeof "rediwm-secret-service");
+    return rediwm_login_relay_start(capture_fd, path);
+}
+int rediwm_login_capture_pair(int *fds) {
+    return socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC | SOCK_NONBLOCK, 0, fds);
+}
 const char *rediwm_login_relay_name(const struct rediwm_login_relay *r) {
     return r && r->length ? r->name : NULL;
 }

@@ -11,6 +11,7 @@ const discovery = @import("provider_discovery.zig");
 const startup = @import("startup_gate.zig");
 const secure = @import("../network/secure_allocator.zig").allocator;
 const channel = @import("prompt_channel.zig");
+const login_unlock = @import("login_unlock_attempt.zig");
 const wire = dbus.wire;
 const C = dbus.Connection;
 const bus = dbus.connection.bus_name;
@@ -23,6 +24,7 @@ pub const UI = struct {
     open: *const fn (*anyopaque, local.Ticket) bool,
     quiet: *const fn (*anyopaque) bool,
     close: *const fn (*anyopaque) void,
+    login_ready: ?*const fn (*anyopaque) void = null,
 };
 
 // Only the single filesystem socket in the login user's private runtime
@@ -203,6 +205,9 @@ pub const App = struct {
         msg.body.done() catch return self.fail();
         if (value != 1 or !self.gate.claimResult(self.claim, .primary_owner)) return self.fail();
         self.named = true;
+        // Before servicing application requests, permit the worker's one
+        // private login attempt. Ordinary test/UI hosts have no callback.
+        if (self.ui.login_ready) |ready| ready(self.ui.owner);
     }
 
     fn ownerChanged(raw: ?*anyopaque, conn: *C, message: wire.Message) !void {
@@ -291,6 +296,29 @@ pub const App = struct {
             self.fail();
             return error.Unavailable;
         };
+    }
+
+    fn loginCurrent(raw: *anyopaque) bool {
+        const self: *App = @ptrCast(@alignCast(raw));
+        return self.named and !self.blocked and self.ticket == null and
+            self.conn != null and !self.conn.?.closed and self.quiet();
+    }
+
+    /// Internal worker entry only, never registered on the bus. The caller
+    /// has already verified the originating root PAM relay and opt-in.
+    pub fn loginUnlock(self: *App, attempt: *login_unlock.Attempt, credential: []u8) void {
+        self.invalidateChecks(null);
+        const result = attempt.run(&self.state.store, .{
+            .enabled = true,
+            .normal_user_session = true,
+            .qualified_local_adapter = true,
+            .own_provider_verified = self.named,
+            .local_login_verified = true,
+            .method = .password,
+        }, credential, self, loginCurrent);
+        if (result != .authenticated) return;
+        self.state.change = .unlocked;
+        self.sync(self.conn.?) catch self.fail();
     }
 
     pub fn cancelPrompt(self: *App) void {
