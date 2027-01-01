@@ -163,3 +163,132 @@ Use no private data or real authentication responses.
 The fake Vulkan transfer check in `tests/native_scene/vulkan.zig` and
 the SHM lock/late-flip replay in `tests/native_scene/capture.zig` exercise
 separate boundaries. Neither renders physical pixels or proves KMS handoff.
+
+## Paired Renoir measurements (after approval only)
+
+Use one build, kernel, Mesa, card, 125% SDR head, fixed refresh, VRR off,
+AC profile, cursor theme, client versions and placement. Disable sharing,
+recording and screenshot tools. Keep the same Xwayland mode. Alternate
+GLES / Vulkan / Vulkan / GLES with equal warm-up and cooldown. Use a fresh
+login per workload. Record renderer and fallback evidence above. Do not
+count Pixman or a restarted GLES child as Vulkan.
+
+Apply only these diagnostics to the approved one-shot supervisor environment
+for both variants. Use the original argv for GLES and the same argv with
+`--vulkan` first for Vulkan. Keep overlay, damage repair, late scheduling,
+adaptive, cursor-immediate, target and fence experiments unset. GLES live
+overlay promotion would change the workload. Never set BENCH_FD in a real
+login (src/native_desktop.zig rejects it).
+
+```bash
+export REDIWM_NATIVE_KMS_TIMING=1 REDIWM_NATIVE_SCANOUT_TRACE=1
+export REDIWM_NATIVE_CURSOR_DIAGNOSTICS=1 REDIWM_NATIVE_CURSOR_PROBE=1
+```
+
+Build the *clients only* once from the same checkout, outside measurements.
+Use Bash, the existing test dependencies and a private local directory.
+Keep its absolute path as D across logins. Run the commands from the checkout root.
+
+```bash
+export D=$(mktemp -d)
+PYTHONPATH=tests python3 -B - <<'PY'
+import os, pathlib, presentation_time, wlr_protocols
+root = pathlib.Path(os.environ["D"])
+for name in ("shm", "egl", "game"):
+    d = root / name
+    d.mkdir()
+    if name == "game":
+        wlr_protocols.compile_fixture(d)
+    else:
+        presentation_time.build_client(d, scanout=name == "egl")
+PY
+```
+
+For each run set R to a new absolute results directory, PID to the verified compositor
+child, CARD to its sysfs card basename and OUT to its actual Wayland output
+name. Record the PID/exe again afterward. Redirect output offscreen. Example
+30-second cost window (sysstat, same sampling overhead on both sides):
+
+```bash
+mkdir -m700 "$R" || exit 1
+readlink -e "/proc/$PID/exe" > "$R/exe"
+LC_ALL=C pidstat -u -w -p "$PID" 1 30 > "$R/cpu" &
+cpu=$!
+busy="/sys/class/drm/$CARD/device/gpu_busy_percent"
+if test -r "$busy"; then
+  for i in {1..30}; do cat "$busy"; sleep 1; done > "$R/gpu" &
+  gpu=$!
+fi
+wait "$cpu"
+if test -r "$busy"; then wait "$gpu"; fi
+```
+
+Run the sampler concurrently with one row below after 15 s settling.
+Report compositor CPU and context switches/s, plus median and peak device
+busy if available. Device busy includes the client. Do not normalize a
+30 s sample by a shorter burst. For fixed-count probes report timing
+separately, or sample only whole seconds within the burst.
+
+| Workload | Bounded action and receipt |
+|---|---|
+| Idle | 30 s static desktop, no pointer movement or terminal output. Compare CPU, switches and unexpected continuous flips. |
+| Composed move, then separate resize | Same floating window and background, 30 s each. Repeat a horizontal out-and-back drag or right-edge resize between marked endpoints every 2 s. Require composed completions and unchanged cursor mode. Manual variation limits fine comparisons. |
+| Upload | Windowed SHM command below, fresh full-damage 320×200 buffers. Check content changes and composed flips. Optional separate GLES diagnostic with REDIWM_NATIVE_SHM_UPLOAD_PROBE=1 reports clint-shm-actual. Vulkan has no equivalent byte counter. |
+| Direct candidate | Fullscreen EGL command below, same client on both. Require flags bit 8 and completed_direct increments plus the independent plane evidence above. Logical-size buffers at 125% can be rejected. Record the admission reason and classify as composed if so. Never change scale on just one side. |
+| Async | Separate game command below under identical approved tearing policy, first vsync then async. This SHM client tests tearing independently of direct scanout. |
+
+Run **one** command per session. Each presentation client waits for feedback
+before submitting again. These measure paced client intervals, not maximum
+throughput. The game alternates fullscreen colors. Skip if flashing is unsafe.
+
+```bash
+set -eo pipefail
+yes_present() { printf 'present\n%.0s' {1..600}; }
+yes_present | timeout -k 2 45 "$D/shm/client" 2 > "$R/frames"
+yes_present | EGL_PLATFORM=wayland timeout -k 2 45 "$D/egl/client" 2 --fullscreen-output "$OUT" > "$R/frames"
+# Set HINT to vsync or async for separate runs.
+{ echo "$HINT"; printf 'frame\n%.0s' {1..120}; } | timeout -k 2 30 "$D/game/fixture" game > "$R/game"
+awk '$1=="shown" {n[$3]++} END {print "waited",n[1]+0,"immediate",n[0]+0}' "$R/game"
+```
+
+For SHM/EGL, retain raw output and reject discarded, mixed-output or
+mixed-path samples. Exclude the first 30 single frames from percentiles.
+
+```bash
+PYTHONPATH=tests python3 -B - "$R/frames" <<'PY'
+import sys, math
+from presentation_time import parse_presented
+lines = open(sys.argv[1]).read().splitlines()
+assert not any(x.startswith("discarded") for x in lines)
+rows = [parse_presented(x) for x in lines if x.startswith("presented single ")]
+assert len(rows) == 600
+rows = rows[30:]
+paths = {(r["output"], r["flags"] & 9) for r in rows}
+print(paths)
+assert len(paths) == 1
+t = [r["sec"]*10**9 + r["nsec"] for r in rows]
+dt = sorted((b-a)/10**6 for a,b in zip(t,t[1:]))
+assert dt[0] > 0
+print("intervals, p50/p95/p99/max ms", len(dt),
+      *(dt[math.ceil(p*len(dt))-1] for p in (.50,.95,.99,1)))
+PY
+```
+
+After orderly logout, before another Clint login rotates session.log,
+collect the same user's report from a separate shell:
+
+```bash
+grep -E 'native Vulkan|native compositor launch|clint-(kms|refresh-rate|scanout|async-flips|cursor|shm-|live-overlay)' \
+  "${XDG_STATE_HOME:-$HOME/.local/state}/rediwm-native/session.log" > "$R/summary"
+```
+
+KMS reports span a timing segment including setup and teardown. Compare
+completed, abandoned, failed, invalid clocks, queue and dispatch p95 upper
+bounds with counts. Never use queued/bypass or async accepted as completions.
+Require 122 shown callbacks for game, including initial and hint. Zero
+immediate callbacks means async unproven. Cursor p95/p99 end at hardware
+move acceptance. Private clint-move-latency requires the isolated harness.
+Neither is photon latency. Reject fallback, stale frames, unexpected path
+changes or unmatched samples. Flag repeatable worse tails, idle churn or
+cost beyond paired run scatter for investigation. Report inconclusive
+when path or sample quality differs. Keep optimization experiments separate.
