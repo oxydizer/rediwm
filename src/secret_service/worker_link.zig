@@ -5,7 +5,7 @@ const c = std.c;
 const posix = std.posix;
 const Ticket = @import("prompt_frame.zig").Ticket;
 pub const Command = enum(u8) {
-    start = 'S', manual = 'M', lock = 'L', block = 'B', unblock = 'U',
+    start = 'S', manual = 'M', rotate = 'P', lock = 'L', block = 'B', unblock = 'U',
     ready = 'R', closed = 'D', rejected = 'F', refused = 'X',
 };
 
@@ -31,10 +31,11 @@ pub fn offer(fd: c_int, ticket: Ticket) !void {
 }
 
 pub fn ticketOf(data: []const u8) !Ticket {
-    if (data.len != 10 or data[0] != 'P' or data[1] > 1) return error.InvalidOffer;
+    if (data.len != 10 or data[0] != 'P') return error.InvalidOffer;
+    const mode = std.enums.fromInt(@import("prompt_frame.zig").Mode, data[1]) orelse return error.InvalidOffer;
     const generation = std.mem.readInt(u64, data[2..10], .little);
     if (generation == 0) return error.InvalidOffer;
-    return .{ .generation = generation, .mode = if (data[1] == 0) .setup else .unlock };
+    return .{ .generation = generation, .mode = mode };
 }
 
 pub fn receive(fd: c_int, bytes: []u8) !?[]const u8 {

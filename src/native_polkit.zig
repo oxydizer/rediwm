@@ -176,7 +176,10 @@ pub fn paint(self: *Host, pixels: [*]u32, width: i32, height: i32) bool {
     var action: [512]u8 = undefined;
     var lines: [4][]const u8 = undefined;
     if (vault) {
-        lines = .{ "RediWM App Secrets", if (v.first == null) "Unlock your vault" else "Create your vault",
+        lines = if (v.old != null) .{ "RediWM App Secrets", "Change vault passphrase",
+            if (!v.old_entered) "Verify your current passphrase" else "Choose a new passphrase of at least 12 bytes",
+            if (!v.old_entered) "Current vault passphrase" else if (v.confirming) "Repeat new passphrase" else "New vault passphrase" }
+        else .{ "RediWM App Secrets", if (v.first == null) "Unlock your vault" else "Create your vault",
             if (v.first == null) "Use your vault passphrase" else "Choose a passphrase of at least 12 bytes",
             if (v.confirming) "Repeat the passphrase" else "Vault passphrase" };
     } else {

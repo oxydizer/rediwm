@@ -50,17 +50,21 @@ pub const Controller = struct {
     pending: ?Pending = null,
     password: Input,
     confirmation: Input,
+    old_password: Input,
 
     pub fn init() !Controller {
         var password = try Input.init();
         errdefer password.deinit();
-        return .{ .password = password, .confirmation = try Input.init() };
+        var confirmation = try Input.init();
+        errdefer confirmation.deinit();
+        return .{ .password = password, .confirmation = confirmation, .old_password = try Input.init() };
     }
 
     pub fn deinit(self: *Controller) void {
         self.retire();
         self.password.deinit();
         self.confirmation.deinit();
+        self.old_password.deinit();
         self.* = undefined;
     }
 
@@ -69,7 +73,7 @@ pub const Controller = struct {
         switch (try store.vault.store.presence()) {
             .recovery_required => return error.RecoveryRequired,
             .absent => if (mode != .setup) return error.VaultMissing,
-            .existing => if (mode != .unlock) return error.VaultAlreadyExists,
+            .existing => if (mode == .setup) return error.VaultAlreadyExists,
         }
     }
 
@@ -111,16 +115,17 @@ pub const Controller = struct {
         self.pending = null;
         self.password.clear();
         self.confirmation.clear();
+        self.old_password.clear();
     }
 
-    pub const Field = enum { password, confirmation };
+    pub const Field = enum { password, confirmation, old_password };
 
     pub fn append(self: *Controller, ticket: Ticket, field: Field, now_ms: u64, bytes: []const u8) !void {
         _ = self.expire(now_ms);
         const pending = self.pending orelse return error.PromptRetired;
         if (!same(ticket, pending.ticket)) return error.PromptRetired;
-        if (field == .confirmation and ticket.mode != .setup) return error.InvalidInput;
-        const buffer = if (field == .password) &self.password else &self.confirmation;
+        if ((field == .confirmation and ticket.mode == .unlock) or (field == .old_password and ticket.mode != .rotate)) return error.InvalidInput;
+        const buffer = switch (field) { .password => &self.password, .confirmation => &self.confirmation, .old_password => &self.old_password };
         buffer.append(bytes) catch |err| {
             self.retire();
             return err;
@@ -131,7 +136,7 @@ pub const Controller = struct {
         _ = self.expire(now_ms);
         const pending = self.pending orelse return error.PromptRetired;
         if (!same(ticket, pending.ticket)) return error.PromptRetired;
-        if (field == .password) self.password.clear() else self.confirmation.clear();
+        switch (field) { .password => self.password.clear(), .confirmation => self.confirmation.clear(), .old_password => self.old_password.clear() }
     }
 
     /// One submission per ticket. The ticket is consumed before expensive
@@ -144,6 +149,7 @@ pub const Controller = struct {
         self.pending = null;
         defer self.password.clear();
         defer self.confirmation.clear();
+        defer self.old_password.clear();
         const password = &self.password;
         const confirmation = &self.confirmation;
         try validateMode(store, ticket.mode);
@@ -157,8 +163,14 @@ pub const Controller = struct {
                 try store.initialize(password.value());
             },
             .unlock => {
-                if (confirmation.len != 0) return error.InvalidInput;
+                if (confirmation.len != 0 or self.old_password.len != 0) return error.InvalidInput;
                 try store.unlock(password.value());
+            },
+            .rotate => {
+                if (self.old_password.len == 0 or password.len < min_setup_bytes) return error.InvalidPassphraseLength;
+                if (password.len != confirmation.len or std.crypto.timing_safe.compare(u8, password.bytes, confirmation.bytes, .little) != .eq)
+                    return error.ConfirmationMismatch;
+                try store.rotatePassword(self.old_password.value(), password.value());
             },
         }
     }
@@ -263,4 +275,49 @@ test "an orphaned authenticated predecessor never offers setup or automatic reco
     try std.testing.expectError(error.RecoveryRequired, controller.begin(&store, .setup, 0));
     try std.testing.expectError(error.RecoveryRequired, controller.begin(&store, .unlock, 0));
     try std.testing.expect(store.vault.isLocked());
+}
+
+
+test "rotation ticket requires old password and matching new fields, consumes and wipes all three" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try testDir(tmp.dir);
+    defer dir.close(io);
+    var store = try items.ItemStore.init(dir, io, std.testing.allocator);
+    defer store.deinit();
+    var controller = try Controller.init();
+    defer controller.deinit();
+    try std.testing.expectError(error.VaultMissing, controller.begin(&store, .rotate, 0));
+    try store.initialize(sample);
+    store.lock();
+    const next = "synthetic rotated password";
+    const rejected = try controller.begin(&store, .rotate, 1);
+    try controller.append(rejected, .old_password, 2, sample);
+    try controller.append(rejected, .password, 2, next);
+    try controller.append(rejected, .confirmation, 2, "synthetic mismatch");
+    try std.testing.expectError(error.ConfirmationMismatch, controller.submit(&store, rejected, 2));
+    try expectWiped(&controller.old_password);
+    try expectWiped(&controller.password);
+    try expectWiped(&controller.confirmation);
+    try store.unlock(sample);
+    store.lock();
+    const wrong = try controller.begin(&store, .rotate, 3);
+    try controller.append(wrong, .old_password, 4, "wrong password");
+    try controller.append(wrong, .password, 4, next);
+    try controller.append(wrong, .confirmation, 4, next);
+    try std.testing.expectError(error.AuthenticationFailed, controller.submit(&store, wrong, 4));
+    try expectWiped(&controller.old_password);
+    try std.testing.expect(store.vault.isLocked());
+    const accepted = try controller.begin(&store, .rotate, 5);
+    try controller.append(accepted, .old_password, 6, sample);
+    try controller.append(accepted, .password, 6, next);
+    try controller.append(accepted, .confirmation, 6, next);
+    try controller.submit(&store, accepted, 6);
+    try expectWiped(&controller.old_password);
+    try expectWiped(&controller.password);
+    try expectWiped(&controller.confirmation);
+    store.lock();
+    try std.testing.expectError(error.AuthenticationFailed, store.unlock(sample));
+    try store.unlock(next);
 }

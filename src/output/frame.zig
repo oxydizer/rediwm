@@ -327,6 +327,10 @@ pub fn runFrame(output: *Output) void {
     const wallpaper = @import("wallpaper.zig");
     wallpaper.tickFog(output, scene_output, now_ms);
     const water_animating = wallpaper.tickWater(output, scene_output, now_ms);
+    // Account switches may replace the wallpaper with a differently sized
+    // texture and change its crop. Resolve only after the lock view swaps the
+    // buffer, so the draw list never combines the old crop with the new texture.
+    const lock_animating = output.lock_view.sync(output);
     output.server.world.syncPresentation();
     if (panorama.refresh_pointer) output.server.input.refreshPointer();
     if (observing) stats.global_stats.projection_cpu.record(stats.nowNs() -% projection_started);
@@ -336,7 +340,6 @@ pub fn runFrame(output: *Output) void {
     // GPU timestamps enclose the scene submission, glass included (the output
     // pass blurs it). Polling happens later; no glFinish or synchronous reads.
     const gpu_active = if (output.server.gpu_timer) |timer| timer.begin() else false;
-    const lock_animating = output.lock_view.sync(output);
     const polkit_animating = if (output.server.polkit_dialog) |dialog|
         dialog.output == output.wlr_output and dialog.frame(now_ms)
     else

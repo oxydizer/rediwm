@@ -4,7 +4,12 @@ In a supervised primary desktop login, enable `secret_service_enabled = true` in
 the services section of the RediWM configuration. The existing default for a
 loaded configuration is enabled. Clint skips an absent or unreadable configuration,
 nested sessions and non-primary logins. Disabling the setting retires the provider.
-The optional login unlock setting has no effect. No PAM integration is needed.
+Optional `secret_service_login_unlock = true` enables one login-time attempt when
+using the normal packaged Arch rediwm-dm password login and its optional PAM
+adapter. The existing vault passphrase must match that login password. A wrong
+or absent token, autologin, other sessions or providers, or any relay failure
+leaves the vault locked. Login is independent. First use still requires manual
+setup. Other PAM profiles retain manual unlock until qualified.
 
 Use **Ctrl+Alt+Shift+U** on a direct keyboard (physical U position). Release the
 modifiers before typing. On first use choose a vault passphrase of at least 12

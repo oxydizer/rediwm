@@ -1,5 +1,6 @@
 #%PAM-1.0
 auth        include     system-local-login
+-auth       optional    /usr/lib/rediwm/pam_rediwm_vault.so
 -auth       optional    pam_gnome_keyring.so
 -auth       optional    pam_kwallet5.so
 
@@ -12,3 +13,4 @@ session     optional    pam_keyinit.so          force revoke
 session     include     system-local-login
 -session    optional    pam_gnome_keyring.so    auto_start
 -session    optional    pam_kwallet5.so         auto_start
+-session    optional    /usr/lib/rediwm/pam_rediwm_vault.so

@@ -25,15 +25,21 @@ pub const State = struct {
     named: bool = false,
     editor: ?Response = null,
     first: ?Response = null,
+    old: ?Response = null,
+    old_entered: bool = false,
     confirming: bool = false,
     retry: bool = false,
+    login_attempted: bool = false,
     compose: ui.compose.Compose = .{},
 
     fn clear(self: *State) void {
         if (self.editor) |*field| field.deinit();
         if (self.first) |*field| field.deinit();
+        if (self.old) |*field| field.deinit();
         self.editor = null;
         self.first = null;
+        self.old = null;
+        self.old_entered = false;
         self.confirming = false;
         self.compose.reset();
     }
@@ -42,27 +48,42 @@ pub const State = struct {
 pub fn configure(self: *Host) void {
     const v = &self.vault;
     if (!v.ready) return;
-    if (self.preferences == null or !self.preferences.?.secret_service_enabled) return stop(self);
+    if (self.preferences == null or !self.preferences.?.secret_service_enabled) {
+        if (self.verifiedLogin() and self.localLogin()) v.login_attempted = true;
+        return stop(self);
+    }
     if (v.child != null or !self.verifiedLogin() or !self.localLogin()) return;
-    launch(self) catch return;
+    const offer_login = !v.login_attempted and !self.session_locked and self.preferences.?.secret_service_login_unlock;
+    v.login_attempted = true;
+    launch(self, offer_login) catch return;
     if (self.session_locked) control(self, .block);
 }
 
-fn launch(self: *Host) !void {
+fn launch(self: *Host, offer_login: bool) !void {
     const v = &self.vault;
     const dir = try std.process.executableDirPathAlloc(self.io, alloc);
     defer alloc.free(dir);
     const path = try std.fs.path.joinZ(alloc, &.{ dir, "rediwm-secret-service" });
     defer alloc.free(path);
     const args = [_:null]?[*:0]const u8{path.ptr};
-    var env: [4:null]?[*:0]const u8 = @splat(null);
-    var storage: [4][4200]u8 = undefined;
+    var env: [5:null]?[*:0]const u8 = @splat(null);
+    var storage: [5][4200]u8 = undefined;
+    var count: usize = 0;
     inline for (.{ "HOME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "XDG_DATA_HOME" }, 0..) |name, i| {
         if (self.env.getPosix(name)) |value| {
             const entry = try std.fmt.bufPrint(storage[i][0 .. storage[i].len - 1], name ++ "={s}", .{value});
             storage[i][entry.len] = 0;
-            env[i] = storage[i][0..entry.len :0].ptr;
+            env[count] = storage[i][0..entry.len :0].ptr;
+            count += 1;
         } else if (i != 3) return error.MissingSession;
+    }
+    if (offer_login) {
+        if (self.env.getPosix("REDIWM_VAULT_LOGIN_RENDEZVOUS")) |name| {
+            if (std.fmt.bufPrint(storage[4][0 .. storage[4].len - 1], "REDIWM_VAULT_LOGIN_RENDEZVOUS={s}", .{name})) |entry| {
+                storage[4][entry.len] = 0;
+                env[count] = storage[4][0..entry.len :0].ptr;
+            } else |_| {}
+        }
     }
     var pair = try socket.Pair.create();
     defer pair.close();
@@ -103,6 +124,7 @@ pub fn stop(self: *Host) void {
 }
 
 pub fn control(self: *Host, cmd: link.Command) void {
+    if (cmd == .lock or cmd == .block) self.vault.login_attempted = true;
     const fd = self.vault.endpoint.fd orelse return;
     if (cmd == .lock or cmd == .block) close(self);
     link.command(fd, cmd) catch stop(self);
@@ -142,14 +164,14 @@ fn handle(self: *Host, bytes: []const u8) !void {
 
 pub fn cancel(self: *Host) void {
     if (self.vault.editor) |*field| if (field.waiting) return control(self, .lock);
-    respond(self, .cancel, "", "");
+    respond(self, .cancel, "", "", "");
     close(self);
 }
 
-fn respond(self: *Host, action: channel.Action, password: []const u8, confirmation: []const u8) void {
+fn respond(self: *Host, action: channel.Action, password: []const u8, confirmation: []const u8, old_password: []const u8) void {
     const v = &self.vault;
     const ticket = v.ticket orelse return;
-    const bytes = channel.encode(ticket, action, password, confirmation) catch return stop(self);
+    const bytes = channel.encodeWithOld(ticket, action, password, confirmation, old_password) catch return stop(self);
     defer channel.free(bytes);
     link.send(v.endpoint.fd orelse return stop(self), bytes) catch stop(self);
 }
@@ -160,12 +182,19 @@ fn open(raw: *anyopaque, mode: Mode) bool {
     if (self.session_locked or self.polkit.response != null or v.editor != null) return false;
     v.editor = Response.init() catch return false;
     v.editor.?.waiting = false;
-    if (mode == .setup) {
+    if (mode != .unlock) {
         v.first = Response.init() catch {
             v.clear();
             return false;
         };
         v.first.?.waiting = false;
+    }
+    if (mode == .rotate) {
+        v.old = Response.init() catch {
+            v.clear();
+            return false;
+        };
+        v.old.?.waiting = false;
     }
     if (!native.desktop_polkit_begin(self.server)) {
         v.clear();
@@ -184,25 +213,31 @@ fn close(raw: *anyopaque) void {
     if (self.vault.ready) native.desktop_polkit_end(self.server);
 }
 
-// Called only for a registered libinput keyboard's genuine KEY_U edge.
-pub fn shortcut(raw: ?*anyopaque, keyboard: ?*anyopaque) callconv(.c) bool {
+// Called only for a registered direct keyboard's genuine KEY_U/KEY_P edge.
+pub fn shortcut(raw: ?*anyopaque, keyboard: ?*anyopaque, code: u32) callconv(.c) bool {
     const self = Host.from(raw);
     if (!self.vault.named or self.session_locked) return false;
     const state: *gfx.xkb_state = @ptrCast(@alignCast(keyboard orelse return false));
     for ([_][*:0]const u8{ "Control", "Mod1", "Shift" }) |name| {
         if (gfx.xkb_state_mod_name_is_active(state, name, gfx.XKB_STATE_MODS_DEPRESSED) <= 0) return false;
     }
-    control(self, .manual);
+    control(self, switch (code) { 22 => .manual, 25 => .rotate, else => return false });
     return true;
 }
 
 pub fn current(v: *State) *Response {
+    if (v.old != null and !v.old_entered) return &v.old.?;
     if (v.first != null and !v.confirming) return &v.first.?;
     return &v.editor.?;
 }
 
 pub fn enter(self: *Host) void {
     const v = &self.vault;
+    if (v.old != null and !v.old_entered) {
+        v.old_entered = true;
+        v.compose.reset();
+        return native.desktop_guard_changed(self.server);
+    }
     if (v.first != null and !v.confirming) {
         v.confirming = true;
         v.compose.reset();
@@ -210,12 +245,14 @@ pub fn enter(self: *Host) void {
     }
     const answer = v.editor.?.input.value();
     const password = if (v.first) |*first| first.input.value() else answer;
-    respond(self, .submit, password, if (v.confirming) answer else "");
+    const old_password = if (v.old) |*old| old.input.value() else "";
+    respond(self, .submit, password, if (v.confirming) answer else "", old_password);
     // Never keep input while awaiting Argon2 or disk I/O.
     if (v.editor) |*field| {
         field.input.clear();
         field.waiting = true;
         if (v.first) |*first| first.input.clear();
+        if (v.old) |*old| old.input.clear();
         v.compose.reset();
         native.desktop_guard_changed(self.server);
     }
