@@ -363,7 +363,7 @@ written to the config and your comments stay intact.
 
 ### App Secrets
 
-On Clint, open Settings → Keys & Secrets → App Secrets. **Change vault
+On Clint, open Settings → Keys & Certificates → App Secrets. **Change vault
 password** is available when RediWM's own initialized Secret Service vault is
 running. It opens the protected password prompt, not an editor in Settings.
 Enter the current vault password, the new password and its confirmation. You

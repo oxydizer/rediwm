@@ -1660,7 +1660,7 @@ msgstr ""
 msgid "Change this queue identifier"
 msgstr ""
 
-#: src/control_center/sections/keys_secrets.zig
+#: src/control_center/search_index.zig src/control_center/sections/keys_secrets.zig
 msgid "Change vault password"
 msgstr ""
 

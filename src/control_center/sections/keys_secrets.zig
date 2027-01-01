@@ -60,11 +60,9 @@ pub fn card(self: *keys.Section, cc: *panel.ControlCenter, a: std.mem.Allocator)
         try children.append(a, keys.text(i18n.tr("RediWM Secret Service startup is disabled."), true));
         try children.append(a, keys.button(cc, "keys_secret_services_link", i18n.tr("Open Services"), 0, false, openServices));
     }
-    if (cc.server.config.secret_service_enabled) {
-        try children.append(a, keys.button(cc, "keys_secret_change_password", i18n.tr("Change vault password"), 0,
-            !cc.server.state.vault_password_change_available or self.vault_change_pending, changePassword));
-        if (self.vault_change_failed) try children.append(a, keys.text(i18n.tr("Could not open password prompt"), true));
-    }
+    try children.append(a, keys.button(cc, "keys_secret_change_password", i18n.tr("Change vault password"), 0,
+        !cc.server.config.secret_service_enabled or !cc.server.state.vault_password_change_available or self.vault_change_pending, changePassword));
+    if (self.vault_change_failed) try children.append(a, keys.text(i18n.tr("Could not open password prompt"), true));
     try children.append(a, keys.button(cc, "keys_secret_provider_refresh", i18n.tr("Refresh"), 0, self.provider.status == .checking, refresh));
     return keys.card(a, children.items);
 }
