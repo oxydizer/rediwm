@@ -221,7 +221,11 @@ const Frame = struct {
         }
         const view_handle = if (imported) |texture| Imported.from(texture.image).?.picture.view else slot.texture.view;
         store(gpu, uniforms, &params);
-        const sampler = if (polarLinear(item)) try vulkan.polarSampler(gpu) else gpu.sampler;
+        // Match GLES for resampled clients only when this upload format
+        // or imported modifier supports linear sampling. Polar previews
+        // already pass their stricter capability gate in drawable().
+        const linear = polarLinear(item) or (corners.linear_client and filterable(gpu, pixels));
+        const sampler = if (linear) try vulkan.polarSampler(gpu) else gpu.sampler;
         try bindSets(gpu, &slot.sets, view_handle, sampler, uniforms, @sizeOf(Shaped));
     }
 

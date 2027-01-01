@@ -953,6 +953,27 @@ test "polar preview records full rotated crop, border and isolated filtering in 
             try expect(c.vulkan_frame(&server));
             try expect(probe.block.use_shape == 0);
             try expect(probe.writes == @as(usize, @intFromBool(linear)) + 3);
+
+            // Same upload, different descriptors: 125% client, exact copy,
+            // then scaled shell artwork. Unsupported formats stay nearest.
+            const nearest = probe.bound;
+            var surface: c.struct_surface = .{};
+            view.surface = &surface;
+            view.item.content.transform = c.WL_OUTPUT_TRANSFORM_NORMAL;
+            view.item.content.src_box = .{ .width = 8, .height = 8 };
+            draw.source = .{ .width = 16, .height = 16, .dest_width = 16, .dest_height = 16 };
+            draw.target = .{ .width = 10, .height = 10 };
+            try expect(c.vulkan_frame(&server));
+            try expect(probe.bound == (if (linear) probe.linear else nearest));
+            if (!linear) try expect(probe.linear == 0);
+            draw.target = .{ .width = 8, .height = 8 };
+            try expect(c.vulkan_frame(&server));
+            try expect(probe.bound == nearest);
+            view.surface = null;
+            draw.target = .{ .width = 10, .height = 10 };
+            try expect(c.vulkan_frame(&server));
+            try expect(probe.bound == nearest);
+            try expect(probe.writes == @as(usize, @intFromBool(linear)) + 6);
         }
         try expect(objects.count() == 0);
     }
