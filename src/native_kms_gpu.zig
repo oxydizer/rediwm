@@ -436,8 +436,8 @@ const Gpu = struct {
             pixel,             reason,                              view.mask != null, @import("native_frame_clip.zig").active(draw.frame_clip), @import("native_inactive.zig").directAllowed(content), content.transform, converted,
         });
         std.debug.print("clint-scanout-draw head={d} report={d} index={d} candidate={d} root={d} opaque_region={s} dma_format={x} dma_modifier={x}\n", .{
-            self.head, self.admission_draw_history.emitted, ordinal, @intFromBool(candidate_draw), root,
-            @tagName(opaqueCoverage(view)), drm_format, modifier,
+            self.head,                      self.admission_draw_history.emitted, ordinal,  @intFromBool(candidate_draw), root,
+            @tagName(opaqueCoverage(view)), drm_format,                          modifier,
         });
     }
 
@@ -838,6 +838,36 @@ fn primaryPlane(gpu: *Gpu, path: *const Path, active_fb: u32) ?u32 {
         chosen = id;
     }
     return chosen;
+}
+
+// Called exactly once after the first synchronous modeset and existing
+// Frame.Route selection. Neither import nor modeset is attempted here.
+// The live KMS node's dev_t is the scanout target; the DMA module keeps the
+// renderer node as the main device and retains its unfiltered table.
+pub fn scanoutOffer(handle: ?*c.struct_kms_gpu, plane: u32) void {
+    const gpu = from(handle) orelse return;
+    const server = gpu.server;
+    if (gpu.hdr_white != 0 or gpu.head >= server.head_count or gpu.primary_experiment) return;
+    var node: c.struct_stat = undefined;
+    if (c.fstat(gpu.fd, &node) != 0 or node.st_mode & c.S_IFMT != c.S_IFCHR) return;
+    const fmt = planeProperty(gpu.fd, plane, "IN_FORMATS") orelse return;
+    if (fmt.value == 0 or fmt.value > std.math.maxInt(u32)) return;
+    const raw = c.drmModeGetPropertyBlob(gpu.fd, @intCast(fmt.value)) orelse return;
+    defer c.drmModeFreePropertyBlob(raw);
+    if (raw.*.data == null) return;
+    const bytes: [*]const u8 = @ptrCast(raw.*.data);
+    const blob = modifier_model.Blob.parse(bytes[0..raw.*.length]) orelse return;
+    const formats: *const @import("native_dmabuf.zig").Formats = @ptrCast(@alignCast(c.gpu_formats(server.graphics) orelse return));
+    var shown: [512]c.struct_dma_format = undefined;
+    var count: usize = 0;
+    for (0..blob.modifiers) |i| for (0..blob.formats) |j| {
+        const pair: c.struct_dma_format = .{ .format = blob.format(j), .modifier = blob.modifier(i) };
+        if (!formats.supports(pair.format, pair.modifier) or !blob.supports(i, pair.format)) continue;
+        if (count == shown.len) return;
+        shown[count] = pair;
+        count += 1;
+    };
+    c.dma_scanout_offer(server, gpu.head, node.st_rdev, &shown, count);
 }
 
 fn intersectPlane(gpu: *Gpu, plane: u32, fourcc: u32, modifier: u64) bool {

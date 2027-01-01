@@ -41,6 +41,7 @@ var timeline_fails = false;
 var wait_fails = false;
 var signal_fails = false;
 var fence_fails = false;
+var renderer_disabled = false;
 var handles: u32 = 0;
 var images_alive: isize = 0;
 var objects_alive: isize = 0;
@@ -91,7 +92,7 @@ export fn wl_client_post_implementation_error(_: ?*c.struct_wl_client, _: [*c]co
 }
 
 export fn gpu_formats(_: ?*c.struct_graphics) ?*c.struct_dma_formats {
-    return pool;
+    return if (renderer_disabled) null else pool;
 }
 export fn gpu_enumerate(_: ?*c.struct_graphics, target: *c.struct_dma_formats) ?[*:0]const u8 {
     for (formats, 0..) |format, i| for (modifiers) |modifier| {
@@ -182,6 +183,7 @@ fn openDescriptors() usize {
 }
 
 fn setup() !void {
+    renderer_disabled = false;
     trace.reset();
     trace.event_arguments = eventArguments;
     server = .{ .publish = publish, .gpu_ready = frameDone, .graphics = @ptrCast(&graphics) };
@@ -496,4 +498,188 @@ test "reads of a private pass are held by their fence and delay no frame" {
     try std.testing.expectEqual(@as(usize, 1), releases);
     try std.testing.expectEqual(pending, server.gpu_pending);
     try expect(!c.dma_hold_sampled(&server, -1, @ptrCast(&sampled), 0));
+}
+
+var feedback_events: [256]trace.DmaFeedbackReceipt = undefined;
+var feedback_count: usize = 0;
+fn rememberFeedback(receipt: trace.DmaFeedbackReceipt) void {
+    std.debug.assert(feedback_count < feedback_events.len);
+    feedback_events[feedback_count] = receipt;
+    feedback_count += 1;
+}
+
+fn checkFeedback(preferred: []const u16, target: u64, has_table: bool) !void {
+    var cursor: usize = 0;
+    if (has_table) {
+        try expect(feedback_events[cursor].opcode == c.ZWP_LINUX_DMABUF_FEEDBACK_V1_FORMAT_TABLE);
+        cursor += 1;
+    }
+    try expect(feedback_events[cursor].opcode == c.ZWP_LINUX_DMABUF_FEEDBACK_V1_MAIN_DEVICE);
+    const main = feedback_events[cursor].device;
+    cursor += 1;
+    if (preferred.len != 0) {
+        try expect(feedback_events[cursor].opcode == c.ZWP_LINUX_DMABUF_FEEDBACK_V1_TRANCHE_TARGET_DEVICE);
+        try expect(feedback_events[cursor].device == target);
+        cursor += 1;
+        try expect(feedback_events[cursor].opcode == c.ZWP_LINUX_DMABUF_FEEDBACK_V1_TRANCHE_FLAGS);
+        try expect(feedback_events[cursor].flags == c.ZWP_LINUX_DMABUF_FEEDBACK_V1_TRANCHE_FLAGS_SCANOUT);
+        cursor += 1;
+        try expect(feedback_events[cursor].opcode == c.ZWP_LINUX_DMABUF_FEEDBACK_V1_TRANCHE_FORMATS);
+        try expect(feedback_events[cursor].count == preferred.len);
+        try expect(std.mem.eql(u16, feedback_events[cursor].indices[0..preferred.len], preferred));
+        cursor += 1;
+        try expect(feedback_events[cursor].opcode == c.ZWP_LINUX_DMABUF_FEEDBACK_V1_TRANCHE_DONE);
+        cursor += 1;
+    }
+    try expect(feedback_events[cursor].opcode == c.ZWP_LINUX_DMABUF_FEEDBACK_V1_TRANCHE_TARGET_DEVICE);
+    try expect(feedback_events[cursor].device == main);
+    cursor += 1;
+    try expect(feedback_events[cursor].opcode == c.ZWP_LINUX_DMABUF_FEEDBACK_V1_TRANCHE_FLAGS);
+    try expect(feedback_events[cursor].flags == 0);
+    cursor += 1;
+    try expect(feedback_events[cursor].opcode == c.ZWP_LINUX_DMABUF_FEEDBACK_V1_TRANCHE_FORMATS);
+    try expect(feedback_events[cursor].count == 11);
+    try expect(std.mem.eql(u16, feedback_events[cursor].indices[0..11], &.{ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 }));
+    cursor += 1;
+    try expect(feedback_events[cursor].opcode == c.ZWP_LINUX_DMABUF_FEEDBACK_V1_TRANCHE_DONE);
+    cursor += 1;
+    try expect(feedback_events[cursor].opcode == c.ZWP_LINUX_DMABUF_FEEDBACK_V1_DONE);
+    cursor += 1;
+    try std.testing.expectEqual(cursor, feedback_count);
+    feedback_count = 0;
+}
+
+test "per-surface scanout feedback prefers exact renderer intersection and retires across lifecycle" {
+    try setup();
+    defer c.dma_finish(pool);
+    feedback_count = 0;
+    trace.dmabuf_feedback_receipt = rememberFeedback;
+    defer trace.dmabuf_feedback_receipt = null;
+    trace.bindGlobal(&c.zwp_linux_dmabuf_v1_interface, &client, pool, 4, manager);
+    const requests = slots[manager].as(c.struct_zwp_linux_dmabuf_v1_interface);
+    const proxy: ?*c.struct_wl_client = @ptrCast(&client);
+    const surface = &surfaces[0];
+    server.head_count = 2;
+    server.heads[0].mode.identity = 10;
+    server.heads[1].mode.identity = 20;
+    const card: c.dev_t = 0x1234;
+    const other_card: c.dev_t = 0x5678;
+    // Includes a duplicate, an implicit layout, a plane-only layout and a
+    // plane-only format. The other plane shows no ARGB8888.
+    const argb = formats[0];
+    const xrgb = formats[1];
+    const plane_shows = [_]c.struct_dma_format{
+        .{ .format = xrgb, .modifier = 0 },
+        .{ .format = argb, .modifier = 0 },
+        .{ .format = xrgb, .modifier = modifiers[1] },
+        .{ .format = argb, .modifier = modifiers[1] },
+        .{ .format = xrgb, .modifier = c.NATIVE_MOD_INVALID },
+        .{ .format = xrgb, .modifier = 0xdeadbeef },
+        .{ .format = c.DRM_FORMAT_XRGB2101010, .modifier = 0 },
+        .{ .format = xrgb, .modifier = 0 },
+    };
+    const linear = [_]c.struct_dma_format{.{ .format = xrgb, .modifier = 0 }};
+    c.dma_scanout_offer(&server, 0, card, &plane_shows, plane_shows.len);
+    c.dma_scanout_offer(&server, 1, other_card, &linear, linear.len);
+    requests.get_surface_feedback.?(proxy, &slots[manager].resource, feedback_slot, surface.base);
+    try checkFeedback(&.{}, 0, true);
+
+    // A mapped fullscreen toplevel is eligible before it allocates any
+    // compatible buffer (this fixture never supplies a visual buffer).
+    surface.top = &slots[0].resource;
+    surface.root = surface;
+    surface.map_id = 41;
+    surface.fullscreen = true;
+    surface.workspace_id = 1;
+    server.workspace_enabled = true;
+    server.workspace_id = 1;
+    server.focused_window = 41;
+    c.dma_scanout_refresh(&server);
+    try checkFeedback(&.{ 0, 1, 3, 4 }, card, false);
+
+    c.dma_scanout_refresh(&server);
+    c.dma_scanout_offer(&server, 0, card, &plane_shows, plane_shows.len);
+    server.focused_window = 0;
+    c.dma_scanout_refresh(&server);
+    try expect(feedback_count == 0); // neither identical parameters nor transient focus churn
+    server.focused_window = 41;
+
+    // Default feedback is never promoted, even while this window is eligible.
+    const default_slot = feedback_slot + 1;
+    requests.get_default_feedback.?(proxy, &slots[manager].resource, default_slot);
+    try checkFeedback(&.{}, 0, true);
+    trace.wl_resource_destroy(&slots[default_slot].resource);
+
+    server.locker = &server.guard;
+    c.dma_scanout_refresh(&server);
+    try checkFeedback(&.{}, 0, false);
+    server.locker = null;
+    c.dma_scanout_refresh(&server);
+    try checkFeedback(&.{ 0, 1, 3, 4 }, card, false);
+
+    server.workspace_id = 2;
+    c.dma_scanout_refresh(&server);
+    try checkFeedback(&.{}, 0, false);
+    server.workspace_id = 1;
+    c.dma_scanout_refresh(&server);
+    try checkFeedback(&.{ 0, 1, 3, 4 }, card, false);
+
+    // A renderer failure must withdraw the old hint even when gpu_formats
+    // no longer exposes it. Re-enabling a renderer alone cannot restore a
+    // stale cached primary inventory.
+    renderer_disabled = true;
+    c.dma_scanout_refresh(&server);
+    try checkFeedback(&.{}, 0, false);
+    renderer_disabled = false;
+    c.dma_scanout_refresh(&server);
+    try expect(feedback_count == 0);
+    c.dma_scanout_offer(&server, 0, card, &plane_shows, plane_shows.len);
+    try checkFeedback(&.{ 0, 1, 3, 4 }, card, false);
+    c.dma_scanout_offer(&server, 1, other_card, &linear, linear.len);
+    try expect(feedback_count == 0);
+
+    surface.map_id = 0;
+    c.dma_scanout_refresh(&server);
+    try checkFeedback(&.{}, 0, false);
+    surface.map_id = 42;
+    c.dma_scanout_refresh(&server);
+    try expect(feedback_count == 0);
+    server.focused_window = 42;
+    c.dma_scanout_refresh(&server);
+    try checkFeedback(&.{ 0, 1, 3, 4 }, card, false);
+
+    // An explicit fullscreen output is authoritative. Reusing the old head
+    // index for a new identity never grants its stale modifier tranche.
+    surface.fullscreen_head = &server.heads[1];
+    c.dma_scanout_refresh(&server);
+    try checkFeedback(&.{3}, other_card, false);
+    server.heads[1].mode.identity = 21;
+    c.dma_scanout_refresh(&server);
+    try checkFeedback(&.{}, 0, false);
+    c.dma_scanout_offer(&server, 1, other_card, &linear, linear.len);
+    try checkFeedback(&.{3}, other_card, false);
+    c.dma_scanout_remove(&server, 1);
+    try checkFeedback(&.{}, 0, false);
+    surface.fullscreen_head = null;
+    c.dma_scanout_refresh(&server);
+    try checkFeedback(&.{ 0, 1, 3, 4 }, card, false);
+    surface.fullscreen = false;
+    c.dma_scanout_refresh(&server);
+    try checkFeedback(&.{}, 0, false);
+    surface.fullscreen = true;
+    c.dma_scanout_refresh(&server);
+    try checkFeedback(&.{ 0, 1, 3, 4 }, card, false);
+
+    // A child feedback survives the manager's destruction, but not its
+    // surface authority. The explicit mock signal matches real libwayland.
+    trace.wl_resource_destroy(&slots[manager].resource);
+    c.dma_scanout_clear(&server);
+    try checkFeedback(&.{}, 0, false);
+    c.dma_scanout_offer(&server, 0, card, &plane_shows, plane_shows.len);
+    try checkFeedback(&.{ 0, 1, 3, 4 }, card, false);
+    slots[0].destroyed();
+    trace.wl_resource_destroy(&slots[0].resource);
+    c.dma_scanout_clear(&server);
+    try expect(feedback_count == 0);
+    trace.wl_resource_destroy(&slots[feedback_slot].resource);
 }

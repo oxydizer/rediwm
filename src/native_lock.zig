@@ -7,9 +7,38 @@ const Surface = c.struct_surface;
 const R = wl.Resource;
 const Client = wl.Client;
 
+// Borrow lock-scene exclusion only. Never announce a session lock, confirm
+// lock coverage, accept a lock client or invoke PAM for this modal owner.
+fn polkit(server: *Server) bool {
+    return server.locker != null and server.locker.*.origin == c.LOCK_POLKIT;
+}
+
+fn cancelPolkit(server: *Server) void {
+    if (polkit(server)) server.desktop_input.*.polkit_cancel.?(server.desktop_input.*.context);
+}
+
+export fn desktop_polkit_begin(raw: *anyopaque) bool {
+    const server: *Server = @ptrCast(@alignCast(raw));
+    const ready = server.polkit_seat_ready orelse return false;
+    if (server.locker != null or server.capture_suspended or server.failed != 0 or
+        server.publish == null or server.head_count == 0 or server.desktop_input == null or
+        server.direct_input_owner == null or server.seat == null or !ready(server.seat) or
+        server.desktop_input.*.polkit_cancel == null or server.desktop_input.*.polkit_key == null) return false;
+    server.guard_view = null;
+    engage(server, c.LOCK_POLKIT);
+    return true;
+}
+
+export fn desktop_polkit_end(raw: *anyopaque) void {
+    const server: *Server = @ptrCast(@alignCast(raw));
+    if (!polkit(server)) return;
+    server.guard_view = null;
+    release(server);
+}
+
 export fn lock_ticket(server: *Server) u64 {
     const guard = server.locker;
-    return if (guard != null and !guard.*.covered) guard.*.epoch else 0;
+    return if (guard != null and guard.*.origin != c.LOCK_POLKIT and !guard.*.covered) guard.*.epoch else 0;
 }
 export fn lock_presented(server: *Server, epoch: u64) void {
     if (epoch == 0 or epoch != lock_ticket(server)) return;
@@ -63,6 +92,7 @@ export fn lock_forget(surface: *Surface) void {
     c.rediwm_node_set_enabled(&surface.tree.*.node, false);
 }
 export fn lock_output_gone(head: *c.struct_output_head) void {
+    cancelPolkit(head.server);
     var it = wl.Surfaces.init(&head.server.*.surfaces);
     while (it.next()) |surface| if (surface.lock_head == head) lock_forget(surface);
 }
@@ -117,7 +147,7 @@ fn release(server: *Server) void {
     server.locker = null;
     if (server.clipboard_access_changed) |notify| notify(server.seat);
     const host = server.desktop_input;
-    host.*.announce_lock.?(host.*.context, false);
+    if (server.guard.origin != c.LOCK_POLKIT) host.*.announce_lock.?(host.*.context, false);
     c.desktop_windows_changed(server);
     @import("native_repaint_origin.zig").emit(server, .lock_release);
 }
@@ -136,7 +166,7 @@ fn unlock(_: Client, r: R) callconv(.c) void {
 fn engage(server: *Server, origin: c.enum_lock_origin) void {
     // Announce protection before changing capture, input or scene state.
     const host = server.desktop_input;
-    host.*.announce_lock.?(host.*.context, true);
+    if (origin != c.LOCK_POLKIT) host.*.announce_lock.?(host.*.context, true);
     server.locker = &server.guard;
     if (comptime @hasDecl(@import("root"), "Host"))
         @import("native_auto_layout.zig").cancelInvisibleSlides(server);
@@ -150,6 +180,7 @@ fn engage(server: *Server, origin: c.enum_lock_origin) void {
 export fn lock_key(server: *Server, code: u32, pressed: bool) bool {
     const guard = server.locker;
     if (guard == null or guard.*.client != null) return false;
+    if (guard.*.origin == c.LOCK_POLKIT) return true; // only direct Input.key supplies prompt keys
     const host = server.desktop_input;
     if (!pressed or host == null or host.*.guard_key == null) return true;
     if (guard.*.origin == c.LOCK_CLIENT) {
@@ -159,6 +190,7 @@ export fn lock_key(server: *Server, code: u32, pressed: bool) bool {
     return true;
 }
 export fn lock_local(server: *Server) void {
+    cancelPolkit(server);
     if (server.locker != null or server.desktop_input == null or server.desktop_input.*.guard_key == null) return;
     engage(server, c.LOCK_BUILTIN);
     @import("native_repaint_origin.zig").emit(server, .lock_lock_local);
@@ -174,6 +206,7 @@ export fn desktop_request_cover(server: *Server) void {
 const locks = c.struct_ext_session_lock_v1_interface{ .destroy = destroyLock, .get_lock_surface = getSurface, .unlock_and_destroy = unlock };
 fn requestLock(client: Client, manager: R, id: u32) callconv(.c) void {
     const server = wl.owner(Server, manager).?;
+    cancelPolkit(server);
     const guard = server.locker;
     const accept = guard == null or (guard.*.origin == c.LOCK_CLIENT and guard.*.client == null);
     const r = wl.create_resource(client, id, &c.ext_session_lock_v1_interface, &locks, if (accept) server else null, abandoned);

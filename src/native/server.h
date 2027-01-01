@@ -30,6 +30,7 @@ struct native_card_row {
 #include <wayland-server-core.h>
 
 struct graphics;
+struct dma_formats;
 struct gpu_image;
 struct desktop_idle_sample;
 struct desktop_output_info;
@@ -119,6 +120,8 @@ struct server {
   struct output_head heads[MAX_HEADS];
   unsigned head_count, layer_count;
   struct graphics *graphics;
+  /* Non-owning feedback handle until renderer teardown, even if rendering is disabled. */
+  struct dma_formats *dma_feedback;
   struct desktop *desktop;
   struct scene_view *guard_view;
   const struct tab_host *tab_host;
@@ -151,6 +154,8 @@ struct server {
   bool presentation_available;
   struct seat *seat;
   void (*reset_input)(struct seat *);
+  /* The scene type deliberately treats the seat as opaque. */
+  bool (*polkit_seat_ready)(struct seat *);
   // Virtual pointers. A button from anywhere else; false: ignore it.
   bool (*other_button)(struct seat *, bool pressed);
   // Before the seat forgets the buttons that are down.
