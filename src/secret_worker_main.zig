@@ -106,9 +106,7 @@ pub fn main(init: std.process.Init) !void {
     const env = init.minimal.environ;
     const runtime = env.getPosix("XDG_RUNTIME_DIR") orelse return error.NoRuntime;
     const address = env.getPosix("DBUS_SESSION_BUS_ADDRESS") orelse return error.NoBus;
-    var path: [4096]u8 = undefined;
-    const root: []const u8 = if (env.getPosix("XDG_DATA_HOME")) |value| value else
-        try std.fmt.bufPrint(&path, "{s}/.local/share", .{env.getPosix("HOME") orelse return error.NoHome});
+    const data_root = env.getPosix("XDG_DATA_HOME") orelse "";
     const display = try wl.Server.create();
     defer display.destroy();
     const loop = display.getEventLoop();
@@ -119,7 +117,11 @@ pub fn main(init: std.process.Init) !void {
     defer secure.free(worker.buffer);
     const source = try loop.addFd(*Worker, fd, .{ .readable = true }, Worker.input, &worker);
     defer source.remove();
-    const dir = try @import("secret_service/production_path.zig").open(root, init.io);
+    const production_path = @import("secret_service/production_path.zig");
+    const dir = if (data_root.len != 0)
+        try production_path.open(data_root, init.io)
+    else
+        try production_path.openDefault(env.getPosix("HOME") orelse return error.NoHome, init.io);
     worker.app = App.create(init.io, dir, runtime, address, loop, .{
         .owner = &worker, .open = Worker.show, .close = Worker.hide, .quiet = Worker.quiet, .login_ready = Worker.loginReady,
     }) catch |err| {
