@@ -500,6 +500,10 @@ dnd_bypass = true
                 timeout=5.0,
             )
 
+            if "--retention-only" in sys.argv:
+                check_default_body_after_fold(ipc)
+                return
+
             # 2. Test GetCapabilities
             print("2. Testing GetCapabilities...")
             res = bus_call("GetCapabilities")
@@ -951,13 +955,14 @@ def check_bus_eof(tmp_dir):
 
 def main():
     if "--private" not in sys.argv:
-        cmd = ["dbus-run-session", "--", sys.executable, __file__, "--private"]
+        cmd = ["dbus-run-session", "--", sys.executable, __file__, "--private", *sys.argv[1:]]
         sys.exit(subprocess.call(cmd))
 
     with tempfile.TemporaryDirectory(prefix="rediwm-notif-test-") as td:
         test_notifications(Path(td))
-    with tempfile.TemporaryDirectory(prefix="rediwm-notif-eof-") as td:
-        check_bus_eof(Path(td))
+    if "--retention-only" not in sys.argv:
+        with tempfile.TemporaryDirectory(prefix="rediwm-notif-eof-") as td:
+            check_bus_eof(Path(td))
 
 
 if __name__ == "__main__":
