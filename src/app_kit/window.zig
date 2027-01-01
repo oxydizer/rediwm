@@ -498,7 +498,9 @@ pub fn Host(comptime App: type) type {
                     self.input_serial = ev.serial;
                     // The optional observer also sees chrome-owned clicks.
                     if (@hasDecl(App, "interruptAxisGesture")) self.app.interruptAxisGesture();
+                    if (@hasDecl(App, "setActionSerial")) self.app.setActionSerial(ev.serial);
                     self.handlePointerButton(ev.button, ev.state == .pressed);
+                    if (@hasDecl(App, "setActionSerial")) self.app.setActionSerial(0);
                     self.syncClipboard();
                     if (has_primary) self.syncPrimary();
                 },

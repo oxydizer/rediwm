@@ -53,6 +53,10 @@ const Worker = struct {
         self.app.loginUnlock(&self.login_attempt, credential[0..@intCast(n)]);
     }
 
+    fn announceVault(self: *Worker) !void {
+        try link.command(fd, if (self.app.vaultPresent()) .vault_present else .vault_absent);
+    }
+
     fn handle(self: *Worker, data: []const u8) !void {
         const app = self.app;
         if (data.len == 1) {
@@ -81,6 +85,7 @@ const Worker = struct {
         defer self.responding = false;
         app.submitWithOld(frame.password, frame.confirmation, frame.old_password) catch return link.command(fd, .rejected);
         try link.command(fd, .closed);
+        try self.announceVault();
     }
 
     fn input(_: c_int, _: wl.EventMask, self: *Worker) c_int {
@@ -135,6 +140,7 @@ pub fn main(init: std.process.Init) !void {
         try loop.dispatch(-1);
         if (!announced and worker.app.named) {
             try link.command(fd, .ready);
+            try worker.announceVault();
             announced = true;
         }
     }

@@ -11,17 +11,35 @@ const from = Host.from;
 const notificationChanged = Host.notificationChanged;
 const benchmarkFd = Host.benchmarkFd;
 
-pub fn x11Settings(context: ?*anyopaque, highest: u32, result: [*c]native.struct_x11_settings) callconv(.c) void {
+/// Head zero is the same effective primary used by native Settings and
+/// window placement. Output density may settle until the first X surface.
+pub fn desiredX11Factor(self: *const Host, scene: *const @import("native_scene").struct_server) f64 {
+    const config = if (self.preferences) |*loaded| &loaded.compositor else null;
+    var highest: u32 = 120;
+    for (scene.heads[0..scene.head_count]) |*head| highest = @max(highest, head.mode.scale);
+    const primary: u32 = if (scene.head_count != 0) scene.heads[0].mode.scale else 120;
+    return @import("xwayland_scale.zig").renderFactor(
+        if (config) |cfg| cfg.xwayland_scale else 0,
+        if (config) |cfg| cfg.xwayland_native_scaling else false,
+        @as(f64, @floatFromInt(primary)) / 120,
+        @as(f64, @floatFromInt(highest)) / 120,
+    );
+}
+
+pub fn pendingX11Factor(self: *const Host, scene: *const @import("native_scene").struct_server) ?f64 {
+    if (scene.xwayland == null or scene.xwm == null or scene.awaiting_x11) return null;
+    const desired = desiredX11Factor(self, scene);
+    return if (@abs(desired - scene.x11_scale) > 0.0001) desired else null;
+}
+
+pub fn x11Settings(context: ?*anyopaque, _: u32, result: [*c]native.struct_x11_settings) callconv(.c) void {
     const self = from(context);
     const prefs = if (self.preferences) |*value| value else null;
     const scale = @import("xwayland_scale.zig");
-    self.xserver.native_scaling = if (prefs) |loaded| loaded.compositor.xwayland_native_scaling else false;
-    const factor: ?f64 = if (prefs) |loaded| blk: {
-        const cfg = &loaded.compositor;
-        if (!cfg.xwayland_native_scaling and cfg.xwayland_scale == 0) break :blk null;
-        break :blk scale.renderFactor(cfg.xwayland_scale, cfg.xwayland_native_scaling, @as(f64, @floatFromInt(highest)) / 120);
-    } else null;
-    result.*.scale = factor orelse 1;
+    const scene: *const @import("native_scene").struct_server = @ptrCast(@alignCast(self.server));
+    self.xserver.native_scaling = true;
+    const factor = desiredX11Factor(self, scene);
+    result.*.scale = factor;
     const cursor = @import("native_session.zig").cursorSelection(self.env, prefs);
     const hints = scale.nativeCursorResources(&result.*.resources, factor, cursor.name, cursor.size) catch return;
     result.*.length = hints.len;
@@ -84,9 +102,13 @@ pub fn announceLock(context: ?*anyopaque, locked: bool) callconv(.c) void {
     if (self.polkit.agent) |agent| {
         if (locked) agent.pauseForLock() else agent.resumeAfterLock();
     }
+    // retirePrivate clears the notification manager's game DND state.
+    const quiet = self.notifications.dnd or self.notifications.game_dnd;
     if (locked) retirePrivate(self);
     if (self.power) |*power| power.lockChanged(locked);
+    if (locked) self.sounds.lockChanged(true, quiet);
     self.session_locked = locked;
+    if (!locked) self.sounds.lockChanged(false, quiet);
     @import("native_layout_undo.zig").clear(@ptrCast(@alignCast(self.server)));
     // An input setting can have waited for the unlock.
     @import("native_settings.zig").stateChanged(self);

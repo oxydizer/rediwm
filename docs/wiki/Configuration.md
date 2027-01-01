@@ -272,8 +272,8 @@ time and date (`clock_bold` and `clock_italic` in `[theme]`, or
 | `inactive_dim_amount` | `0.08` | 0.0 to 0.5, the fraction of brightness and of color an unfocused window loses |
 | `border_radius` | `10` | Legacy frame radius; `[theme].radius_lg` takes precedence. |
 | `xwayland` | `true` | `false` means native only |
-| `xwayland_native_scaling` | `false` | sharp X11 on fractional scales, restart needed |
-| `xwayland_scale` | `0` | 0 is automatic, 1.0 to 4.0 explicit, restart needed |
+| `xwayland_native_scaling` | `false` | Advanced legacy policy: `true` rounds the highest active display scale up to an integer when the global factor is automatic. |
+| `xwayland_scale` | `0` | Automatic follows the primary display exactly; 1.0–4.0 explicitly fixes the global factor and overrides the legacy policy. Relog to apply. |
 | `dark_mode` | `false` | live, goes through the Settings portal |
 | `placeholder_delay_ms` | `0` | splash only if the app is this slow to show, 0 disables |
 | `wallpaper` | unset | file in `~/.local/share/rediwm/wallpapers`, or a path |

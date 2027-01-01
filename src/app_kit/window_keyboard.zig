@@ -171,7 +171,9 @@ pub fn Keyboard(comptime Client: type) type {
                     if (ev.state == .pressed) {
                         const state = self.xkb_state orelse return;
                         notifyKey(self, ev.key, .press);
+                        if (@hasDecl(@TypeOf(self.app.*), "setActionSerial")) self.app.setActionSerial(ev.serial);
                         self.deliverKey(ev.key);
+                        if (@hasDecl(@TypeOf(self.app.*), "setActionSerial")) self.app.setActionSerial(0);
                         // An in-process paste can finish before the next key,
                         // even if both presses arrived in this Wayland batch.
                         self.syncClipboard();
