@@ -143,6 +143,7 @@ pub const Lock = struct {
         server.world.overview.cancel(&server.world);
         server.switcher.cancel();
         server.screenshot_selector.cancel();
+        if (self.greeter == null) lockSound(server, true);
         server.locker = self;
         // Settings drops what it typed and shows nothing new until unlocked.
         server.settingsChanged();
@@ -216,6 +217,11 @@ pub const Lock = struct {
             delay = @min(delay, @max(1, self.controls_hide_at - anim.nowMs()));
         }
         self.timer.timerUpdate(@intCast(delay)) catch {};
+    }
+
+    fn lockSound(server: *Server, locked: bool) void {
+        const quiet = if (server.notifications) |mgr| mgr.dnd or mgr.gameShown() else server.config.notifications.dnd;
+        server.sounds.lockChanged(locked, quiet);
     }
 
     /// Everyone outside the compositor who tracks the lock: rediwm-session,
@@ -306,6 +312,7 @@ pub const Lock = struct {
         if (server.world.toplevels.first()) |top| if (!top.desktop_hidden) server.world.focus(top);
         server.scheduleFrames();
         announce(server, false);
+        lockSound(server, false);
     }
 
     /// The lock client died without unlocking: the built-in screen takes over.

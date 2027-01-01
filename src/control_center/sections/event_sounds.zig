@@ -19,6 +19,8 @@ const rows = [_]struct { event: Event, title: i18n.Message }{
     .{ .event = .bell, .title = i18n.msg("System bell") },
     .{ .event = .@"desktop-login", .title = i18n.msg("Sign in") },
     .{ .event = .@"desktop-logout", .title = i18n.msg("Sign out") },
+    .{ .event = .@"screen-lock", .title = i18n.msg("Screen locked") },
+    .{ .event = .@"screen-unlock", .title = i18n.msg("Screen unlocked") },
     .{ .event = .@"dialog-information", .title = i18n.msg("Notification") },
     .{ .event = .@"message-new-instant", .title = i18n.msg("New chat message") },
     .{ .event = .@"message-new-email", .title = i18n.msg("New email") },

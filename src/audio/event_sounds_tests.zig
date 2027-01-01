@@ -170,6 +170,39 @@ test "event sounds: transitions reach the player once, and nothing plays before 
     try t.expectEqualStrings("desktop-logout", try f.played());
 }
 
+test "event sounds: lock transitions are consumed once even when silent" {
+    var f: Fixture = undefined;
+    try f.init(recorder);
+    defer f.deinit();
+    const s = &f.service;
+    s.lockChanged(true, false); // restarted locked
+    s.sessionReady(false);
+    s.consoleResumed();
+    s.lockChanged(true, false);
+    try t.expectEqualStrings("", try f.played());
+    s.lockChanged(false, false);
+    s.lockChanged(false, false);
+    try t.expectEqualStrings("screen-unlock", try f.played());
+    s.lockChanged(true, false);
+    s.lockChanged(true, false);
+    try t.expectEqualStrings("screen-lock", try f.played());
+
+    s.lockChanged(false, true); // DND
+    s.lockChanged(false, false);
+    f.host.automatic = false;
+    s.lockChanged(true, false);
+    f.host.automatic = true;
+    f.host.prefs.disabled_events = &.{"screen-unlock"};
+    s.lockChanged(false, false);
+    f.host.blocked = true;
+    s.lockChanged(true, false);
+    try t.expectEqualStrings("", try f.played());
+    for ([_][]const u8{ "screen-lock", "screen-unlock" }) |name| {
+        const notice: Service.Notice = .{ .sound_name = name };
+        try t.expect(notice.event().? == .@"dialog-information");
+    }
+}
+
 test "event sounds: a restarted compositor is no login" {
     var f: Fixture = undefined;
     try f.init(recorder);

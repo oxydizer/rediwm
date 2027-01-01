@@ -84,9 +84,13 @@ pub fn announceLock(context: ?*anyopaque, locked: bool) callconv(.c) void {
     if (self.polkit.agent) |agent| {
         if (locked) agent.pauseForLock() else agent.resumeAfterLock();
     }
+    // retirePrivate clears the notification manager's game DND state.
+    const quiet = self.notifications.dnd or self.notifications.game_dnd;
     if (locked) retirePrivate(self);
     if (self.power) |*power| power.lockChanged(locked);
+    if (locked) self.sounds.lockChanged(true, quiet);
     self.session_locked = locked;
+    if (!locked) self.sounds.lockChanged(false, quiet);
     @import("native_layout_undo.zig").clear(@ptrCast(@alignCast(self.server)));
     // An input setting can have waited for the unlock.
     @import("native_settings.zig").stateChanged(self);
