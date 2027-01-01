@@ -41,6 +41,7 @@ install -Dm644 "$repo_dir/data/rediwm-theme.xml" "${datadir}/mime/packages/rediw
 install -Dm644 "$release_dir/share/applications/rediwm-files.desktop" "${datadir}/applications/rediwm-files.desktop"
 install -Dm644 "$release_dir/share/applications/rediwm-transfers.desktop" "${datadir}/applications/rediwm-transfers.desktop"
 install -Dm644 "$release_dir/share/licenses/rediwm/libvterm-LICENSE" "${datadir}/licenses/rediwm/libvterm-LICENSE"
+install -Dm644 "$release_dir/share/licenses/rediwm/lantern-cursor-LICENSE" "${datadir}/licenses/rediwm/lantern-cursor-LICENSE"
 install -Dm644 "$release_dir/share/licenses/rediwm/libtorrent-LICENSE" "${datadir}/licenses/rediwm/libtorrent-LICENSE"
 install -Dm644 "$release_dir/share/icons/hicolor/128x128/apps/redi-fm-icon.png" "${datadir}/icons/hicolor/128x128/apps/redi-fm-icon.png"
 install -Dm644 "$release_dir/share/applications/rediwm-images.desktop" "${datadir}/applications/rediwm-images.desktop"

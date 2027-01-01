@@ -8198,6 +8198,10 @@ msgstr "Las alarmas siguen tu hora local"
 msgid "Count down to an alert"
 msgstr "Cuenta atrás hasta un aviso"
 
+#: src/rediterm/menus.zig
+msgid "Lantern cursor"
+msgstr "Cursor farol"
+
 #: src/clock/layout.zig
 msgid "Lap"
 msgstr "Vuelta"

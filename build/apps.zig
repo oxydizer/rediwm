@@ -253,7 +253,8 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step, image_worker_step:
     const rediterm_step = b.step("terminal", "Build RediTerm, the standalone terminal");
     const terminal_header_tests = b.addTest(.{ .root_module = rediterm.root_module, .filters = &.{"RediTerm CSD titlebar owns"} });
     b.step("test-terminal-header", "Test Terminal client titlebar tabs and actual Cairo/body painting").dependOn(&b.addRunArtifact(terminal_header_tests).step);
-    inline for (.{ &install_rediterm.step, &rediterm_entry.step, &rediterm_icon.step, &install_terminal.step, &terminal_license.step }) |step| {
+    const lantern_license = b.addInstallFileWithDir(b.path("src/files/terminal/LICENSE.lantern-cursor"), .prefix, "share/licenses/rediwm/lantern-cursor-LICENSE");
+    inline for (.{ &install_rediterm.step, &lantern_license.step, &rediterm_entry.step, &rediterm_icon.step, &install_terminal.step, &terminal_license.step }) |step| {
         b.getInstallStep().dependOn(step);
         rediterm_step.dependOn(step);
     }

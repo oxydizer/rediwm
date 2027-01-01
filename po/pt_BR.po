@@ -8198,6 +8198,10 @@ msgstr "Os alarmes seguem seu horário local"
 msgid "Count down to an alert"
 msgstr "Contagem regressiva até um alerta"
 
+#: src/rediterm/menus.zig
+msgid "Lantern cursor"
+msgstr "Cursor lanterna"
+
 #: src/clock/layout.zig
 msgid "Lap"
 msgstr "Volta"

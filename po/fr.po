@@ -8201,6 +8201,10 @@ msgstr "Les alarmes suivent votre heure locale"
 msgid "Count down to an alert"
 msgstr "Compte à rebours jusqu'à une alerte"
 
+#: src/rediterm/menus.zig
+msgid "Lantern cursor"
+msgstr "Curseur lanterne"
+
 #: src/clock/layout.zig
 msgid "Lap"
 msgstr "Tour"
