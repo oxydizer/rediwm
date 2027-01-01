@@ -19,7 +19,7 @@ pairs. ELF dependencies establish linkage only. Neither proves GPU execution.
 
 Use the reviewed **combined** Classic + Clint package recipe in a disposable
 build directory, with its normal package name and a unique candidate pkgrel.
-Retain the previous signed package, checksum and original login command for
+Retain the previous verified package, checksum and original login command for
 rollback. The two upstream examples cannot replace that recipe:
 
 - `packaging/arch/PKGBUILD` builds Classic from a floating Git source and
@@ -35,8 +35,9 @@ libva. Ensure `vulkan-headers` is in makedepends and `vulkan-icd-loader` in
 depends. Renoir qualification needs an operational AMD ICD (normally
 `vulkan-radeon`), not a mandatory AMD dependency for all machines.
 
-Pin **every** build to `e7a7b279c400dd5343690390842464ab21461475`.
-For a makepkg Git source use `#commit=` with that full SHA. Verify the
+Pin **every** build to the same full, approved qualification commit. Set
+`_clint_pin` to that SHA at PKGBUILD top level. For a makepkg Git source use
+`#commit=` with that full SHA. Verify the
 clean checkout before building. Keep Classic and the normal GLES build
 (including apps, recorder, session, KMS, auth and Xwayland) unchanged.
 Append this inside Bash `build()` from the same checkout root. Set
@@ -47,7 +48,8 @@ For the native preview layout it is `/usr/lib/rediwm-native`, for a unified
 flags used by GLES.
 
 ```bash
-test "$(git rev-parse HEAD)" = e7a7b279c400dd5343690390842464ab21461475 || return 1
+[[ ${_clint_pin:-} =~ ^[0-9a-f]{40}$ ]] || return 1
+test "$(git rev-parse HEAD)" = "$_clint_pin" || return 1
 local vk="$srcdir/clint-vk-only"
 test ! -e "$vk" || return 1
 zig build --cache-dir "$srcdir/zig-cache" -Doptimize=ReleaseSafe \
@@ -163,3 +165,89 @@ Use no private data or real authentication responses.
 The fake Vulkan transfer check in `tests/native_scene/vulkan.zig` and
 the SHM lock/late-flip replay in `tests/native_scene/capture.zig` exercise
 separate boundaries. Neither renders physical pixels or proves KMS handoff.
+
+
+## Compare performance only after visual and lifecycle qualification
+
+Use matching builds, the same physical connector, mode, refresh, fractional
+scale (125% first), fixed SDR, fixed refresh, power profile and power source.
+Keep the same client version and buffer size. Leave capture, tearing, and
+live-overlay experiments off for the composed comparison. Select each
+renderer through the supervised launch described above. Set
+`REDIWM_NATIVE_KMS_TIMING=1` and `REDIWM_NATIVE_SCANOUT_TRACE=1` for both
+sessions through the approved launch method. Do not enable verbose per-draw
+or protocol tracing. Confirm the live executable and actual renderer log;
+a fallback or software frame invalidates a GPU performance comparison.
+
+Use a separate clean run of 30 seconds for each workload; if a result is
+inconsistent, repeat that pair in reverse order, not the whole suite:
+
+| Workload | Compare |
+| --- | --- |
+| Quiet desktop | CPU time and idle repaint/completion counts; keep the clock and notification state the same. |
+| Composed movement / resize | Same two overlapping windows and repeatable movements, including slow Firefox seam resize. Compare submit, queue and dispatch measurements. No live overlay in either arm. |
+| Changing content | Same native SHM client and same GPU DMA-BUF client, separately, windowed at equal size and update rate. Do not turn GLES-only GPU upload probes into a cross-renderer metric. |
+| Fullscreen direct scanout | Same opaque client at native output buffer size; confirm completed direct flips, then occlude or capture, observe composition and recovery. Compare direct with direct, not composed with direct. |
+| Asynchronous flips | Same fullscreen client and policy, VSync on and off in separate runs. Require completed flips as well as accepted/refused async submissions. Do not compare to the fixed-refresh workload as if it were identical. |
+
+The existing `tests/native_scene/hardware_smoke.py` scripted idle and
+resize workloads currently launch default GLES, use scale 1.0, and deliberately
+remove inherited experimental flags. Do not label them Vulkan or 125% results.
+GLES live overlays are a separate optimization that Vulkan does not provide.
+Keep the ordinary desktop A/B as a user-experience comparison, and report
+overlay-enabled tests separately. Recording and presentation qualification
+above are functional gates, not performance benchmarks.
+
+For a bounded CPU sample, obtain the exact active compositor PID and verify
+the binary first. Run the following in a terminal, then perform only the
+chosen workload. Set `pid` to that verified PID and `workload` to its label.
+
+```bash
+python3 - "$pid" "$workload" <<'PYCPU'
+import os
+import sys
+import time
+from pathlib import Path
+
+proc = Path("/proc") / sys.argv[1]
+hz = os.sysconf("SC_CLK_TCK")
+
+def sample():
+    fields = (proc / "stat").read_text().rsplit(")", 1)[1].split()
+    return (os.readlink(proc / "exe"), int(fields[19]),
+            int(fields[11]) + int(fields[12]))
+
+before = sample()
+assert Path(before[0]).name in (
+    "rediwm-native-desktop", "rediwm-native-desktop-vulkan")
+print("Sampling", before[0], "for 30 seconds:", sys.argv[2], flush=True)
+start = time.monotonic()
+time.sleep(30)
+elapsed = time.monotonic() - start
+after = sample()
+assert before[:2] == after[:2], "compositor changed during measurement"
+cpu = (after[2] - before[2]) / hz
+assert cpu >= 0
+print(f"cpu_s={cpu:.3f} elapsed_s={elapsed:.3f} mean_core_percent={100*cpu/elapsed:.3f}")
+PYCPU
+```
+
+At normal logout the supervisor writes the final timing summaries. Before
+another login truncates the session log, collect only the relevant lines
+from the text VT (not the full potentially large log):
+
+```bash
+log="${XDG_STATE_HOME:-$HOME/.local/state}/rediwm-native/session.log"
+grep -aE '^(native (Vulkan (renderer|DRM|unavailable|frame failed)|GLES renderer)|clint-kms( |-(deadlines|latency) )|clint-scanout-summary |clint-async-flips )|native Vulkan failed, restarting locked with GLES2' "$log" | tail -40
+```
+
+Keep the head/connector, completed/queued/abandoned/failed counts and the
+sample count, mean, p95 upper bound and maximum for each measured interval.
+The KMS timing summary covers the session, including startup and teardown;
+only compare like-duration runs and report CPU samples separately.
+Idle sequence gaps are not missed deadlines. Neither callback latency nor
+mean FPS establishes input-to-photon latency. Flag missing samples, fallback,
+unexpected overlay use, changed modes or a lost client as inconclusive. A
+working renderer needs correct content, no unexplained completed-frame losses,
+safe composition recovery and normal logout first. Do not require Vulkan to
+beat GLES on every workload. Use a measured bottleneck to choose later work.
