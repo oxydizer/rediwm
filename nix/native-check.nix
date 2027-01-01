@@ -216,6 +216,10 @@ stdenv.mkDerivation {
       REDIWM_TEST_BACKEND=clint REDIWM_TEST_RENDERER=pixman \
         REDIWM_TEST_CLINT_BINARY="$PWD/zig-out/native-settings-ci/bin/rediwm-native-desktop" \
         python3 tests/native_scene/ipc_suite_smoke.py
+      # Keep the original live sender connected beyond the temporary preview.
+      REDIWM_TEST_RENDERER=pixman \
+        REDIWM_TEST_CLINT_BINARY="$PWD/zig-out/native-settings-ci/bin/rediwm-native-desktop" \
+        python3 tests/native_scene/notifications_ipc.py --retention-only
       # Verify square and rounded maximized frames from the actual theme radius.
       REDIWM_TEST_BACKEND=clint REDIWM_TEST_RENDERER=pixman \
         REDIWM_TEST_CLINT_BINARY="$PWD/zig-out/native-settings-ci/bin/rediwm-native-desktop" \
