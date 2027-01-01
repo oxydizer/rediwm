@@ -57,6 +57,7 @@ fn resized(initial: Box, edges: u32, limits: c.struct_size_limits, dx: f64, dy: 
     };
 }
 
+const magnet = @import("native_magnet.zig");
 const Half = c.struct_half_placement;
 const Pair = struct { peer: *Surface, half: Half, peer_half: Half };
 
@@ -92,6 +93,15 @@ fn pairCurrent(surface: *Surface, expected: Half) bool {
 fn finishPair(seat: *Seat, cancel: bool, disappearing: ?*Surface) void {
     const grab = seat.grab;
     seat.grab = .{};
+    const undo_dock = cancel and grab.magnet_source != 0;
+    if (comptime @hasDecl(root, "Host")) if (undo_dock and grab.peer != disappearing) {
+        const b: *Surface = grab.peer;
+        if (b.map_id == grab.magnet_id and b.tile == grab.peer_half.tile and !b.maximized and !b.fullscreen and
+            std.meta.eql(b.manual_half, grab.peer_half) and b.restore.width > 0) {
+            @import("native_window.zig").restoreFloating(b, b.restore);
+            @import("native_state_note.zig").windows(seat.server);
+        }
+    };
     if (!grab.pair_sent) return;
     defer @import("native_state_note.zig").windows(seat.server);
     var final = true;
@@ -102,7 +112,7 @@ fn finishPair(seat: *Seat, cancel: bool, disappearing: ?*Surface) void {
             final = false;
         };
     } else final = false;
-    if (grab.peer != disappearing) {
+    if (!undo_dock and grab.peer != disappearing) {
         const serial = grab.peer.*.debug_configure_serial;
         if (!c.window_half_resize(grab.peer, &grab.peer_half, if (cancel) grab.peer_initial else grab.peer_half.box, false)) final = false;
         if (comptime @hasDecl(@import("root"), "Host")) if (grab.peer.*.debug_configure_serial == serial) {
@@ -117,7 +127,10 @@ fn finishPair(seat: *Seat, cancel: bool, disappearing: ?*Surface) void {
 pub fn validatePair(seat: *Seat) bool {
     const grab = &seat.grab;
     if (grab.peer == null) return true;
-    if (pairCurrent(grab.target, grab.half) and pairCurrent(grab.peer, grab.peer_half)) return true;
+    if (pairCurrent(grab.target, grab.half) and pairCurrent(grab.peer, grab.peer_half) and
+        (grab.magnet_source == 0 or (seat.active and seat.server.*.locker == null and
+            seat.server.*.capture_layout_revision == grab.magnet_revision and grab.target.*.map_id == grab.magnet_source and
+            grab.peer.*.map_id == grab.magnet_id and c.window_modal(grab.target) == grab.target and c.window_modal(grab.peer) == grab.peer))) return true;
     finishPair(seat, true, null);
     return false;
 }
@@ -172,7 +185,7 @@ fn updatePair(seat: *Seat, dx: f64) void {
         if (grab.target.*.debug_configure_serial == a_serial or grab.peer.*.debug_configure_serial == b_serial) {
             presentation.clear(seat.server, true);
             grab.pair_visual_refused = true;
-        } else if (!grab.pair_visual_refused) {
+        } else if (!grab.pair_visual_refused and (grab.magnet_source == 0 or grab.peer.*.window.ack.tiled_edges != 0)) {
             if (!presentation.publish(seat.server, grab.target, grab.half, grab.peer, grab.peer_half)) {
                 grab.pair_visual_refused = true;
             } else if (!seat.cursor.local) {
@@ -195,6 +208,10 @@ pub fn update(seat: *Seat) void {
     const surface: *Surface = grab.target;
     const dx = c.wl_fixed_to_double(seat.x) - c.wl_fixed_to_double(seat.press_x);
     const dy = c.wl_fixed_to_double(seat.y) - c.wl_fixed_to_double(seat.press_y);
+    if (comptime @hasDecl(root, "Host")) if (grab.magnet_timer != null) {
+        if (dx != 0 or dy != 0) magnet.stop(seat);
+        return;
+    };
     if (grab.grid_id != 0) {
         if (dx * dx + dy * dy < snap.click_slop_px * snap.click_slop_px) return;
         grab.grid_id = 0; // Crossing once commits the drag, even on a return trip.
@@ -289,12 +306,15 @@ fn candidate(seat: *Seat, result: *c.struct_edge_snap) bool {
 
 pub fn previewTarget(raw: [*c]c.struct_server, result: [*c]c.struct_edge_snap) callconv(.c) bool {
     const seat: *Seat = raw.*.seat orelse return false;
+    if (comptime @hasDecl(root, "Host")) if (seat.grab.magnet_timer != null) return magnet.preview(seat, result);
     return seat.buttons != 0 and candidate(seat, result);
 }
 
 // A disappearing role cannot leave a drop lease pointing into freed memory.
 pub fn forget(raw: [*c]Seat, surface: [*c]Surface) callconv(.c) void {
     const seat: *Seat = raw orelse return;
+    if (comptime @hasDecl(root, "Host")) if (seat.grab.magnet_timer != null and
+        (seat.grab.target == surface or (surface != null and seat.grab.magnet_id != 0 and surface.*.map_id == seat.grab.magnet_id))) return magnet.stop(seat);
     if (seat.grab.peer != null and (seat.grab.target == surface or seat.grab.peer == surface)) return finishPair(seat, true, surface);
     if (seat.grab.target != surface) return;
     if (comptime @hasDecl(root, "Host")) layout_undo.gestureEnd(seat.server, null, true, null);
@@ -308,6 +328,7 @@ pub fn end(seat: *Seat, cancel: bool) void {
     const trace_before = border_trace.grabBeforeEnd(seat);
     defer border_trace.grabAfterEnd(seat, trace_before, cancel);
     if (comptime @hasDecl(root, "Host")) if (cancel) tabs.cancel(seat.server);
+    if (comptime @hasDecl(root, "Host")) if (seat.grab.magnet_timer != null) return magnet.stop(seat);
     const held = seat.grab;
     defer if (comptime @hasDecl(root, "Host")) layout_undo.gestureEnd(seat.server, held.target, cancel, if (held.edges != 0 and !held.divider and held.requested.width != 0) held.requested else null);
     if (seat.grab.peer != null) {
@@ -469,7 +490,8 @@ fn beginHeld(seat: *Seat, surface: *Surface, edges: u32) void {
 }
 
 pub fn acceptsBandResize(target: band.Hit) bool {
-    return target.resize_edges != 0 and (!fixedLayout(target.surface) or peerFor(target.surface, target.resize_edges) != null or automatic(target.surface));
+    return target.resize_edges != 0 and (!fixedLayout(target.surface) or peerFor(target.surface, target.resize_edges) != null or automatic(target.surface) or
+        (@hasDecl(root, "Host") and magnet.source(target.surface, target.resize_edges) != null));
 }
 
 pub fn beginBand(seat: *Seat, target: band.Hit, code: u32) void {

@@ -967,6 +967,40 @@ fn applyEdgeDrop(s: *Surface, target: c.struct_edge_snap, origin: [*c]const Box)
     return true;
 }
 
+pub fn magneticTarget(s: *Surface, held: c.struct_half_placement) ?c.struct_half_placement {
+    const server: *Server = s.server;
+    if (!halfEligible(s) or !edgeEligible(s) or server.automatic_layout or s.workspace_id != held.workspace or
+        s.tab_group != null or s.constraint != null or c.window_modal(s) != s or s.visual.primary >= server.head_count or
+        snapOutputIdentity(server, &server.heads[s.visual.primary]) != held.output_id) return null;
+    const frame = band.appliedFrame(s) orelse return null;
+    const rim = band.snapshot(s);
+    var half = held;
+    half.tile = 3 - held.tile;
+    half.base = snap.tileRect(Box, held.area, if (held.tile == 1) .right else .left, held.gap);
+    half.box = @import("magnetic_dock.zig").vacancy(held.tile == 1, held.base, held.box, half.base) orelse return null;
+    half.rim_depth = band.depth(rim);
+    half.header = rim.header;
+    if (frame.depth != half.rim_depth or frame.header != half.header or !validRestoreSize(half.box)) return null;
+    const client = halfClient(half.box, half.rim_depth, half.header) orelse return null;
+    const limits = s.window.limits;
+    if (client.width < limits.min_width or client.height < limits.min_height or
+        (limits.max_width > 0 and client.width > limits.max_width) or (limits.max_height > 0 and client.height > limits.max_height)) return null;
+    return half;
+}
+
+pub fn dockMagnetic(s: *Surface, half: c.struct_half_placement) bool {
+    const serial = s.debug_configure_serial;
+    if (!applyEdgeDrop(s, .{ .box = half.box, .kind = half.tile + 1, .output_id = half.output_id }, null)) return false;
+    if (serial == s.debug_configure_serial) {
+        s.tile = 0;
+        s.manual_snap_output = 0;
+        s.restore = .{};
+        return false;
+    }
+    s.manual_half = half;
+    return true;
+}
+
 fn tiledEdges(tile: snap.Tile) u32 {
     const l = c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT;
     const r = c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT;

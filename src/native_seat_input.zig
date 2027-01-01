@@ -327,6 +327,7 @@ pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32
         if (seat.grab.target != null and (pressed or code != own)) grab.band.mark(seat.grab.target, null);
         const click = seat.grab.target != null and !pressed and code == 0x110 and seat.buttons == 1 and !seat.touch.emulating and
             (if (seat.grab.grid_nested) pointer != null else seat.notification_hardware);
+        if (!click and seat.grab.magnet_source != 0) grab.end(seat, true);
         if (!click) seat.grab.grid_id = 0;
         count(seat, pressed);
         if (seat.buttons == 0) {
@@ -384,6 +385,8 @@ pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32
         // On a segment of the rim both buttons act, as in Classic.
         const segment = code == 0x111 and target.title == null and target.resize_edges == 0;
         if ((code == 0x110 or icon_menu or segment) and focus.mapped(target.surface) and c.window_modal(target.surface) == target.surface) {
+            if (comptime installed) if (code == 0x110 and (pointer != null or seat.notification_hardware) and
+                @import("native_magnet.zig").begin(seat, target.surface, target.resize_edges, pointer != null)) return;
             grab.beginBand(seat, target, code);
         }
         return;

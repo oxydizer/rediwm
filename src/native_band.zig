@@ -1291,7 +1291,14 @@ fn hitPast(server: *c.struct_server, x: f64, y: f64, moved: ?*Surface) ?Hit {
             // As in Classic a tile is resized from the gap beside it. The gap
             // is all it has: its reach must not cover a neighbor's controls.
             const tiled = s.automatic_box.width != 0 and s.tile == 0 and !s.maximized and !s.fullscreen;
-            if (!floating(s) and !tiled) continue;
+            const manual = installed and !s.maximized and !s.fullscreen and (s.tile == 1 or s.tile == 2);
+            if (manual) {
+                const gap: f64 = @floatFromInt(windowGap(server));
+                const width: f64 = @floatFromInt(b.width);
+                if (if (s.tile == 1) fx < width or fx >= width + gap else fx < -gap or fx >= 0) continue;
+                const inner: u32 = if (s.tile == 1) c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT else c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT;
+                if (resizeFlags(fx, fy, b, st, true) != inner) continue;
+            } else if (!floating(s) and !tiled) continue;
             if (tiled) {
                 const gap = seams.reach(s, windowGap(server));
                 if (fx < -gap or fy < -gap or fx >= @as(f64, @floatFromInt(b.width)) + gap or fy >= @as(f64, @floatFromInt(b.height)) + gap) continue;
@@ -1365,6 +1372,14 @@ fn glowFor(s: *Surface, f: *const Frame, st: Style, target: ?Hit, together: ?[2]
     const point: [2]f64 = if (fixture) root.fixture_hover orelse return null else blk: {
         if (!installed) return null;
         const seat: *c.struct_seat = s.server.*.seat orelse return null;
+        const g = &seat.grab;
+        if (g.magnet_timer != null and g.magnet_id != 0 and (s.map_id == g.magnet_id or s.map_id == g.magnet_source) and
+            seat.active and seat.inside and c.window_modal(s) == s) {
+            const right = (s.map_id == g.magnet_source) == (g.half.tile == 1);
+            const bottom: f64 = @floatFromInt(f.box.y + f.box.height);
+            const top: f64 = @floatFromInt(f.box.y);
+            break :blk .{ @floatFromInt(f.box.x + (if (right) f.box.width else 0)), std.math.clamp(c.wl_fixed_to_double(seat.y), top, bottom) };
+        }
         const dragged = together != null and seat.grab.target != null;
         if (!seat.active or !seat.inside or seat.panel_hover or (!dragged and (seat.buttons != 0 or seat.grab.target != null)) or
             seat.transfer != null or seat.xdg_menu_target != 0 or seat.xdg_menu_opener_grab or seat.switcher.count != 0 or

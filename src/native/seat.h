@@ -13,6 +13,8 @@ enum serial_use { INPUT_ACTION, PRIMARY_SELECTION };
 struct grab {
   uint64_t grid_id, grid_revision;
   bool grid_nested;
+  struct wl_event_source *magnet_timer;
+  uint64_t magnet_source, magnet_id, magnet_revision;
   struct surface *target, *peer;
   struct rediwm_snap initial, requested;
   struct half_placement half, peer_half;
