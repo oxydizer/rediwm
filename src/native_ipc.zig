@@ -1274,6 +1274,7 @@ fn runtimeInfo(self: Desktop) !p.Response {
         .xwayland_display = if (enabled) self.host.xserver.displayName() else null,
         .xwayland_native_scaling = enabled and self.host.xserver.native_scaling,
         .xwayland_scale = if (enabled) scene.x11_scale else 1,
+        .xwayland_scale_pending = @import("native_desktop_session.zig").pendingX11Factor(self.host, scene),
         .current_desktop = @import("child_env.zig").desktop_name,
         .nested = nested,
     } } };

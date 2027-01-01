@@ -1,7 +1,147 @@
 //! Embedded monochrome SVG glyphs. Cache alpha at the device-pixel size;
 //! tinting happens at paint time, so hover/selection never rerasterizes SVGs.
 const std = @import("std");
-const IconId = @import("layout.zig").IconId;
+// Shell glyph identities. Supplied SVGs are embedded and cached as alpha
+// masks by shell_icons.zig; remaining glyphs use paint.zig's SDF primitives.
+// App icons still use the separate XDG-theme lookup keyed by app_id.
+pub const IconId = enum {
+    git_branch,
+    generic,
+    folder,
+    document,
+    terminal,
+    settings,
+    keyboard,
+    edit,
+    browser,
+    search,
+    chevron_up,
+    chevron_down,
+    /// A filled triangle pointing up, distinct from the `chevron_up` stroke:
+    /// the circular switcher's hub points toward the selected sector with it.
+    caret_up,
+    close,
+    minimize,
+    maximize,
+    checkmark,
+    /// Speaker + three waves — also used as "high" for the mic level, since
+    /// there is no separate low/high distinction for input devices.
+    volume,
+    volume_low,
+    volume_zero,
+    volume_medium,
+    volume_muted,
+    mic,
+    mic_outline,
+    mic_muted,
+    brightness,
+    caps_lock,
+    wifi,
+    ethernet,
+    globe,
+    mouse,
+    display,
+    music,
+    headphones,
+    bluetooth,
+    battery,
+    notification,
+    plus,
+    grid,
+    drag_handle,
+    power,
+    reboot,
+    restart_shell,
+    clock,
+    logout,
+    lock,
+    @"suspend",
+    /// Gauge whose needle points low, center and high for the three power
+    /// profiles.
+    power_saver,
+    power_balanced,
+    power_performance,
+    /// Password reveal toggle: `eye` while the secret is shown, `eye_off`
+    /// while it is hidden.
+    eye,
+    eye_off,
+    chevron_left,
+    chevron_right,
+    /// A capture region: four corner brackets.
+    region,
+    // Files' toolbar.
+    refresh,
+    cut,
+    copy,
+    paste,
+    trash,
+    /// Filled bin used by the desktop's built-in Trash icon.
+    trash_can,
+    trash_can_full,
+    play,
+    pause,
+    /// Media transport: a bar before a leftward triangle, its mirror, and a square.
+    skip_previous,
+    skip_next,
+    stop,
+    /// Repeat (MPRIS LoopStatus): a loop of two arrows, and with a 1 inside.
+    repeat,
+    repeat_one,
+    captions,
+    view_grid,
+    view_list,
+    sort,
+    filter,
+    file_modified,
+    file_size,
+    // Images' toolbar.
+    zoom_in,
+    zoom_out,
+    rotate,
+    crop,
+    undo,
+    save,
+    fit,
+    print,
+    home,
+    open,
+    // Files' devices.
+    usb_stick,
+    drive,
+    eject,
+    more,
+    users,
+    squares,
+    divide,
+    touchpad,
+    trackball,
+    cpu,
+    ram,
+    /// Firewall: a shield with a check mark.
+    shield,
+    /// The taskbar's desktop mode item: overlapping windows (Canvas), a
+    /// master-and-stack split (Tiling) and columns running on (Scrolling).
+    desktop_canvas,
+    desktop_tiles,
+    desktop_scroll,
+    /// Start menu: pin an application, unpin it, and its open windows.
+    pin,
+    pin_off,
+    layers,
+    hourglass,
+    stopwatch,
+    sticky_note,
+    camera,
+    video_camera,
+    /// A bell with a slash: notifications are quiet.
+    notification_muted,
+    send,
+    link,
+    qr_code,
+    archive,
+    picture,
+};
+
 const renderer = @import("svg.zig");
 /// The start-button logo; not an `IconId` glyph because it keeps its own colors.
 pub const redi_logo = @embedFile("redi-logo");
@@ -63,6 +203,7 @@ pub fn configure(io: std.Io, root: []const u8) void {
         .{ IconId.bluetooth, "bluetooth" },
         .{ IconId.battery, "battery" },
         .{ IconId.notification, "notification-bell" },
+        .{ IconId.notification_muted, "notification-bell-muted" },
         .{ IconId.volume_low, "speaker" },
         .{ IconId.volume_zero, "speaker-zero" },
         .{ IconId.volume_low, "speaker-low" },
@@ -115,6 +256,11 @@ pub fn configure(io: std.Io, root: []const u8) void {
         .{ IconId.layers, "layers" },
         .{ IconId.repeat, "repeat" },
         .{ IconId.repeat_one, "repeat-one" },
+        .{ IconId.send, "send" },
+        .{ IconId.link, "link" },
+        .{ IconId.qr_code, "qr-code" },
+        .{ IconId.archive, "archive" },
+        .{ IconId.picture, "picture" },
     }) |pair| {
         loadOverride(io, root, pair[0], pair[1]);
     }
@@ -175,6 +321,7 @@ fn builtinSource(id: IconId) ?[]const u8 {
         .bluetooth => @embedFile("shell-icon-bluetooth"),
         .battery => @embedFile("shell-icon-battery"),
         .notification => @embedFile("shell-icon-notification-bell"),
+        .notification_muted => @embedFile("shell-icon-notification-bell-muted"),
         .volume => @embedFile("shell-icon-speaker-high"),
         .volume_zero => @embedFile("shell-icon-speaker-zero"),
         .volume_low => @embedFile("shell-icon-speaker-low"),
@@ -227,6 +374,11 @@ fn builtinSource(id: IconId) ?[]const u8 {
         .layers => @embedFile("shell-icon-layers"),
         .repeat => @embedFile("shell-icon-repeat"),
         .repeat_one => @embedFile("shell-icon-repeat-one"),
+        .send => @embedFile("shell-icon-send"),
+        .link => @embedFile("shell-icon-link"),
+        .qr_code => @embedFile("shell-icon-qr-code"),
+        .archive => @embedFile("shell-icon-archive"),
+        .picture => @embedFile("shell-icon-picture"),
         else => null,
     };
 }
@@ -269,7 +421,7 @@ fn rasterize(svg: []const u8, size: i32) ?Mask {
 
 test "bundled shell SVGs render nonempty transparent masks at fractional scales" {
     defer deinit();
-    for ([_]IconId{ .print, .usb_stick, .drive, .eject, .home, .settings, .mouse, .touchpad, .trackball, .display, .music, .headphones, .wifi, .bluetooth, .battery, .notification, .volume, .volume_muted, .power, .clock, .hourglass, .stopwatch, .cpu, .ram, .lock, .logout, .reboot, .divide }) |id| {
+    for ([_]IconId{ .print, .usb_stick, .drive, .eject, .home, .settings, .mouse, .touchpad, .trackball, .display, .music, .headphones, .wifi, .bluetooth, .battery, .notification, .notification_muted, .volume, .volume_muted, .power, .clock, .hourglass, .stopwatch, .cpu, .ram, .lock, .logout, .reboot, .divide }) |id| {
         for ([_]i32{ 24, 36, 48 }) |size| {
             const mask = get(id, size) orelse return error.InvalidShellIcon;
             var visible = false;
@@ -310,5 +462,15 @@ test "speaker states have distinct raster masks at tray sizes" {
                 try std.testing.expect(!std.mem.eql(u8, a.alpha, b.alpha));
             }
         }
+    }
+}
+
+
+test "notification bell and muted bell are distinct at tray sizes" {
+    defer deinit();
+    for ([_]i32{ 16, 20, 24, 36, 48 }) |size| {
+        const bell = get(.notification, size) orelse return error.InvalidShellIcon;
+        const muted = get(.notification_muted, size) orelse return error.InvalidShellIcon;
+        try std.testing.expect(!std.mem.eql(u8, bell.alpha, muted.alpha));
     }
 }

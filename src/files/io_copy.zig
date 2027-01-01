@@ -768,6 +768,11 @@ fn executeUnit(
             return item.completion(.failed, null);
         }
 
+        if (!item.input.acceptsDestination(parent_fd)) {
+            _ = c.close(source_fd);
+            _ = c.close(parent_fd);
+            return item.completion(.failed, null);
+        }
         // A name already taken is decided before a byte is written: the
         // same file again is done, anything else is asked about now rather
         // than after a whole copy has been made only to be refused.

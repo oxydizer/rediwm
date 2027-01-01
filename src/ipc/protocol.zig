@@ -307,7 +307,7 @@ pub const Request = union(enum) {
     get_input_sources,
     get_touchscreens,
     /// What rediwm-settings shows and the config file does not hold.
-    get_settings_state,
+    get_settings_state: struct { diagnostics: bool = false },
     version,
     capabilities,
     describe_ipc,

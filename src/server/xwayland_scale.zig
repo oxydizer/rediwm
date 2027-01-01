@@ -4,7 +4,8 @@ const std = @import("std");
 const Server = @import("../Server.zig");
 
 pub fn configuredXwaylandNativeScaling(server: *Server) bool {
-    return server.config.compositor.xwayland_native_scaling or server.config.compositor.xwayland_scale != 0;
+    // Even automatic 1x must be allowed to settle before the first X client.
+    return server.config.compositor.xwayland;
 }
 
 pub fn computeXwaylandScale(server: *Server) f64 {
@@ -19,7 +20,8 @@ pub fn computeXwaylandScale(server: *Server) f64 {
         }
     }
     if (!have_output) highest = server.scale_override orelse 1;
-    return @import("../xwayland_scale.zig").renderFactor(config.xwayland_scale, config.xwayland_native_scaling, highest);
+    const primary = if (server.effectivePrimaryOutput()) |output| @as(f64, output.wlr_output.scale) else highest;
+    return @import("../xwayland_scale.zig").renderFactor(config.xwayland_scale, config.xwayland_native_scaling, primary, highest);
 }
 
 pub fn xwaylandScale(server: *Server) f64 {

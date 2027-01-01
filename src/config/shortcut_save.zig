@@ -625,7 +625,7 @@ fn sameBindings(first: []const keys.Keybind, second: []const keys.Keybind) bool 
     return true;
 }
 
-fn patchCustomCommand(a: std.mem.Allocator, original: []const u8, cfg: *const loader.Config, id: []const u8, command: ?[]const u8) ![]u8 {
+pub fn patchCustomCommand(a: std.mem.Allocator, original: []const u8, cfg: *const loader.Config, id: []const u8, command: ?[]const u8) ![]u8 {
     var patched = original;
     if (command == null) {
         const target: keys.Action = .{ .custom_command = id };
@@ -646,7 +646,7 @@ fn patchCustomCommand(a: std.mem.Allocator, original: []const u8, cfg: *const lo
     return command_table.patch(a, patched, id, command);
 }
 
-fn writeConfig(a: std.mem.Allocator, io: std.Io, path: []const u8, result: []const u8, original: []const u8) !void {
+pub fn writeConfig(a: std.mem.Allocator, io: std.Io, path: []const u8, result: []const u8, original: []const u8) !void {
     if (result.len > config_path.max_bytes) return error.ConfigTooLarge;
     var checked = try loader.parse(a, result, path);
     defer checked.deinit();

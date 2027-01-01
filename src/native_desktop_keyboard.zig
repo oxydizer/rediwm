@@ -353,7 +353,7 @@ pub fn key(context: ?*anyopaque, code: u32, pressed: bool) callconv(.c) void {
     const state = keys.xkb_state orelse return;
     _ = keys.syncMenu();
     keys.deliverKey(code);
-    if (keys.syncMenu()) return;
+    if (keys.syncMenu() or self.bar.window_menu.grid != null) return;
     Keys.keyboard.armRepeat(keys, state, code);
 }
 

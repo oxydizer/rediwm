@@ -201,6 +201,10 @@ pub fn update(seat: *Seat) void {
     const dx = c.wl_fixed_to_double(seat.x) - c.wl_fixed_to_double(seat.press_x);
     const dy = c.wl_fixed_to_double(seat.y) - c.wl_fixed_to_double(seat.press_y);
     if (comptime @hasDecl(root, "Host")) if (magnetic.holding(seat, dx, dy)) return;
+    if (grab.grid_id != 0) {
+        if (dx * dx + dy * dy < snap.click_slop_px * snap.click_slop_px) return;
+        grab.grid_id = 0; // Crossing once commits the drag, even on a return trip.
+    }
     if (grab.rim_button != 0) return travelRim(seat, dx, dy);
     if (grab.interactive and (dx != 0 or dy != 0)) grab.moved = true;
     if (grab.peer != null) return updatePair(seat, dx);

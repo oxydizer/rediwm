@@ -33,6 +33,9 @@
   libjpeg,
   libpng,
   libwebp,
+  gnutls,
+  libmicrohttpd,
+  qrencode,
   giflib,
   libtiff,
   lcms2,
@@ -140,6 +143,9 @@ stdenv.mkDerivation {
     libjpeg
     libpng
     libwebp
+    gnutls
+    libmicrohttpd
+    qrencode
     giflib
     libtiff
     lcms2
@@ -255,6 +261,7 @@ stdenv.mkDerivation {
     "$out/bin/rediwm-msg" --help > /dev/null
     python3 tests/svg_decode.py "$out/bin/rediwm-image-decode"
     python3 tests/photo_decode.py "$out/bin/rediwm-image-decode"
+    python3 tests/bundled_sound_themes.py "$out/share/sounds"
     test -x "$out/bin/rediwm-session"
     grep -Fx "Exec=$out/bin/rediwm-session" "$out/share/wayland-sessions/rediwm.desktop"
     grep -Fx "TryExec=$out/bin/rediwm-session" "$out/share/wayland-sessions/rediwm.desktop"
@@ -284,7 +291,7 @@ stdenv.mkDerivation {
   meta = {
     description = "RediWM Wayland desktop";
     homepage = "https://github.com/oxydizer/rediwm";
-    license = with lib.licenses; [ mit asl20 cc-by-sa-40 ofl ];
+    license = with lib.licenses; [ mit asl20 cc-by-sa-40 ofl cc0 ];
     platforms = [ "x86_64-linux" ];
     mainProgram = "rediwm";
   };

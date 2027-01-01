@@ -36,8 +36,17 @@ pub const OwnedPayload = struct {
     allocator: Allocator,
     bytes: ?[]u8,
     sensitive: bool = false,
+    destination_mount: ?u64 = null,
+
     /// Operation-specific result discriminator; ordinary payloads use zero.
     tag: u8 = 0,
+
+    /// Check the descriptor actually used for mutation, even after queuing,
+    /// conflict resolution or a pause that outlasted the original mount.
+    pub fn acceptsDestination(self: *const OwnedPayload, fd: c_int) bool {
+        const expected = self.destination_mount orelse return true;
+        return @import("platform").mounts.idOfFd(fd) == expected;
+    }
 
     pub fn copy(allocator: Allocator, bytes: []const u8) !OwnedPayload {
         return .{

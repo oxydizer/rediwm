@@ -405,6 +405,8 @@ int drmModeSetCrtc(int fd, uint32_t crtc, uint32_t fb, uint32_t x, uint32_t y,
     assert(app_width[handle] == mode->hdisplay && app_height[handle] == mode->vdisplay);
     if (refuses(*connectors, mode)) {
       event("refused", index);
+      if (!strcmp(scenario, "refused-login") && *connectors == CONNECTOR)
+        event("refused-login-rejected-clock", mode->clock);
       errno = EINVAL;
       return -1;
     }

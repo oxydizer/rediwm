@@ -174,7 +174,10 @@ export fn window_apply(s: *Surface, update: *c.struct_update) void {
     s.window = update.window;
     if (update.image == null) return;
     const ack = update.window.ack;
-    if (ack.serial != 0) s.debug_applied_ack_serial = ack.serial;
+    if (ack.serial != 0) {
+        s.debug_applied_ack_serial = ack.serial;
+        @import("native_surface_role.zig").windowSound(s, .commit);
+    }
     const dx = @as(i64, s.window.geometry.x) - previous.x;
     const dy = @as(i64, s.window.geometry.y) - previous.y;
     if (dx != 0 or dy != 0) {
@@ -623,6 +626,7 @@ export fn window_minimize(target: *Surface) void {
     if (s.server.*.desktop_input == null or s.root == null or s.minimized) return;
     if (s.drag_restore.held) window_drag_restore_end(s, true);
     c.popup_close_children(s);
+    @import("native_surface_role.zig").windowSound(s, .minimize);
     s.minimized = true;
     s.strip_return = .{};
     layouts.cancelWindowSlide(s);

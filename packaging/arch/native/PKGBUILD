@@ -8,10 +8,11 @@ pkgrel=1
 pkgdesc='Experimental standalone RediWM desktop, nested supervisor and applications'
 arch=('x86_64')
 url='https://github.com/oxydizer/rediwm'
-license=('MIT' 'Apache-2.0')
+license=('MIT' 'Apache-2.0' 'CC0-1.0')
 depends=(
   'cairo' 'ffmpeg' 'fontconfig' 'freetype2' 'giflib' 'glib2' 'glibc'
   'harfbuzz' 'lcms2' 'libarchive' 'libdrm' 'libglvnd' 'libinput' 'libjpeg-turbo'
+  'gnutls' 'libmicrohttpd' 'qrencode'
   'libpipewire' 'libpulse' 'libtiff'
   'libpng' 'libva' 'libwebp' 'libxau' 'libxcb' 'libxkbcommon' 'mesa' 'pam'
   'pango' 'pixman' 'poppler-glib' 'readline' 'seatd' 'systemd-libs'
@@ -31,6 +32,7 @@ build() {
 
 check() {
     cd "$srcdir/native"
+    python3 "$_root/tests/bundled_sound_themes.py" "$srcdir/native/share/sounds"
     diff -u programs <(printf '%s\n' bin/* | sed 's|^bin/||' | LC_ALL=C sort)
     local binary
     for binary in bin/* lib/rediwm/*.so; do

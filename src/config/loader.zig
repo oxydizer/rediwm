@@ -387,8 +387,9 @@ pub const CompositorConfig = struct {
     /// The least safety time (ms) late rendering keeps before a vblank.
     late_render_margin_ms: f32 = 2.0,
     xwayland: bool = true,
+    /// Legacy opt-in: ceil the highest active display scale instead of matching the primary.
     xwayland_native_scaling: bool = false,
-    /// 0 follows the native-scaling policy; explicit factors require restart.
+    /// 0 follows the primary exactly (or the legacy policy); explicit factors require restart.
     xwayland_scale: f64 = 0,
     /// Color scheme apps are told to prefer through the Settings portal
     /// (`session/settings_portal.zig`): dark when true, light when false.

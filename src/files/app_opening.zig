@@ -501,3 +501,30 @@ pub fn activateSelected(self: *App) void {
         }
     }
 }
+
+/// Only materialized local files are candidates. RediDrop rechecks the
+/// opened descriptors before sharing. Files never follows a link to send it.
+pub fn canShare(self: *App) bool {
+    if (self.chooser != null or self.history.archive_len != 0 or self.history.torrent or
+        self.trashReadOnly() or self.transfer_browse_root != null) return false;
+    var any = false;
+    for (self.items.items) |item| {
+        if (!item.selected) continue;
+        if (item.is_dir or item.is_symlink or item.is_broken or item.missing or item.transfer_ghost or
+            item.transfer_stub or item.mode & c.S_IFMT != c.S_IFREG or !std.fs.path.isAbsolute(item.path)) return false;
+        any = true;
+    }
+    return any;
+}
+
+pub fn sendToDevice(self: *App) !void {
+    if (!canShare(self)) return error.InvalidSelection;
+    var program_buf: [platform.exe.max_path]u8 = undefined;
+    var args: std.ArrayList([]const u8) = .empty;
+    defer args.deinit(self.allocator);
+    try args.appendSlice(self.allocator, &.{ platform.exe.siblingOrName(&program_buf, "rediwm-drop"), "--" });
+    for (self.items.items) |item| {
+        if (item.selected) try args.append(self.allocator, item.path);
+    }
+    try @import("terminal/external.zig").spawn(self.allocator, self.io, &self.children, self.terminalScopes(), self.home_dir, args.items);
+}

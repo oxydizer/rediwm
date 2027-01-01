@@ -19,7 +19,45 @@ const config_apply = @import("../config_runtime/apply.zig");
 const pointer_change = @import("../pointer_change.zig");
 const A = std.mem.Allocator;
 
-pub fn state(server: *Server, a: A) !protocol.Response {
+const wlr = @import("wlroots");
+extern fn glGetString(name: c_uint) ?[*:0]const u8;
+
+fn glString(name: c_uint) []const u8 {
+    const value = std.mem.span(glGetString(name) orelse return "");
+    return if (std.unicode.utf8ValidateSlice(value)) value else "";
+}
+
+fn diagnostics(server: *Server) settings.Diagnostics {
+    const data = @import("handlers_data.zig");
+    const stats = &@import("stats.zig").global_stats;
+    const renderer = server.renderer;
+    const drm = renderer.getDrmFd();
+    const gl_renderer = 0x1F01;
+    const gl_version = 0x1F02;
+    server.ensureGpuTimer();
+    if (server.gpu_timer) |timer| timer.collect(&server.gpu_recent);
+    const cpu = stats.cpu_frame.summary();
+    const gpu = stats.gpu_elapsed.summary();
+    const timing = stats.timing();
+    return .{
+        .backend = data.getBackendName(server.backend),
+        .renderer = data.getRendererName(renderer),
+        .gl_renderer = if (renderer.isGles2()) glString(gl_renderer) else "",
+        .gl_version = if (renderer.isGles2()) glString(gl_version) else "",
+        .drm = if (drm >= 0) @import("../gl_vendor.zig").fdRdev(drm) else null,
+        .dmabuf = drm >= 0 and renderer.getTextureFormats(@backingInt(wlr.BufferCap.dmabuf)) != null,
+        .xwayland = server.xwayland != null,
+        .qt_colors = server.qt_app_colors,
+        .cpu_samples = cpu.samples,
+        .cpu_ms = cpu.avg_ms,
+        .gpu_samples = gpu.samples,
+        .gpu_ms = gpu.avg_ms,
+        .interval_ms = timing.frame_time_ms,
+        .missed = timing.missed_frames,
+    };
+}
+
+pub fn state(server: *Server, a: A, include_diagnostics: bool) !protocol.Response {
     var result: settings.State = .{
         .scale_override = server.scale_override,
         .xwayland_scale = server.xwaylandScale(),
@@ -58,7 +96,8 @@ pub fn state(server: *Server, a: A) !protocol.Response {
         result.active_workspace = @max(1, output.workspace_id);
     }
     if (server.effectivePrimaryOutput()) |output| result.primary_output = std.mem.span(output.wlr_output.name);
-    result.outputs = try outputs(server, a);
+    if (include_diagnostics) result.diagnostics = diagnostics(server);
+    result.outputs = try outputs(server, a, include_diagnostics);
     result.pointers = try pointers(server, a);
     result.touchscreens = try touchscreens(server, a);
     result.workspaces = try workspaceList(server, a);
@@ -67,7 +106,7 @@ pub fn state(server: *Server, a: A) !protocol.Response {
     return .{ .ok = .{ .settings_state = result } };
 }
 
-fn outputs(server: *Server, a: A) ![]const settings.Output {
+fn outputs(server: *Server, a: A, include_diagnostics: bool) ![]const settings.Output {
     var list: std.ArrayList(settings.Output) = .empty;
     var iterator = server.outputs.iterator(.forward);
     while (iterator.next()) |output| {
@@ -105,6 +144,9 @@ fn outputs(server: *Server, a: A) ![]const settings.Output {
             .transform = transformFromWl(raw.transform),
             .modes = listed,
             .custom_modes = try a.dupe(settings.Mode, output.settings_modes.items),
+            .backend = if (!include_diagnostics) "" else if (raw.isDrm()) "DRM" else if (raw.isWl()) "Wayland" else if (raw.isHeadless()) "Headless" else @import("handlers_data.zig").getBackendName(server.backend),
+            .scanout_allowed = if (include_diagnostics) raw.isDirectScanoutAllowed() else null,
+            .direct_scanout = if (include_diagnostics) if (server.scene_outputs.get(raw)) |scene| scene.directScanout() else false else false,
             .adaptive_sync = vrr.mode(output),
             .adaptive_sync_supported = vrr.supported(output),
             .adaptive_sync_active = vrr.active(output),
@@ -265,6 +307,7 @@ pub fn run(server: *Server, client: ?*Client, request_id: ?protocol.RequestId, a
             Output.arrange(server, buf[0..wanted.len], reply) catch |err| return .{ .err = @errorName(err) };
             return .{ .ok = .async_pending };
         },
+        .vault_password_change => return .{ .err = "Unsupported" },
         .volume_moved => server.sounds.volumeAsked(),
         .preview_sound => |name| return @import("../audio/sounds.zig").request(server, caller, request_id, .{ .preview = name }),
         .brightness => |level| {

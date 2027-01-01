@@ -208,6 +208,7 @@ fn state(context: *anyopaque, a: A) !settings.State {
     const input = if (self.preferences) |*prefs| prefs.input else defaults;
     var result: settings.State = .{
         .renderer = if (@import("native_options").vulkan) .vulkan else .gles2,
+        .diagnostics = .{ .backend = "native", .renderer = @import("native_options").renderer_name },
         // The build decides here, not the saved setting.
         .renderer_forced = true,
         .key_repeat_delay = @intCast(@min(input.key_repeat_delay, std.math.maxInt(i32))),
@@ -217,6 +218,7 @@ fn state(context: *anyopaque, a: A) !settings.State {
         .radios_before = self.radios_before,
         .bass = bassState(self),
         .transfers = if (self.transfer_client) |client| client.model.present() else false,
+        .vault_password_change_available = @import("native_vault.zig").rotationAvailable(self),
     };
     if (self.brightnessAllowed()) {
         result.brightness = self.brightness.level;
@@ -226,6 +228,9 @@ fn state(context: *anyopaque, a: A) !settings.State {
     if (effectiveMode(self) != self.config_reload.saved_mode) result.temporary_mode = effectiveMode(self);
     result.wallpaper_source = wallpaperSource(self);
     result.outputs = try outputs(self, a);
+    const xscene: *const @import("native_scene").struct_server = @ptrCast(@alignCast(self.server));
+    if (xscene.x11_scale > 0) result.xwayland_scale = xscene.x11_scale;
+    result.xwayland_scale_pending = @import("native_desktop_session.zig").pendingX11Factor(self, xscene);
     for (result.outputs) |output| if (output.placed) {
         // Head zero has the taskbar and gets new windows.
         result.primary_output = primaryName(self, a) catch output.name;
@@ -468,6 +473,49 @@ pub fn effectiveMode(self: *Host) config.loader.DesktopMode {
     return if (native.desktop_layout_scrolling(self.server)) .scrolling else .tiling;
 }
 
+// A password change is not a general IPC command. The request must be from
+// the unsandboxed focused native Settings process and consume its own input
+// serial. An app_id string, a stale serial or a payload alone grants nothing.
+fn rotateFromSettings(self: *Host, caller: Ipc.Caller, serial: u32) !void {
+    const vault = @import("native_vault.zig");
+    if (!vault.rotationAvailable(self)) return error.Unavailable;
+    if (serial == 0 or self.vault.editor != null or self.vault.ticket != null or self.polkit.response != null) return error.Busy;
+    const ipc = self.ipc orelse return error.Unavailable;
+    const connection = ipc.find(caller.client) orelse return error.PermissionDenied;
+    if (connection.sandbox != null) return error.PermissionDenied;
+    const peer = platform.peer.of(connection.fd) orelse return error.PermissionDenied;
+    if (peer.pid <= 0) return error.PermissionDenied;
+    const process = platform.child.Handle.peer(connection.fd) orelse platform.child.Handle.open(peer.pid) catch return error.PermissionDenied;
+    defer process.close();
+    if (!process.alive()) return error.PermissionDenied;
+
+    const scene_lib = @import("native_scene");
+    const scene: *scene_lib.struct_server = @ptrCast(@alignCast(self.server));
+    const seat = scene.seat orelse return error.Unavailable;
+    if (!seat.*.active or seat.*.focus == null) return error.PermissionDenied;
+    const focused = seat.*.focus;
+    const root = if (focused.*.root != null) focused.*.root else focused;
+    if (root == null or root.*.xwayland or root.*.top == null or root.*.app_id == null or focused.*.base == null) return error.PermissionDenied;
+    if (!std.mem.eql(u8, std.mem.span(root.*.app_id), "rediwm-settings")) return error.PermissionDenied;
+    const owner = scene_lib.wl_resource_get_client(focused.*.base) orelse return error.PermissionDenied;
+    var pid: std.posix.pid_t = 0;
+    var uid: std.posix.uid_t = 0;
+    scene_lib.wl_client_get_credentials(owner, &pid, &uid, null);
+    if (pid != peer.pid or uid != peer.uid) return error.PermissionDenied;
+
+    // The app ID is chosen by the client. Check the running executable's
+    // device and inode against the installed Settings sibling as well.
+    var expected_path: [platform.exe.max_path]u8 = undefined;
+    const path = platform.exe.sibling(&expected_path, "rediwm-settings") orelse return error.PermissionDenied;
+    const expected = platform.fs.stat(path.ptr) orelse return error.PermissionDenied;
+    var proc_path: [64]u8 = undefined;
+    const proc = std.fmt.bufPrintSentinel(&proc_path, "/proc/{d}/exe", .{peer.pid}, 0) catch return error.PermissionDenied;
+    const actual = platform.fs.stat(proc.ptr) orelse return error.PermissionDenied;
+    if (expected.dev != actual.dev or expected.ino != actual.ino or !process.alive()) return error.PermissionDenied;
+    if (!scene_lib.seat_take_serial(seat, owner, serial, scene_lib.INPUT_ACTION)) return error.PermissionDenied;
+    try vault.requestRotation(self);
+}
+
 fn action(context: *anyopaque, caller: Ipc.Caller, change: settings.Action) !?void {
     const self = from(context);
     if (!native.desktop_hardware_active(self.server)) return error.Unavailable;
@@ -521,6 +569,7 @@ fn action(context: *anyopaque, caller: Ipc.Caller, change: settings.Action) !?vo
             if (choice.workspace == 0 or choice.workspace > workspace_count) return error.InvalidRequest;
             if (!native.desktop_layout_workspace_set(self.server, choice.workspace, @import("native_window_ipc.zig").layoutCode(choice.layout))) return error.Unavailable;
         },
+        .vault_password_change => |serial| try rotateFromSettings(self, caller, serial),
         .volume_moved => self.sounds.volumeAsked(),
         .preview_sound => |name| {
             try @import("native_sounds.zig").request(self, caller, .{ .preview = name });

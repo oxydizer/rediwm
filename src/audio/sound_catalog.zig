@@ -33,6 +33,12 @@ pub const Event = enum {
     @"battery-caution",
     @"audio-volume-change",
     @"window-attention",
+    @"screen-lock",
+    @"screen-unlock",
+    @"window-open",
+    @"window-close",
+    @"window-maximize",
+    @"window-minimize",
 
     pub fn parse(name: []const u8) ?Event {
         if (std.mem.eql(u8, name, "bell-window-system") or std.mem.eql(u8, name, "bell-terminal")) return .bell;

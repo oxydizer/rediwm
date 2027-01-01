@@ -27,6 +27,13 @@ wlroots bindings in `src/wlr/AGENTS.md`.
 * `std.os.linux.*` return `-errno` in `usize` (`std.os.linux.errno`);
   `std.posix.system.*` are libc (`std.posix.errno`).
 
+## RediDrop
+
+`zig build drop` builds the standalone app. RediDrop links GnuTLS,
+libmicrohttpd with TLS support and libqrencode. Only the app imports
+the `c_drop` translation of `src/c/drop.h`. Install Files and its scope
+helper alongside RediDrop for the file chooser and inbox.
+
 ## Image decoding
 
 * **SVGs** go through `ui/svg.zig`. Zig builds the small static library in
@@ -60,6 +67,14 @@ wlroots bindings in `src/wlr/AGENTS.md`.
   library would then stop every picture.
 * `png.zig` reads every PNG kind, without color profiles. A crash in it ends the
   session, so fuzz any change to it.
+
+## RediFonts
+
+`zig build fonts` builds the font browser. The app uses the existing
+Fontconfig, FreeType, HarfBuzz and Cairo dependencies. Its preview holds the
+exact face index and keeps a memory-backed face alive for Cairo’s scaled font
+cache. The installer writes the staged bytes into the user font directory
+without replacing an existing entry.
 
 ## Memory
 
@@ -109,3 +124,10 @@ dependencies after a normal Linux build with
 Linux; a distro library can load it transitively. PDF printing uses the native D-Bus module, and `rediwm-pdf` needs
 GLib and GObject for Poppler. This is not a claim that the full install lacks
 GIO: the optional GSettings helper retains it.
+
+## RediFlow
+
+`zig build flow` installs the editor and listener. It shares the native
+UDisks2 monitor with Files. The standalone app links PulseAudio for device
+events, libpng and libwebp for conversion, and GIO for NetworkManager,
+power profiles and MPRIS. Install Files alongside it for backup offers.

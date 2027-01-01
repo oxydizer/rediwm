@@ -258,8 +258,13 @@ pub const App = struct {
         try self.begin(null);
     }
 
-    /// Only the physical local shortcut requests password rotation. Lock
-    /// and retire any existing client sessions before collecting input.
+    /// Read-only status for the compositor's Settings UI. No secret leaves the worker.
+    pub fn vaultPresent(self: *App) bool {
+        return (self.state.store.vault.store.presence() catch return false) == .existing;
+    }
+
+    /// Only a trusted local compositor request initiates password rotation.
+    /// Lock and retire any existing client sessions before collecting input.
     pub fn manualRotate(self: *App) !void {
         if (!self.named or self.blocked or self.ticket != null) return error.Unavailable;
         if (try self.state.store.vault.store.presence() != .existing) return error.VaultMissing;

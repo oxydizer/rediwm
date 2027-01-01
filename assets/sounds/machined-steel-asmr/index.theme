@@ -1,0 +1,9 @@
+[Sound Theme]
+Name=Machined Steel ASMR
+Comment=Mechanical steel clicks, springs, detents and latches.
+Inherits=freedesktop
+Directories=stereo
+Example=desktop-login
+
+[stereo]
+OutputProfile=stereo

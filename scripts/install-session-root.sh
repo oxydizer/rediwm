@@ -49,13 +49,21 @@ install -Dm644 "$release_dir/share/icons/hicolor/128x128/apps/rediwm-settings.pn
 install -Dm644 "$release_dir/share/applications/rediwm-monitor.desktop" "${datadir}/applications/rediwm-monitor.desktop"
 install -Dm644 "$release_dir/share/icons/hicolor/scalable/apps/rediwm-monitor.svg" "${datadir}/icons/hicolor/scalable/apps/rediwm-monitor.svg"
 install -Dm644 "$release_dir/share/applications/rediwm-calculator.desktop" "${datadir}/applications/rediwm-calculator.desktop"
+install -Dm644 "$release_dir/share/applications/rediwm-logs.desktop" "${datadir}/applications/rediwm-logs.desktop"
 install -Dm644 "$release_dir/share/icons/hicolor/scalable/apps/rediwm-calculator.svg" "${datadir}/icons/hicolor/scalable/apps/rediwm-calculator.svg"
+install -Dm644 "$release_dir/share/icons/hicolor/256x256/apps/rediwm-logs.png" "${datadir}/icons/hicolor/256x256/apps/rediwm-logs.png"
 install -Dm644 "$release_dir/share/applications/rediwm-widget-factory.desktop" "${datadir}/applications/rediwm-widget-factory.desktop"
 install -Dm644 "$release_dir/share/icons/hicolor/scalable/apps/rediwm-widget-factory.svg" "${datadir}/icons/hicolor/scalable/apps/rediwm-widget-factory.svg"
 install -Dm644 "$release_dir/share/applications/rediwm-theme-editor.desktop" "${datadir}/applications/rediwm-theme-editor.desktop"
 install -Dm644 "$release_dir/share/icons/hicolor/scalable/apps/rediwm-theme-editor.svg" "${datadir}/icons/hicolor/scalable/apps/rediwm-theme-editor.svg"
+install -Dm644 "$release_dir/share/applications/rediwm-flow.desktop" "${datadir}/applications/rediwm-flow.desktop"
+install -Dm644 "$release_dir/share/icons/hicolor/scalable/apps/rediwm-flow.svg" "${datadir}/icons/hicolor/scalable/apps/rediwm-flow.svg"
+install -Dm644 "$release_dir/share/applications/rediwm-drop.desktop" "${datadir}/applications/rediwm-drop.desktop"
+install -Dm644 "$release_dir/share/icons/hicolor/scalable/apps/rediwm-drop.svg" "${datadir}/icons/hicolor/scalable/apps/rediwm-drop.svg"
 install -Dm644 "$release_dir/share/applications/rediwm-clock.desktop" "${datadir}/applications/rediwm-clock.desktop"
 install -Dm644 "$release_dir/share/icons/hicolor/scalable/apps/rediwm-clock.svg" "${datadir}/icons/hicolor/scalable/apps/rediwm-clock.svg"
+install -Dm644 "$release_dir/share/applications/rediwm-fonts.desktop" "${datadir}/applications/rediwm-fonts.desktop"
+install -Dm644 "$release_dir/share/icons/hicolor/scalable/apps/rediwm-fonts.svg" "${datadir}/icons/hicolor/scalable/apps/rediwm-fonts.svg"
 install -Dm644 "$release_dir/share/applications/rediwm-terminal.desktop" "${datadir}/applications/rediwm-terminal.desktop"
 install -Dm644 "$release_dir/share/icons/hicolor/scalable/apps/rediwm-terminal.svg" "${datadir}/icons/hicolor/scalable/apps/rediwm-terminal.svg"
 install -Dm644 "$release_dir/share/applications/rediwm-editor.desktop" "${datadir}/applications/rediwm-editor.desktop"
@@ -146,6 +154,29 @@ for pack in "$release_dir"/share/rediwm/themes/*/; do
     chmod -R u=rwX,go=rX "${datadir}/rediwm/themes/.$name-new"
     rm -rf "${datadir}/rediwm/themes/$name"
     mv -T "${datadir}/rediwm/themes/.$name-new" "${datadir}/rediwm/themes/$name"
+done
+# Bundled sound themes. Only the four known packs and regular WAV files belong
+# here; preserve every other installed theme and any unrelated files.
+for name in enterprise-lcars glass-marbles machined-steel-asmr walnut-felt; do
+    pack="$release_dir/share/sounds/$name"
+    [ -d "$pack/stereo" ] && [ ! -L "$pack" ] && [ ! -L "$pack/stereo" ] || {
+        echo "Missing or unsafe bundled sound theme: $name" >&2; exit 1;
+    }
+    for directory in "${datadir}/sounds" "${datadir}/sounds/$name" "${datadir}/sounds/$name/stereo"; do
+        [ ! -L "$directory" ] || { echo "Unsafe sound theme destination: $directory" >&2; exit 1; }
+        install -d -m755 "$directory"
+    done
+    for file in index.theme LICENSE README.md; do
+        [ -f "$pack/$file" ] && [ ! -L "$pack/$file" ] || exit 1
+        install -Dm644 "$pack/$file" "${datadir}/sounds/$name/$file"
+    done
+    for cue in "$pack"/stereo/*.wav; do
+        file=${cue##*/}
+        stem=${file%.wav}
+        case "$stem" in ''|*[!a-z0-9-]*) echo "Invalid sound filename: $file" >&2; exit 1 ;; esac
+        [ -f "$cue" ] && [ ! -L "$cue" ] || exit 1
+        install -Dm644 "$cue" "${datadir}/sounds/$name/stereo/$file"
+    done
 done
 # Plymouth splash themes (rediwm-<theme>). Plymouth looks only in its own
 # datadir, whatever rediwm's prefix; select one with plymouth-set-default-theme.

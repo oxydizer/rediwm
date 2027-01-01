@@ -51,6 +51,8 @@ The taskbar also gives you a per-app mixer and a player card you can seek from, 
 
 ## The apps feel like they belong here
 
+[RediFonts](docs/screenshots/redifonts.png) compares two typefaces with your own sample text and previews font files before installing them for your account.
+
 In **Files**, filter by modification date, location, or size even when you can’t remember the name. In **Editor**, Find and Replace slides out from below the tabs. Add cities in **Clock** and see up to four of them in the taskbar calendar.
 
 <table>
@@ -60,7 +62,7 @@ In **Files**, filter by modification date, location, or size even when you can�
 </tr>
 </table>
 
-[See Clock](docs/screenshots/clock.png) · [All native apps and services](docs/wiki/Apps-and-Services.md)
+[See RediDrop](docs/screenshots/redidrop.png) · [See Clock](docs/screenshots/clock.png) · [All native apps and services](docs/wiki/Apps-and-Services.md)
 
 Terminal, PDF and image viewing, audio and video playback, and screen recording come with the desktop. Your usual Wayland and Xwayland apps still run alongside them.
 

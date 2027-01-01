@@ -91,6 +91,10 @@ The same socket serves the shell's Transfers panel (S6b):
   window may answer their conflicts. `Subscribe` with `scope: own` follows
   only those jobs. Sandboxed peers may not submit (`platform.peer.sandboxed`,
   fail closed).
+* RediFlow uses `SubmitMountedCopy` for a confirmed USB backup. This
+  requires a mount ID, copy and rename-on-conflict. The planner and workers
+  check the opened destination against that ID. Never fall back to a plain
+  `SubmitJob` when the receiving Files service lacks this command.
 * A submitted transfer may carry a conflict policy (`skip`, `rename`,
   `cancel`; windows always `ask`). The coordinator answers those conflicts
   itself (`io_coordinator_policy.zig`); a rename asks a worker for a free
@@ -551,6 +555,15 @@ together.
   ("Already in Places"), a hidden built-in can be dropped back as a pin, a
   missing target stays listed dimmed, and a file pin opens like a double click
   (a chooser browses its folder).
+
+## Send to Device
+
+`app_menu_file.zig` supplies the file actions and dispatch, and
+`app_menu_geometry.zig` sizes and describes menu rows. `app_opening.canShare`
+accepts materialized local regular files. Keep its check on dispatch too.
+`terminal/external.spawn` launches RediDrop with separate path arguments
+after `--`. RediDrop validates the open descriptors and handles the transfer.
+It uses the same scoped helper to open its inbox in Files.
 
 ## Drops
 
