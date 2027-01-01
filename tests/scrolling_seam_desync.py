@@ -14,7 +14,7 @@ from scrolling import MOTION_OFF
 from scrolling_seam_curves import CLIENT, WALLPAPER, base_config, session, shown, wallpaper
 
 
-def run(scale, binary):
+def run(scale, binary, opaque_short=False):
     with tempfile.TemporaryDirectory(prefix="rediwm-split-seam-") as directory:
         tmp = Path(directory)
         build_client(tmp)
@@ -28,6 +28,7 @@ def run(scale, binary):
                 a = s.launch("seam-browser", REDIWM_TEST_FILL=CLIENT,
                              REDIWM_TEST_DECORATION="absent", REDIWM_TEST_MARGIN="20",
                              REDIWM_TEST_BUFFER_SCALE="2", REDIWM_TEST_SPLIT_CONTENT="1",
+                             **({"REDIWM_TEST_SPLIT_OPAQUE_SHORT": "1"} if opaque_short else {}),
                              REDIWM_TEST_COMMANDS="1", stdout=log, stdin=subprocess.PIPE)
                 b = s.launch("rediwm-seam-terminal", REDIWM_TEST_FILL="ff304050",
                              REDIWM_TEST_DECORATION="server", REDIWM_TEST_NO_CHILD="1")
@@ -119,5 +120,6 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("--binary", type=Path, required=True)
     p.add_argument("--scale", type=float, default=1.25)
+    p.add_argument("--opaque-short", action="store_true")
     args = p.parse_args()
-    run(args.scale, args.binary)
+    run(args.scale, args.binary, args.opaque_short)
