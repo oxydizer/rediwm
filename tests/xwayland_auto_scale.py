@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from xwayland_support import ipc_connect, request, start_compositor
+from xwayland_support import ipc_connect, request, start_compositor, wait_for
 
 
 def run(legacy, override, expected, two=False):
@@ -31,8 +31,14 @@ def run(legacy, override, expected, two=False):
                 info = request(sock, reader, {"version": 1, "command": "get_runtime_info"})["RuntimeInfo"]
                 assert info["xwayland_enabled"], info
                 display = info["xwayland_display"]
+                xenv = dict(os.environ, DISPLAY=display)
+                xenv.pop("WAYLAND_DISPLAY", None)
+                xenv.pop("XAUTHORITY", None)
+                if native:
+                    xenv["XAUTHORITY"] = str(wait_for(lambda: next(tmp.glob("native-xauth-*"), None),
+                                                     "fixture Xauthority"))
                 probe = subprocess.run(["xdpyinfo", "-display", display], capture_output=True,
-                                       text=True, timeout=10, check=True)
+                                       text=True, timeout=10, check=True, env=xenv)
                 info = request(sock, reader, {"version": 1, "command": "get_runtime_info"})["RuntimeInfo"]
                 assert abs(info["xwayland_scale"] - expected) < 0.0001, info
                 assert info["xwayland_scale_pending"] is None, info
@@ -47,7 +53,7 @@ def run(legacy, override, expected, two=False):
                     size = f'{round(primary["logical_width"] * expected)}x{round(primary["logical_height"] * expected)} pixels'
                     assert size in probe.stdout, (size, probe.stdout)
                 rdb = subprocess.run(["xrdb", "-display", display, "-query"], capture_output=True,
-                                     text=True, timeout=10, check=True)
+                                     text=True, timeout=10, check=True, env=xenv)
                 dpi = float(next(line.split(":", 1)[1] for line in rdb.stdout.splitlines()
                                  if line.startswith("Xft.dpi:")))
                 assert abs(dpi - 96 * expected) < 0.01, rdb.stdout
