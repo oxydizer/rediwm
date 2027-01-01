@@ -1059,12 +1059,12 @@ pub fn traceGap(scene: *c.struct_server) void {
                     const ext = c.pixman_region32_extents(child.opaque_region);
                     if (ext != null) opaque_box = ext.*;
                 }
-                const opaque = @import("native_opaque.zig");
+                const opaque_state = @import("native_opaque.zig");
                 const box = candidate orelse ContentRect{ .x = 0, .y = 0, .width = 0, .height = 0 };
                 std.debug.print("clint-seam-child-opaque n={d} id={d} index={d} root_origin={d},{d} candidate={d},{d},{d},{d} full={} body={} opaque_box={d},{d},{d},{d} opacity={d} alpha={d}\n", .{
                     seam_trace_reports + 1, s.map_id, child_index, s.tree.*.node.x, s.tree.*.node.y,
                     box.x, box.y, box.width, box.height,
-                    opaque.coverage(child.opaque_region, w, h) == .full, opaque.coversSeamBody(child.opaque_region, w, h),
+                    opaque_state.coverage(child.opaque_region, w, h) == .full, opaque_state.coversSeamBody(child.opaque_region, w, h),
                     opaque_box.x1, opaque_box.y1, opaque_box.x2, opaque_box.y2,
                     if (cb != null) cb.*.opacity else 0, if (cb != null) cb.*.alpha_multiplier else 0,
                 });
