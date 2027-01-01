@@ -42,6 +42,16 @@ pub const ItemStore = struct {
         _ = try self.snapshot();
     }
 
+    /// Rotation must authenticate the old password even when a vault was
+    /// previously unlocked. The UI starts from a locked state; validate the
+    /// existing record structure before any encrypted publication.
+    pub fn rotatePassword(self: *ItemStore, old_password: []const u8, new_password: []const u8) !void {
+        if (!self.vault.isLocked()) return error.AlreadyUnlocked;
+        try self.unlock(old_password);
+        errdefer self.lock();
+        try self.vault.rotateUnlocked(new_password);
+    }
+
     pub fn lock(self: *ItemStore) void {
         self.vault.lock();
     }
@@ -344,4 +354,29 @@ test "collection creation is atomic and durable; edits and deletion update only 
     try std.testing.expectEqual(@as(u64, 100), dates.created);
     try std.testing.expectEqual(@as(u64, 300), dates.modified);
     try std.testing.expectEqual(@as(u64, 2), try store.prospectiveId());
+}
+
+
+test "password rotation authenticates the old password and retains item identity and attributes" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try testDir(tmp.dir);
+    defer dir.close(io);
+    var store = try ItemStore.init(dir, io, std.testing.allocator);
+    defer store.deinit();
+    try store.initialize("old test password");
+    const original = try store.vault.snapshot();
+    const expected = try std.testing.allocator.dupe(u8, original);
+    defer std.testing.allocator.free(expected);
+    try std.testing.expectError(error.AlreadyUnlocked, store.rotatePassword("old test password", "new test password"));
+    store.lock();
+    try std.testing.expectError(error.AuthenticationFailed, store.rotatePassword("wrong password", "new test password"));
+    try std.testing.expect(store.vault.isLocked());
+    try store.rotatePassword("old test password", "new test password");
+    try std.testing.expectEqualSlices(u8, expected, try store.vault.snapshot());
+    store.lock();
+    try std.testing.expectError(error.AuthenticationFailed, store.unlock("old test password"));
+    try store.unlock("new test password");
+    try std.testing.expectEqualSlices(u8, expected, try store.vault.snapshot());
 }

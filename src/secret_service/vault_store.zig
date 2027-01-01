@@ -181,6 +181,33 @@ pub const Session = struct {
         self.allocator.free(self.expected);
         self.expected = next;
     }
+
+    /// Publish the same authenticated records under a fresh key and salt.
+    /// Both recovery and primary ciphertext use the new password; no old
+    /// password envelope remains after success. Before the primary rename
+    /// the old primary is still valid, even if backup publication succeeded.
+    fn rotate(self: *Session, store: Store, password: []const u8, plaintext: []const u8) !void {
+        var replacement = try crypto.Vault.create(password);
+        errdefer replacement.deinit();
+        const backup = try replacement.seal(self.allocator, plaintext);
+        defer self.allocator.free(backup);
+        const next = try replacement.seal(self.allocator, plaintext);
+        errdefer self.allocator.free(next);
+        const lock = try store.acquire();
+        defer lock.close(store.io);
+        const current = store.read(current_name) catch |err| switch (err) {
+            error.FileNotFound => return error.VaultChanged,
+            else => return err,
+        };
+        defer store.allocator.free(current);
+        if (!std.mem.eql(u8, self.expected, current)) return error.VaultChanged;
+        try store.publish(previous_name, backup, try store.exists(previous_name));
+        try store.publish(current_name, next, true);
+        self.allocator.free(self.expected);
+        self.vault.deinit();
+        self.vault = replacement;
+        self.expected = next;
+    }
 };
 
 pub const Opened = struct {
@@ -232,6 +259,16 @@ pub const LockedVault = struct {
         if (!self.isLocked()) return error.AlreadyUnlocked;
         const opened = try self.store.open(password);
         self.opened = opened;
+    }
+
+    /// Only called after a fresh authenticated unlock by the rotation
+    /// workflow. On any ambiguous storage failure wipe the live key.
+    pub fn rotateUnlocked(self: *LockedVault, new_password: []const u8) !void {
+        const opened = if (self.opened) |*value| value else return error.VaultLocked;
+        opened.session.rotate(self.store, new_password, opened.plaintext) catch |err| {
+            self.lock();
+            return err;
+        };
     }
 
     pub fn lock(self: *LockedVault) void {
@@ -474,4 +511,59 @@ test "restart after publishing predecessor but before new primary preserves curr
     const after = try store.read(previous_name);
     defer store.allocator.free(after);
     try std.testing.expectEqualSlices(u8, before, after);
+}
+
+
+test "rotation retains the exact payload while retiring the old password for both snapshots" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const store = try testStore(tmp.dir);
+    defer store.deinit();
+    const old = "synthetic old vault password";
+    const new = "synthetic new vault password";
+    var writer = try store.create(old, "initial contents");
+    defer writer.deinit();
+    try writer.save(store, "persisted contents");
+    var stale = try store.open(old);
+    defer stale.deinit();
+    const original = try store.read(current_name);
+    defer store.allocator.free(original);
+    try std.testing.expectError(error.AuthenticationFailed, store.open("wrong old password"));
+    try writer.rotate(store, new, "persisted contents");
+    try std.testing.expectError(error.AuthenticationFailed, store.open(old));
+    try std.testing.expectError(error.AuthenticationFailed, store.readPrevious(old));
+    var current = try store.open(new);
+    defer current.deinit();
+    var previous = try store.readPrevious(new);
+    defer previous.deinit();
+    try std.testing.expectEqualStrings("persisted contents", current.plaintext);
+    try std.testing.expectEqualStrings("persisted contents", previous.plaintext);
+    try std.testing.expect(!std.mem.eql(u8, original, current.session.expected));
+    try std.testing.expectError(error.VaultChanged, stale.session.save(store, "stale write"));
+    try writer.save(store, "after rotation");
+    var updated = try store.open(new);
+    defer updated.deinit();
+    try std.testing.expectEqualStrings("after rotation", updated.plaintext);
+}
+
+test "rotation contention and stale snapshot never replace the primary" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const store = try testStore(tmp.dir);
+    defer store.deinit();
+    var writer = try store.create("old test password", "original");
+    defer writer.deinit();
+    var stale = try store.open("old test password");
+    defer stale.deinit();
+    {
+        const lock = try store.acquire();
+        defer lock.close(store.io);
+        try std.testing.expectError(error.VaultBusy, writer.rotate(store, "new test password", "original"));
+    }
+    try writer.save(store, "newer");
+    try std.testing.expectError(error.VaultChanged, stale.session.rotate(store, "new test password", "stale"));
+    var current = try store.open("old test password");
+    defer current.deinit();
+    try std.testing.expectEqualStrings("newer", current.plaintext);
+    try std.testing.expectError(error.AuthenticationFailed, store.open("new test password"));
 }
