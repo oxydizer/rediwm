@@ -67,6 +67,9 @@ def run(binary, activatable):
                                          env=env, pass_fds=(peer.fileno(),), stdin=subprocess.DEVNULL)
             children.append(child)
             assert parent.recv(32) == expected
+            if expected == b"R":
+                existing = (root / "rediwm/app-secrets/vault.bin").exists()
+                assert parent.recv(32) == (b"V" if existing else b"A")
             if expected == b"X":
                 assert child.wait(timeout=5) == 0
                 parent.close()
@@ -95,6 +98,8 @@ def run(binary, activatable):
                                  mode, int.from_bytes(offer[2:], "little"), len(password), len(confirm))
             control.sendall(header + password + confirm)
             assert control.recv(32) == (b"F" if cmd == b"w" else b"D")
+            if cmd not in (b"w", b"c"):
+                assert control.recv(32) == b"V" and vault.exists()
 
         def client(verb, *args, data=None):
             return subprocess.run(["secret-tool", verb, *args, *ATTRS], input=data,

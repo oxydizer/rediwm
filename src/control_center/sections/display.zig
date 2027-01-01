@@ -43,12 +43,16 @@ const scale_labels = blk: {
     break :blk labels;
 };
 const xwayland_labels = blk: {
-    @setEvalBranchQuota(20000);
-    var labels: [32][]const u8 = undefined;
+    // Formatting all 61 explicit scale choices costs more than the output-scale table.
+    @setEvalBranchQuota(100000);
+    var labels: [62][]const u8 = undefined;
     labels[0] = "Automatic";
     for (1..labels.len) |i| {
-        const tenth = 10 + i - 1;
-        labels[i] = std.fmt.comptimePrint("{d}.{d}×", .{ tenth / 10, tenth % 10 });
+        const hundredth = 100 + (i - 1) * 5;
+        labels[i] = if (hundredth % 10 == 0)
+            std.fmt.comptimePrint("{d}.{d}×", .{ hundredth / 100, (hundredth % 100) / 10 })
+        else
+            std.fmt.comptimePrint("{d}.{d}{d}×", .{ hundredth / 100, (hundredth % 100) / 10, hundredth % 10 });
     }
     break :blk labels;
 };
@@ -546,7 +550,7 @@ pub fn pendingScale(out: *Section) ?ScaleChange {
 }
 
 fn xwaylandFactor(index: usize) f64 {
-    return @as(f64, @floatFromInt(10 + index - 1)) / 10;
+    return @as(f64, @floatFromInt(100 + (index - 1) * 5)) / 100;
 }
 
 pub fn pendingXwaylandScale(out: *Section) ?f64 {
@@ -706,4 +710,15 @@ fn tearingSaved(server: *Server, enabled: bool, result: anyerror!void) void {
         std.log.warn("could not save allow_tearing: {}", .{err});
     }
     if (server.input.open_control_center) |cc| cc.refresh();
+}
+
+
+test "Xwayland scale selector includes exact quarter and five-percent overrides" {
+    const t = std.testing;
+    try t.expectEqual(@as(f64, 1.25), xwaylandFactor(6));
+    try t.expectEqualStrings("1.25×", xwayland_labels[6]);
+    try t.expectEqual(@as(f64, 1.05), xwaylandFactor(2));
+    try t.expectEqualStrings("1.05×", xwayland_labels[2]);
+    try t.expectEqual(@as(f64, 4), xwaylandFactor(xwayland_labels.len - 1));
+    try t.expectEqualStrings("Automatic", xwayland_labels[0]);
 }

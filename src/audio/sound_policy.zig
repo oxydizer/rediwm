@@ -4,6 +4,24 @@
 const std = @import("std");
 const Event = @import("sound_catalog.zig").Event;
 
+/// Native panel visibility marks both fullscreen and the lock cover quiet.
+/// Snapshot only the game policy before the cover; the cover itself is not
+/// a reason to suppress the eventual unlock sound. The real user DND remains
+/// live, and a game that was quiet before lock stays quiet through release.
+pub const LockQuiet = struct {
+    game_before_lock: ?bool = null,
+
+    pub fn changed(self: *LockQuiet, locked: bool, dnd: bool, game_dnd: bool) bool {
+        if (locked) {
+            if (self.game_before_lock == null) self.game_before_lock = game_dnd;
+            return dnd or self.game_before_lock.?;
+        }
+        const game = self.game_before_lock orelse game_dnd;
+        self.game_before_lock = null;
+        return dnd or game;
+    }
+};
+
 /// At most one sound per `interval_ms`.
 pub const Limiter = struct {
     interval_ms: i64,

@@ -23,6 +23,7 @@ pub const State = struct {
     source: ?*wl.EventSource = null,
     ticket: ?Ticket = null,
     named: bool = false,
+    exists: bool = false,
     editor: ?Response = null,
     first: ?Response = null,
     old: ?Response = null,
@@ -111,7 +112,9 @@ fn exited(raw: ?*anyopaque, _: *Child, _: ?u32) void {
 
 pub fn stop(self: *Host) void {
     const v = &self.vault;
+    const was_named = v.named;
     v.named = false;
+    v.exists = false;
     if (v.source) |source| source.remove();
     v.source = null;
     v.endpoint.close(); // EOF retires the worker. Keep the child watch for reaping.
@@ -121,6 +124,23 @@ pub fn stop(self: *Host) void {
     v.compose.deinit();
     v.compose = .{};
     v.retry = false;
+    if (was_named and v.ready) @import("native_settings.zig").changed(self);
+}
+
+/// True only after the owned worker announces that an initialized vault exists.
+pub fn rotationAvailable(self: *const Host) bool {
+    return self.vault.ready and self.vault.named and self.vault.exists and !self.session_locked;
+}
+
+/// Called after Settings' focused-client input serial has been consumed.
+pub fn requestRotation(self: *Host) !void {
+    if (!rotationAvailable(self)) return error.Unavailable;
+    if (self.vault.editor != null or self.vault.ticket != null or self.polkit.response != null) return error.Busy;
+    const fd = self.vault.endpoint.fd orelse return error.Unavailable;
+    link.command(fd, .rotate) catch |err| {
+        stop(self);
+        return err;
+    };
 }
 
 pub fn control(self: *Host, cmd: link.Command) void {
@@ -146,6 +166,11 @@ fn handle(self: *Host, bytes: []const u8) !void {
         const cmd = std.enums.fromInt(link.Command, bytes[0]) orelse return error.InvalidReply;
         switch (cmd) {
             .ready => v.named = true,
+            .vault_present, .vault_absent => {
+                if (!v.named) return error.InvalidReply;
+                v.exists = cmd == .vault_present;
+                @import("native_settings.zig").changed(self);
+            },
             .block, .unblock => {},
             .refused => stop(self),
             .lock, .closed, .rejected => {

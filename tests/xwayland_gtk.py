@@ -779,7 +779,7 @@ def test_gtk_menu_fractional_scale(scale="1.5"):
     with tempfile.TemporaryDirectory(prefix="rediwm-xwayland-scale-") as directory:
         tmp = Path(directory)
         compositor, log = start_compositor(
-            tmp, "[compositor]\nxwayland = true\n", env_overrides={"REDIWM_SCALE": scale}
+            tmp, "[compositor]\nxwayland = true\nxwayland_scale = 1.0\n", env_overrides={"REDIWM_SCALE": scale}
         )
         client = None
         try:

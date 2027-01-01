@@ -214,6 +214,8 @@ pub const Window = struct {
     id: u64 = 1,
     scale: f32 = 1,
     suspended: bool = false,
+    /// Nonzero only while dispatching an actual client input event.
+    action_serial: u32 = 0,
     /// A size a page asked for, taken by the window host.
     requested: ?[2]i32 = null,
 

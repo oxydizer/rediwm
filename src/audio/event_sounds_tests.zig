@@ -170,6 +170,39 @@ test "event sounds: transitions reach the player once, and nothing plays before 
     try t.expectEqualStrings("desktop-logout", try f.played());
 }
 
+test "event sounds: lock transitions are consumed once even when silent" {
+    var f: Fixture = undefined;
+    try f.init(recorder);
+    defer f.deinit();
+    const s = &f.service;
+    s.lockChanged(true, false); // restarted locked
+    s.sessionReady(false);
+    s.consoleResumed();
+    s.lockChanged(true, false);
+    try t.expectEqualStrings("", try f.played());
+    s.lockChanged(false, false);
+    s.lockChanged(false, false);
+    try t.expectEqualStrings("screen-unlock", try f.played());
+    s.lockChanged(true, false);
+    s.lockChanged(true, false);
+    try t.expectEqualStrings("screen-lock", try f.played());
+
+    s.lockChanged(false, true); // DND
+    s.lockChanged(false, false);
+    f.host.automatic = false;
+    s.lockChanged(true, false);
+    f.host.automatic = true;
+    f.host.prefs.disabled_events = &.{"screen-unlock"};
+    s.lockChanged(false, false);
+    f.host.blocked = true;
+    s.lockChanged(true, false);
+    try t.expectEqualStrings("", try f.played());
+    for ([_][]const u8{ "screen-lock", "screen-unlock" }) |name| {
+        const notice: Service.Notice = .{ .sound_name = name };
+        try t.expect(notice.event().? == .@"dialog-information");
+    }
+}
+
 test "event sounds: a restarted compositor is no login" {
     var f: Fixture = undefined;
     try f.init(recorder);
@@ -230,4 +263,29 @@ test "event sounds: ending with work queued and a player running" {
     while (f.service.waiting > 0) try f.loop.dispatch(25);
     try f.service.play("bell", f.host.reply());
     try f.service.inspect(f.host.reply());
+}
+
+
+test "event sounds: hidden native panel during lock does not suppress unlock" {
+    var f: Fixture = undefined;
+    try f.init(recorder);
+    defer f.deinit();
+    const s = &f.service;
+    var quiet: @import("sound_policy.zig").LockQuiet = .{};
+    s.sessionReady(false);
+    // Ordinary desktop: lock hides the panel and sets the presentation
+    // game_dnd bit. Its duplicate lock receipt must not replace the snapshot.
+    s.lockChanged(true, quiet.changed(true, false, false));
+    try t.expectEqualStrings("screen-lock", try f.played());
+    f.host.blocked = true;
+    s.lockChanged(true, quiet.changed(true, false, true));
+    f.host.blocked = false;
+    s.lockChanged(false, quiet.changed(false, false, true));
+    try t.expectEqualStrings("screen-unlock", try f.played());
+    // Real DND and a previously quiet fullscreen game remain silent.
+    s.lockChanged(true, quiet.changed(true, true, false));
+    s.lockChanged(false, quiet.changed(false, true, true));
+    s.lockChanged(true, quiet.changed(true, false, true));
+    s.lockChanged(false, quiet.changed(false, false, true));
+    try t.expectEqualStrings("", try f.played());
 }

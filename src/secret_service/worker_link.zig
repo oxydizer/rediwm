@@ -7,6 +7,7 @@ const Ticket = @import("prompt_frame.zig").Ticket;
 pub const Command = enum(u8) {
     start = 'S', manual = 'M', rotate = 'P', lock = 'L', block = 'B', unblock = 'U',
     ready = 'R', closed = 'D', rejected = 'F', refused = 'X',
+    vault_present = 'V', vault_absent = 'A',
 };
 
 pub fn send(fd: c_int, bytes: []const u8) !void {
