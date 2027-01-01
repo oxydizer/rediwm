@@ -34,15 +34,27 @@ wiped memory, with a short monotonic expiry and cancellation on failure.
 An absent token or adapter failure is ignored by the login stack.
 
 Before releasing the token, bind the recipient to the verified original local
-login, uid and exact installed Secret Service worker. A private one-shot
-root-to-worker channel can convey the token directly without involving the
-login shell or compositor. Do not trust a caller-supplied PID, session ID or
-environment variable as identity. Require live peer credentials, the DM's
+login, uid and exact installed Secret Service worker. A private one-shot root-to-worker channel can convey the token directly.
+The shell may inherit a rendezvous socket with no credential bytes. The
+worker sends a request with kernel-supplied peer credentials and a new private
+reply endpoint (SCM_RIGHTS). The DM verifies the exact live worker and its
+session ancestry before writing the token only to the reply endpoint, never
+the shared rendezvous socket. The compositor only passes the non-secret
+rendezvous descriptor through to its provider child. Do not trust a
+caller-supplied PID, session ID or environment variable as identity. Require live peer credentials, the DM's
 own session-process relationship, and a verified installed executable.
 Prefer a short, deterministic handshake; failure leaves the vault locked.
 The worker must already have passed its ordinary verified normal-login and
 non-replacing provider ownership checks, and the user's enable setting.
 The broker must not read user-controlled configuration as root or log tokens.
+
+The capture adapter receives a private, close-on-exec, nonblocking PAM-worker Unix SEQPACKET pair. PAM
+stores a bounded token in locked memory only during the normal auth transaction.
+The optional session hook writes the token to that root-only channel after auth
+and account success, then wipes it. Only an FD number lives in PAM's private
+environment; the DM strips that key before spawning any child. This channel is
+never inherited by the session. The DM then holds the token only for the short
+worker rendezvous. Capture failure is never a login failure.
 
 This is a proposed transport design, not an installed PAM module. Enable no
 PAM entry until the actual transport, expiry, descriptor cleanup and login
