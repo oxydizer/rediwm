@@ -9691,7 +9691,7 @@ msgstr "Connexions refusées par le pare-feu au cours du dernier jour."
 
 #: src/control_center/sections/firewall_cards.zig
 msgid "Cut this computer off from every network until you stop it or restart. Undone after 20 s unless you keep it."
-msgstr "Coupe cet ordinateur de tous les réseaux jusqu'à ce que vous l'arrêtiez ou redémarriez. Annulé après 20 s si vous ne le conservez pas."
+msgstr "Isole cet ordinateur de tout réseau jusqu'à ce que vous l'arrêtiez ou redémarriez. Cette action sera annulée après 20 s si vous ne la confirmez pas."
 
 #: src/control_center/sections/firewall_cards.zig
 msgid "Drops a source that opens more than 6 SSH connections a minute."
