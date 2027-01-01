@@ -212,6 +212,13 @@ While a command runs, RediTerm's caret becomes a fill sweep
 (`rediterm/busy.zig`: foreground job, echoing line mode, normal screen, and a
 cursor at a line start or fresh output). It wakes at 15 fps only while
 sweeping; call `busy.input` from any new path that sends input.
+The lantern cursor (`terminal/lantern.zig`, driven by `rediterm/lantern.zig`,
+Options menu, off by default, saved in `terminal-lantern-cursor`) tints the ink
+near a moving cursor and adds a halo and embers in the cursor's color (the
+accent if that is a gray). It steps on frame callbacks, adds its own old and
+new bounds to `frameDamage`, and asks for no frames about a second after the
+last move. Emoji keep their colors. A cursor that jumps again within 30 ms (a
+program redrawing) does not light it.
 RediTerm opts in to DEC mode 2026. The app kit retains the last surface
 buffer while the active tab holds a batch. PTY parsing and replies continue.
 The first unpresented batch starts a 200 ms deadline, even when later batches

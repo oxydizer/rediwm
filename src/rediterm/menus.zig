@@ -12,10 +12,10 @@ const menu_glide = ui.menu_glide;
 const Rect = menu.Rect;
 
 const Kind = enum { titlebar, terminal };
-const Item = enum { new_window, new_tab, find, options, colors, colors_system, colors_light, colors_dark, auto_copy, ctrl_v_paste, busy_caret, back, copy, paste, copy_link };
+const Item = enum { new_window, new_tab, find, options, colors, colors_system, colors_light, colors_dark, auto_copy, ctrl_v_paste, busy_caret, lantern_cursor, back, copy, paste, copy_link };
 const titlebar_items = [_]Item{ .new_window, .new_tab, .find, .options, .colors };
 const terminal_items = [_]Item{ .copy, .paste, .copy_link, .find };
-const option_items = [_]Item{ .auto_copy, .ctrl_v_paste, .busy_caret, .back };
+const option_items = [_]Item{ .auto_copy, .ctrl_v_paste, .busy_caret, .lantern_cursor, .back };
 const color_items = [_]Item{ .colors_system, .colors_light, .colors_dark, .back };
 
 pub const Menu = struct {
@@ -188,7 +188,7 @@ fn disabled(self: *App, item: Item) bool {
             break :blk if (tab.session) |session| !tc.ft_running(session) else true;
         },
         .copy_link => self.menu.link_len == 0,
-        .new_window, .options, .colors, .back, .colors_system, .colors_light, .colors_dark, .auto_copy, .ctrl_v_paste, .busy_caret, .find => false,
+        .new_window, .options, .colors, .back, .colors_system, .colors_light, .colors_dark, .auto_copy, .ctrl_v_paste, .busy_caret, .lantern_cursor, .find => false,
     };
 }
 
@@ -211,6 +211,7 @@ pub fn activate(self: *App, item: Item) void {
             self.busy_preference.toggle(self.io);
             @import("busy.zig").wake(self);
         },
+        .lantern_cursor => self.lantern_preference.toggle(self.io),
         .copy => self.copySelection(),
         .paste => self.requestPaste(),
         .copy_link => self.copyText(link),
@@ -403,6 +404,7 @@ fn describe(self: *const App, item: Item) menu.Row {
         .auto_copy => .{ .label = tr("Auto copy selection"), .icon = if (self.auto_copy_preference.on) .checkmark else null },
         .ctrl_v_paste => .{ .label = tr("Paste with Ctrl+V"), .icon = if (self.paste_preference.on) .checkmark else null },
         .busy_caret => .{ .label = tr("Animate busy cursor"), .icon = if (self.busy_preference.on) .checkmark else null },
+        .lantern_cursor => .{ .label = tr("Lantern cursor"), .icon = if (self.lantern_preference.on) .checkmark else null },
         .back => .{ .label = tr("Back"), .icon = .chevron_left },
         .copy => .{ .label = tr("Copy"), .shortcut = "CTRL+SHIFT+C", .icon = .copy },
         .paste => .{ .label = tr("Paste"), .shortcut = if (self.paste_preference.on) "CTRL+V" else "CTRL+SHIFT+V", .icon = .paste },

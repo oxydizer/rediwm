@@ -8201,6 +8201,10 @@ msgstr "Wecker richten sich nach deiner Ortszeit"
 msgid "Count down to an alert"
 msgstr "Bis zu einem Alarm herunterzählen"
 
+#: src/rediterm/menus.zig
+msgid "Lantern cursor"
+msgstr "Laternen-Cursor"
+
 #: src/clock/layout.zig
 msgid "Lap"
 msgstr "Runde"
