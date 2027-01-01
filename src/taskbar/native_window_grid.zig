@@ -16,6 +16,8 @@ actions: bool = false,
 hover: ?Slot = null,
 pressed: ?Slot = null,
 pointer: ?[2]f64 = null,
+armed: bool = false,
+last: [2]f64 = .{ 0, 0 },
 
 pub fn init(anchor: Box, work: Box) ?Grid {
     const cell: i32 = @intFromFloat(@round(std.math.clamp(ui.theme.global.window_grid_cell, 40, 120)));
@@ -33,6 +35,31 @@ pub fn motion(self: *Grid, x: f64, y: f64, inside: bool) bool {
     self.pointer = next;
     self.hover = if (inside) self.frame.slotAt(x, y) else null;
     return true;
+}
+
+fn exit(self: *Grid, x: f64, y: f64, initial: bool, enabled: bool) ?Slot {
+    const previous = self.last;
+    self.last = .{ x, y };
+    if (initial) {
+        self.armed = self.frame.inCenter(x, y);
+        return null;
+    }
+    if (self.frame.inCenter(x, y)) self.armed = true;
+    if (!enabled or !self.armed) return null;
+    return self.frame.leavesBy(previous[0], previous[1], x, y);
+}
+
+pub fn flick(self: *Grid, menu: *Menu, server: *anyopaque, x: f64, y: f64, initial: bool, enabled: bool) bool {
+    const slot = self.exit(x, y, initial, enabled) orelse return false;
+    // Classic closes even when the crossed cell has no available command.
+    if (self.command(menu.state, slot) == null) menu.dismiss() else self.choose(menu, server, slot);
+    return true;
+}
+
+fn turnPage(self: *Grid) void {
+    self.actions = !self.actions;
+    self.armed = false;
+    self.hover = .center;
 }
 
 fn command(self: *const Grid, state: State, slot: Slot) ?native.enum_desktop_window_action {
@@ -57,8 +84,7 @@ fn command(self: *const Grid, state: State, slot: Slot) ?native.enum_desktop_win
 fn choose(self: *Grid, menu: *Menu, server: *anyopaque, slot: Slot) void {
     if (!menu.valid(server)) return menu.dismiss();
     if (slot == .center) {
-        self.actions = !self.actions;
-        self.hover = .center;
+        self.turnPage();
         return;
     }
     const action = self.command(menu.state, slot) orelse return;
@@ -110,6 +136,31 @@ test "window grid keyboard and pointer share head-local slots and refuse unavail
     try expect(grid.command(state, grid.selection(0xffb8).?) == native.WINDOW_GRID_FULLSCREEN);
     try expect(grid.command(state, grid.selection('9').?) == native.WINDOW_CLOSE);
     try expect(grid.command(state, .left) == null);
+}
+
+test "grid flick arms from center and commits the crossed edge before repaint" {
+    const expect = std.testing.expect;
+    var grid: Grid = .{ .frame = Cells.Frame.at(260, 210, 60, .{ .x = 0, .y = 20, .width = 600, .height = 400 }) };
+    try expect(grid.exit(260, 210, true, true) == null);
+    try expect(grid.exit(290, 210, false, true) == null); // center boundary
+    try expect(grid.exit(292, 210, false, true) == null); // gap
+    try expect(grid.exit(354, 210, false, true) == null); // outer edge inclusive
+    try expect(grid.exit(354.25, 210, false, true) == .right);
+    grid.turnPage();
+    _ = grid.motion(260, 210, true); // focus sync alone cannot rearm
+    try expect(grid.exit(360, 210, false, true) == null);
+    try expect(grid.exit(260, 240, false, true) == null);
+    try expect(grid.exit(260, 116, false, true) == null);
+    // Endpoint is far to the right, but the segment exits at top middle.
+    const crossed = grid.exit(460, 60, false, true).?;
+    try expect(grid.command(.{}, crossed) == native.WINDOW_GRID_FULLSCREEN);
+    try expect(grid.exit(260, 210, true, false) == null);
+    try expect(grid.exit(380, 210, false, false) == null);
+    grid.frame = Cells.Frame.at(0, 0, 60, .{ .x = 0, .y = 0, .width = 600, .height = 400 });
+    try expect(grid.exit(0, 0, true, true) == null);
+    try expect(grid.exit(220, 128, false, true) == null);
+    try expect(grid.exit(102, 128, false, true) == null);
+    try expect(grid.exit(220, 128, false, true) == .right);
 }
 
 fn label(self: *const Grid, state: State, slot: Slot) []const u8 {

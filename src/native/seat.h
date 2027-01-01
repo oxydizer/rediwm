@@ -72,6 +72,7 @@ struct seat {
   bool launcher_enter_dispatch;
   /* Physical left panel press and one synchronous action receipt. */
   bool notification_press, notification_dispatch, notification_hardware;
+  bool grid_physical_motion;
   int keymap;
   uint32_t format, size, depressed, latched, locked, group;
   int32_t rate, delay;

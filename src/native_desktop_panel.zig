@@ -101,6 +101,18 @@ pub fn windowGridEnabled(context: ?*anyopaque) callconv(.c) bool {
     return prefs.window_grid orelse (prefs.window_controls == .border);
 }
 
+pub fn windowGridMotion(context: ?*anyopaque, x: f64, y: f64, initial: bool) callconv(.c) bool {
+    const self = from(context);
+    const menu = &self.bar.window_menu;
+    if (!menu.open or !menu.xdg) return false;
+    const grid = if (menu.grid) |*g| g else return false;
+    const enabled = if (self.preferences) |*p| p.compositor.window_grid_flick else false;
+    if (!grid.flick(menu, self.server, x, y, initial, enabled)) return false;
+    self.bar.dirty = true;
+    _ = self.keys.syncMenu();
+    return true;
+}
+
 pub fn showWindowMenu(context: ?*anyopaque, id: u64, x: i32, y: i32, raw: [*c]const native.struct_desktop_window_menu_geometry) callconv(.c) bool {
     const self = from(context);
     const bar = &self.bar;
