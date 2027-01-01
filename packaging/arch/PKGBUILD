@@ -6,7 +6,7 @@ pkgrel=1
 pkgdesc='Wayland compositor and desktop shell written in Zig'
 arch=('x86_64')
 url='https://github.com/oxydizer/rediwm'
-license=('MIT' 'Apache-2.0')
+license=('MIT' 'Apache-2.0' 'CC0-1.0')
 depends=(
   'wlroots0.20'
   'vulkan-icd-loader'
@@ -90,6 +90,7 @@ package() {
   REDIWM_PAM_PROFILE=arch DESTDIR="$pkgdir" \
     sh scripts/install-session-root.sh \
     "$PWD" "$srcdir/rediwm-build-prefix" yes
+  python3 tests/bundled_sound_themes.py "$pkgdir/usr/share/sounds"
 
   install -Dm644 LICENSE-MIT \
     "$pkgdir/usr/share/licenses/$pkgname/LICENSE-MIT"

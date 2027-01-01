@@ -62,6 +62,14 @@ fn allThemePacks(b: *std.Build) *std.Build.Module {
 }
 
 pub fn build(b: *std.Build) void {
+    // Freedesktop event-sound themes belong to the data prefix, for both backends.
+    const sound_themes = b.addInstallDirectory(.{
+        .source_dir = b.path("assets/sounds"),
+        .install_dir = .prefix,
+        .install_subdir = "share/sounds",
+    });
+    b.getInstallStep().dependOn(&sound_themes.step);
+    b.step("install-sound-themes", "Install only the bundled sound themes").dependOn(&sound_themes.step);
     const target = b.standardTargetOptions(.{});
     const layout = @import("build/install_paths.zig").Layout.init(b, target.result.os.tag);
     const optimize = b.standardOptimizeOption(.{});

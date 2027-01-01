@@ -1,0 +1,9 @@
+[Sound Theme]
+Name=Enterprise LCARS
+Comment=Procedurally synthesized futuristic computer-interface cues.
+Inherits=freedesktop
+Directories=stereo
+Example=desktop-login
+
+[stereo]
+OutputProfile=stereo

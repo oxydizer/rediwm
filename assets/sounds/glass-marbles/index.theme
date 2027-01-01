@@ -1,0 +1,9 @@
+[Sound Theme]
+Name=Glass Marbles
+Comment=Glass-marble impacts, bounces and rolls on ceramic tile.
+Inherits=freedesktop
+Directories=stereo
+Example=desktop-login
+
+[stereo]
+OutputProfile=stereo

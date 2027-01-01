@@ -9,6 +9,7 @@ Run for both layouts (the runtime prefix and output directory are independent):
 """
 import os
 from pathlib import Path
+from bundled_sound_themes import check as check_sound_themes
 import subprocess
 import sys
 import tempfile
@@ -19,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def check(tree, prefix):
     bindir = prefix.rstrip('/') + '/bin'
+    check_sound_themes(tree / 'share/sounds')
     assert tree.joinpath('install-prefix').read_text().strip().rstrip('/') == prefix.rstrip('/')
     for name, command in [('rediwm-dm', 'rediwm --greeter'),
                           ('rediwm-restart', 'rediwm'),
@@ -29,7 +31,12 @@ def check(tree, prefix):
         stage = Path(directory)
         env = dict(os.environ, DESTDIR=directory)
         command = ['sh', str(ROOT / 'scripts/install-session-root.sh'), str(ROOT), str(tree), 'yes']
+        other_theme = stage / prefix.lstrip('/') / 'share/sounds/unrelated/index.theme'
+        other_theme.parent.mkdir(parents=True)
+        other_theme.write_text("[Sound Theme]\nName=Unrelated\n")
         subprocess.run(command, env=env, check=True)
+        assert other_theme.read_text() == "[Sound Theme]\nName=Unrelated\n"
+        check_sound_themes(stage / prefix.lstrip('/') / 'share/sounds')
         installed_bin = stage / bindir.lstrip('/')
         assert (installed_bin / 'rediwm-restart').is_file()
         assert not list(installed_bin.glob('.rediwm-install.*'))
@@ -59,6 +66,8 @@ def check(tree, prefix):
         config.write_text('greeter_command = /custom/greeter\n')
         subprocess.run(command, env=env, check=True)
         assert config.read_text() == 'greeter_command = /custom/greeter\n'
+        assert other_theme.read_text() == "[Sound Theme]\nName=Unrelated\n"
+        check_sound_themes(stage / prefix.lstrip('/') / 'share/sounds')
     print(f'PASS: generated files, runtime paths and staged installation for {prefix}')
 
 

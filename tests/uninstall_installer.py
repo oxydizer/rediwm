@@ -53,6 +53,13 @@ class Uninstall(unittest.TestCase):
                      "/usr/local/lib/rediwm/name\nnew", "/usr/local/lib/rediwm", "relative"):
             self.assertFalse(un.allowed(name), name)
         self.assertTrue(un.allowed("/usr/local/share/icons/hicolor/128x128/apps/redi-fm-icon.png"))
+        for name in un.SOUND_THEMES:
+            self.assertTrue(un.allowed(f"/usr/local/share/sounds/{name}/stereo/bell.wav"))
+            self.assertTrue(un.allowed(f"/usr/local/share/sounds/{name}/LICENSE"))
+            self.assertFalse(un.allowed(f"/usr/local/share/sounds/{name}/stereo/../../other.wav"))
+            self.assertFalse(un.allowed(f"/usr/local/share/sounds/{name}/stereo/other.oga"))
+        self.assertFalse(un.allowed("/usr/local/share/sounds/freedesktop/stereo/bell.wav"))
+        self.assertFalse(un.allowed("/usr/local/share/sounds/unrelated/index.theme"))
         forged = dict(self.entries, **{"/etc/passwd": ["file", "0" * 64]})
         with self.assertRaisesRegex(RuntimeError, "unsafe staged entry"):
             un.check_manifest(forged)
@@ -285,7 +292,20 @@ class Uninstall(unittest.TestCase):
             path = release / name
             path.mkdir(parents=True, exist_ok=True)
             (path / "data").write_bytes(b"theme")
+        # The exact current installer stages only the four known sound packs.
+        # Older trusted installers do not include this new data.
+        bundled_sounds = "Bundled sound themes." in source
+        if bundled_sounds:
+            for name in un.SOUND_THEMES:
+                pack = release / "share/sounds" / name
+                shutil.copytree(ROOT / "assets/sounds" / name, pack)
         entries = un.stage_cache(repo, release)
+        if bundled_sounds:
+            for name in un.SOUND_THEMES:
+                for path in (ROOT / "assets/sounds" / name).rglob("*"):
+                    if path.is_file():
+                        relative = path.relative_to(ROOT / "assets/sounds")
+                        self.assertEqual(entries[f"/usr/local/share/sounds/{relative}"], un.fingerprint(path))
         self.assertIn(un.ANCHOR, entries)
         self.assertIn(un.DM_UNIT, entries)
         self.assertIn("/etc/rediwm/dm.conf", entries)
