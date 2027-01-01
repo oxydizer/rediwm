@@ -407,7 +407,9 @@ changes to the configuration automatically.
 ## Games, VMs, X11
 
 - Games get pointer lock and relative motion.
-- Xwayland starts on the first X11 connection. With native scaling, X11 apps
-  render at `ceil(max output scale)` and stay sharp on HiDPI.
+- Xwayland's Automatic scale follows the primary display's exact scale at X server startup. For example, a 125% desktop on a 1920×1200 display has a 1536×960 logical area; X11 games can still render 1920×1200 physical pixels.
+- On Clint, a fullscreen game with an exact-size, opaque, compatible DMA-BUF may go directly to the display without composition. Popups, overlays, capture, incompatible layouts or transformations can require composition. Matching the factor helps eligibility but does not guarantee scanout.
+- Xwayland uses one global rendering factor. On mixed-DPI displays, Automatic follows the effective primary; moving a window does not rescale the X server. Changes to the desired factor require logging out and back in when Xwayland is already active.
+- Advanced overrides in `[compositor]`: `xwayland_scale = 1.25` fixes the factor regardless of display scale; `xwayland_scale = 1.0` restores unscaled X11; `xwayland_scale = 0` with `xwayland_native_scaling = true` keeps the legacy integer oversampling policy (ceil of the highest active scale). The default `xwayland_native_scaling = false` matches the primary. Settings → Displays offers explicit factors in 0.05× steps.
 - Known limits from wlroots 0.20: X11 to Wayland drag and drop doesn't start,
   and X11 pointer input on a second output doesn't arrive.

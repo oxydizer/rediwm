@@ -226,6 +226,9 @@ fn state(context: *anyopaque, a: A) !settings.State {
     if (effectiveMode(self) != self.config_reload.saved_mode) result.temporary_mode = effectiveMode(self);
     result.wallpaper_source = wallpaperSource(self);
     result.outputs = try outputs(self, a);
+    const xscene: *const @import("native_scene").struct_server = @ptrCast(@alignCast(self.server));
+    if (xscene.x11_scale > 0) result.xwayland_scale = xscene.x11_scale;
+    result.xwayland_scale_pending = @import("native_desktop_session.zig").pendingX11Factor(self, xscene);
     for (result.outputs) |output| if (output.placed) {
         // Head zero has the taskbar and gets new windows.
         result.primary_output = primaryName(self, a) catch output.name;
