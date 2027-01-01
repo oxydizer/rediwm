@@ -3482,13 +3482,21 @@ def check_refused(env, binary, server, control, source, commands, monitor, launc
         saved = clint.config.read_bytes()
         refusals.set((0, 800, 36000), (0, 1280, 90000))
         pause()
-        count = refused()
+        away = len(displays.events)
         commands.sendall(b"e")
         wait(lambda: mode() == (True, 1280, 800, 60000), "the same size at a calmer rate")
-        # The fake DRM event is sent before the fallback modeset, but the
-        # Displays reader runs on a separate thread from the IPC observer.
-        wait(lambda: refused() >= count + 1, "driver refusal observed after return")
-        assert refused() == count + 1 and clint.config.read_bytes() == saved, (count, refused(), clint.config.read_bytes() == saved, displays.events[-12:])
+        # The reader runs separately from the IPC observer. Qualify the
+        # first connector's actual failed mode and successful fallback,
+        # not how many CRTC assignments the recovery algorithm attempted.
+        wait(lambda: ("refused-login-clock", 72000) in displays.events[away:],
+             "driver observed successful 60 Hz fallback after return")
+        recovery = displays.events[away:]
+        fallback = recovery.index(("refused-login-clock", 72000))
+        attempts = recovery[:fallback]
+        rejected = [clock for name, clock in attempts if name == "refused-login-rejected-clock"]
+        assert 90000 in rejected and all(clock in (36000, 90000) for clock in rejected), attempts
+        assert sum(name == "refused" for name, _ in attempts) == len(rejected), attempts
+        assert clint.config.read_bytes() == saved
         ui.fills(1280)
 
         # A refused change, and then the mode from before it is refused too.
