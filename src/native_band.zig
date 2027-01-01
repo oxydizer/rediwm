@@ -967,7 +967,8 @@ pub fn traceGap(scene: *c.struct_server) void {
     if (seam_trace_reports >= 800) return;
     if (seam_trace_enabled == null) {
         const env = c.getenv("REDIWM_NATIVE_SEAM_TRACE");
-        seam_trace_enabled = env != null and std.mem.eql(u8, std.mem.span(@as([*:0]const u8, @ptrCast(env))), "1");
+        // Diagnostic proof branch only: capture on first real seam grab without changing session identity.
+        seam_trace_enabled = env == null or std.mem.eql(u8, std.mem.span(@as([*:0]const u8, @ptrCast(env))), "1");
     }
     if (!seam_trace_enabled.?) return;
     const grabbed = if (scene.seat) |seat| seat.*.grab.target != null else false;
@@ -1002,6 +1003,71 @@ pub fn traceGap(scene: *c.struct_server) void {
                         gap_target = draw.target;
                     }
                 }
+            }
+        }
+        if (seam_trace_reports < 600) {
+            var backing_enabled = false;
+            var backing_draws: u32 = 0;
+            var backing_target: Box = .{};
+            if (frame) |f| {
+                const v = &f.content_backing;
+                if (v.buffer != null) {
+                    backing_enabled = v.buffer.*.node.enabled;
+                    if (count != 0) {
+                        const draws: [*]const c.struct_scene_draw = @ptrCast(@alignCast(scene.draws.data.?));
+                        for (draws[0..count]) |draw| {
+                            if (draw.view != v) continue;
+                            backing_draws += 1;
+                            backing_target = draw.target;
+                        }
+                    }
+                }
+            }
+            const retained = if (placement) |p| p.retained else ContentRect{ .x = current.x, .y = current.y, .width = current.width, .height = current.height };
+            std.debug.print("clint-seam-body n={d} id={d} frame={} learned={} pending={} shaped={} retained={d},{d},{d},{d} backing={} draws={d} physical={d},{d},{d},{d}\n", .{
+                seam_trace_reports + 1, s.map_id, frame != null,
+                if (frame) |f| f.content_child != null else false,
+                if (frame) |f| f.content_pending != null else false,
+                if (placement) |p| p.shaped else false,
+                retained.x, retained.y, retained.width, retained.height,
+                backing_enabled, backing_draws, backing_target.x, backing_target.y, backing_target.width, backing_target.height,
+            });
+            var children = ContentChildren.init(&s.children);
+            var child_index: u32 = 0;
+            while (children.next()) |child| : (child_index += 1) {
+                if (child_index >= 8) break;
+                const cb = child.visual.buffer;
+                var w: i32 = 0;
+                var h: i32 = 0;
+                if (cb != null) c.rediwm_buffer_size(cb, &w, &h);
+                const candidate = contentRect(s, child);
+                const remembered = if (frame) |f| f.content_child != null and f.content_child.? == child else false;
+                const ox = if (child.tree != null) child.tree.*.node.x else 0;
+                const oy = if (child.tree != null) child.tree.*.node.y else 0;
+                const bx = if (cb != null) cb.*.node.x else 0;
+                const by = if (cb != null) cb.*.node.y else 0;
+                std.debug.print("clint-seam-child n={d} id={d} index={d} chosen={} eligible={} desync={} parent_ok={} tree_ok={} tree_enabled={} image={} buffer_enabled={} offset={d},{d} buffer_pos={d},{d} dest={d},{d} client={d},{d}\n", .{
+                    seam_trace_reports + 1, s.map_id, child_index, remembered, candidate != null, !child.synchronized,
+                    child.parent == @as([*c]Surface, s) and child.subsurface != null,
+                    child.tree != null and child.tree.*.node.parent == s.tree,
+                    child.tree != null and child.tree.*.node.enabled,
+                    cb != null and cb.*.image != null, cb != null and cb.*.node.enabled,
+                    ox, oy, bx, by, w, h, child.client_width, child.client_height,
+                });
+                var opaque_box: c.pixman_box32_t = .{ .x1 = 0, .y1 = 0, .x2 = 0, .y2 = 0 };
+                if (child.opaque_region != null) {
+                    const ext = c.pixman_region32_extents(child.opaque_region);
+                    if (ext != null) opaque_box = ext.*;
+                }
+                const opaque = @import("native_opaque.zig");
+                const box = candidate orelse ContentRect{ .x = 0, .y = 0, .width = 0, .height = 0 };
+                std.debug.print("clint-seam-child-opaque n={d} id={d} index={d} root_origin={d},{d} candidate={d},{d},{d},{d} full={} body={} opaque_box={d},{d},{d},{d} opacity={d} alpha={d}\n", .{
+                    seam_trace_reports + 1, s.map_id, child_index, s.tree.*.node.x, s.tree.*.node.y,
+                    box.x, box.y, box.width, box.height,
+                    opaque.coverage(child.opaque_region, w, h) == .full, opaque.coversSeamBody(child.opaque_region, w, h),
+                    opaque_box.x1, opaque_box.y1, opaque_box.x2, opaque_box.y2,
+                    if (cb != null) cb.*.opacity else 0, if (cb != null) cb.*.alpha_multiplier else 0,
+                });
             }
         }
         seam_trace_reports += 1;
