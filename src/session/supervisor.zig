@@ -198,6 +198,31 @@ pub fn supervise(comptime Publication: type, options: Options(Publication)) !u8 
 
 const RendererState = @import("renderer_state.zig");
 
+// A native queue submit and the following fence wait are distinct scopes.
+// Packets arriving between poll timeout and drain may end one and arm the
+// next. Only the deadline we polled can have expired. Loss survives idle.
+const NativeWait = enum { lost, expired, repoll };
+fn nativeAfterDrain(state: *const RendererState, polled: ?i64) NativeWait {
+    if (state.lost) return .lost;
+    if (polled == null or state.frame_deadline != polled) return .repoll;
+    return .expired;
+}
+
+test "native Vulkan timeout drain distinguishes a replacement wait and sticky loss" {
+    const expect = std.testing.expect;
+    var state: RendererState = .{ .ready = true, .vulkan = true, .frame_deadline = 0 };
+    const expired = state.frame_deadline;
+    try expect(nativeAfterDrain(&state, expired) == .expired);
+    try expect(state.report("frame-idle"));
+    try expect(nativeAfterDrain(&state, expired) == .repoll);
+    try expect(state.report("frame-pending"));
+    try expect(state.frame_deadline != null and nativeAfterDrain(&state, expired) == .repoll);
+    const next = state.frame_deadline;
+    try expect(state.report("renderer-lost"));
+    try expect(state.report("frame-idle"));
+    try expect(nativeAfterDrain(&state, next) == .lost);
+}
+
 fn reapUnprotected(compositor: Pid, secret: ?*secret_supervision.Relay) void {
     // Preserve the entire process-group snapshot while the worker inspects
     // the unreaped leader. Its completion wake retries skipped SIGCHLD work.
@@ -246,11 +271,16 @@ fn waitForExit(allocator: std.mem.Allocator, compositor: Pid, parent: i32, proce
             if (cutoff != null and (deadline == null or sys.monotonicMs() < deadline.?)) continue;
             if (renderer_state.ready) {
                 if (parent_open) drainReports(parent, locked, renderer_state);
-                if (renderer_state.frame_deadline == null) continue;
-                if (native_vk)
-                    sys.diagnostic("native Vulkan driver wait timed out", .{})
-                else
+                if (native_vk) {
+                    switch (nativeAfterDrain(renderer_state, deadline)) {
+                        .lost => return false,
+                        .repoll => continue,
+                        .expired => sys.diagnostic("native Vulkan driver wait timed out", .{}),
+                    }
+                } else {
+                    if (renderer_state.frame_deadline == null) continue;
                     sys.diagnostic("no visible Vulkan frame, restarting with GLES2", .{});
+                }
                 renderer_state.lost = true;
             } else sys.diagnostic("compositor readiness timed out", .{});
             return false;
