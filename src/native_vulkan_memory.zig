@@ -228,8 +228,8 @@ pub fn reserve(gpu: *Graphics, count: usize, bytes: u64) Fault!void {
     const device = gpu.device;
     try gpu.wait();
     dma.clearWaits(gpu);
-    try check(c.vkResetCommandPool(device, gpu.pool, 0), "vkResetCommandPool");
-    if (gpu.descriptors != null) try check(c.vkResetDescriptorPool(device, gpu.descriptors, 0), "vkResetDescriptorPool");
+    try check(gpu.deviceResult(c.vkResetCommandPool(device, gpu.pool, 0)), "vkResetCommandPool");
+    if (gpu.descriptors != null) try check(gpu.deviceResult(c.vkResetDescriptorPool(device, gpu.descriptors, 0)), "vkResetDescriptorPool");
     if (count > gpu.draws.len) try growSlots(gpu, count);
     if (gpu.reads.len < count) return error.Vulkan;
     if (count < gpu.used) for (gpu.draws[count..gpu.used]) |*slot| slot.drop(device);

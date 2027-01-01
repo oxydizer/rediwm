@@ -75,6 +75,30 @@ test "native KMS timing counts kept frames, cancellation and invalid clocks with
     try std.testing.expectEqual(@as(u64, 4 * ms), trace.dispatch_lag.max_ns);
 }
 
+test "native KMS timing counts async bypass once and breaks the refresh interval" {
+    var trace = Trace.init(ms, 60_000);
+    flip(&trace, 2, 3, 4, 10, 10, 11);
+    // Controller.pageFlip returns on async acceptance before the ordinary
+    // queue timestamp and target query. Only the callback completes it.
+    trace.begin(12 * ms);
+    trace.finish(13 * ms, .bypass);
+    try std.testing.expectEqual(@as(u64, 1), trace.bypass);
+    try std.testing.expectEqual(@as(u64, 1), trace.completed);
+    trace.immediate();
+    try std.testing.expectEqual(@as(u64, 2), trace.completed);
+    try std.testing.expect(trace.pending == null);
+    try std.testing.expectEqual(@as(u64, 1), trace.queue_wait.count);
+
+    // Never bridge the immediate flip with a synthetic missed-vblank gap.
+    flip(&trace, 58, 59, 60, 14, 77, 78);
+    try std.testing.expectEqual(@as(u64, 0), trace.sequence_gaps);
+    try std.testing.expectEqual(@as(u64, 0), trace.deadline_pairs);
+    flip(&trace, 79, 80, 81, 15, 94, 95);
+    try std.testing.expectEqual(@as(u64, 1), trace.deadline_pairs);
+    try std.testing.expectEqual(@as(u64, 4), trace.completed);
+    try std.testing.expectEqual(@as(u64, 0), trace.abandoned);
+}
+
 test "native KMS timing histogram is bounded and retains long stalls" {
     var metric: Metric = .{};
     for (0..19) |_| metric.add(2 * ms);

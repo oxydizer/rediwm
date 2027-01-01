@@ -16,6 +16,9 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
     options.addOption(bool, "kms", kms);
     options.addOption([]const u8, "renderer_name", @tagName(renderer));
     options.addOption(bool, "vulkan", renderer == .vulkan);
+    const sibling = b.option(bool, "native-vulkan-sibling", "Build the supervised physical Vulkan sibling") orelse false;
+    if (sibling and (renderer != .vulkan or !kms)) @panic("native-vulkan-sibling requires -Dnative-desktop=vulkan -Dnative-kms=true");
+    options.addOption(bool, "vulkan_sibling", sibling);
     options.addOption(bool, "xwayland", xwayland);
     options.addOption(bool, "recorder", recorder);
     module.addOptions("native_options", options);
@@ -193,12 +196,16 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
     b.step("test-native-recording-real", "Exercise the actual installed recorder over a private Wayland connection").dependOn(&run_real_recording_tests.step);
     if (auth) addLockTest(b, module, use_llvm);
     const desktop = b.addExecutable(.{
-        .name = "rediwm-native-desktop",
+        .name = if (sibling) "rediwm-native-desktop-vulkan" else "rediwm-native-desktop",
         .root_module = module,
         .use_llvm = use_llvm,
         .use_lld = use_llvm,
     });
-    b.installArtifact(desktop);
+    if (sibling) {
+        // Install just this binary into the existing GLES prefix. Do not
+        // replace the supervisor, helpers, or the default executable.
+        b.step("native-vulkan-sibling", "Install only the Vulkan compositor sibling").dependOn(&b.addInstallArtifact(desktop, .{}).step);
+    } else b.installArtifact(desktop);
     return desktop;
 }
 

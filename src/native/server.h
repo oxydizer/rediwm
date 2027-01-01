@@ -41,6 +41,11 @@ struct desktop_window;
 enum { WIDTH = 320, HEIGHT = 240, MAX_SIDE = 4096 };
 struct server;
 struct surface;
+// Borrowed from the KMS backend. Only numeric identities, no seat fd.
+struct native_vulkan_nodes {
+  int64_t primary_major, primary_minor, render_major, render_minor;
+  uint64_t render_dev;
+};
 struct native_output {
   const char *model, *description;
   // The nested backend owns exactly one logical output for its lifetime.
@@ -55,6 +60,7 @@ struct native_output {
   int (*apply_outputs)(struct server *, bool restoring);
   void (*refresh_gamma)(struct server *);
   bool (*gamma_state)(struct server *, const char *name, struct desktop_gamma *);
+  struct native_vulkan_nodes *vulkan_nodes;
 };
 
 /* A workspace that a bar from outside asked for, and when: neither a lock, a

@@ -234,7 +234,10 @@ stdenv.mkDerivation {
     if [ "$lane" = gles ] || [ "$lane" = vulkan ]; then
       renderer="$lane"
       make -j"$NIX_BUILD_CORES" -C src/native renderer="$renderer" all nested
-      zig build -Dnative-desktop="$renderer" -Dnative-kms=true \
+      # The GLES prefix owns the shared recorder. Leave standalone Vulkan unchanged.
+      recorder=false
+      if [ "$renderer" = gles ]; then recorder=true; fi
+      zig build -Dnative-desktop="$renderer" -Dnative-kms=true -Dnative-recorder="$recorder" \
         -Dnative-session=true -Dnative-xwayland=true -Dnative-auth=true -Doptimize=ReleaseSafe -Dcpu=baseline -j"$NIX_BUILD_CORES" \
         --prefix "zig-out/native-ci-$renderer"
       autoPatchelf "zig-out/native-ci-$renderer/bin"
@@ -244,7 +247,37 @@ stdenv.mkDerivation {
         exit 1
       fi
       if [ "$renderer" = gles ]; then
-        python3 tests/native_scene/supervised_launch.py zig-out/native-ci-gles/bin/rediwm-native-session --with-xwayland
+        # Reuse the actual default installation. Only the fixture's private
+        # directory substitutes fake children for the two compositor names.
+        bin=zig-out/native-ci-gles/bin
+        test -x "$bin/rediwm-native-session"
+        test -x "$bin/rediwm-native-desktop"
+        test ! -e "$bin/rediwm-native-desktop-vulkan"
+        test -x "$bin/rediwm-recorder"
+        check_linked "$bin/rediwm-native-session" "$bin/rediwm-recorder"
+        readelf -d "$bin/rediwm-native-desktop" > gles.dynamic
+        grep -E 'NEEDED.*\[libGLESv2\.so' gles.dynamic
+        if grep -E 'NEEDED.*\[libvulkan\.so' gles.dynamic; then exit 1; fi
+        python3 tests/native_scene/supervised_launch.py "$bin/rediwm-native-session" \
+          --with-xwayland --with-vulkan-sibling
+      else
+        # Preserve ordinary Vulkan replay. Build only the physical sibling
+        # into its own prefix, using the same archive and Zig cache.
+        zig test -O ReleaseSafe src/native_vulkan_match.zig
+        stage=zig-out/native-ci-vulkan-sibling
+        test ! -e "$stage"
+        zig build -Dnative-desktop=vulkan -Dnative-kms=true -Dnative-vulkan-sibling=true -Dnative-recorder=true \
+          -Dnative-session=true -Dnative-xwayland=true -Dnative-auth=true -Doptimize=ReleaseSafe -Dcpu=baseline -j"$NIX_BUILD_CORES" \
+          --prefix "$stage" native-vulkan-sibling
+        sibling="$stage/bin/rediwm-native-desktop-vulkan"
+        test -x "$sibling"
+        test ! -e "$stage/bin/rediwm-recorder"
+        test ! -e "$stage/bin/rediwm-native-session"
+        test ! -e "$stage/bin/rediwm-native-desktop"
+        autoPatchelf "$stage/bin"
+        check_linked "$sibling"
+        readelf -d "$sibling" > sibling.dynamic
+        grep -E 'NEEDED.*\[libvulkan\.so' sibling.dynamic
       fi
       check_linked zig-out/native-"$renderer"/rediwm-native-{headless,nested} "zig-out/native-ci-$renderer/bin/rediwm-native-desktop"
     fi

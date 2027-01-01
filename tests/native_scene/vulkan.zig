@@ -48,6 +48,7 @@ var staging_lost = false;
 var staging: [1 << 16]u8 = undefined;
 var staging_size: usize = 0;
 const SectorProbe = struct {
+    readback_byte: u8 = 0x35,
     linear: usize = 0,
     bound: usize = 0,
     writes: usize = 0,
@@ -514,7 +515,7 @@ export fn vkQueueSubmit(queue: Handle, count: u32, info: *const c.VkSubmitInfo, 
     if (fail("vkQueueSubmit")) return c.VK_ERROR_DEVICE_LOST;
     in_flight = true;
     if (readback) |copy| for (staging[copy.offset..][0..copy.bytes], 0..) |*byte, i| {
-        byte.* = @truncate(i * 31 + i / 7 + next_handle);
+        byte.* = if (sector_probe) |probe| probe.readback_byte else @truncate(i * 31 + i / 7 + next_handle);
     };
     readback = null;
     return c.VK_SUCCESS;
@@ -915,6 +916,10 @@ test "polar preview records full rotated crop, border and isolated filtering in 
             server.draws = .{ .data = &draw, .size = @sizeOf(c.struct_scene_draw), .alloc = @sizeOf(c.struct_scene_draw) };
             try expect(c.vulkan_frame(&server));
             const probe = &sector_probe.?;
+            // Fake transfer bytes must reach the CPU atlas on both frames.
+            // The original randomized driver trace uses no sector probe.
+            const atlas = std.mem.sliceAsBytes(c.pixman_image_get_data(server.output)[0 .. 16 * 16]);
+            for (atlas) |byte| try std.testing.expectEqual(@as(u8, 0x35), byte);
             if (linear) {
                 try expect(probe.writes == 1 and probe.linear != 0 and probe.bound == probe.linear);
                 const block = probe.block;
@@ -926,10 +931,49 @@ test "polar preview records full rotated crop, border and isolated filtering in 
             } else try expect(probe.writes == 0 and probe.linear == 0);
             draw.frame_clip = .{};
             view.preview_layer = false;
+            probe.readback_byte = 0xca;
             try expect(c.vulkan_frame(&server));
+            for (atlas) |byte| try std.testing.expectEqual(@as(u8, 0xca), byte);
             try expect(probe.writes == @as(usize, @intFromBool(linear)) + 1);
             try expect(probe.bound != 0 and probe.bound != probe.linear);
             try expect(probe.block.border == 0 and probe.block.sector_map[0] == 0);
+
+            // A projected 5-unit radius at 125% must survive the descriptor
+            // write without rounding or retaining the previous sector.
+            draw.frame_clip = .{
+                .box = .{ .x = -2, .y = 1, .width = 18, .height = 15 },
+                .radius = 6.25,
+            };
+            try expect(c.vulkan_frame(&server));
+            try expect(probe.block.use_shape == 1 and probe.block.npoly == 0);
+            try expect(probe.block.origin[0] == -2 and probe.block.origin[1] == 1);
+            try expect(probe.block.size[0] == 18 and probe.block.size[1] == 15);
+            for (probe.block.radii) |radius| try expect(radius == 6.25);
+            draw.frame_clip = .{};
+            try expect(c.vulkan_frame(&server));
+            try expect(probe.block.use_shape == 0);
+            try expect(probe.writes == @as(usize, @intFromBool(linear)) + 3);
+
+            // Same upload, different descriptors: 125% client, exact copy,
+            // then scaled shell artwork. Unsupported formats stay nearest.
+            const nearest = probe.bound;
+            var surface: c.struct_surface = .{};
+            view.surface = &surface;
+            view.item.content.transform = c.WL_OUTPUT_TRANSFORM_NORMAL;
+            view.item.content.src_box = .{ .width = 8, .height = 8 };
+            draw.source = .{ .width = 16, .height = 16, .dest_width = 16, .dest_height = 16 };
+            draw.target = .{ .width = 10, .height = 10 };
+            try expect(c.vulkan_frame(&server));
+            try expect(probe.bound == (if (linear) probe.linear else nearest));
+            if (!linear) try expect(probe.linear == 0);
+            draw.target = .{ .width = 8, .height = 8 };
+            try expect(c.vulkan_frame(&server));
+            try expect(probe.bound == nearest);
+            view.surface = null;
+            draw.target = .{ .width = 10, .height = 10 };
+            try expect(c.vulkan_frame(&server));
+            try expect(probe.bound == nearest);
+            try expect(probe.writes == @as(usize, @intFromBool(linear)) + 6);
         }
         try expect(objects.count() == 0);
     }

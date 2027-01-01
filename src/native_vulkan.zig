@@ -29,12 +29,15 @@ pub const Graphics = struct {
     // One frame is in flight at most. The fence guards everything it uses.
     completion: c.VkFence = null,
     pending: bool = false,
+    supervised: ?*Server = null,
+    loss_reported: bool = false,
     disabled: bool = false,
     pool: c.VkCommandPool = null,
     commands: c.VkCommandBuffer = null,
     // DMA-BUF exchange.
     interop: bool = false,
     node: [128:0]u8 = @splat(0),
+    bound: ?c.struct_native_vulkan_nodes = null,
     formats: ?*c.struct_dma_formats = null,
     fd_properties: c.PFN_vkGetMemoryFdPropertiesKHR = null,
     export_fence: c.PFN_vkGetSemaphoreFdKHR = null,
@@ -82,10 +85,43 @@ pub const Graphics = struct {
         return @ptrCast(@alignCast(graphics));
     }
 
+    // The server outlives the renderer. No watchdog for an idle pending
+    // buffer, a released seat, or normal shutdown (publish is cleared first).
+    fn liveHost(self: *Graphics) ?*const c.struct_desktop_host {
+        const server = self.supervised orelse return null;
+        if (self.loss_reported or server.publish == null or server.retiring_clients or server.capture_suspended) return null;
+        return server.desktop_input;
+    }
+
+    pub fn reportFailure(self: *Graphics) void {
+        const host = self.liveHost() orelse return;
+        const report = host.gpu_started orelse return;
+        self.loss_reported = true;
+        report(host.context, false);
+    }
+
+    pub fn deviceResult(self: *Graphics, result: c.VkResult) c.VkResult {
+        if (result == c.VK_ERROR_DEVICE_LOST) self.reportFailure();
+        return result;
+    }
+
+    pub fn beginWait(self: *Graphics) ?*const c.struct_desktop_host {
+        const host = self.liveHost() orelse return null;
+        const notify = host.gpu_wait orelse return null;
+        notify(host.context, true);
+        return host;
+    }
+
+    pub fn endWait(watching: ?*const c.struct_desktop_host) void {
+        if (watching) |host| host.gpu_wait.?(host.context, false);
+    }
+
     // A direct frame can remain in flight during event dispatch.
     pub fn wait(self: *Graphics) Fault!void {
         if (!self.pending) return;
-        if (c.vkWaitForFences(self.device, 1, &self.completion, c.VK_TRUE, std.math.maxInt(u64)) != c.VK_SUCCESS) return error.Vulkan;
+        const watching = self.beginWait();
+        defer endWait(watching);
+        if (self.deviceResult(c.vkWaitForFences(self.device, 1, &self.completion, c.VK_TRUE, std.math.maxInt(u64))) != c.VK_SUCCESS) return error.Vulkan;
         self.pending = false;
     }
 
@@ -212,7 +248,9 @@ fn selectDevice(gpu: *Graphics, physical: c.VkPhysicalDevice) Fault!void {
         .pQueueCreateInfos = &queue,
     };
     gpu.interop = dma.configure(gpu, physical, &info);
-    if (std.c.getenv("REDIWM_RENDER_DRM_DEVICE")) |requested| {
+    if (gpu.bound != null) {
+        if (!gpu.interop) return error.Vulkan;
+    } else if (std.c.getenv("REDIWM_RENDER_DRM_DEVICE")) |requested| {
         const node: [*:0]const u8 = &gpu.node;
         if (requested[0] != 0 and (!gpu.interop or std.mem.orderZ(u8, requested, node) != .eq)) return error.Vulkan;
     }
@@ -252,6 +290,32 @@ fn openDevice(gpu: *Graphics) Fault!void {
     const devices = alloc.alloc(c.VkPhysicalDevice, count) catch return error.Vulkan;
     defer alloc.free(devices);
     if (c.vkEnumeratePhysicalDevices(gpu.instance, &count, devices.ptr) != c.VK_SUCCESS) return error.Vulkan;
+    if (gpu.bound) |bound| {
+        const match = @import("native_vulkan_match.zig");
+        var requested_dev: ?u64 = null;
+        if (std.c.getenv("REDIWM_RENDER_DRM_DEVICE")) |requested| {
+            if (requested[0] != 0) {
+                var info: c.struct_stat = undefined;
+                if (c.stat(requested, &info) != 0 or info.st_mode & c.S_IFMT != c.S_IFCHR) return error.Vulkan;
+                requested_dev = info.st_rdev;
+            }
+        }
+        if (!match.acceptsOverride(bound.render_dev, requested_dev)) return error.Vulkan;
+        var choice: match.Selection = .{ .wanted = .{
+            .primary_major = bound.primary_major, .primary_minor = bound.primary_minor,
+            .render_major = bound.render_major, .render_minor = bound.render_minor,
+        } };
+        for (devices[0..count], 0..) |physical, index| choice.consider(index, dma.drmPair(physical));
+        const index = choice.unique() orelse return error.Vulkan;
+        // Failure on the one matched device is terminal. Never continue
+        // through the unbound enumeration loop on a hybrid machine.
+        try selectDevice(gpu, devices[index]);
+        if (!gpu.interop) return error.Vulkan;
+        std.debug.print("native Vulkan DRM card={d}:{d} render={d}:{d}\n", .{
+            bound.primary_major, bound.primary_minor, bound.render_major, bound.render_minor,
+        });
+        return;
+    }
     for (devices[0..count]) |physical| {
         // Once a device exists, a later failure ends the search.
         selectDevice(gpu, physical) catch |err| if (gpu.device != null) return err else continue;
@@ -368,10 +432,17 @@ export fn vulkan_finish(graphics: ?*c.struct_graphics) void {
 export fn vulkan_start(server: *Server) ?*c.struct_graphics {
     const gpu = alloc.create(Graphics) catch return null;
     gpu.* = .{};
+    if (server.backend) |backend| {
+        if (backend.*.vulkan_nodes) |nodes| {
+            gpu.bound = nodes.*;
+            gpu.supervised = server;
+        }
+    }
     const handle: *c.struct_graphics = @ptrCast(gpu);
     initialize(gpu) catch {
+        const bound = gpu.bound != null;
         vulkan_finish(handle);
-        std.debug.print("native Vulkan unavailable, using Pixman\n", .{});
+        if (!bound) std.debug.print("native Vulkan unavailable, using Pixman\n", .{});
         return null;
     };
     if (gpu.interop) gpu.formats = c.dma_start(server, handle);
@@ -385,6 +456,9 @@ export fn vulkan_frame(server: *Server) bool {
     drawing.compose(gpu, server, null, 0) catch {
         std.debug.print("native Vulkan frame failed, using Pixman\n", .{});
         gpu.disabled = true;
+        // This path permanently disables the renderer. In contrast,
+        // a rejected direct target in gpu_render can still be retried.
+        gpu.reportFailure();
         server.polar_ready = null;
         server.damage = c.full_frame(server);
         return false;

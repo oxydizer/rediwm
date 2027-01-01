@@ -331,13 +331,14 @@ pub fn build(b: *std.Build) void {
             installThemes(b);
         }
         if (b.option(bool, "native-session", "Include the opt-in native session supervisor") orelse false) {
-            const native_session = session_build.supervisor(ctx, true, xwayland, native_kms);
+            const native_session = session_build.supervisor(ctx, true, xwayland, native_kms, renderer == .gles);
             b.installArtifact(native_session);
             if (native_kms) {
                 const launch_test = b.addSystemCommand(&.{"python3"});
                 launch_test.addFileArg(b.path("tests/native_scene/supervised_launch.py"));
                 launch_test.addArtifactArg(native_session);
                 if (xwayland) launch_test.addArg("--with-xwayland");
+                if (renderer == .gles) launch_test.addArg("--with-vulkan-sibling");
                 b.step("test-native-supervisor-launch", "Test native physical and nested supervisor selectors, readiness, and locked restart").dependOn(&launch_test.step);
             }
         }
