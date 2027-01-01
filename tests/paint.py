@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 from PIL import Image, ImageChops
@@ -169,6 +170,15 @@ def run(scale):
                 ipc.wait_for("window_closed", window_id=win["id"])
                 assert app.wait(timeout=5) == 0
                 print(f"PASS: Paint file menu, editable hex, alignment, history, tools, and PNG round-trip at {scale}x")
+        except Exception:
+            # Keep startup and runtime failures diagnosable before the
+            # disposable fixture directory is removed.
+            log.flush()
+            for path in (Path(log.name), tmp / "paint.log"):
+                if path.is_file():
+                    print(f"== {path.name} ==", file=sys.stderr)
+                    print(path.read_text(errors="replace")[-12000:], file=sys.stderr)
+            raise
         finally:
             if app is not None and app.poll() is None:
                 stop_process(app)
