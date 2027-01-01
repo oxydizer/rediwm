@@ -34,6 +34,7 @@ pub fn selectSearchPage(cc: *ControlCenter, page: Page) void {
     // The service list is only kept live while its page is on screen.
     if (cc.page == .services and page != .services) if (cc.systemd_client) |client| client.hide();
     if (cc.page == .printers and page != .printers) cc.printers.hide();
+    if (cc.page == .system_info and page != .system_info) cc.system_info.hide();
     if (cc.page == .keys and page != .keys) cc.key_settings.hide();
     if (cc.page == .network and page != .network) {
         cc.firewall.hide();
@@ -52,7 +53,7 @@ pub fn selectSearchPage(cc: *ControlCenter, page: Page) void {
         if (cc.panel_box.width == default_width) _ = cc.window.requestSize(1120, cc.panel_box.height);
         if (cc.server.bluetooth) |manager| manager.opened() else cc.server.bluetooth = @import("../bluetooth.zig").Manager.create(cc.server) catch null;
     }
-    if (page == .network or page == .printers) {
+    if (page == .network or page == .printers or (page == .system_info and !cc.search.active)) {
         // Start wide enough for the two columns; narrower resized windows
         // stack them and keep the same controls accessible.
         if (cc.panel_box.width == default_width) _ = cc.window.requestSize(1120, cc.panel_box.height);

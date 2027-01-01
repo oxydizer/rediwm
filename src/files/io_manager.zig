@@ -492,6 +492,7 @@ const Job = struct {
     cancel_requested: bool = false,
     destination_directory: ?[]u8 = null,
     destination_device_id: ?u64 = null,
+    destination_mount: ?u64 = null,
     discovery_schedule: std.AutoHashMapUnmanaged(io_tree.EntryId, DiscoverySchedule) = .empty,
     skipped_subtrees: std.AutoHashMapUnmanaged(io_tree.EntryId, void) = .empty,
     discovery_pending_count: usize = 0,
@@ -837,6 +838,17 @@ pub const Manager = struct {
         }
 
         job.destination_directory = try self.allocator.dupe(u8, destination_directory);
+    }
+
+    /// Keep a confirmed backup bound to its mount across worker dispatch.
+    pub fn bindDestinationMount(self: *Manager, job_id: JobId, mount_id: u64) !void {
+        const job = self.findJob(job_id) orelse return error.UnknownJob;
+        if (job.state != .planning) return error.InvalidJobState;
+        job.destination_mount = mount_id;
+    }
+
+    pub fn destinationMount(self: *const Manager, job_id: JobId) ?u64 {
+        return (self.findJobConst(job_id) orelse return null).destination_mount;
     }
 
     /// Stores the destination filesystem identity captured by the App.

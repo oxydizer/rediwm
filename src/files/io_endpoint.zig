@@ -629,7 +629,10 @@ fn buildPayload(allocator: Allocator, submit: wire.Submit) !*io_service.OwnedPay
         .trash, .delete => try io_service.OwnedPayload.createDeletion(allocator, if (submit.operation == .trash) .trash else .delete, submit.sources, null),
     };
     switch (payload.data) {
-        .transfer => |*transfer| transfer.conflict_policy = submit.conflicts,
+        .transfer => |*transfer| {
+            transfer.conflict_policy = submit.conflicts;
+            transfer.destination_mount = submit.mount_id;
+        },
         else => {},
     }
     if (submit.tag) |tag| payload.setClientTag(tag) catch unreachable; // checked by the parser

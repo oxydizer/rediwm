@@ -527,3 +527,56 @@ test "endpoint: a malformed line is answered and the connection kept; past the c
     extra.send("{\"version\":1,\"id\":\"h\",\"command\":\"Hello\"}");
     try std.testing.expectError(error.Closed, extra.waitFor("\"id\":\"h\""));
 }
+
+test "endpoint: a queued mounted copy refuses a replacement filesystem at execution" {
+    if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
+    var instance: Instance = .{};
+    try instance.start();
+    defer instance.stop();
+    defer support.cleanup(instance.scratch, true);
+    var replacement = std.testing.tmpDir(.{});
+    defer replacement.cleanup();
+    const other = try replacement.dir.realPathFileAlloc(std.testing.io, ".", allocator);
+    defer allocator.free(other);
+    const source = try instance.path("document");
+    defer allocator.free(source);
+    defer support.cleanup(source, false);
+    try support.writeFile(source, "private");
+    const target = try instance.path("drive");
+    defer allocator.free(target);
+    try support.makeDirectory(target);
+    defer support.cleanup(target, true);
+    const dir = try std.Io.Dir.cwd().openDir(std.testing.io, target, .{});
+    defer dir.close(std.testing.io);
+    const mounts = @import("platform").mounts;
+    const mount_id = mounts.idOfFd(dir.handle) orelse return error.SkipZigTest;
+    if (mount_id == mounts.idOfFd(replacement.dir.handle)) return error.SkipZigTest;
+
+    var client = try instance.connect();
+    defer client.close();
+    client.send("{\"version\":1,\"id\":\"s\",\"command\":\"Subscribe\",\"params\":{\"scope\":\"own\"}}");
+    try client.waitFor("\"event\":\"snapshot\"");
+    const gate = @import("io_operation_executor.zig").test_gate;
+    gate.arm();
+    defer gate.release();
+    const line = try std.json.Stringify.valueAlloc(allocator, .{
+        .version = 1,
+        .id = "backup",
+        .command = "SubmitMountedCopy",
+        .params = .{ .operation = "copy", .sources = [_][]const u8{source}, .conflicts = "rename", .destination = target, .mount_id = mount_id },
+    }, .{});
+    defer allocator.free(line);
+    client.send(line);
+    try client.waitFor("\"job_id\":1");
+    for (0..500) |_| {
+        if (gate.parked.load(.acquire)) break;
+        support.waitBriefly();
+    } else return error.CopyDidNotPark;
+    // Simulate a mount change after planning without needing mount privileges.
+    support.cleanup(target, true);
+    try support.makeSymlink(other, target);
+    defer support.cleanup(target, false);
+    gate.release();
+    try client.waitFor("\"state\":\"failed\"");
+    try std.testing.expectError(error.FileNotFound, replacement.dir.access(std.testing.io, "document", .{}));
+}

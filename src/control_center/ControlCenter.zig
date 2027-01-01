@@ -184,6 +184,7 @@ firewall: @import("sections/firewall.zig").Section = .{},
 bluetooth: bluetooth_section.Section = .{},
 services: services_section.Section = .{},
 printers: printers_section.Section = .{},
+system_info: @import("sections/system_info.zig").Section = .{},
 key_settings: @import("sections/keys.zig").Section = .{},
 power_settings: @import("sections/power.zig").Section = .{},
 systemd_client: ?*systemd.Client = null,
@@ -291,6 +292,7 @@ pub fn destroy(cc: *ControlCenter) void {
     cc.input_sources.deinit();
     cc.services.deinit();
     cc.printers.deinit();
+    cc.system_info.deinit();
     cc.key_settings.deinit();
     if (cc.server.network) |manager| manager.cancelUnlock();
     cc.network.deinit();
@@ -327,6 +329,7 @@ pub fn sessionLocked(cc: *ControlCenter) void {
     if (cc.server.network) |manager| manager.cancelUnlock();
     cc.network.clearForm();
     cc.firewall.hide();
+    cc.system_info.hide();
     cc.key_settings.hide();
     cc.printers.hide();
     if (cc.server.bluetooth) |manager| manager.closed();

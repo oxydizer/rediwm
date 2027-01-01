@@ -163,7 +163,7 @@ fn isolatedPath(io: Io, path: []const u8, size_px: i32) !?Entry {
     return null;
 }
 
-fn builtinPng(bytes: []const u8, size_px: i32) ?Entry {
+pub fn builtinPng(bytes: []const u8, size_px: i32) ?Entry {
     const decoded = png.decode(gpa, bytes) catch return null;
     defer decoded.deinit(gpa);
     return Entry{ .pixels = resample(decoded.pixels, decoded.width, decoded.height, size_px) catch return null, .size = size_px };
