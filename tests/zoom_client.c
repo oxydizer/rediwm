@@ -878,6 +878,20 @@ int main(int argc, char *argv[]) {
           hold_content = 1;
           puts("content held");
         }
+        if (split_content && hold_content && !strcmp(command, "advance-content-stale\n")) {
+          // Advance the buffer but deliberately retain the previous opaque region.
+          paint(child, width, height, test_fill ? test_fill : 0xff2468ac);
+          wl_surface_commit(child);
+          printf("content %d %d\n", width, height);
+        }
+        if (split_content && hold_content && !strcmp(command, "refresh-content-opaque\n")) {
+          struct wl_region *opaque = wl_compositor_create_region(compositor);
+          wl_region_add(opaque, 0, 0, width > 1 && split_opaque_short ? width - 1 : width, height);
+          wl_surface_set_opaque_region(child, opaque);
+          wl_region_destroy(opaque);
+          wl_surface_commit(child);
+          puts("content opacity refreshed");
+        }
         if (split_content && !strcmp(command, "release-content\n")) {
           hold_content = 0;
           update_split_content();

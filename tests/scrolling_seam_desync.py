@@ -14,7 +14,7 @@ from scrolling import MOTION_OFF
 from scrolling_seam_curves import CLIENT, WALLPAPER, base_config, session, shown, wallpaper
 
 
-def run(scale, binary, opaque_short=False):
+def run(scale, binary, opaque_short=False, opacity_transition=False):
     with tempfile.TemporaryDirectory(prefix="rediwm-split-seam-") as directory:
         tmp = Path(directory)
         build_client(tmp)
@@ -91,6 +91,29 @@ def run(scale, binary, opaque_short=False):
                 print(f"parent={widened['width']} child={initial} wallpaper_pixels={len(bad)}", flush=True)
                 # Always keep the diagnostic capture; the red run proves the gap.
                 assert not bad, ("wallpaper between retained content and gradient", bad[:8])
+                if opacity_transition:
+                    # Grow the actual child first, as Firefox does, while leaving
+                    # its old opaque region in place for an entire presented frame.
+                    command("advance-content-stale")
+                    wait_for(lambda: content_width() == client(a)["width"], "advanced buffer with stale opacity")
+                    screenshot("stale-opacity")
+                    command("refresh-content-opaque")
+                    wait_for(lambda: "content opacity refreshed" in (tmp / "browser.log").read_text(), "opaque update")
+                    screenshot("refreshed-opacity")
+                    initial = content_width()
+                    ipc.move_cursor(seam + 2 * delta, y)
+                    wait_for(lambda: s.frame(a)[2] == fa[2] + 2 * delta, "second seam growth")
+                    wait_for(lambda: client(a)["width"] >= initial + 48, "parent grows beyond refreshed child")
+                    assert content_width() == initial, "child remains delayed"
+                    widened = client(a)
+                    x0 = widened["x"] + initial + 8
+                    x1 = widened["x"] + widened["width"] - 8
+                    assert x1 > x0
+                    shot = screenshot("second-child-delay")
+                    bad = [(x, shot.getpixel((x, dev(y)))) for x in range(dev(x0), dev(x1))
+                           if wallpaper(shot.getpixel((x, dev(y))))]
+                    print(f"after opacity update parent={widened['width']} child={initial} wallpaper_pixels={len(bad)}", flush=True)
+                    assert not bad, ("wallpaper after temporary opacity mismatch", bad[:8])
                 ipc.pointer_button(272, False)
                 pressed = False
                 s.settle_all()
@@ -121,5 +144,6 @@ if __name__ == "__main__":
     p.add_argument("--binary", type=Path, required=True)
     p.add_argument("--scale", type=float, default=1.25)
     p.add_argument("--opaque-short", action="store_true")
+    p.add_argument("--opacity-transition", action="store_true")
     args = p.parse_args()
-    run(args.scale, args.binary, args.opaque_short)
+    run(args.scale, args.binary, args.opaque_short, args.opacity_transition)
