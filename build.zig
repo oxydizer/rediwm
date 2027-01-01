@@ -61,6 +61,17 @@ fn allThemePacks(b: *std.Build) *std.Build.Module {
     return b.createModule(.{ .root_source_file = files.add("theme_packs_all.zig", source.items) });
 }
 
+fn buildDate(b: *std.Build) []const u8 {
+    const seconds = if (b.graph.environ_map.get("SOURCE_DATE_EPOCH")) |raw|
+        std.fmt.parseInt(u64, raw, 10) catch return "unknown"
+    else
+        std.math.cast(u64, std.Io.Clock.real.now(b.graph.io).toSeconds()) orelse return "unknown";
+    if (seconds > 253402300799) return "unknown"; // Last second of year 9999.
+    const day = (std.time.epoch.EpochSeconds{ .secs = seconds }).getEpochDay().calculateYearDay();
+    const date = day.calculateMonthDay();
+    return b.fmt("{d:0>4}-{d:0>2}-{d:0>2}", .{ day.year, date.month.numeric(), date.day_index + 1 });
+}
+
 pub fn build(b: *std.Build) void {
     // Freedesktop event-sound themes belong to the data prefix, for both backends.
     const sound_themes = b.addInstallDirectory(.{
@@ -265,6 +276,14 @@ pub fn build(b: *std.Build) void {
     const run_clipboard_pipe_tests = b.addRunArtifact(clipboard_pipe_tests);
     b.step("test-clipboard-pipe", "Test bounded clipboard receive, send and cancellation").dependOn(&run_clipboard_pipe_tests.step);
 
+    const build_info = b.addOptions();
+    const manifest = @import("build.zig.zon");
+    build_info.addOption([]const u8, "version", manifest.version);
+    var exit_code: u8 = undefined;
+    const revision = b.runAllowFail(&.{ "git", "rev-parse", "--short=12", "HEAD" }, &exit_code, .ignore) catch "unknown";
+    build_info.addOption([]const u8, "commit", std.mem.trim(u8, revision, " \r\n"));
+    build_info.addOption([]const u8, "date", buildDate(b));
+    const build_info_mod = build_info.createModule();
     const image_worker = apps.addImageWorker(ctx);
     const image_worker_step = if (image_worker) |worker| &worker.step else null;
 
@@ -293,9 +312,12 @@ pub fn build(b: *std.Build) void {
         if (native_apps) {
             const native_app = apps.add(ctx, video_build.add(ctx).install_step, image_worker_step);
             const helper_tests = b.step("test-native-settings-helpers", "Test the key and firewall helpers that Settings runs");
+            native_app.settings.root_module.addImport("build_info", build_info_mod);
+            const info = @import("build/system_info.zig").add(ctx, helper_tests);
             @import("build/keys.zig").add(ctx, helper_tests, &.{native_app.settings.root_module});
             @import("build/firewall.zig").add(ctx, helper_tests, &.{native_app.settings.root_module});
             const settings_only = b.step("native-settings-app", "Install the native desktop, Settings and required image decoder for the simulated KMS test");
+            settings_only.dependOn(info);
             settings_only.dependOn(&b.addInstallArtifact(native_desktop, .{}).step);
             settings_only.dependOn(&b.addInstallArtifact(native_app.settings, .{}).step);
             // Linux wallpapers use the isolated decoder beside the executable.
@@ -550,7 +572,7 @@ pub fn build(b: *std.Build) void {
             .install_dir = .lib,
             .install_subdir = "rediwm",
         });
-        for ([_]*std.Build.Step.Compile{ compositor, files, images, share_picker, pdf, editor, monitor, calculator, widget_factory, theme_editor, settings, clock, rediterm, theme_helper, video.executable, recorder }) |exe|
+        for ([_]*std.Build.Step.Compile{ compositor, files, images, share_picker, pdf, editor, monitor, app.logs, calculator, widget_factory, theme_editor, settings, clock, app.fonts, app.flow, app.drop, rediterm, theme_helper, video.executable, recorder }) |exe|
             exe.root_module.addRPathSpecial("$ORIGIN/../lib/rediwm");
     }
     data.add(ctx);
@@ -609,6 +631,9 @@ pub fn build(b: *std.Build) void {
     @import("build/firewall.zig").add(ctx, zig_tests.test_step, &.{ settings.root_module, zig_tests.ui_tests_module });
     @import("build/printing.zig").add(ctx);
     const ui_tests_module = zig_tests.ui_tests_module;
+    settings.root_module.addImport("build_info", build_info_mod);
+    ui_tests_module.addImport("build_info", build_info_mod);
+    _ = @import("build/system_info.zig").add(ctx, zig_tests.test_step);
     ui_tests_module.addImport("media", media_mod);
     const ipc_tests_module = zig_tests.ipc_tests_module;
     const files_tests = zig_tests.files_tests;

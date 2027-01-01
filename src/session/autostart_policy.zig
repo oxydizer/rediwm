@@ -24,15 +24,19 @@ pub const Gate = struct {
     }
 };
 
-pub const Launch = enum { restore_alarms, shell };
+pub const Launch = enum { restore_alarms, restore_flows, shell };
+pub const restorations = [_]struct { kind: Launch, program: []const u8, option: []const u8 }{
+    .{ .kind = .restore_alarms, .program = "rediwm-clock", .option = "--restore-alarms" },
+    .{ .kind = .restore_flows, .program = "rediwm-flow", .option = "--watch" },
+};
 pub const Enqueue = *const fn (*anyopaque, Launch, []const u8) void;
 pub const Retired = *const fn ([]const u8) bool;
 
-/// Every admitted command, including alarm restoration, goes through the
+/// Every admitted command, including background restoration, goes through the
 /// host's owned worker queue. No launch is retried on a second acknowledgment.
 pub fn dispatch(gate: *Gate, verified_primary: bool, acknowledged: bool, commands: []const []const u8, notification_daemon: []const u8, retired: Retired, context: *anyopaque, enqueue: Enqueue) void {
     if (!gate.begin(verified_primary, acknowledged)) return;
-    enqueue(context, .restore_alarms, "rediwm-clock");
+    for (restorations) |app| enqueue(context, app.kind, app.program);
     for (commands, 0..) |command, index| {
         if (command.len == 0 or decide(command, notification_daemon, retired(command)) != .launch or duplicate(commands, index)) continue;
         enqueue(context, .shell, command);
@@ -92,11 +96,12 @@ test "native autostart dispatch queues each eligible command after the single ac
     dispatch(&gate, true, false, &commands, "custom-notifier", Fixture.retired, &fixture, Fixture.enqueue);
     try t.expectEqual(@as(usize, 0), fixture.count);
     dispatch(&gate, true, true, &commands, "custom-notifier", Fixture.retired, &fixture, Fixture.enqueue);
-    try t.expectEqual(@as(usize, 3), fixture.count);
-    try t.expectEqualSlices(Launch, &.{ .restore_alarms, .shell, .shell }, fixture.kinds[0..3]);
+    try t.expectEqual(@as(usize, 4), fixture.count);
+    try t.expectEqualSlices(Launch, &.{ .restore_alarms, .restore_flows, .shell, .shell }, fixture.kinds[0..4]);
     try t.expectEqualStrings("rediwm-clock", fixture.commands[0]);
-    try t.expectEqualStrings("helper --start", fixture.commands[1]);
-    try t.expectEqualStrings("fcitx5 -d", fixture.commands[2]);
+    try t.expectEqualStrings("rediwm-flow", fixture.commands[1]);
+    try t.expectEqualStrings("helper --start", fixture.commands[2]);
+    try t.expectEqualStrings("fcitx5 -d", fixture.commands[3]);
     dispatch(&gate, true, true, &commands, "custom-notifier", Fixture.retired, &fixture, Fixture.enqueue);
-    try t.expectEqual(@as(usize, 3), fixture.count);
+    try t.expectEqual(@as(usize, 4), fixture.count);
 }

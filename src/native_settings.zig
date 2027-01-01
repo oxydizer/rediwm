@@ -208,6 +208,7 @@ fn state(context: *anyopaque, a: A) !settings.State {
     const input = if (self.preferences) |*prefs| prefs.input else defaults;
     var result: settings.State = .{
         .renderer = if (@import("native_options").vulkan) .vulkan else .gles2,
+        .diagnostics = .{ .backend = "native", .renderer = @import("native_options").renderer_name },
         // The build decides here, not the saved setting.
         .renderer_forced = true,
         .key_repeat_delay = @intCast(@min(input.key_repeat_delay, std.math.maxInt(i32))),

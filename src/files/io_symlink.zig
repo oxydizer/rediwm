@@ -184,6 +184,10 @@ pub fn execute(
     );
     if (parent_fd < 0) return item.completion(.failed, null);
 
+    if (!item.input.acceptsDestination(parent_fd)) {
+        _ = c.close(parent_fd);
+        return item.completion(.failed, null);
+    }
     if (c.symlinkat(operation_paths.target, parent_fd, split.name) != 0) {
         const failure_errno = std.c._errno().*;
         _ = c.close(parent_fd);

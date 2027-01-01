@@ -65,6 +65,8 @@ src/dock/paint.zig
 src/dock/pins.zig
 src/dock/pointer.zig
 src/dock/reveal.zig
+src/drop/app.zig
+src/drop/view.zig
 src/editor/app.zig
 src/editor/app_controls.zig
 src/editor/app_edit.zig
@@ -90,6 +92,8 @@ src/files/app_keyboard.zig
 src/files/app_layout.zig
 src/files/app_listing.zig
 src/files/app_menu.zig
+src/files/app_menu_file.zig
+src/files/app_menu_geometry.zig
 src/files/app_model.zig
 src/files/app_opening.zig
 src/files/app_paint.zig
@@ -111,9 +115,19 @@ src/files/open_with.zig
 src/files/ops.zig
 src/files/properties.zig
 src/files/torrents.zig
+src/flow/actions.zig
+src/flow/app.zig
+src/flow/backup.zig
+src/flow/choices.zig
+src/flow/conditions.zig
+src/flow/editor.zig
+src/flow/history.zig
+src/flow/library.zig
+src/flow/rules.zig
 src/storage/volumes.zig
 src/files/worker.zig
 src/files_main.zig
+src/fonts/app.zig
 src/images/app.zig
 src/images/app_dialogs.zig
 src/images/app_edit.zig
@@ -121,6 +135,9 @@ src/images/app_input.zig
 src/images/app_render.zig
 src/images/app_thumbs.zig
 src/images_main.zig
+src/logs/app.zig
+src/logs/journal.zig
+src/logs/view.zig
 src/osd_paint.zig
 src/pdf/app.zig
 src/pdf/app_document.zig
@@ -174,6 +191,7 @@ src/theme_editor/panel.zig
 src/theme_editor/preview_session.zig
 src/theme_editor/toml_view.zig
 src/toplevel/info.zig
+src/utility.zig
 src/widget_factory/app.zig
 src/widget_factory/gallery.zig
 src/widget_factory/pages.zig

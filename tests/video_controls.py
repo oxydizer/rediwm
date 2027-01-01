@@ -9,6 +9,7 @@ import time
 
 from PIL import ImageChops
 
+from ui_driver import UIDriver
 from video import BIN, ROOT, PLAYER, capture, check_idle, playing, reference, wait
 
 
@@ -38,6 +39,16 @@ def cancel_chooser(ipc, dialog):
         return False
 
     wait(reaped, "player collected canceled chooser")
+
+
+def choose_file(ipc, dialog, path):
+    ui = UIDriver(ipc)
+    ui.client_focus(dialog)
+    ipc.wait_for("window_geometry_settled", window_id=dialog)
+    wait(lambda: any(entry["name"] == path.name for entry in ui.client_snapshot(dialog)["entries"]),
+         f"Files chooser to list {path.name}")
+    ui.client_click(dialog, {"entry": {"name": path.name}})
+    ui.client_click(dialog, {"chooser": "accept"})
 
 
 def open_shortcut(ipc):
@@ -146,10 +157,7 @@ def controls(ipc, env, tmp, fixture):
         wait(bar_visible, "open button")
         ipc.click()
         dialog = wait(lambda: chooser(ipc), "Open button launches chooser")
-        ipc.focus_window(dialog)
-        ipc.wait_for("window_geometry_settled", window_id=dialog)
-        ipc.key_down_up(108)  # first matching file in the movie's folder
-        ipc.key_down_up(28)
+        choose_file(ipc, dialog, chosen)
         try:
             wait(lambda: next(v["title"] for v in ipc.get_windows() if v["id"] == win) == chosen.name, "chosen video in same window")
         except AssertionError:
@@ -261,10 +269,7 @@ def check_empty_launch(ipc, env, tmp, binary, sender):
             ipc.key_down_up(key)
         open_shortcut(ipc)
         dialog = wait(lambda: chooser(ipc), "Ctrl+O in empty window")
-        ipc.focus_window(dialog)
-        ipc.wait_for("window_geometry_settled", window_id=dialog)
-        ipc.key_down_up(108)
-        ipc.key_down_up(28)
+        choose_file(ipc, dialog, movie)
         wait(lambda: any(v["id"] == win and v["title"] == movie.name for v in ipc.get_windows()), "first movie in the launcher window")
         wait(lambda: inhibitor(ipc), "first movie plays")
 
@@ -351,10 +356,7 @@ def check_subtitles(ipc, env, tmp, binary):
         open_menu()
         ipc.click_at(right - 130, bottom - 111)
         dialog = wait(lambda: chooser(ipc), "Load subtitle file opens the subtitle chooser")
-        ipc.focus_window(dialog)
-        ipc.wait_for("window_geometry_settled", window_id=dialog)
-        ipc.key_down_up(108)  # alternate.SRT sorts first
-        ipc.key_down_up(28)
+        choose_file(ipc, dialog, other)
         wait(lambda: lines()[0] == 1, "selected SRT replaces the current track")
         assert next(v["title"] for v in ipc.get_windows() if v["id"] == win) == clip.name
     print("SRT sidecar, chooser, paused and playing cue timing, and idle threads OK")

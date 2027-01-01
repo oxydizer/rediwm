@@ -33,6 +33,9 @@
   libjpeg,
   libpng,
   libwebp,
+  gnutls,
+  libmicrohttpd,
+  qrencode,
   giflib,
   libtiff,
   lcms2,
@@ -140,6 +143,9 @@ stdenv.mkDerivation {
     libjpeg
     libpng
     libwebp
+    gnutls
+    libmicrohttpd
+    qrencode
     giflib
     libtiff
     lcms2

@@ -27,7 +27,7 @@ test "file menu suggests a selected name and excludes ineligible selections" {
     try std.testing.expect(app.dialog == null);
     app.items.items[1].selected = true;
     try std.testing.expectEqualSlices(Action, &.{
-        .new_folder_from_selection, .open, .open_with, .cut, .copy, .paste, .rename, .create_archive, .trash, .properties,
+        .new_folder_from_selection, .open, .open_with, .send_to_device, .cut, .copy, .paste, .rename, .create_archive, .trash, .properties,
     }, app.fileActions());
     app.openMenu(.file, 0, 0);
     try std.testing.expectEqual(@as(usize, 0), app.menu_selected);
@@ -39,6 +39,7 @@ test "file menu suggests a selected name and excludes ineligible selections" {
 
     app.items.items[1].transfer_stub = true;
     try std.testing.expect(!grouping.eligible(&app));
+    try std.testing.expect(std.mem.indexOfScalar(Action, app.fileActions(), .send_to_device) == null);
     app.items.items[1].transfer_stub = false;
     app.transfer_browse_root = try app.allocator.dupe(u8, "/tmp");
     try std.testing.expect(!grouping.eligible(&app));
