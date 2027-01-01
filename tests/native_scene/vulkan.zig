@@ -937,6 +937,22 @@ test "polar preview records full rotated crop, border and isolated filtering in 
             try expect(probe.writes == @as(usize, @intFromBool(linear)) + 1);
             try expect(probe.bound != 0 and probe.bound != probe.linear);
             try expect(probe.block.border == 0 and probe.block.sector_map[0] == 0);
+
+            // A projected 5-unit radius at 125% must survive the descriptor
+            // write without rounding or retaining the previous sector.
+            draw.frame_clip = .{
+                .box = .{ .x = -2, .y = 1, .width = 18, .height = 15 },
+                .radius = 6.25,
+            };
+            try expect(c.vulkan_frame(&server));
+            try expect(probe.block.use_shape == 1 and probe.block.npoly == 0);
+            try expect(probe.block.origin[0] == -2 and probe.block.origin[1] == 1);
+            try expect(probe.block.size[0] == 18 and probe.block.size[1] == 15);
+            for (probe.block.radii) |radius| try expect(radius == 6.25);
+            draw.frame_clip = .{};
+            try expect(c.vulkan_frame(&server));
+            try expect(probe.block.use_shape == 0);
+            try expect(probe.writes == @as(usize, @intFromBool(linear)) + 3);
         }
         try expect(objects.count() == 0);
     }
