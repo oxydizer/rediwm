@@ -3382,6 +3382,11 @@ test "only a real hover transition records a normal selection enter and retires 
 test "Super grid owns only a clean click, cancels on travel, and revalidates the action target" {
     const GridHost = struct {
         var current: u64 = 0;
+        fn travel(_: ?*anyopaque, x: f64, _: f64, initial: bool) callconv(.c) bool {
+            if (initial or x <= 205) return false;
+            menuKey(null, 9, true);
+            return true;
+        }
         fn enabled(_: ?*anyopaque) callconv(.c) bool {
             return true;
         }
@@ -3421,6 +3426,7 @@ test "Super grid owns only a clean click, cancels on travel, and revalidates the
     defer c.seat_finish(seat);
     var host = Host.table;
     host.window_grid_enabled = GridHost.enabled;
+    host.window_grid_motion = GridHost.travel;
     host.show_window_menu = GridHost.show;
     host.xdg_window_menu = GridHost.active;
     host.dismiss_xdg_window_menu = GridHost.dismiss;
@@ -3467,6 +3473,16 @@ test "Super grid owns only a clean click, cancels on travel, and revalidates the
     try expect(toggle_modes == 1 and last_fullscreen and !seat.xdg_grid and seat.keys.size == 0);
 
     GridHost.primary(seat, true);
+    GridHost.primary(seat, false);
+    c.seat_motion(seat, null, 3, 220 * 256, 100 * 256); // untrusted warp
+    try expect(seat.xdg_grid and toggle_modes == 1);
+    c.seat_motion(seat, null, 3, 104 * 256, 100 * 256);
+    seat.grid_physical_motion = true;
+    c.seat_motion(seat, null, 3, 220 * 256, 100 * 256);
+    try expect(!seat.xdg_grid and !seat.grid_dispatch and !seat.grid_physical_motion and toggle_modes == 2);
+    c.seat_motion(seat, null, 3, 104 * 256, 100 * 256);
+
+    GridHost.primary(seat, true);
     c.seat_motion(seat, null, 4, 107 * 256, 104 * 256);
     try expect(seat.grab.moved and seat.grab.grid_id == 0);
     c.seat_motion(seat, null, 5, 104 * 256, 100 * 256);
@@ -3488,7 +3504,7 @@ test "Super grid owns only a clean click, cancels on travel, and revalidates the
     try expect(seat.xdg_grid);
     server.locker = &server.guard;
     server.sync_focus.?(seat);
-    try expect(!seat.xdg_grid and GridHost.current == 0 and toggle_modes == 1);
+    try expect(!seat.xdg_grid and GridHost.current == 0 and toggle_modes == 2);
     server.locker = null;
 }
 

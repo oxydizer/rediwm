@@ -306,6 +306,24 @@ pub fn showGrid(seat: *Seat, id: u64, revision: u64) void {
     openMenu(seat, surface, place, 0, false, true);
 }
 
+// Hover refreshes also run after keys and redraws. Only real pointer
+// travel and the fractional opening point enter this path.
+pub fn gridMotion(seat: *Seat, initial: bool) bool {
+    if (!seat.xdg_grid or !syncXdgMenu(seat)) return false;
+    const host = seat.server.*.desktop_input orelse return false;
+    const motion = host.*.window_grid_motion orelse return false;
+    const x = c.wl_fixed_to_double(seat.x) - @as(f64, @floatFromInt(seat.xdg_menu_area.x));
+    const y = c.wl_fixed_to_double(seat.y) - @as(f64, @floatFromInt(seat.xdg_menu_area.y));
+    seat.grid_dispatch = !initial;
+    const chosen = motion(host.*.context, x, y, initial);
+    seat.grid_dispatch = false;
+    if (chosen) {
+        dismissXdgMenu(seat);
+        c.desktop_changed(seat.server);
+    }
+    return chosen;
+}
+
 const MenuPlace = struct { head: u32, x: i32, y: i32, work: c.struct_rediwm_snap };
 
 fn menuPlace(server: *c.struct_server, px: f64, py: f64) ?MenuPlace {
@@ -341,6 +359,7 @@ fn openMenu(seat: *Seat, surface: *Surface, place: MenuPlace, anchor_height: i32
         return;
     }
     seat.xdg_menu_opener_grab = opener_held;
+    if (grid) _ = gridMotion(seat, true);
     const focus = @import("native_seat_focus.zig");
     focus.hover(seat, null);
     focus.sync(seat);

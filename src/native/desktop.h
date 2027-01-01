@@ -327,6 +327,7 @@ struct desktop_host {
   /* Optional device-density raster; the panel work area remains logical. */
   bool (*panel_paint_physical)(void *context, uint32_t *pixels, int width, int height, float scale);
   bool (*window_grid_enabled)(void *context);
+  bool (*window_grid_motion)(void *context, double x, double y, bool initial);
   bool (*show_window_menu)(void *context, uint64_t id, int x, int y, const struct desktop_window_menu_geometry *);
   uint64_t (*xdg_window_menu)(void *context, uint32_t *head);
   void (*dismiss_xdg_window_menu)(void *context);

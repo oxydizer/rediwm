@@ -115,6 +115,8 @@ fn moveIcon(seat: *Seat, dx: c_int, dy: c_int) void {
 
 pub export fn seat_motion(data: ?*anyopaque, pointer: Pointer, time: u32, wanted_x: c.wl_fixed_t, wanted_y: c.wl_fixed_t) void {
     const seat = from(data);
+    const physical_grid = pointer != null or seat.grid_physical_motion;
+    seat.grid_physical_motion = false;
     c.idle_activity(seat);
     interruptTouch(seat, pointer);
     if (wanted_x != seat.x or wanted_y != seat.y) seat.start_tap = 0;
@@ -124,6 +126,7 @@ pub export fn seat_motion(data: ?*anyopaque, pointer: Pointer, time: u32, wanted
     const dx = c.wl_fixed_to_int(x) - c.wl_fixed_to_int(seat.x);
     const dy = c.wl_fixed_to_int(y) - c.wl_fixed_to_int(seat.y);
     const stationary_real_grab = seat.grab.target != null and seat.grab.interactive and x == seat.x and y == seat.y;
+    const grid_travel = seat.xdg_grid and physical_grid and (x != seat.x or y != seat.y);
     seat.x = x;
     seat.y = y;
     if (stationary_real_grab) return;
@@ -140,6 +143,10 @@ pub export fn seat_motion(data: ?*anyopaque, pointer: Pointer, time: u32, wanted
         return grab.update(seat);
     }
     if (comptime installed) if (tab_drag.motion(seat)) return;
+    if (grid_travel and seat.buttons == 0 and !seat.touch.emulating and windows.gridMotion(seat, false)) {
+        focus.sync(seat);
+        return;
+    }
     const previous = seat.hover;
     focus.sync(seat);
     switcher.motion(seat);

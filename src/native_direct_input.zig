@@ -638,6 +638,8 @@ const Input = struct {
         c.output_clamp(server, &x, &y);
         const requested_x = c.wl_fixed_from_double(x);
         const requested_y = c.wl_fixed_from_double(y);
+        // Test warps and output clamps also have a null parent pointer.
+        seat.grid_physical_motion = seat.xdg_grid;
         c.seat_motion(seat, null, time, requested_x, requested_y);
         // Motion can activate a constraint, so look at it again.
         if (!absolute)
