@@ -230,7 +230,10 @@ stdenv.mkDerivation {
     if [ "$lane" = gles ] || [ "$lane" = vulkan ]; then
       renderer="$lane"
       make -j"$NIX_BUILD_CORES" -C src/native renderer="$renderer" all nested
-      zig build -Dnative-desktop="$renderer" -Dnative-kms=true \
+      # The GLES prefix owns the shared recorder. Leave standalone Vulkan unchanged.
+      recorder=false
+      if [ "$renderer" = gles ]; then recorder=true; fi
+      zig build -Dnative-desktop="$renderer" -Dnative-kms=true -Dnative-recorder="$recorder" \
         -Dnative-session=true -Dnative-xwayland=true -Dnative-auth=true -Doptimize=ReleaseSafe -Dcpu=baseline -j"$NIX_BUILD_CORES" \
         --prefix "zig-out/native-ci-$renderer"
       autoPatchelf "zig-out/native-ci-$renderer/bin"
@@ -246,7 +249,8 @@ stdenv.mkDerivation {
         test -x "$bin/rediwm-native-session"
         test -x "$bin/rediwm-native-desktop"
         test ! -e "$bin/rediwm-native-desktop-vulkan"
-        check_linked "$bin/rediwm-native-session"
+        test -x "$bin/rediwm-recorder"
+        check_linked "$bin/rediwm-native-session" "$bin/rediwm-recorder"
         readelf -d "$bin/rediwm-native-desktop" > gles.dynamic
         grep -E 'NEEDED.*\[libGLESv2\.so' gles.dynamic
         if grep -E 'NEEDED.*\[libvulkan\.so' gles.dynamic; then exit 1; fi
@@ -258,11 +262,12 @@ stdenv.mkDerivation {
         zig test -O ReleaseSafe src/native_vulkan_match.zig
         stage=zig-out/native-ci-vulkan-sibling
         test ! -e "$stage"
-        zig build -Dnative-desktop=vulkan -Dnative-kms=true -Dnative-vulkan-sibling=true \
+        zig build -Dnative-desktop=vulkan -Dnative-kms=true -Dnative-vulkan-sibling=true -Dnative-recorder=true \
           -Dnative-session=true -Dnative-xwayland=true -Dnative-auth=true -Doptimize=ReleaseSafe -Dcpu=baseline -j"$NIX_BUILD_CORES" \
           --prefix "$stage" native-vulkan-sibling
         sibling="$stage/bin/rediwm-native-desktop-vulkan"
         test -x "$sibling"
+        test ! -e "$stage/bin/rediwm-recorder"
         test ! -e "$stage/bin/rediwm-native-session"
         test ! -e "$stage/bin/rediwm-native-desktop"
         autoPatchelf "$stage/bin"

@@ -43,3 +43,44 @@ pairs. ELF dependencies establish linkage only. Neither proves GPU execution.
    default child hash and live GLES renderer, lock/unlock and normal logout.
    If the candidate fails, return through the approved recovery path to the
    recorded known-good package and original login command before retrying.
+
+## Shared SHM recording and capture acceptance
+
+Both the default GLES build and the physical Vulkan sibling need
+`-Dnative-recorder=true`. The normal GLES prefix supplies the single
+`bin/rediwm-recorder`. The sibling-only step contributes only
+`bin/rediwm-native-desktop-vulkan`. Verify the helper hash and executable
+beside both compositors. Leave `REDIWM_NATIVE_GPU_CAPTURE` unset for both
+runs. Require SHM buffer negotiation on the managed recorder connection
+from a test trace before crediting SHM. If unavailable, mark transport
+unverified. Vulkan has no GLES capture-copy equivalent.
+
+Repeat at 125% in each verified renderer session with disposable content.
+Use a client showing large red/blue blocks, asymmetric corner marks and a
+changing frame number. Hold each pattern through a confirmed presentation.
+Use no private data or real authentication responses.
+
+1. Start fullscreen without capture. Record whether direct scanout was
+   independently confirmed as above. Change pattern and invoke the normal
+   screenshot action, then the picker for output, region and window. Check
+   current frame, upright orientation, scaled bounds and no picker pixels.
+   Occlude part of the window with a second marker. The isolated window
+   excludes it, the output includes it. Cancel the picker and expect no file.
+2. Start recording from the picker. Confirm the private helper and play back
+   the finalized MP4. Check both held patterns in order, correct region,
+   cursor once when requested and no earlier frozen atlas. Repeat with a
+   public SHM screen share. Stop, change pattern again and recapture. Check
+   the first new frame. Credit a direct-to-composed transition only with
+   independent evidence of both states.
+3. Separately interrupt an open picker, a submitted but unpresented shot
+   and an active stream with lock, a controlled Polkit prompt or VT loss.
+   Verify picker dismissal and stream retirement, no protected pixels,
+   no pending shot delivered and no stale clipboard or history publication.
+   A pre-lock shot already encoding or pre-lock recording may finish on
+   disk. Inspect its last frame. After return, require fresh requests with
+   a new marker and no old-ticket delivery. Mark any unobserved timing
+   window untested.
+
+The fake Vulkan transfer check in `tests/native_scene/vulkan.zig` and
+the SHM lock/late-flip replay in `tests/native_scene/capture.zig` exercise
+separate boundaries. Neither renders physical pixels or proves KMS handoff.

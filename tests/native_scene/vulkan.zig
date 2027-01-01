@@ -48,6 +48,7 @@ var staging_lost = false;
 var staging: [1 << 16]u8 = undefined;
 var staging_size: usize = 0;
 const SectorProbe = struct {
+    readback_byte: u8 = 0x35,
     linear: usize = 0,
     bound: usize = 0,
     writes: usize = 0,
@@ -514,7 +515,7 @@ export fn vkQueueSubmit(queue: Handle, count: u32, info: *const c.VkSubmitInfo, 
     if (fail("vkQueueSubmit")) return c.VK_ERROR_DEVICE_LOST;
     in_flight = true;
     if (readback) |copy| for (staging[copy.offset..][0..copy.bytes], 0..) |*byte, i| {
-        byte.* = @truncate(i * 31 + i / 7 + next_handle);
+        byte.* = if (sector_probe) |probe| probe.readback_byte else @truncate(i * 31 + i / 7 + next_handle);
     };
     readback = null;
     return c.VK_SUCCESS;
@@ -915,6 +916,10 @@ test "polar preview records full rotated crop, border and isolated filtering in 
             server.draws = .{ .data = &draw, .size = @sizeOf(c.struct_scene_draw), .alloc = @sizeOf(c.struct_scene_draw) };
             try expect(c.vulkan_frame(&server));
             const probe = &sector_probe.?;
+            // Fake transfer bytes must reach the CPU atlas on both frames.
+            // The original randomized driver trace uses no sector probe.
+            const atlas = std.mem.sliceAsBytes(c.pixman_image_get_data(server.output)[0 .. 16 * 16]);
+            for (atlas) |byte| try std.testing.expectEqual(@as(u8, 0x35), byte);
             if (linear) {
                 try expect(probe.writes == 1 and probe.linear != 0 and probe.bound == probe.linear);
                 const block = probe.block;
@@ -926,7 +931,9 @@ test "polar preview records full rotated crop, border and isolated filtering in 
             } else try expect(probe.writes == 0 and probe.linear == 0);
             draw.frame_clip = .{};
             view.preview_layer = false;
+            probe.readback_byte = 0xca;
             try expect(c.vulkan_frame(&server));
+            for (atlas) |byte| try std.testing.expectEqual(@as(u8, 0xca), byte);
             try expect(probe.writes == @as(usize, @intFromBool(linear)) + 1);
             try expect(probe.bound != 0 and probe.bound != probe.linear);
             try expect(probe.block.border == 0 and probe.block.sector_map[0] == 0);
