@@ -48,7 +48,7 @@ def start_compositor(tmp, config_text, env_overrides=None):
             "DBUS_SYSTEM_BUS_ADDRESS", "unix:path=/nonexistent-rediwm-test-system-bus")
         env.setdefault("REDIWM_TEST_NO_AUDIO", "1")
         try:
-            return spawn(tmp, env, log, scale="1", outputs="1",
+            return spawn(tmp, env, log, scale="1", outputs=env.get("WLR_HEADLESS_OUTPUTS", "1"),
                          renderer=env.get("WLR_RENDERER"), start_new_session=True,
                          session_bus=(env_overrides or {}).get("DBUS_SESSION_BUS_ADDRESS")), log
         except BaseException:

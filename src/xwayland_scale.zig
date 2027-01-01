@@ -1,9 +1,12 @@
 //! X11 uses integer pixels, even when its rendering factor is fractional.
 const std = @import("std");
 
-pub fn renderFactor(explicit: f64, native: bool, highest: f64) f64 {
+/// One global X11 density per server lifetime. Match the effective primary
+/// exactly by default. The old integer HiDPI mode remains an explicit
+/// compatibility policy; a nonzero factor takes precedence over both.
+pub fn renderFactor(explicit: f64, legacy_integer: bool, primary: f64, highest: f64) f64 {
     if (explicit != 0) return explicit;
-    return if (native) @max(1, @ceil(highest)) else 1;
+    return if (legacy_integer) @max(1, @ceil(highest)) else @max(1, primary);
 }
 
 pub fn resourceManager(buffer: []u8, factor: f64, theme: ?[]const u8) ![]const u8 {
@@ -75,4 +78,15 @@ test "fractional X11 sizes round trip without cumulative growth" {
     }
     try std.testing.expectEqual(@as(i32, -3), worldFloor(-3, 1.1));
     try std.testing.expectEqual(@as(i32, -141), surfacePosition(-128, 1.1));
+}
+
+
+test "automatic X11 density follows primary exactly; explicit and legacy overrides preserve policy" {
+    const t = std.testing;
+    try t.expectEqual(@as(f64, 1.25), renderFactor(0, false, 1.25, 1.5));
+    try t.expectEqual(@as(f64, 1.0), renderFactor(0, false, 1, 2.0));
+    try t.expectEqual(@as(f64, 2.0), renderFactor(0, true, 1.25, 1.5));
+    try t.expectEqual(@as(f64, 1.0), renderFactor(1.0, true, 1.25, 1.5));
+    try t.expectEqual(@as(f64, 1.25), renderFactor(1.25, true, 1.5, 2.0));
+    try t.expectEqual(@as(f64, 1), renderFactor(0, false, 0, 0));
 }
