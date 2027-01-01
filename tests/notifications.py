@@ -11,6 +11,10 @@ import time
 
 from PIL import Image
 
+# The native fixture imports its seat helper as a sibling module.
+if os.environ.get("REDIWM_TEST_BACKEND") == "clint":
+    sys.path.insert(0, str(Path(__file__).resolve().parent / "native_scene"))
+
 from ipc_client import IPCClient, spawn_compositor, stop_process
 from desktop_zoom import build_client
 from ui_driver import UIDriver
@@ -481,6 +485,7 @@ dnd_bypass = true
         config_content=config,
         env_extra={
             "REDIWM_FORCE_DBUS": "1", "HOME": str(home),
+            "DBUS_SESSION_BUS_ADDRESS": os.environ["DBUS_SESSION_BUS_ADDRESS"],
             "XDG_CONFIG_HOME": str(tmp_dir / "config"),
             "XDG_DATA_HOME": str(tmp_dir / "data"),
             "XDG_CACHE_HOME": str(tmp_dir / "cache"),
