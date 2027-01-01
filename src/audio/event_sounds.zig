@@ -122,6 +122,16 @@ pub fn lockChanged(self: *Service, locked: bool, quiet: bool) void {
     if (!quiet) self.emit(if (locked) .@"screen-lock" else .@"screen-unlock");
 }
 
+pub fn windowChanged(self: *Service, cue: @import("window_sound.zig").Cue, quiet: bool) void {
+    if (quiet) return;
+    self.emit(switch (cue) {
+        .open => .@"window-open",
+        .close => .@"window-close",
+        .maximize => .@"window-maximize",
+        .minimize => .@"window-minimize",
+    });
+}
+
 /// Right before the desktop is covered or torn down. Best effort: nothing
 /// waits for it, so a session that ends at once may end without the sound.
 pub fn loggingOut(self: *Service) void {

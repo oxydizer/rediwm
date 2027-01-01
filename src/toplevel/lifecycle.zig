@@ -13,6 +13,29 @@ const log = std.log.scoped(.toplevel);
 const nowMs = Toplevel.nowMs;
 const pickInitialPlacement = Toplevel.pickInitialPlacement;
 
+const WindowSound = @import("../audio/window_sound.zig");
+
+pub fn windowSound(top: *Toplevel, action: WindowSound.Action) void {
+    if (top.backend != .xdg or top.backend_gone) return;
+    if (action == .commit) {
+        if (top.window_sound == 0 or WindowSound.current(top.window_sound, top.maximized) or
+            top.fullscreen or top.isFullscreen() or top.isMaximized() != top.maximized) return;
+    }
+    const server = top.server;
+    const ordinary = top.in_world and !top.closing and top.tab_group == null and
+        top.backend.xdg.xdg_toplevel.parent == null and !top.isModal() and
+        !server.shutting_down and !server.undo.applying and top.reconnect_output_len == 0 and
+        @import("../window_visibility.zig").visible(top);
+    const cue = WindowSound.observe(&top.window_sound, action, top.maximized, ordinary) orelse return;
+    if (server.layout_autosave) |autosave| if (autosave.workspace_restore) |*restore| {
+        if (std.mem.indexOfScalar(?u64, restore.matches, top.id) != null) return;
+    };
+    const output = top.currentOutput() orelse return;
+    if (!output.isAvailable()) return;
+    const quiet = if (server.notifications) |mgr| mgr.dnd or mgr.gameShown() else server.config.notifications.dnd;
+    server.sounds.windowChanged(cue, quiet);
+}
+
 pub fn handleSurfaceCommit(toplevel: *Toplevel) void {
     if (toplevel.server.config.compositor.allow_tearing) {
         if (toplevel.currentOutput()) |output| output.queueTearing();
@@ -87,6 +110,7 @@ pub fn handleSurfaceCommit(toplevel: *Toplevel) void {
     };
     @import("../auto_tiling.zig").observe(toplevel);
     if (toplevel.isMapped()) {
+        windowSound(toplevel, .commit);
         toplevel.syncForeign();
         if (toplevel.server.ipc) |ipc| {
             events.onWindowChanged(ipc, toplevel);
@@ -288,6 +312,7 @@ pub fn handleMapped(toplevel: *Toplevel) void {
     @import("../effects/crt.zig").powerOn(toplevel);
     @import("../effects/move_smoke.zig").open(toplevel);
     if (join) |wanted| joinTornTab(toplevel, wanted);
+    windowSound(toplevel, .map);
 }
 
 /// A tab torn off onto another client's strip: its new window joins that
@@ -315,6 +340,7 @@ fn mapsBehindGame(toplevel: *Toplevel) bool {
 }
 
 pub fn handleUnmapped(toplevel: *Toplevel) void {
+    windowSound(toplevel, .unmap);
     @import("paired_resize.zig").clearBacking(toplevel);
     @import("rail.zig").cancelHide(toplevel);
     @import("../TabGroup.zig").gone(toplevel);
