@@ -95,6 +95,12 @@ pub fn finishTilingGrab(input: *Input, commit: bool) void {
 }
 
 pub fn cancelDrag(input: *Input) bool {
+    if (input.resize_session) |session| {
+        if (!session.settling and (session.magnet.waiting or session.magnet.joined)) {
+            input.cancelResize();
+            return true;
+        }
+    }
     if (input.rail_drag) |top| {
         input.rail_drag = null;
         @import("../toplevel/rail.zig").cancelResize(top);

@@ -670,6 +670,13 @@ fn executeUndo(server: *Server) ?undo.Kind {
         restored = change.kind;
     }
 
+    // A newly docked peer owns its original floating geometry until untiled.
+    if (change.docked_peer) |id| {
+        if (server.findToplevelById(id)) |peer| {
+            if (peer.in_world and peer.isMapped() and peer.tile != null) peer.untile();
+        }
+    }
+
     // 2. Window
     if (change.window) |win| {
         if (server.findToplevelById(win.id)) |toplevel| {
@@ -687,6 +694,8 @@ fn executeUndo(server: *Server) ?undo.Kind {
                     },
                     .maximized, .tiled, .automatic => toplevel.applyLayout(win.layout),
                 }
+            } else if (change.docked_peer != null and win.layout == .tiled) {
+                toplevel.setTiled(win.layout.tiled);
             } else if (change.kind == .resize) {
                 toplevel.restoreGeometry(.{ .x = win.x, .y = win.y, .width = win.width, .height = win.height });
             } else {

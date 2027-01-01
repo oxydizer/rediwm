@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Verify shared resize with a paused Wayland client in Classic and Tiling."""
+"""Verify paired resize, delayed clients and Classic magnetic docking."""
 import argparse
 import os
 from pathlib import Path
 import signal
 import tempfile
+import time
 
 from desktop_zoom import build_client, wait_for
 from scrolling import BASE, MOTION_OFF, Session
@@ -248,11 +249,113 @@ shadow = "#00000000"
             session.stop()
 
 
+def magnetic(right, case):
+    """Hold a lone manual half, then drag the new seam without a second press."""
+    with tempfile.TemporaryDirectory(prefix="rediwm-magnetic-") as directory:
+        tmp = Path(directory)
+        build_client(tmp)
+        config = BASE.format(mode="classic") + 'window_controls = "buttons"\n' + MOTION_OFF + '''
+[keybinds]
+"Super+F11" = "tile_left"
+"Super+F12" = "tile_right"
+'''
+        session = Session(tmp, config, scale="1.25")
+        ipc = session.ipc
+        try:
+            limits = tmp / "limits"
+            if case == "constraints":
+                limits.write_text("0 0 450 0")
+            # A cell-based client rounds the odd client height down while
+            # the inner edge still lines up with the manual half.
+            hints = {"REDIWM_TEST_SIZE_STEP": "2"} if case == "rounded" else {}
+            anchor = session.launch("anchor", REDIWM_TEST_NO_CHILD="1", **hints)
+            near = session.launch("near", REDIWM_TEST_NO_CHILD="1", REDIWM_TEST_CONSTRAINTS=str(limits))
+            far = session.launch("far", REDIWM_TEST_NO_CHILD="1")
+            ipc.focus_window(anchor)
+            session.chord("F12" if right else "F11")
+            session.settle_all()
+            initial = session.frame(anchor)
+            x, y, width, height = initial
+            edge = x if right else x + width - 1
+            middle = y + height // 2
+            for window, distance in [(near, 40), (far, 40 if case == "tie" else 145)]:
+                origin = edge - distance - session.frame(window)[2] if right else edge + distance
+                ipc.action("move_window_to", {"id": window, "x": origin, "y": y + 50})
+            ipc.focus_window(far)
+            ipc.focus_window(anchor)
+            session.settle_all()
+
+            def layout(window):
+                info = session.window(window)
+                return session.frame(window), info["placement"], info["floating_override"]
+
+            before = {window: layout(window) for window in (anchor, near, far)}
+            chosen = far if case in ("constraints", "tie") else near
+            other = near if chosen == far else far
+            ipc.move_cursor(edge, middle)
+            ipc.pointer_button(272, True)
+            assert ipc.get_input_state()["cursor_mode"] == "resize"
+            ipc.move_cursor(edge + 1, middle)
+            time.sleep(1.75)
+            assert all(layout(window) == saved for window, saved in before.items())
+            if case == "early":
+                ipc.pointer_button(272, False)
+            elif case == "loss":
+                session.close("near")
+            elif case == "freeze":
+                origin = edge - 20 - session.frame(far)[2] if right else edge + 20
+                ipc.action("move_window_to", {"id": far, "x": origin, "y": y + 50})
+            if case in ("early", "loss"):
+                time.sleep(.6)
+                if case == "loss":
+                    ipc.pointer_button(272, False)
+                session.settle_all()
+                assert layout(anchor) == before[anchor] and layout(far) == before[far]
+                if case == "early":
+                    assert layout(near) == before[near]
+            else:
+                wait_for(lambda: session.window(chosen)["placement"] == "manual", case, timeout=3)
+                assert session.window(other)["placement"] == "floating"
+                # The held resize stays active until release. Read its presented frames.
+                pair = session.frame(chosen)
+                assert pair[1] == y and pair[3] == session.frame(anchor)[3]
+                assert pair[3] == height + (1 if case == "rounded" else 0)
+                assert (x - pair[0] - pair[2] if right else pair[0] - x - width) == 8
+                if case != "undo-still":
+                    delta = 40
+                    ipc.move_cursor(edge + delta, middle)
+                    growth = -delta if right else delta
+                    wait_for(lambda: session.frame(anchor)[2] == width + growth and
+                             session.frame(chosen)[2] == pair[2] - growth, "continuous divider")
+                if case in ("escape", "rounded"):
+                    ipc.key(1, True)
+                    ipc.key(1, False)
+                ipc.pointer_button(272, False)
+                session.settle_all()
+                if case in ("undo", "undo-still"):
+                    ipc.action("undo")
+                if case in ("escape", "rounded", "undo", "undo-still"):
+                    # A late client commit can precede the restore configure.
+                    for window, saved in before.items():
+                        wait_for(lambda: layout(window) == saved,
+                                 f"{case} restores window {window} to {saved}", timeout=3)
+                    session.settle_all()
+                    assert all(layout(window) == saved for window, saved in before.items())
+                else:
+                    assert all(session.window(w)["placement"] == "manual" for w in (anchor, chosen))
+            print("PASS: magnetic", "right" if right else "left", case, flush=True)
+        finally:
+            session.stop()
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", choices=("all", "classic", "tiling", "ordinary"), default="all")
+    parser.add_argument("--mode", choices=("all", "classic", "tiling", "ordinary", "magnetic"), default="all")
     args = parser.parse_args()
-    if args.mode != "ordinary":
+    if args.mode in ("magnetic", "all"):
+        for case in ("escape", "rounded", "undo", "undo-still", "tie", "freeze", "early", "loss", "constraints"):
+            magnetic(case in ("escape", "rounded", "undo-still", "freeze", "loss"), case)
+    if args.mode not in ("ordinary", "magnetic"):
         for mode in ("classic", "tiling") if args.mode == "all" else (args.mode,):
             for vertical in (False, True) if mode == "tiling" else (False,):
                 for grow_first in (True, False):
