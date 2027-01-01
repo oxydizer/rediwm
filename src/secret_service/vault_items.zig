@@ -366,6 +366,7 @@ test "password rotation authenticates the old password and retains item identity
     var store = try ItemStore.init(dir, io, std.testing.allocator);
     defer store.deinit();
     try store.initialize("old test password");
+    const id = try store.create(input);
     const original = try store.vault.snapshot();
     const expected = try std.testing.allocator.dupe(u8, original);
     defer std.testing.allocator.free(expected);
@@ -379,4 +380,5 @@ test "password rotation authenticates the old password and retains item identity
     try std.testing.expectError(error.AuthenticationFailed, store.unlock("old test password"));
     try store.unlock("new test password");
     try std.testing.expectEqualSlices(u8, expected, try store.vault.snapshot());
+    try std.testing.expectEqualSlices(u8, input.value, (try store.get(id)).value);
 }
