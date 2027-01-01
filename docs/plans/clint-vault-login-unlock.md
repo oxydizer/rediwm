@@ -35,12 +35,16 @@ An absent token or adapter failure is ignored by the login stack.
 
 Before releasing the token, bind the recipient to the verified original local
 login, uid and exact installed Secret Service worker. A private one-shot root-to-worker channel can convey the token directly.
-The shell may inherit a rendezvous socket with no credential bytes. The
-worker sends a request with kernel-supplied peer credentials and a new private
-reply endpoint (SCM_RIGHTS). The DM verifies the exact live worker and its
-session ancestry before writing the token only to the reply endpoint, never
-the shared rendezvous socket. The compositor only passes the non-secret
-rendezvous descriptor through to its provider child. Do not trust a
+A short-lived, randomly named abstract Unix listener in the original DM
+worker is the rendezvous. The session only inherits its non-secret name, not
+any socket descriptor or token. The provider creates a fresh private
+connection after it has verified its normal login and provider ownership.
+The DM checks kernel peer and per-message credentials, live PID and original
+session ancestry, and the pinned installed executable inode before sending
+on that connection. The token is wiped on success, expiry or retirement.
+The worker checks the root broker is its ancestor and disables dumpability
+before receiving. The listener and token are not inherited across exec;
+the mapped token is also excluded from fork. Do not trust a
 caller-supplied PID, session ID or environment variable as identity. Require live peer credentials, the DM's
 own session-process relationship, and a verified installed executable.
 Prefer a short, deterministic handshake; failure leaves the vault locked.
