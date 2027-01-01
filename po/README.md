@@ -9,7 +9,7 @@ fall back to their language. English and unknown languages use the source text.
 ## Status and review
 
 All five initial catalogs are **machine drafts that have not had native-speaker
-review**. New RediFonts, RediLogs and RediFlow messages fall back to English until translated. The maintainer had the `fuzzy`
+review**. New RediFonts, RediLogs, RediFlow and RediDrop messages fall back to English until translated. The maintainer had the `fuzzy`
 flags removed, on 2026-10-22 and for the later entries on 2026-12-23, so all of
 them reach the UI, installed desktop files and polkit policy.
 The picker lists each catalog language by name with no status suffix, and

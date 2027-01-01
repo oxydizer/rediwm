@@ -17,6 +17,7 @@ pub const Apps = struct {
     widget_factory: *std.Build.Step.Compile,
     theme_editor: *std.Build.Step.Compile,
     settings: *std.Build.Step.Compile,
+    drop: *std.Build.Step.Compile,
     clock: *std.Build.Step.Compile,
     fonts: *std.Build.Step.Compile,
     flow: *std.Build.Step.Compile,
@@ -219,6 +220,12 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step, image_worker_step:
     const widget_factory = utility(ctx, "widget-factory", "widget_factory", "Widget Factory");
     // Theme packs: the Material, each item's tokens, the TOML, a nested preview session.
     const theme_editor = utility(ctx, "theme-editor", "theme_editor", "Theme Editor");
+    const drop = utility(ctx, "drop", "drop", "RediDrop");
+    drop.root_module.addImport("c_drop", support.cHeader(b, target, optimize, b.path("src/c/drop.h"), &.{}));
+    inline for (.{ "gnutls", "libmicrohttpd", "libqrencode" }) |lib| drop.root_module.linkSystemLibrary(lib, .{});
+    drop.root_module.addCSourceFiles(.{ .files = &.{
+        "src/drop/identity.c", "src/drop/network.c", "src/drop/queue.c", "src/drop/send.c", "src/drop/server.c",
+    }, .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     const clock = utility(ctx, "clock", "clock", "Clock");
     const fonts = utility(ctx, "fonts", "fonts", "RediFonts");
     fonts.root_module.linkSystemLibrary("pangocairo", .{});
@@ -309,7 +316,7 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step, image_worker_step:
     inline for (.{ "wayland-client", "xkbcommon" }) |lib| share_picker.root_module.linkSystemLibrary(lib, .{});
     b.installArtifact(share_picker);
     inline for (.{ files, images, editor, logs, flow, rediterm }) |app| app.root_module.addImport("key_file", ctx.key_file_mod);
-    inline for (.{ files, images, editor, pdf, share_picker, monitor, logs, calculator, widget_factory, theme_editor, clock, fonts, flow, rediterm }) |app|
+    inline for (.{ files, images, editor, pdf, share_picker, monitor, logs, calculator, widget_factory, theme_editor, drop, clock, fonts, flow, rediterm }) |app|
         ctx.appImports(app.root_module);
     ctx.clockImports(clock.root_module);
     ctx.appImports(settings.root_module);
@@ -322,7 +329,7 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step, image_worker_step:
     settings.root_module.linkSystemLibrary("libpulse", .{});
     if (target.result.os.tag != .linux) support.addWallpaperCodec(b, settings.root_module);
     settings.root_module.addCSourceFile(.{ .file = b.path("src/polkit/native.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
-    return .{ .files = files, .images = images, .monitor = monitor, .calculator = calculator, .logs = logs, .widget_factory = widget_factory, .theme_editor = theme_editor, .settings = settings, .clock = clock, .fonts = fonts, .flow = flow, .rediterm = rediterm, .editor = editor, .pdf = pdf, .share_picker = share_picker };
+    return .{ .files = files, .images = images, .monitor = monitor, .calculator = calculator, .logs = logs, .widget_factory = widget_factory, .theme_editor = theme_editor, .settings = settings, .drop = drop, .clock = clock, .fonts = fonts, .flow = flow, .rediterm = rediterm, .editor = editor, .pdf = pdf, .share_picker = share_picker };
 }
 
 /// The native desktop needs this worker even without the standalone apps.

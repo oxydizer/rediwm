@@ -91,7 +91,12 @@ pub fn run(comptime App: type, comptime Client: type, app: *App, init: std.proce
             var received = value;
             defer received.deinit();
             if (Client.has_clipboard) if (selections.paste_target) |target| {
-                if (!target.app.paste_requested) target.app.pasteText(received.bytes.items);
+                if (!target.app.paste_requested) {
+                    if (Client.has_images and received.mime != null)
+                        target.app.pasteImage(received.mime.?, received.bytes.items)
+                    else
+                        target.app.pasteText(received.bytes.items);
+                }
             };
             selections.paste_target = null;
         }

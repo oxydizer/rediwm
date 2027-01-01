@@ -2,7 +2,8 @@
 
 ## Files (`rediwm-files`)
 
-The file manager. Space opens images, PDFs and text files.
+Space opens images, PDFs and text files. Right-click local files and
+choose **Send to Device** to queue them in [RediDrop](#redidrop-rediwm-drop).
 
 - **Git:** detects repos, subfolders and linked worktrees. The sidebar shows
   the branch and ahead/behind from what's known locally. Badges: M modified,
@@ -215,6 +216,74 @@ The editor stores up to 64 workflows of 8 conditions and 16 steps each in
 `--check` to validate it and `--status` to check the background listener.
 `--watch` runs the listener explicitly in an existing RediWM session.
 `--run NAME FILE` supplies a file to a screenshot or download workflow.
+
+## RediDrop (`rediwm-drop`)
+
+Open RediDrop on both computers on the same local network. It runs as your
+user while the window is open. Transfers use TLS without an account, a relay
+or cloud storage.
+
+1. Select the other computer in **Nearby computers** on both devices.
+   Compare the two SHA-256 fingerprints on each screen. The local fingerprint on one must match the remote
+   fingerprint on the other. Only then choose **Fingerprints match** on
+   both. Discovery names and IP addresses are hints and can be imitated.
+   If a computer has several RediDrop windows open, each appears with its
+   address and port. Select the port shown in the intended window. Pairing
+   applies to all windows using that certificate.
+2. Drag a file onto a paired computer to send it immediately. To prepare a
+   batch, choose **Browse files** or **Enter path**, drop files into RediDrop,
+   or right-click a selection in Files and choose **Send to Device**.
+   **Text or URL** and **Paste from clipboard** add text, links or clipboard
+   images. Check the queue, select a computer, then choose **Send to** with
+   that computer’s name.
+3. Received items go into **RediDrop** inside the XDG Downloads directory.
+   Choose **Open inbox** to open it in Files. Existing files are kept. Text and
+   URLs arrive as text files. Nothing opens automatically or replaces the
+   receiver's clipboard.
+4. Paired computers can send files while the receiver is open. **Trusted devices**
+   lists the local approvals, including offline devices. **Forget** removes
+   an approval on this computer. The other computer manages its own list.
+
+**History** shows the last 32 send results and received items in this
+session. **Settings** lets you change the name other computers see until
+you close RediDrop.
+
+### A phone browser
+
+Choose **Show QR code**. Scan the code with a phone on the
+same LAN and keep RediDrop open. The computer uses a self-signed certificate.
+If the browser shows a warning, compare its certificate's SHA-256 fingerprint
+with the one below the code. Stop if you cannot verify it or if it differs.
+Some mobile browsers do not allow inspecting or accepting a self-signed
+certificate.
+
+The phone page can download the queued files, upload files, or send text
+and links. Anyone with the code has those permissions for up to ten minutes.
+Changing the queue, stopping sharing, or closing RediDrop revokes the link.
+Revocation stops new download chunks and unpublished uploads. Data already
+in transit can still arrive. Rescan after a page reload. Phone invitations
+never pair a computer.
+
+### Network and storage
+
+- RediDrop selects a private IPv4 interface. To choose another local
+  interface, set `REDIDROP_BIND` to its IPv4 address or run
+  `rediwm-drop --bind 192.168.1.42` with your own address. Use `--name`
+  for a display name and `--port` for a fixed TCP port. By default the OS
+  assigns the HTTPS port shown in the window. Discovery uses multicast
+  `239.255.85.32` on UDP 43671. Guest Wi-Fi isolation and firewalls can
+  prevent discovery or transfers.
+- Queue up to 64 regular files, each up to 4 GiB. Symbolic links, directories,
+  special files and filenames with control characters or backslashes are
+  excluded. Clipboard text is limited to 1 MiB. PNG, JPEG and WebP
+  clipboard images are limited to 32 MiB.
+- Keep the identity in `$XDG_STATE_HOME/rediwm/drop/` private. The default
+  state directory is `~/.local/state`. For direct addressing use
+  `rediwm-drop --identity`, `--trust SHA256`, `--forget SHA256`, and
+  `--send ADDRESS:PORT SHA256 -- FILE...` after verifying identities.
+  `--serve` prints JSON to stdout and accepts `status`, `phone`, `revoke`
+  and `quit` on stdin. It stops on EOF. Treat output containing an
+  invitation as private.
 
 ## Theme Editor (`rediwm-theme-editor`)
 

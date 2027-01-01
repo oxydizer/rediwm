@@ -62,7 +62,7 @@ In **Files**, filter by modification date, location, or size even when you can�
 </tr>
 </table>
 
-[See Clock](docs/screenshots/clock.png) · [All native apps and services](docs/wiki/Apps-and-Services.md)
+[See RediDrop](docs/screenshots/redidrop.png) · [See Clock](docs/screenshots/clock.png) · [All native apps and services](docs/wiki/Apps-and-Services.md)
 
 Terminal, PDF and image viewing, audio and video playback, and screen recording come with the desktop. Your usual Wayland and Xwayland apps still run alongside them.
 

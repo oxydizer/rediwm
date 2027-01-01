@@ -1115,6 +1115,32 @@ required for installation, and the installed bytes after a source changes.
 It also checks name conflicts, invalid files and collections, symbolic links,
 a FIFO and the size limit. Use `REDIWM_TEST_BIN_DIR` to select another build.
 
+## RediDrop
+
+After a Debug build, run these checks with Python 3.11 or newer.
+
+```sh
+python3 tests/redidrop.py
+python3 tests/redidrop_ui.py
+REDIWM_TEST_LIGHT=1 REDIWM_TEST_SCALE=1.5 python3 tests/redidrop_ui.py
+```
+
+The transport checks run over loopback, including two simultaneous
+listeners with the same certificate. A standalone C fixture uses barriers
+to change a source file or revoke an invitation during a read and to
+revoke an upload just before publication. It uses `cc` and `pkg-config`
+with the app’s development libraries.
+The checks cover discovery, pairing, transfer contents, changed files, revocation,
+interrupted uploads and conflicting inbox names. Add `--browser` for the
+mobile page with Playwright and Chromium, or `--expiry` to wait for the
+real ten-minute invitation deadline.
+
+The UI test needs Pillow with WebP, wl-clipboard, ZXingReader and
+dbus-run-session. It launches a private compositor, sends from Files,
+checks direct drops and queue selection, pastes images and text, scans the
+actual invitation and verifies revocation. Set `REDIWM_TEST_BIN_DIR` to
+test another build.
+
 ## Isolation and harness
 
 - Use a private headless compositor, temporary home/XDG directories and private

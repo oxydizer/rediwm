@@ -58,6 +58,8 @@ install -Dm644 "$release_dir/share/applications/rediwm-theme-editor.desktop" "${
 install -Dm644 "$release_dir/share/icons/hicolor/scalable/apps/rediwm-theme-editor.svg" "${datadir}/icons/hicolor/scalable/apps/rediwm-theme-editor.svg"
 install -Dm644 "$release_dir/share/applications/rediwm-flow.desktop" "${datadir}/applications/rediwm-flow.desktop"
 install -Dm644 "$release_dir/share/icons/hicolor/scalable/apps/rediwm-flow.svg" "${datadir}/icons/hicolor/scalable/apps/rediwm-flow.svg"
+install -Dm644 "$release_dir/share/applications/rediwm-drop.desktop" "${datadir}/applications/rediwm-drop.desktop"
+install -Dm644 "$release_dir/share/icons/hicolor/scalable/apps/rediwm-drop.svg" "${datadir}/icons/hicolor/scalable/apps/rediwm-drop.svg"
 install -Dm644 "$release_dir/share/applications/rediwm-clock.desktop" "${datadir}/applications/rediwm-clock.desktop"
 install -Dm644 "$release_dir/share/icons/hicolor/scalable/apps/rediwm-clock.svg" "${datadir}/icons/hicolor/scalable/apps/rediwm-clock.svg"
 install -Dm644 "$release_dir/share/applications/rediwm-fonts.desktop" "${datadir}/applications/rediwm-fonts.desktop"
