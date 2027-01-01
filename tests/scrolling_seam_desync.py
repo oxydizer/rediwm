@@ -98,7 +98,7 @@ def run(scale, binary, opaque_short=False, opacity_transition=False):
                     wait_for(lambda: content_width() == client(a)["width"], "advanced buffer with stale opacity")
                     screenshot("stale-opacity")
                     command("refresh-content-opaque")
-                    wait_for(lambda: "content opacity refreshed" in (tmp / "browser.log").read_text(), "opaque update")
+                    wait_for(lambda: "opaque region refreshed" in (tmp / "browser.log").read_text(), "opaque update")
                     screenshot("refreshed-opacity")
                     initial = content_width()
                     ipc.move_cursor(seam + 2 * delta, y)

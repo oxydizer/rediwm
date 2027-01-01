@@ -890,7 +890,7 @@ int main(int argc, char *argv[]) {
           wl_surface_set_opaque_region(child, opaque);
           wl_region_destroy(opaque);
           wl_surface_commit(child);
-          puts("content opacity refreshed");
+          puts("opaque region refreshed");
         }
         if (split_content && !strcmp(command, "release-content\n")) {
           hold_content = 0;
