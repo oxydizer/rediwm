@@ -23,6 +23,7 @@ const usage =
     \\  (with one tab, these tab keys go to the program)
     \\Ctrl+Shift+C / Ctrl+Shift+V: copy / paste    Shift+Insert: paste
     \\The titlebar menu sets the color scheme and lets you enable Ctrl+V for paste.
+    \\Its Options also turn on the lantern cursor, which lights the text around it as you type.
     \\Drag a titlebar tab out to open it in a window, or onto another strip to move it there.
     \\Shift+Page Up / Page Down: scroll history    Shift: select over mouse-aware programs
     \\Ctrl+Shift+Up / Down: previous / next shell prompt in the history
@@ -125,6 +126,9 @@ pub fn main(init: std.process.Init) !void {
     const busy_path = @import("app_kit").state.path(gpa, init.minimal.environ, "terminal-busy-caret") catch null;
     defer if (busy_path) |file| gpa.free(file);
     var busy_preference = preferences.Toggle.load(init.io, busy_path, true);
+    const lantern_path = @import("app_kit").state.path(gpa, init.minimal.environ, "terminal-lantern-cursor") catch null;
+    defer if (lantern_path) |file| gpa.free(file);
+    var lantern_preference = preferences.Toggle.load(init.io, lantern_path, false);
     const colors_path = @import("app_kit").state.path(gpa, init.minimal.environ, "terminal-color-scheme") catch null;
     defer if (colors_path) |file| gpa.free(file);
     var colors_preference = preferences.Colors.load(init.io, colors_path);
@@ -140,6 +144,7 @@ pub fn main(init: std.process.Init) !void {
         .auto_copy_preference = &auto_copy_preference,
         .paste_preference = &paste_preference,
         .busy_preference = &busy_preference,
+        .lantern_preference = &lantern_preference,
         .colors_preference = &colors_preference,
         .font_delta = if (font_path) |file| preferences.loadFont(init.io, file) else 0,
     };
@@ -177,6 +182,7 @@ test "RediTerm CSD titlebar owns checked tabs and the terminal viewport" {
         .auto_copy_preference = &toggle,
         .paste_preference = &toggle,
         .busy_preference = &toggle,
+        .lantern_preference = &toggle,
         .colors_preference = &colors,
         .started = true,
         .w = 800,

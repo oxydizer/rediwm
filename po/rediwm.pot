@@ -5480,6 +5480,10 @@ msgstr ""
 msgid "Language: {language}. This sample bypasses the filters and uses the queue's backend."
 msgstr ""
 
+#: src/rediterm/menus.zig
+msgid "Lantern cursor"
+msgstr ""
+
 #: src/clock/layout.zig
 msgid "Lap"
 msgstr ""

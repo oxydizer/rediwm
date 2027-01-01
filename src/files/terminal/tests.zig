@@ -451,5 +451,6 @@ test {
     _ = @import("prompt_tests.zig");
     _ = @import("keys_tests.zig");
     _ = @import("glyphs_tests.zig");
+    _ = @import("lantern_tests.zig");
     _ = @import("search.zig");
 }

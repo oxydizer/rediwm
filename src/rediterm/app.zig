@@ -12,6 +12,7 @@ const close_prompt = @import("close_prompt.zig");
 const kitty_keys = @import("kitty_keys.zig");
 const hints = @import("hints.zig");
 const busy = @import("busy.zig");
+const lantern = @import("../files/terminal/lantern.zig");
 const osc52 = @import("osc52.zig");
 const model = @import("../files/terminal/model.zig");
 const links = @import("../files/terminal/links.zig");
@@ -85,9 +86,11 @@ pub const App = struct {
     auto_copy_preference: *preferences.Toggle,
     paste_preference: *preferences.Toggle,
     busy_preference: *preferences.Toggle,
+    lantern_preference: *preferences.Toggle,
     colors_preference: *preferences.Colors,
     applied_scheme: paint.Scheme = .system,
     busy: busy.State = .{},
+    lantern: lantern.State = .{},
     rows: i32 = 0,
     cols: i32 = 0,
     metrics: paint.Metrics = .{},
@@ -209,6 +212,7 @@ pub const App = struct {
             .auto_copy_preference = self.auto_copy_preference,
             .paste_preference = self.paste_preference,
             .busy_preference = self.busy_preference,
+            .lantern_preference = self.lantern_preference,
             .colors_preference = self.colors_preference,
             .applied_scheme = self.applied_scheme,
             .font_delta = self.font_delta,
@@ -676,6 +680,7 @@ pub const App = struct {
         if (self.painted_caret) |previous_caret| region.add(previous_caret);
         if (caret) |next_caret| region.add(next_caret);
         self.painted_caret = caret;
+        @import("lantern.zig").framed(self, session, tab.id, &region);
         // The preedit stays on the cursor's row, inside the grid.
         const preedit = if (self.preedit.items.len > 0 and self.focused) paint.preeditCell(session) else null;
         if (self.preedit_changed or !std.meta.eql(preedit, self.painted_preedit)) {
@@ -714,10 +719,7 @@ pub const App = struct {
     fn caretRect(self: *const App, session: *tc.FT) ?Rect {
         const cursor = paint.Cursor.get(session) orelse return null;
         const metrics = self.metrics;
-        const rest: paint.CursorPosition = .{
-            .x = @as(f64, @floatFromInt(cursor.col)) * metrics.cell_w,
-            .y = @as(f64, @floatFromInt(cursor.row)) * metrics.cell_h,
-        };
+        const rest = cursor.rest(metrics);
         const position = if (self.focused) self.frame_caret orelse rest else rest;
         return .around(pad + position.x, self.gridTop() + position.y, metrics.cell_w, metrics.cell_h);
     }
@@ -757,6 +759,7 @@ pub const App = struct {
                 .scheme = self.applied_scheme,
                 .cursor_position = self.frame_caret,
                 .busy = self.busy.phase,
+                .lantern = &self.lantern,
                 .preedit = self.preedit.items,
                 .preedit_caret = self.preedit_caret,
                 .find_query = if (self.find_open) self.find_query.text.items else "",

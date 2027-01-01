@@ -9,6 +9,7 @@ const c = @import("c_gfx");
 const model = @import("model.zig");
 const search = @import("search.zig");
 const glyphs = @import("glyphs.zig");
+const lantern = @import("lantern.zig");
 const tc = model.c;
 const gpa = @import("memory").gpa;
 
@@ -91,6 +92,8 @@ pub const View = struct {
     find_query: []const u8 = "",
     find_current: ?search.Span = null,
     find_scratch: ?*search.Scratch = null,
+    /// RediTerm's lantern cursor, stepped for this frame.
+    lantern: ?*const lantern.State = null,
 };
 
 pub const CursorPosition = struct { x: f64, y: f64 };
@@ -103,6 +106,25 @@ pub const Cursor = struct {
     pub fn get(session: *tc.FT) ?Cursor {
         var cursor: Cursor = undefined;
         return if (tc.ft_cursor(session, &cursor.row, &cursor.col, &cursor.shape)) cursor else null;
+    }
+
+    /// Where the cursor sits in the grid when it is not gliding.
+    pub fn rest(self: Cursor, metrics: Metrics) CursorPosition {
+        return .{
+            .x = @as(f64, @floatFromInt(self.col)) * metrics.cell_w,
+            .y = @as(f64, @floatFromInt(self.row)) * metrics.cell_h,
+        };
+    }
+
+    /// What the focused cursor fills at `position`: a block, an underline or a bar.
+    pub fn box(self: Cursor, metrics: Metrics, position: CursorPosition) lantern.Box {
+        const underline = self.shape == 2;
+        return .{
+            .x = position.x,
+            .y = position.y + if (underline) metrics.cell_h - 2 else 0,
+            .w = if (self.shape == 3) 2 else metrics.cell_w,
+            .h = if (underline) 2 else metrics.cell_h,
+        };
     }
 };
 
@@ -286,6 +308,21 @@ pub fn paintCells(cr: *c.cairo_t, session: *tc.FT, view: View) void {
             // Unicode placeholders contribute a tile without painting a glyph.
             const placeholder = pictured != null and cell.chars[0] == 0x10eeee;
             if (!placeholder and cell.attrs & tc.FT_CONCEAL == 0) {
+                const inked = !blank or cell.attrs & (tc.FT_UNDERLINE | tc.FT_STRIKE) != 0;
+                const tint = if (view.lantern) |state| if (inked and !colorGlyph(cell))
+                    state.tint(row, x - view.x, right - view.x, rgb(foreground), rgb(fill), lanternColor(view.scheme))
+                else
+                    null else null;
+                if (tint) |light| {
+                    c.cairo_save(cr);
+                    shell.pixelRect(cr, x, top, right, bottom);
+                    c.cairo_clip(cr);
+                    light.begin(cr);
+                }
+                defer if (tint) |light| {
+                    light.end(cr, view.x);
+                    c.cairo_restore(cr);
+                };
                 shell.setSource(cr, rgb(foreground));
                 const shape = cell.width == 1 and cell.chars[1] == 0 and glyphs.handles(cell.chars[0]);
                 if (shape) {
@@ -309,8 +346,17 @@ pub fn paintCells(cr: *c.cairo_t, session: *tc.FT, view: View) void {
             if (trailing_image) |image| if (image.above) paintImage(cr, view, row, first_col + 1, image);
         }
     }
+    if (view.lantern) |state| {
+        // The light spills over the grid's edge into the window's padding.
+        c.cairo_restore(cr);
+        state.paintGlow(cr, view.x, view.y, lanternColor(view.scheme));
+        c.cairo_save(cr);
+        shell.pixelRect(cr, view.x, view.y, view.x + view.w, view.y + view.h);
+        c.cairo_clip(cr);
+    }
     if (!paintPreedit(cr, session, view)) if (Cursor.get(session)) |cursor| paintCursor(cr, session, view, cursor);
     c.cairo_restore(cr);
+    if (view.lantern) |state| state.paintEmbers(cr, view.x, view.y, lanternColor(view.scheme));
 }
 
 /// Draw a run's underline in device pixels, within its cells. Curls have
@@ -382,6 +428,22 @@ fn paintUnderline(cr: *c.cairo_t, view: View, attrs: u16, color: [4]f32, x: f64,
     }
     c.cairo_set_line_width(cr, thickness);
     c.cairo_stroke(cr);
+}
+
+/// The lantern shines in the cursor's color, or in the theme's accent where
+/// the cursor is a gray: that would only smudge the text.
+fn lanternColor(scheme: Scheme) [4]f32 {
+    const cursor = scheme.colors().cursor;
+    const spread = @max(cursor[0], cursor[1], cursor[2]) - @min(cursor[0], cursor[1], cursor[2]);
+    return if (spread < 0.1) theme.shellPalette().accent else cursor;
+}
+
+/// Emoji bring their own colors, which a tint would flatten to a silhouette.
+fn colorGlyph(cell: tc.FT_Cell) bool {
+    const char = cell.chars[0];
+    if (char >= 0x1f000 and char < 0x20000) return true;
+    if (cell.width == 2 and char >= 0x2300 and char < 0x2c00) return true;
+    return std.mem.indexOfScalar(u32, &cell.chars, 0xfe0f) != null;
 }
 
 fn rowMark(marks: []const u2, col: i32) u2 {
@@ -529,10 +591,7 @@ fn paintCursor(cr: *c.cairo_t, session: *tc.FT, view: View, cursor: Cursor) void
     if (!view.focused and !view.hollow_cursor) return;
     const cw = view.metrics.cell_w;
     const ch = view.metrics.cell_h;
-    const rest: CursorPosition = .{
-        .x = @as(f64, @floatFromInt(cursor.col)) * cw,
-        .y = @as(f64, @floatFromInt(cursor.row)) * ch,
-    };
+    const rest = cursor.rest(view.metrics);
     const position = if (view.focused) view.cursor_position orelse rest else rest;
     const x = view.x + position.x;
     const y = view.y + position.y;
@@ -545,8 +604,8 @@ fn paintCursor(cr: *c.cairo_t, session: *tc.FT, view: View, cursor: Cursor) void
     }
     if (view.busy) |phase| return paintBusyCursor(cr, session, view, cursor.shape, position, phase);
 
-    const underline = cursor.shape == 2;
-    c.cairo_rectangle(cr, x, y + if (underline) ch - 2 else 0, if (cursor.shape == 3) 2 else cw, if (underline) 2 else ch);
+    const box = cursor.box(view.metrics, position);
+    c.cairo_rectangle(cr, view.x + box.x, view.y + box.y, box.w, box.h);
     c.cairo_fill(cr);
     if (cursor.shape == 1) paintBlockGlyphs(cr, session, view, position);
 }

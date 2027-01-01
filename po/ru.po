@@ -8213,6 +8213,10 @@ msgstr "Будильники срабатывают по местному вре
 msgid "Count down to an alert"
 msgstr "Обратный отсчёт до сигнала"
 
+#: src/rediterm/menus.zig
+msgid "Lantern cursor"
+msgstr "Курсор-фонарь"
+
 #: src/clock/layout.zig
 msgid "Lap"
 msgstr "Круг"
