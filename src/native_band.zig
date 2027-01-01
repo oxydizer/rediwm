@@ -1321,6 +1321,11 @@ fn hitPast(server: *c.struct_server, x: f64, y: f64, moved: ?*Surface) ?Hit {
             const icon = titlebar.iconRect(titleOf(s, f, st));
             if (icon.contains(fx, fy)) return .{ .surface = s, .slot = .center, .title = .{ .icon = .{ .x = b.x + icon.x, .y = b.y + icon.y, .width = icon.w, .height = icon.h } } };
         }
+        // No gutter exists at zero gap. The narrow inner painted rim is
+        // the only possible half resize or magnetic capture target.
+        if (installed and st.band > 0 and !s.maximized and !s.fullscreen and (s.tile == 1 or s.tile == 2) and
+            @import("magnetic_dock.zig").zeroGapInnerRim(s.tile == 1, windowGap(server), b, st.depth(), st.header, fx, fy))
+            return .{ .surface = s, .slot = .center, .resize_edges = if (s.tile == 1) c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT else c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT };
         const slot = chrome.bandSlotAt(b.width, b.height, st.depth(), fx, fy);
         if (st.band == 0) {
             const flags = resizeFlags(fx, fy, b, st, false);
