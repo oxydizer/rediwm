@@ -32,7 +32,8 @@ decorations = "client"
 
 def config(controls, policy, scale):
     text = ("[ipc]\nautomation = true\n" if CLINT else "") + BASE.format(mode="canvas").replace("xwayland = false", "xwayland = true")
-    text += f'window_controls = "{controls}"\nother_app_chrome = "{policy}"\nfocus_zoom = "keep"\n{MOTION_OFF}{RULES}'
+    # These geometry fixtures intentionally express X11 coordinates in 1x logical pixels.
+    text += f'xwayland_scale = 1.0\nwindow_controls = "{controls}"\nother_app_chrome = "{policy}"\nfocus_zoom = "keep"\n{MOTION_OFF}{RULES}'
     return text + f'[[outputs]]\nname = "{"NATIVE" if CLINT else "HEADLESS"}-1"\nscale = {scale}\n'
 
 
