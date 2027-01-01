@@ -14768,6 +14768,11 @@ msgctxt "desktop:Comment"
 msgid "Download torrents and magnet links in Files"
 msgstr ""
 
+#: data/rediwm-paint.desktop
+msgctxt "desktop:Comment"
+msgid "Draw and edit layered raster images"
+msgstr ""
+
 #: data/rediwm-editor.desktop
 msgctxt "desktop:Comment"
 msgid "Edit text files in tabs"
@@ -14853,6 +14858,11 @@ msgctxt "desktop:Keywords"
 msgid "automation;workflow;actions;shortcuts;"
 msgstr ""
 
+#: data/rediwm-paint.desktop
+msgctxt "desktop:Keywords"
+msgid "draw;brush;paint;image;"
+msgstr ""
+
 #: data/rediwm-files.desktop
 msgctxt "desktop:Keywords"
 msgid "files;folder;browser;explorer;manager;"
@@ -14936,6 +14946,11 @@ msgstr ""
 #: data/rediwm-pdf.desktop
 msgctxt "desktop:Name"
 msgid "PDF Viewer"
+msgstr ""
+
+#: data/rediwm-paint.desktop
+msgctxt "desktop:Name"
+msgid "Paint"
 msgstr ""
 
 #: data/rediwm-drop.desktop
