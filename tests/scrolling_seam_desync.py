@@ -14,7 +14,7 @@ from scrolling import MOTION_OFF
 from scrolling_seam_curves import CLIENT, WALLPAPER, base_config, session, shown, wallpaper
 
 
-def run(scale, binary, opaque_short=False, opacity_transition=False):
+def run(scale, binary, opaque_short=False, opacity_transition=False, transparent_advance=False):
     with tempfile.TemporaryDirectory(prefix="rediwm-split-seam-") as directory:
         tmp = Path(directory)
         build_client(tmp)
@@ -29,6 +29,7 @@ def run(scale, binary, opaque_short=False, opacity_transition=False):
                              REDIWM_TEST_DECORATION="absent", REDIWM_TEST_MARGIN="20",
                              REDIWM_TEST_BUFFER_SCALE="2", REDIWM_TEST_SPLIT_CONTENT="1",
                              **({"REDIWM_TEST_SPLIT_OPAQUE_SHORT": "1"} if opaque_short else {}),
+                             **({"REDIWM_TEST_SPLIT_TRANSPARENT_ADVANCE": "1"} if transparent_advance else {}),
                              REDIWM_TEST_COMMANDS="1", stdout=log, stdin=subprocess.PIPE)
                 b = s.launch("rediwm-seam-terminal", REDIWM_TEST_FILL="ff304050",
                              REDIWM_TEST_DECORATION="server", REDIWM_TEST_NO_CHILD="1")
@@ -96,7 +97,12 @@ def run(scale, binary, opaque_short=False, opacity_transition=False):
                     # its old opaque region in place for an entire presented frame.
                     command("advance-content-stale")
                     wait_for(lambda: content_width() == client(a)["width"], "advanced buffer with stale opacity")
-                    screenshot("stale-opacity")
+                    stale = screenshot("stale-opacity")
+                    if transparent_advance:
+                        exposed = [(x, stale.getpixel((x, dev(y)))) for x in range(dev(x0), dev(x1))
+                                   if wallpaper(stale.getpixel((x, dev(y))))]
+                        print(f"advanced viewport with delayed real content wallpaper_pixels={len(exposed)}", flush=True)
+                        assert not exposed, ("wallpaper inside advanced child viewport", exposed[:8])
                     command("refresh-content-opaque")
                     wait_for(lambda: "opaque region refreshed" in (tmp / "browser.log").read_text(), "opaque update")
                     screenshot("refreshed-opacity")
@@ -145,5 +151,8 @@ if __name__ == "__main__":
     p.add_argument("--scale", type=float, default=1.25)
     p.add_argument("--opaque-short", action="store_true")
     p.add_argument("--opacity-transition", action="store_true")
+    p.add_argument("--transparent-advance", action="store_true")
     args = p.parse_args()
-    run(args.scale, args.binary, args.opaque_short, args.opacity_transition)
+    if args.transparent_advance and not args.opacity_transition:
+        p.error("--transparent-advance requires --opacity-transition")
+    run(args.scale, args.binary, args.opaque_short, args.opacity_transition, args.transparent_advance)

@@ -79,6 +79,7 @@ static int test_margin;
 static int test_buffer_scale = 1; // Logical geometry remains independent of pixels.
 // Firefox-style root/shadow plus independently committed content surface.
 static int split_content, hold_content, split_opaque_short;
+static int split_content_width, split_blank_after, split_transparent_advance;
 static int test_size_step;
 static const char *app_id = "rediwm.zoom-fixture";
 static const char *title = "Zoom fixture";
@@ -114,6 +115,11 @@ static void paint(struct wl_surface *s, int w, int h, unsigned color) {
     for (int y = 0; y < h; y++)
       for (int x = 0; x < w; x++)
         pixels[y * w + x] = y < h / 2 ? 0xffff0000 : 0xff0000ff;
+  if (split_content && s == child && split_blank_after > 0 && split_blank_after < logical_w) {
+    const int cut = split_blank_after * scale;
+    for (int y = 0; y < h; ++y)
+      memset(pixels + y * w + cut, 0, (size_t)(w - cut) * 4);
+  }
   struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, w * h * 4);
   struct wl_buffer *buffer =
       wl_shm_pool_create_buffer(pool, 0, w, h, w * 4,
@@ -145,6 +151,7 @@ static void update_split_content(void) {
   wl_surface_set_opaque_region(child, opaque);
   wl_region_destroy(opaque);
   wl_surface_commit(child);
+  split_content_width = width;
   printf("content %d %d\n", width, height);
 }
 
@@ -777,6 +784,7 @@ int main(int argc, char *argv[]) {
   test_no_child = getenv("REDIWM_TEST_NO_CHILD") != NULL;
   split_content = getenv("REDIWM_TEST_SPLIT_CONTENT") != NULL;
   split_opaque_short = getenv("REDIWM_TEST_SPLIT_OPAQUE_SHORT") != NULL;
+  split_transparent_advance = getenv("REDIWM_TEST_SPLIT_TRANSPARENT_ADVANCE") != NULL;
   assert(!split_content || (!test_no_child && !test_opaque));
   test_opaque_region = getenv("REDIWM_TEST_OPAQUE_REGION") != NULL;
   if (getenv("REDIWM_TEST_FILL")) test_fill = (unsigned)strtoul(getenv("REDIWM_TEST_FILL"), NULL, 16);
@@ -880,11 +888,15 @@ int main(int argc, char *argv[]) {
         }
         if (split_content && hold_content && !strcmp(command, "advance-content-stale\n")) {
           // Advance the buffer but deliberately retain the previous opaque region.
+          if (split_transparent_advance) split_blank_after = split_content_width;
           paint(child, width, height, test_fill ? test_fill : 0xff2468ac);
+          split_blank_after = 0;
           wl_surface_commit(child);
+          split_content_width = width;
           printf("content %d %d\n", width, height);
         }
         if (split_content && hold_content && !strcmp(command, "refresh-content-opaque\n")) {
+          if (split_transparent_advance) paint(child, width, height, test_fill ? test_fill : 0xff2468ac);
           struct wl_region *opaque = wl_compositor_create_region(compositor);
           wl_region_add(opaque, 0, 0, width > 1 && split_opaque_short ? width - 1 : width, height);
           wl_surface_set_opaque_region(child, opaque);
