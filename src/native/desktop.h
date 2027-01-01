@@ -314,6 +314,7 @@ struct desktop_host {
   /* An app rang the bell; hardware was plugged in or out during this session. */
   void (*system_bell)(void *context);
   void (*device_changed)(void *context, bool plugged);
+  void (*window_sound)(void *context, uint8_t cue);
   bool (*emoji_open)(void *context, const struct emoji_target *target);
   bool (*capture_open)(void *context, uint32_t head, bool picker);
   bool (*recording_toggle)(void *context, uint32_t head, bool allow_open);

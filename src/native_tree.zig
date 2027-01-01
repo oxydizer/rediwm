@@ -187,7 +187,8 @@ pub export fn map_content(surface: *Surface) void {
         server.drag_icon == @as([*c]Surface, surface) or (surface.ime_role and surface.ime_visible and surface.ime_popup != null) or
         surface.tree.*.node.parent != &server.scene.*.tree;
     var enabled = surface.base != null and surface.visual.buffer.*.image != null and attached and !surface.minimized and !surface.desktop_hidden;
-    if (enabled and surface.map_id == 0 and isWindow(surface)) {
+    const mapping = enabled and surface.map_id == 0 and isWindow(surface);
+    if (mapping) {
         server.newest_window += 1;
         surface.map_id = server.newest_window;
         surface.focus_order = 0;
@@ -219,4 +220,5 @@ pub export fn map_content(surface: *Surface) void {
     if (surface.minimized or !workspace.visible(surface)) enabled = false;
     if (surface.owner != null and !c.window_visible(surface.owner)) enabled = false;
     c.rediwm_node_set_enabled(&surface.tree.*.node, enabled);
+    if (mapping) @import("native_surface_role.zig").windowSound(surface, .map);
 }

@@ -190,6 +190,7 @@ pub fn minimize(toplevel: *Toplevel) void {
     // Going behind another tab of its group is a tab switch, not a minimize.
     const crt = @import("../effects/crt.zig").shutdown(toplevel);
     const flame = !crt and !@import("../TabGroup.zig").hidden(toplevel) and @import("../effects/window_minimize.zig").wanted(toplevel.server);
+    @import("lifecycle.zig").windowSound(toplevel, .minimize);
     if (!flame) toplevel.minimized = true;
     toplevel.detachInput();
     toplevel.finishSwitch();
