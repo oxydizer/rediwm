@@ -135,6 +135,18 @@ pub fn addZig(ctx: Context, session: Session, backend: @import("context.zig").Co
     const run_ipc_tests = b.addRunArtifact(ipc_tests);
 
     const test_step = b.step("test", "Run the project unit tests");
+    const logs_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/logs_main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    }) });
+    ctx.appImports(logs_tests.root_module);
+    logs_tests.root_module.addImport("key_file", ctx.key_file_mod);
+    logs_tests.root_module.addImport("c_logs", support.cHeader(b, target, optimize, b.path("src/c/logs.h"), &.{}));
+    const run_logs = b.addRunArtifact(logs_tests);
+    test_step.dependOn(&run_logs.step);
+    b.step("test-logs", "Test RediLogs journal parsing, filtering and export").dependOn(&run_logs.step);
     test_step.dependOn(storage_tests);
     test_step.dependOn(&run_state_write_tests.step);
     const clock_layout_tests = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("src/taskbar/clock_layout.zig"), .target = target, .optimize = optimize }) });

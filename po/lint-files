@@ -122,6 +122,9 @@ src/images/app_input.zig
 src/images/app_render.zig
 src/images/app_thumbs.zig
 src/images_main.zig
+src/logs/app.zig
+src/logs/journal.zig
+src/logs/view.zig
 src/osd_paint.zig
 src/pdf/app.zig
 src/pdf/app_document.zig

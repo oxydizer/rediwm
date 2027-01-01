@@ -12,6 +12,7 @@ const cairo = ui.cairo;
 const a = std.heap.c_allocator;
 const wake = @import("platform").wake;
 
+pub const Menu = @import("utility_menu.zig");
 pub const Rect = cairo.Rect;
 pub fn eq(first: []const u8, second: []const u8) bool {
     return std.mem.eql(u8, first, second);
@@ -79,6 +80,7 @@ const Button = struct {
     size: ui.widgets.button.Size = .md,
     primary: bool = false,
     ghost: bool = false,
+    trailing: ?ui.layout.IconId = null,
     enabled: bool = true,
     selected: bool = false,
     icon: ?ui.layout.IconId = null,
@@ -101,6 +103,7 @@ pub const Panel = struct {
     focus_after: ?[]const u8 = null,
     copy: ?[]const u8 = null,
     paste: bool = false,
+    status_inset: f32 = 0,
     w: f32 = 0,
     h: f32 = 0,
 
@@ -122,7 +125,7 @@ pub const Panel = struct {
 
     pub fn report(self: *Panel, comptime Model: type, err: anyerror) void {
         const reason: []const u8 = switch (err) {
-            error.ExpectedRegularFile => tr("Choose a regular file. Folders and links cannot be sent."),
+            error.ExpectedRegularFile => tr("Choose a regular file."),
             error.AccessDenied, error.PermissionDenied => tr("Permission denied"),
             error.NoSpaceLeft => tr("Not enough disk space"),
             error.CannotConnect => tr("Could not connect"),
@@ -157,11 +160,24 @@ pub const Panel = struct {
             .size = options.size,
             .leading_icon = if (text.len > 0) options.icon else null,
             .icon = if (text.len == 0) options.icon else null,
+            .trailing_icon = options.trailing,
             .variant = if (options.primary) .primary else if (options.ghost) .ghost else .secondary,
             .state = if (options.enabled) .idle else .disabled,
             .radius = ui.theme.global.field_radius,
             .selected = options.selected,
         } });
+    }
+
+    /// Virtual lists supply only the visible rows. The ordinary scroll
+    /// container owns the gutter, thumb, feedback, paging and pointer grab.
+    pub fn listBar(self: *Panel, name: []const u8, area: Rect, state: ui.layout.ScrollState) void {
+        self.add(area, name, .{ .scroll_container = state });
+        const node = &self.widgets[self.count - 1];
+        node.direction = .column;
+        node.kind.scroll_container = state;
+        ui.arrange.rearrange(node);
+        if (state.drag.active) self.input.scroll_drag = node;
+        if (state.thumb_hover) self.input.thumb_hover = node;
     }
 
     pub fn visual(self: *Panel, area: Rect, kind: ui.layout.WidgetKind) void {
@@ -179,6 +195,64 @@ pub const Panel = struct {
             ui.arrange.arrange(child, rect.x, rect.y, rect.w, rect.h);
         }
         self.widgets[self.count - 1].children = children;
+    }
+
+    pub fn toggle(self: *Panel, area: Rect, name: []const u8, on: bool, enabled: bool) void {
+        self.add(area, name, .{ .toggle = .{ .owner = self, .id = self.count, .on_change = switched, .on = on, .disabled = !enabled } });
+    }
+
+    fn switched(owner: ?*anyopaque, id: usize, _: bool) void {
+        click(owner, id);
+    }
+
+    pub fn select(self: *Panel, area: Rect, name: []const u8, labels: []const []const u8, selected: ?usize) void {
+        const options = self.arena.allocator().dupe([]const u8, labels) catch return;
+        for (options) |*option| option.* = self.arena.allocator().dupe(u8, option.*) catch return;
+        self.add(area, name, .{ .select = .{ .owner = self, .id = self.count, .labels = options, .selected = selected, .on_change = picked } });
+    }
+
+    pub fn picker(self: *Panel, area: Rect, name: []const u8, title: []const u8, labels: []const []const u8, enabled: bool) void {
+        const index = self.count;
+        self.select(area, name, labels, null);
+        if (self.count == index) return;
+        const data = &self.widgets[index].kind.select;
+        data.placeholder = title;
+        data.disabled = !enabled;
+    }
+
+    fn picked(owner: ?*anyopaque, id: usize, _: usize) void {
+        click(owner, id);
+    }
+
+    pub fn percent(self: *Panel, area: Rect, name: []const u8, value: u8) void {
+        self.add(box(area.x, area.y, area.w - 54, area.h), name, .{ .slider = .{
+            .owner = self,
+            .id = self.count,
+            .on_change = slide,
+            .min = 0,
+            .max = 100,
+            .step = 1,
+            .value = @floatFromInt(value),
+        } });
+        self.visual(box(area.x + area.w - 48, area.y, 48, area.h), .{ .text = .{
+            .content = self.fmt("{d}%", .{value}),
+            .centered = true,
+            .color = ui.theme.global.window_fg,
+            .font_size = cairo.textSize(),
+        } });
+    }
+
+    fn slide(owner: ?*anyopaque, id: usize, value: f32) void {
+        const self: *Panel = @ptrCast(@alignCast(owner.?));
+        const readout = &self.widgets[id + 1].kind.text;
+        readout.content = self.fmt("{d}%", .{@as(u8, @intFromFloat(value))});
+        self.edited = id;
+    }
+
+    pub fn search(self: *Panel, area: Rect, name: []const u8, value: []const u8, placeholder: []const u8) void {
+        const index = self.count;
+        self.field(area, name, value, placeholder);
+        if (self.count > index) self.widgets[index].kind.text_input.field.leading_icon = .search;
     }
 
     pub fn field(self: *Panel, area: Rect, name: []const u8, value: []const u8, placeholder: []const u8) void {
@@ -220,9 +294,26 @@ pub const Panel = struct {
     }
 
     fn rebuild(self: *Panel, model: anytype, w: i32, h: i32) void {
+        var toggles: ui.widgets.toggle.Saved = .{};
+        var choices: ui.widgets.select.Saved = .{};
+        var sliders: ui.widgets.slider.Saved = .{};
+        ui.widgets.toggle.capture(&self.root, &toggles);
+        ui.widgets.select.capture(&self.root, &choices, self.input.focused);
+        ui.widgets.slider.capture(&self.root, &sliders);
+        // Slider capture borrows names, which can live in the layout arena.
+        var names: [ui.widgets.slider.Saved.capacity][128]u8 = undefined;
+        for (sliders.names[0..sliders.count], 0..) |*name, i| {
+            if (name.len > names[i].len) {
+                name.* = "";
+                continue;
+            }
+            @memcpy(names[i][0..name.len], name.*);
+            name.* = names[i][0..name.len];
+        }
         var saved: Text = .{};
         const old = if (self.editing()) |node| node.kind.text_input else null;
         if (self.input.focused) |node| saved.set(node.name.?) catch {};
+        if (@hasDecl(@TypeOf(model.*), "captureBars")) model.captureBars(self);
         self.input.reset();
         self.root.children = &.{};
         _ = self.arena.reset(.retain_capacity);
@@ -231,11 +322,14 @@ pub const Panel = struct {
         self.count = 0;
         self.label_count = 0;
         self.inline_status = false;
+        self.status_inset = 0;
         ui.arrange.arrange(&self.root, 0, 0, self.w, self.h);
         model.layout(self);
         self.root.children = self.widgets[0..self.count];
         self.root.linkParents();
-        const next = self.find(self.focus_after orelse saved.get());
+        ui.widgets.toggle.restore(&self.root, &toggles);
+        self.input.hovered = ui.widgets.slider.restore(&self.root, &sliders);
+        const next = ui.widgets.select.restore(&self.root, &choices) orelse self.find(self.focus_after orelse saved.get());
         self.focus_after = null;
         if (next) |node| if (old) |data| {
             if (node.kind == .text_input and eq(node.name.?, saved.get())) {
@@ -264,7 +358,7 @@ pub const Panel = struct {
             const area = item.area;
             cairo.drawEllipsis(cr, item.text, area.x, area.y + area.h / 2 + size * 0.35, @max(1, area.w), size, item.style == .heading);
         }
-        if (!self.inline_status) cairo.drawEllipsis(cr, self.status.get(), 18, self.h - 14, self.w - 36, cairo.statusSize(), false);
+        if (!self.inline_status) cairo.drawEllipsis(cr, self.status.get(), 18, self.h - 14, self.w - 36 - self.status_inset, cairo.statusSize(), false);
         var layer = cairo.Layer.begin(cr, box(0, 0, self.w, self.h)) orelse return;
         const previous = ui.input.active_dispatcher;
         defer ui.input.active_dispatcher = previous;
@@ -279,6 +373,7 @@ pub fn Window(comptime Model: type) type {
         const Self = @This();
         model: *Model,
         panel: Panel = .{},
+        menu: ?Menu = null,
         w: i32 = Model.options.default_width,
         h: i32 = Model.options.default_height,
         scale: i32 = 1,
@@ -299,6 +394,7 @@ pub fn Window(comptime Model: type) type {
         clipboard_revision: u64 = 0,
         clipboard: []u8 = &.{},
         caret_visible: bool = true,
+        bars: ui.widgets.scroll_container.BarStep = .{},
 
         pub fn deinit(self: *Self) void {
             self.panel.input.reset();
@@ -325,6 +421,9 @@ pub fn Window(comptime Model: type) type {
             self.damage = .whole;
         }
         fn rebuild(self: *Self) void {
+            // A worker or resize can rebuild the tree mid-drag. Commit the
+            // pending value before its widget slot changes identity.
+            if (self.panel.input.slider_drag != null) self.applyEdit();
             self.panel.rebuild(self.model, self.w, self.h);
             self.invalidate();
         }
@@ -332,6 +431,7 @@ pub fn Window(comptime Model: type) type {
             self.rebuild();
         }
         pub fn resize(self: *Self, w: i32, h: i32) void {
+            self.menu = null;
             self.w = w;
             self.h = h;
             self.rebuild();
@@ -340,8 +440,17 @@ pub fn Window(comptime Model: type) type {
             self.px = -1;
             self.py = -1;
             const input = &self.panel.input;
+            if (input.scroll_drag) |node| {
+                ui.widgets.scroll_container.endDrag(node);
+                input.scroll_drag = null;
+            }
             if (input.pressed) |node| ui.input.setButtonOrRowState(node, .idle);
             input.pressed = null;
+            if (input.slider_drag) |node| {
+                ui.widgets.slider.endDrag(node);
+                input.slider_drag = null;
+                self.flush();
+            }
             input.pointerLeave(&self.panel.root);
             input.setHovered(null);
             self.invalidate();
@@ -374,21 +483,69 @@ pub fn Window(comptime Model: type) type {
             const old_y = self.py;
             self.px = @floatCast(x);
             self.py = @floatCast(y);
+            if (self.menu) |*menu| {
+                const over = menu.row.contains(x, y);
+                if (menu.hovered != over) {
+                    menu.hovered = over;
+                    self.damage.add(.around(@floatCast(menu.row.x), @floatCast(menu.row.y), @floatCast(menu.row.w), @floatCast(menu.row.h)));
+                }
+                return;
+            }
             input.pointerMotion(&self.panel.root, self.px, self.py);
+            if (@hasDecl(Model, "updateBars") and input.scroll_drag != null and self.model.updateBars(&self.panel)) return self.rebuild();
+            if (input.slider_drag) |node| {
+                self.damageNode(node);
+                self.damageNode(&self.panel.widgets[node.kind.slider.id + 1]);
+            }
+            if (ui.input.openSelect(&self.panel.root)) |node| {
+                const popup = ui.widgets.select.popupBounds(node);
+                self.damage.add(.around(popup.x, popup.y, popup.w, popup.h));
+            }
             self.damageNode(input.hovered);
             for (self.panel.root.children) |*node| self.damage.addProximity(bounds(node), old_x, old_y, x, y);
         }
         pub fn handleButton(self: *Self, code: u32, pressed: bool) void {
-            if (code != 0x110) return;
             const panel = &self.panel;
+            if (self.menu) |menu| {
+                if (pressed) self.closeMenu(code == 0x110 and menu.row.contains(self.px, self.py));
+                return;
+            }
+            if (@hasDecl(Model, "context") and code == 0x111 and pressed and ui.input.openSelect(&panel.root) == null) {
+                const id = panel.hit(self.px, self.py) orelse return;
+                const action = self.model.context(id) orelse return;
+                self.menu = Menu.open(action, self.px, self.py, panel.w, panel.h);
+                return self.invalidate();
+            }
+            if (code != 0x110) return;
             if (pressed) {
                 panel.input.pointerButtonDown(&panel.root, self.px, self.py);
+                if (@hasDecl(Model, "updateBars") and self.model.updateBars(panel)) return self.rebuild();
             } else {
+                const source = if (panel.input.pressed) |node| node.name else null;
                 panel.input.pointerButtonUp(&panel.root, self.px, self.py);
+                if (@hasDecl(Model, "drag") and source != null) {
+                    if (panel.hit(self.px, self.py)) |target| if (!eq(source.?, target)) {
+                        if (self.model.drag(panel, source.?, target)) {
+                            panel.clicked = null;
+                            return self.rebuild();
+                        }
+                    };
+                }
             }
             self.flush();
         }
+        fn closeMenu(self: *Self, activate: bool) void {
+            const action = self.menu.?.action;
+            self.menu = null;
+            if (activate) self.model.action(&self.panel, action.id) catch |err| self.panel.report(Model, err);
+            self.rebuild();
+        }
         pub fn handleAxis(self: *Self, _: f64, dy: f64) void {
+            if (self.menu != null) return;
+            if (ui.input.openSelect(&self.panel.root)) |node| {
+                ui.widgets.select.scroll(node, @floatCast(dy));
+                return self.invalidate();
+            }
             if (@hasDecl(Model, "scroll") and dy != 0 and self.model.scroll(self.px, self.py, dy)) self.rebuild();
         }
         fn applyEdit(self: *Self) void {
@@ -397,12 +554,13 @@ pub fn Window(comptime Model: type) type {
             panel.edited = null;
             if (@hasDecl(Model, "edit")) {
                 const node = &panel.widgets[id];
-                const value = node.kind.text_input.value;
+                const value = if (node.kind == .slider) panel.fmt("{d}", .{@as(u8, @intFromFloat(node.kind.slider.value))}) else node.kind.text_input.value;
                 self.model.edit(node.name.?, value) catch |err| panel.report(Model, err);
             }
         }
         fn flush(self: *Self) void {
             const panel = &self.panel;
+            if (panel.input.slider_drag != null) return self.invalidate();
             const clicked = panel.clicked;
             const edited = panel.edited;
             panel.clicked = null;
@@ -444,6 +602,8 @@ pub fn Window(comptime Model: type) type {
             const input = &panel.input;
             defer self.invalidate();
             if (self.ctrl and (sym == c.XKB_KEY_q or sym == c.XKB_KEY_w)) return self.requestClose();
+            if (self.menu != null) return self.closeMenu(sym == c.XKB_KEY_Return);
+            if (@hasDecl(Model, "shortcut") and ui.input.openSelect(&panel.root) == null and self.model.shortcut(panel, sym, self.ctrl)) return self.rebuild();
             if (sym == c.XKB_KEY_Tab or sym == c.XKB_KEY_ISO_Left_Tab) {
                 _ = input.focusNext(&panel.root, self.shift or sym == c.XKB_KEY_ISO_Left_Tab);
                 return;
@@ -453,6 +613,25 @@ pub fn Window(comptime Model: type) type {
             {
                 if (panel.find(self.model.submit())) |node| {
                     ui.widgets.button.press(node);
+                    return self.flush();
+                }
+            }
+            if (input.focused) |node| {
+                if (node.kind == .slider or node.kind == .select) {
+                    const key: ui.input.Key = switch (sym) {
+                        c.XKB_KEY_Left => .left,
+                        c.XKB_KEY_Right => .right,
+                        c.XKB_KEY_Down => .down,
+                        c.XKB_KEY_Up => .up,
+                        c.XKB_KEY_Home => .home,
+                        c.XKB_KEY_End => .end,
+                        c.XKB_KEY_Page_Down => .page_down,
+                        c.XKB_KEY_Page_Up => .page_up,
+                        c.XKB_KEY_Return, c.XKB_KEY_KP_Enter => .enter,
+                        c.XKB_KEY_Escape => .escape,
+                        else => if (text.len != 0) .{ .char = text } else return,
+                    };
+                    _ = input.keyEvent(panel.arena.allocator(), key, .{}) catch return;
                     return self.flush();
                 }
             }
@@ -482,6 +661,7 @@ pub fn Window(comptime Model: type) type {
                     switch (node.kind) {
                         .button => ui.widgets.button.press(node),
                         .row => ui.input.fireRowClick(node),
+                        .toggle => ui.widgets.toggle.toggle(node),
                         else => return,
                     }
                     return self.flush();
@@ -554,13 +734,19 @@ pub fn Window(comptime Model: type) type {
             return true;
         }
         pub fn pollFds(self: *Self, fds: []c.struct_pollfd) usize {
+            if (@hasDecl(Model, "holdUpdates") and self.model.holdUpdates(&self.panel)) return 0;
             return if (@hasDecl(Model, "pollFds")) self.model.pollFds(fds) else 0;
         }
         pub fn pollReady(self: *Self, fds: []const c.struct_pollfd) void {
             if (@hasDecl(Model, "pollReady") and self.model.pollReady(&self.panel, fds)) self.rebuild();
         }
         pub fn timeoutMs(self: *Self, now: i64) ?i64 {
-            const timeout = if (@hasDecl(Model, "timeoutMs")) self.model.timeoutMs(now) else @as(?i64, null);
+            const hold = @hasDecl(Model, "holdUpdates") and self.model.holdUpdates(&self.panel);
+            var timeout = if (@hasDecl(Model, "timeoutMs") and !hold) self.model.timeoutMs(now) else @as(?i64, null);
+            if (self.bars.deadline) |deadline| {
+                const wait = @max(0, deadline - now);
+                timeout = @min(timeout orelse wait, wait);
+            }
             if (!self.focused or self.panel.editing() == null) return timeout;
             const caret = self.panel.input.caret;
             const half: i64 = ui.input.caret_config.blink_ms / 2;
@@ -572,6 +758,10 @@ pub fn Window(comptime Model: type) type {
             if (self.panel.w == 0) self.rebuild();
             const input = &self.panel.input;
             self.animating = self.focused and self.panel.editing() != null and input.caret.animating(now);
+            const was_active = self.bars.active;
+            self.bars = ui.widgets.scroll_container.stepBars(&self.panel.root, now);
+            self.animating = self.animating or self.bars.active;
+            if (was_active and !self.bars.active) self.invalidate();
             const visible = input.caret.visible(now);
             if (self.animating or (self.panel.editing() != null and visible != self.caret_visible)) self.invalidate();
             self.caret_visible = visible;
@@ -583,9 +773,12 @@ pub fn Window(comptime Model: type) type {
             c.cairo_set_operator(cr, c.CAIRO_OPERATOR_OVER);
             if (@hasDecl(Model, "paint")) self.model.paint(&self.panel, cr);
             self.panel.draw(cr);
+            if (self.menu) |menu| menu.draw(cr);
         }
         pub fn inspectionSnapshot(self: *Self, allocator: std.mem.Allocator, titlebar: i32, _: u32, _: u32) !inspect.Snapshot {
-            return inspect.Snapshot.widgets(self, allocator, titlebar, self.panel.root.children);
+            var result = try inspect.Snapshot.widgets(self, allocator, titlebar, self.panel.root.children);
+            if (self.menu) |menu| result.menu = try menu.snapshot(allocator, titlebar);
+            return result;
         }
     };
 }

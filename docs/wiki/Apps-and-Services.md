@@ -83,6 +83,38 @@ Print (toolbar button or Ctrl+P) opens the print dialog of xdg-desktop-portal
 (GTK's, by default). A helper started before the sandbox hands the portal the
 file you opened; the sandboxed parser can only ask it to print.
 
+## RediLogs (`rediwm-logs`)
+
+Select a source or choose **Applications** to browse processes by name.
+**Ctrl+F** searches messages. **Regex** enables case-insensitive POSIX extended
+expressions. Right-click a row to show only that process. Click a row for its
+PID and full message, then **Copy entry** to copy it without redaction.
+
+**Follow live** pauses when you scroll back. Turn it on again to catch up.
+Use **+** beside **Saved filters** to store a named search, including its
+source, process, level, time range and boot selection. Reusing a name updates
+that filter. Searches are private to your account and can contain sensitive
+text. The × beside a filter removes it.
+
+**Export .txt** saves the filtered entries to a new private file. Edit the
+destination before exporting. Redaction is on by default. It masks common
+credential fields, email addresses, IPv4 addresses and home directory names.
+Review the file before sharing it. Free-form messages can still identify you.
+
+The app reads the newest 10,000 journal entries your account can access for
+the current or previous boot. The previous boot requires a retained journal.
+For the current boot it also reads up to 2,000 recent lines (512 KiB) each
+from RediWM's `session.log` and readable pacman and dpkg logs. Session lines
+without a wall clock show `--:--:--` and use the file modification time for
+sorting and filtering. A rolling buffer holds up to 16,000 records or 32 MiB
+of text. Oversized or unreadable journal records are counted as skipped.
+Source categories use journal fields and process names. Applications that
+write only to private files may be absent.
+
+Open a saved `journalctl -o json` stream with `rediwm-logs --file PATH`.
+This view reads the file alone. Time ranges for files and previous boots end
+at the newest record.
+
 ## Clock (`rediwm-clock`)
 
 Clock compares local times, schedules alarms, runs a countdown and records

@@ -92,6 +92,7 @@ reaches libtorrent only through `files/torrent/bridge.h`.
 | `rediwm-video` | `src/video_main.zig` | `video/`: video player on FFmpeg (`c_av`, `src/c/av.h`); workers `pipeline.zig` and `decode.zig`, audio `audio.zig` and `audio_out.c`, VAAPI export `hw.zig`, presentation `player.zig`, `buffers.zig` and `software.zig`; build in `build/video.zig` |
 | `rediwm-settings` | `src/settings_main.zig` | Settings and the first-run welcome: `control_center/` (`AGENTS.md` there) in the app kit's window |
 | `rediwm-monitor` | `src/system_monitor_main.zig` | `system_monitor/` |
+| `rediwm-logs` | `src/logs_main.zig` | `logs/` (app-kit form in `utility.zig`) |
 | `rediwm-calculator` | `src/calculator_main.zig` | `calculator/` (window from `app_kit/window.zig`) |
 | `rediwm-widget-factory` | `src/widget_factory_main.zig` | `widget_factory/` (every control in every state; `gallery.zig` + `pages.zig` reusable by a theme editor) |
 | `rediwm-theme-editor` | `src/theme_editor_main.zig` | `theme_editor/` (theme packs: `draft`, `material`, `items`, `panel`, `toml_view` depend only on `ui`; `packs` and `preview_session` add `config`/`platform`) |

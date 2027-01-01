@@ -8,6 +8,11 @@ zig build test
 python3 tests/<name>.py
 ```
 
+Run `zig build test-logs` for RediLogs filtering, parsing and redaction.
+`python3 tests/redilogs.py` needs Pillow and wl-clipboard. It checks both
+layouts with two theme colors, saved filters, the process menu, clipboard,
+export, live session updates, pause and boot switching.
+
 Run `zig build -Dnative-desktop=pixman test-native-suite` to compile the
 native desktop test groups together. The focused steps, such as
 `test-native-workspaces`, still build just their own tests. Session launch,
