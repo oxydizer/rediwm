@@ -15,6 +15,85 @@ The first runs the linked supervisor with disposable child substitutes,
 including loss, timeout and locked fallback. The second uses synthetic DRM
 pairs. ELF dependencies establish linkage only. Neither proves GPU execution.
 
+## Arch single-package candidate (build only)
+
+Use the reviewed **combined** Classic + Clint package recipe in a disposable
+build directory, with its normal package name and a unique candidate pkgrel.
+Retain the previous signed package, checksum and original login command for
+rollback. The two upstream examples cannot replace that recipe:
+
+- `packaging/arch/PKGBUILD` builds Classic from a floating Git source and
+  stages the program list via `scripts/install-session-root.sh`.
+- `packaging/arch/native/PKGBUILD` builds GLES with apps under
+  `/usr/lib/rediwm-native` and deliberately supplies no login entry.
+  Its `programs` check rejects unlisted executables.
+
+If the combined recipe or its canonical login files are unavailable, stop.
+Do not concatenate packages or generate another session entry. Keep all its
+normal dependencies, including Mesa/GBM, libdrm, seatd, PAM, FFmpeg and
+libva. Ensure `vulkan-headers` is in makedepends and `vulkan-icd-loader` in
+depends. Renoir qualification needs an operational AMD ICD (normally
+`vulkan-radeon`), not a mandatory AMD dependency for all machines.
+
+Pin **every** build to `e7a7b279c400dd5343690390842464ab21461475`.
+For a makepkg Git source use `#commit=` with that full SHA. Verify the
+clean checkout before building. Keep Classic and the normal GLES build
+(including apps, recorder, session, KMS, auth and Xwayland) unchanged.
+Append this inside Bash `build()` from the same checkout root. Set
+`_clint_prefix` at PKGBUILD top level to the normal GLES runtime install-prefix,
+never DESTDIR.
+For the native preview layout it is `/usr/lib/rediwm-native`, for a unified
+`/usr/bin` layout it is `/usr`. Match any explicit sysconfdir and CPU
+flags used by GLES.
+
+```bash
+test "$(git rev-parse HEAD)" = e7a7b279c400dd5343690390842464ab21461475 || return 1
+local vk="$srcdir/clint-vk-only"
+test ! -e "$vk" || return 1
+zig build --cache-dir "$srcdir/zig-cache" -Doptimize=ReleaseSafe \
+  -Dnative-desktop=vulkan -Dnative-vulkan-sibling=true \
+  -Dnative-kms=true -Dnative-auth=true -Dnative-xwayland=true \
+  -Dnative-session=true -Dnative-recorder=true \
+  -Dinstall-prefix="${_clint_prefix:?match the GLES runtime prefix}" \
+  --prefix "$vk" native-vulkan-sibling || return 1
+test "$(find "$vk" ! -type d -printf '%P\n')" = bin/rediwm-native-desktop-vulkan || return 1
+```
+
+After the normal `package()` staging and before final package validation,
+add just this file. Keep the original program lists for the original
+prefixes. If the combined recipe checks final inventory, add exactly the
+sibling to its expected files. Never use a glob to copy the Vulkan prefix.
+
+```bash
+local bin="$pkgdir${_clint_prefix:?}/bin" name=rediwm-native-desktop-vulkan
+local exe
+for exe in rediwm-native-session rediwm-native-desktop rediwm-recorder; do
+  test -x "$bin/$exe" && test ! -L "$bin/$exe" || return 1
+done
+test -x "$pkgdir/usr/bin/rediwm" && test -x "$pkgdir/usr/bin/rediwm-session" || return 1
+test ! -e "$bin/$name" && test ! -L "$bin/$name" || return 1
+install -m755 "$srcdir/clint-vk-only/bin/$name" "$bin/$name" || return 1
+readelf -d "$bin/$name" | grep -E 'NEEDED.*libvulkan[.]so' || return 1
+readelf -d "$bin/rediwm-native-desktop" | grep -E 'NEEDED.*libGLESv2[.]so' || return 1
+```
+
+Use `makepkg --cleanbuild` as the normal builder with dependencies already
+available. Do not use install or sync-dependency flags. Compare
+`pacman -Qlp` inventories against the same-pin combined build without the
+addition. Require exactly one added executable, all apps retained and
+byte-identical Wayland session entries, launchers, DM and PAM configuration
+(compare extracted files with `bsdtar` in separate temporary directories).
+Record the candidate package SHA-256 and verify the supervisor, default
+compositor and recorder match the control build. Reject any unexpected diff.
+
+The new executable belongs at **the real supervisor's directory** plus
+`/rediwm-native-desktop-vulkan` (for example
+`/usr/lib/rediwm-native/bin/rediwm-native-desktop-vulkan`).
+`src/session_main.zig:102–131` resolves both binaries there. Packaging
+does not select Vulkan. Use the approved one-shot procedure below only
+after independent review. Roll back by omitting the opt-in, or restore the
+previous verified combined package through the existing recovery procedure.
+
 ## Renoir, only after separate approval
 
 1. Record the known-good GLES package revision, original canonical Clint
