@@ -11,6 +11,10 @@ import time
 
 from PIL import Image
 
+# The native fixture imports its seat helper as a sibling module.
+if os.environ.get("REDIWM_TEST_BACKEND") == "clint":
+    sys.path.insert(0, str(Path(__file__).resolve().parent / "native_scene"))
+
 from ipc_client import IPCClient, spawn_compositor, stop_process
 from desktop_zoom import build_client
 from ui_driver import UIDriver
@@ -348,13 +352,22 @@ def check_default_body_after_fold(ipc):
         assert post(client, "Owner replacement", replaces=explicit) == explicit
         close(client, explicit)
         assert record(explicit)["closed"]
-        timed = post(client, "Short expiry", timeout=650)
-        wait_for(lambda: record(timed)["closed"], "explicit expiry closes")
+        timed = post(client, "Short named-only expiry", timeout=650, actions=["review", "Review"])
+        wait_for(lambda: record(timed)["closed"], "explicit named-only expiry closes")
+        timed_default = post(client, "Short default expiry", timeout=650)
+        # The original sender remains connected. The preview deadline may
+        # expire, but the real card action must still invoke that notification.
+        time.sleep(0.85)
+        assert not record(timed_default)["closed"], "default action expired with its toast"
+        wait_for(lambda: select("notification_read", timed_default), "timed default card body")
+        ipc.click()
+        wait_for(lambda: (timed_default, "default") in drain(), "timed default remains actionable")
+        wait_for(lambda: record(timed_default)["closed"], "timed default closes when invoked")
         transient = post(client, "Transient", transient=True)
         wait_for(lambda: record(transient)["closed"], "transient default expires", timeout=7)
         wait_for(lambda: select("notification_read", transient), "closed card body by ID")
         ipc.click()
-        assert drain() == [(uid, "default")], actions
+        assert drain() == [(uid, "default"), (timed_default, "default")], actions
         ipc.clear_notifications("all")
         # More live default actions than max_visible remain bounded by
         # history, not by preview stacking.
@@ -372,7 +385,7 @@ def check_default_body_after_fold(ipc):
         wait_for(lambda: (drain() is not None) and (ids[0], 1) in closes, "eviction emits close")
         assert closes.count((ids[0], 1)) == 1
         assert len(ipc.get_notifications()["history"]) == 50
-        assert actions == [(uid, "default")], actions
+        assert actions == [(uid, "default"), (timed_default, "default")], actions
         print("PASS: folded default action, isolated group control, expiry, transient, ownership, disconnect and eviction")
     finally:
         client.signal_unsubscribe(subscription)
@@ -472,6 +485,7 @@ dnd_bypass = true
         config_content=config,
         env_extra={
             "REDIWM_FORCE_DBUS": "1", "HOME": str(home),
+            "DBUS_SESSION_BUS_ADDRESS": os.environ["DBUS_SESSION_BUS_ADDRESS"],
             "XDG_CONFIG_HOME": str(tmp_dir / "config"),
             "XDG_DATA_HOME": str(tmp_dir / "data"),
             "XDG_CACHE_HOME": str(tmp_dir / "cache"),
@@ -490,6 +504,10 @@ dnd_bypass = true
                 f"D-Bus service {NAME} registered",
                 timeout=5.0,
             )
+
+            if "--retention-only" in sys.argv:
+                check_default_body_after_fold(ipc)
+                return
 
             # 2. Test GetCapabilities
             print("2. Testing GetCapabilities...")
@@ -521,7 +539,8 @@ dnd_bypass = true
             # 4. Post first notification via D-Bus Notify
             # signature: susssasa{sv}i
             print("4. Testing Notify method...")
-            # "test_app", replaces_id=0, icon="", summary="First Title", body="First Body", 2 actions ("default", "Open"), 0 hints, timeout=5000
+            # Named action keeps explicit timeout in this one-shot busctl fixture.
+            # "test_app", replaces_id=0, icon="", summary="First Title", body="First Body", 2 actions ("review", "Review"), 0 hints, timeout=5000
             res = bus_call(
                 "Notify",
                 "susssasa{sv}i",
@@ -531,8 +550,8 @@ dnd_bypass = true
                 "First Title",
                 "First Body",
                 2,
-                "default",
-                "Open",
+                "review",
+                "Review",
                 0,
                 5000,
             )
@@ -569,8 +588,8 @@ dnd_bypass = true
                 "Updated Title",
                 "Updated Body",
                 2,
-                "default",
-                "Open",
+                "review",
+                "Review",
                 0,
                 5000,
             )
@@ -585,7 +604,7 @@ dnd_bypass = true
 
             # 6. Test invoke_notification_action and ActionInvoked signal
             print("6. Testing invoke_notification_action and ActionInvoked signal...")
-            ipc.invoke_notification_action(id1, "default")
+            ipc.invoke_notification_action(id1, "review")
 
             # Verify signal received by dbus-monitor
             def check_action_signal():
@@ -941,13 +960,14 @@ def check_bus_eof(tmp_dir):
 
 def main():
     if "--private" not in sys.argv:
-        cmd = ["dbus-run-session", "--", sys.executable, __file__, "--private"]
+        cmd = ["dbus-run-session", "--", sys.executable, __file__, "--private", *sys.argv[1:]]
         sys.exit(subprocess.call(cmd))
 
     with tempfile.TemporaryDirectory(prefix="rediwm-notif-test-") as td:
         test_notifications(Path(td))
-    with tempfile.TemporaryDirectory(prefix="rediwm-notif-eof-") as td:
-        check_bus_eof(Path(td))
+    if "--retention-only" not in sys.argv:
+        with tempfile.TemporaryDirectory(prefix="rediwm-notif-eof-") as td:
+            check_bus_eof(Path(td))
 
 
 if __name__ == "__main__":

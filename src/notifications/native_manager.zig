@@ -450,8 +450,12 @@ test "native notification model sends a private token before the exact ordinary 
     try body.string("Activate");
     try body.endArray(actions);
     const hints = try body.beginArray(8);
+    // Explicit transient delivery remains finite even with a default action.
+    try body.string("transient");
+    try body.variant("b");
+    try body.boolean(true);
     try body.endArray(hints);
-    try body.int(i32, 20000); // Finite action, not the retained default policy.
+    try body.int(i32, 20000);
     var req = try wire.encode(t.allocator, .method_call, 0, 77, .{ .sender = ":1.18", .path = "/org/freedesktop/Notifications", .interface = "org.freedesktop.Notifications", .member = "Notify", .signature = "susssasa{sv}i" }, &body);
     defer req.deinit();
     try handlers.For(Manager).handleNotify(&m, &conn, try wire.decode(req.bytes.items));
