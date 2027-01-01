@@ -91,6 +91,7 @@ pub const Change = struct {
     at_ms: i64, // raw CLOCK_MONOTONIC milliseconds, NOT anim.nowMs()
     focus: ?u64 = null, // window id that held keyboard focus before this change
     window: ?WindowState = null,
+    docked_peer: ?u64 = null,
     camera: ?CameraState = null,
     snapshot: ?*LayoutSnapshot = null,
 
@@ -163,7 +164,7 @@ pub const Undo = struct {
             .resize => {
                 if (live == .window and change.window != null) {
                     const snap = change.window.?;
-                    if (snap.x == live.window.x and snap.y == live.window.y and
+                    if (change.docked_peer == null and snap.x == live.window.x and snap.y == live.window.y and
                         snap.width == live.window.width and snap.height == live.window.height and
                         snap.layout.eql(live.window.layout))
                     {
@@ -227,7 +228,7 @@ pub const Undo = struct {
             if (prev.kind == change.kind and now_ms - prev.at_ms < 600) {
                 const same_window = windowId(prev.*) == windowId(change) and windowId(change) != 0;
                 const same_camera = prev.camera != null and change.camera != null and prev.window == null and change.window == null;
-                if (same_window or same_camera) {
+                if ((same_window and prev.docked_peer == change.docked_peer) or same_camera) {
                     prev.at_ms = now_ms;
                     change.deinit();
                     return;
