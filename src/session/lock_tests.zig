@@ -198,6 +198,10 @@ test "lock authentication failure stays locked and success releases lock state" 
     // Releasing announces the unlock: no supervisor fd and no logind here.
     server.environ = std.process.Environ.empty;
     server.power = null;
+    // Unlock also consults the optional event-sound and notification services.
+    server.notifications = null;
+    server.config.notifications.dnd = false;
+    server.sounds = .{};
     for ([_]c_int{ 1, 2, 3, 4, 0 }) |scenario| {
         fixture.rediwm_test_auth_scenario(scenario);
         const lock = try gpa.create(Lock);
