@@ -1,4 +1,4 @@
-//! Read-only provider status; app secrets never enter Control Center.
+//! Provider status and a protected prompt request; app secrets never enter Control Center.
 const std = @import("std");
 const i18n = @import("i18n");
 const panel = @import("../panel.zig");
@@ -24,6 +24,25 @@ fn openServices(raw: ?*anyopaque, _: usize) void {
     keys.owner(raw).selectPage(.services);
 }
 
+fn changePassword(raw: ?*anyopaque, _: usize) void {
+    const cc = keys.owner(raw);
+    const serial = cc.window.action_serial;
+    if (!cc.server.state.vault_password_change_available or cc.key_settings.vault_change_pending) return;
+    cc.key_settings.vault_change_failed = serial == 0;
+    if (serial != 0) {
+        cc.key_settings.vault_change_pending = true;
+        cc.server.link.act(.{ .vault_password_change = serial }, passwordPrompted);
+    }
+    cc.refresh();
+}
+
+fn passwordPrompted(server: *@import("../Host.zig"), result: anyerror!void) void {
+    const cc = server.input.open_control_center orelse return;
+    cc.key_settings.vault_change_pending = false;
+    cc.key_settings.vault_change_failed = if (result) |_| false else |_| true;
+    cc.refresh();
+}
+
 pub fn card(self: *keys.Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !Widget {
     if (self.provider.status == .idle) probe(cc);
     const status = switch (self.provider.status) {
@@ -40,6 +59,11 @@ pub fn card(self: *keys.Section, cc: *panel.ControlCenter, a: std.mem.Allocator)
     if (!cc.server.config.secret_service_enabled) {
         try children.append(a, keys.text(i18n.tr("RediWM Secret Service startup is disabled."), true));
         try children.append(a, keys.button(cc, "keys_secret_services_link", i18n.tr("Open Services"), 0, false, openServices));
+    }
+    if (cc.server.config.secret_service_enabled) {
+        try children.append(a, keys.button(cc, "keys_secret_change_password", i18n.tr("Change vault password"), 0,
+            !cc.server.state.vault_password_change_available or self.vault_change_pending, changePassword));
+        if (self.vault_change_failed) try children.append(a, keys.text(i18n.tr("Could not open password prompt"), true));
     }
     try children.append(a, keys.button(cc, "keys_secret_provider_refresh", i18n.tr("Refresh"), 0, self.provider.status == .checking, refresh));
     return keys.card(a, children.items);

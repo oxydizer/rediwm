@@ -1660,6 +1660,10 @@ msgstr ""
 msgid "Change this queue identifier"
 msgstr ""
 
+#: src/control_center/sections/keys_secrets.zig
+msgid "Change vault password"
+msgstr ""
+
 #: src/control_center/sections/shortcut_catalog.zig
 msgid "Change window depth."
 msgstr ""
@@ -2638,7 +2642,7 @@ msgstr ""
 msgid "Could not open new window"
 msgstr ""
 
-#: src/files/archive_password_dialog.zig
+#: src/control_center/sections/keys_secrets.zig src/files/archive_password_dialog.zig
 msgid "Could not open password prompt"
 msgstr ""
 

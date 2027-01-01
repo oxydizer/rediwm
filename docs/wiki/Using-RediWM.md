@@ -361,6 +361,15 @@ Start menu cog. It's a normal window covering display modes, scale, night
 light, input, audio, appearance, shortcuts and the desktop canvas. Changes are
 written to the config and your comments stay intact.
 
+### App Secrets
+
+On Clint, open Settings → Keys & Secrets → App Secrets. **Change vault
+password** is available when RediWM's own initialized Secret Service vault is
+running. It opens the protected password prompt, not an editor in Settings.
+Enter the current vault password, the new password and its confirmation. You
+can also use Ctrl+Alt+Shift+P. If the new vault password matches the login
+password, the optional login unlock can open it at the next password login.
+
 ## Locking
 
 - The lock screen covers every output. Escape clears the field and never

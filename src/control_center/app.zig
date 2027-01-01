@@ -97,6 +97,12 @@ pub const App = struct {
         panel.pointerMotion(self.cc, x, y);
     }
 
+    /// The AppKit host clears this before dispatch returns. Repeats, focus
+    /// leave and synthetic widget callbacks cannot borrow an old serial.
+    pub fn setActionSerial(self: *App, serial: u32) void {
+        self.cc.window.action_serial = serial;
+    }
+
     pub fn handleButton(self: *App, button: u32, pressed: bool) void {
         self.interruptAxisGesture();
         const left = 0x110;

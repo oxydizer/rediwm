@@ -179,6 +179,8 @@ pub const State = struct {
     keyboard_brightness: ?f32 = null,
     app_colors: AppColors = .{},
     transfers: bool = false,
+    /// Clint's own initialized vault can open a protected password editor.
+    vault_password_change_available: bool = false,
     /// The theme file given on the command line, saved to instead of the config.
     theme_path: ?[]const u8 = null,
     /// The wallpaper file being shown.
@@ -220,6 +222,8 @@ pub const Action = union(enum) {
     volume_moved,
     /// Play a sound of the catalog by name, also one that is turned off.
     preview_sound: []const u8,
+    /// An input serial from the focused Settings client; no password data.
+    vault_password_change: u32,
     /// The proxy preference was written: new apps start with it.
     proxy_changed,
     /// The active theme's files were replaced.
