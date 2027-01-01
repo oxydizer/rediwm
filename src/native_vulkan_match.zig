@@ -41,7 +41,14 @@ pub const Selection = struct {
 
 test "physical Vulkan requires one exact DRM pair and a matching override" {
     const expect = std.testing.expect;
-    var props = .{ .hasPrimary = @as(u32, 1), .hasRender = @as(u32, 1), .primaryMajor = @as(i64, 226), .primaryMinor = @as(i64, 1), .renderMajor = @as(i64, 226), .renderMinor = @as(i64, 130) };
+    var props: struct {
+        hasPrimary: u32,
+        hasRender: u32,
+        primaryMajor: i64,
+        primaryMinor: i64,
+        renderMajor: i64,
+        renderMinor: i64,
+    } = .{ .hasPrimary = 1, .hasRender = 1, .primaryMajor = 226, .primaryMinor = 1, .renderMajor = 226, .renderMinor = 130 };
     const wanted = Pair.fromProperties(props).?;
     var choice: Selection = .{ .wanted = wanted };
     props.hasRender = 0;
