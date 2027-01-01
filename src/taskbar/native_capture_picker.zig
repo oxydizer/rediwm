@@ -264,10 +264,16 @@ fn state(self: *const Picker, item: Toolbar.Control) ui.widgets.button.State {
 }
 
 pub fn paint(self: *Picker, ptr: [*c]u32) bool {
+    return self.paintAtScale(ptr, self.box.width, self.box.height, 1);
+}
+
+/// `width` x `height` device pixels: glyphs keep their edges at any scale.
+pub fn paintAtScale(self: *Picker, ptr: [*c]u32, width: i32, height: i32, scale: f32) bool {
     if (!self.open or self.box.width <= 0 or self.box.height <= 0) return false;
-    const pixels = ptr[0..@intCast(self.box.width * self.box.height)];
+    if (ptr == null or width <= 0 or height <= 0 or scale <= 0 or !std.math.isFinite(scale)) return false;
+    const pixels = ptr[0 .. std.math.mul(usize, @intCast(width), @intCast(height)) catch return false];
     @memset(pixels, 0);
-    var renderer = ui.paint.Renderer.init(pixels, self.box.width, self.box.height, 1);
+    var renderer = ui.paint.Renderer.init(pixels, width, height, scale);
     const palette = ui.theme.shellPalette();
     renderer.palette = palette;
     const selection = if (self.window_mode and self.window_hover.id != 0) Capture.Region{
@@ -476,4 +482,38 @@ test "native screenshot outline paints shell accent and explicit override while 
         try t.expectEqual(@as(u32, 0), pixels[20 * 64 + 20]);
         try t.expect(pixels[0] != 0);
     }
+}
+
+test "native screenshot picker is drawn for the display, with the close button's own cross" {
+    const t = std.testing;
+    var bar: @import("native.zig") = .{};
+    bar.picker.show(.{ .width = 800, .height = 200 }, false);
+    try t.expect(bar.menuPhysicalRaster());
+    const width = 1000;
+    const height = 250;
+    const seen = try t.allocator.alloc(u32, width * height);
+    defer t.allocator.free(seen);
+    try t.expect(bar.menuPaintPhysical(seen.ptr, width, height, 1.25));
+    // The button alone on the toolbar's ground, at the display's density.
+    const want = try t.allocator.alloc(u32, width * height);
+    defer t.allocator.free(want);
+    @memset(want, 0);
+    var renderer = ui.paint.Renderer.init(want, width, height, 1.25);
+    const palette = ui.theme.shellPalette();
+    renderer.palette = palette;
+    renderer.fillRect(0, 0, 800, 200, .{ .color = ui.theme.global.screenshot_shade });
+    const toolbar = bar.picker.toolbar;
+    renderer.fillRect(f(toolbar.box.x), f(toolbar.box.y), f(toolbar.box.width), Toolbar.bar_height, .{ .color = palette.window_bg });
+    const cancel = rect(toolbar.cancel, toolbar.box);
+    ui.widgets.button.paint(&renderer, cancel, .{ .variant = .chrome, .icon = .close }, .{});
+    const left: usize = @intFromFloat(@ceil(cancel.x * 1.25));
+    const top: usize = @intFromFloat(@ceil(cancel.y * 1.25));
+    const side: usize = @intFromFloat(@floor(cancel.w * 1.25) - 1);
+    const ground = want[top * width + left];
+    var inked: usize = 0;
+    for (top..top + side) |y| for (left..left + side) |x| {
+        try t.expectEqual(want[y * width + x], seen[y * width + x]);
+        inked += @intFromBool(want[y * width + x] != ground);
+    };
+    try t.expect(inked > 40);
 }

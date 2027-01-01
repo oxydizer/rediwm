@@ -12,16 +12,17 @@ const frame_clip = @import("native_frame_clip.zig");
 const Views = wl.Iterator(View, "link");
 const pair = @import("native_pair_presentation.zig");
 const geometry = @import("native_model_geometry.zig");
+const backdrop = @import("native_backdrop.zig");
 
 // One draw for each output that a view touches, cropped to that output.
 fn layoutView(server: *Server, view: *View) bool {
     view.visible_outputs = 0;
     c.output_membership(view, c.output_intersections(server, view));
-    if (view.item.content.opacity == 0 or !frame_clip.supported(view.item.clip)) return true;
+    if (view.item.content.opacity == 0 or !frame_clip.drawable(server, view)) return true;
     const box = view.box;
     var clipping: ?Box = null;
-    if (view.surface) |surface| if (pair.plan(surface)) |p| {
-        clipping = geometry.fromModel(geometry.toModel(box).intersection(p.retained) orelse return true);
+    if (view.surface) |surface| if (pair.retained(surface)) |kept| {
+        clipping = geometry.fromModel(geometry.toModel(box).intersection(kept) orelse return true);
     };
     const visible = clipping orelse box;
     for (server.heads[0..server.head_count], 0..) |*head, i| {
@@ -44,29 +45,35 @@ fn layoutView(server: *Server, view: *View) bool {
         c.pixman_region32_init(&no_region);
         defer c.pixman_region32_fini(&no_region);
         if (!c.surface_layout_apply(&source, crop, &no_region)) continue;
+        const shape = frame_clip.physical(view.item.clip, head);
+        if (view.item.clip != null and view.item.clip.*.sector_texture_height > 0 and
+            (!frame_clip.sector(shape) or !(shape.sector_height > 0) or
+                !std.math.isFinite(shape.sector_height) or !std.math.isFinite(shape.sector_border))) continue;
         const draw: *Draw = @ptrCast(@alignCast(c.wl_array_add(&server.draws, @sizeOf(Draw)) orelse return false));
         draw.* = .{
             .view = view,
             .head = @intCast(i),
             .source = source,
             .target = c.output_pixels(head, .{ .x = x, .y = y, .width = source.dest_width, .height = source.dest_height }),
-            .frame_clip = frame_clip.physical(view.item.clip, head),
+            .frame_clip = shape,
+            .backdrop = backdrop.physical(server, view.backdrop, head),
         };
     }
     return true;
 }
 
 pub fn composite(view: *View, target: ?*Image, source: Box, destination: Box, shape: frame_clip.Shape) bool {
+    // GLES can fail after layout. Never composite a polar draw as a flat mask.
+    if (shape.sector_height != 0 or shape.sector_border != 0) return true;
     if (view.preview_layer and (view.preview_source == null or view.buffer.*.image == null or view.buffer.*.image != view.preview_source.*.visual.buffer.*.image)) return true;
     if (@hasDecl(c, "gpu_materialize")) {
         if (!c.gpu_materialize(view.buffer.*.image)) return false;
     }
     const preview = view.preview_source;
     const image = c.color_software(if (preview != null) &preview.*.visual else view) orelse return false;
-    const matrix = if (view.surface != null) &view.surface.*.source_matrix else null;
     var mask = view.mask;
     const generated = !frame_clip.filled(shape, destination);
-    const fade = !generated and view.surface == null and mask == null and view.item.content.opacity < 1;
+    const fade = !generated and view.item.content.opacity < 1 and (mask == null or view.item.content.opacity != view.buffer.*.alpha_multiplier);
     if (generated) mask = frame_clip.newMask(shape, destination, view.item.content.opacity) orelse return false else if (fade) mask = solid(view.item.content.opacity) orelse return false;
     defer if (generated or fade) {
         _ = c.pixman_image_unref(mask);
@@ -79,9 +86,7 @@ pub fn composite(view: *View, target: ?*Image, source: Box, destination: Box, sh
         defer _ = c.pixman_image_set_transform(image, &preview.*.source_matrix);
         return c.output_blit(image, mask, target, &view.preview_matrix, source, destination);
     }
-    if (view.physical_raster)
-        return @import("native_shell_raster.zig").blit(image, mask, target, source, destination, view.item.width, view.item.height);
-    return c.output_blit(image, mask, target, matrix, source, destination);
+    return @import("native_grade.zig").blit(view, image, mask, target, source, destination);
 }
 
 fn solid(opacity: f32) ?*Image {

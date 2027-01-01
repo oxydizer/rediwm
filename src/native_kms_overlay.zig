@@ -5,6 +5,7 @@ const c = @import("native_scene");
 const Timing = @import("native_kms_timing.zig");
 const window_model = @import("native_overlay_window.zig");
 const reuse = @import("native_overlay_reuse.zig");
+const backdrop = @import("native_backdrop.zig");
 const nowNs = @import("platform").clock.monotonicNs;
 const Path = c.struct_kms_path;
 const drm_planes = @import("native_kms_plane.zig");
@@ -71,7 +72,9 @@ pub fn liveBox(head: *const c.struct_output_head, window: *c.struct_surface, all
         const node: *c.struct_wl_list = link;
         link = node.next;
         const view: *c.struct_scene_view = @fieldParentPtr("link", node);
-        if (view.item.content.opacity == 0 or window_model.intersection(windowBox(view.box), visible) == null) continue;
+        // A blur also reads the pixels around its view.
+        const reads = if (view.backdrop.sigma > 0) backdrop.region(view.box, view.backdrop) else view.box;
+        if (view.item.content.opacity == 0 or window_model.intersection(windowBox(reads), visible) == null) continue;
         if (reuse.inGroup(view, window)) {
             seen = true;
         } else if (seen) {

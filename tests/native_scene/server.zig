@@ -10,7 +10,10 @@ const Server = c.struct_server;
 const Box = c.struct_rediwm_snap;
 const Image = c.pixman_image_t;
 const Resource = trace.Resource;
-const recorded: u64 = 15811644210659510996;
+// 15811644210659510996 until 5415ad19, which made the software renderer draw a
+// client surface with its opacity. Of 1,395,040 calls that changed one: the
+// blit of a surface with opacity 0 has a mask, which `masked` below checks.
+const recorded: u64 = 13459980386033875301;
 
 const calls = trace.Log(enum { run, terminate, idle, timer, remove, wire_error, publish, request_frame, defer_render, direct, finish, tree, popup, window, windows_changed, configure, forget, membership, order, feedback, damage, cull, capture, focus, snapshot, blit, pixels, state });
 const log = calls.log;
@@ -116,7 +119,12 @@ fn yes(_: *Server) callconv(.c) bool {
     return true;
 }
 comptime {
-    for (.{ "scale_init", "color_init", "layer_init", "init_dialogs", "init_xdg_foreign", "init_viewporter", "init_subcompositor", "init_pixels" }) |name| @export(&yes, .{ .name = name });
+    for (.{ "scale_init", "color_init", "layer_init", "init_dialogs", "init_system_bell", "init_xdg_foreign", "init_viewporter", "init_subcompositor", "init_pixels", "init_hints" }) |name| @export(&yes, .{ .name = name });
+}
+// Like the ones above, later than the recording and tested on its own
+// (protocols.zig). The real one would announce two globals more.
+export fn init_decorations(_: *Server) bool {
+    return true;
 }
 export fn init_presentation(_: *Server, clock: u32) bool {
     return clock == 1;
@@ -139,7 +147,18 @@ export fn output_membership(view: *c.struct_scene_view, mask: u32) void {
     view.outputs = mask;
     view.visible_outputs = mask;
 }
+/// Blits through a mask, and those whose mask lets something through.
+var masked: usize = 0;
+var visible_masks: usize = 0;
 export fn output_blit(_: ?*Image, mask: ?*Image, target: ?*Image, matrix: ?*const c.pixman_transform_t, source: Box, box: Box) bool {
+    if (mask) |image| {
+        masked += 1;
+        var alpha: u32 = 0xffffffff;
+        const pixel = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 1, 1, &alpha, 4) orelse return false;
+        defer _ = c.pixman_image_unref(pixel);
+        c.pixman_image_composite32(c.PIXMAN_OP_SRC, image, null, pixel, 0, 0, 0, 0, 0, 0, 1, 1);
+        if (alpha >> 24 != 0) visible_masks += 1;
+    }
     log(.blit, .{ mask != null, target == server.output, matrix != null, source.x, source.y, source.width, source.height, box.x, box.y, box.width, box.height });
     return !blit_fails;
 }
@@ -279,6 +298,30 @@ export fn window_auto_place(_: *Surface, _: Box, _: u32) bool {
 // The real pair/transaction fixtures own window bounds and eligibility.
 export fn window_bounds(_: *Surface) Box {
     unreachable;
+}
+// The real layout, chip and border code that the server object contains names
+// these too. No step here has a layout, a seat or a desktop to reach them by:
+// one that does fails, and is not answered with a guess.
+export fn window_owner(_: *Surface) *Surface {
+    @panic("the server replay has no window owners");
+}
+export fn window_visible(_: ?*const Surface) bool {
+    @panic("the server replay shows no windows");
+}
+export fn window_raise(_: *Surface) void {
+    @panic("the server replay raises no window");
+}
+export fn window_refresh(_: *Server) void {
+    @panic("the server replay changes no window state");
+}
+export fn popup_placement(_: *Surface) Box {
+    @panic("the server replay places no popup");
+}
+export fn scale_membership(_: ?*Surface, _: u32) void {
+    @panic("the server replay has a membership of its own");
+}
+export fn desktop_changed(_: *Server) void {
+    @panic("the server replay has no desktop");
 }
 export fn window_ack(_: ?*c.struct_wl_client, resource: Resource, _: u32) void {
     const surface: *Surface = @ptrCast(@alignCast(slots[trace.number(resource)].data.?));
@@ -529,6 +572,8 @@ test "server startup, surfaces, frames and teardown replay the recording" {
     _ = std.c.close(pipe[0]);
     try expect(failed == 0 and std.mem.eql(u8, line[0..@intCast(size)], "ready native-t\n"));
     try leaveRuntime();
+    // The one surface that turned invisible between its layout and its drawing.
+    try expect(masked == 1 and visible_masks == 0);
     try calls.expectComplete();
     try std.testing.expectEqual(recorded, trace.hash);
 }

@@ -1,6 +1,8 @@
 //! Config file editing: rewrite or splice one section of the TOML in place.
 
 const std = @import("std");
+const config_path = @import("path.zig");
+const readConfig = config_path.read;
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const theme_mod = @import("ui").theme;
@@ -56,7 +58,9 @@ pub fn replaceThemeSection(allocator: Allocator, io: Io, path: []const u8, theme
 pub fn replaceThemeOverrides(allocator: Allocator, io: Io, path: []const u8, theme: Theme, defaults: Theme, base: []const u8) void {
     var buf: std.ArrayList(u8) = .empty;
     defer buf.deinit(allocator);
-    theme_mod.writeOverrides(allocator, &buf, theme, defaults, base) catch return;
+    const existing = readConfig(allocator, path) catch null;
+    defer if (existing) |bytes| allocator.free(bytes);
+    theme_mod.writeOverridesPreservingChromeHeight(allocator, &buf, theme, defaults, base, existing orelse "") catch return;
     rewriteSection(allocator, io, path, "[theme]", buf.items);
 }
 
@@ -64,7 +68,7 @@ pub fn replaceThemeOverrides(allocator: Allocator, io: Io, path: []const u8, the
 pub fn withThemeOverrides(allocator: Allocator, text: []const u8, theme: Theme, defaults: Theme, base: []const u8) ![]u8 {
     var section: std.ArrayList(u8) = .empty;
     defer section.deinit(allocator);
-    try theme_mod.writeOverrides(allocator, &section, theme, defaults, base);
+    try theme_mod.writeOverridesPreservingChromeHeight(allocator, &section, theme, defaults, base, text);
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(allocator);
     try spliceSection(allocator, &out, text, "[theme]", section.items);
@@ -84,9 +88,11 @@ pub fn replaceTaskbarThemeSection(allocator: Allocator, io: Io, path: []const u8
 /// header line included), or removes it for null, leaving everything else as
 /// it was. A section that is not there yet goes at the end.
 pub fn rewriteSection(allocator: Allocator, io: Io, path: []const u8, header: []const u8, body: ?[]const u8) void {
-    const existing = Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(1 << 20)) catch {
+    const existing = readConfig(allocator, path) catch |err| {
+        // A file that is there and cannot be read keeps what it has.
+        if (err != error.FileNotFound) return log.warn("rewrite '{s}' in '{s}': {}", .{ header, path, err });
         const text = body orelse return;
-        Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = text }) catch return;
+        config_path.create(allocator, io, path, text) catch |failure| log.warn("write '{s}' to '{s}': {}", .{ header, path, failure });
         return;
     };
     defer allocator.free(existing);
@@ -94,7 +100,7 @@ pub fn rewriteSection(allocator: Allocator, io: Io, path: []const u8, header: []
     var out: std.ArrayList(u8) = .empty;
     defer out.deinit(allocator);
     spliceSection(allocator, &out, existing, header, body) catch return;
-    Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = out.items }) catch |err| {
+    config_path.replace(allocator, io, path, config_path.save_suffix, out.items, existing) catch |err| {
         log.warn("rewrite '{s}' in '{s}': {}", .{ header, path, err });
     };
 }

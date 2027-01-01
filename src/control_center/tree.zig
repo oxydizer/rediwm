@@ -48,6 +48,7 @@ const ControlCenter = @import("ControlCenter.zig");
 const paintNavHighlights = ControlCenter.paintNavHighlights;
 
 pub fn buildTree(cc: *ControlCenter) void {
+    cc.content_generation +%= 1;
     cc.cancelPaste();
     if (cc.is_welcome) {
         ui.input.reset();
@@ -94,6 +95,7 @@ pub fn buildTree(cc: *ControlCenter) void {
     if (cc.page == .appearance) appearance_section.captureItemFocus(&cc.appearance);
     ui.input.reset();
     const has_services = true;
+    if (!cc.showingPage(.audio)) cc.event_sounds.leave();
     if (cc.page == .services and !has_services) cc.page = .general;
     if (!cc.search.empty()) {
         if (cc.page == .displays) {
@@ -193,6 +195,9 @@ fn buildPage(cc: *ControlCenter) void {
                 dev_card.name = "sound";
                 cc.append(dev_card);
             }
+            // Also without a sound server: it may only be starting.
+            @import("sections/event_sounds.zig").build(&cc.event_sounds, cc);
+            cc.append(cc.event_sounds.root);
         },
         .appearance => for (&cc.appearance.group_cards) |*row| {
             var framed = card(row.children);

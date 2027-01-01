@@ -7,6 +7,7 @@ const i18n = @import("i18n");
 const tr = i18n.tr;
 const main_mod = @import("main.zig");
 const Client = main_mod.Client;
+const client_kinetic = @import("client_kinetic.zig");
 
 /// The protocol's limit on tabs in one commit.
 const max_tabs = @import("ui").tab_strip.max_tabs;
@@ -16,6 +17,7 @@ pub fn attach(self: *Client) void {
 }
 
 pub fn select(self: *Client, id: u32) void {
+    client_kinetic.interrupt(self);
     const app = &self.app;
     if (app.close_tab != null) return;
     const i = app.findTab(id) orelse return;
@@ -24,6 +26,7 @@ pub fn select(self: *Client, id: u32) void {
 }
 
 pub fn close(self: *Client, id: u32) void {
+    client_kinetic.interrupt(self);
     const app = &self.app;
     if (app.close_tab != null) return;
     const i = app.findTab(id) orelse return;
@@ -33,11 +36,13 @@ pub fn close(self: *Client, id: u32) void {
 }
 
 pub fn newTab(self: *Client) void {
+    client_kinetic.interrupt(self);
     self.app.act(.new);
 }
 
 /// Moves the tab so that it ends at `index`; the selection stays on the same tab.
 pub fn move(self: *Client, id: u32, index: u32) void {
+    client_kinetic.interrupt(self);
     const app = &self.app;
     if (app.close_tab != null or app.tabs.items.len == 0) return;
     const from = app.findTab(id) orelse return;
@@ -53,6 +58,7 @@ pub fn move(self: *Client, id: u32, index: u32) void {
 /// The strip asked for this tab in a window of its own. The event loop opens it:
 /// a window cannot be made from inside an event.
 pub fn tearOff(self: *Client, id: u32) void {
+    client_kinetic.interrupt(self);
     const app = &self.app;
     if (!app.movable() or app.tabs.items.len < 2 or app.findTab(id) == null) return;
     app.tear_tab = id;
@@ -62,6 +68,8 @@ pub fn tearOff(self: *Client, id: u32) void {
 pub fn dropOn(from: *Client, id: u32, target: *@import("wayland").client.rediwm.TitlebarTabsV1, index: u32) void {
     const to = ClientTabs.windowFor(main_mod.open_windows.items, target) orelse return;
     if (to == from or !from.app.movable() or !to.app.movable() or to.app.closed) return;
+    client_kinetic.interrupt(from);
+    client_kinetic.interrupt(to);
     const tab = from.app.takeTab(id) orelse return;
     to.app.adoptTab(tab, index) catch {
         tab.deinit();
@@ -71,6 +79,7 @@ pub fn dropOn(from: *Client, id: u32, target: *@import("wayland").client.rediwm.
 
 /// The button's own press closes an open menu rather than reopening it.
 pub fn leading(self: *Client, x: f64) void {
+    client_kinetic.interrupt(self);
     self.app.openMenuAt(x);
 }
 

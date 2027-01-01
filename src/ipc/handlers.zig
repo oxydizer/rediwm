@@ -101,7 +101,7 @@ pub fn handleRequest(
         .storage_mount => |object| return @import("../storage/session_owner.zig").submit(server, client, request_id, object, false),
         .storage_unmount => |object| return @import("../storage/session_owner.zig").submit(server, client, request_id, object, true),
         .get_services => return @import("settings.zig").services(server, allocator),
-        .get_sounds => return .{ .ok = .{ .sounds = try @import("../audio/sounds.zig").inspect(server, allocator) } },
+        .get_sounds => return @import("../audio/sounds.zig").request(server, client, request_id, .inspect),
         .get_wallpaper => return @import("settings.zig").wallpaper(server, allocator),
         .theme_list => {
             const packs = try @import("config").theme_pack.list(allocator, server.io, server.environ, server.config.path);
@@ -211,10 +211,7 @@ pub fn handleAction(
             systemd.setMode(args.service, args.mode) catch |err| return .{ .err = @errorName(err) };
             return .{ .ok = .{ .service_mode = .{ .service = args.service, .mode = args.mode } } };
         },
-        .play_sound => |args| {
-            const pid = @import("../audio/sounds.zig").play(server, allocator, args.event) catch |err| return .{ .err = @errorName(err) };
-            return .{ .ok = .{ .sound_playback = .{ .event = args.event, .pid = pid } } };
-        },
+        .play_sound => |args| return @import("../audio/sounds.zig").request(server, client, request_id, .{ .play = args.event }),
         .theme_apply => |args| {
             const reply = settingsReply(client, request_id);
             @import("../config_runtime/theme_pack.zig").request(server, args.id, false, reply) catch |err| return .{ .err = @errorName(err) };
@@ -322,6 +319,10 @@ pub fn handleAction(
             const output = server.getDefaultOutput() orelse return .{ .err = "NoOutput" };
             output.openMenu(.launcher);
             server.scheduleFrames();
+            return .{ .ok = .handled };
+        },
+        .show_desktop => {
+            @import("../show_desktop.zig").toggle(server) catch |err| return .{ .err = @errorName(err) };
             return .{ .ok = .handled };
         },
         .open_start_menu => {
@@ -527,15 +528,8 @@ test {
 pub fn inputSourcesData(server: *Server, allocator: std.mem.Allocator) !protocol.InputSourcesData {
     const manager = server.input_sources orelse return .{};
     const list = manager.sources();
-    const out = try allocator.alloc(protocol.InputSourceData, list.len);
-    for (list, out) |source, *item| item.* = .{ .kind = @tagName(source.kind), .id = source.id, .name = source.name, .label = source.label };
     const active_layout: ?u32 = if (list.len == 0) null else @intCast(@min(manager.active_group, manager.layoutCount() -| 1));
-    return .{
-        .sources = out,
-        .active = if (manager.activeIndex()) |index| @intCast(index) else null,
-        .active_layout = active_layout,
-        .fcitx_running = manager.fcitxRunning(),
-    };
+    return @import("input_state.zig").sources(allocator, list, manager.activeIndex(), active_layout, manager.fcitxRunning());
 }
 
 const Desktop = struct {

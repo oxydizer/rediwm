@@ -14,6 +14,9 @@ var held: ?*c.pixman_image_t = null;
 var last_error: ?u32 = null;
 var freed: usize = 0;
 
+export fn touch_active(_: *const c.struct_touch) bool {
+    return false;
+}
 export fn repaint(_: *Server) void {
     repaints += 1;
 }
@@ -52,6 +55,7 @@ export fn wl_resource_get_client(_: Resource) ?*c.struct_wl_client {
 }
 extern fn test_window_open(surface: *Surface) void;
 
+export fn desktop_changed(_: *c.struct_server) void {}
 export fn wl_client_post_no_memory(_: ?*c.struct_wl_client) void {}
 export fn wl_resource_set_implementation(resource: Resource, requests: ?*const anyopaque, data: ?*anyopaque, gone: c.wl_resource_destroy_func_t) void {
     const target = slot(resource);
@@ -668,7 +672,7 @@ test "live paired half intent uses actual rendered unequal Buttons and Border ri
     defer for (pair) |s| c.wl_array_release(&s.serials);
     fixtureBand(true);
     fixtureStyle(4, 0xff00ff00);
-    fixtureRadius(10); // Theme radius must not round the acquired fixed pair.
+    fixtureRadius(10); // Acquired tiles round; only the active pair lease is rectangular.
     defer fixtureRadius(0);
     fixtureButtonsSurface(pair[0]);
     defer fixtureButtonsSurface(null);
@@ -690,6 +694,10 @@ test "live paired half intent uses actual rendered unequal Buttons and Border ri
     var halves: [2]c.struct_half_placement = @splat(.{});
     for (pair, &halves) |s, *half| try expect(c.window_half_target(s, half, true));
     try expect(halves[0].rim_depth == 2 and halves[1].rim_depth == 6);
+    for (pair, halves) |s, half| {
+        try expect(s.visual.item.clip != null);
+        try expect(s.visual.item.clip.*.radii[0] == 10 + @as(f64, @floatFromInt(half.rim_depth)));
+    }
     try expect(halves[0].box.x == 8 and halves[0].box.width == 388 and halves[1].box.x == 404 and halves[1].box.width == 388);
     // The actual rendered Buttons inner edge emits a normal resize edge;
     // the complementary Border rim remains a band command, never resize.
@@ -733,6 +741,30 @@ test "live paired half intent uses actual rendered unequal Buttons and Border ri
     // it even before the peer commits. Retained outer pixels stay white.
     try expect(pixels[250 * stride + 475] == 0xffffffff);
     try expect(pixels[250 * stride + 525] != 0xffffffff and pixels[250 * stride + 525] != pixels[250 * stride + 562]);
+    // A theme's outline stays during the lease: it cuts the fill of the gap,
+    // and its ring runs over that fill.
+    const at = struct {
+        fn pixel(target: *c.struct_server, x: i32, y: i32) u32 {
+            const row: usize = @intCast(@divTrunc(y * 5, 4));
+            const width: usize = @intCast(@divTrunc(c.pixman_image_get_stride(target.output), 4));
+            return c.pixman_image_get_data(target.output)[row * width + @as(usize, @intCast(@divTrunc(x * 5, 4)))];
+        }
+    }.pixel;
+    const notch = .{ .x = desired[0].x + desired[0].width - 20, .y = desired[0].y + 230 };
+    const ring_x = desired[0].x + desired[0].width - 41;
+    const filled = [_]u32{ at(server, notch.x, notch.y), at(server, ring_x, notch.y) };
+    fixtureShape(true);
+    server.full_repaint = true;
+    _ = try Policy.frame(server);
+    try receipt(pair, desired);
+    for (pair) |s| try expect(s.visual.item.clip != null and s.visual.item.clip.*.poly_count == 8);
+    try expect(at(server, notch.x, notch.y) != filled[0] and at(server, notch.x, notch.y) == at(server, 2, 2));
+    // The rings are red and blue here, the fill mostly green.
+    try expect(at(server, ring_x, notch.y) >> 8 & 0xff < 0x30 and filled[1] >> 8 & 0xff > 0x60);
+    fixtureShape(false);
+    server.full_repaint = true;
+    _ = try Policy.frame(server);
+    try expect(pair[0].visual.item.clip == null and at(server, notch.x, notch.y) == filled[0]);
     var sx: c.wl_fixed_t = 0;
     var sy: c.wl_fixed_t = 0;
     try expect(c.surface_at(server, 420 * 256, 200 * 256, &sx, &sy) == null);
@@ -758,6 +790,9 @@ test "live paired half intent uses actual rendered unequal Buttons and Border ri
     try expect(!fixturePairActive(server) and pixels[250 * stride + 525] == 0xffffffff);
     for (pair, &halves, desired) |s, *half, outer| {
         try expect(c.window_half_target(s, half, true) and std.meta.eql(half.box, outer));
+        // Both real acquisitions have retired the rectangular lease.
+        try expect(s.visual.item.clip != null);
+        try expect(s.visual.item.clip.*.radii[0] == 10 + @as(f64, @floatFromInt(half.rim_depth)));
         try expect(s.restore.width == 300 and s.serials.size == 0);
     }
     try expect(halves[1].box.x - (halves[0].box.x + halves[0].box.width) == 8);
@@ -1282,6 +1317,7 @@ test "a new window takes the keyboard like in Classic, but not from a game" {
 }
 
 extern fn fixtureRadius(value: f32) void;
+extern fn fixtureShape(enabled: bool) void;
 
 test "125 percent native rim joins the actual CSD rounded contour without covering client alpha" {
     const Policy = struct {
@@ -1511,17 +1547,64 @@ test "floating frame, client and subsurface share rounded pixel coverage, input 
     fixtureRadius(10);
     _ = try Policy.frame(server);
     try expect(surface.visual.item.clip != null);
-    const entries: [*]const c.struct_window_configure = @ptrCast(@alignCast(surface.serials.data.?));
-    const req = entries[surface.serials.size / @sizeOf(c.struct_window_configure) - 1];
-    try expect(c.window_take_configure(surface, req.serial));
-    if (surface.latest) |old| _ = c.pixman_image_unref(old);
-    surface.latest = c.pixman_image_create_bits(c.PIXMAN_x8r8g8b8, req.box.width, req.box.height, null, 0).?;
-    surface.pending_window.geometry = .{ .width = req.box.width, .height = req.box.height };
-    surface.attached = true;
-    surface.geometry_dirty = true;
-    c.tree_commit(surface, true);
+    const Acquired = struct {
+        fn commitLatest(s: *Surface) !void {
+            const entries: [*]const c.struct_window_configure = @ptrCast(@alignCast(s.serials.data.?));
+            const req = entries[s.serials.size / @sizeOf(c.struct_window_configure) - 1];
+            try expect(c.window_take_configure(s, req.serial));
+            if (s.latest) |old| _ = c.pixman_image_unref(old);
+            const image = c.pixman_image_create_bits(c.PIXMAN_x8r8g8b8, req.box.width, req.box.height, null, 0).?;
+            @memset(c.pixman_image_get_data(image)[0..@intCast(req.box.width * req.box.height)], 0xffffffff);
+            s.latest = image;
+            s.pending_window.geometry = .{ .width = req.box.width, .height = req.box.height };
+            s.attached = true;
+            s.geometry_dirty = true;
+            c.tree_commit(s, true);
+        }
+        fn rounded(s: *Surface, child_surface: *Surface, compositor: *Server) !void {
+            try expect(s.window.ack.rim.fixed and s.window.ack.tiled_edges != 0);
+            try expect(s.visual.item.clip != null and child_surface.visual.item.clip == s.visual.item.clip);
+            try expect(s.visual.item.clip.*.radii[0] == 12); // radius 10 + Buttons rim depth 2
+            var frame: c.struct_rediwm_snap = undefined;
+            try expect(fixturePairFrame(s, &frame, true));
+            // A device pixel inside the rectangular box but outside the
+            // outer curve must show the actual underlying scene at 125%.
+            const x: usize = @intCast(@divTrunc(frame.x * 5, 4) + 1);
+            const y: usize = @intCast(@divTrunc(frame.y * 5, 4) + 1);
+            try expect(Policy.at(compositor, x, y) == 0xff123456);
+        }
+    };
+    try Acquired.commitLatest(surface); // left half
     _ = try Policy.frame(server);
-    try expect(surface.visual.item.clip == null and fixture.surfaces[1].visual.item.clip == null);
+    try Acquired.rounded(surface, &fixture.surfaces[1], server);
+    surface.tile = 3; // upper-left quarter
+    c.window_configure(surface);
+    try Acquired.commitLatest(surface);
+    _ = try Policy.frame(server);
+    try Acquired.rounded(surface, &fixture.surfaces[1], server);
+
+    surface.tile = 0;
+    surface.automatic_box = .{ .x = 8, .y = 8, .width = 52, .height = 55 };
+    surface.automatic_edges = c.XDG_TOPLEVEL_RESIZE_EDGE_TOP | c.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM | c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT | c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT;
+    c.window_configure(surface);
+    try Acquired.commitLatest(surface);
+    _ = try Policy.frame(server);
+    try Acquired.rounded(surface, &fixture.surfaces[1], server);
+
+    surface.automatic_box = .{};
+    surface.automatic_edges = 0;
+    surface.maximized = true;
+    c.window_configure(surface);
+    try Acquired.commitLatest(surface);
+    _ = try Policy.frame(server);
+    try expect(surface.window.ack.state == c.XDG_TOPLEVEL_STATE_MAXIMIZED and surface.visual.item.clip == null and fixture.surfaces[1].visual.item.clip == null);
+
+    surface.maximized = false;
+    surface.fullscreen = true;
+    c.window_configure(surface);
+    try Acquired.commitLatest(surface);
+    _ = try Policy.frame(server);
+    try expect(surface.window.ack.state == c.XDG_TOPLEVEL_STATE_FULLSCREEN and surface.visual.item.clip == null and fixture.surfaces[1].visual.item.clip == null);
 }
 
 test "flat shared sector clips upright packed scene pixels, hit and retained damage" {
@@ -1610,13 +1693,65 @@ test "flat shared sector clips upright packed scene pixels, hit and retained dam
     try expect(Policy.at(server, 57, 27) == 0xff123456);
     try expect(Policy.at(server, 57, 73) == 0xffee2200);
     try expect((try Policy.frame(server)).width == 0);
-    // A radial image is not a flat sector. Until all renderers can warp it,
-    // neither its bounding rectangle nor its former hit may survive.
+    // Freeze the two real clipped draws for the post-layout fallback below.
+    const Draw = c.struct_scene_draw;
+    try expect(server.draws.size == 2 * @sizeOf(Draw));
+    const applied: [*]const Draw = @ptrCast(@alignCast(server.draws.data));
+    var replay = applied[0..2].*;
+    try expect(replay[0].view == &back and replay[1].view == &front);
+
+    // Classic requires the POLY programs. Pixman has flat coverage only.
+    // Neither the polar bounding rectangle nor its former hit may survive.
     spec.sector_texture_height = 60;
     clip = c.rediwm_clip_resolve(.{ .scale = 1 }, -10, 20, &spec);
     try expect((try Policy.frame(server)).width > 0);
     try expect(Policy.at(server, 57, 73) == 0xff123456);
     try expect(c.scene_view_at(server, 20 * 256, 68 * 256, &sx, &sy) == &back);
+
+    // Exercise the retained preview path as well as the ordinary leaf.
+    // Keep the source identity valid, so it cannot hide a missing guard.
+    var source: Surface = .{};
+    source.visual.buffer = front.buffer;
+    c.pixman_transform_init_identity(&source.source_matrix);
+    front.preview_layer = true;
+    front.preview_source = &source;
+    defer {
+        front.preview_source = null;
+        front.preview_layer = false;
+    }
+    c.pixman_transform_init_identity(&front.preview_matrix);
+    spec.border = 2;
+    spec.border_color = .{ 0, 0.5, 0, 0.5 };
+    clip = c.rediwm_clip_resolve(.{ .scale = 1 }, -10, 20, &spec);
+    server.full_repaint = true;
+    _ = try Policy.frame(server);
+    try expect(server.draws.size == @sizeOf(Draw));
+    try expect(Policy.at(server, 57, 73) == 0xff123456);
+    try expect((try Policy.frame(server)).width == 0);
+
+    // A GPU failure can hand software_frame an already built draw list.
+    // First prove the same retained image draws red with a flat clip.
+    const saved = server.draws;
+    defer server.draws = saved;
+    server.draws = .{ .data = &replay, .size = @sizeOf(@TypeOf(replay)), .alloc = @sizeOf(@TypeOf(replay)) };
+    server.damage = .{ .x = 49, .y = 66, .width = 16, .height = 12 };
+    const pixels = c.pixman_image_get_data(server.output);
+    const pitch: usize = @intCast(@divTrunc(c.pixman_image_get_stride(server.output), 4));
+    pixels[73 * pitch + 48] = 0xff987654;
+    c.software_frame(server);
+    try expect(server.failed == 0 and Policy.at(server, 57, 73) == 0xffee2200);
+    for ([_][2]f32{ .{ 75, 0 }, .{ 0, 3 }, .{ 75, 3 } }) |params| {
+        replay[1].frame_clip.sector_height = params[0];
+        replay[1].frame_clip.sector_border = params[1];
+        replay[1].frame_clip.sector_color = spec.border_color;
+        pixels[73 * pitch + 57] = 0xffee2200;
+        c.software_frame(server);
+        try expect(server.failed == 0);
+        for (66..78) |y| {
+            for (49..65) |x| try expect(Policy.at(server, x, y) == 0xff123456);
+        }
+        try expect(Policy.at(server, 48, 73) == 0xff987654);
+    }
 }
 
 test "new windows open where Classic puts them: cascade, owner, rules and covers" {

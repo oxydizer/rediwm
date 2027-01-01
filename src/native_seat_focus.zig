@@ -9,6 +9,7 @@ const windows = @import("native_seat_windows.zig");
 const workspace = @import("native_workspace.zig");
 const wl = @import("native_resource.zig");
 const trace = @import("native_relative_trace.zig");
+const border_trace = @import("native_border_input_trace.zig");
 const Seat = c.struct_seat;
 const Server = c.struct_server;
 const Surface = c.struct_surface;
@@ -62,6 +63,11 @@ pub fn hover(seat: *Seat, target: ?*Surface) void {
     // Finish an authorized test finger sequence on its old hover, never on
     // the new client. The callback is null outside the private fixture.
     if (seat.server.*.cancel_test_scroll) |cancel| cancel(seat.server.*.direct_input_owner, false);
+    c.gestures_leave(seat, target);
+    const trace_before = border_trace.focusBefore(seat, target, false);
+    var left: u32 = 0;
+    var entered: u32 = 0;
+    defer border_trace.focusAfter(seat, trace_before, false, left, entered);
     seat.selection_enter_serial = 0;
     const leave = nextSerial(seat);
     const enter = nextSerial(seat);
@@ -70,6 +76,7 @@ pub fn hover(seat: *Seat, target: ?*Surface) void {
         if (!wl.owns(resource, seat.hover)) continue;
         if (trace.interested(seat)) trace.note(.focus, "event=leave serial={d} surface={d}", .{ leave, trace.surfaceId(seat.hover) });
         c.wl_pointer_send_leave(resource, leave, seat.hover.*.base);
+        if (trace_before != null) left +|= 1;
         sendFrame(resource);
     }
     c.seat_reset_scroll(seat);
@@ -79,6 +86,7 @@ pub fn hover(seat: *Seat, target: ?*Surface) void {
     while (entering.next()) |resource| {
         if (wl.owns(resource, target)) {
             pointerEnter(seat, resource, enter);
+            if (trace_before != null) entered +|= 1;
             c.remember_selection_enter(seat, resource, enter);
         }
     }
@@ -118,13 +126,20 @@ pub fn focus(seat: *Seat, target: ?*Surface) void {
         cancel(seat.server.*.direct_input_owner, false);
     desktopFocus(seat, target);
     if (seat.focus != @as([*c]Surface, target)) {
+        const trace_before = border_trace.focusBefore(seat, target, true);
+        var left: u32 = 0;
+        var entered: u32 = 0;
+        defer border_trace.focusAfter(seat, trace_before, true, left, entered);
         seat.start_tap = 0;
-        _ = switcher.cancel(seat);
+        if (!switcher.handoff(seat, target)) _ = switcher.cancel(seat);
         const leave = nextSerial(seat);
         const enter = nextSerial(seat);
         var leaving = Devices.init(&seat.keyboards);
         while (leaving.next()) |resource| {
-            if (wl.owns(resource, seat.focus)) c.wl_keyboard_send_leave(resource, leave, seat.focus.*.base);
+            if (wl.owns(resource, seat.focus)) {
+                c.wl_keyboard_send_leave(resource, leave, seat.focus.*.base);
+                if (trace_before != null) left +|= 1;
+            }
         }
         seat.focus = target;
         @import("native_state_note.zig").windows(seat.server);
@@ -134,11 +149,15 @@ pub fn focus(seat: *Seat, target: ?*Surface) void {
         c.window_focus(seat.server, target);
         var entering = Devices.init(&seat.keyboards);
         while (entering.next()) |resource| {
-            if (wl.owns(resource, target)) keyboardEnter(seat, resource, enter);
+            if (wl.owns(resource, target)) {
+                keyboardEnter(seat, resource, enter);
+                if (trace_before != null) entered +|= 1;
+            }
         }
         const selecting = target != null and seat.server.*.locker == null;
         c.clipboard_focus(seat, if (selecting) c.wl_resource_get_client(target.?.base) else null);
     }
+    c.shortcuts_sync(seat);
     c.pointer_sync(seat);
     c.text_sync(seat);
 }
@@ -285,10 +304,29 @@ pub fn syncResizeCursor(seat: *Seat) void {
     const grab = @import("native_seat_grab.zig");
     const input = @import("native_seat_input.zig");
     var edges: u32 = 0;
+    // A segment that does something points; the others offer the hand if a drag
+    // moves the window. A press
+    // changes nothing until it travels.
+    if (seat.grab.rim_button != 0) return;
+    if (seat.panel_grab) if (hostOf(seat)) |host| if (host.panel_dragging) |dragging| {
+        if (dragging(host.context)) return c.cursor_compositor_shape(&seat.cursor, c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_GRABBING);
+    };
     if (seat.active and seat.inside and seat.server.*.locker == null and seat.band_buttons and seat.grab.target != null and seat.grab.interactive) {
+        if (seat.grab.paired) return c.cursor_compositor_shape(&seat.cursor, c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_GRABBING);
         edges = seat.grab.edges;
     } else if (input.bandTarget(seat)) |target| {
-        if (mapped(target.surface) and c.window_modal(target.surface) == target.surface and grab.acceptsBandResize(target)) edges = target.resize_edges;
+        if (mapped(target.surface) and c.window_modal(target.surface) == target.surface) {
+            if (target.seam) return c.cursor_compositor_shape(&seat.cursor, c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_GRAB);
+            if (grab.acceptsBandResize(target)) edges = target.resize_edges;
+            if (comptime @hasDecl(@import("root"), "Host")) if (target.title == null and target.resize_edges == 0) {
+                // A tile's rim does neither then: a hand there would look like
+                // the handle of the seam beside it.
+                const shape: u32 = if (grab.band.slotAvailable(target.surface, target.slot))
+                    c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_POINTER
+                else if (grab.band.rimMoves(target.surface)) c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_GRAB else c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT;
+                return c.cursor_compositor_shape(&seat.cursor, shape);
+            };
+        }
     }
     const value: u32 = switch (edges) {
         c.XDG_TOPLEVEL_RESIZE_EDGE_TOP => c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_N_RESIZE,
@@ -384,7 +422,7 @@ fn trackSelection(seat: *Seat) void {
 
 fn emojiAllowed(seat: *Seat) bool {
     const server: *Server = seat.server;
-    return server.locker == null and seat.active and seat.keymap >= 0 and !seat.inhibited and
+    return server.locker == null and seat.active and seat.keymap >= 0 and seat.shortcuts_active == null and
         seat.transfer == null and seat.grab.target == null and c.popup_grab(server) == null and
         (server.layer_count == 0 or c.layer_keyboard(server) == null);
 }

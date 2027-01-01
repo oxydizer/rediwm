@@ -163,6 +163,7 @@ pub fn arrange(self: *Bar) void {
     if (effective.shown(.tray)) widths[tray_index] = @floatFromInt(self.tray.preferred(side, box.height, @intFromFloat(@max(0, length - occupied)), tray_pitch, tray_cell));
     const arranged = items.arrange(effective, inset, @max(inset, length - end), length / 2, widths, Taskbar.tray_gap, Taskbar.clock_gap);
     self.tray.arrange(side, box.height, arranged.x[tray_index], arranged.widths[tray_index], tray_pitch, tray_cell);
+    self.lip_box = @import("show_desktop_lip.zig").target(Box, self.box.width, self.box.height, Taskbar.edge_pad, side);
     const buttons: Buttons = .{ .size = button_size, .side = side, .center = @divTrunc(box.height - button_size, 2) };
     const capture: Capture = .{
         .thickness = box.height,

@@ -70,6 +70,8 @@ pub const Action = union(enum) {
     zoom_reset,
     toggle_overview,
     toggle_panorama,
+    /// Hides every window in view, or brings back what it hid.
+    show_desktop,
     camera_zoom_in,
     camera_zoom_out,
     camera_zoom_reset,
@@ -122,7 +124,7 @@ pub const Window = union(enum) {
     depth: u8,
     zoom: Zoom,
 };
-pub const Shell = enum { launcher, clipboard, emoji, power, overview, panorama };
+pub const Shell = enum { launcher, clipboard, emoji, power, overview, panorama, desktop };
 pub const Camera = union(enum) { zoom: Zoom, pan: Direction };
 pub const Session = enum { lock, logout, poweroff, reboot, suspend_normal, poweroff_auto, reboot_auto, suspend_auto, restart_shell };
 pub const Capture = enum { region, output, record };
@@ -195,6 +197,7 @@ pub fn resolve(action: Action) Route {
         .zoom_reset => .{ .window = .{ .zoom = .reset } },
         .toggle_overview => .{ .shell = .overview },
         .toggle_panorama => .{ .shell = .panorama },
+        .show_desktop => .{ .shell = .desktop },
         .camera_zoom_in => .{ .camera = .{ .zoom = .inward } },
         .camera_zoom_out => .{ .camera = .{ .zoom = .outward } },
         .camera_zoom_reset => .{ .camera = .{ .zoom = .reset } },
@@ -270,6 +273,7 @@ fn installedAction(route: Route) Action {
             .power => .toggle_power_menu,
             .overview => .toggle_overview,
             .panorama => .toggle_panorama,
+            .desktop => .show_desktop,
         },
         .hardware => |hardware| switch (hardware) {
             .audio => |audio| switch (audio) {
@@ -374,10 +378,10 @@ fn expectInstalled(action: Action) !void {
     try t.expectEqual(installedRepeat(action), repeats(action));
 }
 
-test "shared shortcut route preserves all 82 installed action variants and policy predicates" {
+test "shared shortcut route preserves all 83 installed action variants and policy predicates" {
     const t = std.testing;
     const fields = @typeInfo(Action).@"union".field_names;
-    try t.expectEqual(@as(usize, 82), fields.len);
+    try t.expectEqual(@as(usize, 83), fields.len);
     inline for (fields) |field| {
         const T = @FieldType(Action, field);
         switch (T) {

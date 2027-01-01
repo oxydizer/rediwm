@@ -79,6 +79,9 @@ pub const Section = struct {
     // The native host can retain a tree while an external server replaces
     // devices or streams. The wlroots host keeps its existing behavior.
     guard_targets: bool = false,
+    /// Told when the user changes the output volume; Settings tells the
+    /// compositor instead.
+    service: if (standalone) void else ?*const @import("../../audio/native_service.zig") = if (standalone) {} else null,
     displayed: snapshot.Snapshot = .{},
     refresh_requested: bool = false,
 };
@@ -487,10 +490,17 @@ fn onTrebleChanged(owner: ?*anyopaque, _: usize, value: f32) void {
     section.treble_children[2].markDirty();
 }
 
+fn outputMoved(section: *const Section) void {
+    if (standalone) {
+        if (section.link) |link| if (link.connected()) link.act(.volume_moved, null);
+    } else if (section.service) |service| service.outputAsked();
+}
+
 fn onMasterVolumeChanged(owner: ?*anyopaque, _: usize, value: f32) void {
     const section: *Section = @ptrCast(@alignCast(owner orelse return));
     const mgr = lockCurrent(section) orelse return;
     defer unlockCurrent(section, mgr);
+    outputMoved(section);
     if (section.guard_targets) {
         const device = displayedDevice(section, false) orelse return;
         mgr.setDisplayedOutputLevel(device.index, device.name(), value);
@@ -518,6 +528,7 @@ fn onMuteRowClick(owner: ?*anyopaque, id: usize) void {
     defer unlockCurrent(section, mgr);
     const pal = panel.palette();
     if (id == 0) {
+        outputMoved(section);
         if (section.guard_targets) {
             const device = displayedDevice(section, false) orelse return;
             mgr.toggleDisplayedMute(false, device.index, device.name());

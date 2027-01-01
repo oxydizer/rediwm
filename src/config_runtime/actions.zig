@@ -54,6 +54,7 @@ pub fn executeAction(server: *Server, action: Action) void {
                 server.world.overview.toggle(&server.world);
             },
             .panorama => panorama.toggle(server),
+            .desktop => @import("../show_desktop.zig").toggle(server) catch {},
         },
         .hardware => |hardware| @import("../hardware_keys.zig").execute(server, hardware),
         .power_profile => if (server.power_profiles) |power_profiles| power_profiles.cycle(),
@@ -134,7 +135,10 @@ pub fn undoLast(server: *Server) void {
 
 pub fn focusedToplevel(server: *Server) ?*Toplevel {
     if (server.world.workspaces.active) return @import("../ipc/handlers.zig").findFocusedToplevel(server);
-    return @import("../ipc/handlers.zig").findFocusedToplevel(server) orelse server.world.toplevels.first();
+    if (@import("../ipc/handlers.zig").findFocusedToplevel(server)) |top| return top;
+    const top = server.world.toplevels.first() orelse return null;
+    // No key acts on a window that Show Desktop has hidden.
+    return if (top.desktop_hidden) null else top;
 }
 
 fn openSystemMonitor(server: *Server) void {

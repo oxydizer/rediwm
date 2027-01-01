@@ -557,19 +557,7 @@ const collectSources = applications_scan.collectSources;
 
 /// A window's app ID without per-instance parts. Transmission's GTK
 /// application ID carries a numeric per-instance suffix.
-pub fn appIdentity(raw: []const u8) []const u8 {
-    const base = "com.transmissionbt.transmission";
-    if (std.mem.startsWith(u8, raw, base ++ "_")) {
-        var parts = std.mem.splitScalar(u8, raw[base.len + 1 ..], '_');
-        const first = parts.next() orelse return raw;
-        const second = parts.next() orelse return raw;
-        if (first.len == 0 or second.len == 0 or parts.next() != null) return raw;
-        for (first) |char| if (!std.ascii.isDigit(char)) return raw;
-        for (second) |char| if (!std.ascii.isDigit(char)) return raw;
-        return base;
-    }
-    return raw;
-}
+pub const appIdentity = @import("../switcher/app_identity.zig").appIdentity;
 
 /// Both Start hosts group windows by this exact policy, independently of
 /// title or process identity. Normalize per-instance IDs before matching.

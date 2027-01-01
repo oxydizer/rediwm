@@ -116,6 +116,7 @@ pub fn render(bar: *Taskbar, now_ms: i64, tray_ms: i64, causes: u8) void {
     _ = renderItem(bar, now_ms, .clock, .clock, 0, bar.clock_node, &bar.clock_dirty);
     _ = renderItem(bar, now_ms, .battery, .battery, 0, bar.battery_node, &bar.battery_dirty);
     _ = renderItem(bar, now_ms, .capture, .capture, 2, bar.capture_node, &bar.capture_dirty);
+    if (bar.lip_dirty) bar.lip_dirty = !renderLip(bar);
     const pad = chipRasterPad();
     for (bar.chips.items) |*chip| if (chip.dirty) {
         const area = bar.chipLocalBox(chip, now_ms);
@@ -150,6 +151,23 @@ pub fn render(bar: *Taskbar, now_ms: i64, tray_ms: i64, causes: u8) void {
     };
     if ((causes & paint_hover) != 0) stats.recordTaskbarHoverPaint();
     if ((causes & paint_press) != 0) stats.recordTaskbarPressPaint();
+}
+
+fn renderLip(bar: *Taskbar) bool {
+    const area = @import("pointer.zig").lipBox(bar);
+    const buf = BarBuffer.forPart(bar, area.x, area.y, area.width, area.height) catch return false;
+    defer buf.base.drop();
+    @memset(buf.pixels, 0);
+    var renderer = @import("ui").paint.Renderer.init(buf.pixels, buf.width, buf.height, bar.wlr_output.scale);
+    renderer.palette = ui_theme.shellPalette();
+    @import("show_desktop_lip.zig").paint(&renderer, .{ .x = 0, .y = 0, .w = @floatFromInt(area.width), .h = @floatFromInt(area.height) }, bar.position.vertical(), .{
+        .hover = bar.hover_target == .show_desktop,
+        .active = @import("../show_desktop.zig").active(bar.server),
+    });
+    bar.lip_node.node.setPosition(area.x, area.y);
+    bar.lip_node.setBuffer(&buf.base);
+    bar.lip_node.setDestSize(area.width, area.height);
+    return true;
 }
 
 pub fn titleSplitWanted(bar: *Taskbar, chip: *const Taskbar.ChipState, now_ms: i64, layers: bool) bool {

@@ -11,8 +11,9 @@ const Toplevel = @import("Toplevel.zig");
 const PanelBuffer = @import("panel_buffer.zig").PanelBuffer;
 const Self = @This();
 
-const width = 200;
-const height = 34;
+const tile = ui.widgets.title_tabs_paint;
+const width = tile.tile_width;
+const height = tile.tile_height;
 node: ?*sn.Buffer = null,
 
 fn ignoreInput(_: *sn.Buffer, _: *f64, _: *f64) callconv(.c) bool {
@@ -23,10 +24,8 @@ fn ignoreInput(_: *sn.Buffer, _: *f64, _: *f64) callconv(.c) bool {
 /// first if needed.
 pub fn follow(self: *Self, input: *Input, source: *Toplevel) void {
     if (self.node == null) self.create(input, source);
-    if (self.node) |node| node.node.setPosition(
-        @intFromFloat(@floor(input.cursor.x - 24)),
-        @intFromFloat(@floor(input.cursor.y - height / 2)),
-    );
+    const at = tile.tilePosition(input.cursor.x, input.cursor.y);
+    if (self.node) |node| node.node.setPosition(at[0], at[1]);
 }
 
 pub fn hide(self: *Self) void {
@@ -52,21 +51,8 @@ fn create(self: *Self, input: *Input, source: *Toplevel) void {
     };
     const buffer = PanelBuffer.create(width, height, scale) catch return;
     defer buffer.base.drop();
-    const pal = ui.theme.shellPalette();
     var renderer = ui.paint.Renderer.init(buffer.pixels, buffer.width, buffer.height, scale);
-    renderer.palette = pal;
-    var fill = pal.window_bg;
-    fill[3] = 0.95;
-    renderer.fillRect(0, 0, width, height, .{ .color = fill, .radius = 10, .border_width = 1.5, .border_color = pal.accent });
-    const icon_side: f32 = @floatFromInt(side);
-    const icon_y = (height - icon_side) / 2;
-    if (icon) |image| renderer.drawImageCover(12, icon_y, icon_side, icon_side, 0, image) else renderer.drawIcon(12, icon_y, icon_side, icon_side, .{ .id = .generic, .color = pal.window_fg });
-    const text_x = 12 + icon_side + 8;
-    renderer.drawText(text_x, 0, width - text_x - 14, height, .{
-        .content = title,
-        .font_size = ui.theme.global.taskbar_title_size,
-        .color = pal.window_fg,
-    });
+    tile.paintTile(&renderer, title, icon, @floatFromInt(side));
     const node = input.server.overlay_tree.createSceneBuffer(null) catch return;
     node.point_accepts_input = ignoreInput;
     node.setFilterMode(.bilinear);

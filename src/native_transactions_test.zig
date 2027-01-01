@@ -30,6 +30,11 @@ pub var fixture_radius: f32 = 0;
 export fn fixtureRadius(value: f32) void {
     fixture_radius = value;
 }
+pub var fixture_shape: []const u8 = "";
+/// An outline with a notch 40 deep in its right side, or none.
+export fn fixtureShape(enabled: bool) void {
+    fixture_shape = if (enabled) "0 0, -0 0, -0 200, -40 200, -40 260, -0 260, -0 -0, 0 -0" else "";
+}
 pub var fixture_width: i32 = 4;
 var fixture_narrow: ?*@import("native_scene").struct_surface = null;
 pub fn fixtureWidth(s: *@import("native_scene").struct_surface) i32 {

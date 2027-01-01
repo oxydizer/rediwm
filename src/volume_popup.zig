@@ -820,12 +820,14 @@ fn volumeChanged(owner: ?*anyopaque, id: usize, value: f32) void {
         mute_button.icon = ui.layout.volumeIcon(value, mute_button.selected);
     }
     const manager = popup.output.server.audio orelse return;
+    if (id == output_id) popup.output.server.sounds.volumeAsked();
     if (id == output_id) manager.setMasterVolumeFromSlider(value) else manager.setInputVolume(value);
 }
 
 fn muteDevice(owner: ?*anyopaque, id: usize) void {
     const popup = fromOwner(owner);
     const manager = popup.output.server.audio orelse return;
+    if (id == output_id) popup.output.server.sounds.volumeAsked();
     manager.hardwareAction(if (id == output_id) .volume_mute else .mic_mute);
 }
 

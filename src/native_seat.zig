@@ -17,6 +17,10 @@ const Surface = c.struct_surface;
 const Parent = ?*c.struct_wl_seat;
 const seat_version = 9;
 
+comptime {
+    _ = @import("native_show_desktop.zig");
+}
+
 fn from(data: ?*anyopaque) *Seat {
     return @ptrCast(@alignCast(data.?));
 }
@@ -148,6 +152,15 @@ fn applyOutputs(server: *Server, restoring: bool) c.enum_desktop_outputs_result 
     if (backend == null) return c.OUTPUTS_UNAVAILABLE;
     const apply = backend.*.apply_outputs orelse return c.OUTPUTS_UNAVAILABLE;
     return @intCast(apply(server, restoring));
+}
+
+export fn desktop_refresh_gamma(server: *Server) void {
+    if (server.backend != null) if (server.backend.*.refresh_gamma) |refresh| refresh(server);
+}
+
+export fn desktop_gamma_state(server: *Server, name: [*c]const u8, out: *c.struct_desktop_gamma) bool {
+    const read = (server.backend orelse return false).*.gamma_state orelse return false;
+    return read(server, name, out);
 }
 
 export fn desktop_repaint(server: *Server) void {
@@ -316,13 +329,17 @@ fn resetInput(raw: [*c]Seat) callconv(.c) void {
     if (seat.server.*.cancel_test_buttons) |cancel| cancel(seat.server.*.direct_input_owner, true);
     if (seat.server.*.cancel_test_keys) |cancel| cancel(seat.server.*.direct_input_owner, true);
     if (seat.server.*.cancel_test_scroll) |cancel| cancel(seat.server.*.direct_input_owner, true);
+    if (seat.server.*.cancel_kinetic_scroll) |cancel| cancel(seat.server.*.direct_input_owner);
+    if (seat.server.*.forget_outside_keys) |forget| forget(seat);
     seat.start_tap = 0;
     switcher.reset(seat);
     windows.resetMenu(seat);
     seat.touch.emulating = false;
     c.seat_touch_events.cancel.?(&seat.touch, null);
+    if (seat.server.*.forget_virtual_buttons) |forget| forget(seat);
     // A cancelled rim grab still owns its outstanding physical releases.
     if (!seat.band_buttons) seat.buttons = 0;
+    seat.presses +%= 1;
     seat.press_serial = 0;
     inline for (.{ "panel_hover", "panel_grab", "desktop_grab", "dismiss_grab", "consumed_escape" }) |flag| @field(seat, flag) = false;
     seat.keys.size = 0;
@@ -344,6 +361,7 @@ export fn seat_init(server: *Server) bool {
     seat.touch.server = server;
     c.wl_list_init(&seat.touch.devices);
     c.wl_list_init(&seat.protocols.receivers);
+    c.wl_list_init(&seat.gestures);
     c.wl_list_init(&seat.text.inputs);
     c.wl_array_init(&seat.keys);
     c.wl_list_init(&seat.bindings);
@@ -352,14 +370,19 @@ export fn seat_init(server: *Server) bool {
     server.seat = seat;
     server.reset_input = resetInput;
     server.sync_focus = input.sceneChanged;
+    server.dock_allowed = windows.dockAllowed;
+    server.show_window = windows.showWindow;
+    server.ask_workspace = windows.askWorkspace;
+    server.show_workspace = windows.showWorkspace;
     server.begin_grab = grab.begin;
+    server.x11_grab = grab.x11;
     server.snap_preview_target = grab.previewTarget;
     server.forget_grab = grab.forget;
     server.benchmark_grab = grab.benchmark;
     server.allow_popup = allowPopup;
     server.show_window_menu = windows.showMenu;
     server.switcher_valid = switcher.valid;
-    return c.idle_init(seat) and c.activation_init(seat) and c.clipboard_init(seat, server.display) and
+    return c.idle_init(seat) and c.shortcuts_init(seat) and c.virtual_pointer_init(seat) and c.activation_init(seat) and c.clipboard_init(seat, server.display) and
         c.wl_global_create(server.display, &c.wl_seat_interface, seat_version, seat, bind) != null;
 }
 

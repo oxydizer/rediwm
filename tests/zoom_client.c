@@ -66,6 +66,7 @@ static int perf_rect[4], perf_rect_set, perf_rect_active;
 // compositor may scan out. REDIWM_TEST_HIDE_CURSOR: hide the pointer over the
 // window, since a visible software cursor rules scanout out.
 // REDIWM_TEST_NO_CHILD: no green subsurface, so the window is one surface.
+// REDIWM_TEST_BUFFER_TRANSFORM: a wl_output transform for the buffer (6 is upside down).
 // REDIWM_TEST_OPAQUE_REGION: an ARGB buffer whose opaque region covers it, as
 // most toolkits send.
 static int test_opaque, test_hide_cursor, test_no_child, test_opaque_region;
@@ -75,6 +76,7 @@ static unsigned test_fill;
 // REDIWM_TEST_MARGIN=N: N transparent pixels round the window geometry, where
 // toolkits that draw their own titlebar put their shadow.
 static int test_margin;
+static int test_size_step;
 static const char *app_id = "rediwm.zoom-fixture";
 static const char *title = "Zoom fixture";
 static int late_app_id = 0;
@@ -326,6 +328,11 @@ static void top_configure(void *data, struct xdg_toplevel *t, int32_t w,
   if (height < test_min_h) height = test_min_h;
   if (test_max_w && width > test_max_w) width = test_max_w;
   if (test_max_h && height > test_max_h) height = test_max_h;
+  // As a terminal: whole cells only, without saying so in the size limits.
+  if (test_size_step) {
+    width -= width % test_size_step;
+    height -= height % test_size_step;
+  }
 }
 // A close-confirmation transient used by the window-group regression. The
 // marker lets the harness cancel once, then allow the ordinary close path.
@@ -665,8 +672,14 @@ static const struct wl_keyboard_listener keyboard_listener = {
     keymap, key_enter, key_leave, key, modifiers, repeat};
 static void caps(void *d, struct wl_seat *s, uint32_t c) {
   (void)d;
-  if (c & WL_SEAT_CAPABILITY_POINTER)
-    wl_pointer_add_listener(wl_seat_get_pointer(s), &pointer_listener, NULL);
+  static struct wl_pointer *mouse;
+  if (!(c & WL_SEAT_CAPABILITY_POINTER)) {
+    if (mouse) wl_pointer_release(mouse);
+    mouse = NULL;
+  } else if (!mouse) {
+    mouse = wl_seat_get_pointer(s);
+    wl_pointer_add_listener(mouse, &pointer_listener, NULL);
+  }
   if (c & WL_SEAT_CAPABILITY_KEYBOARD)
     wl_keyboard_add_listener(wl_seat_get_keyboard(s), &keyboard_listener, NULL);
 }
@@ -732,6 +745,7 @@ int main(int argc, char *argv[]) {
   test_no_child = getenv("REDIWM_TEST_NO_CHILD") != NULL;
   test_opaque_region = getenv("REDIWM_TEST_OPAQUE_REGION") != NULL;
   if (getenv("REDIWM_TEST_FILL")) test_fill = (unsigned)strtoul(getenv("REDIWM_TEST_FILL"), NULL, 16);
+  if (getenv("REDIWM_TEST_SIZE_STEP")) test_size_step = atoi(getenv("REDIWM_TEST_SIZE_STEP"));
   if (getenv("REDIWM_TEST_MARGIN")) test_margin = atoi(getenv("REDIWM_TEST_MARGIN"));
   const char *rect = getenv("REDIWM_TEST_PERF_DAMAGE_RECT");
   perf_rect_set = rect && sscanf(rect, "%d,%d,%d,%d", &perf_rect[0], &perf_rect[1],
@@ -752,6 +766,7 @@ int main(int argc, char *argv[]) {
   wl_display_roundtrip(display);
   assert(compositor && subcompositor && shm && wm);
   surface = wl_compositor_create_surface(compositor);
+  if (getenv("REDIWM_TEST_BUFFER_TRANSFORM")) wl_surface_set_buffer_transform(surface, atoi(getenv("REDIWM_TEST_BUFFER_TRANSFORM")));
   wl_surface_add_listener(surface, &surface_listener, NULL);
   xdg = xdg_wm_base_get_xdg_surface(wm, surface);
   xdg_surface_add_listener(xdg, &xdg_listener, NULL);
@@ -832,6 +847,7 @@ int main(int argc, char *argv[]) {
           configure_held = 0;
         }
         if (!strcmp(command, "maximize\n")) xdg_toplevel_set_maximized(toplevel);
+        if (!strcmp(command, "minimize\n")) xdg_toplevel_set_minimized(toplevel);
         if (!strcmp(command, "unmaximize\n")) xdg_toplevel_unset_maximized(toplevel);
         if (!strcmp(command, "fullscreen\n")) xdg_toplevel_set_fullscreen(toplevel, NULL);
         if (!strcmp(command, "unfullscreen\n")) xdg_toplevel_unset_fullscreen(toplevel);

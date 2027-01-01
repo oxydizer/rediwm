@@ -5,10 +5,14 @@ const c = @import("native_scene");
 const wl = @import("native_resource.zig");
 const focus = @import("native_seat_focus.zig");
 const grab = @import("native_seat_grab.zig");
+const border_trace = @import("native_border_input_trace.zig");
 const switcher = @import("native_switcher.zig");
 const windows = @import("native_seat_windows.zig");
 const settled = @import("native_state_note.zig").settled;
 const start_tap = @import("input/start_tap.zig");
+const installed = @hasDecl(@import("root"), "Host");
+const tab_drag = @import("native_tab_drag.zig");
+const TabGroup = @import("native_tab_group.zig");
 const StartTap = start_tap.Lease(u8); // per-device receipt checked in direct input
 const Seat = c.struct_seat;
 const Server = c.struct_server;
@@ -28,7 +32,10 @@ fn interruptTouch(seat: *Seat, pointer: Pointer) void {
 }
 
 fn count(seat: *Seat, pressed: bool) void {
-    if (pressed) seat.buttons += 1 else seat.buttons -|= 1;
+    if (pressed) {
+        seat.buttons += 1;
+        seat.presses +%= 1;
+    } else seat.buttons -|= 1;
     if (seat.buttons == 0) settled(seat.server);
 }
 
@@ -42,6 +49,7 @@ pub export fn seat_enter(data: ?*anyopaque, pointer: Pointer, parent_serial: u32
     seat.x = x;
     seat.y = y;
     focus.sync(seat);
+    switcher.motion(seat);
     @import("native_band.zig").nestedHoverChanged(seat);
 }
 
@@ -49,6 +57,7 @@ pub export fn seat_leave(data: ?*anyopaque, pointer: Pointer, _: u32, _: Window)
     const seat = from(data);
     seat.start_tap = 0;
     interruptTouch(seat, pointer);
+    if (seat.server.*.forget_virtual_buttons) |forget| forget(seat);
     seat.cursor.inside = false;
     switcher.dismiss(seat);
     seat.switcher_pointer_grab = false;
@@ -120,11 +129,20 @@ pub export fn seat_motion(data: ?*anyopaque, pointer: Pointer, time: u32, wanted
     if (stationary_real_grab) return;
     if (seat.transfer != null) {
         c.drag_motion(seat, time);
+        if (comptime installed) tab_drag.contentDragged(seat);
         return moveIcon(seat, dx, dy);
     }
-    if (seat.grab.target != null) return grab.update(seat);
+    if (seat.grab.target != null) {
+        if (seat.gather_motion and grab.gathers(seat)) {
+            seat.motion_waiting = true;
+            return;
+        }
+        return grab.update(seat);
+    }
+    if (comptime installed) if (tab_drag.motion(seat)) return;
     const previous = seat.hover;
     focus.sync(seat);
+    switcher.motion(seat);
     @import("native_band.zig").nestedHoverChanged(seat);
     // Xwayland can otherwise apply the previous window's relative delta
     // after the absolute enter when moving across two of its surfaces.
@@ -141,7 +159,7 @@ fn shellButton(seat: *Seat, code: u32, pressed: bool) bool {
         if (pressed and !seat.switcher_pointer_grab) switcher.press(seat, code);
         count(seat, pressed);
         seat.switcher_pointer_grab = seat.buttons != 0;
-        switcher.dismiss(seat);
+        if (!switcher.closing(seat)) switcher.dismiss(seat);
         focus.sync(seat);
         return true;
     }
@@ -181,7 +199,11 @@ fn shellButton(seat: *Seat, code: u32, pressed: bool) bool {
         seat.panel_grab = seat.buttons != 0;
         const host = focus.hostOf(seat).?;
         const id = host.panel_button.?(host.context, code, pressed);
-        if (id != 0) windows.toggle(seat, id);
+        if (id != 0) {
+            if (code == 0x112) {
+                if (pressed) windows.closeChip(seat, id);
+            } else windows.toggle(seat, id);
+        }
         c.desktop_changed(seat.server);
         focus.sync(seat);
         return true;
@@ -242,7 +264,7 @@ pub fn bandTarget(seat: *Seat) ?grab.band.Hit {
 fn superGrabTarget(seat: *Seat) ?*Surface {
     const server: *Server = seat.server;
     if (!seat.active or !seat.inside or seat.buttons != 0 or seat.grab.target != null or
-        seat.inhibited or seat.touch.emulating or seat.transfer != null or seat.panel_hover or seat.panel_grab or seat.desktop_grab or
+        seat.shortcuts_active != null or seat.touch.emulating or seat.transfer != null or seat.panel_hover or seat.panel_grab or seat.desktop_grab or
         seat.xdg_menu_target != 0 or seat.xdg_menu_opener_grab or seat.switcher.count != 0 or seat.switcher_pointer_grab or
         seat.dismiss_grab or seat.protocols.active != null or server.locker != null or c.popup_grab(server) != null) return null;
     const host = focus.hostOf(seat) orelse return null;
@@ -260,6 +282,10 @@ fn superGrabTarget(seat: *Seat) ?*Surface {
 pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32, code: u32, state: u32) void {
     const seat = from(data);
     const pressed = state == c.WL_POINTER_BUTTON_STATE_PRESSED;
+    if (seat.server.*.other_button) |real| if (!real(seat, pressed)) return;
+    const trace_before = border_trace.clickBefore(seat, seat.notification_hardware or pointer != null);
+    var receipt: border_trace.Receipt = .{};
+    defer border_trace.clickAfter(seat, trace_before, time, code, pressed, receipt);
     const pair = @import("native_pair_presentation.zig");
     const had_presentation = pair.active(seat.server);
     defer if (comptime @hasDecl(@import("root"), "Host")) {
@@ -278,27 +304,36 @@ pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32
     if (pressed) {
         seat.start_tap = 0;
         windows.clearMenuSerial(seat);
+        if (comptime installed) TabGroup.noteInput(seat.hover);
     }
     // Ownership survives Escape, unmap and lock, even if the grab no
     // longer has a target. Ending the grab may synchronously repick a
     // different client. Never issue a button or input serial to it.
     if (seat.band_buttons) {
-        if (seat.grab.target != null and (pressed or code != 0x110)) grab.band.mark(seat.grab.target, null);
+        if (trace_before != null) receipt.route = .band_held;
+        if (trace_before != null) receipt.target = border_trace.id(seat.grab.target);
+        const own: u32 = if (seat.grab.rim_button != 0) seat.grab.rim_button else 0x110;
+        if (seat.grab.target != null and (pressed or code != own)) grab.band.mark(seat.grab.target, null);
         count(seat, pressed);
         if (seat.buttons == 0) {
             seat.band_buttons = false;
+            if (comptime installed) tab_drag.release(seat);
             grab.end(seat, false);
             focus.sync(seat);
         }
         return;
     }
-    if (shellButton(seat, code, pressed)) return;
+    if (shellButton(seat, code, pressed)) {
+        if (trace_before != null) receipt.route = .shell;
+        return;
+    }
     if (comptime @hasDecl(@import("root"), "Host")) {
         if (pressed and seat.active and seat.inside and seat.buttons == 0 and seat.hover == null and seat.grab.target == null and !seat.touch.emulating) {
             var sx: c.wl_fixed_t = 0;
             var sy: c.wl_fixed_t = 0;
             if (c.scene_view_at(seat.server, seat.x, seat.y, &sx, &sy)) |view| {
                 if (@import("native_band.zig").stagedNonClient(view)) {
+                    if (trace_before != null) receipt.route = .staged_band;
                     seat.band_buttons = true;
                     seat.press_serial = 0;
                     count(seat, true);
@@ -316,11 +351,23 @@ pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32
             var sy: c.wl_fixed_t = undefined;
             if (c.surface_at(seat.server, seat.x, seat.y, &sx, &sy) == null) break :band_press;
         }
+        if (trace_before != null) receipt.route = if (target.title != null) .title else if (target.resize_edges != 0) .border_resize else .border_segment;
+        if (trace_before != null) receipt.target = border_trace.id(target.surface);
         seat.band_buttons = true;
         seat.press_serial = 0;
         count(seat, true);
-        if (code == 0x110 and focus.mapped(target.surface) and c.window_modal(target.surface) == target.surface) {
-            grab.beginBand(seat, target);
+        // The titlebar's icon also answers a right press, as in Classic.
+        // On tabs, a right press opens the menu of the leading button and a
+        // middle press closes a tab.
+        const icon_menu = if (target.title) |part| switch (part) {
+            .icon => code == 0x111,
+            .tab => code == 0x111 or code == 0x112,
+            else => false,
+        } else false;
+        // On a segment of the rim both buttons act, as in Classic.
+        const segment = code == 0x111 and target.title == null and target.resize_edges == 0;
+        if ((code == 0x110 or icon_menu or segment) and focus.mapped(target.surface) and c.window_modal(target.surface) == target.surface) {
+            grab.beginBand(seat, target, code);
         }
         return;
     };
@@ -330,15 +377,27 @@ pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32
     if (pressed and (code == 0x110 or divider_press)) {
         if (superGrabTarget(seat)) |target| {
             if (code == 0x110) {
-                if (grab.beginSuperMove(seat, target)) return;
-            } else if (grab.beginSuperDivider(seat, target)) return;
+                if (grab.beginSuperMove(seat, target)) {
+                    if (trace_before != null) receipt.route = .super_move;
+                    if (trace_before != null) receipt.target = border_trace.id(target);
+                    return;
+                }
+            } else if (grab.beginSuperDivider(seat, target)) {
+                if (trace_before != null) receipt.route = .super_divider;
+                if (trace_before != null) receipt.target = border_trace.id(target);
+                return;
+            }
         }
     }
     const completed_press = seat.menu_press_serial;
     var raise: ?*Surface = null;
     if (pressed) {
         if (seat.buttons == 0) raise = selectPressed(seat);
-    } else if (seat.buttons == 0) return;
+    } else if (seat.buttons == 0) {
+        if (trace_before != null) receipt.route = .unmatched_release;
+        return;
+    }
+    if (trace_before != null) receipt.route = .client;
     count(seat, pressed);
     if (seat.buttons == 0) {
         seat.press_serial = 0;
@@ -346,6 +405,7 @@ pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32
         grab.end(seat, false);
     }
     if (seat.desktop_grab) {
+        if (trace_before != null) receipt.route = .desktop;
         const host = focus.hostOf(seat).?;
         host.button.?(host.context, code, pressed);
         c.desktop_changed(seat.server);
@@ -357,6 +417,12 @@ pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32
         if (!seat.touch.emulating) seat.menu_press_serial = event;
         seat.press_x = seat.x;
         seat.press_y = seat.y;
+    }
+    if (trace_before != null) {
+        receipt.wire_target = border_trace.id(seat.hover);
+        receipt.wire_serial = event;
+        receipt.wire_sx256 = seat.sx;
+        receipt.wire_sy256 = seat.sy;
     }
     var pointers = Devices.init(&seat.pointers);
     while (pointers.next()) |resource| {
@@ -370,6 +436,7 @@ pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32
             seat.menu_release_press_serial = completed_press;
         }
         c.wl_pointer_send_button(resource, event, time, code, state);
+        if (trace_before != null) receipt.wire_count +|= 1;
         focus.sendFrame(resource);
     }
     if (raise) |target| {
@@ -383,8 +450,14 @@ pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32
 // panel button, commit a snap/drop, or deliver a release to a replacement
 // pointer client. The pointer leave retires the old client's implicit grab.
 pub export fn seat_cancel_test_button(seat: *Seat) void {
-    if (seat.buttons != 1) return;
+    if (seat.buttons == 1) seat_cancel_buttons(seat);
+}
+
+/// The same for all that are down, which are one source's.
+pub export fn seat_cancel_buttons(seat: *Seat) void {
+    if (seat.buttons == 0) return;
     seat.buttons = 0;
+    seat.band_buttons = false;
     seat.press_serial = 0;
     windows.resetMenu(seat);
     switcher.dismiss(seat);
@@ -519,6 +592,11 @@ pub fn cancelTestKey(seat: *Seat, time: u32, code: u32, route: bool) void {
 
 // Escape cancels a grab or drag. Its release is swallowed with it.
 fn escape(seat: *Seat, pressed: bool) bool {
+    if (comptime installed) if (pressed and tab_drag.held()) {
+        tab_drag.cancel(seat.server);
+        seat.consumed_escape = true;
+        return true;
+    };
     if (seat.grab.target == null and seat.transfer == null and !seat.consumed_escape) return false;
     seat.consumed_escape = pressed;
     if (pressed) {
@@ -537,7 +615,13 @@ fn escape(seat: *Seat, pressed: bool) bool {
 // matching releases even when dismissal restores the child immediately.
 fn shellKey(seat: *Seat, host: *const c.struct_desktop_host, time: u32, code: u32) bool {
     if (host.audio_key) |audio_key| if (audio_key(host.context, code)) return true;
-    const shortcut = host.shortcut.?(host.context, code);
+    var shortcut = host.shortcut.?(host.context, code);
+    // A virtual machine or remote desktop gets every shortcut but System
+    // Monitor and the end of an application's own tabs (`restore_shortcuts`
+    // came before). A shell menu still takes its own keys.
+    const inhibited = seat.shortcuts_active != null;
+    if (shortcut == c.SHORTCUT_RESTORE or (inhibited and shortcut != c.SHORTCUT_MONITOR and
+        shortcut != c.SHORTCUT_TAB_NEXT and shortcut != c.SHORTCUT_TAB_PREVIOUS)) shortcut = c.SHORTCUT_NONE;
     if (shortcut == c.SHORTCUT_NOOP) return true;
     if (shortcut == c.SHORTCUT_LOCK) {
         c.lock_local(seat.server);
@@ -575,7 +659,7 @@ fn shellKey(seat: *Seat, host: *const c.struct_desktop_host, time: u32, code: u3
     }
     // Playback is a fallback, never an override of an existing shell
     // shortcut, popup grab, drag or focused layer's own key handling.
-    if (shortcut == c.SHORTCUT_NONE and seat.buttons == 0 and c.popup_grab(seat.server) == null and
+    if (shortcut == c.SHORTCUT_NONE and !inhibited and seat.buttons == 0 and c.popup_grab(seat.server) == null and
         (seat.focus == null or seat.focus.*.root.*.layer == null))
     {
         if (host.media_key) |media_key| if (media_key(host.context, code)) return true;
@@ -585,6 +669,7 @@ fn shellKey(seat: *Seat, host: *const c.struct_desktop_host, time: u32, code: u3
             (seat.focus != null and seat.focus.*.root.*.layer != null)) return false;
         const launch = host.launch_shortcut orelse return false;
         if (!launch(host.context, code, shortcut)) return false;
+        if (shortcut == c.SHORTCUT_MONITOR) _ = c.shortcuts_revoke(seat);
         focus.sync(seat);
         c.desktop_changed(seat.server);
         return true;
@@ -652,8 +737,11 @@ fn shellKey(seat: *Seat, host: *const c.struct_desktop_host, time: u32, code: u3
         },
         c.SHORTCUT_CLOSE => c.window_close(seat.selected),
         c.SHORTCUT_LAYOUT_FLOAT => return c.window_toggle_floating(seat.selected),
+        c.SHORTCUT_ALWAYS_FLOAT_APP, c.SHORTCUT_ALWAYS_TILE_APP, c.SHORTCUT_FORGET_APP => windows.shortcutAppChoice(seat, shortcut),
+        c.SHORTCUT_TAB_NEXT, c.SHORTCUT_TAB_PREVIOUS => if (comptime installed) TabGroup.stepTab(seat.focus.*.root, shortcut == c.SHORTCUT_TAB_NEXT),
         c.SHORTCUT_LAYOUT_WORKSPACE => return c.desktop_layout_workspace_toggle(seat.server),
         c.SHORTCUT_LAYOUT_ROTATE, c.SHORTCUT_LAYOUT_SWAP_LEFT, c.SHORTCUT_LAYOUT_SWAP_RIGHT, c.SHORTCUT_LAYOUT_SWAP_UP, c.SHORTCUT_LAYOUT_SWAP_DOWN, c.SHORTCUT_LAYOUT_RESIZE_LEFT, c.SHORTCUT_LAYOUT_RESIZE_RIGHT, c.SHORTCUT_LAYOUT_RESIZE_UP, c.SHORTCUT_LAYOUT_RESIZE_DOWN => return c.window_layout_action(seat.selected, shortcut),
+        c.SHORTCUT_SHOW_DESKTOP => return c.desktop_show_desktop(seat.server),
         c.SHORTCUT_MAXIMIZE => return c.window_toggle_mode(seat.selected, false),
         c.SHORTCUT_FULLSCREEN => return c.window_toggle_mode(seat.selected, true),
         c.SHORTCUT_TILE_LEFT, c.SHORTCUT_TILE_RIGHT, c.SHORTCUT_TILE_UP, c.SHORTCUT_TILE_DOWN => return c.window_tile_step(seat.selected, shortcut),
@@ -668,7 +756,7 @@ fn shellKey(seat: *Seat, host: *const c.struct_desktop_host, time: u32, code: u3
 
 fn tapAllowed(seat: *Seat) bool {
     const server = seat.server;
-    return seat.active and c.desktop_in_front(server) and seat.buttons == 0 and
+    return seat.active and seat.shortcuts_active == null and c.desktop_in_front(server) and seat.buttons == 0 and
         seat.grab.target == null and seat.transfer == null and !seat.panel_grab and !seat.desktop_grab and !seat.dismiss_grab and
         seat.xdg_menu_target == 0 and !seat.xdg_menu_opener_grab and !switcher.active(seat) and !seat.switcher_pointer_grab and
         !c.touch_active(&seat.touch) and c.popup_grab(server) == null and
@@ -739,7 +827,13 @@ fn dispatchKey(seat: *Seat, time: u32, code: u32, state: u32) void {
     c.idle_activity(seat);
     if (!seat.active) return;
     const pressed = state == c.WL_KEYBOARD_KEY_STATE_PRESSED;
+    if (pressed) c.desktop_peek_end(seat.server);
     if (c.lock_key(seat.server, code, pressed)) return;
+    // Ahead of every menu and grab, so that no client can keep the user in.
+    if (pressed and seat.shortcuts_active != null) if (focus.hostOf(seat)) |host| {
+        if (host.shortcut.?(host.context, code) == c.SHORTCUT_RESTORE and c.shortcuts_revoke(seat)) return;
+    };
+    if (pressed and switcher.closing(seat)) switcher.dismiss(seat);
     if (pressed and switcher.active(seat)) {
         windows.clearMenuSerial(seat);
         if (std.mem.indexOfScalar(u32, heldKeys(seat), code) != null) return;
@@ -773,10 +867,27 @@ fn dispatchKey(seat: *Seat, time: u32, code: u32, state: u32) void {
             return;
         }
         if (!valid_switcher) return; // Never redirect an ordinary retiring overlay key.
-        if (code == 1) switcher.dismiss(seat) else if (code == 28 or code == 96) switcher.accept(seat) else if (code == 105 or shortcut == c.SHORTCUT_PREVIOUS) {
-            _ = switcher.step(seat, true);
-        } else if (code == 106 or shortcut == c.SHORTCUT_NEXT) {
-            _ = switcher.step(seat, false);
+        // Configured cycling wins over navigation, as in Classic. The
+        // physical key was already marked above, including unknown symbols.
+        if (shortcut == c.SHORTCUT_PREVIOUS or shortcut == c.SHORTCUT_NEXT) {
+            _ = switcher.step(seat, shortcut == c.SHORTCUT_PREVIOUS);
+        } else if (shell.switcher_navigation) |navigation| {
+            const action = navigation(shell.context, code);
+            const circular = seat.switcher.circle != null;
+            if (circular and action & (c.SWITCHER_ABOVE | c.SWITCHER_ABOVE_REVERSE) != 0) switcher.member(seat, action & c.SWITCHER_ABOVE_REVERSE != 0);
+            switch (action & c.SWITCHER_ACTION_MASK) {
+                c.SWITCHER_DISMISS => switcher.userDismiss(seat),
+                c.SWITCHER_ACCEPT => switcher.accept(seat),
+                c.SWITCHER_UP => switcher.member(seat, true),
+                c.SWITCHER_DOWN => switcher.member(seat, false),
+                c.SWITCHER_LEFT => {
+                    if (!circular) _ = switcher.step(seat, true);
+                },
+                c.SWITCHER_RIGHT => {
+                    if (!circular) _ = switcher.step(seat, false);
+                },
+                else => {},
+            }
         }
         focus.sync(seat);
         return;
@@ -811,6 +922,7 @@ fn dispatchKey(seat: *Seat, time: u32, code: u32, state: u32) void {
     if (code == evdev_escape and escape(seat, pressed)) return;
     const host = if (seat.server.*.locker != null) null else focus.hostOf(seat);
     if (pressed) {
+        if (comptime installed) TabGroup.noteInput(seat.focus);
         if (host) |shell| if (shellKey(seat, shell, time, code)) return;
         if (seat.text.key_event) |route| if (route(seat, time, code, state)) return;
         const held: *u32 = @ptrCast(@alignCast(c.wl_array_add(&seat.keys, @sizeOf(u32)) orelse return));

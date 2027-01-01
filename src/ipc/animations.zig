@@ -80,9 +80,9 @@ fn appendWindow(
     const hover_site = try std.fmt.allocPrint(allocator, "window.{d}.hover", .{toplevel.id});
     try appendLive(allocator, list, hover_site, toplevel.hover_anim, now_ms);
     const chip_site = try std.fmt.allocPrint(allocator, "window.{d}.chip", .{toplevel.id});
-    try appendLive(allocator, list, chip_site, toplevel.chip_pos, now_ms);
+    try appendLive(allocator, list, chip_site, toplevel.chip.pos, now_ms);
     const chip_fade_site = try std.fmt.allocPrint(allocator, "window.{d}.chip_fade", .{toplevel.id});
-    try appendLive(allocator, list, chip_fade_site, toplevel.chip_alpha, now_ms);
+    try appendLive(allocator, list, chip_fade_site, toplevel.chip.alpha, now_ms);
     const zoom_site = try std.fmt.allocPrint(allocator, "window.{d}.zoom", .{toplevel.id});
     try appendLive(allocator, list, zoom_site, toplevel.zoom_anim, now_ms);
     const boost_site = try std.fmt.allocPrint(allocator, "window.{d}.zoom_boost", .{toplevel.id});
@@ -198,8 +198,8 @@ fn captureWindow(
     now_ms: i64,
 ) !void {
     try anim.captureIfLive(allocator, list, &toplevel.hover_anim, .titlebar_hover, now_ms);
-    try anim.captureIfLive(allocator, list, &toplevel.chip_pos, .titlebar_chip, now_ms);
-    try anim.captureIfLive(allocator, list, &toplevel.chip_alpha, .titlebar_chip_fade, now_ms);
+    try anim.captureIfLive(allocator, list, &toplevel.chip.pos, .titlebar_chip, now_ms);
+    try anim.captureIfLive(allocator, list, &toplevel.chip.alpha, .titlebar_chip_fade, now_ms);
     try anim.captureIfLive(allocator, list, &toplevel.zoom_anim, .window_zoom, now_ms);
     try anim.captureIfLive(allocator, list, &toplevel.zoom_boost, .window_zoom, now_ms);
     try anim.captureIfLive(allocator, list, &toplevel.drag_lift, .window_drag, now_ms);

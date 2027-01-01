@@ -14,8 +14,7 @@ pub const Drill = struct {
     id_buf: [max_id_len]u8 = undefined,
     id_len: usize = 0,
     selected: Selection,
-    // Classic may hide a window as soon as its actual close action is sent.
-    // Clint has no close control on the drill yet; the same list stays empty.
+    // A window is hidden as soon as its actual close action is sent.
     closing: [16]u64 = @splat(0),
 
     pub fn init(id: []const u8, first: u64) ?Drill {

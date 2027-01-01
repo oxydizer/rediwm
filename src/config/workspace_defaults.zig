@@ -9,6 +9,7 @@ pub const source =
     \\"Super+space" = "toggle_start_menu"
     \\"Super+m" = "toggle_power_menu"
     \\"Super+f" = "toggle_fullscreen"
+    \\"Super+d" = "show_desktop"
     \\"Super+g" = "open_window_grid"
     \\"Menu" = "open_window_grid"
     \\"Super+l" = "lock_screen"

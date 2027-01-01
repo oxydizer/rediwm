@@ -117,7 +117,7 @@ pub const Manager = struct {
         try settings_portal.register(conn, self.server);
         self.file_manager = .{ .context = self.server, .available = appsAvailable, .open = openFolder };
         try file_manager_service.register(conn, &self.file_manager.?);
-        try @import("../session/screensaver_service.zig").register(conn, self.server);
+        if (self.server.idle) |idle| try idle.serveScreenSaver(conn);
         self.file_chooser = try @import("../session/file_chooser.zig").Manager.create(chooserHost(self.server), conn);
         // Both services share this connection. Preserve chooser cleanup and
         // retire quiet notification actions immediately at bus EOF.
@@ -131,12 +131,13 @@ pub const Manager = struct {
         if (self.file_chooser) |chooser| chooser.connectionLost();
         self.action_owner_watch_ready = false;
         self.retireActionOwner(null);
-        if (self.server.idle) |idle| @import("../session/screensaver_service.zig").stop(idle);
+        if (self.server.idle) |idle| @import("../session/screensaver_service.zig").stop(&idle.screen_saver);
     }
 
     pub fn deinit(self: *Manager) void {
         if (self.conn) |conn| conn.on_disconnect = null;
         if (self.file_chooser) |chooser| chooser.destroy();
+        self.file_chooser = null;
         if (self.timer) |timer| timer.remove();
         self.server.input.clearToastHover();
         for (self.toasts.items) |toast| {
@@ -414,6 +415,12 @@ pub const Manager = struct {
                 self.destroyToast(toast);
             } else i += 1;
         }
+    }
+
+    /// Only for a notification that is on screen: not one that rules, do not
+    /// disturb or a game sent straight to the history.
+    pub fn sound(self: *Manager, id: u32, notice: @import("../audio/sound_policy.zig").Notice) void {
+        if (self.findToast(id) != null) self.server.sounds.notificationShown(notice);
     }
 
     pub fn findToast(self: *Manager, id: u32) ?*Toast {
@@ -796,7 +803,7 @@ fn onHello(owner: ?*anyopaque, conn: *dbus.Connection, result: dbus.Connection.F
     if (mgr.file_chooser) |chooser| chooser.start();
     settings_portal.requestName(conn);
     file_manager_service.requestName(conn, .replace);
-    @import("../session/screensaver_service.zig").start(conn, mgr.server);
+    if (mgr.server.idle) |idle| @import("../session/screensaver_service.zig").start(conn, &idle.screen_saver);
     settings_portal.startWatching(conn, mgr.server);
     _ = @import("../tray.zig").Tray.create(mgr.server, conn) catch |err| {
         log.warn("could not initialize application tray: {}", .{err});

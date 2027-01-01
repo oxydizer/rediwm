@@ -3,7 +3,7 @@
 const std = @import("std");
 const dbus = @import("dbus");
 const wire = dbus.wire;
-const gpa = @import("../main.zig").gpa;
+const gpa = @import("memory").gpa;
 const edit = @import("../systemd_edit.zig");
 const systemd_mod = @import("../systemd.zig");
 const Client = systemd_mod.Client;
@@ -51,12 +51,13 @@ pub fn setOwner(self: *Client, unique: []const u8) void {
     self.cancelUnlock();
     self.resetState();
     if (self.owner) |old| gpa.free(old);
+    self.looked = true;
     self.owner = if (unique.len > 0) gpa.dupe(u8, unique) catch null else null;
     // A new daemon has no subscribers: ask again if anything still wants it.
     if (self.available() and self.watching) {
         self.subscribe() catch {};
     } else self.sync();
-    if (!self.closing) self.server.settingsChanged();
+    if (!self.closing) self.port.changed(self.port.context);
 }
 
 pub fn disconnected(ctx: ?*anyopaque) void {
@@ -67,9 +68,12 @@ pub fn disconnected(ctx: ?*anyopaque) void {
 pub fn hello(ctx: ?*anyopaque, conn: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
     const self: *Client = @ptrCast(@alignCast(ctx orelse return));
     if (self.closing) return;
+    // Set back once somebody is asked who systemd is.
+    self.looked = true;
     const msg = result catch return;
     if (msg.kind != .method_return) return;
-    self.setup(conn) catch self.inform(@import("i18n").tr("Could not connect to systemd."));
+    self.setup(conn) catch return self.inform(@import("i18n").tr("Could not connect to systemd."));
+    self.looked = false;
 }
 
 pub fn setup(self: *Client, conn: *dbus.Connection) !void {
@@ -85,6 +89,7 @@ pub fn setup(self: *Client, conn: *dbus.Connection) !void {
 pub fn discovered(ctx: ?*anyopaque, _: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
     const self: *Client = @ptrCast(@alignCast(ctx orelse return));
     if (self.closing or self.generation != 0) return;
+    self.looked = true;
     var msg = result catch return;
     if (msg.kind != .method_return) return;
     self.setOwner(msg.body.string() catch return);
@@ -144,7 +149,7 @@ pub fn fresh(self: *Client) *Snapshot {
 pub fn markDirty(self: *Client) void {
     if (self.dirty) return;
     if (self.settle_timer == null) {
-        self.settle_timer = self.server.wl_server.getEventLoop().addTimer(*Client, settled, self) catch return;
+        self.settle_timer = self.port.loop.addTimer(*Client, settled, self) catch return;
     }
     self.settle_timer.?.timerUpdate(settle_ms) catch return;
     self.dirty = true;

@@ -21,6 +21,7 @@ pub fn execute(server: *Server, action: routes.Hardware) void {
         .audio => |audio| {
             const state = audioState(server, audio == .mic_mute) orelse return;
             const mgr = server.audio.?;
+            if (audio != .mic_mute) server.sounds.volumeAsked();
             mgr.hardwareAction(routes.namedEnum(Audio.HardwareAction, audio));
             // Display only the last confirmed snapshot; the audio wake callback
             // updates the visible OSD once the server reports its actual state.

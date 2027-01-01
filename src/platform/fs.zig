@@ -19,8 +19,12 @@ pub const Stat = struct {
     dev: u64,
     ino: u64,
     uid: u32,
+    gid: u32,
     /// The type and permission bits, as `st_mode`.
     mode: u32,
+    /// When its text, mode, owner, names or attributes last changed. Only to
+    /// be compared.
+    changed: [2]i64,
 };
 
 /// The identity, owner and mode of what `path` names (symbolic links
@@ -35,19 +39,52 @@ const cwd: c_int = std.posix.AT.FDCWD;
 /// symbolic link is examined itself.
 pub fn statAt(dir: c_int, path: [*:0]const u8, follow: bool) ?Stat {
     switch (builtin.os.tag) {
-        .linux => {
-            var info: linux.Statx = undefined;
-            const result = linux.statx(dir, path, if (follow) 0 else linux.AT.SYMLINK_NOFOLLOW, .{ .UID = true, .MODE = true, .INO = true }, &info);
-            if (linux.errno(result) != .SUCCESS) return null;
-            return .{ .dev = @as(u64, info.dev_major) << 32 | info.dev_minor, .ino = info.ino, .uid = info.uid, .mode = info.mode };
-        },
+        .linux => return statLinux(dir, path, if (follow) 0 else linux.AT.SYMLINK_NOFOLLOW),
         .freebsd => {
             var info: std.c.Stat = undefined;
             if (std.c.fstatat(dir, path, &info, if (follow) 0 else std.c.AT.SYMLINK_NOFOLLOW) != 0) return null;
-            return .{ .dev = @intCast(info.dev), .ino = @intCast(info.ino), .uid = info.uid, .mode = info.mode };
+            return ofFreebsd(info);
         },
         else => unreachable,
     }
+}
+
+/// `stat` of an open file.
+pub fn statOpen(fd: c_int) ?Stat {
+    switch (builtin.os.tag) {
+        .linux => return statLinux(fd, "", linux.AT.EMPTY_PATH),
+        .freebsd => {
+            var info: std.c.Stat = undefined;
+            if (std.c.fstat(fd, &info) != 0) return null;
+            return ofFreebsd(info);
+        },
+        else => unreachable,
+    }
+}
+
+fn statLinux(dir: c_int, path: [*:0]const u8, flags: u32) ?Stat {
+    var info: linux.Statx = undefined;
+    const result = linux.statx(dir, path, flags, .{ .UID = true, .GID = true, .MODE = true, .TYPE = true, .INO = true, .CTIME = true }, &info);
+    if (linux.errno(result) != .SUCCESS) return null;
+    return .{
+        .dev = @as(u64, info.dev_major) << 32 | info.dev_minor,
+        .ino = info.ino,
+        .uid = info.uid,
+        .gid = info.gid,
+        .mode = info.mode,
+        .changed = .{ info.ctime.sec, info.ctime.nsec },
+    };
+}
+
+fn ofFreebsd(info: std.c.Stat) Stat {
+    return .{
+        .dev = @intCast(info.dev),
+        .ino = @intCast(info.ino),
+        .uid = info.uid,
+        .gid = info.gid,
+        .mode = info.mode,
+        .changed = .{ @intCast(info.ctim.sec), @intCast(info.ctim.nsec) },
+    };
 }
 
 pub const DescriptorStat = struct {
@@ -76,6 +113,158 @@ pub fn statFd(fd: c_int) ?DescriptorStat {
     };
 }
 
+pub const ReadError = std.mem.Allocator.Error || error{
+    FileNotFound,
+    AccessDenied,
+    /// It cannot be opened, or reading failed.
+    Unreadable,
+    /// A pipe, socket, device or directory.
+    NotRegular,
+    /// `limit` bytes or more, as `Dir.readFileAlloc` counts.
+    StreamTooLong,
+};
+
+/// Reads a whole file, but only a regular one: nothing else is waited for, and
+/// what is checked is what was opened, whatever the path named before. A slow
+/// file system still takes its time. `follow`: also through a symbolic link.
+pub fn readRegular(a: std.mem.Allocator, path: []const u8, limit: usize, follow: bool) ReadError![]u8 {
+    const name = try a.dupeSentinel(u8, path, 0);
+    defer a.free(name);
+    if (std.mem.indexOfScalar(u8, path, 0) != null) return error.FileNotFound;
+    const fd = openRegular(name, .{ .ACCMODE = .RDONLY, .NOFOLLOW = !follow }) catch |err| return switch (err) {
+        error.Unopened => error.Unreadable,
+        else => |known| known,
+    };
+    defer _ = std.c.close(fd);
+    const opened = statFd(fd) orelse return error.Unreadable;
+    var bytes: std.ArrayList(u8) = .empty;
+    errdefer bytes.deinit(a);
+    // One byte more than it says, to see the end without growing.
+    try bytes.ensureTotalCapacityPrecise(a, @intCast(@min(opened.size +| 1, limit)));
+    while (true) {
+        if (bytes.items.len >= limit) return error.StreamTooLong;
+        if (bytes.items.len == bytes.capacity) try bytes.ensureTotalCapacity(a, @min(bytes.capacity * 2 + 1, limit));
+        const free = bytes.unusedCapacitySlice();
+        const count = std.c.read(fd, free.ptr, @min(free.len, limit - bytes.items.len));
+        if (count < 0) {
+            if (std.posix.errno(count) == .INTR) continue;
+            return error.Unreadable;
+        }
+        if (count == 0) return bytes.toOwnedSlice(a);
+        bytes.items.len += @intCast(count);
+    }
+}
+
+/// An open regular file, never waited for. The path is looked at first, as
+/// opening alone can already do something to a device; if one is put there
+/// just then, it is opened, and closed again.
+fn openRegular(name: [*:0]const u8, wanted: std.posix.O) error{ FileNotFound, AccessDenied, NotRegular, Unopened }!c_int {
+    if (statAt(cwd, name, !wanted.NOFOLLOW)) |named| {
+        if (named.mode & std.posix.S.IFMT != std.posix.S.IFREG) return error.NotRegular;
+    }
+    var flags = wanted;
+    flags.CLOEXEC = true;
+    flags.NONBLOCK = true;
+    flags.NOCTTY = true;
+    const fd = while (true) {
+        const opened = std.c.open(name, flags, @as(c_uint, 0o666));
+        if (opened >= 0) break opened;
+        switch (std.posix.errno(opened)) {
+            .INTR => continue,
+            .NOENT, .NOTDIR => return error.FileNotFound,
+            .ACCES, .PERM => return error.AccessDenied,
+            // A socket, or a pipe without its other end; a directory to write to.
+            .NXIO, .ISDIR => return error.NotRegular,
+            else => return error.Unopened,
+        }
+    };
+    errdefer _ = std.c.close(fd);
+    const opened = statFd(fd) orelse return error.Unopened;
+    if (opened.mode & std.posix.S.IFMT != std.posix.S.IFREG) return error.NotRegular;
+    return fd;
+}
+
+pub const WriteError = error{ OutOfMemory, FileNotFound, AccessDenied, NotRegular, WriteFailed };
+
+/// Gives a file new contents in place, as `Dir.writeFile` does: it is made if
+/// it is missing, a symbolic link is followed, and owner and mode stay. What
+/// is no regular file is refused, and neither emptied nor written to.
+pub fn writeRegular(a: std.mem.Allocator, path: []const u8, data: []const u8) WriteError!void {
+    if (std.mem.indexOfScalar(u8, path, 0) != null) return error.FileNotFound;
+    const name = try a.dupeSentinel(u8, path, 0);
+    defer a.free(name);
+    const fd = openRegular(name, .{ .ACCMODE = .WRONLY, .CREAT = true }) catch |err| return switch (err) {
+        error.Unopened => error.WriteFailed,
+        else => |known| known,
+    };
+    defer _ = std.c.close(fd);
+    // Only now: opening with TRUNC would empty before anything is checked.
+    if (std.c.ftruncate(fd, 0) != 0) return error.WriteFailed;
+    try writeAll(fd, data);
+}
+
+test "only a regular file is read, and nothing else is waited for" {
+    const t = std.testing;
+    const io = t.io;
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+    const at = struct {
+        fn at(b: std.mem.Allocator, dir: []const u8, name: []const u8) ![:0]const u8 {
+            return std.fmt.allocPrintSentinel(b, "{s}/{s}", .{ dir, name }, 0);
+        }
+    }.at;
+    // The same answer as the usual reader, also around the limit and for none.
+    for ([_]usize{ 0, 1, 15, 16, 17, 5000 }) |size| {
+        const data = try a.alloc(u8, size);
+        @memset(data, 'x');
+        try tmp.dir.writeFile(io, .{ .sub_path = "file", .data = data });
+        const usual = std.Io.Dir.cwd().readFileAlloc(io, try at(a, root, "file"), a, .limited(16));
+        const ours = readRegular(a, try at(a, root, "file"), 16, true);
+        if (usual) |bytes| try t.expectEqualStrings(bytes, try ours) else |err| try t.expectError(err, ours);
+        try t.expectEqual(size, (try readRegular(a, try at(a, root, "file"), 5001, true)).len);
+    }
+    try tmp.dir.symLink(io, "file", "link", .{});
+    try t.expectEqual(@as(usize, 5000), (try readRegular(a, try at(a, root, "link"), 1 << 20, true)).len);
+    try t.expectError(error.NotRegular, readRegular(a, try at(a, root, "link"), 1 << 20, false));
+    try t.expectError(error.FileNotFound, readRegular(a, try at(a, root, "none"), 1 << 20, true));
+    try t.expectError(error.NotRegular, readRegular(a, root, 1 << 20, true));
+    try t.expectError(error.NotRegular, readRegular(a, "/dev/zero", 1 << 20, true));
+
+    const mkfifo = struct {
+        extern "c" fn mkfifo([*:0]const u8, std.c.mode_t) c_int;
+    }.mkfifo;
+    try t.expectEqual(@as(c_int, 0), mkfifo(try at(a, root, "pipe"), 0o600));
+    try tmp.dir.symLink(io, "pipe", "to-pipe", .{});
+    try t.expectError(error.NotRegular, readRegular(a, try at(a, root, "pipe"), 1 << 20, true));
+    try t.expectError(error.NotRegular, readRegular(a, try at(a, root, "to-pipe"), 1 << 20, true));
+
+    // Writing: shorter contents, through a link, in the same file with its mode.
+    try t.expectEqual(@as(c_int, 0), std.c.chmod(try at(a, root, "file"), 0o640));
+    const before = stat(try at(a, root, "file")).?;
+    try writeRegular(a, try at(a, root, "link"), "short");
+    try t.expectEqualStrings("short", try readRegular(a, try at(a, root, "file"), 100, false));
+    // Still the same file, written in place.
+    var after = stat(try at(a, root, "file")).?;
+    after.changed = before.changed;
+    try t.expectEqual(before, after);
+    try writeRegular(a, try at(a, root, "new"), "made");
+    try t.expectEqualStrings("made", try readRegular(a, try at(a, root, "new"), 100, false));
+    try t.expectError(error.FileNotFound, writeRegular(a, try at(a, root, "none/new"), ""));
+    try t.expectError(error.NotRegular, writeRegular(a, root, "x"));
+    try t.expectError(error.NotRegular, writeRegular(a, "/dev/full", "x"));
+    // Also with somebody at the other end: nothing arrives.
+    const reader = std.c.open(try at(a, root, "pipe"), .{ .ACCMODE = .RDONLY, .NONBLOCK = true }, @as(c_uint, 0));
+    defer _ = std.c.close(reader);
+    try t.expectError(error.NotRegular, writeRegular(a, try at(a, root, "pipe"), "x"));
+    try t.expectError(error.NotRegular, writeRegular(a, try at(a, root, "to-pipe"), "x"));
+    var byte: [1]u8 = undefined;
+    try t.expectEqual(@as(isize, 0), std.c.read(reader, &byte, 1));
+}
+
 pub const AttributeError = error{
     OutOfMemory,
     /// The source's attributes changed while they were being read.
@@ -93,6 +282,110 @@ pub fn copyAttributes(allocator: std.mem.Allocator, source: c_int, destination: 
     switch (builtin.os.tag) {
         .linux => try copyAttributesLinux(allocator, source, destination),
         .freebsd => try copyAttributesFreebsd(allocator, source, destination),
+        else => unreachable,
+    }
+}
+
+/// Whether anyone but `user` and the system may write to an open file or
+/// folder. A group counts as others, whatever its number: who is in it is not
+/// for a file system to say. True also when that cannot be found out.
+pub fn othersMayWrite(fd: c_int, info: Stat, user: u32) bool {
+    const S = std.posix.S;
+    if (info.mode & S.IWOTH != 0) return true;
+    switch (builtin.os.tag) {
+        .linux => {
+            // With an access list these bits are its mask: the most that
+            // anyone named in it can have.
+            if (info.mode & S.IWGRP == 0) return false;
+            const libc = struct {
+                extern "c" fn fgetxattr(c_int, [*:0]const u8, ?[*]u8, usize) isize;
+            };
+            // A version, then entries of tag, bits and number, all
+            // little-endian (linux/posix_acl_xattr.h).
+            var list: [4 + 8 * 128]u8 = undefined;
+            const size = libc.fgetxattr(fd, "system.posix_acl_access", &list, list.len);
+            if (size < 4 or @mod(size - 4, 8) != 0 or std.mem.readInt(u32, list[0..4], .little) != 2) return true;
+            var at: usize = 4;
+            while (at < size) : (at += 8) {
+                const tag = std.mem.readInt(u16, list[at..][0..2], .little);
+                const writes = std.mem.readInt(u16, list[at + 2 ..][0..2], .little) & 2 != 0;
+                const id = std.mem.readInt(u32, list[at + 4 ..][0..4], .little);
+                switch (tag) {
+                    // The owner, the mask, and everyone, who was asked above.
+                    0x01, 0x10, 0x20 => {},
+                    0x02 => if (writes and id != user and id != 0) return true,
+                    else => if (writes) return true,
+                }
+            }
+            return false;
+        },
+        .freebsd => {
+            if (info.mode & S.IWGRP != 0) return true;
+            const libc = struct {
+                extern "c" fn fpathconf(c_int, c_int) c_long;
+                extern "c" fn acl_get_fd_np(c_int, c_int) ?*anyopaque;
+                extern "c" fn acl_is_trivial_np(*anyopaque, *c_int) c_int;
+                extern "c" fn acl_free(*anyopaque) c_int;
+            };
+            // The mode does not tell what an NFSv4 list gives by name; one that
+            // says more than the mode is not looked into. `copyAccessList` has
+            // the numbers.
+            if (libc.fpathconf(fd, 64) <= 0) return false;
+            const list = libc.acl_get_fd_np(fd, 4) orelse return true;
+            defer _ = libc.acl_free(list);
+            var trivial: c_int = 0;
+            return libc.acl_is_trivial_np(list, &trivial) != 0 or trivial == 0;
+        },
+        else => unreachable,
+    }
+}
+
+/// Gives `destination` the access list of `source`, or takes away the one it
+/// got from its folder. True when that has set the mode as well. An error
+/// means that it is not known who may open `destination`.
+pub fn copyAccessList(allocator: std.mem.Allocator, source: c_int, destination: c_int) AttributeError!bool {
+    switch (builtin.os.tag) {
+        .linux => {
+            const libc = struct {
+                extern "c" fn fgetxattr(c_int, [*:0]const u8, ?[*]u8, usize) isize;
+                extern "c" fn fsetxattr(c_int, [*:0]const u8, [*]const u8, usize, c_int) c_int;
+                extern "c" fn fremovexattr(c_int, [*:0]const u8) c_int;
+            };
+            const name = "system.posix_acl_access";
+            const size = libc.fgetxattr(source, name, null, 0);
+            if (size < 0) return switch (std.posix.errno(@as(c_int, -1))) {
+                .OPNOTSUPP => false,
+                .NODATA => switch (std.posix.errno(libc.fremovexattr(destination, name))) {
+                    .SUCCESS, .NODATA, .OPNOTSUPP => false,
+                    else => error.MetadataFailed,
+                },
+                else => error.MetadataFailed,
+            };
+            if (size > max_attribute) return error.MetadataFailed;
+            const value = try allocator.alloc(u8, @intCast(size));
+            defer allocator.free(value);
+            if (libc.fgetxattr(source, name, value.ptr, value.len) != size) return error.FileChanged;
+            if (libc.fsetxattr(destination, name, value.ptr, value.len, 0) != 0) return error.MetadataFailed;
+            return true;
+        },
+        .freebsd => {
+            const libc = struct {
+                extern "c" fn fpathconf(c_int, c_int) c_long;
+                extern "c" fn acl_get_fd_np(c_int, c_int) ?*anyopaque;
+                extern "c" fn acl_set_fd_np(c_int, *anyopaque, c_int) c_int;
+                extern "c" fn acl_free(*anyopaque) c_int;
+            };
+            // _PC_ACL_NFS4 with ACL_TYPE_NFS4, _PC_ACL_EXTENDED with
+            // ACL_TYPE_ACCESS (sys/unistd.h, sys/acl.h).
+            for ([_][2]c_int{ .{ 64, 4 }, .{ 59, 2 } }) |kind| {
+                if (libc.fpathconf(source, kind[0]) <= 0) continue;
+                const list = libc.acl_get_fd_np(source, kind[1]) orelse return error.MetadataFailed;
+                defer _ = libc.acl_free(list);
+                if (libc.acl_set_fd_np(destination, list, kind[1]) != 0) return error.MetadataFailed;
+                return true;
+            }
+            return false;
+        },
         else => unreachable,
     }
 }

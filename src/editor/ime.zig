@@ -26,6 +26,8 @@ pub const Ime = struct {
     has_preedit: bool = false,
     waiting_for_done: bool = false,
     method_change: bool = false,
+    /// Receipt for input ownership; even an empty composition batch revokes a kinetic lease.
+    composition_generation: u64 = 0,
     rectangle: @import("pango.zig").Rectangle = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
     pub fn setup(self: *Ime, seat: *wl.Seat) !void {
         if (self.manager) |manager| {
@@ -105,7 +107,10 @@ pub const Ime = struct {
     /// Applies a batch to the document. The composition is drawn under the
     /// caret; only committed text replaces the selection.
     pub fn apply(self: *Ime) void {
-        if (self.has_commit or self.before > 0 or self.after > 0 or self.has_preedit) @import("app_paste.zig").invalidate(self.app);
+        if (self.has_commit or self.before > 0 or self.after > 0 or self.has_preedit) {
+            self.composition_generation +%= 1;
+            @import("app_paste.zig").invalidate(self.app);
+        }
         self.app.preedit.clearRetainingCapacity();
         self.app.dirty = true;
         self.method_change = true;

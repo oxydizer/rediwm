@@ -59,6 +59,12 @@ pub fn paintBody(renderer: *ui.paint.Renderer, width: f32, height: f32, alpha: f
     const palette = renderer.palette.?;
     var fill = palette.popup_bg orelse palette.window_bg;
     fill[3] = alpha;
+    paintEdge(renderer, width, height, fill);
+}
+
+/// A panel's edge around `fill`; clear for one that lies over its material.
+pub fn paintEdge(renderer: *ui.paint.Renderer, width: f32, height: f32, fill: [4]f32) void {
+    const palette = renderer.palette.?;
     const border = palette.popup_border orelse palette.border_hover;
     renderer.fillRect(0, 0, width, height, .{ .color = fill, .radius = palette.popup_radius, .border_width = 1, .border_color = border });
     renderer.fillRect(1, 1, width - 2, height - 2, .{ .color = .{ 0, 0, 0, 0 }, .radius = @max(0, palette.popup_radius - 1), .border_width = 1, .border_color = .{ border[0], border[1], border[2], border[3] * 0.18 } });

@@ -1084,6 +1084,33 @@
   },
   {
     "args": [
+      "show-desktop"
+    ],
+    "expected": {
+      "request": {
+        "version": 1,
+        "command": "show_desktop"
+      },
+      "code": 0,
+      "saved": null
+    }
+  },
+  {
+    "args": [
+      "action",
+      "show-desktop"
+    ],
+    "expected": {
+      "request": {
+        "version": 1,
+        "command": "show_desktop"
+      },
+      "code": 0,
+      "saved": null
+    }
+  },
+  {
+    "args": [
       "action",
       "open-start-menu"
     ],

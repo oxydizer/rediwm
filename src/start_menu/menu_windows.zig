@@ -4,7 +4,6 @@
 //! keyboard selection, and does what the rows and buttons ask.
 
 const std = @import("std");
-const i18n = @import("i18n");
 const ui = @import("ui");
 const Widget = ui.layout.Widget;
 const Server = @import("../Server.zig");
@@ -110,26 +109,17 @@ pub fn spec(menu: *StartMenu, a: std.mem.Allocator, callbacks: view.Callbacks) ?
         return null;
     }
 
-    var actions: std.ArrayList(view.ActionRow) = .empty;
-    actions.append(a, .{ .action = .new_window, .label = i18n.tr("Open New Window") }) catch return null;
-    if (elsewhere) actions.append(a, .{
-        .action = .move_here,
-        .label = i18n.allocPrint(a, i18n.tr("Move to Workspace {number}"), .{ .number = here.? }) catch return null,
-    }) catch return null;
-    if (splitTarget(server, focused_top orelse first_top.?) != null) actions.append(a, .{
-        .action = .toggle_split,
-        .label = i18n.tr("Toggle Split"),
-    }) catch return null;
-    actions.append(a, .{ .action = .close_all, .label = i18n.tr("Close All Windows") }) catch return null;
+    const move_to: ?u32 = if (elsewhere) here.? else null;
+    const actions = view.actionRows(a, move_to, splitTarget(server, focused_top orelse first_top.?) != null) catch return null;
 
     menu.drill_windows = ids.items;
-    menu.drill_actions = actions.items;
-    const selected = drill.reconcile(ids.items, actions.items);
+    menu.drill_actions = actions;
+    const selected = drill.reconcile(ids.items, actions);
     return .{
         .app_index = index,
         .app_name = result.name,
         .windows = windows.items,
-        .actions = actions.items,
+        .actions = actions,
         .selected = selected,
         .preview_columns = if (menu.mode == .launcher) 2 else 1,
         .preview_band = .{ .owner = menu, .paint = @import("menu_preview_band.zig").paint },

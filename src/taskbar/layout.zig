@@ -166,6 +166,7 @@ pub fn relayout(bar: *Taskbar, output_box: wlr.Box) void {
     bar.tray_dirty = @splat(true);
     bar.capture_dirty = true;
     bar.battery_dirty = true;
+    bar.lip_dirty = true;
     for (bar.chips.items) |*chip| chip.dirty = true;
     bar.render(now_ms, bar.tray_clock.sampleTime(now_ms), paint_start | paint_chips | paint_tray | paint_clock);
     bar.scheduleClockTick();

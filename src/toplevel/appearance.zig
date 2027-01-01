@@ -1,5 +1,6 @@
 //! Toplevel appearance: opacity, dimming, hover, glow and the title chip.
 
+const appearance = @import("../window_appearance.zig");
 const std = @import("std");
 const Toplevel = @import("../Toplevel.zig");
 const glass = @import("../glass.zig");
@@ -13,7 +14,6 @@ const anim = @import("ui").anim;
 const border_glow = @import("ui").border_glow;
 const window_shape = @import("ui").window_shape;
 const log = std.log.scoped(.toplevel);
-const chip_slot_px = Toplevel.chip_slot_px;
 
 pub fn detachInput(toplevel: *Toplevel) void {
     @import("../effects/window_minimize.zig").cancelFor(toplevel.server, toplevel.id);
@@ -28,15 +28,14 @@ pub fn detachInput(toplevel: *Toplevel) void {
     toplevel.hovered = false;
     toplevel.hovered_control = null;
     toplevel.hover_anim.cancel(0);
-    toplevel.resetChip();
+    toplevel.chip = .{};
     toplevel.last_painted_hover = 0;
 }
 
 /// Blend the temporary taskbar preview over the configured window opacity.
 pub fn effectiveOpacity(toplevel: *Toplevel, now_ms: i64) f32 {
     const focused = @import("../config_runtime/actions.zig").focusedToplevel(toplevel.server);
-    const inactive = std.math.clamp(toplevel.server.config.compositor.inactive_opacity, 0, 1);
-    const normal = (toplevel.live_rules.opacity orelse 1) * (if (toplevel == focused) @as(f32, 1) else inactive);
+    const normal = appearance.opacity(toplevel.live_rules.opacity, toplevel.server.config.compositor.inactive_opacity, toplevel == focused);
     const mix = toplevel.peek_mix.value(now_ms);
     const overview = &toplevel.server.world.overview;
     const spread = if (overview.contains(toplevel.id)) @as(f32, @floatCast(overview.amount(now_ms))) else 0;
@@ -49,7 +48,7 @@ pub fn effectiveOpacity(toplevel: *Toplevel, now_ms: i64) f32 {
 /// the window is fullscreen (a video on another output stays as it is) or leaving.
 pub fn dimTarget(toplevel: *Toplevel) f32 {
     const config = &toplevel.server.config.compositor;
-    if (!config.inactive_dim or config.inactive_dim_amount <= 0 or toplevel.closing or toplevel.isFullscreen()) return 0;
+    if (!appearance.eligible(config.inactive_dim, config.inactive_dim_amount, toplevel.closing, toplevel.isFullscreen())) return 0;
     return if (toplevel == @import("../config_runtime/actions.zig").focusedToplevel(toplevel.server)) 0 else 1;
 }
 
@@ -62,9 +61,7 @@ pub fn applyDim(toplevel: *Toplevel, now_ms: i64) void {
     if (toplevel.dim_anim.to != target) toplevel.dim_anim.retargetTo(now_ms, target, anim.curveFor(.window_dim));
     const overview = &toplevel.server.world.overview;
     const spread = if (overview.contains(toplevel.id)) @as(f32, @floatCast(overview.amount(now_ms))) else 0;
-    const level = toplevel.dim_anim.value(now_ms) * (1 - toplevel.peek_mix.value(now_ms)) * (1 - spread);
-    // Whole levels of an 8-bit channel: a finer step shows nothing and would only repaint.
-    const amount = std.math.clamp(@round(level * toplevel.server.config.compositor.inactive_dim_amount * 255) / 255, 0, 1);
+    const amount = appearance.dim(toplevel.dim_anim.value(now_ms), toplevel.peek_mix.value(now_ms), spread, toplevel.server.config.compositor.inactive_dim_amount);
     if (amount == toplevel.dim_shown) return;
     if (!projection.setTreeDim(&toplevel.frame_tree.node, amount, amount)) {
         log.warn("could not dim window {d} by {d}", .{ toplevel.id, amount });
@@ -84,8 +81,8 @@ pub fn configureTitlebarGlass(toplevel: *Toplevel, radius: f32) void {
 }
 
 pub fn applyOpacity(toplevel: *Toplevel, now_ms: i64) void {
-    const strip_drop: f32 = if (toplevel.strip_drop_fade) @import("../input/window_drop.zig").faded else 1;
-    var opacity = std.math.clamp(toplevel.effectiveOpacity(now_ms) * toplevel.map_opacity.value(now_ms) * toplevel.switch_fade.value(now_ms) * strip_drop, 0, 1);
+    const strip_drop: f32 = if (toplevel.strip_drop_fade) @import("ui").widgets.title_tabs_paint.joining_opacity else 1;
+    var opacity = std.math.clamp(toplevel.effectiveOpacity(now_ms) * toplevel.map_opacity.value(now_ms) * toplevel.switch_fade.value(now_ms) * strip_drop * @import("../show_desktop.zig").opacity(toplevel.server, now_ms), 0, 1);
     // The live tree stays pickable. The snapshot shader owns the entire reveal.
     if (toplevel.motion_fx.smoke) |*smoke| if (!smoke.capturing) {
         opacity = 0;
@@ -129,7 +126,7 @@ pub fn applyHover(toplevel: *Toplevel, hovered: bool, control: ?chrome.ControlKi
         toplevel.server.scheduleFrames();
     }
     if (control_changed) {
-        toplevel.retargetChip(control);
+        toplevel.chip.retarget(nowMs(), control);
         toplevel.server.scheduleFrames();
     }
     if (control_changed or !hover_changed) {
@@ -137,28 +134,6 @@ pub fn applyHover(toplevel: *Toplevel, hovered: bool, control: ?chrome.ControlKi
             log.err("applyHover: could not update window decoration: {}", .{err});
         };
     }
-}
-
-/// The chip fades in where the pointer lands, then glides to whichever button
-/// the pointer visits next; leaving every button only fades it, in place.
-pub fn retargetChip(toplevel: *Toplevel, control: ?chrome.ControlKind) void {
-    const now_ms = nowMs();
-    const kind = control orelse {
-        toplevel.chip_alpha.retargetTo(now_ms, 0, anim.curveFor(.titlebar_chip_fade));
-        return;
-    };
-    const slot = chrome.controlSlot(kind);
-    if (toplevel.chip_alpha.value(now_ms) <= 0.01) {
-        toplevel.chip_pos.cancel(slot);
-    } else {
-        toplevel.chip_pos.retargetTo(now_ms, slot, anim.curveFor(.titlebar_chip));
-    }
-    toplevel.chip_alpha.retargetTo(now_ms, 1, anim.curveFor(.titlebar_chip_fade));
-}
-
-pub fn resetChip(toplevel: *Toplevel) void {
-    toplevel.chip_pos.cancel(0);
-    toplevel.chip_alpha.cancel(0);
 }
 
 /// The pointer's place relative to this window's frame, or null away from it
@@ -223,20 +198,19 @@ pub fn tickHover(toplevel: *Toplevel, now_ms: i64) bool {
     const corners = toplevel.tickCornerAccents(now_ms);
     // Every sampler must run each frame (they track their own last value).
     const border = toplevel.hover_anim.sampleChanged(now_ms, anim.rasterAlphaQuantum());
-    const glide = toplevel.chip_pos.sampleChanged(now_ms, anim.rasterPixelQuantum(toplevel.render_scale) / chip_slot_px);
-    const fade = toplevel.chip_alpha.sampleChanged(now_ms, anim.rasterAlphaQuantum());
+    const chip = toplevel.chip.sample(now_ms, toplevel.render_scale);
     const ring = @import("ui").widgets.progress_ring;
     const spinner = if (toplevel.cached_titlebar) |buffer|
         buffer.tabs_spinning and toplevel.frame_tree.node.enabled and anim.enabled() and !anim.reducedMotion()
     else
         false;
     const spinner_changed = spinner and toplevel.cached_titlebar.?.state.tabs.spinner_phase != ring.frame(now_ms);
-    if (border or glide or fade or spinner_changed) {
+    if (border or chip or spinner_changed) {
         toplevel.syncChrome(false, now_ms) catch |err| {
             log.err("tickHover: could not update window decoration: {}", .{err});
         };
     }
-    return rail_active or spinner or corners or !toplevel.hover_anim.settled(now_ms) or !toplevel.chip_pos.settled(now_ms) or !toplevel.chip_alpha.settled(now_ms);
+    return rail_active or spinner or corners or !toplevel.hover_anim.settled(now_ms) or !toplevel.chip.settled(now_ms);
 }
 
 pub fn nowMs() i64 {

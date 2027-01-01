@@ -57,6 +57,7 @@ fn bind(client: wl.Client, data: ?*anyopaque, version: u32, id: u32) callconv(.c
         c.wl_output_send_description(resource, description);
     }
     sendMode(head, resource);
+    if (server.docks) |docks| docks.*.output_bound.?(head, resource);
     const bit = @as(u32, 1) << @intCast(head.index);
     var surfaces = wl.Surfaces.init(&server.surfaces);
     while (surfaces.next()) |surface| {
@@ -198,5 +199,6 @@ export fn output_layout(server: *Server, requested: [*c]const Mode, count: c_uin
         if (wl.owner(Head, resource)) |head| sendMode(head, resource);
     }
     @import("native_state_note.zig").changed(server);
+    if (server.outputs_changed) |tell| tell(server);
     return true;
 }

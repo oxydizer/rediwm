@@ -35,12 +35,8 @@ pub const ThemeUpdate = struct {
 
     fn init(a: std.mem.Allocator, source: theme.Theme, prefs: config.RegionConfig, root: []const u8, icon_name: []const u8, io: std.Io) !ThemeUpdate {
         var value = source;
-        value.font = try a.dupe(u8, source.font);
-        errdefer a.free(value.font);
-        value.mono_font = try a.dupe(u8, source.mono_font);
-        errdefer a.free(value.mono_font);
-        value.start_button_icon = try a.dupe(u8, source.start_button_icon);
-        errdefer a.free(value.start_button_icon);
+        try dupeTexts(a, &value);
+        errdefer freeTexts(a, value);
         var owned = prefs;
         owned.timezone = try a.dupe(u8, prefs.timezone);
         errdefer a.free(owned.timezone);
@@ -57,9 +53,7 @@ pub const ThemeUpdate = struct {
     pub fn deinit(self: ThemeUpdate) void {
         self.allocator.free(self.icon_theme);
         self.allocator.free(self.pack_root);
-        self.allocator.free(self.value.font);
-        self.allocator.free(self.value.mono_font);
-        self.allocator.free(self.value.start_button_icon);
+        freeTexts(self.allocator, self.value);
         self.allocator.free(self.region.timezone);
         self.allocator.free(self.region.language);
         self.allocator.free(self.region.formats);
@@ -78,6 +72,31 @@ pub const ThemeUpdate = struct {
         applied_theme = self;
     }
 };
+
+/// The theme's text tokens: fonts, outlines and the rest. The config that they
+/// come from is freed long before the theme is.
+const texts = blk: {
+    var names: []const []const u8 = &.{};
+    for (std.meta.fieldNames(theme.Theme)) |name| {
+        if (@FieldType(theme.Theme, name) == []const u8) names = names ++ .{name};
+    }
+    break :blk names;
+};
+
+fn dupeTexts(a: std.mem.Allocator, value: *theme.Theme) !void {
+    var copies: [texts.len][]const u8 = undefined;
+    var count: usize = 0;
+    errdefer for (copies[0..count]) |copy| a.free(copy);
+    inline for (texts) |name| {
+        copies[count] = try a.dupe(u8, @field(value, name));
+        count += 1;
+    }
+    inline for (texts, copies) |name, copy| @field(value, name) = copy;
+}
+
+fn freeTexts(a: std.mem.Allocator, value: theme.Theme) void {
+    inline for (texts) |name| a.free(@field(value, name));
+}
 
 var applied_theme: ?ThemeUpdate = null;
 var region: config.RegionConfig = .{};
@@ -118,6 +137,7 @@ pub const Settings = struct {
     env: ?std.process.Environ = null,
     config_path: ?[:0]const u8 = null,
     theme_path: ?[:0]const u8 = null,
+    watches: platform.followed.Watches = .init(std.heap.c_allocator),
     stamps: [2]?Stamp = .{ null, null },
     animations: anim.Settings = .{},
     caret_motion_ms: u32 = (config.InputConfig{}).caret_motion_ms,
@@ -142,17 +162,20 @@ pub const Settings = struct {
     pub fn deinit(self: *Settings, a: std.mem.Allocator) void {
         if (self.config_path) |path| a.free(path);
         if (self.theme_path) |path| a.free(path);
+        self.watches.deinit();
     }
 
-    /// Watches the directories holding the config and theme files, so atomic
-    /// saves are seen too. A missing directory is replaced by its nearest
-    /// existing parent: call again after events, so a created directory gets
-    /// its own watch (re-adding a watch is harmless).
-    pub fn watch(self: *const Settings, watcher: platform.watch.Watcher) void {
-        for ([_]?[:0]const u8{ self.config_path, self.theme_path }) |maybe_path| {
-            const parent = std.fs.path.dirname(maybe_path orelse continue) orelse continue;
-            _ = watcher.addOrParent(parent, .{ .written = true, .moved_to = true, .created = true, .deleted = true });
-        }
+    /// Watches the folders on the way to the config and theme files, so atomic
+    /// saves, moved links and folders that are made later are seen too. Call
+    /// again after events, with the same watcher.
+    pub fn watch(self: *Settings, watcher: platform.watch.Watcher) void {
+        var paths: [2][]const u8 = undefined;
+        var count: usize = 0;
+        for ([_]?[:0]const u8{ self.config_path, self.theme_path }) |maybe_path| if (maybe_path) |path| {
+            paths[count] = path;
+            count += 1;
+        };
+        self.watches.arm(watcher, paths[0..count]) catch {};
     }
 
     /// `poll` without its once-a-second pacing, for after `watch` saw events.
@@ -201,7 +224,7 @@ pub const Settings = struct {
         for (paths, 0..) |path, i| {
             const file = path orelse continue;
             const unsaved = if (i == 0) self.preview else null;
-            const bytes = unsaved orelse std.Io.Dir.cwd().readFileAlloc(io, file, arena.allocator(), .limited(1 << 20)) catch continue;
+            const bytes = unsaved orelse platform.fs.readRegular(arena.allocator(), file, 1 << 20, true) catch continue;
             if (i == 0) {
                 self.animations = parseAnimations(bytes);
                 var cfg = if (self.env) |env| config.loadFromBytes(arena.allocator(), bytes, file, env, io) catch null else config.parse(arena.allocator(), bytes, file) catch null;
@@ -224,7 +247,7 @@ pub const Settings = struct {
                     text_field_focus_trace = value.compositor.text_field_focus_trace;
                     button_underglow = value.compositor.buttonUnderglow();
                     if (value.theme_pack) |pack| root = arena.allocator().dupe(u8, pack.root) catch return null;
-                    inline for (.{ "font", "mono_font", "start_button_icon" }) |field| @field(result, field) = arena.allocator().dupe(u8, @field(result, field)) catch return null;
+                    dupeTexts(arena.allocator(), &result) catch return null;
                     prefs = value.region;
                     prefs.timezone = arena.allocator().dupe(u8, prefs.timezone) catch return null;
                     prefs.language = arena.allocator().dupe(u8, prefs.language) catch return null;
@@ -311,12 +334,15 @@ test "Files follows config edits, theme overrides and file removal" {
     defer update2.deinit();
     try std.testing.expectEqual(@as(f32, 12), update2.value.scrollbar_width);
     try std.testing.expectEqualStrings("Noto Sans", update2.value.font);
-    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = &config_path, .data = "[compositor]\nfiles_single_click_open = false\nfiles_auto_folder_sizes = false\ndialog_button_order = \"leading\"\n[theme]\nscrollbar_width = 4\n[notifications]\ndnd = true\n[region]\nclock_24h = true\ntimezone = \"Pacific/Auckland\"\nlanguage = \"C.utf8\"\nformats = \"en_NZ.utf8\"\n" });
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = &config_path, .data = "[compositor]\nfiles_single_click_open = false\nfiles_auto_folder_sizes = false\ndialog_button_order = \"leading\"\n[theme]\nscrollbar_width = 4\nwindow_shape = \"0 14, 14 0, -0 0, -0 -0, 0 -0\"\nchrome_position = \"left\"\n[notifications]\ndnd = true\n[region]\nclock_24h = true\ntimezone = \"Pacific/Auckland\"\nlanguage = \"C.utf8\"\nformats = \"en_NZ.utf8\"\n" });
     settings.last_second = -1;
     const update3 = settings.poll(a, io).?;
     defer update3.deinit();
     try std.testing.expectEqual(@as(f32, 4), update3.value.scrollbar_width);
     try std.testing.expectEqualStrings((theme.Theme{}).font, update3.value.font);
+    // Every text outlives the config it was read from, not only the fonts.
+    try std.testing.expectEqualStrings("0 14, 14 0, -0 0, -0 -0, 0 -0", update3.value.window_shape);
+    try std.testing.expectEqualStrings("left", update3.value.chrome_position);
     try std.testing.expect(update3.region.clock_24h);
     try std.testing.expect(update3.do_not_disturb);
     try std.testing.expect(!update3.single_click_open);

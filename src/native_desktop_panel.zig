@@ -51,9 +51,16 @@ pub fn tooltipVisible(context: ?*anyopaque) callconv(.c) bool {
     return self.tooltip.visibleFor(self.tooltipTarget());
 }
 
-pub fn osdStep(context: ?*anyopaque, box: [*c]native.struct_osd_box, delay: [*c]c_int) callconv(.c) bool {
+pub fn osdStep(context: ?*anyopaque, box: [*c]native.struct_osd_box, head: [*c]u32, delay: [*c]c_int) callconv(.c) bool {
     const self = from(context);
-    const room = if (self.bar.visible) self.bar.work else self.bar.output;
+    var room = if (self.bar.visible) self.bar.work else self.bar.output;
+    head.* = 0;
+    // A choice for an app is confirmed where its window is.
+    if (self.osd.state) |state| if (state.kind == .app_choice and self.app_choice_area.head != 0) {
+        const area = self.app_choice_area;
+        head.* = area.head;
+        room = .{ .x = area.x, .y = area.y, .width = area.width, .height = area.height };
+    };
     const changed = self.osd.step(room, ui.anim.nowMs(), @ptrCast(delay));
     const bounds = self.osd.box;
     box.* = .{ .x = bounds.x, .y = bounds.y, .width = bounds.width, .height = bounds.height };
@@ -72,6 +79,8 @@ pub fn panelVisibility(context: ?*anyopaque, visible: bool) callconv(.c) void {
     if (!visible) {
         bar.slide.cancel();
         bar.chip_preview.cancel();
+        bar.chip_drag = null;
+        bar.pressed = 0;
         if (!bar.picker.open and !(bar.window_menu.xdg and bar.window_menu.open and bar.window_menu.valid(self.server))) bar.dismiss();
         bar.notices.box = .{};
         bar.notices.pointer = null;
@@ -90,7 +99,7 @@ pub fn showWindowMenu(context: ?*anyopaque, id: u64, x: i32, y: i32, raw: [*c]co
     const self = from(context);
     const bar = &self.bar;
     const geom: *const native.struct_desktop_window_menu_geometry = raw orelse return false;
-    if (bar.menuOpen() or !bar.window_menu.show(self.server, id, .{ .x = x, .y = y }, .{ .x = geom.x, .y = geom.y, .width = geom.width, .height = geom.height }, geom.head)) return false;
+    if (bar.menuOpen() or !bar.window_menu.show(self.server, id, .{ .x = x, .y = y, .height = geom.anchor_height }, bar.position, .{ .x = geom.x, .y = geom.y, .width = geom.width, .height = geom.height }, geom.head)) return false;
     self.text_paste.cancel();
     bar.layoutMenu();
     bar.dirty = true;
@@ -122,6 +131,11 @@ pub fn menuVisible(context: ?*anyopaque) callconv(.c) bool {
     if (self.bar.picker.open and !self.pickerStillValid()) return false;
     if (self.bar.window_menu.xdg and self.bar.window_menu.open and !self.bar.window_menu.valid(self.server)) return false;
     return self.bar.menuVisible();
+}
+
+pub fn menuOverlayPaint(context: ?*anyopaque, pixels: [*c]u32, width: c_int, height: c_int, scale: f32) callconv(.c) bool {
+    const self = from(context);
+    return self.bar.activeMenu() == .start and self.bar.start.paintCards(pixels, width, height, scale);
 }
 
 pub fn menuPreviewCards(context: ?*anyopaque, x: c_int, y: c_int, width: c_int, height: c_int, out: [*c]native.struct_desktop_preview_card, capacity: usize) callconv(.c) usize {
@@ -177,6 +191,47 @@ pub fn panelPaintPhysical(context: ?*anyopaque, pixels: [*c]u32, width: c_int, h
 pub fn panelMotion(context: ?*anyopaque, x: f64, y: f64, inside: bool, changed: [*c]bool) callconv(.c) bool {
     const self = from(context);
     return self.bar.motion(self.server, x, y, inside, @ptrCast(changed));
+}
+
+pub fn panelDragging(context: ?*anyopaque) callconv(.c) bool {
+    const drag = from(context).bar.chip_drag orelse return false;
+    return drag.active;
+}
+
+pub fn panelKineticTarget(context: ?*anyopaque, out: [*c]native.struct_desktop_kinetic_target) callconv(.c) bool {
+    const self = from(context);
+    if (out == null) return false;
+    out.* = .{ .popup = 0, .tree = 1, .geometry = 0, .panel = 0, .offset = 0 };
+    if (!self.bar.menuVisible()) return false;
+    var reason: u64 = 1;
+    const target = switch (self.bar.activeMenu()) {
+        .start => self.bar.start.kineticTarget(&reason),
+        .notices => self.bar.notices.kineticTarget(&reason),
+        else => null,
+    };
+    out.* = target orelse {
+        // On false, tree carries only the diagnostic refusal code.
+        out.*.tree = reason;
+        return false;
+    };
+    return true;
+}
+
+pub fn panelKineticScroll(context: ?*anyopaque, target: [*c]const native.struct_desktop_kinetic_target, delta: f64) callconv(.c) bool {
+    const self = from(context);
+    var live: native.struct_desktop_kinetic_target = undefined;
+    if (target == null or !std.math.isFinite(delta) or @abs(delta) > 4096 or
+        !panelKineticTarget(context, &live) or live.panel != target.*.panel or
+        live.popup != target.*.popup or live.tree != target.*.tree or live.geometry != target.*.geometry or
+        live.offset != target.*.offset) return false;
+    const changed = switch (live.panel) {
+        native.REDIWM_KINETIC_PANEL_START => self.bar.start.scroll(@floatCast(delta)),
+        native.REDIWM_KINETIC_PANEL_NOTICES => self.bar.notices.wheel(@floatCast(delta)),
+        else => false,
+    };
+    if (!changed) return false;
+    self.bar.dirty = true;
+    return true;
 }
 
 pub fn panelScroll(context: ?*anyopaque, delta: f64, discrete: i32) callconv(.c) bool {
@@ -244,11 +299,18 @@ pub fn panelButton(context: ?*anyopaque, code: u32, pressed: bool) callconv(.c) 
     return id;
 }
 
+/// A tiled desktop in the mode used last, or a stacking one.
 pub fn setNativeLayout(self: *Host, enabled: bool) void {
-    native.desktop_layout_set(self.server, enabled);
+    setNativeMode(self, if (!enabled) .classic else if (native.desktop_layout_scrolling(self.server)) .scrolling else .tiling);
+}
+
+/// `classic`, `tiling` or `scrolling`.
+pub fn setNativeMode(self: *Host, mode: @import("config").loader.DesktopMode) void {
+    if (mode.tiled()) native.desktop_layout_set_scrolling(self.server, mode == .scrolling);
+    native.desktop_layout_set(self.server, mode.tiled());
     // Choose the configured profile for this session without changing
     // the user's installed default desktop preferences.
-    if (self.preferences) |*prefs| prefs.compositor.desktop_mode = if (enabled) .tiling else .classic;
+    if (self.preferences) |*prefs| prefs.compositor.desktop_mode = mode;
 }
 
 pub fn runWorkspaceSelection(self: *Host) void {
@@ -261,7 +323,8 @@ pub fn runWorkspaceSelection(self: *Host) void {
     const menu = @import("taskbar/native_workspace_menu.zig");
     switch (id) {
         menu.classic_id => self.setNativeLayout(false),
-        menu.tiling_id => self.setNativeLayout(true),
+        menu.tiling_id => self.setNativeMode(.tiling),
+        menu.scrolling_id => self.setNativeMode(.scrolling),
         menu.floating_id => _ = native.desktop_layout_workspace_toggle(self.server),
         else => _ = native.desktop_workspace_select(self.server, id),
     }
@@ -321,7 +384,7 @@ pub fn runPowerSelection(self: *Host) void {
         .lock_screen => if (auth_enabled) {
             _ = native.desktop_lock_pending(self.server);
         },
-        .quit => native.desktop_session_quit(self.server),
+        .quit => @import("native_sounds.zig").quit(self),
         .reboot, .poweroff, .@"suspend" => if (self.power_actions) |*power| {
             const kind: @import("session/power.zig").Kind = switch (action) {
                 .reboot => .reboot,

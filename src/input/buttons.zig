@@ -220,7 +220,10 @@ pub fn processButton(
                 .tray => |i| {
                     if (i == @backingInt(Taskbar.TrayKind.volume)) {
                         input.tray_buttons |= screenshot_bit;
-                        if (input.server.audio) |audio| audio.toggleMasterMute();
+                        if (input.server.audio) |audio| {
+                            input.server.sounds.volumeAsked();
+                            audio.toggleMasterMute();
+                        }
                         return;
                     }
                 },

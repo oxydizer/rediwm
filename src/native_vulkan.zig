@@ -49,6 +49,8 @@ pub const Graphics = struct {
     sets: [2]c.VkDescriptorSetLayout = @splat(null),
     layout: c.VkPipelineLayout = null,
     sampler: c.VkSampler = null,
+    polar_sampler: c.VkSampler = null,
+    upload_linear: bool = false,
     descriptors: c.VkDescriptorPool = null,
     pass: c.VkRenderPass = null,
     linear_pass: c.VkRenderPass = null,
@@ -60,10 +62,15 @@ pub const Graphics = struct {
     sectors: [4]c.VkPipeline = @splat(null),
     encode: c.VkPipeline = null,
     hdr_white: f32 = 0,
+    // What a blur needs, made for the first one of each color format.
+    blurs: [2]Blur = @splat(.{}),
+    blur_failed: bool = false,
     // Images and staging memory.
     target: memory.Picture = .{},
     framebuffer: c.VkFramebuffer = null,
     fp16: memory.Picture = .{},
+    // The FP16 image can be copied from, for a blur.
+    fp16_copied: bool = false,
     linear_frame: c.VkFramebuffer = null,
     staging: c.VkBuffer = null,
     allocation: c.VkDeviceMemory = null,
@@ -95,21 +102,26 @@ pub const Graphics = struct {
         const required = c.VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | c.VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT |
             c.VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT;
         if (properties.optimalTilingFeatures & required != required) return error.Vulkan;
-        if (self.linear_pass == null) try self.renderPass(linear_format, true, &self.linear_pass);
-        if (self.hdr_pass == null) try self.renderPass(c.VK_FORMAT_A2R10G10B10_UNORM_PACK32, false, &self.hdr_pass);
+        if (self.linear_pass == null) try self.renderPass(linear_format, true, .start, &self.linear_pass);
+        if (self.hdr_pass == null) try self.renderPass(c.VK_FORMAT_A2R10G10B10_UNORM_PACK32, false, .start, &self.hdr_pass);
         try self.buildPipeline(self.hdr_pass, c.SHADER_ENCODE, 0, false, &self.encode);
     }
 
-    fn renderPass(self: *Graphics, pixel: c.VkFormat, linear: bool, pass: *c.VkRenderPass) Fault!void {
+    /// A frame starts over a cleared image and resumes after a blur took a
+    /// copy of it. A blur step replaces a picture that was just read.
+    pub const Use = enum { start, resumed, blur };
+
+    // `sampled`: a shader reads the result, not a copy.
+    pub fn renderPass(self: *Graphics, pixel: c.VkFormat, sampled: bool, use: Use, pass: *c.VkRenderPass) Fault!void {
         const attachment: c.VkAttachmentDescription = .{
             .format = pixel,
             .samples = c.VK_SAMPLE_COUNT_1_BIT,
-            .loadOp = c.VK_ATTACHMENT_LOAD_OP_CLEAR,
+            .loadOp = if (use == .resumed) c.VK_ATTACHMENT_LOAD_OP_LOAD else c.VK_ATTACHMENT_LOAD_OP_CLEAR,
             .storeOp = c.VK_ATTACHMENT_STORE_OP_STORE,
             .stencilLoadOp = c.VK_ATTACHMENT_LOAD_OP_DONT_CARE,
             .stencilStoreOp = c.VK_ATTACHMENT_STORE_OP_DONT_CARE,
-            .initialLayout = c.VK_IMAGE_LAYOUT_UNDEFINED,
-            .finalLayout = if (linear) c.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL else c.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            .initialLayout = if (use == .resumed) c.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL else c.VK_IMAGE_LAYOUT_UNDEFINED,
+            .finalLayout = if (sampled) c.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL else c.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
         };
         const color: c.VkAttachmentReference = .{ .attachment = 0, .layout = c.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL };
         const subpass: c.VkSubpassDescription = .{
@@ -117,13 +129,23 @@ pub const Graphics = struct {
             .colorAttachmentCount = 1,
             .pColorAttachments = &color,
         };
-        const transfer: c.VkSubpassDependency = .{
+        var dependencies: [2]c.VkSubpassDependency = undefined;
+        dependencies[0] = .{
             .srcSubpass = 0,
             .dstSubpass = c.VK_SUBPASS_EXTERNAL,
             .srcStageMask = c.VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-            .dstStageMask = if (linear) c.VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT else c.VK_PIPELINE_STAGE_TRANSFER_BIT,
+            .dstStageMask = if (sampled) c.VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT else c.VK_PIPELINE_STAGE_TRANSFER_BIT,
             .srcAccessMask = c.VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
-            .dstAccessMask = if (linear) c.VK_ACCESS_SHADER_READ_BIT else c.VK_ACCESS_TRANSFER_READ_BIT,
+            .dstAccessMask = if (sampled) c.VK_ACCESS_SHADER_READ_BIT else c.VK_ACCESS_TRANSFER_READ_BIT,
+        };
+        // Only a pass that follows other work on its image waits for it.
+        dependencies[1] = .{
+            .srcSubpass = c.VK_SUBPASS_EXTERNAL,
+            .dstSubpass = 0,
+            .srcStageMask = c.VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+            .dstStageMask = c.VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+            .srcAccessMask = c.VK_ACCESS_MEMORY_WRITE_BIT,
+            .dstAccessMask = c.VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | c.VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
         };
         const info: c.VkRenderPassCreateInfo = .{
             .sType = c.VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO,
@@ -131,10 +153,26 @@ pub const Graphics = struct {
             .pAttachments = &attachment,
             .subpassCount = 1,
             .pSubpasses = &subpass,
-            .dependencyCount = 1,
-            .pDependencies = &transfer,
+            .dependencyCount = if (use == .start) 1 else 2,
+            .pDependencies = &dependencies,
         };
         try check(c.vkCreateRenderPass(self.device, &info, null, pass), "vkCreateRenderPass");
+    }
+};
+
+/// Two pictures that a blur goes through, and the passes around it.
+pub const Blur = struct {
+    pictures: [2]memory.Picture = @splat(.{}),
+    frames: [2]c.VkFramebuffer = @splat(null),
+    step: c.VkRenderPass = null,
+    resumed: c.VkRenderPass = null,
+    pipeline: c.VkPipeline = null,
+
+    fn drop(self: *Blur, device: c.VkDevice) void {
+        for (self.frames) |frame| if (frame != null) c.vkDestroyFramebuffer(device, frame, null);
+        for (&self.pictures) |*picture| if (picture.handle != null) picture.drop(device);
+        if (self.pipeline != null) c.vkDestroyPipeline(device, self.pipeline, null);
+        for ([_]c.VkRenderPass{ self.step, self.resumed }) |pass| if (pass != null) c.vkDestroyRenderPass(device, pass, null);
     }
 };
 
@@ -182,6 +220,7 @@ fn selectDevice(gpu: *Graphics, physical: c.VkPhysicalDevice) Fault!void {
     try check(c.vkCreateDevice(physical, &info, null, &device), "vkCreateDevice");
     gpu.device = device;
     gpu.physical = physical;
+    gpu.upload_linear = features.optimalTilingFeatures & c.VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT != 0;
     gpu.family = family;
     gpu.limits = props.limits;
     try createQueue(gpu);
@@ -221,17 +260,28 @@ fn openDevice(gpu: *Graphics) Fault!void {
     return error.Vulkan;
 }
 
-fn createLayouts(gpu: *Graphics) Fault!void {
-    const device = gpu.device;
+fn createSampler(gpu: *Graphics, filter: c.VkFilter) Fault!c.VkSampler {
     const sampler: c.VkSamplerCreateInfo = .{
         .sType = c.VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
-        .minFilter = c.VK_FILTER_NEAREST,
-        .magFilter = c.VK_FILTER_NEAREST,
+        .minFilter = filter,
+        .magFilter = filter,
         .addressModeU = c.VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
         .addressModeV = c.VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
         .addressModeW = c.VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
     };
-    try check(c.vkCreateSampler(device, &sampler, null, &gpu.sampler), "vkCreateSampler");
+    var result: c.VkSampler = null;
+    try check(c.vkCreateSampler(gpu.device, &sampler, null, &result), "vkCreateSampler");
+    return result;
+}
+
+pub fn polarSampler(gpu: *Graphics) Fault!c.VkSampler {
+    if (gpu.polar_sampler == null) gpu.polar_sampler = try createSampler(gpu, c.VK_FILTER_LINEAR);
+    return gpu.polar_sampler;
+}
+
+fn createLayouts(gpu: *Graphics) Fault!void {
+    const device = gpu.device;
+    gpu.sampler = try createSampler(gpu, c.VK_FILTER_NEAREST);
     var images: [2]c.VkDescriptorSetLayoutBinding = undefined;
     for (&images, 0..) |*image, i| image.* = .{
         .binding = @intCast(i),
@@ -272,7 +322,7 @@ fn initialize(gpu: *Graphics) Fault!void {
     try check(c.vkCreateInstance(&instance, null, &gpu.instance), "vkCreateInstance");
     try openDevice(gpu);
     try createLayouts(gpu);
-    try gpu.renderPass(pixel_format, false, &gpu.pass);
+    try gpu.renderPass(pixel_format, false, .start, &gpu.pass);
     try gpu.buildPipeline(gpu.pass, c.SHADER_SHAPED, 0, true, &gpu.pipeline);
 }
 
@@ -290,6 +340,7 @@ fn destroyDevice(gpu: *Graphics, device: c.VkDevice) void {
     c.vkDestroyFramebuffer(device, gpu.framebuffer, null);
     c.vkDestroyFramebuffer(device, gpu.linear_frame, null);
     gpu.fp16.drop(device);
+    for (&gpu.blurs) |*blur| blur.drop(device);
     for ([_]c.VkPipeline{ gpu.linear, gpu.linear_color, gpu.encode }) |pipeline| c.vkDestroyPipeline(device, pipeline, null);
     for (gpu.sectors) |pipeline| if (pipeline != null) c.vkDestroyPipeline(device, pipeline, null);
     for ([_]c.VkRenderPass{ gpu.linear_pass, gpu.hdr_pass }) |pass| c.vkDestroyRenderPass(device, pass, null);
@@ -301,6 +352,7 @@ fn destroyDevice(gpu: *Graphics, device: c.VkDevice) void {
     c.vkDestroyRenderPass(device, gpu.pass, null);
     c.vkDestroyPipelineLayout(device, gpu.layout, null);
     for (gpu.sets) |set| c.vkDestroyDescriptorSetLayout(device, set, null);
+    if (gpu.polar_sampler != null) c.vkDestroySampler(device, gpu.polar_sampler, null);
     c.vkDestroySampler(device, gpu.sampler, null);
     c.vkDestroyDevice(device, null);
 }
@@ -323,6 +375,7 @@ export fn vulkan_start(server: *Server) ?*c.struct_graphics {
         return null;
     };
     if (gpu.interop) gpu.formats = c.dma_start(server, handle);
+    server.polar_ready = drawing.polarReady;
     return handle;
 }
 
@@ -332,10 +385,16 @@ export fn vulkan_frame(server: *Server) bool {
     drawing.compose(gpu, server, null, 0) catch {
         std.debug.print("native Vulkan frame failed, using Pixman\n", .{});
         gpu.disabled = true;
+        server.polar_ready = null;
         server.damage = c.full_frame(server);
         return false;
     };
     return true;
+}
+
+export fn gpu_backdrops(graphics: ?*const c.struct_graphics) bool {
+    const gpu: *const Graphics = @ptrCast(@alignCast(graphics orelse return false));
+    return !gpu.disabled and !gpu.blur_failed;
 }
 
 export fn gpu_formats(graphics: ?*c.struct_graphics) ?*c.struct_dma_formats {

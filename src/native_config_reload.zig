@@ -2,7 +2,7 @@
 //! rediwm-settings, the desktop's own menus or an editor. Reading, parsing and
 //! theme packs stay on the config lane; the main thread swaps the preferences
 //! and applies what differs. `config_runtime/watcher.zig` is the wlroots
-//! compositor's. The directory watch is the only wakeup.
+//! compositor's. The file watch (`platform.followed`) is the only wakeup.
 const std = @import("std");
 const native = @import("c_native");
 const ui = @import("ui");
@@ -24,11 +24,9 @@ const log = std.log.scoped(.config);
 
 /// The reload's part of the host.
 pub const State = struct {
-    watcher: ?platform.watch.Watcher = null,
+    file: ?platform.followed.File = null,
     source: ?*wl.EventSource = null,
     path: []const u8 = "",
-    /// The directory is missing; its nearest parent is watched.
-    waiting: bool = false,
     inflight: bool = false,
     dirty: bool = false,
     outcome: contract.Outcome = .{},
@@ -52,17 +50,16 @@ pub const State = struct {
 pub fn start(self: *Host) !void {
     const state = &self.config_reload;
     state.path = try config.path.resolvePath(self.env, a);
-    state.watcher = platform.watch.Watcher.init() catch return error.WatchFailed;
-    watch(state);
-    state.source = try self.loop.addFd(*Host, state.watcher.?.fd, .{ .readable = true }, ready, self);
+    state.file = platform.followed.File.init(a, state.path) catch return error.WatchFailed;
+    state.source = try self.loop.addFd(*Host, state.file.?.watcher.fd, .{ .readable = true }, ready, self);
 }
 
 pub fn stop(self: *Host) void {
     const state = &self.config_reload;
     if (state.source) |source| source.remove();
-    if (state.watcher) |*watcher| watcher.deinit();
+    if (state.file) |*file| file.deinit();
     state.source = null;
-    state.watcher = null;
+    state.file = null;
     state.preview.client = null;
     a.free(state.path);
     state.path = "";
@@ -77,33 +74,8 @@ pub fn deinit(self: *Host) void {
     state.retired_cursors.deinit(a);
 }
 
-fn watch(state: *State) void {
-    const directory = std.fs.path.dirname(state.path) orelse ".";
-    // Completed writes and replacements only: never a half-written file.
-    state.waiting = state.watcher.?.add(directory, .{ .written = true, .moved_to = true }) == null;
-    if (state.waiting) _ = state.watcher.?.addOrParent(directory, .{ .created = true, .moved_to = true });
-}
-
-const Seen = struct {
-    name: []const u8,
-    saved: bool = false,
-
-    fn event(self: *Seen, ev: platform.watch.Event) void {
-        if (ev.name.len != 0 and !std.mem.eql(u8, ev.name, self.name)) return;
-        if (ev.flags.matches(.{ .written = true, .moved_to = true })) self.saved = true;
-    }
-};
-
 fn ready(_: c_int, _: wl.EventMask, self: *Host) c_int {
-    const state = &self.config_reload;
-    var seen: Seen = .{ .name = std.fs.path.basename(state.path) };
-    state.watcher.?.drain(&seen, Seen.event) catch {};
-    if (state.waiting) {
-        watch(state);
-        // The file can have been written before the directory was watched.
-        if (!state.waiting) seen.saved = true;
-    }
-    if (seen.saved) request(self, .saved);
+    if (self.config_reload.file.?.changed()) request(self, .saved);
     return 0;
 }
 
@@ -275,7 +247,8 @@ pub fn apply(self: *Host, loaded: loader.Config, look: ?theme_settings.ThemeUpda
     state.saved_mode = now.compositor.desktop_mode;
     const effective = live.effectiveMode(self);
     if (state.saved_mode != had_mode) {
-        native.desktop_layout_set(self.server, state.saved_mode == .tiling);
+        if (state.saved_mode.tiled()) native.desktop_layout_set_scrolling(self.server, state.saved_mode == .scrolling);
+        native.desktop_layout_set(self.server, state.saved_mode.tiled());
         now.compositor.desktop_mode = live.effectiveMode(self);
     } else now.compositor.desktop_mode = effective;
 
@@ -306,14 +279,20 @@ pub fn apply(self: *Host, loaded: loader.Config, look: ?theme_settings.ThemeUpda
     const new_cursor = session.cursorSelection(self.env, now);
     if (region_changed or old_cursor.size != new_cursor.size or !textEql(old_cursor.name, new_cursor.name))
         updateChildEnv(self) catch |err| log.warn("launch environment: {t}", .{err});
-    if (old.compositor.windowGap() != now.compositor.windowGap()) native.desktop_repaint(self.server);
+    // Each repaint works out the rims and decoration modes again.
+    if (old.compositor.inactive_dim != now.compositor.inactive_dim or old.compositor.inactive_dim_amount != now.compositor.inactive_dim_amount or
+        old.compositor.inactive_opacity != now.compositor.inactive_opacity or old.window_rules.len != 0 or now.window_rules.len != 0 or old.compositor.windowGap() != now.compositor.windowGap() or old.compositor.window_controls != now.compositor.window_controls or
+        old.compositor.otherAppChrome() != now.compositor.otherAppChrome()) native.desktop_repaint(self.server);
     native.desktop_window_rules_refresh(self.server);
     if (self.ipc) |ipc| {
         ipc.checkAllowances();
         ipc.windowsChanged();
     }
 
+    const color_changed = !loader.nightLightEql(old.night_light, now.night_light) or !loader.outputsColorEql(old.outputs, now.outputs) or region_changed;
     const kept = applyOutputs(self, &old, now);
+    // On the displays as they are now.
+    if (color_changed) @import("native_night_light.zig").update(self);
     if (!kept) old.deinit();
     if (self.app) |*app| Worker.signal(app.worker.wake_main);
     live.changed(self);
@@ -374,9 +353,10 @@ fn applyLook(self: *Host, old: *const loader.Config, now: *const loader.Config, 
     if (look) |update| if (changed) update.apply() else update.deinit();
     self.config_reload.look_stale = look == null and changed;
     if (self.app) |*app| {
-        if (icons_changed) self.reloadIcons();
-        if (forced or !textEql(old.compositor.wallpaper, now.compositor.wallpaper))
-            app.worker.requestRefresh();
+        const wallpaper_changed = pack_changed or !textEql(old.compositor.wallpaper, now.compositor.wallpaper);
+        if (wallpaper_changed) app.worker.wallpaperChosen(.of(now));
+        // New icons ask the worker to scan already.
+        if (!(icons_changed and self.reloadIcons()) and wallpaper_changed) app.worker.requestRefresh();
         if (changed) app.themeChanged();
     }
     if (!changed) return;

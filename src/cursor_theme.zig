@@ -213,7 +213,7 @@ pub fn list(arena: std.mem.Allocator, io: std.Io) ![]Theme {
             cursors_dir.close(io);
             const id = try arena.dupe(u8, entry.name);
             const index_path = try std.fmt.allocPrint(arena, "{s}/{s}/index.theme", .{ base, entry.name });
-            const index = std.Io.Dir.cwd().readFileAlloc(io, index_path, arena, .limited(64 << 10)) catch "";
+            const index = @import("platform").fs.readRegular(arena, index_path, 64 << 10, true) catch "";
             try themes.append(arena, .{ .id = id, .label = themeName(index) orelse id, .bundled = bundled, .format = .xcursor });
         }
     }

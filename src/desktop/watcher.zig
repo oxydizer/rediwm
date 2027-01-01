@@ -40,6 +40,7 @@ pub const Item = struct {
 /// so they cannot be renamed, moved to the Trash or dropped onto.
 pub const Builtin = config.Builtin;
 pub const CreatedFolder = struct { path: []const u8, token: u64 };
+const WallpaperChoice = @import("../wallpaper_selection.zig").Choice;
 pub const Snapshot = struct {
     arena: std.heap.ArenaAllocator,
     items: []Item,
@@ -47,6 +48,8 @@ pub const Snapshot = struct {
     trash_state: trash_watch.State = .{},
     volume_revision: u64 = 0,
     wallpaper: ?@import("wallpaper.zig").Image = null,
+    /// Of the native desktop's own wallpaper only.
+    wallpaper_status: ?@import("native_wallpaper.zig").Status = null,
     catalog: []const applications.AppEntry = &.{},
     catalog_published: bool = false,
     /// `bottom_exclusion` from the desktop config; null defers to the host.
@@ -212,11 +215,21 @@ fn systemIcon(cfg: theme.Config, io: std.Io, builtin: Builtin, trash_full: bool,
     return icons.get(cfg, io, appearance.name, size) orelse builtinIcon(appearance.glyph, size);
 }
 
+const proxy_retry_ms = 2000;
+
 pub const Worker = struct {
     io: std.Io,
     environ: std.process.Environ,
     child_env: std.process.Environ.Map,
     pending_child_env: ?std.process.Environ.Map = null,
+    /// Only with `initNative`: the host's environment without the system
+    /// proxy, which `child_env` has as well. The classic host adds it itself.
+    session_env: ?std.process.Environ.Map = null,
+    proxy: @import("../network/proxy.zig").Config = .{},
+    /// The saved proxy is to be read before the next program starts.
+    proxy_stale: std.atomic.Value(bool) = .init(false),
+    /// Only on the worker: when reading it failed. The last good one stays.
+    proxy_failed_at: ?i64 = null,
     /// Copies, moves, duplicates and trash, done by the Files I/O service on
     /// a thread of their own (`transfers.zig`).
     transfers: @import("transfers.zig").Transfers = undefined,
@@ -224,6 +237,13 @@ pub const Worker = struct {
     layout: []const u8,
     theme_cfg: theme.Config,
     native_wallpaper: bool = false,
+    /// What the desktop chose last, until the worker takes it, and what the
+    /// worker goes by; null: what the configuration file says.
+    pending_wallpaper: ?WallpaperChoice = null,
+    wallpaper_choice: ?WallpaperChoice = null,
+    /// The number of that choice, and the one whose scan came to nothing.
+    wallpaper_request: std.atomic.Value(u64) = .init(1),
+    wallpaper_lost: std.atomic.Value(u64) = .init(0),
     // The native scene owns a private runtime cwd; implicit terminal launches
     // start in the session home instead. Classic keeps its inherited cwd.
     native_terminal_home: bool = false,
@@ -302,6 +322,10 @@ pub const Worker = struct {
             };
         }
         errdefer if (self.trash_monitor) |monitor| monitor.stop();
+        if (native_host) {
+            self.session_env = try child_env.clone(a);
+            self.proxy_stale.store(true, .release);
+        }
         self.thread = try std.Thread.spawn(.{}, run, .{self});
         return self;
     }
@@ -340,6 +364,7 @@ pub const Worker = struct {
         self.commands.deinit(a);
         self.catalog_arena.deinit();
         if (self.pending_child_env) |*env| env.deinit();
+        for ([_]?WallpaperChoice{ self.pending_wallpaper, self.wallpaper_choice }) |choice| if (choice) |value| value.free(a);
         if (self.pending_theme) |cfg| {
             a.free(cfg.theme_name);
             a.free(cfg.override_root);
@@ -349,6 +374,7 @@ pub const Worker = struct {
             a.free(self.theme_cfg.override_root);
         }
         self.child_env.deinit();
+        if (self.session_env) |*env| env.deinit();
         for (self.theme_cfg.base_dirs) |base_dir| a.free(base_dir);
         a.free(self.theme_cfg.base_dirs);
         a.free(self.dir);
@@ -375,13 +401,13 @@ pub const Worker = struct {
         signal(self.wake_worker);
     }
 
-    /// Asks the worker to rescan from the Wayland thread.
+    /// Asks the worker to rescan from the Wayland thread, whatever happens.
     pub fn updateTheme(self: *Worker, cfg: theme.Config) void {
         var next = cfg;
-        next.theme_name = a.dupe(u8, cfg.theme_name) catch return;
+        next.theme_name = a.dupe(u8, cfg.theme_name) catch return self.requestRefresh();
         next.override_root = a.dupe(u8, cfg.override_root) catch {
             a.free(next.theme_name);
-            return;
+            return self.requestRefresh();
         };
         _ = c.pthread_mutex_lock(&self.mutex);
         // The worker keeps its original search roots across theme changes.
@@ -393,6 +419,19 @@ pub const Worker = struct {
         self.pending_theme = next;
         _ = c.pthread_mutex_unlock(&self.mutex);
         self.requestRefresh();
+    }
+
+    /// Another wallpaper was chosen, saved or not: only a scan that begins
+    /// after this can tell what became of it. The caller asks for one.
+    pub fn wallpaperChosen(self: *Worker, choice: WallpaperChoice) void {
+        const owned = choice.copy(a) catch null;
+        _ = c.pthread_mutex_lock(&self.mutex);
+        defer _ = c.pthread_mutex_unlock(&self.mutex);
+        const request = self.wallpaper_request.fetchAdd(1, .release) + 1;
+        // Without memory the one before stays, and counts as failed.
+        if (owned == null) return self.wallpaper_lost.store(request, .release);
+        if (self.pending_wallpaper) |old| old.free(a);
+        self.pending_wallpaper = owned;
     }
 
     pub fn requestRefresh(self: *Worker) void {
@@ -448,7 +487,42 @@ pub const Worker = struct {
     pub fn cloneChildEnv(self: *Worker) !std.process.Environ.Map {
         _ = c.pthread_mutex_lock(&self.mutex);
         defer _ = c.pthread_mutex_unlock(&self.mutex);
-        return (if (self.pending_child_env) |*next| next else &self.child_env).clone(a);
+        if (self.pending_child_env) |*next| return next.clone(a);
+        return (if (self.session_env) |*env| env else &self.child_env).clone(a);
+    }
+
+    /// The saved proxy changed; programs started from now on get the new one.
+    pub fn refreshProxy(self: *Worker) void {
+        self.proxy_stale.store(true, .release);
+        signal(self.wake_worker);
+    }
+
+    /// Reads the saved proxy, on this thread: the helper can take a while.
+    /// After a failure the next launch tries again, but not every one: with a
+    /// service that hangs each would wait for it.
+    fn updateProxy(self: *Worker, launching: bool) void {
+        const retry = if (self.proxy_failed_at) |at| launching and platform.clock.monotonicMs() - at >= proxy_retry_ms else false;
+        if (!self.proxy_stale.swap(false, .acq_rel) and !retry) return;
+        self.proxy_failed_at = null;
+        const saved = @import("../settings_bridge.zig").load(self.io) catch |err| {
+            std.log.warn("system proxy not read, keeping the last one: {t}", .{err});
+            self.proxy_failed_at = platform.clock.monotonicMs();
+            return;
+        };
+        self.proxy = saved orelse .{};
+        self.applyProxy() catch |err| std.log.warn("system proxy for new apps: {t}", .{err});
+    }
+
+    /// Always from the host's environment, so a proxy turned off leaves
+    /// nothing behind and what the session inherited is back.
+    fn applyProxy(self: *Worker) !void {
+        var next = if (self.session_env) |*env| try env.clone(a) else return;
+        errdefer next.deinit();
+        try @import("../network/proxy.zig").environment(&next, &self.proxy);
+        _ = c.pthread_mutex_lock(&self.mutex);
+        defer _ = c.pthread_mutex_unlock(&self.mutex);
+        self.child_env.deinit();
+        self.child_env = next;
     }
 
     pub fn takeVolumeCapacityResult(self: *Worker) ?VolumeCapacityResult {
@@ -743,6 +817,12 @@ pub const Worker = struct {
     }
     fn scan(self: *Worker) !*Snapshot {
         _ = c.pthread_mutex_lock(&self.mutex);
+        const request = self.wallpaper_request.load(.acquire);
+        if (self.pending_wallpaper) |next| {
+            if (self.wallpaper_choice) |old| old.free(a);
+            self.wallpaper_choice = next;
+            self.pending_wallpaper = null;
+        }
         if (self.pending_theme) |next| {
             if (self.theme_owned) {
                 a.free(self.theme_cfg.theme_name);
@@ -754,6 +834,7 @@ pub const Worker = struct {
         }
         _ = c.pthread_mutex_unlock(&self.mutex);
 
+        errdefer self.wallpaper_lost.store(request, .release);
         const snap = try a.create(Snapshot);
         snap.* = .{ .arena = std.heap.ArenaAllocator.init(a), .items = &.{}, .theme_generation = self.theme_cfg.generation, .trash_state = self.trashState(), .volume_revision = self.volume_storage.revision };
         errdefer snap.destroy();
@@ -779,7 +860,9 @@ pub const Worker = struct {
             } else if (std.mem.eql(u8, key, "wallpaper_mode")) wallpaper_mode = std.meta.stringToEnum(@import("wallpaper.zig").Mode, std.mem.trim(u8, value, "\"")) orelse .fill else if (std.mem.eql(u8, key, "bottom_exclusion")) snap.bottom = std.math.clamp(std.fmt.parseInt(i32, value, 10) catch 64, 0, 4096) else if (std.mem.eql(u8, key, "icon_only_input")) snap.icon_only = std.mem.eql(u8, value, "true");
         }
         if (self.native_wallpaper) {
-            snap.wallpaper = @import("native_wallpaper.zig").load(mem, self.io, self.environ);
+            const found = @import("native_wallpaper.zig").load(mem, self.io, self.environ, self.wallpaper_choice, request);
+            snap.wallpaper = found.image;
+            snap.wallpaper_status = found.status;
         } else if (wallpaper_path.len > 0) snap.wallpaper = @import("wallpaper.zig").load(mem, self.io, wallpaper_path, wallpaper_mode) catch null;
 
         const saved = std.Io.Dir.cwd().readFileAlloc(self.io, self.layout, mem, .limited(4 * 1024 * 1024)) catch "";
@@ -947,14 +1030,19 @@ pub const Worker = struct {
                 watch = watcher.add(self.dir, .listing) orelse platform.watch.none;
             }
             _ = c.pthread_mutex_lock(&self.mutex);
+            const replaced = self.pending_child_env != null;
             if (self.pending_child_env) |env| {
-                self.child_env.deinit();
-                self.child_env = env;
+                const current = if (self.session_env) |*session| session else &self.child_env;
+                current.deinit();
+                current.* = env;
                 self.pending_child_env = null;
             }
             const commands = self.commands;
             self.commands = .empty;
             _ = c.pthread_mutex_unlock(&self.mutex);
+            if (replaced) self.applyProxy() catch |err| std.log.warn("launch environment: {t}", .{err});
+            // Nothing starts with a proxy that is known to be out of date.
+            if (commands.items.len != 0) self.updateProxy(true);
             var cmds = commands;
             for (cmds.items) |cmd| {
                 self.executeCommand(cmd) catch |err| {
@@ -997,6 +1085,7 @@ pub const Worker = struct {
                     if (old) |previous| previous.destroy();
                 } else |err| std.log.warn("desktop scan: {}", .{err});
             }
+            self.updateProxy(false);
             var fds = [_]c.struct_pollfd{
                 .{ .fd = self.wake_worker, .events = c.POLLIN, .revents = 0 },
                 .{ .fd = watcher.fd, .events = c.POLLIN, .revents = 0 },

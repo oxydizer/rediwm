@@ -22,11 +22,12 @@ const coordinate_limit = 1 << 29;
 /// Placement and tiling use the same outer rim as fixed configures.
 pub fn frameInsets(surface: *Surface) model.frame_placement.Insets {
     const band = @import("native_band.zig");
-    return insets(band.depth(band.snapshot(surface)));
+    const rim = band.snapshot(surface);
+    return insets(band.depth(rim), rim.header);
 }
 
-fn insets(depth: i32) model.frame_placement.Insets {
-    return .{ .horizontal = 2 * depth, .title = depth, .footer = depth };
+fn insets(depth: i32, header: i32) model.frame_placement.Insets {
+    return .{ .horizontal = 2 * depth, .title = depth + header, .footer = depth };
 }
 
 fn bounded(value: i32) i32 {
@@ -107,16 +108,20 @@ fn pick(surface: *Surface, size: policy.Size) policy.Point {
 }
 
 /// First map. A window that opens covered keeps its cover, and returns to
-/// where it would have opened. X11 windows stay where their client put them.
+/// where it would have opened.
 pub fn place(surface: *Surface) void {
     const server: *Server = surface.server;
-    if (surface.xwindow != null or server.head_count == 0 or surface.tile != 0) return;
+    if (server.head_count == 0 or surface.tile != 0) return;
+    if (surface.xwindow != null) return placeX11(surface);
     if (surface.owner == null and server.desktop_input == null) return;
     const covered = surface.maximized or surface.fullscreen;
     const rules = &surface.open_rules;
     // A cover's live bounds and fullscreen decoration suppression do not
     // describe the eventual floating client. Only pick takes an outer size.
-    const frame = if (covered) insets(@import("native_band.zig").restoreDepth(surface)) else frameInsets(surface);
+    const frame = if (covered) blk: {
+        const extent = @import("native_band.zig").restoreExtent(surface);
+        break :blk insets(extent.depth, extent.header);
+    } else frameInsets(surface);
     const client = c.window_bounds(surface);
     const size: policy.Size = if (covered) .{
         .width = if (rules.width != 0) @intCast(@min(rules.width, c.MAX_SIDE)) else default_restore.width,
@@ -132,6 +137,31 @@ pub fn place(surface: *Surface) void {
     }
     surface.restore = .{};
     c.rediwm_node_set_position(&surface.tree.*.node, c.rediwm_node_coordinate(@as(i64, x) - surface.window.geometry.x), c.rediwm_node_coordinate(@as(i64, y) - surface.window.geometry.y));
+}
+
+/// An X11 window opens in the place its client has already. With a frame that
+/// place is the frame's, as in Classic, and all of it is kept on the display;
+/// a window that asked for none is placed like any other. One without a frame
+/// is left alone.
+fn placeX11(surface: *Surface) void {
+    if (comptime !@hasDecl(c, "xwm_move")) return;
+    if (!isWindow(surface) or surface.maximized or surface.fullscreen or surface.automatic_box.width != 0) return;
+    const frame = frameInsets(surface);
+    if (frame.title == 0) return;
+    const client = c.window_bounds(surface);
+    const outer = framed(frame, client.width, client.height).outer;
+    var corner: policy.Point = undefined;
+    if (c.xwm_position_asked(surface)) {
+        const usable = usableArea(surface.server, &surface.server.*.heads[@min(surface.visual.primary, surface.server.*.head_count - 1)]);
+        corner = .{
+            .x = std.math.clamp(client.x, usable.x, usable.x + @max(0, usable.width - outer.width)),
+            .y = std.math.clamp(client.y, usable.y, usable.y + @max(0, usable.height - outer.height)),
+        };
+    } else {
+        surface.open_rules = .{};
+        corner = pick(surface, outer);
+    }
+    c.window_put(surface, corner.x + @divTrunc(frame.horizontal, 2), corner.y + frame.title);
 }
 
 fn float(value: i32) f64 {

@@ -192,12 +192,16 @@ pub fn build(b: *std.Build) void {
     const config_mod = b.createModule(.{ .root_source_file = b.path("src/config/mod.zig"), .target = target, .optimize = optimize, .link_libc = true });
     config_mod.addImport("key_file", key_file_mod);
     config_mod.addImport("ui", ui_mod);
+    config_mod.addImport("platform", platform_mod);
     config_mod.addImport("i18n", i18n_mod);
     config_mod.addImport("xkbcommon", xkbcommon);
     config_mod.linkSystemLibrary("xkbcommon", .{});
     // The standalone-app kit (window host, theme settings and reloads), public
     // like `ui` for apps built outside this repository.
     const app_kit_mod = b.addModule("app_kit", .{ .root_source_file = b.path("src/app_kit/mod.zig"), .target = target, .optimize = optimize, .link_libc = true });
+    // One neutral implementation for the shell ABI and standalone app viewports.
+    const touchpad_momentum_mod = b.createModule(.{ .root_source_file = b.path("src/app_kit/touchpad_momentum.zig"), .target = target, .optimize = optimize, .link_libc = true });
+    app_kit_mod.addImport("touchpad_momentum", touchpad_momentum_mod);
     app_kit_mod.addImport("ui", ui_mod);
     app_kit_mod.addImport("i18n", i18n_mod);
     app_kit_mod.addImport("config", config_mod);
@@ -266,6 +270,7 @@ pub fn build(b: *std.Build) void {
         ctx.commonImports(desktop_module);
         desktop_module.addImport("key_file", key_file_mod);
         desktop_module.addImport("app_kit", app_kit_mod);
+        desktop_module.addImport("touchpad_momentum", touchpad_momentum_mod);
         desktop_module.addImport("wayland", wayland);
         desktop_module.addImport("dbus", dbus_mod);
         desktop_module.addImport("media", media_mod);
@@ -292,6 +297,7 @@ pub fn build(b: *std.Build) void {
             settings_only.dependOn(wallpaper_install);
             b.getInstallStep().dependOn(wallpaper_install);
             player_build.add(ctx);
+            _ = @import("build/gsettings.zig").add(ctx);
             installThemes(b);
         }
         if (b.option(bool, "native-session", "Include the opt-in native session supervisor") orelse false) {
@@ -544,19 +550,7 @@ pub fn build(b: *std.Build) void {
     const session = session_build.add(ctx);
     session.ws_mod.addImport("key_file", key_file_mod);
 
-    const settings_helper = b.addExecutable(.{
-        .name = "rediwm-gsettings",
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("src/gsettings_main.zig"),
-            .target = target,
-            .optimize = optimize,
-            .link_libc = true,
-        }),
-    });
-    settings_helper.root_module.addImport("platform", platform_mod);
-    settings_helper.root_module.addImport("dbus", dbus_mod);
-    inline for (.{ "gio-2.0", "gobject-2.0", "glib-2.0" }) |lib| settings_helper.root_module.linkSystemLibrary(lib, .{});
-    if (b.option(bool, "gsettings", "Install GTK window control and proxy integration") orelse true) b.installArtifact(settings_helper);
+    const settings_helper = @import("build/gsettings.zig").add(ctx);
 
     const zig_tests = tests.addZig(ctx, session, backend, settings_helper, if (image_worker) |worker| worker.artifact else null);
     zig_tests.test_step.dependOn(&run_clipboard_pipe_tests.step);

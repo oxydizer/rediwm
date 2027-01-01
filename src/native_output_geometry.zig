@@ -10,14 +10,41 @@ fn overlap(a: i64, length: i64, b: i64, size: i64) u64 {
     return @intCast(@max(0, @min(a + length, b + size) - @max(a, b)));
 }
 
+/// The window a leaf is part of: its own surfaces, popups, rim and titlebar.
+pub fn windowOf(server: *Server, buffer: *c.struct_rediwm_buffer) ?*c.struct_surface {
+    if (server.scene == null) return null;
+    var node = &buffer.node;
+    while (node.parent != null and node.parent != &server.scene.*.tree) node = &node.parent.*.node;
+    return if (node == &buffer.node or node.parent == null) null else @ptrCast(@alignCast(node.data));
+}
+
+/// The one display a window of a scrolling strip and its dialogs are on, as in
+/// Classic: a column that reaches over the edge is cut off there. Null for
+/// every other window.
+fn home(server: *Server, view: *const c.struct_scene_view) ?usize {
+    if (view.buffer == null) return null;
+    const window = windowOf(server, view.buffer) orelse return null;
+    if (window.strip_output == 0) return null;
+    for (server.heads[0..server.head_count], 0..) |*head, i| if (head.mode.identity == window.strip_output) return i;
+    return null;
+}
+
+/// Whether input at a point can reach a view that covers it.
+pub fn reaches(server: *Server, view: *const c.struct_scene_view, x: f64, y: f64) bool {
+    const index = home(server, view) orelse return true;
+    return c.rediwm_snap_contains(server.heads[index].box, x, y);
+}
+
 export fn output_intersections(server: *Server, view: *c.struct_scene_view) u32 {
     // Retain the last physical anchor while every head is disconnected.
     if (server.head_count == 0) return 0;
     const box = view.box;
     var largest: u64 = 0;
     var mask: u32 = 0;
-    view.primary = 0;
+    const only = home(server, view);
+    view.primary = @intCast(only orelse 0);
     for (server.heads[0..server.head_count], 0..) |*head, i| {
+        if (only != null and only != i) continue;
         const h = head.box;
         const area = overlap(box.x, box.width, h.x, h.width) * overlap(box.y, box.height, h.y, h.height);
         if (area == 0) continue;

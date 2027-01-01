@@ -76,6 +76,66 @@ static void coverage(void) {
   rediwm_scene_destroy(server.scene);
 }
 
+
+// The viewport's physical image and its logical destination are distinct.
+// This is the 125% fullscreen geometry observed on the physical Clint run.
+static void fractional_coverage(void) {
+  struct server server = {0};
+  server.scene = rediwm_scene_create(NULL, &server);
+  assert(server.scene);
+  server.scene->buffer_damaged = image_changed;
+  struct scene_view wallpaper = {0}, game = {0}, alpha = {0}, popup = {0};
+  const struct rediwm_snap physical = {0, 0, 1920, 1200};
+  bind_view(&server, &wallpaper, physical, PIXMAN_x8r8g8b8);
+  bind_view(&server, &game, physical, PIXMAN_x8r8g8b8);
+  bind_view(&server, &alpha, physical, PIXMAN_a8r8g8b8);
+  bind_view(&server, &popup, (struct rediwm_snap){0, 0, 80, 40}, PIXMAN_a8r8g8b8);
+  rediwm_buffer_set_dest_size(game.buffer, 1536, 960);
+  rediwm_buffer_set_dest_size(alpha.buffer, 1536, 960);
+  rediwm_item_set_buffer(&game.item, game.buffer, 1);
+  rediwm_item_set_buffer(&alpha.item, alpha.buffer, 1);
+  assert(game.item.width == 1536 && game.item.height == 960);
+  assert(game.item.content.src_box.width == 1920 && game.item.content.src_box.height == 1200);
+  const struct scene_draw base[] = {
+      {.view = &wallpaper, .target = physical},
+      {.view = &game, .target = physical, .source = {0, 0, 1536, 960, 1536, 960}},
+      {.view = &popup, .target = {200, 150, 80, 40}},
+  };
+  struct scene_draw draws[3];
+  server.draws.data = draws;
+  for (int case_id = 0; case_id < 10; case_id++) {
+    memcpy(draws, base, sizeof draws);
+    server.draws.size = (case_id == 9 ? 3 : 2) * sizeof *draws;
+    wallpaper.visible_outputs = game.visible_outputs = alpha.visible_outputs = popup.visible_outputs = 0;
+    rediwm_item_set_buffer(&game.item, game.buffer, 1);
+    game.mask = NULL;
+    switch (case_id) {
+    case 1: draws[1].view = &alpha; break;
+    case 2: game.item.content.opacity = .5f; break;
+    case 3: game.mask = popup.buffer->image; break;
+    case 4: game.item.content.src_box.width = 1536; game.item.content.src_box.height = 960; break;
+    case 5: game.item.content.transform = WL_OUTPUT_TRANSFORM_90; break;
+    case 6: draws[1].source.x = 1; draws[1].source.width = 1535; break;
+    case 7: draws[1].frame_clip.poly_count = 3; break;
+    case 8: draws[1].target.width = 1919; break;
+    default: break;
+    }
+    cull_covered(&server);
+    if (case_id == 0) {
+      assert(server.draws.size == sizeof *draws);
+      assert(draws[0].view == &game && !wallpaper.visible_outputs && game.visible_outputs == 1);
+    } else if (case_id == 9) {
+      assert(server.draws.size == 2 * sizeof *draws);
+      assert(draws[0].view == &game && draws[1].view == &popup);
+      assert(!wallpaper.visible_outputs && popup.visible_outputs == 1);
+    } else {
+      assert(server.draws.size == 2 * sizeof *draws);
+      assert(draws[0].view == &wallpaper && wallpaper.visible_outputs == 1);
+    }
+  }
+  rediwm_scene_destroy(server.scene);
+}
+
 // Compare every pair of changes in a small padded head against the
 // exact bounding rectangle. Neither edge has to occur on the first row.
 static void compare_bounds(void) {
@@ -222,6 +282,7 @@ int main(void) {
   imported_storage();
 #endif
   coverage();
+  fractional_coverage();
   struct server server = {.full_repaint = true};
   server.scene = rediwm_scene_create(NULL, &server);
   assert(server.scene);

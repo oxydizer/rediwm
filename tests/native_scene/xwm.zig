@@ -9,7 +9,9 @@ const expect = std.testing.expect;
 const Surface = c.struct_surface;
 const Resource = trace.Resource;
 const slots = &trace.slots;
-const recorded: u64 = 3511381950598067715;
+// Since then, map and unmap events that a client sent itself are ignored. The
+// port gave 3511381950598067715, and still does if they are not.
+const recorded: u64 = 13897098749227155698;
 
 const calls = trace.Log(enum { session, init, failed, ready, client, client_error, timer, watch, check, settings, display, selections, change, attributes, property, configure, window, map, focus, close, node, owner, unparent, changed, repaint, map_content, position, association, forget, hangup, expired });
 const log = calls.log;
@@ -52,9 +54,13 @@ export fn free(memory: ?*anyopaque) void {
 
 // The X server.
 const legacy_names = 7;
-const names = [_][]const u8{ "WL_SURFACE_SERIAL", "WM_PROTOCOLS", "WM_DELETE_WINDOW", "_NET_WM_STATE", "_NET_WM_STATE_MODAL", "WM_S0", "_NET_WM_CM_S0", "_NET_WM_STATE_FULLSCREEN", "_NET_WM_STATE_MAXIMIZED_HORZ", "_NET_WM_STATE_MAXIMIZED_VERT", "_NET_SUPPORTED", "_NET_SUPPORTING_WM_CHECK", "_NET_WM_NAME", "UTF8_STRING", "_NET_WM_PID" };
+const names = [_][]const u8{ "WL_SURFACE_SERIAL", "WM_PROTOCOLS", "WM_DELETE_WINDOW", "_NET_WM_STATE", "_NET_WM_STATE_MODAL", "WM_S0", "_NET_WM_CM_S0", "_NET_WM_STATE_FULLSCREEN", "_NET_WM_STATE_MAXIMIZED_HORZ", "_NET_WM_STATE_MAXIMIZED_VERT", "_NET_SUPPORTED", "_NET_SUPPORTING_WM_CHECK", "_NET_WM_NAME", "UTF8_STRING", "_NET_WM_PID", "_MOTIF_WM_HINTS", "WM_STATE", "WM_CHANGE_STATE", "_NET_WM_MOVERESIZE" };
 const fullscreen_atom = first_atom + legacy_names;
-const pid_atom = first_atom + names.len - 1;
+const pid_atom = first_atom + names.len - 5;
+const motif_atom = pid_atom + 1;
+const wm_state_atom = motif_atom + 1;
+const change_state_atom = wm_state_atom + 1;
+const move_resize_atom = change_state_atom + 1;
 const horizontal_atom = fullscreen_atom + 1;
 const vertical_atom = fullscreen_atom + 2;
 const supported_atom = fullscreen_atom + 3;
@@ -69,11 +75,15 @@ var fixture_sequence: u32 = 0;
 var fixture_configures: usize = 0;
 var fixture_synthetic: usize = 0;
 var fixture_synthetic_event: c.xcb_configure_notify_event_t = .{};
-var fixture_supported: [7]u32 = undefined;
+var fixture_supported: [8]u32 = undefined;
 var fixture_support_count: usize = 0;
 var fixture_check_count: usize = 0;
 var fixture_named = false;
+var fixture_wm_states: [16]u32 = undefined;
+var fixture_wm_count: usize = 0;
+var fixture_map_count: usize = 0;
 var fixture_normal_hints: ?[18]u32 = null;
+var fixture_wm_hints: ?[9]u32 = null;
 var fixture_pid: ?u32 = null;
 const first_atom = 100;
 const serial_atom = first_atom;
@@ -149,7 +159,12 @@ export fn xcb_set_selection_owner(_: Connection, owner: u32, selection: u32, tim
     log(.window, .{ owner, selection, time });
     return cookie_only;
 }
+export fn xcb_kill_client(_: Connection, window: u32) c.xcb_void_cookie_t {
+    log(.close, .{window});
+    return .{};
+}
 export fn xcb_map_window(_: Connection, window: u32) c.xcb_void_cookie_t {
+    if (mode_fixture) fixture_map_count += 1;
     log(.map, .{window});
     return cookie_only;
 }
@@ -191,6 +206,18 @@ export fn xcb_change_property(_: Connection, mode: u8, window: u32, property: u3
         }
         return cookie_only;
     }
+    // WM_STATE is asserted by the deterministic EWMH test, independently
+    // of the historical C-port replay hash.
+    if (property == wm_state_atom) {
+        if (mode_fixture) {
+            std.debug.assert(window == 1 and kind == wm_state_atom and format == 32 and mode == c.XCB_PROP_MODE_REPLACE and count == 2);
+            const words: [*]const u32 = @ptrCast(@alignCast(data.?));
+            std.debug.assert(words[1] == c.XCB_NONE);
+            fixture_wm_states[fixture_wm_count] = words[0];
+            fixture_wm_count += 1;
+        }
+        return cookie_only;
+    }
     if (mode_fixture and property == state_atom and format == 32) {
         if (mode == c.XCB_PROP_MODE_REPLACE) mode_count = 0;
         @memcpy(mode_values[mode_count..][0..count], @as([*]const u32, @ptrCast(@alignCast(data.?)))[0..count]);
@@ -203,22 +230,23 @@ export fn xcb_change_property(_: Connection, mode: u8, window: u32, property: u3
 export fn xcb_get_property(_: Connection, delete: u8, window: u32, property: u32, kind: u32, offset: u32, length: u32) c.xcb_get_property_cookie_t {
     // New, independently tested normal hints request; the old replay
     // still covers precisely its recorded XWM property traffic.
-    // The same goes for the process, which came later.
-    if ((property != c.XCB_ATOM_WM_NORMAL_HINTS and property != pid_atom) or mode_fixture) log(.property, .{ delete, window, property, kind, offset, length });
+    // The same goes for the process, the Motif hints and the first state,
+    // which came later.
+    if ((property != c.XCB_ATOM_WM_NORMAL_HINTS and property != c.XCB_ATOM_WM_HINTS and property != pid_atom and property != motif_atom) or mode_fixture) log(.property, .{ delete, window, property, kind, offset, length });
     asked = .{ .atom = property, .window = window };
     return .{};
 }
 const texts = [_][]const u8{ "", "Terminal", "xterm\x00XTerm\x00", "xterm\x00", "\x00Class", "\x00", "a\x00b", "no end\x00\x00" };
 export fn xcb_get_property_reply(_: Connection, _: c.xcb_get_property_cookie_t, _: ?*anyopaque) ?*c.xcb_get_property_reply_t {
-    if ((asked.atom == c.XCB_ATOM_WM_NORMAL_HINTS or asked.atom == pid_atom) and !mode_fixture) return null;
+    if ((asked.atom == c.XCB_ATOM_WM_NORMAL_HINTS or asked.atom == c.XCB_ATOM_WM_HINTS or asked.atom == pid_atom or asked.atom == motif_atom) and !mode_fixture) return null;
     if (chance(trouble)) return null;
     var words: [4]u32 = undefined;
     var bytes: []const u8 = undefined;
     var kind: u32 = c.XCB_ATOM_STRING;
     var format: u8 = 8;
     if (mode_fixture) {
-        bytes = if (asked.atom == state_atom) std.mem.sliceAsBytes(mode_values[0..mode_count]) else if (asked.atom == c.XCB_ATOM_WM_NORMAL_HINTS and fixture_normal_hints != null) std.mem.sliceAsBytes(&fixture_normal_hints.?) else if (asked.atom == pid_atom and fixture_pid != null) std.mem.asBytes(&fixture_pid.?) else "";
-        kind = if (asked.atom == state_atom) c.XCB_ATOM_ATOM else if (asked.atom == c.XCB_ATOM_WM_NORMAL_HINTS and fixture_normal_hints != null) c.XCB_ATOM_WM_SIZE_HINTS else if (asked.atom == pid_atom and fixture_pid != null) c.XCB_ATOM_CARDINAL else c.XCB_NONE;
+        bytes = if (asked.atom == state_atom) std.mem.sliceAsBytes(mode_values[0..mode_count]) else if (asked.atom == c.XCB_ATOM_WM_NORMAL_HINTS and fixture_normal_hints != null) std.mem.sliceAsBytes(&fixture_normal_hints.?) else if (asked.atom == c.XCB_ATOM_WM_HINTS and fixture_wm_hints != null) std.mem.sliceAsBytes(&fixture_wm_hints.?) else if (asked.atom == pid_atom and fixture_pid != null) std.mem.asBytes(&fixture_pid.?) else "";
+        kind = if (asked.atom == state_atom) c.XCB_ATOM_ATOM else if (asked.atom == c.XCB_ATOM_WM_NORMAL_HINTS and fixture_normal_hints != null) c.XCB_ATOM_WM_SIZE_HINTS else if (asked.atom == c.XCB_ATOM_WM_HINTS and fixture_wm_hints != null) c.XCB_ATOM_WM_HINTS else if (asked.atom == pid_atom and fixture_pid != null) c.XCB_ATOM_CARDINAL else c.XCB_NONE;
         format = if (kind == c.XCB_NONE) 0 else 32;
     } else if (asked.atom == state_atom) {
         for (&words) |*value| value.* = if (chance(3)) modal_atom else 300 + below(4);
@@ -269,7 +297,7 @@ fn push(event: anytype) void {
 }
 
 // The event loop. The replay fires the sources itself.
-const Event = struct { active: bool = false, timer: c.wl_event_loop_timer_func_t = null, watch: c.wl_event_loop_fd_func_t = null, fd: c_int = -1, data: ?*anyopaque = null };
+const Event = struct { active: bool = false, checked: bool = false, timer: c.wl_event_loop_timer_func_t = null, watch: c.wl_event_loop_fd_func_t = null, fd: c_int = -1, data: ?*anyopaque = null };
 var events: [4]Event = @splat(.{});
 fn addEvent(event: Event) ?*c.struct_wl_event_source {
     if (chance(trouble)) return null;
@@ -302,7 +330,12 @@ export fn wl_event_source_remove(raw: *c.struct_wl_event_source) c_int {
     event.active = false;
     return 0;
 }
-export fn wl_event_source_check(_: *c.struct_wl_event_source) void {
+export fn wl_event_source_check(raw: *c.struct_wl_event_source) void {
+    const event: *Event = @ptrCast(@alignCast(raw));
+    // libwayland permanently links this source into check_list. Registering
+    // an already linked source corrupts that intrusive list.
+    if (!event.active or event.checked) std.debug.panic("event source checked twice or after removal", .{});
+    event.checked = true;
     log(.check, .{});
 }
 
@@ -382,16 +415,32 @@ export fn output_area(surface: *Surface, whole: bool) c.struct_rediwm_snap {
     std.debug.assert(mode_fixture);
     return if (whole) surface.server.*.heads[0].box else surface.server.*.heads[0].usable;
 }
+// Without a frame, a place is the client's.
+export fn window_x11_area(surface: *Surface) c.struct_rediwm_snap {
+    return output_area(surface, false);
+}
+export fn window_x11_fit(_: *Surface, box: c.struct_rediwm_snap) c.struct_rediwm_snap {
+    return box;
+}
+export fn window_x11_placed(_: *Surface) void {}
+export fn window_minimize(surface: *Surface) void {
+    std.debug.assert(mode_fixture and !surface.minimized);
+    surface.minimized = true;
+    c.xwm_set_minimized(surface, true);
+}
 export fn repaint(_: *c.struct_server) void {
     log(.repaint, .{});
 }
+export fn desktop_changed(_: *c.struct_server) void {}
 export fn desktop_windows_changed(_: *c.struct_server) void {
     log(.changed, .{});
     for (&world.surfaces) |*surface| for ([_][*c]const u8{ surface.title, surface.app_id }) |text| {
         if (text != null) trace.mix(std.mem.span(text), .{});
     };
 }
+var failures: usize = 0;
 export fn desktop_session_failed(_: ?*anyopaque) void {
+    failures += 1;
     log(.failed, .{});
 }
 export fn ready(server: *c.struct_server) void {
@@ -637,6 +686,177 @@ test "the window manager drives X11 and the scene like the recording" {
     try std.testing.expectEqual(recorded, trace.hash);
 }
 
+// One startup of an X server of our own (or a given one), up to its number.
+const Startup = struct {
+    world: World = .{},
+    writer: c_int,
+    allocated: isize,
+
+    fn begin(self: *Startup, launched: bool) !void {
+        trace.reset();
+        prng = .init(7);
+        trouble = 1_000_000_000;
+        missing_atom = 99;
+        broken = false;
+        pending_count = 0;
+        failures = 0;
+        client_socket = -1;
+        self.* = .{ .writer = -1, .allocated = allocations };
+        events = @splat(.{}); // A failed test leaves some.
+        client_gone = null;
+        world = &self.world;
+        const server = &self.world.server;
+        const host = &self.world.host;
+        server.desktop_input = host;
+        server.scene = &self.world.scene;
+        server.publish = publish;
+        server.head_count = 1;
+        server.heads[0].mode.scale = 120;
+        c.wl_list_init(&server.surfaces);
+        c.wl_list_init(&self.world.scene.tree.children);
+        host.x11_settings = World.settings;
+        host.x11_display = World.display;
+        var pipes: [2]c_int = undefined;
+        try expect(std.c.pipe(&pipes) == 0);
+        ready_pipe = pipes[0];
+        self.writer = pipes[1];
+        handed_over = false;
+        if (launched) host.start_x11 = World.startX else {
+            host.xwayland_fd, host.wm_fd, host.ready_fd = self.world.sockets();
+        }
+        try expect(c.xwm_init(server));
+    }
+
+    fn write(self: *Startup, text: []const u8) !void {
+        try expect(std.c.write(self.writer, text.ptr, text.len) == @as(isize, @intCast(text.len)));
+    }
+
+    fn hangUp(self: *Startup) void {
+        if (self.writer >= 0) _ = std.c.close(self.writer);
+        self.writer = -1;
+    }
+
+    fn waiting(self: *const Startup) bool {
+        return self.world.server.xwayland != null and self.world.server.awaiting_x11 and failures == 0;
+    }
+
+    fn end(self: *Startup) !void {
+        const server = &self.world.server;
+        self.hangUp();
+        if (server.xwayland) |client| wl_client_destroy(client);
+        c.xwm_finish(server);
+        if (client_socket >= 0) _ = std.c.close(client_socket);
+        trace.dropGlobals();
+        for (events) |event| try expect(!event.active);
+        try std.testing.expectEqual(self.allocated, allocations);
+    }
+};
+
+test "the display number arrives in any pieces" {
+    const descriptor = nextDescriptor();
+    for ([_][]const []const u8{ &.{"42\n"}, &.{ "42", "\n" }, &.{ "4", "2", "\n" } }) |pieces| {
+        var startup: Startup = undefined;
+        try startup.begin(true);
+        for (pieces) |piece| {
+            try expect(startup.waiting());
+            try startup.write(piece);
+            World.fire(false);
+        }
+        const server = &startup.world.server;
+        try expect(server.xwayland != null and !server.awaiting_x11 and failures == 0);
+        // The deadline went with it, and only the X connection is watched.
+        for (events) |event| try expect(!event.active or event.timer == null);
+        try startup.end();
+        try expect(nextDescriptor() == descriptor);
+    }
+}
+
+test "a broken or missing display number ends the startup once" {
+    const descriptor = nextDescriptor();
+    const Case = struct { pieces: []const []const u8, hang_up: bool = false };
+    for ([_]Case{
+        .{ .pieces = &.{""}, .hang_up = true },
+        .{ .pieces = &.{ "42", "" }, .hang_up = true },
+        .{ .pieces = &.{"\n"} },
+        .{ .pieces = &.{ "4", "x\n" } },
+        .{ .pieces = &.{"-1\n"} },
+        .{ .pieces = &.{"3\n4\n"} },
+        .{ .pieces = &.{"3\n4"} },
+        .{ .pieces = &.{ "11111111111111111111", "111111111111" } }, // All that fits.
+        .{ .pieces = &.{"1111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111"} },
+    }) |case| {
+        var startup: Startup = undefined;
+        try startup.begin(true);
+        for (case.pieces, 1..) |piece, count| {
+            try expect(startup.waiting());
+            try startup.write(piece);
+            if (case.hang_up and count == case.pieces.len) startup.hangUp();
+            World.fire(false);
+        }
+        const server = &startup.world.server;
+        try expect(server.xwayland == null and server.awaiting_x11);
+        try std.testing.expectEqual(@as(usize, 1), failures);
+        try startup.end();
+        try expect(nextDescriptor() == descriptor);
+    }
+}
+
+test "a display number that cannot be read or never ends runs into an error or the deadline" {
+    const descriptor = nextDescriptor();
+    var startup: Startup = undefined;
+    // An error of the descriptor: its number now names the writing end.
+    try startup.begin(true);
+    try expect(std.c.dup2(startup.writer, ready_pipe) == ready_pipe);
+    World.fire(false);
+    try expect(startup.world.server.xwayland == null and failures == 1);
+    try startup.end();
+
+    // Half a number, and then nothing.
+    try startup.begin(true);
+    try startup.write("4");
+    World.fire(false);
+    try expect(startup.waiting());
+    for (&events) |*event| if (event.active and event.timer != null) {
+        _ = event.timer.?(event.data);
+    };
+    try std.testing.expectEqual(@as(usize, 1), failures);
+    try startup.end();
+    try expect(nextDescriptor() == descriptor);
+}
+
+test "an event with nothing to read never holds up the event loop" {
+    for ([_]bool{ true, false }) |launched| {
+        var startup: Startup = undefined;
+        try startup.begin(launched);
+        try expect(std.c.fcntl(ready_pipe, c.F_GETFL) & c.O_NONBLOCK != 0);
+        // The X server writes as before.
+        try expect(std.c.fcntl(startup.writer, c.F_GETFL) & c.O_NONBLOCK == 0);
+        World.fire(false);
+        World.fire(false);
+        try expect(startup.world.server.xwayland != null and failures == 0);
+        try startup.write("42\n");
+        World.fire(false);
+        try expect(startup.world.server.xwayland != null and !startup.world.server.awaiting_x11);
+        try startup.end();
+    }
+}
+
+test "a given X server needs no number, only a sign of life" {
+    const descriptor = nextDescriptor();
+    for ([_][]const u8{ "42\n", "42", "\n" }) |text| {
+        var startup: Startup = undefined;
+        try startup.begin(false);
+        const server = &startup.world.server;
+        try expect(server.xwayland != null and !server.awaiting_x11);
+        try startup.write(text);
+        World.fire(false);
+        try expect(server.xwayland != null and failures == 0);
+        for (events) |event| try expect(!event.active or event.fd != ready_pipe);
+        try startup.end();
+        try expect(nextDescriptor() == descriptor);
+    }
+}
+
 fn modeEvent(action: u32, first: u32, second: u32) void {
     push(c.xcb_client_message_event_t{ .response_type = c.XCB_CLIENT_MESSAGE, .format = 32, .window = 1, .type = state_atom, .data = .{ .data32 = .{ action, first, second, 0, 0 } } });
     World.fire(false);
@@ -671,6 +891,8 @@ test "native XWM advertises and applies real EWMH cover geometry only after X an
     fixture_support_count = 0;
     fixture_check_count = 0;
     fixture_named = false;
+    fixture_wm_count = 0;
+    fixture_map_count = 0;
     fixture_normal_hints = null;
     fixture_pid = 77;
     defer fixture_pid = null;
@@ -710,13 +932,20 @@ test "native XWM advertises and applies real EWMH cover geometry only after X an
     }
     World.fire(false);
     try expect(server.xwayland != null);
-    try t.expectEqual(@as(usize, 7), fixture_support_count);
-    try t.expectEqualSlices(u32, &.{ supporting_atom, name_atom, state_atom, modal_atom, fullscreen_atom, horizontal_atom, vertical_atom }, &fixture_supported);
+    try t.expectEqual(@as(usize, 8), fixture_support_count);
+    try t.expectEqualSlices(u32, &.{ supporting_atom, name_atom, move_resize_atom, state_atom, modal_atom, fullscreen_atom, horizontal_atom, vertical_atom }, &fixture_supported);
     try t.expectEqual(@as(usize, 2), fixture_check_count);
     try expect(fixture_named);
     trace.bindGlobal(&c.xwayland_shell_v1_interface, server.xwayland, server, 1, shell_slot);
     push(c.xcb_create_notify_event_t{ .response_type = c.XCB_CREATE_NOTIFY, .window = 1, .x = 75, .y = 90, .width = 300, .height = 240 });
+    push(c.xcb_map_request_event_t{ .response_type = c.XCB_MAP_REQUEST | 0x80, .window = 1 });
+    push(c.xcb_map_notify_event_t{ .response_type = c.XCB_MAP_NOTIFY | 0x80, .window = 1 });
+    World.fire(false);
+    try expect(fixture_map_count == 0 and fixture_wm_count == 0);
     push(c.xcb_map_request_event_t{ .response_type = c.XCB_MAP_REQUEST, .window = 1 });
+    World.fire(false);
+    // The actual request is accepted, but NormalState needs MapNotify.
+    try expect(fixture_map_count == 1 and fixture_wm_count == 0);
     push(c.xcb_map_notify_event_t{ .response_type = c.XCB_MAP_NOTIFY, .window = 1 });
     push(c.xcb_client_message_event_t{ .response_type = c.XCB_CLIENT_MESSAGE, .format = 32, .window = 1, .type = serial_atom, .data = .{ .data32 = .{ 1, 0, 0, 0, 0 } } });
     World.fire(false);
@@ -732,6 +961,8 @@ test "native XWM advertises and applies real EWMH cover geometry only after X an
     state.commit(0);
     try expect(surface.xwindow != null);
     try expect(c.xwm_geometry_settled(surface));
+    try t.expectEqualSlices(u32, &.{1}, fixture_wm_states[0..fixture_wm_count]);
+    try expect(!surface.fullscreen and surface.window.ack.state == 0);
     try t.expectEqual(@as(i32, 77), surface.x_pid);
     try t.expectEqual(@as(i32, 50), surface.tree.*.node.x);
     try t.expectEqual(@as(i32, 60), surface.tree.*.node.y);
@@ -862,11 +1093,27 @@ test "native XWM advertises and applies real EWMH cover geometry only after X an
     notifyGeometry(fixture_sequence, false);
     commitGeometry(surface);
 
+    // A synthetic unmap is not an authoritative withdrawal.
+    push(c.xcb_unmap_notify_event_t{ .response_type = c.XCB_UNMAP_NOTIFY | 0x80, .window = 1 });
+    World.fire(false);
+    try expect(surface.xwindow != null);
+    try t.expectEqualSlices(u32, &.{1}, fixture_wm_states[0..fixture_wm_count]);
     // Mapped again without its process: the old one no longer counts.
     push(c.xcb_unmap_notify_event_t{ .response_type = c.XCB_UNMAP_NOTIFY, .window = 1 });
     World.fire(false);
     try expect(surface.xwindow == null);
+    try t.expectEqualSlices(u32, &.{ 1, 0 }, fixture_wm_states[0..fixture_wm_count]);
+    // Override-redirect maps receive no managed state, including remaps
+    // of the same XID that has a stale withdrawn property.
+    push(c.xcb_map_notify_event_t{ .response_type = c.XCB_MAP_NOTIFY, .window = 1, .override_redirect = 1 });
+    push(c.xcb_unmap_notify_event_t{ .response_type = c.XCB_UNMAP_NOTIFY, .window = 1 });
+    World.fire(false);
+    try t.expectEqualSlices(u32, &.{ 1, 0 }, fixture_wm_states[0..fixture_wm_count]);
     fixture_pid = null;
+    // Premap EWMH request takes effect through the same existing geometry
+    // plan; WM_STATE acknowledges the map, it never creates the request.
+    mode_values[1] = fullscreen_atom;
+    mode_count = 2;
     push(c.xcb_map_request_event_t{ .response_type = c.XCB_MAP_REQUEST, .window = 1 });
     push(c.xcb_map_notify_event_t{ .response_type = c.XCB_MAP_NOTIFY, .window = 1 });
     push(c.xcb_client_message_event_t{ .response_type = c.XCB_CLIENT_MESSAGE, .format = 32, .window = 1, .type = serial_atom, .data = .{ .data32 = .{ 2, 0, 0, 0, 0 } } });
@@ -878,8 +1125,67 @@ test "native XWM advertises and applies real EWMH cover geometry only after X an
     state.commit(1);
     try expect(again.xwindow != null);
     try t.expectEqual(@as(i32, 0), again.x_pid);
+    try t.expectEqualSlices(u32, &.{ 1, 0, 1 }, fixture_wm_states[0..fixture_wm_count]);
+    try expect(again.fullscreen and again.window.ack.state == 0);
+    notifyGeometry(fixture_sequence, false);
+    commitGeometry(again);
+    try t.expectEqual(@as(u32, c.XDG_TOPLEVEL_STATE_FULLSCREEN), again.window.ack.state);
+    // A Wine-like withdrawn client explicitly asks for IconicState.
+    push(c.xcb_unmap_notify_event_t{ .response_type = c.XCB_UNMAP_NOTIFY, .window = 1 });
+    World.fire(false);
     state.destroySurface(1);
-
+    fixture_wm_hints = .{ 2, 0, 3, 0, 0, 0, 0, 0, 0 };
+    defer fixture_wm_hints = null;
+    mode_count = 1;
+    push(c.xcb_map_request_event_t{ .response_type = c.XCB_MAP_REQUEST, .window = 1 });
+    push(c.xcb_map_notify_event_t{ .response_type = c.XCB_MAP_NOTIFY, .window = 1 });
+    push(c.xcb_client_message_event_t{ .response_type = c.XCB_CLIENT_MESSAGE, .format = 32, .window = 1, .type = serial_atom, .data = .{ .data32 = .{ 3, 0, 0, 0, 0 } } });
+    World.fire(false);
+    state.createSurface(2);
+    const iconic = &state.surfaces[2];
+    slots[role_slot + 2].as(c.struct_xwayland_surface_v1_interface).set_serial.?(server.xwayland, iconic.xrole, 3, 0);
+    iconic.visual.buffer = &buffer;
+    state.commit(2);
+    try expect(iconic.xwindow != null and iconic.map_id != 0 and iconic.minimized and !iconic.fullscreen);
+    try t.expectEqualSlices(u32, &.{ 1, 0, 1, 0, 3 }, fixture_wm_states[0..fixture_wm_count]);
+    // A later owner-authorized restore acknowledges real visibility.
+    iconic.minimized = false;
+    c.xwm_set_minimized(iconic, false);
+    try t.expectEqualSlices(u32, &.{ 1, 0, 1, 0, 3, 1 }, fixture_wm_states[0..fixture_wm_count]);
+    // Only IconicState is a request, and once is enough.
+    const Ask = struct {
+        fn change(value: u32) void {
+            push(c.xcb_client_message_event_t{ .response_type = c.XCB_CLIENT_MESSAGE | 0x80, .format = 32, .window = 1, .type = change_state_atom, .data = .{ .data32 = .{ value, 0, 0, 0, 0 } } });
+            World.fire(false);
+        }
+    };
+    Ask.change(1);
+    try expect(!iconic.minimized);
+    Ask.change(3);
+    Ask.change(3);
+    try expect(iconic.minimized);
+    try t.expectEqualSlices(u32, &.{ 1, 0, 1, 0, 3, 1, 3 }, fixture_wm_states[0..fixture_wm_count]);
+    Ask.change(1);
+    try expect(iconic.minimized);
+    // Between its map and its first picture a window can ask as well.
+    push(c.xcb_unmap_notify_event_t{ .response_type = c.XCB_UNMAP_NOTIFY, .window = 1 });
+    World.fire(false);
+    state.destroySurface(2);
+    fixture_wm_hints = null;
+    fixture_wm_count = 0;
+    push(c.xcb_map_request_event_t{ .response_type = c.XCB_MAP_REQUEST, .window = 1 });
+    push(c.xcb_map_notify_event_t{ .response_type = c.XCB_MAP_NOTIFY, .window = 1 });
+    push(c.xcb_client_message_event_t{ .response_type = c.XCB_CLIENT_MESSAGE, .format = 32, .window = 1, .type = serial_atom, .data = .{ .data32 = .{ 4, 0, 0, 0, 0 } } });
+    World.fire(false);
+    Ask.change(3);
+    state.createSurface(3);
+    const early = &state.surfaces[3];
+    slots[role_slot + 3].as(c.struct_xwayland_surface_v1_interface).set_serial.?(server.xwayland, early.xrole, 4, 0);
+    early.visual.buffer = &buffer;
+    state.commit(3);
+    try expect(early.map_id != 0 and early.minimized);
+    try t.expectEqualSlices(u32, &.{ 1, 3 }, fixture_wm_states[0..fixture_wm_count]);
+    state.destroySurface(3);
     state.destroySurface(0);
     // Window and manager allocations remain until the normal cleanup.
     try expect(allocations >= before);

@@ -469,3 +469,31 @@ test "sampled images outside the culled scene are retained through their fence" 
     _ = c.pixman_image_unref(failed);
     try std.testing.expectEqual(@as(usize, 2), releases);
 }
+
+test "reads of a private pass are held by their fence and delay no frame" {
+    fence_fails = false;
+    timeline_fails = false;
+    try setup();
+    defer c.dma_finish(pool);
+    server.draws = .{};
+    const pending = server.gpu_pending;
+    var releases: usize = 0;
+    const card = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 1, 1, null, 0).?;
+    c.pixman_image_set_destroy_function(card, countReleased, &releases);
+    const sampled = [_]*Image{card};
+    const fd = std.c.dup(0);
+    // Nothing is published, so it does not matter that no target takes a fence.
+    fence_fails = true;
+    defer fence_fails = false;
+    try expect(c.dma_hold_sampled(&server, fd, @ptrCast(&sampled), sampled.len));
+    try std.testing.expectEqual(pending, server.gpu_pending);
+    _ = c.pixman_image_unref(card);
+    try std.testing.expectEqual(@as(usize, 0), releases);
+    const source = for (sources) |source| {
+        if (source.callback != null and source.fd == fd) break source;
+    } else return error.NoFenceSource;
+    _ = source.callback.?(source.fd, c.WL_EVENT_READABLE, source.data);
+    try std.testing.expectEqual(@as(usize, 1), releases);
+    try std.testing.expectEqual(pending, server.gpu_pending);
+    try expect(!c.dma_hold_sampled(&server, -1, @ptrCast(&sampled), 0));
+}

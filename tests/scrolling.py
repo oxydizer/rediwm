@@ -739,11 +739,11 @@ def grid_and_card_offscreen_neighbors():
 
 def border_resize_seam():
     """The reserved gutter trades space without stealing rim clicks or focus."""
+    from scrolling_seam_curves import base_config, shown
     with tempfile.TemporaryDirectory(prefix="rediwm-border-resize-seam-") as directory:
         tmp = Path(directory)
         build_client(tmp)
-        config = BASE.format(mode="scrolling").replace("window_gap = 8", "window_gap = 0")
-        config += 'window_controls = "border"\nfocus_follows_mouse = true\n' + MOTION_OFF
+        config = base_config() + 'focus_follows_mouse = true\n' + MOTION_OFF
         config += '[theme]\nborder_glow_enabled = true\nborder_glow = "#00ff00ff"\n'
         s = Session(tmp, config, env_extra={"REDIWM_THEME": str(tmp / "rediwm-config.toml")})
         try:
@@ -803,11 +803,12 @@ def border_resize_seam():
                         else:
                             pixel_points = [(ax + 3 * aw // 4, round(before["y"] + before["height"]) + delta)
                                             for delta in distances]
-                        ipc.wait_for_frame()
+                        shown(ipc)
                         first, last = sample_pair(pixel_points)
                         assert first != last, ("expected an unpainted-space gradient", horizontal, first, last)
                     if cancel:
-                        ipc.key_press("Escape")
+                        ipc.key(1, True)
+                        ipc.key(1, False)
                         wait_for(lambda: (s.frame(a), s.frame(b)) == ((ax, ay, aw, ah), (bx, by, bw, bh)),
                                  "Escape did not restore both tile sizes")
                 finally:
@@ -823,7 +824,7 @@ def border_resize_seam():
                     ipc.move_cursor(ax + aw // 4, ay + ah // 4)
 
                     def repainted():
-                        ipc.wait_for_frame()
+                        shown(ipc)
                         first, last = sample_pair(pixel_points)
                         return first == last
 
@@ -841,7 +842,7 @@ def border_resize_seam():
             sx, sy = ax + aw, ay + ah // 2
 
             def rim_glow(x):
-                ipc.wait_for_frame()
+                shown(ipc)
                 sample = ipc.sample_pixels(x, sy - 4, 2, 8)
                 colors = sample.get("SamplePixels", sample)["pixels"]
                 return max(((p >> 8) & 255) - max((p >> 16) & 255, p & 255) for p in colors)
@@ -1612,6 +1613,14 @@ if __name__ == "__main__":
     if only in (None, "border-offscreen-neighbors"): border_offscreen_neighbors()
     if only in (None, "grid-card-offscreen-neighbors"): grid_and_card_offscreen_neighbors()
     if only in (None, "border-resize-seam"): border_resize_seam()
+    if only in (None, "border-seam-lifecycle"):
+        import scrolling_seam_lifecycle
+        scrolling_seam_lifecycle.main([])
+    if only in (None, "border-seam-curves"):
+        from scrolling_seam_curves import seam_curves, seam_mixed_cover
+        seam_mixed_cover()
+        for scale in (1, 1.25, 1.5):
+            for direction in ("horizontal", "vertical"): seam_curves(direction, scale)
     if only in (None, "lattice-swaps"): lattice_swaps()
     if only in (None, "taskbar-reorder"): taskbar_reorder()
     if only in (None, "taskbar-wheel"): taskbar_wheel_order()

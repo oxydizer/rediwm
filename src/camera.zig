@@ -117,21 +117,7 @@ pub fn offsetLimits(bounds: Bounds, zoom: f64) Limits {
     };
 }
 
-/// Apple-style rubber band in camera-offset space. `dimension` is the
-/// viewport size along that axis (`bounds.width` / `bounds.height`).
-pub fn rubberBand(value: f64, low: f64, high: f64, dimension: f64) f64 {
-    const stiffness: f64 = anim.rubber_c;
-    const span = if (dimension > 0) dimension else 1;
-    if (value < low) {
-        const x = low - value;
-        return low - (1.0 - 1.0 / (x * stiffness / span + 1.0)) * span;
-    }
-    if (value > high) {
-        const x = value - high;
-        return high + (1.0 - 1.0 / (x * stiffness / span + 1.0)) * span;
-    }
-    return value;
-}
+pub const rubberBand = anim.rubberBand;
 
 pub const Camera = struct {
     offset_x: f64 = 0,

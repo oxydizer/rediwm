@@ -2,6 +2,9 @@
 //! frames. A backend owns a ticket only after submitting a real transaction.
 const c = @import("native_scene");
 
+/// Not a frame that the host waits for.
+const nobody = @import("std").math.maxInt(u64);
+
 pub const Ticket = extern struct {
     id: u64 = 0,
     epoch: u64 = 0,
@@ -12,9 +15,11 @@ pub const Ticket = extern struct {
     pub fn submit(server: *c.struct_server, head: c_uint) Ticket {
         if (head >= server.head_count or server.failed != 0) return .{};
         const host = server.desktop_input orelse return .{};
-        const callback = host.*.frame_wait_submitted orelse return .{};
-        const id = callback(host.*.context, head);
-        if (id == 0) return .{};
+        var id: u64 = if (host.*.frame_wait_submitted) |callback| callback(host.*.context, head) else 0;
+        if (id == 0) {
+            if (server.output_presented == null) return .{};
+            id = nobody;
+        }
         return .{ .id = id, .epoch = server.capture_epoch, .layout = server.capture_layout_revision, .head = head, .identity = server.heads[head].mode.identity };
     }
 
@@ -26,6 +31,8 @@ pub const Ticket = extern struct {
 
     pub fn presented(self: Ticket, server: *c.struct_server) void {
         if (!self.valid(server)) return;
+        if (server.output_presented) |tell| tell(server, self.head);
+        if (self.id == nobody) return;
         const host = server.desktop_input orelse return;
         if (host.*.frame_wait_presented) |callback| callback(host.*.context, self.id, self.head);
     }

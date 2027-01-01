@@ -2,6 +2,7 @@
 // Part of scene_pass.c.
 #include "scene_pass_internal.h"
 #include "node.h"
+#include "scene_card_uniforms.h"
 #include <float.h>
 #include <limits.h>
 
@@ -415,21 +416,7 @@ void rediwm_scene_pass_end_card(struct wlr_render_pass *base, const struct rediw
     struct rediwm_scene_renderer *r = p->renderer;
     const struct rediwm_linear_target *t = pane_draw_begin(p);
     if (!t || !t->width || !t->height) return;
-    const float tw = t->width, th = t->height, uw = r->pane_used_w, uh = r->pane_used_h;
-    uniform_2fv(&r->pane, r->pane.loc.corners, 4, &card->corners[0][0]);
-    uniform_2fv(&r->pane, r->pane.loc.weights, 1, card->weights);
-    uniform_1i(&r->pane, r->pane.loc.sharpen, 0);
-    uniform_3f(&r->pane, r->pane.loc.borderGrowth, 0, 0, 0);
-    uniform_4f(&r->pane, r->pane.loc.sampleRect, 0, 0, uw / tw, uh / th);
-    // Half a texel in from the composed part: linear filtering must not reach
-    // what an earlier, larger card left in the rest of the storage.
-    uniform_4f(&r->pane, r->pane.loc.clampRect, .5f / tw, .5f / th, (uw - .5f) / tw, (uh - .5f) / th);
-    uniform_4fv(&r->pane, r->pane.loc.uvRect, 1, card->uv_rect);
-    uniform_1f(&r->pane, r->pane.loc.vanish, card->vanish);
-    uniform_4f(&r->pane, r->pane.loc.card, 1, card->reflection[0], card->reflection[1], fmaxf(card->reflection[2], 1e-3f));
-    uniform_2fv(&r->pane, r->pane.loc.radius, 1, card->radius);
-    uniform_1f(&r->pane, r->pane.loc.opacity, card->opacity);
-    uniform_1f(&r->pane, r->pane.loc.fold, card->fold);
+    card_uniforms(&r->pane, card, t->width, t->height, r->pane_used_w, r->pane_used_h);
     set_accent(p, card->accent);
     scene_pass_draw(p, damage);
 }

@@ -143,13 +143,15 @@ const PendingReads = struct {
     source: *c.struct_wl_event_source,
     fence: c_int,
     images: []*c.pixman_image_t,
+    /// The output's frame waits for this fence.
+    publishes: bool,
 
     fn retire(self: *PendingReads, mask: u32) void {
         _ = c.wl_event_source_remove(self.source);
         c.wl_list_remove(&self.link);
         _ = std.c.close(self.fence);
         const server = self.server;
-        if (server.gpu_ready != null and server.publish != null and server.failed == 0) {
+        if (self.publishes and server.gpu_ready != null and server.publish != null and server.failed == 0) {
             server.gpu_pending = false;
             if (mask & c.WL_EVENT_READABLE != 0) {
                 server.gpu_ready.?(server);
@@ -182,18 +184,18 @@ fn holdDrawReads(server: *Server, formats: *Formats, fence: c_int) !void {
     }
     const held = try images.toOwnedSlice(alloc);
     errdefer alloc.free(held);
-    try holdReads(server, formats, fence, held);
+    try holdReads(server, formats, fence, held, true);
 }
 
 // Takes ownership of the slice on success; references are acquired before
 // returning to the event loop, and released only by the fence callback.
-fn holdReads(server: *Server, formats: *Formats, fence: c_int, held: []*c.pixman_image_t) !void {
+fn holdReads(server: *Server, formats: *Formats, fence: c_int, held: []*c.pixman_image_t, publishes: bool) !void {
     const reads = try alloc.create(PendingReads);
     errdefer alloc.destroy(reads);
     const source = c.wl_event_loop_add_fd(c.wl_display_get_event_loop(server.display), fence, c.WL_EVENT_READABLE, retireReads, reads) orelse return error.NoEventSource;
-    reads.* = .{ .server = server, .source = source, .fence = fence, .images = held };
+    reads.* = .{ .server = server, .source = source, .fence = fence, .images = held, .publishes = publishes };
     for (held) |image| _ = c.pixman_image_ref(image);
-    if (server.gpu_ready != null) server.gpu_pending = true;
+    if (publishes and server.gpu_ready != null) server.gpu_pending = true;
     c.wl_list_insert(&formats.reads, &reads.link);
 }
 
@@ -216,7 +218,18 @@ export fn dma_publish_sampled(server: *Server, target: c_int, fence: c_int, samp
     const formats = from(c.gpu_formats(server.graphics));
     if (formats != null and dmabuf_sync.importFence(target, fence, true)) {
         if (alloc.dupe(*c.pixman_image_t, sampled[0..count])) |held| {
-            if (holdReads(server, formats.?, fence, held)) return true else |_| alloc.free(held);
+            if (holdReads(server, formats.?, fence, held, true)) return true else |_| alloc.free(held);
+        } else |_| {}
+    }
+    _ = std.c.close(fence);
+    return false;
+}
+
+export fn dma_hold_sampled(server: *Server, fence: c_int, sampled: [*]const *c.pixman_image_t, count: usize) bool {
+    if (fence < 0) return false;
+    if (from(c.gpu_formats(server.graphics))) |formats| {
+        if (alloc.dupe(*c.pixman_image_t, sampled[0..count])) |held| {
+            if (holdReads(server, formats, fence, held, false)) return true else |_| alloc.free(held);
         } else |_| {}
     }
     _ = std.c.close(fence);

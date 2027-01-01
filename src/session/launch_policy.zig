@@ -35,6 +35,16 @@ pub fn isFalsy(text: ?[]const u8) bool {
     return std.mem.eql(u8, value, "0") or std.mem.eql(u8, value, "false");
 }
 
+/// Set for a compositor that follows another one in the same session: after a
+/// crash, an update or a renderer fallback. Private, like the login fields.
+pub const restarted_env = "REDIWM_SESSION_RESTARTED";
+
+/// This process belongs to a login of its own that has just happened. The
+/// supervisor sets the session and children never inherit it.
+pub fn freshLogin(environ: std.process.Environ) bool {
+    return isTruthy(environ.getPosix("REDIWM_LOGIN_SESSION")) and environ.getPosix(restarted_env) == null;
+}
+
 /// Nested Wayland, headless test backends, or an explicit REDIWM_NESTED flag.
 /// A DRM login typically leaves WLR_BACKENDS unset (or "drm") — not nested.
 pub fn isNested(view: EnvView) bool {

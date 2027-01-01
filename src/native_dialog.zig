@@ -19,7 +19,7 @@ pub export fn window_visible(surface: ?*Surface) bool {
     if (surface) |member| if (!workspace.visible(member)) return false;
     var cursor = surface;
     while (cursor) |s| : (cursor = s.owner) {
-        if (s.minimized or s.base == null or !isWindow(s) or s.visual.buffer.*.image == null) return false;
+        if (s.minimized or s.desktop_hidden or s.base == null or !isWindow(s) or s.visual.buffer.*.image == null) return false;
     }
     return true;
 }
@@ -48,6 +48,8 @@ pub export fn window_refresh(server: *Server) void {
             continue;
         }
         if (!isWindow(surface) or surface.map_id == 0) continue;
+        // Whatever minimized or restored it: the taskbar, a tab, a layout.
+        if (@hasDecl(c, "xwm_set_minimized")) c.xwm_set_minimized(surface, surface.minimized);
         const visible = window_visible(surface);
         if (!visible) c.popup_close_children(surface);
         c.rediwm_node_set_enabled(&surface.tree.*.node, visible);

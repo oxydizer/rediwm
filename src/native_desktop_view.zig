@@ -39,17 +39,27 @@ fn iconConfig(self: *Host) !@import("icon_theme.zig").Config {
 }
 
 /// Another icon theme or pack, for the taskbar and the desktop's own icons.
-pub fn reloadIcons(self: *Host) void {
-    const service = self.icon_service orelse return;
-    var cfg = iconConfig(self) catch return;
+/// Whether the desktop's worker was asked to scan.
+pub fn reloadIcons(self: *Host) bool {
+    const service = self.icon_service orelse return false;
+    var cfg = iconConfig(self) catch return false;
     cfg.generation = service.cfg.generation + 1;
-    service.reconfigure(cfg) catch |err| return std.log.warn("icon theme: {t}", .{err});
-    if (self.app) |*app| app.worker.updateTheme(service.cfg);
+    service.reconfigure(cfg) catch |err| {
+        std.log.warn("icon theme: {t}", .{err});
+        return false;
+    };
+    const app = if (self.app) |*value| value else return false;
+    app.worker.updateTheme(service.cfg);
+    return true;
 }
 
 pub fn iconReady(_: c_int, _: wl.EventMask, self: *Host) c_int {
     const service = self.icon_service orelse return 0;
     service.drainCompletions();
+    if (self.switcher_icon_pending) {
+        self.switcher_icon_pending = false;
+        native.desktop_switcher_icon_ready(self.server);
+    }
     self.bar.dirty = true;
     if (self.app) |*app| watcher.Worker.signal(app.worker.wake_main);
     return 0;
@@ -96,12 +106,14 @@ pub fn step(context: ?*anyopaque, width: c_int, height: c_int, wake: bool, delay
         app.resize(width, height);
     }
     const revision = app.wallpaper_revision;
+    const wallpaper_told = app.wallpaper_status_revision;
     const catalog_published = app.catalog_published;
     app.sync();
     if (@import("native_options").test_waits and catalog_published != app.catalog_published)
         if (self.ipc) |ipc| ipc.windowsChanged();
     const catalog_changed = self.bar.updateCatalog(app.catalog);
     if (revision != app.wallpaper_revision) app.invalidate();
+    if (wallpaper_told != app.wallpaper_status_revision) @import("native_settings.zig").changed(self);
     const active = app.tick();
     const now = desktop.nowMs();
     const next = app.nextDeadline(now);
@@ -194,6 +206,9 @@ pub fn refreshSources(self: *Host) void {
         .xkb_variant = self.env.getPosix("XKB_DEFAULT_VARIANT") orelse "",
     });
     self.sources.setKeymap(if (keys.xkb_state) |state| c.xkb_state_get_keymap(state) else null, self.managed_seat, configured);
+    // A new list forgets the active layout, and the keyboard tells it only with
+    // its next modifier.
+    if (keys.xkb_state) |state| self.sources.observe(c.xkb_state_serialize_layout(state, c.XKB_STATE_LAYOUT_EFFECTIVE));
 }
 
 pub fn modifiers(context: ?*anyopaque, depressed: u32, latched: u32, locked: u32, group: u32) callconv(.c) void {

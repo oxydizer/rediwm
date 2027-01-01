@@ -24,7 +24,7 @@ pub fn sync(top: *Toplevel, now_ms: i64) !void {
     };
 
     const button: chrome.Rect = .{ .x = 0, .y = 0, .w = bounds.w, .h = bounds.h };
-    const raster = paint.Controls.init(button, button, button, chrome.controlSlot(.close), top.chip_alpha.value(now_ms), std.math.sqrt1_2, top.render_scale, top.chromeMetrics().contentScale(), false);
+    const raster = paint.Controls.init(button, button, button, chrome.controlSlot(.close), top.chip.alpha.value(now_ms), std.math.sqrt1_2, top.render_scale, top.chromeMetrics().contentScale(), false);
     const node = state.node orelse blk: {
         const node = try top.frame_tree.createSceneBuffer(null);
         node.node.setEnabled(false);

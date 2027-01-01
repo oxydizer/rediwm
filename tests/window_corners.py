@@ -320,6 +320,9 @@ def run(scale, background=(48, 50, 56), chrome_alpha=0.98):
                     if preview:
                         image.save(f"{preview}-{background[0]}-{scale}-{'hover' if hovered else 'idle'}.png")
                     x, y, w, h = (window[key] for key in ("x", "y", "width", "height"))
+                    # The border adds its depth to the theme's radius.
+                    radius = round(ipc.get_window_debug(window["id"])["frame_radius"])
+                    assert radius == 10 + ipc.get_window_debug(window["id"])["frame_border"]
                     # The body-side border needs the same chrome backing as
                     # the titlebar. A faint stroke over bare wallpaper looks
                     # like a missing pixel beside a dark client on light apps.
@@ -330,7 +333,7 @@ def run(scale, background=(48, 50, 56), chrome_alpha=0.98):
                                          for fill, backdrop in zip((16, 18, 21), background))
                         for column in (math.floor(x * scale + 0.5), math.floor((x + w) * scale + 0.5) - 1):
                             titlebar = ipc.get_window_debug(window["id"])["titlebar_height"]
-                            for row in range(math.ceil((y + titlebar) * scale), math.floor((y + h - 10) * scale)):
+                            for row in range(math.ceil((y + titlebar) * scale), math.floor((y + h - radius) * scale)):
                                 pixel = image.getpixel((column, row))
                                 assert all(abs(a - b) <= 2 for a, b in zip(pixel, expected)), (
                                     "side border fill", scale, hovered, column, row, pixel, expected)
@@ -360,10 +363,10 @@ def run(scale, background=(48, 50, 56), chrome_alpha=0.98):
                                  for edge in (x, x + w - 1)
                                  for column in range(math.floor(edge * scale), math.ceil((edge + 1) * scale))]
                     limit = tuple(max(background[c], *(p[c] for p in straight)) + 2 for c in range(3))
-                    for left in (x, x + w - 10):
-                        for top in (y, y + h - 10):
+                    for left in (x, x + w - radius):
+                        for top in (y, y + h - radius):
                             corner = image.crop((math.floor(left * scale), math.floor(top * scale),
-                                                 math.ceil((left + 10) * scale), math.ceil((top + 10) * scale)))
+                                                 math.ceil((left + radius) * scale), math.ceil((top + radius) * scale)))
                             peaks = tuple(hi for _, hi in corner.getextrema())
                             assert all(p <= bound for p, bound in zip(peaks, limit)), (
                                 scale, hovered, left, top, peaks, limit)

@@ -1,6 +1,7 @@
 //! Paints the tab strip of `title_tabs.zig` through the shared renderer. The
 //! compositor's titlebar and an app's own in-window strip (`ui/tab_strip.zig`)
 //! both draw with this, so the two look the same.
+const std = @import("std");
 const i18n = @import("i18n");
 const theme = @import("../theme.zig");
 const paint_mod = @import("../paint.zig");
@@ -52,12 +53,25 @@ pub fn paint(renderer: *Renderer, width: i32, density: f32, strip: Strip, leadin
             .failure, .none => scaled(theme.global.danger, 2.5),
             .neutral => theme.global.info orelse @as([4]f32, .{ 96.0 / 255.0, 165.0 / 255.0, 250.0 / 255.0, 1 }),
         };
+        // The retained native canvas is cropped under a compositor rim.
+        // Keep the usual fill and hit rect, but place the attention stroke
+        // wholly around the visible tab, not around the hidden frame band.
+        const outline: ?Rect = if (tab.attention) (if (strip.attention_clip) |clip| title_tabs.attentionOutline(rect, clip) else shape) else null;
+        const original_outline = if (outline) |box| std.meta.eql(box, shape) else false;
         renderer.fillRect(shape.x, shape.y, shape.w, shape.h, .{
             .color = fill,
             .radius = radius,
-            .border_width = if (tab.attention) 1 else 0,
+            .border_width = if (original_outline) 1 else 0,
             .border_color = attention_color,
         });
+        if (!original_outline) if (outline) |box| {
+            renderer.fillRect(box.x, box.y, box.w, box.h, .{
+                .color = .{ 0, 0, 0, 0 },
+                .radius = @min(radius, @min(box.w, box.h) / 2),
+                .border_width = 1,
+                .border_color = attention_color,
+            });
+        };
         if (tab.active) renderer.fillRect(rect.x + 8 * density, band - 2 * density, rect.w - 16 * density, 2 * density, .{ .color = theme.shellPalette().accent });
         var left = rect.x + 12 * density;
         var close = layout.close(i);
@@ -144,4 +158,34 @@ fn scaled(color: [4]f32, factor: f32) [4]f32 {
 
 fn navigationRadius(rect: Rect) f32 {
     return window_chrome.cornerRadius(theme.global.chrome_round_buttons, rect.w, rect.h, theme.global.radius);
+}
+
+/// The tile a tab becomes under the pointer once it is dragged out of its
+/// window: its application's icon and its title.
+pub const tile_width = 200;
+pub const tile_height = 34;
+
+pub fn paintTile(renderer: *Renderer, title: []const u8, icon: ?paint_mod.Image, icon_side: f32) void {
+    const palette = theme.shellPalette();
+    renderer.palette = palette;
+    var fill = palette.window_bg;
+    fill[3] = 0.95;
+    renderer.fillRect(0, 0, tile_width, tile_height, .{ .color = fill, .radius = 10, .border_width = 1.5, .border_color = palette.accent });
+    const icon_y = (tile_height - icon_side) / 2;
+    if (icon) |image| renderer.drawImageCover(12, icon_y, icon_side, icon_side, 0, image) else renderer.drawIcon(12, icon_y, icon_side, icon_side, .{ .id = .generic, .color = palette.window_fg });
+    const text_x = 12 + icon_side + 8;
+    renderer.drawText(text_x, 0, tile_width - text_x - 14, tile_height, .{
+        .content = title,
+        .font_size = theme.global.taskbar_title_size,
+        .color = palette.window_fg,
+    });
+}
+
+/// How opaque a moved window is while it would join the strip under it, so the
+/// drop marker shows through.
+pub const joining_opacity: f32 = 0.45;
+
+/// Where the tile's corner is for a pointer at `x`, `y`.
+pub fn tilePosition(x: f64, y: f64) [2]i32 {
+    return .{ @floor(x - 24), @floor(y - tile_height / 2) };
 }

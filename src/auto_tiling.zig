@@ -9,6 +9,7 @@ const layout = @import("auto_layout.zig");
 const scroll = @import("scroll_layout.zig");
 const tile_drag = @import("desktop_model").tile_drag;
 const scrolling = @import("scroll_tiling.zig");
+const scroll_targets = @import("scroll_targets.zig");
 const gpa = @import("main.zig").gpa;
 const app_float = @import("app_float.zig");
 
@@ -74,11 +75,9 @@ pub fn floatsNow(top: *const Top) bool {
     return isFloating(top) or top.tile != null;
 }
 
-pub const AppAction = enum { always_float, always_tile, forget };
-
 /// Saves (or forgets) the choice for `top`'s app and applies it to the app's
 /// open windows; a window floated or tiled by hand keeps its own choice.
-pub fn applyAppChoice(server: *Server, top: *Top, action: AppAction) void {
+pub fn applyAppChoice(server: *Server, top: *Top, action: app_float.Action) void {
     if (server.locker != null or server.greeter_mode) return;
     const app_id = top.appId();
     if (app_id.len == 0) return;
@@ -86,7 +85,23 @@ pub fn applyAppChoice(server: *Server, top: *Top, action: AppAction) void {
         std.log.scoped(.tiling).warn("could not queue the floating choice: {s}", .{@errorName(err)});
 }
 
-pub fn appChoiceSaved(server: *Server, app_id: []const u8, from: u64, action: AppAction) void {
+pub const AppFloatJobs = @import("app_float_jobs.zig").Manager(Server, struct {
+    pub fn context(server: *Server) app_float.Context {
+        return app_float.contextOf(server);
+    }
+
+    pub fn loop(server: *Server) *wl.EventLoop {
+        return server.wl_server.getEventLoop();
+    }
+
+    pub fn manager(server: *Server) *AppFloatJobs {
+        return &server.app_float_jobs;
+    }
+
+    pub const saved = appChoiceSaved;
+});
+
+fn appChoiceSaved(server: *Server, app_id: []const u8, from: u64, action: app_float.Action) void {
     var iterator = server.world.toplevels.iterator(.forward);
     while (iterator.next()) |other| observe(other);
     server.world.workspaces.tiler.schedule(server);
@@ -96,11 +111,7 @@ pub fn appChoiceSaved(server: *Server, app_id: []const u8, from: u64, action: Ap
     const snapshot = server.start_menu_catalog.retainSnapshot();
     defer snapshot.release();
     const entry = @import("start_menu/applications.zig").entryForAppId(snapshot.entries, app_id);
-    const notice = @import("osd_paint.zig").AppChoice.init(switch (action) {
-        .always_float => .float,
-        .always_tile => .tile,
-        .forget => .forget,
-    }, if (entry) |found| found.name else app_id);
+    const notice = @import("osd_paint.zig").AppChoice.init(action, if (entry) |found| found.name else app_id);
     const chosen = if (server.findToplevelById(from)) |top| top.currentOutput() else null;
     const output = chosen orelse server.getDefaultOutput() orelse return;
     @import("osd.zig").showOn(server, output, .{ .kind = .app_choice, .app_choice = notice });
@@ -333,7 +344,7 @@ pub fn execute(server: *Server, target: ?*Top, action: @import("config").keybind
         @import("config_runtime/workspace_controls.zig").layout(server, id, if (server.world.workspaces.tiles(id)) .floating else null);
         return;
     }
-    const app_action: ?AppAction = switch (action) {
+    const app_action: ?app_float.Action = switch (action) {
         .always_float_app => .always_float,
         .always_tile_app => .always_tile,
         .forget_app_floating => .forget,
@@ -468,15 +479,8 @@ pub fn snapsIntoStrip(top: *Top, workspace: u8) bool {
 pub fn prepareStripSnap(top: *Top, workspace: u8, tile: @import("snap.zig").Tile) !?PreparedDrop {
     const server = top.server;
     const strip = &server.world.workspaces.tiler.strips[workspace - 1];
-    if (strip.viewport.width <= 0 or strip.viewport.height <= 0) return null;
     const member = layoutMember(top, state(top), true, .none);
-    if (membership.conflicting(member)) return null;
-
-    const target = scrolling.snapDrop(strip, member.key, tile);
-    if (target.join) |join| {
-        if (try prepareStripJoinDrop(top, workspace, member, join)) |prepared| return prepared;
-    }
-    return prepareStripDrop(top, workspace, member, target.column, null);
+    return preparedStrip((try scroll_targets.arriveSnap(gpa, strip, member, tile, stripWidth(top, member.key))) orelse return null);
 }
 
 /// A quarter command joins the named neighbor, not a viewport-relative
@@ -484,20 +488,20 @@ pub fn prepareStripSnap(top: *Top, workspace: u8, tile: @import("snap.zig").Tile
 pub fn prepareNeighborJoin(top: *Top, anchor: scroll.Key, side: scroll.Side) !?PreparedDrop {
     const member = layoutMember(top, state(top), true, .none);
     if (membership.conflicting(member)) return null;
-    return prepareStripJoinDrop(top, top.workspace_id, member, .{ .join = .{ .anchor = anchor, .side = side } });
+    const strip = &top.server.world.workspaces.tiler.strips[top.workspace_id - 1];
+    return preparedStrip((try scroll_targets.arriveJoin(gpa, strip, member, .{ .join = .{ .anchor = anchor, .side = side } }, stripWidth(top, member.key))) orelse return null);
 }
 
-fn prepareStripJoinDrop(top: *Top, workspace: u8, member: layout.Member, join: scroll.Drop) !?PreparedDrop {
-    const strip = &top.server.world.workspaces.tiler.strips[workspace - 1];
-    const original = strip.locate(join.join.anchor) orelse return null;
-    var prepared = (try prepareStripDrop(top, workspace, member, join, null)) orelse return null;
-    const candidate = &prepared.strip.?;
-    const column = candidate.locate(member.key).?.column;
-    for (strip.columns.items[original.column].cells.items) |cell| {
-        if ((candidate.locate(cell.member.key) orelse break).column != column) break;
-    } else return prepared;
-    prepared.deinit();
-    return null;
+fn preparedStrip(arrival: scroll_targets.Arrival) PreparedDrop {
+    const rect = arrival.rect;
+    return .{ .tree = null, .strip = arrival.strip, .rect = .{ .x = rect.x, .y = rect.y, .width = rect.width, .height = rect.height } };
+}
+
+/// The width of a column of its own.
+fn stripWidth(top: *Top, moving: scroll.Key) f64 {
+    const server = top.server;
+    const source = if (server.world.workspaces.layoutOf(top.workspace_id) == .scrolling) &server.world.workspaces.tiler.strips[top.workspace_id - 1] else null;
+    return scroll_targets.arrivalWidth(source, moving, server.config.compositor.scroll_column_width);
 }
 
 /// Where `top` would show after snapping into `tile` of the strip, scrolled
@@ -510,12 +514,10 @@ pub fn stripSnapPreview(top: *Top, workspace: u8, tile: @import("snap.zig").Tile
 }
 
 fn stripDropLanding(top: *Top, prepared: *const PreparedDrop) @import("wlroots").Box {
-    const strip = &prepared.strip.?;
-    const view = strip.revealView(key(top), scrolling.center(top.server));
-    const shift: i32 = @as(i32, @intFromFloat(@round(strip.view))) - @as(i32, @intFromFloat(@round(view)));
-    var rect = prepared.rect;
-    if (strip.direction == .horizontal) rect.x += shift else rect.y += shift;
-    return rect;
+    const box = prepared.rect;
+    const arrival: scroll_targets.Arrival = .{ .strip = prepared.strip.?, .rect = .{ .x = box.x, .y = box.y, .width = box.width, .height = box.height } };
+    const rect = scroll_targets.landing(&arrival, key(top), scrolling.center(top.server));
+    return .{ .x = rect.x, .y = rect.y, .width = rect.width, .height = rect.height };
 }
 
 /// Whether snapping `top` into `tile` of the strip puts it where `tile`
@@ -573,31 +575,8 @@ fn commitStripGeometry(top: *Top, prepared: *PreparedDrop, origin: ?Top.RestoreG
 /// A strip with `value` moved where `place` says, or null when that leaves
 /// it where it was or the column it joins cannot take it.
 fn prepareStripDrop(top: *Top, workspace: u8, value: layout.Member, place: scroll.Drop, restore_width: ?f64) !?PreparedDrop {
-    const manager = &top.server.world.workspaces.tiler;
-    const strip = &manager.strips[workspace - 1];
-    // A window alone in its column keeps that column's width.
-    var width: f64 = top.server.config.compositor.scroll_column_width;
-    if (top.server.world.workspaces.layoutOf(top.workspace_id) == .scrolling) {
-        const source = &manager.strips[top.workspace_id - 1];
-        if (source.columnCount(value.key) == 1) width = source.widthOf(value.key) orelse width;
-    }
-    var copy = try strip.clone(gpa);
-    var keep = false;
-    defer if (!keep) copy.deinit(gpa);
-    copy.remove(gpa, value.key);
-    var member = value;
-    member.anchor = null;
-    if (!try copy.insertDrop(gpa, member, place, restore_width orelse width)) return null;
-    try copy.rearrange(gpa);
-    if (copy.eql(strip)) return null;
-    const at = copy.locate(value.key) orelse return null;
-    switch (place) {
-        .join => |j| if ((copy.locate(j.anchor) orelse return null).column != at.column) return null,
-        .column => {},
-    }
-    const rect = copy.rectangle(value.key) orelse return null;
-    keep = true;
-    return .{ .tree = null, .strip = copy, .rect = .{ .x = rect.x, .y = rect.y, .width = rect.width, .height = rect.height } };
+    const strip = &top.server.world.workspaces.tiler.strips[workspace - 1];
+    return preparedStrip((try scroll_targets.arrive(gpa, strip, value, place, restore_width orelse stripWidth(top, value.key))) orelse return null);
 }
 
 pub fn commitDrop(top: *Top, drop: Drop, prepared: *PreparedDrop) void {

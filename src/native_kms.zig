@@ -75,6 +75,8 @@ pub const Kms = struct {
     late_overlay_uncertainty: bool = false,
     adaptive: Late.Adaptive = .{},
     late_timer: ?*c.struct_wl_event_source = null,
+    // One shot: a display wants a frame then, to end its variable rate.
+    rate_timer: ?*c.struct_wl_event_source = null,
     late_due_ns: u64 = 0,
     causal_enabled: bool = false,
     availability_enabled: bool = false,
@@ -116,6 +118,8 @@ pub const Kms = struct {
     // While the first frame is shown: a refused mode is not a lost session.
     arming: bool = false,
     refusals: Refusals.List = .{},
+    // The card can show a new buffer without waiting for the next refresh.
+    async_flips: bool = false,
 
     pub fn active(self: *Kms) []Controller {
         return self.outputs[0..self.count];
@@ -132,7 +136,9 @@ pub const Kms = struct {
             self.late_move_ns != 0 and at >= self.late_move_ns and at - self.late_move_ns <= 100 * std.time.ns_per_ms and
             !self.server.capture_suspended and self.server.locker == null and output.enabled and output.usesGpu() and
             output.hdr == null and output.path.mode.transform == 0 and !output.bypass and
-            !c.capture_needs_cpu(self.server, output.index);
+            !c.capture_needs_cpu(self.server, output.index) and
+            // At a variable rate the next refresh is not at a known time.
+            output.vrr.steady();
     }
 
     fn captureGuard(self: *Kms, output: *Controller, at: u64, eligible: bool) void {
@@ -286,7 +292,7 @@ pub const Kms = struct {
     }
 
     // Wait for the seat to say what happened to the card, but not for ever.
-    fn awaitSeat(self: *Kms) bool {
+    pub fn awaitSeat(self: *Kms) bool {
         if (!self.started or self.server.failed != 0 or !self.lost()) return false;
         if (c.wl_event_source_timer_update(self.seat_late, seat_ms) < 0) return false;
         self.away = true;
@@ -354,6 +360,8 @@ pub const Kms = struct {
         var monotonic: u64 = 0;
         if (c.drmGetCap(self.fd, c.DRM_CAP_TIMESTAMP_MONOTONIC, &monotonic) != 0 or monotonic == 0 or
             (!server.presentation_available and !c.init_presentation(server, c.CLOCK_MONOTONIC))) return false;
+        var async_flips: u64 = 0;
+        self.async_flips = c.drmGetCap(self.fd, c.DRM_CAP_ASYNC_PAGE_FLIP, &async_flips) == 0 and async_flips != 0;
         self.count = @intCast(found);
         var modes: [c.MAX_HEADS]c.struct_output_mode = undefined;
         for (self.active(), modes[0..self.count], paths[0..self.count], 0..) |*output, *mode, path, i| {
@@ -383,6 +391,7 @@ pub const Kms = struct {
         self.events = c.wl_event_loop_add_fd(c.wl_display_get_event_loop(server.display), self.fd, c.WL_EVENT_READABLE, dispatch, self);
         if (self.events == null or (server.seat == null and !c.seat_init(server))) return false;
         if (!self.started and !c.text_init_direct(server.seat orelse return false)) return false;
+        if (!self.started and !@import("native_output_manager.zig").init(server, self.host)) return false;
         server.publish = publish;
         server.test_fixture_card = if (fixtureCard(self)) fixtureCardLive else null;
         server.test_sample_presented = if (sampleFixture(self)) samplePresented else null;
@@ -415,6 +424,7 @@ pub const Kms = struct {
         self.arming = false;
         for (self.active()) |*output| if (output.refused) return false;
         if (server.failed != 0 or !self.outputs[0].enabled) return false;
+        for (self.active()) |*output| output.startExtras();
         // The first frame used synchronous modesets on all heads. Subsequent
         // coverage is confirmed by the last pending page flip instead.
         c.lock_presented(server, c.lock_ticket(server));
@@ -478,6 +488,8 @@ pub const Kms = struct {
         self.cancelLate();
         if (self.late_timer) |timer| _ = c.wl_event_source_remove(timer);
         self.late_timer = null;
+        if (self.rate_timer) |timer| _ = c.wl_event_source_remove(timer);
+        self.rate_timer = null;
         self.late_move_ns = 0;
         if (self.late_enabled) std.debug.print("clint-late-schedule arms={d} fires={d} cancelled={d} errors={d} max_delay_ms={d} margin_ms={d} backed_off={d}\n",
             .{ self.late_arms, self.late_fires, self.late_cancelled, self.late_errors, self.late_max_delay_ms, self.late_budget.requested_ms, @intFromBool(self.late_budget.backed_off) });
@@ -629,6 +641,35 @@ pub const Kms = struct {
         return true;
     }
 
+    /// For the soonest of the displays; a frame before that decides again.
+    pub fn wakeAt(self: *Kms, at_ns: u64) void {
+        if (self.rate_timer == null)
+            self.rate_timer = c.wl_event_loop_add_timer(c.wl_display_get_event_loop(self.server.display), rateWake, self);
+        const timer = self.rate_timer orelse return;
+        var soonest = at_ns;
+        for (self.active()) |*output| if (output.vrr.wake_ns) |other| {
+            soonest = @min(soonest, other);
+        };
+        const delay = (soonest -| monotonicNs()) / std.time.ns_per_ms + 1;
+        _ = c.wl_event_source_timer_update(timer, @intCast(@min(delay, 1000)));
+    }
+
+    /// The samples start again, and what was learned from them with them.
+    pub fn timingRestarted(self: *Kms) void {
+        self.cancelLate();
+        self.late_budget.baseline = null;
+    }
+
+    // Needs no other mode, and goes with the next frame.
+    fn setVrr(self: *Kms, paths: []const c.struct_kms_path) void {
+        for (self.active()) |*output| for (paths) |*path| {
+            if (output.path.connector != path.connector) continue;
+            output.path.vrr = path.vrr;
+            if (output.vrr.setMode(@fromBackingInt(@intCast(path.vrr)))) output.dirty = true;
+        };
+        if (self.server.render_idle == null and !self.submit()) self.fail();
+    }
+
     fn relayout(self: *Kms, paths: []const c.struct_kms_path) bool {
         const server = self.server;
         var modes: [c.MAX_HEADS]c.struct_output_mode = undefined;
@@ -665,6 +706,7 @@ pub const Kms = struct {
             const count = c.kms_discover(self.fd, false, self.host, &paths, &self.inventory);
             if (count < 0) return c.OUTPUTS_REFUSED;
             const wanted = paths[0..@intCast(count)];
+            self.setVrr(wanted);
             if (self.unchanged(wanted)) return c.OUTPUTS_UNCHANGED;
             if (self.sameScanout(wanted)) return if (!self.relayout(wanted)) c.OUTPUTS_REFUSED else if (self.away) c.OUTPUTS_UNAVAILABLE else c.OUTPUTS_APPLIED;
             self.disableOutput();
@@ -914,6 +956,23 @@ fn lateWake(data: ?*anyopaque) callconv(.c) c_int {
     return 0;
 }
 
+fn rateWake(data: ?*anyopaque) callconv(.c) c_int {
+    const kms = from(data);
+    const now = monotonicNs();
+    var later: ?u64 = null;
+    for (kms.active()) |*output| if (output.vrr.wake_ns) |at| {
+        if (at <= now) {
+            output.dirty = true;
+            output.vrr.wake_ns = null;
+        } else later = at;
+    };
+    if (later) |at| kms.wakeAt(at);
+    // With a drawing on its way, that frame decides.
+    if (kms.server.render_idle != null) return 0;
+    if (!kms.submit()) kms.fail() else c.schedule_callbacks(kms.server);
+    return 0;
+}
+
 fn listOutputs(server: [*c]Server, out: [*c]c.struct_desktop_output_info, capacity: usize) callconv(.c) usize {
     const kms = backend(server);
     const count = @min(kms.inventory.count, capacity);
@@ -924,10 +983,28 @@ fn listOutputs(server: [*c]Server, out: [*c]c.struct_desktop_output_info, capaci
             result.enabled = true;
             result.head = output.index;
             result.hdr_active = output.hdr != null;
+            result.vrr_active = output.vrr.on;
+            result.vrr_needs_modeset = output.vrr.waitsForMode();
             break;
         }
     }
     return count;
+}
+
+fn refreshGamma(server: [*c]Server) callconv(.c) void {
+    const kms = backend(server);
+    for (kms.active()) |*output| output.updateGamma();
+    // A frame that is already being drawn takes the colors with it.
+    if (kms.started and server.*.render_idle == null and !kms.submit()) kms.fail();
+}
+
+fn gammaState(server: [*c]Server, name: [*c]const u8, out: [*c]c.struct_desktop_gamma) callconv(.c) bool {
+    for (backend(server).active()) |*output| {
+        if (!output.enabled or c.strcmp(&output.path.mode.name, name) != 0) continue;
+        out.* = output.gammaState() orelse return false;
+        return true;
+    }
+    return false;
 }
 
 fn applyOutputs(server: [*c]Server, restoring: bool) callconv(.c) c_int {
@@ -997,6 +1074,8 @@ fn probe(data: ?*anyopaque) callconv(.c) c_int {
     // events from the previous configuration cannot target the new one.
     var paths: Paths = undefined;
     const count = c.kms_discover(kms.fd, false, kms.host, &paths, &kms.inventory);
+    // Also when a display that is switched off came or went.
+    if (count >= 0) if (kms.server.outputs_changed) |tell| tell(kms.server);
     if (count >= 0 and kms.unchanged(paths[0..@intCast(count)])) return 0;
     kms.disableOutput();
     if (kms.server.failed != 0 or !kms.openCard()) kms.fail();
@@ -1138,6 +1217,8 @@ export fn run_kms(fd: c_int, path: ?[*:0]const u8, socket: [*c]const u8, host: *
         .paint_cursor = paintCursor,
         .outputs = listOutputs,
         .apply_outputs = if (path != null) applyOutputs else null,
+        .refresh_gamma = if (path != null) refreshGamma else null,
+        .gamma_state = if (path != null) gammaState else null,
     };
     const result = c.run_server(socket, &native);
     if (kms.fd >= 0) _ = c.close(kms.fd);

@@ -248,6 +248,7 @@ pub fn tickHover(world: *World, now_ms: i64) bool {
     if (world.tickCamera(now_ms)) animating = true;
     // Strips moved by hand place their windows before they are drawn.
     if (@import("../scroll_motion.zig").tick(world.server, now_ms)) animating = true;
+    if (@import("../show_desktop.zig").sync(world.server)) animating = true;
     const target = world.peekTarget();
     const focused = @import("../ipc/handlers.zig").findFocusedToplevel(world.server);
     var iterator = world.toplevels.iterator(.forward);

@@ -33,7 +33,7 @@ def run():
     with tempfile.TemporaryDirectory(prefix="rediwm-kde-decorations-") as directory:
         tmp = Path(directory)
         build_client(tmp)
-        base_config = '[animations]\nreduced_motion = "on"\n'
+        base_config = '[animations]\nreduced_motion = "on"\n[ipc]\nautomation = true\n'
         compositor, compositor_log = spawn_compositor(tmp, config_content=base_config, renderer=os.environ.get("REDIWM_TEST_RENDERER", "gles2"),
             env_extra={"DBUS_SESSION_BUS_ADDRESS": "unix:path=/nonexistent-rediwm-test-session-bus"})
         clients = []
@@ -112,7 +112,8 @@ def run():
                 send(client, "u")
                 wait_for(lambda: not ipc.get_windows(), "did not unmap")
                 send(client, "1m")
-                wait_for(lambda: ipc.get_windows(), "did not remap")
+                # Clint numbers mappings, Classic numbers windows.
+                window_id = wait_for(lambda: ipc.get_windows(), "did not remap")[0]["id"]
                 framed(window_id, False)
                 send(client, "2")
                 framed(window_id, True)
@@ -150,12 +151,9 @@ def run():
                 client, window_id, path = start("early", 2)
                 debug = framed(window_id, True)
                 ipc.action("focus_window", {"id": window_id})
-                ipc.wait_for_frame()
+                ipc.wait_for("window_focused", window_id=window_id)
                 box = debug["chrome_box"]
-                ipc.action("move_cursor", {"x": box["x"] + box["width"] - 30,
-                                           "y": box["y"] + debug["titlebar_height"] // 2})
-                ipc.action("pointer_button", {"button": 272, "pressed": True})
-                ipc.action("pointer_button", {"button": 272, "pressed": False})
+                ipc.click_at(box["x"] + box["width"] - 30, box["y"] + debug["titlebar_height"] // 2)
                 client.wait(timeout=5)
                 assert client.returncode == 0 and "close" in path.read_text(), path.read_text()
                 print("PASS: compositor titlebar close button reaches KDE-decorated client")

@@ -31,15 +31,55 @@ pub export fn pacing_head(view: *const View) c_uint {
     return if (first < c.MAX_HEADS) first else view.primary;
 }
 
-// A client opaque-region hint cannot establish full coverage.
-fn covers(view: *const View) bool {
+// A client opaque-region hint cannot establish full coverage. The source
+// rectangle describes image pixels; item.width/height are logical destination
+// dimensions (rediwm_item_set_buffer copies the two independently).
+pub const Coverage = enum {
+    covered,
+    opacity,
+    mask,
+    pixel_format,
+    transform,
+    source_not_full,
+    scaled_draw_not_exact,
+    rounded_core,
+    nonrectangular,
+};
+
+fn opacityCoverage(draw: *const Draw) Coverage {
+    const view: *const View = draw.view;
     const content = &view.item.content;
+    if (content.opacity != 1) return .opacity;
+    if (view.mask != null) return .mask;
+    const image = view.buffer.*.image;
+    if (c.pixman_image_get_format(image) != c.PIXMAN_x8r8g8b8) return .pixel_format;
+    if (content.transform != c.WL_OUTPUT_TRANSFORM_NORMAL) return .transform;
+    const width = c.pixman_image_get_width(image);
+    const height = c.pixman_image_get_height(image);
     const box = content.src_box;
-    return content.opacity == 1 and view.mask == null and
-        c.pixman_image_get_format(view.buffer.*.image) == c.PIXMAN_x8r8g8b8 and
-        content.transform == c.WL_OUTPUT_TRANSFORM_NORMAL and
-        box.x == 0 and box.y == 0 and box.width == @as(f64, @floatFromInt(view.item.width)) and
-        box.height == @as(f64, @floatFromInt(view.item.height));
+    if (width <= 0 or height <= 0 or box.x != 0 or box.y != 0 or
+        box.width != @as(f64, @floatFromInt(width)) or box.height != @as(f64, @floatFromInt(height))) return .source_not_full;
+    // Preserve existing full-source, equal-unit coverage. For unequal
+    // logical and physical sizes, only add coverage for an exact, untrimmed
+    // physical draw, not an arbitrary resample near a transparent edge.
+    if (width != view.item.width or height != view.item.height) {
+        if (draw.target.width != width or draw.target.height != height or
+            draw.source.x != 0 or draw.source.y != 0 or
+            draw.source.width != @as(f64, @floatFromInt(view.item.width)) or
+            draw.source.height != @as(f64, @floatFromInt(view.item.height))) return .scaled_draw_not_exact;
+    }
+    return .covered;
+}
+
+/// Diagnostic classification of the same coverage predicates. Rounded
+/// frames only contribute their conservative opaque core; sector/polygon
+/// draws do not establish rectangular coverage.
+pub fn coverageReason(draw: *const Draw) Coverage {
+    const reason = opacityCoverage(draw);
+    if (reason != .covered) return reason;
+    if (frame_clip.sector(draw.frame_clip) or frame_clip.polygon(draw.frame_clip)) return .nonrectangular;
+    if (frame_clip.active(draw.frame_clip)) return .rounded_core;
+    return .covered;
 }
 
 pub export fn cull_covered(server: *c.struct_server) void {
@@ -63,9 +103,9 @@ pub export fn cull_covered(server: *c.struct_server) void {
         draw.view.*.visible_outputs |= bit(draw.head);
         if (draw.view.*.preview_source) |source| source.*.preview_visible_outputs |= bit(draw.head);
         // If region allocation fails, draw every remaining lower layer.
-        if (valid and covers(draw.view)) {
+        if (valid and opacityCoverage(draw) == .covered) {
             const shape = draw.frame_clip;
-            if (frame_clip.sector(shape)) continue; // never treat an annular wedge as opaque
+            if (frame_clip.sector(shape) or frame_clip.polygon(shape)) continue; // no rectangular opaque core assumed
             if (!frame_clip.active(shape)) {
                 valid = c.pixman_region32_union_rect(&covered, &covered, box.x, box.y, @intCast(box.width), @intCast(box.height)) != 0;
             } else {

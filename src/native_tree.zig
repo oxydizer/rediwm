@@ -7,6 +7,8 @@ const rules = @import("native_window_rules.zig");
 const wl = @import("native_resource.zig");
 const pair = @import("native_pair_presentation.zig");
 const band = @import("native_band.zig");
+const output_geometry = @import("native_output_geometry.zig");
+const windowOf = output_geometry.windowOf;
 const Surface = c.struct_surface;
 const Server = c.struct_server;
 const View = c.struct_scene_view;
@@ -80,7 +82,25 @@ fn collect(raw: [*c]c.struct_rediwm_buffer, x: c_int, y: c_int, data: ?*anyopaqu
     item.kind = if (view.surface != null) c.REDIWM_ITEM_SURFACE else c.REDIWM_ITEM_BUFFER;
     item.enabled = true;
     item.scale = 1;
-    c.rediwm_item_set_buffer(item, buffer, buffer.opacity * buffer.alpha_multiplier);
+    var opacity = buffer.opacity * buffer.alpha_multiplier;
+    view.peeked = false;
+    // A peek only draws the windows away; nothing else about them changes.
+    if (!locked and server.desktop_gone > 0 and !view.preview_layer) if (windowOf(server, buffer)) |window| if (isWindow(window) or window.x_unmanaged) {
+        view.peeked = true;
+        view.own_opacity = opacity;
+        opacity *= 1 - @min(server.desktop_gone, 1);
+    };
+    if (server.joining_window != 0) if (windowOf(server, buffer)) |window| if (window.map_id == server.joining_window) {
+        opacity *= @import("ui").widgets.title_tabs_paint.joining_opacity;
+    };
+    c.rediwm_item_set_buffer(item, buffer, opacity);
+    const shadow = !locked and view.passive and band.shadowLeaf(view);
+    const frame: ?*Surface = if (locked or view.preview_layer) null else if (view.surface) |s| s.*.root else if (shadow or band.frameLeaf(view)) windowOf(server, buffer) else null;
+    @import("native_inactive.zig").apply(view, frame);
+    if (shadow) {
+        item.content.dim_brightness = 0;
+        item.content.dim_saturation = 0;
+    }
     item.edges = c.rediwm_xform_rect(.{ .scale = item.scale }, x, y, item.width, item.height);
     view.box = c.rediwm_edges_snap(item.edges);
     c.wl_list_insert(server.stack.prev, &view.link);
@@ -111,12 +131,13 @@ pub export fn tree_stack(server: *Server) void {
         surface.root = null;
         surface.visual.item.clip = null;
     }
+    @import("native_inactive.zig").sample(server);
     c.rediwm_node_for_each_buffer(&server.scene.*.tree.node, collect, server);
 }
 
 pub export fn surface_local(surface: *Surface, x: Fixed, y: Fixed, grabbed: bool, sx: *Fixed, sy: *Fixed) bool {
-    if (!grabbed) if (pair.plan(surface)) |p| {
-        if (!p.retained.containsPoint(c.wl_fixed_to_double(x), c.wl_fixed_to_double(y))) return false;
+    if (!grabbed) if (pair.retained(surface)) |kept| {
+        if (!kept.containsPoint(c.wl_fixed_to_double(x), c.wl_fixed_to_double(y))) return false;
     };
     var local_x: f64 = undefined;
     var local_y: f64 = undefined;
@@ -138,7 +159,7 @@ pub export fn scene_view_at(server: *Server, x: Fixed, y: Fixed, sx: *Fixed, sy:
     while (link != &server.stack) : (link = link.prev) {
         const view: *View = @fieldParentPtr("link", link);
         if (view.passive or view.preview_layer or view.outputs == 0 or view == @as(?*View, server.osd_view) or view == @as(?*View, server.tooltip_view) or @import("native_snap_preview.zig").owns(server, view) or (pair.active(server) and band.isFeather(view))) continue;
-        if (!@import("native_frame_clip.zig").supported(view.item.clip)) continue;
+        if (!@import("native_frame_clip.zig").supported(view.item.clip) or !output_geometry.reaches(server, view, px, py)) continue;
         const surface: *Surface = view.surface orelse {
             // A compositor-owned leaf blocks everything beneath it.
             if (band.rimHit(view, px, py) and c.rediwm_snap_contains(view.box, px, py) and (view.item.clip == null or c.rediwm_clip_distance(view.item.clip, px, py) <= 0)) return view;
@@ -165,7 +186,7 @@ pub export fn map_content(surface: *Surface) void {
         surface.top != null or surface.xwindow != null or surface.lock_head != null or
         server.drag_icon == @as([*c]Surface, surface) or (surface.ime_role and surface.ime_visible and surface.ime_popup != null) or
         surface.tree.*.node.parent != &server.scene.*.tree;
-    var enabled = surface.base != null and surface.visual.buffer.*.image != null and attached and !surface.minimized;
+    var enabled = surface.base != null and surface.visual.buffer.*.image != null and attached and !surface.minimized and !surface.desktop_hidden;
     if (enabled and surface.map_id == 0 and isWindow(surface)) {
         server.newest_window += 1;
         surface.map_id = server.newest_window;
@@ -175,15 +196,27 @@ pub export fn map_content(surface: *Surface) void {
         if (@hasDecl(c, "xwm_mapped")) {
             if (surface.xwindow != null) c.xwm_mapped(surface);
         }
-        if (surface.owner != null) c.window_place_dialog(surface) else @import("native_placement.zig").place(surface);
+        if (surface.owner != null) c.window_place_dialog(surface) else if (surface.titlebar_tabs == null or !server.tab_host.*.place.?(surface)) @import("native_placement.zig").place(surface);
         _ = rules.update(surface);
-        const chosen = @import("native_map_focus.zig").apply(surface);
+        // A managed X11 window may start iconic. It still receives a
+        // map ID/taskbar entry but never takes focus while hidden.
+        const chosen = if (surface.minimized) true else @import("native_map_focus.zig").apply(surface);
         rules.reconcile(server);
         c.desktop_windows_changed(server);
         if (!chosen and workspace.visible(surface)) server.desktop_selected = false;
+        // A dialog of a hidden window brings it back, as in Classic.
+        var shown_owner: ?*Surface = surface.owner;
+        while (shown_owner) |window| : (shown_owner = window.owner) if (window.desktop_hidden) {
+            window.desktop_hidden = false;
+            c.window_refresh(server);
+        };
+        if (surface.titlebar_tabs != null) {
+            server.tab_host.*.mapped.?(surface);
+            enabled = !surface.minimized;
+        }
     }
     if (surface.x_unmanaged and surface.workspace_id == 0) surface.workspace_id = if (surface.owner != null) workspace.slot(surface.owner) else workspace.active(server);
-    if (!workspace.visible(surface)) enabled = false;
+    if (surface.minimized or !workspace.visible(surface)) enabled = false;
     if (surface.owner != null and !c.window_visible(surface.owner)) enabled = false;
     c.rediwm_node_set_enabled(&surface.tree.*.node, enabled);
 }

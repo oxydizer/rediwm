@@ -13,6 +13,8 @@ pub const settings = @import("settings.zig");
 /// scale and density to draw at.
 pub const Outputs = @import("window_outputs.zig").Outputs;
 pub const settings_watch = @import("settings_watch.zig");
+/// Explicit first-party viewport opt-in; not used by generic window dispatch.
+pub const touchpad_momentum = @import("touchpad_momentum");
 
 /// The modules an app needs beside the kit, so a dependent package imports one.
 pub const ui = @import("ui");

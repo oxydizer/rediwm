@@ -31,26 +31,12 @@ const markPaintCauseFromTarget = Taskbar.markPaintCauseFromTarget;
 const trayItem = Taskbar.trayItem;
 
 const source_scroll_step: f32 = 60;
-pub const drag_threshold: f64 = 6;
-
-/// Whether pointer movement from the initial press is large enough to drag.
-pub fn dragThresholdCrossed(press_x: f64, press_y: f64, x: f64, y: f64) bool {
-    const dx = x - press_x;
-    const dy = y - press_y;
-    return dx * dx + dy * dy >= drag_threshold * drag_threshold;
-}
-
-/// A visible chip's horizontal bounds, used to calculate a drag insertion slot.
-pub const ChipSlot = struct {
-    id: u64,
-    x: f64,
-    width: f64,
-};
-
-pub const InsertionTarget = struct {
-    neighbor_id: u64,
-    before: bool,
-};
+const window_list = @import("window_list.zig");
+pub const drag_threshold = window_list.drag_threshold;
+pub const dragThresholdCrossed = window_list.dragThresholdCrossed;
+pub const ChipSlot = window_list.ChipSlot;
+pub const InsertionTarget = window_list.InsertionTarget;
+pub const insertionTarget = window_list.insertionTarget;
 
 /// Find the next taskbar chip in display order, wrapping at either end.
 pub fn nextFocusChipIndex(count: usize, current: ?usize, forward: bool) ?usize {
@@ -98,21 +84,6 @@ pub fn scrollFocus(bar: *Taskbar, steps: i32) bool {
     return true;
 }
 
-/// Find the visible chip immediately after the dragged chip's insertion
-/// point. The dragged chip itself is excluded from the slot calculation.
-pub fn insertionTarget(chips: []const ChipSlot, dragged_id: u64, x: f64) ?InsertionTarget {
-    var last_id: ?u64 = null;
-    for (chips) |chip| {
-        if (chip.id == dragged_id) continue;
-        last_id = chip.id;
-        if (x < chip.x + chip.width / 2) {
-            return .{ .neighbor_id = chip.id, .before = true };
-        }
-    }
-    const id = last_id orelse return null;
-    return .{ .neighbor_id = id, .before = false };
-}
-
 /// Move a dragged chip to the slot currently indicated by the pointer.
 pub fn dragMove(bar: *Taskbar, dragged_id: u64, x: f64) bool {
     const scrolling = @import("../scroll_tiling.zig");
@@ -147,16 +118,11 @@ pub fn dragMove(bar: *Taskbar, dragged_id: u64, x: f64) bool {
     }
 
     const order = if (strip_drag) strip_order.items else bar.chip_order.items;
-    const from = Taskbar.chipOrderIndex(order, dragged_id) orelse return false;
     const pointer_axis = if (bar.position.vertical()) blk: {
         const area = bar.itemLocalBox(.windows) orelse return false;
         break :blk std.math.clamp(x, @as(f64, @floatFromInt(area.y)), @as(f64, @floatFromInt(area.y + area.height - 1)));
     } else x;
-    const target = insertionTarget(slots.items, dragged_id, pointer_axis) orelse return false;
-    const neighbor_index = Taskbar.chipOrderIndex(order, target.neighbor_id) orelse return false;
-    const insertion_index = neighbor_index + @intFromBool(!target.before);
-    const to = if (from < insertion_index) insertion_index - 1 else insertion_index;
-    if (!Taskbar.moveChipOrder(order, from, to)) return false;
+    if (!window_list.dropChip(order, slots.items, dragged_id, pointer_axis)) return false;
     if (strip_drag) scrolling.reorderFromTaskbar(bar.server, strip_id.?, order);
     _ = bar.reconcile(now_ms);
     bar.server.scheduleFrames();
@@ -165,6 +131,7 @@ pub fn dragMove(bar: *Taskbar, dragged_id: u64, x: f64) bool {
 }
 
 pub fn hitTest(bar: *Taskbar, sx: f64, sy: f64) Target {
+    if (inBox(lipBox(bar), sx, sy)) return .show_desktop;
     if (bar.position.vertical()) return hitVertical(bar, sx, sy);
     const height = bar.box.height;
     if (sy < 0 or sy >= @as(f64, @floatFromInt(height))) return .none;
@@ -190,6 +157,11 @@ pub fn hitTest(bar: *Taskbar, sx: f64, sy: f64) Target {
         }
     }
     return .none;
+}
+
+/// The Show Desktop control's target, in the bar's own coordinates.
+pub fn lipBox(bar: *const Taskbar) wlr.Box {
+    return @import("show_desktop_lip.zig").target(wlr.Box, bar.box.width, bar.box.height, Taskbar.rightPad(), bar.position.vertical());
 }
 
 fn inBox(area: wlr.Box, sx: f64, sy: f64) bool {
@@ -251,8 +223,10 @@ pub fn pointerMotion(bar: *Taskbar, sx: f64, sy: f64) void {
     bar.setHover(bar.hover_target, 0, now_ms);
     bar.setHover(target, 1, now_ms);
     const next = markPaintCauseFromTarget(target);
+    const old_target = bar.hover_target;
     bar.hover_target = target;
     @import("preview.zig").hoverChanged(bar, target);
+    if (old_target == .show_desktop or target == .show_desktop) _ = @import("../show_desktop.zig").sync(bar.server);
     _ = bar.server.world.peekTarget();
     bar.server.scheduleFrames();
     bar.markDirty(old | next | paint_hover);
@@ -292,6 +266,7 @@ pub fn pointerLeave(bar: *Taskbar) void {
 pub fn setHover(bar: *Taskbar, target: Target, to: f32, now_ms: i64) void {
     switch (target) {
         .none, .clock, .battery => {},
+        .show_desktop => bar.lip_dirty = true,
         .start_button => {
             bar.start.hover.retargetTo(now_ms, to, anim.curveFor(.taskbar_hover));
             bar.start_dirty = true;
@@ -360,6 +335,7 @@ pub fn pointerPress(bar: *Taskbar, sx: f64, sy: f64) void {
     var did_mutate = false;
     switch (bar.hitTest(sx, sy)) {
         .none => {},
+        .show_desktop => @import("../show_desktop.zig").toggle(bar.server) catch {},
         .clock => if (Output.fromWlr(bar.wlr_output)) |output| output.toggleCalendar(),
         .battery => if (Output.fromWlr(bar.wlr_output)) |output| output.toggleBattery(),
         .start_button => {
@@ -455,6 +431,7 @@ pub fn scrollVolume(bar: *Taskbar, sx: f64, sy: f64, delta_px: f32, notch: bool)
     const mgr = bar.server.audio orelse return true;
     // Natural convention: scrolling up (negative delta) raises volume.
     const direction: f32 = if (delta_px < 0) 1 else -1;
+    bar.server.sounds.volumeAsked();
     mgr.setMasterVolume(std.math.clamp(mgr.getMasterVolume() + direction * volume_scroll_step, 0, 1));
     bar.tray_dirty[@backingInt(TrayKind.volume)] = true;
     bar.markDirty(paint_tray);

@@ -28,6 +28,7 @@ pub const wired_id = start_id - 10;
 pub const source_id = start_id - 11;
 pub const transfer_id = start_id - 12;
 pub const workspace_id = start_id - 13;
+pub const show_desktop_id = start_id - 14;
 pub const Box = struct {
     x: i32 = 0,
     y: i32 = 0,
@@ -53,10 +54,19 @@ pub const Chip = struct {
 
 start: @import("native_start.zig") = .{},
 start_box: Box = .{},
+/// The Show Desktop control: its target, whether windows are hidden by it,
+/// and the peek while the pointer rests on it.
+lip_box: Box = .{},
+showing_desktop: bool = false,
+peek: @import("desktop_model").show_desktop.Peek = .{},
+peek_gone: ui.anim.Anim = .{ .property = .opacity },
 workspace_available: bool = false,
 workspace_box: Box = .{},
 workspace_state: native.struct_desktop_workspace_state = .{ .current = 1, .existing = 1 },
 window_menu: @import("native_window_menu.zig") = .{},
+/// The pointer's last place on the output. A chip's menu opens at its `x`.
+pointer_x: i32 = 0,
+pointer: [2]f64 = .{ 0, 0 },
 chip_preview: @import("native_chip_preview.zig") = .{},
 workspace_menu: @import("native_workspace_menu.zig") = .{},
 workspace_selection: ?u32 = null,
@@ -97,6 +107,8 @@ revision: ?u64 = null,
 dirty: bool = true,
 hover: u64 = 0,
 pressed: u64 = 0,
+/// A held chip. It clicks unless the pointer traveled; then it moves.
+chip_drag: ?struct { id: u64, x: f64, y: f64, active: bool = false } = null,
 output: Box = .{},
 box: Box = .{},
 work: Box = .{},
@@ -221,7 +233,12 @@ pub fn deinit(self: *Bar) void {
     ui.theme.taskbar_override = null;
 }
 
-fn refreshWindows(self: *Bar, server: *anyopaque) !void {
+/// Whether a chip or button of the bar is held.
+pub fn held(self: *const Bar) bool {
+    return self.pressed != 0 or self.chip_drag != null;
+}
+
+pub fn refreshWindows(self: *Bar, server: *anyopaque) !void {
     const count = native.desktop_windows(server, null, 0);
     try self.windows.resize(a, count);
     try self.chips.ensureTotalCapacity(a, count);
@@ -242,6 +259,11 @@ fn refreshWindows(self: *Bar, server: *anyopaque) !void {
         });
     }
     self.windows.clearRetainingCapacity();
+    if (self.chip_drag) |drag| {
+        for (self.chips.items) |chip| {
+            if (chip.id == drag.id) break;
+        } else self.chip_drag = null;
+    }
 }
 
 fn tick(self: *Bar, delay: *c_int, origin_probe: bool) bool {
@@ -307,6 +329,23 @@ pub fn stepBatteryDecoration(self: *Bar, now: i64, delay: *c_int) bool {
     }
     if (result.dirty) self.dirty = true;
     return result.dirty;
+}
+
+/// How far the windows are gone. They fade out and are back at once, so nobody
+/// clicks a window that is not to be seen.
+fn stepPeek(self: *Bar, server: *anyopaque, now: i64, delay: *c_int) f32 {
+    if (native.desktop_peek_interrupted(server)) _ = self.peek.end();
+    const over = self.hover == show_desktop_id and self.visible and !self.menuOpen() and !self.held() and native.desktop_peek_allowed(server);
+    _ = self.peek.update(over, now);
+    if (self.peek.on) {
+        if (self.peek_gone.to != 1) self.peek_gone.retargetTo(now, 1, ui.anim.curveFor(.window_peek));
+    } else self.peek_gone.cancel(0);
+    const wait: ?i64 = if (!self.peek_gone.settled(now)) 1 else self.peek.wait(now);
+    if (wait) |ms| {
+        const next: c_int = @intCast(ms);
+        delay.* = if (delay.* <= 0) next else @min(delay.*, next);
+    }
+    return std.math.clamp(self.peek_gone.value(now), 0, 1);
 }
 
 /// Field names in front-to-back order. A passive notification preview
@@ -393,6 +432,7 @@ pub fn captureTooltip(self: *const Bar) ?@import("native_tooltip.zig").Target {
         }, .bounds = self.capture_box },
         capture_folder_id => .{ .label = if (self.capture_history) |history| if (history.kind == .recordings) i18n.tr("Open recordings folder") else i18n.tr("Open screenshots folder") else return null, .bounds = self.capture_folder_box },
         capture_dismiss_id => .{ .label = i18n.tr("Close"), .bounds = self.capture_dismiss_box },
+        show_desktop_id => .{ .label = if (self.showing_desktop) i18n.tr("Show windows") else i18n.tr("Show desktop"), .bounds = self.lip_box },
         workspace_id => .{ .label = i18n.tr("Workspace"), .bounds = self.workspace_box },
         battery_id => .{ .label = i18n.tr("Battery"), .bounds = self.battery_box },
         wifi_id => .{ .label = i18n.tr("Wi-Fi"), .bounds = self.wifi_box },
@@ -428,7 +468,7 @@ pub fn menuVisible(self: *const Bar) bool {
 
 pub fn menuPhysicalRaster(self: *const Bar) bool {
     return switch (self.activeMenu()) {
-        .start, .notices, .emoji, .volume => true,
+        .start, .notices, .emoji, .volume, .window_menu, .picker => true,
         .none => self.notices.visible(),
         else => false,
     };
@@ -439,6 +479,8 @@ pub fn menuPaintPhysical(self: *Bar, pixels: [*c]u32, width: i32, height: i32, s
         .start => self.start.paintAtScale(pixels, width, height, scale),
         .emoji => self.emoji.paintAtScale(pixels, width, height, scale),
         .volume => self.volume.paintAtScale(pixels, width, height, scale),
+        .window_menu => self.window_menu.paintAtScale(pixels, width, height, scale),
+        .picker => self.picker.paintAtScale(pixels, width, height, scale),
         .notices, .none => self.notices.paintAtScale(pixels, width, height, scale),
         else => false,
     };
@@ -519,12 +561,23 @@ pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u
         self.dirty = true;
     }
     if (self.window_menu.open and !self.window_menu.valid(server)) self.dismiss();
+    if (self.window_menu.open and self.window_menu.frosted != result.backdrops) {
+        self.window_menu.frosted = result.backdrops;
+        self.dirty = true;
+    }
     if (self.revision != revision) {
         self.refreshWindows(server) catch return false;
         self.revision = revision;
         if (origin_probe) detail |= Origin.detailBit(.panel_windows);
         self.dirty = true;
     }
+    const showing = native.desktop_showing_desktop(server);
+    if (self.showing_desktop != showing) {
+        self.showing_desktop = showing;
+        self.dirty = true;
+    }
+    result.desktop_gone = self.stepPeek(server, ui.anim.nowMs(), delay);
+    const gone = result.desktop_gone;
     if (self.start.syncWindows(server, revision)) {
         self.dirty = true;
         if (origin_probe) detail |= Origin.detailBit(.panel_start);
@@ -566,7 +619,7 @@ pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u
         self.dirty = true;
     }
     if (self.dirty) self.arrange();
-    result.* = .{ .x = self.box.x, .y = self.box.y, .width = self.box.width, .height = self.box.height, .work_x = self.work.x, .work_y = self.work.y, .work_width = self.work.width, .work_height = self.work.height };
+    result.* = .{ .x = self.box.x, .y = self.box.y, .width = self.box.width, .height = self.box.height, .work_x = self.work.x, .work_y = self.work.y, .work_width = self.work.width, .work_height = self.work.height, .desktop_gone = gone };
     const tip = if (self.activeMenu() == .start) self.start.tip else Box{};
     const frame = self.slide.step(self.activeMenu(), self.menuBox(), tip, self.menuBox().width > 0, self.position, ui.anim.nowMs(), delay);
     const menu = frame.box;
@@ -583,6 +636,7 @@ pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u
     result.menu_width = menu.width;
     result.menu_height = menu.height;
     result.menu_physical_raster = self.menuPhysicalRaster();
+    if (self.activeMenu() == .window_menu) result.menu_backdrop = self.window_menu.backdrop();
     result.repaint_detail = detail;
     return self.dirty;
 }

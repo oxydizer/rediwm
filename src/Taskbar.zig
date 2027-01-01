@@ -133,6 +133,9 @@ tray_glyph_key: [tray_count]u64 = @splat(0),
 app_tray_node: *sn.Buffer,
 app_tray_generation: u64 = 0,
 capture_node: *sn.Buffer,
+/// The Show Desktop control (`show_desktop_lip.zig`).
+lip_node: *sn.Buffer,
+lip_dirty: bool = true,
 battery_node: *sn.Buffer,
 battery_state: battery.State = .{},
 battery_dirty: bool = true,
@@ -268,7 +271,7 @@ pub const tray_count = @typeInfo(TrayKind).@"enum".field_names.len;
 
 pub const AppKind = taskbar_geometry.AppKind;
 
-pub const Target = union(enum) { none, clock, battery, start_button, chip: *Toplevel, tray: usize, capture_indicator, capture_folder, capture_dismiss };
+pub const Target = union(enum) { none, clock, battery, start_button, chip: *Toplevel, tray: usize, capture_indicator, capture_folder, capture_dismiss, show_desktop };
 
 pub fn targetEql(first: Target, second: Target) bool {
     return switch (first) {
@@ -287,6 +290,7 @@ pub fn targetEql(first: Target, second: Target) bool {
         .capture_indicator => second == .capture_indicator,
         .capture_folder => second == .capture_folder,
         .capture_dismiss => second == .capture_dismiss,
+        .show_desktop => second == .show_desktop,
     };
 }
 
@@ -311,6 +315,7 @@ pub fn create(server: *Server, wlr_output: *wlr.Output) !*Taskbar {
     const app_tray_node = try tree.createSceneBuffer(null);
     const capture_node = try tree.createSceneBuffer(null);
     const battery_node = try tree.createSceneBuffer(null);
+    const lip_node = try tree.createSceneBuffer(null);
     // Parts match their resting device boxes. Filter during slide animations.
     buffer_node.setFilterMode(.bilinear);
     const glass_effect = glass.Engine.attach(server.glass_engine, buffer_node, &buffer_node.node, .taskbar);
@@ -328,6 +333,7 @@ pub fn create(server: *Server, wlr_output: *wlr.Output) !*Taskbar {
         .app_tray_node = app_tray_node,
         .capture_node = capture_node,
         .battery_node = battery_node,
+        .lip_node = lip_node,
         .glass_effect = glass_effect,
         .battery_state = server.power_policy.state,
         .network_offline = if (server.network) |network| network.offline() else false,
@@ -359,6 +365,8 @@ pub fn create(server: *Server, wlr_output: *wlr.Output) !*Taskbar {
     scene_data.SceneData.attach(&bar.node_data, &battery_node.node);
     battery_node.setFilterMode(.bilinear);
     battery_node.node.setEnabled(false);
+    scene_data.SceneData.attach(&bar.node_data, &lip_node.node);
+    lip_node.setFilterMode(.bilinear);
     bar.refreshStartLogo();
     bar.timer = try server.wl_server.getEventLoop().addTimer(*Taskbar, onTick, bar);
     errdefer bar.timer.remove();
@@ -562,7 +570,7 @@ pub fn onTick(bar: *Taskbar) c_int {
 
 pub fn markPaintCauseFromTarget(target: Target) u8 {
     return switch (target) {
-        .none => 0,
+        .none, .show_desktop => 0,
         .clock => paint_clock,
         .battery => paint_tray,
         .start_button => paint_start,

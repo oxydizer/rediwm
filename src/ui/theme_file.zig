@@ -6,6 +6,8 @@ const Io = std.Io;
 const log = std.log.scoped(.theme);
 const theme = @import("theme.zig");
 const window_shape = @import("window_shape.zig");
+const writeRegular = @import("platform").fs.writeRegular;
+const readRegular = @import("platform").fs.readRegular;
 const Theme = theme.Theme;
 pub const Relief = theme.Relief;
 const TaskbarToken = theme.TaskbarToken;
@@ -20,15 +22,15 @@ pub fn resolvePath(environ: std.process.Environ) ?[]const u8 {
 /// Best-effort: logs and falls back to defaults on any failure (missing
 /// file, malformed TOML) rather than failing compositor startup over a
 /// theme file.
-pub fn loadGlobal(allocator: Allocator, io: Io, path: []const u8) void {
-    theme.global = load(allocator, io, path) catch |err| blk: {
+pub fn loadGlobal(allocator: Allocator, path: []const u8) void {
+    theme.global = load(allocator, path) catch |err| blk: {
         log.warn("loadGlobal: failed to load '{s}': {}, using defaults", .{ path, err });
         break :blk .{};
     };
 }
 
-pub fn load(allocator: Allocator, io: Io, path: []const u8) !Theme {
-    const bytes = try Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(1 << 20));
+pub fn load(allocator: Allocator, path: []const u8) !Theme {
+    const bytes = try readRegular(allocator, path, 1 << 20, true);
     defer allocator.free(bytes);
     return parse(allocator, bytes);
 }
@@ -99,6 +101,26 @@ pub fn overlay(allocator: Allocator, values: *Theme, bytes: []const u8) !void {
         const value = std.mem.trim(u8, line[equals + 1 ..], " \t");
         try applyKey(allocator, values, key, value);
     }
+}
+
+/// Test actual key presence in [theme], using the same section and comment
+/// rules as overlay. Never infer explicitness from its numeric value.
+pub fn hasExplicitKey(bytes: []const u8, key: []const u8) bool {
+    var in_theme_section = false;
+    var lines = std.mem.splitScalar(u8, bytes, '\n');
+    while (lines.next()) |raw| {
+        const line = stripComment(std.mem.trim(u8, raw, " \t\r"));
+        if (line.len == 0) continue;
+        if (line[0] == '[') {
+            const close = std.mem.indexOfScalar(u8, line, ']') orelse continue;
+            in_theme_section = std.mem.eql(u8, line[1..close], "theme");
+            continue;
+        }
+        if (!in_theme_section) continue;
+        const equals = std.mem.indexOfScalar(u8, line, '=') orelse continue;
+        if (std.mem.eql(u8, std.mem.trim(u8, line[0..equals], " \t"), key)) return true;
+    }
+    return false;
 }
 
 /// Drops a `#` comment that is not inside a quoted string.
@@ -242,14 +264,14 @@ pub fn applyKey(allocator: Allocator, values: *Theme, name_in: []const u8, value
 /// `loadGlobal`'s "never crash over a theme file" stance; does not update
 /// `global` itself — call `loadGlobal` afterward to do that via the same
 /// path malformed-file errors already take.
-pub fn save(allocator: Allocator, io: Io, path: []const u8, values: Theme) void {
+pub fn save(allocator: Allocator, _: Io, path: []const u8, values: Theme) void {
     var buf: std.ArrayList(u8) = .empty;
     defer buf.deinit(allocator);
     writeInto(allocator, &buf, values) catch |err| {
         log.warn("save: failed to format '{s}': {}", .{ path, err });
         return;
     };
-    Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = buf.items }) catch |err| {
+    writeRegular(allocator, path, buf.items) catch |err| {
         log.warn("save: failed to write '{s}': {}", .{ path, err });
     };
 }
@@ -285,14 +307,29 @@ pub fn writeOverrides(allocator: Allocator, buf: *std.ArrayList(u8), values: The
     return writeDiff(allocator, buf, values, defaults, base, base.len == 0);
 }
 
-pub fn saveOverlay(allocator: Allocator, io: Io, path: []const u8, values: Theme, below: Theme) !void {
+/// A previously pinned titlebar height remains pinned when an unrelated
+/// appearance edit makes its numeric value equal to the current baseline.
+pub fn writeOverridesPreservingChromeHeight(allocator: Allocator, buf: *std.ArrayList(u8), values: Theme, defaults: Theme, base: []const u8, existing: []const u8) !void {
+    return writeDiffImpl(allocator, buf, values, defaults, base, base.len == 0, hasExplicitKey(existing, "chrome_height"));
+}
+
+pub fn saveOverlay(allocator: Allocator, _: Io, path: []const u8, values: Theme, below: Theme) !void {
     var buf: std.ArrayList(u8) = .empty;
     defer buf.deinit(allocator);
-    try writeDiff(allocator, &buf, values, below, "", false);
-    try Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = buf.items });
+    const existing = readRegular(allocator, path, 1 << 20, true) catch |err| switch (err) {
+        error.NotRegular => return err,
+        else => null,
+    };
+    defer if (existing) |bytes| allocator.free(bytes);
+    try writeDiffImpl(allocator, &buf, values, below, "", false, if (existing) |bytes| hasExplicitKey(bytes, "chrome_height") else false);
+    try writeRegular(allocator, path, buf.items);
 }
 
 pub fn writeDiff(allocator: Allocator, buf: *std.ArrayList(u8), values: Theme, defaults: Theme, base: []const u8, force_radius: bool) !void {
+    return writeDiffImpl(allocator, buf, values, defaults, base, force_radius, false);
+}
+
+fn writeDiffImpl(allocator: Allocator, buf: *std.ArrayList(u8), values: Theme, defaults: Theme, base: []const u8, force_radius: bool, force_chrome_height: bool) !void {
     try buf.appendSlice(allocator, "[theme]\n");
     if (base.len > 0) try appendLine(allocator, buf, "base = \"{s}\"\n", .{base});
     if (values.font_rendering != defaults.font_rendering) try appendLine(allocator, buf, "font_rendering = \"{s}\"\n", .{@tagName(values.font_rendering)});
@@ -317,7 +354,9 @@ pub fn writeDiff(allocator: Allocator, buf: *std.ArrayList(u8), values: Theme, d
         if (comptime std.mem.eql(u8, name, "radius_lg")) {
             if (force_radius) try appendLine(allocator, buf, "{s} = {d}\n", .{ name, @field(values, name) });
         }
-        if ((!force_radius or !std.mem.eql(u8, name, "radius_lg")) and @field(values, name) != @field(defaults, name)) try appendLine(allocator, buf, "{s} = {d}\n", .{ name, @field(values, name) });
+        if ((!force_radius or !std.mem.eql(u8, name, "radius_lg")) and
+            (@field(values, name) != @field(defaults, name) or (force_chrome_height and std.mem.eql(u8, name, "chrome_height"))))
+            try appendLine(allocator, buf, "{s} = {d}\n", .{ name, @field(values, name) });
     }
     inline for (color_keys) |name| {
         if (!std.meta.eql(quantize(@field(values, name)), quantize(@field(defaults, name)))) try appendColor(allocator, buf, name, @field(values, name));

@@ -41,7 +41,7 @@ fn absolute(server: *const Server, args: @FieldType(p.Action, "move_cursor")) !P
 // compositor-side ordered persistent config writer for these commands yet.
 fn temporaryLayout(host: *Host, scene: *Server, action: p.Action) !void {
     switch (action) {
-        .set_desktop_mode => |args| if (args.persist or args.mode == .canvas or args.mode == .scrolling) return error.Unsupported,
+        .set_desktop_mode => |args| if (args.persist or args.mode == .canvas) return error.Unsupported,
         .set_window_gap => |args| {
             if (args.persist) return error.Unsupported;
             if (args.gap > 512) return error.InvalidGap;
@@ -58,15 +58,16 @@ fn temporaryLayout(host: *Host, scene: *Server, action: p.Action) !void {
         .set_desktop_mode => |args| {
             const enabled = switch (args.mode) {
                 .classic => false,
-                .tiling => true,
-                .canvas, .scrolling => return error.Unsupported,
+                .tiling, .scrolling => true,
+                .canvas => return error.Unsupported,
             };
             const previous = scene.automatic_layout;
             const previous_mode = prefs.compositor.desktop_mode;
             // The same real native policy used by Settings and the
             // workspace menu. Numbered native workspaces stay numbered.
-            host.setNativeLayout(enabled);
-            if (previous != enabled or (enabled and scene.automatic_layout_state == null)) c.desktop_repaint(scene);
+            const scrolled = scene.automatic_scrolling;
+            host.setNativeMode(args.mode);
+            if (previous != enabled or scrolled != scene.automatic_scrolling or (enabled and scene.automatic_layout_state == null)) c.desktop_repaint(scene);
             // The real scene pass allocates the split state. If it cannot
             // start, restore the effective mode rather than report success.
             if (scene.failed != 0 or (enabled and scene.automatic_layout_state == null)) {
@@ -104,7 +105,7 @@ pub fn dispatch(context: *anyopaque, caller: u64, allocator: std.mem.Allocator, 
     switch (action) {
         .key_press, .type_text, .launch_app, .move_window_to, .set_window_size, .scroll,
         .minimize_window, .restore_window, .maximize_window, .fullscreen_window,
-        .switch_workspace, .move_to_workspace, .set_workspace_layout, .tiling_action, .set_desktop_mode, .set_window_gap, .open_power_menu, .close_panel =>
+        .switch_workspace, .move_to_workspace, .set_workspace_layout, .tiling_action, .tab_group_join, .tab_group_leave, .undo, .set_desktop_mode, .set_window_gap, .open_power_menu, .close_panel =>
             if (!isolatedFixture(host)) return error.PermissionDenied,
         else => {},
     }
@@ -153,40 +154,9 @@ pub fn dispatch(context: *anyopaque, caller: u64, allocator: std.mem.Allocator, 
         try @import("native_ipc.zig").shellPanel(context, caller, action);
         return .{ .ok = .handled };
     }
-    if (action == .close_window) {
-        const id = action.close_window.id;
-        const target = @import("native_window.zig").closeTarget(scene, id) catch |err| return switch (err) {
-            error.UnknownWindow => .{ .err = try std.fmt.allocPrint(allocator, "UnknownWindow: {d}", .{id.?}) },
-            else => err,
-        };
-        // A close request is not an unmap: the client may ask for
-        // confirmation, ignore the request, or terminate later.
-        c.window_close(target);
-        return .{ .ok = .handled };
-    }
-    if (action == .focus_window) {
-        const id = action.focus_window.id;
-        return switch (c.seat_focus_window_id(seat, id)) {
-            1 => .{ .ok = .handled },
-            -1 => .{ .err = try std.fmt.allocPrint(allocator, "UnknownWindow: {d}", .{id}) },
-            else => error.Busy,
-        };
-    }
-    if (action == .move_window_to) {
-        try @import("native_seat_windows.zig").ipcMutationAllowed(scene);
-        const args = action.move_window_to;
-        @import("native_window.zig").ipcMove(scene, args.id, args.x, args.y, args.output) catch |err| return switch (err) {
-            error.UnknownWindow => .{ .err = try std.fmt.allocPrint(allocator, "UnknownWindow: {d}", .{args.id}) },
-            error.UnknownOutput => .{ .err = try std.fmt.allocPrint(allocator, "UnknownOutput: {s}", .{args.output.?}) },
-            else => err,
-        };
-        return .{ .ok = .handled };
-    }
-    if (action == .set_window_size) {
-        try @import("native_seat_windows.zig").ipcMutationAllowed(scene);
-        const args = action.set_window_size;
-        try @import("native_window.zig").ipcResize(scene, args.id, args.width, args.height);
-        return .{ .ok = .handled };
+    switch (action) {
+        .close_window, .focus_window, .minimize_window, .restore_window, .maximize_window, .fullscreen_window, .switch_workspace, .move_to_workspace, .move_window_to, .set_window_size, .set_workspace_layout, .tiling_action, .tab_group_join, .tab_group_leave, .show_desktop, .undo => return @import("native_window_ipc.zig").perform(scene, allocator, action),
+        else => {},
     }
     if (action == .scroll) {
         const args = action.scroll;
@@ -197,49 +167,6 @@ pub fn dispatch(context: *anyopaque, caller: u64, allocator: std.mem.Allocator, 
             -3 => error.Busy,
             else => error.Unavailable,
         };
-    }
-    const windows = @import("native_seat_windows.zig");
-    switch (action) {
-        .minimize_window => |args| try windows.ipcWindowAction(scene, args.id, .minimize),
-        .restore_window => |args| try windows.ipcWindowAction(scene, args.id, .restore),
-        .maximize_window => |args| try windows.ipcWindowAction(scene, args.id, .maximize),
-        .fullscreen_window => |args| {
-            // Classic currently treats output as advisory and toggles the
-            // target on its present output. Retain that command contract.
-            try windows.ipcWindowAction(scene, args.id, .fullscreen);
-        },
-        .switch_workspace => |args| try windows.ipcSwitchWorkspace(scene, args.workspace),
-        .move_to_workspace => |args| try windows.ipcMoveWorkspace(scene, args.id, args.workspace),
-        .set_workspace_layout => |args| {
-            const split = if (args.layout) |layout| switch (layout) {
-                .split => true,
-                .floating => false,
-                .scrolling => return error.Unsupported,
-            } else true;
-            try windows.ipcSetWorkspaceLayout(scene, args.workspace, split);
-        },
-        .tiling_action => |args| {
-            const code: c_int = switch (args.action) {
-                .toggle_floating => c.SHORTCUT_LAYOUT_FLOAT,
-                .toggle_workspace_tiling => c.SHORTCUT_LAYOUT_WORKSPACE,
-                .toggle_split => c.SHORTCUT_LAYOUT_ROTATE,
-                .swap_left => c.SHORTCUT_LAYOUT_SWAP_LEFT,
-                .swap_right => c.SHORTCUT_LAYOUT_SWAP_RIGHT,
-                .swap_up => c.SHORTCUT_LAYOUT_SWAP_UP,
-                .swap_down => c.SHORTCUT_LAYOUT_SWAP_DOWN,
-                .resize_split_left => c.SHORTCUT_LAYOUT_RESIZE_LEFT,
-                .resize_split_right => c.SHORTCUT_LAYOUT_RESIZE_RIGHT,
-                .resize_split_up => c.SHORTCUT_LAYOUT_RESIZE_UP,
-                .resize_split_down => c.SHORTCUT_LAYOUT_RESIZE_DOWN,
-                .consume_left, .consume_right, .cycle_column_width, .always_float_app, .always_tile_app, .forget_app_floating => return error.Unsupported,
-            };
-            try windows.ipcTiling(scene, args.id, code);
-        },
-        else => {},
-    }
-    switch (action) {
-        .minimize_window, .restore_window, .maximize_window, .fullscreen_window, .switch_workspace, .move_to_workspace, .set_workspace_layout, .tiling_action => return .{ .ok = .handled },
-        else => {},
     }
     const point: Point = switch (action) {
         .move_cursor => |args| absolute(scene, args) catch |err| return .{ .err = switch (err) {

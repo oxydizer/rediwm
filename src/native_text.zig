@@ -964,8 +964,16 @@ fn virtualGone(resource: R) callconv(.c) void {
     alloc.destroy(keyboard);
 }
 const virtual_requests = c.struct_zwp_virtual_keyboard_v1_interface{ .keymap = virtualKeymap, .key = virtualKey, .modifiers = virtualModifiers, .destroy = wl.destroy_request };
+/// Whether this client is the input method in use.
+pub fn ownsMethod(seat: *c.struct_seat, client: Client) bool {
+    const method = directMethod(&seat.text) orelse return false;
+    return c.wl_resource_get_client(method.resource) == client;
+}
 fn createVirtual(client: Client, resource: R, binding: R, id: u32) callconv(.c) void {
     const seat = wl.owner(c.struct_seat, resource) orelse return;
+    if (wl.owner(c.struct_seat, binding) == seat and !ownsMethod(seat, client)) {
+        if (seat.server.*.create_outside_keyboard) |create| return create(seat, client, id);
+    }
     const method = directMethod(&seat.text) orelse return c.wl_resource_post_error(resource, c.ZWP_VIRTUAL_KEYBOARD_MANAGER_V1_ERROR_UNAUTHORIZED, "input method required");
     if (wl.owner(c.struct_seat, binding) != seat or c.wl_resource_get_client(method.resource) != client or method.virtual != null)
         return c.wl_resource_post_error(resource, c.ZWP_VIRTUAL_KEYBOARD_MANAGER_V1_ERROR_UNAUTHORIZED, "not the active input method owner");

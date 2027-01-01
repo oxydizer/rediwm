@@ -41,7 +41,7 @@ pub fn currentTaskbar(server: *const Server) ?popup_material.Look {
 
 pub fn frosted(server: *const Server) ?popup_material.Look {
     if (!available(server)) return null;
-    return popup_material.look(.{ .enabled = true, .preset = .frosted, .intensity = 1, .animated = false }, false);
+    return popup_material.window_menu;
 }
 
 /// How the surface behind which a material draws is shown.

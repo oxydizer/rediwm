@@ -265,6 +265,8 @@ pub fn run(server: *Server, client: ?*Client, request_id: ?protocol.RequestId, a
             Output.arrange(server, buf[0..wanted.len], reply) catch |err| return .{ .err = @errorName(err) };
             return .{ .ok = .async_pending };
         },
+        .volume_moved => server.sounds.volumeAsked(),
+        .preview_sound => |name| return @import("../audio/sounds.zig").request(server, caller, request_id, .{ .preview = name }),
         .brightness => |level| {
             if (!std.math.isFinite(level) or level < 0.01 or level > 1) return .{ .err = "InvalidRequest" };
             server.brightness.set(server, level);

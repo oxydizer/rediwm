@@ -21,6 +21,7 @@ pub export const seat_pointer_events: c.struct_wl_pointer_listener = .{
 };
 
 pub export fn seat_reset_scroll(s: *Seat) void {
+    if (s.server != null) if (s.server.*.cancel_kinetic_scroll) |cancel| cancel(s.server.*.direct_input_owner);
     s.scrolling = false;
     s.wheel_remainder = @splat(0);
     s.panel_v120 = 0;
@@ -79,6 +80,7 @@ fn axis(data: Data, parent: Pointer, time: u32, id: u32, value: i32) callconv(.c
         }
         return;
     }
+    if (comptime @hasDecl(@import("root"), "Host")) if (@import("native_tab_drag.zig").wheel(s, c.wl_fixed_to_double(value))) return;
     var it = pointers(s);
     while (it.next(1)) |r| c.wl_pointer_send_axis(r, time, id, value);
     s.scrolling = true;

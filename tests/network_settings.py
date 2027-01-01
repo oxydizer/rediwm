@@ -299,6 +299,18 @@ def proxy(page, tmp):
     assert 'https_proxy' not in env, env
     print('Manual proxy is stored in GSettings and exported to apps started afterwards', flush=True)
 
+    # Applying successive values must leave the newest in storage and the
+    # launch environment, even if an earlier worker is still finishing.
+    page.clear('proxy_http_host')
+    page.type_into('proxy_http_host', 'first.test')
+    page.click('proxy_apply')
+    page.clear('proxy_http_host')
+    page.type_into('proxy_http_host', 'last.test')
+    page.click('proxy_apply')
+    wait_for(lambda: any('Applied.' in label for label in page.labels()), 'last apply completed')
+    assert stored().get('system/proxy/http', 'host') == "'last.test'"
+    assert spawn_env().get('http_proxy') == 'http://last.test:3128'
+
     page.choose('proxy_mode', 1)  # Automatic
     wait_for(lambda: page.has('proxy_pac'), 'PAC field')
     page.type_into('proxy_pac', 'wpad.local/wpad.dat')
@@ -309,12 +321,14 @@ def proxy(page, tmp):
     page.click('proxy_apply')
     wait_for(lambda: stored().get('system/proxy', 'mode', fallback='') == "'auto'", 'automatic mode stored', timeout=10)
     assert stored().get('system/proxy', 'autoconfig-url') == "'http://wpad.test/wpad.dat'"
+    wait_for(lambda: any('Applied.' in label for label in page.labels()), 'automatic apply completed')
     assert 'http_proxy' not in spawn_env(), 'a script cannot be exported as a variable'
     print('Automatic proxy stores its script address and exports nothing', flush=True)
 
     page.choose('proxy_mode', -2)  # Automatic -> Off
     page.click('proxy_apply')
     wait_for(lambda: stored().get('system/proxy', 'mode', fallback='') == "'none'", 'proxy off stored', timeout=10)
+    wait_for(lambda: any('Applied.' in label for label in page.labels()), 'off apply completed')
     assert not spawn_env()
     print('Off stores none and stops exporting', flush=True)
 

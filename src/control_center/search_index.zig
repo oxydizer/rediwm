@@ -89,6 +89,8 @@ const source_entries = [_]SourceEntry{
     .{ .page = .displays, .title = i18n.msg("Night light temperature"), .target = "night_light_temperature", .keywords = i18n.msg("warmth color") },
     .{ .page = .power, .title = i18n.msg("Lid close action"), .target = "lid_close", .keywords = i18n.msg("laptop suspend sleep power off shut down") },
     .{ .page = .audio, .title = i18n.msg("Output volume"), .target = "output_volume", .keywords = i18n.msg("sound speakers loudness mute") },
+    .{ .page = .audio, .title = i18n.msg("Event sounds"), .target = "event_sounds", .keywords = i18n.msg("notification alert bell login chime beep mute") },
+    .{ .page = .audio, .title = i18n.msg("Sound theme"), .target = "sound_theme", .keywords = i18n.msg("event sounds bell notification") },
     .{ .page = .audio, .title = i18n.msg("Microphone volume"), .target = "input_volume", .keywords = i18n.msg("sound input recording mute") },
     .{ .page = .audio, .title = i18n.msg("Output balance"), .target = "output_balance", .keywords = i18n.msg("left right speakers") },
     .{ .page = .audio, .title = i18n.msg("Bass boost"), .target = "bass_boost", .keywords = i18n.msg("sound equalizer low frequencies") },

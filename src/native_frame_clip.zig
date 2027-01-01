@@ -1,4 +1,4 @@
-//! Project the shared scene-graph rounded rectangle or flat sector into a native output.
+//! Project the shared scene-graph rounded rectangle, polygon or sector into a native output.
 //! This is shape coverage, never an inferred client alpha or opaque fill.
 const std = @import("std");
 const c = @import("native_scene");
@@ -23,6 +23,22 @@ pub fn resolve(box: Box, r: f32) c.struct_rediwm_clip {
     return c.rediwm_clip_resolve(.{ .scale = 1 }, number(box.x), number(box.y), &spec);
 }
 
+/// Whether this renderer paints, clips and hits a polygon. A frame keeps the
+/// theme's rounded corners where it does not.
+pub const polygon_ready = !@hasDecl(c, "vulkan_start");
+
+/// A frame's outline: `points`, from the top left of `box`.
+pub fn resolvePolygon(box: Box, points: []const [2]f64) c.struct_rediwm_clip {
+    var spec: c.struct_rediwm_clip_spec = .{ .width = box.width, .height = box.height, .poly_count = @intCast(points.len) };
+    @memcpy(spec.poly[0..points.len], points);
+    return c.rediwm_clip_resolve(.{ .scale = 1 }, number(box.x), number(box.y), &spec);
+}
+
+/// Whether a resolved clip cuts anything off its box.
+pub fn shaped(clip: *const c.struct_rediwm_clip) bool {
+    return clip.radii[0] > 0 or clip.poly_count > 0;
+}
+
 pub fn sector(shape: Shape) bool {
     return shape.sector.radii[1] > 0;
 }
@@ -31,16 +47,52 @@ pub fn sectorUniforms(shape: Shape) [4][2]f32 {
     return .{ shape.sector.center, shape.sector.radii, shape.sector.axis, shape.sector.half_angle };
 }
 
-pub fn active(shape: Shape) bool {
-    return shape.radius > 0 or sector(shape);
+pub fn polygon(shape: Shape) bool {
+    return shape.poly_count >= 3 and shape.poly_count <= c.REDIWM_POLY_MAX;
 }
 
-// This increment draws flat sectors only. A polar image requires a genuine
-// source warp on every renderer; never silently paint the bounding rectangle.
+fn projectPolygon(clip: *const c.struct_rediwm_clip, logical_box: Box, box: Box) Shape {
+    var result: Shape = .{ .box = box, .poly_count = clip.poly_count };
+    const horizontal = [2]c_int{ 1, 0 };
+    const vertical = [2]c_int{ 0, 1 };
+    c.rediwm_device_points(&result.poly[0][0], &clip.poly[0][0], clip.poly_count, logical_box, number(box.width), number(box.height), &horizontal, &vertical);
+    result.poly[@intCast(clip.poly_count)] = result.poly[0];
+    return result;
+}
+
+pub fn active(shape: Shape) bool {
+    return shape.radius > 0 or sector(shape) or polygon(shape);
+}
+
+// Common denominator for input, software fallback and non-GLES backends.
 pub fn supported(clip: [*c]const c.struct_rediwm_clip) bool {
-    if (clip == null or clip.*.sector.radii[1] == 0) return true;
+    if (clip == null) return true;
+    if (clip.*.poly_count != 0) {
+        if (!polygon_ready or clip.*.poly_count < 3 or clip.*.poly_count > c.REDIWM_POLY_MAX or
+            clip.*.sector.radii[1] != 0 or clip.*.sector_texture_height != 0 or clip.*.border != 0 or clip.*.glow_radius != 0) return false;
+        for (clip.*.poly[0..@intCast(clip.*.poly_count)]) |p| if (!std.math.isFinite(p[0]) or !std.math.isFinite(p[1])) return false;
+        const box = c.rediwm_edges_snap(clip.*.edges);
+        return box.width > 0 and box.height > 0;
+    }
+    if (clip.*.sector.radii[1] == 0) return clip.*.sector_texture_height == 0;
     return c.rediwm_sector_validate(&clip.*.sector) and clip.*.poly_count == 0 and
         clip.*.sector_texture_height == 0 and clip.*.border == 0 and clip.*.glow_radius == 0;
+}
+
+// Only retained, noninteractive GPU preview layers may use polar sampling.
+// Existing flat sectors, client surfaces and capture paths keep their guards.
+pub fn drawable(server: *const c.struct_server, view: *const c.struct_scene_view) bool {
+    const clip = view.item.clip;
+    if (supported(clip)) return true;
+    if ((!@hasDecl(c, "gles_start") and !@hasDecl(c, "vulkan_start")) or server.graphics == null or !view.preview_layer or
+        view.surface != null or view.preview_source == null or clip == null) return false;
+    if (clip.*.sector.radii[1] <= 0 or !c.rediwm_sector_validate(&clip.*.sector) or clip.*.poly_count != 0 or clip.*.glow_radius != 0 or
+        !(clip.*.sector_texture_height > 0) or !std.math.isFinite(clip.*.sector_texture_height) or
+        clip.*.border < 0 or !std.math.isFinite(clip.*.border)) return false;
+    const rect = view.item.content.sector_rect;
+    for (rect) |v| if (!std.math.isFinite(v)) return false;
+    for (clip.*.border_color) |v| if (!std.math.isFinite(v)) return false;
+    return rect[2] >= 0 and rect[3] >= 0 and (rect[2] == 0 or rect[3] > 0);
 }
 
 fn projectedSector(clip: *const c.struct_rediwm_clip, box: Box, x: i32, y: i32, scale: f64, origin: [2]c_int) Shape {
@@ -53,8 +105,16 @@ fn projectedSector(clip: *const c.struct_rediwm_clip, box: Box, x: i32, y: i32, 
         .ex = .{ 1, 0 },
         .ey = .{ 0, 1 },
     };
-    const projection = c.rediwm_sector_device_project(&clip.sector, 0, &origin, &view);
-    return .{ .box = box, .sector = projection.sector };
+    const projection = c.rediwm_sector_device_project(&clip.sector, clip.sector_texture_height, &origin, &view);
+    // Match scene_output_draw.c: one device pixel minimum for a positive ring.
+    const border: f32 = @floatCast(clip.border * scale);
+    return .{
+        .box = box,
+        .sector = projection.sector,
+        .sector_height = projection.texture_height,
+        .sector_border = if (clip.border > 0) @max(1, @round(border)) else 0,
+        .sector_color = if (clip.border > 0) clip.border_color else @splat(0),
+    };
 }
 
 pub fn logical(clip: [*c]const c.struct_rediwm_clip) Shape {
@@ -62,6 +122,7 @@ pub fn logical(clip: [*c]const c.struct_rediwm_clip) Shape {
     const box = c.rediwm_edges_snap(clip.*.edges);
     if (clip.*.sector.radii[1] > 0)
         return projectedSector(clip, box, 0, 0, 1, .{ box.x, box.y });
+    if (clip.*.poly_count != 0 and supported(clip)) return projectPolygon(clip, box, box);
     if (clip.*.radii[0] <= 0) return .{};
     return .{ .box = box, .radius = radius(@floatCast(clip.*.radii[0]), box) };
 }
@@ -70,6 +131,7 @@ pub fn physical(clip: [*c]const c.struct_rediwm_clip, head: *const c.struct_outp
     const model = logical(clip);
     if (!active(model) or head.box.width <= 0 or head.box.height <= 0) return .{};
     const box = c.output_pixels(head, model.box);
+    if (polygon(model)) return projectPolygon(clip, model.box, box);
     const scale = @min(number(head.pixels.width) / number(head.box.width), number(head.pixels.height) / number(head.box.height));
     if (sector(model)) {
         const origin: [2]c_int = .{
@@ -89,7 +151,16 @@ pub fn translate(shape: Shape, x: i32, y: i32) Shape {
     return result;
 }
 
+fn asPolygon(shape: Shape) c.struct_rediwm_clip {
+    var clip: c.struct_rediwm_clip = .{ .poly_count = shape.poly_count };
+    for (shape.poly[0..@intCast(shape.poly_count)], 0..) |p, i| {
+        clip.poly[i] = .{ number(shape.box.x) + p[0], number(shape.box.y) + p[1] };
+    }
+    return clip;
+}
+
 pub fn distance(shape: Shape, x: f64, y: f64) f64 {
+    if (polygon(shape)) return c.rediwm_clip_distance(&asPolygon(shape), x, y);
     const b = shape.box;
     if (sector(shape)) {
         const projected: c.struct_rediwm_sector = .{
@@ -106,8 +177,8 @@ pub fn distance(shape: Shape, x: f64, y: f64) f64 {
 
 pub fn filled(shape: Shape, destination: Box) bool {
     if (!active(shape) or destination.width <= 0 or destination.height <= 0) return true;
-    // Annular sectors are not convex: four corners cannot prove coverage.
-    if (sector(shape)) return false;
+    // Four corners cannot prove coverage of a nonconvex outline.
+    if (sector(shape) or polygon(shape)) return false;
     const x1 = number(destination.x) + 0.5;
     const y1 = number(destination.y) + 0.5;
     const x2 = x1 + number(destination.width) - 1;
@@ -126,7 +197,8 @@ pub fn newMask(shape: Shape, destination: Box, opacity: f32) ?*c.pixman_image_t 
     const height: usize = @intCast(destination.height);
     @memset(data[0 .. stride * height], 0);
     const alpha = @as(u8, @intFromFloat(@round(255 * std.math.clamp(opacity, 0, 1))));
-    if (sector(shape)) {
+    if (sector(shape) or polygon(shape)) {
+        const poly = if (polygon(shape)) asPolygon(shape) else null;
         // Like the shader and rediwm_clip_distance, use the analytic
         // sector across the leaf's draw quad. Do not additionally cut its
         // AA coverage at the independently rounded origin box.
@@ -135,7 +207,7 @@ pub fn newMask(shape: Shape, destination: Box, opacity: f32) ?*c.pixman_image_t 
             for (0..@as(usize, @intCast(destination.width))) |x| {
                 const px = number(destination.x) + @as(f64, @floatFromInt(x)) + 0.5;
                 const py = number(destination.y) + @as(f64, @floatFromInt(y)) + 0.5;
-                const cov = c.rediwm_coverage(distance(shape, px, py));
+                const cov = c.rediwm_coverage(if (poly) |*p| c.rediwm_clip_distance(p, px, py) else distance(shape, px, py));
                 row[x] = @intFromFloat(@round(@as(f64, @floatFromInt(alpha)) * cov));
             }
         }

@@ -4,6 +4,7 @@ const dbus = @import("dbus");
 const wire = dbus.wire;
 const ActionPair = @import("content.zig").ActionPair;
 const image_mod = @import("image.zig");
+const Notice = @import("../audio/sound_policy.zig").Notice;
 
 /// Both hosts check for an existing service before starting a configured daemon.
 pub fn queryOwner(allocator: std.mem.Allocator, conn: *dbus.Connection, owner: *anyopaque, callback: dbus.Connection.Callback) !void {
@@ -102,6 +103,8 @@ pub fn For(comptime Manager: type) type {
             var resident: bool = false;
             var transient: bool = false;
             var desktop_entry: []const u8 = "";
+            // Never `sound-file`, and so no "sound" among the capabilities.
+            var notice: Notice = .{};
             var image_data: ?image_mod.DecodedImage = null;
             defer if (image_data) |*decoded| decoded.deinit(mgr.allocator);
 
@@ -119,6 +122,12 @@ pub fn For(comptime Manager: type) type {
                     } else {
                         try hints_reader.skip(val_sig);
                     }
+                } else if (std.mem.eql(u8, key, "sound-name") and std.mem.eql(u8, val_sig, "s")) {
+                    notice.sound_name = try hints_reader.string();
+                } else if (std.mem.eql(u8, key, "suppress-sound") and std.mem.eql(u8, val_sig, "b")) {
+                    notice.suppress = try hints_reader.boolean();
+                } else if (std.mem.eql(u8, key, "category") and std.mem.eql(u8, val_sig, "s")) {
+                    notice.category = try hints_reader.string();
                 } else if (std.mem.eql(u8, key, "resident")) {
                     if (std.mem.eql(u8, val_sig, "b")) {
                         resident = try hints_reader.boolean();
@@ -187,6 +196,12 @@ pub fn For(comptime Manager: type) type {
             if (action_owner) |value| if (mgr.historyIndex(id)) |i| {
                 mgr.history.items[i].action_owner = value;
                 action_owner = null;
+            };
+
+            // An update in place was heard when it was new.
+            if (id != replaces_id) if (mgr.historyIndex(id)) |i| {
+                notice.urgency = mgr.history.items[i].urgency;
+                mgr.sound(id, notice);
             };
 
             var reply_body: wire.Writer = .{ .allocator = mgr.allocator };
