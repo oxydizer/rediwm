@@ -3,7 +3,12 @@
 import json
 import os
 from pathlib import Path
+import signal
+import subprocess
+import sys
 import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "native_scene"))
 
 from xwayland_support import ipc_connect, request, start_compositor
 
@@ -28,10 +33,23 @@ def run():
                     else:
                         assert answer["Err"] in ("Unavailable", "Unsupported", "PermissionDenied"), answer
                 print(f"PASS: {'Clint' if native else 'Classic'} refuses password change with no owned vault; no password IPC")
+        except BaseException:
+            print((tmp / "compositor.log").read_text(errors="replace")[-10000:], file=sys.stderr)
+            raise
         finally:
-            process.terminate()
-            process.wait(timeout=10)
-            log.close()
+            try:
+                process.terminate()
+                try:
+                    process.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    if process.poll() is None:
+                        try:
+                            os.killpg(process.pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+                    process.wait(timeout=5)
+            finally:
+                log.close()
 
 
 if __name__ == "__main__":
