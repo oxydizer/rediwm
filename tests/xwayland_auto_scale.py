@@ -8,6 +8,9 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+# Shared fixture modules use sibling imports when launched as scripts.
+sys.path.insert(0, str(Path(__file__).resolve().parent / "native_scene"))
+
 from xwayland_support import ipc_connect, request, start_compositor, wait_for
 
 
@@ -64,8 +67,12 @@ def run(legacy, override, expected, two=False):
         try:
             sock, reader = ipc_connect(tmp)
             with sock:
-                info = request(sock, reader, {"version": 1, "command": "get_runtime_info"})["RuntimeInfo"]
-                assert info["xwayland_enabled"], info
+                info = {}
+                def ready():
+                    nonlocal info
+                    info = request(sock, reader, {"version": 1, "command": "get_runtime_info"})["RuntimeInfo"]
+                    return info if info["xwayland_enabled"] and info["xwayland_display"] else None
+                info = wait_for(ready, lambda: f"Xwayland did not become available: {info}")
                 display = info["xwayland_display"]
                 xenv = dict(os.environ, DISPLAY=display)
                 xenv.pop("WAYLAND_DISPLAY", None)
@@ -92,6 +99,9 @@ def run(legacy, override, expected, two=False):
                                  if line.startswith("Xft.dpi:")))
                 assert abs(dpi - 96 * expected) < 0.01, probe
                 print(f"PASS: {first} 1.25, legacy={legacy}, override={override}, factor={expected}, two={two}")
+        except BaseException:
+            print((tmp / "compositor.log").read_text(errors="replace")[-10000:], file=sys.stderr)
+            raise
         finally:
             try:
                 process.terminate()
