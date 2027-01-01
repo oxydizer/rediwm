@@ -35,3 +35,32 @@ test "opposite edges mirror and ties prefer overlap then stacking order" {
     try expect(nearest.betterThan(rank(target, true, -689, 20, 250, 500)));
     try expect(rank(target, true, -900, 20, 200, 300) == null);
 }
+
+// When the configured gap is zero there is no external gutter to grab.
+// Reserve only the outermost three logical pixels of the inner painted rim,
+// not the titlebar, corners, or the other control segments.
+pub fn zeroGapInnerRim(left: bool, gap: u32, box: anytype, depth: i32, header: i32, x: f64, y: f64) bool {
+    if (gap != 0 or depth <= 0) return false;
+    const w: f64 = @floatFromInt(box.width);
+    const h: f64 = @floatFromInt(box.height);
+    const rim: f64 = @floatFromInt(@min(depth, 3));
+    const top: f64 = @floatFromInt(depth + header);
+    const bottom: f64 = h - @as(f64, @floatFromInt(depth));
+    if (y < top or y >= bottom) return false;
+    return if (left) x >= w - rim and x < w else x >= 0 and x < rim;
+}
+
+test "zero-gap half tiles retain a narrow mirrored grab on the painted inner rim" {
+    const box = .{ .width = @as(i32, 768), .height = @as(i32, 916) };
+    const expect = @import("std").testing.expect;
+    try expect(zeroGapInnerRim(true, 0, box, 7, 35, 765, 400));
+    try expect(zeroGapInnerRim(true, 0, box, 7, 35, 767.8, 400));
+    try expect(zeroGapInnerRim(false, 0, box, 7, 35, 0.2, 400));
+    try expect(!zeroGapInnerRim(true, 0, box, 7, 35, 764.9, 400));
+    try expect(!zeroGapInnerRim(false, 0, box, 7, 35, 3, 400));
+    try expect(!zeroGapInnerRim(true, 0, box, 7, 35, 0, 400));
+    try expect(!zeroGapInnerRim(false, 0, box, 7, 35, 767, 400));
+    try expect(!zeroGapInnerRim(true, 0, box, 7, 35, 767, 41));
+    try expect(!zeroGapInnerRim(true, 0, box, 7, 35, 767, 909));
+    try expect(!zeroGapInnerRim(true, 8, box, 7, 35, 767, 400));
+}

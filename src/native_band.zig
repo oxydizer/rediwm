@@ -1185,20 +1185,7 @@ pub fn controls(s: *Surface, out: *[3]Control) []const Control {
     return out[0..count];
 }
 
-// The physical Border pixels stay controls. Classic's shared geometry
-// supplies only the reach outside the applied frame, in logical pixels.
-fn resizeFlags(fx: f64, fy: f64, b: Box, st: Style, outside_only: bool) u32 {
-    const edges = @import("resize.zig").detectResizeEdges(fx, fy, b.width, b.height, st.depth() + st.header, st.depth(), st.depth(), outside_only) orelse return 0;
-    return (if (edges.left) @as(u32, c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT) else 0) |
-        (if (edges.right) @as(u32, c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT) else 0) |
-        (if (edges.top) @as(u32, c.XDG_TOPLEVEL_RESIZE_EDGE_TOP) else 0) |
-        (if (edges.bottom) @as(u32, c.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM) else 0);
-}
-
-fn windowGap(server: *const c.struct_server) u32 {
-    const host = server.desktop_input orelse return 0;
-    return if (host.*.window_gap) |gap| gap(host.*.context) else 0;
-}
+const band_resize = @import("native_band_resize.zig");
 
 pub fn floating(s: *const Surface) bool {
     const state = s.window.ack.state;
@@ -1293,10 +1280,10 @@ fn hitPast(server: *c.struct_server, x: f64, y: f64, moved: ?*Surface) ?Hit {
             const tiled = s.automatic_box.width != 0 and s.tile == 0 and !s.maximized and !s.fullscreen;
             if (!floating(s) and !tiled) continue;
             if (tiled) {
-                const gap = seams.reach(s, windowGap(server));
+                const gap = seams.reach(s, band_resize.windowGap(server));
                 if (fx < -gap or fy < -gap or fx >= @as(f64, @floatFromInt(b.width)) + gap or fy >= @as(f64, @floatFromInt(b.height)) + gap) continue;
             }
-            const flags = resizeFlags(fx, fy, b, st, true);
+            const flags = band_resize.flags(fx, fy, b, st.depth(), st.header, true);
             if (flags != 0) return .{ .surface = s, .slot = .center, .resize_edges = flags, .outer_reach = true, .seam = tiled and seams.at(s, x, y) != null };
             continue;
         }
@@ -1314,9 +1301,13 @@ fn hitPast(server: *c.struct_server, x: f64, y: f64, moved: ?*Surface) ?Hit {
             const icon = titlebar.iconRect(titleOf(s, f, st));
             if (icon.contains(fx, fy)) return .{ .surface = s, .slot = .center, .title = .{ .icon = .{ .x = b.x + icon.x, .y = b.y + icon.y, .width = icon.w, .height = icon.h } } };
         }
+        if (installed and st.band > 0) {
+            const edge = band_resize.innerEdge(s, b, st.depth(), st.header, fx, fy);
+            if (edge != 0) return .{ .surface = s, .slot = .center, .resize_edges = edge };
+        }
         const slot = chrome.bandSlotAt(b.width, b.height, st.depth(), fx, fy);
         if (st.band == 0) {
-            const flags = resizeFlags(fx, fy, b, st, false);
+            const flags = band_resize.flags(fx, fy, b, st.depth(), st.header, false);
             if (flags != 0) return .{ .surface = s, .slot = slot orelse .center, .resize_edges = flags };
         } else if (slot) |segment| return .{ .surface = s, .slot = segment };
         return if (in_title) .{ .surface = s, .slot = .center, .title = .title } else null;
