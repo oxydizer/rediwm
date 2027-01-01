@@ -645,7 +645,11 @@ pub const Client = struct {
                 try self.sound(id, .inspect);
                 return null;
             },
-            .get_settings_state => return .{ .ok = .{ .settings_state = try port.state(port.context, arena) } },
+            .get_settings_state => |params| {
+                var snapshot = try port.state(port.context, arena);
+                if (!params.diagnostics) snapshot.diagnostics = null;
+                return .{ .ok = .{ .settings_state = snapshot } };
+            },
             .event_stream_filtered => |filter| {
                 const wanted = filter.events orelse return error.Unsupported;
                 if (wanted.len == 0) return error.Unsupported;

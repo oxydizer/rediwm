@@ -264,6 +264,7 @@ pub fn resizeNeedsTree(cc: *const ControlCenter) bool {
     const width: f32 = @floatFromInt(cc.panel_box.width);
     const thresholds: []const f32 = switch (cc.page) {
         .shortcuts => &.{660},
+        .system_info => &.{@import("sections/system_info.zig").wide_width},
         .desktop => &.{760},
         .printers => &.{ 660, 760 },
         .region => &.{900},

@@ -79,6 +79,7 @@ pub fn buildTree(cc: *ControlCenter) void {
             if (cc.page == .services) if (cc.systemd_client) |client| client.hide();
             if (cc.page == .printers) cc.printers.hide();
             if (cc.page == .keys) cc.key_settings.hide();
+            if (cc.page == .system_info) cc.system_info.hide();
             if (cc.page == .network) cc.firewall.hide();
             if (cc.page == .bluetooth) if (cc.server.bluetooth) |manager| manager.closed();
         } else {
@@ -117,7 +118,7 @@ pub fn buildTree(cc: *ControlCenter) void {
     const narrow = sidebar.compact(cc);
     if (!cc.search.empty()) {
         cc.content_count = 0;
-        if (cc.page != .bluetooth and !(cc.page == .desktop and cc.desktop.header_zone != null)) {
+        if (cc.page != .bluetooth and cc.page != .system_info and !(cc.page == .desktop and cc.desktop.header_zone != null)) {
             cc.page_intro = .{
                 panel.pageTitle(if (cc.page == .power and !cc.server.state.power.battery) i18n.tr("Power") else panel.pageLabel(@backingInt(cc.page))),
                 panel.description(page_descriptions[@backingInt(cc.page)].get()),
@@ -144,6 +145,7 @@ pub fn buildTree(cc: *ControlCenter) void {
 
 fn buildPage(cc: *ControlCenter) void {
     switch (cc.page) {
+        .system_info => @import("sections/system_info.zig").build(cc),
         .keys => {
             @import("sections/keys.zig").build(&cc.key_settings, cc);
             cc.append(cc.key_settings.root);
