@@ -11,6 +11,7 @@ import re
 import select
 import subprocess
 import sys
+import time
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -21,9 +22,66 @@ NAME = "org.freedesktop.Notifications"
 PATH = "/org/freedesktop/Notifications"
 
 
+def check_live_default(ipc, state, address):
+    from gi.repository import Gio, GLib
+
+    flags = (Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT |
+             Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION)
+    client = Gio.DBusConnection.new_for_address_sync(address, flags, None, None)
+    try:
+        def post(summary, actions, transient=False):
+            hints = {"transient": GLib.Variant("b", True)} if transient else {}
+            args = GLib.Variant("(susssasa{sv}i)", (
+                "Browser fixture", 0, "", summary, "Synthetic body", actions, hints, 650))
+            return client.call_sync(NAME, PATH, NAME, "Notify", args,
+                                    GLib.VariantType.new("(u)"),
+                                    Gio.DBusCallFlags.NONE, 5000, None).unpack()[0]
+
+        def record(uid):
+            snapshot = state()
+            return next((r for r in snapshot["history"] if r["id"] == uid), None) if snapshot else None
+
+        def folded(uid):
+            snapshot = state()
+            if snapshot and not snapshot["toasts"]:
+                entry = next(r for r in snapshot["history"] if r["id"] == uid)
+                assert not entry["closed"], "live default retired with the preview"
+                return entry
+
+        def closed(uid):
+            entry = record(uid)
+            return entry if entry and entry["closed"] else None
+
+        ipc.move_cursor(32, 32)
+        uid = post("Short default", ["default", "Open"])
+        def preview():
+            snapshot = state()
+            return next((r for r in snapshot["toasts"] if r["id"] == uid), None) if snapshot else None
+        live = wait_for(preview, "default preview did not appear")
+        assert live["expire_at_ms"] is None, live
+        time.sleep(0.85)
+        entry = wait_for(lambda: record(uid), "default record missing")
+        assert not entry["closed"], entry
+        wait_for(lambda: folded(uid), "default preview did not fold", timeout=8)
+        print("PASS: timed default remains live after preview folding")
+        named = post("Named only", ["review", "Review"])
+        assert wait_for(lambda: closed(named), "named action did not expire")["close_reason"] == 1
+        transient = post("Transient default", ["default", "Open"], True)
+        assert wait_for(lambda: closed(transient), "transient action did not expire")["close_reason"] == 1
+        entry = wait_for(lambda: record(uid), "retained default missing")
+        assert not entry["closed"], entry
+        client.close_sync(None)
+        assert wait_for(lambda: closed(uid), "sender disconnect did not retire default")["close_reason"] == 4
+        print("PASS: named-only and transient expiry, sender disconnect retirement")
+    finally:
+        if not client.is_closed():
+            client.close_sync(None)
+
+
 def run():
     os.environ["REDIWM_TEST_BACKEND"] = "clint"
-    os.environ["REDIWM_TEST_RENDERER"] = "pixman"
+    renderer = os.environ.get("REDIWM_TEST_RENDERER", "pixman")
+    os.environ["REDIWM_TEST_RENDERER"] = renderer
     with TemporaryDirectory(prefix="rediwm-clint-notify-") as directory:
         tmp = Path(directory)
         address = f"unix:path={tmp}/notify-test-bus"
@@ -36,7 +94,7 @@ def run():
             assert select.select([daemon.stdout], [], [], 5)[0], "private notification bus was not ready"
             assert daemon.stdout.readline().strip().startswith(address)
             compositor, log = spawn_compositor(
-                tmp, renderer="pixman", config_content="[notifications]\ndnd = false\n",
+                tmp, renderer=renderer, config_content="[notifications]\ndnd = false\n",
                 env_extra={"REDIWM_FORCE_DBUS": "1",
                            "REDIWM_NATIVE_NOTIFICATION_TEST_PRIVATE": "1",
                            "DBUS_SESSION_BUS_ADDRESS": address})
@@ -54,6 +112,10 @@ def run():
 
                 empty = wait_for(state, "initial private notification snapshot")
                 assert empty == {"toasts": [], "history": [], "dnd": False}, empty
+
+                if "--retention-only" in sys.argv:
+                    check_live_default(ipc, state, address)
+                    return
 
                 def post(replaces, summary, resident, transient, timeout):
                     reply = subprocess.check_output(busctl + [
