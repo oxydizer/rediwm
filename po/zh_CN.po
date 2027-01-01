@@ -5423,6 +5423,10 @@ msgstr "语言"
 msgid "Language: {language}. This sample bypasses the filters and uses the queue's backend."
 msgstr "语言：{language}。此样张会绕过过滤器，直接使用队列的后端。"
 
+#: src/rediterm/menus.zig
+msgid "Lantern cursor"
+msgstr "灯笼光标"
+
 #: src/clock/layout.zig
 msgid "Lap"
 msgstr "计次"
