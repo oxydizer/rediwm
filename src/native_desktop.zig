@@ -168,6 +168,8 @@ pub const Host = struct {
     target: KeyTarget = undefined,
     keys: Keys = undefined,
     guard: ?*Guard = null,
+    vault: @import("native_vault.zig").State = .{},
+    polkit: @import("native_polkit.zig").State = .{},
     managed_seat: bool,
     supervised_session: bool = false,
     startup: @import("native_startup.zig") = .{},
@@ -726,6 +728,9 @@ pub const Host = struct {
     pub fn stop(context: ?*anyopaque) callconv(.c) void {
         const self = from(context);
         const app = &self.app.?;
+        self.vault.ready = false;
+        @import("native_vault.zig").stop(self);
+        @import("native_polkit.zig").stop(self);
         @import("native_config_reload.zig").stop(self);
         if (@import("native_options").test_capture) @import("native_test_screenshot.zig").Manager.deinit(self);
         @import("native_night_light.zig").stop(self);
@@ -887,7 +892,10 @@ pub fn main(init: std.process.Init) u8 {
         .startup_locked = supervised and session_activation.takeLockRequest(host.env),
         .session_ready = if (supervised) Host.sessionReady else null,
         .announce_lock = Host.announceLock,
-        .guard_paint = if (auth_enabled) Host.guardPaint else null,
+        .guard_paint = Host.guardPaint,
+        .vault_shortcut = @import("native_vault.zig").shortcut,
+        .polkit_cancel = @import("native_polkit.zig").cancel,
+        .polkit_key = @import("native_polkit.zig").key,
         .guard_key = if (auth_enabled) Host.guardKey else null,
         .guard_clear = if (auth_enabled) Host.guardClear else null,
         .lock_covered = if (auth_enabled) Host.lockCovered else null,

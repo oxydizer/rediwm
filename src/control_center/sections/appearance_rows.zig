@@ -485,7 +485,7 @@ pub fn buildFontRows(out: *Section, arena: std.mem.Allocator, tokens: theme.Them
         .{
             .name = "radius",
             .kind = .{ .segmented = .{ .labels = panel.translatedLabels(&radius_labels), .selected = if (theme.radiusPreset(tokens)) |preset| @backingInt(preset) else radius_labels.len, .owner = out, .on_change = &onRadiusChanged } },
-            .width = .{ .fixed = segmented_width },
+            .width = .{ .fixed = switcher_style_width },
         },
     };
     out.shadow_row_children = .{

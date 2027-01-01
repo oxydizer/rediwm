@@ -19,6 +19,9 @@
   fontconfig,
   libjpeg,
   libpng,
+  libsodium,
+  openssl,
+  libsecret,
   libwebp,
   giflib,
   libtiff,
@@ -70,6 +73,7 @@ stdenv.mkDerivation {
     wayland-scanner
     ffmpeg
     dbus
+    libsecret # secret-tool, for the installed provider regression.
     glib # gdbus is a private-bus test tool, not a compositor link dependency.
     systemd # busctl is a private-bus test tool; strictDeps needs it on PATH.
     autoPatchelfHook
@@ -87,6 +91,8 @@ stdenv.mkDerivation {
     fontconfig
     libjpeg
     libpng
+    libsodium
+    openssl
     libwebp
     giflib
     libtiff
@@ -172,10 +178,12 @@ stdenv.mkDerivation {
       python3 tests/photo_decode.py "$prefix/bin/rediwm-image-decode"
       python3 tests/native_scene/smoke.py zig-out/native-scene --nested \
         --desktop "$prefix/bin/rediwm-native-desktop"
-      check_linked zig-out/native-scene/rediwm-native-{headless,nested} "$prefix/bin/rediwm-native-desktop"
+      check_linked zig-out/native-scene/rediwm-native-{headless,nested} "$prefix/bin/rediwm-native-desktop" "$prefix/bin/rediwm-secret-service"
     fi
 
     if [ "$lane" = release-safe ]; then
+      # Exercise the installed worker on a disposable private bus, using libsecret.
+      python3 tests/secret_provider.py zig-out/native-ci-ReleaseSafe/bin/rediwm-secret-service
       # Compile the same standalone recorder shipped with the native app bundle.
       zig build -Dnative-desktop=pixman -Dnative-recorder=true -Doptimize=ReleaseSafe -Dcpu=baseline --prefix zig-out/native-recorder-ci recorder
       autoPatchelf zig-out/native-recorder-ci/bin
@@ -208,6 +216,15 @@ stdenv.mkDerivation {
       REDIWM_TEST_BACKEND=clint REDIWM_TEST_RENDERER=pixman \
         REDIWM_TEST_CLINT_BINARY="$PWD/zig-out/native-settings-ci/bin/rediwm-native-desktop" \
         python3 tests/native_scene/ipc_suite_smoke.py
+      # Verify square and rounded maximized frames from the actual theme radius.
+      REDIWM_TEST_BACKEND=clint REDIWM_TEST_RENDERER=pixman \
+        REDIWM_TEST_CLINT_BINARY="$PWD/zig-out/native-settings-ci/bin/rediwm-native-desktop" \
+        python3 tests/native_scene/window_outline.py maximized_square maximized_rounded focus_outline
+      # One live-client regression combines delayed content, fractional opacity
+      # and an enlarged viewport with an unpainted edge. Reuse the same binary.
+      REDIWM_TEST_BACKEND=clint REDIWM_TEST_RENDERER=pixman \
+        python3 tests/scrolling_seam_desync.py --binary "$PWD/zig-out/native-settings-ci/bin/rediwm-native-desktop" \
+          --opaque-short --opacity-transition --transparent-advance
     fi
 
     if [ "$lane" = gles ] || [ "$lane" = vulkan ]; then

@@ -13,6 +13,8 @@ static xcb_window_t popup;
 static xcb_window_t dlg_win = XCB_NONE;
 static xcb_atom_t atom_wm_delete;
 static xcb_atom_t atom_wm_state;
+static xcb_atom_t atom_take_focus;
+static int takes_focus;
 static xcb_screen_t *root_screen;
 static int wait_normal_for_fullscreen;
 static int mapped;
@@ -84,7 +86,14 @@ static void handle_event(xcb_generic_event_t *event) {
     }
     case XCB_CLIENT_MESSAGE: {
         xcb_client_message_event_t *cm = (xcb_client_message_event_t *)event;
-        if (cm->data.data32[0] == atom_wm_delete) {
+        if (atom_take_focus && cm->data.data32[0] == atom_take_focus) {
+            printf("take-focus\n");
+            fflush(stdout);
+            if (takes_focus) {
+                xcb_set_input_focus(conn, XCB_INPUT_FOCUS_PARENT, win, cm->data.data32[1]);
+                xcb_flush(conn);
+            }
+        } else if (cm->data.data32[0] == atom_wm_delete) {
             if (dlg_win != XCB_NONE && cm->window == dlg_win) {
                 xcb_destroy_window(conn, dlg_win);
                 dlg_win = XCB_NONE;
@@ -288,6 +297,7 @@ static void maybe_request_fullscreen(void) {
     uint32_t icon = 0;
     if (!wait_normal_for_fullscreen || wm_state(&icon) != 1 || icon != XCB_NONE)
         return;
+    if (--wait_normal_for_fullscreen) return;
     wait_normal_for_fullscreen = 0;
     mode_change(root_screen, "1 1");
     printf("fullscreen-requested\n");
@@ -298,6 +308,25 @@ static int handle_command(xcb_screen_t *screen, const char *line) {
     if (strcmp(line, "display-info") == 0) return display_info(screen);
     if (strcmp(line, "mode-info") == 0) return mode_info(screen);
     if (strncmp(line, "mode-change ", 12) == 0) return mode_change(screen, line + 12);
+    if (strncmp(line, "input-model ", 12) == 0) {
+        // Input hint, WM_TAKE_FOCUS, and whether it takes the focus then.
+        int input = 1, protocol = 0;
+        if (sscanf(line + 12, "%d %d %d", &input, &protocol, &takes_focus) != 3) return 1;
+        uint32_t hints[9] = {1, (uint32_t)input};
+        xcb_change_property(conn, XCB_PROP_MODE_REPLACE, win, XCB_ATOM_WM_HINTS, XCB_ATOM_WM_HINTS, 32, 9, hints);
+        atom_take_focus = intern("WM_TAKE_FOCUS");
+        xcb_atom_t list[2] = {atom_wm_delete, atom_take_focus};
+        xcb_change_property(conn, XCB_PROP_MODE_REPLACE, win, intern("WM_PROTOCOLS"), XCB_ATOM_ATOM, 32, protocol ? 2 : 1, list);
+        xcb_flush(conn);
+        return 0;
+    }
+    if (strcmp(line, "x-focus") == 0) {
+        xcb_get_input_focus_reply_t *reply = xcb_get_input_focus_reply(conn, xcb_get_input_focus(conn), NULL);
+        printf("x-focus %d\n", reply && reply->focus == win);
+        fflush(stdout);
+        free(reply);
+        return 0;
+    }
     if (strcmp(line, "wm-state") == 0) {
         uint32_t icon = 0;
         int state = wm_state(&icon);
@@ -308,6 +337,12 @@ static int handle_command(xcb_screen_t *screen, const char *line) {
     if (strcmp(line, "fullscreen-after-normal") == 0) {
         wait_normal_for_fullscreen = 1;
         maybe_request_fullscreen();
+        return 0;
+    }
+    // Before the map. Wine does so for a window that it had started minimized.
+    if (strcmp(line, "fullscreen-after-second-normal") == 0) {
+        if (mapped) return 1;
+        wait_normal_for_fullscreen = 2;
         return 0;
     }
     if (strcmp(line, "mode-premap-iconic") == 0 || strcmp(line, "mode-premap-normal") == 0) {

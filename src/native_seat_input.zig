@@ -541,7 +541,9 @@ pub fn keyboardOut(data: ?*anyopaque, _: Keyboard, _: u32, _: Window) callconv(.
     windows.dismissXdgMenu(seat);
     windows.clearMenuSerial(seat);
     seat.xdg_menu_keys = @splat(0);
-    if (seat.server.*.locker != null) if (focus.hostOf(seat)) |host| if (host.guard_clear) |clear| clear(host.context);
+    if (seat.server.*.locker != null and seat.server.*.locker.*.origin == c.LOCK_POLKIT) {
+        if (focus.hostOf(seat)) |host| if (host.polkit_cancel) |cancel| cancel(host.context);
+    } else if (seat.server.*.locker != null) if (focus.hostOf(seat)) |host| if (host.guard_clear) |clear| clear(host.context);
     c.drag_cancel(seat);
     if (focus.grabRoot(seat)) |popup| c.popup_dismiss(popup);
     seat.consumed_escape = false;
@@ -951,6 +953,7 @@ fn modifiersChanged(data: ?*anyopaque, _: Keyboard, _: u32, depressed: u32, latc
     seat.latched = latched;
     seat.locked = locked;
     seat.group = group;
+    if (seat.server.*.locker != null and seat.server.*.locker.*.origin == c.LOCK_POLKIT) return;
     focus.desktopModifiers(seat);
     const accept_switcher = switcher.sync(seat) and !switcher.triggerHeld(seat);
     defer if (accept_switcher) switcher.accept(seat);

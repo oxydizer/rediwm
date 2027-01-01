@@ -11,12 +11,39 @@ var terminal_mode = false;
 var input_agent: ?*Agent = null;
 var next_socket: []const u8 = "";
 
+const Response = @import("polkit/response.zig");
+var editor: ?Response = null;
+
+fn opened(_: ?*anyopaque, agent: *Agent, _: []const u8, _: []const u8) void {
+    if (editor) |*response| response.deinit();
+    editor = null;
+    editor = Response.init() catch return agent.cancel();
+}
+
+fn answer(agent: *Agent) void {
+    const response = if (editor) |*r| r else return agent.cancel();
+    response.submit(agent) catch return agent.cancel();
+    if (!response.waiting or !std.mem.allEqual(u8, response.input.storage, 0))
+        @panic("submitted response retained");
+}
+
 // Fixed fixture lives only in this noninstalled binary. The production agent
 // has no environment/IPC path that can supply passwords or automatic answers.
 fn simulated(_: ?*anyopaque, agent: *Agent, event: helper.Event) void {
+    if (editor) |*response| {
+        response.transition(agent.restart, event);
+        switch (event) {
+            .prompt_hidden, .prompt_visible => if (!response.input.insert("test-response")) return agent.cancel(),
+            .success, .failure, .transport_error, .canceled => {
+                response.deinit();
+                editor = null;
+            },
+            else => {},
+        }
+    }
     const line: []const u8 = switch (event) {
         .prompt_hidden, .prompt_visible => blk: {
-            if (!hold_prompt) agent.respond("test-response") catch agent.cancel();
+            if (!hold_prompt) answer(agent);
             break :blk "prompt\n";
         },
         .info => "info\n",
@@ -59,7 +86,7 @@ fn input(_: c_int, _: wl.EventMask, _: *bool) c_int {
                 agent.resumeAfterLock();
                 _ = std.posix.system.write(1, "resumed\n", 8);
             },
-            'a' => agent.respond("test-response") catch agent.cancel(),
+            'a' => answer(agent),
             's' => {
                 var buf: [80]u8 = undefined;
                 const line = std.fmt.bufPrint(&buf, "state {d} {d} {d}\n", .{ agent.queue.items.len, if (agent.active) |active| active.attempt else @as(u8, 0), @intFromBool(agent.suspended) }) catch unreachable;
@@ -113,7 +140,7 @@ pub fn main(init: std.process.Init) !void {
             const session = init.minimal.environ.getPosix("DBUS_SESSION_BUS_ADDRESS") orelse return error.NotPrivate;
             if (!std.mem.eql(u8, system, session) or std.mem.eql(u8, agent.helper_socket, helper.default_socket)) return error.NotPrivate;
             hold_prompt = std.mem.eql(u8, mode, "--hold");
-            agent.conversation = .{ .event = simulated };
+            agent.conversation = .{ .opened = opened, .event = simulated };
         }
     }
     const source = if (!terminal_mode) try display.getEventLoop().addFd(*bool, 0, .{ .readable = true }, input, &stop) else null;

@@ -5390,6 +5390,10 @@ msgstr "Iniciar processo"
 msgid "Speed"
 msgstr "Velocidade"
 
+#: src/control_center/sections/appearance.zig
+msgid "Square"
+msgstr "Quadrado"
+
 #: src/control_center/sections/users.zig
 msgid "Standard"
 msgstr "Padrão"

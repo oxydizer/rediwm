@@ -5,7 +5,10 @@ simulated KMS."""
 import os
 from pathlib import Path
 import sys
+import tempfile
 import time
+
+from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -65,7 +68,7 @@ def shape(desk: Chrome):
     desk.click(x + 60, y + h - 100)
     assert desk.focused() == a
 
-    # A half keeps the outline, a maximized window has none.
+    # A half keeps the polygon; a maximized frame keeps only the radius.
     desk.click(*desk.rim(a, "right"))
     half = desk.settle()
     assert half[a]["placement"] == "manual"
@@ -76,7 +79,7 @@ def shape(desk: Chrome):
     desk.click(*desk.rim(a, "top"))
     x, y, w, h = desk.frame(a)
     picture = shot(desk)
-    assert close(picture.getpixel((x + 30, y + h - 100)), red) and close(picture.getpixel((x, y)), WHITE), "a maximized frame is square"
+    assert close(picture.getpixel((x + 30, y + h - 100)), red) and close(picture.getpixel((x + w // 2, y)), WHITE), "a maximized frame has no polygon notch"
     desk.click(*desk.rim(a, "top"))
     shaped(desk, shot(desk), a, red, behind)
 
@@ -101,8 +104,77 @@ def controls(desk: Chrome):
     assert desk.click(*middle("maximize"))[a]["is_maximized"]
 
 
+def maximized_rounding(desk: Chrome, enabled: bool):
+    """The selected window radius changes corners, not size or fullscreen."""
+    desk.ipc.wait_for("wallpaper_presented", timeout_ms=10000)
+    before = shot(desk)
+    a = desk.window("round-max", RED, 200, 130)
+    floating = desk.settle()
+    assert desk.do("maximize_window", id=a)[a]["is_maximized"]
+    x, y, w, h = desk.frame(a)
+    desk.point(x + w // 2, y + h // 2)
+    picture = shot(desk)
+    # At 100% scale the very corner is outside the theme's curved frame.
+    # The straight top rim must still be drawn and its control must still work.
+    assert close(picture.getpixel((x + w // 2, y)), WHITE), "missing straight rim"
+    for corner in ((x, y), (x + w - 1, y), (x, y + h - 1), (x + w - 1, y + h - 1)):
+        if enabled:
+            assert close(picture.getpixel(corner), before.getpixel(corner)), ("wallpaper in maximized corner", corner, picture.getpixel(corner), before.getpixel(corner))
+            assert desk.hit(corner[0], corner[1], desk.screen) != a, "the cut corner hits the maximized window"
+        else:
+            assert close(picture.getpixel(corner), WHITE), ("square maximized corner", corner, picture.getpixel(corner))
+    assert not desk.click(*desk.rim(a, "top"))[a]["is_maximized"], "maximize control lost"
+    assert desk.settle() == floating
+    assert desk.do("fullscreen_window", id=a)[a]["placement"] == "fullscreen"
+    screen = shot(desk)
+    client = screen.getpixel((screen.width // 2 + 50, screen.height // 2))
+    for p in ((0, 0), (screen.width - 1, 0), (0, screen.height - 1), (screen.width - 1, screen.height - 1)):
+        assert close(screen.getpixel(p), client), ("true fullscreen corner", p, screen.getpixel(p), client)
+
+
+def maximized_square(desk):
+    maximized_rounding(desk, False)
+
+
+def maximized_rounded(desk):
+    maximized_rounding(desk, True)
+
+
+FOCUS_THEME = 'inactive_dim = false\nother_app_chrome = "always"\nworkspace_window_chrome = true\n[theme]\nwindow_border = "#ffffff"\nworkspace_active_border = "#f6a648"\nwindow_bg = "#202020"\nborder_glow_enabled = false\nshadow = "#00000000"\n'
+FOCUS_AMBER = (246, 166, 72)
+
+
+def focus_outline(desk: Chrome):
+    """The accent follows actual focus immediately, without changing placement."""
+    a, b = desk.on(desk.screen, "focus-a", RED), desk.on(desk.screen, "focus-b", GREEN)
+    desk.settle()
+    before = {wid: desk.frame(wid) for wid in (a, b)}
+    for focused, other in ((a, b), (b, a)):
+        x, y, w, h = before[focused]
+        desk.point(x + w // 2, y + h // 2)
+        desk.ipc.focus_window(focused)
+        desk.settle()
+        assert desk.focused() == focused
+        picture = shot(desk)
+        for wid, expected in ((focused, FOCUS_AMBER), (other, WHITE)):
+            x, y, w, _ = before[wid]
+            pixel = picture.getpixel((x + w // 2, y))
+            assert close(pixel, expected, 25), ("focus outline", wid, pixel, expected)
+        assert {wid: desk.frame(wid) for wid in (a, b)} == before, "focus changed geometry"
+
+
 if __name__ == "__main__":
     os.environ.setdefault("REDIWM_TEST_BACKEND", "clint")
-    for case in [(shape, "classic", "border", THEME % SHAPE), (controls, "classic", "buttons", THEME % SLANT)]:
+    for case in [(shape, "classic", "border", THEME % SHAPE), (controls, "classic", "buttons", THEME % SLANT), (focus_outline, "scrolling", "border", FOCUS_THEME)]:
         if len(sys.argv) < 2 or case[0].__name__ in sys.argv[1:]:
-            run(*case)
+            if case[0] is focus_outline:
+                run(*case, env_extra={"WLR_RENDERER": os.environ.get("REDIWM_TEST_RENDERER", "pixman")})
+            else:
+                run(*case)
+    for case, radius in ((maximized_square, 0), (maximized_rounded, 10)):
+        if len(sys.argv) < 2 or case.__name__ in sys.argv[1:]:
+            # Use the same rounded rectangle theme, not an arbitrary polygon.
+            with tempfile.TemporaryDirectory(prefix="clint-round-max-") as directory:
+                wall = Path(directory) / "wall.png"
+                Image.new("RGB", (32, 32), (216, 32, 176)).save(wall)
+                run(case, "classic", "border", f'wallpaper = "{wall}"\n' + THEME % "" + f"radius_lg = {radius}\n")

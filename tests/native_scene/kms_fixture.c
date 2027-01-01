@@ -411,6 +411,10 @@ int drmModeSetCrtc(int fd, uint32_t crtc, uint32_t fb, uint32_t x, uint32_t y,
     front[index] = handle;
     inherited[index] = false;
     event("enabled", index * 10 + handle);
+    // The first connector can be assigned CRTC 1, not CRTC 0.
+    // Qualify the requested connector, regardless of controller assignment.
+    if (!strcmp(scenario, "refused-login") && *connectors == CONNECTOR)
+      event("refused-login-clock", mode->clock);
   } else if (fb) {
     fb = inspect(fb);
     unsigned expected = configured ? (index ? CONNECTOR : CONNECTOR + 2) : CONNECTOR + index;

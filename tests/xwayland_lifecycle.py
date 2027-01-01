@@ -81,6 +81,16 @@ def starts_iconic(s, other):
     return window
 
 
+def ignores_the_first(s):
+    """Wine takes the first NormalState for a passing one when it had started
+    the window minimized, as Warframe's, and asks for nothing before another."""
+    window = X11(s, "impatient", "fullscreen-after-second-normal")
+    output = s.ipc.get_outputs()[0]
+    whole = (0, 0, output["logical_width"], output["logical_height"])
+    wait_for(lambda: window.boxes()[1] == whole, lambda: f"told again once it is shown: {whole}, not {window.boxes()}")
+    is_state(window, NORMAL, "fullscreen")
+
+
 def minimizes_itself(s, window, other):
     ipc = s.ipc
     ipc.focus_window(window.id)
@@ -108,6 +118,10 @@ def main():
             print("PASS: a window that starts minimized is listed, restored, fullscreen and withdrawn")
             minimizes_itself(s, window, other)
             print("PASS: a client minimizes its own window")
+            # Classic tells it once, and such a window stays as it is there.
+            if CLINT:
+                ignores_the_first(s)
+                print("PASS: a client that wants its state twice gets it, and is fullscreen")
         finally:
             s.stop()
 

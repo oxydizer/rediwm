@@ -63,6 +63,9 @@ pub fn acknowledged(context: *anyopaque, result: session_activation.Readiness.Fa
     result catch return native.desktop_session_failed(self.server);
     std.log.info("native session ready on {s}", .{self.socket});
     self.startup.reached(.session_ready);
+    @import("native_polkit.zig").start(self);
+    self.vault.ready = true;
+    @import("native_vault.zig").configure(self);
     self.sounds.sessionReady(self.verifiedLogin() and @import("session/launch_policy.zig").freshLogin(self.env));
     self.session_clients.start(self.verifiedLogin(), if (self.preferences) |*prefs| prefs else null, self.app.?.worker, self.loop, self.env);
     if (self.benchmark_fd) |fd| {
@@ -77,22 +80,28 @@ pub fn announceLock(context: ?*anyopaque, locked: bool) callconv(.c) void {
     const self = from(context);
     // The supervisor must know before any teardown callback can run.
     if (self.supervised_session) session_activation.reportLocked(self.env, locked);
-    if (locked) {
-        self.closeBenchmark();
-        self.screenshot.retire();
-        if (@import("native_options").test_capture) @import("native_test_screenshot.zig").Manager.revoke(self);
-        self.recording.retire();
-        self.text_paste.cancel();
-        self.clipboard_writers.cancel();
-        self.bar.dismiss();
-        self.osd.cancel();
-        self.notifications.setPresentation(true, false, false);
+    @import("native_vault.zig").control(self, if (locked) .block else .unblock);
+    if (self.polkit.agent) |agent| {
+        if (locked) agent.pauseForLock() else agent.resumeAfterLock();
     }
+    if (locked) retirePrivate(self);
     if (self.power) |*power| power.lockChanged(locked);
     self.session_locked = locked;
     @import("native_layout_undo.zig").clear(@ptrCast(@alignCast(self.server)));
     // An input setting can have waited for the unlock.
     @import("native_settings.zig").stateChanged(self);
+}
+
+pub fn retirePrivate(self: *Host) void {
+    self.closeBenchmark();
+    self.screenshot.retire();
+    if (@import("native_options").test_capture) @import("native_test_screenshot.zig").Manager.revoke(self);
+    self.recording.retire();
+    self.text_paste.cancel();
+    self.clipboard_writers.cancel();
+    self.bar.dismiss();
+    self.osd.cancel();
+    self.notifications.setPresentation(true, false, false);
 }
 
 pub fn wantsInhibitor(context: *anyopaque, which: PowerLink.Inhibitor) bool {
@@ -121,6 +130,7 @@ pub fn powerUnavailable(context: *anyopaque, err: @import("dbus").Connection.Fai
 }
 
 pub fn systemSleep(context: *anyopaque, starting: bool) void {
+    if (starting) @import("native_vault.zig").control(from(context), .lock);
     // The timer does not run during suspend.
     if (!starting) @import("native_night_light.zig").update(from(context));
 }
@@ -154,7 +164,9 @@ pub fn allowGlobal(context: ?*anyopaque, engine: [*c]const u8, app: [*c]const u8
 }
 
 pub fn guardPaint(context: ?*anyopaque, pixels: [*c]u32, width: c_int, height: c_int) callconv(.c) bool {
-    const guard = from(context).guard orelse return false;
+    const self = from(context);
+    if (self.polkit.response != null or self.vault.editor != null) return @import("native_polkit.zig").paint(self, pixels, width, height);
+    const guard = self.guard orelse return false;
     guard.paint(pixels, width, height);
     return true;
 }

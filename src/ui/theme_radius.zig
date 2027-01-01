@@ -4,9 +4,9 @@ const Theme = @import("theme.zig").Theme;
 
 /// Appearance presets write ordinary numeric theme tokens, so hand-edited
 /// radii remain the source of truth and repeated picks never compound.
-pub const RadiusPreset = enum { sharp, default, round };
+pub const RadiusPreset = enum { square, sharp, default, round };
 
-/// Whether a token is one the Sharp/Default/Round presets rescale. The
+/// Whether a token is one the Square/Sharp/Default/Round presets rescale. The
 /// taskbar's corner radius is a shape of its own (its square default has
 /// nothing to scale), so a preset must neither reset nor be undone by it.
 fn presetRadius(comptime name: []const u8) bool {
@@ -22,6 +22,7 @@ pub fn applyRadiusPreset(theme: *Theme, preset: RadiusPreset) void {
         if (comptime presetRadius(field_name)) {
             const base = @field(defaults, field_name);
             @field(theme, field_name) = switch (preset) {
+                .square => 0,
                 .sharp => @min(base, 4),
                 .default => base,
                 .round => base * 1.3,
@@ -34,7 +35,7 @@ pub fn applyRadiusPreset(theme: *Theme, preset: RadiusPreset) void {
 /// so choosing Default can restore every radius, even when `radius` is still 5.
 pub fn radiusPreset(theme: Theme) ?RadiusPreset {
     @setEvalBranchQuota(10000);
-    for ([_]RadiusPreset{ .sharp, .default, .round }) |preset| {
+    for ([_]RadiusPreset{ .square, .sharp, .default, .round }) |preset| {
         var candidate: Theme = .{};
         applyRadiusPreset(&candidate, preset);
         var matches = true;

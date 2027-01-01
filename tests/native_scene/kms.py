@@ -1026,11 +1026,12 @@ if __name__ == "__main__":
     parser.add_argument("--mixed-scale-only", action="store_true", help="Run the two simulated mixed-scale layouts")
     parser.add_argument("--input-only", action="store_true", help="Run the simulated input preference and input delivery lane")
     parser.add_argument("--settings-only", action="store_true", help="Drive rediwm-settings, installed beside each binary, against simulated displays and pointers")
+    parser.add_argument("--refused-login-only", action="store_true", help="Run the saved-mode refusal and VT recovery case only")
     parser.add_argument("--rotations-only", action="store_true", help="Run all simulated output orientation and touch mapping cases")
     parser.add_argument("--gpu", type=Path, help="Allocate scanout on a render node in the simulated KMS fixture")
     parser.add_argument("binaries", nargs="+", type=Path)
     args = parser.parse_args()
-    if sum(bool(flag) for flag in (args.mixed_scale_only, args.input_only, args.gpu, args.power, args.takeover_only, args.settings_only)) > 1:
+    if sum(bool(flag) for flag in (args.mixed_scale_only, args.input_only, args.gpu, args.power, args.takeover_only, args.settings_only, args.refused_login_only)) > 1:
         parser.error("Select one qualification mode")
     os.umask(0o077)
     with tempfile.TemporaryDirectory() as directory:
@@ -1078,6 +1079,10 @@ if __name__ == "__main__":
             if args.power:
                 for scenario in ("sleep", "login", "poweroff", "unproven", "startup", "keylight", "awake", "deaf"):
                     run(binary, suite, scenario, driver, None)
+                continue
+            if args.refused_login_only:
+                run(binary, suite, "refused-login", driver, None)
+                print(f"{binary}: saved-mode refusal and VT recovery passed")
                 continue
             if args.settings_only:
                 run(binary, suite, "settings-app", driver, None)

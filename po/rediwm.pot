@@ -9790,6 +9790,10 @@ msgstr ""
 msgid "Spread all canvas windows into a grid, including minimized windows. On a scrolling workspace, show its whole strip."
 msgstr ""
 
+#: src/control_center/sections/appearance.zig
+msgid "Square"
+msgstr ""
+
 #: src/control_center/sections/users.zig
 msgid "Standard"
 msgstr ""

@@ -39,7 +39,8 @@ pub const Resolved = struct {
 
 /// The desktop shape policy is independent of the compositor's placement
 /// representation. Floating, half-tiled, quarter-tiled and automatic layout
-/// frames are all windowed. Only maximized and fullscreen frames are square.
+/// frames are all windowed. Maximized frames use the configured radius;
+/// true fullscreen is always square. Polygon outlines remain windowed only.
 pub const FrameState = enum {
     windowed,
     maximized,
@@ -50,7 +51,7 @@ pub const FrameState = enum {
     }
 
     pub fn cornerRadius(self: FrameState, configured: f32, density: f32) f32 {
-        return if (self == .windowed) configured * density else 0;
+        return if (self != .fullscreen) configured * density else 0;
     }
 };
 
@@ -316,7 +317,9 @@ test "shared frame shape keeps windowed rounding and gates polygons by actual ca
     const t = std.testing;
     try t.expectEqual(@as(f32, 10), FrameState.fromFlags(false, false).cornerRadius(10, 1));
     try t.expectEqual(@as(f32, 7.5), FrameState.windowed.cornerRadius(10, 0.75));
-    try t.expectEqual(@as(f32, 0), FrameState.fromFlags(true, false).cornerRadius(10, 1));
+    try t.expectEqual(@as(f32, 10), FrameState.fromFlags(true, false).cornerRadius(10, 1));
+    try t.expectEqual(@as(f32, 0), FrameState.maximized.cornerRadius(0, 1));
+    try t.expectEqual(@as(f32, 0), FrameState.windowed.cornerRadius(0, 1));
     try t.expectEqual(@as(f32, 0), FrameState.fromFlags(false, true).cornerRadius(10, 1));
 
     const text = "0 10, 10 0, -0 0, -0 -0, 0 -0";

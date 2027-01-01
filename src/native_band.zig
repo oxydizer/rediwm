@@ -280,6 +280,8 @@ pub fn inset(s: *Surface, b: Box) Box {
 }
 
 const Highlight = struct {
+    /// Classic workspace focus accent, separate from the active placement slot.
+    focus_outline: ?[4]f32 = null,
     active: ?chrome.Slot = null,
     hovered: ?chrome.Slot = null,
     pressed: ?chrome.Slot = null,
@@ -292,7 +294,7 @@ const Highlight = struct {
         if (!installed and !fixture) return .{};
         const edge: usize = if (side < 4) side else if (polygon) side - 4 else if (side < 6) 0 else 1;
         const slots = band_raster.stripSlots(band_raster.edges[edge]);
-        var result: Highlight = .{};
+        var result: Highlight = .{ .focus_outline = self.focus_outline };
         inline for (.{ "active", "hovered", "pressed", "disabled" }) |field| {
             if (@field(self, field)) |slot| for (slots) |shown| {
                 if (shown == slot) @field(result, field) = slot;
@@ -341,6 +343,14 @@ const Frame = struct {
     shadow: if (installed) @import("native_shadow.zig") else void = if (installed) .{} else {},
     sides: [8]View = @splat(.{}),
     strips: [2]View = @splat(.{}),
+    // One independently committed, opaque client body observed at full size
+    // before a strip resize. This is visual state, never input authority.
+    content_child: ?*Surface = null,
+    // An opaque body demonstrated by the mapped window before a seam drag.
+    body_opaque: bool = false,
+    content_pending: ?struct { client: ContentRect, automatic: Box, horizontal: bool } = null,
+    content_backing: View = .{},
+    content_color: ?u32 = null,
     /// The lines to the tiles after this one, kept for reuse.
     seams: std.ArrayList(*View) = .empty,
     seam_color: u32 = 0,
@@ -383,6 +393,10 @@ const Frame = struct {
         f.polygon = null;
         f.visual_only = false;
         f.hideStrips();
+        f.hideContentBacking();
+        f.content_child = null;
+        f.body_opaque = false;
+        f.content_pending = null;
         f.hideSeams(0);
         f.control = null;
         f.title.hide();
@@ -396,6 +410,9 @@ const Frame = struct {
     }
     fn hideStrips(f: *Frame) void {
         for (&f.strips) |*v| if (v.buffer != null) c.rediwm_node_set_enabled(&v.buffer.*.node, false);
+    }
+    fn hideContentBacking(f: *Frame) void {
+        if (f.content_backing.buffer != null) c.rediwm_node_set_enabled(&f.content_backing.buffer.*.node, false);
     }
 };
 fn destroy(raw: [*c]c.struct_rediwm_attachment) callconv(.c) void {
@@ -445,7 +462,7 @@ fn paint(v: *View, box: ui.window_chrome.Rect, st: Style, frame: Box, scale: f32
         .backing = st.backing,
         .outer = st.outer,
         .inner = st.inner,
-        .outer_color = st.outer_color,
+        .outer_color = highlight.focus_outline orelse st.outer_color,
         .inner_color = st.inner_color,
         .light = st.glow,
         .probe = highlight.glow,
@@ -559,6 +576,219 @@ fn stripColors(edge: pair_model.Edge) StripColors {
     return .{ .body = t.window_bg, .seam = seam_color, .edge = edge };
 }
 
+// A desynchronized content child can trail an already committed XDG geometry
+// (Firefox's scale-two root plus independently sized viewport is one example).
+// Learn a child only if it covered the whole committed client before resizing.
+// Never guess a content rectangle from a small decorative or video subsurface.
+const ContentRect = @import("desktop_model").geometry.Rect;
+const ContentChildren = @import("native_resource.zig").Iterator(Surface, "pending_link");
+fn contentGeometry(s: *Surface, child: *Surface) ?ContentRect {
+    if (child.parent != @as([*c]Surface, s) or child.subsurface == null or child.synchronized or
+        child.tree == null or child.tree.*.node.parent != s.tree or !child.tree.*.node.enabled or
+        child.visual.buffer == null or child.visual.buffer.*.image == null) return null;
+    const b = child.visual.buffer;
+    if (!b.*.node.enabled or b.*.opacity != 1 or b.*.alpha_multiplier != 1) return null;
+    var w: i32 = 0;
+    var h: i32 = 0;
+    c.rediwm_buffer_size(b, &w, &h);
+    if (w <= 0 or h <= 0 or w != child.client_width or h != child.client_height) return null;
+    return .{
+        .x = std.math.cast(i32, @as(i64, s.tree.*.node.x) + child.tree.*.node.x + b.*.node.x) orelse return null,
+        .y = std.math.cast(i32, @as(i64, s.tree.*.node.y) + child.tree.*.node.y + b.*.node.y) orelse return null,
+        .width = w,
+        .height = h,
+    };
+}
+
+fn contentRect(s: *Surface, child: *Surface) ?ContentRect {
+    const rect = contentGeometry(s, child) orelse return null;
+    if (!@import("native_opaque.zig").coversSeamBody(child.opaque_region, rect.width, rect.height)) return null;
+    return rect;
+}
+
+/// Only a single edge strip of the retained client can be missing. Preserve
+/// actual child/root pixels and arbitrary transparent holes; never fill both
+/// axes or a disconnected interior. Coordinates have already been clipped.
+fn contentGap(kept: ContentRect, covered: ContentRect, horizontal: bool) ?ContentRect {
+    const inside = kept.intersection(covered) orelse return null;
+    if (horizontal) {
+        if (inside.y != kept.y or inside.height != kept.height or inside.width == kept.width) return null;
+        if (inside.x == kept.x)
+            return .{ .x = inside.x + inside.width, .y = kept.y, .width = kept.width - inside.width, .height = kept.height };
+        if (@as(i64, inside.x) + inside.width == @as(i64, kept.x) + kept.width)
+            return .{ .x = kept.x, .y = kept.y, .width = kept.width - inside.width, .height = kept.height };
+    } else {
+        if (inside.x != kept.x or inside.width != kept.width or inside.height == kept.height) return null;
+        if (inside.y == kept.y)
+            return .{ .x = kept.x, .y = inside.y + inside.height, .width = kept.width, .height = kept.height - inside.height };
+        if (@as(i64, inside.y) + inside.height == @as(i64, kept.y) + kept.height)
+            return .{ .x = kept.x, .y = kept.y, .width = kept.width, .height = kept.height - inside.height };
+    }
+    return null;
+}
+
+// The root's opaque declaration may use XDG window geometry with a shadow
+// margin. It is only evidence for a temporary visual backing, never occlusion.
+fn rootBodyOpaque(s: *Surface, full: ContentRect) bool {
+    if (s.opaque_region == null or full.width <= 0 or full.height <= 0) return false;
+    const x = @as(i64, full.x) - s.tree.*.node.x;
+    const y = @as(i64, full.y) - s.tree.*.node.y;
+    var box: c.pixman_box32_t = .{
+        .x1 = std.math.cast(i32, x) orelse return false,
+        .y1 = std.math.cast(i32, y) orelse return false,
+        .x2 = std.math.cast(i32, x + full.width) orelse return false,
+        .y2 = std.math.cast(i32, y + full.height) orelse return false,
+    };
+    if (c.pixman_region32_contains_rectangle(s.opaque_region, &box) == c.PIXMAN_REGION_IN) return true;
+    if (full.width <= 1) return false;
+    box.x2 -= 1;
+    return c.pixman_region32_contains_rectangle(s.opaque_region, &box) == c.PIXMAN_REGION_IN;
+}
+
+fn learnContentChild(s: *Surface, f: *Frame, full: ContentRect) void {
+    f.content_pending = null;
+    f.content_child = null;
+    var children = ContentChildren.init(&s.children);
+    while (children.next()) |child| {
+        const rect = contentRect(s, child) orelse continue;
+        if (!std.meta.eql(full, rect)) continue;
+        if (f.content_child != null) {
+            f.content_child = null;
+            break;
+        }
+        f.content_child = child;
+    }
+    f.body_opaque = f.content_child != null or rootBodyOpaque(s, full);
+    f.hideContentBacking();
+}
+
+fn syncContentBacking(s: *Surface, f: *Frame, placement: ?pair.Plan, actual: Box) bool {
+    if (comptime !installed) return true;
+    const full: ContentRect = .{ .x = actual.x, .y = actual.y, .width = actual.width, .height = actual.height };
+    if (s.server.*.locker != null or s.server.*.capture_suspended) {
+        f.content_pending = null;
+        f.content_child = null;
+        f.body_opaque = false;
+        f.hideContentBacking();
+        return true;
+    }
+    // Like Classic's temporary resize backing, place a themed underlay
+    // behind an already proven opaque body. A child buffer, viewport and
+    // opaque-region declaration can all advance independently. Do not
+    // let one of them retire the backing during the actual seam drag.
+    if (placement) |plan| {
+        if (plan.shaped and s.staged_edge != 0 and f.body_opaque) {
+            const desired: ContentRect = .{ .x = plan.client.x, .y = plan.client.y, .width = plan.client.width, .height = plan.client.height };
+            if (f.content_child != null) f.content_pending = .{
+                .client = desired,
+                .automatic = s.automatic_box,
+                .horizontal = s.staged_edge == c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT or s.staged_edge == c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT,
+            };
+            return paintContentBacking(s, f, desired);
+        }
+    }
+    var kept: ContentRect = undefined;
+    var horizontal: bool = undefined;
+    if (placement) |plan| {
+        if (!plan.shaped or s.staged_edge == 0 or f.content_child == null) {
+            f.content_pending = null;
+            f.hideContentBacking();
+            return true;
+        }
+        kept = plan.retained;
+        horizontal = s.staged_edge == c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT or s.staged_edge == c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT;
+    } else {
+        // The final parent ACK can retire the strip while the desynchronized
+        // child still shows its previous extent. Carry only this exact target
+        // over the transition, not a general-purpose background for the app.
+        const pending = f.content_pending orelse {
+            learnContentChild(s, f, full);
+            return true;
+        };
+        if (f.content_child == null or s.staged_edge != 0 or
+            !std.meta.eql(full, pending.client) or !std.meta.eql(s.automatic_box, pending.automatic) or
+            s.automatic_box.width == 0 or s.tile != 0 or s.maximized or s.fullscreen) {
+            learnContentChild(s, f, full);
+            return true;
+        }
+        kept = full;
+        horizontal = pending.horizontal;
+    }
+    // Resolve the remembered identity against current children; never dereference
+    // a pointer retained across a detach. Loss cancels this visual hint.
+    var children = ContentChildren.init(&s.children);
+    var coverage: ?ContentRect = null;
+    var attached = false;
+    while (children.next()) |child| {
+        if (child != f.content_child.?) continue;
+        const rect = contentGeometry(s, child) orelse break;
+        attached = true;
+        // The actual visible body may lag even an already enlarged viewport.
+        // Back only the trailing gap beneath this previously qualified child.
+        if (@import("native_opaque.zig").seamBackingExtent(child.opaque_region, rect.width, rect.height, horizontal)) |known| {
+            coverage = .{ .x = rect.x, .y = rect.y, .width = known.width, .height = known.height };
+        }
+        break;
+    }
+    const rect = coverage orelse {
+        // A viewport/buffer commit may precede its opaque-region update.
+        // Hide the backing until the current body is proven again, but keep
+        // the identity of this already qualified, still attached child.
+        // Actual detach, unmap or geometry invalidation still retires it.
+        if (!attached) {
+            f.content_child = null;
+            f.content_pending = null;
+        }
+        f.hideContentBacking();
+        return true;
+    };
+    const gap = contentGap(kept, rect, horizontal) orelse {
+        if (placement == null) {
+            learnContentChild(s, f, full);
+        } else {
+            f.content_pending = null;
+            f.hideContentBacking();
+        }
+        return true;
+    };
+    if (placement) |plan| f.content_pending = .{
+        .client = .{ .x = plan.client.x, .y = plan.client.y, .width = plan.client.width, .height = plan.client.height },
+        .automatic = s.automatic_box,
+        .horizontal = horizontal,
+    };
+    return paintContentBacking(s, f, if (f.body_opaque) kept else gap);
+}
+
+fn paintContentBacking(s: *Surface, f: *Frame, gap: ContentRect) bool {
+    const v = &f.content_backing;
+    if (v.buffer == null) {
+        v.buffer = c.rediwm_buffer_create_bound(s.tree, null, null) orelse return false;
+        v.buffer.*.node.data = v;
+        v.passive = true;
+        v.physical_raster = true;
+    }
+    var body = ui.theme.global.window_bg;
+    body[3] = 1;
+    const color = preview.pixel(body, 1);
+    if (f.content_color == null or f.content_color.? != color or v.buffer.*.image == null) {
+        const image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 1, 1, null, 0) orelse return false;
+        defer _ = c.pixman_image_unref(image);
+        c.pixman_image_get_data(image)[0] = color;
+        c.replace_image(v, image);
+        c.rediwm_buffer_set_source(v.buffer, .{ .width = 1, .height = 1 });
+        f.content_color = color;
+    }
+    const x = std.math.cast(i32, @as(i64, gap.x) - s.tree.*.node.x) orelse return false;
+    const y = std.math.cast(i32, @as(i64, gap.y) - s.tree.*.node.y) orelse return false;
+    c.rediwm_node_set_position(&v.buffer.*.node, x, y);
+    c.rediwm_buffer_set_dest_size(v.buffer, gap.width, gap.height);
+    // A parent commit can restack its children. Keep this temporary backing
+    // beneath all client nodes, not above the child's or parent's real ink.
+    c.rediwm_node_lower_to_bottom(&v.buffer.*.node);
+    c.rediwm_node_set_enabled(&v.buffer.*.node, true);
+    return true;
+}
+
 fn syncStrips(s: *Surface, f: *Frame, placement: ?pair.Plan) bool {
     const plan = placement orelse {
         f.hideStrips();
@@ -621,6 +851,11 @@ fn frameOf(view: *const View) ?*const Frame {
     return @fieldParentPtr("attachment", @as(*c.struct_rediwm_attachment, item));
 }
 
+pub fn gapId(view: *const View) ?u64 {
+    const f = frameOf(view) orelse return null;
+    return if (view == &f.strips[0]) f.map_id else null;
+}
+
 pub fn shadowLeaf(view: *const View) bool {
     if (!installed) return false;
     const f = frameOf(view) orelse return false;
@@ -632,7 +867,7 @@ pub fn frameLeaf(view: *const View) bool {
     if (!installed and !fixture) return false;
     const f = frameOf(view) orelse return false;
     for (&f.sides) |*side| if (side == view) return true;
-    return view == &f.title.view;
+    return view == &f.title.view or view == &f.content_backing;
 }
 
 pub fn rimHit(view: *const View, x: f64, y: f64) bool {
@@ -698,6 +933,8 @@ pub fn sync(s: *Surface) bool {
     // its gap/feather strips are rectangular until both clients acquire.
     const ack = s.window.ack;
     const frame_state = ui.window_shape.FrameState.fromFlags(ack.state == c.XDG_TOPLEVEL_STATE_MAXIMIZED, ack.state == c.XDG_TOPLEVEL_STATE_FULLSCREEN);
+    // Maximized follows the configured radius; true fullscreen and the
+    // maximized polygon policy remain separate.
     const inner_radius = frame_state.cornerRadius(tokens.radius, density(s));
     const rounded = if (placement == null or placement.?.shaped) band_raster.concentricRadius(client.width, client.height, d, inner_radius) else 0;
     // A polygon stays through a pair resize, as in Classic: `syncStrips` puts
@@ -712,6 +949,10 @@ pub fn sync(s: *Surface) bool {
         f.glow = null;
     }
     if (f.map_id != s.map_id) {
+        f.content_child = null;
+        f.body_opaque = false;
+        f.content_pending = null;
+        f.hideContentBacking();
         f.control = null;
         f.title.hide();
     }
@@ -758,12 +999,73 @@ pub fn sync(s: *Surface) bool {
     f.scale = scale;
     f.cached = st;
     f.visual_only = placement != null and !std.meta.eql(placement.?.client, actual);
-    if (!syncStrips(s, f, placement)) {
+    if (!syncContentBacking(s, f, placement, actual) or !syncStrips(s, f, placement)) {
         f.hide();
         return false;
     }
     syncSeams(s, f);
     return true;
+}
+
+
+// Opt-in, bounded diagnostic. This runs after the final scene collection and
+// cull, before publication. It records geometry only, never names or pixels.
+var seam_trace_enabled: ?bool = null;
+var seam_trace_reports: u32 = 0;
+pub fn traceGap(scene: *c.struct_server) void {
+    if (!installed) return;
+    if (seam_trace_reports >= 800) return;
+    if (seam_trace_enabled == null) {
+        const env = c.getenv("REDIWM_NATIVE_SEAM_TRACE");
+        seam_trace_enabled = env != null and std.mem.eql(u8, std.mem.span(@as([*:0]const u8, @ptrCast(env))), "1");
+    }
+    if (!seam_trace_enabled.?) return;
+    const grabbed = if (scene.seat) |seat| seat.*.grab.target != null else false;
+    if (!pair.active(scene) and !grabbed) return;
+    const count = scene.draws.size / @sizeOf(c.struct_scene_draw);
+    var surfaces = Surfaces.init(&scene.surfaces);
+    while (surfaces.next()) |s| {
+        if (seam_trace_reports >= 800) break;
+        if (s.automatic_box.width == 0 or s.map_id == 0 or s.minimized or
+            !@import("native_workspace.zig").visible(s)) continue;
+        const current = c.window_bounds(s);
+        const placement = pair.plan(s);
+        const plan_rect = if (placement) |p| p.client else Box{};
+        const gap = if (placement) |p| if (p.fill) |fill| fill.gap else pair_model.Rect{ .x = 0, .y = 0, .width = 0, .height = 0 } else pair_model.Rect{ .x = 0, .y = 0, .width = 0, .height = 0 };
+        const frame = Frame.find(s);
+        var gap_box: Box = .{};
+        var gap_opacity: f32 = 0;
+        var gap_enabled = false;
+        var gap_draws: u32 = 0;
+        var gap_target: Box = .{};
+        if (frame) |f| {
+            const v = &f.strips[0];
+            if (v.buffer != null) {
+                gap_enabled = v.buffer.*.node.enabled;
+                gap_box = v.box;
+                gap_opacity = v.item.content.opacity;
+                if (count != 0) {
+                    const draws: [*]const c.struct_scene_draw = @ptrCast(@alignCast(scene.draws.data.?));
+                    for (draws[0..count]) |draw| {
+                        if (draw.view != v) continue;
+                        gap_draws += 1;
+                        gap_target = draw.target;
+                    }
+                }
+            }
+        }
+        seam_trace_reports += 1;
+        std.debug.print("clint-seam-trace n={d} id={d} staged={d} settling={} configure={d} ack={d} current={d},{d},{d},{d} target={d},{d},{d},{d} plan={} client={d},{d},{d},{d} gap={d},{d},{d},{d}\n", .{
+            seam_trace_reports, s.map_id, s.staged_edge, s.staged_settling, s.debug_configure_serial, s.debug_applied_ack_serial,
+            current.x, current.y, current.width, current.height, s.automatic_box.x, s.automatic_box.y, s.automatic_box.width, s.automatic_box.height,
+            placement != null, plan_rect.x, plan_rect.y, plan_rect.width, plan_rect.height, gap.x, gap.y, gap.width, gap.height,
+        });
+        std.debug.print("clint-seam-draw n={d} id={d} enabled={} view={d},{d},{d},{d} opacity={d} draws={d} physical={d},{d},{d},{d} damage={d},{d},{d},{d}\n", .{
+            seam_trace_reports, s.map_id, gap_enabled, gap_box.x, gap_box.y, gap_box.width, gap_box.height, gap_opacity, gap_draws,
+            gap_target.x, gap_target.y, gap_target.width, gap_target.height,
+            scene.damage.x, scene.damage.y, scene.damage.width, scene.damage.height,
+        });
+    }
 }
 
 // During stack collection, root assignment is not yet guaranteed for the
@@ -780,7 +1082,7 @@ pub fn groupClip(owner: *Surface, view: *View) ?*const c.struct_rediwm_clip {
     } else {
         for (&f.sides) |*side| {
             if (side == view) break;
-        } else if (view != &f.title.view and view != &f.strips[0] and view != &f.strips[1]) return null;
+        } else if (view != &f.title.view and view != &f.strips[0] and view != &f.strips[1] and view != &f.content_backing) return null;
     }
     return &f.clip;
 }
@@ -1117,10 +1419,20 @@ fn hoveredTab(s: *const Surface, target: ?Hit) u64 {
     };
 }
 
+fn focusOutline(s: *Surface) ?[4]f32 {
+    if (comptime !installed) return null;
+    const prefs = preferences(s) orelse return null;
+    // As in Classic, use the immediate focus owner in tiled workspaces.
+    // This is paint state, never a decoration extent or a configure request.
+    if (!s.server.*.automatic_layout or !prefs.compositor.workspace_window_chrome or
+        s.map_id == 0 or s.server.*.focused_window != s.map_id or s.fullscreen) return null;
+    return ui.chrome_paint.windowBorderFill(0, true).rgba();
+}
+
 fn highlights(s: *Surface, f: *const Frame) Highlight {
     const slot = f.pressed orelse f.hovered;
     const disabled = if (slot) |shown| installed and !slotAvailable(s, shown) else false;
-    return .{ .active = activeSlot(s), .hovered = f.hovered, .pressed = f.pressed, .disabled = if (disabled) slot else null, .glow = f.glow };
+    return .{ .focus_outline = focusOutline(s), .active = activeSlot(s), .hovered = f.hovered, .pressed = f.pressed, .disabled = if (disabled) slot else null, .glow = f.glow };
 }
 
 /// Whether a drag from the rim moves the window. A tile's rim is a control,

@@ -458,6 +458,29 @@ pub fn addZig(ctx: Context, session: Session, backend: @import("context.zig").Co
     daemon_fixture.root_module.linkSystemLibrary("crypto", .{});
     daemon_fixture.root_module.addCSourceFile(.{ .file = b.path("src/secret_service/session_handshake.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     daemon_fixture.root_module.addCSourceFile(.{ .file = b.path("src/secret_service/session_cipher.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    const provider_runner = b.addExecutable(.{
+        .name = "rediwm-secret-service",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/secret_worker_main.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+        .use_llvm = use_llvm,
+        .use_lld = use_llvm,
+    });
+    provider_runner.root_module.addImport("platform", ctx.platform_mod);
+    provider_runner.root_module.addImport("dbus", dbus_mod);
+    provider_runner.root_module.addImport("wayland", wayland);
+    provider_runner.root_module.linkSystemLibrary("wayland-server", .{});
+    provider_runner.root_module.linkSystemLibrary("sodium", .{});
+    provider_runner.root_module.linkSystemLibrary("crypto", .{});
+    provider_runner.root_module.addCSourceFile(.{ .file = b.path("src/secret_service/session_handshake.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    provider_runner.root_module.addCSourceFile(.{ .file = b.path("src/secret_service/session_cipher.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    const provider_check = b.addSystemCommand(&.{"python3"});
+    provider_check.addFileArg(b.path("tests/secret_provider.py"));
+    provider_check.addArtifactArg(provider_runner);
+    b.step("test-secret-provider", "Exercise the installed provider core on a private user bus").dependOn(&provider_check.step);
     daemon_fixture.root_module.addCSourceFile(.{ .file = b.path("src/secret_service/prompt_spawn_fixture.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     const daemon_bus = b.addSystemCommand(&.{"python3"});
     daemon_bus.addFileArg(b.path("tests/secret_vault_daemon.py"));
@@ -666,6 +689,7 @@ pub fn addZig(ctx: Context, session: Session, backend: @import("context.zig").Co
         .use_lld = use_llvm,
     });
     polkit_service.root_module.addImport("wayland", wayland);
+    polkit_service.root_module.addImport("ui", ui_mod);
     polkit_service.root_module.addImport("i18n", i18n_mod);
     polkit_service.root_module.addImport("c", ctx.c.libc);
     polkit_service.root_module.addImport("platform", ctx.platform_mod);

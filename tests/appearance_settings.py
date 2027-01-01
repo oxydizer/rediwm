@@ -679,13 +679,13 @@ def test_appearance_settings():
                 # Radius presets update numeric tokens across controls and frames.
                 defaults = ipc.action("get_theme")["tokens"]
                 radius_keys = [name for name in defaults if name.startswith("radius") or name.endswith("_radius")]
-                for index in (0, 2, 1, 2, 1):
-                    click_widget(ui.scroll_into_view("radius"), fraction=(index + 0.5) / 3)
+                for index in (0, 1, 3, 2, 0, 2):
+                    click_widget(ui.scroll_into_view("radius"), fraction=(index + 0.5) / 4)
                     ipc.reload_config()
                     ipc.wait_for_panel_settled("control_center")
                     tokens = ipc.action("get_theme")["tokens"]
                     for name in radius_keys:
-                        expected = min(defaults[name], 4) if index == 0 else defaults[name] * (1.3 if index == 2 else 1)
+                        expected = defaults[name] if name == "taskbar_radius" else (0 if index == 0 else min(defaults[name], 4) if index == 1 else defaults[name] * (1.3 if index == 3 else 1))
                         assert abs(tokens[name] - expected) < 0.001, (index, name, tokens[name], expected)
                     assert ui.scroll_into_view("radius")["selected_index"] == index
                     assert abs(read_config()["theme"].get("radius_lg", defaults["radius_lg"]) - tokens["radius_lg"]) < 0.001
@@ -695,7 +695,7 @@ def test_appearance_settings():
                 ipc.reload_config()
                 ipc.wait_for_panel_settled("control_center")
                 assert ipc.action("get_theme")["tokens"]["radius_lg"] == 2.5
-                click_widget(ui.scroll_into_view("radius"), fraction=0.5)
+                click_widget(ui.scroll_into_view("radius"), fraction=2.5 / 4)
                 ipc.reload_config()
                 ipc.wait_for_panel_settled("control_center")
                 assert ipc.action("get_theme")["tokens"]["radius_lg"] == 10

@@ -51,11 +51,37 @@ pub const Negotiated = struct {
     }
 };
 
+pub fn normalizePublic(peer: []const u8) ![]const u8 {
+    if (peer.len == 0) return error.InvalidPublicKey;
+    if (peer.len <= public_size) return peer;
+    // GnuTLS raw MPI export uses a single sign octet when the most
+    // significant bit is set. It is still the same unsigned 1024-bit key.
+    if (peer.len == public_size + 1 and peer[0] == 0 and peer[1] & 0x80 != 0)
+        return peer[1..];
+    return error.InvalidPublicKey;
+}
+
 pub fn negotiate(peer: []const u8) !Negotiated {
-    if (peer.len == 0 or peer.len > public_size) return error.InvalidPublicKey;
+    const public = try normalizePublic(peer);
     var local = try Ephemeral.create();
     defer local.deinit();
-    return .{ .public = local.public, .key = try local.derive(peer) };
+    return .{ .public = local.public, .key = try local.derive(public) };
+}
+
+test "GnuTLS sign-padded public key represents the same validated group member" {
+    // 2^1023 is a public, deterministic member of the generator-2 subgroup.
+    var padded: [public_size + 1]u8 = @splat(0);
+    padded[1] = 0x80;
+    try std.testing.expectEqualSlices(u8, padded[1..], try normalizePublic(&padded));
+    var result = try negotiate(&padded);
+    defer result.deinit();
+    var canonical = try negotiate(padded[1..]);
+    defer canonical.deinit();
+    padded[1] = 0x7f;
+    try std.testing.expectError(error.InvalidPublicKey, negotiate(&padded));
+    padded[0] = 1;
+    padded[1] = 0x80;
+    try std.testing.expectError(error.InvalidPublicKey, negotiate(&padded));
 }
 
 test "independent ephemeral peers agree on the same session key" {
