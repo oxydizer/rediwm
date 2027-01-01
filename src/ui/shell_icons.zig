@@ -133,6 +133,8 @@ pub const IconId = enum {
     sticky_note,
     camera,
     video_camera,
+    /// A bell with a slash: notifications are quiet.
+    notification_muted,
     send,
     link,
     qr_code,
@@ -201,6 +203,7 @@ pub fn configure(io: std.Io, root: []const u8) void {
         .{ IconId.bluetooth, "bluetooth" },
         .{ IconId.battery, "battery" },
         .{ IconId.notification, "notification-bell" },
+        .{ IconId.notification_muted, "notification-bell-muted" },
         .{ IconId.volume_low, "speaker" },
         .{ IconId.volume_zero, "speaker-zero" },
         .{ IconId.volume_low, "speaker-low" },
@@ -318,6 +321,7 @@ fn builtinSource(id: IconId) ?[]const u8 {
         .bluetooth => @embedFile("shell-icon-bluetooth"),
         .battery => @embedFile("shell-icon-battery"),
         .notification => @embedFile("shell-icon-notification-bell"),
+        .notification_muted => @embedFile("shell-icon-notification-bell-muted"),
         .volume => @embedFile("shell-icon-speaker-high"),
         .volume_zero => @embedFile("shell-icon-speaker-zero"),
         .volume_low => @embedFile("shell-icon-speaker-low"),
@@ -417,7 +421,7 @@ fn rasterize(svg: []const u8, size: i32) ?Mask {
 
 test "bundled shell SVGs render nonempty transparent masks at fractional scales" {
     defer deinit();
-    for ([_]IconId{ .print, .usb_stick, .drive, .eject, .home, .settings, .mouse, .touchpad, .trackball, .display, .music, .headphones, .wifi, .bluetooth, .battery, .notification, .volume, .volume_muted, .power, .clock, .hourglass, .stopwatch, .cpu, .ram, .lock, .logout, .reboot, .divide }) |id| {
+    for ([_]IconId{ .print, .usb_stick, .drive, .eject, .home, .settings, .mouse, .touchpad, .trackball, .display, .music, .headphones, .wifi, .bluetooth, .battery, .notification, .notification_muted, .volume, .volume_muted, .power, .clock, .hourglass, .stopwatch, .cpu, .ram, .lock, .logout, .reboot, .divide }) |id| {
         for ([_]i32{ 24, 36, 48 }) |size| {
             const mask = get(id, size) orelse return error.InvalidShellIcon;
             var visible = false;
@@ -458,5 +462,15 @@ test "speaker states have distinct raster masks at tray sizes" {
                 try std.testing.expect(!std.mem.eql(u8, a.alpha, b.alpha));
             }
         }
+    }
+}
+
+
+test "notification bell and muted bell are distinct at tray sizes" {
+    defer deinit();
+    for ([_]i32{ 16, 20, 24, 36, 48 }) |size| {
+        const bell = get(.notification, size) orelse return error.InvalidShellIcon;
+        const muted = get(.notification_muted, size) orelse return error.InvalidShellIcon;
+        try std.testing.expect(!std.mem.eql(u8, bell.alpha, muted.alpha));
     }
 }

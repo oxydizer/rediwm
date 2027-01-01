@@ -115,6 +115,8 @@ fn moveIcon(seat: *Seat, dx: c_int, dy: c_int) void {
 
 pub export fn seat_motion(data: ?*anyopaque, pointer: Pointer, time: u32, wanted_x: c.wl_fixed_t, wanted_y: c.wl_fixed_t) void {
     const seat = from(data);
+    const physical_grid = pointer != null or seat.grid_physical_motion;
+    seat.grid_physical_motion = false;
     c.idle_activity(seat);
     interruptTouch(seat, pointer);
     if (wanted_x != seat.x or wanted_y != seat.y) seat.start_tap = 0;
@@ -124,6 +126,7 @@ pub export fn seat_motion(data: ?*anyopaque, pointer: Pointer, time: u32, wanted
     const dx = c.wl_fixed_to_int(x) - c.wl_fixed_to_int(seat.x);
     const dy = c.wl_fixed_to_int(y) - c.wl_fixed_to_int(seat.y);
     const stationary_real_grab = seat.grab.target != null and seat.grab.interactive and x == seat.x and y == seat.y;
+    const grid_travel = seat.xdg_grid and physical_grid and (x != seat.x or y != seat.y);
     seat.x = x;
     seat.y = y;
     if (stationary_real_grab) return;
@@ -140,6 +143,10 @@ pub export fn seat_motion(data: ?*anyopaque, pointer: Pointer, time: u32, wanted
         return grab.update(seat);
     }
     if (comptime installed) if (tab_drag.motion(seat)) return;
+    if (grid_travel and seat.buttons == 0 and !seat.touch.emulating and windows.gridMotion(seat, false)) {
+        focus.sync(seat);
+        return;
+    }
     const previous = seat.hover;
     focus.sync(seat);
     switcher.motion(seat);
@@ -151,7 +158,7 @@ pub export fn seat_motion(data: ?*anyopaque, pointer: Pointer, time: u32, wanted
 }
 
 // Shell-owned presses: a drag, a popup dismissal or a panel.
-fn shellButton(seat: *Seat, code: u32, pressed: bool) bool {
+fn shellButton(seat: *Seat, code: u32, pressed: bool, nested: bool) bool {
     if (switcher.active(seat) or seat.switcher_pointer_grab) {
         // Validate a new press before incrementing the held-button count:
         // the opener lease requires no buttons. A valid card click sets
@@ -198,6 +205,17 @@ fn shellButton(seat: *Seat, code: u32, pressed: bool) bool {
         count(seat, pressed);
         seat.panel_grab = seat.buttons != 0;
         const host = focus.hostOf(seat).?;
+        if (seat.xdg_grid) {
+            if ((!seat.notification_hardware and !nested) or seat.touch.emulating or
+                (pressed and seat.buttons != 1) or (!pressed and seat.buttons != 0))
+            {
+                windows.dismissXdgMenu(seat);
+                focus.sync(seat);
+                return true;
+            }
+            seat.grid_dispatch = !pressed and code == 0x110;
+        }
+        defer seat.grid_dispatch = false;
         const id = host.panel_button.?(host.context, code, pressed);
         if (id != 0) {
             if (code == 0x112) {
@@ -314,16 +332,22 @@ pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32
         if (trace_before != null) receipt.target = border_trace.id(seat.grab.target);
         const own: u32 = if (seat.grab.rim_button != 0) seat.grab.rim_button else 0x110;
         if (seat.grab.target != null and (pressed or code != own)) grab.band.mark(seat.grab.target, null);
+        const click = seat.grab.target != null and !pressed and code == 0x110 and seat.buttons == 1 and !seat.touch.emulating and
+            (if (seat.grab.grid_nested) pointer != null else seat.notification_hardware);
+        if (!click) seat.grab.grid_id = 0;
         count(seat, pressed);
         if (seat.buttons == 0) {
             seat.band_buttons = false;
+            const grid_id = seat.grab.grid_id;
+            const revision = seat.grab.grid_revision;
             if (comptime installed) tab_drag.release(seat);
             grab.end(seat, false);
             focus.sync(seat);
+            if (grid_id != 0) windows.showGrid(seat, grid_id, revision);
         }
         return;
     }
-    if (shellButton(seat, code, pressed)) {
+    if (shellButton(seat, code, pressed, pointer != null)) {
         if (trace_before != null) receipt.route = .shell;
         return;
     }
@@ -377,7 +401,15 @@ pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32
     if (pressed and (code == 0x110 or divider_press)) {
         if (superGrabTarget(seat)) |target| {
             if (code == 0x110) {
+                const grid = (pointer != null or seat.notification_hardware) and target.owner == null and windows.gridEnabled(seat);
+                const grid_id = if (grid) target.map_id else 0;
+                const revision = seat.server.*.capture_layout_revision;
                 if (grab.beginSuperMove(seat, target)) {
+                    if (grid and seat.grab.target == target) {
+                        seat.grab.grid_id = grid_id;
+                        seat.grab.grid_revision = revision;
+                        seat.grab.grid_nested = pointer != null;
+                    }
                     if (trace_before != null) receipt.route = .super_move;
                     if (trace_before != null) receipt.target = border_trace.id(target);
                     return;
@@ -780,8 +812,9 @@ fn gesturesEmpty(seat: *const Seat) bool {
     return true;
 }
 
-fn keyChanged(data: ?*anyopaque, _: Keyboard, _: u32, time: u32, code: u32, state: u32) callconv(.c) void {
-    seat_physical_key(from(data), time, code, state, true);
+fn keyChanged(data: ?*anyopaque, keyboard: Keyboard, _: u32, time: u32, code: u32, state: u32) callconv(.c) void {
+    const seat = from(data);
+    seat_physical_key(seat, time, code, state, !seat.xdg_grid or keyboard != null);
 }
 
 // For direct input, the caller additionally validates identity and all
@@ -812,7 +845,7 @@ pub export fn seat_physical_key(seat: *Seat, time: u32, code: u32, state: u32, g
             if (StartTap.arm(0, code, receipt, tap(host.context, code, true))) |lease| seat.start_tap = lease.code + 1;
         };
     }
-    dispatchKey(seat, time, code, state);
+    dispatchKey(seat, time, code, state, real);
     if (StartTap.matchesRelease(pending, 0, code, pressed, real) and
         was_allowed and gesturesEmpty(seat) and tapAllowed(seat) and previous_focus == seat.focus and previous_desktop == seat.desktop_focus)
     {
@@ -825,7 +858,7 @@ pub export fn seat_physical_key(seat: *Seat, time: u32, code: u32, state: u32, g
     }
 }
 
-fn dispatchKey(seat: *Seat, time: u32, code: u32, state: u32) void {
+fn dispatchKey(seat: *Seat, time: u32, code: u32, state: u32, real: bool) void {
     c.idle_activity(seat);
     if (!seat.active) return;
     const pressed = state == c.WL_KEYBOARD_KEY_STATE_PRESSED;
@@ -908,6 +941,9 @@ fn dispatchKey(seat: *Seat, time: u32, code: u32, state: u32) void {
                 c.lock_local(seat.server);
                 return;
             }
+            if (seat.xdg_grid and (!real or seat.buttons != 0)) return;
+            seat.grid_dispatch = seat.xdg_grid;
+            defer seat.grid_dispatch = false;
             if (!seat.xdg_menu_opener_grab) shell.key.?(shell.context, code, true);
             focus.sync(seat);
             c.desktop_changed(seat.server);
