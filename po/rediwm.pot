@@ -11839,6 +11839,10 @@ msgstr ""
 msgid "Window buttons"
 msgstr ""
 
+#: src/control_center/sections/event_sounds.zig
+msgid "Window closed"
+msgstr ""
+
 #: src/control_center/sections/appearance_rows.zig
 msgid "Window control gap"
 msgstr ""
@@ -11867,8 +11871,20 @@ msgstr ""
 msgid "Window item width"
 msgstr ""
 
+#: src/control_center/sections/event_sounds.zig
+msgid "Window maximized"
+msgstr ""
+
+#: src/control_center/sections/event_sounds.zig
+msgid "Window minimized"
+msgstr ""
+
 #: src/osd_paint.zig
 msgid "Window move undone"
+msgstr ""
+
+#: src/control_center/sections/event_sounds.zig
+msgid "Window opened"
 msgstr ""
 
 #: src/control_center/sections/appearance_sections.zig

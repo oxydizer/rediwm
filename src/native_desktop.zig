@@ -958,6 +958,7 @@ pub fn main(init: std.process.Init) u8 {
         .media_key = Host.mediaKey,
         .system_bell = @import("native_sounds.zig").systemBell,
         .device_changed = @import("native_sounds.zig").deviceChanged,
+        .window_sound = @import("native_sounds.zig").windowChanged,
         .emoji_open = Host.emojiOpen,
         .capture_open = Host.captureOpen,
         .recording_toggle = Host.recordingToggle,
