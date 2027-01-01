@@ -556,7 +556,7 @@ pub fn cycle(self: *Self, server: *Server, forward: bool) void {
     }
 }
 
-fn root(top: *Top) *Top {
+pub fn root(top: *Top) *Top {
     var result = top;
     for (0..32) |_| {
         result = result.parentWindow() orelse return result;

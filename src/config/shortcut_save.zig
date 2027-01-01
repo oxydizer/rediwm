@@ -306,10 +306,7 @@ fn writeBinding(a: std.mem.Allocator, writer: *std.Io.Writer, bind: keys.Keybind
     const key = try format(a, bind);
     defer a.free(key);
     const action_buf = try a.alloc(u8, switch (bind.action) {
-        .spawn => |spawn| spawn.len + 32,
-        .custom_command => |custom_command| custom_command.len + 32,
-        .save_layout => |save_layout| save_layout.len + 32,
-        .restore_layout => |restore_layout| restore_layout.len + 32,
+        .spawn, .toggle_app, .custom_command, .save_layout, .restore_layout => |text| text.len + 32,
         else => 128,
     });
     defer a.free(action_buf);

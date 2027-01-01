@@ -92,6 +92,7 @@ pub fn focusSurface(world: *World, requested: *Toplevel, requested_surface: ?*wl
         if (previous != toplevel and previous.backend == .shell) previous.setActivated(false);
     }
 
+    world.app_return_id = null;
     raiseWithOwners(world, toplevel);
     toplevel.link.remove();
     world.toplevels.prepend(toplevel);

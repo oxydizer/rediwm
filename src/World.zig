@@ -23,6 +23,8 @@ tree: *sn.Tree,
 projection: *Projection,
 /// Mapped windows, front of the list is the focused/top of the stack.
 toplevels: wl.list.Head(Toplevel, .link) = undefined,
+/// Focus before a toggle_app jump, which can also switch workspaces.
+app_return_id: ?u64 = null,
 /// Unmapped windows whose close animation still owns a scene tree.
 closing: wl.list.Head(Toplevel, .closing_link) = undefined,
 crt_shutdowns: [8]?@import("effects/crt.zig").Shutdown = @splat(null),

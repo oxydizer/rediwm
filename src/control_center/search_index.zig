@@ -170,6 +170,7 @@ const source_entries = [_]SourceEntry{
     .{ .page = .appearance, .title = i18n.msg("Dock active highlight"), .target = "dock_active_highlight", .keywords = i18n.msg("running apps indicator") },
     .{ .page = .appearance, .title = i18n.msg("Dock trash"), .target = "dock_show_trash", .keywords = i18n.msg("recycle bin") },
     .{ .page = .shortcuts, .title = i18n.msg("Keyboard shortcuts"), .target = "@Keyboard Shortcuts", .heading = i18n.msg("Keyboard Shortcuts"), .keywords = i18n.msg("hotkeys keybindings bindings terminal screenshot volume brightness workspaces") },
+    .{ .page = .shortcuts, .title = i18n.msg("Add application shortcut"), .target = "shortcut_application", .heading = i18n.msg("Keyboard Shortcuts"), .keywords = i18n.msg("toggle application launch focus switch back run or raise") },
     .{ .page = .shortcuts, .title = i18n.msg("Custom Commands"), .target = "@Custom Commands", .heading = i18n.msg("Keyboard Shortcuts"), .keywords = i18n.msg("add keyboard shortcut executable script launcher") },
     .{ .page = .desktop, .title = i18n.msg("Zone A wallpaper"), .target = "zone_a_wallpaper", .keywords = i18n.msg("hybrid zones background image") },
     .{ .page = .desktop, .title = i18n.msg("Zone B wallpaper"), .target = "zone_b_wallpaper", .keywords = i18n.msg("hybrid zones background image") },

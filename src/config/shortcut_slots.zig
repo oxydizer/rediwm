@@ -116,10 +116,7 @@ pub fn encodeEntry(
     slots: Slots,
 ) ![]const u8 {
     const action_buf = try a.alloc(u8, switch (action) {
-        .spawn => |text| text.len + 32,
-        .custom_command => |text| text.len + 32,
-        .save_layout => |text| text.len + 32,
-        .restore_layout => |text| text.len + 32,
+        .spawn, .toggle_app, .custom_command, .save_layout, .restore_layout => |text| text.len + 32,
         else => 128,
     });
     defer a.free(action_buf);

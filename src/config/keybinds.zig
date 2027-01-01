@@ -64,6 +64,7 @@ pub const Action = union(enum) {
     input_source_next,
     input_source_prev,
     spawn: []const u8,
+    toggle_app: []const u8,
     close_window,
     /// The window grid over the window under the pointer, or the focused one.
     open_window_grid,
@@ -133,7 +134,7 @@ pub const launcher_actions = [_]Action{
 
 pub fn isBuiltIn(action: Action) bool {
     return switch (action) {
-        .noop, .custom_command => false,
+        .noop, .custom_command, .toggle_app => false,
         .spawn => for (launcher_actions) |launcher| {
             if (actionEql(launcher, action)) break true;
         } else false,
@@ -303,6 +304,7 @@ pub fn normalizeSym(sym: xkb.Keysym) xkb.Keysym {
 // Preserve the existing config diagnostics without duplicating the parser.
 const argument_help = .{
     .spawn = "a command",
+    .toggle_app = "a desktop ID",
     .custom_command = "a command ID",
     .set_depth = "an integer 0-4",
     .save_layout = "a name",
