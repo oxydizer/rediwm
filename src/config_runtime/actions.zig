@@ -50,6 +50,7 @@ pub fn executeAction(server: *Server, action: Action) void {
         .input_source_next => if (server.input_sources) |sources| sources.cycle(true),
         .input_source_prev => if (server.input_sources) |sources| sources.cycle(false),
         .spawn => |cmd| launchPreferred(server, cmd),
+        .toggle_app => |id| @import("toggle_app.zig").run(server, id),
         .custom_command => |id| if (server.config.shortcut_commands.get(id)) |command| {
             var arena = std.heap.ArenaAllocator.init(gpa);
             defer arena.deinit();

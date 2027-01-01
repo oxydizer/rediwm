@@ -54,6 +54,7 @@ fn lessThan(_: void, action: keys.Action, other: keys.Action) bool {
         .move_to_workspace => |number| number < other.move_to_workspace,
         .set_depth => |number| number < other.set_depth,
         .spawn => |spawn| std.mem.lessThan(u8, spawn, other.spawn),
+        .toggle_app => |id| std.mem.lessThan(u8, id, other.toggle_app),
         .custom_command => |name| std.mem.lessThan(u8, name, other.custom_command),
         .save_layout => |save_layout| std.mem.lessThan(u8, save_layout, other.save_layout),
         .restore_layout => |name| std.mem.lessThan(u8, name, other.restore_layout),
@@ -153,7 +154,7 @@ pub fn group(action: keys.Action) usize {
     return switch (action) {
         .toggle_floating, .toggle_split, .toggle_workspace_tiling, .swap_left, .swap_right, .swap_up, .swap_down, .resize_split_left, .resize_split_right, .resize_split_up, .resize_split_down, .consume_left, .consume_right, .cycle_column_width, .always_float_app, .always_tile_app, .forget_app_floating, .toggle_desktop_mode, .close_window, .open_window_grid, .toggle_fullscreen, .toggle_maximize, .tile_left, .tile_right, .tile_up, .tile_down => 0,
         .toggle_overview, .toggle_panorama, .set_depth, .zoom_in, .zoom_out, .zoom_reset, .camera_zoom_in, .camera_zoom_out, .camera_zoom_reset, .pan_left, .pan_right, .pan_up, .pan_down, .focus_next, .focus_prev, .focus_left, .focus_right, .focus_up, .focus_down, .save_layout, .restore_layout, .undo => 1,
-        .toggle_start_menu, .toggle_clipboard, .input_source_next, .input_source_prev => 2,
+        .toggle_start_menu, .toggle_clipboard, .toggle_app, .input_source_next, .input_source_prev => 2,
         .screenshot_region, .screenshot_output, .record_screen => 3,
         .volume_up, .volume_down, .volume_mute, .mic_mute, .brightness_up, .brightness_down, .power_profile_cycle => 4,
         .workspace, .move_to_workspace, .workspace_next, .workspace_prev => 6,
@@ -235,6 +236,7 @@ pub fn description(action: keys.Action, buf: []u8) []const u8 {
         .@"suspend", .suspend_auto => i18n.tr("Put the computer to sleep."),
         .restart_shell => i18n.tr("Restart the desktop shell."),
         .spawn => |cmd| cmd,
+        .toggle_app => |id| id,
         .custom_command => i18n.tr("Command is missing."),
         .toggle_start_menu => i18n.tr("Open or close the application launcher."),
         .toggle_clipboard => i18n.tr("Search, pin and paste previously copied items."),
@@ -289,6 +291,7 @@ pub fn title(action: keys.Action, buf: []u8) []const u8 {
             i18n.tr("Open Firefox")
         else
             i18n.tr("Spawn"),
+        .toggle_app => i18n.tr("Toggle Application"),
         .custom_command => i18n.tr("Custom Command"),
         .close_window => i18n.tr("Close Window"),
         .toggle_fullscreen => i18n.tr("Toggle Fullscreen"),

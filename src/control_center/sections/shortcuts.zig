@@ -31,10 +31,8 @@ const Target = struct {
     fn copy(target: Target, a: std.mem.Allocator) !Target {
         var owned = target;
         owned.action = switch (target.action) {
-            .spawn => |str| .{ .spawn = try a.dupe(u8, str) },
-            .save_layout => |str| .{ .save_layout = try a.dupe(u8, str) },
-            .restore_layout => |str| .{ .restore_layout = try a.dupe(u8, str) },
-            .custom_command => |str| .{ .custom_command = try a.dupe(u8, str) },
+            inline .spawn, .toggle_app, .save_layout, .restore_layout, .custom_command => |str, tag|
+                @unionInit(keys.Action, @tagName(tag), try a.dupe(u8, str)),
             else => target.action,
         };
         if (target.command) |str| owned.command = try a.dupe(u8, str);

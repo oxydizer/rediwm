@@ -27,9 +27,14 @@ def run():
             "[Desktop Entry]\nType=Application\nName=Broken\nExec=sh -c \"sleep 0.5; exit 3\"\n")
         (apps / "windowless.desktop").write_text(
             "[Desktop Entry]\nType=Application\nName=Windowless\nExec=sleep 30\n")
+        starts = tmp / "starts"
+        (apps / "target.desktop").write_text(
+            "[Desktop Entry]\nType=Application\nName=Target\nStartupWMClass=example.target\n"
+            f'Exec=sh -c "echo start >> {shlex.quote(str(starts))}; sleep 0.3; exec {client} --app-id example.target"\n')
         proc, log = spawn_compositor(
             tmp,
-            config_content='[input]\ncursor_theme = "phinger-cursors-dark"\n[compositor]\nxwayland = false\n',
+            config_content='[input]\ncursor_theme = "phinger-cursors-dark"\n[compositor]\nxwayland = false\n'
+                           '[keybinds]\n"F11" = "toggle_app target.desktop"\n',
             env_extra={"XDG_DATA_HOME": str(tmp / "data"), "XDG_DATA_DIRS": str(tmp / "empty"),
                        "XDG_CACHE_HOME": str(tmp / "cache"), "XCURSOR_THEME": "",
                        "XCURSOR_PATH": str(tmp / "no-icons")})
@@ -53,6 +58,28 @@ def run():
                 wait_for(lambda: state()[1] == "default", "progress cursor outlived the window")
                 # Park the pointer away from the new window before the next checks.
                 ipc.move_cursor(2, 2)
+
+                # A second press during startup must not launch another process.
+                previous = ipc.get_focused_window()["id"]
+                ipc.key_press("F11")
+                ipc.key_press("F11")
+                wait_for(lambda: (ipc.get_focused_window() or {}).get("app_id") == "example.target",
+                         "toggle_app did not start and focus the target")
+                target = ipc.get_focused_window()["id"]
+
+                def toggle_to(expected):
+                    ipc.key_press("F11")
+                    wait_for(lambda: (ipc.get_focused_window() or {}).get("id") == expected,
+                             f"toggle_app did not return focus to window {expected}")
+
+                toggle_to(previous)
+                toggle_to(target)
+                ipc.minimize(target)
+                ipc.focus_window(previous)
+                toggle_to(target)
+                toggle_to(previous)
+                assert starts.read_text().splitlines() == ["start"]
+                print("PASS: toggle_app launch, pending launch, return, raise and restore")
 
                 launch("broken")
                 assert state()[1] == "progress", ipc.get_input_state()

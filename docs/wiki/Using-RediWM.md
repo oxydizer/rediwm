@@ -41,6 +41,22 @@ Appearance) shows the current mode. Left-click it to switch modes, or
 right-click it to choose **Classic**, **Canvas**, **Tiling** or **Scrolling** from a menu. A checkmark
 shows which mode is active.
 
+### Toggle an application
+
+Bind a key to `toggle_app` and the application's desktop file ID. For example,
+add the following line to your existing `[keybinds]` section for Classic
+and Canvas, or `[keybinds.workspace]` for Tiling and Scrolling.
+
+```toml
+"Super+Alt+e" = "toggle_app rediwm-files.desktop"
+```
+
+The shortcut launches Files if it is closed. Otherwise it focuses the most
+recently used visible Files window, restoring a minimized window or switching
+workspaces if needed. Press it again to return to the previous application.
+If there is no other window to return to, focus stays in Files. The desktop
+entry must be available in the app launcher.
+
 ### Clipboard history
 
 Clipboard history is **off by default**. Enable it in **Settings → Desktop**
