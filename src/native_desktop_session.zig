@@ -70,7 +70,8 @@ pub fn startupReached(context: ?*anyopaque, step: native.enum_startup_step) call
 
 // Only installed by the separately built Vulkan sibling, after KMS
 // confirms GPU-backed initial modesets on every active head.
-pub fn vulkanStarted(context: ?*anyopaque) callconv(.c) void {
+pub fn vulkanStarted(context: ?*anyopaque, success: bool) callconv(.c) void {
+    if (!success) return session_activation.reportRendererLost(from(context).env);
     session_activation.reportRenderer(from(context).env, true);
 }
 

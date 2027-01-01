@@ -118,7 +118,8 @@ fn initScene(server: *Server) bool {
 }
 
 fn serve(server: *Server, backend: ?*const Backend) void {
-    server.graphics = renderer.start(server);
+    // Only the opt-in Vulkan sibling must wait for the libseat card.
+    if (backend == null or backend.?.vulkan_nodes == null) server.graphics = renderer.start(server);
     if (backend) |output| {
         if (!output.start.?(server)) {
             std.debug.print("cannot start {s} output\n", .{std.mem.span(output.model)});

@@ -434,7 +434,7 @@ pub const Kms = struct {
                     return false;
                 }
             }
-            confirm(self.host.context);
+            confirm(self.host.context, true);
         };
         for (self.active()) |*output| output.startExtras();
         // The first frame used synchronous modesets on all heads. Subsequent
@@ -556,6 +556,31 @@ pub const Kms = struct {
         return self.server.failed == 0;
     }
 
+    // Resolve the actual borrowed seat fd, including at VT reacquisition.
+    // GBM later uses this very fd. Never open the primary path again.
+    fn bindVulkan(self: *Kms, nodes: *c.struct_native_vulkan_nodes) bool {
+        if (comptime !@hasDecl(c, "vulkan_start") or @import("builtin").os.tag != .linux) return false;
+        if (c.drmGetNodeTypeFromFd(self.fd) != c.DRM_NODE_PRIMARY) return false;
+        const path = c.drmGetRenderDeviceNameFromFd(self.fd) orelse return false;
+        defer c.free(path);
+        var card: c.struct_stat = undefined;
+        var render: c.struct_stat = undefined;
+        if (c.fstat(self.fd, &card) != 0 or card.st_mode & c.S_IFMT != c.S_IFCHR or
+            c.stat(path, &render) != 0 or render.st_mode & c.S_IFMT != c.S_IFCHR or
+            card.st_rdev == render.st_rdev) return false;
+        const actual: c.struct_native_vulkan_nodes = .{
+            .primary_major = c.major(card.st_rdev),
+            .primary_minor = c.minor(card.st_rdev),
+            .render_major = c.major(render.st_rdev),
+            .render_minor = c.minor(render.st_rdev),
+            .render_dev = render.st_rdev,
+        };
+        if (self.server.graphics != null) return std.meta.eql(nodes.*, actual);
+        nodes.* = actual;
+        self.server.graphics = c.vulkan_start(self.server) orelse return false;
+        return c.gpu_formats(self.server.graphics) != null;
+    }
+
     fn openNow(self: *Kms) bool {
         if (!self.requested or self.fd >= 0) return true;
         while (true) {
@@ -563,6 +588,15 @@ pub const Kms = struct {
             if (self.device_id < 0) {
                 self.fd = -1;
                 return false;
+            }
+            if (self.host.gpu_started) |report| {
+                const nodes = self.server.backend.*.vulkan_nodes orelse return false;
+                if (!self.bindVulkan(nodes)) {
+                    std.debug.print("native Vulkan: selected seat card has no unique compatible renderer\n", .{});
+                    report(self.host.context, false);
+                    self.fail();
+                    return false;
+                }
             }
             if (self.enableOutput()) {
                 self.forgetSolved();
@@ -1224,7 +1258,9 @@ export fn run_kms(fd: c_int, path: ?[*:0]const u8, socket: [*c]const u8, host: *
         .target_timing_enabled = target_timing,
         .fence_timing_enabled = fence_timing,
     };
+    var nodes: c.struct_native_vulkan_nodes = .{};
     const native: c.struct_native_output = .{
+        .vulkan_nodes = if (host.gpu_started != null) &nodes else null,
         .model = "KMS",
         .description = "RediWM KMS output",
         .data = &kms,

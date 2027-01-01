@@ -44,6 +44,9 @@
 #include <unistd.h>
 #include <drm_fourcc.h>
 #include <xf86drm.h>
+#if defined(REDIWM_NATIVE_VULKAN) && defined(__linux__)
+#include <sys/sysmacros.h>
+#endif
 #include <libinput.h>
 #include <poll.h>
 #include <libseat.h>

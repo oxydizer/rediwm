@@ -143,13 +143,13 @@ fn planeLayouts(dma: *const Layout) [planes_max]c.VkSubresourceLayout {
     return layouts;
 }
 
-fn hasExtensions(physical: c.VkPhysicalDevice) bool {
+fn hasExtensions(physical: c.VkPhysicalDevice, required: []const [*:0]const u8) bool {
     var count: u32 = 0;
     if (c.vkEnumerateDeviceExtensionProperties(physical, null, &count, null) != c.VK_SUCCESS) return false;
     const available = alloc.alloc(c.VkExtensionProperties, count) catch return false;
     defer alloc.free(available);
     if (c.vkEnumerateDeviceExtensionProperties(physical, null, &count, available.ptr) != c.VK_SUCCESS) return false;
-    for (extensions) |wanted| {
+    for (required) |wanted| {
         for (available[0..count]) |*extension| {
             if (std.mem.orderZ(u8, wanted, @ptrCast(&extension.extensionName)) == .eq) break;
         } else return false;
@@ -157,10 +157,18 @@ fn hasExtensions(physical: c.VkPhysicalDevice) bool {
     return true;
 }
 
+pub fn drmPair(physical: c.VkPhysicalDevice) ?@import("native_vulkan_match.zig").Pair {
+    if (!hasExtensions(physical, &.{c.VK_EXT_PHYSICAL_DEVICE_DRM_EXTENSION_NAME})) return null;
+    var drm: c.VkPhysicalDeviceDrmPropertiesEXT = .{ .sType = c.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRM_PROPERTIES_EXT };
+    var properties: c.VkPhysicalDeviceProperties2 = .{ .sType = c.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &drm };
+    c.vkGetPhysicalDeviceProperties2(physical, &properties);
+    return @import("native_vulkan_match.zig").Pair.fromProperties(drm);
+}
+
 // Whether this device can exchange DMA-BUFs and sync files. The extensions
 // are then added to the device info.
 pub fn configure(gpu: *Graphics, physical: c.VkPhysicalDevice, info: *c.VkDeviceCreateInfo) bool {
-    if (!hasExtensions(physical)) return false;
+    if (!hasExtensions(physical, &extensions)) return false;
     var drm: c.VkPhysicalDeviceDrmPropertiesEXT = .{ .sType = c.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRM_PROPERTIES_EXT };
     var properties: c.VkPhysicalDeviceProperties2 = .{ .sType = c.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &drm };
     c.vkGetPhysicalDeviceProperties2(physical, &properties);
@@ -168,6 +176,10 @@ pub fn configure(gpu: *Graphics, physical: c.VkPhysicalDevice, info: *c.VkDevice
     const path = std.fmt.bufPrintSentinel(&gpu.node, "/dev/dri/renderD{d}", .{drm.renderMinor}, 0) catch return false;
     var node: c.struct_stat = undefined;
     if (c.stat(path, &node) != 0 or node.st_mode & c.S_IFMT != c.S_IFCHR) return false;
+    if (gpu.bound) |bound| {
+        if (node.st_rdev != bound.render_dev or drm.hasPrimary == 0 or drm.primaryMajor != bound.primary_major or
+            drm.primaryMinor != bound.primary_minor or drm.renderMajor != bound.render_major or drm.renderMinor != bound.render_minor) return false;
+    }
     const query: c.VkPhysicalDeviceExternalSemaphoreInfo = .{
         .sType = c.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_SEMAPHORE_INFO,
         .handleType = c.VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT,
