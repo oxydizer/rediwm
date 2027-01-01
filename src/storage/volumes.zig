@@ -11,6 +11,11 @@ comptime {
     _ = @import("volume_bus");
 }
 pub const Record = c.vol_record;
+const mounts = @import("platform").mounts;
+
+pub fn mountId(table: ?*const mounts.Table, record: *const Record, path: []const u8) ?u64 {
+    return mounts.rootId(table, path, text(&record.device), text(&record.preferred_device), text(&record.fstype));
+}
 
 pub const Kind = enum {
     /// Flash media: USB sticks and memory cards.

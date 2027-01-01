@@ -895,6 +895,8 @@ test "native settings IPC answers later, refuses while locked and tells subscrib
 
     try t.expect(std.mem.indexOf(u8, try peer.ask("{\"version\":1,\"id\":2,\"command\":\"get_settings_state\"}\n"), "\"key_repeat_rate\":31") != null);
     try t.expect(std.mem.indexOf(u8, try peer.ask("{\"version\":1,\"id\":3,\"command\":\"windows\"}\n"), "sample.app") != null);
+    const version = "{\"version\":1,\"id\":6,\"command\":\"version\"}\n";
+    try t.expect(std.mem.indexOf(u8, try peer.ask(version), "\"Ok\"") != null);
     const launcher = "{\"version\":1,\"id\":4,\"command\":\"open_launcher\"}\n";
     const start_menu = "{\"version\":1,\"id\":5,\"command\":\"open_start_menu\"}\n";
     try t.expect(std.mem.indexOf(u8, try peer.ask(launcher), "\"Ok\"") != null);
@@ -902,6 +904,7 @@ test "native settings IPC answers later, refuses while locked and tells subscrib
     try t.expect(std.mem.indexOf(u8, try peer.ask(start_menu), "\"Ok\"") != null);
     try t.expectEqual(@as(?bool, false), desktop.menu);
     desktop.is_locked = true;
+    try t.expect(std.mem.indexOf(u8, try peer.ask(version), "\"SessionLocked\"") != null);
     try t.expect(std.mem.indexOf(u8, try peer.ask(launcher), "SessionLocked") != null);
     try t.expectEqual(@as(u32, 2), desktop.opens);
     desktop.is_locked = false;

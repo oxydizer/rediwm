@@ -63,6 +63,8 @@ done
 [ -f /usr/local/share/applications/rediwm-logs.desktop ] || die "the RediLogs launcher is missing"
 [ -f /usr/local/share/icons/hicolor/scalable/apps/rediwm-calculator.svg ] || die "the Calculator icon is missing"
 [ -f /usr/local/share/icons/hicolor/256x256/apps/rediwm-logs.png ] || die "the RediLogs icon is missing"
+[ -f /usr/local/share/applications/rediwm-flow.desktop ] || die "the RediFlow launcher is missing"
+[ -f /usr/local/share/icons/hicolor/scalable/apps/rediwm-flow.svg ] || die "the RediFlow icon is missing"
 [ -f /usr/local/share/applications/rediwm-clock.desktop ] || die "the Clock launcher is missing"
 [ -f /usr/local/share/icons/hicolor/scalable/apps/rediwm-clock.svg ] || die "the Clock icon is missing"
 [ -f /usr/local/share/applications/rediwm-fonts.desktop ] || die "the RediFonts launcher is missing"

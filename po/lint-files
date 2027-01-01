@@ -111,6 +111,15 @@ src/files/open_with.zig
 src/files/ops.zig
 src/files/properties.zig
 src/files/torrents.zig
+src/flow/actions.zig
+src/flow/app.zig
+src/flow/backup.zig
+src/flow/choices.zig
+src/flow/conditions.zig
+src/flow/editor.zig
+src/flow/history.zig
+src/flow/library.zig
+src/flow/rules.zig
 src/storage/volumes.zig
 src/files/worker.zig
 src/files_main.zig

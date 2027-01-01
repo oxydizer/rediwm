@@ -91,6 +91,10 @@ The same socket serves the shell's Transfers panel (S6b):
   window may answer their conflicts. `Subscribe` with `scope: own` follows
   only those jobs. Sandboxed peers may not submit (`platform.peer.sandboxed`,
   fail closed).
+* RediFlow uses `SubmitMountedCopy` for a confirmed USB backup. This
+  requires a mount ID, copy and rename-on-conflict. The planner and workers
+  check the opened destination against that ID. Never fall back to a plain
+  `SubmitJob` when the receiving Files service lacks this command.
 * A submitted transfer may carry a conflict policy (`skip`, `rename`,
   `cancel`; windows always `ask`). The coordinator answers those conflicts
   itself (`io_coordinator_policy.zig`); a rename asks a worker for a free

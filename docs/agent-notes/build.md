@@ -117,3 +117,10 @@ dependencies after a normal Linux build with
 Linux; a distro library can load it transitively. PDF printing uses the native D-Bus module, and `rediwm-pdf` needs
 GLib and GObject for Poppler. This is not a claim that the full install lacks
 GIO: the optional GSettings helper retains it.
+
+## RediFlow
+
+`zig build flow` installs the editor and listener. It shares the native
+UDisks2 monitor with Files. The standalone app links PulseAudio for device
+events, libpng and libwebp for conversion, and GIO for NetworkManager,
+power profiles and MPRIS. Install Files alongside it for backup offers.

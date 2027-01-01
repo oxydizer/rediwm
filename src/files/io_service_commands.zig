@@ -68,6 +68,7 @@ pub const TransferRequest = struct {
     create_destination: bool = false,
     resolve_destination: bool = false,
     conflict_policy: ConflictPolicy = .ask,
+    destination_mount: ?u64 = null,
     /// Internal: the submitting window's archive staging lease.
     staging_resource_id: ?u64 = null,
 

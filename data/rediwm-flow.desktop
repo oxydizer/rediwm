@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=RediFlow
+Comment=Build and run desktop automations
+Exec=@BINDIR@/rediwm-flow
+Icon=rediwm-flow
+Terminal=false
+Categories=Utility;
+Keywords=automation;workflow;actions;shortcuts;
+StartupWMClass=rediwm-flow

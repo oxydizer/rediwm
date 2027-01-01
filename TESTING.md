@@ -985,6 +985,24 @@ and rendering with blur disabled. `python3 tests/night_light.py` uses wlsunset
 or gammastep when installed to test gamma ownership, rejection and restoration
 against simulated per-output gamma tables.
 
+For RediFlow, run `zig build files-test-fixture test-flow` after a normal
+build. Run `python3 tests/flow.py` for editing, history, retries, shortcuts,
+background actions and a real timer (up to a minute). The optional arguments
+`flow`, `boundaries`, `ordinary` and `schedule` select individual groups.
+The boundary fixture holds an IPC reply while closing the editor or locking
+between steps. Use
+`REDIWM_TEST_LIGHT=1 REDIWM_TEST_SCALE=1.5 python3 tests/flow.py flow`
+for a contrasting theme and fractional scale. The tests use Python Pillow
+with WebP support and a private session bus.
+
+Run `python3 tests/flow_devices.py` for private audio, Wi-Fi and MPRIS,
+power profiles and a simulated USB drive with an actual Files backup.
+The Linux fixture uses `cc` to supply a matching mount table. The Files
+endpoint test pauses an admitted copy and swaps filesystems before writing.
+It uses the null-output player fixture, PyGObject, PipeWire with PulseAudio
+support, WirePlumber, `pactl`, `pw-metadata` and `busctl`. The suite runs
+in a temporary home without mounting devices or changing host settings.
+
 Run `zig build test-clock` for time zone conversion, alarm recurrence, saved
 places, countdowns and lap timing. Run `python3 tests/clock.py` and repeat
 with `REDIWM_TEST_SCALE=1.5` for keyboard and pointer interaction, resizing,
