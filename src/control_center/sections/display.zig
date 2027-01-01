@@ -43,7 +43,8 @@ const scale_labels = blk: {
     break :blk labels;
 };
 const xwayland_labels = blk: {
-    @setEvalBranchQuota(20000);
+    // Formatting all 61 explicit scale choices costs more than the output-scale table.
+    @setEvalBranchQuota(100000);
     var labels: [62][]const u8 = undefined;
     labels[0] = "Automatic";
     for (1..labels.len) |i| {
