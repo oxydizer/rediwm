@@ -99,6 +99,26 @@ local occurrence. A forward step skips crossed alarms. A backward step
 cannot repeat an alarm already delivered that day. Snoozes keep their
 absolute deadlines and countdowns continue measuring elapsed time.
 
+## RediFonts (`rediwm-fonts`)
+
+Filter scalable fonts by family, style or filename. Select **A** or **B**
+and choose a face to change that specimen. Edit the sample text or use
+**−** and **+** to compare both faces at the same size.
+
+Open a font file in RediFonts, drag it into the window, or enter its path
+and choose **Preview**. Choose **Install** to copy the inspected file into
+`$XDG_DATA_HOME/fonts` (normally `~/.local/share/fonts`) for your user only.
+It will never replace an existing filename. Use **Refresh** after installing
+fonts elsewhere. Some applications need a restart to discover a new font.
+
+The installer accepts scalable TTF, OTF, TTC and OTC files up to 64 MiB.
+It previews the first face of a collection and validates all its faces before
+installing the collection. Replacing the staged preview with a catalog face
+disables **Install**. Changing the other specimen keeps the staged font.
+Install only fonts from trusted sources.
+`rediwm-fonts --list [FILTER]` lists matching faces with file paths and
+indices. `rediwm-fonts --install FILE...` installs files without a prompt.
+
 ## Theme Editor (`rediwm-theme-editor`)
 
 Open **Theme Editor** from the launcher to create or edit a theme pack.

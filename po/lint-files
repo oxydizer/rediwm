@@ -114,6 +114,7 @@ src/files/torrents.zig
 src/storage/volumes.zig
 src/files/worker.zig
 src/files_main.zig
+src/fonts/app.zig
 src/images/app.zig
 src/images/app_dialogs.zig
 src/images/app_edit.zig
@@ -174,6 +175,7 @@ src/theme_editor/panel.zig
 src/theme_editor/preview_session.zig
 src/theme_editor/toml_view.zig
 src/toplevel/info.zig
+src/utility.zig
 src/widget_factory/app.zig
 src/widget_factory/gallery.zig
 src/widget_factory/pages.zig

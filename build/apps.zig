@@ -17,6 +17,7 @@ pub const Apps = struct {
     theme_editor: *std.Build.Step.Compile,
     settings: *std.Build.Step.Compile,
     clock: *std.Build.Step.Compile,
+    fonts: *std.Build.Step.Compile,
     rediterm: *std.Build.Step.Compile,
     editor: *std.Build.Step.Compile,
     pdf: *std.Build.Step.Compile,
@@ -215,6 +216,9 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step, image_worker_step:
     // Theme packs: the Material, each item's tokens, the TOML, a nested preview session.
     const theme_editor = utility(ctx, "theme-editor", "theme_editor", "Theme Editor");
     const clock = utility(ctx, "clock", "clock", "Clock");
+    const fonts = utility(ctx, "fonts", "fonts", "RediFonts");
+    fonts.root_module.linkSystemLibrary("pangocairo", .{});
+    fonts.root_module.addCSourceFile(.{ .file = b.path("src/fonts/preview.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     const settings = utility(ctx, "settings", "settings", "Settings");
 
     // RediTerm runs the Files terminal engine and its PTY helper.
@@ -296,7 +300,7 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step, image_worker_step:
     inline for (.{ "wayland-client", "xkbcommon" }) |lib| share_picker.root_module.linkSystemLibrary(lib, .{});
     b.installArtifact(share_picker);
     inline for (.{ files, images, editor, rediterm }) |app| app.root_module.addImport("key_file", ctx.key_file_mod);
-    inline for (.{ files, images, editor, pdf, share_picker, monitor, calculator, widget_factory, theme_editor, clock, rediterm }) |app|
+    inline for (.{ files, images, editor, pdf, share_picker, monitor, calculator, widget_factory, theme_editor, clock, fonts, rediterm }) |app|
         ctx.appImports(app.root_module);
     ctx.clockImports(clock.root_module);
     ctx.appImports(settings.root_module);
@@ -309,7 +313,7 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step, image_worker_step:
     settings.root_module.linkSystemLibrary("libpulse", .{});
     if (target.result.os.tag != .linux) support.addWallpaperCodec(b, settings.root_module);
     settings.root_module.addCSourceFile(.{ .file = b.path("src/polkit/native.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
-    return .{ .files = files, .images = images, .monitor = monitor, .calculator = calculator, .widget_factory = widget_factory, .theme_editor = theme_editor, .settings = settings, .clock = clock, .rediterm = rediterm, .editor = editor, .pdf = pdf, .share_picker = share_picker };
+    return .{ .files = files, .images = images, .monitor = monitor, .calculator = calculator, .widget_factory = widget_factory, .theme_editor = theme_editor, .settings = settings, .clock = clock, .fonts = fonts, .rediterm = rediterm, .editor = editor, .pdf = pdf, .share_picker = share_picker };
 }
 
 /// The native desktop needs this worker even without the standalone apps.

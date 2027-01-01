@@ -1067,6 +1067,25 @@ Keyboard layouts and input methods: `python3 tests/input_sources.py` starts
 its own `dbus-run-session` with a fake Fcitx5 controller; it never reaches the
 host's Fcitx. Layout labels need libxkbregistry.
 
+## RediFonts
+
+After `zig build`, run the following with Pillow, dbus-run-session and
+DejaVu Sans. The renderer fixture uses `cc`, `pkg-config` and `fc-match` to
+check Arabic and Latin glyph order across wraps and the lifetime of twelve
+8 MiB staged specimens while the Cairo context stays alive.
+Install Python fontTools to include the collection and web-font checks.
+
+```sh
+python3 tests/redifonts.py
+REDIWM_TEST_LIGHT=1 REDIWM_TEST_SCALE=1.5 python3 tests/redifonts.py
+```
+
+The test uses a private desktop and a temporary user font directory. It
+checks filtering, specimen selection, wrapping, live edits, the preview
+required for installation, and the installed bytes after a source changes.
+It also checks name conflicts, invalid files and collections, symbolic links,
+a FIFO and the size limit. Use `REDIWM_TEST_BIN_DIR` to select another build.
+
 ## Isolation and harness
 
 - Use a private headless compositor, temporary home/XDG directories and private

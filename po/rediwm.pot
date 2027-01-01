@@ -219,6 +219,10 @@ msgstr ""
 msgid "A folder and its contents cannot be moved together"
 msgstr ""
 
+#: src/fonts/app.zig
+msgid "A font named {path} is already installed"
+msgstr ""
+
 #: src/control_center/sections/network.zig
 msgid "A hardware switch is blocking a radio."
 msgstr ""
@@ -1828,6 +1832,14 @@ msgstr ""
 msgid "Choose a driver…"
 msgstr ""
 
+#: src/fonts/app.zig
+msgid "Choose a font"
+msgstr ""
+
+#: src/fonts/app.zig
+msgid "Choose a font with a valid filename."
+msgstr ""
+
 #: src/control_center/sections/printers_tools.zig
 msgid "Choose a language from the self-test sheet or try one sample. Record the outcome before choosing another language."
 msgstr ""
@@ -1836,12 +1848,24 @@ msgstr ""
 msgid "Choose a path without quotes, backslashes or control characters."
 msgstr ""
 
+#: src/utility.zig
+msgid "Choose a regular file. Folders and links cannot be sent."
+msgstr ""
+
+#: src/fonts/app.zig
+msgid "Choose a regular font file of up to 64 MiB."
+msgstr ""
+
 #: src/share_picker/app.zig
 msgid "Choose a source. Escape cancels."
 msgstr ""
 
 #: src/control_center/sections/users.zig
 msgid "Choose a user first to pick a session."
+msgstr ""
+
+#: src/fonts/app.zig
+msgid "Choose a valid, scalable TTF, OTF, TTC, or OTC file."
 msgstr ""
 
 #: src/files/app_chooser.zig
@@ -2462,6 +2486,10 @@ msgstr ""
 msgid "Could not clear the canonical default override."
 msgstr ""
 
+#: src/utility.zig
+msgid "Could not connect"
+msgstr ""
+
 #: src/files/app_torrents.zig
 msgid "Could not connect to Transfers"
 msgstr ""
@@ -2652,6 +2680,10 @@ msgstr ""
 
 #: src/control_center/sections/appearance_themes.zig
 msgid "Could not open the file chooser."
+msgstr ""
+
+#: src/fonts/app.zig
+msgid "Could not open the font. Check the path and permissions."
 msgstr ""
 
 #: src/capture/recording.zig
@@ -3784,6 +3816,14 @@ msgstr ""
 msgid "Driver"
 msgstr ""
 
+#: src/fonts/app.zig
+msgid "Drop a TTF, OTF, TTC, or OTC file to preview it"
+msgstr ""
+
+#: src/fonts/app.zig
+msgid "Drop one font file at a time."
+msgstr ""
+
 #: src/widget_factory/pages.zig
 msgid "Dropdown"
 msgstr ""
@@ -4292,6 +4332,10 @@ msgstr ""
 msgid "File no longer exists in the archive"
 msgstr ""
 
+#: src/utility.zig
+msgid "File not found"
+msgstr ""
+
 #: src/pdf/app_document.zig
 msgid "File not found."
 msgstr ""
@@ -4358,6 +4402,10 @@ msgstr ""
 
 #: src/desktop/volume_properties.zig
 msgid "Filesystem"
+msgstr ""
+
+#: src/fonts/app.zig
+msgid "Filter by family or style"
 msgstr ""
 
 #: src/editor/app.zig
@@ -5224,6 +5272,18 @@ msgstr ""
 msgid "Install theme…"
 msgstr ""
 
+#: src/fonts/app.zig
+msgid "Installed fonts"
+msgstr ""
+
+#: src/fonts/app.zig
+msgid "Installed {path}"
+msgstr ""
+
+#: src/fonts/app.zig
+msgid "Installed {path}. Refresh the list to see it."
+msgstr ""
+
 #: src/files/app_opening.zig
 msgid "Installing theme…"
 msgstr ""
@@ -5994,6 +6054,10 @@ msgstr ""
 msgid "Merge"
 msgstr ""
 
+#: src/utility.zig
+msgid "Message too long"
+msgstr ""
+
 #: src/files/app_torrent_rows.zig
 msgid "Metadata…"
 msgstr ""
@@ -6670,6 +6734,10 @@ msgstr ""
 msgid "No matching emoji"
 msgstr ""
 
+#: src/fonts/app.zig
+msgid "No matching fonts"
+msgstr ""
+
 #: src/files/app_paint.zig
 msgid "No matching items"
 msgstr ""
@@ -6900,6 +6968,10 @@ msgstr ""
 
 #: src/control_center/sections/bluetooth.zig
 msgid "Not connected"
+msgstr ""
+
+#: src/utility.zig
+msgid "Not enough disk space"
 msgstr ""
 
 #: src/files/archive.zig
@@ -7491,6 +7563,10 @@ msgstr ""
 msgid "Paste with Ctrl+V"
 msgstr ""
 
+#: src/fonts/app.zig
+msgid "Path to a font file"
+msgstr ""
+
 #: src/clock/layout.zig
 msgid "Pause"
 msgstr ""
@@ -7832,7 +7908,7 @@ msgstr ""
 msgid "Prevent this device from connecting."
 msgstr ""
 
-#: src/theme_editor/app_view.zig
+#: src/fonts/app.zig
 msgid "Preview"
 msgstr ""
 
@@ -7850,6 +7926,18 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "Preview size"
+msgstr ""
+
+#: src/fonts/app.zig
+msgid "Preview unavailable"
+msgstr ""
+
+#: src/fonts/app.zig
+msgid "Previewing {path}"
+msgstr ""
+
+#: src/fonts/app.zig
+msgid "Previewing {path}. Choose Install to keep it."
 msgstr ""
 
 #: src/editor/app_search.zig
@@ -8228,6 +8316,10 @@ msgstr ""
 msgid "Ready"
 msgstr ""
 
+#: src/fonts/app.zig
+msgid "Ready to install · {slot} · {family} · Faces · {count}"
+msgstr ""
+
 #: src/control_center/sections/bluetooth.zig
 msgid "Ready to pair"
 msgstr ""
@@ -8338,6 +8430,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "Refresh rate"
+msgstr ""
+
+#: src/fonts/app.zig
+msgid "Refreshed the font list"
 msgstr ""
 
 #: src/control_center/sections/region.zig
@@ -10490,6 +10586,10 @@ msgstr ""
 msgid "The current printer resolution is unavailable."
 msgstr ""
 
+#: src/utility.zig
+msgid "The destination already exists"
+msgstr ""
+
 #: src/files/app_requests.zig
 msgid "The destination folder is unavailable"
 msgstr ""
@@ -10704,6 +10804,10 @@ msgstr ""
 
 #: src/capture/recording.zig
 msgid "The screen recorder did not save a video."
+msgstr ""
+
+#: src/utility.zig
+msgid "The selected drive is no longer available"
 msgstr ""
 
 #: src/files/git_ops.zig
@@ -11296,6 +11400,10 @@ msgstr ""
 
 #: src/widget_factory/pages.zig
 msgid "Type here"
+msgstr ""
+
+#: src/fonts/app.zig
+msgid "Type to compare"
 msgstr ""
 
 #: src/files/app_menu.zig
@@ -12089,6 +12197,10 @@ msgstr ""
 
 #: src/control_center/presentation.zig
 msgid "Your language, regional formats and calendar preferences."
+msgstr ""
+
+#: src/fonts/app.zig
+msgid "Your sample text"
 msgstr ""
 
 #: src/editor/app_paint.zig
@@ -13439,6 +13551,11 @@ msgctxt "date"
 msgid "%B %Y"
 msgstr ""
 
+#: data/rediwm-fonts.desktop
+msgctxt "desktop:Comment"
+msgid "Browse, compare, and install fonts"
+msgstr ""
+
 #: data/rediwm-files.desktop
 msgctxt "desktop:Comment"
 msgid "Browse, open and manage local files and folders"
@@ -13484,7 +13601,7 @@ msgctxt "desktop:Comment"
 msgid "Play videos with RediWM"
 msgstr ""
 
-#: data/rediwm.desktop
+#: data/rediwm-release-safe.desktop
 msgctxt "desktop:Comment"
 msgid "RediWM Wayland compositor"
 msgstr ""
@@ -13537,6 +13654,11 @@ msgstr ""
 #: data/rediwm-files.desktop
 msgctxt "desktop:Keywords"
 msgid "files;folder;browser;explorer;manager;"
+msgstr ""
+
+#: data/rediwm-fonts.desktop
+msgctxt "desktop:Keywords"
+msgid "fonts;typography;preview;"
 msgstr ""
 
 #: data/rediwm-settings.desktop
@@ -13604,12 +13726,17 @@ msgctxt "desktop:Name"
 msgid "PDF Viewer"
 msgstr ""
 
+#: data/rediwm-fonts.desktop
+msgctxt "desktop:Name"
+msgid "RediFonts"
+msgstr ""
+
 #: data/rediwm-terminal.desktop
 msgctxt "desktop:Name"
 msgid "RediTerm"
 msgstr ""
 
-#: data/rediwm.desktop
+#: data/rediwm-release-safe.desktop
 msgctxt "desktop:Name"
 msgid "RediWM"
 msgstr ""
