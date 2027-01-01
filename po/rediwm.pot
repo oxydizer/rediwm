@@ -9018,12 +9018,20 @@ msgstr ""
 msgid "Screen capture appears while recording or sharing your screen. Keeping it enabled is recommended."
 msgstr ""
 
+#: src/control_center/sections/event_sounds.zig
+msgid "Screen locked"
+msgstr ""
+
 #: src/capture/recording.zig
 msgid "Screen recording"
 msgstr ""
 
 #: src/control_center/sections/firewall_rules.zig
 msgid "Screen sharing (VNC)"
+msgstr ""
+
+#: src/control_center/sections/event_sounds.zig
+msgid "Screen unlocked"
 msgstr ""
 
 #: src/control_center/presentation.zig
