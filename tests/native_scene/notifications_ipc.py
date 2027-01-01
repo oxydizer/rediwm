@@ -13,6 +13,7 @@ import subprocess
 import sys
 import time
 from tempfile import TemporaryDirectory
+from xml.sax.saxutils import escape
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from ipc_client import IPCClient, IPCError, spawn_compositor, stop_process
@@ -85,8 +86,15 @@ def run():
     with TemporaryDirectory(prefix="rediwm-clint-notify-") as directory:
         tmp = Path(directory)
         address = f"unix:path={tmp}/notify-test-bus"
+        # The Nix sandbox has no host /etc/dbus-1/session.conf. Keep this bus
+        # entirely private, with no host service-activation directories.
+        config = tmp / "notify-bus.conf"
+        config.write_text(f"""<busconfig><type>session</type>
+<listen>{escape(address)}</listen><auth>EXTERNAL</auth>
+<policy context="default"><allow send_destination="*"/><allow receive_sender="*"/>
+<allow own="*"/></policy></busconfig>""")
         daemon = subprocess.Popen(
-            ["dbus-daemon", "--session", "--nofork", f"--address={address}", "--print-address=1"],
+            ["dbus-daemon", "--nofork", f"--config-file={config}", "--print-address=1"],
             stdout=subprocess.PIPE, text=True)
         compositor = log = None
         try:
