@@ -589,7 +589,7 @@ fn stripColors(edge: pair_model.Edge) StripColors {
 // Never guess a content rectangle from a small decorative or video subsurface.
 const ContentRect = @import("desktop_model").geometry.Rect;
 const ContentChildren = @import("native_resource.zig").Iterator(Surface, "pending_link");
-fn contentRect(s: *Surface, child: *Surface) ?ContentRect {
+fn contentGeometry(s: *Surface, child: *Surface) ?ContentRect {
     if (child.parent != @as([*c]Surface, s) or child.subsurface == null or child.synchronized or
         child.tree == null or child.tree.*.node.parent != s.tree or !child.tree.*.node.enabled or
         child.visual.buffer == null or child.visual.buffer.*.image == null) return null;
@@ -598,14 +598,19 @@ fn contentRect(s: *Surface, child: *Surface) ?ContentRect {
     var w: i32 = 0;
     var h: i32 = 0;
     c.rediwm_buffer_size(b, &w, &h);
-    if (w <= 0 or h <= 0 or w != child.client_width or h != child.client_height or
-        !@import("native_opaque.zig").coversSeamBody(child.opaque_region, w, h)) return null;
+    if (w <= 0 or h <= 0 or w != child.client_width or h != child.client_height) return null;
     return .{
         .x = std.math.cast(i32, @as(i64, s.tree.*.node.x) + child.tree.*.node.x + b.*.node.x) orelse return null,
         .y = std.math.cast(i32, @as(i64, s.tree.*.node.y) + child.tree.*.node.y + b.*.node.y) orelse return null,
         .width = w,
         .height = h,
     };
+}
+
+fn contentRect(s: *Surface, child: *Surface) ?ContentRect {
+    const rect = contentGeometry(s, child) orelse return null;
+    if (!@import("native_opaque.zig").coversSeamBody(child.opaque_region, rect.width, rect.height)) return null;
+    return rect;
 }
 
 /// Only a single edge strip of the retained client can be missing. Preserve
@@ -685,14 +690,23 @@ fn syncContentBacking(s: *Surface, f: *Frame, placement: ?pair.Plan, actual: Box
     // a pointer retained across a detach. Loss cancels this visual hint.
     var children = ContentChildren.init(&s.children);
     var coverage: ?ContentRect = null;
+    var attached = false;
     while (children.next()) |child| {
         if (child != f.content_child.?) continue;
-        coverage = contentRect(s, child);
+        const rect = contentGeometry(s, child) orelse break;
+        attached = true;
+        if (@import("native_opaque.zig").coversSeamBody(child.opaque_region, rect.width, rect.height)) coverage = rect;
         break;
     }
     const rect = coverage orelse {
-        f.content_child = null;
-        f.content_pending = null;
+        // A viewport/buffer commit may precede its opaque-region update.
+        // Hide the backing until the current body is proven again, but keep
+        // the identity of this already qualified, still attached child.
+        // Actual detach, unmap or geometry invalidation still retires it.
+        if (!attached) {
+            f.content_child = null;
+            f.content_pending = null;
+        }
         f.hideContentBacking();
         return true;
     };
