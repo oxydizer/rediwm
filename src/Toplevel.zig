@@ -295,6 +295,7 @@ last_shadow: ?chrome.ShadowMemo = null,
 // xdg-shell has no minimized state of its own; this is purely a
 // compositor-side hint that hides the frame while the client stays mapped.
 minimized: bool = false,
+window_sound: u8 = 0,
 needs_attention: bool = false,
 maximized: bool = false,
 fullscreen: bool = false,

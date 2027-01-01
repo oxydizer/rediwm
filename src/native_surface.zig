@@ -21,6 +21,7 @@ fn versionOf(resource: Resource) u32 {
 }
 
 fn resetRole(surface: *Surface) void {
+    @import("native_surface_role.zig").windowSound(surface, .unmap);
     const server = surface.server;
     if (surface.tab_group != null) server.*.tab_host.*.unmapped.?(surface);
     if (server.*.forget_grab) |forget| forget(server.*.seat, surface);
@@ -217,6 +218,8 @@ fn baseGone(surface: *Surface) void {
 // On disconnect libwayland may destroy the three resources in any order.
 export fn resource_gone(resource: Resource) void {
     const surface = from(resource);
+    // Preserve role and visibility before libwayland destroys either first.
+    @import("native_surface_role.zig").windowSound(surface, .unmap);
     if (resource == surface.base) baseGone(surface);
     if (resource == surface.popup.resource) {
         if (surface.popup.dismiss) |dismiss| _ = c.wl_event_source_remove(dismiss);
