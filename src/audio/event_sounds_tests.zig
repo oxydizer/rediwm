@@ -170,6 +170,47 @@ test "event sounds: transitions reach the player once, and nothing plays before 
     try t.expectEqualStrings("desktop-logout", try f.played());
 }
 
+test "event sounds: ordinary window lifecycle, committed placement and silent edges" {
+    const Window = @import("window_sound.zig");
+    var f: Fixture = undefined;
+    try f.init(recorder);
+    defer f.deinit();
+    const s = &f.service;
+    var state: u8 = 0;
+    s.windowChanged(Window.observe(&state, .map, false, true).?, false);
+    s.sessionReady(false);
+    try t.expect(Window.observe(&state, .map, false, true) == null);
+    try t.expect(Window.observe(&state, .unmap, false, false) == null);
+    try t.expectEqualStrings("", try f.played());
+
+    s.windowChanged(Window.observe(&state, .map, true, true).?, false);
+    try t.expect(Window.observe(&state, .commit, true, true) == null);
+    try t.expectEqualStrings("window-open", try f.played());
+    try t.expect(Window.observe(&state, .commit, false, true) == null);
+    s.windowChanged(Window.observe(&state, .commit, true, true).?, false);
+    try t.expect(Window.observe(&state, .commit, true, true) == null);
+    try t.expectEqualStrings("window-maximize", try f.played());
+    s.windowChanged(Window.observe(&state, .minimize, true, true).?, false);
+    try t.expectEqualStrings("window-minimize", try f.played());
+    // A hidden close is consumed. A subsequent map is a new lifetime.
+    try t.expect(Window.observe(&state, .unmap, false, false) == null);
+    s.windowChanged(Window.observe(&state, .map, false, true).?, true);
+    try t.expectEqualStrings("", try f.played());
+    s.windowChanged(Window.observe(&state, .unmap, false, true).?, false);
+    try t.expect(Window.observe(&state, .unmap, false, true) == null);
+    try t.expectEqualStrings("window-close", try f.played());
+
+    f.host.prefs.disabled_events = &.{"window-open"};
+    s.windowChanged(.open, false);
+    f.host.automatic = false;
+    s.windowChanged(.close, false);
+    try t.expectEqualStrings("", try f.played());
+    for ([_][]const u8{ "window-open", "window-close", "window-maximize", "window-minimize" }) |name| {
+        const notice: Service.Notice = .{ .sound_name = name };
+        try t.expect(notice.event().? == .@"dialog-information");
+    }
+}
+
 test "event sounds: lock transitions are consumed once even when silent" {
     var f: Fixture = undefined;
     try f.init(recorder);

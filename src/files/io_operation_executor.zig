@@ -480,17 +480,16 @@ fn prepare(
         return .{ .operation_kind = operation_kind, .input = .{ .allocator = context.allocator, .bytes = bytes } };
     }
     if (operation_kind == .finalize_directories) {
-        return .{
-            .operation_kind = operation_kind,
-            .input = try makeDirectoryFinalizationInput(context, token),
-        };
+        var input = try makeDirectoryFinalizationInput(context, token);
+        input.destination_mount = context.manager.destinationMount(token.job_id);
+        return .{ .operation_kind = operation_kind, .input = input };
     }
     const details = context.manager.operationDetails(token) orelse
         return error.StaleOperation;
     const tree = context.manager.treeIndex(token.job_id) orelse
         return error.UnknownJob;
     const entry = tree.getConst(details.entry_id) orelse return error.UnknownEntry;
-    const input = switch (details.kind) {
+    var input = switch (details.kind) {
         .detach_source => blk: {
             const source = try context.manager.sourcePath(
                 context.allocator,
@@ -598,6 +597,7 @@ fn prepare(
         else => return error.UnsupportedOperation,
     };
 
+    input.destination_mount = context.manager.destinationMount(token.job_id);
     return .{
         .operation_kind = details.kind,
         .input = input,

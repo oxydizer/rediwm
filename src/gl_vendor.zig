@@ -135,7 +135,7 @@ pub fn limitForVulkan(io: Io, render_fd: c_int, kms: bool) Limit {
     return .{ .active = true, .variable = key };
 }
 
-fn fdRdev(fd: c_int) ?u64 {
+pub fn fdRdev(fd: c_int) ?u64 {
     var stat: c.struct_stat = undefined;
     if (c.fstat(fd, &stat) != 0 or stat.st_mode & c.S_IFMT != c.S_IFCHR) return null;
     return @intCast(stat.st_rdev);

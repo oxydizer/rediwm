@@ -11,6 +11,8 @@
 enum { INPUT_HISTORY = 32 };
 enum serial_use { INPUT_ACTION, PRIMARY_SELECTION };
 struct grab {
+  uint64_t grid_id, grid_revision;
+  bool grid_nested;
   struct surface *target, *peer;
   struct rediwm_snap initial, requested;
   struct half_placement half, peer_half;
@@ -54,7 +56,7 @@ struct seat {
   uint32_t xdg_menu_head;
   struct rediwm_snap xdg_menu_area, xdg_menu_work;
   uint64_t xdg_menu_keys[12];
-  bool xdg_menu_opener_grab;
+  bool xdg_menu_opener_grab, xdg_grid, grid_dispatch;
   struct native_switcher switcher;
   uint64_t switcher_keys[12];
   bool switcher_pointer_grab;
@@ -68,6 +70,7 @@ struct seat {
   bool launcher_enter_dispatch;
   /* Physical left panel press and one synchronous action receipt. */
   bool notification_press, notification_dispatch, notification_hardware;
+  bool grid_physical_motion;
   int keymap;
   uint32_t format, size, depressed, latched, locked, group;
   int32_t rate, delay;

@@ -14,7 +14,7 @@ const Category = struct { title: i18n.Message, pages: []const Page };
 const categories = [_]Category{
     .{ .title = i18n.msg("Personalization"), .pages = &.{ .appearance, .desktop, .shortcuts } },
     .{ .title = i18n.msg("Hardware"), .pages = &.{ .displays, .input, .audio, .bluetooth, .printers } },
-    .{ .title = i18n.msg("System"), .pages = &.{ .general, .network, .power, .region, .users } },
+    .{ .title = i18n.msg("System"), .pages = &.{ .general, .system_info, .network, .power, .region, .users } },
     .{ .title = i18n.msg("Administration"), .pages = &.{ .services, .keys } },
 };
 pub const capacity = panel.page_names.len + categories.len;

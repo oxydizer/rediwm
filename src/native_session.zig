@@ -94,7 +94,10 @@ pub const Clients = struct {
 
     fn enqueue(context: *anyopaque, kind: policy.Launch, command: []const u8) void {
         const worker: *Worker = @ptrCast(@alignCast(context));
-        if (!worker.launchShortcut(if (kind == .restore_alarms) .restore_alarms else .shell, command, 0))
+        if (!worker.launchShortcut(switch (kind) {
+            .restore_alarms, .restore_flows => .restore,
+            .shell => .shell,
+        }, command, 0))
             std.log.warn("could not queue native session client", .{});
     }
 

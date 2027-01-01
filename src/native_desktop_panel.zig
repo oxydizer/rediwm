@@ -95,11 +95,29 @@ pub fn panelVisibility(context: ?*anyopaque, visible: bool) callconv(.c) void {
     }
 }
 
+pub fn windowGridEnabled(context: ?*anyopaque) callconv(.c) bool {
+    const self = from(context);
+    const prefs = if (self.preferences) |*p| &p.compositor else return false;
+    return prefs.window_grid orelse (prefs.window_controls == .border);
+}
+
+pub fn windowGridMotion(context: ?*anyopaque, x: f64, y: f64, initial: bool) callconv(.c) bool {
+    const self = from(context);
+    const menu = &self.bar.window_menu;
+    if (!menu.open or !menu.xdg) return false;
+    const grid = if (menu.grid) |*g| g else return false;
+    const enabled = if (self.preferences) |*p| p.compositor.window_grid_flick else false;
+    if (!grid.flick(menu, self.server, x, y, initial, enabled)) return false;
+    self.bar.dirty = true;
+    _ = self.keys.syncMenu();
+    return true;
+}
+
 pub fn showWindowMenu(context: ?*anyopaque, id: u64, x: i32, y: i32, raw: [*c]const native.struct_desktop_window_menu_geometry) callconv(.c) bool {
     const self = from(context);
     const bar = &self.bar;
     const geom: *const native.struct_desktop_window_menu_geometry = raw orelse return false;
-    if (bar.menuOpen() or !bar.window_menu.show(self.server, id, .{ .x = x, .y = y, .height = geom.anchor_height }, bar.position, .{ .x = geom.x, .y = geom.y, .width = geom.width, .height = geom.height }, geom.head)) return false;
+    if (bar.menuOpen() or !bar.window_menu.showKind(self.server, id, .{ .x = x, .y = y, .height = geom.anchor_height }, bar.position, .{ .x = geom.x, .y = geom.y, .width = geom.width, .height = geom.height }, geom.head, geom.grid)) return false;
     self.text_paste.cancel();
     bar.layoutMenu();
     bar.dirty = true;

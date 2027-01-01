@@ -189,7 +189,7 @@ pub fn paintHeader(popup: anytype, renderer: *ui.paint.Renderer) void {
         .label = if (popup.center.grouping == .by_app) i18n.tr("By app") else i18n.tr("Single deck"),
     }, popup.hitGlow(group_box, .notifications_grouping, 0, null));
     const dnd_box: Rect = .{ .x = width - 52, .y = 18, .w = 32, .h = 30 };
-    button.paint(renderer, dnd_box, .{ .variant = if (popup.center.dnd) .primary else .ghost, .size = .sm, .icon = .notification, .label = i18n.tr("Do Not Disturb") }, popup.hitGlow(dnd_box, .notifications_dnd, 0, null));
+    button.paint(renderer, dnd_box, .{ .variant = if (popup.center.dnd) .primary else .ghost, .size = .sm, .icon = if (popup.center.dnd) .notification_muted else .notification, .label = i18n.tr("Do Not Disturb") }, popup.hitGlow(dnd_box, .notifications_dnd, 0, null));
     renderer.fillRect(20, panel.header - 1, width - 40, 1, .{ .color = colors.border });
 }
 

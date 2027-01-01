@@ -45,6 +45,12 @@ pub fn deviceChanged(context: ?*anyopaque, plugged: bool) callconv(.c) void {
     from(context).sounds.deviceChanged(plugged);
 }
 
+pub fn windowChanged(context: ?*anyopaque, cue: u8) callconv(.c) void {
+    const self = from(context);
+    const quiet = self.notifications.dnd or self.notifications.game_dnd or self.layout_restores != 0;
+    self.sounds.windowChanged(@fromBackingInt(cue), quiet);
+}
+
 pub fn notificationHeard(context: ?*anyopaque, notice: Service.Notice) void {
     from(context).sounds.notificationShown(notice);
 }

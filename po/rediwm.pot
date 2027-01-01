@@ -31,6 +31,14 @@ msgstr ""
 msgid "(in use)"
 msgstr ""
 
+#: src/flow/editor.zig
+msgid "+  Add condition"
+msgstr ""
+
+#: src/flow/rules.zig
+msgid "0 to 100"
+msgstr ""
+
 #: src/files/app_git.zig
 msgid "1 changed file will move with you to {branch}."
 msgstr ""
@@ -219,6 +227,10 @@ msgstr ""
 msgid "A folder and its contents cannot be moved together"
 msgstr ""
 
+#: src/fonts/app.zig
+msgid "A font named {path} is already installed"
+msgstr ""
+
 #: src/control_center/sections/network.zig
 msgid "A hardware switch is blocking a radio."
 msgstr ""
@@ -267,12 +279,28 @@ msgstr ""
 msgid "A toolkit config folder is a symlink. Apply the colors in its real location, or make it a regular folder."
 msgstr ""
 
+#: src/flow/rules.zig
+msgid "A workflow can contain up to 16 actions."
+msgstr ""
+
+#: src/flow/editor.zig
+msgid "ACTIONS"
+msgstr ""
+
+#: src/flow/editor.zig
+msgid "AND"
+msgstr ""
+
 #: src/control_center/sections/appearance.zig
 msgid "APPEARANCE"
 msgstr ""
 
 #: src/printing/cups.zig
 msgid "Aborted"
+msgstr ""
+
+#: src/logs/view.zig
+msgid "Absolute file path"
 msgstr ""
 
 #: src/files/app_search_filter_ui.zig
@@ -319,6 +347,10 @@ msgstr ""
 msgid "Action"
 msgstr ""
 
+#: src/flow/library.zig
+msgid "Actions"
+msgstr ""
+
 #: src/control_center/sections/services.zig
 msgid "Activated by: {name}"
 msgstr ""
@@ -359,12 +391,20 @@ msgstr ""
 msgid "Add a city, country, or time zone…"
 msgstr ""
 
+#: src/drop/app.zig
+msgid "Add a file or clipboard item first."
+msgstr ""
+
 #: src/control_center/sections/printers.zig
 msgid "Add a printer"
 msgstr ""
 
 #: src/clock/dialog.zig
 msgid "Add alarm"
+msgstr ""
+
+#: src/flow/rules.zig
+msgid "Add an action before saving or running."
 msgstr ""
 
 #: src/start_menu/emoji_view.zig
@@ -411,6 +451,10 @@ msgstr ""
 msgid "Add your own images to {folder}"
 msgstr ""
 
+#: src/drop/app.zig
+msgid "Added clipboard to the queue"
+msgstr ""
+
 #: src/files/app_places.zig
 msgid "Added to Places"
 msgstr ""
@@ -441,6 +485,10 @@ msgstr ""
 
 #: src/control_center/sections/printers_add.zig
 msgid "Address checks support IPP printers. Other connections can be tested with an explicit print after setup."
+msgstr ""
+
+#: src/drop/app.zig
+msgid "Address copied"
 msgstr ""
 
 #: src/control_center/sections/firewall_rules.zig
@@ -495,12 +543,28 @@ msgstr ""
 msgid "All Applications"
 msgstr ""
 
+#: src/logs/view.zig
+msgid "All apps"
+msgstr ""
+
 #: src/files/app_chooser.zig
 msgid "All files"
 msgstr ""
 
+#: src/flow/library.zig
+msgid "All flows"
+msgstr ""
+
 #: src/delete_dialog.zig
 msgid "All items in Trash"
+msgstr ""
+
+#: src/logs/journal.zig
+msgid "All levels"
+msgstr ""
+
+#: src/logs/journal.zig
+msgid "All logs"
 msgstr ""
 
 #: src/control_center/sections/firewall.zig
@@ -511,12 +575,24 @@ msgstr ""
 msgid "All networks"
 msgstr ""
 
-#: src/system_monitor/app.zig
+#: src/logs/view.zig
 msgid "All processes"
+msgstr ""
+
+#: src/flow/library.zig
+msgid "All statuses"
 msgstr ""
 
 #: src/files/app_menu.zig
 msgid "All subfolders"
+msgstr ""
+
+#: src/flow/library.zig
+msgid "All time"
+msgstr ""
+
+#: src/logs/view.zig
+msgid "All times"
 msgstr ""
 
 #: src/theme_editor/app_view.zig
@@ -684,12 +760,24 @@ msgstr ""
 msgid "Answered"
 msgstr ""
 
+#: src/flow/editor.zig
+msgid "Any headphones"
+msgstr ""
+
 #: src/control_center/sections/firewall_cards.zig
 msgid "Any network"
 msgstr ""
 
+#: src/drop/app.zig
+msgid "Anyone with the code can send and receive."
+msgstr ""
+
 #: src/control_center/sections/firewall_rules.zig
 msgid "Anywhere"
+msgstr ""
+
+#: src/flow/conditions.zig
+msgid "App ID"
 msgstr ""
 
 #: src/control_center/sections/keys_secrets.zig
@@ -698,6 +786,14 @@ msgstr ""
 
 #: src/control_center/sections/appearance.zig
 msgid "App color integration"
+msgstr ""
+
+#: src/flow/conditions.zig
+msgid "App is running"
+msgstr ""
+
+#: src/flow/rules.zig
+msgid "App opens"
 msgstr ""
 
 #: src/control_center/sections/sound.zig
@@ -766,6 +862,10 @@ msgstr ""
 
 #: src/images/app_render.zig
 msgid "Apply crop · Enter"
+msgstr ""
+
+#: src/flow/rules.zig
+msgid "Apply theme"
 msgstr ""
 
 #: src/files/app_paint.zig
@@ -1108,8 +1208,20 @@ msgstr ""
 msgid "Back to SSH keys"
 msgstr ""
 
+#: src/flow/library.zig
+msgid "Back to editor"
+msgstr ""
+
 #: src/files/open_with.zig
 msgid "Back to recommended apps"
+msgstr ""
+
+#: src/flow/backup.zig
+msgid "Back up"
+msgstr ""
+
+#: src/flow/backup.zig
+msgid "Back up Documents to this USB drive?"
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -1126,6 +1238,10 @@ msgstr ""
 
 #: src/desktop/app_actions.zig
 msgid "Background opacity"
+msgstr ""
+
+#: src/flow/backup.zig
+msgid "Backup queued in Files (job {id})"
 msgstr ""
 
 #: src/control_center/sections/sound.zig
@@ -1178,6 +1294,10 @@ msgstr ""
 
 #: src/files/app_archive_create.zig
 msgid "Best"
+msgstr ""
+
+#: src/logs/view.zig
+msgid "Best effort. Review before sharing."
 msgstr ""
 
 #: src/files/git_ops.zig
@@ -1348,6 +1468,10 @@ msgstr ""
 msgid "Broken link"
 msgstr ""
 
+#: src/drop/app.zig
+msgid "Browse files"
+msgstr ""
+
 #: src/control_center/welcome.zig
 msgid "Browser"
 msgstr ""
@@ -1382,6 +1506,14 @@ msgstr ""
 
 #: src/control_center/sections/appearance_sections.zig
 msgid "CENTER"
+msgstr ""
+
+#: src/flow/library.zig
+msgid "COLLECTIONS"
+msgstr ""
+
+#: src/flow/editor.zig
+msgid "CONDITIONS"
 msgstr ""
 
 #: src/system_monitor/app_footer.zig
@@ -1538,6 +1670,10 @@ msgstr ""
 
 #: src/control_center/sections/printers_tools.zig
 msgid "Cancel test"
+msgstr ""
+
+#: src/drop/view.zig
+msgid "Cancel transfer"
 msgstr ""
 
 #: src/files/app_service.zig
@@ -1816,16 +1952,60 @@ msgstr ""
 msgid "Choice"
 msgstr ""
 
+#: src/flow/app.zig
+msgid "Choose Clear history again to delete all run records"
+msgstr ""
+
+#: src/flow/app.zig
+msgid "Choose Delete again to remove this workflow"
+msgstr ""
+
 #: src/files/app.zig
 msgid "Choose Folder"
+msgstr ""
+
+#: src/flow/library.zig
+msgid "Choose New flow or open Examples to get started."
+msgstr ""
+
+#: src/drop/app.zig
+msgid "Choose Pair on the other computer. Verify both fingerprints there."
+msgstr ""
+
+#: src/flow/rules.zig
+msgid "Choose Screenshot saved to create WebP copies."
 msgstr ""
 
 #: src/control_center/sections/appearance_themes.zig
 msgid "Choose Start button logo"
 msgstr ""
 
+#: src/flow/rules.zig
+msgid "Choose USB drive connects to offer a backup."
+msgstr ""
+
+#: src/drop/view.zig
+msgid "Choose a computer or drop files directly onto it."
+msgstr ""
+
+#: src/drop/view.zig
+msgid "Choose a computer or drop files onto it."
+msgstr ""
+
 #: src/control_center/sections/printers_add.zig
 msgid "Choose a driver…"
+msgstr ""
+
+#: src/drop/app.zig
+msgid "Choose a file no larger than 4 GiB."
+msgstr ""
+
+#: src/fonts/app.zig
+msgid "Choose a font"
+msgstr ""
+
+#: src/fonts/app.zig
+msgid "Choose a font with a valid filename."
 msgstr ""
 
 #: src/control_center/sections/printers_tools.zig
@@ -1836,16 +2016,52 @@ msgstr ""
 msgid "Choose a path without quotes, backslashes or control characters."
 msgstr ""
 
+#: src/utility.zig
+msgid "Choose a regular file."
+msgstr ""
+
+#: src/fonts/app.zig
+msgid "Choose a regular font file of up to 64 MiB."
+msgstr ""
+
+#: src/flow/rules.zig
+msgid "Choose a shortcut with Super, Ctrl, or Alt."
+msgstr ""
+
 #: src/share_picker/app.zig
 msgid "Choose a source. Escape cancels."
+msgstr ""
+
+#: src/flow/choices.zig
+msgid "Choose a theme"
+msgstr ""
+
+#: src/flow/editor.zig
+msgid "Choose a trigger, then click or drag actions into order"
+msgstr ""
+
+#: src/flow/rules.zig
+msgid "Choose a unique workflow name."
 msgstr ""
 
 #: src/control_center/sections/users.zig
 msgid "Choose a user first to pick a session."
 msgstr ""
 
+#: src/fonts/app.zig
+msgid "Choose a valid, scalable TTF, OTF, TTC, or OTC file."
+msgstr ""
+
+#: src/flow/app.zig
+msgid "Choose again to discard unsaved edits"
+msgstr ""
+
 #: src/files/app_chooser.zig
 msgid "Choose an accessible file or folder and a valid filename."
+msgstr ""
+
+#: src/flow/choices.zig
+msgid "Choose an app to open"
 msgstr ""
 
 #: src/files/open_with.zig
@@ -1886,6 +2102,10 @@ msgstr ""
 
 #: src/printing/cups.zig
 msgid "Choose the actual paper dimensions before printing this test."
+msgstr ""
+
+#: src/flow/choices.zig
+msgid "Choose the app that starts the workflow"
 msgstr ""
 
 #: src/transfers/popup_rows.zig
@@ -1950,6 +2170,10 @@ msgstr ""
 
 #: src/transfers/popup_rows.zig
 msgid "Clear finished ({count})"
+msgstr ""
+
+#: src/flow/library.zig
+msgid "Clear history"
 msgstr ""
 
 #: src/control_center/search.zig
@@ -2092,6 +2316,10 @@ msgstr ""
 msgid "Collecting processes…"
 msgstr ""
 
+#: src/flow/editor.zig
+msgid "Collection name · leave blank to group automatically"
+msgstr ""
+
 #: src/printing/options.zig
 msgid "Color"
 msgstr ""
@@ -2184,8 +2412,28 @@ msgstr ""
 msgid "Completed"
 msgstr ""
 
+#: src/flow/app.zig
+msgid "Completed · {name}"
+msgstr ""
+
 #: src/files/app_archive_create.zig
 msgid "Compression"
+msgstr ""
+
+#: src/drop/view.zig
+msgid "Computer name"
+msgstr ""
+
+#: src/drop/view.zig
+msgid "Computer name on this network"
+msgstr ""
+
+#: src/drop/view.zig
+msgid "Computers {first}–{last} of {count}"
+msgstr ""
+
+#: src/flow/actions.zig
+msgid "Conditions did not match"
 msgstr ""
 
 #: src/control_center/sections/network_details.zig
@@ -2276,6 +2524,10 @@ msgstr ""
 msgid "Connecting Ethernet…"
 msgstr ""
 
+#: src/flow/backup.zig
+msgid "Connecting to Files…"
+msgstr ""
+
 #: src/control_center/sections/network_vpn.zig
 msgid "Connecting…"
 msgstr ""
@@ -2352,6 +2604,10 @@ msgstr ""
 
 #: src/control_center/sections/printers_details.zig
 msgid "Copy diagnostic report"
+msgstr ""
+
+#: src/logs/view.zig
+msgid "Copy entry"
 msgstr ""
 
 #: src/files/app_transfers.zig
@@ -2450,6 +2706,10 @@ msgstr ""
 msgid "Could not change {item}: {error}"
 msgstr ""
 
+#: src/flow/rules.zig
+msgid "Could not check the current Wi-Fi network."
+msgstr ""
+
 #: src/control_center/sections/keys_secrets.zig
 msgid "Could not check the session bus."
 msgstr ""
@@ -2462,12 +2722,20 @@ msgstr ""
 msgid "Could not clear the canonical default override."
 msgstr ""
 
+#: src/utility.zig
+msgid "Could not connect"
+msgstr ""
+
 #: src/files/app_torrents.zig
 msgid "Could not connect to Transfers"
 msgstr ""
 
 #: src/systemd/bus.zig
 msgid "Could not connect to systemd."
+msgstr ""
+
+#: src/drop/app.zig
+msgid "Could not connect to the other computer."
 msgstr ""
 
 #: src/files/app_transfers.zig
@@ -2562,8 +2830,16 @@ msgstr ""
 msgid "Could not load subtitles"
 msgstr ""
 
+#: src/flow/choices.zig
+msgid "Could not load the list"
+msgstr ""
+
 #: src/control_center/sections/zone_wallpaper.zig
 msgid "Could not load this wallpaper."
+msgstr ""
+
+#: src/flow/backup.zig
+msgid "Could not mount the drive · {reason}"
 msgstr ""
 
 #: src/storage/volumes.zig
@@ -2638,6 +2914,10 @@ msgstr ""
 msgid "Could not open link"
 msgstr ""
 
+#: src/logs/app.zig
+msgid "Could not open logs"
+msgstr ""
+
 #: src/files/app_places.zig
 msgid "Could not open new window"
 msgstr ""
@@ -2654,12 +2934,20 @@ msgstr ""
 msgid "Could not open the file chooser."
 msgstr ""
 
+#: src/fonts/app.zig
+msgid "Could not open the font. Check the path and permissions."
+msgstr ""
+
 #: src/capture/recording.zig
 msgid "Could not open the screen recording picker."
 msgstr ""
 
 #: src/systemd/actions.zig
 msgid "Could not open the service edit for authorization."
+msgstr ""
+
+#: src/files/app_menu_file.zig
+msgid "Could not open this selection in RediDrop"
 msgstr ""
 
 #: src/files/open_with.zig
@@ -2766,6 +3054,10 @@ msgstr ""
 msgid "Could not read recent files"
 msgstr ""
 
+#: src/logs/app.zig
+msgid "Could not read saved filters"
+msgstr ""
+
 #: src/files/appimage.zig
 msgid "Could not read the AppImage's application details"
 msgstr ""
@@ -2784,6 +3076,10 @@ msgstr ""
 
 #: src/files/client_dnd.zig
 msgid "Could not read the dropped items"
+msgstr ""
+
+#: src/logs/app.zig
+msgid "Could not read the journal"
 msgstr ""
 
 #: src/files/git_ops.zig
@@ -2942,6 +3238,10 @@ msgstr ""
 msgid "Could not schedule alert"
 msgstr ""
 
+#: src/flow/backup.zig
+msgid "Could not schedule the backup · {reason}"
+msgstr ""
+
 #: src/printing/admin.zig
 msgid "Could not send printer administration request."
 msgstr ""
@@ -3062,6 +3362,10 @@ msgstr ""
 msgid "Could not subscribe to service updates."
 msgstr ""
 
+#: src/flow/rules.zig
+msgid "Could not switch the audio output or set its volume."
+msgstr ""
+
 #: src/files/app_archives.zig
 msgid "Could not take extracted archive members"
 msgstr ""
@@ -3176,6 +3480,10 @@ msgstr ""
 
 #: src/control_center/sections/region.zig
 msgid "Currency"
+msgstr ""
+
+#: src/logs/view.zig
+msgid "Current boot"
 msgstr ""
 
 #: src/control_center/sections/appearance_rows.zig
@@ -3298,6 +3606,14 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "Date position"
+msgstr ""
+
+#: src/flow/conditions.zig
+msgid "Day of week"
+msgstr ""
+
+#: src/logs/journal.zig
+msgid "Debug"
 msgstr ""
 
 #: src/control_center/sections/shortcut_catalog.zig
@@ -3440,6 +3756,10 @@ msgstr ""
 msgid "Desktop icons appear on this display."
 msgstr ""
 
+#: src/flow/library.zig
+msgid "Desktop listener"
+msgstr ""
+
 #: src/control_center/search_index.zig
 msgid "Desktop mode"
 msgstr ""
@@ -3580,6 +3900,14 @@ msgstr ""
 msgid "Discovering printers; authorization may be required…"
 msgstr ""
 
+#: src/drop/view.zig
+msgid "Discovery unavailable"
+msgstr ""
+
+#: src/drop/app.zig
+msgid "Discovery unavailable on this network"
+msgstr ""
+
 #: src/system_monitor/app_table.zig
 msgid "Disk wait"
 msgstr ""
@@ -3680,6 +4008,10 @@ msgstr ""
 msgid "Documents"
 msgstr ""
 
+#: src/flow/rules.zig
+msgid "Documents to the mounted drive"
+msgstr ""
+
 #: src/control_center/search_index.zig
 msgid "Dodge file drags"
 msgstr ""
@@ -3698,6 +4030,10 @@ msgstr ""
 
 #: src/files/io_coordinator_notify.zig
 msgid "Download finished"
+msgstr ""
+
+#: src/flow/rules.zig
+msgid "Download finishes"
 msgstr ""
 
 #: src/files/app_torrents.zig
@@ -3756,6 +4092,10 @@ msgstr ""
 msgid "Drag smoke color"
 msgstr ""
 
+#: src/flow/app.zig
+msgid "Drag this block onto another block to reorder the steps"
+msgstr ""
+
 #: src/screenshot/selector.zig
 msgid "Drag to copy · Esc to cancel"
 msgstr ""
@@ -3780,8 +4120,36 @@ msgstr ""
 msgid "Dragging stops on release. Edges settle with a short animation."
 msgstr ""
 
+#: src/flow/rules.zig
+msgid "Drive label or filesystem UUID"
+msgstr ""
+
 #: src/control_center/sections/printers_add.zig
 msgid "Driver"
+msgstr ""
+
+#: src/fonts/app.zig
+msgid "Drop a TTF, OTF, TTC, or OTC file to preview it"
+msgstr ""
+
+#: src/flow/editor.zig
+msgid "Drop a song"
+msgstr ""
+
+#: src/flow/rules.zig
+msgid "Drop a song or leave blank for Music"
+msgstr ""
+
+#: src/flow/editor.zig
+msgid "Drop an action here"
+msgstr ""
+
+#: src/drop/view.zig
+msgid "Drop files here"
+msgstr ""
+
+#: src/fonts/app.zig
+msgid "Drop one font file at a time."
 msgstr ""
 
 #: src/widget_factory/pages.zig
@@ -3820,6 +4188,10 @@ msgstr ""
 msgid "ETA: {value}s"
 msgstr ""
 
+#: src/flow/editor.zig
+msgid "EVENTS"
+msgstr ""
+
 #: src/control_center/sections/network_proxy.zig
 msgid "Each bypass entry must be at most 64 characters."
 msgstr ""
@@ -3856,12 +4228,20 @@ msgstr ""
 msgid "Edit comment…"
 msgstr ""
 
+#: src/flow/library.zig
+msgid "Edit flow"
+msgstr ""
+
 #: src/control_center/sections/keys_details.zig
 msgid "Edit label…"
 msgstr ""
 
 #: src/control_center/sections/network.zig
 msgid "Edit settings…"
+msgstr ""
+
+#: src/flow/app.zig
+msgid "Edit the example, then enable and save it"
 msgstr ""
 
 #: src/images/app_edit.zig
@@ -3924,6 +4304,10 @@ msgstr ""
 msgid "Enable acceptance of jobs when the printer is ready."
 msgstr ""
 
+#: src/flow/rules.zig
+msgid "Enable and save this workflow, then trigger it on the desktop."
+msgstr ""
+
 #: src/control_center/sections/region.zig
 msgid "Enable {locale} in your system’s locale settings to use it in other apps and regional formats."
 msgstr ""
@@ -3964,6 +4348,10 @@ msgstr ""
 msgid "Enter a filename."
 msgstr ""
 
+#: src/drop/app.zig
+msgid "Enter a name of 1 to 63 bytes without control characters."
+msgstr ""
+
 #: src/network/manager.zig
 msgid "Enter a network name."
 msgstr ""
@@ -3982,6 +4370,10 @@ msgstr ""
 
 #: src/control_center/sections/printers.zig
 msgid "Enter a supported printer address without credentials."
+msgstr ""
+
+#: src/flow/rules.zig
+msgid "Enter a time range such as 22:00-06:00."
 msgstr ""
 
 #: src/control_center/sections/printers.zig
@@ -4016,6 +4408,18 @@ msgstr ""
 msgid "Enter a value"
 msgstr ""
 
+#: src/flow/rules.zig
+msgid "Enter a value for each condition."
+msgstr ""
+
+#: src/flow/rules.zig
+msgid "Enter a value for this trigger."
+msgstr ""
+
+#: src/flow/rules.zig
+msgid "Enter a workflow name of up to 128 bytes without outer spaces."
+msgstr ""
+
 #: src/control_center/sections/firewall_rules.zig
 msgid "Enter an IP address, or a network like 10.0.0.0/8."
 msgstr ""
@@ -4028,6 +4432,10 @@ msgstr ""
 msgid "Enter an IPv6 prefix length from 1 to 128."
 msgstr ""
 
+#: src/logs/app.zig
+msgid "Enter an absolute file path"
+msgstr ""
+
 #: src/control_center/sections/printers.zig
 msgid "Enter an account permitted to administer the local CUPS server."
 msgstr ""
@@ -4038,6 +4446,10 @@ msgstr ""
 
 #: src/control_center/sections/network_proxy.zig
 msgid "Enter an http://, https:// or file:// address."
+msgstr ""
+
+#: src/flow/rules.zig
+msgid "Enter an output name or choose the headphone trigger."
 msgstr ""
 
 #: src/files/archive_password_dialog.zig
@@ -4054,6 +4466,10 @@ msgstr ""
 
 #: src/files/app_paint.zig
 msgid "Enter confirms · Esc cancels"
+msgstr ""
+
+#: src/flow/rules.zig
+msgid "Enter latitude and longitude separated by a comma."
 msgstr ""
 
 #: src/control_center/sections/users.zig
@@ -4076,6 +4492,10 @@ msgstr ""
 msgid "Enter password"
 msgstr ""
 
+#: src/drop/view.zig
+msgid "Enter path"
+msgstr ""
+
 #: src/control_center/sections/bluetooth.zig
 msgid "Enter the device's PIN"
 msgstr ""
@@ -4090,6 +4510,14 @@ msgstr ""
 
 #: src/polkit/dialog.zig
 msgid "Enter your response"
+msgstr ""
+
+#: src/logs/app.zig
+msgid "Entry copied"
+msgstr ""
+
+#: src/logs/view.zig
+msgid "Entry details"
 msgstr ""
 
 #: src/control_center/sections/event_sounds.zig
@@ -4132,6 +4560,14 @@ msgstr ""
 msgid "Every day"
 msgstr ""
 
+#: src/flow/rules.zig
+msgid "Exact app ID, such as rediwm-editor"
+msgstr ""
+
+#: src/flow/editor.zig
+msgid "Examples"
+msgstr ""
+
 #: src/control_center/sections/network.zig
 msgid "Excellent"
 msgstr ""
@@ -4162,6 +4598,18 @@ msgstr ""
 
 #: src/control_center/sections/display_rendering.zig
 msgid "Experimental"
+msgstr ""
+
+#: src/logs/view.zig
+msgid "Export"
+msgstr ""
+
+#: src/logs/view.zig
+msgid "Export .txt"
+msgstr ""
+
+#: src/logs/app.zig
+msgid "Exported to {path}"
 msgstr ""
 
 #: src/calculator/model.zig
@@ -4292,6 +4740,10 @@ msgstr ""
 msgid "File no longer exists in the archive"
 msgstr ""
 
+#: src/utility.zig
+msgid "File not found"
+msgstr ""
+
 #: src/pdf/app_document.zig
 msgid "File not found."
 msgstr ""
@@ -4320,12 +4772,20 @@ msgstr ""
 msgid "File operations are still running."
 msgstr ""
 
+#: src/drop/view.zig
+msgid "File path"
+msgstr ""
+
 #: src/control_center/sections/keys_forms.zig
 msgid "Filename in ~/.ssh"
 msgstr ""
 
 #: src/control_center/tree.zig
 msgid "Files"
+msgstr ""
+
+#: src/drop/app.zig
+msgid "Files added · {count}"
 msgstr ""
 
 #: src/delete_dialog.zig
@@ -4356,8 +4816,20 @@ msgstr ""
 msgid "Files transfers (BitTorrent)"
 msgstr ""
 
+#: src/flow/backup.zig
+msgid "Files will keep existing copies."
+msgstr ""
+
 #: src/desktop/volume_properties.zig
 msgid "Filesystem"
+msgstr ""
+
+#: src/fonts/app.zig
+msgid "Filter by family or style"
+msgstr ""
+
+#: src/logs/app.zig
+msgid "Filter saved"
 msgstr ""
 
 #: src/editor/app.zig
@@ -4366,6 +4838,10 @@ msgstr ""
 
 #: src/control_center/sections/shortcut_catalog.zig
 msgid "Find and insert emoji in the focused application."
+msgstr ""
+
+#: src/logs/view.zig
+msgid "Find app…"
 msgstr ""
 
 #: src/control_center/sections/printers_add.zig
@@ -4390,6 +4866,10 @@ msgstr ""
 
 #: src/editor/app_search.zig
 msgid "Find…"
+msgstr ""
+
+#: src/drop/app.zig
+msgid "Fingerprints match"
 msgstr ""
 
 #: src/control_center/sections/printers_add.zig
@@ -4580,6 +5060,10 @@ msgstr ""
 msgid "Folder path"
 msgstr ""
 
+#: src/flow/rules.zig
+msgid "Folder path (blank uses the system default)"
+msgstr ""
+
 #: src/delete_dialog.zig
 msgid "Folder · includes its contents"
 msgstr ""
@@ -4606,6 +5090,10 @@ msgstr ""
 
 #: src/control_center/sections/power.zig
 msgid "Follow lid action"
+msgstr ""
+
+#: src/logs/view.zig
+msgid "Follow live"
 msgstr ""
 
 #: src/control_center/sections/appearance_colors.zig
@@ -4638,6 +5126,10 @@ msgstr ""
 
 #: src/start_menu/emoji_view.zig
 msgid "Food"
+msgstr ""
+
+#: src/flow/rules.zig
+msgid "For example, Super+Alt+F9"
 msgstr ""
 
 #: src/taskbar/window_menu_model.zig
@@ -4718,6 +5210,10 @@ msgstr ""
 
 #: src/control_center/sections/firewall_rules.zig
 msgid "From"
+msgstr ""
+
+#: src/flow/backup.zig
+msgid "From  {source}"
 msgstr ""
 
 #: src/control_center/sections/appearance_materials.zig
@@ -4924,6 +5420,10 @@ msgstr ""
 msgid "Haze density"
 msgstr ""
 
+#: src/flow/rules.zig
+msgid "Headphones connect"
+msgstr ""
+
 #: src/control_center/sections/bluetooth.zig
 msgid "Headset · Audio and microphone"
 msgstr ""
@@ -4956,8 +5456,16 @@ msgstr ""
 msgid "Highlight active app"
 msgstr ""
 
+#: src/drop/view.zig
+msgid "History"
+msgstr ""
+
 #: src/control_center/sections/firewall_cards.zig
 msgid "Home"
+msgstr ""
+
+#: src/logs/app.zig
+msgid "Home directory unavailable"
 msgstr ""
 
 #: src/control_center/sections/firewall_cards.zig
@@ -5120,6 +5628,14 @@ msgstr ""
 msgid "Inactive window opacity"
 msgstr ""
 
+#: src/drop/view.zig
+msgid "Inbox"
+msgstr ""
+
+#: src/drop/view.zig
+msgid "Inbox     {folder}"
+msgstr ""
+
 #: src/control_center/sections/printers_tools.zig
 msgid "Inches"
 msgstr ""
@@ -5154,6 +5670,10 @@ msgstr ""
 
 #: src/control_center/sections/input.zig
 msgid "Independent. All physical touchpads; 500 ms after typing."
+msgstr ""
+
+#: src/logs/journal.zig
+msgid "Info"
 msgstr ""
 
 #: src/control_center/sections/region.zig
@@ -5224,6 +5744,22 @@ msgstr ""
 msgid "Install theme…"
 msgstr ""
 
+#: src/fonts/app.zig
+msgid "Installed fonts"
+msgstr ""
+
+#: src/flow/rules.zig
+msgid "Installed theme ID"
+msgstr ""
+
+#: src/fonts/app.zig
+msgid "Installed {path}"
+msgstr ""
+
+#: src/fonts/app.zig
+msgid "Installed {path}. Refresh the list to see it."
+msgstr ""
+
 #: src/files/app_opening.zig
 msgid "Installing theme…"
 msgstr ""
@@ -5290,6 +5826,10 @@ msgstr ""
 
 #: src/printing/admin.zig
 msgid "Invalid printer administration reply."
+msgstr ""
+
+#: src/logs/app.zig
+msgid "Invalid regular expression"
 msgstr ""
 
 #: src/printing/admin.zig
@@ -5380,6 +5920,10 @@ msgstr ""
 msgid "KDE Connect / GSConnect"
 msgstr ""
 
+#: src/flow/rules.zig
+msgid "Keep PNG and add a lossless copy"
+msgstr ""
+
 #: src/control_center/sections/firewall.zig
 msgid "Keep change"
 msgstr ""
@@ -5420,6 +5964,10 @@ msgstr ""
 msgid "Keep zoom"
 msgstr ""
 
+#: src/logs/journal.zig
+msgid "Kernel"
+msgstr ""
+
 #: src/control_center/presentation.zig
 msgid "Keyboard Shortcuts"
 msgstr ""
@@ -5434,6 +5982,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "Keyboard repeat rate"
+msgstr ""
+
+#: src/flow/rules.zig
+msgid "Keyboard shortcut"
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -5454,6 +6006,10 @@ msgstr ""
 
 #: src/control_center/sections/appearance_sections.zig
 msgid "LEFT"
+msgstr ""
+
+#: src/logs/view.zig
+msgid "LEVEL"
 msgstr ""
 
 #: src/control_center/sections/keys_forms.zig
@@ -5512,6 +6068,10 @@ msgstr ""
 msgid "Last day"
 msgstr ""
 
+#: src/logs/view.zig
+msgid "Last hour"
+msgstr ""
+
 #: src/control_center/sections/printers_details.zig
 msgid "Last job"
 msgstr ""
@@ -5524,11 +6084,19 @@ msgstr ""
 msgid "Last reported signal: {signal} dBm"
 msgstr ""
 
+#: src/flow/editor.zig
+msgid "Last run"
+msgstr ""
+
 #: src/files/search_filters.zig
 msgid "Last {count} day"
 msgid_plural "Last {count} days"
 msgstr[0] ""
 msgstr[1] ""
+
+#: src/flow/rules.zig
+msgid "Latitude, longitude"
+msgstr ""
 
 #: src/start_menu/menu_keys.zig
 msgid "Launch failed. The application may have been removed."
@@ -5602,6 +6170,10 @@ msgstr ""
 msgid "Let the loose edges trail behind the pointer"
 msgstr ""
 
+#: src/flow/editor.zig
+msgid "Library"
+msgstr ""
+
 #: src/control_center/search_index.zig
 msgid "Lid close action"
 msgstr ""
@@ -5672,6 +6244,14 @@ msgstr ""
 
 #: src/widget_factory/pages.zig
 msgid "List row"
+msgstr ""
+
+#: src/flow/library.zig
+msgid "Listener inactive or starting"
+msgstr ""
+
+#: src/flow/library.zig
+msgid "Listening for desktop events"
 msgstr ""
 
 #: src/control_center/sections/firewall_cards.zig
@@ -5754,6 +6334,10 @@ msgstr ""
 msgid "Local time"
 msgstr ""
 
+#: src/flow/rules.zig
+msgid "Local time in HH:MM"
+msgstr ""
+
 #: src/control_center/sections/keys_details.zig
 msgid "Location"
 msgstr ""
@@ -5834,6 +6418,10 @@ msgstr ""
 msgid "Logind returned an unrecognized reply."
 msgstr ""
 
+#: src/drop/app.zig
+msgid "Looking for nearby computers…"
+msgstr ""
+
 #: src/session/lock_account.zig
 msgid "Lost contact with login service. Try again."
 msgstr ""
@@ -5852,6 +6440,10 @@ msgstr ""
 
 #: src/control_center/sections/network_details.zig
 msgid "MAC address"
+msgstr ""
+
+#: src/logs/view.zig
+msgid "MESSAGE"
 msgstr ""
 
 #: src/control_center/sections/network_editor.zig
@@ -5998,6 +6590,14 @@ msgstr ""
 msgid "Merge"
 msgstr ""
 
+#: src/flow/rules.zig
+msgid "Message"
+msgstr ""
+
+#: src/utility.zig
+msgid "Message too long"
+msgstr ""
+
 #: src/files/app_torrent_rows.zig
 msgid "Metadata…"
 msgstr ""
@@ -6130,12 +6730,20 @@ msgstr ""
 msgid "Mount"
 msgstr ""
 
+#: src/flow/backup.zig
+msgid "Mount this drive before copying files."
+msgstr ""
+
 #: src/files/app_places.zig
 msgid "Mounted"
 msgstr ""
 
 #: src/desktop/volume_properties.zig
 msgid "Mounted volume"
+msgstr ""
+
+#: src/flow/backup.zig
+msgid "Mounted. Check the destination before copying."
 msgstr ""
 
 #: src/files/app_places.zig
@@ -6172,6 +6780,10 @@ msgstr ""
 
 #: src/files/io_coordinator_notify.zig
 msgid "Move finished"
+msgstr ""
+
+#: src/flow/rules.zig
+msgid "Move into a category subfolder"
 msgstr ""
 
 #: src/control_center/sections/shortcut_catalog.zig
@@ -6270,6 +6882,10 @@ msgstr ""
 msgid "Music"
 msgstr ""
 
+#: src/flow/rules.zig
+msgid "Music player"
+msgstr ""
+
 #: src/video/osd.zig
 msgid "Mute"
 msgstr ""
@@ -6290,6 +6906,10 @@ msgstr ""
 msgid "Muted"
 msgstr ""
 
+#: src/flow/editor.zig
+msgid "My flows"
+msgstr ""
+
 #: src/system_monitor/app.zig
 msgid "My processes"
 msgstr ""
@@ -6308,6 +6928,14 @@ msgstr ""
 
 #: src/files/app_requests.zig
 msgid "Name cannot be empty"
+msgstr ""
+
+#: src/logs/view.zig
+msgid "Name this filter"
+msgstr ""
+
+#: src/flow/editor.zig
+msgid "Name this workflow"
 msgstr ""
 
 #: src/files/app_menu.zig
@@ -6332,6 +6960,14 @@ msgstr ""
 
 #: src/theme_editor/dial.zig
 msgid "Near"
+msgstr ""
+
+#: src/drop/view.zig
+msgid "Nearby computers"
+msgstr ""
+
+#: src/drop/app.zig
+msgid "Nearby device  ·  {name}  ·  {ip}"
 msgstr ""
 
 #: src/control_center/sections/appearance_rows.zig
@@ -6452,6 +7088,10 @@ msgstr ""
 
 #: src/desktop/app_actions.zig
 msgid "New file"
+msgstr ""
+
+#: src/flow/editor.zig
+msgid "New flow"
 msgstr ""
 
 #: src/desktop/app_actions.zig
@@ -6594,12 +7234,20 @@ msgstr ""
 msgid "No audio files"
 msgstr ""
 
+#: src/flow/library.zig
+msgid "No automatic flows enabled"
+msgstr ""
+
 #: src/files/app_paint.zig
 msgid "No changed files"
 msgstr ""
 
 #: src/control_center/sections/users_helper.zig
 msgid "No changes were made. Authentication was canceled or the request failed."
+msgstr ""
+
+#: src/drop/view.zig
+msgid "No computers nearby"
 msgstr ""
 
 #: src/control_center/sections/input.zig
@@ -6634,6 +7282,10 @@ msgstr ""
 msgid "No internet connection"
 msgstr ""
 
+#: src/drop/view.zig
+msgid "No items queued"
+msgstr ""
+
 #: src/control_center/sections/input_sources.zig
 msgid "No layouts match this search."
 msgstr ""
@@ -6652,6 +7304,10 @@ msgstr ""
 
 #: src/session/lock_input.zig
 msgid "No login service"
+msgstr ""
+
+#: src/flow/editor.zig
+msgid "No matches"
 msgstr ""
 
 #: src/printing/ladder.zig
@@ -6674,12 +7330,28 @@ msgstr ""
 msgid "No matching emoji"
 msgstr ""
 
+#: src/logs/view.zig
+msgid "No matching entries"
+msgstr ""
+
+#: src/flow/library.zig
+msgid "No matching flows"
+msgstr ""
+
+#: src/fonts/app.zig
+msgid "No matching fonts"
+msgstr ""
+
 #: src/files/app_paint.zig
 msgid "No matching items"
 msgstr ""
 
 #: src/system_monitor/app_table.zig
 msgid "No matching processes"
+msgstr ""
+
+#: src/flow/library.zig
+msgid "No matching runs"
 msgstr ""
 
 #: src/control_center/sections/services.zig
@@ -6718,6 +7390,10 @@ msgstr ""
 msgid "No output device"
 msgstr ""
 
+#: src/drop/app.zig
+msgid "No paired computers"
+msgstr ""
+
 #: src/control_center/sections/bluetooth.zig
 msgid "No paired devices. Choose Pair New Device to get started."
 msgstr ""
@@ -6750,6 +7426,10 @@ msgstr ""
 msgid "No program is listening."
 msgstr ""
 
+#: src/logs/view.zig
+msgid "No readable entries for this boot"
+msgstr ""
+
 #: src/files/app_paint.zig
 msgid "No recent files"
 msgstr ""
@@ -6760,6 +7440,14 @@ msgstr ""
 
 #: src/control_center/sections/firewall_rules.zig
 msgid "No rules. Incoming connections follow the default: {policy}."
+msgstr ""
+
+#: src/flow/library.zig
+msgid "No runs yet"
+msgstr ""
+
+#: src/logs/view.zig
+msgid "No saved filters"
 msgstr ""
 
 #: src/control_center/sections/users.zig
@@ -6802,6 +7490,10 @@ msgstr ""
 msgid "No supported resolution consistently matches both measurements. Check the ruler and print scaling."
 msgstr ""
 
+#: src/drop/app.zig
+msgid "No supported text or image was available on the clipboard."
+msgstr ""
+
 #: src/files/app_terminal.zig
 msgid "No terminal directory"
 msgstr ""
@@ -6820,6 +7512,10 @@ msgstr ""
 
 #: src/transfers/popup_rows.zig
 msgid "No transfers"
+msgstr ""
+
+#: src/drop/view.zig
+msgid "No transfers yet"
 msgstr ""
 
 #: src/control_center/sections/printers_add.zig
@@ -6904,6 +7600,10 @@ msgstr ""
 
 #: src/control_center/sections/bluetooth.zig
 msgid "Not connected"
+msgstr ""
+
+#: src/utility.zig
+msgid "Not enough disk space"
 msgstr ""
 
 #: src/files/archive.zig
@@ -7018,12 +7718,24 @@ msgstr ""
 msgid "OK"
 msgstr ""
 
+#: src/flow/editor.zig
+msgid "OR"
+msgstr ""
+
+#: src/logs/journal.zig
+msgid "OS updates"
+msgstr ""
+
 #: src/start_menu/emoji_view.zig
 msgid "Objects"
 msgstr ""
 
 #: src/clock/dialog.zig
 msgid "Off"
+msgstr ""
+
+#: src/flow/rules.zig
+msgid "Offer backup"
 msgstr ""
 
 #: src/start_menu/menu_view.zig
@@ -7086,6 +7798,10 @@ msgstr ""
 msgid "One-sided"
 msgstr ""
 
+#: src/drop/view.zig
+msgid "Online"
+msgstr ""
+
 #: src/control_center/sections/input_sources.zig
 #.  raw
 msgid "Only Super+Shift+Space"
@@ -7127,6 +7843,10 @@ msgstr ""
 msgid "Open Recent"
 msgstr ""
 
+#: src/drop/view.zig
+msgid "Open RediDrop on the same network."
+msgstr ""
+
 #: src/control_center/sections/keys_secrets.zig
 msgid "Open Services"
 msgstr ""
@@ -7159,12 +7879,20 @@ msgstr ""
 msgid "Open a browser to sign in"
 msgstr ""
 
+#: src/flow/rules.zig
+msgid "Open a music player first."
+msgstr ""
+
 #: src/video/player.zig
 msgid "Open a video before loading subtitles"
 msgstr ""
 
 #: src/pdf/app_keyboard.zig
 msgid "Open another PDF from Files in a new window."
+msgstr ""
+
+#: src/flow/rules.zig
+msgid "Open app"
 msgstr ""
 
 #: src/files/app_model.zig
@@ -7177,6 +7905,10 @@ msgstr ""
 
 #: src/files/app_model.zig
 msgid "Open in New Window"
+msgstr ""
+
+#: src/drop/view.zig
+msgid "Open inbox"
 msgstr ""
 
 #: src/control_center/sections/shortcut_catalog.zig
@@ -7255,12 +7987,20 @@ msgstr ""
 msgid "Optional"
 msgstr ""
 
+#: src/flow/rules.zig
+msgid "Optional device name filter"
+msgstr ""
+
 #: src/rediterm/menus.zig
 msgid "Options"
 msgstr ""
 
 #: src/desktop/app_actions.zig
 msgid "Orange"
+msgstr ""
+
+#: src/flow/rules.zig
+msgid "Organize by type"
 msgstr ""
 
 #: src/files/app_menu.zig
@@ -7277,6 +8017,14 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "Other applications"
+msgstr ""
+
+#: src/drop/app.zig
+msgid "Other computer’s SHA-256 fingerprint"
+msgstr ""
+
+#: src/flow/rules.zig
+msgid "Other edits were saved. Reopen RediFlow before editing."
 msgstr ""
 
 #: src/control_center/sections/firewall_cards.zig
@@ -7367,12 +8115,20 @@ msgstr ""
 msgid "PNG image"
 msgstr ""
 
+#: src/logs/view.zig
+msgid "PROCESS"
+msgstr ""
+
 #: src/control_center/sections/appearance_sections.zig
 msgid "Pack or system default"
 msgstr ""
 
 #: src/pdf/app_paint.zig
 msgid "Pages"
+msgstr ""
+
+#: src/drop/view.zig
+msgid "Pair"
 msgstr ""
 
 #: src/control_center/sections/bluetooth.zig
@@ -7383,8 +8139,24 @@ msgstr ""
 msgid "Pair New Device"
 msgstr ""
 
+#: src/drop/app.zig
+msgid "Pair both computers"
+msgstr ""
+
+#: src/drop/app.zig
+msgid "Pair this computer on the receiving device first."
+msgstr ""
+
 #: src/control_center/sections/bluetooth.zig
 msgid "Paired Devices"
+msgstr ""
+
+#: src/drop/app.zig
+msgid "Paired computers may send files to your inbox while RediDrop is open."
+msgstr ""
+
+#: src/drop/app.zig
+msgid "Paired locally. Confirm on the other computer before sending."
 msgstr ""
 
 #: src/control_center/sections/bluetooth.zig
@@ -7487,12 +8259,20 @@ msgstr ""
 msgid "Paste a magnet link (magnet:?…)"
 msgstr ""
 
+#: src/drop/view.zig
+msgid "Paste from clipboard"
+msgstr ""
+
 #: src/files/app_model.zig
 msgid "Paste into Folder"
 msgstr ""
 
 #: src/rediterm/menus.zig
 msgid "Paste with Ctrl+V"
+msgstr ""
+
+#: src/fonts/app.zig
+msgid "Path to a font file"
 msgstr ""
 
 #: src/clock/layout.zig
@@ -7744,6 +8524,10 @@ msgstr ""
 msgid "Power off? Activate Power again to confirm."
 msgstr ""
 
+#: src/flow/rules.zig
+msgid "Power profile"
+msgstr ""
+
 #: src/battery_popup.zig
 msgid "Power profiles unavailable"
 msgstr ""
@@ -7812,6 +8596,10 @@ msgstr ""
 msgid "Press Lap to record a split"
 msgstr ""
 
+#: src/flow/editor.zig
+msgid "Press Run to try this workflow"
+msgstr ""
+
 #: src/control_center/sections/shortcuts.zig
 msgid "Press keys to record. Esc cancels."
 msgstr ""
@@ -7836,7 +8624,7 @@ msgstr ""
 msgid "Prevent this device from connecting."
 msgstr ""
 
-#: src/theme_editor/app_view.zig
+#: src/fonts/app.zig
 msgid "Preview"
 msgstr ""
 
@@ -7856,6 +8644,18 @@ msgstr ""
 msgid "Preview size"
 msgstr ""
 
+#: src/fonts/app.zig
+msgid "Preview unavailable"
+msgstr ""
+
+#: src/fonts/app.zig
+msgid "Previewing {path}"
+msgstr ""
+
+#: src/fonts/app.zig
+msgid "Previewing {path}. Choose Install to keep it."
+msgstr ""
+
 #: src/editor/app_search.zig
 msgid "Previous"
 msgstr ""
@@ -7866,6 +8666,14 @@ msgstr ""
 
 #: src/session/lock_view.zig
 msgid "Previous account"
+msgstr ""
+
+#: src/logs/view.zig
+msgid "Previous boot"
+msgstr ""
+
+#: src/logs/app.zig
+msgid "Previous boot unavailable"
 msgstr ""
 
 #: src/rediterm/find.zig
@@ -8036,6 +8844,10 @@ msgstr ""
 msgid "Profiles appear after pairing"
 msgstr ""
 
+#: src/flow/rules.zig
+msgid "Program and arguments"
+msgstr ""
+
 #: src/control_center/sections/firewall_cards.zig
 msgid "Programs waiting for connections, and who can reach them through the firewall."
 msgstr ""
@@ -8136,6 +8948,10 @@ msgstr ""
 msgid "Queue"
 msgstr ""
 
+#: src/drop/view.zig
+msgid "Queue  ·  {count} / {limit}"
+msgstr ""
+
 #: src/control_center/sections/printers_details.zig
 msgid "Queue identifier"
 msgstr ""
@@ -8184,6 +9000,10 @@ msgstr ""
 msgid "RIGHT"
 msgstr ""
 
+#: src/flow/library.zig
+msgid "RUNS"
+msgstr ""
+
 #: src/widget_factory/pages.zig
 msgid "Radio row"
 msgstr ""
@@ -8220,6 +9040,10 @@ msgstr ""
 msgid "Read only"
 msgstr ""
 
+#: src/drop/app.zig
+msgid "Reading clipboard…"
+msgstr ""
+
 #: src/files/app_torrent_browse.zig
 msgid "Reading torrent…"
 msgstr ""
@@ -8230,6 +9054,10 @@ msgstr ""
 
 #: src/printing/cups.zig
 msgid "Ready"
+msgstr ""
+
+#: src/fonts/app.zig
+msgid "Ready to install · {slot} · {family} · Faces · {count}"
 msgstr ""
 
 #: src/control_center/sections/bluetooth.zig
@@ -8248,12 +9076,20 @@ msgstr ""
 msgid "Reboot Auto"
 msgstr ""
 
+#: src/drop/app.zig
+msgid "Received {name} in {folder}"
+msgstr ""
+
 #: src/files/app.zig
 msgid "Recent"
 msgstr ""
 
 #: src/control_center/sections/firewall_cards.zig
 msgid "Recent blocks"
+msgstr ""
+
+#: src/drop/view.zig
+msgid "Recent transfers in this session"
 msgstr ""
 
 #: src/start_menu/emoji_view.zig
@@ -8294,6 +9130,18 @@ msgstr ""
 
 #: src/desktop/app_actions.zig
 msgid "Red"
+msgstr ""
+
+#: src/logs/view.zig
+msgid "Redact sensitive data"
+msgstr ""
+
+#: src/flow/library.zig
+msgid "RediFlow editor"
+msgstr ""
+
+#: src/flow/library.zig
+msgid "RediFlow is running"
 msgstr ""
 
 #: src/control_center/sections/firewall.zig
@@ -8344,6 +9192,14 @@ msgstr ""
 msgid "Refresh rate"
 msgstr ""
 
+#: src/fonts/app.zig
+msgid "Refreshed the font list"
+msgstr ""
+
+#: src/logs/view.zig
+msgid "Regex"
+msgstr ""
+
 #: src/control_center/sections/region.zig
 msgid "Region"
 msgstr ""
@@ -8368,6 +9224,10 @@ msgstr ""
 msgid "Relief"
 msgstr ""
 
+#: src/logs/view.zig
+msgid "Reload"
+msgstr ""
+
 #: src/clock/paint.zig
 msgid "Remaining"
 msgstr ""
@@ -8386,6 +9246,14 @@ msgstr ""
 
 #: src/clock/menus.zig
 msgid "Remove a city before adding another"
+msgstr ""
+
+#: src/logs/app.zig
+msgid "Remove a saved filter first"
+msgstr ""
+
+#: src/flow/editor.zig
+msgid "Remove action"
 msgstr ""
 
 #: src/start_menu/emoji_view.zig
@@ -8438,6 +9306,10 @@ msgstr ""
 
 #: src/control_center/sections/firewall_rules.zig
 msgid "Remove?"
+msgstr ""
+
+#: src/drop/app.zig
+msgid "Removed trust for this computer"
 msgstr ""
 
 #: src/desktop/app_actions.zig
@@ -8526,6 +9398,10 @@ msgstr ""
 
 #: src/systemd/requests.zig
 msgid "Request accepted. Status updates when the job completes."
+msgstr ""
+
+#: src/flow/app.zig
+msgid "Requested desktop listener startup"
 msgstr ""
 
 #: src/printing/admin.zig
@@ -8778,7 +9654,23 @@ msgstr ""
 msgid "Run"
 msgstr ""
 
-#: src/system_monitor/app_table.zig
+#: src/flow/library.zig
+msgid "Run details"
+msgstr ""
+
+#: src/flow/library.zig
+msgid "Run details will appear here."
+msgstr ""
+
+#: src/flow/editor.zig
+msgid "Run history"
+msgstr ""
+
+#: src/flow/rules.zig
+msgid "Run manually"
+msgstr ""
+
+#: src/logs/view.zig
 msgid "Running"
 msgstr ""
 
@@ -8786,8 +9678,16 @@ msgstr ""
 msgid "Running jobs will end."
 msgstr ""
 
+#: src/flow/app.zig
+msgid "Running {name}…"
+msgstr ""
+
 #: src/files/git.zig
 msgid "Runs its own programs"
+msgstr ""
+
+#: src/logs/view.zig
+msgid "SAVED FILTERS"
 msgstr ""
 
 #: src/control_center/sections/display.zig
@@ -8800,6 +9700,10 @@ msgstr ""
 
 #: src/control_center/sections/sound.zig
 msgid "SOUND"
+msgstr ""
+
+#: src/logs/view.zig
+msgid "SOURCES"
 msgstr ""
 
 #: src/video/chooser.zig
@@ -8846,6 +9750,10 @@ msgstr ""
 msgid "Save"
 msgstr ""
 
+#: src/flow/editor.zig
+msgid "Save *"
+msgstr ""
+
 #: src/editor/app.zig
 msgid "Save As"
 msgstr ""
@@ -8866,6 +9774,10 @@ msgstr ""
 msgid "Save as"
 msgstr ""
 
+#: src/flow/rules.zig
+msgid "Save as WebP"
+msgstr ""
+
 #: src/images/app_dialogs.zig
 msgid "Save as…"
 msgstr ""
@@ -8880,6 +9792,10 @@ msgstr ""
 
 #: src/control_center/sections/printers_details.zig
 msgid "Save display name"
+msgstr ""
+
+#: src/logs/view.zig
+msgid "Save filter"
 msgstr ""
 
 #: src/control_center/sections/users.zig
@@ -8930,6 +9846,10 @@ msgstr ""
 msgid "Save theme"
 msgstr ""
 
+#: src/flow/app.zig
+msgid "Save to apply this change"
+msgstr ""
+
 #: src/screenshot/selector.zig
 msgid "Save to disk"
 msgstr ""
@@ -8944,6 +9864,10 @@ msgstr ""
 
 #: src/images/app_dialogs.zig
 msgid "Saved PNG copy."
+msgstr ""
+
+#: src/flow/app.zig
+msgid "Saved and enabled · {name}"
 msgstr ""
 
 #: src/osd_paint.zig
@@ -8966,12 +9890,20 @@ msgstr ""
 msgid "Saved {name}"
 msgstr ""
 
+#: src/flow/app.zig
+msgid "Saved · {name}"
+msgstr ""
+
 #: src/network/manager_edit.zig
 msgid "Saved."
 msgstr ""
 
 #: src/control_center/sections/portals.zig
 msgid "Saved. Changes apply next time you sign in."
+msgstr ""
+
+#: src/flow/app.zig
+msgid "Saved. Could not start the desktop listener."
 msgstr ""
 
 #: src/control_center/welcome.zig
@@ -9006,8 +9938,16 @@ msgstr ""
 msgid "Scan"
 msgstr ""
 
+#: src/drop/view.zig
+msgid "Scan a QR code on the same network."
+msgstr ""
+
 #: src/control_center/sections/appearance_projection.zig
 msgid "Scan in"
+msgstr ""
+
+#: src/drop/app.zig
+msgid "Scan within 10 minutes on the same LAN."
 msgstr ""
 
 #: src/files/app_paint.zig
@@ -9068,6 +10008,10 @@ msgstr ""
 
 #: src/native_desktop_capture.zig
 msgid "Screenshot failed"
+msgstr ""
+
+#: src/flow/rules.zig
+msgid "Screenshot saved"
 msgstr ""
 
 #: src/native_screenshot_host.zig
@@ -9142,6 +10086,10 @@ msgstr ""
 msgid "Search"
 msgstr ""
 
+#: src/flow/editor.zig
+msgid "Search actions"
+msgstr ""
+
 #: src/files/open_with.zig
 msgid "Search applications…"
 msgstr ""
@@ -9152,6 +10100,10 @@ msgstr ""
 
 #: src/start_menu/menu_view.zig
 msgid "Search apps…"
+msgstr ""
+
+#: src/flow/choices.zig
+msgid "Search by name or ID"
 msgstr ""
 
 #: src/start_menu/clipboard_view.zig
@@ -9170,8 +10122,24 @@ msgstr ""
 msgid "Search emoji…"
 msgstr ""
 
+#: src/flow/library.zig
+msgid "Search examples"
+msgstr ""
+
+#: src/flow/library.zig
+msgid "Search flows"
+msgstr ""
+
+#: src/flow/library.zig
+msgid "Search history"
+msgstr ""
+
 #: src/control_center/sections/input_sources.zig
 msgid "Search layouts or languages…"
+msgstr ""
+
+#: src/logs/view.zig
+msgid "Search messages…   Ctrl+F"
 msgstr ""
 
 #: src/system_monitor/app.zig
@@ -9204,6 +10172,10 @@ msgstr ""
 
 #: src/theme_editor/app_view.zig
 msgid "Search tokens"
+msgstr ""
+
+#: src/flow/editor.zig
+msgid "Search triggers"
 msgstr ""
 
 #: src/control_center/sections/shortcut_catalog.zig
@@ -9330,12 +10302,40 @@ msgstr ""
 msgid "Selected rows carry the accent marker. For the scrollbar, Selected is just after a scroll."
 msgstr ""
 
+#: src/drop/view.zig
+msgid "Send"
+msgstr ""
+
 #: src/control_center/sections/appearance_rows.zig
 msgid "Send a ripple through neighboring windows"
 msgstr ""
 
+#: src/drop/view.zig
+msgid "Send items"
+msgstr ""
+
 #: src/control_center/sections/appearance_rows.zig
 msgid "Send ripples from every edge of a moving window"
+msgstr ""
+
+#: src/files/app_model.zig
+msgid "Send to Device"
+msgstr ""
+
+#: src/drop/view.zig
+msgid "Send to {device}"
+msgstr ""
+
+#: src/drop/app.zig
+msgid "Sending to {device} · {count}"
+msgstr ""
+
+#: src/drop/app.zig
+msgid "Sent to {device} · {count}"
+msgstr ""
+
+#: src/drop/app.zig
+msgid "Sent {count} · {reason}"
 msgstr ""
 
 #: src/control_center/sections/network_editor.zig
@@ -9386,6 +10386,14 @@ msgstr ""
 msgid "Set brightness"
 msgstr ""
 
+#: src/flow/editor.zig
+msgid "Set volume"
+msgstr ""
+
+#: src/flow/rules.zig
+msgid "Set volume (%)"
+msgstr ""
+
 #: src/files/git_ops.zig
 msgid "Set your Git name and email first (git config --global user.name / user.email)"
 msgstr ""
@@ -9422,6 +10430,10 @@ msgstr ""
 msgid "Share screen"
 msgstr ""
 
+#: src/drop/view.zig
+msgid "Share with phone"
+msgstr ""
+
 #: src/control_center/sections/network_details.zig
 msgid "Shared"
 msgstr ""
@@ -9452,6 +10464,10 @@ msgstr ""
 
 #: src/control_center/sections/bluetooth.zig
 msgid "Show Paired Devices"
+msgstr ""
+
+#: src/drop/view.zig
+msgid "Show QR code"
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -9512,6 +10528,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "Show mounted removable storage"
+msgstr ""
+
+#: src/logs/app.zig
+msgid "Show only this process"
 msgstr ""
 
 #: src/control_center/sections/region.zig
@@ -9594,6 +10614,10 @@ msgstr ""
 msgid "Single-click file and folder icons"
 msgstr ""
 
+#: src/flow/rules.zig
+msgid "Sink name or connected headphones"
+msgstr ""
+
 #: src/files/app_layout.zig
 msgid "Size"
 msgstr ""
@@ -9612,6 +10636,14 @@ msgstr ""
 
 #: src/files/app_paint.zig
 msgid "Skip"
+msgstr ""
+
+#: src/flow/history.zig
+msgid "Skipped"
+msgstr ""
+
+#: src/flow/app.zig
+msgid "Skipped · Conditions did not match"
 msgstr ""
 
 #: src/control_center/sections/display.zig
@@ -9766,6 +10798,10 @@ msgstr ""
 msgid "Some startup times are unavailable."
 msgstr ""
 
+#: src/flow/editor.zig
+msgid "Song"
+msgstr ""
+
 #: src/files/app_menu.zig
 msgid "Sort…"
 msgstr ""
@@ -9840,6 +10876,10 @@ msgstr ""
 
 #: src/control_center/sections/appearance_sections.zig
 msgid "Start button logo"
+msgstr ""
+
+#: src/flow/library.zig
+msgid "Start listener"
 msgstr ""
 
 #: src/control_center/sections/appearance_sections.zig
@@ -9974,6 +11014,10 @@ msgstr ""
 msgid "Stop sharing"
 msgstr ""
 
+#: src/drop/view.zig
+msgid "Stop sharing with phone"
+msgstr ""
+
 #: src/clock/dialog.zig
 msgid "Stop the stopwatch?"
 msgstr ""
@@ -9986,12 +11030,20 @@ msgstr ""
 msgid "Stopped"
 msgstr ""
 
+#: src/flow/app.zig
+msgid "Stopped · {reason}"
+msgstr ""
+
 #: src/clock/app.zig
 msgid "Stopwatch"
 msgstr ""
 
 #: src/files/app_archive_create.zig
 msgid "Store"
+msgstr ""
+
+#: src/flow/library.zig
+msgid "Stores the last 100 runs and event paths locally."
 msgstr ""
 
 #: src/control_center/sections/input.zig
@@ -10018,6 +11070,10 @@ msgstr ""
 msgid "Subtitles on"
 msgstr ""
 
+#: src/flow/history.zig
+msgid "Succeeded"
+msgstr ""
+
 #: src/control_center/sections/printers_tools.zig
 msgid "Suggested supported resolution: {x} × {y} dpi"
 msgstr ""
@@ -10028,6 +11084,10 @@ msgstr ""
 
 #: src/control_center/sections/region.zig
 msgid "Sunday"
+msgstr ""
+
+#: src/flow/rules.zig
+msgid "Sunset"
 msgstr ""
 
 #: src/control_center/sections/desktop_panorama.zig
@@ -10100,6 +11160,10 @@ msgstr ""
 
 #: src/control_center/sections/shortcut_catalog.zig
 msgid "Switch Desktop Mode"
+msgstr ""
+
+#: src/flow/rules.zig
+msgid "Switch audio"
 msgstr ""
 
 #: src/control_center/sections/shortcut_catalog.zig
@@ -10216,6 +11280,18 @@ msgstr ""
 
 #: src/system_monitor/app_footer.zig
 msgid "TEMP"
+msgstr ""
+
+#: src/flow/editor.zig
+msgid "THEN"
+msgstr ""
+
+#: src/logs/view.zig
+msgid "TIME"
+msgstr ""
+
+#: src/flow/library.zig
+msgid "TODAY"
 msgstr ""
 
 #: src/theme_editor/app_view.zig
@@ -10398,8 +11474,16 @@ msgstr ""
 msgid "Text not found"
 msgstr ""
 
+#: src/drop/view.zig
+msgid "Text or URL"
+msgstr ""
+
 #: src/files/git_ops.zig
 msgid "That branch no longer exists"
+msgstr ""
+
+#: src/drop/app.zig
+msgid "That computer is no longer nearby."
 msgstr ""
 
 #: src/control_center/sections/input.zig
@@ -10412,6 +11496,10 @@ msgstr ""
 
 #: src/editor/app_files.zig
 msgid "That file is open in another tab. Choose a different name."
+msgstr ""
+
+#: src/flow/rules.zig
+msgid "That keyboard shortcut is already taken."
 msgstr ""
 
 #: src/files/archive_password_dialog.zig
@@ -10474,6 +11562,14 @@ msgstr ""
 msgid "The built-in screen turns off while another display is connected."
 msgstr ""
 
+#: src/drop/app.zig
+msgid "The certificate changed. Check both fingerprints before pairing again."
+msgstr ""
+
+#: src/drop/app.zig
+msgid "The certificate is self-signed. Check SHA-256"
+msgstr ""
+
 #: src/printing/ladder.zig
 msgid "The character-device path used by this queue is missing."
 msgstr ""
@@ -10492,6 +11588,14 @@ msgstr ""
 
 #: src/control_center/sections/printers_tools.zig
 msgid "The current printer resolution is unavailable."
+msgstr ""
+
+#: src/flow/rules.zig
+msgid "The desktop refused the action. Check its settings."
+msgstr ""
+
+#: src/utility.zig
+msgid "The destination already exists"
 msgstr ""
 
 #: src/files/app_requests.zig
@@ -10530,6 +11634,10 @@ msgstr ""
 msgid "The dropped paths are invalid or too long"
 msgstr ""
 
+#: src/drop/app.zig
+msgid "The file changed. Add it again before sending."
+msgstr ""
+
 #: src/clock/dialog.zig
 msgid "The file changed. Please try again."
 msgstr ""
@@ -10540,6 +11648,10 @@ msgstr ""
 
 #: src/printing/ladder.zig
 msgid "The file type of the queue's device-node path could not be read."
+msgstr ""
+
+#: src/drop/app.zig
+msgid "The filename cannot be transferred."
 msgstr ""
 
 #: src/images/app_dialogs.zig
@@ -10610,6 +11722,10 @@ msgstr ""
 msgid "The matching device-node file type could not be read."
 msgstr ""
 
+#: src/drop/view.zig
+msgid "The name applies until you close RediDrop."
+msgstr ""
+
 #: src/theme_editor/app_model.zig
 msgid "The name cannot hold quotes or backslashes"
 msgstr ""
@@ -10666,6 +11782,10 @@ msgstr ""
 msgid "The queue exists, is enabled, and accepts jobs."
 msgstr ""
 
+#: src/drop/app.zig
+msgid "The queue holds up to 64 items."
+msgstr ""
+
 #: src/control_center/sections/printers_add.zig
 msgid "The queue identifier change could not be verified. Review the printer list before retrying."
 msgstr ""
@@ -10710,6 +11830,10 @@ msgstr ""
 msgid "The screen recorder did not save a video."
 msgstr ""
 
+#: src/utility.zig
+msgid "The selected drive is no longer available"
+msgstr ""
+
 #: src/files/git_ops.zig
 msgid "The selected files have no changes to commit"
 msgstr ""
@@ -10724,6 +11848,10 @@ msgstr ""
 
 #: src/control_center/sections/event_sounds.zig
 msgid "The sound could not be played."
+msgstr ""
+
+#: src/flow/rules.zig
+msgid "The system could not apply this power profile."
 msgstr ""
 
 #: src/printing/admin.zig
@@ -10794,6 +11922,10 @@ msgstr ""
 msgid "Themes & colors"
 msgstr ""
 
+#: src/flow/editor.zig
+msgid "Then"
+msgstr ""
+
 #: src/printing/cups.zig
 msgid "This CUPS server does not support the requested operation."
 msgstr ""
@@ -10818,8 +11950,16 @@ msgstr ""
 msgid "This capability has no selectable queue default in the current driver."
 msgstr ""
 
+#: src/drop/view.zig
+msgid "This computer  ·  {address}"
+msgstr ""
+
 #: src/control_center/sections/firewall_cards.zig
 msgid "This computer only"
+msgstr ""
+
+#: src/drop/app.zig
+msgid "This computer’s SHA-256 fingerprint"
 msgstr ""
 
 #: src/printing/ladder.zig
@@ -11002,6 +12142,14 @@ msgstr ""
 msgid "Time & Date"
 msgstr ""
 
+#: src/flow/rules.zig
+msgid "Time of day"
+msgstr ""
+
+#: src/flow/conditions.zig
+msgid "Time range"
+msgstr ""
+
 #: src/control_center/sections/region.zig
 msgid "Time zone"
 msgstr ""
@@ -11044,6 +12192,10 @@ msgstr ""
 
 #: src/control_center/sections/firewall_rules.zig
 msgid "To"
+msgstr ""
+
+#: src/flow/backup.zig
+msgid "To  {drive}  ·  {path}"
 msgstr ""
 
 #: src/start_menu/clipboard_view.zig
@@ -11166,8 +12318,20 @@ msgstr ""
 msgid "Traffic passing through this computer, for virtual machines or sharing a connection."
 msgstr ""
 
+#: src/drop/app.zig
+msgid "Transfer canceled"
+msgstr ""
+
+#: src/drop/app.zig
+msgid "Transfer failed. Check pairing, connection, and receiver storage."
+msgstr ""
+
 #: src/control_center/sections/event_sounds.zig
 msgid "Transfer finished"
+msgstr ""
+
+#: src/drop/view.zig
+msgid "Transfer history"
 msgstr ""
 
 #: src/files/torrents.zig
@@ -11214,8 +12378,20 @@ msgstr ""
 msgid "Troubleshooting"
 msgstr ""
 
+#: src/drop/view.zig
+msgid "Trusted"
+msgstr ""
+
 #: src/control_center/sections/bluetooth.zig
 msgid "Trusted Device"
+msgstr ""
+
+#: src/drop/app.zig
+msgid "Trusted computers"
+msgstr ""
+
+#: src/drop/view.zig
+msgid "Trusted devices"
 msgstr ""
 
 #: src/control_center/search.zig
@@ -11302,6 +12478,10 @@ msgstr ""
 msgid "Type here"
 msgstr ""
 
+#: src/fonts/app.zig
+msgid "Type to compare"
+msgstr ""
+
 #: src/files/app_menu.zig
 msgid "Type: A to Z"
 msgstr ""
@@ -11324,6 +12504,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "USB SD automount"
+msgstr ""
+
+#: src/flow/rules.zig
+msgid "USB drive connects"
 msgstr ""
 
 #: src/printing/ladder.zig
@@ -11438,6 +12622,10 @@ msgstr ""
 msgid "Unsafe permissions"
 msgstr ""
 
+#: src/flow/app.zig
+msgid "Unsaved changes. Save or close again to discard them."
+msgstr ""
+
 #: src/images/app_dialogs.zig
 msgid "Unsaved edits will be discarded."
 msgstr ""
@@ -11486,6 +12674,10 @@ msgstr ""
 msgid "Use 24-hour time"
 msgstr ""
 
+#: src/flow/rules.zig
+msgid "Use 24-hour time, such as 17:30."
+msgstr ""
+
 #: src/network/manager.zig
 msgid "Use 8–63 characters or a 64-digit hex key."
 msgstr ""
@@ -11498,6 +12690,18 @@ msgstr ""
 msgid "Use a .png filename to save a PNG copy."
 msgstr ""
 
+#: src/logs/app.zig
+msgid "Use a filter name of 1 to 128 bytes"
+msgstr ""
+
+#: src/flow/rules.zig
+msgid "Use a full path starting with a slash."
+msgstr ""
+
+#: src/flow/rules.zig
+msgid "Use a whole number from 0 to 100 for volume."
+msgstr ""
+
 #: src/control_center/sections/keys.zig
 msgid "Use at most 512 bytes without line breaks or control characters."
 msgstr ""
@@ -11508,6 +12712,10 @@ msgstr ""
 
 #: src/control_center/sections/zone_wallpaper.zig
 msgid "Use desktop wallpaper"
+msgstr ""
+
+#: src/flow/library.zig
+msgid "Use example"
 msgstr ""
 
 #: src/control_center/folder_picker.zig
@@ -11530,6 +12738,10 @@ msgstr ""
 msgid "Use logo"
 msgstr ""
 
+#: src/flow/rules.zig
+msgid "Use one Organize action with Download finishes."
+msgstr ""
+
 #: src/files/app_search_filter_ui.zig
 msgid "Use selected folder"
 msgstr ""
@@ -11544,6 +12756,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "Use this display"
+msgstr ""
+
+#: src/flow/rules.zig
+msgid "Use up to 64 bytes without outer spaces for a collection."
 msgstr ""
 
 #: src/control_center/sections/zone_wallpaper.zig
@@ -11654,6 +12870,10 @@ msgstr ""
 msgid "Vulkan didn't start, so OpenGL ES 2.0 is in use."
 msgstr ""
 
+#: src/flow/editor.zig
+msgid "WHEN"
+msgstr ""
+
 #: src/control_center/sections/network.zig
 msgid "WPA2 / WPA3 Personal"
 msgstr ""
@@ -11691,6 +12911,10 @@ msgstr ""
 msgid "Waiting for the device…"
 msgstr ""
 
+#: src/flow/backup.zig
+msgid "Waiting for the same drive"
+msgstr ""
+
 #: src/control_center/sections/input.zig
 msgid "Waiting for {output} to reconnect. Touch input is paused."
 msgstr ""
@@ -11717,6 +12941,10 @@ msgstr ""
 
 #: src/control_center/sections/power.zig
 msgid "Warn when battery reaches"
+msgstr ""
+
+#: src/logs/journal.zig
+msgid "Warning"
 msgstr ""
 
 #: src/control_center/sections/appearance_sections.zig
@@ -11757,6 +12985,10 @@ msgstr ""
 
 #: src/control_center/sections/firewall_cards.zig
 msgid "What happens to connections no rule allows. Block is the safe choice."
+msgstr ""
+
+#: src/flow/editor.zig
+msgid "When"
 msgstr ""
 
 #: src/control_center/sections/power.zig
@@ -11843,6 +13075,10 @@ msgstr ""
 msgid "Window buttons"
 msgstr ""
 
+#: src/control_center/sections/event_sounds.zig
+msgid "Window closed"
+msgstr ""
+
 #: src/control_center/sections/appearance_rows.zig
 msgid "Window control gap"
 msgstr ""
@@ -11871,8 +13107,20 @@ msgstr ""
 msgid "Window item width"
 msgstr ""
 
+#: src/control_center/sections/event_sounds.zig
+msgid "Window maximized"
+msgstr ""
+
+#: src/control_center/sections/event_sounds.zig
+msgid "Window minimized"
+msgstr ""
+
 #: src/osd_paint.zig
 msgid "Window move undone"
+msgstr ""
+
+#: src/control_center/sections/event_sounds.zig
+msgid "Window opened"
 msgstr ""
 
 #: src/control_center/sections/appearance_sections.zig
@@ -11949,6 +13197,10 @@ msgstr ""
 
 #: src/editor/app.zig
 msgid "Word Wrap"
+msgstr ""
+
+#: src/flow/app.zig
+msgid "Workflow deleted"
 msgstr ""
 
 #: src/control_center/sections/keys_ssh.zig
@@ -12079,6 +13331,14 @@ msgstr ""
 msgid "Your language, regional formats and calendar preferences."
 msgstr ""
 
+#: src/logs/journal.zig
+msgid "Your logs"
+msgstr ""
+
+#: src/fonts/app.zig
+msgid "Your sample text"
+msgstr ""
+
 #: src/editor/app_paint.zig
 msgid "Your unsaved changes will be lost if you discard them."
 msgstr ""
@@ -12133,6 +13393,10 @@ msgstr ""
 
 #: src/control_center/sections/appearance.zig
 msgid "Zoom the desktop to the selected window's level; fade windows passed by the camera."
+msgstr ""
+
+#: src/logs/journal.zig
+msgid "[Binary message]"
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -12443,6 +13707,10 @@ msgstr ""
 msgid "in"
 msgstr ""
 
+#: src/drop/app.zig
+msgid "in the browser before accepting a warning."
+msgstr ""
+
 #: src/control_center/sections/firewall_rules.zig
 msgid "incoming"
 msgstr ""
@@ -12453,6 +13721,18 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "ipv4 ipv6 static dhcp gateway mtu metered forget saved network"
+msgstr ""
+
+#: src/flow/editor.zig
+msgid "is"
+msgstr ""
+
+#: src/flow/editor.zig
+msgid "is not"
+msgstr ""
+
+#: src/logs/app.zig
+msgid "journalctl is unavailable"
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -12595,6 +13875,14 @@ msgstr ""
 msgid "on"
 msgstr ""
 
+#: src/flow/rules.zig
+msgid "on or off"
+msgstr ""
+
+#: src/drop/view.zig
+msgid "or"
+msgstr ""
+
 #: src/control_center/search_index.zig
 msgid "orientation portrait landscape screen"
 msgstr ""
@@ -12669,6 +13957,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "performance balanced saver plugged unplugged"
+msgstr ""
+
+#: src/flow/rules.zig
+msgid "performance, balanced, power-saver"
 msgstr ""
 
 #: src/control_center/sections/firewall.zig
@@ -13123,6 +14415,12 @@ msgstr ""
 msgid "{count} could not be restored"
 msgstr ""
 
+#: src/logs/view.zig
+msgid "{count} entry"
+msgid_plural "{count} entries"
+msgstr[0] ""
+msgstr[1] ""
+
 #: src/files/app_quit.zig
 msgid "{count} file operation is still running."
 msgid_plural "{count} file operations are still running."
@@ -13203,6 +14501,10 @@ msgstr[1] ""
 
 #: src/files/app_archive_create.zig
 msgid "{count} selected items"
+msgstr ""
+
+#: src/logs/view.zig
+msgid "{count} skipped"
 msgstr ""
 
 #: src/notifications/center_view.zig
@@ -13371,6 +14673,10 @@ msgid_plural "{n} threads"
 msgstr[0] ""
 msgstr[1] ""
 
+#: src/logs/view.zig
+msgid "{process}     PID {pid}     {source}     {timestamp}"
+msgstr ""
+
 #: src/control_center/sections/input_sources.zig
 msgid "{shown} of {total} layouts; type to narrow the list."
 msgstr ""
@@ -13427,9 +14733,19 @@ msgctxt "date"
 msgid "%B %Y"
 msgstr ""
 
+#: data/rediwm-fonts.desktop
+msgctxt "desktop:Comment"
+msgid "Browse, compare, and install fonts"
+msgstr ""
+
 #: data/rediwm-files.desktop
 msgctxt "desktop:Comment"
 msgid "Browse, open and manage local files and folders"
+msgstr ""
+
+#: data/rediwm-flow.desktop
+msgctxt "desktop:Comment"
+msgid "Build and run desktop automations"
 msgstr ""
 
 #: data/rediwm-clock.desktop
@@ -13472,9 +14788,19 @@ msgctxt "desktop:Comment"
 msgid "Play videos with RediWM"
 msgstr ""
 
-#: data/rediwm.desktop
+#: data/rediwm-release-safe.desktop
 msgctxt "desktop:Comment"
 msgid "RediWM Wayland compositor"
+msgstr ""
+
+#: data/rediwm-logs.desktop
+msgctxt "desktop:Comment"
+msgid "Search, follow and export system and application logs"
+msgstr ""
+
+#: data/rediwm-drop.desktop
+msgctxt "desktop:Comment"
+msgid "Send files and clipboard items to nearby devices"
 msgstr ""
 
 #: data/rediwm-calculator.desktop
@@ -13522,9 +14848,24 @@ msgctxt "desktop:Keywords"
 msgid "arithmetic;math;calculate;"
 msgstr ""
 
+#: data/rediwm-flow.desktop
+msgctxt "desktop:Keywords"
+msgid "automation;workflow;actions;shortcuts;"
+msgstr ""
+
 #: data/rediwm-files.desktop
 msgctxt "desktop:Keywords"
 msgid "files;folder;browser;explorer;manager;"
+msgstr ""
+
+#: data/rediwm-fonts.desktop
+msgctxt "desktop:Keywords"
+msgid "fonts;typography;preview;"
+msgstr ""
+
+#: data/rediwm-logs.desktop
+msgctxt "desktop:Keywords"
+msgid "logs;journal;kernel;diagnostics;events;"
 msgstr ""
 
 #: data/rediwm-settings.desktop
@@ -13535,6 +14876,11 @@ msgstr ""
 #: data/rediwm-monitor.desktop
 msgctxt "desktop:Keywords"
 msgid "process;task;CPU;memory;performance;"
+msgstr ""
+
+#: data/rediwm-drop.desktop
+msgctxt "desktop:Keywords"
+msgid "share;transfer;phone;QR;"
 msgstr ""
 
 #: data/rediwm-terminal.desktop
@@ -13592,12 +14938,32 @@ msgctxt "desktop:Name"
 msgid "PDF Viewer"
 msgstr ""
 
+#: data/rediwm-drop.desktop
+msgctxt "desktop:Name"
+msgid "RediDrop"
+msgstr ""
+
+#: data/rediwm-flow.desktop
+msgctxt "desktop:Name"
+msgid "RediFlow"
+msgstr ""
+
+#: data/rediwm-fonts.desktop
+msgctxt "desktop:Name"
+msgid "RediFonts"
+msgstr ""
+
+#: data/rediwm-logs.desktop
+msgctxt "desktop:Name"
+msgid "RediLogs"
+msgstr ""
+
 #: data/rediwm-terminal.desktop
 msgctxt "desktop:Name"
 msgid "RediTerm"
 msgstr ""
 
-#: data/rediwm.desktop
+#: data/rediwm-release-safe.desktop
 msgctxt "desktop:Name"
 msgid "RediWM"
 msgstr ""

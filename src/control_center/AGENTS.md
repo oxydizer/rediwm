@@ -134,6 +134,23 @@ widget tree, which `tests/ipc_client.py` presents as the `control_center` panel.
   argv, environment, a section arena or logs. See `docs/plans/keys-certificates.md`
   for the currently supported SSH formats and the later agent/certificate phases.
 
+## System Information
+
+* `sections/system_info.zig` owns the six subviews, navigation and report
+  actions. `system_probe.zig` passes session facts to the unprivileged sibling
+  `rediwm-system-info` using `src/system_info/protocol.zig`. The Zig helper
+  owns discovery, formatting and benchmarks. Only its offscreen EGL test uses
+  a small C implementation. One request at a time.
+  Hide, lock, cancellation and timeouts stop the helper and its process group.
+  Copy any strings retained by widgets into the section arena.
+* `src/system_info/report.zig` builds both report types. Keep identifiers, full command output,
+  logs and local inventory names out of it. Only explicit benchmark actions
+  run workloads. GPU timing from the compositor and the separate offscreen
+  benchmark describe different work. The latter uses the default EGL device.
+* Device choices are persisted as indices in `$XDG_CONFIG_HOME/rediwm/device-type`.
+  Keep the selector and `device.zig` enum in the same order. Append new types to
+  preserve existing overrides. Automatic removes the file.
+
 ## Network page
 
 * **The page is `sections/network*.zig`:** `network.zig` (section state, the

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=RediFonts
+Comment=Browse, compare, and install fonts
+Exec=@BINDIR@/rediwm-fonts %f
+Icon=rediwm-fonts
+Terminal=false
+Categories=Graphics;Viewer;
+Keywords=fonts;typography;preview;
+MimeType=font/ttf;font/otf;font/collection;application/x-font-ttf;application/x-font-otf;
+StartupWMClass=rediwm-fonts

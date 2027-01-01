@@ -54,6 +54,7 @@ pub const Submit = struct {
     operation: Operation,
     sources: []const []const u8,
     destination: ?[]const u8 = null,
+    mount_id: ?u64 = null,
     conflicts: ConflictPolicy = .ask,
     desktop_notification: bool = false,
     tag: ?[]const u8 = null,
@@ -202,11 +203,17 @@ pub fn parse(allocator: Allocator, line: []const u8) error{OutOfMemory}!ParseRes
         keep = true;
         return .{ .request = .{ .id = envelope.id, .request = .{ .subscribe = params.scope }, .arena = arena } };
     }
-    if (std.mem.eql(u8, envelope.command, "SubmitJob")) {
+    const mounted_copy = std.mem.eql(u8, envelope.command, "SubmitMountedCopy");
+    if (mounted_copy or std.mem.eql(u8, envelope.command, "SubmitJob")) {
         const submit = parseSubmit(a, envelope.params, &rejection) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             error.Rejected => return .{ .rejected = rejection },
         };
+        if (mounted_copy != (submit.mount_id != null) or (mounted_copy and (submit.operation != .copy or submit.conflicts != .rename or submit.mount_id.? == 0))) {
+            rejection.code = .INVALID_ARGUMENT;
+            rejection.message = "Mounted copies require a mount ID, copy and rename";
+            return .{ .rejected = rejection };
+        }
         keep = true;
         return .{ .request = .{ .id = envelope.id, .request = .{ .submit = submit }, .arena = arena } };
     }
@@ -280,6 +287,7 @@ const SubmitParams = struct {
     operation: []const u8,
     sources: []const []const u8,
     destination: ?[]const u8 = null,
+    mount_id: ?u64 = null,
     conflicts: ?[]const u8 = null,
     notification_origin: ?[]const u8 = null,
     tag: ?[]const u8 = null,
@@ -299,7 +307,7 @@ fn parseSubmit(a: Allocator, value: std.json.Value, rejection: *Rejection) error
         rejection.message = "Unsupported operation";
         return error.Rejected;
     };
-    var submit: Submit = .{ .operation = operation, .sources = params.sources, .destination = params.destination, .tag = params.tag, .activation_token = params.activation_token };
+    var submit: Submit = .{ .operation = operation, .sources = params.sources, .destination = params.destination, .mount_id = params.mount_id, .tag = params.tag, .activation_token = params.activation_token };
     if (params.notification_origin) |origin| {
         if (!std.mem.eql(u8, origin, "desktop")) {
             rejection.message = "Unsupported notification_origin";

@@ -12,11 +12,15 @@ pub const Apps = struct {
     files: *std.Build.Step.Compile,
     images: *std.Build.Step.Compile,
     monitor: *std.Build.Step.Compile,
+    logs: *std.Build.Step.Compile,
     calculator: *std.Build.Step.Compile,
     widget_factory: *std.Build.Step.Compile,
     theme_editor: *std.Build.Step.Compile,
     settings: *std.Build.Step.Compile,
+    drop: *std.Build.Step.Compile,
     clock: *std.Build.Step.Compile,
+    fonts: *std.Build.Step.Compile,
+    flow: *std.Build.Step.Compile,
     rediterm: *std.Build.Step.Compile,
     editor: *std.Build.Step.Compile,
     pdf: *std.Build.Step.Compile,
@@ -209,12 +213,28 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step, image_worker_step:
     }
 
     const monitor = utility(ctx, "monitor", "system_monitor", "System Monitor");
+    const logs = utility(ctx, "logs", "logs", "RediLogs");
+    logs.root_module.addImport("c_logs", support.cHeader(b, target, optimize, b.path("src/c/logs.h"), &.{}));
     const calculator = utility(ctx, "calculator", "calculator", "Calculator");
     // Every shared control in every state, for theme authors and the theme editor.
     const widget_factory = utility(ctx, "widget-factory", "widget_factory", "Widget Factory");
     // Theme packs: the Material, each item's tokens, the TOML, a nested preview session.
     const theme_editor = utility(ctx, "theme-editor", "theme_editor", "Theme Editor");
+    const drop = utility(ctx, "drop", "drop", "RediDrop");
+    drop.root_module.addImport("c_drop", support.cHeader(b, target, optimize, b.path("src/c/drop.h"), &.{}));
+    inline for (.{ "gnutls", "libmicrohttpd", "libqrencode" }) |lib| drop.root_module.linkSystemLibrary(lib, .{});
+    drop.root_module.addCSourceFiles(.{ .files = &.{
+        "src/drop/identity.c", "src/drop/network.c", "src/drop/queue.c", "src/drop/send.c", "src/drop/server.c",
+    }, .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     const clock = utility(ctx, "clock", "clock", "Clock");
+    const fonts = utility(ctx, "fonts", "fonts", "RediFonts");
+    fonts.root_module.linkSystemLibrary("pangocairo", .{});
+    fonts.root_module.addCSourceFile(.{ .file = b.path("src/fonts/preview.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    const flow = utility(ctx, "flow", "flow", "RediFlow");
+    addVolumes(b, flow.root_module, ctx.dbus_mod, ctx.wayland, ctx.platform_mod);
+    flow.root_module.addImport("dbus", ctx.dbus_mod);
+    inline for (.{ "libpng16", "libwebp", "libpulse", "gio-2.0" }) |lib| flow.root_module.linkSystemLibrary(lib, .{});
+    flow.root_module.addCSourceFiles(.{ .files = &.{ "src/flow/audio.c", "src/flow/convert.c", "src/flow/power.c", "src/flow/desktop.c" }, .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     const settings = utility(ctx, "settings", "settings", "Settings");
 
     // RediTerm runs the Files terminal engine and its PTY helper.
@@ -296,8 +316,8 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step, image_worker_step:
     share_picker.root_module.addImport("wayland", wayland);
     inline for (.{ "wayland-client", "xkbcommon" }) |lib| share_picker.root_module.linkSystemLibrary(lib, .{});
     b.installArtifact(share_picker);
-    inline for (.{ files, images, editor, rediterm }) |app| app.root_module.addImport("key_file", ctx.key_file_mod);
-    inline for (.{ files, images, editor, pdf, share_picker, monitor, calculator, widget_factory, theme_editor, clock, rediterm }) |app|
+    inline for (.{ files, images, editor, logs, flow, rediterm }) |app| app.root_module.addImport("key_file", ctx.key_file_mod);
+    inline for (.{ files, images, editor, pdf, share_picker, monitor, logs, calculator, widget_factory, theme_editor, drop, clock, fonts, flow, rediterm }) |app|
         ctx.appImports(app.root_module);
     ctx.clockImports(clock.root_module);
     ctx.appImports(settings.root_module);
@@ -310,7 +330,7 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step, image_worker_step:
     settings.root_module.linkSystemLibrary("libpulse", .{});
     if (target.result.os.tag != .linux) support.addWallpaperCodec(b, settings.root_module);
     settings.root_module.addCSourceFile(.{ .file = b.path("src/polkit/native.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
-    return .{ .files = files, .images = images, .monitor = monitor, .calculator = calculator, .widget_factory = widget_factory, .theme_editor = theme_editor, .settings = settings, .clock = clock, .rediterm = rediterm, .editor = editor, .pdf = pdf, .share_picker = share_picker };
+    return .{ .files = files, .images = images, .monitor = monitor, .calculator = calculator, .logs = logs, .widget_factory = widget_factory, .theme_editor = theme_editor, .settings = settings, .drop = drop, .clock = clock, .fonts = fonts, .flow = flow, .rediterm = rediterm, .editor = editor, .pdf = pdf, .share_picker = share_picker };
 }
 
 /// The native desktop needs this worker even without the standalone apps.
@@ -375,8 +395,9 @@ fn utility(ctx: Context, comptime name: []const u8, comptime source: []const u8,
     inline for (.{ "wayland-client", "xkbcommon" }) |lib| app.root_module.linkSystemLibrary(lib, .{});
     const binary = b.addInstallArtifact(app, .{});
     const entry = b.addInstallFileWithDir(localizedData(b, ctx.i18n_tool, ctx.layout.prefix, "data/" ++ id ++ ".desktop"), .prefix, "share/applications/" ++ id ++ ".desktop");
-    // The Settings icon is a raster, embedded in `ui` too.
-    const icon = if (comptime std.mem.eql(u8, name, "settings"))
+    const icon = if (comptime std.mem.eql(u8, name, "logs"))
+        b.addInstallFileWithDir(b.path("data/rediwm-logs.png"), .prefix, "share/icons/hicolor/256x256/apps/" ++ id ++ ".png")
+    else if (comptime std.mem.eql(u8, name, "settings"))
         b.addInstallFileWithDir(b.path("assets/icons/rediwm-settings.png"), .prefix, "share/icons/hicolor/128x128/apps/" ++ id ++ ".png")
     else
         b.addInstallFileWithDir(b.path("data/" ++ id ++ ".svg"), .prefix, "share/icons/hicolor/scalable/apps/" ++ id ++ ".svg");

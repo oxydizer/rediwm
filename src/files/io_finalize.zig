@@ -200,13 +200,13 @@ fn chmodPinned(fd: c_int, mode: u32) bool {
     return c.chmod(path_z, @intCast(mode)) == 0;
 }
 
-fn restoreOne(record: ParsedRecord) bool {
+fn restoreOne(record: ParsedRecord, input: *const io_executor.OwnedPayload) bool {
     const fd = openDirectoryNoFollow(record.path);
     if (fd < 0) return false;
     defer _ = c.close(fd);
 
     var stat: c.struct_stat = undefined;
-    if (c.fstat(fd, &stat) != 0 or
+    if (!input.acceptsDestination(fd) or c.fstat(fd, &stat) != 0 or
         (stat.st_mode & c.S_IFMT) != c.S_IFDIR or
         @as(u64, @intCast(stat.st_dev)) != record.device_id or
         @as(u64, @intCast(stat.st_ino)) != record.inode_id)
@@ -229,24 +229,24 @@ pub fn execute(
 
     var stats: Stats = .{};
     for (records) |record| {
-        if (restoreOne(record)) {
+        if (restoreOne(record, input)) {
             stats.restored += 1;
         } else {
             stats.failed += 1;
         }
     }
-    if (parsed.sync_directory.len > 0 and !syncDirectoryFilesystem(allocator, parsed.sync_directory))
+    if (parsed.sync_directory.len > 0 and !syncDirectoryFilesystem(allocator, parsed.sync_directory, input))
         stats.failed += 1;
     return stats;
 }
 
 /// Writes the destination's filesystem out once. Opened without following
 /// links in the path, like the directories above; read-only is enough.
-fn syncDirectoryFilesystem(allocator: Allocator, path: []const u8) bool {
+fn syncDirectoryFilesystem(allocator: Allocator, path: []const u8, input: *const io_executor.OwnedPayload) bool {
     const path_z = allocator.dupeSentinel(u8, path, 0) catch return false;
     defer allocator.free(path_z);
     const fd = c.open(path_z, c.O_RDONLY | c.O_DIRECTORY | c.O_CLOEXEC);
     if (fd < 0) return false;
     defer _ = c.close(fd);
-    return @import("platform").fs.syncFilesystem(fd);
+    return input.acceptsDestination(fd) and @import("platform").fs.syncFilesystem(fd);
 }

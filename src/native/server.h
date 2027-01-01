@@ -116,6 +116,7 @@ struct server {
   const char *socket;
   char path[128], temporary[128];
   int failed;
+  bool retiring_clients;
   const struct native_output *backend;
   struct output_head heads[MAX_HEADS];
   unsigned head_count, layer_count;
@@ -438,6 +439,7 @@ struct surface {
   struct wl_listener buffer_destroy;
   char *app_id, *title;
   uint64_t map_id, last_active, focus_order;
+  uint8_t window_sound;
   uint32_t workspace_id;
   struct layer *layer;
   bool layer_role;

@@ -9,6 +9,8 @@ const now = @import("ui").key_repeat.nowMs;
 const a = std.heap.c_allocator;
 
 pub const limit = 1024 * 1024;
+const image_limit = 32 * 1024 * 1024;
+const image_types = [_][:0]const u8{ "image/png", "image/jpeg", "image/webp" };
 pub const timeout_ms = 10_000;
 /// Poll slots: one receive and this many concurrent sends.
 pub const max_sends = 8;
@@ -31,12 +33,14 @@ const Send = struct { fd: c_int, bytes: []u8, offset: usize = 0, started: i64 };
 
 /// A finished paste; the caller frees it with `deinit`.
 pub const Received = struct {
+    mime: ?[:0]const u8 = null,
     bytes: std.ArrayList(u8) = .empty,
     pub fn deinit(self: *Received) void {
         self.bytes.deinit(a);
     }
 };
 const Receive = struct {
+    mime: ?[:0]const u8 = null,
     fd: c_int,
     started: i64,
     bytes: std.ArrayList(u8) = .empty,
@@ -74,6 +78,7 @@ fn Channel(comptime primary: bool) type {
             text: bool = false,
             utf8_string: bool = false,
             image: bool = false,
+            image_mime: ?[:0]const u8 = null,
             uri: bool = false,
             copy: bool = false,
 
@@ -156,11 +161,18 @@ fn Channel(comptime primary: bool) type {
         /// (valid until the next publish); another client's arrives through
         /// `dispatch`. Null when there is nothing to paste or it is pending.
         pub fn paste(self: *Self) !?[]const u8 {
+            return self.pasteWithImages(false);
+        }
+
+        /// Image data is only requested for an explicit media paste.
+        /// Text fields and primary selections retain the text-only path.
+        pub fn pasteWithImages(self: *Self, images: bool) !?[]const u8 {
             self.cancelPaste();
             if (self.source) |source| return source.bytes;
             const offer = self.selection orelse return null;
-            const mime = offer.textMime() orelse return null;
+            const mime = (if (images) offer.image_mime else null) orelse offer.textMime() orelse return null;
             self.receive = try Receive.start(offer.proxy, mime);
+            if (images) self.receive.?.mime = mime;
             return null;
         }
 
@@ -190,9 +202,9 @@ fn Channel(comptime primary: bool) type {
                 if (done) {
                     // A late or failed paste ends empty and is not delivered.
                     if (receive.bytes.items.len > 0 and now() - receive.started < timeout_ms) {
-                        result = .{ .bytes = receive.bytes };
+                        result = .{ .bytes = receive.bytes, .mime = receive.mime };
                         receive.bytes = .empty;
-                    }
+                    } else if (receive.mime) |mime| result = .{ .mime = mime };
                     self.cancelPaste();
                 }
             }
@@ -276,7 +288,8 @@ fn Channel(comptime primary: bool) type {
                     .AGAIN => return false,
                     else => return error.ReadFailed,
                 };
-                if (receive.bytes.items.len + @as(usize, @intCast(got)) > limit) return error.TooLarge;
+                const cap: usize = if (receive.mime != null and std.mem.startsWith(u8, receive.mime.?, "image/")) image_limit else limit;
+                if (receive.bytes.items.len + @as(usize, @intCast(got)) > cap) return error.TooLarge;
                 try receive.bytes.appendSlice(a, buf[0..@intCast(got)]);
                 return false;
             }
@@ -330,7 +343,13 @@ fn Channel(comptime primary: bool) type {
                 if (std.mem.eql(u8, mime, "text/plain;charset=utf-8")) offer.utf8 = true;
                 if (std.mem.eql(u8, mime, "text/plain")) offer.text = true;
                 if (primary and std.mem.eql(u8, mime, "UTF8_STRING")) offer.utf8_string = true;
-                if (!primary and std.mem.startsWith(u8, mime, "image/")) offer.image = true;
+                if (!primary and std.mem.startsWith(u8, mime, "image/")) {
+                    offer.image = true;
+                    for (image_types) |supported| {
+                        if (std.mem.eql(u8, mime, supported) and (offer.image_mime == null or std.mem.eql(u8, supported, "image/png")))
+                            offer.image_mime = supported;
+                    }
+                }
                 if (!primary and std.mem.eql(u8, mime, uri_list)) offer.uri = true;
             }
             if (!primary and event == .action) offer.copy = event.action.dnd_action.copy;
@@ -396,6 +415,64 @@ fn Channel(comptime primary: bool) type {
             } else if (event == .cancelled) {
                 if (self.source == source) self.source = null;
                 destroySource(source);
+            }
+        }
+    };
+}
+
+/// Clipboard, primary selection and drop callbacks for window.Host.
+pub fn Host(comptime Client: type) type {
+    return struct {
+        pub fn fileDropTarget(owner: *anyopaque, x: f64, y: f64) ?u64 {
+            const self: *Client = @ptrCast(@alignCast(owner));
+            return self.app.fileDropTarget(x, y - @as(f64, @floatFromInt(self.titlebarHeight())));
+        }
+
+        pub fn receiveFileDrop(owner: *anyopaque, token: u64, bytes: []const u8) bool {
+            const self: *Client = @ptrCast(@alignCast(owner));
+            return self.app.receiveFileDrop(token, bytes);
+        }
+
+        /// Publishes a bumped clipboard revision and starts a requested paste.
+        pub fn syncClipboard(self: *Client) void {
+            if (!Client.has_clipboard) return;
+            if (self.app.clipboard_revision != self.clipboard_revision) {
+                self.clipboard_revision = self.app.clipboard_revision;
+                self.selections.clipboard.publish(self.app.clipboardText(), self.input_serial) catch {};
+            }
+            if (self.app.paste_requested) {
+                self.app.paste_requested = false;
+                self.selections.paste_target = self;
+                const images = Client.has_images and self.app.wantsImage();
+                if (self.selections.clipboard.pasteWithImages(images) catch null) |own| {
+                    self.app.pasteText(own);
+                } else if (images and self.selections.clipboard.receive == null) {
+                    self.app.pasteImage("", "");
+                }
+            }
+        }
+
+        pub fn syncPrimary(self: *Client) void {
+            if (self.app.primary_copy_requested) {
+                self.app.primary_copy_requested = false;
+                if (self.app.primarySelectionText(a)) |bytes| {
+                    defer a.free(bytes);
+                    if (bytes.len != 0) {
+                        self.selections.primary.publish(bytes, self.input_serial) catch {};
+                    } else self.selections.primary.clear(self.input_serial);
+                } else |_| {}
+            }
+            if (self.app.primary_paste_requested) {
+                self.app.primary_paste_requested = false;
+                self.selections.primary_target = self;
+                if (self.selections.primary.paste() catch null) |own| self.app.pastePrimary(own);
+            }
+        }
+
+        pub fn cancelPrimaryPaste(self: *Client) void {
+            if (Client.has_primary and self.selections.primary_target == self) {
+                self.selections.primary.cancelPaste();
+                self.selections.primary_target = null;
             }
         }
     };

@@ -8,6 +8,11 @@ zig build test
 python3 tests/<name>.py
 ```
 
+Run `zig build test-logs` for RediLogs filtering, parsing and redaction.
+`python3 tests/redilogs.py` needs Pillow and wl-clipboard. It checks both
+layouts with two theme colors, saved filters, the process menu, clipboard,
+export, live session updates, pause and boot switching.
+
 Run `zig build -Dnative-desktop=pixman test-native-suite` to compile the
 native desktop test groups together. The focused steps, such as
 `test-native-workspaces`, still build just their own tests. Session launch,
@@ -40,6 +45,12 @@ tree before each click; rim tests still take points from the identified
 card's bounds because rim geometry is under test. Run the two suites with
 `python3 tests/start_menu.py --window-band-only` and
 `python3 tests/start_menu.py --launcher-window-cards-only`.
+
+Run `zig build test-system-info` for native device detection, report and
+privacy tests. After `zig build`, run `python3 tests/system_information.py`
+with wl-clipboard for helper requests, Settings navigation, clipboard copy
+and export in an isolated home. The suite never runs benchmarks. Only the
+test driver needs Python at runtime.
 
 Run `python3 tests/settings_layout.py` for Settings card reflow, independent
 sidebar scrolling, search in collapsed sections, editable slider values and
@@ -974,6 +985,24 @@ and rendering with blur disabled. `python3 tests/night_light.py` uses wlsunset
 or gammastep when installed to test gamma ownership, rejection and restoration
 against simulated per-output gamma tables.
 
+For RediFlow, run `zig build files-test-fixture test-flow` after a normal
+build. Run `python3 tests/flow.py` for editing, history, retries, shortcuts,
+background actions and a real timer (up to a minute). The optional arguments
+`flow`, `boundaries`, `ordinary` and `schedule` select individual groups.
+The boundary fixture holds an IPC reply while closing the editor or locking
+between steps. Use
+`REDIWM_TEST_LIGHT=1 REDIWM_TEST_SCALE=1.5 python3 tests/flow.py flow`
+for a contrasting theme and fractional scale. The tests use Python Pillow
+with WebP support and a private session bus.
+
+Run `python3 tests/flow_devices.py` for private audio, Wi-Fi and MPRIS,
+power profiles and a simulated USB drive with an actual Files backup.
+The Linux fixture uses `cc` to supply a matching mount table. The Files
+endpoint test pauses an admitted copy and swaps filesystems before writing.
+It uses the null-output player fixture, PyGObject, PipeWire with PulseAudio
+support, WirePlumber, `pactl`, `pw-metadata` and `busctl`. The suite runs
+in a temporary home without mounting devices or changing host settings.
+
 Run `zig build test-clock` for time zone conversion, alarm recurrence, saved
 places, countdowns and lap timing. Run `python3 tests/clock.py` and repeat
 with `REDIWM_TEST_SCALE=1.5` for keyboard and pointer interaction, resizing,
@@ -1066,6 +1095,51 @@ Neither touches the host firewall. pf output is checked on FreeBSD with
 Keyboard layouts and input methods: `python3 tests/input_sources.py` starts
 its own `dbus-run-session` with a fake Fcitx5 controller; it never reaches the
 host's Fcitx. Layout labels need libxkbregistry.
+
+## RediFonts
+
+After `zig build`, run the following with Pillow, dbus-run-session and
+DejaVu Sans. The renderer fixture uses `cc`, `pkg-config` and `fc-match` to
+check Arabic and Latin glyph order across wraps and the lifetime of twelve
+8 MiB staged specimens while the Cairo context stays alive.
+Install Python fontTools to include the collection and web-font checks.
+
+```sh
+python3 tests/redifonts.py
+REDIWM_TEST_LIGHT=1 REDIWM_TEST_SCALE=1.5 python3 tests/redifonts.py
+```
+
+The test uses a private desktop and a temporary user font directory. It
+checks filtering, specimen selection, wrapping, live edits, the preview
+required for installation, and the installed bytes after a source changes.
+It also checks name conflicts, invalid files and collections, symbolic links,
+a FIFO and the size limit. Use `REDIWM_TEST_BIN_DIR` to select another build.
+
+## RediDrop
+
+After a Debug build, run these checks with Python 3.11 or newer.
+
+```sh
+python3 tests/redidrop.py
+python3 tests/redidrop_ui.py
+REDIWM_TEST_LIGHT=1 REDIWM_TEST_SCALE=1.5 python3 tests/redidrop_ui.py
+```
+
+The transport checks run over loopback, including two simultaneous
+listeners with the same certificate. A standalone C fixture uses barriers
+to change a source file or revoke an invitation during a read and to
+revoke an upload just before publication. It uses `cc` and `pkg-config`
+with the app’s development libraries.
+The checks cover discovery, pairing, transfer contents, changed files, revocation,
+interrupted uploads and conflicting inbox names. Add `--browser` for the
+mobile page with Playwright and Chromium, or `--expiry` to wait for the
+real ten-minute invitation deadline.
+
+The UI test needs Pillow with WebP, wl-clipboard, ZXingReader and
+dbus-run-session. It launches a private compositor, sends from Files,
+checks direct drops and queue selection, pastes images and text, scans the
+actual invitation and verifies revocation. Set `REDIWM_TEST_BIN_DIR` to
+test another build.
 
 ## Isolation and harness
 

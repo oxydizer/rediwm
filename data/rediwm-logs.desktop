@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=RediLogs
+Comment=Search, follow and export system and application logs
+Exec=@BINDIR@/rediwm-logs
+Icon=rediwm-logs
+Terminal=false
+Categories=System;Monitor;
+Keywords=logs;journal;kernel;diagnostics;events;
+StartupWMClass=rediwm-logs
