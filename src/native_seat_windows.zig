@@ -106,6 +106,7 @@ fn xdgRootAllowed(seat: *Seat, s: *Surface) bool {
 
 fn xdgTarget(seat: *Seat, id: u64) ?*Surface {
     const server: *c.struct_server = seat.server;
+    if (seat.xdg_grid and (seat.shortcuts_active != null or seat.protocols.active != null or server.capture_suspended or server.failed != 0)) return null;
     if (id == 0 or id != seat.xdg_menu_target or seat.xdg_menu_layout_revision != server.capture_layout_revision or seat.xdg_menu_head >= server.head_count) return null;
     const head = &server.heads[seat.xdg_menu_head];
     // Exclusive zones can change independently of the output layout.
@@ -120,6 +121,7 @@ pub fn dismissXdgMenu(seat: *Seat) void {
     if (seat.xdg_menu_target == 0) return;
     if (seat.panel_grab and seat.buttons != 0) seat.xdg_menu_opener_grab = true;
     seat.xdg_menu_target = 0;
+    seat.xdg_grid = false;
     seat.xdg_menu_layout_revision = 0;
     if (seat.server.*.desktop_input) |host| if (host.*.dismiss_xdg_window_menu) |dismiss| {
         dismiss(host.*.context);
@@ -163,6 +165,7 @@ export fn desktop_window_state(server: *c.struct_server, id: u64, state: *c.stru
     const seat: *Seat = server.seat orelse return false;
     const surface = if (seat.xdg_menu_target != 0) xdgTarget(seat, id) orelse return false else menuWindow(seat, id) orelse return false;
     state.* = .{ .layout_revision = server.capture_layout_revision, .always_on_top = c.window_always_on_top(surface) };
+    if (seat.xdg_grid) state.grid_slots = @import("native_band.zig").previewMask(surface);
     c.window_floating_state(surface, state);
     if (server.desktop_input) |host| if (surface.app_id != null and surface.app_id[0] != 0) {
         state.can_save = host.*.save_float_choice != null;
@@ -210,11 +213,22 @@ export fn desktop_window_action(server: *c.struct_server, id: u64, action: c.enu
     const seat: *Seat = server.seat orelse return;
     if (!allowed(seat)) return;
     const surface = if (seat.xdg_menu_target != 0) xdgTarget(seat, id) orelse return else menuWindow(seat, id) orelse return;
+    const grid = seat.xdg_grid and seat.xdg_menu_target != 0;
+    if (grid and !seat.grid_dispatch) return;
+    if (action >= c.WINDOW_GRID_FIRST or action == c.WINDOW_GRID_FULLSCREEN) {
+        if (!grid) return;
+    }
     // The trusted model dismissed itself before this synchronous action.
     // Retire the lease before configure/focus callbacks re-enter the seat.
     seat.xdg_menu_target = 0;
     seat.xdg_menu_layout_revision = 0;
+    seat.xdg_grid = false;
+    if (action >= c.WINDOW_GRID_FIRST) {
+        _ = @import("native_band.zig").previewRun(surface, @intCast(action - c.WINDOW_GRID_FIRST));
+        return;
+    }
     switch (action) {
+        c.WINDOW_GRID_FULLSCREEN => _ = c.window_toggle_mode(surface, true),
         c.WINDOW_TOGGLE_FLOATING => _ = c.window_toggle_floating(surface),
         c.WINDOW_TOGGLE_ALWAYS_ON_TOP => c.window_toggle_always_on_top(surface),
         c.WINDOW_ALWAYS_FLOAT_APP => _ = saveAppChoice(surface, 1),
@@ -252,7 +266,7 @@ pub fn showMenu(raw: [*c]Surface, client: ?*c.struct_wl_client, binding: wl.Reso
     if (!c.seat_take_serial(seat, client, serial, c.INPUT_ACTION)) return;
     clearMenuSerial(seat);
     seat.press_serial = 0;
-    openMenu(seat, surface, place, 0, seat.buttons != 0);
+    openMenu(seat, surface, place, 0, seat.buttons != 0, false);
 }
 
 /// The titlebar's icon asks for the same menu, under the same lease. The
@@ -266,7 +280,48 @@ pub fn showIconMenu(seat: *Seat, surface: *Surface, icon: c.struct_rediwm_snap) 
     var place = menuPlace(server, c.wl_fixed_to_double(seat.x), c.wl_fixed_to_double(seat.y)) orelse return;
     place.x = icon.x - server.heads[place.head].box.x;
     place.y = icon.y - server.heads[place.head].box.y;
-    openMenu(seat, surface, place, icon.height, false);
+    openMenu(seat, surface, place, icon.height, false, false);
+}
+
+pub fn gridEnabled(seat: *Seat) bool {
+    const host = seat.server.*.desktop_input orelse return false;
+    const enabled = host.*.window_grid_enabled orelse return false;
+    return host.*.show_window_menu != null and host.*.xdg_window_menu != null and
+        host.*.dismiss_xdg_window_menu != null and enabled(host.*.context);
+}
+
+/// Resolve the map again after ending the move grab. Never reuse its pointer.
+pub fn showGrid(seat: *Seat, id: u64, revision: u64) void {
+    const server: *c.struct_server = seat.server;
+    if (id == 0 or server.capture_layout_revision != revision or !gridEnabled(seat) or
+        seat.buttons != 0 or seat.shortcuts_active != null or seat.protocols.active != null or
+        seat.switcher.count != 0 or seat.switcher_pointer_grab or seat.xdg_menu_target != 0 or
+        seat.xdg_menu_opener_grab or seat.dismiss_grab or seat.panel_grab or seat.desktop_grab or
+        server.failed != 0 or server.capture_suspended) return;
+    const host = server.desktop_input;
+    if (host.*.menu_open != null and host.*.menu_open.?(host.*.context)) return;
+    const surface = menuWindow(seat, id) orelse return;
+    if (!xdgRootAllowed(seat, surface)) return;
+    const place = menuPlace(server, c.wl_fixed_to_double(seat.x), c.wl_fixed_to_double(seat.y)) orelse return;
+    openMenu(seat, surface, place, 0, false, true);
+}
+
+// Hover refreshes also run after keys and redraws. Only real pointer
+// travel and the fractional opening point enter this path.
+pub fn gridMotion(seat: *Seat, initial: bool) bool {
+    if (!seat.xdg_grid or !syncXdgMenu(seat)) return false;
+    const host = seat.server.*.desktop_input orelse return false;
+    const motion = host.*.window_grid_motion orelse return false;
+    const x = c.wl_fixed_to_double(seat.x) - @as(f64, @floatFromInt(seat.xdg_menu_area.x));
+    const y = c.wl_fixed_to_double(seat.y) - @as(f64, @floatFromInt(seat.xdg_menu_area.y));
+    seat.grid_dispatch = !initial;
+    const chosen = motion(host.*.context, x, y, initial);
+    seat.grid_dispatch = false;
+    if (chosen) {
+        dismissXdgMenu(seat);
+        c.desktop_changed(seat.server);
+    }
+    return chosen;
 }
 
 const MenuPlace = struct { head: u32, x: i32, y: i32, work: c.struct_rediwm_snap };
@@ -288,11 +343,12 @@ fn menuPlace(server: *c.struct_server, px: f64, py: f64) ?MenuPlace {
     return null;
 }
 
-fn openMenu(seat: *Seat, surface: *Surface, place: MenuPlace, anchor_height: i32, opener_held: bool) void {
+fn openMenu(seat: *Seat, surface: *Surface, place: MenuPlace, anchor_height: i32, opener_held: bool, grid: bool) void {
     const server: *c.struct_server = seat.server;
     const host = server.desktop_input.?;
     const area = server.heads[place.head].box;
-    const geom: c.struct_desktop_window_menu_geometry = .{ .head = place.head, .x = place.work.x - area.x, .y = place.work.y - area.y, .width = place.work.width, .height = place.work.height, .anchor_height = anchor_height };
+    const geom: c.struct_desktop_window_menu_geometry = .{ .head = place.head, .x = place.work.x - area.x, .y = place.work.y - area.y, .width = place.work.width, .height = place.work.height, .anchor_height = anchor_height, .grid = grid };
+    seat.xdg_grid = grid;
     seat.xdg_menu_target = surface.map_id;
     seat.xdg_menu_layout_revision = server.capture_layout_revision;
     seat.xdg_menu_head = place.head;
@@ -303,6 +359,7 @@ fn openMenu(seat: *Seat, surface: *Surface, place: MenuPlace, anchor_height: i32
         return;
     }
     seat.xdg_menu_opener_grab = opener_held;
+    if (grid) _ = gridMotion(seat, true);
     const focus = @import("native_seat_focus.zig");
     focus.hover(seat, null);
     focus.sync(seat);

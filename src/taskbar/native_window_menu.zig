@@ -11,6 +11,9 @@ const popup_geometry = @import("../popup_geometry.zig");
 const Position = @import("config").types.TaskbarPosition;
 const Box = @import("native.zig").Box;
 const Menu = @This();
+const Grid = @import("native_window_grid.zig");
+
+grid: ?Grid = null,
 
 open: bool = false,
 id: u64 = 0,
@@ -34,9 +37,22 @@ glow: [6]interaction_surface.GlowEntry = @splat(.{}),
 /// `anchor` is where the pointer opened it from the taskbar at `position`; on
 /// `head`, what a client or titlebar opened it from.
 pub fn show(self: *Menu, server: *anyopaque, id: u64, anchor: Box, position: Position, work: Box, head: ?u32) bool {
+    return self.showKind(server, id, anchor, position, work, head, false);
+}
+
+pub fn showKind(self: *Menu, server: *anyopaque, id: u64, anchor: Box, position: Position, work: Box, head: ?u32, grid_mode: bool) bool {
     var state: native.struct_desktop_window_state = .{};
     if (!native.desktop_window_state(server, id, &state)) return false;
     self.* = .{ .open = true, .id = id, .anchor = anchor, .position = position, .state = state, .xdg = head != null, .head = head orelse 0, .xdg_work = work };
+    if (grid_mode) {
+        self.grid = Grid.init(anchor, work) orelse {
+            self.dismiss();
+            return false;
+        };
+        const box = self.grid.?.frame.box;
+        self.box = .{ .x = box.x, .y = box.y, .width = box.width, .height = box.height };
+        return true;
+    }
     self.rows = .init(.{
         .tiling = if (state.tiling) .{
             .can_toggle = state.can_float,
@@ -58,7 +74,7 @@ pub fn dismiss(self: *Menu) void {
 }
 
 pub fn layout(self: *Menu, panel_work: Box) void {
-    if (!self.open) return;
+    if (!self.open or self.grid != null) return;
     const work = if (self.xdg) self.xdg_work else panel_work;
     const width = @min(self.rows.width(), work.width);
     const height = model.height(@intCast(self.rows.len));
@@ -90,6 +106,7 @@ fn rowRect(self: *const Menu, index: usize) interaction_surface.Rect {
 }
 
 pub fn motion(self: *Menu, x: f64, y: f64, inside: bool) bool {
+    if (self.grid) |*grid| return grid.motion(x, y, inside);
     const local: ?[2]f32 = if (inside) .{ @floatCast(x - @as(f64, @floatFromInt(self.box.x))), @floatCast(y - @as(f64, @floatFromInt(self.box.y))) } else null;
     self.pointer = local;
     const hit: ?usize = if (local) |p| for (0..self.rows.len) |i| {
@@ -122,6 +139,7 @@ fn activate(self: *Menu, server: *anyopaque) void {
 /// A row acts on the release, not on the press as in Classic: the seat takes
 /// no window action while a button is held.
 pub fn button(self: *Menu, server: *anyopaque, code: u32, down: bool) void {
+    if (self.grid) |*grid| return grid.button(self, server, code, down);
     if (!down) {
         const armed = self.pressed orelse return;
         self.pressed = null;
@@ -137,6 +155,7 @@ pub fn button(self: *Menu, server: *anyopaque, code: u32, down: bool) void {
 }
 
 pub fn key(self: *Menu, server: *anyopaque, sym: u32) void {
+    if (self.grid) |*grid| return grid.key(self, server, sym);
     switch (picker_input.key(sym)) {
         .dismiss => self.dismiss(),
         .activate => self.activate(server),
@@ -173,6 +192,10 @@ pub fn paintAtScale(self: *Menu, ptr: [*c]u32, width: i32, height: i32, scale: f
     renderer.palette = ui.theme.global;
     const menu_width: f32 = @floatFromInt(self.box.width);
     self.paintBackground(&renderer, menu_width, @floatFromInt(self.box.height));
+    if (self.grid) |*grid| {
+        grid.paint(&renderer, self.state);
+        return true;
+    }
     for (self.rows.slice(), 0..) |action, i| {
         const rect = self.rowRect(i);
         self.glow[i].rect = rect;
@@ -186,6 +209,7 @@ pub fn paintAtScale(self: *Menu, ptr: [*c]u32, width: i32, height: i32, scale: f
 }
 
 pub fn snapshot(self: *const Menu, allocator: std.mem.Allocator) ?ui.client_inspection.MenuState {
+    if (self.grid != null) return null;
     const rows = allocator.alloc(ui.client_inspection.MenuRow, self.rows.len) catch return null;
     for (rows, self.rows.slice(), 0..) |*row, action, i| {
         const rect = self.rowRect(i);

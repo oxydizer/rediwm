@@ -180,6 +180,8 @@ pub const IconId = enum {
     sticky_note,
     camera,
     video_camera,
+    /// A bell with a slash: notifications are quiet.
+    notification_muted,
 };
 
 pub const ButtonState = enum { idle, hover, press, disabled };
