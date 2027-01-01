@@ -659,6 +659,15 @@ fn syncContentBacking(s: *Surface, f: *Frame, placement: ?pair.Plan, actual: Box
         f.hideContentBacking();
         return true;
     }
+    // DIAGNOSTIC ONLY: prove whether a full, conspicuous underlay survives
+    // the real scene/render path. Do not integrate this override.
+    if (placement) |plan| {
+        if (plan.shaped and s.staged_edge != 0) {
+            const desired: ContentRect = .{ .x = plan.client.x, .y = plan.client.y, .width = plan.client.width, .height = plan.client.height };
+            f.content_pending = null;
+            return paintContentBacking(s, f, desired);
+        }
+    }
     var kept: ContentRect = undefined;
     var horizontal: bool = undefined;
     if (placement) |plan| {
@@ -728,6 +737,10 @@ fn syncContentBacking(s: *Surface, f: *Frame, placement: ?pair.Plan, actual: Box
         .automatic = s.automatic_box,
         .horizontal = horizontal,
     };
+    return paintContentBacking(s, f, gap);
+}
+
+fn paintContentBacking(s: *Surface, f: *Frame, gap: ContentRect) bool {
     const v = &f.content_backing;
     if (v.buffer == null) {
         v.buffer = c.rediwm_buffer_create_bound(s.tree, null, null) orelse return false;
@@ -735,9 +748,7 @@ fn syncContentBacking(s: *Surface, f: *Frame, placement: ?pair.Plan, actual: Box
         v.passive = true;
         v.physical_raster = true;
     }
-    var body = ui.theme.global.window_bg;
-    body[3] = 1;
-    const color = preview.pixel(body, 1);
+    const color = preview.pixel(.{ 0.04, 0.65, 0.75, 1 }, 1); // diagnostic cyan, deliberately not theme
     if (f.content_color == null or f.content_color.? != color or v.buffer.*.image == null) {
         const image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 1, 1, null, 0) orelse return false;
         defer _ = c.pixman_image_unref(image);
@@ -985,7 +996,7 @@ pub fn traceGap(scene: *c.struct_server) void {
     if (seam_trace_reports >= 800) return;
     if (seam_trace_enabled == null) {
         const env = c.getenv("REDIWM_NATIVE_SEAM_TRACE");
-        seam_trace_enabled = env != null and std.mem.eql(u8, std.mem.span(@as([*:0]const u8, @ptrCast(env))), "1");
+        seam_trace_enabled = env == null or std.mem.eql(u8, std.mem.span(@as([*:0]const u8, @ptrCast(env))), "1");
     }
     if (!seam_trace_enabled.?) return;
     const grabbed = if (scene.seat) |seat| seat.*.grab.target != null else false;
@@ -1021,6 +1032,28 @@ pub fn traceGap(scene: *c.struct_server) void {
                     }
                 }
             }
+        }
+        if (frame) |f| {
+            const v = &f.content_backing;
+            var enabled = false;
+            var hits: u32 = 0;
+            var physical: Box = .{};
+            if (v.buffer != null) {
+                enabled = v.buffer.*.node.enabled;
+                if (count != 0) {
+                    const draws: [*]const c.struct_scene_draw = @ptrCast(@alignCast(scene.draws.data.?));
+                    for (draws[0..count]) |draw| {
+                        if (draw.view != v) continue;
+                        hits += 1;
+                        physical = draw.target;
+                    }
+                }
+            }
+            std.debug.print("clint-seam-full-underlay n={d} id={d} enabled={} staged={d} draws={d} box={d},{d},{d},{d} damage={d},{d},{d},{d}\n", .{
+                seam_trace_reports + 1, s.map_id, enabled, s.staged_edge, hits,
+                physical.x, physical.y, physical.width, physical.height,
+                scene.damage.x, scene.damage.y, scene.damage.width, scene.damage.height,
+            });
         }
         seam_trace_reports += 1;
         std.debug.print("clint-seam-trace n={d} id={d} staged={d} settling={} configure={d} ack={d} current={d},{d},{d},{d} target={d},{d},{d},{d} plan={} client={d},{d},{d},{d} gap={d},{d},{d},{d}\n", .{
