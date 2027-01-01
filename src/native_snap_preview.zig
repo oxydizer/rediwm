@@ -20,12 +20,12 @@ pub fn pixel(color: [4]f32, opacity: f32) u32 {
 }
 
 const Preview = struct {
-    views: [5]View = @splat(.{}),
-    colors: [5]?u32 = @splat(null),
+    views: [7]View = @splat(.{}),
+    colors: [7]?u32 = @splat(null),
 
     fn get(server: *Server) ?*Preview {
         const first: *View = server.snap_preview_view orelse return null;
-        return @fieldParentPtr("views", @as(*[5]View, @ptrCast(first)));
+        return @fieldParentPtr("views", @as(*[7]View, @ptrCast(first)));
     }
 
     fn show(self: *Preview, server: *Server, i: usize, box: c.struct_rediwm_snap, color: u32) bool {
@@ -93,6 +93,11 @@ pub export fn snap_preview_sync(server: *Server) void {
         .{ .x = b.x, .y = b.y + h, .width = w, .height = b.height - 2 * h },
         .{ .x = b.x + b.width - w, .y = b.y + h, .width = w, .height = b.height - 2 * h },
     }, 1..) |side, i| if (!self.show(server, i, side, edge)) return hide(server);
+    if (comptime @hasDecl(root, "Host")) {
+        for (@import("native_magnetic.zig").highlights(server), 5..) |box, i| {
+            if (!self.show(server, i, box, pixel(tint.?, 0.9))) return hide(server);
+        }
+    }
     server.snap_preview = candidate;
 }
 

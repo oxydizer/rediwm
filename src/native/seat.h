@@ -15,6 +15,10 @@ struct grab {
   struct rediwm_snap initial, requested;
   struct half_placement half, peer_half;
   struct rediwm_snap peer_initial;
+  struct wl_event_source *magnet_timer;
+  uint64_t magnet_id;
+  struct rediwm_snap magnet_origin;
+  bool magnet_joined;
   uint32_t edges;
   bool restore_mode, restore_started, interactive, moved, pair_sent, pair_visual_refused;
   bool divider; /* between automatic tiles; the layout holds the split */

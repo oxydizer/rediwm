@@ -9,6 +9,7 @@ const focus = @import("native_seat_focus.zig");
 const border_trace = @import("native_border_input_trace.zig");
 const tabs = @import("native_tab_drag.zig");
 const root = @import("root");
+const magnetic = @import("native_magnetic.zig");
 const layout_undo = @import("native_layout_undo.zig");
 pub const band = if (@hasDecl(root, "seat_band_fixture")) root.seat_band_fixture else @import("native_band.zig");
 const Seat = c.struct_seat;
@@ -92,6 +93,10 @@ fn pairCurrent(surface: *Surface, expected: Half) bool {
 fn finishPair(seat: *Seat, cancel: bool, disappearing: ?*Surface) void {
     const grab = seat.grab;
     seat.grab = .{};
+    defer if (comptime @hasDecl(root, "Host")) {
+        if (cancel and grab.magnet_joined and grab.peer != disappearing and grab.peer.*.tile == grab.peer_half.tile)
+            @import("native_window.zig").restoreFloating(grab.peer, grab.magnet_origin);
+    };
     if (!grab.pair_sent) return;
     defer @import("native_state_note.zig").windows(seat.server);
     var final = true;
@@ -195,6 +200,7 @@ pub fn update(seat: *Seat) void {
     const surface: *Surface = grab.target;
     const dx = c.wl_fixed_to_double(seat.x) - c.wl_fixed_to_double(seat.press_x);
     const dy = c.wl_fixed_to_double(seat.y) - c.wl_fixed_to_double(seat.press_y);
+    if (comptime @hasDecl(root, "Host")) if (magnetic.holding(seat, dx, dy)) return;
     if (grab.rim_button != 0) return travelRim(seat, dx, dy);
     if (grab.interactive and (dx != 0 or dy != 0)) grab.moved = true;
     if (grab.peer != null) return updatePair(seat, dx);
@@ -285,13 +291,20 @@ fn candidate(seat: *Seat, result: *c.struct_edge_snap) bool {
 
 pub fn previewTarget(raw: [*c]c.struct_server, result: [*c]c.struct_edge_snap) callconv(.c) bool {
     const seat: *Seat = raw.*.seat orelse return false;
+    if (comptime @hasDecl(root, "Host")) if (magnetic.preview(seat, result)) return true;
     return seat.buttons != 0 and candidate(seat, result);
 }
 
 // A disappearing role cannot leave a drop lease pointing into freed memory.
 pub fn forget(raw: [*c]Seat, surface: [*c]Surface) callconv(.c) void {
     const seat: *Seat = raw orelse return;
-    if (seat.grab.peer != null and (seat.grab.target == surface or seat.grab.peer == surface)) return finishPair(seat, true, surface);
+    if (comptime @hasDecl(root, "Host")) {
+        if (seat.grab.target == surface or (seat.grab.magnet_id != 0 and seat.grab.magnet_id == surface.*.map_id)) magnetic.stop(seat);
+    }
+    if (seat.grab.peer != null and (seat.grab.target == surface or seat.grab.peer == surface)) {
+        if (comptime @hasDecl(root, "Host")) layout_undo.gestureEnd(seat.server, null, true, null);
+        return finishPair(seat, true, surface);
+    }
     if (seat.grab.target != surface) return;
     if (comptime @hasDecl(root, "Host")) layout_undo.gestureEnd(seat.server, null, true, null);
     if (seat.grab.divider) c.window_divider_end(seat.server, true);
@@ -304,6 +317,12 @@ pub fn end(seat: *Seat, cancel: bool) void {
     const trace_before = border_trace.grabBeforeEnd(seat);
     defer border_trace.grabAfterEnd(seat, trace_before, cancel);
     if (comptime @hasDecl(root, "Host")) if (cancel) tabs.cancel(seat.server);
+    if (comptime @hasDecl(root, "Host")) if (seat.grab.peer == null and seat.grab.half.tile != 0) {
+        magnetic.stop(seat);
+        layout_undo.gestureEnd(seat.server, null, true, null);
+        seat.grab = .{};
+        return;
+    };
     const held = seat.grab;
     defer if (comptime @hasDecl(root, "Host")) layout_undo.gestureEnd(seat.server, held.target, cancel, if (held.edges != 0 and !held.divider and held.requested.width != 0) held.requested else null);
     if (seat.grab.peer != null) {
@@ -464,8 +483,12 @@ fn beginHeld(seat: *Seat, surface: *Surface, edges: u32) void {
     startGrab(seat, surface, box, edges, restore_mode and pair == null, true, pair, .none);
 }
 
+fn canHold(s: *Surface, edges: u32) bool {
+    return @hasDecl(root, "Host") and magnetic.anchor(s, edges) != null;
+}
+
 pub fn acceptsBandResize(target: band.Hit) bool {
-    return target.resize_edges != 0 and (!fixedLayout(target.surface) or peerFor(target.surface, target.resize_edges) != null or automatic(target.surface));
+    return target.resize_edges != 0 and (!fixedLayout(target.surface) or peerFor(target.surface, target.resize_edges) != null or automatic(target.surface) or canHold(target.surface, target.resize_edges));
 }
 
 pub fn beginBand(seat: *Seat, target: band.Hit, code: u32) void {
@@ -492,7 +515,9 @@ pub fn beginBand(seat: *Seat, target: band.Hit, code: u32) void {
     if (target.resize_edges != 0) {
         // A settled manual half pair takes priority over a layout split.
         const pair = if (fixedLayout(s)) peerFor(s, target.resize_edges) orelse {
-            if (!beginDivider(seat, s, target.resize_edges)) c.window_raise(s);
+            if (canHold(s, target.resize_edges)) {
+                startGrab(seat, s, c.window_bounds(s), target.resize_edges, false, true, null, .none);
+            } else if (!beginDivider(seat, s, target.resize_edges)) c.window_raise(s);
             focus.sync(seat);
             return;
         } else null;
@@ -559,6 +584,11 @@ fn startGrab(seat: *Seat, surface: *Surface, box: Box, edges: u32, restore_mode:
     band.mark(surface, null);
     seat.press_serial = 0;
     seat.grab = .{ .target = surface, .initial = box, .edges = edges, .restore_mode = restore_mode, .interactive = interactive, .divider = divider != .none, .paired = divider == .seam, .arrange = restore_mode and interactive and edges == 0 and divider == .none and pair == null and arrangeable(surface), .seam = .{ .has_previous = interactive, .previous_x = c.wl_fixed_to_double(seat.press_x), .previous_y = c.wl_fixed_to_double(seat.press_y) } };
+    if (comptime @hasDecl(root, "Host")) {
+        if (interactive and edges != 0 and divider == .none and pair == null) {
+            if (magnetic.anchor(surface, edges)) |half| magnetic.arm(seat, half);
+        }
+    }
     if (pair) |p| {
         seat.grab.peer = p.peer;
         seat.grab.half = p.half;

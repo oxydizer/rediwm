@@ -272,6 +272,12 @@ pub fn gestureBegin(server: *Server, surface: *Surface, resizing: bool, pair: bo
     engine.begin(.{ .kind = if (resizing) .resize else .move, .press_seq = engine.press_seq, .at_ms = 0, .window = before });
 }
 
+pub fn joined(server: *Server, peer: *Surface) void {
+    const engine = existing(server) orelse return;
+    const change = &(engine.pending orelse return);
+    if (change.kind == .resize) change.docked_peer = peer.map_id;
+}
+
 /// The window may be gone. `box` is the size a resize asked for last.
 pub fn gestureEnd(server: *Server, target: ?*Surface, cancel: bool, box: ?c.struct_rediwm_snap) void {
     const engine = existing(server) orelse return;
@@ -299,6 +305,11 @@ pub fn run(server: *Server) ?undo.Kind {
     const surface = windows.ipcWindow(server, saved.id) catch return null;
     if (surface.tab_hidden or surface.minimized or surface.fullscreen) return null;
     const native = @import("native_window.zig");
+    if (change.docked_peer) |id| {
+        const peer = windows.ipcWindow(server, id) catch return null;
+        if (peer.tile == 0 or peer.restore.width == 0 or peer.fullscreen or peer.minimized) return null;
+        native.restoreFloating(peer, peer.restore);
+    }
     if (saved.layout == .maximized) {
         native.restoreMode(surface, true, false);
         repaint(server);
