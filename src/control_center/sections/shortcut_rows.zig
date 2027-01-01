@@ -62,6 +62,7 @@ pub fn build(section: *Section, cc: *panel.ControlCenter) void {
     }
     _ = section.arena.reset(.retain_capacity);
     section.targets = .empty;
+    section.application_ids = &.{};
     section.group_count = 0;
     buildGroups(section, cc, section.arena.allocator()) catch {
         section.groups[0] = panel.outOfMemory();
@@ -95,10 +96,11 @@ fn buildGroups(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator
     const search = try searchField(section, cc);
     const filter = try Filter.init(a, section.search_field.kind.text_input.value, .{ .turkish = i18n.isTurkish() });
     const searching = filter.query.len > 0;
-    section.groups[0] = .{ .kind = .container, .direction = .column, .gap = 8, .children = try children(a, &.{
-        search,
-        try resetBar(section, cc, a, saving.canReset(effective, defaults, null) or saving.canResetSlots(&cc.server.config, null)),
-    }) };
+    var header: std.ArrayList(W) = .empty;
+    try header.append(a, search);
+    try applicationPicker(section, cc, a, &header, effective, filter);
+    try header.append(a, try resetBar(section, cc, a, saving.canReset(effective, defaults, null) or saving.canResetSlots(&cc.server.config, null)));
+    section.groups[0] = .{ .kind = .container, .direction = .column, .gap = 8, .children = header.items };
     section.group_count = 1;
     for (names, 0..) |name, group| {
         var rows: std.ArrayList(W) = .empty;
@@ -209,10 +211,61 @@ fn buildGroups(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator
         section.groups[section.group_count] = .{ .name = "shortcuts", .kind = .{ .rect = .{ .color = palette.settings_card_bg, .radius = palette.settings_card_radius, .border_width = 1, .border_color = palette.window_divider, .relief = palette.settings_card_relief } }, .direction = .column, .width = .{ .percent = 1 }, .children = rows.items };
         section.group_count += 1;
     }
-    if (searching and section.group_count == 1) {
+    if (searching and section.group_count == 1 and section.application_ids.len == 0 and section.editing == null) {
         section.groups[1] = text(i18n.tr("No matching shortcuts. Try an action name, command, or key combination."), true);
         section.group_count = 2;
     }
+}
+
+/// Keep a new binding beside the picker until Save. Existing bindings use
+/// their own rows in Launcher, including the button for additional keys.
+fn applicationPicker(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator, header: *std.ArrayList(W), binds: []const keys.Keybind, filter: Filter) !void {
+    var assigned: std.StringHashMapUnmanaged(void) = .empty;
+    for (binds) |bind| {
+        if (bind.action == .toggle_app) try assigned.put(a, bind.action.toggle_app, {});
+    }
+    if (section.editing) |target| {
+        if (target.action == .toggle_app and target.chord == null and !assigned.contains(target.action.toggle_app)) {
+            const draft = try target.copy(a);
+            try appendRow(section, cc, a, header, draft.action.toggle_app, "", draft, null, "", false, false);
+            return;
+        }
+    }
+
+    const snapshot = cc.server.start_menu_catalog.retainSnapshot();
+    defer snapshot.release();
+    var labels: std.ArrayList([]const u8) = .empty;
+    var ids: std.ArrayList([]const u8) = .empty;
+    const title = i18n.tr("Add application shortcut");
+    const show_all = filter.text(title, i18n.tr("Toggle Application"));
+    for (snapshot.entries) |entry| {
+        if (assigned.contains(entry.id)) continue;
+        if (!show_all and !filter.text(entry.name, entry.id)) continue;
+        try labels.append(a, try std.fmt.allocPrint(a, "{s} ({s})", .{ entry.name, entry.id }));
+        try ids.append(a, try a.dupe(u8, entry.id));
+    }
+    if (ids.items.len == 0) return;
+    section.application_ids = ids.items;
+    try header.append(a, try panel.allocatedRow(a, title, .{
+        .name = "shortcut_application",
+        .kind = .{ .select = .{
+            .labels = labels.items,
+            .placeholder = i18n.tr("Choose an application…"),
+            .disabled = section.binding_save_pending,
+            .owner = cc,
+            .on_change = chooseApplication,
+        } },
+    }));
+}
+
+fn chooseApplication(context: ?*anyopaque, _: usize, index: usize) void {
+    const cc = owner(context);
+    const section = &cc.shortcuts;
+    if (section.rendered_mode != cc.server.config.compositor.desktop_mode or index >= section.application_ids.len) return;
+    _ = startRecording(cc, .{
+        .action = .{ .toggle_app = section.application_ids[index] },
+        .mode = section.rendered_mode,
+    });
 }
 
 fn searchField(section: *Section, cc: *panel.ControlCenter) !W {

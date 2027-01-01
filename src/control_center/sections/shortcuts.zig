@@ -204,6 +204,7 @@ pub const Section = struct {
     reveal_inline_focus: bool = false,
     collapsed: [names.len]bool = @splat(false),
     targets: std.ArrayList(Target) = .empty,
+    application_ids: []const []const u8 = &.{},
     editing: ?Target = null,
     candidate: ?keys.Keybind = null,
     message: []const u8 = "",

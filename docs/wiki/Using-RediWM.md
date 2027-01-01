@@ -43,9 +43,17 @@ shows which mode is active.
 
 ### Toggle an application
 
-Bind a key to `toggle_app` and the application's desktop file ID. For example,
-add the following line to your existing `[keybinds]` section for Classic
-and Canvas, or `[keybinds.workspace]` for Tiling and Scrolling.
+Open **Settings → Keyboard Shortcuts**. Under **Add application shortcut**,
+choose an application, press the keys you want and select **Save shortcut**.
+Use the search field to narrow the list by application name or desktop file ID.
+Press Escape to cancel recording. For an application that already has a
+shortcut, find its **Toggle Application** row in **Launcher** to change the
+keys or add another combination.
+
+To configure the same action in a file, bind a key to `toggle_app` followed
+by the desktop file ID. For example, add the following line to your existing
+`[keybinds]` section for Classic and Canvas, or `[keybinds.workspace]` for
+Tiling and Scrolling.
 
 ```toml
 "Super+Alt+e" = "toggle_app rediwm-files.desktop"

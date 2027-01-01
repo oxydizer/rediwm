@@ -6,9 +6,44 @@ from pathlib import Path
 import shlex
 import tempfile
 import time
+import tomllib
 
 from desktop_zoom import build_client, wait_for
 from ipc_client import IPCClient, spawn_compositor, stop_process
+from ui_driver import UIDriver
+
+
+def add_application_shortcut(ipc, config):
+    ui = UIDriver(ipc)
+    ipc.action("open_control_center")
+    settings = wait_for(lambda: next((w["id"] for w in ipc.get_windows()
+                                      if w["app_id"] == "rediwm-settings"), None), "Settings did not open")
+    ipc.wait_for("window_geometry_settled", window_id=settings)
+
+    def click(name):
+        ui.wait_settled("control_center")
+        matches = [w for w in ui.widgets() if w["name"] == name and w["visible"]]
+        assert len(matches) == 1, (name, [w["path"] for w in matches])
+        ui.panel_click("control_center", matches[0]["path"])
+
+    click("shortcuts")
+    click("shortcut_search")
+    ipc.type_text("target.desktop")
+    click("shortcut_application")
+    picker = ui.find("shortcut_application", panel="control_center")
+    assert picker["open"] and picker["options"] == ["Target (target.desktop)"], picker
+    ipc.key_press("Return")
+    ipc.key_press("F11")
+    click("save")
+
+    def saved():
+        return tomllib.loads(config.read_text()).get("keybinds", {}).get("F11") == "toggle_app target.desktop"
+
+    wait_for(saved, "Settings did not save the application shortcut")
+    wait_for(lambda: any(w["name"] == "shortcut" and w["label"] == "F11" for w in ui.widgets()),
+             "saved shortcut missing from Settings")
+    ipc.close_window(settings)
+    wait_for(lambda: all(w["id"] != settings for w in ipc.get_windows()), "Settings did not close")
 
 
 def run():
@@ -33,8 +68,7 @@ def run():
             f'Exec=sh -c "echo start >> {shlex.quote(str(starts))}; sleep 0.3; exec {client} --app-id example.target"\n')
         proc, log = spawn_compositor(
             tmp,
-            config_content='[input]\ncursor_theme = "phinger-cursors-dark"\n[compositor]\nxwayland = false\n'
-                           '[keybinds]\n"F11" = "toggle_app target.desktop"\n',
+            config_content='[input]\ncursor_theme = "phinger-cursors-dark"\n[compositor]\nxwayland = false\n',
             env_extra={"XDG_DATA_HOME": str(tmp / "data"), "XDG_DATA_DIRS": str(tmp / "empty"),
                        "XDG_CACHE_HOME": str(tmp / "cache"), "XCURSOR_THEME": "",
                        "XCURSOR_PATH": str(tmp / "no-icons")})
@@ -59,6 +93,7 @@ def run():
                 # Park the pointer away from the new window before the next checks.
                 ipc.move_cursor(2, 2)
 
+                add_application_shortcut(ipc, tmp / "rediwm-config.toml")
                 # A second press during startup must not launch another process.
                 previous = ipc.get_focused_window()["id"]
                 ipc.key_press("F11")
