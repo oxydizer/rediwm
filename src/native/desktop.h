@@ -228,6 +228,7 @@ struct desktop_host {
   void (*clipboard_retire)(void *context);
   bool startup_locked;
   void (*gpu_started)(void *context, bool success);
+  void (*gpu_wait)(void *context, bool pending);
   bool (*session_ready)(void *context);
   void (*guard_key)(void *context, uint32_t code);
   bool (*guard_paint)(void *context, uint32_t *pixels, int width, int height);

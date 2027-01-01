@@ -15,13 +15,16 @@ import tempfile
 
 
 FAKE = r'''
-import json, os, resource, signal, socket, struct
+import fcntl, json, os, resource, signal, socket, struct
 from pathlib import Path
 
 resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 root = Path(os.environ["HOME"])
 report = root / "generations.jsonl"
 first = not report.exists()
+# The replacement must never overlap its predecessor's lifetime.
+lifetime = (root / "generation.lock").open("a")
+fcntl.flock(lifetime, fcntl.LOCK_EX | fcntl.LOCK_NB)
 channel = socket.socket(fileno=int(os.environ["REDIWM_SESSION_FD"]))
 assert channel.getsockopt(socket.SOL_SOCKET, socket.SO_TYPE) == socket.SOCK_SEQPACKET
 if hasattr(socket, "SO_PEERCRED"):
@@ -42,6 +45,9 @@ with report.open("a") as stream:
         "login": os.environ.get("REDIWM_LOGIN_SESSION"),
         "primary": os.environ.get("REDIWM_SESSION_PRIMARY"),
     }) + "\n")
+if not first and scenario == "fallback-stop":
+    assert locked
+    raise SystemExit(1)
 if binary.endswith("-vulkan"):
     if scenario == "init-failure":
         raise SystemExit(1)
@@ -58,8 +64,19 @@ if first and scenario == "no-renderer":
         pass
     raise SystemExit(1)
 assert channel.recv(32) == b"ready"
-if first and scenario == "success":
+if first and scenario in ("success", "cancel"):
+    if scenario == "cancel":
+        channel.send(b"frame-pending")
+        channel.send(b"frame-idle")
     raise SystemExit(0)
+if first and scenario in ("runtime-loss", "fallback-stop", "timeout"):
+    if scenario == "timeout":
+        channel.send(b"frame-pending")
+    else:
+        channel.send(b"renderer-lost")
+    # A reported failure must cause retirement even without child exit.
+    signal.pause()
+    raise AssertionError("supervisor did not retire failed sibling")
 if first:
     channel.send(b"locked")
     os.kill(os.getpid(), signal.SIGABRT)
@@ -99,11 +116,15 @@ def run(supervisor, args, *, card=None, parent=None, x11=None, scenario="default
         result = subprocess.run([executable, *args], env=env, text=True,
                                 capture_output=True, timeout=30)
         log = (root / "rediwm-native/session.log").read_text()
-        assert result.returncode == 0, result.stderr + log
+        assert result.returncode == (1 if scenario == "fallback-stop" else 0), result.stderr + log
+        if scenario == "timeout":
+            assert "native Vulkan driver wait timed out" in log, log
+        if scenario in ("runtime-loss", "fallback-stop", "timeout"):
+            assert log.count("native Vulkan failed, restarting locked with GLES2") == 1, log
         rows = [json.loads(line) for line in (root / "generations.jsonl").read_text().splitlines()]
         default = "rediwm-native-desktop"
         expected = [default if scenario == "default" else default + "-vulkan"]
-        if scenario != "success":
+        if scenario not in ("success", "cancel"):
             expected.append(default)
         assert [r["binary"] for r in rows] == expected, rows
         assert len({r["pid"] for r in rows}) == len(rows), rows
@@ -127,7 +148,8 @@ def main():
     run(supervisor, ["wayland-7"], parent="wayland-7")
     run(supervisor, ["--seat-card", "/dev/dri/card1"], card="/dev/dri/card1")
     if "--with-vulkan-sibling" in sys.argv[2:]:
-        for scenario in ("success", "init-failure", "no-renderer", "crash"):
+        for scenario in ("success", "init-failure", "no-renderer", "crash",
+                         "runtime-loss", "timeout", "cancel", "fallback-stop"):
             run(supervisor, ["--vulkan", "--seat-card", "/dev/dri/card1"],
                 card="/dev/dri/card1", scenario=scenario)
     if "--with-xwayland" in sys.argv[2:]:

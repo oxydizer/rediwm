@@ -341,7 +341,7 @@ fn importWait(gpu: *Graphics, image: *const Imported, write: bool) Fault!void {
         .handleType = c.VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT,
         .fd = fd,
     };
-    if (gpu.import_fence.?(gpu.device, &info) != c.VK_SUCCESS) {
+    if (gpu.deviceResult(gpu.import_fence.?(gpu.device, &info)) != c.VK_SUCCESS) {
         c.vkDestroySemaphore(gpu.device, wait, null);
         return error.Vulkan;
     }
@@ -373,8 +373,12 @@ pub fn submit(gpu: *Graphics, server: ?*c.struct_server, output: ?*const Importe
         .signalSemaphoreCount = @intFromBool(output != null),
         .pSignalSemaphores = &gpu.ready,
     };
-    if (c.vkResetFences(gpu.device, 1, &gpu.completion) != c.VK_SUCCESS or
-        c.vkQueueSubmit(gpu.queue, 1, &info, gpu.completion) != c.VK_SUCCESS) return error.Vulkan;
+    {
+        const watching = gpu.beginWait();
+        defer Graphics.endWait(watching);
+        if (gpu.deviceResult(c.vkResetFences(gpu.device, 1, &gpu.completion)) != c.VK_SUCCESS or
+            gpu.deviceResult(c.vkQueueSubmit(gpu.queue, 1, &info, gpu.completion)) != c.VK_SUCCESS) return error.Vulkan;
+    }
     gpu.pending = true;
     const target = output orelse return gpu.wait();
     const request: c.VkSemaphoreGetFdInfoKHR = .{
@@ -386,6 +390,7 @@ pub fn submit(gpu: *Graphics, server: ?*c.struct_server, output: ?*const Importe
     if (gpu.export_fence.?(gpu.device, &request, &fence) != c.VK_SUCCESS) {
         gpu.wait() catch {};
         gpu.disabled = true;
+        gpu.reportFailure();
         return error.Vulkan;
     }
     if (!c.dma_publish(server, target.fd, fence)) try gpu.wait();

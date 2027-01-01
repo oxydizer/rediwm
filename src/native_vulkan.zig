@@ -29,6 +29,8 @@ pub const Graphics = struct {
     // One frame is in flight at most. The fence guards everything it uses.
     completion: c.VkFence = null,
     pending: bool = false,
+    supervised: ?*Server = null,
+    loss_reported: bool = false,
     disabled: bool = false,
     pool: c.VkCommandPool = null,
     commands: c.VkCommandBuffer = null,
@@ -83,10 +85,43 @@ pub const Graphics = struct {
         return @ptrCast(@alignCast(graphics));
     }
 
+    // The server outlives the renderer. No watchdog for an idle pending
+    // buffer, a released seat, or normal shutdown (publish is cleared first).
+    fn liveHost(self: *Graphics) ?*const c.struct_desktop_host {
+        const server = self.supervised orelse return null;
+        if (self.loss_reported or server.publish == null or server.retiring_clients or server.capture_suspended) return null;
+        return server.desktop_input;
+    }
+
+    pub fn reportFailure(self: *Graphics) void {
+        const host = self.liveHost() orelse return;
+        const report = host.gpu_started orelse return;
+        self.loss_reported = true;
+        report(host.context, false);
+    }
+
+    pub fn deviceResult(self: *Graphics, result: c.VkResult) c.VkResult {
+        if (result == c.VK_ERROR_DEVICE_LOST) self.reportFailure();
+        return result;
+    }
+
+    pub fn beginWait(self: *Graphics) ?*const c.struct_desktop_host {
+        const host = self.liveHost() orelse return null;
+        const notify = host.gpu_wait orelse return null;
+        notify(host.context, true);
+        return host;
+    }
+
+    pub fn endWait(watching: ?*const c.struct_desktop_host) void {
+        if (watching) |host| host.gpu_wait.?(host.context, false);
+    }
+
     // A direct frame can remain in flight during event dispatch.
     pub fn wait(self: *Graphics) Fault!void {
         if (!self.pending) return;
-        if (c.vkWaitForFences(self.device, 1, &self.completion, c.VK_TRUE, std.math.maxInt(u64)) != c.VK_SUCCESS) return error.Vulkan;
+        const watching = self.beginWait();
+        defer endWait(watching);
+        if (self.deviceResult(c.vkWaitForFences(self.device, 1, &self.completion, c.VK_TRUE, std.math.maxInt(u64))) != c.VK_SUCCESS) return error.Vulkan;
         self.pending = false;
     }
 
@@ -398,7 +433,10 @@ export fn vulkan_start(server: *Server) ?*c.struct_graphics {
     const gpu = alloc.create(Graphics) catch return null;
     gpu.* = .{};
     if (server.backend) |backend| {
-        if (backend.*.vulkan_nodes) |nodes| gpu.bound = nodes.*;
+        if (backend.*.vulkan_nodes) |nodes| {
+            gpu.bound = nodes.*;
+            gpu.supervised = server;
+        }
     }
     const handle: *c.struct_graphics = @ptrCast(gpu);
     initialize(gpu) catch {
@@ -418,6 +456,9 @@ export fn vulkan_frame(server: *Server) bool {
     drawing.compose(gpu, server, null, 0) catch {
         std.debug.print("native Vulkan frame failed, using Pixman\n", .{});
         gpu.disabled = true;
+        // This path permanently disables the renderer. In contrast,
+        // a rejected direct target in gpu_render can still be retried.
+        gpu.reportFailure();
         server.polar_ready = null;
         server.damage = c.full_frame(server);
         return false;

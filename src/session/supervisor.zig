@@ -247,7 +247,10 @@ fn waitForExit(allocator: std.mem.Allocator, compositor: Pid, parent: i32, proce
             if (renderer_state.ready) {
                 if (parent_open) drainReports(parent, locked, renderer_state);
                 if (renderer_state.frame_deadline == null) continue;
-                sys.diagnostic("no visible Vulkan frame, restarting with GLES2", .{});
+                if (native_vk)
+                    sys.diagnostic("native Vulkan driver wait timed out", .{})
+                else
+                    sys.diagnostic("no visible Vulkan frame, restarting with GLES2", .{});
                 renderer_state.lost = true;
             } else sys.diagnostic("compositor readiness timed out", .{});
             return false;
@@ -357,7 +360,12 @@ fn waitForExit(allocator: std.mem.Allocator, compositor: Pid, parent: i32, proce
             };
             continue;
         }
-        if (renderer_state.report(packet[0..got])) continue;
+        if (renderer_state.report(packet[0..got])) {
+            // A failed native renderer may still be running (or stuck
+            // retiring its device). Reap it before the locked fallback.
+            if (native_vk and renderer_state.ready and renderer_state.lost) return false;
+            continue;
+        }
         // Drop both X11 retirement and replacement readiness in this
         // private lane. Neither the transaction nor a send may block here.
         if (secret) |relay| if (try relay.refusePublication()) continue;

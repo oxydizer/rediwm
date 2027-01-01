@@ -893,6 +893,7 @@ pub fn main(init: std.process.Init) u8 {
         .ready_fd = sockets[2],
         .startup_locked = supervised and session_activation.takeLockRequest(host.env),
         .gpu_started = if (@import("native_options").vulkan_sibling) session_callbacks.vulkanStarted else null,
+        .gpu_wait = if (@import("native_options").vulkan_sibling) session_callbacks.vulkanWait else null,
         .session_ready = if (supervised) Host.sessionReady else null,
         .announce_lock = Host.announceLock,
         .guard_paint = Host.guardPaint,

@@ -80,7 +80,7 @@ fn bindSets(gpu: *Graphics, sets: *[2]c.VkDescriptorSet, image: c.VkImageView, s
         .descriptorSetCount = gpu.sets.len,
         .pSetLayouts = &gpu.sets,
     };
-    try check(c.vkAllocateDescriptorSets(gpu.device, &info, sets), "vkAllocateDescriptorSets");
+    try check(gpu.deviceResult(c.vkAllocateDescriptorSets(gpu.device, &info, sets)), "vkAllocateDescriptorSets");
     const texture: c.VkDescriptorImageInfo = .{ .sampler = sampler, .imageView = image, .imageLayout = c.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
     const buffer: c.VkDescriptorBufferInfo = .{ .buffer = gpu.staging, .offset = uniforms, .range = length };
     var writes: [3]c.VkWriteDescriptorSet = undefined;
@@ -440,7 +440,7 @@ fn begin(gpu: *Graphics) Fault!void {
         .sType = c.VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
         .flags = c.VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
     };
-    try check(c.vkBeginCommandBuffer(gpu.commands, &info), "vkBeginCommandBuffer");
+    try check(gpu.deviceResult(c.vkBeginCommandBuffer(gpu.commands, &info)), "vkBeginCommandBuffer");
 }
 
 // Make the copy visible to the host and wait for it.
@@ -451,7 +451,7 @@ fn finishReadback(gpu: *Graphics, server: ?*c.struct_server) Fault!void {
         .dstAccessMask = c.VK_ACCESS_HOST_READ_BIT,
     };
     c.vkCmdPipelineBarrier(gpu.commands, c.VK_PIPELINE_STAGE_TRANSFER_BIT, c.VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &barrier, 0, null, 0, null);
-    try check(c.vkEndCommandBuffer(gpu.commands), "vkEndCommandBuffer");
+    try check(gpu.deviceResult(c.vkEndCommandBuffer(gpu.commands)), "vkEndCommandBuffer");
     try dma.submit(gpu, server, null);
 }
 
@@ -550,7 +550,7 @@ pub fn compose(gpu: *Graphics, server: *c.struct_server, output: ?*Imported, hea
     for (gpu.reads[0..gpu.read_count]) |image| dma.transfer(gpu, image, false, c.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, c.VK_ACCESS_SHADER_READ_BIT);
     const target = output orelse return frame.copyToOutput(gpu, server);
     dma.transfer(gpu, target, false, c.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, c.VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
-    try check(c.vkEndCommandBuffer(gpu.commands), "vkEndCommandBuffer");
+    try check(gpu.deviceResult(c.vkEndCommandBuffer(gpu.commands)), "vkEndCommandBuffer");
     try dma.submit(gpu, server, target);
 }
 
