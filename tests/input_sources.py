@@ -25,6 +25,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ipc_client import IPCClient, IPCError, ROOT, spawn_compositor, stop_process
@@ -279,6 +280,60 @@ def config_value(tmp, key):
     return match.group(1) if match else None
 
 
+def test_taskbar_layout_tint(tmp):
+    config = ('[input]\nxkb_layout = "us,de,jp"\n'
+              '[compositor]\ntaskbar_material_enabled = false\n'
+              'taskbar_items = ["left:start", "left:windows", "right:capture", "right:tray", '
+              '"right:battery", "~right:wifi", "~right:wired", "-right:input_source", '
+              '"right:volume", "right:clock", "-right:power"]\n'
+              '[theme]\ntaskbar_bg = "#101820"\nshell_accent = "#ff6030"\n')
+    process, log = spawn_compositor(tmp, config_content=config)
+    try:
+        with IPCClient(tmp, timeout=15) as ipc:
+            ipc.wait_for("wallpaper_presented", timeout_ms=10000)
+            ui = UIDriver(ipc)
+            assert indicator(ipc) is None
+
+            def background():
+                ipc.wait_for_frame()
+                # The fixture leaves the center of the taskbar empty.
+                box = ipc.get_shell_state()["taskbars"][0]["box"]
+                return ipc.sample_pixels(box["x"] + box["width"] // 2,
+                                         box["y"] + box["height"] // 2)["pixels"][0]
+
+            def switch(index):
+                ipc.action("switch_input_source", {"source": index})
+                wait_for(active_is(ipc, index), f"source {index}")
+                return background()
+
+            original = background()
+            assert switch(1) == original
+            ipc.action("open_appearance")
+            settings = wait_for(lambda: next((w["id"] for w in ipc.get_windows()
+                                               if w["app_id"] == "rediwm-settings"), None), "Settings")
+            ipc.wait_for("window_geometry_settled", window_id=settings)
+            ui.wait_settled("control_center")
+            control = ui.scroll_into_view("taskbar_layout_tint")
+            assert not control["on"]
+            ui.panel_click("control_center", control["path"])
+            path = tmp / "rediwm-config.toml"
+            wait_for(lambda: tomllib.loads(path.read_text())["compositor"].get("taskbar_layout_tint"),
+                     "taskbar tint saved")
+            ipc.close_panel("control_center")
+            wait_for(lambda: background() != original, "tint enabled on active source")
+            second = background()
+            assert switch(2) not in (original, second)
+            assert switch(0) == original
+            assert switch(1) == second
+            path.write_text(config)
+            ipc.reload_config()
+            wait_for(lambda: background() == original, "tint removed on reload")
+    finally:
+        stop_process(process)
+        log.close()
+    print("input_sources: optional taskbar tint, hidden indicator, live setting and reload")
+
+
 def test_settings(tmp):
     process, log = spawn_compositor(tmp, config_content='[input]\nxkb_layout = "us"\n')
     try:
@@ -343,7 +398,7 @@ def test_settings(tmp):
 def main():
     if "--private" not in sys.argv:
         sys.exit(subprocess.call(["dbus-run-session", "--", sys.executable, __file__, "--private"]))
-    for test in (test_switching, test_settings):
+    for test in (test_switching, test_settings, test_taskbar_layout_tint):
         with tempfile.TemporaryDirectory(prefix="rediwm-input-sources-") as directory:
             test(Path(directory))
 

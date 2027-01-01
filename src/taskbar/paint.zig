@@ -8,8 +8,6 @@ const icon_service = @import("../icon_service.zig");
 const battery = @import("../taskbar/battery.zig");
 const battery_badge = @import("ui").widgets.battery;
 const start_button = @import("../taskbar/start_button.zig");
-const shape = @import("../taskbar/shape.zig");
-const window_shape = @import("ui").window_shape;
 const ui_theme = @import("ui").theme;
 const stats = @import("../ipc/stats.zig");
 const log = std.log.scoped(.taskbar);
@@ -32,7 +30,6 @@ const Color = Taskbar.Color;
 const BarBuffer = Taskbar.BarBuffer;
 const Part = Taskbar.Part;
 const ChipPaint = Taskbar.ChipPaint;
-const barRadius = Taskbar.barRadius;
 const chipSize = Taskbar.chipSize;
 const tileSize = Taskbar.tileSize;
 const chipPad = Taskbar.chipPad;
@@ -55,7 +52,6 @@ const background = @import("background.zig");
 pub const prepareBackground = background.prepareBackground;
 pub const prepareBackgroundPair = background.prepareBackgroundPair;
 pub const presentBackground = background.presentBackground;
-const backgroundPixel = background.backgroundPixel;
 pub const contrastEffect = background.contrastEffect;
 pub const syncMaterial = background.syncMaterial;
 pub const hideMaterial = background.hideMaterial;
@@ -439,6 +435,7 @@ fn renderPartChecked(bar: *Taskbar, now_ms: i64, part: Part, origin_x: i32, orig
 
 /// Paint a caller-owned raster without publishing it to the scene.
 fn paintPreparedPart(bar: *Taskbar, now_ms: i64, part: Part, origin_x: i32, origin_y: i32, logical_width: i32, logical_height: i32, buf: *BarBuffer, layers: Layers) void {
+    if (part == .background) return background.paintBackground(bar, buf, false);
     const scale = bar.wlr_output.scale;
     const stride: usize = @intCast(buf.width);
     const vertical = bar.position.vertical();
@@ -471,18 +468,9 @@ fn paintPreparedPart(bar: *Taskbar, now_ms: i64, part: Part, origin_x: i32, orig
     };
     const battery_progress = if (part == .battery) bar.battery_shimmer.sweep.value(now_ms) else 1;
     const part_width: f32 = if (part == .capture) @floatFromInt(bar.captureWidth()) else @floatFromInt(trayHit());
-    // A polygon bar: the rows are filled in runs, and only the pixels near an edge
-    // pay for a distance (`shape.paintPolygon`).
-    const polygon: ?window_shape.Resolved = if (part == .background and Taskbar.hasPolygon())
-        shape.polygon(ui_theme.global.taskbar_shape, @floatFromInt(bar.box.width), @floatFromInt(bar.box.height))
-    else
-        null;
     if (layers == .glyph and part != .start) {
         // A reused buffer still holds an earlier frame: the glyph goes over nothing.
         @memset(buf.pixels, 0);
-    } else if (polygon) |poly| {
-        // The raster reaches no further than the bar's own box.
-        shape.paintPolygon(Color, .{ .pixels = buf.pixels, .stride = stride, .width = @intCast(buf.width), .height = @intCast(buf.height), .scale = scale }, poly, ui_theme.global.taskbar_outline_width, Color.bar_fill(), Color.outline());
     } else if (chip_paint) |*paint| paintChip(paint, buf.pixels, buf.width, buf.height, origin_x, band_y, scale) else for (0..@intCast(buf.height)) |dy| {
         const py = @as(f32, @floatFromInt(band_y)) + (@as(f32, @floatFromInt(dy)) + 0.5) / scale;
         for (0..stride) |dx| {
@@ -591,7 +579,7 @@ pub fn sampleIcon(icon: icon_service.Entry, x: f32, y: f32, logical: f32) Color 
 
 pub fn paintPartPixel(bar: *Taskbar, sampled_start: start_button.Paint, hover: f32, press: f32, part_x: f32, part_width: f32, part: Part, band_h: i32, px: f32, py: f32, scale: f32) Color {
     switch (part) {
-        .background => return backgroundPixel(bar, px, py, scale, Color.bar_fill()),
+        .background => unreachable, // Painted once per raster, including polygon spans.
         .start => return paintStartPixel(bar, sampled_start, band_h, px, py, scale, .all),
         .battery => unreachable, // Animation sampled once per raster.
         .clock => return .{ .r = 0, .g = 0, .b = 0, .a = 0 },

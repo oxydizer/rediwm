@@ -141,6 +141,7 @@ pub const compositor_rules: std.enums.EnumFieldStruct(std.meta.FieldEnum(Composi
     .taskbar_position = .enumeration,
     .taskbar_icons_only = .boolean,
     .taskbar_auto_hide = .boolean,
+    .taskbar_layout_tint = .boolean,
     .desktop_mode_cube = .boolean,
     .taskbar_alignment = .enumeration,
     .icon_theme = .string,

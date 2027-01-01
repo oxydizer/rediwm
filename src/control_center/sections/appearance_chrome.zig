@@ -269,6 +269,10 @@ pub fn onTaskbarIconsChanged(owner: ?*anyopaque, _: usize, on: bool) void {
     commitChrome(server, "taskbar_icons_only", on);
 }
 
+pub fn onTaskbarLayoutTintChanged(owner: ?*anyopaque, _: usize, on: bool) void {
+    commitChrome(section(owner).cc.server, "taskbar_layout_tint", on);
+}
+
 pub fn onTaskbarAutoHideChanged(owner: ?*anyopaque, _: usize, on: bool) void {
     const self = section(owner);
     const server = self.cc.server;
@@ -530,7 +534,8 @@ fn commitChrome(server: *Server, comptime key: []const u8, value: @FieldType(loa
                 std.mem.eql(u8, key, "taskbar_icons_only") or
                 std.mem.eql(u8, key, "taskbar_auto_hide"))
                 target.applyTaskbarPosition();
-            if (comptime std.mem.eql(u8, key, "taskbar_alignment")) target.refreshTaskbarsGeometry();
+            if (comptime std.mem.eql(u8, key, "taskbar_alignment") or
+                std.mem.eql(u8, key, "taskbar_layout_tint")) target.refreshTaskbarsGeometry();
             if (comptime std.mem.eql(u8, key, "focus_zoom")) target.world.refreshFocusZoom();
             if (comptime std.mem.eql(u8, key, "dialog_button_order")) @import("../../config_runtime/apply.zig").applyDialogButtonOrder(target);
             if (comptime std.mem.eql(u8, key, "window_controls")) @import("../../config_runtime/apply.zig").applyWindowControls(target);

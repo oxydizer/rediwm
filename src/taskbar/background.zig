@@ -14,13 +14,43 @@ pub fn prepareBackground(bar: *Taskbar, omit_fill: bool) !*BarBuffer {
     const width = bar.box.width + bar.bleed.x;
     const height = bar.box.height + bar.bleed.y;
     const buf = try BarBuffer.forPart(bar, 0, 0, width, height);
+    paintBackground(bar, buf, omit_fill);
+    return buf;
+}
+
+// The first source keeps the theme unchanged. Space the remaining hues
+// around the shell accent, starting with the accent itself.
+fn sourceTint(bar: *const Taskbar) ?Color {
+    if (!bar.server.config.compositor.taskbar_layout_tint) return null;
+    const sources = bar.server.input_sources orelse return null;
+    const index = sources.activeIndex() orelse return null;
+    if (index == 0) return null;
+    const picker = @import("ui").widgets.color_picker;
+    var hue = picker.toHsva(ui_theme.shellPalette().accent);
+    hue.h += @as(f32, @floatFromInt(index - 1)) / @as(f32, @floatFromInt(sources.list.len - 1));
+    const strength = 0.22;
+    return Color.fromRgba(picker.toRgba(hue)).scaled(strength);
+}
+
+fn backgroundFill(bar: *const Taskbar, omit_fill: bool) Color {
+    const base = Color.bar_fill();
+    const tint = sourceTint(bar) orelse return base.scaled(if (omit_fill) 0 else 1);
+    // The material supplies its own base, including Clear Air's transparent
+    // backdrop. The outline raster carries only the tint over that material.
+    if (omit_fill) return tint;
+    var mixed = Color.lerp(base, tint, tint.a);
+    mixed.a = base.a;
+    return mixed;
+}
+
+pub fn paintBackground(bar: *Taskbar, buf: *BarBuffer, omit_fill: bool) void {
     const scale = bar.wlr_output.scale;
-    const fill = Color.bar_fill().scaled(if (omit_fill) 0 else 1);
+    const fill = backgroundFill(bar, omit_fill);
     const stride: usize = @intCast(buf.width);
     if (Taskbar.hasPolygon()) {
         if (shape.polygon(ui_theme.global.taskbar_shape, @floatFromInt(bar.box.width), @floatFromInt(bar.box.height))) |poly| {
             shape.paintPolygon(Color, .{ .pixels = buf.pixels, .stride = stride, .width = @intCast(buf.width), .height = @intCast(buf.height), .scale = scale }, poly, ui_theme.global.taskbar_outline_width, fill, Color.outline());
-            return buf;
+            return;
         }
     }
     for (0..@intCast(buf.height)) |dy| {
@@ -30,7 +60,6 @@ pub fn prepareBackground(bar: *Taskbar, omit_fill: bool) !*BarBuffer {
             buf.pixels[dy * stride + dx] = backgroundPixel(bar, px, py, scale, fill).argb();
         }
     }
-    return buf;
 }
 
 /// Replace the retained pair only after both allocations succeed.
@@ -56,7 +85,7 @@ pub fn presentBackground(bar: *Taskbar, material_active: bool) void {
     bar.background_material_active = material_active;
 }
 
-pub fn backgroundPixel(bar: *Taskbar, px: f32, py: f32, scale: f32, fill: Color) Color {
+fn backgroundPixel(bar: *Taskbar, px: f32, py: f32, scale: f32, fill: Color) Color {
     return shape.background(Color, .{
             .width = @floatFromInt(bar.box.width),
             .height = @floatFromInt(bar.box.height),
