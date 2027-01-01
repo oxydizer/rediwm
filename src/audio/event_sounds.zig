@@ -66,6 +66,7 @@ starting: u32 = 0,
 /// The session's programs may start; before this, hardware is only listed.
 ready: bool = false,
 login_played: bool = false,
+screen_locked: bool = false,
 bell: policy.Limiter = .{ .interval_ms = 250 },
 power: policy.Power = .{},
 volume: policy.Volume = .{},
@@ -111,6 +112,14 @@ pub fn sessionReady(self: *Service, login: bool) void {
     self.ready = true;
     if (login and !self.login_played) self.emit(.@"desktop-login");
     self.login_played = true;
+}
+
+/// Called at irrevocable session lock entry, before the host blocks audio,
+/// and after release. Remember muted and startup edges without replaying them.
+pub fn lockChanged(self: *Service, locked: bool, quiet: bool) void {
+    if (self.screen_locked == locked) return;
+    self.screen_locked = locked;
+    if (!quiet) self.emit(if (locked) .@"screen-lock" else .@"screen-unlock");
 }
 
 /// Right before the desktop is covered or torn down. Best effort: nothing

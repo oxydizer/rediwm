@@ -22,6 +22,7 @@ const source_entries = [_]SourceEntry{
     .{ .page = .keys, .title = i18n.msg("Keys & Certificates"), .keywords = i18n.msg("ssh security public private identity fingerprint passphrase") },
     .{ .page = .keys, .title = i18n.msg("New SSH key"), .target = "keys_new", .keywords = i18n.msg("generate ed25519 passphrase") },
     .{ .page = .keys, .title = i18n.msg("SSH keys"), .target = "keys_refresh", .keywords = i18n.msg("copy public permissions label comment delete trash") },
+    .{ .page = .keys, .title = i18n.msg("Change vault password"), .target = "keys_secret_change_password", .keywords = i18n.msg("keyring vault passwords") },
     .{ .page = .power, .title = i18n.msg("Power & Battery"), .target = "", .keywords = i18n.msg("sleep battery charging energy") },
     .{ .page = .power, .title = i18n.msg("Keyboard backlight"), .target = "power_keyboard", .keywords = i18n.msg("brightness plugged battery") },
     .{ .page = .power, .title = i18n.msg("Charging limit"), .target = "power_charge_limit", .keywords = i18n.msg("battery health threshold") },

@@ -182,6 +182,7 @@ pub const Host = struct {
     power_actions: ?NativePower = null,
     audio: @import("audio/native_service.zig") = .{},
     sounds: @import("audio/event_sounds.zig") = .{},
+    lock_sound_quiet: @import("audio/sound_policy.zig").LockQuiet = .{},
     battery: @import("session/native_battery.zig") = .{},
     power_profiles: ?*@import("power_profiles.zig").Manager = null,
     battery_warning: @import("taskbar/battery.zig").Warning = .{},

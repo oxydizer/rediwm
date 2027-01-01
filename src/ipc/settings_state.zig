@@ -265,6 +265,7 @@ pub fn run(server: *Server, client: ?*Client, request_id: ?protocol.RequestId, a
             Output.arrange(server, buf[0..wanted.len], reply) catch |err| return .{ .err = @errorName(err) };
             return .{ .ok = .async_pending };
         },
+        .vault_password_change => return .{ .err = "Unsupported" },
         .volume_moved => server.sounds.volumeAsked(),
         .preview_sound => |name| return @import("../audio/sounds.zig").request(server, caller, request_id, .{ .preview = name }),
         .brightness => |level| {
