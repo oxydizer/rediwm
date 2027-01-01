@@ -695,7 +695,11 @@ fn syncContentBacking(s: *Surface, f: *Frame, placement: ?pair.Plan, actual: Box
         if (child != f.content_child.?) continue;
         const rect = contentGeometry(s, child) orelse break;
         attached = true;
-        if (@import("native_opaque.zig").coversSeamBody(child.opaque_region, rect.width, rect.height)) coverage = rect;
+        // The actual visible body may lag even an already enlarged viewport.
+        // Back only the trailing gap beneath this previously qualified child.
+        if (@import("native_opaque.zig").seamBackingExtent(child.opaque_region, rect.width, rect.height, horizontal)) |known| {
+            coverage = .{ .x = rect.x, .y = rect.y, .width = known.width, .height = known.height };
+        }
         break;
     }
     const rect = coverage orelse {
